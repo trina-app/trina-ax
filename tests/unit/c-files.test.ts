@@ -99,6 +99,12 @@ describe('content + save', () => {
     const h = await A.json('/api/files/history' + q({ path: p }), { as: 'alice' })
     expect(h.body.items.map((v: any) => v.kind)).toEqual(['conflict_copy', 'edit'])
     expect(h.body.items[0].conflictPath).toBe(s2.body.path)
+    // QA audit 12-02 #26: the conflict's other text was never this file's: not restorable, never put back here, and it
+    // the screen numbers the file's own versions only (Files.tsx HistoryModal)
+    expect(h.body.items.map((v: any) => v.restorable)).toEqual([false, true])
+    const back = await A.json('/api/files/restore', { ...jsonBody({ path: p, versionId: h.body.items[0].id }), as: 'alice' })
+    expect(back.status).toBe(404)
+    expect(read(p)).toBe('two\n')
     expect(A.hub.of('files.changed', 'bob').length).toBeGreaterThan(0) // shared/ is readable by everyone
     // a new file with baseSha256 null
     const s3 = await A.json('/api/files/content', { ...jsonBody({ path: 'shared/new/dir/n.md', content: 'n', baseSha256: null }, 'PUT'), as: 'alice' })
@@ -120,7 +126,13 @@ describe('mkdir / move / rename', () => {
     expect(r.body).toMatchObject({ type: 'folder', path: 'shared/Reports', access: 'write' })
     expect((await A.json('/api/files/mkdir', { ...jsonBody({ path: 'shared/Reports' }), as: 'alice' })).status).toBe(409)
     expect((await A.json('/api/files/mkdir', { ...jsonBody({ path: 'shared/ｒｅｐｏｒｔｓ' }), as: 'alice' })).status).toBe(400) // fullwidth look-alike
-    expect((await A.json('/api/files/mkdir', { ...jsonBody({ path: 'shared/CON' }), as: 'alice' })).status).toBe(400)
+    const con = await A.json('/api/files/mkdir', { ...jsonBody({ path: 'shared/CON' }), as: 'alice' })
+    expect(con.status).toBe(400)
+    // what is wrong, not one sentence for every rule (QA audit 12-02 #63; alice reads English)
+    expect(con.body.error.message).toContain('CON, PRN')
+    const colon = await A.json('/api/files/mkdir', { ...jsonBody({ path: 'shared/a:b' }), as: 'alice' })
+    expect(colon.body.error.message).toContain('< > :')
+    expect((await A.json('/api/files/mkdir', { ...jsonBody({ path: 'shared/ends.' }), as: 'alice' })).body.error.message).toContain('end with a dot')
     expect((await A.json('/api/files/mkdir', { ...jsonBody({ path: 'skills/x' }), as: 'alice' })).status).toBe(403)
   })
   // QA 12-03 #28: a member made a folder named _FILES.md; the chat attachments folder showed in My files
@@ -147,6 +159,24 @@ describe('mkdir / move / rename', () => {
     expect(names).not.toContain('.attachments')
     expect(names).toContain('.hidden-but-mine')
     expect((await A.json('/api/files/content' + q({ path: 'users/alice/.attachments/chat-1/photo.txt' }), { as: 'alice' })).status).toBe(200)
+  })
+  // QA audit 12-02 #65 (security): the web asked before a move or copy let more people read a file; an app or a script
+  // over the same API did not. Now every client gets 409 audience_widened until it sends confirm
+  test('a move or copy to where more people can read it is confirmed first, from any client', async () => {
+    write('users/alice/w65/private.md', 'mine')
+    const move = await A.json('/api/files/move', { ...jsonBody({ from: 'users/alice/w65/private.md', to: 'shared/w65-private.md' }), as: 'alice' })
+    expect([move.status, move.body.error.params.reason]).toEqual([409, 'audience_widened'])
+    expect(move.body.error.params.viewersAdded).toBeGreaterThan(0)
+    const copy = await A.json('/api/files/copy', { ...jsonBody({ from: 'users/alice/w65/private.md', to: 'shared/w65-copy.md' }), as: 'alice' })
+    expect([copy.status, copy.body.error.params.reason]).toEqual([409, 'audience_widened'])
+    expect(exists(T(), 'shared/w65-private.md') || exists(T(), 'shared/w65-copy.md')).toBe(false)
+    expect(exists(T(), 'users/alice/w65/private.md')).toBe(true)
+    // a rename in place and a move inside one's own folder ask nothing
+    expect((await A.json('/api/files/move', { ...jsonBody({ from: 'users/alice/w65/private.md', to: 'users/alice/w65/renamed.md' }), as: 'alice' })).status).toBe(200)
+    expect((await A.json('/api/files/move', { ...jsonBody({ from: 'users/alice/w65/renamed.md', to: 'users/alice/renamed.md' }), as: 'alice' })).status).toBe(200)
+    // with the person's yes, it goes
+    expect((await A.json('/api/files/copy', { ...jsonBody({ from: 'users/alice/renamed.md', to: 'shared/w65-copy.md', confirm: true }), as: 'alice' })).status).toBe(201)
+    expect((await A.json('/api/files/move', { ...jsonBody({ from: 'users/alice/renamed.md', to: 'shared/w65-private.md', confirm: true }), as: 'alice' })).status).toBe(200)
   })
   test('rename a file; history follows the file', async () => {
     write('shared/mv/a.md', 'v1')
@@ -258,6 +288,22 @@ describe('mkdir / move / rename', () => {
 })
 
 describe('trash', () => {
+  // QA audit 12-02 #62: a member deletes their own personal item for good at once; never someone else's or a team one
+  test('a member deletes their own personal item for good; a team item stays the owner\'s and admins\'', async () => {
+    write('users/alice/purge/mine.md', 'mine')
+    const d = await A.json('/api/files' + q({ path: 'users/alice/purge/mine.md' }), { method: 'DELETE', as: 'alice' })
+    write('shared/purge-team.md', 'team')
+    const dt = await A.json('/api/files' + q({ path: 'shared/purge-team.md' }), { method: 'DELETE', as: 'alice' })
+    const list = (await A.json('/api/files/trash', { as: 'alice' })).body.items
+    expect(list.find((i: any) => i.id === d.body.trashId).canPurge).toBe(true)
+    expect(list.find((i: any) => i.id === dt.body.trashId).canPurge).toBeUndefined()
+    expect((await A.json(`/api/files/trash/${dt.body.trashId}`, { method: 'DELETE', as: 'alice' })).status).toBe(404)
+    expect((await A.json(`/api/files/trash/${d.body.trashId}`, { method: 'DELETE', as: 'erin' })).status).toBe(404)
+    expect((await A.json(`/api/files/trash/${d.body.trashId}`, { method: 'DELETE', as: 'alice' })).status).toBe(204)
+    expect((await A.json('/api/files/trash', { as: 'alice' })).body.items.find((i: any) => i.id === d.body.trashId)).toBeUndefined()
+    // an admin still deletes a team item for good
+    expect((await A.json(`/api/files/trash/${dt.body.trashId}`, { method: 'DELETE', as: 'carol' })).status).toBe(204)
+  })
   test('delete a file -> trash; list (write access only), restore, restore again under a new name', async () => {
     write('shared/t/doc.md', 'keep me')
     const d = await A.json('/api/files' + q({ path: 'shared/t/doc.md' }), { method: 'DELETE', as: 'alice' })
@@ -307,10 +353,10 @@ describe('trash', () => {
     expect((await A.json('/api/files' + q({ path: 'groups/marketing' }), { method: 'DELETE', as: 'alice' })).status).toBe(403)
     expect((await A.json('/api/files' + q({ path: 'skills/team-rules.md' }), { method: 'DELETE', as: 'alice' })).status).toBe(403)
   })
-  test('purge: admin only; sweep removes expired items', async () => {
+  test('purge: a team item admin only (a member: not found); sweep removes expired items', async () => {
     write('shared/purge.md', 'p')
     const d = await A.json('/api/files' + q({ path: 'shared/purge.md' }), { method: 'DELETE', as: 'alice' })
-    expect((await A.req(`/api/files/trash/${d.body.trashId}`, { method: 'DELETE', as: 'alice' })).status).toBe(403)
+    expect((await A.req(`/api/files/trash/${d.body.trashId}`, { method: 'DELETE', as: 'alice' })).status).toBe(404)
     expect((await A.req(`/api/files/trash/${d.body.trashId}`, { method: 'DELETE', as: 'carol' })).status).toBe(204)
     expect(A.ctx.db.query('SELECT 1 FROM trash_items WHERE id = ?').get(d.body.trashId)).toBeNull()
     // an admin has no access to other people's users/<id>/: their trash cannot be purged by id either
@@ -372,7 +418,10 @@ describe('history', () => {
     const p = 'groups/finance/plan-x.md'
     write(p, 'CANARY-FIN-7731 secret draft')
     await A.json('/api/files/content', { ...jsonBody({ path: p, content: 'public text', baseSha256: sha256hex('CANARY-FIN-7731 secret draft') }, 'PUT'), as: 'bob' })
-    const mv = await A.json('/api/files/move', { ...jsonBody({ from: p, to: 'shared/plan-x.md' }), as: 'bob' })
+    // more people read shared/ than the finance group: asked first, from any client (QA audit 12-02 #65)
+    const ask = await A.json('/api/files/move', { ...jsonBody({ from: p, to: 'shared/plan-x.md' }), as: 'bob' })
+    expect([ask.status, ask.body.error.params.reason]).toEqual([409, 'audience_widened'])
+    const mv = await A.json('/api/files/move', { ...jsonBody({ from: p, to: 'shared/plan-x.md', confirm: true }), as: 'bob' })
     expect(mv.status).toBe(200)
     expect((await A.json('/api/files/history' + q({ path: 'shared/plan-x.md' }), { as: 'bob' })).body.items.length).toBe(1)
     const alice = await A.json('/api/files/history' + q({ path: 'shared/plan-x.md' }), { as: 'alice' })
@@ -522,7 +571,7 @@ describe('files.changed', () => {
   test('only people who can read the path hear about it; a move out of sight looks like a delete', async () => {
     A.hub.clear()
     write('groups/marketing/notice.md', 'n')
-    await A.json('/api/files/move', { ...jsonBody({ from: 'groups/marketing/notice.md', to: 'shared/notice.md' }), as: 'alice' })
+    await A.json('/api/files/move', { ...jsonBody({ from: 'groups/marketing/notice.md', to: 'shared/notice.md', confirm: true }), as: 'alice' })
     const forAlice = A.hub.of('files.changed', 'alice').flatMap((e) => e.data.changes)
     const forBob = A.hub.of('files.changed', 'bob').flatMap((e) => e.data.changes)
     expect(forAlice).toContainEqual(expect.objectContaining({ action: 'move', path: 'shared/notice.md', from: 'groups/marketing/notice.md' }))

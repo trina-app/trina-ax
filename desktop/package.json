@@ -18,7 +18,7 @@
     "dist:mac:arm64": "NODE_ENV=production bun build.ts && bash native/dictation/build.sh && bash native/chrome-host/build.sh && bash native/term/build.sh mac && electron-builder --config electron-builder.config.ts --mac dmg --arm64 --publish never",
     "dist:mac:x64": "NODE_ENV=production bun build.ts && bash native/dictation/build.sh && bash native/chrome-host/build.sh && bash native/term/build.sh mac && electron-builder --config electron-builder.config.ts --mac dmg --x64 --publish never",
     "dist:linux": "NODE_ENV=production bun build.ts && bash native/term/build.sh linux && electron-builder --config electron-builder.config.ts --linux deb AppImage --x64 --arm64 --publish never",
-    "dist:win": "NODE_ENV=production bun build.ts && bash native/term/build.sh win && electron-builder --config electron-builder.config.ts --win nsis --x64 --publish never"
+    "dist:win": "NODE_ENV=production bun build.ts && bash native/term/build.sh win && bash native/whisper/build.sh win && electron-builder --config electron-builder.config.ts --win nsis --x64 --publish never"
   },
   "devDependencies": {
     "@mycel/shared": "workspace:*",

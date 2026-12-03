@@ -157,6 +157,27 @@ export interface RunItem {
   authorKind?: RoomMessage['authorKind']
   askedBy?: { id: string } | null
   event?: unknown
+  /** foldDeleted: this deleted message stands for these deleted ones (itself first), shown as one quiet line */
+  deletedRun?: readonly string[]
+}
+
+/**
+ * Deleted messages one after another, on one day, as one line "3 messages deleted" (QA audit 12-02 #68: four
+ * "This message was deleted" rows, each with a face and a name). The first of them stays, carrying the run's ids
+ * (`deletedRun`: the list keeps an anchor for each, so a quote's jump still lands); the others go. One with replies in
+ * a thread stays a row of its own (its thread line is still needed), as do a single deleted message and an event line.
+ */
+export function foldDeleted<M extends RunItem & { deletedAt?: string | null; withheld?: unknown; thread?: { replyCount: number } | null }>(messages: readonly M[], dayOf: (iso: string) => string = localDayKey): (M & { deletedRun?: readonly string[] })[] {
+  const gone = (m: M) => !!m.deletedAt && !m.event && !m.withheld && !(m.thread && m.thread.replyCount > 0)
+  const out: (M & { deletedRun?: readonly string[] })[] = []
+  for (let i = 0; i < messages.length; ) {
+    const m = messages[i]!
+    let j = i + 1
+    if (gone(m)) while (j < messages.length && gone(messages[j]!) && dayOf(messages[j]!.createdAt) === dayOf(m.createdAt)) j++
+    out.push(j - i > 1 ? { ...m, deletedRun: messages.slice(i, j).map((x) => x.id) } : m)
+    i = j
+  }
+  return out
 }
 
 export interface MessageRun<M extends RunItem = RoomMessage> {
@@ -178,7 +199,7 @@ export function groupRuns<M extends RunItem>(messages: readonly M[], dayOf: (iso
   for (const m of messages) {
     const day = dayOf(m.createdAt)
     const sameDay = day === prevDay
-    const joins = prev !== null && sameDay && !prev.event && !m.event && authorKey(prev) === authorKey(m) && (m.author !== null || m.authorKind === 'ai') && Date.parse(m.createdAt) - Date.parse(prev.createdAt) <= RUN_GAP_MS
+    const joins = prev !== null && sameDay && !prev.event && !m.event && !prev.deletedRun && !m.deletedRun && authorKey(prev) === authorKey(m) && (m.author !== null || m.authorKind === 'ai') && Date.parse(m.createdAt) - Date.parse(prev.createdAt) <= RUN_GAP_MS
     if (joins) runs.at(-1)!.messages.push(m)
     else runs.push({ key: m.id, messages: [m], newDay: !sameDay })
     prev = m

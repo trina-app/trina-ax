@@ -1,4 +1,4 @@
-// How a browser profile link (Settings › Browser, the Connected notice) is shown: one place for its name and for its
+// How a browser profile link (Settings › AI browser, the Connected notice) is shown: one place for its name and for its
 // online state (QA run 3b, docs/decisions/20261130-browser-relink-and-phone.md). Pure, so unit tests read it.
 import type { ChromeLink } from '@mycel/shared/api'
 

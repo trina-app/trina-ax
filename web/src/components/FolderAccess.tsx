@@ -94,7 +94,9 @@ export function FolderAccessChip({ path, access, project, onOpen, own = null }: 
 function OwnShareChip({ path, own }: { path: string; own: OwnShare }) {
   const t = useT()
   const Icon = own.shared ? Users : UserRound
-  const label = own.shared ? (own.people.length ? t('folderAccess.sharedWith', { people: peopleText(t, own.people) }) : t('files.sharedThrough', { folder: own.through ?? '' })) : t('folderAccess.onlyYou')
+  // only me on the folder, but things inside it have people of their own: said, not "Only you see it" alone
+  const inside = !own.shared && (own.inside ?? 0) > 0 ? t('folderAccess.onlyYouSharedInside', { n: own.inside ?? 0 }) : null
+  const label = own.shared ? (own.people.length ? t('folderAccess.sharedWith', { people: peopleText(t, own.people) }) : t('files.sharedThrough', { folder: own.through ?? '' })) : inside ?? t('folderAccess.onlyYou')
   return (
     <button
       type="button"
@@ -104,9 +106,9 @@ function OwnShareChip({ path, own }: { path: string; own: OwnShare }) {
       title={label}
       className={CHIP}
       data-testid="folder-access-chip"
-      data-kind={own.shared ? 'shared' : 'onlyYou'}
+      data-kind={own.shared ? 'shared' : inside ? 'inside' : 'onlyYou'}
     >
-      <Icon size={11} aria-hidden /> {own.shared ? t('files.sharedBadge') : t('folderAccess.onlyYou')}
+      <Icon size={11} aria-hidden /> {own.shared ? t('files.sharedBadge') : inside ?? t('folderAccess.onlyYou')}
     </button>
   )
 }

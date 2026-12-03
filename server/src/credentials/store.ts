@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
 import type { Credential, CredentialKind, CredentialState, Locale, ServerEventInput } from '@mycel/shared/api'
+import { CREDENTIAL_USED_DAYS } from '@mycel/shared/api'
 import { sharedSubscriptionsAllowed } from './policy'
 import { allowedCredentialKinds, isFreeRoam, modelUpstreams, type AllowedKinds, type AppConfig, type ModelUpstreams } from '../app-config'
 import { audit } from '../admin/audit'
@@ -257,6 +258,13 @@ export const teamMonthKey = (db: Database, now: Date) => `${teamDay(db, now).sli
 export const nextMonthStart = (db: Database, now: Date) => periodEnd('month', now, teamTimeZone(db))
 
 /** this month's use of one connection (team time zone), from the per-request counts */
+/** How many people's answers used this connection in the last CREDENTIAL_USED_DAYS days (Credential.usedBy): their
+ * turns, each person once, read through the turns_credential_started index. */
+export function usedBy(db: Database, id: string, now: Date): number {
+  const since = new Date(now.getTime() - CREDENTIAL_USED_DAYS * 86_400_000).toISOString()
+  return (db.query('SELECT COUNT(DISTINCT user_id) AS n FROM turns WHERE credential_id = ? AND started_at >= ?').get(id, since) as { n: number }).n
+}
+
 export function monthUsage(db: Database, id: string, now: Date): { usd: number; tokens: number; requests: number } {
   const r = db.query('SELECT COALESCE(SUM(cost_usd), 0) AS usd, COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens, COALESCE(SUM(requests), 0) AS requests FROM credential_usage_daily WHERE credential_id = ? AND day >= ?')
     .get(id, teamMonthKey(db, now)) as { usd: number; tokens: number; requests: number }
@@ -338,7 +346,7 @@ export function toCredential(cc: CredCtx, r: CredRow, locale: Locale): Credentia
     expiresAt: r.expires_at, limitedUntil: r.limited_until && Date.parse(r.limited_until) > now.getTime() ? r.limited_until : null,
     checkedAt: r.checked_at, lastUsedAt: r.last_used_at,
     spendLimit: { usd: r.spend_limit_usd, tokens: r.spend_limit_tokens, action: r.spend_limit_action },
-    month: { usd: Math.round(m.usd * 1e6) / 1e6, tokens: m.tokens, requests: m.requests }, createdAt: r.created_at,
+    month: { usd: Math.round(m.usd * 1e6) / 1e6, tokens: m.tokens, requests: m.requests }, usedBy: usedBy(cc.db, r.id, now), createdAt: r.created_at,
     providerError: ref ? { status: ref.status, type: ref.type, message: ref.message, at: ref.checkedAt ?? ref.at } : null,
   }
 }

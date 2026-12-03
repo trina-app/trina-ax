@@ -333,6 +333,8 @@ describe('the feed Worker (scripts/release/worker.js)', () => {
     'apps/android/1.0.2/Trina-AX-1.0.2-android.apk': 'apk', 'apps/android/1.0.2/notes.txt': 'not an apk', 'apps/ios/1.0.2/a.apk': 'other',
     // present in the bucket, so only the Worker's own rule can refuse them
     'apps/android/latest/a.apk': 'alias', 'apps/android/1.0.2/sub/a.apk': 'deep', 'apps/android/1.0.2/A.APK': 'case', 'apps/a.apk': 'shallow',
+    'models/whisper/ggml-small-q8_0-49c8fb02.bin': 'model', 'models/whisper/ggml-small-q8_0.bin': 'no hash', 'models/whisper/sub/ggml-x-49c8fb02.bin': 'deep',
+    'models/other/ggml-x-49c8fb02.bin': 'other', 'models/whisper/ggml-small-q8_0-49C8FB02.bin': 'case', 'models/whisper/key-49c8fb02.bin': 'not ggml',
   }
   const env = { BUCKET: fakeBucket(objects) }
   const get = async (w: Awaited<ReturnType<typeof loadWorker>>, p: string, init: RequestInit = {}) => w.fetch(new Request(`https://feed.example${p}`, init), env)
@@ -367,6 +369,20 @@ describe('the feed Worker (scripts/release/worker.js)', () => {
     expect(await r.text()).toBe('apk')
     expect((await get(w, p, { headers: { range: 'bytes=1-2' } })).status).toBe(206)
     for (const bad of ['/apps/android/1.0.2/notes.txt', '/apps/ios/1.0.2/a.apk', '/apps/android/latest/a.apk', '/apps/android/1.0.2/', '/apps/android/1.0.2/sub/a.apk', '/apps/android/1.0.2/A.APK', '/apps/a.apk', '/apps/']) {
+      expect((await get(w, bad)).status, bad).toBe(404)
+    }
+    expect((await get(w, p, { method: 'PUT' })).status).toBe(405)
+  })
+
+  test('models/whisper/: the Windows app\'s speech model by name and sha prefix, immutable, with Range; nothing else', async () => {
+    const w = await loadWorker()
+    const p = '/models/whisper/ggml-small-q8_0-49c8fb02.bin'
+    const r = await get(w, p)
+    expect(r.status).toBe(200)
+    expect(r.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    expect(await r.text()).toBe('model')
+    expect((await get(w, p, { headers: { range: 'bytes=1-2' } })).status).toBe(206)
+    for (const bad of ['/models/whisper/ggml-small-q8_0.bin', '/models/whisper/sub/ggml-x-49c8fb02.bin', '/models/other/ggml-x-49c8fb02.bin', '/models/whisper/ggml-small-q8_0-49C8FB02.bin', '/models/whisper/key-49c8fb02.bin', '/models/whisper/', '/models/']) {
       expect((await get(w, bad)).status, bad).toBe(404)
     }
     expect((await get(w, p, { method: 'PUT' })).status).toBe(405)

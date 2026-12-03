@@ -45,7 +45,7 @@ export const Me = z.object({
     avatarVersion: z.number().int().positive().optional(),
     /** my status message (docs/DECISIONS.md "상태 메시지"), also one whose first day is still to come; absent: none */
     statusMessage: MyStatus.optional(),
-    /** my "Allow all websites" is on for the AI's web reads (Settings › Browser; PUT /api/me/web-access), as it works
+    /** my "Allow all websites" is on for the AI's web reads (Settings › AI browser; PUT /api/me/web-access), as it works
      * now: the team allows it and the warning I accepted is the current one. Absent: off (or an older server). */
     webAllowAll: z.literal(true).optional(),
     /** my auto mode is on now (docs/decisions/20261125-auto-mode.md; PUT /api/ai-allowances/auto-mode). Absent: off, not
@@ -151,7 +151,7 @@ export const Me = z.object({
      * a room opens in the preview panel (GET /api/rooms/:id/files/:fileId/hwp-preview). Absent = off: it downloads. A
      * team file's preview asks the server either way and says when it is off. */
     hwpPreview: z.literal(true).optional(),
-    /** a Linux server's Windows desktop app in Settings > Apps (server/src/system/windows-app.ts): 'feed' = the server
+    /** a Linux server's Windows desktop app in Settings > Get the apps (server/src/system/windows-app.ts): 'feed' = the server
      * (self-installed or a hosted tenant) takes it from the signed release feed by itself after it starts or updates,
      * 'folder' = a self-installed server without a feed (the owner copies the release's files in). Absent: an office Mac
      * (teamax desktop add), dev, a hosted tenant without a feed, or an older server. */

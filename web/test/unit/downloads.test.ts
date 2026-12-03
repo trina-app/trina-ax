@@ -17,7 +17,7 @@ const bridge = (o: { store?: boolean; platform?: string } = {}) => ({ bridgeVers
 /** a build without store listings or a download page (self-hosted, another edition) */
 const NONE = { page: '', iphone: '', android: '', mac: '', windows: '' }
 type Props = Parameters<typeof ComputerApps>[0]
-/** the Desktop app part of Settings › Apps in a web browser on `here`, or in a (store) desktop app */
+/** the Desktop app part of Settings › Get the apps in a web browser on `here`, or in a (store) desktop app */
 const computer = (o: Partial<Omit<Props, 'client'>> & { here?: AppClient['here']; kind?: AppClient['kind']; store?: boolean } = {}) => {
   const { here = 'mac', kind = o.store ? 'desktop' : 'web', store = false, ...rest } = o
   return renderToStaticMarkup(createElement(ComputerApps, { links: NONE, downloads: 'none', owner: false, ...rest, client: { kind, here, store } }))
@@ -33,7 +33,7 @@ describe('desktop downloads', () => {
     expect(parseDownloads(null)).toEqual([])
     expect(parseDownloads({ items: 'x' })).toEqual([])
   })
-  test("Settings > Apps on a Mac with only the Windows app (no store listing): the Mac row says so, Windows is its own row", () => {
+  test("Settings > Get the apps on a Mac with only the Windows app (no store listing): the Mac row says so, Windows is its own row", () => {
     const l = currentLocale()
     const browserTab = computer({ downloads: [win], installHere: true })
     expect(browserTab).toContain(translate(l, 'apps.noMacApp'))
@@ -107,7 +107,7 @@ describe('desktop downloads', () => {
     expect(offeredDownloads([win], true)).toEqual([])
     expect(offeredDownloads([win, mac], false)).toEqual([win, mac])
   })
-  test('Settings > Apps in a store build: its row is "This app" with the App Store line (no installer, steps, empty state or skeleton)', () => {
+  test('Settings > Get the apps in a store build: its row is "This app" with the App Store line (no installer, steps, empty state or skeleton)', () => {
     const l = currentLocale()
     const states: Props['downloads'][] = [null, 'none', [win, mac]]
     for (const downloads of states) for (const owner of [true, false]) {

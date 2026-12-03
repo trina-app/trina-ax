@@ -30,8 +30,8 @@ import { platform } from '../lib/pwa'
 import { copyInTap } from '../lib/copy-in-tap'
 import { APP_LINKS } from '@mycel/shared/app-links'
 import { SourceCodeLink } from '../components/SourceCodeLink'
-import QrCode from '../components/QrCode'
-import { RecoveryCodes } from '../components/RecoveryCodes'
+import { RecoveryCodes, useShownRecoveryCodes } from '../components/RecoveryCodes'
+import { MfaCodeForm } from '../components/MfaCodeForm'
 import { Button, buttonClass, Field, IconButton, inputCls, TextAction } from '../components/ui'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { isSignInPath } from '@mycel/shared/team-link'
@@ -152,7 +152,8 @@ export function AuthFrame({ title, children, sub, switcher = true }: { title: st
         </p>
         <div className="rounded-2xl border border-line bg-surface p-6 shadow-[var(--c-shadow)] max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
           <h1 className={clsx('text-title font-semibold', sub ? 'mb-1' : 'mb-4')}>{title}</h1>
-          {sub && <div className="mb-4 text-sm text-balance text-muted">{sub}</div>}
+          {/* the card's full width (audit 12-02 #82: balanced lines left the recovery-codes text narrower than its codes) */}
+          {sub && <div className="mb-4 text-sm text-pretty text-muted">{sub}</div>}
           {children}
         </div>
         <DesktopTeamLine />
@@ -163,10 +164,11 @@ export function AuthFrame({ title, children, sub, switcher = true }: { title: st
   )
 }
 
-/** Under the sign-in title, in the phone app only: which team this is, by its address (audit 12-02 #44: only the app's
- * small grey footer said it). The address, not the team's name: the server tells an anonymous visitor no name (GET
- * /api/setup teamName, security review round 4), and the address is what the person typed or tapped to get here. */
-function PhoneTeamLine({ host }: { host: string }) {
+/** Under the sign-in title, in the phone app and a browser: which team this is, by its address (audit 12-02 #44: only
+ * the app's small grey footer said it; re-QA 12-03: a phone browser said nothing). The address, not the team's name:
+ * the server tells an anonymous visitor no name (GET /api/setup teamName, security review round 4), and the address is
+ * what the person typed or tapped to get here. The desktop app says it under the card (DesktopTeamLine) or in its strip. */
+function TeamHostLine({ host }: { host: string }) {
   const t = useT()
   return <span data-testid="login-team-host"><span className="sr-only">{t('system.address')}: </span><bdi className="font-medium text-ink">{host}</bdi></span>
 }
@@ -596,7 +598,7 @@ export function Login() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const reveal = usePasswordReveal()
-  const phoneHost = mobileApp() && typeof window !== 'undefined' ? window.location.host || null : null
+  const hostLine = !desktop() && typeof window !== 'undefined' ? window.location.host || null : null
   const { busy, error, run } = useSubmit()
   const { errorOf, check } = useFieldChecks({ username: requiredCheck(username), password: password ? null : 'auth.required' })
   const reason = status.kind === 'signed-out' ? status.reason : undefined
@@ -642,7 +644,7 @@ export function Login() {
     )
   }
   return (
-    <AuthFrame title={removedTeam ? t(left ? 'auth.guestLeftTitle' : 'auth.guestRemovedTitle', { team: removedTeam }) : t('auth.signIn')} sub={removedTeam ? <span data-testid="login-removed" data-left={left || undefined}>{t(left ? 'auth.guestLeft' : 'auth.guestRemoved')}</span> : line ? t(line) : phoneHost ? <PhoneTeamLine host={phoneHost} /> : undefined}>
+    <AuthFrame title={removedTeam ? t(left ? 'auth.guestLeftTitle' : 'auth.guestRemovedTitle', { team: removedTeam }) : t('auth.signIn')} sub={removedTeam ? <span data-testid="login-removed" data-left={left || undefined}>{t(left ? 'auth.guestLeft' : 'auth.guestRemoved')}</span> : line ? t(line) : hostLine ? <TeamHostLine host={hostLine} /> : undefined}>
       <form onSubmit={submit} noValidate className="space-y-4">
         {googleResult && !error && (
           <p role="alert" className="text-sm text-danger" data-testid="login-google-result">
@@ -1618,65 +1620,29 @@ export function ForcedPassword() {
 }
 
 /**
- * An owner's or admin's sign-in before its second factor (server/src/auth/mfa.ts, CASA 3.3.1): the first time, add an
- * authenticator app (a QR code and the key to type, then a code from it, then the ten recovery codes shown once);
- * after that, the code from the app (or one recovery code) at every sign-in, except on a device trusted for 30 days
- * ("Trust this device", server/src/auth/mfa.ts). Until then the server answers no admin or
- * owner endpoint, so the app shows nothing else.
+ * A sign-in before its second factor (server/src/auth/mfa.ts): a person who set up an authenticator app, or an owner or
+ * admin where the team, Google data or the server asks every one of them. Not set up yet: add one (a QR code and the
+ * key to type, then a code from it, then the ten recovery codes shown once, App.tsx RecoveryCodesStep); after that, the
+ * code from the app (or one recovery code), except on a device trusted for 30 days ("Trust this device"). Until then
+ * the server answers nothing else, so the app shows nothing else.
  */
 export function MfaGate() {
   const t = useT()
-  const locale = useLocale()
   const me = useMe()
   const load = useSession((s) => s.load)
   const signedOut = useSession((s) => s.signedOut)
   const navigate = useNavigate()
   const next = safeNext(useLocation().search)
   const enrolled = !!me?.session.mfa?.enrolled
-  const [enrolment, setEnrolment] = useState<{ secret: string; otpauthUrl: string } | null>(null)
-  const [recovery, setRecovery] = useState<string[] | null>(null)
-  const [code, setCode] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   // "Trust this device for 30 days" (server/src/auth/mfa.ts): ticked in the phone and desktop apps (one person's own
   // device), not in a browser (maybe a shared computer). Only an authenticator code trusts it, never a recovery code.
-  const [trust, setTrust] = useState(() => clientKind() !== 'web')
-
+  const [trust] = useState(() => clientKind() !== 'web')
   const broken = !!me?.session.mfa?.broken
-  // a sign-in at its code step older than a few minutes cannot add an authenticator without proving it is the person
-  // again (server/src/routes/auth.ts startMfaEnrolment): a new sign-in is that proof, for accounts with or without a
-  // password
+  // a sign-in at its code step whose password (or Google) check is older than a few minutes cannot add an
+  // authenticator without proving it is the person again (server/src/routes/auth.ts startMfaEnrolment): a new sign-in
+  // is that proof, for accounts with or without a password
   const [signInAgain, setSignInAgain] = useState(false)
-  useEffect(() => {
-    if (enrolled || enrolment || broken || signInAgain) return
-    api.call(API.startMfaEnrolment, { body: {} }).then(setEnrolment).catch((e: unknown) => {
-      if (isApiError(e, 'forbidden') && e.body.params?.reason === 'reauth_required') setSignInAgain(true)
-      else setError(errorText(e, locale, t('error.network')))
-    })
-  }, [enrolled, enrolment, broken, signInAgain, locale, t])
 
-  const finish = async () => {
-    await load()
-    navigate(next ?? signedInHome(), { replace: true })
-  }
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setError(null)
-    try {
-      if (enrolled) {
-        await api.call(API.verifyMfa, { body: { code, trustDevice: trust } })
-        await finish()
-      } else {
-        const r = await api.call(API.confirmMfaEnrolment, { body: { code, trustDevice: trust } })
-        setRecovery(r.recoveryCodes)
-      }
-    } catch (err) {
-      setError(errorText(err, locale, t('error.network')))
-    } finally {
-      setBusy(false)
-    }
-  }
   const otherAccount = async () => {
     await api.call(API.logout).catch(() => {})
     clearLocalData()
@@ -1703,40 +1669,49 @@ export function MfaGate() {
       </AuthFrame>
     )
   }
-  if (recovery) {
-    return (
-      <AuthFrame title={t('mfa.recoveryTitle')} sub={t('mfa.recoverySub')}>
-        <RecoveryCodes codes={recovery} onDone={() => void finish()} />
-      </AuthFrame>
-    )
-  }
   return (
-    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t('mfa.enrolSub')}>
-      <form onSubmit={(e) => void submit(e)} className="space-y-4" data-testid="mfa-gate">
-        {!enrolled && enrolment && (
-          <div className="flex flex-col items-center gap-2">
-            <QrCode text={enrolment.otpauthUrl} label={t('mfa.qrLabel')} />
-            <p className="text-xs text-muted">{t('mfa.keyLine')}</p>
-            <code className="select-all break-all rounded bg-canvas px-2 py-1 text-center font-mono text-xs" data-testid="mfa-secret">{enrolment.secret.replace(/(.{4})/g, '$1 ').trim()}</code>
-          </div>
-        )}
-        <Field label={t(enrolled ? 'mfa.codeOrRecovery' : 'mfa.code')}>
-          <input className={inputCls} name="code" inputMode={enrolled ? 'text' : 'numeric'} autoComplete="one-time-code" autoCapitalize="none" value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
-        </Field>
-        <label className="flex items-start gap-2 text-sm" data-testid="mfa-trust">
-          <input type="checkbox" className="mt-0.5" checked={trust} onChange={(e) => setTrust(e.target.checked)} data-testid="mfa-trust-check" />
-          <span className="min-w-0"><span className="block text-ink">{t('mfa.trustDevice')}</span><span className="block text-xs text-muted">{t('mfa.trustDeviceHint')}</span></span>
-        </label>
-        <SubmitBar>
-          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-          <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="mfa-submit">
-            {t('mfa.continue')}
-          </Button>
-        </SubmitBar>
-      </form>
+    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t(me?.session.mfaPolicy === 'google' ? 'mfa.enrolSubGoogle' : 'mfa.enrolSub')}>
+      <MfaCodeForm
+        enrol={!enrolled}
+        onReauthNeeded={() => setSignInAgain(true)}
+        trustDefault={trust}
+        submitBar={(c) => <SubmitBar>{c}</SubmitBar>}
+        onDone={async (codes) => {
+          // the codes first, above the routes: this sign-in is verified now, so the next read of the account ends the
+          // code step (App.tsx)
+          if (codes && me) return useShownRecoveryCodes.getState().show(codes, next, me.user.id)
+          await load()
+          navigate(next ?? signedInHome(), { replace: true })
+        }}
+      />
       <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="mfa-other-account">
         {t('auth.otherAccount')}
       </button>
+    </AuthFrame>
+  )
+}
+
+/** The ten recovery codes just made at the code step (components/RecoveryCodes.tsx useShownRecoveryCodes), whatever
+ * the account's state or the address meanwhile (a language pick reads the account again): "I saved them" goes on to
+ * where the person was heading. */
+export function RecoveryCodesStep() {
+  const t = useT()
+  const codes = useShownRecoveryCodes((s) => s.codes)
+  const next = useShownRecoveryCodes((s) => s.next)
+  const load = useSession((s) => s.load)
+  const navigate = useNavigate()
+  if (!codes) return null
+  return (
+    <AuthFrame title={t('mfa.recoveryTitle')} sub={t('mfa.recoverySub')}>
+      <RecoveryCodes
+        codes={codes}
+        onDone={async () => {
+          // the account read again first (the code step is over), then away from the codes
+          await load()
+          useShownRecoveryCodes.getState().clear()
+          navigate(next ?? signedInHome(), { replace: true })
+        }}
+      />
     </AuthFrame>
   )
 }

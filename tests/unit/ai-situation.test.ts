@@ -157,7 +157,7 @@ describe('the block per state', () => {
   test('a free-roam demo: no fenced or hidden page named, for every role, app and locale; a normal install unchanged', () => {
     const plan = { name: 'Trial', people: 5, guests: 10 }
     const fencedEn = ['Settings › Usage', 'Delete account', 'AI providers', 'Settings › Connectors', 'card in this chat', 'Settings › Security',
-      'Settings › Apps', 'Settings › AI apps', 'Admin ›', 'Transfer ownership', 'Team plan', 'They can open Admin', 'Admin is in that list', 'Connected folders']
+      'Settings › Get the apps', 'Settings › AI apps', 'Admin ›', 'Transfer ownership', 'Team plan', 'They can open Admin', 'Admin is in that list', 'Connected folders']
     for (const L of LOCALES) {
       for (const role of ['owner', 'admin', 'member'] as const) {
         for (const app of ['web', 'mobile', 'desktop', 'desktop-browser'] as const) {

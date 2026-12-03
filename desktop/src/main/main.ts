@@ -78,6 +78,7 @@ import { deviceInfo } from './device-info'
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
 import { LocalAppsHost } from './local-apps'
 import { DictationHost } from './dictation'
+import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
 import { ChromeProfilesHost } from './chrome-profiles'
 import { LocalEngines } from './local-engines'
 import { findTermHelper, TerminalHost } from './terminal'
@@ -410,10 +411,20 @@ const codeReturn = new CodeReturn({
 })
 /** apps on this computer as connectors (main/local-apps.ts): made when the app is ready (its user data folder) */
 let localApps: LocalAppsHost | undefined
-// voice input transcribed on this Mac (main/dictation.ts): the page that started the recording gets its words
+// voice input transcribed on this computer (main/dictation.ts): the page that started the recording gets its words.
+// The Windows app: whisper.cpp's worker beside the program and its model in the user's local app data
+// (main/whisper-dictation.ts), used only where the team server may not hear the sound (the bridge's scope)
 let dictationPage: WebContents | null = null
+const whisperWorker = process.mas ? null : whisperWorkerPath()
 const dictation = new DictationHost({
   send: (ev) => { if (dictationPage && !dictationPage.isDestroyed()) dictationPage.send('bridge:dictation-event', ev) },
+  ...(whisperWorker
+    ? {
+        helper: () => (existsSync(whisperWorker) ? whisperWorker : null),
+        spawn: whisperSpawn({ worker: whisperWorker, modelDir: whisperModelDir(process.env, app.getPath('appData'), dataDirName(PRODUCT.desktopDataDir, app.isPackaged)), fetch: (url, init) => net.fetch(url, init) }),
+        ...WHISPER_HOST_LIMITS,
+      }
+    : {}),
 })
 // the side panel's local engines (main/local-engines.ts): the person's own Claude Code and Codex, over the same socket
 // or named pipe, on a Mac, Windows and Linux alike (docs/decisions/20261203-local-engines-winlinux.md)
@@ -629,7 +640,7 @@ function registerIpc() {
   ipcMain.on('ui:pane-resize-key', (e, key: unknown, shift: unknown) => fromChrome(e) && typeof key === 'string' && win!.paneKey(key.slice(0, 20), shift === true))
   ipcMain.handle('ui:pane-sites', (e) => (fromChrome(e) ? (win!.pane?.siteSettings() ?? { always: [], privateAlways: [], siteAccess: 'ask', teamAllowsAll: true }) : null))
   // the person's own setting, in the desktop's own screen (the pane toolbar). The team page has its own narrow channels
-  // below (Settings > Browser), where "all" needs the person's click on the app's own dialog. Either way the team's
+  // below (Settings > AI browser), where "all" needs the person's click on the app's own dialog. Either way the team's
   // policy is checked here: "all" is refused while the team does not allow it (pane.setSiteAccess).
   ipcMain.on('ui:pane-site-access', (e, v: unknown) => fromChrome(e) && win!.pane?.setSiteAccess(asSiteAccess(v)))
   ipcMain.on('ui:pane-site-remove', (e, host: string) => fromChrome(e) && win!.pane?.revokeSite(String(host)))
@@ -638,7 +649,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SHARED : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SHARED : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -837,7 +848,7 @@ function registerIpc() {
   // "Choose a folder…" (MAN-057): any folder the person picks in the system's folder window, after a look (no path from the page)
   ipcMain.handle('bridge:work-files-pick-folder', (e) => (fromApp(e) && e.senderFrame ? win!.workFiles.pickFolder(e.senderFrame.origin) : { state: 'unavailable' }))
 
-  // Settings > Browser on the team page (shared/src/desktop-bridge.ts DesktopBrowserSettings): read the setting, go
+  // Settings > AI browser on the team page (shared/src/desktop-bridge.ts DesktopBrowserSettings): read the setting, go
   // back to asking, remove one always-allowed site, clear them all. Nothing here makes the browser more open: "all" is
   // only a request, committed by the person's click on the app's own dialog (AppWindow.requestAllowAll).
   // a connector sign-in's return address: only for the team page's top frame at the team's own address (not its pinned

@@ -252,10 +252,31 @@ export function ensureOwnCard(ctx: AppContext, userId: string, now = Date.now())
   } catch (e) { ctx.log.warn('the late personal card was not made', { err: e }) }
 }
 
-/** Hide, show again (while its days last), "asked", or "tools" (every tool the row offers is the team's: nothing left
- * to connect): the caller's own row only; a person without one has nothing to change. */
-export function updateWelcome(ctx: AppContext, userId: string, b: { hide?: true; show?: true; asked?: true; tools?: true }): MemberWelcomeResponse {
+/**
+ * "Show the welcome tour again" (Settings › Profile, and /welcome for anyone but an owner): the caller's card comes
+ * back on Home for its days from now, whatever happened to it before (hidden, finished, outlived, never made). The rows
+ * keep what is done (they are read from the person's data). It holds no connection template notices (`apps_seen_at` is
+ * set, as a late card's): those were offered already or are offered as usual. An owner gets the owner's card (`setup`).
+ * A guest has no card. A row "Add directly" made and never announced stays unannounced: only its days move.
+ */
+export function welcomeAgain(ctx: AppContext, userId: string, now = Date.now()): void {
+  const db = ctx.db
+  const u = db.query("SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role, status, deleted_at FROM users WHERE id = ?").get(userId) as { role: string; status: string; deleted_at: string | null } | null
+  if (!u || u.role === 'guest' || u.status !== 'active' || u.deleted_at) return
+  const at = new Date(now).toISOString()
+  const owner = u.role === 'owner' ? 1 : 0
+  db.query(`INSERT INTO member_welcome (user_id, invited_by, via, joined_at, setup, apps_seen_at) VALUES (?, NULL, 'invite', ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET joined_at = excluded.joined_at, hidden_at = NULL, done_at = NULL,
+      apps_seen_at = COALESCE(member_welcome.apps_seen_at, excluded.apps_seen_at), setup = MAX(member_welcome.setup, excluded.setup)`)
+    .run(userId, at, owner, at)
+}
+
+/** Hide, show again (while its days last), again (any time: welcomeAgain), "asked", or "tools" (every tool the row
+ * offers is the team's: nothing left to connect): the caller's own row only; a person without one has nothing to
+ * change, except with again. */
+export function updateWelcome(ctx: AppContext, userId: string, b: { hide?: true; show?: true; again?: true; asked?: true; tools?: true }): MemberWelcomeResponse {
   const at = new Date().toISOString()
+  if (b.again && !b.hide) welcomeAgain(ctx, userId)
   if (b.tools) ctx.db.query('UPDATE member_welcome SET tools_at = COALESCE(tools_at, ?) WHERE user_id = ?').run(at, userId)
   if (b.hide) ctx.db.query('UPDATE member_welcome SET hidden_at = COALESCE(hidden_at, ?) WHERE user_id = ?').run(at, userId)
   else if (b.show) ctx.db.query('UPDATE member_welcome SET hidden_at = NULL WHERE user_id = ? AND done_at IS NULL').run(userId)

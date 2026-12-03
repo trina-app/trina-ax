@@ -12,7 +12,7 @@
 // installs it when the app quits, when idle (idleRestart) or with the menu item. A start while ShipIt is still
 // installing steps aside (./update-launch.ts). An app that runs from the dmg or a translocated download cannot be
 // updated: one line offers "Move to Applications". A team server without latest-mac.yml (older than 0.5.5):
-// the old notice once per new version found in /downloads/index.json, with a button that opens Settings > Apps.
+// the old notice once per new version found in /downloads/index.json, with a button that opens Settings > Get the apps.
 // Linux AppImage (APPIMAGE set): the same as Windows, electron-updater's AppImage updater on
 // <team>/downloads/latest-linux.yml (latest-linux-arm64.yml on arm64) and the AppImage it names, checked against the
 // signed release (its `linux` entry for this processor); it replaces the AppImage when the app quits. Linux .deb: no
@@ -39,7 +39,7 @@ export interface UpdaterHost {
   team(): { id: string; origin: string } | null
   window(): BaseWindow | null
   locale(): UiLocale
-  /** show Settings > Apps of the open team */
+  /** show Settings > Get the apps of the open team */
   openApps(): void
   /** the menu shows "update ready — restart" */
   changed(): void
@@ -408,7 +408,7 @@ export class DesktopUpdater {
     this.noticed.add(version)
     const L = this.host.locale()
     const r = await this.ask({ message: t(L, 'update.failed.message', { app: PRODUCT.displayName, version }), buttons: [t(L, 'update.failed.download'), t(L, 'update.later')] })
-    // an edition without its own download page: the team's Settings › Apps
+    // an edition without its own download page: the team's Settings › Get the apps
     if (r === 0) { if (APP_DOWNLOADS.page) void shell.openExternal(APP_DOWNLOADS.page); else this.host.openApps() }
   }
 
@@ -435,7 +435,7 @@ export class DesktopUpdater {
   }
 
   /** Linux .deb: the team's signed release names a newer Linux app: one line once per version, with the download page
-   * (an edition without one: the team's Settings › Apps) */
+   * (an edition without one: the team's Settings › Get the apps) */
   private async checkLinux(team: { id: string; origin: string }, again = false): Promise<boolean> {
     const base = feedUrlFor(team.origin)
     if (!base) return false
@@ -495,7 +495,7 @@ export class DesktopUpdater {
       type: 'info' as const,
       title: t(L, 'update.mac.title'),
       message: t(L, 'update.mac.message', { version: n.version, current: app.getVersion() }),
-      // with a Mac App Store listing the team server's .dmg is no longer offered: Settings > Apps shows the App Store
+      // with a Mac App Store listing the team server's .dmg is no longer offered: Settings > Get the apps shows the App Store
       detail: t(L, APP_DOWNLOADS.mac ? 'update.mac.detailStore' : 'update.mac.detail'),
       buttons: [t(L, 'update.mac.download'), t(L, 'update.mac.later')],
       defaultId: 0,

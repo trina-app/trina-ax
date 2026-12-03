@@ -335,7 +335,7 @@ describe('move_files', () => {
     expect(tool.isError).toBe(true)
     expect(has('groups/gs-sales/skills/offer.md')).toBe(true)
     // the same move by a person (no turn): allowed, as before
-    componentC(A.ctx).files.move('carol', 'groups/gs-sales', 'shared/archive/gs-sales', 'fail')
+    componentC(A.ctx).files.move('carol', 'groups/gs-sales', 'shared/archive/gs-sales', 'fail', { confirm: true })
     expect(has('shared/archive/gs-sales/skills/offer.md')).toBe(true)
   })
 

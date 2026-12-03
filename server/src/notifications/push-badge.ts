@@ -41,12 +41,13 @@ function markedChats(ctx: AppContext, userId: string): (MarkedChat & { id: strin
     const runState = rt.runState(r.id)
     if (!isSharedRow(r)) {
       const answers = severalAuthors(ctx.db, r.id) ? rt.store.answerState(r, r.user_id) : rt.store.answerState(r)
-      return { id: r.id, runState, ...(rt.waitsForPerson(r.id) ? { waiting: true as const } : {}), ...answers }
+      const waiting = rt.waitsForPerson(r.id)
+      return { id: r.id, runState, ...(waiting ? { waiting: true as const } : {}), ...(waiting && rt.askSeen(r, userId) ? { askSeen: true as const } : {}), ...answers }
     }
     const waiting = rt.waitsForPerson(r.id, userId)
     // a chat shared with people or a project's shared chat: my unread messages there, as its row shows them (chat/shared.ts chatView)
     const unread = isConversationRow(r) ? unreadOf(ctx.db, userId, r.id).n : 0
-    return { id: r.id, runState, ...(waiting ? { waiting: true as const } : {}), ...(r.user_id === userId ? rt.store.answerState(r, userId) : {}), ...(unread ? { unseen: true as const, unreadCount: unread } : {}) }
+    return { id: r.id, runState, ...(waiting ? { waiting: true as const } : {}), ...(waiting && rt.askSeen(r, userId) ? { askSeen: true as const } : {}), ...(r.user_id === userId ? rt.store.answerState(r, userId) : {}), ...(unread ? { unseen: true as const, unreadCount: unread } : {}) }
   })
 }
 

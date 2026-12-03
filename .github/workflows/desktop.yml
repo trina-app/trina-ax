@@ -28,6 +28,7 @@ on:
       - "tests/fixtures/hwp/**"
       - "scripts/ci/dmg-check.ts"
       - "scripts/ci/windows-install-check.ps1"
+      - "scripts/ci/windows-toolchain.ps1"
       - "scripts/ci/linux-install-check.sh"
       - "scripts/ci/appimage-runtime-check.sh"
       - "package.json"
@@ -208,6 +209,11 @@ jobs:
           key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
           restore-keys: electron-builder-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
+      # voice input's worker (desktop/native/whisper/build.sh win, run by dist:win, which fails without it): CMake and
+      # llvm-mingw pinned to exact versions, each zip's sha256 checked (scripts/ci/windows-toolchain.ps1)
+      - name: C/C++ toolchain for the voice input worker (pinned, sha256 checked)
+        shell: pwsh
+        run: ./scripts/ci/windows-toolchain.ps1
       - name: Two unsigned installers of this commit (an old and a new version)
         run: |
           base=$(bun -e 'console.log(require("./desktop/package.json").version)')
