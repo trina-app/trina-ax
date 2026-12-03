@@ -663,6 +663,8 @@ export class TerminalHost {
     const decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
     let rule: string | undefined
     let added: TermRule[] | undefined
+    /** the person's click on the bar: Run, or Always allow (with the rules it kept) */
+    let approved: { always: string[] } | undefined
     if (decision.kind === 'allow') {
       rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
     } else {
@@ -674,6 +676,7 @@ export class TerminalHost {
       if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled')
       if (said !== 'ran') return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false, 'declined')
       if (ask.always) added = this.addRules(team, me, offer, folder)
+      approved = { always: ask.always ? offer : [] }
     }
     // a run the read-only set let through with no click: the repository's hooks and signature programs stay off (a
     // clicked or Always-allowed run keeps the person's hooks, as in Claude Code; re-audit 2026-12-03 P2-2)
@@ -698,7 +701,11 @@ export class TerminalHost {
     const all = tab.tail.text()
     const seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
     const where = `new tab ${tab.id} (in ${shortFolder(folder, homedir())})`
-    const by = rule ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`) : ''
+    // how it came to run, said plainly (a clicked run read as "no question" to the AI: Windows run of 2026-12-03)
+    const by = rule
+      ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`)
+      : approved?.always.length ? ` The user approved it and allowed it for good (${approved.always.join(' | ')}).`
+      : approved ? ' The user approved it (this time only).' : ''
     const lead = seen
       ? `Started in ${where}.${by} It keeps running: read it later with terminal_read, stop it with terminal_stop.`
       : `Typed into ${where}, but the shell did not show the line back, so it may not have run.${by} Check with terminal_read before telling the user it ran.`
