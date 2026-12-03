@@ -7,6 +7,6 @@ add_subdirectory(${WHISPER_SRC} whisper EXCLUDE_FROM_ALL)
 add_executable(mycel-whisper main.cpp)
 target_link_libraries(mycel-whisper PRIVATE whisper)
 if (MINGW)
-  # one file: no libstdc++/libgcc/winpthread DLLs beside it
-  target_link_options(mycel-whisper PRIVATE -static -static-libgcc -static-libstdc++)
+  # one file: no libstdc++/libgcc/winpthread DLLs beside it; stripped
+  target_link_options(mycel-whisper PRIVATE -static -static-libgcc -static-libstdc++ -s)
 endif()

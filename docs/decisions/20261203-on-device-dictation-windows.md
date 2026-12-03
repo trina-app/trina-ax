@@ -46,11 +46,13 @@ Plan: [docs/AGENTS/plan/20261203-0752-on-device-dictation-windows.md](../AGENTS/
 - **packages.json:** no new entry. The program is built from the whisper.cpp source already pinned in
   `scripts/linux/downloads.ts` (one pin for the server and the app); the model is data pinned in code, like the
   server's models in `server/src/jobs/transcribe.ts`.
-- **Measured** (2026-12-03, the Windows QA PC: i5-1135G7, 4 cores, 8 GB; the cross-built worker, 4 threads; macOS
-  `say` speech): 9.4 s of Korean in 1.35-1.44 s, 8.7 s of English in 1.2-1.4 s, both word for word. Through the app's
-  code (this Mac, the PC's worker over ssh, fed in real time): first guess about 3 s after the start, guesses every
-  1.2-1.5 s, every word final 0.5 s (ko) and 1.4 s (en) after Stop; 3 s of silence sent nothing. The model opened from
-  a folder named in Korean. No file was written next to the worker or the model.
+- **Measured** (2026-12-03, the Windows QA PC: i5-1135G7, 4 cores, 8 GB; the worker cross-built with MinGW-w64 GCC
+  and with llvm-mingw, 4 threads, 3.4 MB, only Windows system DLLs imported; macOS `say` speech): 9.4 s of Korean in
+  1.34-1.44 s, 8.7 s of English in 1.2-1.4 s, both word for word. Through the app's code (this Mac, the PC's worker
+  over ssh, fed in real time, two runs): guesses every 1.2-1.6 s while talking, every word final 0.5-0.9 s (ko) and
+  1.4-1.8 s (en) after Stop; 3 s of silence sent nothing. The model (downloaded by the app's install code from the
+  pinned URL: 264 MB in 13 s, sha256 matched) opened from a folder named in Korean. No file was written next to the
+  worker or the model, and no worker process was left.
 - **Left out:** GPU builds; Windows on Arm (the app is x64 only); processors without AVX2 (the team server, or the
   refusal in a confidential chat, as on an Intel Mac); the Linux app (the same worker builds there; packaging and a
   real test are a follow-up); a copy of the model on our own update feed for networks that block Hugging Face; removing
