@@ -5060,6 +5060,7 @@ export const es: Record<MessageKey, string> = {
   "search.inInstruction": "En la instrucción: {text}",
   "search.messages": "Mensajes",
   "search.moreMessages": "Más mensajes",
+  "search.moreHistory": "Ver {n} en el historial",
   "search.messagesFailed": "No se pudieron buscar los mensajes.",
   "search.messagesNear": "Coincidencias cercanas",
   "search.fromWho": "de {name}",

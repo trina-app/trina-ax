@@ -5104,6 +5104,7 @@ export const ko = {
   "search.inInstruction": "지시 내용: {text}",
   "search.messages": "대화 메시지",
   "search.moreMessages": "메시지 더 보기",
+  "search.moreHistory": "기록에서 {n}개 보기",
   "search.messagesFailed": "대화 메시지를 검색하지 못했어요.",
   "search.messagesNear": "비슷한 메시지",
   "search.fromWho": "보낸 사람 {name}",

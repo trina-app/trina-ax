@@ -203,6 +203,8 @@ export function wordSpans(text: string, words: readonly string[]): [number, numb
 
 /** Room messages on the 전체 tab before 메시지 더 보기, and how many more each press shows */
 export const MESSAGES_FEW = 5
+/** History rows the All tab shows before its "show all" row */
+export const HISTORY_FEW = 5
 const MESSAGES_PAGE = 20
 /** Where a room message found opens: its room at it, or a reply's thread at it (pages/Room.tsx ?m=). */
 export const hitHref = (h: Pick<RoomSearchHit, 'id' | 'roomId' | 'threadRootId'>) =>
@@ -640,6 +642,8 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const filesRow = (): Row => ({ key: 'files', kind: 'file', icon: FileSearch, title: t('search.inFiles', { q: q.trim() }), href: `/files?q=${encodeURIComponent(q.trim())}` })
   const messageRow = (h: RoomSearchHit): Row => ({ key: `message:${h.id}`, kind: 'message', icon: MessageSquare, title: h.snippet, href: hitHref(h), hit: { hit: h, room: hitsNow?.rooms.get(h.roomId) } })
   const moreMessagesRow = (): Row => ({ key: 'messages:more', kind: 'message', icon: ChevronDown, title: t('search.moreMessages'), href: '', run: moreHits })
+  /** "Show all N in History": the History tab with the same text (the server's page holds up to 30) */
+  const moreHistoryRow = (n: number): Row => ({ key: 'chats:more', kind: 'chat', icon: ChevronDown, title: t('search.moreHistory', { n: n >= 30 ? '30+' : String(n) }), href: '', run: () => setTab('chats') })
   // a room (a DM: its person) opens; a person with no DM opens the new-DM list with them ticked (nothing is made until
   // they press its button: a DM made from here would show at once in the other person's list)
   const roomRow = (room: Room, name: string): Row => ({ key: `room:${room.id}`, kind: 'room', icon: MessageSquare, title: name, href: `/rooms/${room.id}`, match: true, face: { room } })
@@ -794,7 +798,12 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
     // opened from Chats (a room or the list): the team's messages before my AI history (audit 12-02 #43; rooms matter
     // more there); elsewhere the AI history first, as before
     if (tab === 'all' && fromRooms) pushMessages()
-    if (tab === 'all' || tab === 'chats') push('chats', typeLabel('chats'), titleFirst(foundNow ?? [], words).slice(0, tab === 'all' ? 5 : 30).map(historyRow))
+    // All shows the first few; the rest are one row away in the History tab (re-QA 12-03 #59: 5 of 15 chats and no way on)
+    if (tab === 'all' || tab === 'chats') {
+      const history = titleFirst(foundNow ?? [], words)
+      const shown = history.slice(0, tab === 'all' ? HISTORY_FEW : 30).map(historyRow)
+      push('chats', typeLabel('chats'), tab === 'all' && history.length > HISTORY_FEW ? [...shown, moreHistoryRow(history.length)] : shown)
+    }
     if (tab === 'all' && !fromRooms) pushMessages()
     if (tab === 'all' || tab === 'projects') push('projects', typeLabel('projects'), allProjects.filter((p) => has(query, p.name, p.folderPath)).slice(0, few).map(projectRow))
     if (!guest && (tab === 'all' || tab === 'skills')) push('skills', typeLabel('skills'), allSkills.filter((s) => has(query, s.name, s.title, s.description)).slice(0, few).map(skillRow))

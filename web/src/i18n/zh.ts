@@ -5047,6 +5047,7 @@ export const zh: Record<MessageKey, string> = {
   "search.inInstruction": "在指令中：{text}",
   "search.messages": "消息",
   "search.moreMessages": "更多消息",
+  "search.moreHistory": "在历史记录中查看 {n} 个",
   "search.messagesFailed": "无法搜索消息。",
   "search.messagesNear": "相近的结果",
   "search.fromWho": "来自 {name}",
