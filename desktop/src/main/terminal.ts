@@ -12,7 +12,8 @@ import { debug } from './debug'
 import { aiSealScript, aiShellKind, aiShellStart, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH, TerminalFileReceived, type BrowserResult, type TerminalOutcome } from '@mycel/shared/api/browser'
-import { asTerminalData, checkCommand, lastLines } from '../common/terminal-guard'
+import { asTerminalData, checkCommand } from '../common/terminal-guard'
+import { TermScreen } from './term-screen'
 import { decide, folderName, gitSeal, gitSealedBase, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
 
 interface Tab {
@@ -28,7 +29,10 @@ interface Tab {
   proc: ChildProcessWithoutNullStreams | null
   pid: number | null
   decoder: StringDecoder
+  /** the raw output, for a dock that (re)loads */
   tail: TailText
+  /** the screen as the person sees it: what the AI reads (main/term-screen.ts) */
+  screen: TermScreen
   cols: number
   rows: number
   /** when the tab last printed (the AI's run waits for the prompt and for the output to settle) */
@@ -358,7 +362,7 @@ export class TerminalHost {
       const started = this.aiShell(argv[0] ?? '', env, cwd, id, o.noClick === true)
       if (started) { argv = started.argv; env = started.env; startIn = started.cwd }
     }
-    const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
+    const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), screen: new TermScreen(cols, rows), cols, rows }
     this.tabs.set(id, tab)
     // a tab the AI opens is not put in front of the person's own tab
     if (by === 'person' || !this.active.has(key)) this.active.set(key, id)
@@ -445,6 +449,7 @@ export class TerminalHost {
   private output(tab: Tab, s: string) {
     if (!s) return
     tab.tail.push(s)
+    tab.screen.write(s)
     tab.outputAt = Date.now()
     this.o.send('term:data', { id: tab.id, data: s })
   }
@@ -469,6 +474,7 @@ export class TerminalHost {
     const tab = this.tabs.get(id)
     if (!tab?.proc || (tab.cols === cols && tab.rows === rows)) return
     tab.cols = cols
+    tab.screen.resize(cols, rows)
     tab.rows = rows
     tab.proc.stdin.write(resizeFrame(cols, rows))
   }
@@ -491,6 +497,7 @@ export class TerminalHost {
   }
 
   private end(tab: Tab) {
+    tab.screen.dispose()
     const p = tab.proc
     if (!p) return
     try {
@@ -596,7 +603,7 @@ export class TerminalHost {
     if (c.tool === 'terminal_read') {
       const tab = c.input.tab ? tabs.find((t) => t.id === c.input.tab) : (tabs.find((t) => t.id === this.active.get(key)) ?? tabs.at(-1))
       if (!tab) return c.input.tab ? result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error') : result(list(), true, 'read')
-      return result(`${list()}\n${asTerminalData(view(tab), lastLines(tab.tail.text(), c.input.lines ?? 200))}`, true, 'read', { tab: tab.id, tabBy: tab.by })
+      return result(`${list()}\n${asTerminalData(view(tab), await tab.screen.lines(c.input.lines ?? 200))}`, true, 'read', { tab: tab.id, tabBy: tab.by })
     }
     if (c.tool === 'terminal_stop') {
       const tab = tabs.find((t) => t.id === c.input.tab)
@@ -609,7 +616,7 @@ export class TerminalHost {
       }
       tab.proc?.stdin.write(encodeFrame('d', Buffer.from('\u0003')))
       await settle(tab, 600, 2000)
-      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 20))}`, true, 'interrupted', { tab: tab.id, tabBy: tab.by })
+      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), await tab.screen.lines(20))}`, true, 'interrupted', { tab: tab.id, tabBy: tab.by })
     }
     if (c.tool === 'terminal_files') {
       // copies between the team and the chat's folder: asked every time on the pane's bar, never covered by a rule
@@ -739,7 +746,10 @@ export class TerminalHost {
     await settle(tab, 800, 5000)
     // "started" only when the shell read the line (it shows it back); else say what is known (client review D2)
     let all = tab.tail.text()
-    let seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
+    // the bytes since the line was typed, or the screen as it looks now (a line editor may redraw the line in pieces;
+    // the tab is new, so its screen holds only this run)
+    const echoed = async () => echoedLine(all.length >= mark ? all.slice(mark) : all, command) || echoedLine(await tab.screen.lines(tab.rows), command)
+    let seen = await echoed()
     // a shell that starts slowly (Windows PowerShell's first start after the app opens takes 10 s and more): the line
     // waits in the terminal until the shell reads it, so wait for it to show, then for its first output
     if (!seen) {
@@ -747,12 +757,9 @@ export class TerminalHost {
       while (!seen && tab.exited === null && tab.proc && Date.now() < until) {
         await new Promise((r) => setTimeout(r, 250))
         all = tab.tail.text()
-        seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
+        seen = await echoed()
       }
-      if (seen) {
-        await settle(tab, 800, 5000)
-        all = tab.tail.text()
-      }
+      if (seen) await settle(tab, 800, 5000)
     }
     const where = `new tab ${tab.id} (in ${shortFolder(folder, homedir())})`
     // how it came to run, said plainly (a clicked run read as "no question" to the AI: Windows run of 2026-12-03)
@@ -763,7 +770,7 @@ export class TerminalHost {
     const lead = seen
       ? `Started in ${where}.${by} It keeps running: read it later with terminal_read, stop it with terminal_stop.`
       : `Typed into ${where}, but the shell did not show the line back, so it may not have run.${by} Check with terminal_read before telling the user it ran.`
-    return result(`${lead}\n${asTerminalData(view(tab), lastLines(all, 60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added })
+    return result(`${lead}\n${asTerminalData(view(tab), await tab.screen.lines(60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added })
   }
 
   /** The app quits: every tab ends. The helpers finish ending their processes after the app is gone. */
