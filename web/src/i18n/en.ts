@@ -850,6 +850,7 @@ export const en: Record<MessageKey, string> = {
   'voice.deniedIos': "Microphone access is blocked. On your iPhone, open Settings › {product} and turn on Microphone.",
   'voice.deniedAndroid': "Microphone access is blocked. On your phone, open Settings › Apps › {product} › Permissions and allow Microphone.",
   'voice.deniedMac': "Microphone access is blocked. On your Mac, open System Settings › Privacy & Security › Microphone and turn on {product}.",
+  'voice.deniedWindows': "Microphone access is blocked. On Windows, open Settings › Privacy & security › Microphone and turn on Microphone access and Let desktop apps access your microphone.",
   'voice.macPreparing': "Setting up voice input on this Mac: {percent}%",
   'voice.macGettingReady': "Setting up voice input on this Mac ({percent}%). In this chat your voice will stay on this Mac. Tap the mic again when it's done.",
   'voice.macStopped': "Voice input on this Mac stopped. The words so far are kept.",

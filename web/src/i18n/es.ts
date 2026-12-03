@@ -833,6 +833,7 @@ export const es: Record<MessageKey, string> = {
   'voice.deniedIos': "El acceso al micrófono está bloqueado. En su iPhone, abra Ajustes › {product} y active Micrófono.",
   'voice.deniedAndroid': "El acceso al micrófono está bloqueado. En su teléfono, abra Ajustes › Aplicaciones › {product} › Permisos y permita el acceso al micrófono.",
   'voice.deniedMac': "El acceso al micrófono está bloqueado. En su Mac, abra Ajustes del Sistema › Privacidad y seguridad › Micrófono y active {product}.",
+  'voice.deniedWindows': "El acceso al micrófono está bloqueado. En Windows, abra Configuración › Privacidad y seguridad › Micrófono y active Acceso al micrófono y Permitir que las aplicaciones de escritorio accedan al micrófono.",
   'voice.macPreparing': "Preparando la entrada de voz en este Mac: {percent}%",
   'voice.macGettingReady': "Preparando la entrada de voz en este Mac ({percent}%). En este chat, su voz no sale de este Mac. Cuando termine, toque el micrófono otra vez.",
   'voice.macStopped': "La entrada de voz de este Mac se detuvo. Se conservan las palabras dichas hasta ahora.",

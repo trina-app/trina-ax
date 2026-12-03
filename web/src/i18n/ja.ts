@@ -833,6 +833,7 @@ export const ja: Record<MessageKey, string> = {
   'voice.deniedIos': "マイクへのアクセスがブロックされています。iPhoneの「設定」›「{product}」を開き、マイクをオンにしてください。",
   'voice.deniedAndroid': "マイクへのアクセスがブロックされています。スマートフォンの設定 › アプリ › {product} › 権限でマイクを許可してください。",
   'voice.deniedMac': "マイクへのアクセスがブロックされています。Macの「システム設定」›「プライバシーとセキュリティ」›「マイク」で{product}をオンにしてください。",
+  'voice.deniedWindows': "マイクへのアクセスがブロックされています。Windowsの「設定」›「プライバシーとセキュリティ」›「マイク」で「マイクへのアクセス」と「デスクトップ アプリがマイクにアクセスできるようにする」をオンにしてください。",
   'voice.macPreparing': "このMacで音声入力を準備中: {percent}%",
   'voice.macGettingReady': "このMacで音声入力を準備しています（{percent}%）。このチャットでは音声がこのMacの外に出ません。準備ができたらもう一度マイクを押してください。",
   'voice.macStopped': "このMacの音声入力が止まりました。ここまでの文字はそのまま残ります。",
