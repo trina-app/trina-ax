@@ -62,6 +62,9 @@ export const BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set([
   // launchers), program groups, Excel web queries and symbolic links, Excel/PowerPoint add-ins, data-link files. Not .cab:
   // a cabinet opens as an archive, nothing runs.
   'appcontent-ms', 'bas', 'fxp', 'htc', 'mad', 'maf', 'mag', 'ops', 'osd', 'pcd', 'plg', 'prg', 'vsmacros', 'vsw', 'webpnp', 'ksh', 'csh', 'grp', 'iqy', 'slk', 'xla', 'xlam', 'ppam', 'udl', 'terminal', 'tool', 'desktop',
+  // third review: Office (VSTO) add-in manifests, Citrix connection files, OneNote pages and packages (they carry files
+  // that run when clicked inside them)
+  'vsto', 'vstox', 'ica', 'one', 'onepkg',
 ])
 
 export type UploadKind = 'any' | 'audio'

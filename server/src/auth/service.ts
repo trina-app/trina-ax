@@ -23,7 +23,7 @@ import { myStatusOf } from './status-messages'
 import { hashToken, newToken, verifyPassword } from './passwords'
 import { unlinkAll as unlinkAllChrome } from '../chrome/store'
 import { notePanelSession } from '../chrome/panel'
-import { limitIp, RateLimiter, reauthKey } from './rate-limit'
+import { codeNet, limitIp, RateLimiter, reauthKey } from './rate-limit'
 import { isLoopback } from '../http/tunnel'
 import { guestDetail } from './guests'
 import { USER_COLS_U, getUser, localeChoice, parsePrefs, userRef, type UserRow } from './users'
@@ -52,7 +52,7 @@ export const SESSION_TTL_MS = 30 * 24 * 3600_000
 export const TEMP_SESSION_TTL_MS = 3600_000
 /** a sign-in made at its code step enters its code within this, or it ends (limitHeldSignIns) */
 export const MFA_CODE_DUE_MS = 30 * 60_000
-/** held sign-ins (at their code step) one person may have at once: a new one ends the oldest */
+/** held sign-ins (at their code step) one person may have from one network: a new one ends that network's oldest */
 export const MFA_HELD_MAX = 5
 /** wrong codes one sign-in may enter in all (no window): then it ends (routes/auth.ts withCodeLimit) */
 export const MFA_SESSION_TRIES = 10
@@ -296,7 +296,7 @@ export class AuthService implements SessionService {
     if (tokenMode === 'cookie') this.endReplacedSession(c.req.raw, userId)
     const s = this.createSession(userId, client, c.req.header('user-agent') ?? null, { tempLogin: o.tempLogin, provedAt: o.provedAt === undefined ? this.iso() : o.provedAt })
     this.trustedDevice(c.req.raw, userId, s.id)
-    this.limitHeldSignIns(userId, s.id)
+    this.limitHeldSignIns(userId, s.id, info.tunnel ? `tunnel:${codeNet(info.ip)}` : codeNet(info.ip))
     // someone an admin added directly joins with their first sign-in: the everyone room's line and the owners' notice
     firstSignIn(this.ctx, userId)
     // the cookie keeps the normal lifetime either way: the server decides when a temporary sign-in ends, and a changed
@@ -322,17 +322,18 @@ export class AuthService implements SessionService {
   /**
    * A sign-in held at its code step (auth/mfa.ts) is a supply of code guesses for whoever made it with the password,
    * and correct-password sign-ins are free (round 2 of the re-audit 2026-12-03). So it must enter its code within
-   * MFA_CODE_DUE_MS (sessions.code_due_at; AuthService.resolve ends it after), and a person has at most MFA_HELD_MAX
-   * held sign-ins: a new one ends the oldest. Each held sign-in also has MFA_SESSION_TRIES wrong codes in all
-   * (routes/auth.ts withCodeLimit).
+   * MFA_CODE_DUE_MS (sessions.code_due_at; AuthService.resolve ends it after), and each has MFA_SESSION_TRIES wrong
+   * codes in all (routes/auth.ts withCodeLimit). The rows are bounded per network: a person keeps at most MFA_HELD_MAX
+   * held sign-ins from one network (sessions.held_net, codeNet), and a new one ends the oldest of THAT network only,
+   * so sign-ins made elsewhere (an attacker with the password) never end the real person's (third review of #1040).
    */
-  private limitHeldSignIns(userId: string, sessionId: string): void {
+  private limitHeldSignIns(userId: string, sessionId: string, net: string): void {
     const u = this.db.query("SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ?").get(userId) as { role: UserRow['role'] } | null
     if (!u || !mfaRequired(this.ctx, u.role, userId)) return
     if ((this.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null)?.mfa_at) return
-    this.db.query('UPDATE sessions SET code_due_at = ? WHERE id = ?').run(this.iso(this.now() + MFA_CODE_DUE_MS), sessionId)
-    const held = this.db.query('SELECT id FROM sessions WHERE user_id = ? AND mfa_at IS NULL AND connector = 0 AND chrome_link_id IS NULL ORDER BY created_at DESC, id DESC')
-      .all(userId) as { id: string }[]
+    this.db.query('UPDATE sessions SET code_due_at = ?, held_net = ? WHERE id = ?').run(this.iso(this.now() + MFA_CODE_DUE_MS), net, sessionId)
+    const held = this.db.query('SELECT id FROM sessions WHERE user_id = ? AND held_net = ? AND mfa_at IS NULL AND connector = 0 AND chrome_link_id IS NULL ORDER BY created_at DESC, id DESC')
+      .all(userId, net) as { id: string }[]
     for (const r of held.slice(MFA_HELD_MAX)) if (r.id !== sessionId) this.revokeSession(r.id, 'logout')
   }
 

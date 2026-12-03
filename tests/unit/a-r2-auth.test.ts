@@ -226,7 +226,34 @@ describe('P2-3, second review: held sign-ins are a bounded supply of guesses', (
     expect(after.status).toBe(401)
   })
 
-  test('at most 5 held sign-ins a person: a new one ends the oldest; a held one ends after 30 minutes', async () => {
+  test('sign-ins from other networks never end the real person\'s held sign-in (third review)', async () => {
+    h.advance(31_000)
+    const victim = await signIn('10.0.0.61')
+    for (let i = 0; i < 8; i++) await signIn(`203.0.113.${i + 1}`)
+    expect((await victim.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
+    const victim2 = await signIn('10.0.0.62')
+    for (let i = 0; i < 8; i++) await signIn(`198.51.100.${i + 1}`)
+    expect((await victim2.try('POST', '/api/me/mfa/verify', { code: recovery[3]! })).status).toBe(200)
+  })
+
+  test('a sign-in ended while its recovery code is hashed: 401, and the code is not spent', async () => {
+    const unused = () => (h.ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE used_at IS NULL').get() as { n: number }).n
+    const before = unused()
+    const victim = await signIn('10.0.0.63')
+    const sid = (h.ctx.db.query('SELECT id FROM sessions ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as { id: string }).id
+    const p = victim.try('POST', '/api/me/mfa/verify', { code: recovery[4]! })
+    // the sign-in ends while the slow hash runs (another of its network replaced it, it timed out, it was signed out)
+    await new Promise((r) => setTimeout(r, 1))
+    h.auth.revokeSession(sid, 'logout')
+    const r = await p
+    expect(r.status).toBe(401)
+    expect(unused()).toBe(before)
+    // the same code still signs in
+    const again = await signIn('10.0.0.64')
+    expect((await again.try('POST', '/api/me/mfa/verify', { code: recovery[4]! })).status).toBe(200)
+  })
+
+  test('at most 5 held sign-ins a person per network: a new one ends that network\'s oldest; a held one ends after 30 minutes', async () => {
     const held: Client[] = []
     for (let i = 0; i < 6; i++) held.push(await signIn(`10.0.0.${70 + i}`))
     expect((await held[0]!.try('GET', '/api/me')).status).toBe(401)
@@ -286,6 +313,22 @@ describe('P2-3, second review: held sign-ins are a bounded supply of guesses', (
     const { checkCode } = await import('../../server/src/auth/mfa')
     await checkCode(h.ctx, userId(), wrongRecovery(9999), h.auth.now())
     expect(ticked).toBe(true)
+  })
+
+  test('one person flooding recovery guesses never holds up another person\'s check; their own right code passes once the flood ends', async () => {
+    const uid = userId()
+    const flood: Promise<{ status: number }>[] = []
+    for (let s = 0; s < 8; s++) {
+      const c = h.client({ ip: `10.0.0.${200 + s}` })
+      c.cookie = `mycel-dev-sid=${h.auth.createSession(uid, 'web', null).token}`
+      for (let i = 0; i < 3; i++) flood.push(c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(8000 + s * 3 + i) }))
+    }
+    const statuses = (await Promise.all(flood)).map((x) => x.status)
+    // one check per sign-in and two per person at once: the rest are refused for this person only, at once
+    expect(statuses.filter((x) => x === 429).length).toBeGreaterThan(0)
+    expect(statuses.filter((x) => x === 400).length).toBeLessThanOrEqual(24)
+    const real = await signIn('10.0.0.65')
+    expect((await real.try('POST', '/api/me/mfa/verify', { code: recovery[5]! })).status).toBe(200)
   })
 
   test('the unknown-address bucket and rows from before the current authenticator are never known networks', () => {
@@ -505,7 +548,7 @@ describe('P3: a trusted device ends with the password or the authenticator it wa
 describe('P3: upload block list, round 2', () => {
   test('Remote Desktop, troubleshooting packs, saved searches, App Installer, shell scraps and Access programs are refused; code files are not', () => {
     const text = (s: string) => new TextEncoder().encode(s)
-    for (const n of ['host.rdp', 'fix.diagcab', 'q.search-ms', 'share.searchConnector-ms', 'app.appinstaller', 'pin.website', 'c.sct', 'x.shs', 'y.shb', 'old.hlp', 'n.ins', 'n.isp', 'm.xnk', 'db.mde', 'db.accde', 'db.ade', 'db.adp', 'db.accda', 'db.accdr', 'db.mda', 'go.mam', 'GO.MAW', 'trail.rdp.', 'two.pdf.rdp', 'dark.theme', 'x.themepack', 'x.deskthemepack', 'box.wsb', 'kb.msu', 'a.ps2', 'a.ps2xml', 'c.psc1', 'c.psc2', 'o.prf', 'p.printerexport', 'h.its', 'h.hpj', 'h.cnt',
+    for (const n of ['host.rdp', 'fix.diagcab', 'q.search-ms', 'share.searchConnector-ms', 'app.appinstaller', 'pin.website', 'c.sct', 'x.shs', 'y.shb', 'old.hlp', 'n.ins', 'n.isp', 'm.xnk', 'db.mde', 'db.accde', 'db.ade', 'db.adp', 'db.accda', 'db.accdr', 'db.mda', 'go.mam', 'GO.MAW', 'trail.rdp.', 'two.pdf.rdp', 'add.vsto', 'add.vstox', 'citrix.ica', 'notes.one', 'notes.onepkg', 'dark.theme', 'x.themepack', 'x.deskthemepack', 'box.wsb', 'kb.msu', 'a.ps2', 'a.ps2xml', 'c.psc1', 'c.psc2', 'o.prf', 'p.printerexport', 'h.its', 'h.hpj', 'h.cnt',
       'x.appcontent-ms', 'm.bas', 'f.fxp', 'c.htc', 'a.mad', 'a.maf', 'a.mag', 'o.ops', 'o.osd', 'p.pcd', 'p.plg', 'p.prg', 'v.vsmacros', 'v.vsw', 'w.webpnp',
       'run.ksh', 'run.csh', 'g.grp', 'q.iqy', 's.slk', 'add.xla', 'add.xlam', 'add.ppam', 'db.udl', 'open.terminal', 'go.tool', 'app.desktop'])
       expect(uploadTypeProblem(n, text('x'))).toBe('blocked_extension')

@@ -38,7 +38,7 @@ import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
-import { codeNet, mfaDayKey, mfaIpKey, mfaKey, mfaKnownNetKey, mfaNetKey, mfaRecoveryNetKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
+import { codeNet, mfaDayKey, mfaIpKey, mfaKey, mfaKnownNetKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -144,8 +144,8 @@ export const authRoutes: RouteModule = {
      * tries, not only windows: sign-ins with the right password are free, so every per-window key alone refills
      * (round 2 of the re-audit of 2026-12-03, two reviews; docs/decisions/20261203-mfa-code-limits-per-network.md):
      * - every code: 5 wrong per sign-in in 15 minutes (mfaKey), and MFA_SESSION_TRIES wrong per sign-in in all, then
-     *   that sign-in ends (sessions.mfa_failures). A held sign-in also ends after MFA_CODE_DUE_MS, and a person has at
-     *   most MFA_HELD_MAX of them (auth/service.ts limitHeldSignIns);
+     *   that sign-in ends (sessions.mfa_failures). A held sign-in also ends after MFA_CODE_DUE_MS, and a person keeps at
+     *   most MFA_HELD_MAX of them per network (auth/service.ts limitHeldSignIns: never one network's for another's);
      * - an authenticator code on a network where the person passed the code step (codeNet /24 or /48, mfa_code_nets;
      *   never the unknown-address bucket, never through the office tunnel, whose client address a program on the
      *   server could make up): 200 wrong a day on that network (mfaKnownNetKey) and 50 from one address (mfaIpKey);
@@ -153,7 +153,9 @@ export const authRoutes: RouteModule = {
      *   under attack, a network's first code is always checked), 50 from one address, and at most 100 a day across all
      *   such networks (mfaUnknownDayKey);
      * - a recovery code (about 50 bits): on a network the person never passed on, 20 wrong a day for it
-     *   (mfaRecoveryNetKey); its slow hash runs off the event loop, two at a time (recovery-hash.ts);
+     *   (mfaRecoveryNetKey), on a known one 50 a day from one address (mfaRecoveryIpKey); its slow hash runs off the
+     *   event loop, two at a time server-wide, one per sign-in and two per person (auth/mfa.ts checkCode);
+     * - a sign-in ended while its code was checked (its slow hash) gets 401 and its code is not spent;
      * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person and the owners
      *   are told (at most once an hour);
      * - a trusted device skips the code step at sign-in. What the attacker can fill (unknown networks, the day's
@@ -174,7 +176,7 @@ export const authRoutes: RouteModule = {
       const underAttack = daily && totp && !known && limiter.count(day) >= limiter.limits.perMfaDay
       const keys = [session]
       if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [mfaKnownNetKey(userId, net)] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
-      if (daily && !totp && !known) keys.push(mfaRecoveryNetKey(userId, net))
+      if (daily && !totp) keys.push(known ? mfaRecoveryIpKey(userId, info.ip) : mfaRecoveryNetKey(userId, net))
       // this sign-in's tries in all (no window): counted before the check, given back when the code is right
       const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
       if (!tried) {
@@ -294,12 +296,16 @@ export const authRoutes: RouteModule = {
       if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
       // the key no longer opens the secret: no code can be right; it must be reset (auth/mfa.ts)
       if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
-      const how = await withCodeLimit(c, auth, body.code, () => checkCode(ctx, auth.user.id, body.code, a().now()))
+      // the code is spent and this sign-in verified together, only while the sign-in still exists (auth/mfa.ts checkCode)
+      const how = await withCodeLimit(c, auth, body.code, async () => {
+        const r = await checkCode(ctx, auth.user.id, body.code, a().now(), auth.session.id)
+        if (r === 'gone') return fail('unauthorized')
+        return r
+      })
       if (!how) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })
         fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
       }
-      markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })
       // a recovery code never makes a trusted device: it is the way in after a lost phone, not a device to keep
       if (body.trustDevice && how === 'totp') trustThisDevice(c, auth)

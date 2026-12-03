@@ -25,3 +25,7 @@ CREATE TABLE IF NOT EXISTS mfa_code_nets (
 -- enter the code by then or it ends (AuthService.resolve); NULL for one that was not held when made.
 ALTER TABLE sessions ADD COLUMN mfa_failures INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN code_due_at TEXT;
+-- sessions.held_net: the network (rate-limit.ts codeNet; 'tunnel:<net>' through the office tunnel) a held sign-in came
+-- from. A person keeps at most a few held sign-ins per network: a new one ends the oldest of that network only, so
+-- sign-ins made elsewhere never end the real person's sign-in at its code step.
+ALTER TABLE sessions ADD COLUMN held_net TEXT;
