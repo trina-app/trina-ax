@@ -209,13 +209,13 @@ if GIT_V=$(clt_git); then
   say "project sync: $GIT_V"
 else
   say "project sync: installing Apple's Command Line Tools for git (at most 20 minutes)"
-  rm -f "$CLT_MARK"
+  rm -f "$CLT_MARK" 2>/dev/null || true
   if (set -C; : > "$CLT_MARK") 2>/dev/null && limited 1200 clt_install && GIT_V=$(clt_git); then
     say "project sync: $GIT_V"
   else
     warn "project sync is off: Apple's Command Line Tools did not install. Run xcode-select --install, then this installer again"
   fi
-  rm -f "$CLT_MARK"
+  rm -f "$CLT_MARK" 2>/dev/null || true
 fi
 
 # ---- role accounts ----

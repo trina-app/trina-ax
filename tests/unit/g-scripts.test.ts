@@ -116,7 +116,7 @@ describe('root scripts', () => {
     expect([...code.matchAll(/\bclt_install\b/g)].length).toBe(2) // defined once, called once
     expect(code).toContain('limited 1200 clt_install && GIT_V=$(clt_git); then')
     // the marker in /tmp is removed first and made with noclobber (no planted link is followed), and removed after
-    expect(code).toContain('rm -f "$CLT_MARK"\n  if (set -C; : > "$CLT_MARK")')
+    expect(code).toContain('rm -f "$CLT_MARK" 2>/dev/null || true\n  if (set -C; : > "$CLT_MARK")')
     // before anything stops: the step comes before the repair run stops the daemons
     expect(code.indexOf('limited 1200 clt_install')).toBeLessThan(code.indexOf('pkill -KILL -u'))
     expect(code.indexOf('limited 1200 clt_install')).toBeGreaterThan(code.indexOf('if [ "$CHECK" = 1 ]; then'))
