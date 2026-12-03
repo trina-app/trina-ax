@@ -14,7 +14,7 @@ export type ShareOutcome = 'shared' | 'cancelled' | 'failed'
 const browserShares = () => typeof navigator !== 'undefined' && typeof navigator.share === 'function'
 
 /** A share sheet can open here (a phone's width, and the app's sheet or the browser's). `anyWidth`: a caller that
- * already knows it is on a phone or tablet (Settings › Apps' send-to-computer row) skips the width check, so a phone
+ * already knows it is on a phone or tablet (Settings › Get the apps' send-to-computer row) skips the width check, so a phone
  * held sideways or a tablet keeps its sheet. */
 export function canShareText(o: { anyWidth?: boolean } = {}): boolean {
   if (typeof window === 'undefined') return false

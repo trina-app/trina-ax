@@ -37,7 +37,7 @@ import { useFreeRoam } from '../store/demo'
 import { isGuestMe, meGuest } from '../lib/guests'
 import { peekCached, rememberCached } from '../store/listCache'
 import { useEngines } from '../store/engines'
-import { EFFORTS, EFFORT_KEY, ENGINE_LABEL } from '../components/chat/EngineMenu'
+import { EFFORTS, EFFORT_KEY, ENGINE_LABEL, engineModelLabel } from '../components/chat/EngineMenu'
 import { PhoneChoiceRow } from '../components/phone/PhoneChoice'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { toast } from '../store/ui'
@@ -618,7 +618,7 @@ function MyEngine() {
       toast({ level: 'error', text: errorText(err, locale, t('error.network')) })
     }
   }
-  const teamLabel = ENGINE_LABEL[defaultEngine] + (defaultModel ? ` · ${models[defaultEngine]?.find((x) => x.id === defaultModel)?.label ?? defaultModel}` : '')
+  const teamLabel = engineModelLabel(defaultEngine, defaultModel ? models[defaultEngine]?.find((x) => x.id === defaultModel)?.label ?? defaultModel : null)
   const phone = useMediaQuery('(max-width: 767.98px)')
   if (phone && loaded)
     return (
@@ -794,7 +794,7 @@ function Security({ all = false }: { all?: boolean }) {
           </PhoneListGroup>
           {/* Sign in with Google: shown where it can work, or while one is connected */}
           <GoogleAccount phone />
-          {/* an owner's or admin's authenticator and recovery codes */}
+          {/* the authenticator and recovery codes, or "Set up" for an owner or admin who has none */}
           <TwoStepSignIn phone />
           <PhoneListGroup title={t('settings.devices')} labelId="security-devices-title" footer={t('settings.devicesHint')} testId="security-devices">
             {current.map((s) => deviceRow(own(s)))}
@@ -817,7 +817,7 @@ function Security({ all = false }: { all?: boolean }) {
         </Section>
       )}
       {!all && <GoogleAccount phone={false} frame={(row) => <Section title={t('settings.google.title')} desc={t('settings.google.desc')}>{row}</Section>} />}
-      {!all && <TwoStepSignIn phone={false} frame={(rows) => <Section title={t('settings.twoStep.title')} desc={t('settings.twoStep.desc')}>{rows}</Section>} />}
+      {!all && <TwoStepSignIn phone={false} frame={(rows, desc) => <Section title={t('settings.twoStep.title')} desc={desc}>{rows}</Section>} />}
       <Section title={t('settings.devices')} desc={t('settings.devicesHint')}>
         {loading}
         {/* this device first, then the others with the same name as one row each, newest first (QA 12-03 #46) */}

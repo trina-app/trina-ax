@@ -3,7 +3,7 @@
 // server's own zod schemas.
 import { API, ApiClient, ApiError, ERROR_MESSAGES, LOCALE_HEADER, isDefaultErrorMessage, type ErrorCode, type Locale } from '@mycel/shared/api'
 import { APP_RETURN_HEADER, APP_RETURN_KEY_HEADER, appReturnKeyOf, appReturnPortOf } from '@mycel/shared/desktop-bridge'
-import { currentLocale, t } from '../i18n'
+import { currentLocale, t, translate, type MessageKey } from '../i18n'
 import { desktop, noPurchaseLinks } from './desktop'
 import { downloadToApp, mobileApp, reportMobileError, sendFileToApp } from './mobile'
 import { xhrFetch } from './xhr'
@@ -174,6 +174,39 @@ export const isServerUpdating = (e: unknown) => e instanceof ApiError && e.statu
  * Text for an error, in the UI language. Server messages are already in the user's language (tab 4), but before
  * sign-in the server only knows the page's language header, so codes are re-translated here; network failures get our own text.
  */
+/**
+ * A field problem the server's request check (zod, http/route.ts zodFields) wrote in English for developers, as one
+ * line in the UI language: a length, a number range, a count of items, an email or web address. Anything else (a
+ * handler's own detail such as "taken", a pattern) is null: the person never sees the developer's words.
+ */
+export function fieldHint(detail: string, locale: Locale = currentLocale()): string | null {
+  const t = (key: MessageKey, params?: Record<string, string | number>) => translate(locale, key, params)
+  const m = /^Too (small|big): expected (string|number|array|set) to (?:have|be) ([<>]=?)(-?\d+(?:\.\d+)?)(?: (?:characters?|items?))?$/.exec(detail.trim())
+  if (m) {
+    const [, way, kind, op, raw] = m
+    // an exclusive bound (">5") reads as the next whole number for lengths and counts
+    const n = Number(raw) + (kind !== 'number' && op === '>' ? 1 : kind !== 'number' && op === '<' ? -1 : 0)
+    if (kind === 'string') return way === 'small' ? (n <= 1 ? t('error.field.empty') : t('error.field.tooShort', { n })) : t('error.field.tooLong', { n })
+    // a strict bound (">0") reads "more than 0", never "0 or more"
+    if (kind === 'number') return t(op!.length === 1 ? (way === 'small' ? 'error.field.moreThan' : 'error.field.lessThan') : (way === 'small' ? 'error.field.tooSmall' : 'error.field.tooBig'), { n: raw! })
+    return way === 'small' ? (n <= 1 ? t('error.field.pickOne') : t('error.field.tooFew', { n })) : t('error.field.tooMany', { n })
+  }
+  if (/^Invalid email address$/i.test(detail.trim())) return t('error.field.email')
+  if (/^Invalid URL$/i.test(detail.trim())) return t('error.field.url')
+  return null
+}
+
+/** One field's problem from a refused request, for under that field: a handler's own message (already in the person's
+ * language), else the standard limit as fieldHint words, else the plain "check the input"; null when that field is
+ * fine. Never the server's English detail. */
+export function fieldProblem(e: unknown, field: string, locale: Locale = currentLocale()): string | null {
+  if (!(e instanceof ApiError) || e.code !== 'validation') return null
+  const detail = e.body.fields?.[field]
+  if (!detail) return null
+  if (e.message && !isDefaultErrorMessage('validation', e.message)) return e.message
+  return fieldHint(detail, locale) ?? ERROR_MESSAGES.validation?.[locale] ?? e.message
+}
+
 export function errorText(e: unknown, locale: Locale, networkText: string): string {
   if (e instanceof ApiError) {
     // a free-roam demo's fence (server/src/demo/guard.ts): one short line, the same everywhere, not an error to fix
@@ -185,10 +218,13 @@ export function errorText(e: unknown, locale: Locale, networkText: string): stri
     // (a Korean default saved with an answer before 0.2.16), follow the UI language
     const isDefault = !!known && isDefaultErrorMessage(e.code, e.message)
     if (e.code === 'validation' && e.body.fields) {
-      // a specific message is already in the person's language; the field detail is for developers (English)
+      // a specific message is already in the person's language; the field detail is for developers (English): only
+      // a standard limit becomes one line in the person's language, anything else is left out (re-QA 12-03 NEW-C-1)
       if (e.message && !isDefault) return e.message
       const first = Object.values(e.body.fields)[0]
-      return first ? `${known?.[locale] ?? e.message} (${first})` : known?.[locale] ?? e.message
+      const hint = first ? fieldHint(first, locale) : null
+      const base = known?.[locale] ?? e.message
+      return hint ? `${base} ${hint}` : base
     }
     return isDefault ? known[locale] : e.message || known?.[locale] || String(e.status)
   }

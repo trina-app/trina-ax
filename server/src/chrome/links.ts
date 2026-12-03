@@ -137,7 +137,7 @@ export class ChromeLinks implements WindowTransport {
     if (s) this.send(s, { type: 'label', label })
   }
 
-  /** The person turned history search on or off for this profile (Settings › Browser). */
+  /** The person turned history search on or off for this profile (Settings › AI browser). */
   tellHistory(linkId: string, on: boolean) {
     const s = this.byLink.get(linkId)
     if (s && s.features.has('history')) this.send(s, { type: 'history.access', on })
@@ -254,7 +254,7 @@ export class ChromeLinks implements WindowTransport {
           return
         }
         case 'label': {
-          // the popup's rename: only this link's own name (what Settings › Browser's pencil does)
+          // the popup's rename: only this link's own name (what Settings › AI browser's pencil does)
           if (!this.stillLinked(me)) return
           try {
             updateLink(this.ctx.db, me.userId, me.linkId, { label: parsed.label })

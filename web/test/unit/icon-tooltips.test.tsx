@@ -109,7 +109,7 @@ test("a code block's download and a skill chip's remove: the tip names what the 
   } finally { await m.unmount() }
 })
 
-test("Settings › Browser: a site's trash button says which site it removes, in the tooltip instead of a title", async () => {
+test("Settings › AI browser: a site's trash button says which site it removes, in the tooltip instead of a title", async () => {
   media(true)
   const noop = () => {}
   const m = await mount(

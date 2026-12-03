@@ -2,7 +2,8 @@
 // MfaGate) and after "Make new codes" in Settings › Security. Copy and Download keep them outside the app; "I saved
 // them" without either first says once, in place, that they are never shown again (a second press goes on).
 import { Check, Copy, Download } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { create } from 'zustand'
 import { PRODUCT } from '@mycel/shared'
 import { saveBlob } from '../lib/api'
 import { formatDateTime } from '../lib/format'
@@ -12,6 +13,35 @@ import { useMe } from '../store/session'
 import { Button, useCopy } from './ui'
 
 type Kept = 'copied' | 'downloaded' | null
+
+/**
+ * The codes just made at the sign-in code step, held above the page's routes (App.tsx): confirming the authenticator
+ * verifies the sign-in, so the next read of the account (a language pick, a reconnect) ends the code step, and codes
+ * kept in that screen's own state were gone with it, with "Page not found" at /mfa (re-QA 12-03 NEW-C-2). They stay
+ * here, in this tab's memory only, until "I saved them"; `next` is where the person was heading.
+ */
+export const useShownRecoveryCodes = create<{ codes: string[] | null; next: string | null; userId: string | null; show: (codes: string[], next: string | null, userId: string) => void; clear: () => void; reset: () => void }>((set) => ({
+  codes: null,
+  next: null,
+  userId: null,
+  show: (codes, next, userId) => set({ codes, next, userId }),
+  clear: () => set({ codes: null, next: null, userId: null }),
+  reset: () => set({ codes: null, next: null, userId: null }),
+}))
+
+/** While codes not copied or downloaded are on screen, closing or reloading the tab asks first (they are not shown
+ * again). */
+function useAskBeforeLeaving(on: boolean) {
+  useEffect(() => {
+    if (!on) return
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [on])
+}
 
 /** Whether the codes were copied or downloaded, and `leave()`: true when the person may leave them (kept, or warned
  * once already); the first time without either it shows the warning instead. A dialog around the codes uses it for its
@@ -35,6 +65,7 @@ export function RecoveryCodes({ codes, onDone, doneLabel, keep }: { codes: strin
   const { copied, copy } = useCopy(2500)
   const own = useRecoveryKeep()
   const { kept, setKept, warned, leave } = keep ?? own
+  useAskBeforeLeaving(kept === null)
   const [made] = useState(() => new Date().toISOString())
   const team = me?.team.name ?? PRODUCT.displayName
   const username = me?.user.username ?? ''

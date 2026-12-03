@@ -629,7 +629,7 @@ function registerIpc() {
   ipcMain.on('ui:pane-resize-key', (e, key: unknown, shift: unknown) => fromChrome(e) && typeof key === 'string' && win!.paneKey(key.slice(0, 20), shift === true))
   ipcMain.handle('ui:pane-sites', (e) => (fromChrome(e) ? (win!.pane?.siteSettings() ?? { always: [], privateAlways: [], siteAccess: 'ask', teamAllowsAll: true }) : null))
   // the person's own setting, in the desktop's own screen (the pane toolbar). The team page has its own narrow channels
-  // below (Settings > Browser), where "all" needs the person's click on the app's own dialog. Either way the team's
+  // below (Settings > AI browser), where "all" needs the person's click on the app's own dialog. Either way the team's
   // policy is checked here: "all" is refused while the team does not allow it (pane.setSiteAccess).
   ipcMain.on('ui:pane-site-access', (e, v: unknown) => fromChrome(e) && win!.pane?.setSiteAccess(asSiteAccess(v)))
   ipcMain.on('ui:pane-site-remove', (e, host: string) => fromChrome(e) && win!.pane?.revokeSite(String(host)))
@@ -837,7 +837,7 @@ function registerIpc() {
   // "Choose a folder…" (MAN-057): any folder the person picks in the system's folder window, after a look (no path from the page)
   ipcMain.handle('bridge:work-files-pick-folder', (e) => (fromApp(e) && e.senderFrame ? win!.workFiles.pickFolder(e.senderFrame.origin) : { state: 'unavailable' }))
 
-  // Settings > Browser on the team page (shared/src/desktop-bridge.ts DesktopBrowserSettings): read the setting, go
+  // Settings > AI browser on the team page (shared/src/desktop-bridge.ts DesktopBrowserSettings): read the setting, go
   // back to asking, remove one always-allowed site, clear them all. Nothing here makes the browser more open: "all" is
   // only a request, committed by the person's click on the app's own dialog (AppWindow.requestAllowAll).
   // a connector sign-in's return address: only for the team page's top frame at the team's own address (not its pinned

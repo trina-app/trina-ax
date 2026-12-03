@@ -123,7 +123,7 @@ export function installedId(profileFolder: string, ids: string[]): string | null
  * One `extensions.settings` entry of a browser's (Secure) Preferences is an extension that is there and on: the browser
  * writes where it lives (`path`: "<id>/<version>" from the store, the folder of an unpacked one) and when it came
  * (`first_install_time` / `install_time`) on every install. After a removal the browser can leave the id behind with
- * nothing of that (an empty `{}`, QA run 3b A-75): not installed, so Settings › Browser offers Add again. State 0 is
+ * nothing of that (an empty `{}`, QA run 3b A-75): not installed, so Settings › AI browser offers Add again. State 0 is
  * turned off by the person and 2 removed (an external one); either, or a disable reason, cannot pair.
  */
 export function isInstalledEntry(v: unknown): boolean {

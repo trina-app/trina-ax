@@ -124,3 +124,138 @@ test('Admin › Members lists owners and admins without two-step sign-in, with a
   expect(clip).toContain('127.0.0.1')
   expect(clip).toContain('two-step sign-in')
 })
+
+// ---- re-QA 12-03 (docs/AGENTS/plan/20261203-0454-qa-auth-settings-1203.md) ----
+const ko = DICTS.ko
+
+/** the code step as the server keeps it: pending until a code is in, and nothing but the code step answers meanwhile */
+async function codeStep(page: Page, enrolled: boolean) {
+  let state = { enrolled, verified: false, recoveryLeft: enrolled ? 10 : 0 }
+  await meWithMfa(page, () => state)
+  await page.route(/\/api\/me$/, async (r) => {
+    if (r.request().method() !== 'PATCH' || state.verified) return r.fallback()
+    return r.fulfill({ status: 403, json: { error: { code: 'forbidden', message: 'Forbidden', params: { reason: 'mfa_required' } } } })
+  })
+  await page.route(/\/api\/me\/mfa\/enrol$/, (r) => r.fulfill({ json: { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/App:olga?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' } }))
+  let sent = 0
+  await page.route(/\/api\/me\/mfa\/(enrol\/confirm|verify)$/, (r) => {
+    sent++
+    state = { enrolled: true, verified: true, recoveryLeft: 10 }
+    return r.fulfill({ json: /confirm$/.test(r.request().url()) ? { recoveryCodes: CODES } : { ok: true } })
+  })
+  await signIn(page)
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/mfa/)
+  return { sent: () => sent }
+}
+
+test('NEW-C-1: a 5-digit code is answered in the screen\'s language, without asking the server', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  const s = await codeStep(page, false)
+  await page.getByTestId('mfa-code').fill('12345')
+  await page.getByTestId('mfa-submit').click()
+  await expect(page.getByTestId('mfa-error')).toHaveText(t['mfa.codeSix'])
+  await expect(page.getByText(/Too small|expected string/)).toHaveCount(0)
+  expect(s.sent()).toBe(0)
+})
+
+test('NEW-C-4 + NEW-C-2: the language changes at once on the code step, and a change on the codes screen keeps the codes', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await codeStep(page, false)
+  await page.getByTestId('auth-locale').selectOption('ko')
+  await expect(page.getByRole('heading', { name: ko['mfa.enrolTitle'] })).toBeVisible()
+  await page.waitForTimeout(500)
+  // not put back by a refused save
+  await expect(page.getByRole('heading', { name: ko['mfa.enrolTitle'] })).toBeVisible()
+  await page.getByTestId('mfa-code').fill('123 456')
+  await page.getByTestId('mfa-submit').click()
+  await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(10)
+  // the account is read again with its new language (the sign-in is verified now): the codes stay
+  await page.getByTestId('auth-locale').selectOption('en')
+  await expect(page.getByRole('heading', { name: t['mfa.recoveryTitle'] })).toBeVisible()
+  await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(10)
+  await page.waitForTimeout(500)
+  await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(10)
+  await expect(page.getByText(t['notFound.title'])).toHaveCount(0)
+  await page.getByTestId('mfa-recovery-copy').click()
+  await page.getByTestId('mfa-recovery-done').click()
+  await expect(page).not.toHaveURL(/\/mfa/)
+  await expect(page.getByTestId('mfa-recovery-codes')).toHaveCount(0)
+})
+
+test('the code step\'s address after the code: where it was heading, never "Page not found"', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await meWithMfa(page, () => ({ enrolled: true, verified: true, recoveryLeft: 10 }))
+  await signIn(page)
+  await page.goto('/mfa?next=%2Fsettings%2Fsecurity')
+  await expect(page).toHaveURL(/\/settings\/security/)
+})
+
+test('NEW-C-3: an owner who has not set it up: Settings › Security says it is optional and sets it up', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  let state: { enrolled: boolean; verified: boolean; recoveryLeft: number } | null = null
+  await page.route(/\/api\/me$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback()
+    const res = await r.fetch()
+    if (!res.ok()) return r.fulfill({ response: res })
+    const body = await res.json()
+    if (state) body.session.mfa = state
+    body.session.mfaPolicy = 'personal'
+    await r.fulfill({ response: res, json: body })
+  })
+  await page.route(/\/api\/me\/mfa\/enrol$/, (r) => r.fulfill({ json: { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/App:olga?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' } }))
+  await page.route(/\/api\/me\/mfa\/enrol\/confirm$/, (r) => { state = { enrolled: true, verified: true, recoveryLeft: 10 }; return r.fulfill({ json: { recoveryCodes: CODES } }) })
+  await signIn(page)
+  await page.goto('/settings/security')
+  const section = page.getByTestId('security-two-step')
+  await expect(section).toBeVisible()
+  await expect(page.getByText(t['settings.twoStep.descOff'])).toBeVisible()
+  await expect(page.getByText(/can't be turned off/)).toHaveCount(0)
+  await page.getByTestId('two-step-setup').click()
+  await expect(page.getByTestId('mfa-secret')).toBeVisible()
+  await page.getByTestId('mfa-code').fill('123456')
+  await page.getByTestId('mfa-submit').click()
+  await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(10)
+  await page.getByTestId('mfa-recovery-download').click()
+  await page.getByTestId('mfa-recovery-done').click()
+  await expect(page.getByTestId('two-step-left')).toContainText('10 codes left')
+  await expect(page.getByText(t['settings.twoStep.desc'])).toBeVisible()
+})
+
+test('NEW-C-3: the owner resets someone\'s two-step sign-in in Admin › Members (password again)', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true, withAdmin: true })
+  let adminId = ''
+  await page.route(/\/api\/admin\/users(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback()
+    const res = await r.fetch()
+    const body = await res.json()
+    adminId = 'dana'
+    body.mfaOn = ['dana']
+    await r.fulfill({ response: res, json: body })
+  })
+  let reset_: Record<string, unknown> | null = null
+  await page.route(/\/api\/admin\/users\/[^/]+\/mfa-reset$/, (r) => {
+    const body = r.request().postDataJSON()
+    if (body?.password !== OWNER.password) return r.fulfill({ status: 403, json: { error: { code: 'forbidden', message: 'Wrong password.', fields: { 'body.password': 'wrong password' } } } })
+    reset_ = { url: r.request().url(), ...body }
+    return r.fulfill({ json: { ok: true } })
+  })
+  await signIn(page)
+  await page.goto('/admin/members')
+  // the admin's row menu has it (the owner's own row has none)
+  await page.getByTestId('member-more').and(page.getByLabel(/Dana/)).first().click()
+  // only on the people with it set up (eve has none)
+  await expect(page.locator('[data-testid="mfa-reset-eve"]')).toHaveCount(0)
+  const item = page.locator('[data-testid^="mfa-reset-"]')
+  await item.first().click()
+  await page.getByTestId('reauth-password').fill(OWNER.password)
+  await page.getByTestId('reauth-confirm').click()
+  await expect.poll(() => reset_).not.toBeNull()
+  expect(String(reset_!.url)).toContain(adminId)
+})
+
+test('#44: the sign-in card says which team address this is', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await page.goto('/login')
+  await expect(page.getByTestId('login-team-host')).toContainText('127.0.0.1')
+})

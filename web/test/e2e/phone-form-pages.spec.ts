@@ -15,7 +15,7 @@ const t = DICTS.en
 const GROUPS = ['general', 'data', 'members', 'voice', 'ai', 'limits', 'file-list', 'company']
 const historyLength = (page: Page) => page.evaluate(() => history.length)
 
-/** The desktop app's bridge with only what Settings › Browser reads (browser-settings.spec.ts has the full one). */
+/** The desktop app's bridge with only what Settings › AI browser reads (browser-settings.spec.ts has the full one). */
 function fakeDesktop() {
   const s = { siteAccess: 'ask', always: ['naver.com', 'place.map.kakao.com'], privateAlways: ['192.168.0.20'], teamAllowsAll: true }
   const noop = () => {}

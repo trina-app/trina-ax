@@ -54,7 +54,7 @@ export function useChromeAppLinking(userId: string | null) {
         fresh = !!got && Date.parse(got.lastSeenAt ?? got.createdAt) > Date.now() - FRESH_MS
       } catch { fresh = false }
       if (!fresh || !got) return
-      // the name the row in Settings › Browser shows: the team server's, which tells same-named profiles apart ("Your
+      // the name the row in Settings › AI browser shows: the team server's, which tells same-named profiles apart ("Your
       // Chrome (Brave)", server/src/chrome/store.ts distinctLabel) and keeps a name the person gave (QA run 3b, A-07)
       const { label, browser } = linkedNoticeOf(got, l)
       // which browser, unless the name says it already: three profiles may all be "Your Chrome" (QA run 3, A-07)
@@ -82,7 +82,7 @@ export function useChromeAppLinking(userId: string | null) {
 
 /** After the first profile linked through the app, once per person (prefs.chromeProfilesNudge): "{n} more profiles on
  * this computer can use <app> too", with Connect all when every one of them has the extension (each links as Settings ›
- * Browser's Connect does, no click in the profile), else Show (Settings › Browser, where each has Install or Connect). */
+ * Browser's Connect does, no click in the profile), else Show (Settings › AI browser, where each has Install or Connect). */
 export async function nudgeOtherProfiles(cp: NonNullable<DesktopBridge['chromeProfiles']>, links: ChromeLink[], t: ReturnType<typeof useT>, navigate: (to: string) => void): Promise<void> {
   const st = useSession.getState().status
   if (st.kind !== 'signed-in' || st.me.user.prefs?.chromeProfilesNudge === 'seen') return
@@ -123,7 +123,7 @@ const ASK_STALE_MS = 10 * 60_000
 /**
  * The server asks this desktop window about this computer's browser profiles (docs/decisions/
  * 20261129-mcp-connect-browser-profile.md): the person's own MCP app (connect_browser_profile) or their chat's AI. `list`
- * answers the profiles the app reads now; `connect` links one exactly as Settings › Browser's Connect does (the store page
+ * answers the profiles the app reads now; `connect` links one exactly as Settings › AI browser's Connect does (the store page
  * without the extension, else the pair page with no click; the pair code is asked of this page as before). Outside a
  * desktop app that offers it: `unsupported` (a list: none).
  */

@@ -2,7 +2,7 @@
 // of the person's own linked browser profiles ("the page I saw last week"). One rule for Trina's own AI (chat/browser-history.ts)
 // and the person's MCP apps (connectors/remote-mcp/browser.ts). The search runs in the extension (chrome-extension/src/
 // history.ts: Chrome's own permission prompt the first time, its filters); here: the time range in the person's zone,
-// which profiles, the profile's switch in Settings › Browser, a second check of the addresses (web pages only, never the
+// which profiles, the profile's switch in Settings › AI browser, a second check of the addresses (web pages only, never the
 // team's, banking or payment) and the words the AI reads.
 // Nothing of a result is kept on the server: it goes into that one tool answer (the step keeps the words searched).
 import { z } from 'zod'
@@ -201,7 +201,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   const range = historyRange(a.data, run.tz, run.now)
   if ('error' in range) return fail(range.error, 'range')
   const linked = run.profiles.filter((p) => !p.app)
-  if (!linked.length) return fail(`No browser profile of the user is connected to ${APP}. History search needs one (Chrome, Edge or Brave with the ${APP} extension); the user connects it in Settings › Browser.`, 'no profile')
+  if (!linked.length) return fail(`No browser profile of the user is connected to ${APP}. History search needs one (Chrome, Edge or Brave with the ${APP} extension); the user connects it in Settings › AI browser.`, 'no profile')
   let targets: ChromeProfile[]
   const asked = a.data.profile?.trim()
   if (asked) {
@@ -217,7 +217,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   for (const p of targets) {
     const row = linkOf(run.db, run.userId, p.linkId)
     if (!row) continue
-    if (row.history_off === 1) { notes.push(`The user turned history search off for the profile "${p.label}" (Settings › Browser › that profile). Do not ask them to turn it on unless they ask how.`); continue }
+    if (row.history_off === 1) { notes.push(`The user turned history search off for the profile "${p.label}" (Settings › AI browser › that profile). Do not ask them to turn it on unless they ask how.`); continue }
     if (!run.chrome.online(p.linkId)) { notes.push(`The profile "${p.label}" is not open now: tell the user to open that browser profile, or search another one.`); continue }
     if (!run.chrome.historyReady(p.linkId)) { notes.push(`The ${APP} extension in the profile "${p.label}" is too old to search history. It updates itself from the Chrome Web Store; the user can also press Update on chrome://extensions (Developer mode).`); continue }
     usable.push(p)
@@ -275,7 +275,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     const r = reuse ? quiet ?? null : await search(p, ask)
     if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
     // turned off in Settings while the search ran: its result is not used
-    if (linkOf(run.db, run.userId, p.linkId)?.history_off !== 0) { notes.push(`History search is off in the profile "${p.label}" (Settings › Browser).`); continue }
+    if (linkOf(run.db, run.userId, p.linkId)?.history_off !== 0) { notes.push(`History search is off in the profile "${p.label}" (Settings › AI browser).`); continue }
     if (!r) { notes.push(`The profile "${p.label}" did not answer in time${ask ? ' (the user may not have answered the window in their browser)' : ''}.`); continue }
     switch (r.outcome) {
       case 'ok': results.push({ label: p.label, r }); searched.push(p.linkId); break
@@ -285,7 +285,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
         if (ask) { unanswered.push(p.linkId); notes.push(`The user did not answer the window in their browser profile "${p.label}" in time. Tell them to look at that browser and press Allow there, then ask again.`); break }
         notes.push(`History search is not allowed yet in the profile "${p.label}", and nobody can answer the browser's question during this run. Tell the user: ask for it once in a chat (the browser asks them there), and it works from then on.`); break
       case 'denied': run.denied?.add(p.linkId); notes.push(`The user did not allow history search in the profile "${p.label}". Do not call it again unless they ask; they can allow it the next time they ask.`); break
-      case 'off': notes.push(`History search is off in the profile "${p.label}" (Settings › Browser).`); break
+      case 'off': notes.push(`History search is off in the profile "${p.label}" (Settings › AI browser).`); break
       case 'failed': notes.push(`The browser of the profile "${p.label}" could not read its history now. Try again once.`); break
     }
   }

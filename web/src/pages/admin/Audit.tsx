@@ -14,6 +14,7 @@ import { BROWSER_STEP_VERB, FILE_STEP_VERB } from '@mycel/shared'
 import type { AuditEntry } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { intlTag, otherZone } from '../../lib/format'
+import { zoneLabelInline } from '../../lib/time-zones'
 import {
   ACTIVITY_KINDS, ACTIVITY_RANGES, NO_FILTERS, dayLabel, filtersActive, groupActivity, inSentence, matchesQuery, pathQuery,
   rangeBounds, readFilters, writeFilters, type ActivityFilters, type ActivityKind, type ActivityRun,
@@ -187,13 +188,13 @@ export default function Audit() {
             </div>
           </div>
           {/* the zone the times are in, when it is not the team's (one quiet line; the computer says it in the title row) */}
-          {zone && <p className="w-full text-xs text-faint" data-testid="audit-zone">{t('audit.timesInZone', { tz: zone })}</p>}
+          {zone && <p className="w-full text-xs text-faint" data-testid="audit-zone">{t('audit.timesInZone', { tz: zoneLabelInline(zone, locale) })}</p>}
         </StickyHeader>
       ) : (
         <StickyHeader className="-mt-3 mb-1 py-3" testId="activity-header">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="text-title font-semibold tracking-tight">{t('admin.audit')}</h2>
-            <p className="text-xs text-faint">{t('audit.desc')}{zone && <> <span data-testid="audit-zone">{t('audit.timesInZone', { tz: zone })}</span></>}</p>
+            <p className="text-xs text-faint">{t('audit.desc')}{zone && <> <span data-testid="audit-zone">{t('audit.timesInZone', { tz: zoneLabelInline(zone, locale) })}</span></>}</p>
             {active && clearButton}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="activity-filters">

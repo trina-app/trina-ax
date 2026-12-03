@@ -98,6 +98,12 @@ export function zoneCity(zone: string, locale = 'en'): string {
   return CITY[locale.slice(0, 2)]?.[zone] ?? (zone.split('/').pop() ?? zone).replace(/_/g, ' ')
 }
 
+/** Whether `zone` has its own city name in `locale` (the common zones; English always reads the IANA city as it is). */
+export function zoneCityTranslated(zone: string, locale = 'en'): boolean {
+  const lang = locale.slice(0, 2)
+  return lang === 'en' || zone === 'UTC' || zone === 'Etc/UTC' || !!CITY[lang]?.[zone]
+}
+
 /** "11:00 Seoul time" in the six app languages: the note beside a task's time when the team's zone is not the reader's. */
 const NOTE: Record<string, string> = {
   en: '{time} {city} time', ko: '{city} 시간 {time}', ja: '{city}時間 {time}', zh: '{city}时间 {time}', es: '{time}, hora de {city}', id: '{time} waktu {city}',

@@ -40,7 +40,7 @@ describe('the extension\'s language', () => {
     expect(fill('Use {app}: $1 and $2', ['a$1', 'b'])).toBe(`Use ${PRODUCT.displayName}: a$1 and b`)
   })
 
-  test('"Settings › Browser" in the extension is the web\'s own menu names in all six languages', () => {
+  test('"Settings › AI browser" in the extension is the web\'s own menu names in all six languages', () => {
     const web = (l: string, key: string) => {
       const src = readFileSync(join(import.meta.dir, `../../web/src/i18n/${l}.ts`), 'utf8')
       const m = new RegExp(`['"]${key.replace(/\./g, '\\.')}['"]: (['"])(.*?)\\1,`).exec(src)

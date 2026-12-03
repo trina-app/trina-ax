@@ -39,7 +39,7 @@ test('TC-267 step 1: Connectors › a connector is a page of its own; ‹ and Ba
   expect(await historyLength(page)).toBe(length + 1)
   await expect(page.getByTestId('gapp-admin-detail')).toBeVisible()
   await expect(bar(page)).toHaveText('Gmail')
-  await expect(backLabel(page)).toHaveText(t['admin.team.integrations'])
+  await expect(backLabel(page)).toHaveText(t['admin.integrations'])
   // the bar's ‹ is the way back: the card's own "← Connected apps" is not shown
   await expect(page.getByTestId('app-breadcrumb')).toBeHidden()
   await page.getByTestId('admin-back').click()
@@ -160,7 +160,7 @@ test('TC-267 step 3 / TC-270 step 4: AI providers › an engine opens a pushed p
   await expect(page).toHaveURL(/\/admin\/providers\/codex$/)
   await expect(page.getByTestId('engine-page')).toBeVisible()
   await expect(bar(page)).toHaveText('Codex')
-  await expect(backLabel(page)).toHaveText(t['admin.team.providers'])
+  await expect(backLabel(page)).toHaveText(t['admin.providers'])
   await expect(page.getByTestId('engine-switch-codex')).toBeVisible()
   // its accounts, with Add account
   await expect(page.getByTestId('engine-page').locator('[data-testid^="provider-accounts-"]')).toBeVisible()
@@ -351,9 +351,9 @@ test('TC-269 step 6: page intros (English): the line is not cut beside a button;
   await page.getByTestId('admin-back').click()
   await expect(page.getByTestId('page-scope')).toHaveCount(1)
   // the team's versions of what the 나 list has for the person
-  await expect(page.getByTestId('admin-row-providers')).toContainText(t['admin.team.providers'])
-  await expect(page.getByTestId('admin-row-connectors')).toContainText(t['admin.team.integrations'])
-  await expect(page.getByTestId('admin-row-ai-apps')).toContainText(t['admin.team.aiApps'].replace('{product}', PRODUCT.displayName))
+  await expect(page.getByTestId('admin-row-providers')).toContainText(t['admin.providers'])
+  await expect(page.getByTestId('admin-row-connectors')).toContainText(t['admin.integrations'])
+  await expect(page.getByTestId('admin-row-ai-apps')).toContainText(t['aiApps.title'].replace('{product}', PRODUCT.displayName))
 })
 
 test('TC-269 (ADM-19): Team settings › General: the logo in phone words; the update window as two time pickers', async ({ page }) => {

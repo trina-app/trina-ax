@@ -53,8 +53,9 @@ import { useFreeRoam } from './store/demo'
 import { screenHistory } from './lib/screenHistory'
 import { ChunkErrorBoundary } from './components/ChunkErrorBoundary'
 import { AnnounceProvider, Button, DialogHost, Spinner, Toaster } from './components/ui'
+import { useShownRecoveryCodes } from './components/RecoveryCodes'
 import { StatusDialogHost } from './components/StatusMessage'
-import { AcceptInvite, ForcedPassword, MfaGate, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
+import { AcceptInvite, ForcedPassword, MfaGate, RecoveryCodesStep, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
 import type { Me } from '@mycel/shared/api'
 import { AppSetup, AppSignIn, OpenApp } from './pages/OpenApp'
 import { ConnectChrome, ConnectChromeDone } from './pages/ConnectChrome'
@@ -224,6 +225,13 @@ const restoreUploadsOf = (s: ReturnType<typeof useSession.getState>) => {
 }
 restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
+// recovery codes on screen belong to the sign-in that made them: a sign-out takes them off (never shown to the next)
+// (and another person's sign-in over this one: they belong to the person who made them)
+useSession.subscribe((s) => {
+  const shown = useShownRecoveryCodes.getState()
+  if (!shown.codes || s.status.kind === 'loading') return
+  if (s.status.kind !== 'signed-in' || s.status.me.user.id !== shown.userId) shown.clear()
+})
 
 /** An owner's or admin's sign-in that has not entered its second factor yet (server/src/auth/mfa.ts): the app shows
  * only the code step until it has. */
@@ -329,6 +337,8 @@ function Gate() {
   }, [load])
 
   useSessionLifecycle()
+  // recovery codes just made at the code step: shown above everything until saved (pages/Auth.tsx RecoveryCodesStep)
+  const shownCodes = useShownRecoveryCodes((s) => s.codes)
   // a demo server (components/demo/Demo.tsx): known before the app's screens, so a free-roam demo never shows a
   // screen it hides (the AI's accounts, the engine choice) for a moment first. Only a server that may be one is asked
   const demo = useDemoInfo()
@@ -405,6 +415,7 @@ function Gate() {
       </Routes>
     )
   }
+  if (shownCodes) return <RecoveryCodesStep />
   if (mfaPending(status.me)) {
     // an owner or admin before this sign-in's second factor (server/src/auth/mfa.ts): only the code step, then where
     // the person was heading
@@ -491,6 +502,8 @@ function Gate() {
         <Route path="/setup" element={<AfterSetup />} />
         {/* right after the forced password change: where a sign-in lands (a phone: the 대화 list) */}
         <Route path="/password" element={<AfterSignIn />} />
+        {/* the code step's address once the code is in (a reload, Back): where it was heading, never "Page not found" */}
+        <Route path="/mfa" element={<AfterSignIn />} />
         {/* an invite opened while someone is signed in: say who, offer to sign out and accept it (QA TC-134, TC-174) */}
         <Route path="/invite/:token" element={<InviteWhileSignedIn />} />
         {/* right after joining with the team link: the skill it names, else Home */}

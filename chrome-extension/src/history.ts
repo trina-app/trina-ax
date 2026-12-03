@@ -2,7 +2,7 @@
 // `history` and `sessions` are optional permissions: nothing at install. The first search the person asks for opens a
 // small window of this extension (history.html) that says what it is for; its button asks Chrome (Chrome's own prompt,
 // "Read and change your browsing history on all your signed-in devices"). A scheduled run never opens it (`ask` false:
-// the answer is `needed`). Turned off in Settings › Browser: the permission is dropped and every search answers `off`.
+// the answer is `needed`). Turned off in Settings › AI browser: the permission is dropped and every search answers `off`.
 //
 // What leaves this browser: title, address, the newest visit in the range and the visit count, of web pages only. Never
 // the team's own addresses, account-security and password pages, banking, payment and crypto sites, or the parts of an
@@ -15,7 +15,7 @@ import { LOCAL_SETTINGS_KEY, parseSettings } from './local-rules'
 
 type Send = (f: ChromeHistoryResult | { type: 'history.asking'; id: string }) => void
 
-/** history search is off for this profile (Settings › Browser): kept so an offline toggle still holds */
+/** history search is off for this profile (Settings › AI browser): kept so an offline toggle still holds */
 const OFF_KEY = 'historyOff'
 export async function historyOff(): Promise<boolean> {
   return (await chrome.storage.local.get(OFF_KEY).catch(() => ({} as Record<string, unknown>)))[OFF_KEY] === true
