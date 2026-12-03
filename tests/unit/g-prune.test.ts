@@ -206,6 +206,27 @@ describe('what is removed, and how', () => {
     expect(r.left).toContainEqual({ path: `engines/claude/${sha('0')}`, why: 'a link (never followed)' })
   })
 
+  test('engines: the last engine switch\'s folders stay while state.json has a previous version (a Go back brings them back)', async () => {
+    for (const previous of ['6.0.0', null]) {
+      const app = await install({ versions: ['6.0.0', '6.1.0'], current: '6.1.0', previous })
+      const e = path.join(app, 'engines', 'claude')
+      const sha = (c: string) => c.repeat(12)
+      for (const d of [sha('a'), sha('b'), sha('c')]) { fs.mkdirSync(path.join(e, d), { recursive: true }); fs.writeFileSync(path.join(e, d, 'claude'), 'engine') }
+      fs.symlinkSync(sha('c'), path.join(e, 'current'))
+      const root = path.join(path.dirname(app), 'root')
+      fs.mkdirSync(root, { recursive: true })
+      fs.writeFileSync(path.join(root, 'engines.json'), JSON.stringify({ format: 1, engines: {}, switch: { app: '6.1.0', done: true, result: 'ok', engines: { claude: { from: sha('b'), to: sha('c'), toVersion: '2.1.340' }, '../x': { from: sha('a') } } } }))
+      const r = await prune(app)
+      expect(r.errors).toEqual([])
+      if (previous) {
+        expect(r.removed.filter((x) => x.kind === 'engine').map((x) => x.path)).toEqual([`engines/claude/${sha('a')}`])
+        expect(r.left).toContainEqual({ path: `engines/claude/${sha('b')}`, why: 'the last engine switch\'s (a Go back to the previous version brings it back)' })
+      } else {
+        expect(r.removed.filter((x) => x.kind === 'engine').map((x) => x.path).sort()).toEqual([`engines/claude/${sha('a')}`, `engines/claude/${sha('b')}`])
+      }
+    }
+  })
+
   test('a folder that cannot be removed is reported, not counted as removed, and the run goes on; a later run finishes it', async () => {
     // an unremovable file without root: macOS's user immutable flag (Linux needs root for chattr)
     if (process.platform !== 'darwin') return

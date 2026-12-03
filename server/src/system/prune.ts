@@ -91,6 +91,27 @@ export interface PruneOptions {
   race?: (rel: string, step: 'check' | 'renamed') => void
   /** tests: the text of /proc/self/mountinfo (null: none, as on macOS) */
   mountinfo?: () => string | null
+  /** root/ of the install (root/engines.json names the engines of the last engine switch); default: <app>/../root */
+  rootDir?: string | null
+}
+
+/** The engine folders the last engine switch named (root/engines.json, written by mycel-ctl update): kept while
+ * state.json has a previous version, so Admin › System › Go back days later still finds the engine that version ran
+ * with (mycel-bootstrap alignEngines points the links back to it). "<name>/<sha12>" each. */
+export function switchEngineFolders(rootDir: string | null | undefined): Set<string> {
+  const out = new Set<string>()
+  if (!rootDir) return out
+  try {
+    const p = path.join(rootDir, 'engines.json')
+    const st = fs.lstatSync(p)
+    if (!st.isFile() || st.size > 64 << 10) return out
+    const sw = (JSON.parse(fs.readFileSync(p, 'utf8')) as { switch?: { engines?: Record<string, { from?: unknown; to?: unknown }> } }).switch
+    for (const [n, e] of Object.entries(sw?.engines ?? {})) {
+      if (!ENGINE_NAME.test(n)) continue
+      for (const s of [e?.from, e?.to]) if (typeof s === 'string' && SHA12.test(s)) out.add(`${n}/${s}`)
+    }
+  } catch {}
+  return out
 }
 
 /** Mount points of a /proc/self/mountinfo text (field 5; the kernel writes space, tab, newline and backslash as \ooo). */
@@ -256,6 +277,7 @@ export async function pruneVersions(o: PruneOptions): Promise<PruneResult> {
     return cur && target && SHA12.test(target) && lstat(path.join(dir, target))?.isDirectory() ? { cur, target } : null
   }
   const est = lstat(engines)
+  const keepEngines = facts.state.previous ? switchEngineFolders(o.rootDir === undefined ? path.join(path.dirname(app), 'root') : o.rootDir) : new Set<string>()
   if (est?.isDirectory()) {
     for (const name of fs.readdirSync(engines).sort()) {
       const dir = path.join(engines, name)
@@ -265,6 +287,7 @@ export async function pruneVersions(o: PruneOptions): Promise<PruneResult> {
       if (!ec) { res.left.push({ path: `engines/${name}`, why: 'current names no engine folder' }); continue }
       for (const sub of fs.readdirSync(dir).sort()) {
         if (sub === 'current' || sub === ec.target) continue
+        if (keepEngines.has(`${name}/${sub}`)) { res.left.push({ path: `engines/${name}/${sub}`, why: 'the last engine switch\'s (a Go back to the previous version brings it back)' }); continue }
         const rel = `engines/${name}/${sub}`
         const s = lstat(path.join(dir, sub))
         if (!s) continue

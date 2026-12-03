@@ -29,6 +29,7 @@ import { requiredReaderLevel } from '../db'
 import { rolloutTurn } from './rollout'
 import { lastPrune, PRUNE_FIRST_MS, pruneVersions, PRUNE_TEXT, type PruneResult } from './prune'
 import { SYSTEM_PACKAGES_TEXT, systemPackagesDiagnostic } from './system-packages'
+import { ENGINE_UPDATE_TEXT, engineUpdateDiagnostic } from './engine-update'
 import { TEAM_WRITES_TEXT, teamWritesMode } from '../policy/pinned'
 import { configurePlan, currentPlan, effectiveConcurrency, planDiskBytes, planFileProblem } from './limits'
 import { configureNotices, noticesFileProblem } from './managed'
@@ -367,7 +368,7 @@ export class OpsService {
     if (!this.tryLock('prune')) return null
     const run = (async () => {
       try {
-        return await pruneVersions({ appDir: this.layout.appDir!, running: this.ctx.version, dataDir: this.ctx.config.dataDir, now: () => this.now(), log: this.ctx.log.child({ c: 'update' }) })
+        return await pruneVersions({ appDir: this.layout.appDir!, running: this.ctx.version, dataDir: this.ctx.config.dataDir, now: () => this.now(), log: this.ctx.log.child({ c: 'update' }), rootDir: this.layout.rootDir })
       } finally { this.unlock() }
     })()
     this.pruning = run
@@ -797,6 +798,10 @@ export class OpsService {
       }
       const sp = systemPackagesDiagnostic(this.layout.rootDir, { by, when })
       if (sp) add('system_packages', 'update', t(SYSTEM_PACKAGES_TEXT.label), sp.status, t(sp.text))
+      // the AI engines the kit pins (system/engine-update.ts): warn at most, never fail (the hosting service rolls
+      // updates back on a fail, and the app works with the engines it has)
+      const eu = this.platform() === 'linux' ? engineUpdateDiagnostic({ rootDir: this.layout.rootDir, appDir: this.layout.appDir, running: this.ctx.version, now: this.now(), by }) : null
+      if (eu) add('engine_update', 'update', t(ENGINE_UPDATE_TEXT.label), eu.status, t(eu.text))
     }
 
     const bytesOrNull = (v: number | undefined) => (v === undefined ? null : Math.max(0, Math.floor(v)))

@@ -59,7 +59,11 @@ export type Diagnostics = z.infer<typeof Diagnostics>
 export const UpdateCheckRecord = z.object({ at: IsoTime, result: z.enum(['installed', 'skipped', 'failed']), reason: z.string().max(300),
   /** root only: the update timer's run (--scheduled); false/absent: an administrator's `sudo mycel-ctl update` or the
    * hosting service's */
-  scheduled: z.boolean().optional() })
+  scheduled: z.boolean().optional(),
+  /** root only: what each AI engine's step did in that run (native/cmd/mycel-ctl engines.go; reasons scrubbed, short).
+   * Absent from older servers and runs that did not look at the engines. */
+  engines: z.array(z.object({ engine: z.string().max(16), from: z.string().max(40).optional(), to: z.string().max(40).optional(),
+    step: z.string().max(16), result: z.string().max(16), source: z.string().max(16).optional(), reason: z.string().max(200).optional() })).max(4).optional() })
 export type UpdateCheckRecord = z.infer<typeof UpdateCheckRecord>
 
 export const UpdateStatus = z.object({
