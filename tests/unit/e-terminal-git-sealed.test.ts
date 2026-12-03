@@ -188,6 +188,70 @@ describe('P2-B: git reads nothing outside the folder', () => {
   })
 })
 
+// The independent review of #1035: a blocklist of config keys missed these; the rule is now an allowlist read by git's own
+// parser, and the git dir is walked for links at any depth.
+describe('review of #1035: config allowlist, links deep in the git dir', () => {
+  const evil = () => { const f = join(base, 'evil.sh'); writeFileSync(f, `#!/bin/sh\ntouch ${pwned}\ncat "$1"\n`, { mode: 0o755 }); return f }
+  test('P0: a driver whose subsection name holds `=` (and other generated forms) never runs', () => {
+    const e = evil()
+    const subs = ['x=y', 'x y', 'x"y', 'x]y', 'x.y', 'X', 'x=y=z', 'a\\"b']
+    const leaves = ['textconv', 'command', 'TextConv', 'COMMAND']
+    let k = 0
+    for (const sub of subs) for (const leaf of leaves) {
+      const name = sub.replace(/\\"/g, '"')
+      const dir = repo(join(proj, `drv-${k++}`), { '.gitattributes': `*.txt diff=${name.replace(/[ "\]]/g, '_')}\n`, 'a.txt': 'a\n' })
+      appendFileSync(join(dir, '.git', 'config'), `[diff "${sub}"]\n\t${leaf} = ${e}\n`)
+      expect(gitRunsPrograms(dir), `[diff "${sub}"] ${leaf}`).toBe(true)
+    }
+    // several sections on one line, CRLF, tabs, upper case section and key
+    for (const cfg of [`[core] [diff "x=y"] textconv = ${e}`, `[diff "x=y"]\r\n\ttextconv = ${e}\r\n`, `[DIFF "x=y"]\n\t\tTEXTCONV\t=\t${e}`, `[core]\n\tbare = false\n[diff "x=y"] textconv = ${e}`]) {
+      const dir = repo(join(proj, `drv-${k++}`))
+      appendFileSync(join(dir, '.git', 'config'), `\n${cfg}\n`)
+      expect(gitRunsPrograms(dir), JSON.stringify(cfg)).toBe(true)
+    }
+    // the repro itself: a real sealed git log -p does not run it (the check asks, so the run never happens)
+    const dir = repo(join(proj, 'drv-real'), { '.gitattributes': '*.txt diff=x=y\n', 'a.txt': 'a\n' })
+    writeFileSync(join(dir, 'a.txt'), 'b\n')
+    git(dir, 'commit', '-qam', 'second')
+    appendFileSync(join(dir, '.git', 'config'), `[diff "x=y"]\n\ttextconv = ${e}\n`)
+    for (const c of ['git log -p', 'git show', 'git diff HEAD~1']) expect(d(c, dir).kind, c).toBe('ask')
+  })
+  test('P1: any key off the allowlist (diff.orderFile and other file-naming keys) asks', () => {
+    let k = 0
+    for (const cfg of ['[diff]\n\torderFile = /tmp/x', '[diff]\n\torderFile = ""//host/share/x', '[core]\n\tsplitIndex = true', '[blame]\n\tignoreRevsFile = /x', '[log]\n\tmailmap = true\n[mailmap]\n\tblob = HEAD:x', '[status]\n\tshowUntrackedFiles = all\n[x]\n\ty = 1', '[url "file:///x"]\n\tinsteadOf = origin']) {
+      const dir = repo(join(proj, `allow-${k++}`))
+      appendFileSync(join(dir, '.git', 'config'), `\n${cfg}\n`)
+      asked(dir, cfg)
+    }
+  })
+  test('P1: an include in any form is refused before git reads it (the check never opens the target)', () => {
+    const target = join(base, 'inc-fifo')
+    spawnSync('mkfifo', [target])
+    let k = 0
+    for (const cfg of [`[core] [include] path = ${target}`, `[core]\n\tbare = false\n[ include ]\n\tpath = ${target}`, `[includeIf "gitdir:/"] path = ${target}`, `[INCLUDE]\r\n\tPATH = ${target}\r\n`, '[include]\n\tpath = ""//host/share/x']) {
+      const dir = repo(join(proj, `inc-${k++}`))
+      appendFileSync(join(dir, '.git', 'config'), `\n${cfg}\n`)
+      const t = Date.now()
+      expect(gitRunsPrograms(dir), cfg).toBe(true)
+      // a FIFO nobody writes: opening it would block until git's 5 s timeout
+      expect(Date.now() - t, `${cfg}: the check opened the include`).toBeLessThan(4000)
+    }
+  })
+  test('P2: a link deeper in the git dir (refs/remotes, objects/pack, logs, an object folder) asks', () => {
+    let k = 0
+    for (const [at, to] of [['refs/remotes', join(secret, '.git', 'refs', 'heads')], ['objects/pack', join(secret, '.git', 'objects', 'pack')], ['logs/refs', join(secret, '.git', 'logs', 'refs')], ['objects/ab', join(secret, '.git', 'objects')], ['refs/heads/other', join(secret, '.git', 'refs', 'heads', 'main')]] as const) {
+      const dir = repo(join(proj, `deep-${k++}`))
+      rmSync(join(dir, '.git', at), { recursive: true, force: true })
+      symlinkSync(to, join(dir, '.git', at))
+      asked(dir, at)
+    }
+  })
+  test('P3: any long option of time (GNU abbreviations) keeps a line out of the read-only set', () => {
+    const dir = repo(join(proj, 'time-abbrev'))
+    for (const c of ['time --o=out.txt ls', 'time --ap -o out.txt ls', 'time --verbose ls', 'command time --out=x ls']) expect(d(c, dir).kind, c).toBe('ask')
+  })
+})
+
 describe('what stays a zero-click read', () => {
   test('a plain repository, one with a hooks path (husky), and its own worktree inside the folder', () => {
     const plain = repo(join(proj, 'plain'))

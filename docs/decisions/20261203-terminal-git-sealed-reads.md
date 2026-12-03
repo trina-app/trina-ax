@@ -14,11 +14,17 @@
   - Before git runs at all, the app reads `.git` (a folder, or a file `gitdir: …`), `commondir` and the alternates
     (also of the alternates, and any `http-alternates` line refuses) itself. Every path must be plain text (no
     `\\host`, `\\?\`, `//host`, `C:rel`, no C-quoting) and inside the folder by its real path with no link on the way.
-    The config files must not include other files, set `core.worktree` or name a share.
+    No link at any depth in the git dir's refs, objects, logs, worktrees and info (a bounded walk of 20,000 entries;
+    more is asked). The config files are parsed by git's own parser (`git config --file … --no-includes --list -z`,
+    outside any repository): any include, and any key that is not on a short **allowlist** of plain settings
+    (`GIT_SAFE_KEYS`: core format and line-ending flags, hooksPath, remote url/fetch, branch tracking, user, a few
+    pull/push/diff defaults), is asked. A blocklist of program keys missed `[diff "x=y"] textconv` and
+    `diff.orderFile` (review of #1035), so the rule is an allowlist.
   - Then git, with no GIT_* variable of the person and the sealed config: work tree, git dir and common dir inside;
-    no program key (filters, drivers, helpers, fsmonitor, pagers, gpg, promisor) and no path key (excludes or
-    attributes file, mailmap, work tree) in local or worktree config; no checked-out gitlink (a submodule or an
-    embedded repository), no initialised submodule, no untracked repository except this repository's own worktrees.
+    local and worktree config on the allowlist again; no checked-out gitlink (a submodule or an embedded
+    repository), no initialised submodule, no untracked repository except this repository's own worktrees.
+  - Drivers named in `.gitattributes` can then only come from the person's own global or system config (for example
+    git-lfs): their own programs, as when they run git themselves.
   - The run itself is sealed too (`gitSeal`, through GIT_CONFIG_* in the AI tab of a no-click run only): no hooks,
     no signature check, `diff.ignoreSubmodules=all`, `status.submoduleSummary=false`, `submodule.recurse=false`,
     `protocol.allow=never`, no credential helper. Clicked and Always-allowed runs keep the person's own git.
@@ -27,7 +33,7 @@
   second line.
 - **Also:** a saved `npx/bunx <bin> *` rule matches only while `<bin>` is in the run folder's `node_modules/.bin`
   (bunx otherwise downloads and runs the registry package of that name with no prompt); `nohup` and GNU `time -o`
-  keep a line out of the read-only set (they write a file); PowerShell words that 5.1 runs as `Get-<word>`
+  (any long option of `time`, since GNU takes abbreviations) keep a line out of the read-only set (they write a file); PowerShell words that 5.1 runs as `Get-<word>`
   (`clipboard`, `content`, `childitem`, ...) and Pester's no-dash functions are never offered as a program rule.
 - **Left out:** the trina-chrome pipe reconnect (peers.ts checks the owner on one handle and connects on another);
   closing it needs a CreateFileW handle with SQOS identification passed into Bun's socket, Windows-only FFI that

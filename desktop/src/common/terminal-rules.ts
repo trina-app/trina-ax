@@ -13,7 +13,8 @@
 // A rule is never offered for what it could not show in full: runners of code get exact lines only, installs and
 // shells with -c are asked every time, and a part whose paths or flags leave the folder is asked.
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { psCommand, psReadOnly, psWords, realWinFs, winDriveFolder, winPathsInside, winWithin, type WinFs } from './terminal-rules-ps'
 export { ruleStart } from './terminal'
@@ -605,14 +606,36 @@ export const homeOrAbove = (folder: string, home: string) => within(home, folder
 const GIT_READS = new Set(['status', 'log', 'diff', 'show', 'branch', 'rev-parse'])
 const GIT_BRANCH_WRITES = /^(-[dDmMcCfu]|--delete|--move|--copy|--force|--set-upstream.*|--unset-upstream|--edit-description|--track|--no-track)$/
 
-/** keys of a repository's own config (local or worktree scope) that make a git read start a program: drivers, filters,
- * helpers, pagers, signature and ssh programs, fetches of missing objects (review of #1001: read through git itself, so
- * `[diff "x"] command = …` on the section line and config.worktree count) */
-const GIT_PROGRAM_KEY = /^(core\.(fsmonitor|pager|sshcommand|askpass|gitproxy|editor|alternaterefscommand|virtualfilesystem)|diff\.external|log\.showsignature|extensions\.partialclone|filter\..*|pager\..*|gpg\..*|credential\..*|remote\..*\.(promisor|uploadpack|receivepack|vcs|proxy)|include\..*|includeif\..*|.*\.(command|textconv|program|helper|driver|cmd))$/i
-/** keys of a repository's own config that make a git read open a file the config names (another work tree, an
- * excludes or attributes file, a mailmap): that file could be anywhere on the disk, or on another computer (re-audit
- * 12-03b P2-B). core.hooksPath is not here: hooks are off for these runs (gitSeal). */
-const GIT_PATH_KEY = /^(core\.(worktree|excludesfile|attributesfile)|mailmap\.(file|blob)|blame\.ignorerevsfile|commit\.template)$/i
+/** The keys a repository's own config (local or worktree scope) may hold for a git read to run with no click: an
+ * ALLOWLIST (review of #1035: a blocklist missed `[diff "x=y"] textconv` and `diff.orderFile`). Each is a setting git
+ * itself reads as a plain value, never a program, a driver or another file. `section.leaf` or `section.*.leaf` (any
+ * subsection), lower case as git prints them. Anything else: asked. core.hooksPath is here because hooks are off for
+ * these runs (gitSeal); husky sets it. */
+const GIT_SAFE_KEYS = new Set([
+  'core.repositoryformatversion', 'core.filemode', 'core.bare', 'core.logallrefupdates', 'core.ignorecase', 'core.precomposeunicode',
+  'core.symlinks', 'core.autocrlf', 'core.eol', 'core.safecrlf', 'core.checkstat', 'core.trustctime', 'core.quotepath', 'core.hookspath',
+  'core.sparsecheckout', 'core.sparsecheckoutcone', 'core.untrackedcache', 'core.commitgraph', 'core.multipackindex', 'core.compression',
+  'remote.*.url', 'remote.*.pushurl', 'remote.*.fetch', 'remote.*.tagopt', 'remote.*.prune',
+  'branch.*.remote', 'branch.*.merge', 'branch.*.rebase', 'branch.*.pushremote', 'branch.*.description', 'branch.*.vscode-merge-base',
+  'user.name', 'user.email', 'init.defaultbranch', 'extensions.objectformat', 'extensions.worktreeconfig', 'extensions.refstorage',
+  'pull.rebase', 'pull.ff', 'push.default', 'push.autosetupremote', 'fetch.prune', 'gc.auto', 'diff.algorithm', 'diff.renames', 'diff.indentheuristic',
+])
+
+/** a key as git prints it (`section.leaf`, `section.<subsection, anything>.leaf`) is on GIT_SAFE_KEYS */
+function gitKeySafe(key: string): boolean {
+  const first = key.indexOf('.')
+  const last = key.lastIndexOf('.')
+  if (first <= 0 || last === key.length - 1) return false
+  const section = key.slice(0, first).toLowerCase()
+  const leaf = key.slice(last + 1).toLowerCase()
+  return GIT_SAFE_KEYS.has(first === last ? `${section}.${leaf}` : `${section}.*.${leaf}`)
+}
+
+/** The keys of git's own `--list -z` output (`key\nvalue\0`, or `key\0` for a bare key): git's parser, so a `=`, a
+ * quote or a bracket in a subsection name, several sections on one line or CRLF read as git reads them. */
+function gitConfigKeys(out: string): string[] {
+  return out.split('\0').filter((r) => r !== '').map((r) => { const nl = r.indexOf('\n'); return nl < 0 ? r : r.slice(0, nl) })
+}
 
 /** The command-line config of a git read that runs with no click (main/terminal.ts aiTabEnv, and the check below): no
  * hook, no fsmonitor, no pager or external diff, no signature check, no walk into a submodule, no transport at all (no
@@ -676,11 +699,39 @@ function objectStoresInside(objects: string, folder: string, depth = 0): boolean
   return true
 }
 
-/** what a git dir holds that git reads: none may be a link or lead out of the folder */
-const GIT_DIR_ENTRIES = ['config', 'config.worktree', 'HEAD', 'index', 'packed-refs', 'refs', 'objects', 'info', 'logs', 'shallow', 'commondir', 'modules', 'worktrees']
-/** a config file's text that would make git itself open another file (an include), set another work tree, or name a
- * share (`\\host`, `//host`): refused before git reads it, so the check itself never reaches another computer */
-const GIT_CONFIG_REFUSED = [/^\s*\[\s*include/im, /^\s*(\[[^\]\n]*\]\s*)?worktree\s*(=|$)/im, /=\s*"?\s*[\\/]{2}/m]
+/** what a git dir holds that git reads: none may be a link or lead out of the folder, at any depth (review of #1035:
+ * `.git/refs/remotes` or `.git/objects/pack` as a link to another repository). The folders are walked; more than
+ * GIT_WALK_MAX entries in them: asked (packed repositories hold a few hundred; loose objects are packed by gc at ~6700) */
+const GIT_DIR_FILES = ['config', 'config.worktree', 'HEAD', 'index', 'packed-refs', 'shallow', 'commondir', 'gitdir', 'modules']
+const GIT_DIR_WALKED = ['refs', 'objects', 'logs', 'worktrees', 'info', 'reftable']
+export const GIT_WALK_MAX = 20_000
+
+/** no link anywhere under `dir` (lstat only); false also when it holds more than `budget.left` entries */
+function noLinksUnder(dir: string, budget: { left: number }): boolean {
+  let names: string[]
+  try { names = readdirSync(dir) } catch (e) { return (e as NodeJS.ErrnoException)?.code === 'ENOENT' }
+  for (const name of names) {
+    if (--budget.left < 0) return false
+    const p = join(dir, name)
+    let st
+    try { st = lstatSync(p) } catch { return false }
+    if (st.isSymbolicLink()) return false
+    if (st.isDirectory() && !noLinksUnder(p, budget)) return false
+    if (!st.isDirectory() && !st.isFile()) return false
+  }
+  return true
+}
+
+/** the keys of one config file as git parses it, includes NOT followed; null: git could not read it. Run outside any
+ * repository (an empty folder of its own, discovery stopped above it), so nothing else is read. */
+function gitConfigFileKeys(file: string, env: Record<string, string>): string[] | null {
+  let tmp = ''
+  try {
+    tmp = realpathSync(mkdtempSync(join(tmpdir(), 'mycel-gitcfg-')))
+    const r = spawnSync('git', ['config', '--file', file, '--no-includes', '--list', '-z'], { cwd: tmp, env: { ...env, GIT_CEILING_DIRECTORIES: dirname(tmp) }, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 })
+    return r.error || r.status !== 0 ? null : gitConfigKeys(r.stdout)
+  } catch { return null } finally { if (tmp) try { rmdirSync(tmp) } catch { /* left empty in the temp folder */ } }
+}
 
 /** looks like a bare repository (git takes such a folder as its git dir) */
 const bareLike = (d: string) => { try { lstatSync(join(d, 'HEAD')) } catch { return false } return [join(d, 'objects'), join(d, 'commondir')].some((p) => { try { lstatSync(p); return true } catch { return false } }) }
@@ -688,14 +739,16 @@ const exists = (p: string) => { try { lstatSync(p); return true } catch { return
 
 /** Can a git read run sealed in `folder` (re-audits 12-03 P2-7 and 12-03b P2-A, P2-B: docs/decisions/20261203-terminal-git-sealed-reads.md)?
  * True ("runs programs or reaches out"): asked. False: one repository whose work tree is this folder, whose git dir,
- * common dir and object stores are all inside it, that names no program and no outside file in its own config, and
- * that has no other repository git status would walk into; or no repository at all.
- * 1. Before any git runs, read where git would read from: `.git` (a folder, or a file `gitdir: …`), `commondir`,
- *    the alternates (also of the alternates), and the config files' text. Each path is checked as text (no share, no
- *    `\\?\`, no `C:rel`) and then by insideFolder (no link on the way, real path inside). A `.git` or a bare-looking
- *    repository in a folder above: asked (git status would read that one).
+ * common dir and object stores are all inside it, whose own config holds only allowlisted plain settings
+ * (GIT_SAFE_KEYS), and that has no other repository git status would walk into; or no repository at all.
+ * 1. Before git reads the repository, read where git would read from: `.git` (a folder, or a file `gitdir: …`),
+ *    `commondir`, the alternates (also of the alternates). Each path is checked as text (no share, no `\\?\`, no
+ *    `C:rel`) and then by insideFolder (no link on the way, real path inside). No link at any depth in the git dir's
+ *    refs, objects, logs, worktrees, info (bounded walk). The config files are parsed by git alone (`--file`,
+ *    `--no-includes`, outside any repository): an include or any key off the allowlist is asked. A `.git` or a
+ *    bare-looking repository in a folder above: asked (git status would read that one).
  * 2. Then git, with the sealed config (gitSeal) and none of the person's GIT_* variables: the work tree, git dir and
- *    common dir it reports must be inside; no program or path key in local or worktree config; no checked-out gitlink
+ *    common dir it reports must be inside; local and worktree config on the allowlist again; no checked-out gitlink
  *    (a submodule or an embedded repository, whose own config git status uses: its filters run) and no initialised
  *    submodule; no untracked repository but this one's own worktrees. Git cannot answer: asked. */
 export function gitRunsPrograms(folder: string): boolean {
@@ -727,19 +780,6 @@ export function gitRunsPrograms(folder: string): boolean {
     if (!at) return true
     common = at
   }
-  for (const dir of new Set([gitDir, common])) {
-    if (!insideFolder(dir, folder)) return true
-    for (const e of GIT_DIR_ENTRIES) if (!insideFolder(join(dir, e), folder)) return true
-    for (const f of ['config', 'config.worktree']) {
-      const text = gitFileText(join(dir, f))
-      if (text === null) return true
-      if (text && GIT_CONFIG_REFUSED.some((re) => re.test(text))) return true
-    }
-  }
-  if (!objectStoresInside(join(common, 'objects'), folder)) return true
-  try { if (readdirSync(join(common, 'modules')).length) return true } catch { /* no submodules */ }
-
-  // 2. git itself, sealed
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string' && !/^GIT_/i.test(k)) env[k] = v
   env.GIT_OPTIONAL_LOCKS = '0'
@@ -747,6 +787,25 @@ export function gitRunsPrograms(folder: string): boolean {
   const seal: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', ''], ...gitSeal()]
   seal.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${i}`] = k; env[`GIT_CONFIG_VALUE_${i}`] = v })
   env.GIT_CONFIG_COUNT = String(seal.length)
+  const budget = { left: GIT_WALK_MAX }
+  for (const dir of new Set([gitDir, common])) {
+    if (!insideFolder(dir, folder)) return true
+    for (const e of [...GIT_DIR_FILES, ...GIT_DIR_WALKED]) if (!insideFolder(join(dir, e), folder)) return true
+    for (const e of GIT_DIR_WALKED) if (!noLinksUnder(join(dir, e), budget)) return true
+    // the config, read by git's own parser with includes off, before git reads it as a repository: an include of any
+    // kind, or any key not on the allowlist, is asked (so the check itself never opens a file the config names)
+    for (const f of ['config', 'config.worktree']) {
+      const text = gitFileText(join(dir, f))
+      if (text === null) return true
+      if (text === undefined) continue
+      const keys = gitConfigFileKeys(join(dir, f), env)
+      if (!keys || !keys.every(gitKeySafe)) return true
+    }
+  }
+  if (!objectStoresInside(join(common, 'objects'), folder)) return true
+  try { if (readdirSync(join(common, 'modules')).length) return true } catch { /* no submodules */ }
+
+  // 2. git itself, sealed
   const git = (args: string[]) => {
     try {
       const r = spawnSync('git', args, { cwd: folder, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 })
@@ -764,11 +823,13 @@ export function gitRunsPrograms(folder: string): boolean {
     const r = real(p)
     if (!r || !within(r, folder)) return true
   }
-  const list = git(['config', '--list', '--show-scope'])
+  // the repository's config as git sees it now (local and worktree scope): the allowlist again
+  const list = git(['config', '--list', '-z', '--show-scope', '--no-includes'])
   if (list === null) return true
-  for (const line of list.split(/\r?\n/)) {
-    const m = /^(local|worktree)\t([^=\s]+)/.exec(line)
-    if (m && (GIT_PROGRAM_KEY.test(m[2]!) || GIT_PATH_KEY.test(m[2]!))) return true
+  for (const rec of list.split('\0')) {
+    const tab = rec.indexOf('\t')
+    const scope = rec.slice(0, tab)
+    if ((scope === 'local' || scope === 'worktree') && !gitKeySafe(gitConfigKeys(rec.slice(tab + 1))[0] ?? '')) return true
   }
   // a gitlink with a repository in its folder: git status runs in it, with its own config (its filters)
   const staged = git(['ls-files', '--stage', '-z'])
@@ -815,7 +876,8 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean
   if (c.quoted) return false
   // (and GNU time's output file, `command time -o out.txt ls`: a write)
   if (n.wrappers?.some((x) => WRITING_WRAPPERS.has(x))) return false
-  if (n.wrappers?.includes('time') && n.wrapperArgs.some((x) => /^(-[a-zA-Z]*o|--output|--append|-[a-zA-Z]*a)/.test(x.value))) return false
+  // (any long option of time: GNU takes abbreviations, `--o=f`, `--ap`; review of #1035)
+  if (n.wrappers?.includes('time') && n.wrapperArgs.some((x) => /^(-[a-zA-Z]*[oa]|--)/.test(x.value))) return false
   // a part that writes is never read-only (Claude Code checks redirect targets as writes)
   if (p.redirects.some((r) => r.target && r.target.value !== '/dev/null')) return false
   if (p.redirects.some((r) => r.op.startsWith('<') && r.target)) return false
