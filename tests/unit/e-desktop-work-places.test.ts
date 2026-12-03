@@ -269,8 +269,9 @@ describe('what is never looked at', () => {
     // the two readers of the apps' data check the rule first
     expect(src).toMatch(/const xml = \(f: string\) => \{\s*if \(!appDataAllowed\(home, f, 'darwin'\)/)
     expect(src).toMatch(/if \(!appDataAllowed\(home, p, 'win32'\)\) continue\s*let target/)
-    // readFile only for the shortcuts; plutil only through xml()
-    expect(src.match(/readFile\(/g)).toHaveLength(1)
+    // readFile only for the shortcuts and (Linux) the desktop's recent list, one fixed name; plutil only through xml()
+    expect(src.match(/readFile\(/g)).toHaveLength(2)
+    expect(src).toMatch(/const f = join\(dataHome, 'recently-used\.xbel'\)[\s\S]{0,120}xml = await readFile\(f, 'utf8'\)/)
     expect(src.match(/'\/usr\/bin\/plutil'/g)).toHaveLength(1)
     // the probe opens and closes: no read call on its handle
     const probe = src.slice(src.indexOf('export async function fullDiskState'), src.indexOf('export const MAC_FULL_DISK_SETTINGS'))
