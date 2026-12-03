@@ -7,6 +7,10 @@ import { Uuid7 } from '../ids'
 export const SESSION_COOKIE = '__Host-sid'
 /** Plain-HTTP dev servers (http://*.localhost) can't set __Host- cookies; the dev server uses this name instead. */
 export const DEV_SESSION_COOKIE = 'mycel-dev-sid'
+/** A device trusted to skip the owner's or admin's authenticator code for 30 days (server/src/auth/mfa.ts): HttpOnly,
+ * Secure, SameSite=Lax, Path=/; the plain-HTTP dev name next to it. */
+export const MFA_DEVICE_COOKIE = '__Host-mfa_device'
+export const DEV_MFA_DEVICE_COOKIE = 'mycel-dev-mfa_device'
 /**
  * CSRF guard: every state-changing request authenticated by the cookie must carry this header (any non-empty
  * value; clients send "1"). A cross-site form or <img> can't set custom headers, and a cross-site fetch with a

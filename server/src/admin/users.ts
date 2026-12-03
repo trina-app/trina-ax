@@ -46,6 +46,7 @@ import { accountDeactivated } from '../tools/web-allow-all'
 import { pruneMemberAllows } from '../integrations/connections/store'
 import { GUEST_ONE_PLACE_MSG, GUEST_ROLE_MSG, assertGuestFree, emailUsedByOther, isGuest, placeOut, seenBy } from '../auth/guests'
 import { forgetLoginIdentities } from '../auth/login-identities'
+import { forgetTrustedDevices } from '../auth/mfa'
 
 type In<T extends z.ZodType> = z.output<T>
 
@@ -195,6 +196,9 @@ export function updateUser(c: Context<AppEnv>, ctx: AppContext, id: string, b: I
     // their own open reset links end with the account (and stay ended if it is enabled again), and with a new role: a
     // link the owner or the server Mac made for a member would otherwise sign its holder in as the new admin
     if (changed.status === 'disabled' || changed.role !== undefined) revokeResetLinksFor(ctx.db, id, authOf(ctx).now())
+    // a member has no admin work to protect: the devices they trusted to skip the code as an owner or admin end, and a
+    // role given back later asks for the code again on every device (auth/mfa.ts)
+    if (changed.role === 'member') forgetTrustedDevices(ctx.db, id)
     // a disabled account's own Always allow on team connections goes and does not come back when it is enabled again
     if (changed.status === 'disabled') { ctx.db.query('DELETE FROM integration_user_allow WHERE user_id = ?').run(id); ctx.db.query('DELETE FROM connector_tool_allow WHERE user_id = ?').run(id) }
     // null = follow the team default again

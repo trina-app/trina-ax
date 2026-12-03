@@ -44,7 +44,7 @@ import { mediaKeyOf } from './media-key'
 import { voidAppSignInCodes } from './app-signin'
 import { spendReauthFlow } from './reauth'
 import { problemReportsWhere } from '../system/problem-reports'
-import { mfaRequired, mfaState } from './mfa'
+import { forgetTrustedDevices, markSessionVerified, mfaDeviceTokenOf, mfaEnrolled, mfaPolicy, mfaRequired, mfaState, useTrustedDevice } from './mfa'
 
 export const SESSION_TTL_MS = 30 * 24 * 3600_000
 /** A session made by signing in with a temporary password lives this long unless the password is changed in it (it
@@ -132,8 +132,8 @@ export class AuthService implements SessionService {
   async resolve(req: Request, _info: RequestInfo, o: { panel?: boolean } = {}): Promise<AuthInfo | null> {
     const t = readToken(req, isFreeRoam(this.ctx.config))
     if (!t) return null
-    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, ${USER_COLS_U}
-      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null }) | null
+    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, s.created_at AS s_created, ${USER_COLS_U}
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null; s_created: string }) | null
     if (!row) return null
     const now = this.now()
     if (Date.parse(row.s_expires) <= now || row.status !== 'active' || row.deleted_at) {
@@ -158,7 +158,7 @@ export class AuthService implements SessionService {
     }
     return {
       user: { id: row.id, username: row.username, name: row.name, role: row.role, locale: row.locale, mustChangePassword: !!row.must_change_password },
-      session: { id: row.sid, client: row.client, expiresAt: row.s_expires, ...(tempLoginOf(row, row) ? { tempLogin: true } : {}), ...(row.s_panel ? { panel: row.s_panel } : {}), ...(!row.s_mfa && mfaRequired(this.ctx, row.role, row.id) ? { mfaPending: true } : {}) },
+      session: { id: row.sid, client: row.client, expiresAt: row.s_expires, ...(tempLoginOf(row, row) ? { tempLogin: true } : {}), ...(row.s_panel ? { panel: row.s_panel } : {}), ...(!row.s_mfa && mfaRequired(this.ctx, row.role, row.id, row.s_created) ? { mfaPending: true } : {}) },
       via: t.via,
     }
   }
@@ -236,10 +236,13 @@ export class AuthService implements SessionService {
    * End every session of a person (except `keep`): password changed / reset, account disabled or deleted.
    * Sockets of the ended sessions close; with `keep` only the other sessions' sockets are closed. The person's MCP
    * connector connections end too (their own session rows); the count is of sign-ins only. The person's unspent
-   * desktop sign-in codes go too (auth/app-signin.ts): a code made before must not sign anyone in after this.
+   * desktop sign-in codes go too (auth/app-signin.ts): a code made before must not sign anyone in after this, and so
+   * do their trusted devices (auth/mfa.ts).
    */
   endUserSessions(userId: string, reason: EndReason, keep?: string): number {
     voidAppSignInCodes(this.db, userId)
+    // and every device trusted to skip the code (auth/mfa.ts): the next sign-in anywhere asks for it again
+    forgetTrustedDevices(this.db, userId)
     // the Chromes they linked go too, also when this session stays (a password change): chrome/store.ts; their live
     // connections close on their next ping or call (chrome/links.ts stillLinked), or at once through disconnectUser
     unlinkAllChrome(this.db, userId)
@@ -277,6 +280,7 @@ export class AuthService implements SessionService {
     if (info.ip && !(!info.tunnel && isLoopback(info.ip))) this.limiter.rememberNet(userId, limitIp(info.ip))
     if (tokenMode === 'cookie') this.endReplacedSession(c.req.raw, userId)
     const s = this.createSession(userId, client, c.req.header('user-agent') ?? null, o)
+    this.trustedDevice(c.req.raw, userId, s.id)
     // someone an admin added directly joins with their first sign-in: the everyone room's line and the owners' notice
     firstSignIn(this.ctx, userId)
     // the cookie keeps the normal lifetime either way: the server decides when a temporary sign-in ends, and a changed
@@ -299,14 +303,32 @@ export class AuthService implements SessionService {
     if (old && old.user_id !== userId) this.revokeSession(old.id, 'logout')
   }
 
+  /** A sign-in on a device the person trusted at an earlier code step (auth/mfa.ts): its cookie names a live trusted
+   * device of this person, so this sign-in counts as verified. Someone else's token, an expired one or a person without
+   * an authenticator: nothing happens (the code step asks as usual). */
+  private trustedDevice(req: Request, userId: string, sessionId: string): void {
+    const token = mfaDeviceTokenOf(req, isFreeRoam(this.ctx.config))
+    if (!token || !mfaEnrolled(this.db, userId)) return
+    const device = useTrustedDevice(this.db, userId, token, this.now())
+    if (!device) return
+    markSessionVerified(this.db, sessionId, this.now())
+    audit(this.db, { actor: userId, action: 'auth.mfa_trusted_device_used', target: userId, detail: { device } })
+  }
+
   clearCookie(c: Context<AppEnv>): void {
     c.header('Set-Cookie', sessionCookie(c.req.url, '', 0, isFreeRoam(this.ctx.config)), { append: true })
   }
 
-  /** Me.session.mfa for an owner or admin (auth/mfa.ts): whether this sign-in still has to enter its code */
-  private mfaOfMe(userId: string, role: UserRow['role'], sessionId: string): { mfa?: { enrolled: boolean; verified: boolean; recoveryLeft: number; broken?: true } } {
+  /** Me.session.mfa (auth/mfa.ts): whether this sign-in still has to enter its code; Me.session.mfaPolicy for an owner or
+   * admin: who the server asks */
+  private mfaOfMe(userId: string, role: UserRow['role'], sessionId: string): { mfa?: { enrolled: boolean; verified: boolean; recoveryLeft: number; broken?: true }; mfaPolicy?: 'personal' | 'team' | 'google' | 'server' } {
     const m = mfaState(this.ctx, userId, role, sessionId)
-    return m.required ? { mfa: { enrolled: m.enrolled, verified: m.verified, recoveryLeft: m.recoveryLeft, ...(m.broken ? { broken: true as const } : {}) } } : {}
+    // an owner's or admin's screens say why two-step sign-in is asked (or that it would be, once Google is connected)
+    const p = role === 'owner' || role === 'admin' ? mfaPolicy(this.ctx) : 'off'
+    return {
+      ...(m.required ? { mfa: { enrolled: m.enrolled, verified: m.verified, recoveryLeft: m.recoveryLeft, ...(m.broken ? { broken: true as const } : {}) } } : {}),
+      ...(p !== 'off' ? { mfaPolicy: p } : {}),
+    }
   }
 
   /** The HWP Preview plugin is on and usable here (plugins/manager.ts); a plugin store that cannot be read is off. */

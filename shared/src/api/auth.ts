@@ -119,6 +119,11 @@ export const Me = z.object({
       /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
        * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server); no code is asked */
       broken: z.literal(true).optional() }).optional(),
+    /** an owner or admin (server/src/auth/mfa.ts mfaPolicy): who this server asks for a code. 'personal' only people
+     * who set up an authenticator; 'team' the owner requires it of owners and admins; 'google' every owner and admin,
+     * because the team has Google data connected (Drive, Gmail, Calendar, ...); 'server' the server requires it.
+     * Absent for everyone else, where nobody is asked (a demo server), and from older servers. */
+    mfaPolicy: z.enum(['personal', 'team', 'google', 'server']).optional(),
   }),
   server: z.object({
     version: z.string(), dev: z.boolean(),
@@ -439,8 +444,13 @@ export const MfaEnrolment = z.object({
   otpauthUrl: z.string().max(500),
 })
 export type MfaEnrolment = z.infer<typeof MfaEnrolment>
-/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx" */
-export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20) })
+/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx". `trustDevice`: "Trust this device
+ * for 30 days" (server/src/auth/mfa.ts): with an authenticator code (never a recovery code) the answer sets the
+ * device's __Host-mfa_device cookie, and a new sign-in of the same person on it within 30 days needs no code. */
+export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20), trustDevice: z.boolean().optional() })
+/** a device trusted to skip the code (Settings › Security); `current`: this browser or app */
+export const MfaTrustedDevice = z.object({ id: z.string(), client: ClientKind, userAgent: z.string().nullable(), createdAt: IsoTime, expiresAt: IsoTime, lastUsedAt: IsoTime.nullable(), current: z.boolean() })
+export type MfaTrustedDevice = z.infer<typeof MfaTrustedDevice>
 export const MfaRecoveryCodes = z.object({ recoveryCodes: z.array(z.string()) })
 export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>
 /** new recovery codes (Settings › Security › Two-step sign-in): the caller's password again, or a Google check */
@@ -521,7 +531,9 @@ export const AUTH = {
   // new recovery codes: admin-reauth (an owner or admin, this sign-in past its code, the password again or a Google
   // check), so an open browser alone cannot mint codes that sign in as them
   renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin-reauth', owner: 'A', body: RenewMfaRecoveryBody, response: MfaRecoveryCodes, summary: 'Owner or admin: make ten new recovery codes (shown once); the old ones stop working. Needs the authenticator set up and this sign-in verified, and the password again (or a Google check). Audited, never the codes.' }),
-  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in. Rate-limited per person.' }),
+  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in; with trustDevice and an authenticator code, this device skips the code for 30 days. Rate-limited per person.' }),
+  myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My devices trusted to skip the authenticator code (30 days from the code each).' }),
+  forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: the next sign-in on each asks for the code again. Audited.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),
 } as const
 
