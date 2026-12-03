@@ -136,6 +136,9 @@ async function start() {
   if (location.hash === '#download') {
     history.replaceState(null, '', location.pathname)
     download()
+  } else {
+    // opening the guide is starting the setup (Stop using in the popup ends it again)
+    await send({ type: 'localSetupStarted' })
   }
   await tick()
 }
