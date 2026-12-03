@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 07:00
 - Branch: `plan/windows-parity` (plan only; each item below is its own small PR off `dev`)
-- Status: in progress
+- Status: in progress (reviewed 2026-12-03 by a fresh reviewer: UX + Windows security; changes folded in)
 - Where: desktop/, chrome-extension/, shared/. Why: a Windows person must get the same flows, the same clicks and no
   terminal as a Mac person; a Mac-only branch is a bug, not a scope (owner, 2026-12-03). Linux the same where the
   platform allows.
@@ -22,6 +22,7 @@ web/src, shared/src; "Mac only", "coming soon", "Not on Windows" strings in the 
 
 | # | Feature | Mac today | Windows today | Root cause |
 |---|---|---|---|---|
+| G0 | The app after its window is closed | stays in the Dock: Chrome pairing and the side panel's engines keep answering, one click on the Dock brings the window back | closing the window quits (`window-all-closed`, main.ts; "no tray"); pairing and engines stop | no tray icon off a Mac. (Notifications stop on both: the team page closes with the window on a Mac too) |
 | G1 | Unread count on the app icon | Dock shows the count (or a dot) of chats and rooms that want the person | nothing on the taskbar | `bridge:badge` returns early off a Mac (main.ts); Windows needs `setOverlayIcon`, Linux `setBadgeCount` |
 | G2 | Claude Code / Codex in the Chrome side panel through the desktop app | panel runs the person's own `claude` / `codex` | "Only on a Mac for now" | `LocalEngines` made on darwin only (main.ts); `look()` answers `unsupported` on win32; the panel refuses any OS but `mac` (panel-local.ts) before asking the app. The CLIs are `claude.exe` / `codex.cmd` there, which `find()` (X_OK, bare name) and `spawn(shell:false)` do not handle; the run is killed by process group (`process.kill(-pid)`), which Windows has no notion of |
 | G3 | "Always allow" for the AI's commands in the desktop terminal | rule card with Always allow (Claude Code's command rules) | every AI command asks, no Always allow | `decide()` returns `ask, offer: [], why: 'platform'` for win32 / PowerShell: the rule matcher reads only POSIX shell |
@@ -29,7 +30,9 @@ web/src, shared/src; "Mac only", "coming soon", "Not on Windows" strings in the 
 | G5 | Playwright and Chrome DevTools as "apps on this computer" | listed and run | "Not on Windows yet" | `notOn: ['win32']` because `npx` is `npx.cmd`; programs.ts starts `.cmd` through `cmd.exe /d /s /c` with checked arguments since 12-02, so the reason is gone |
 | G6 | Share a file from another app into Trina | Share menu › Trina AX (share extension) | no way except drag or upload | the share extension is Swift / App Group; Windows has no share target for a classic desktop app, but has Explorer's **Send to** menu |
 | G7 | "Mark as read" button on a room notification | yes | no | Electron's `actions` are macOS only; Windows needs `toastXml` with an activation the app can read back |
-| G8 | Voice input transcribed on the computer | on-device (macOS 26, Apple silicon) | the same button works, words come from the team server | Apple's SpeechTranscriber; same flow and clicks for the person, so not a visible gap. Defer |
+| G8 | Voice input transcribed on the computer | on-device (macOS 26, Apple silicon), also in confidential chats | the same button, words from the team server; in a confidential chat on a team that keeps voice inside, to be checked (may be refused) | Apple's SpeechTranscriber. Verify the confidential-chat case before deciding (review 2026-12-03) |
+| G10 | Linux: find work files, download links, "open in the app" | — | Windows has them; Linux: work files off (`workFilesVersion` win32/darwin only), web download list and open-app know mac and windows only | Linux not wired; the words say "Mac and Windows app" |
+| G11 | Windows on Arm laptops | Mac build is universal | x64 only, runs emulated | `electron-builder.config.ts` win arch list |
 | G9 | Run the team server on an office computer ("office Mac", menu bar app, one CLI login for the team) | ZIP install, menu bar status | no office-PC install; hosted or Docker only | server needs a POSIX box (Bun + Go helpers, bwrap/sandbox-exec). A product decision, not a branch to fix: ask the owner (WSL2 / Docker Desktop route) |
 
 ### Already the same on Windows (checked, no work)
@@ -44,39 +47,60 @@ Claude app config paths incl. the Store copy. Full Disk Access is a Mac idea wit
 Linux: G1 (count via `setBadgeCount` on GNOME/KDE launchers that read it), G2 (posix, only the darwin gate), G4 (no
 standard settings page: words only, as today) apply.
 
-## PRs (most people first)
+## PRs (most people first; re-ranked after the review of 2026-12-03)
 
-Each PR: plan file first, `bun run typecheck`, the area's unit tests, `check:prepush`, a real run on the Windows QA PC
-(over SSH; a throwaway `MYCEL_DESKTOP_USER_DATA` folder and a throwaway Windows profile folder only; never the real
-`%APPDATA%\Team AX`, never the owner's files or OneDrive; everything removed afterwards), PR into `dev`, not enqueued.
+Each PR: its own short plan file first, `bun run typecheck`, the area's unit tests, `check:prepush`, a real run on
+the Windows QA PC (over SSH; a throwaway `MYCEL_DESKTOP_USER_DATA` under `%LOCALAPPDATA%\Temp\TrinaQA-<date>-*`; never
+the real `%APPDATA%\Team AX`, never the owner's files or OneDrive; removed afterwards), PR into `dev`, not enqueued.
+The QA PC's session has no display over SSH: taskbar and tray looks need a person's eyes once.
 
-1. **PR-A `feat/win-taskbar-badge` (G1)** — small, low risk. Windows: `win.setOverlayIcon(image, "N unread")` with a
-   drawn count (1–9, 9+) or a dot, cleared at 0; Linux: `app.setBadgeCount`. Unit test of the overlay choice
-   (pure function); QA PC: scheduled task in the logged-in session, screenshot of the taskbar. Patch→minor.
-2. **PR-B `feat/local-engines-winlinux` (G2)** — medium, security-sensitive. Desktop: make `LocalEngines` on win32
-   and linux; find `claude.exe` / `claude.cmd` / `codex.exe` / `codex.cmd` through programs.ts' resolver (PATHEXT
-   order, registry PATH, `%USERPROFILE%\.local\bin`, `%APPDATA%\npm`; never a Downloads folder, existing rule);
-   start `.cmd` only through programs.ts' checked `cmd.exe` line (arguments are fixed flags, a UUID and a
-   `[A-Za-z0-9_-]` name, so the batch-argument guard passes; words stay on stdin); stop a run with `taskkill /T /F`
-   on its pid; PATH joined with `;`. Extension: the panel asks the app instead of refusing by OS; "needs the desktop
-   app" words without "Mac"; `localSoon` stays for ChromeOS only. Unit tests with a fake spawn on win32 paths; QA
-   PC: install Claude Code into a throwaway profile folder (`USERPROFILE` override), sign-in check, one run from the
-   panel through the pairing pipe. Minor (desktop) + minor (extension).
-3. **PR-C `feat/mic-settings-windows` (G4)** — small. Expose `openMicSettings` on win32 too; main opens the fixed
-   `ms-settings:privacy-microphone`; the page's refused-mic words name Windows Settings. Patch.
-4. **PR-D `feat/npx-presets-windows` (G5)** — small. Drop `notOn: ['win32']`; programs.ts resolves `npx.cmd` and runs
-   it through cmd.exe; card text without "Not on Windows yet" in six languages. QA PC: Node installed? if not, the
-   card's "Needs Node.js" path; with Node, one Playwright `browser_navigate` to a local test page. Minor.
-5. **PR-E `feat/terminal-always-allow-windows` (G3)** — large, security review. A conservative PowerShell reader:
-   only a single pipeline of plain commands and literal arguments counts (no `;`, `&`, `|`-to-script, `$`, backtick,
-   `@(`, `{`, redirection, `-EncodedCommand`, call operator); anything else asks without Always allow, as today.
-   Same rule store and card. Fuzz tests from the POSIX set translated to PowerShell. Minor.
-6. **PR-F `feat/send-to-windows` (G6)** — medium. Installer adds `Trina AX` to the person's SendTo folder; the second
-   start's argv files go to the running app (second-instance) into the same share inbox as the Mac. Only regular
-   files under 100 MB, no folders, no UNC without a confirm. Minor.
-7. **PR-G (G7)** mark-as-read on Windows toasts — later, after A–F.
-8. **G8, G9** — not built here: G8 is the same flow; G9 goes to the owner as a decision (office PC through WSL2 or
-   Docker Desktop, or not at all).
+1. **PR-A `feat/win-taskbar-badge` (G1)** — small. Windows `setOverlayIcon` with a drawn count/dot (words in six
+   languages); Linux `setBadgeCount` (.deb only; the AppImage has no launcher entry); the team switch clears it
+   (app-window.ts disposeTeam) and a new window gets it back.
+2. **PR-C `feat/mic-settings-windows` (G4)** — small. `openMicSettings` on win32; main opens only the fixed
+   `ms-settings:privacy-microphone` (nothing from the page); the words name the switch "Let desktop apps access your
+   microphone" (Electron apps are under it, not in the per-app list).
+3. **PR-H `feat/win-tray` (G0)** — medium. Windows (and Linux where a tray exists): closing the window hides it to a
+   tray icon with Open and Quit; one quiet tray balloon the first time, no dialog; Quit and the installer/updater still
+   quit for real. Prerequisite for PR-B to matter after a close.
+4. **PR-G (G7)** mark-as-read on Windows toasts — `toastXml` with `activationType="protocol"` and a `trina-ax://` link
+   that carries a per-run nonce (a web page cannot fire it), through the existing second-instance link path.
+5. **PR-F `feat/send-to-windows` (G6)** — medium. v1: a SendTo shortcut with a fixed `--share-in` marker; argv taken
+   only after the marker, dropped whole if it also holds a `trina-ax:` link; drive paths and UNC paths the person
+   picked (no confirm, like the Mac), no device paths (`\\?\`, `\\.\`), regular files only (lstat, no reparse
+   points, no .lnk/.url); cold start (`process.argv`) and second-instance; the Mac's size limits (share-in.ts); copy
+   the `Zone.Identifier` stream so Office keeps Protected View; the uninstaller removes the shortcut. Full parity
+   later: a signed sparse package gives the Windows 11 Share sheet and links/text too.
+6. **PR-B `feat/local-engines-winlinux` (G2)** — large, security-sensitive.
+   - Lookup on win32 through programs.ts `findProgram` (drive-letter paths only, PATHEXT order, no bare or
+     extensionless file, no shares, registry Path, no Downloads); never `path.isAbsolute('/usr/bin')`, no POSIX
+     folders on Windows.
+   - Start only an `.exe` or an npm shim read by `readNpmShim` (node.exe + script, no cmd.exe). A `.cmd` that is not
+     an npm shim is refused with words; never `cmdLaunch` (Codex args hold `"`).
+   - `envFor`: remove every case-variant of `Path` before setting it; `NoDefaultCurrentDirectoryInExePath=1`.
+   - Stop: `detached` off on Windows, `taskkill /T /F` by our own child's pid (System32 path), as local-apps does.
+   - Work folders under `%LOCALAPPDATA%` (not Roaming).
+   - mycel-term `pair_windows.go`: overlapped pipe I/O so a cancel can be written while a run streams; rebuilt helper.
+   - Panel: `noApp()` on win/linux shows the same install/open steps as a Mac; the app's answer decides.
+   - Check on the QA PC: Claude Code on native Windows without Git Bash (a `needs_git` state with one link if it
+     refuses), Codex `read-only` + `CODEX_OFF` really run no shell or write.
+7. **PR-D `feat/npx-presets-windows` (G5)** — small. Drop `notOn: ['win32']`; `npx.cmd` is read as an npm shim and
+   node.exe starts directly (test: never the cmdLaunch path); card says it needs Node.js and Chrome.
+8. **PR-E `feat/terminal-always-allow-windows` (G3)** — large, security review. Conservative PowerShell reader:
+   - the guard refuses typographic dashes/quotes (U+2013-2015, U+2018-201B, U+201C-201E) and Unicode spaces;
+   - command names through a fixed table of Windows PowerShell 5.1 aliases (`curl`/`wget`→Invoke-WebRequest, `sc`,
+     `r`, `ii`, `iex`, `icm`, `start`, `where`, `diff`…); only listed read-only cmdlets can be Always allowed; never:
+     `Invoke-*`, `Start-Process`, `Add-Type`, `Set-*`, `New-*`, `Remove-*`, `cmd`, `powershell`/`pwsh` (any
+     `-e*` abbreviation), `wsl`, `bash`, `mshta`, `rundll32`, `regsvr32`, `certutil`, `msiexec`, `wscript`, `cscript`,
+     `forfiles`, `explorer`;
+   - no Always allow when the line has `--%`, a leading `.`, `@`, `(`, `[`, `::`, `#`, `<#`, `>`, `>>`, `2>`, `*>`,
+     `<`, `&`, `&&`, `||`, `,`, `;`, `|` into a script, `$` (also inside "…"), a backtick;
+   - paths: case-folded, `\` and `/`; UNC and `\\?\`, drive-relative `C:foo`, rooted `\foo`, provider paths
+     (`HKLM:`, `Env:`…), `-Path:value`, 8.3 names (`~1`), trailing dot/space, `:stream`, `~` count as outside;
+   - AI-opened tabs start with `-NoProfile` (a profile cannot shadow cmdlets).
+9. **G10 (Linux work files, download links, open-in-app)** and **G11 (Windows arm64 build)** — after the above.
+10. **G8, G9** — G8 checked first (confidential chat on Windows); G9 goes to the owner as a decision (office PC through
+    WSL2 or Docker Desktop, or not at all).
 
 ## Decisions
 
@@ -88,8 +112,8 @@ PR-B and PR-E each write a decision file (`docs/decisions/20261203-local-engines
 - Windows `.cmd` shims and argument injection (BatBadBut): only through programs.ts' checked cmd line; prefer `.exe`.
 - A program planted earlier in PATH: same lookup rules as apps on this computer (no Downloads, no relative PATH).
 - Kill: `taskkill /T` by our own child's pid only, never by name.
-- Pipe/ACL: the pairing pipe and key file are already per-user (12-03); local-engine work folders sit under
-  `%APPDATA%\<app>` (per-user ACL).
+- Pipe/ACL: pairing is protected by the pipe server-owner check and the token proof (pair_windows.go), not by
+  default pipe permissions; `mkdir 0o700` does nothing on Windows, so engine folders go under `%LOCALAPPDATA%`.
 - SmartScreen / UAC: nothing here needs admin; CLIs install per user.
 - QA PC is the owner's real PC: throwaway data folders, clean up, no OneDrive.
 
