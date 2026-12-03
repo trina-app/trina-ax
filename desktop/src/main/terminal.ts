@@ -348,7 +348,7 @@ export class TerminalHost {
     if (!this.available || !this.o.helper) return null
     const id = `t${++this.seq}`
     const cwd = at ?? (key === this.key ? this.folder().path : homedir())
-    const argv = this.shellArgv()
+    const argv = this.shellArgv(by)
     const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
     this.tabs.set(id, tab)
     // a tab the AI opens is not put in front of the person's own tab
@@ -389,9 +389,10 @@ export class TerminalHost {
     return id
   }
 
-  /** the shell a new tab starts (the rules match only the POSIX family) */
-  shellArgv(): string[] {
-    return this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell())
+  /** the shell a new tab starts (the rules read the POSIX family and Windows PowerShell); the AI's tabs on Windows
+   * start it with -NoProfile */
+  shellArgv(by: TermOwner = 'person'): string[] {
+    return this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell(), { ai: by === 'ai' })
   }
 
   private frame(tab: Tab, type: string, data: Uint8Array) {
@@ -653,7 +654,7 @@ export class TerminalHost {
     // the folder, resolved once: what the rules are matched against, what the bar shows and where the tab starts
     const folder = realFolder(key === this.key ? this.folder().path : homedir())
     const home = realFolder(homedir())
-    const shell = shellKind(this.shellArgv()[0] ?? '')
+    const shell = shellKind(this.shellArgv('ai')[0] ?? '')
     // the team's Always switch off: no rule of the person's holds (Claude Code's read-only set still does)
     // a call that does not say whom it is for (a server before this version): the person check cannot be made, so
     // nothing runs without a click, no rule and no read-only set, and no Always is offered (security review of #918)
@@ -830,7 +831,7 @@ function cleanRules(v: unknown): Record<string, TermRule[]> {
   if (!v || typeof v !== 'object') return out
   for (const [k, list] of Object.entries(v as Record<string, unknown>)) {
     if (!Array.isArray(list)) continue
-    out[k] = list.filter((r): r is TermRule => !!r && typeof r === 'object' && typeof r.id === 'string' && validPattern(r.pattern) && typeof r.folder === 'string' && r.folder.startsWith('/') && typeof r.at === 'string').slice(-RULES_MAX)
+    out[k] = list.filter((r): r is TermRule => !!r && typeof r === 'object' && typeof r.id === 'string' && validPattern(r.pattern) && typeof r.folder === 'string' && (r.folder.startsWith('/') || /^[A-Za-z]:\\/.test(r.folder)) && typeof r.at === 'string').slice(-RULES_MAX)
   }
   return out
 }

@@ -26,7 +26,7 @@ import { addTeam, findTeam, partitionFor, removeTeam, sortedTeams, touchTeam, up
 import { isTrustedAppSender, UI_ORIGIN } from '../common/trust'
 import { askConsent, consentMemoryFile } from './work-consent-window'
 import { openDialogChoice } from '../common/file-chooser'
-import { makeNotifier, platformNotifyDeps, type NotifyInput } from '../common/notify'
+import { makeNotifier, markReadShown, platformNotifyDeps, type NotifyInput } from '../common/notify'
 import { directFromConnectInfo, fetchConnectInfo, lanFailureCode, lanFailureToReport, mirrorSessionCookie, pinCertificates, probeDirect, reportLanFailure, type ProbeResult } from './direct'
 import { BrowserPane, type PaneActivity, type PanePrompt } from './pane/pane'
 import { HostClassifier, sessionResolver } from './pane/classify'
@@ -207,8 +207,8 @@ export class AppWindow {
       if (this.keysWanted && this.keysReady()) this.keysBack()
     },
     open: (path) => this.send(this.app, 'bridge:open', path),
-    // "Mark as read" on a room notification: macOS only (Electron's buttons); the page calls the read API
-    markReadLabel: () => process.platform === 'darwin' ? t(this.o.locale(), 'notify.markRead') : null,
+    // "Mark as read" on a room notification (Electron's buttons: macOS, Windows, Linux); the page calls the read API
+    markReadLabel: () => markReadShown(process.platform) ? t(this.o.locale(), 'notify.markRead') : null,
     read: (token) => this.send(this.app, 'bridge:read', token),
     // macOS asks about notifications once, when Electron first touches them: touching them is the question, while the
     // window is in front (common/notify.ts ask); and it takes a notification it will not show (off, or not answered yet)

@@ -182,11 +182,19 @@ describe('readiness per language', () => {
 
 describe('a blocked microphone in the Mac app', () => {
   test('said as the Mac\'s System Settings, even while Chromium says it would ask; it is "blocked"', () => {
-    expect(micErrorKey('denied', { app: null, mac: true, permission: 'prompt' })).toBe('voice.deniedMac')
-    expect(micErrorKey('denied', { app: null, mac: true, permission: 'denied' })).toBe('voice.deniedMac')
+    expect(micErrorKey('denied', { app: null, desktop: 'darwin', permission: 'prompt' })).toBe('voice.deniedMac')
+    expect(micErrorKey('denied', { app: null, desktop: 'darwin', permission: 'denied' })).toBe('voice.deniedMac')
     expect(micBlocked('voice.deniedMac')).toBe(true)
     // a browser keeps its own words
     expect(micErrorKey('denied', { app: null, permission: 'denied' })).toBe('voice.denied')
-    expect(micErrorKey('missing', { app: null, mac: true, permission: null })).toBe('voice.noMic')
+    expect(micErrorKey('missing', { app: null, desktop: 'darwin', permission: null })).toBe('voice.noMic')
+  })
+
+  test('the Windows app names Windows Settings (and its desktop-apps switch); it is "blocked" with Open Settings', () => {
+    expect(micErrorKey('denied', { app: null, desktop: 'win32', permission: 'prompt' })).toBe('voice.deniedWindows')
+    expect(micErrorKey('denied', { app: null, desktop: 'win32', permission: 'denied' })).toBe('voice.deniedWindows')
+    expect(micBlocked('voice.deniedWindows')).toBe(true)
+    // Linux has no one settings page: the plain words
+    expect(micErrorKey('denied', { app: null, desktop: 'linux', permission: 'denied' })).toBe('voice.denied')
   })
 })

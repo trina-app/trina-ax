@@ -114,7 +114,7 @@ export class LocalEngine {
   /** no desktop app, or one that does not run engines on this system: it cannot be picked (the reason instead of the
    * line); an older app, no CLI or a CLI signed out: it can, and its screen gives the steps */
   availability(): { disabled?: string; hint?: string } {
-    if (this.block === 'no_app' || this.block === 'unsupported') return { disabled: lt('localNeedsMacApp') }
+    if (this.block === 'no_app' || this.block === 'unsupported') return { disabled: lt('localNeedsApp') }
     if (this.block && !this.st.ready) return { hint: this.st.title }
     return {}
   }
@@ -167,13 +167,13 @@ export class LocalEngine {
     this.emit({ type: 'state' })
   }
 
-  /** No answer from a desktop app. On a Mac: install or open it (the steps). Elsewhere the panel's engines are not
-   * there yet (the Windows app registers no native helper, a Linux app runs no engines for the panel): say so, never
-   * "install the app for Mac" to someone whose Windows app is open (QA TC-9638). */
+  /** No answer from a desktop app. On a Mac, Windows and Linux: install or open it (the same steps everywhere, no
+   * system named: the app's own answer decides the rest, docs/decisions/20261203-local-engines-winlinux.md). ChromeOS
+   * and any other system has no desktop app: say so. */
   private async noApp(name: string, steps: boolean) {
-    // (a system Chrome cannot name counts as a Mac: the steps that were there before)
+    // (a system Chrome cannot name counts as one with the app: the steps)
     const os = await Promise.resolve().then(() => this.d.platform?.() ?? 'mac').catch(() => 'mac')
-    if (os !== 'mac') {
+    if (os !== 'mac' && os !== 'win' && os !== 'linux') {
       this.block = 'unsupported'
       return this.set({ ready: false, title: lt('localUnsupportedTitle'), body: lt('localUnsupportedBody', [name]) })
     }
@@ -204,6 +204,7 @@ export class LocalEngine {
     if (s.data.ready) return this.set({ ready: true })
     const cmd = COMMAND[this.id]
     if (s.data.block === 'unsupported') return this.set({ ready: false, title: lt('localUnsupportedTitle'), body: lt('localUnsupportedBody', [name]) })
+    if (s.data.detail && s.data.block === 'not_installed') return this.set({ ready: false, title: lt('localMissingTitle', [name]), body: s.data.detail, steps: [lt(this.id === 'codex' ? 'localMissingCodex1' : 'localMissingClaude1'), lt('localMissing3')], retry: true })
     if (s.data.block === 'signed_out') return this.set({ ready: false, title: lt('localSignedOutTitle', [name]), body: lt('localSignedOutBody', [name]), steps: [lt('localSignedOut1', [this.id === 'codex' ? 'codex login' : 'claude']), lt('localSignedOut2')], retry: true })
     this.set({ ready: false, title: lt('localMissingTitle', [name]), steps: [lt(this.id === 'codex' ? 'localMissingCodex1' : 'localMissingClaude1'), lt('localMissing2', [cmd]), lt('localMissing3')], retry: true })
   }

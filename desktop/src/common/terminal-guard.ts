@@ -9,7 +9,8 @@
 // function, ...). Bidirectional text controls are refused too: the line on the approval bar must read as it runs.
 // In a POSIX shell, history expansion is refused too (`!!`, `!scp`, `!-2`, `"a!b"`, a leading `^a^b`): the shell would
 // run another line than the one shown (client review D2). The AI's tab also turns it off (common/terminal.ts
-// historyOffLine); the refusal holds where it could not.
+// historyOffLine); the refusal holds where it could not. In Windows PowerShell, typographic dashes and quotes (read as
+// `-`, `'` and `"`) and Unicode spaces are refused (docs/decisions/20261203-terminal-rules-powershell.md).
 
 export const TERMINAL_COMMAND_MAX = 4000
 
@@ -23,6 +24,10 @@ const HOOKS = [
   'HISTFILE', 'HISTCONTROL', 'HISTIGNORE', 'BASH_ENV', 'ENV', 'ZDOTDIR', 'PSReadLine', 'Set-PSReadLineOption', 'Set-PSReadLineKeyHandler',
 ] as const
 const HOOK_RE = new RegExp(`(^|[^A-Za-z0-9_-])(${HOOKS.map((h) => h.replace(/[-]/g, '\\-')).join('|')})(?![A-Za-z0-9_-])`)
+/** en dash, em dash, horizontal bar (PowerShell's dashes) and the curly single and double quotes (its quotes) */
+const PS_TYPOGRAPHIC = /[\u2013-\u2015\u2018-\u201e]/
+/** any space but the plain one (no-break, en, em, thin, ideographic, ...) */
+const PS_ODD_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u180e]/
 /** PowerShell's prompt is a function named prompt; `function prompt`, `Set-Item function:prompt`, `$function:prompt` */
 const PS_PROMPT_RE = /function\s*:?\s*(global:)?prompt\b|\$function:(global:)?prompt\b/i
 
@@ -73,6 +78,12 @@ export function checkCommand(command: string, o: { shell?: 'posix' | 'powershell
   const hook = HOOK_RE.exec(command)
   if (hook) return { ok: false, reason: `changes to the prompt or shell hooks (${hook[2]})` }
   if (PS_PROMPT_RE.test(command)) return { ok: false, reason: 'changes to the prompt or shell hooks (prompt)' }
+  // Windows PowerShell reads the typographic dashes as `-` and the curly quotes as `'` and `"`, and every Unicode space
+  // as a space: the line on the approval bar would not read as it runs (docs/decisions/20261203-terminal-rules-powershell.md)
+  if (o.shell === 'powershell') {
+    if (PS_TYPOGRAPHIC.test(command)) return { ok: false, reason: 'a typographic dash or quote (PowerShell reads it as - \' or "); type the plain character' }
+    if (PS_ODD_SPACE.test(command)) return { ok: false, reason: 'a no-break or other Unicode space; type a plain space' }
+  }
   if ((o.shell ?? 'posix') === 'posix') {
     const bang = historyExpansion(command)
     if (bang) return { ok: false, reason: `shell history expansion (${bang}) would run another line than the one shown; put a literal ! in single quotes` }

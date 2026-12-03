@@ -699,10 +699,13 @@ describe('the wiring', () => {
     expect(preload).toContain("ipcRenderer.invoke('bridge:work-files-scan', o && typeof o === 'object' ? { wide: o.wide === true, words: Array.isArray(o.words) ? o.words.slice(0, 20).map(String) : [] } : {})")
     expect(main).toContain('win!.workFiles.scan(e.senderFrame.origin, scanAsk(ask))')
   })
-  test('the look waits for the app\'s own consent window (e-desktop-work-consent.test.ts); the Mac App Store build and Linux have none', () => {
+  test('the look waits for the app\'s own consent window (e-desktop-work-consent.test.ts); the Mac App Store build has none, Linux has it (2026-12-03)', () => {
     expect(ctl.indexOf('await this.consent(')).toBeLessThan(ctl.indexOf('await this.look(roots'))
     expect(ctl).toContain("if (p.platform === 'darwin' && p.mas !== true) return WORK_FILES_BRIDGE_VERSION")
-    expect(ctl).not.toContain("'linux'")
+    expect(ctl).toContain("if (p.platform === 'win32' || p.platform === 'linux') return WORK_FILES_BRIDGE_VERSION")
+    // Linux: the wide look without a question per folder, the desktop's recently used list for the files opened lately
+    expect(ctl).toContain("process.platform === 'win32' || process.platform === 'linux' || (process.platform === 'darwin'")
+    expect(ctl).toContain('const recent = linuxRecent(home)')
   })
 })
 
