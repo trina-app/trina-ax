@@ -505,7 +505,16 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
           </div>
         )
       )}
-      {m.local?.state === 'sending' && (
+      {m.local?.state === 'sending' && m.local.offline && !m.local.updating ? (
+        // no connection (QA 12-03 #38; the rooms' bubble since #971): it goes by itself once the connection is back
+        // (store/chats.ts deliver), and Cancel lets it go instead
+        <span className="flex flex-wrap items-center justify-end gap-2 text-xs" role="status" data-testid="send-waiting-connection">
+          <span className="text-muted">{t('rooms.sendWhenOnline')}</span>
+          <Button size="sm" variant="ghost" onClick={() => discard(chatId, m.id)} data-testid="send-cancel">
+            {t('common.cancel')}
+          </Button>
+        </span>
+      ) : m.local?.state === 'sending' && (
         // while Trina is updating it waits and goes by itself when the server is back (store/chats.ts deliver)
         <span className="flex items-center gap-1 text-xs text-faint" role="status" data-testid={m.local.updating ? 'send-waiting-update' : undefined}>
           <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : t('chat.sending')}

@@ -6,7 +6,8 @@
 // (store/chats.ts), so the line under the answer follows without a reload.
 import { create } from 'zustand'
 import { uuidv7, type ChatThreadPage, type ChatThreadReply, type ChatThreadSummary, type ServerEventData } from '@mycel/shared/api'
-import { api, API, ApiError, errorText, isApiError } from '../lib/api'
+import { api, API, ApiError, errorText, isApiError, isNetworkError } from '../lib/api'
+import { connectionDown, whenConnected } from '../lib/connectionWait'
 import { waitForUpdate, waitsForUpdate } from '../lib/serverUpdating'
 import { currentLocale, t } from '../i18n'
 import { useChats } from './chats'
@@ -22,7 +23,9 @@ export interface ChatThreadView extends Partial<Omit<ChatThreadPage, 'replies'>>
 }
 /** a reply on its way: 'sending' (`updating`: waiting while Trina updates), or 'failed' (kept with "Send again") */
 /** `mentions`: the people picked with "@" (ids; the server keeps only those who see the thread) */
-export interface PendingReply { clientId: string; text: string; mentions?: string[]; state: 'sending' | 'failed'; at: string; error?: string; updating?: true }
+/** `offline`: on its way, waiting for the connection to come back (QA 12-03 #38, as an AI chat's message and a room's):
+ * it goes by itself then, with the same clientId */
+export interface PendingReply { clientId: string; text: string; mentions?: string[]; state: 'sending' | 'failed'; at: string; error?: string; updating?: true; offline?: true }
 
 interface State {
   views: Record<string, ChatThreadView>
@@ -91,6 +94,15 @@ export const useChatThreads = create<State>((set, get) => {
         if (!still) return
         setPending(key, (list) => list.map((x) => (x.clientId === p.clientId ? { ...x, state: 'sending', updating: undefined } : x)))
         return post(chatId, rootId, { ...still, state: 'sending', updating: undefined })
+      }
+      // no connection: it stays on its way, however long, and goes once the connection is back (Cancel drops it)
+      if (isNetworkError(e) && connectionDown()) {
+        setPending(key, (list) => list.map((x) => (x.clientId === p.clientId ? { ...x, offline: true } : x)))
+        await whenConnected()
+        const still = mine(key, p.clientId)
+        if (!still) return
+        setPending(key, (list) => list.map((x) => (x.clientId === p.clientId ? { ...x, offline: undefined } : x)))
+        return post(chatId, rootId, { ...still, offline: undefined })
       }
       // sending fast: it waits the seconds the server says, then goes by itself; the thread says so once (the line under
       // its box), never a toast per waiting reply (QA TC-3887)

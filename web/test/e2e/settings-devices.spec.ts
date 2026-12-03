@@ -31,7 +31,8 @@ test('a password change reads the devices again: only this device is left', asyn
   await page.route(/\/api\/auth\/password$/, async (r) => { const res = await r.fetch(); if (res.ok()) s.endOthers(); await r.fulfill({ response: res }) })
   await page.goto('/settings/security')
   const rows = page.getByTestId('device-name')
-  await expect(rows).toHaveCount(3)
+  // this device, and the two others as one row (the same name: QA 12-03 #46)
+  await expect(rows).toHaveCount(2)
   await page.getByLabel(t['auth.currentPassword']).fill(OWNER.password)
   await page.getByLabel(t['auth.newPassword'], { exact: true }).fill('another horse battery')
   await page.getByLabel(t['auth.passwordAgain']).fill('another horse battery')
@@ -46,9 +47,11 @@ test('signing out a device that is already gone removes its row without an error
   await signIn(page)
   const s = await sessions(page)
   await page.goto('/settings/security')
-  await expect(page.getByTestId('device-name')).toHaveCount(3)
+  await expect(page.getByTestId('device-name')).toHaveCount(2)
   s.endOthers() // ended on another device meanwhile; this page still shows them
+  // the row holds two sign-ins (one name): asked first
   await page.getByTestId('device-sign-out').first().click()
+  await page.getByRole('dialog').getByRole('button', { name: t['settings.signOutDevice'] }).click()
   await expect(page.getByTestId('device-name')).toHaveCount(1)
   await expect(page.getByText('Not found or no access.')).toHaveCount(0)
 })

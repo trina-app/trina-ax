@@ -40,6 +40,8 @@ export const TEXT = {
   attachmentsUnavailable: t('첨부 파일을 찾을 수 없어요. 다시 올려 주세요.', 'The attachments could not be found. Please upload them again.', 'Lampiran tidak ditemukan. Unggah ulang.', "添付ファイルが見つかりませんでした。再度アップロードしてください。", "No se encontraron los archivos adjuntos. Vuelva a subirlos.", "找不到附件。请重新上传。"),
   /** the user message of a skipped question (Skip on the AI's question card: the AI goes on without that answer) */
   questionSkipped: t('(질문 건너뜀)', '(Skipped the question)', '(Pertanyaan dilewati)', "（質問をスキップ）", "(Omitió la pregunta)", "（已跳过问题）"),
+  /** what the card writes for a question of several left blank (web 'ask.formBlank'; chat/ask-record.ts reads it back) */
+  formBlank: t('(답 안 함)', '(no answer)', '(tidak dijawab)', '（未回答）', '(sin respuesta)', '（未回答）'),
   /** a question left blank on a card that asks several (shared/src/ask-questions.ts askFormAnswer; web ask.formBlank) */
   questionLeftBlank: t('(답 안 함)', '(no answer)', '(tidak dijawab)', "（未回答）", "(sin respuesta)", "（未回答）"),
   /** the label of an answer's to-do step (todo_write): apps that know Step.todos show the checklist instead */

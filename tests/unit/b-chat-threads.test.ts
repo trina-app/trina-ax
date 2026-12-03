@@ -271,13 +271,14 @@ describe('people-shared chats and losing access', () => {
     await reply('erin', 'after bob left', { chat: c.id, root })
     // a follower who lost the chat gets no new notice
     expect(notices('bob', root).length).toBe(bobNotices)
-    // his Inbox row of before says nothing of it any more
-    const inbox = await h.api('bob').call(API.listNotifications, { query: {} })
+    // his Inbox rows of before say nothing of it any more: a row could only say "You can't see this anymore", so Activity
+    // reads and drops them (QA 12-03 #37), and one opened by its id still names nothing
     const ids = new Set(notices('bob', root).map((n) => n.id))
     expect(ids.size).toBeGreaterThan(0)
-    const rows = inbox.items.filter((x) => ids.has(x.id))
-    expect(rows.length).toBe(ids.size)
-    for (const i of rows) expect(i).toMatchObject({ chatId: null, link: null, chatThread: { chatId: null, rootId: null, name: null, title: null, gone: true } })
+    const inbox = await h.api('bob').call(API.listNotifications, { query: {} })
+    expect(inbox.items.filter((x) => ids.has(x.id))).toEqual([])
+    expect(notices('bob', root).every((n) => n.read_at !== null)).toBe(true)
+    for (const id of ids) expect(await h.api('bob').call(API.getNotification, { params: { id } })).toMatchObject({ chatId: null, link: null, chatThread: { chatId: null, rootId: null, name: null, title: null, gone: true } })
     // reconnecting from before that reply: no replay of thread text, a resync
     const again = await h.ws('bob', { epoch: hello.epoch, after: seq - 1 })
     ws.bob = again

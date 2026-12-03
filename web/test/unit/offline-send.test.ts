@@ -105,6 +105,26 @@ describe('chat', () => {
     expect(readUnsentChat(ME.id, CHAT)).toEqual([])
   })
 
+  // QA 12-03 #38: the bubble said only "Sending…"; it now says it waits and offers Cancel (components/chat/Messages.tsx),
+  // which lets it go for good: nothing is sent once the connection is back, nothing is kept on the device
+  test('Cancel while it waits for the connection: gone, never sent, not kept', async () => {
+    const answer = msg({ role: 'assistant', content: 'earlier' })
+    useChats.setState({ threads: { [CHAT]: { messages: [answer], nextCursor: null, stale: false } } })
+    useUi.setState({ conn: 'offline' })
+    route = () => { throw new TypeError('Failed to fetch') }
+    await useChats.getState().send({ chatId: CHAT, content: '취소할 메시지', attachments: [], author: me })
+    await tick(10)
+    const local = useChats.getState().threads[CHAT]!.messages.find((m) => m.local)!
+    expect(local.local).toMatchObject({ state: 'sending', offline: true })
+    useChats.getState().discardLocal(CHAT, local.id)
+    expect(useChats.getState().threads[CHAT]!.messages.some((m) => m.local)).toBe(false)
+    expect(readUnsentChat(ME.id, CHAT)).toEqual([])
+    route = () => json({}, 500)
+    useUi.setState({ conn: 'open' })
+    await tick(10)
+    expect(calls).toHaveLength(1)
+  })
+
   test('a reload while it is on its way: the chat opened again shows it and sends it by itself, with the same id', async () => {
     const answer = msg({ role: 'assistant', content: 'earlier' })
     useChats.setState({ threads: { [CHAT]: { messages: [answer], nextCursor: null, stale: false } } })
