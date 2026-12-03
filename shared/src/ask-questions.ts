@@ -41,3 +41,21 @@ export function askFormAnswer(questions: readonly AskQuestion[], answers: readon
   const body = questions.map((q, i) => `${i + 1}. ${q.question.trim()}\n${words[i] || blank}`).join('\n\n')
   return own ? `${body}\n\n${own}` : body
 }
+
+/**
+ * The answer of a card that asks several, as the app sends it (re-audit 2026-12-03 P1-1): each question's answer (an
+ * option value, the person's own words, several of them, or null) and the words typed in the message box. The server
+ * builds the one text above from it (askFormAnswer), so the AI's questions and option labels never arrive as text the
+ * person sent: only `extra` and the words in a question's own text box are theirs.
+ */
+export interface AskFormValue { form: AskFormAnswer[]; extra?: string }
+
+export const isAskFormValue = (v: unknown): v is AskFormValue =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && Array.isArray((v as { form?: unknown }).form)
+
+/** A text an older app composed for a card that asks several (askFormAnswer with something picked): it starts with the
+ * first question on its numbered line. Nothing of such a text can be told apart as the person's own words. */
+export function isComposedAnswer(questions: readonly AskQuestion[], text: string): boolean {
+  const first = questions[0]?.question.trim()
+  return !!first && text.startsWith(`1. ${first}\n`)
+}

@@ -544,6 +544,10 @@ accounts `_axdev1` ... `_axdev8` (one account for one run at a time), never as t
 - git, make and cc come from Apple's Command Line Tools. Without them a run has no git: install them with
   `xcode-select --install` and run the installer again. ffmpeg and chromium are not installed on a Mac (a run uses
   Homebrew's if this Mac has them in `/opt/homebrew`).
+- Project sync keeps a synced folder's history in git, and on a Mac it uses only the Command Line Tools' git
+  (`/Library/Developer/CommandLineTools/usr/bin/git`, never the `/usr/bin/git` stub). When the tools are not there,
+  the installer tries `softwareupdate` for them (at most 20 minutes, before it stops the server). A failure is a
+  warning: project sync stays off and everything else works.
 - Limits: all runs together at most half of the Mac's memory, each run at most its memory limit (a watchdog ends it),
   at most `(kern.maxproc - 1200) / 8` processes per run, the time limits of the dev environment. There is no CPU quota:
   runs get a lower priority (nice 10).

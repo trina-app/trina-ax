@@ -266,8 +266,6 @@ if [ "$CMD" = uninstall ]; then
   for u in "${UNITS[@]}"; do rm -f "$UNIT_DIR/$u"; done
   have_systemd && { systemctl daemon-reload || true; systemctl reset-failed >/dev/null 2>&1 || true; }
   kill_accounts
-  # the engine firewall table (the launcher is gone, so nothing runs as the engine account)
-  if command -v nft >/dev/null 2>&1; then nft delete table inet "$ID" >/dev/null 2>&1 || true; fi
   KEEP_AUTH=""
   if [ "$KEEP_LOGINS" = 1 ] && [ "$PURGE" = 0 ] && [ -d "$BASE/agent/codex-auth" ] && [ ! -L "$BASE/agent" ] && [ ! -L "$BASE/agent/codex-auth" ]; then
     KEEP_AUTH="$BASE/.codex-auth-kept"
@@ -278,12 +276,16 @@ if [ "$CMD" = uninstall ]; then
   if grep -qs MYCEL_DEV_ENV_RUNNER=srt "$UNIT_DIR/$ID-server.service.d/dev-env.conf"; then
     U="$BASE/root/dev-env-srt/uninstall-srt.sh"
     if [ -f "$U" ] && [ ! -L "$U" ] && [ "$(stat -c %U "$U")" = root ]; then
-      UARGS=(--id "$ID"); [ "$PURGE" = 1 ] && UARGS+=(--purge)
+      # the units are gone: it gives the run account's files back to this server account (not with --purge: the data
+      # goes) and leaves the firewall and the server alone (it ran `firewall apply` and loaded the table again after it was deleted: T2, 2026-12-03)
+      UARGS=(--id "$ID"); if [ "$PURGE" = 1 ]; then UARGS+=(--purge); else UARGS+=(--server-user "$SRV_USER"); fi
       bash "$U" "${UARGS[@]}" || warn "uninstall-srt.sh failed; the dev environment's files may stay (scripts/dev-env/srt/uninstall-srt.sh)"
     else
       warn "the dev environment on srt stays (no root copy of uninstall-srt.sh): run scripts/dev-env/srt/uninstall-srt.sh --id $ID"
     fi
   fi
+  # the engine firewall table, after the dev environment (nothing runs as the engine account or the run account now)
+  if command -v nft >/dev/null 2>&1; then nft delete table inet "$ID" >/dev/null 2>&1 || true; fi
   rmdir "$UNIT_DIR/$ID-server.service.d" 2>/dev/null || true  # only when empty (uninstall-srt.sh leaves the folder)
   rm -rf "$BASE/app" "$BASE/root" "$BASE/run" "$BASE/run-launcher" "$BASE/agent" "$BASE/status" "$BASE/.install-tmp" \
     "$BASE/.install-stage" "$BASE/.install-root-old" "$BASE/.install-root-old.new" "$BASE/.install-root-failed"

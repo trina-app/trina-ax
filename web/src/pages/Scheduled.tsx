@@ -756,7 +756,7 @@ export function ScheduledTask() {
         {s && (
           <ScheduleView s={s} tz={tz || null} project={project} running={running} runs={runs}
             onToggle={() => void toggle(s)} onRunNow={() => void runNow(s)} onReview={() => void openReview(s)}
-            review={review ? <AskCard key={review.request.requestId} req={review} onAnswer={(requestId, body) => answerReview(s, requestId, body.kind === 'ask_user' ? body.answer : null)} /> : undefined} />
+            review={review ? <AskCard key={review.request.requestId} req={review} onAnswer={(requestId, body) => answerReview(s, requestId, body.kind === 'ask_user' && (typeof body.answer === 'string' || Array.isArray(body.answer)) ? body.answer : null)} /> : undefined} />
         )}
         {phone && s && (
           <button type="button" onClick={() => void remove(s)} className="mt-8 flex min-h-11 w-full items-center justify-center rounded-lg bg-subtle px-4 text-sm font-medium text-danger" data-testid="schedule-delete-row">

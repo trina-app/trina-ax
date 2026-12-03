@@ -147,6 +147,18 @@ else
 fi
 fi
 
+# ---- git for project sync: detect only. This installer has no root, so it never installs the tools (no
+# softwareupdate, no sudo). The server uses only the Command Line Tools' git (the same file as
+# dev-env/srt/install-srt-mac.sh). It never calls /usr/bin/git: without the tools that is a stub that opens a dialog
+# or exits 69. Without git, project sync is off and everything else works. ----
+CLT_GIT=${TEAMAX_TEST_CLT_GIT:-/Library/Developer/CommandLineTools/usr/bin/git}
+if [ -x "$CLT_GIT" ] && command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1 \
+  && GIT_V=$("$CLT_GIT" --version 2>/dev/null); then
+  say "project sync: $GIT_V"
+else
+  say "Project sync needs Apple's Command Line Tools: run xcode-select --install"
+fi
+
 # ---- this Mac account's ~/.claude.json (this Mac's own login only; docs/OFFICE.md 8, office test O3) ----
 # The server empties its MCP settings at every start and after every AI turn (an MCP server an AI turn planted there
 # would run outside the sandbox the next time `claude` runs here), keeping a copy in config/claude-mcp-backups. Say

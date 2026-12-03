@@ -13,7 +13,7 @@ import { CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, Loc
 import { findMark, listProfiles } from '../../../desktop/src/common/chrome-profiles'
 import { ConnectAll } from './connect-all'
 import { FrameReader, frame, LineReader } from './native-io'
-import { AUTH_MAX, AUTH_MS, connectPeer, endpoints, liveProfiles } from './peers'
+import { AUTH_MAX, AUTH_MS, authProof, connectPeer, endpoints, liveProfiles, NONCE, proofMatches, sweepStale } from './peers'
 import { browserEnv, extensionIds, privateDir, randomHex, sysOf, type Paths, type Sys } from './paths'
 import { appsSetUp, cleanUpAfterUninstall, lastApps, setupApps, uninstall, type InstallDeps } from './install'
 
@@ -68,7 +68,8 @@ export interface HostDeps {
   install?: Pick<InstallDeps, 'home' | 'run' | 'extraBin' | 'log'>
 }
 
-/** The first line of a session that must send a token: true when it is exactly that token. Pure (tests). */
+/** An older session's first line (the token itself): true when it is exactly that token. Pure (tests). A session of
+ * this version never sends it (the handshake in peers.ts); a helper still takes it from a session started before. */
 export function tokenMatches(line: string, token: string): boolean {
   if (line.length > AUTH_MAX) return false
   let o: unknown
@@ -234,6 +235,8 @@ export function runHost(d: HostDeps): void {
   async function listen() {
     privateDir(d.paths.base)
     privateDir(d.paths.run)
+    // what helpers that are gone left behind (Chrome killed, a crash, a log-off): no session should try it
+    await sweepStale(d.paths.run, sys).catch(() => {})
     // the same profile's earlier helper (Chrome restarted the extension's port): its socket is left to it; a dead one goes
     server = net.createServer((sock) => (token ? authFirst(sock) : accept(sock)))
     if (pipe) {
@@ -243,28 +246,55 @@ export function runHost(d: HostDeps): void {
       token = randomHex(32)
       await new Promise<void>((res, rej) => { server!.once('error', rej); server!.listen(name, () => res()) })
       sockPath = path.join(d.paths.run, `${randomHex(4)}.json`)
-      fs.writeFileSync(sockPath, JSON.stringify({ pipe: name, token }), { mode: 0o600, flag: 'wx' })
+      // auth 2: this helper proves it knows the token (an older session, which reads only pipe and token, still works)
+      fs.writeFileSync(sockPath, JSON.stringify({ pipe: name, token, auth: 2, pid: process.pid }), { mode: 0o600, flag: 'wx' })
       return
     }
     if (d.token) token = randomHex(32)
     sockPath = path.join(d.paths.run, `${randomHex(4)}.sock`)
     await new Promise<void>((res, rej) => { server!.once('error', rej); server!.listen(sockPath, () => res()) })
     fs.chmodSync(sockPath, 0o600)
-    if (d.token) fs.writeFileSync(`${sockPath}.token`, token, { mode: 0o600, flag: 'wx' })
+    if (d.token) fs.writeFileSync(`${sockPath}.token`, JSON.stringify({ token, auth: 2, pid: process.pid }), { mode: 0o600, flag: 'wx' })
   }
 
-  /** a session that must send the token first: one short line within AUTH_MS, else closed with nothing said */
+  /** a session that must prove it knows the token first (the handshake in peers.ts: its nonce, our proof, its proof;
+   * or an older session's token line), each line short and the whole within AUTH_MS, else closed with nothing more said */
   function authFirst(sock: net.Socket) {
     let buf = ''
+    let clientNonce = ''
+    let serverNonce = ''
     const timer = setTimeout(() => sock.destroy(), AUTH_MS)
+    const fail = () => { clearTimeout(timer); sock.destroy() }
     const onData = (c: Buffer) => {
       buf += c.toString('utf8')
-      const i = buf.indexOf('\n')
-      if (i < 0) { if (buf.length > AUTH_MAX) { clearTimeout(timer); sock.destroy() } return }
+      for (;;) {
+        const i = buf.indexOf('\n')
+        if (i < 0) { if (buf.length > AUTH_MAX) fail(); return }
+        const line = buf.slice(0, i)
+        buf = buf.slice(i + 1)
+        if (line.length > AUTH_MAX) return fail()
+        let o: Record<string, unknown> | null = null
+        try { o = JSON.parse(line) as Record<string, unknown> } catch { return fail() }
+        if (!o || typeof o !== 'object') return fail()
+        if (!clientNonce) {
+          if (o.type === 'auth2' && typeof o.nonce === 'string' && NONCE.test(o.nonce)) {
+            clientNonce = o.nonce
+            serverNonce = randomHex(32)
+            sock.write(`${JSON.stringify({ type: 'auth2', nonce: serverNonce, proof: authProof(token, 'server', clientNonce, serverNonce) })}\n`)
+            continue
+          }
+          // an older session: the token itself
+          if (tokenMatches(line, token)) return done()
+          return fail()
+        }
+        if (o.type === 'auth2.ok' && proofMatches(o.proof, authProof(token, 'client', clientNonce, serverNonce))) return done()
+        return fail()
+      }
+    }
+    const done = () => {
       clearTimeout(timer)
       sock.off('data', onData)
-      if (!tokenMatches(buf.slice(0, i), token)) return void sock.destroy()
-      const rest = buf.slice(i + 1)
+      const rest = buf
       accept(sock)
       if (rest) sock.emit('data', Buffer.from(rest))
     }

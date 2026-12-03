@@ -172,6 +172,11 @@ LOGS="/Library/Logs/$ID"
 LABEL="app.treesoop.$ID"
 ANCHOR="com.apple/250.$ID"
 LD=/Library/LaunchDaemons
+# git for project sync: only the Command Line Tools' git (the same file as dev-env/srt/install-srt-mac.sh), after
+# xcode-select -p and when it answers --version. Never /usr/bin/git: without the tools that is a stub that opens a
+# dialog or exits 69 (no git).
+CLT_GIT=/Library/Developer/CommandLineTools/usr/bin/git
+clt_git() { [ -x "$CLT_GIT" ] && xcode-select -p >/dev/null 2>&1 && "$CLT_GIT" --version 2>/dev/null; }
 if [ "$CHECK" = 1 ]; then
   say "check passed: bundle $VERSION ($MACH) from $FROM"
   [ -n "$CLAUDE_SRC" ] && say "engine claude: $CLAUDE_SRC -> $BASE/app/engines/claude/<sha12>/claude (engine.claudeBin)"
@@ -184,7 +189,33 @@ if [ "$CHECK" = 1 ]; then
     *) say "version: no install found at $BASE (or not readable without root): fresh install of $VERSION" ;;
   esac
   say "ports: http 127.0.0.1:$PORT, office TLS $([ "$TLS_PORT" = 0 ] && echo off || echo "0.0.0.0:$TLS_PORT"), model proxy 127.0.0.1:$PROXY_PORT; accounts $SRV_USER / $AGT_USER; id $ID"
+  if GIT_V=$(clt_git); then say "project sync: $GIT_V"; else say "project sync: no Command Line Tools; the install tries softwareupdate (at most 20 minutes)"; fi
   exit 0
+fi
+
+# ---- the Command Line Tools for project sync: best effort, at most 20 minutes, before anything stops (a repair run
+# keeps the server up meanwhile). A failure is a warning: project sync stays off and everything else works. ----
+# softwareupdate lists the tools only while this marker file is there. It is in /tmp, where anyone can write: remove
+# it, then make it with noclobber (O_EXCL), so a planted link is never followed. At the time limit the shell that
+# waits is killed; Apple's update service can still finish the install, and the next repair finds the tools.
+CLT_MARK=/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+clt_install() {
+  local label
+  label=$(softwareupdate -l 2>/dev/null | sed -n 's/^\* Label: \(Command Line Tools.*\)$/\1/p' | tail -n 1) || return 1
+  [ -n "$label" ] || return 1
+  softwareupdate -i "$label" >/dev/null 2>&1
+}
+if GIT_V=$(clt_git); then
+  say "project sync: $GIT_V"
+else
+  say "project sync: installing Apple's Command Line Tools for git (at most 20 minutes)"
+  rm -f "$CLT_MARK" 2>/dev/null || true
+  if (set -C; : > "$CLT_MARK") 2>/dev/null && limited 1200 clt_install && GIT_V=$(clt_git); then
+    say "project sync: $GIT_V"
+  else
+    warn "project sync is off: Apple's Command Line Tools did not install. Run xcode-select --install, then this installer again"
+  fi
+  rm -f "$CLT_MARK" 2>/dev/null || true
 fi
 
 # ---- role accounts ----
