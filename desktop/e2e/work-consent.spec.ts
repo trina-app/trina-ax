@@ -14,7 +14,6 @@ import { promisify } from 'node:util'
 const exec = promisify(execFile)
 
 test('the consent window: only the person, only from the window, only when they could mean it', async () => {
-  test.skip(process.platform === 'linux', 'not offered on Linux')
   const dir = mkdtempSync(join(tmpdir(), 'work-consent-'))
   try {
     const output = join(dir, 'main.cjs')

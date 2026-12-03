@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { badgeCountOf, DOCK_DOT, dockBadgeOf, makeNotifier, NOTIFY_PER_MINUTE, openPathOf, platformNotifyDeps, readTokenOf, tagOf, TEST_PER_MINUTE, TEST_WAIT_MS, type NoteLike } from '../../desktop/src/common/notify'
+import { badgeCountOf, DOCK_DOT, dockBadgeOf, makeNotifier, markReadShown, NOTIFY_PER_MINUTE, openPathOf, platformNotifyDeps, readTokenOf, tagOf, TEST_PER_MINUTE, TEST_WAIT_MS, type NoteLike } from '../../desktop/src/common/notify'
 import { STRINGS } from '../../desktop/src/common/i18n'
 
 class FakeNote implements NoteLike {
@@ -196,7 +196,7 @@ describe('checks', () => {
     expect(preload).toContain("onOpen: on('bridge:open')")
     expect(preload).toContain("onRead: on('bridge:read')")
     expect(win).toContain("read: (token) => this.send(this.app, 'bridge:read', token)")
-    expect(win).toMatch(/markReadLabel: \(\) => process\.platform === 'darwin'/)
+    expect(win).toMatch(/markReadLabel: \(\) => markReadShown\(process\.platform\)/)
     expect(preload).toContain("open: n?.open === undefined ? undefined : String(n.open)")
   })
 })
@@ -394,5 +394,14 @@ describe('Windows AppUserModelID', () => {
     expect(set).toBeGreaterThan(-1)
     expect(main).toContain('windowsAppUserModelId({ platform: process.platform, windowsStore: process.windowsStore })')
     expect(set).toBeLessThan(main.indexOf('app.whenReady()'))
+  })
+})
+
+describe('Mark as read on every desktop system', () => {
+  test('macOS, Windows and Linux carry the button (Electron button actions); nothing else', () => {
+    expect(markReadShown('darwin')).toBe(true)
+    expect(markReadShown('win32')).toBe(true)
+    expect(markReadShown('linux')).toBe(true)
+    expect(markReadShown('freebsd')).toBe(false)
   })
 })
