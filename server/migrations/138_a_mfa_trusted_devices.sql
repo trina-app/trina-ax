@@ -18,8 +18,3 @@ CREATE TABLE IF NOT EXISTS mfa_trusted_devices (
   last_used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS mfa_trusted_devices_user ON mfa_trusted_devices(user_id, expires_at);
--- remote_mcp_grants.mfa_at: when the sign-in that approved an MCP connector had entered its second factor (NULL: it had
---   not). Where every owner and admin must use a code (the team setting, Google data, the server's environment), the
---   group tools (mcp:admin) work only for a grant approved with it (connectors/remote-mcp/tools.ts); one approved before
---   loses mcp:admin at its next group tool and the person approves the connection again. Unknown for older grants: NULL.
-ALTER TABLE remote_mcp_grants ADD COLUMN mfa_at TEXT;

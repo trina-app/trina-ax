@@ -21,7 +21,7 @@ import { issueText } from '../../lib/skillIssues'
 import { useLocale, useT } from '../../i18n'
 import { useChats, type OpenRequest } from '../../store/chats'
 import { PRODUCT_NAMED_AFTER_AI, type ConfirmDetail, type IntegrationList, type Locale, type SkillWritePreview } from '@mycel/shared/api'
-import { ALL_SITES_ANSWER, askFormAnswer, type AskFormAnswer, type AskQuestion } from '@mycel/shared'
+import { ALL_SITES_ANSWER, askFormAnswer, type AskFormAnswer, type AskFormValue, type AskQuestion } from '@mycel/shared'
 import { navigateTo } from '../../lib/nav'
 import { isPhone } from '../../lib/screenHistory'
 import { toast } from '../../store/ui'
@@ -421,8 +421,8 @@ type AskRequest = Extract<OpenRequest['request'], { kind: 'ask_user' }>
  * The AI's card that asks several things at once (docs/decisions/20261202-ask-several-questions.md), like Claude Code's
  * AskUserQuestion: each question on its own plain row (no box per question, so four still fit a phone) with its options
  * as small buttons (one picked, or several where it takes several) and, where the AI allows the person's own words, a
- * one-line box. One [답하기] sends them all as one text that names each question with its answer (askFormAnswer); a
- * question left blank says so. Typing in the message box answers the whole card, with what is picked here
+ * one-line box. One [답하기] sends the answers per question; the server writes the one text that names each question
+ * with its answer (askFormAnswer); a question left blank says so. Typing in the message box answers the whole card, with what is picked here
  * (lib/askAnswer.ts composerAnswer).
  */
 function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; questions: AskQuestion[]; run: (body: AnswerBody) => Promise<void>; busy: boolean; error: string | null; inBox: boolean }) {
@@ -440,6 +440,9 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
   const typed = texts.join('\n')
   const secret = useSecretHold(typed)
   const answer = askFormAnswer(questions, values, t('ask.formBlank'))
+  // the answers per question, never the composed text: the server writes that text, so the AI's questions and labels
+  // never come back as words the person sent (re-audit 2026-12-03 P1-1)
+  const form: AskFormValue = { form: values.map((v) => (Array.isArray(v) ? [...v] : v) as AskFormAnswer) }
   const pick = (i: number, v: string, multiple: boolean) => {
     setPicks((all) => all.map((p, j) => (j !== i ? p : multiple ? (p.includes(v) ? p.filter((x) => x !== v) : [...p, v]) : p[0] === v ? [] : [v])))
     // one choice: a pick takes the place of words typed for that question
@@ -457,7 +460,7 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
       data-kind="form"
       onSubmit={(e) => {
         e.preventDefault()
-        if (answer && secret.pass()) void run({ kind: 'ask_user', answer })
+        if (answer && secret.pass()) void run({ kind: 'ask_user', answer: form })
       }}
     >
       <div className="flex items-center gap-2 bg-subtle px-4 py-2.5 text-sm font-semibold">
@@ -510,7 +513,7 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
           <SecretWarning
             onSendAnyway={() => {
               secret.release()
-              if (answer) void run({ kind: 'ask_user', answer })
+              if (answer) void run({ kind: 'ask_user', answer: form })
             }}
             onEdit={() => secret.release()}
           />

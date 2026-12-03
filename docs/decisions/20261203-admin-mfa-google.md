@@ -26,12 +26,13 @@
     period). The web app, the phone app's WebView and the desktop app all show the code step on 403 `mfa_required`, and
     enrolment works inside that sign-in, so this is no lockout. Until the code is entered that sign-in reaches only
     its code step; Chrome side-panel links paired from it are held the same way (chrome/panel.ts copies `mfa_at`).
-  - **MCP connectors:** a grant records whether the approving sign-in had entered its code (`remote_mcp_grants.mfa_at`,
-    migration 138_a). Wherever every owner and admin must use a code (team setting, Google data, the server's
-    environment), the group tools (`mcp:admin`) work only for a grant approved with it; an older grant loses
-    `mcp:admin` at its next group tool (audited, reason `mfa`) and the person connects the app again. Why no grace period: a review of the first
-    draft (a grace period from the time Google was first seen) found that removing and adding Google again let a
-    sign-in held at its code step do admin work without a code; a grace period also broke the CASA statement below.
+  - **MCP connectors:** the re-audit of 2026-12-03 (on dev, `connectors/remote-mcp/oauth.ts` adminScopeVerified) keeps
+    whether the approving sign-in entered its code on the connection's own session row and refuses `mcp:admin` once
+    two-step sign-in applies to the person (`mfaRequired`, which includes the `google` level): an MCP app approved
+    without a code before Google was connected loses group management at its next group tool and is connected again.
+  - **Why no grace period:** a review of the first draft (a grace period from the time Google was first seen) found
+    that removing and adding Google again let a sign-in held at its code step do admin work without a code; a grace
+    period also broke the CASA statement below.
   - **Google removed:** the team setting decides again; people who enrolled keep being asked (unchanged rule).
   - **Removing one's own authenticator:** there is no such action (only an owner's reset, the server CLI or the tenant
     command), so the `google` level needs no refusal of its own.

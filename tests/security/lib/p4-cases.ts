@@ -7,6 +7,11 @@ export const P4_SPECS: Record<string, Spec> = {
   // a problem report (system/problem-reports.ts): the matrix server has no intake, so nobody can send one (404); an answer
   // the caller cannot open is refused as not found either way (tests/unit/problem-reports.test.ts)
   sendProblemReport: { build: c => c.post('/api/problem-reports', { text: 'matrix', screen: 'chat', client: { kind: 'web', version: null, os: 'other' }, answer: { messageId: '00000000-0000-7000-8000-000000000000', withConversation: true } }), scope: 'nobody' },
+  // folder sync (server/src/sync/): link a chat's project folder: only the people who see that chat (its project's
+  // members); changes and send of a synced folder nobody linked: refused for everyone (tests/unit/b-sync-routes.test.ts)
+  syncLink: { build: (c, w) => c.post('/api/sync/link', { chatId: w.ids.teamChat }), scope: 'team-chat' },
+  syncChanges: { build: (c, w) => c.get(`/api/sync/00000000-0000-7000-8000-000000000000/changes?chatId=${w.ids.teamChat}`), scope: 'nobody' },
+  syncSend: { build: (c, w) => c.post('/api/sync/00000000-0000-7000-8000-000000000000/send', { meta: JSON.stringify({ chatId: w.ids.teamChat, base: null }) }), scope: 'nobody' },
   popularSkills: { build: c => c.get('/api/skills/popular'), scope: 'self' },
   listScheduleTemplates: { build: c => c.get('/api/schedule-templates'), scope: 'self' },
   createScheduleFromTemplate: {

@@ -132,7 +132,7 @@ describe('owners and admins need the second factor', () => {
     expect((await again.try('GET', '/api/admin/users')).status).toBe(403)
   })
 
-  test('wrong codes count on the person\'s re-check limit', async () => {
+  test('wrong codes count on the sign-in\'s code limit', async () => {
     const c = h.client({ ip: '10.0.0.20' })
     await c.login('olga', OWNER_PW)
     let limited = false
@@ -412,7 +412,7 @@ describe('two-step sign-in is required while the team has Google data', () => {
 describe('an MCP connector approved without the second factor', () => {
   const envBefore = process.env.MYCEL_ADMIN_MFA
   afterAll(() => { if (envBefore === undefined) delete process.env.MYCEL_ADMIN_MFA; else process.env.MYCEL_ADMIN_MFA = envBefore })
-  test('keeps its group tools without Google; loses them once Google makes the code required; one approved with the code keeps them', async () => {
+  test('keeps its group tools without Google; loses them once Google makes the code required; one approved with the code keeps them (oauth.ts adminScopeVerified)', async () => {
     delete process.env.MYCEL_ADMIN_MFA
     const h = await harness('admin-mfa-google-mcp', {}, { mfa: 'default' })
     try {
@@ -432,13 +432,6 @@ describe('an MCP connector approved without the second factor', () => {
       const plain = await connect(owner)
       expect(oauth.authenticate(plain).scopes).toContain('mcp:admin')
       expect(groupTools(plain).length).toBeGreaterThan(0)
-      // an admin's own authenticator under the default policy does not take it from an older grant
-      const adam = await addMember(h, owner, { username: 'adam', role: 'admin' })
-      const adamGrant = await connect(adam.client)
-      const ae = await adam.client.call('POST', '/api/me/mfa/enrol')
-      await adam.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae.secret, h.auth.now()) })
-      expect(mfaPolicy(h.ctx)).toBe('personal')
-      expect(groupTools(adamGrant).length).toBeGreaterThan(0)
       expect((await tools.call(plain, 'groups_list', {}) as { isError?: boolean }).isError).toBeFalsy()
       // Google connected: that grant had no second factor, so the group tools go and mcp:admin is taken off
       addDrive(h, member.id)
@@ -450,7 +443,6 @@ describe('an MCP connector approved without the second factor', () => {
       const e = await owner.call('POST', '/api/me/mfa/enrol')
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const verified = await connect(owner)
-      expect(oauth.authenticate(verified).mfa_at).toBeTruthy()
       expect(groupTools(verified).length).toBeGreaterThan(0)
       expect((await tools.call(verified, 'groups_list', {}) as { isError?: boolean }).isError).toBeFalsy()
     } finally { await h.close() }

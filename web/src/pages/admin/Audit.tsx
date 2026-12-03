@@ -373,7 +373,7 @@ const REASON_WORDS: Record<string, MessageKey> = {
   'remote_mcp.scope_dropped:status': 'audit.reason.disabled',
   'remote_mcp.tool:not_admin': 'audit.reason.notAdmin',
   'remote_mcp.scope_dropped:mfa': 'audit.reason.mfaRequired',
-  'remote_mcp.tool:mfa_required': 'audit.reason.mfaRequired',
+  'remote_mcp.tool:mfa': 'audit.reason.mfaRequired',
 }
 
 /** Everything the row knows: exact time, who (and their id), the action id, the item, where from, and the rest as is. */

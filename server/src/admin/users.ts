@@ -30,6 +30,7 @@ import { getTeamSettings, LOCALE_CHANGED } from './settings'
 import { MY_PROFILE_CHANGED } from '../auth/profiles'
 import { revokeTeamLinksBy } from '../auth/team-links'
 import { dropAdminScope } from '../connectors/remote-mcp/oauth'
+import { closePendingSockets } from '../auth/mfa'
 import { integrationsOf } from '../integrations/connections/service'
 import { syncRoomsNow } from '../rooms/service'
 import { cancelDeletion, closeDeletionRequest } from '../auth/deletion-requests'
@@ -253,6 +254,8 @@ export function updateUser(c: Context<AppEnv>, ctx: AppContext, id: string, b: I
   if (changed.status === 'disabled' || changed.role === 'member') { revokeInvitesBy(ctx, id); revokeResetLinksBy(ctx, id); revokeTeamLinksBy(ctx, id) }
   // their AI apps' group management (connector scope mcp:admin) ends for good, like their invites
   if (changed.status === 'disabled' || changed.role === 'member') dropAdminScope(ctx.db, id, changed.role === 'member' ? 'role' : 'status', auth.user.id)
+  // made an admin where two-step sign-in applies to admins: their sign-ins without a code stop getting team events now
+  if (changed.role === 'admin') closePendingSockets(ctx, [id])
   // enabled again: whatever it reads now counts from here (captureState holds active accounts only), so the team projects
   // it gets back are recorded and their members told like any other join (chat/project-joins.ts; docs/DECISIONS.md
   // "Project contents only for members")
@@ -703,6 +706,8 @@ export async function transferOwnership(c: Context<AppEnv>, ctx: AppContext, b: 
   let ended: EndedConnection[] = []
   try { ended = toEnd.length ? await endConnections(ctx, me, toEnd) : [] } catch (err) { c.get('log').error('ending connections after a handover failed', { err }) }
   recordEnded(ctx, t, ended)
+  // the new owner's sign-ins without a code (two-step sign-in for owners): no more team events on them
+  closePendingSockets(ctx, [b.userId])
   return { ok: true, ended }
 }
 
