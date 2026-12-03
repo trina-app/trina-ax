@@ -36,6 +36,16 @@ export function formatShortDateTime(iso: string | null | undefined, locale: Loca
   return new Intl.DateTimeFormat(TAG[locale], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
 }
 
+/** When an invite or guest link stops working ("Dec 10, 6:04 PM"; another year adds it): the one wording for a link's
+ * end on every screen that shows it (the invite card and its message, the pending links, Admin › Members, the join
+ * page), in this device's zone as every time in the app (docs/decisions/20261117-ai-times-viewer-zone.md). QA 12-04
+ * NEW-B-9: the invite card read the team's zone (Dec 11, 3:04 AM) and the link list the device's day only (Dec 10). */
+export function formatUntil(iso: string | null | undefined, locale: Locale, now = new Date()): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return new Intl.DateTimeFormat(TAG[locale], { ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}), month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d)
+}
+
 /** A day without its year: "11월 8일", "November 8". */
 /** The day a usage limit starts again ("Dec 1"): `iso` is the start of the next period in the team's time zone
  * (server/src/admin/budgets.ts periodEnd), so the day is read in that zone, never the browser's. */

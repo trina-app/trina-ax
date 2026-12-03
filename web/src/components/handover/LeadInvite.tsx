@@ -8,7 +8,7 @@
 import { Check, Copy } from 'lucide-react'
 import { useEffect } from 'react'
 import { LEAD_FOR_MAX, LEAD_INVITE_HOURS } from '@mycel/shared/api'
-import { formatDateTime } from '../../lib/format'
+import { formatUntil } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
 import { isOwner, useMe } from '../../store/session'
 import { useHandover } from '../../store/handover'
@@ -92,7 +92,7 @@ export function LeadMessage({ url, leadFor, expiresAt, replaced, onCopied }: { u
           {link.copied ? <Check size={14} className="text-ok" aria-hidden /> : <Copy size={14} aria-hidden />} {link.copied ? t('common.copied') : t('rooms.menu.copyLink')}
         </Button>
       </div>
-      <p className="text-label text-muted" data-testid="lead-facts">{t('handover.facts', { leadFor, date: formatDateTime(expiresAt, locale) })}</p>
+      <p className="text-label text-muted" data-testid="lead-facts">{t('handover.facts', { leadFor, date: formatUntil(expiresAt, locale) })}</p>
     </div>
   )
 }

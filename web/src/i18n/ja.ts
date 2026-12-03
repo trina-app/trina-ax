@@ -8270,4 +8270,12 @@ export const ja: Record<MessageKey, string> = {
   "rooms.sendWhenOnline": "接続がありません。オンラインに戻ると自動で送信します。",
   "rooms.guestOnly": "ゲストには、招待された場所だけが表示されます。",
   "rooms.info.managerHint": "このトークからメンバーを外せます",
+  "files.purgeNamed": "{name}を完全に削除",
+  "list.section.show": "{name}を表示",
+  "list.section.hide": "{name}を隠す",
+  "guest.picker.inPlace": "{name}さんはゲストで、すでに「{place}」に入っています。",
+  "guest.picker.inGroup": "{name}さんはゲストで、すでに別のグループトークに入っています。",
+  "guest.picker.rule": "ゲストが入れるプライベートチャンネルかグループトークは1つだけです。",
+  "guest.picker.doMember": "ここでは外すか、管理者にチームメンバーへの変更を頼んでください。",
+  "guest.picker.doAdmin": "ここでは外すか、チームメンバーに変更してください。",
 }

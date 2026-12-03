@@ -14,6 +14,7 @@ import clsx from 'clsx'
 import { ChevronRight } from 'lucide-react'
 import { useId, type FocusEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
+import { useT } from '../../i18n'
 import { useFolds } from '../panels/folds'
 import { MenuButton, useRowMenu, type MenuItem } from '../rooms/MenuButton'
 
@@ -79,9 +80,8 @@ export const rowTag = 'ml-auto max-w-[40%] shrink-0 truncate text-meta font-norm
  * One row of a list. `to` makes it a link (with `state`), else `onClick` a button, else a row that opens nothing. `icon`: a lucide icon (drawn in a
  * ListIcon). `meta`: a second line, small and faint ("나만 · 3시간 전", a notice's time). `end`: what sits at the row's
  * right (a count, a dot, a ›). `selected`: the place on screen (aria-current, a fill); `unread`: semibold in ink.
- * `metaKeep`: the end of the second line that is never cut (a file's time and size): when the line is too long, `meta`
- * before it is shortened with "…" and `metaKeep` stays whole, after a " · " (QA TC-4729). Keep it short (a time, a
- * size): it is never cut, so a long one would run past the row.
+ * `metaKeep`: more parts of the second line after `meta` (a file's time and size; a project's last activity and its
+ * chats), each kept whole: when the line is too long they wrap onto a second line rather than one being cut (MetaParts)
  * `wrap`: the name may take two lines. `nameTitle`: the whole name on hover when it is cut. `disabled`: a button row
  * that does nothing now (a picker's row already added): no hover fill. `face`: the icon box of a list of people (ListIcon).
  * `lead`: small marks right before the name (a chat's pin, its shared icon). `tag`: the row's trailing tag (rowTag).
@@ -111,8 +111,8 @@ export function ListRow({ expanded, to, state, onClick, icon, lead, faces, name,
   /** the first line's end, never cut (활동's time: the name is shortened before it) */
   nameEnd?: ReactNode
   meta?: ReactNode
-  /** the second line's end that is never cut (meta is shortened before it) */
-  metaKeep?: ReactNode
+  /** more parts of the second line after `meta`, each kept whole (MetaParts): one node, or several */
+  metaKeep?: ReactNode | ReactNode[]
   /** the second line may wrap (a long description is read whole, never cut) */
   metaWrap?: boolean
   end?: ReactNode
@@ -185,11 +185,7 @@ export function ListRow({ expanded, to, state, onClick, icon, lead, faces, name,
           </span>
         )}
         {metaKeep ? (
-          // the part that may be cut first, then the kept end (no wrap), on one line
-          <span className="flex min-w-0 whitespace-nowrap text-meta text-faint tabular-nums" data-testid={metaTestId}>
-            {meta && <span className="min-w-0 truncate" title={typeof meta === 'string' ? meta : undefined}>{meta}</span>}
-            <span className="shrink-0">{meta && '\u00a0· '}{metaKeep}</span>
-          </span>
+          <MetaParts parts={[meta, ...(Array.isArray(metaKeep) ? metaKeep : [metaKeep])]} testId={metaTestId} />
         ) : meta && (
           <span className={clsx(metaWrap ? 'block break-words' : 'block truncate', 'text-meta text-faint tabular-nums')} data-testid={metaTestId}>
             {meta}
@@ -302,6 +298,7 @@ export function ListSection({ id, label, icon, count, pill, unread = false, keep
   className?: string
   folded?: boolean
 } & Omit<HTMLAttributes<HTMLElement>, 'id'> & { [data: `data-${string}`]: string | undefined }) {
+  const t = useT()
   const { folds, set } = useFolds()
   const key = foldId ?? `section:${foldKey}`
   const folded = folds[key] ? folds[key] === 'folded' : foldedFirst
@@ -324,7 +321,8 @@ export function ListSection({ id, label, icon, count, pill, unread = false, keep
       <div className={clsx(headBox, headClassName ?? 'pr-1', headProps && 'pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]')} {...headProps} data-testid={labelTestId}>
         {/* a header with a link (파일's 팀 폴더): its ▸ sits before the heading, not in it, so the heading and the section
             are named by the link's words once (QA audit 12-02 #66: "Team folders Team folders" to a screen reader) */}
-        {link && <GroupChevron folded={folded} controls={bodyId} label={typeof label === 'string' ? label : undefined} onClick={toggle} testId="panel-section-fold" />}
+        {/* its name says what it does, so it is not a second "Team folders" beside the link (QA 12-04 #66) */}
+        {link && <GroupChevron folded={folded} controls={bodyId} label={typeof label === 'string' ? t(folded ? 'list.section.show' : 'list.section.hide', { name: label }) : undefined} onClick={toggle} testId="panel-section-fold" />}
         <Heading id={id} className={clsx('flex min-w-0 flex-1 items-center gap-1.5 text-list-head', link && 'ml-0.5', lit ? 'font-bold text-ink' : 'font-semibold text-list-head-ink')}>
           {link ? (
             <span className="flex min-w-0 items-center gap-1.5">{link}</span>
@@ -359,6 +357,25 @@ export function ListHeading({ id, children, className, as: Tag = 'h3', testId }:
 /** A group's ▸ (left of its name): folds and opens it. The same 24px slot as a section header's own ▸, so a header
  * with a link (파일's 팀 폴더) starts its words where the others do (QA TC-1082). A finger gets 44px: on a phone from
  * touch-hit, on a touch screen wider than a phone a 44px box that takes only the slot's 24px (its margins). */
+/** A row's second line in parts joined by " · " ("3 people · 6 days ago · 14 chats"). No part is cut while it fits a
+ * line of its own: when they do not fit side by side, the next part goes to a second line whole, and a part that
+ * starts a line draws no " · " (its dot sits in a gutter the line clips: QA 12-04 NEW-B-7, where the first part was cut
+ * to nothing and the line read "· 6 days ago · 14 chats"). Only a part longer than the whole line ends in "…". */
+export function MetaParts({ parts, testId }: { parts: ReactNode[]; testId?: string }) {
+  const shown = parts.filter((p) => p !== undefined && p !== null && p !== false && p !== '')
+  return (
+    <span className="block overflow-hidden text-meta text-faint tabular-nums" data-testid={testId}>
+      <span className="-ml-[1.1em] flex flex-wrap" data-meta-parts="">
+        {shown.map((p, i) => (
+          <span key={i} className="max-w-full min-w-0 truncate before:inline-block before:w-[1.1em] before:text-center before:content-['·']" title={typeof p === 'string' ? p : undefined}>
+            {p}
+          </span>
+        ))}
+      </span>
+    </span>
+  )
+}
+
 export function GroupChevron({ folded, controls, label, onClick, testId }: { folded: boolean; controls: string; label?: string; onClick: () => void; testId: string }) {
   return (
     // no-tooltip: a disclosure's ▸ (aria-expanded)

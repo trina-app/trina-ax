@@ -100,7 +100,7 @@ export default function SentFiles() {
                   name={h.file.name}
                   // where it was sent is shortened first; the time and the size (what the list is sorted by) stay whole
                   meta={where(rooms.get(h.roomId), h.author?.id) || undefined}
-                  metaKeep={[listTime(h.createdAt, locale, t('sidebar.yesterday')), formatSize(h.file.size, locale)].filter(Boolean).join(' · ')}
+                  metaKeep={[listTime(h.createdAt, locale, t('sidebar.yesterday')), formatSize(h.file.size, locale)].filter(Boolean)}
                   metaTestId="sent-file-meta"
                   disabled={gone}
                   actions={

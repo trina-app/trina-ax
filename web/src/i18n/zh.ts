@@ -8242,4 +8242,12 @@ export const zh: Record<MessageKey, string> = {
   "rooms.sendWhenOnline": "没有网络连接。恢复连接后会自动发送。",
   "rooms.guestOnly": "作为访客，你只能看到你受邀加入的地方。",
   "rooms.info.managerHint": "可以把成员移出这个聊天",
+  "files.purgeNamed": "永久删除 {name}",
+  "list.section.show": "展开{name}",
+  "list.section.hide": "收起{name}",
+  "guest.picker.inPlace": "{name} 是访客，已经在“{place}”中。",
+  "guest.picker.inGroup": "{name} 是访客，已经在另一个群聊中。",
+  "guest.picker.rule": "访客只能加入一个私密频道或群聊。",
+  "guest.picker.doMember": "请在这里不选此人，或请管理员把其改为团队成员。",
+  "guest.picker.doAdmin": "请在这里不选此人，或把其改为团队成员。",
 }
