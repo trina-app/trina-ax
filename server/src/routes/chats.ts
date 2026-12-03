@@ -607,12 +607,14 @@ export const chatsRoutes: RouteModule = {
       if (a.shared && readChatNotices(ctx, auth.user.id, chat.id)) rt.hub.publish(auth.user.id, { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat: liveChat(auth.user.id, chat, chatOut(rt, auth.user.id, chat)) } })
       if (a.shared && !a.creator) return chatOut(rt, auth.user.id, chat)
       const was = rt.store.unseen(chat)
+      // a card waiting here, now seen on screen: 트리나's mark stops counting it (Chat.askSeen, QA 12-04 #76)
+      const askWas = rt.askSeen(chat, auth.user.id)
       rt.store.markSeen(chat.id)
       const after = rt.store.chatRow(chat.id)!
       // only a change is told (an answer the mark cannot reach, one dated after the server's clock, is no change: the
       // windows would ask again and again); a chat in the trash is not in any list (an 'updated' would put it back
       // there). Session markers: docs/DECISIONS.md.
-      if (was && !rt.store.unseen(after) && !chat.deleted_at) rt.publishChat(auth.user.id, chat.id, 'updated')
+      if (((was && !rt.store.unseen(after)) || (!askWas && rt.askSeen(after, auth.user.id))) && !chat.deleted_at) rt.publishChat(auth.user.id, chat.id, 'updated')
       return chatOut(rt, auth.user.id, after)
     })
     // a shared chat: the place in the queue and the turn are the runner's; the others learn only the state

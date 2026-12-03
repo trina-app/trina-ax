@@ -4,7 +4,7 @@ import { UserId, Uuid7 } from '../ids'
 import { Access, Effort, EngineId, IsoTime, PageQuery, QueryBool, RelPath, page } from './common'
 import { endpoint, empty, stream } from './endpoint'
 import { SealedSecret } from './credentials'
-import { AudienceSplit, Chat, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, SubjectType, UserRef } from './entities'
+import { AudienceSplit, Chat, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
 import { ANSWER_NOTE_MAX, AnswerShareConfirm, AnswerSharePlace, ROOM_FILES_MAX, ROOM_MENTIONS_MAX, ROOM_MESSAGE_MAX, RoomMessage } from './rooms'
 import { IntegrationStatus } from './integrations'
 import { TurnRequest } from './ws'
@@ -368,6 +368,7 @@ export const TurnStarted = z.object({
   queuePosition: z.number().int().nonnegative(),
   queueEpoch: z.string().optional(),
   queueRevision: z.number().int().nonnegative().optional(),
+  queueHeld: QueueHeld.optional(),
 })
 export type TurnStarted = z.infer<typeof TurnStarted>
 
@@ -375,6 +376,7 @@ export const ChatQueueSnapshot = z.object({
   state: z.enum(['queued', 'running', 'idle']),
   turnId: Uuid7.nullable(), messageId: Uuid7.nullable(), position: z.number().int().nonnegative().nullable(),
   epoch: z.string(), revision: z.number().int().nonnegative(),
+  held: QueueHeld.optional(),
 })
 export type ChatQueueSnapshot = z.infer<typeof ChatQueueSnapshot>
 

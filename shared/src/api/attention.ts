@@ -35,10 +35,12 @@ export function markerOf(c: MarkedChat, v: MarkerView = {}): Marker | null {
 /** A chat that needs me: its row shows "?" or a dot (the spinner does not: it works on its own). */
 export const needsMe = (m: Marker | null) => m?.kind === 'ask' || m?.kind === 'new'
 
-/** A card's "?" I already saw (Chat.askSeen: asked before I last had the chat on screen) while nothing runs there: the
- * row keeps it (the question still waits, as long as it takes), but it is not news any more, so it adds nothing to the
- * one count n and to 트리나's mark (QA 12-02 #76). A card raised while an answer runs always counts. */
-export const seenAsk = (c: MarkedChat, m: Marker | null) => m?.reason === 'card' && !!c.askSeen && c.runState === 'idle'
+/** A card's "?" I already saw (Chat.askSeen: every card waiting for me there was shown before I last had the chat on
+ * screen, one waiting inside a running answer's call too): the row keeps it (the question still waits, as long as it
+ * takes), but it is not news any more, so it adds nothing to the one count n and to 트리나's mark (QA 12-02 #76; 12-04
+ * #76: the "?" of a card in a running answer stayed after it was seen). A card shown after that is news again (the
+ * server's askSeen is false then). */
+export const seenAsk = (c: MarkedChat, m: Marker | null) => m?.reason === 'card' && !!c.askSeen
 
 /** A room's count for me: its unread messages, and the threads I follow there with replies I have not read (each one
  * thing to read). Thread replies never count otherwise (docs/DECISIONS.md "스레드와 반응"). */

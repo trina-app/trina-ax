@@ -893,19 +893,34 @@ export const sharedHistoryRule = (locale: Locale) => `- Searching the user's bro
  * Re-QA 12-03 #19 / A-3: "what day is it?" got "04:11 UTC now, also 1:11 PM in Seoul" and a lunch plan "12:00 KST (03:00
  * UTC)": the line names three zones for the AI's own conversions, and the AI repeated them. A time is said in one zone;
  * another only when asked or when it changes the answer (Claude Code's own prompt gives the date and nothing more).
+ * QA 12-04 #19: still "(17:38 UTC)" and "in the team's time zone (Seoul) it's already Friday" for "what day is it?".
+ * The rule was there; the line itself still handed the AI a second clock (the instant again in UTC) and the team zone
+ * as a fact about now. The root is gone: one clock (the zone's offset instead of a UTC copy, which the conversion of
+ * tool-result times needs), and the team zone named for what it is for (schedules, questions about the team's zone).
  */
 export function timeLine(now: Date, teamZone: string, personZone?: string | null): string {
   const z = shownTimeZone(personZone, teamZone)
   // a schedule runs in the team zone (tools/schedules.ts time): the AI converts the person's time to it
   const device = z === teamZone ? '' : ` The user's device is set to ${z}, and the app shows them every time in ${z}. A schedule's time is in ${teamZone}: convert a time the user gives (in ${z}) to ${teamZone} for it, and tell the user the time in ${z}.`
-  return `Now: ${localTimeText(now, z)} (${z}); ${now.toISOString()} UTC. ${teamZone} is the team time zone, read from the team settings.${device} Times in tool results are UTC unless the result names their time zone (those in ${z} are ready as they are): when you mention a time to the user, give it in ${z}, and name a time zone, UTC or another zone's time only when the user asks or the answer depends on it (people in other zones).`
+  const offset = utcOffsetText(now, z)
+  return `Now: ${localTimeText(now, z)} (${z}${offset ? `, ${offset}` : ''}). ${teamZone} is the team time zone, read from the team settings; it is for schedules and for questions about the team's time zone, not for saying the time or date.${device} Times in tool results are UTC unless the result names their time zone (those in ${z} are ready as they are): when you mention a time or date to the user, give it in ${z} only, and add a time zone name, UTC or another zone's time or date only when the user asks for it or the answer depends on it (people in other zones).`
+}
+
+/** "UTC+9", "UTC-3:30" of the zone at that instant; '' for a zone at UTC itself (the zone's name already says it) */
+export function utcOffsetText(now: Date, timeZone: string): string {
+  const p = zonedParts(now, timeZone)
+  const minute = Math.floor(now.getTime() / 60_000) * 60_000
+  const off = Math.round((Date.UTC(p.y, p.m - 1, p.d, p.h, p.min) - minute) / 60_000)
+  if (off === 0) return timeZone === 'UTC' || timeZone === 'Etc/UTC' ? '' : 'UTC+0'
+  const a = Math.abs(off), h = Math.floor(a / 60), m = a % 60
+  return `UTC${off < 0 ? '-' : '+'}${h}${m ? `:${String(m).padStart(2, '0')}` : ''}`
 }
 
 /** The API engine's time line, in front of the person's message (PromptInput.timeInMessage): the time to the minute,
  * so two messages in the same minute read the same. */
 export function apiTimeContext(now: Date, teamZone: string, personZone?: string | null): string {
   const minute = new Date(Math.floor(now.getTime() / 60_000) * 60_000)
-  return `<turn_context>\n${timeLine(minute, teamZone, personZone).replace(/:00\.000Z UTC\./, 'Z UTC.')}\n</turn_context>`
+  return `<turn_context>\n${timeLine(minute, teamZone, personZone)}\n</turn_context>`
 }
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']

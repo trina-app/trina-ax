@@ -125,6 +125,8 @@ function recheck() {
     const c = useChats.getState().chats.find((x) => x.id === id)
     if (!c) seen(id, 'unlisted')
     else if (c.unseen) seen(id, stateOf(c))
+    // a card waiting on me, on screen now: seen (Chat.askSeen), so 트리나's mark stops counting it (QA 12-04 #76)
+    else if (c.waiting && !c.askSeen) seen(id, `${stateOf(c)}|ask`)
   }
 }
 

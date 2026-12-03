@@ -229,7 +229,7 @@ export const authRoutes: RouteModule = {
       const how = withCodeLimit(auth, body.code, locale, () => checkCode(ctx, auth.user.id, body.code, a().now()))
       if (!how) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })
-        fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
+        fail('validation', msg(/^\d{6}$/.test(body.code.trim()) ? 'mfaWrongCode' : 'mfaWrongRecovery', locale), { fields: { 'body.code': 'wrong code' } })
       }
       markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })

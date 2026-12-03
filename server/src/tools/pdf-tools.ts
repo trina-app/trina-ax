@@ -33,7 +33,7 @@ import { serverFontDirs } from '../files/html-pdf'
 import { decodePagesResult, encodePagesRequest, PDF_OUTPUT_MAX, PDF_PAGES_FILES_MAX, PDF_PAGES_INPUT_MAX, PDF_PAGES_MODE, type PageOp, type PagesJob, type PagesReport } from '../files/pdf-pages'
 import { STAMP_IMAGE_MAX } from '../files/pdf-stamp'
 import type { ToolCtx } from '../files/service'
-import { readRegular, sha256 } from '../files/store'
+import { KEPT_BOTH_SAY, readRegular, sha256 } from '../files/store'
 import { authorize } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
 import { inAnySkills } from '../skills/guard'
@@ -360,7 +360,7 @@ export function pdfResultText(tool: string, r: PdfResult, link: (p: string) => s
     return `${versionText(v, 'Changed')} (${r.pages[0]} page${r.pages[0] === 1 ? '' : 's'})${signed}${notes}${look}`
   }
   const lines = r.made.map((m, i) => m.conflictCopyOf
-    ? `'${m.conflictCopyOf}' already exists and was not read in this chat (or changed after the read), so this result was saved as '${m.path}' (${r.pages[i]} page${r.pages[i] === 1 ? '' : 's'}). Tell the user about both.`
+    ? `'${m.conflictCopyOf}' already exists and was not read in this chat (or changed after the read), so this result was saved as '${m.path}' (${r.pages[i]} page${r.pages[i] === 1 ? '' : 's'}). ${KEPT_BOTH_SAY}`
     : `Saved ${m.path} (${r.pages[i]} page${r.pages[i] === 1 ? '' : 's'}). Link for the user: ${link(m.path)}`)
   const replaced = tool === 'edit_pdf' && r.made[0] && r.sources[0] === r.made[0].path && !r.made[0].conflictCopyOf
   const kept = replaced ? `This is a new version of ${r.sources[0]}; the previous version is in its file history.` : `${r.sources.join(', ')} ${r.sources.length === 1 ? 'is' : 'are'} unchanged.`

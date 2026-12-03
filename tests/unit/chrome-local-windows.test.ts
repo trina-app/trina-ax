@@ -128,7 +128,9 @@ describe('Windows setup (a fake registry, throwaway folders)', () => {
     expect(reg.get(`${WINDOWS_HOST_KEYS.edge}\\com.mycel.chrome_local`, null)).toBe('C:\\someone-else\\host.json')
     expect(reg.get(UNINSTALL_KEY, 'DisplayName')).toBeNull()
     expect(fs.existsSync(paths.base)).toBe(false)
-    expect(calls).toContainEqual(['claude.cmd', 'mcp', 'remove', '--scope', 'user', 'trina-chrome'])
+    // (Claude Code has no entry of ours here, the fake command wrote none: nothing of another tool's is removed,
+    // re-audit 12-04 C-P3-1; the removal of our own entry is in chrome-local-install.test.ts)
+    expect(calls.filter((c) => c[1] === 'mcp' && c[2] === 'remove')).toEqual([])
     // the test runner's working folder was not in it: left as it was
     expect(process.cwd()).not.toBe(fs.realpathSync(os.tmpdir()))
   })

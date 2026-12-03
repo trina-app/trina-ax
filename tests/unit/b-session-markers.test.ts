@@ -264,6 +264,24 @@ describe('notify: what is worth telling', () => {
     expect(updates(other, chat.id, from).filter((f) => f.data.notify).map((f) => f.data.notify)).toEqual(['card'])
   })
 
+  // QA 12-04 #76: the "?" of a card waiting inside a running answer's call stayed on 트리나 after the person had seen it
+  test('a card in a running answer, seen on screen: askSeen (트리나 stops counting it); a card shown after that is news', async () => {
+    const chat = await newChat()
+    const s = await sendTo(chat.id, fake({ sleep: 4000 }, { say: 'done' }))
+    await waitFor(() => !!h.rt().execFor(s.turnId), { timeoutMs: 10_000 })
+    const exec = h.rt().execFor(s.turnId)!
+    const ask = (question: string) => ({ kind: 'ask_user', requestId: 'q-' + crypto.randomUUID(), question }) as TurnRequest
+    void exec.waitForPerson(ask('First?'), { timeoutMs: 3000 })
+    await waitFor(async () => (await listed(chat.id))?.waiting === true, { timeoutMs: 5000 })
+    expect((await listed(chat.id))?.askSeen).toBeUndefined()
+    await Bun.sleep(5)
+    const after = await h.api('alice').call(API.markChatSeen, { params: { id: chat.id } })
+    expect(after).toMatchObject({ waiting: true, askSeen: true, runState: 'running' })
+    await Bun.sleep(5)
+    void exec.waitForPerson(ask('Second?'), { timeoutMs: 3000 })
+    expect((await listed(chat.id))?.askSeen).toBeUndefined()
+  })
+
   test('a card one desktop window shows alone: that window hears \'card\'; no list changes, no other window hears it', async () => {
     const chat = await newChat()
     const s = await sendTo(chat.id, fake({ sleep: 4000 }, { say: 'done' }))

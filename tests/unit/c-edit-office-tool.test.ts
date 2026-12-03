@@ -173,7 +173,7 @@ describe('edit_office: the security review\'s cases', () => {
     expect(r.conflictCopyOf).toBe('users/alice/c.docx')
     expect(r.path).not.toBe('users/alice/c.docx')
     expect(Buffer.from(fs.readFileSync(file('users/alice/c.docx'))).equals(Buffer.from(theirs))).toBe(true)
-    expect(editOfficeText(r)).toContain('Tell the user about both')
+    expect(editOfficeText(r)).toContain('Tell the user in one short sentence where the new file is')
   })
 
   withPandoc('a read-only target or a folder nobody gave: refused, nothing written', async () => {
