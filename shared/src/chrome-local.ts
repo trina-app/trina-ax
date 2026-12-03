@@ -9,6 +9,7 @@
 // history.search one way, browser.ack / browser.result / history.result / run.stopped back. What is only local is here.
 // Pure: no Node, no DOM (imported by the extension and the local program).
 import { z } from 'zod'
+import { PRODUCT } from './product'
 
 /** Chrome's name for the helper; its manifest is `<name>.json` in each browser's NativeMessagingHosts folder. Not the
  * desktop app's helper (CHROME_NATIVE_HOST): both can be installed at once. */
@@ -132,8 +133,8 @@ export const localSetupCommand = (version: string) => `curl -fsSL ${CHROME_LOCAL
 export type SetupSystem = 'mac' | 'win' | 'deb' | 'rpm'
 export function localSetupFile(version: string, sys: SetupSystem, arch: 'x64' | 'arm64' = 'x64'): string {
   switch (sys) {
-    case 'mac': return `Trina-AX-Chrome-Setup-${version}.dmg`
-    case 'win': return `Trina-AX-Chrome-Setup-${version}.exe`
+    case 'mac': return `${PRODUCT.artifactBase}-Chrome-Setup-${version}.dmg`
+    case 'win': return `${PRODUCT.artifactBase}-Chrome-Setup-${version}.exe`
     case 'deb': return `trina-chrome_${version}_${arch === 'arm64' ? 'arm64' : 'amd64'}.deb`
     case 'rpm': return `trina-chrome-${version}-1.${arch === 'arm64' ? 'aarch64' : 'x86_64'}.rpm`
   }
