@@ -4898,6 +4898,11 @@ export const es: Record<MessageKey, string> = {
   "audit.act.team_link.revoke": "Desactivó el enlace de invitación del equipo",
   "audit.act.team_link.join": "Se unió con el enlace de invitación del equipo",
   "audit.act.team_link.rate_limited": "Demasiados intentos con el enlace de invitación del equipo",
+  "audit.act.sync.link": "Vinculó una carpeta de proyecto para sincronizarla desde la aplicación de escritorio",
+  "audit.act.sync.send": "Envió archivos desde un equipo a una carpeta sincronizada",
+  "audit.act.sync.receive": "Recibió en un equipo los archivos de una carpeta sincronizada",
+  "audit.act.sync.refused": "Las reglas de archivos detuvieron una sincronización de carpeta",
+  "audit.act.sync.recover": "Terminó o deshizo una sincronización de carpeta tras un reinicio",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Primeros pasos",
   "welcome.progress.label": "Pasos para empezar",

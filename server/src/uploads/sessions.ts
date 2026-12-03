@@ -292,6 +292,28 @@ export class UploadSessions {
     dropRoomFile(done)
     this.drop(id)
   }
+  /**
+   * The folder sync's media (server/src/sync/service.ts): an upload of this person for exactly `teamPath` (target path,
+   * onExists replace), every chunk there and its sha256 right, not completed. Its part file moves to a file of the
+   * caller's (the caller places it with TeamFiles.writeIfUnchanged and removes it) and the session ends. Null when it is
+   * not such an upload (nothing changes then).
+   */
+  async takeHeld(userId: string, id: string, teamPath: string): Promise<{ file: string; sha256: string; size: number } | null> {
+    const r = this.ctx.db.query('SELECT id, user_id, target, size, sha256, chunk_size, received, expires_at, created_at, result FROM upload_sessions WHERE id = ? AND user_id = ?').get(id, userId) as Row | null
+    if (!r || r.result || this.completing.has(id)) return null
+    const t = JSON.parse(r.target) as UploadTarget
+    if (t.kind !== 'path' || t.onExists !== 'replace' || t.path.normalize('NFC') !== teamPath.normalize('NFC')) return null
+    const received = new Set<number>(JSON.parse(r.received))
+    for (let i = 0; i < chunkCount(r.size, r.chunk_size); i++) if (!received.has(i)) return null
+    const file = path.join(this.dir(), `${id}.held`)
+    try { fs.renameSync(this.part(id), file) } catch { return null }
+    this.hashes.delete(id)
+    this.ctx.db.query('DELETE FROM upload_sessions WHERE id = ?').run(id)
+    const sha = await hashFile(file).catch(() => null)
+    if (sha !== r.sha256) { fs.rmSync(file, { force: true }); return null }
+    return { file, sha256: sha, size: r.size }
+  }
+
   private drop(id: string) {
     this.hashes.delete(id)
     fs.rmSync(this.part(id), { force: true })
