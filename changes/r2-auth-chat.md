@@ -1,6 +1,6 @@
 - Two-step sign-in: someone who knows only your password can no longer keep you out of the code step. Wrong codes now
-  count per sign-in, per address and per network. On a network where you entered your code before, your
-  authenticator code and recovery codes keep working unless the attacker is on your very address, and a trusted
+  count per sign-in, per address and per network. On an address where you entered your code before, your
+  authenticator code and recovery codes keep working unless the attacker is on that very address, and a trusted
   device is never affected. Keep a trusted device if you sign in only through the office's internet address.
   The owners are still told when wrong codes pile up. A sign-in waiting at the code step now ends after 30 minutes or
   10 wrong codes, and a person keeps at most 5 such sign-ins per address (sign-ins elsewhere never end yours).

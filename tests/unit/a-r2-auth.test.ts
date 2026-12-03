@@ -126,14 +126,14 @@ describe('P2-3: an attacker with the password cannot lock the real person out of
     // ceiling); the tests above used 21 of them
     expect(await attackTotp(200, 1, 1)).toBe(79)
     await attackRecovery(500)
-    // the real person's own network (they passed the code step there when they enrolled: 10.0.0.x), a new sign-in
+    // the real person's own address (they passed the code step there when they enrolled: 10.0.0.7), a new sign-in
     h.advance(31_000)
-    const home = await signIn('10.0.0.99')
+    const home = await signIn('10.0.0.7')
     expect((await home.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
     expect((await home.try('GET', '/api/admin/users')).status).toBe(200)
     // a recovery code on the person's own network (and in the first test above, from a network nobody used)
     h.advance(31_000)
-    const home2 = await signIn('10.0.0.98')
+    const home2 = await signIn('10.0.0.7')
     expect((await home2.try('POST', '/api/me/mfa/verify', { code: recovery[1]! })).status).toBe(200)
     // a network nobody passed on: the attacker spent the day's 100 unknown-network recovery guesses there, so it waits
     // for tomorrow (the known network, above, and the trusted device, below, are untouched)
@@ -146,17 +146,18 @@ describe('P2-3: an attacker with the password cannot lock the real person out of
     expect((await device.try('GET', '/api/admin/users')).status).toBe(200)
   })
 
-  test('the attacker on the person\'s own /24 (carrier NAT, office): the person\'s right code and a recovery code still pass there, a typo does not lock it', async () => {
-    // 10.0.0.x is where the person passed the code step; the attacker shares it
+  test('the attacker next to the person on their /24 (carrier NAT, office): the person\'s right code and a recovery code still pass on their own address, a typo does not lock it', async () => {
+    // 10.0.0.7 is where the person passed the code step; the attacker is on other addresses of the same /24 (unknown
+    // there, so bounded by the unknown budgets, which never apply to the person's own address)
     for (let s = 0; s < 6; s++) {
       const c = attackerSignIn(`10.0.0.${150 + s}`)
-      for (let i = 0; i < 5; i++) expect((await c.try('POST', '/api/me/mfa/verify', { code: i % 2 ? wrongRecovery(9000 + s * 5 + i) : wrongCode(secret, h.auth.now(), 500 + s * 5 + i) })).status).toBe(400)
+      for (let i = 0; i < 5; i++) expect([400, 429]).toContain((await c.try('POST', '/api/me/mfa/verify', { code: i % 2 ? wrongRecovery(9000 + s * 5 + i) : wrongCode(secret, h.auth.now(), 500 + s * 5 + i) })).status)
     }
-    const real = await signIn('10.0.0.42')
+    const real = await signIn('10.0.0.7')
     expect((await real.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now(), 999) })).status).toBe(400)
     h.advance(31_000)
     expect((await real.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
-    const real2 = await signIn('10.0.0.43')
+    const real2 = await signIn('10.0.0.7')
     expect((await real2.try('POST', '/api/me/mfa/verify', { code: recovery[2]! })).status).toBe(200)
   })
 
@@ -234,10 +235,10 @@ describe('P2-3, second review: held sign-ins are a bounded supply of guesses', (
 
   test('sign-ins from other networks never end the real person\'s held sign-in (third review)', async () => {
     h.advance(31_000)
-    const victim = await signIn('10.0.0.61')
+    const victim = await signIn('10.0.0.7')
     for (let i = 0; i < 8; i++) await signIn(`203.0.113.${i + 1}`)
     expect((await victim.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
-    const victim2 = await signIn('10.0.0.62')
+    const victim2 = await signIn('10.0.0.7')
     for (let i = 0; i < 8; i++) await signIn(`198.51.100.${i + 1}`)
     expect((await victim2.try('POST', '/api/me/mfa/verify', { code: recovery[3]! })).status).toBe(200)
   })
@@ -295,25 +296,24 @@ describe('P2-3, second review: held sign-ins are a bounded supply of guesses', (
     h.advance(31 * 60_000)
     expect((await held[5]!.try('GET', '/api/me')).status).toBe(401)
     // a sign-in that entered its code is not held, and stays
-    const ok = await signIn('10.0.0.80')
+    const ok = await signIn('10.0.0.7')
     h.advance(31_000)
     await ok.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })
     h.advance(31 * 60_000)
     expect((await ok.try('GET', '/api/admin/users')).status).toBe(200)
   })
 
-  test('a known shared network: 50 wrong a day from one address, 200 from the whole network, then recovery codes still work', async () => {
+  test('a known address shared with the attacker (one NAT): 50 wrong authenticator codes a day there, and recovery codes still work there', async () => {
     let checked = 0
-    // many fresh sign-ins (free with the password) from many addresses of the person's own /24
-    for (let ip = 0; ip < 60; ip++) {
-      for (let s = 0; s < 2; s++) {
-        const c = await signIn(`10.0.0.${100 + ip}`)
-        for (let i = 0; i < 5; i++) if ((await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now(), 4000 + ip * 10 + s * 5 + i) })).status === 400) checked++
-      }
+    // many fresh sign-ins (free with the password) from the person's own exact address
+    for (let s = 0; s < 14; s++) {
+      const c = await signIn('10.0.0.7')
+      for (let i = 0; i < 5; i++) if ((await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now(), 4000 + s * 5 + i) })).status === 400) checked++
     }
-    // the tests above spent 10 (their sign-in's codes count on the network too)
-    expect(checked).toBe(190)
-    const real = await signIn('10.0.0.250')
+    // the tests above spent some of the address's 50 (their sign-ins on 10.0.0.7)
+    expect(checked).toBeLessThanOrEqual(50)
+    expect(checked).toBeGreaterThan(30)
+    const real = await signIn('10.0.0.7')
     expect((await real.try('POST', '/api/me/mfa/verify', { code: recovery[0]! })).status).toBe(200)
   })
 
@@ -349,7 +349,7 @@ describe('P2-3, second review: held sign-ins are a bounded supply of guesses', (
     expect(ticked).toBe(true)
   })
 
-  test('a flood of recovery guesses from unknown networks never delays the person on a known network; it stops at 100 a day', async () => {
+  test('a flood of recovery guesses from unknown addresses never delays the person on their known address; it stops at 100 a day', async () => {
     const g = await harness('r2-recovery-flood', {}, { mfa: true })
     try {
       const owner = await withOwner(g)
@@ -357,51 +357,72 @@ describe('P2-3, second review: held sign-ins are a bounded supply of guesses', (
       const codes = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, g.auth.now()) })).recoveryCodes as string[]
       const uid = (g.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
       const attacker = (k: number) => { const c = g.client({ ip: `198.${18 + (k >> 8)}.${k & 255}.7` }); c.cookie = `mycel-dev-sid=${g.auth.createSession(uid, 'web', null).token}`; return c }
-      // 100 networks guess at once, then the person (on the network they enrolled from) sends a right code
+      // 100 networks guess at once, then the person (on the address they enrolled from) sends a right code
       const flood = Array.from({ length: 100 }, (_, k) => attacker(k).try('POST', '/api/me/mfa/verify', { code: wrongRecovery(20000 + k) }))
-      const real = g.client({ ip: '10.0.0.30' })
+      const real = g.client({ ip: '10.0.0.7' })
       await real.login('olga', OWNER_PW)
       const t0 = Date.now()
       const r = await real.try('POST', '/api/me/mfa/verify', { code: codes[0]! })
       const waited = Date.now() - t0
       const statuses = (await Promise.all(flood)).map((x) => x.status)
       expect(r.status).toBe(200)
-      // it went before the queue of 100 slow hashes (only the two already running were ahead of it): without that it
-      // waits for ~50 hashes in turn
-      const done = statuses.filter((x) => x === 400).length
-      expect(done).toBe(100)
+      // the guesses from unknown addresses run two at a time for this person (the rest are refused at once, not
+      // counted); the person's own address is not under that cap and goes first
+      expect(statuses.filter((x) => x === 400).length).toBeGreaterThan(0)
+      expect(statuses.filter((x) => x === 429).length).toBeGreaterThan(90)
       expect(waited).toBeLessThan(700)
-      // unknown networks together: 100 wrong a day, then refused before any hash
-      let checked = done
-      for (let k = 100; k < 140; k++) if ((await attacker(k).try('POST', '/api/me/mfa/verify', { code: wrongRecovery(30000 + k) })).status === 400) checked++
+      // one at a time, unknown networks together: 100 wrong a day, then refused before any hash
+      let checked = statuses.filter((x) => x === 400).length
+      for (let k = 100; k < 260; k++) if ((await attacker(k).try('POST', '/api/me/mfa/verify', { code: wrongRecovery(30000 + k) })).status === 400) checked++
       expect(checked).toBe(100)
     } finally { await g.close() }
   })
 
-  test('one person flooding recovery guesses never holds up another person\'s check; their own right code passes once the flood ends', async () => {
-    const uid = userId()
-    const flood: Promise<{ status: number }>[] = []
-    for (let s = 0; s < 8; s++) {
-      const c = h.client({ ip: `10.0.0.${200 + s}` })
-      c.cookie = `mycel-dev-sid=${h.auth.createSession(uid, 'web', null).token}`
-      for (let i = 0; i < 3; i++) flood.push(c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(8000 + s * 3 + i) }))
-    }
-    const statuses = (await Promise.all(flood)).map((x) => x.status)
-    // one check per sign-in and two per person at once: the rest are refused for this person only, at once
-    expect(statuses.filter((x) => x === 429).length).toBeGreaterThan(0)
-    expect(statuses.filter((x) => x === 400).length).toBeLessThanOrEqual(24)
-    const real = await signIn('10.0.0.65')
-    expect((await real.try('POST', '/api/me/mfa/verify', { code: recovery[5]! })).status).toBe(200)
+  test('another ACCOUNT\'s check is never held up by one person\'s flood; the flooded person\'s own right code passes', async () => {
+    const g = await harness('r2-recovery-fair', {}, { mfa: true })
+    try {
+      const owner = await withOwner(g)
+      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const codes = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, g.auth.now()) })).recoveryCodes as string[]
+      g.advance(31_000)
+      const adam = await addMember(g, owner, { username: 'adam', role: 'admin', ip: '10.0.0.8' })
+      const ae = await adam.client.call('POST', '/api/me/mfa/enrol', { password: adam.password })
+      const adamCodes = (await adam.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae.secret, g.auth.now()) })).recoveryCodes as string[]
+      const uid = (g.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
+      // olga's password holder guesses from 40 addresses at once
+      const flood = Array.from({ length: 40 }, (_, k) => {
+        const c = g.client({ ip: `198.51.${k}.7` })
+        c.cookie = `mycel-dev-sid=${g.auth.createSession(uid, 'web', null).token}`
+        return c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(40000 + k) })
+      })
+      // adam, from an address he never passed on (no priority for him), at the same time
+      const a2 = g.client({ ip: '192.0.2.50' })
+      await a2.login('adam', adam.password)
+      const t0 = Date.now()
+      const r = await a2.try('POST', '/api/me/mfa/verify', { code: adamCodes[0]! })
+      const waited = Date.now() - t0
+      const statuses = (await Promise.all(flood)).map((x) => x.status)
+      expect(r.status).toBe(200)
+      expect(waited).toBeLessThan(700)
+      // olga's checks from unknown addresses: two at a time; the rest refused at once (not counted: a full line)
+      expect(statuses.filter((x) => x === 429).length).toBeGreaterThanOrEqual(30)
+      // and olga's own right code on her known address passes
+      const real = g.client({ ip: '10.0.0.7' })
+      await real.login('olga', OWNER_PW)
+      expect((await real.try('POST', '/api/me/mfa/verify', { code: codes[1]! })).status).toBe(200)
+    } finally { await g.close() }
   })
 
   test('the unknown-address bucket and rows from before the current authenticator are never known networks', () => {
     const lim = h.auth.limiter
     lim.rememberCodeNet(userId(), 'unknown')
     expect(lim.knownCodeNet(userId(), 'unknown')).toBe(false)
-    expect(lim.knownCodeNet(userId(), codeNet('10.0.0.1'))).toBe(true)
+    expect(lim.knownCodeNet(userId(), '10.0.0.7')).toBe(true)
+    // the next address of the same /24 is not known (one unit: the exact address)
+    expect(lim.knownCodeNet(userId(), '10.0.0.8')).toBe(false)
     // the authenticator enrolled again (an older build kept the rows): the old networks no longer count
     h.ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ?').run(new Date(h.auth.now() + 1000).toISOString(), userId())
-    expect(lim.knownCodeNet(userId(), codeNet('10.0.0.1'))).toBe(false)
+    expect(lim.knownCodeNet(userId(), '10.0.0.7')).toBe(false)
   })
 })
 
@@ -425,7 +446,7 @@ describe('P2-3, second review: the office tunnel\'s client address never makes a
       expect((await send('/api/me/mfa/verify', { code: codeFor(e.secret, h.auth.now()) }, cookie)).status).toBe(200)
       const me = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
       // only the enrolment's own network (10.0.0.x), nothing from the tunnel sign-in
-      expect((h.ctx.db.query('SELECT net FROM mfa_code_nets WHERE user_id = ?').all(me) as { net: string }[]).map((r) => r.net)).toEqual([codeNet('10.0.0.7')])
+      expect((h.ctx.db.query('SELECT net FROM mfa_code_nets WHERE user_id = ?').all(me) as { net: string }[]).map((r) => r.net)).toEqual(['10.0.0.7'])
       // the request did come in as the tunnel's (its client address is the header's): the audit row says so
       expect(JSON.stringify(h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'auth.login' ORDER BY id DESC LIMIT 1").get())).toContain('198.18.7.7')
     } finally { await h.close() }

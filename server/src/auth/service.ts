@@ -272,11 +272,17 @@ export class AuthService implements SessionService {
       .all(userId, this.iso()) as SessionRow[]
   }
 
-  /** Delete expired sessions and close the windows still open on them (they were authenticated only at connect). */
+  /** Delete expired sessions and close the windows still open on them (they were authenticated only at connect). Held
+   * sign-ins past their code_due_at that never entered a code go too (limitHeldSignIns: the rows stay bounded by time,
+   * never by ending someone else's). */
   sweepSessions(): number {
     const at = this.iso()
     const ids = (this.db.query('SELECT id FROM sessions WHERE expires_at <= ?').all(at) as { id: string }[]).map((r) => r.id)
-    const n = this.db.query('DELETE FROM sessions WHERE expires_at <= ?').run(at).changes
+    let n = this.db.query('DELETE FROM sessions WHERE expires_at <= ?').run(at).changes
+    // overdue held sign-ins, only while their person is still asked for a code (else they are ordinary sign-ins now)
+    const overdue = this.db.query(`SELECT s.id, s.user_id, CASE WHEN u.guest = 1 THEN 'guest' ELSE u.role END AS role FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.mfa_at IS NULL AND s.code_due_at IS NOT NULL AND s.code_due_at <= ?`).all(at) as { id: string; user_id: string; role: UserRow['role'] }[]
+    for (const r of overdue) if (mfaRequired(this.ctx, r.role, r.user_id)) { n += this.db.query('DELETE FROM sessions WHERE id = ?').run(r.id).changes; ids.push(r.id) }
     for (const id of ids) { cancelPushSession(this.ctx, id); this.ctx.services.realtime.disconnectSession?.(id, 'expired') }
     return n
   }

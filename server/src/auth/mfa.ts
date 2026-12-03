@@ -330,17 +330,20 @@ export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | 
 }
 
 /** recovery-code checks in flight: one per sign-in and one per person and address (limitIp: an IPv4 address, an IPv6
- * /64). Fourth review of #1040: a per-person limit let checks from anywhere refuse the real person; now only someone on
- * their very address shares their place in line, and a check from a known network goes first (recovery-hash.ts). */
+ * /64), and at most RECOVERY_UNKNOWN_PER_PERSON per person from addresses where they never passed the code step.
+ * Known addresses (at most 20 a person) are not under that per-person cap, so guesses from elsewhere never take the
+ * person's place; recovery-hash.ts serves them first and people in turn (fifth review of #1040). */
+const RECOVERY_UNKNOWN_PER_PERSON = 2
 const recoveryBySession = new Set<string>()
 const recoveryByAddress = new Set<string>()
+const recoveryUnknownByUser = new Map<string, number>()
 
 /**
  * A code at sign-in: the authenticator's, or one recovery code (spent). Which way, for the audit; null = wrong. A
  * recovery code's slow hash runs off the event loop, a few at a time (recovery-hash.ts findRecoveryAsync), one per
  * sign-in and per person and address at once; another at once is refused with 429 marked `counted` (routes/auth.ts
- * keeps it on the limits: no free retries). `known`: the request comes from a network the person passed the code step
- * on (its check goes first).
+ * keeps it on the limits: no free retries). `known`: the request comes from an address the person passed the code step
+ * on (its check goes first and is not under the per-person cap for other addresses).
  * `sessionId`: the sign-in the code is for. The code is spent and that sign-in marked verified in ONE transaction, and
  * only while the sign-in still exists: one ended meanwhile (during the slow hash) gets 'gone', and its code (or TOTP
  * step) is not used up.
@@ -362,19 +365,28 @@ export async function checkCode(ctx: AppContext, userId: string, code: string, n
   // a recovery code has 10 characters of RECOVERY_ALPHABET: anything else is no code (and costs no scrypt)
   const n = normalRecoveryCode(c)
   if (n.length !== 10 || [...n].some((ch) => !RECOVERY_ALPHABET.includes(ch))) return null
+  // a second check at once from the same sign-in or address: refused and counted (no free retries); a full line: refused,
+  // not counted (it says nothing about this person's guesses)
   const busy = (): never => { throw Object.assign(new HttpError('rate_limited', undefined, { retryAfter: 2 }), { counted: true }) }
+  const full = (): never => { throw new HttpError('rate_limited', undefined, { retryAfter: 2 }) }
   const address = `${userId}|${o.ip ? limitIp(o.ip) : 'unknown'}`
   if ((sessionId && recoveryBySession.has(sessionId)) || recoveryByAddress.has(address)) busy()
+  if (!o.known && (recoveryUnknownByUser.get(userId) ?? 0) >= RECOVERY_UNKNOWN_PER_PERSON) full()
   if (sessionId) recoveryBySession.add(sessionId)
   recoveryByAddress.add(address)
+  if (!o.known) recoveryUnknownByUser.set(userId, (recoveryUnknownByUser.get(userId) ?? 0) + 1)
   let hit: string | null
   try {
     const digest = recoveryDigest(c)
     const rows = ctx.db.query('SELECT code_hash FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').all(userId) as { code_hash: string }[]
-    hit = await findRecoveryAsync(rows.map((x) => x.code_hash), digest, { known: !!o.known, full: busy })
+    hit = await findRecoveryAsync(rows.map((x) => x.code_hash), digest, { user: userId, known: !!o.known, full })
   } finally {
     if (sessionId) recoveryBySession.delete(sessionId)
     recoveryByAddress.delete(address)
+    if (!o.known) {
+      const left = (recoveryUnknownByUser.get(userId) ?? 1) - 1
+      if (left > 0) recoveryUnknownByUser.set(userId, left); else recoveryUnknownByUser.delete(userId)
+    }
   }
   if (hit === null) return null
   return finish('recovery', () => ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(at, userId, hit).changes === 1)

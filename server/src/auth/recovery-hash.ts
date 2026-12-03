@@ -45,27 +45,51 @@ export function findRecovery(stored: readonly string[], digest: string): string 
   return hit
 }
 
-// ---------------- the check at sign-in: off the event loop, a few at a time ----------------
+// ---------------- the check at sign-in: off the event loop, fairly ----------------
 /** recovery-code checks hashing at once; more wait (each is ~16 MiB and tens of ms of scrypt) */
 const CHECK_SLOTS = 2
-/** waiting checks past which a new one is refused (429): only a memory bound. auth/mfa.ts lets each person have one
- * check in flight per address, so one address never holds more than one place here */
+/** waiting checks past which a new one is refused (429, not counted): only a memory bound */
 const CHECK_QUEUE = 512
 let checking = 0
-/** a check from a network the person passed the code step on goes before any other (fourth review of #1040: a flood of
- * guesses from unknown networks never delays the real person on their own network) */
-const queuedKnown: (() => void)[] = []
-const queuedOther: (() => void)[] = []
+/**
+ * Waiting checks, served fairly (fifth review of #1040): one person at a time in turn (round-robin), so no account,
+ * however many addresses it guesses from, delays another person by more than one check each; and a check from an
+ * address where the person passed the code step goes before that person's (and everyone's) checks from elsewhere.
+ * auth/mfa.ts admits at most one check per (person, address) and two per person from unknown addresses.
+ */
+class FairQueue {
+  private byUser = new Map<string, (() => void)[]>()
+  private order: string[] = []
+  size = 0
+  push(user: string, run: () => void): void {
+    const q = this.byUser.get(user)
+    if (q) q.push(run)
+    else { this.byUser.set(user, [run]); this.order.push(user) }
+    this.size++
+  }
+  shift(): (() => void) | undefined {
+    const user = this.order.shift()
+    if (user === undefined) return undefined
+    const q = this.byUser.get(user)!
+    const run = q.shift()!
+    if (q.length) this.order.push(user)
+    else this.byUser.delete(user)
+    this.size--
+    return run
+  }
+}
+const queuedKnown = new FairQueue()
+const queuedOther = new FairQueue()
 const slowAsync = (digest: string, salt: Buffer): Promise<string> =>
   new Promise((resolve, reject) => crypto.scrypt(digest, salt, 32, PARAMS, (err, key) => (err ? reject(err) : resolve(key.toString('base64url')))))
 
 /** findRecovery for a sign-in (round 2 of the re-audit 2026-12-03): the scrypt runs in the thread pool, never on the
- * event loop, at most CHECK_SLOTS at once; `known` checks are served first; `full` is thrown past CHECK_QUEUE waiting. */
-export async function findRecoveryAsync(stored: readonly string[], digest: string, o: { known: boolean; full: () => never }): Promise<string | null> {
+ * event loop, at most CHECK_SLOTS at once; waiting checks are served fairly (FairQueue); `full` past CHECK_QUEUE. */
+export async function findRecoveryAsync(stored: readonly string[], digest: string, o: { user: string; known: boolean; full: () => never }): Promise<string | null> {
   if (checking < CHECK_SLOTS) checking++
   else {
-    if (queuedKnown.length + queuedOther.length >= CHECK_QUEUE) o.full()
-    await new Promise<void>((r) => (o.known ? queuedKnown : queuedOther).push(r))
+    if (queuedKnown.size + queuedOther.size >= CHECK_QUEUE) o.full()
+    await new Promise<void>((r) => (o.known ? queuedKnown : queuedOther).push(o.user, r))
   }
   try {
     const bySalt = new Map<string, string>()

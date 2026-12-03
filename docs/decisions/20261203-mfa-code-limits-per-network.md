@@ -17,50 +17,45 @@
     then it ends. A sign-in held at its code step ends after **30 minutes** without a code (`code_due_at`), and a
     person keeps at most **5 held sign-ins per address** (`held_net`: an IPv4 address or an IPv6 /64): a new one ends
     the oldest of that same address only, so sign-ins made elsewhere, also a neighbour on the same /24 or /48, never end
-    the real person's (a per-person, then a per-network "end the oldest" were each a lockout);
+    the real person's (a per-person, then a per-network "end the oldest" were each a lockout). Rows stay bounded by the
+    30 minutes: the session sweep deletes overdue held sign-ins (never by ending someone else's);
   - the code is spent and the sign-in verified in one transaction, only while the sign-in still exists: a sign-in
     ended during the slow hash gets 401 and its recovery code (or TOTP step) is not used up;
-  - authenticator code on a **known network** (`mfa_code_nets`, migration 139_a: a /24 or /48 where the person passed
-    the code step in the last 90 days, recorded only after a right code, never for the unknown-address bucket or a
-    request through the office tunnel, ignored when older than the current authenticator): **200 wrong a day on that
-    network, 50 from one address** (IPv4 address, IPv6 /64);
-  - authenticator code on any **other network** (`codeNet` /24 or /48): 10 wrong a day for that network (1 while the
-    person is under attack; a network's first code is always checked), 50 from one address, and **100 a day across all
-    such networks**;
-  - **recovery code**: on a network the person never passed on, 20 wrong a day for that network and **100 a day from
-    all such networks together**; on a known network 50 wrong a day from one address (no network-wide or per-person
-    ceiling there). Its scrypt runs off the event loop (`crypto.scrypt`), two at a time server-wide; a check from a
-    known network goes **before** every waiting check from other networks; one check at a time per sign-in and per
-    person and address (a second at once is refused with 429 and still counted: no free retries);
+  - **one unit for "known"**: the exact address (an IPv4 address or an IPv6 /64) where the person passed the code step
+    in the last 90 days (`mfa_code_nets`, migration 139_a; at most 20 a person; recorded only after a right code; never
+    the unknown-address bucket, never through the office tunnel, ignored when older than the current authenticator).
+    An address next to a known one is just unknown (a DHCP change on IPv4 means a new address);
+  - from a **known address**: 50 wrong authenticator codes and 50 wrong recovery codes a day from it;
+  - from **any other address**: also 50 and 50 a day per address; authenticator codes 10 a day per network (`codeNet`
+    /24 or /48; 1 while the person is under attack; a network's first code is always checked) and **100 a day across
+    all unknown addresses**; recovery codes 20 a day per network and **100 a day across all unknown addresses**;
+  - recovery checks (scrypt, off the event loop, two at a time server-wide): one at a time per sign-in and per
+    (person, address); a second at once is refused and counted. From unknown addresses at most two per person are
+    queued or running (more: refused at once, not counted). Waiting checks are served **one person at a time in turn**,
+    and a check from the person's known address goes first. So no account delays another by more than one check, and
+    guesses from elsewhere never take the person's place on their own address;
   - per person, a count of every wrong code that never refuses: at 20 a day the person and the owners are told
     (Activity, at most once an hour);
   - a trusted device skips the code step at sign-in; a new password and an authenticator reset clear every counter
     (and the reset the known networks).
 - **Why this bound is enough** (a TOTP guess hits with p = 3e-6: 6 digits, the step before and after accepted). Every
   guess needs the password; the owners are told within the hour; any new password ends it:
-  - **unknown networks**, any number of them (an IPv6 /32 has 65,536 /48s): at most 100 wrong a day = **0.03 % a day**
-    (one network: 10 = 0.003 %);
-  - **a known network the attacker shares** (an office, a carrier NAT, the server's own loopback): at most 200 a day on
-    that network, 50 from one address: **0.06 % a day** worst case (0.015 % from one address). An attacker inside several
-    of the person's known networks adds 200 a day for each;
-  - **recovery codes** (10 of 31^10, p ~ 1.2e-14 a guess): even 10^6 tries a day are ~1e-8; the limits there protect
-    the server's CPU (two slow hashes at a time) more than the codes.
-- **Residuals (accepted, stated).** The only way left to delay the real person, other than spending budgets on
-  networks they never passed on, is an attacker with the password on **their exact address** (an IPv4 address, often a
-  shared NAT, or their IPv6 /64):
-  - there the attacker shares the person's 50 wrong recovery codes and 50 wrong authenticator codes a day for that
-    address, and the one check in flight per address (the person's right recovery code may get "try again in 2
-    seconds" while the attacker's check runs);
-  - a trusted device is never affected; another known network of the person is not either.
-  - On networks the person never passed on, the attacker can spend the day's 100 unknown-network authenticator codes
-    and 100 unknown-network recovery codes for everyone of that person: a right code from a new network then waits a
-    day (a known network or a trusted device still works). This is the price of bounding guesses from unlimited
-    networks.
-  - The office tunnel's client address comes from a header (`CF-Connecting-IP`) that a program on the server could
+  - **unknown addresses**, any number of them (an IPv6 /32 has 2^32 /64s): at most 100 wrong a day = **0.03 % a day**;
+  - **the person's known address shared with the attacker** (one NAT, the server's own loopback): 50 a day =
+    **0.015 % a day**; an attacker inside several of the person's known addresses adds 50 a day for each (20 at most);
+  - **recovery codes** (10 of 31^10, p ~ 1.2e-14 a guess): negligible at any of these rates; the limits there protect
+    the server's CPU and fairness.
+- **Residuals (accepted, stated).** The only ways left to delay the real person:
+  - an attacker with the password on **their exact address** (an IPv4 address, often a shared NAT, or their IPv6 /64)
+    shares that address's 50 wrong codes of each kind a day and its one recovery check at a time;
+  - on addresses the person never passed on, the attacker can spend the day's unknown budgets (100 authenticator and
+    100 recovery codes for that person): a right code from a brand-new address then waits a day;
+  - a trusted device is never affected, nor are the person's other known addresses;
+  - the office tunnel's client address comes from a header (`CF-Connecting-IP`) that a program on the server could
     also send, and the server cannot tell the real connector from it, so a request through the tunnel never makes or
-    uses a known network. Staff who reach the office server only through its internet address are always under the
-    unknown-network limits above (recovery codes there too) and should keep a trusted device. (A trusted device is
-    not minted from a recovery code: decision 20261203-admin-mfa-google.)
+    uses a known address. Staff who reach the office server only through its internet address are always under the
+    unknown budgets and should keep a trusted device. (A trusted device is not minted from a recovery code: decision
+    20261203-admin-mfa-google.)
 - **Who can still be refused:** a right authenticator code where the attacker spent the budget (that unknown network,
   the day's 100 unknown-network codes, or the 200 of a shared known network). The person then uses a recovery code,
   another known network or a trusted device; the attacker cannot fill those for them (a recovery code from an

@@ -36,9 +36,6 @@ export interface Limits {
    * them together): the ceiling on guessing from unlimited networks. Known networks, trusted devices and recovery codes
    * never count on it, so filling it locks nobody out */
   perMfaUnknownDay: number
-  /** wrong authenticator codes one person may enter a day on one network where they passed the code step before
-   * (shared: an office, a carrier NAT); past it, that network takes recovery codes and trusted devices only */
-  perMfaKnownNetDay: number
   /** wrong authenticator codes one person may enter a day from one address (limitIp: an IPv4 address, an IPv6 /64) */
   perMfaIpDay: number
   /** wrong recovery codes one person may enter a day from one network where they never passed the code step */
@@ -51,9 +48,9 @@ export interface Limits {
   mfaDayMs: number
 }
 
-export const DEFAULT_LIMITS: Limits = { windowMs: 15 * 60_000, perAccount: 10, perIp: 30, perNetIp: 300, perReauth: 5, perTokenIp: 30, perLink: 30, perAppCode: 10, perGoogleStart: 30, perMfa: 5, perMfaDay: 20, perMfaNetDay: 10, perMfaNetDayUnderAttack: 1, perMfaUnknownDay: 100, perMfaKnownNetDay: 200, perMfaIpDay: 50, perMfaRecoveryNetDay: 20, perMfaRecoveryIpDay: 50, perMfaRecoveryUnknownDay: 100, mfaDayMs: 24 * 3600_000 }
+export const DEFAULT_LIMITS: Limits = { windowMs: 15 * 60_000, perAccount: 10, perIp: 30, perNetIp: 300, perReauth: 5, perTokenIp: 30, perLink: 30, perAppCode: 10, perGoogleStart: 30, perMfa: 5, perMfaDay: 20, perMfaNetDay: 10, perMfaNetDayUnderAttack: 1, perMfaUnknownDay: 100, perMfaIpDay: 50, perMfaRecoveryNetDay: 20, perMfaRecoveryIpDay: 50, perMfaRecoveryUnknownDay: 100, mfaDayMs: 24 * 3600_000 }
 
-export type LimitKind = 'account' | 'ip' | 'net-ip' | 'reauth' | 'token-ip' | 'link' | 'app-code' | 'google-start' | 'mfa' | 'mfa-day' | 'mfa-net' | 'mfa-unknown-day' | 'mfa-known-net' | 'mfa-ip' | 'mfa-recovery-net' | 'mfa-recovery-ip' | 'mfa-recovery-unknown-day'
+export type LimitKind = 'account' | 'ip' | 'net-ip' | 'reauth' | 'token-ip' | 'link' | 'app-code' | 'google-start' | 'mfa' | 'mfa-day' | 'mfa-net' | 'mfa-unknown-day' | 'mfa-ip' | 'mfa-recovery-net' | 'mfa-recovery-ip' | 'mfa-recovery-unknown-day'
 /** `limit`: this key's limit instead of its kind's (the code step tightens a network's while the person is under attack) */
 export interface LimitKey { kind: LimitKind; id: string; limit?: number }
 
@@ -126,8 +123,6 @@ export const mfaNetKey = (userId: string, net: string, limit?: number): LimitKey
 /** wrong authenticator codes of one person from networks they never passed the code step on, per day
  * (Limits.perMfaUnknownDay) */
 export const mfaUnknownDayKey = (userId: string): LimitKey => ({ kind: 'mfa-unknown-day', id: userId })
-/** wrong authenticator codes of one person on one network they passed the code step on, per day */
-export const mfaKnownNetKey = (userId: string, net: string): LimitKey => ({ kind: 'mfa-known-net', id: `${userId}|${net}` })
 /** wrong authenticator codes of one person from one address (limitIp), per day */
 export const mfaIpKey = (userId: string, ip: string | null): LimitKey => ({ kind: 'mfa-ip', id: `${userId}|${ip ? limitIp(ip) : 'unknown'}` })
 /** wrong recovery codes of one person from one network they never passed the code step on, per day */
@@ -139,7 +134,7 @@ export const mfaRecoveryUnknownDayKey = (userId: string): LimitKey => ({ kind: '
 /** a network where the person passed the code step is remembered this long */
 export const KNOWN_CODE_NET_MS = 90 * 86400_000
 /** the kinds that count over `mfaDayMs` instead of `windowMs` */
-const DAY_KINDS: readonly LimitKind[] = ['mfa-day', 'mfa-net', 'mfa-unknown-day', 'mfa-known-net', 'mfa-ip', 'mfa-recovery-net', 'mfa-recovery-ip', 'mfa-recovery-unknown-day']
+const DAY_KINDS: readonly LimitKind[] = ['mfa-day', 'mfa-net', 'mfa-unknown-day', 'mfa-ip', 'mfa-recovery-net', 'mfa-recovery-ip', 'mfa-recovery-unknown-day']
 export const googleStartKeys = (ip: string | null): LimitKey[] => (ip ? [{ kind: 'google-start', id: limitIp(ip) }] : [])
 
 const keyStr = (k: LimitKey) => `${k.kind}:${k.id}`
@@ -162,7 +157,6 @@ export class RateLimiter {
       case 'mfa-day': return this.limits.perMfaDay
       case 'mfa-net': return this.limits.perMfaNetDay
       case 'mfa-unknown-day': return this.limits.perMfaUnknownDay
-      case 'mfa-known-net': return this.limits.perMfaKnownNetDay
       case 'mfa-ip': return this.limits.perMfaIpDay
       case 'mfa-recovery-net': return this.limits.perMfaRecoveryNetDay
       case 'mfa-recovery-ip': return this.limits.perMfaRecoveryIpDay
@@ -249,8 +243,8 @@ export class RateLimiter {
     clearMfaCounters(this.db, userId)
   }
 
-  /** Did this person pass the code step on this network (codeNet) within KNOWN_CODE_NET_MS? Never set by a password
-   * alone (login_nets is: an attacker with the password has those). */
+  /** Did this person pass the code step from this exact address (limitIp: an IPv4 address, an IPv6 /64) within
+   * KNOWN_CODE_NET_MS? Never set by a password alone (login_nets is: an attacker with the password has those). */
   knownCodeNet(userId: string, net: string): boolean {
     // never the bucket of unknown addresses; never a row from before the person's current authenticator (a row an
     // older build left after a reset)
@@ -259,7 +253,8 @@ export class RateLimiter {
       WHERE n.user_id = ? AND n.net = ? AND n.last_at > ? AND m.enabled_at IS NOT NULL AND n.last_at >= m.enabled_at`).get(userId, net, new Date(this.now() - KNOWN_CODE_NET_MS).toISOString())
   }
 
-  /** The person passed the code step on this network (a right code at sign-in or enrolment). */
+  /** The person passed the code step from this address (a right code at sign-in or enrolment); the newest
+   * KNOWN_NETS_MAX are kept. */
   rememberCodeNet(userId: string, net: string): void {
     if (net === 'unknown') return
     const at = new Date(this.now()).toISOString()
@@ -287,7 +282,7 @@ export class RateLimiter {
 
   sweep(): number {
     // the daily code counters keep their rows for their own day
-    return this.db.query("DELETE FROM login_attempts WHERE at <= ? AND ((key NOT LIKE 'mfa-day:%' AND key NOT LIKE 'mfa-net:%' AND key NOT LIKE 'mfa-unknown-day:%' AND key NOT LIKE 'mfa-known-net:%' AND key NOT LIKE 'mfa-ip:%' AND key NOT LIKE 'mfa-recovery-net:%' AND key NOT LIKE 'mfa-recovery-ip:%' AND key NOT LIKE 'mfa-recovery-unknown-day:%') OR at <= ?)")
+    return this.db.query("DELETE FROM login_attempts WHERE at <= ? AND ((key NOT LIKE 'mfa-day:%' AND key NOT LIKE 'mfa-net:%' AND key NOT LIKE 'mfa-unknown-day:%' AND key NOT LIKE 'mfa-ip:%' AND key NOT LIKE 'mfa-recovery-net:%' AND key NOT LIKE 'mfa-recovery-ip:%' AND key NOT LIKE 'mfa-recovery-unknown-day:%') OR at <= ?)")
       .run(this.now() - this.limits.windowMs, this.now() - Math.max(this.limits.mfaDayMs, this.limits.windowMs)).changes
   }
 }
@@ -297,6 +292,6 @@ export class RateLimiter {
  * id and a `|`. */
 export function clearMfaCounters(db: Database, userId: string): void {
   const del = db.query('DELETE FROM login_attempts WHERE substr(key, 1, ?) = ?')
-  for (const kind of ['mfa-net', 'mfa-recovery-net', 'mfa-known-net', 'mfa-ip', 'mfa-recovery-ip']) { const p = `${kind}:${userId}|`; del.run(p.length, p) }
+  for (const kind of ['mfa-net', 'mfa-recovery-net', 'mfa-ip', 'mfa-recovery-ip']) { const p = `${kind}:${userId}|`; del.run(p.length, p) }
   db.query('DELETE FROM login_attempts WHERE key IN (?, ?, ?, ?)').run(`mfa-day:${userId}`, `mfa-recovery-day:${userId}`, `mfa-unknown-day:${userId}`, `mfa-recovery-unknown-day:${userId}`)
 }

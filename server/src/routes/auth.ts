@@ -38,7 +38,7 @@ import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
-import { codeNet, mfaDayKey, mfaIpKey, mfaKey, mfaKnownNetKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
+import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -146,18 +146,16 @@ export const authRoutes: RouteModule = {
      * - every code: 5 wrong per sign-in in 15 minutes (mfaKey), and MFA_SESSION_TRIES wrong per sign-in in all, then
      *   that sign-in ends (sessions.mfa_failures). A held sign-in also ends after MFA_CODE_DUE_MS, and a person keeps at
      *   most MFA_HELD_MAX of them per network (auth/service.ts limitHeldSignIns: never one network's for another's);
-     * - an authenticator code on a network where the person passed the code step (codeNet /24 or /48, mfa_code_nets;
-     *   never the unknown-address bucket, never through the office tunnel, whose client address a program on the
-     *   server could make up): 200 wrong a day on that network (mfaKnownNetKey) and 50 from one address (mfaIpKey);
-     * - an authenticator code on any other network: 10 wrong a day for that network (mfaNetKey; 1 while the person is
-     *   under attack, a network's first code is always checked), 50 from one address, and at most 100 a day across all
-     *   such networks (mfaUnknownDayKey);
-     * - a recovery code (about 50 bits): on a network the person never passed on, 20 wrong a day for it
-     *   (mfaRecoveryNetKey) and 100 a day from all such networks together (mfaRecoveryUnknownDayKey); on a known one 50
-     *   a day from one address (mfaRecoveryIpKey). Its slow hash runs off the event loop, two at a time server-wide,
-     *   known networks' checks first, one per sign-in and per address at once (auth/mfa.ts checkCode; a second one at
-     *   once is refused and still counted);
-     * - a sign-in ended while its code was checked (its slow hash) gets 401 and its code is not spent;
+     * - on an address where the person passed the code step (limitIp: an IPv4 address or an IPv6 /64; mfa_code_nets,
+     *   at most 20 a person, recorded only after a right code; never the unknown-address bucket, never through the
+     *   office tunnel, whose client address a program on the server could make up): 50 wrong authenticator codes and
+     *   50 wrong recovery codes a day from it (mfaIpKey, mfaRecoveryIpKey). An address next to it is just unknown;
+     * - from any other address: also 50 and 50 a day per address; authenticator codes 10 a day per network (codeNet
+     *   /24 or /48; 1 while the person is under attack, a network's first code is always checked) and 100 a day across
+     *   all unknown addresses (mfaUnknownDayKey); recovery codes 20 a day per network and 100 a day across all
+     *   (mfaRecoveryUnknownDayKey). A recovery code's slow hash runs off the event loop, fairly between people, a known
+     *   address's check first (auth/mfa.ts checkCode, recovery-hash.ts); a second check at once from the same sign-in
+     *   or address is refused and still counted;
      * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person and the owners
      *   are told (at most once an hour);
      * - a trusted device skips the code step at sign-in. What the attacker can fill (unknown networks, the day's
@@ -171,14 +169,17 @@ export const authRoutes: RouteModule = {
       const session = mfaKey(auth.session.id)
       const info = c.get('info')
       const net = codeNet(info.ip)
+      // ONE unit for "known" (fifth review of #1040): the exact address (limitIp: an IPv4 address, an IPv6 /64) where
+      // the person passed the code step; an address next to it is just unknown
+      const address = info.ip ? limitIp(info.ip) : 'unknown'
       const daily = o.daily !== false
       const day = mfaDayKey(userId)
       // the office tunnel's client address comes from a header a program on this server could also send: never known
-      const known = daily && !info.tunnel && limiter.knownCodeNet(userId, net)
+      const known = daily && !info.tunnel && limiter.knownCodeNet(userId, address)
       const underAttack = daily && totp && !known && limiter.count(day) >= limiter.limits.perMfaDay
       const keys = [session]
-      if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [mfaKnownNetKey(userId, net)] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
-      if (daily && !totp) keys.push(...(known ? [mfaRecoveryIpKey(userId, info.ip)] : [mfaRecoveryNetKey(userId, net), mfaRecoveryUnknownDayKey(userId)]))
+      if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
+      if (daily && !totp) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net), mfaRecoveryUnknownDayKey(userId)]))
       // this sign-in's tries in all (no window): counted before the check, given back when the code is right
       const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
       if (!tried) {
@@ -202,8 +203,8 @@ export const authRoutes: RouteModule = {
       if (out !== null) {
         hold.release()
         ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
-        // a right code: this network is the person's from now on (90 days); never the tunnel's or an unknown address
-        if (!info.tunnel) limiter.rememberCodeNet(userId, net)
+        // a right code: this address is the person's from now on (90 days); never the tunnel's or an unknown address
+        if (!info.tunnel) limiter.rememberCodeNet(userId, address)
         return out
       }
       if (tried.mfa_failures >= MFA_SESSION_TRIES) {

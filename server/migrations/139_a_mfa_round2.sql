@@ -11,8 +11,8 @@ ALTER TABLE mfa_trusted_devices ADD COLUMN bound TEXT;
 -- Chrome panel or MCP connector row has none. Only "proved minutes ago" lets a sign-in at its code step add an
 -- authenticator without the password again (routes/auth.ts startMfaEnrolment). Rows made before: NULL (never fresh).
 ALTER TABLE sessions ADD COLUMN proved_at TEXT;
--- mfa_code_nets: networks (rate-limit.ts codeNet: an IPv4 /24, an IPv6 /48) where the person passed the code step;
--- there only the per-sign-in limit applies to their codes, so nobody else's failures elsewhere, nor their own typo,
+-- mfa_code_nets: addresses (rate-limit.ts limitIp: an IPv4 address, an IPv6 /64) where the person passed the code step;
+-- there only the per-address limits apply, so nobody else's failures elsewhere, nor their own typo,
 -- keeps them out (routes/auth.ts withCodeLimit). Kept 90 days from the last pass; gone with an authenticator reset.
 CREATE TABLE IF NOT EXISTS mfa_code_nets (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
