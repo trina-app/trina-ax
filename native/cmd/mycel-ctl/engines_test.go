@@ -1097,3 +1097,56 @@ func TestEngineDownloadRedirectsAndKeptDownloads(t *testing.T) {
 		t.Fatalf("%d hits %d %s", code, f.hits["/c/claude"], errs)
 	}
 }
+
+// re-review of #988, 1: kept downloads go when the pin turns out installed already, and for an engine the install does
+// not have or the lock does not name
+func TestKeptDownloadsAreDropped(t *testing.T) {
+	f := newEngineFix(t, "0.2.0")
+	nb := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.340")
+	sha := f.install("claude", nb) // the pinned build is installed, the record is from before it
+	must(t, os.WriteFile(f.base("root/VERSION"), []byte("0.2.0\n"), 0o644))
+	f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"claude": {Version: "2.1.333", Sha12: sha, LockSha256: strings.Repeat("e", 64), Source: "lock"}}})
+	f.writeRootLock(lockJSON(map[string]map[string]any{"claude": claudeEntry(f.serve("/c/claude", nb), nb, "2.1.340")}))
+	kept := f.base(".install-tmp/engine-downloads")
+	must(t, os.MkdirAll(kept, 0o700))
+	must(t, os.Chmod(f.base(".install-tmp"), 0o700))
+	for _, n := range []string{"claude-" + sum256(nb), "codex-" + strings.Repeat("c", 64)} {
+		must(t, os.WriteFile(filepath.Join(kept, n), nb, 0o600))
+	}
+	e := newEnv()
+	e.base = f.tb.base
+	e.stderr = &bytes.Buffer{}
+	in, err := loadInstall(e)
+	must(t, err)
+	u := &updater{e: e, in: in, arch: runtime.GOARCH, res: &UpdateResult{}, work: t.TempDir()}
+	f.hooks(nil, nil)
+	updateTestHook(u)
+	u.enginesPrepare(f.base("root", enginesLockFile), "")
+	if ents, _ := os.ReadDir(kept); len(ents) != 0 || stepOfEngine(*u.res, "claude").Reason != "already installed" {
+		t.Fatalf("kept %v, %+v", ents, u.res.Engines)
+	}
+}
+
+// re-review of #988, 2: no catch-up while the bootstrap has a version pending (its outcome decides the engines)
+func TestNoCatchUpWhileAVersionIsPending(t *testing.T) {
+	f := newEngineFix(t, "0.2.0")
+	prog := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.333")
+	oldSha := f.install("claude", prog)
+	must(t, os.WriteFile(f.base("root/VERSION"), []byte("0.2.0\n"), 0o644))
+	f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"claude": {Version: "2.1.333", Sha12: oldSha, LockSha256: sum256(prog), Source: "lock"}}})
+	nb := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.340")
+	f.writeRootLock(lockJSON(map[string]map[string]any{"claude": claudeEntry(f.serve("/c/claude", nb), nb, "2.1.340")}))
+	e := newEnv()
+	e.base = f.tb.base
+	in, err := loadInstall(e)
+	must(t, err)
+	u := &updater{e: e, in: in, arch: runtime.GOARCH, res: &UpdateResult{}}
+	f.tb.writeState(`{"format":1,"current":"0.1.0","pending":"0.2.0","history":[]}`)
+	if u.catchUpAllowed() || u.enginesBehind() {
+		t.Fatal("caught up while 0.2.0 is pending")
+	}
+	f.tb.writeState(`{"format":1,"current":"0.2.0","pending":null,"history":[]}`)
+	if !u.catchUpAllowed() || !u.enginesBehind() {
+		t.Fatal("no catch-up once the version is kept")
+	}
+}

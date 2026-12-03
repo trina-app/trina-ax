@@ -41,6 +41,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -498,7 +499,8 @@ func (u *updater) enginesBehind() bool {
 // change is a root release). An app older than the root files is a roll-back of the app: catching up would undo it.
 func (u *updater) catchUpAllowed() bool {
 	cur, root := currentVersion(u.e.base), rootVersion(u.e)
-	return cur != "" && root != "" && compareVersions(cur, root) >= 0
+	// a version the bootstrap has not kept or rolled back yet: its outcome decides where the engines belong
+	return cur != "" && root != "" && compareVersions(cur, root) >= 0 && u.stillPendingAny() == ""
 }
 
 func parseTime(s string) time.Time {
@@ -520,6 +522,14 @@ func (u *updater) enginesPrepare(lockPath, catalogPath string) {
 	}
 	if lock == nil {
 		return // a root from before engine updates: silently nothing (docs: needs_root)
+	}
+	// kept downloads of engines this install no longer has, or of another pin, go (keptDownload keeps only the current)
+	for _, n := range engineNames {
+		sum := ""
+		if l, ok := lock[n]; ok && slices.Contains(u.in.Engines, n) {
+			sum = l.Sha256
+		}
+		u.dropKept(n, sum)
 	}
 	rec := readEnginesRecord(u.e)
 	// adoption compares with the lock root has now (the one the installed engines came from), and with the new one
@@ -569,6 +579,7 @@ func (u *updater) enginesPrepare(lockPath, catalogPath string) {
 			d.close()
 			continue
 		case has && ent.LockSha256 == l.Sha256 && ent.Sha12 == w.from && w.from != "":
+			u.dropKept(n, "") // installed: a kept download of it is no longer needed
 			u.engineSay(w.step("decide", "none", ""))
 			d.close()
 			continue
@@ -589,6 +600,7 @@ func (u *updater) enginesPrepare(lockPath, catalogPath string) {
 			rec.Engines[n] = engineEntry{Version: l.Version, Sha12: w.sha12, LockSha256: l.Sha256, Source: "lock"}
 			delete(rec.Failed, n)
 			changed = true
+			u.dropKept(n, "")
 			u.engineSay(w.step("decide", "none", "already installed"))
 			d.close()
 			continue
@@ -662,6 +674,10 @@ func (u *updater) stageEngine(w *engineWork) error {
 		if w.name == "codex" {
 			need += uint64(4 * l.Size)
 		}
+		// a kept download of this pin is on the disk already (it is linked, not copied): it needs no new space
+		if st, err := os.Lstat(filepath.Join(keptDir(u.e), w.name+"-"+l.Sha256)); err == nil && st.Mode().IsRegular() && st.Size() == l.Size {
+			need -= uint64(l.Size)
+		}
 		if free < need {
 			return stepError{"download", fmt.Errorf("not enough free space for the engine: it needs about %s, %s is free", gib(need), gib(free))}
 		}
@@ -710,8 +726,23 @@ func (u *updater) stageEngine(w *engineWork) error {
 
 // keptDownload: where a verified engine download stays between runs until its switch (.install-tmp/engine-downloads,
 // root 700; workDir leaves it). Only the lock's current downloads are kept. "" when the folder cannot be made.
+func keptDir(e *env) string { return filepath.Join(e.base, ".install-tmp", "engine-downloads") }
+
+// dropKept removes the kept downloads of engine n other than the one of pin sum ("" = all of them).
+func (u *updater) dropKept(n, sum string) {
+	ents, err := os.ReadDir(keptDir(u.e))
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), n+"-") && (sum == "" || e.Name() != n+"-"+sum) {
+			_ = os.Remove(filepath.Join(keptDir(u.e), e.Name()))
+		}
+	}
+}
+
 func (u *updater) keptDownload(n, sum string) string {
-	dir := filepath.Join(u.e.base, ".install-tmp", "engine-downloads")
+	dir := keptDir(u.e)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return ""
 	}
