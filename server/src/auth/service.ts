@@ -327,7 +327,7 @@ export class AuthService implements SessionService {
    * (routes/auth.ts withCodeLimit).
    */
   private limitHeldSignIns(userId: string, sessionId: string): void {
-    const u = this.db.query('SELECT role FROM users WHERE id = ?').get(userId) as { role: UserRow['role'] } | null
+    const u = this.db.query("SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ?").get(userId) as { role: UserRow['role'] } | null
     if (!u || !mfaRequired(this.ctx, u.role, userId)) return
     if ((this.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null)?.mfa_at) return
     this.db.query('UPDATE sessions SET code_due_at = ? WHERE id = ?').run(this.iso(this.now() + MFA_CODE_DUE_MS), sessionId)
