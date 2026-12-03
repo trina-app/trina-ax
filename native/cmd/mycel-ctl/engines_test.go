@@ -68,9 +68,12 @@ type engineFix struct {
 	files    map[string][]byte
 	hits     map[string]int
 	checkErr map[string]string // the launcher's engine check: engines that fail it
-	restarts int
-	order    []string // what happened, in order (wait, switch-app, flip ...)
-	cache    string
+	// checkNone: the launcher's check starts no engine (an older launcher, a machine problem); checkDown: no answer
+	checkNone, checkDown bool
+	checks               int
+	restarts             int
+	order                []string // what happened, in order (wait, switch-app, flip ...)
+	cache                string
 }
 
 func newEngineFix(t *testing.T, from string) *engineFix {
@@ -79,6 +82,10 @@ func newEngineFix(t *testing.T, from string) *engineFix {
 
 func newEngineFixOn(t *testing.T, tb *testBase) *engineFix {
 	f := &engineFix{t: t, tb: tb, files: map[string][]byte{}, hits: map[string]int{}, checkErr: map[string]string{}}
+	// the engine files get the test's own group: CI runs the tests as a user that may chown only to its own groups
+	prevGroup := engineGroupOf
+	engineGroupOf = func(string) (int, error) { return os.Getgid(), nil }
+	t.Cleanup(func() { engineGroupOf = prevGroup })
 	systemdRunDir = filepath.Join(t.TempDir(), "none")
 	t.Cleanup(func() { systemdRunDir = "/run/systemd/system" })
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -211,14 +218,21 @@ func (f *engineFix) hooks(onSwitch func(v string), mod func(u *updater)) {
 			}
 			return string(m[1]), nil
 		}
-		u.launcherEngineCheck = func() (map[string]string, error) {
+		u.launcherEngineCheck = func() (map[string]string, []string, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
+			f.checks++
+			if f.checkDown {
+				return nil, nil, errors.New("no answer (exit status 1)")
+			}
 			out := map[string]string{}
 			for k, v := range f.checkErr {
 				out[k] = v
 			}
-			return out, nil
+			if f.checkNone {
+				return out, nil, nil
+			}
+			return out, []string{"claude", "codex"}, nil
 		}
 		u.restartLauncher = func() error { f.mu.Lock(); f.restarts++; f.mu.Unlock(); return nil }
 		if mod != nil {
@@ -539,7 +553,7 @@ func TestEngineReconcileUnfinishedSwitch(t *testing.T) {
 	if f.current("claude") != oldSha {
 		t.Fatalf("current %s", f.current("claude"))
 	}
-	if rec := f.record(); !rec.Switch.Done || rec.Switch.Result != "aborted" {
+	if rec := f.record(); rec.Switch == nil || !rec.Switch.Done || rec.Switch.Result != "aborted" {
 		t.Fatalf("%+v", rec.Switch)
 	}
 }
@@ -570,12 +584,12 @@ func TestEngineCatchUpAndItsRollBack(t *testing.T) {
 			}
 			rec := f.record()
 			if fail {
-				if f.current("claude") != oldSha || rec.Switch.Result != "rolled_back" || rec.Failed["claude"].Step != "rolled_back" || stepOfEngine(r, "claude").Result != "rolled_back" {
+				if rec.Switch == nil || f.current("claude") != oldSha || rec.Switch.Result != "rolled_back" || rec.Failed["claude"].Step != "rolled_back" || stepOfEngine(r, "claude").Result != "rolled_back" {
 					t.Fatalf("current %s %+v %+v", f.current("claude"), rec.Switch, r.Engines)
 				}
 				return
 			}
-			if f.current("claude") != sum256(nb)[:12] || rec.Engines["claude"].Version != "2.1.340" || rec.Switch.App != "0.2.0" {
+			if rec.Switch == nil || f.current("claude") != sum256(nb)[:12] || rec.Engines["claude"].Version != "2.1.340" || rec.Switch.App != "0.2.0" {
 				t.Fatalf("current %s %+v", f.current("claude"), rec)
 			}
 			if last := f.tb.file("root/update-last.json"); !strings.Contains(last, `"result":"installed"`) || !strings.Contains(last, "claude 2.1.333 to 2.1.340") {
@@ -874,5 +888,212 @@ func TestScheduledRunCatchesTheEnginesUp(t *testing.T) {
 	hits := f.hits["/c/claude"]
 	if code, res := tb.scheduled(t, feed); code != 0 || len(res.Engines) != 0 || f.hits["/c/claude"] != hits {
 		t.Fatalf("second check %d %+v", code, res)
+	}
+}
+
+// review of #988, 2: an app ahead of the root files (an app-only release after them) still catches up; an app behind
+// them (a roll-back of the app) does not
+func TestCatchUpWhenTheAppIsAheadOfRoot(t *testing.T) {
+	f := newEngineFix(t, "0.3.0")
+	prog := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.333")
+	oldSha := f.install("claude", prog)
+	f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"claude": {Version: "2.1.333", Sha12: oldSha, LockSha256: sum256(prog), Source: "lock"}}})
+	nb := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.340")
+	f.writeRootLock(lockJSON(map[string]map[string]any{"claude": claudeEntry(f.serve("/c/claude", nb), nb, "2.1.340")}))
+	e := newEnv()
+	e.base = f.tb.base
+	in, err := loadInstall(e)
+	must(t, err)
+	u := &updater{e: e, in: in, arch: runtime.GOARCH, res: &UpdateResult{}}
+	must(t, os.WriteFile(f.base("root/VERSION"), []byte("0.2.0\n"), 0o644))
+	if !u.catchUpAllowed() || !u.enginesBehind() {
+		t.Fatal("an app ahead of the root files does not catch up")
+	}
+	must(t, os.WriteFile(f.base("root/VERSION"), []byte("0.4.0\n"), 0o644))
+	if u.catchUpAllowed() || u.enginesBehind() {
+		t.Fatal("an app behind the root files caught up")
+	}
+	// review 8: a look never makes a folder (Codex is not installed here)
+	in.Engines = []string{"claude", "codex"}
+	must(t, os.WriteFile(f.base("root/VERSION"), []byte("0.3.0\n"), 0o644))
+	u.enginesBehind()
+	if fileExists(f.base("app/engines/codex")) {
+		t.Fatal("enginesBehind made app/engines/codex")
+	}
+}
+
+// review 3: a switch left unsettled whose app has gone on (a later update) stays; one whose app was rolled back goes back
+func TestReconcileKeepsEnginesWhenTheAppMovedOn(t *testing.T) {
+	for _, c := range []struct {
+		name, current, state string
+		wantBack             bool
+	}{
+		{name: "app newer than the switch", current: "0.3.0"},
+		{name: "app older than the switch", current: "0.1.0", wantBack: true},
+		{name: "app at the switch, rolled back from it per history", current: "0.2.0", wantBack: true,
+			state: `{"format":1,"current":"0.2.0","pending":null,"history":[{"at":"x","from":"0.2.0","to":"0.1.0","result":"rolled_back","detail":"x"}]}`},
+		{name: "app at the switch, kept", current: "0.2.0", state: `{"format":1,"current":"0.2.0","pending":null,"history":[{"at":"x","from":"0.1.0","to":"0.2.0","result":"ok"}]}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newEngineFix(t, c.current)
+			prog := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.333")
+			oldSha := f.install("claude", prog)
+			nb := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.340")
+			newSha := f.install("claude", nb)
+			if c.state != "" {
+				f.tb.writeState(c.state)
+			}
+			f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"claude": {Version: "2.1.333", Sha12: oldSha, LockSha256: sum256(prog), Source: "lock"}},
+				Switch: &engineSwitch{App: "0.2.0", At: "x", Engines: map[string]switchStep{"claude": {From: oldSha, FromVersion: "2.1.333", To: newSha, ToVersion: "2.1.340", LockSha256: sum256(nb)}}}})
+			e := newEnv()
+			e.base = f.tb.base
+			in, err := loadInstall(e)
+			must(t, err)
+			var errb bytes.Buffer
+			e.stderr = &errb
+			u := &updater{e: e, in: in, arch: runtime.GOARCH, res: &UpdateResult{}}
+			u.engineReconcile()
+			rec := f.record()
+			want, wantRes := newSha, "ok"
+			if c.wantBack {
+				want, wantRes = oldSha, "aborted"
+			}
+			if rec.Switch == nil || !rec.Switch.Done || rec.Switch.Result != wantRes || f.current("claude") != want {
+				t.Fatalf("current %s %+v", f.current("claude"), rec.Switch)
+			}
+			// a killed run is no engine failure: no retry hold
+			if len(rec.Failed) != 0 {
+				t.Fatalf("held: %+v", rec.Failed)
+			}
+		})
+	}
+}
+
+// review 4: a catch-up whose launcher check does not start the engines (no answer, or a launcher that ran none)
+// puts them back without a hold; an unchecked catch-up switch a killed run left is checked at the next run
+func TestCatchUpNeedsTheLauncherCheck(t *testing.T) {
+	for _, mode := range []string{"down", "none"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newEngineFix(t, "0.2.0")
+			prog := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.333")
+			oldSha := f.install("claude", prog)
+			must(t, os.WriteFile(f.base("root/VERSION"), []byte("0.2.0\n"), 0o644))
+			f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"claude": {Version: "2.1.333", Sha12: oldSha, LockSha256: sum256(prog), Source: "lock"}}})
+			nb := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.340")
+			lock := lockJSON(map[string]map[string]any{"claude": claudeEntry(f.serve("/c/claude", nb), nb, "2.1.340")})
+			f.writeRootLock(lock)
+			f.checkDown, f.checkNone = mode == "down", mode == "none"
+			priv, k := newKey(t)
+			arch := archiveOf(t, bundleWith(t, "0.2.0", priv, lock), "0.2.0")
+			f.hooks(nil, nil)
+			code, r, errs := f.update("--bundle", arch, "--pubkey", k)
+			rec := f.record()
+			if code != 0 || f.current("claude") != oldSha || rec.Switch == nil || rec.Switch.Result != "aborted" || len(rec.Failed) != 0 || stepOfEngine(r, "claude").Result != "rolled_back" {
+				t.Fatalf("%d current %s %+v %+v %s", code, f.current("claude"), rec.Switch, rec.Failed, errs)
+			}
+		})
+	}
+	// a killed run: the catch-up switch is unsettled; the next run checks it (passes: kept; fails: back)
+	for _, fail := range []bool{false, true} {
+		f := newEngineFix(t, "0.2.0")
+		prog := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.333")
+		oldSha := f.install("claude", prog)
+		nb := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.340")
+		newSha := f.install("claude", nb)
+		f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"claude": {Version: "2.1.333", Sha12: oldSha, Source: "lock"}},
+			Switch: &engineSwitch{App: "0.2.0", At: "x", CatchUp: true, Engines: map[string]switchStep{"claude": {From: oldSha, To: newSha, ToVersion: "2.1.340", LockSha256: sum256(nb)}}}})
+		if fail {
+			f.checkErr["claude"] = "--version failed (exit status 1)"
+		}
+		f.hooks(nil, nil)
+		e := newEnv()
+		e.base = f.tb.base
+		in, err := loadInstall(e)
+		must(t, err)
+		e.stderr = &bytes.Buffer{}
+		u := &updater{e: e, in: in, arch: runtime.GOARCH, res: &UpdateResult{}}
+		updateTestHook(u)
+		u.engineReconcile()
+		want := map[bool]string{false: newSha, true: oldSha}[fail]
+		if f.checks != 1 || f.current("claude") != want || !f.record().Switch.Done {
+			t.Fatalf("fail %v: checks %d current %s %+v", fail, f.checks, f.current("claude"), f.record().Switch)
+		}
+	}
+}
+
+// review 7: a Codex placed again before the switch (a prune took it) keeps its model catalog
+func TestCodexPlacedAgainKeepsItsCatalog(t *testing.T) {
+	f := newEngineFix(t, "0.1.0")
+	var in map[string]any
+	must(t, json.Unmarshal([]byte(f.tb.file("root/install.json")), &in))
+	in["engines"] = []string{"codex"}
+	b, _ := json.Marshal(in)
+	must(t, os.WriteFile(f.base("root/install.json"), b, 0o644))
+	oldProg := fakeELF(runtime.GOARCH, "", "version=0.163.0")
+	oldSha := f.install("codex", oldProg)
+	f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"codex": {Version: "0.163.0", Sha12: oldSha, LockSha256: strings.Repeat("a", 64), Source: "lock"}}})
+	prog := fakeELF(runtime.GOARCH, "", "version=0.172.0")
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	tw.WriteHeader(&tar.Header{Name: "codex-x", Typeflag: tar.TypeReg, Size: int64(len(prog)), Mode: 0o755})
+	tw.Write(prog)
+	tw.Close()
+	gz.Close()
+	lock := lockJSON(map[string]map[string]any{"codex": {"version": "0.172.0", "url": f.serve("/codex.tar.gz", buf.Bytes()), "sha256": sum256(buf.Bytes()), "size": buf.Len(), "member": "codex-x"}})
+	priv, k := newKey(t)
+	arch := archiveOf(t, bundleWith(t, "0.2.0", priv, lock), "0.2.0")
+	newSha := sum256(prog)[:12]
+	pruned := false
+	f.hooks(nil, func(u *updater) {
+		inner := u.liveTurns
+		u.liveTurns = func() (int, error) {
+			if !pruned && fileExists(f.base("app/engines/codex", newSha, "codex")) {
+				pruned = true
+				os.RemoveAll(f.base("app/engines/codex", newSha))
+			}
+			return inner()
+		}
+	})
+	code, r, errs := f.update("--bundle", arch, "--pubkey", k)
+	if code != 0 || !pruned || f.current("codex") != newSha || !fileExists(f.base("app/engines/codex", newSha, "model_catalog.json")) {
+		t.Fatalf("%d pruned %v %+v %s", code, pruned, r.Engines, errs)
+	}
+}
+
+// review 8: engine downloads follow redirects over https only, never to plain http (not even this machine); a
+// download that waited for a quiet moment is not fetched again by the next run
+func TestEngineDownloadRedirectsAndKeptDownloads(t *testing.T) {
+	for _, c := range []struct {
+		to string
+		ok bool
+	}{{"https://objects.githubusercontent.com/x", true}, {"http://127.0.0.1:1/x", false}, {"http://example.com/x", false}} {
+		req, _ := http.NewRequest("GET", c.to, nil)
+		if err := engineRedirect(req, nil); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.to, err)
+		}
+	}
+	f := newEngineFix(t, "0.1.0")
+	prog := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.333")
+	oldSha := f.install("claude", prog)
+	f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"claude": {Version: "2.1.333", Sha12: oldSha, LockSha256: sum256(prog), Source: "lock"}}})
+	nb := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.340")
+	priv, k := newKey(t)
+	arch := archiveOf(t, bundleWith(t, "0.2.0", priv, lockJSON(map[string]map[string]any{"claude": claudeEntry(f.serve("/c/claude", nb), nb, "2.1.340")})), "0.2.0")
+	must(t, os.MkdirAll(f.base(".install-tmp"), 0o700))
+	must(t, os.Chmod(f.base(".install-tmp"), 0o700))
+	// the app's switch fails twice (the switch is the step after the download): the second run takes the kept download
+	f.hooks(nil, func(u *updater) {
+		u.runAsSrv = func(args []string, _ []string) (string, error) { return "", errors.New("exit status 1") }
+	})
+	f.update("--bundle", arch, "--pubkey", k)
+	f.update("--bundle", arch, "--pubkey", k)
+	if f.hits["/c/claude"] != 1 {
+		t.Fatalf("downloaded %d times", f.hits["/c/claude"])
+	}
+	// switched: the kept download goes
+	f.hooks(nil, nil)
+	if code, _, errs := f.update("--bundle", arch, "--pubkey", k); code != 0 || f.hits["/c/claude"] != 1 || fileExists(f.base(".install-tmp/engine-downloads", "claude-"+sum256(nb))) {
+		t.Fatalf("%d hits %d %s", code, f.hits["/c/claude"], errs)
 	}
 }

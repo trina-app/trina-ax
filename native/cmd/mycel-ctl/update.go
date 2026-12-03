@@ -138,7 +138,7 @@ type updater struct {
 	// restartLauncher restarts the launcher after an engine flip whose program loader changed
 	restartLauncher func() error
 	// launcherEngineCheck asks the launcher's engine check: the engines that failed it
-	launcherEngineCheck func() (map[string]string, error)
+	launcherEngineCheck func() (map[string]string, []string, error)
 }
 
 // errDeferred: a scheduled run left the update for later (answers kept running); nothing is an error.
@@ -622,10 +622,10 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 	err = u.updateApp(dir, m.Version)
 	switch {
 	case u.res.Result == "ok" && err == nil && u.res.AppUpdated:
-		u.enginesSettle("ok", "")
+		u.enginesSettle("ok", "", true)
 	case u.res.Result == "rolled_back":
 		// the bootstrap put the links back with the app (mycel-bootstrap alignEngines); recorded here
-		u.enginesSettle("rolled_back", "the app went back: "+u.res.Detail)
+		u.enginesSettle("rolled_back", "the app went back: "+u.res.Detail, true)
 	}
 	u.ready = nil
 	return err
@@ -1567,11 +1567,11 @@ func (u *updater) updateApp(dir, v string) error {
 	// the newest history entry before this switch: a roll-back of v recorded by an earlier try is not this try's
 	histBefore := u.lastHistory()
 	// the AI engines switch at the same quiet moment, right before the app (engines.go); the record first
-	u.enginesSwitch(v)
+	u.enginesSwitch(v, false)
 	if out, err := u.runAsSrv(sw, nil); err != nil {
 		if rec := readEnginesRecord(u.e); rec.Switch != nil && !rec.Switch.Done && rec.Switch.App == v {
 			u.putBack(rec.Switch)
-			u.enginesSettle("aborted", "the app's switch failed")
+			u.enginesSettle("aborted", "the app's switch failed", false)
 		}
 		return fmt.Errorf("switch: %v %s", err, strings.TrimSpace(out))
 	}

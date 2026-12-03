@@ -196,6 +196,8 @@ type engineSwitch struct {
 	// Done: settled (Result ok, rolled_back or aborted); false while the links point to `to` and the app has not settled
 	Done   bool   `json:"done"`
 	Result string `json:"result,omitempty"`
+	// CatchUp: made without an app switch; settled only after the launcher's engine check started the engines
+	CatchUp bool `json:"catchUp,omitempty"`
 }
 
 type engineFailure struct {
@@ -316,16 +318,24 @@ func openHeldDir(dirfd int, name string, uid int) (int, error) {
 	return fd, nil
 }
 
+// engineGroupOf: the group engine files get (the engine account's own group; tests: their own group, so they also
+// run as a user that may not chown to another group)
+var engineGroupOf = func(agentUser string) (int, error) {
+	a, err := lookupAccount(agentUser)
+	return a.gid, err
+}
+
 // openEngineDir: base (root's) → app → engines → <n>, no link followed; <n> is made (750) when missing.
 func (u *updater) openEngineDir(n string) (*engineDir, error) {
 	srv, err := lookupAccount(u.in.ServerUser)
 	if err != nil {
 		return nil, err
 	}
-	agt, err := lookupAccount(u.in.AgentUser)
+	gid, err := engineGroupOf(u.in.AgentUser)
 	if err != nil {
 		return nil, err
 	}
+	agt := account{uid: -1, gid: gid}
 	base, err := unix.Open(u.e.base, heldDirFlags, 0)
 	if err != nil {
 		return nil, err
@@ -443,6 +453,8 @@ type engineWork struct {
 	interp string
 	source string // cache or download
 	placed bool
+	// catalog: the Codex model catalog placed with it (kept for a placement again before the switch)
+	catalog string
 }
 
 func (w *engineWork) step(step, result, reason string) EngineStep {
@@ -453,8 +465,7 @@ func (w *engineWork) step(step, result, reason string) EngineStep {
 // hashing). Only when the app runs the root files' version (catch-up never undoes a roll-back of the app) and the lock
 // is there.
 func (u *updater) enginesBehind() bool {
-	cur := currentVersion(u.e.base)
-	if cur == "" || rootVersion(u.e) != cur {
+	if !u.catchUpAllowed() {
 		return false
 	}
 	lock, err := readEngineLock(u.e.root(enginesLockFile), u.arch)
@@ -474,16 +485,20 @@ func (u *updater) enginesBehind() bool {
 		if f, held := rec.Failed[n]; held && f.LockSha256 == l.Sha256 && u.scheduled && u.e.now().Before(parseTime(f.Until)) {
 			continue
 		}
-		cur := ""
-		if d, err := u.openEngineDir(n); err == nil {
-			cur = d.current()
-			d.close()
-		}
+		// read only: a look must not make or change a folder (openEngineDir makes a missing <n>)
+		cur, _ := os.Readlink(filepath.Join(u.e.base, "app", "engines", n, "current"))
 		if !has || ent.LockSha256 != l.Sha256 || ent.Sha12 != cur {
 			return true
 		}
 	}
 	return false
+}
+
+// catchUpAllowed: the app runs the root files' version or a newer one (app-only releases after it keep its pins: a pin
+// change is a root release). An app older than the root files is a roll-back of the app: catching up would undo it.
+func (u *updater) catchUpAllowed() bool {
+	cur, root := currentVersion(u.e.base), rootVersion(u.e)
+	return cur != "" && root != "" && compareVersions(cur, root) >= 0
 }
 
 func parseTime(s string) time.Time {
@@ -655,12 +670,20 @@ func (u *updater) stageEngine(w *engineWork) error {
 	name := path.Base(mustURLPath(l.URL))
 	cached := filepath.Join(engineCacheDir, w.name, l.Sha256[:12], name)
 	w.source = "download"
+	kept := u.keptDownload(w.name, l.Sha256)
 	if err := copyVerified(cached, dl, l.Sha256, l.Size); err == nil {
 		w.source = "cache"
+	} else if _ = os.Remove(dl); kept != "" && os.Link(kept, dl) == nil && verifyFile(dl, l.Sha256, l.Size) == nil {
+		// an earlier run downloaded it and did not switch (no quiet moment, the app deferred): not fetched again
+		w.source = "kept"
 	} else {
 		_ = os.Remove(dl)
 		if err := downloadVerified(l.URL, dl, l.Sha256, l.Size); err != nil {
 			return err
+		}
+		if kept != "" {
+			_ = os.Remove(kept)
+			_ = os.Link(dl, kept) // the same file: no extra space while this run has it
 		}
 	}
 	w.staged = filepath.Join(u.work, "engine-"+w.name)
@@ -682,6 +705,36 @@ func (u *updater) stageEngine(w *engineWork) error {
 		return stepError{"verify", err}
 	}
 	w.sum, w.sha12 = sum, sum[:12]
+	return nil
+}
+
+// keptDownload: where a verified engine download stays between runs until its switch (.install-tmp/engine-downloads,
+// root 700; workDir leaves it). Only the lock's current downloads are kept. "" when the folder cannot be made.
+func (u *updater) keptDownload(n, sum string) string {
+	dir := filepath.Join(u.e.base, ".install-tmp", "engine-downloads")
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return ""
+	}
+	var st syscall.Stat_t
+	if syscall.Lstat(dir, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFDIR || int(st.Uid) != rootUID || st.Mode&0o077 != 0 {
+		return ""
+	}
+	if ents, err := os.ReadDir(dir); err == nil {
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), n+"-") && e.Name() != n+"-"+sum {
+				_ = os.Remove(filepath.Join(dir, e.Name())) // another pin's
+			}
+		}
+	}
+	return filepath.Join(dir, n+"-"+sum)
+}
+
+// verifyFile: a regular file (no link) of size bytes whose sha256 is sum
+func verifyFile(p, sum string, size int64) error {
+	got, n, err := hashPath(p)
+	if err != nil || n != size || got != sum {
+		return fmt.Errorf("not the lock's file")
+	}
 	return nil
 }
 
@@ -755,7 +808,7 @@ func downloadVerified(raw, out, sum string, size int64) error {
 	if err != nil {
 		return stepError{"download", err}
 	}
-	r, err := httpClient.Do(req)
+	r, err := engineHTTP.Do(req)
 	if err != nil {
 		return stepError{"download", fmt.Errorf("download failed: %v", netReason(err))}
 	}
@@ -892,6 +945,10 @@ func (u *updater) placeEngine(d *engineDir, w *engineWork, catalogPath string) e
 			return stepError{"place", err}
 		}
 	}
+	if catalogPath == "" {
+		catalogPath = w.catalog
+	}
+	w.catalog = catalogPath
 	if w.name == "codex" && catalogPath != "" {
 		if b, err := readRootFile(catalogPath, 4<<20); err == nil {
 			tmp := filepath.Join(u.work, "codex-catalog")
@@ -920,7 +977,11 @@ func (u *updater) putFile(dirfd int, src, name, sum string, mode uint32, d *engi
 	if err != nil {
 		return err
 	}
-	st, _ := in.Stat()
+	st, err := in.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		in.Close()
+		return fmt.Errorf("the verified copy is not a regular file")
+	}
 	err = writeVerified(in, place, sum, st.Size())
 	in.Close()
 	if err != nil {
@@ -987,7 +1048,7 @@ func (u *updater) putFile(dirfd int, src, name, sum string, mode uint32, d *engi
 func (u *updater) engineVersionAsAgent(p string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), engineVersionTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "runuser", "-u", u.in.AgentUser, "--", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin",
+	cmd := exec.CommandContext(ctx, runuserPath, "-u", u.in.AgentUser, "--", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin",
 		"bwrap", "--unshare-all", "--die-with-parent", "--new-session",
 		"--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin",
 		"--ro-bind", "/etc/ld.so.cache", "/etc/ld.so.cache", "--ro-bind", p, "/engine", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
@@ -1005,7 +1066,7 @@ func (u *updater) engineVersionAsAgent(p string) (string, error) {
 	if ctx.Err() != nil {
 		return "", stepError{"version", fmt.Errorf("--version did not end within %v", engineVersionTimeout)}
 	}
-	if err != nil && v == "" {
+	if err != nil {
 		return "", stepError{"version", fmt.Errorf("--version as the engine account failed (%s)", exitWords(err))}
 	}
 	return v, nil
@@ -1026,12 +1087,12 @@ func exitWords(err error) string {
 // record first; then each ready engine's placed file is opened again without following a link and hashed (placed
 // again from the verified copy when a prune took it or it changed), and current is renamed over. A second launcher
 // restart only when an engine's interpreter changed (the launcher reads it once when it starts).
-func (u *updater) enginesSwitch(app string) {
+func (u *updater) enginesSwitch(app string, catchUp bool) {
 	if len(u.ready) == 0 {
 		return
 	}
 	rec := readEnginesRecord(u.e)
-	sw := &engineSwitch{App: app, At: u.e.now().UTC().Format(time.RFC3339), Engines: map[string]switchStep{}}
+	sw := &engineSwitch{App: app, At: u.e.now().UTC().Format(time.RFC3339), Engines: map[string]switchStep{}, CatchUp: catchUp}
 	for _, w := range u.ready {
 		sw.Engines[w.name] = switchStep{From: w.from, FromVersion: w.fromV, To: w.sha12, ToVersion: w.lock.Version, LockSha256: w.lock.Sha256}
 	}
@@ -1092,7 +1153,7 @@ func (u *updater) enginesSwitch(app string) {
 
 // enginesSettle ends the switch: ok (the record names the new engines), or rolled_back / aborted (put back: by the
 // bootstrap with the app, or by putBack here).
-func (u *updater) enginesSettle(result, why string) {
+func (u *updater) enginesSettle(result, why string, hold bool) {
 	rec := readEnginesRecord(u.e)
 	if rec.Switch == nil || rec.Switch.Done {
 		u.ready = nil
@@ -1105,8 +1166,15 @@ func (u *updater) enginesSettle(result, why string) {
 		case "ok":
 			rec.Engines[n] = engineEntry{Version: s.ToVersion, Sha12: s.To, LockSha256: s.LockSha256, Source: "lock"}
 			delete(rec.Failed, n)
+			if sha256Re.MatchString(s.LockSha256) {
+				_ = os.Remove(filepath.Join(u.e.base, ".install-tmp", "engine-downloads", n+"-"+s.LockSha256))
+			}
 			u.engineSay(w.step("switch", "ok", ""))
 		default:
+			if !hold {
+				u.engineSay(w.step("rolled_back", "rolled_back", why))
+				continue
+			}
 			if rec.Failed == nil {
 				rec.Failed = map[string]engineFailure{}
 			}
@@ -1164,22 +1232,54 @@ func (u *updater) putBack(sw *engineSwitch) []string {
 // the switch stands (ok).
 func (u *updater) engineReconcile() {
 	rec := readEnginesRecord(u.e)
-	if rec.Switch == nil || rec.Switch.Done {
+	sw := rec.Switch
+	if sw == nil || sw.Done {
 		return
 	}
-	if currentVersion(u.e.base) == rec.Switch.App && u.stillPendingAny() == "" {
-		u.enginesSettle("ok", "")
+	cur := currentVersion(u.e.base)
+	if cur == "" {
 		return
 	}
-	if currentVersion(u.e.base) == rec.Switch.App {
-		return // the bootstrap has not decided yet
+	c := compareVersions(cur, sw.App)
+	switch {
+	case c > 0:
+		// the app went on past the switch's version (a later update): its engines stay
+		u.enginesSettle("ok", "", true)
+	case c < 0 || u.rolledBackFrom(sw.App):
+		back := u.putBack(sw)
+		why := "an earlier update did not finish; the engines went back"
+		if len(back) > 0 {
+			why += " (" + strings.Join(back, ", ") + ")"
+		}
+		u.enginesSettle("aborted", why, false)
+	case u.stillPendingAny() != "":
+		// the bootstrap has not decided yet
+	case sw.CatchUp:
+		// a catch-up whose launcher check did not finish: checked now, else back
+		u.ready = nil
+		u.settleChecked(sw)
+	default:
+		u.enginesSettle("ok", "", true)
 	}
-	back := u.putBack(rec.Switch)
-	why := "an earlier update did not finish; the engines went back"
-	if len(back) > 0 {
-		why += " (" + strings.Join(back, ", ") + ")"
+}
+
+// rolledBackFrom: app/state.json's newest history entry is the bootstrap's roll-back away from v
+func (u *updater) rolledBackFrom(v string) bool {
+	b, err := os.ReadFile(filepath.Join(u.e.base, "app", "state.json"))
+	if err != nil {
+		return false
 	}
-	u.enginesSettle("aborted", why)
+	var st struct {
+		History []struct {
+			From   *string `json:"from"`
+			Result string  `json:"result"`
+		} `json:"history"`
+	}
+	if json.Unmarshal(b, &st) != nil || len(st.History) == 0 {
+		return false
+	}
+	h := st.History[len(st.History)-1]
+	return h.Result == "rolled_back" && h.From != nil && *h.From == v
 }
 
 // stillPendingAny: the version app/state.json has pending ("" none)
@@ -1197,15 +1297,15 @@ func (u *updater) stillPendingAny() string {
 	return *st.Pending
 }
 
-// engineCatchUp: the app runs the root files' version and an engine is behind the root lock (the first update with
-// this code ran the older mycel-ctl, an install-linux.sh update without --engine, a retry after a failure). Staged and
-// placed while the server runs; switched at a quiet moment; then the launcher's engine check: an engine that cannot
-// start goes back at once.
+// engineCatchUp: the app runs the root files' version (or a newer one) and an engine is behind the root lock (the
+// first update with this code ran the older mycel-ctl, an install-linux.sh update without --engine, a retry after a
+// failure). Staged and placed while the server runs; switched at a quiet moment; then the launcher's engine check: an
+// engine that cannot start, or that the check did not start, goes back at once.
 func (u *updater) engineCatchUp() {
-	cur := currentVersion(u.e.base)
-	if cur == "" || rootVersion(u.e) != cur {
+	if !u.catchUpAllowed() {
 		return
 	}
+	cur := currentVersion(u.e.base)
 	if u.work == "" {
 		w, err := u.workDir()
 		if err != nil {
@@ -1225,55 +1325,89 @@ func (u *updater) engineCatchUp() {
 		u.ready = nil
 		return
 	}
-	u.enginesSwitch(cur)
+	u.enginesSwitch(cur, true)
 	if len(u.ready) == 0 {
 		return
 	}
-	errs, err := u.launcherEngineCheck()
-	if err != nil {
-		u.res.Notes = append(u.res.Notes, "the launcher's engine check did not answer ("+scrubReason(err.Error())+"); the engines' own --version passed")
+	if rec := readEnginesRecord(u.e); rec.Switch != nil && !rec.Switch.Done {
+		u.settleChecked(rec.Switch)
 	}
-	rec := readEnginesRecord(u.e)
-	var bad []string
-	for _, w := range u.ready {
-		if why, failed := errs[w.name]; failed {
-			bad = append(bad, w.name+": "+why)
-		}
-	}
-	if len(bad) > 0 && rec.Switch != nil {
-		u.putBack(rec.Switch)
-		u.enginesSettle("rolled_back", "the AI engine could not start in the turn sandbox ("+strings.Join(bad, "; ")+")")
-		return
-	}
-	u.enginesSettle("ok", "")
 }
 
-// launcherCheck asks the launcher (as the server account, like launcherLiveTurns) for its engine check and returns
-// the engines that failed it (fixed words). An older launcher answers without engineErrors: nothing failed.
-func (u *updater) launcherCheck() (map[string]string, error) {
+// settleChecked asks the launcher's engine check for a switch made without an app switch (a catch-up): every engine
+// of the switch must have been started by it and passed. One that failed goes back (rolled_back, held); when the
+// check did not run them (no answer within engineCheckDial, an older launcher, a machine problem) the engines go back
+// without a hold, and the next check tries again.
+func (u *updater) settleChecked(sw *engineSwitch) {
+	errs, checked, err := u.launcherEngineCheck()
+	ran := map[string]bool{}
+	for _, n := range checked {
+		ran[n] = true
+	}
+	var bad, unchecked []string
+	for n := range sw.Engines {
+		switch why, failed := errs[n]; {
+		case err == nil && failed:
+			bad = append(bad, n+": "+why)
+		case err != nil || !ran[n]:
+			unchecked = append(unchecked, n)
+		}
+	}
+	sort.Strings(bad)
+	sort.Strings(unchecked)
+	switch {
+	case len(bad) > 0:
+		u.putBack(sw)
+		u.enginesSettle("rolled_back", "the AI engine could not start in the turn sandbox ("+strings.Join(bad, "; ")+")", true)
+	case len(unchecked) > 0:
+		why := "the launcher's engine check did not start " + strings.Join(unchecked, ", ")
+		if err != nil {
+			why += " (" + scrubReason(err.Error()) + ")"
+		}
+		u.putBack(sw)
+		u.enginesSettle("aborted", why+"; the engines went back and the next check tries again", false)
+	default:
+		u.enginesSettle("ok", "", true)
+	}
+}
+
+// engineCheckDial: how long the launcher's engine check is asked again while it does not answer (it may be
+// restarting; the bootstrap's engineConnectWait)
+var engineCheckDial = 30 * time.Second
+
+// launcherCheck asks the launcher (as the server account, like launcherLiveTurns) for its engine check: the engines
+// that failed it (fixed words) and those it started.
+func (u *updater) launcherCheck() (map[string]string, []string, error) {
 	srv, err := lookupAccount(u.in.ServerUser)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	self, _ := os.Executable()
-	cmd := exec.Command(self, "launcher-status-as-server", "--sock", filepath.Join(u.e.base, "run-launcher", "launcher.sock"), "--engine-check")
-	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	cmd.Dir = "/"
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(srv.uid), Gid: uint32(srv.gid), Groups: []uint32{}}}
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("no answer (%s)", exitWords(err))
+	var out []byte
+	for until := time.Now().Add(engineCheckDial); ; {
+		cmd := exec.Command(self, "launcher-status-as-server", "--sock", filepath.Join(u.e.base, "run-launcher", "launcher.sock"), "--engine-check")
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		cmd.Dir = "/"
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(srv.uid), Gid: uint32(srv.gid), Groups: []uint32{}}}
+		if out, err = cmd.Output(); err == nil {
+			break
+		}
+		if time.Now().After(until) {
+			return nil, nil, fmt.Errorf("no answer (%s)", exitWords(err))
+		}
+		u.sleep(2 * time.Second)
 	}
 	return parseEngineCheck(out)
 }
 
-func parseEngineCheck(line []byte) (map[string]string, error) {
+func parseEngineCheck(line []byte) (map[string]string, []string, error) {
 	var ev struct {
 		Ev           string            `json:"ev"`
+		Engines      []string          `json:"engines"`
 		EngineErrors map[string]string `json:"engineErrors"`
 	}
 	if json.Unmarshal(bytes.TrimSpace(line), &ev) != nil || ev.Ev != "sandbox-check" {
-		return nil, fmt.Errorf("the launcher does not know the engine check")
+		return nil, nil, fmt.Errorf("the launcher does not know the engine check")
 	}
 	out := map[string]string{}
 	for n, why := range ev.EngineErrors {
@@ -1281,7 +1415,13 @@ func parseEngineCheck(line []byte) (map[string]string, error) {
 			out[n] = scrubReason(why)
 		}
 	}
-	return out, nil
+	var ran []string
+	for _, n := range ev.Engines {
+		if engineRe.MatchString(n) {
+			ran = append(ran, n)
+		}
+	}
+	return out, ran, nil
 }
 
 // enginesLine: the status line (`mycel-ctl status`): each engine's version, the pin, and what failed.
@@ -1314,6 +1454,23 @@ func enginesLine(e *env, in *Install, arch string) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// engineHTTP: engine downloads follow redirects over https only (an official release redirects to its storage host;
+// the hash in the signed lock decides what is installed); never plain http, not even to this machine
+var engineHTTP = &http.Client{
+	Timeout:       30 * time.Minute,
+	CheckRedirect: engineRedirect,
+}
+
+func engineRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > 5 || req.URL.Scheme != "https" || req.URL.User != nil {
+		return fmt.Errorf("redirect refused (https only)")
+	}
+	return nil
+}
+
+// runuserPath: util-linux's runuser (root runs no program found through PATH)
+var runuserPath = "/usr/sbin/runuser"
 
 func httpNewRequest(ctx context.Context, raw string) (*http.Request, error) {
 	return http.NewRequestWithContext(ctx, "GET", raw, nil)

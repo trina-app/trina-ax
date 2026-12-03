@@ -45,7 +45,13 @@ var engineCheckTimeout = 15 * time.Second
 // one check at a time: they share the check folder
 var engineCheckMu sync.Mutex
 
+// sandboxCheckOpMu: one whole check at a time (every request shares the bridge's and the engines' check folders: a
+// second request while one runs waits for it)
+var sandboxCheckOpMu sync.Mutex
+
 func sandboxCheckOp(o *out) {
+	sandboxCheckOpMu.Lock()
+	defer sandboxCheckOpMu.Unlock()
 	// the bridge and every allowed engine at once (each has its own folder and limit): the bootstrap waits 45 s for
 	// the answer, and three launches one after the other could take that (docs/decisions/20261203-engines-follow-kit.md)
 	var engines map[string]string
