@@ -1326,8 +1326,9 @@ try { const x = JSON.parse(fs.readFileSync(e.MYCEL_R, "utf8")); if (x && x.forma
 j.format = 1; if (!j.engines || typeof j.engines !== "object") j.engines = {}
 for (const l of e.MYCEL_E.trim().split("\n")) {
   const [n, v, s, k, src] = l.split("|")
-  if (!/^(claude|codex)$/.test(n) || !/^[0-9a-f]{12}$/.test(s)) continue
-  j.engines[n] = { version: /^[0-9]+\.[0-9]+\.[0-9]+$/.test(v) ? v : "", sha12: s, ...(/^[0-9a-f]{64}$/.test(k) ? { lockSha256: k } : {}), source: src === "file" ? "file" : "lock" }
+  const hex = (x, len) => typeof x === "string" && x.length === len && /^[0-9a-f]+$/.test(x)
+  if (!/^(claude|codex)$/.test(n) || !hex(s, 12)) continue
+  j.engines[n] = { version: /^[0-9]+\.[0-9]+\.[0-9]+$/.test(v) ? v : "", sha12: s, ...(hex(k, 64) ? { lockSha256: k } : {}), source: src === "file" ? "file" : "lock" }
   if (j.failed) delete j.failed[n]
 }
 delete j.switch
