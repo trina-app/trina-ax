@@ -89,14 +89,15 @@ function otherZones(locale: string): ZoneChoice[] {
 const norm = (s: string) => s.toLowerCase().replace(/[\s_/]+/g, '')
 
 /** The picker's zones in two groups: the common ones first (with the saved zone and the browser's own on top when they
- *  are not among them), then every other zone the browser knows by city. `query` keeps the zones whose city, IANA name
+ *  are not among them), then every other zone the browser knows by city (`others` false: not yet, the first paint of
+ *  Team settings lists the common ones only; the ~400 labels follow when the browser is idle, TimeZoneField). `query` keeps the zones whose city, IANA name
  *  or offset has it ("seoul", "서울", "utc+9", "asia"); the current zone always stays so the picker can show it. */
-export function zoneGroups(current: string | null | undefined, locale = 'en', query = '', browser: string | null = browserTimeZone()): ZoneGroups {
+export function zoneGroups(current: string | null | undefined, locale = 'en', query = '', browser: string | null = browserTimeZone(), others = true): ZoneGroups {
   const choice = (z: string): ZoneChoice => ({ value: z, label: labelOf(z, locale) })
   const top = [current, browser && modernZone(browser)].filter((z, i, a): z is string => !!z && a.indexOf(z) === i && !COMMON_ZONES.includes(z) && (isKnownTimeZone(z) || z === current))
   const common = [...top, ...COMMON_ZONES.filter(isKnownTimeZone)].map(choice)
   const shown = new Set(common.map((c) => c.value))
-  const other = otherZones(locale).filter((c) => !shown.has(c.value))
+  const other = others ? otherZones(locale).filter((c) => !shown.has(c.value)) : []
   const q = norm(query.trim())
   if (!q) return { common, other, none: false }
   const hit = (c: ZoneChoice) => norm(`${c.label} ${c.value}`).includes(q)
