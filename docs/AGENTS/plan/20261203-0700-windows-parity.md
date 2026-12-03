@@ -136,7 +136,7 @@ PRs into dev (2026-12-03, none enqueued; order changed by the coordinator: Claud
 | G7 Mark as read | #1016 | feat/win-notify-mark-read (Electron 38+ has toast buttons: no toastXml needed) |
 | G3 terminal Always allow (PowerShell) | #1017 | feat/terminal-always-allow-windows |
 | G6 Send to | #1018 | feat/send-to-windows |
-| G10 Linux Find work files + words | (see branch) | feat/linux-parity |
+| G10 Linux Find work files + words | #1020 | feat/linux-parity |
 | G8 on-device voice (Windows) | in progress | feat/on-device-dictation-windows |
 
 G8 checked: a confidential chat on a team whose voice goes outside refuses the mic on Windows (a Mac transcribes on
