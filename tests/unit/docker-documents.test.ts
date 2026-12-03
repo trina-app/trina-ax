@@ -142,8 +142,9 @@ describe('the Docker image builds documents in a run', () => {
     expect(srt).toContain('[ "$DOCUMENTS" = 0 ] || PKG_GROUPS="core media fonts docrun"')
     expect(srt).toContain('--documents is for --image-mode')
     const pk = packagesFor(LIST, 'debian-13', 'arm64', ['core', 'media', 'fonts', 'docrun'])
-    for (const p of ['build-essential', 'chromium', 'git', 'polkitd', 'python3-pip']) expect(pk).not.toContain(p)
-    for (const p of ['bubblewrap', 'socat', 'ripgrep', 'xz-utils', 'python3-venv', 'python3-docx', 'python3-openpyxl', 'python3-pandas', 'fonts-noto-cjk', 'fonts-liberation']) expect(pk).toContain(p)
+    for (const p of ['build-essential', 'chromium', 'polkitd', 'python3-pip']) expect(pk).not.toContain(p)
+    // git is in core since the folder sync (the server keeps a project folder's history in it)
+    for (const p of ['git', 'bubblewrap', 'socat', 'ripgrep', 'xz-utils', 'python3-venv', 'python3-docx', 'python3-openpyxl', 'python3-pandas', 'fonts-noto-cjk', 'fonts-liberation']) expect(pk).toContain(p)
     expect(pythonsFor(LIST, ['core', 'media', 'fonts', 'docrun'])).toEqual(['python-pptx'])
     // a default install keeps everything it had: docrun comes with devenv
     expect(groupsFor(LIST, ['default'])).toEqual(expect.arrayContaining(['docrun', 'devenv']))

@@ -37,6 +37,7 @@ import { mock, setSystemTime } from 'bun:test'
 import * as React from 'react'
 import * as zustand from 'zustand'
 import { applyTheme } from '../../src/lib/theme'
+import { resetPageServerForTests } from '../../src/lib/pageVersion'
 import { domInstalled, installDom, removeDom } from './dom-host'
 
 type Store = { getState(): unknown; getInitialState(): unknown; setState(state: unknown, replace: true): void }
@@ -108,6 +109,9 @@ export function fileStart(file = '') {
     } catch { /* not configurable: left as it is */ }
   }
   setSystemTime()
+  // the server version the page started with (lib/pageVersion.ts) is the page's: a file before this one signed in on
+  // another version, and this file's sign-out of the live link would load the page again (queue run 47043594588)
+  resetPageServerForTests()
   applyTheme('system') // after removeDom and the globals: with no window it only sets the theme in use
   for (const s of stores) {
     const state = s.getState() as { reset?: unknown }
