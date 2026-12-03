@@ -6,13 +6,21 @@
 #   bash native/term/build.sh linux   linux-x64 and linux-arm64 (dist:linux)
 # Folder names use electron-builder's processor names (x64, arm64), so its ${arch} macro finds them. Go only, no cgo:
 # every target builds on any computer (lipo for the universal Mac file needs macOS).
+# On Windows and Linux the same program is also the Chrome extension's pairing helper (pair.go): the app's data folder
+# and program names go in by -ldflags, and the win and linux builds are release builds (they ignore the development
+# overrides MYCEL_CHROME_PAIR_SOCKET / MYCEL_CHROME_PAIR_KEY and, on Windows, talk only to the app's own program).
 set -euo pipefail
 cd "$(dirname "$0")"
 out=../../native-build/term
 command -v go >/dev/null || { echo "mycel-term: Go is needed (https://go.dev/dl/)" >&2; exit 2; }
+dir=$(bun -e 'import { PRODUCT } from "../../../shared/src/product"; process.stdout.write(PRODUCT.desktopDataDir)')
+exe=$(bun -e 'import { PRODUCT } from "../../../shared/src/product"; process.stdout.write(PRODUCT.displayName + ".exe")')
+rel=""
+case "${1:-host}" in win|linux) rel=1 ;; esac
 one() { # <goos> <goarch> <folder> <file>
   mkdir -p "$out/$3"
-  CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -buildvcs=false -ldflags "-s -w" -o "$out/$3/$4" .
+  CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -buildvcs=false \
+    -ldflags "-s -w -X 'main.pairAppDataDir=$dir' -X 'main.pairAppExe=$exe' -X 'main.pairRelease=$rel'" -o "$out/$3/$4" .
   echo "built $out/$3/$4"
 }
 case "${1:-host}" in

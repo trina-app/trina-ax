@@ -381,7 +381,8 @@ const dictation = new DictationHost({
 // helper is a Mac program; Windows and Linux keep the in-profile Connect)
 // the side panel's local engines (main/local-engines.ts): the person's own Claude Code and Codex, over the same socket
 const localEngines = process.platform === 'darwin' && !storeBuild(process) ? new LocalEngines({ userData: app.getPath('userData'), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
-const chromeProfiles = process.platform === 'darwin' && !storeBuild(process)
+// app-led linking of the Chrome extension: a Mac (the Swift helper), Windows and Linux (mycel-term's pairing mode); not the store builds
+const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
   ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
 const updater = new DesktopUpdater({

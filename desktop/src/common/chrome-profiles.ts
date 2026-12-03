@@ -7,7 +7,7 @@
 //   MYCEL_CHROME_DATA_DIRS  `chrome=/tmp/a,edge=/tmp/b`: the browsers' user data folders instead of the real ones (only
 //                           the listed browsers); the app then opens them with --user-data-dir
 //   MYCEL_CHROME_BINARIES   `chrome=/path/to/Chromium`: the programs that open them
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -208,7 +208,81 @@ export function nativeHostManifest(helperPath: string, dev: boolean): Record<str
   }
 }
 
-/** where each browser looks for per-user hosts (macOS, Linux; Windows uses the registry and is not done here). Only
+// ---------------------------------------------------------------- Windows: the registry
+
+/** The few registry operations registration needs, on HKCU only (tests give a fake one) */
+export interface WinReg {
+  /** a key's default value, or null when it is not there */
+  get(key: string): string | null
+  set(key: string, value: string): boolean
+}
+
+/** reg.exe by its full path (never one found in the working folder) */
+export function systemReg(env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env): WinReg {
+  const reg = path.win32.join(env.SystemRoot && path.win32.isAbsolute(env.SystemRoot) ? env.SystemRoot : 'C:\\Windows', 'System32', 'reg.exe')
+  const run = (args: string[]) => execFileSync(reg, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000, windowsHide: true })
+  return {
+    get(key) {
+      try { return run(['query', key, '/ve']).split(/\r?\n/).map((l) => l.match(/^\s+\S.*?\s{4}REG_\w+\s{4}(.*)$/)).find(Boolean)?.[1] ?? null } catch { return null }
+    },
+    set(key, value) {
+      try { run(['add', key, '/ve', '/t', 'REG_SZ', '/d', value, '/f']); return true } catch { return false }
+    },
+  }
+}
+
+/** where each browser looks for per-user helpers on Windows (every profile of that browser); Chromium and Chrome for
+ * Testing only in a development run */
+export const WINDOWS_HOST_KEYS = {
+  chrome: 'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts',
+  edge: 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts',
+  brave: 'HKCU\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts',
+  chromium: 'HKCU\\Software\\Chromium\\NativeMessagingHosts',
+  cft: 'HKCU\\Software\\Google\\Chrome for Testing\\NativeMessagingHosts',
+} as const
+
+/** Windows: the manifest in `dir` and each browser's key pointing at it; what was written (unchanged ones count) */
+export function registerWindowsHost(dir: string, manifest: Record<string, unknown>, reg: WinReg, dev: boolean): string[] {
+  const file = path.join(dir, `${CHROME_NATIVE_HOST}.json`)
+  const text = JSON.stringify(manifest, null, 2) + '\n'
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    if (!(fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text)) {
+      const tmp = `${file}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, text)
+      fs.renameSync(tmp, file)
+    }
+  } catch { return [] }
+  const done = [file]
+  for (const [b, k] of Object.entries(WINDOWS_HOST_KEYS)) {
+    if (!dev && (b === 'chromium' || b === 'cft')) continue
+    const key = `${k}\\${CHROME_NATIVE_HOST}`
+    const now = reg.get(key)
+    if ((now !== null && path.win32.normalize(now).toLowerCase() === path.win32.normalize(file).toLowerCase()) || reg.set(key, file)) done.push(key)
+  }
+  return done
+}
+
+// ---------------------------------------------------------------- Linux: an AppImage's helper
+
+/** An AppImage runs from a mount that changes every start: its helper is copied into a folder of this user's own
+ * (made 0700, never through a link) by a temporary file and a rename (a running copy is never written over). */
+export function copyHelperOut(helper: string, dir: string): string {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const st = fs.lstatSync(dir)
+  if (!st.isDirectory() || (typeof process.getuid === 'function' && st.uid !== process.getuid())) throw new Error(`not this user's folder: ${dir}`)
+  fs.chmodSync(dir, 0o700)
+  const out = path.join(dir, path.basename(helper))
+  const same = fs.existsSync(out) && fs.statSync(out).size === fs.statSync(helper).size && fs.readFileSync(out).equals(fs.readFileSync(helper))
+  if (same) return out
+  const tmp = `${out}.${process.pid}.tmp`
+  fs.copyFileSync(helper, tmp)
+  fs.chmodSync(tmp, 0o700)
+  fs.renameSync(tmp, out)
+  return out
+}
+
+/** where each browser looks for per-user hosts (macOS, Linux; Windows uses the registry: registerWindowsHost). Only
  * for browsers whose user data folder exists (installed and started once). Chromium too: it reads its own folder. */
 export function nativeHostDirs(e: ChromeEnv, exists: (p: string) => boolean = fs.existsSync): string[] {
   if (e.platform === 'win32') return []
@@ -267,7 +341,7 @@ export const execBrowser: Exec = (file, args) =>
     const done = (ok: boolean) => { if (!settled) { settled = true; resolve(ok) } }
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true })
+      child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, env: browserSpawnEnv() })
     } catch {
       return done(false)
     }
@@ -277,9 +351,20 @@ export const execBrowser: Exec = (file, args) =>
     setTimeout(() => done(true), 4000).unref()
   })
 
-/** Chrome on macOS and Linux holds `SingletonLock` (a symlink) in its user data folder while it runs */
-export function browserRunning(dataDir: string): boolean {
+/** Chrome on macOS and Linux holds `SingletonLock` (a symlink) in its user data folder while it runs; on Windows it
+ * keeps `lockfile` open with no sharing (another open fails: running; missing, or opens: not running) */
+export function browserRunning(dataDir: string, platform: string = process.platform): boolean {
+  if (platform === 'win32') {
+    try { fs.closeSync(fs.openSync(path.join(dataDir, 'lockfile'), 'r+')); return false } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT' }
+  }
   try { fs.lstatSync(path.join(dataDir, 'SingletonLock')); return true } catch { return false }
+}
+
+/** A browser started from an AppImage would inherit its mount's environment (its libraries first): not passed on */
+export function browserSpawnEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (!env.APPIMAGE) return env
+  const { APPIMAGE: _a, APPDIR: _d, ARGV0: _v, OWD: _o, LD_LIBRARY_PATH: _l, ...rest } = env
+  return rest
 }
 
 /**
@@ -293,12 +378,13 @@ export async function openProfile(o: { binary: string; dataDir: string; passData
   if (!isProfileDir(o.dir)) return false
   // the folder only when it is not the browser's default (tests): an explicit default changes nothing but is not needed
   const base = [...(o.passDataDir ? [`--user-data-dir=${o.dataDir}`] : []), `--profile-directory=${o.dir}`]
-  // Windows has no SingletonLock: assume it runs (a cold start may then show the blocked page once; Reload fixes it)
-  const running = o.running ?? ((o.platform ?? process.platform) === 'win32' ? true : browserRunning(o.dataDir))
+  // a browser that is not running starts on the profile first (Windows: its lockfile; elsewhere SingletonLock)
+  const platform = o.platform ?? process.platform
+  const running = o.running ?? browserRunning(o.dataDir, platform)
   if (!running) {
     if (!(await exec(o.binary, [...base, '--no-first-run', '--no-default-browser-check']))) return false
     const end = Date.now() + 10_000
-    while (!browserRunning(o.dataDir) && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
+    while (!browserRunning(o.dataDir, platform) && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
     await new Promise((r) => setTimeout(r, o.settleMs ?? 2500))
   }
   return exec(o.binary, [...base, o.url])

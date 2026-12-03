@@ -18,8 +18,8 @@ import path from 'node:path'
 import type net from 'node:net'
 import { appProfileKey, chromeExtensionIds, chromeProfileLabel } from '@mycel/shared/chrome-native'
 import type { DesktopBrowserProfile } from '@mycel/shared/desktop-bridge'
-import { chromePairSocketPath, listenForPairs, NonceStore, type PairServerDeps } from '../common/chrome-pair'
-import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, devHostScript, findMark, listProfiles, nativeHostDirs, openProfile, pairPageUrl, writeNativeHostManifests, type ChromeEnv, type Exec } from '../common/chrome-profiles'
+import { chromePairKeyFile, chromePairSocketPath, listenForPairs, NonceStore, writePairKey, type PairServerDeps } from '../common/chrome-pair'
+import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, copyHelperOut, devHostScript, findMark, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, pairPageUrl, registerWindowsHost, systemReg, writeNativeHostManifests, type ChromeEnv, type Exec, type WinReg } from '../common/chrome-profiles'
 
 /** the team page as this host needs it: Electron's WebContents fits */
 export interface PageLike { send(channel: string, payload: unknown): void; isDestroyed(): boolean }
@@ -45,6 +45,8 @@ export interface ChromeProfilesDeps {
   askMs?: number
   /** the side panel's local engines on the same socket (main/local-engines.ts); absent: refused */
   engine?: PairServerDeps['engine']
+  /** the registry (Windows; tests give a fake one) */
+  reg?: WinReg
 }
 
 const ASK_MS = 20_000
@@ -64,23 +66,30 @@ export class ChromeProfilesHost {
   /** the helper finds the socket by itself (the app's default folder); else the start script names it */
   private readonly socketFixed: boolean
   private listening: 'no' | 'yes' | 'failed' = 'no'
+  /** Windows: this run's key the helper sends first on the pipe */
+  private key: string | undefined
   /** manifests written this run (a development run that does not register has none) */
   private registered = false
 
   constructor(private d: ChromeProfilesDeps) {
     this.env = d.env ?? { platform: process.platform, home: os.homedir(), env: process.env, overrides: d.dev }
-    const s = chromePairSocketPath({ home: this.env.home, dataDirName: d.dataDirName, userData: d.userData, ...(d.tempDir ? { tempDir: d.tempDir } : {}) })
+    const s = chromePairSocketPath({ home: this.env.home, dataDirName: d.dataDirName, userData: d.userData, platform: this.env.platform, env: this.env.env, ...(d.tempDir ? { tempDir: d.tempDir } : {}) })
     this.socket = s?.path ?? null
     this.socketFixed = !!s?.fixed
   }
 
-  /** the helper next to the app's program (Contents/MacOS/chrome-host); a dev run's MYCEL_CHROME_HOST_HELPER, else the
-   * one native/chrome-host/build.sh made in the app's folder */
+  /** the helper next to the app's program: a Mac's Contents/MacOS/chrome-host (Swift), Windows' and Linux's mycel-term
+   * (the terminal helper, whose second job it is: desktop/native/term/pair.go); a dev run's MYCEL_CHROME_HOST_HELPER,
+   * else the one the build scripts made in the app's folder */
   helperPath(): string | null {
     const own = this.d.dev ? this.env.env.MYCEL_CHROME_HOST_HELPER : undefined
+    const win = this.env.platform === 'win32'
+    const name = this.env.platform === 'darwin' ? 'chrome-host' : win ? 'mycel-term.exe' : 'mycel-term'
     // (`electron .` gives the desktop folder as the app path, `electron dist/main.cjs` its dist folder)
-    const built = this.d.dev && this.d.appPath ? [this.d.appPath, path.dirname(this.d.appPath)].map((d) => path.join(d, 'native-build', 'chrome-host')) : []
-    for (const p of own ? [own] : [path.join(path.dirname(this.d.execPath), 'chrome-host'), ...built]) if (fs.existsSync(p)) return p
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+    const sub = this.env.platform === 'darwin' ? ['chrome-host'] : ['term', `${win ? 'windows' : 'linux'}-${arch}`, name]
+    const built = this.d.dev && this.d.appPath ? [this.d.appPath, path.dirname(this.d.appPath)].map((d) => path.join(d, 'native-build', ...sub)) : []
+    for (const p of own ? [own] : [path.join(path.dirname(this.d.execPath), name), ...built]) if (fs.existsSync(p)) return p
     return null
   }
 
@@ -98,6 +107,12 @@ export class ChromeProfilesHost {
     if (!this.socket) return void this.d.log?.('chrome pairing off: no socket path fits', { userData: this.d.userData })
     this.listening = 'no'
     try {
+      // Windows: a fresh key for this run, in the person's own folder (the helper's first line on the pipe)
+      if (this.env.platform === 'win32') {
+        const file = chromePairKeyFile({ dataDirName: this.d.dataDirName, env: this.env.env, fixed: this.socketFixed, userData: this.d.userData })
+        if (!file) throw new Error('no %LOCALAPPDATA% for the pair key')
+        this.key = writePairKey(file)
+      }
       this.server = this.listen(this.socket)
     } catch (err) {
       // the folder could not be made ours (another owner, a link): no pairing this run, and the window still opens
@@ -120,7 +135,7 @@ export class ChromeProfilesHost {
     }, (state, err) => {
       this.listening = state === 'listening' ? 'yes' : 'failed'
       if (state === 'failed') this.d.log?.('chrome pairing off: the pair socket did not open', { socket: this.socket, err: String((err as Error)?.message ?? err) })
-    })
+    }, this.key)
   }
 
   stop(): void {
@@ -136,7 +151,7 @@ export class ChromeProfilesHost {
   async unavailable(): Promise<PairUnavailable | null> {
     if (!this.socket || (!this.d.dev && !this.socketFixed)) return 'socket_path'
     // the socket file gone (a cleaned temp folder) or an earlier listen that failed: once more
-    if ((this.listening === 'yes' && !fs.existsSync(this.socket)) || this.listening === 'failed') { this.stop(); this.start() }
+    if ((this.listening === 'yes' && this.env.platform !== 'win32' && !fs.existsSync(this.socket)) || this.listening === 'failed') { this.stop(); this.start() }
     if (!this.server) this.start()
     for (let i = 0; i < 20 && this.listening === 'no'; i++) await new Promise((r) => setTimeout(r, 50))
     if (this.listening !== 'yes') return 'listen_failed'
@@ -145,13 +160,25 @@ export class ChromeProfilesHost {
     return null
   }
 
-  /** the manifests for each browser on this computer; the files written */
+  /** the manifests for each browser on this computer; the files (and, on Windows, registry keys) written */
   register(dirs = nativeHostDirs(this.env)): string[] {
-    const helper = this.helperPath()
+    let helper = this.helperPath()
     if (!helper || !this.socket) { if (!helper) this.d.log?.('chrome pairing off: no helper program', { dev: this.d.dev }); return [] }
     // an app run from the disk image or moved by macOS's App Translocation: its path goes away, so a manifest would
     // name a helper that is gone (written again at the next start from the installed copy)
     if (!this.d.dev && /^\/Volumes\/|\/AppTranslocation\//.test(helper)) return []
+    if (this.env.platform === 'win32') {
+      // Windows: the manifest next to the helper in the install folder (not the roaming app data; the uninstaller removes
+      // both), a development run's in its own folder; a per-user key per browser points at it. The helper is started
+      // directly (a development run names its pipe and key in the browser's environment).
+      const manifestDir = this.d.dev ? path.join(this.d.userData, 'chrome') : path.dirname(helper)
+      const m = nativeHostManifest(helper, this.d.dev)
+      const done = m ? registerWindowsHost(manifestDir, m, this.d.reg ?? systemReg(this.env.env), this.d.dev) : []
+      if (done.length) this.registered = true
+      return done
+    }
+    // an AppImage runs from a mount that changes every start: the helper is copied out into the app's own folder first
+    if (this.env.platform === 'linux' && this.env.env.APPIMAGE) helper = copyHelperOut(helper, path.join(this.d.userData, 'chrome', 'bin'))
     // the helper finds the default folder's socket by itself; any other (a dev run, another user data folder) is named
     // by a start script in the app's own folder
     const target = this.socketFixed ? helper : devHostScript(path.join(this.d.userData, 'chrome', 'chrome-host.sh'), helper, this.socket)
