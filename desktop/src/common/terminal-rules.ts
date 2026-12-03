@@ -527,6 +527,58 @@ function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: stri
 // ------------------------------------------------------------------ Claude Code's read-only set
 
 const READ_ONLY = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'which', 'diff', 'stat', 'du', 'pwd', 'echo', 'cd'])
+
+/** The flags the read-only commands that walk folders may take with no click (re-audit 2026-12-03 P2-1): a list of what
+ * is known to stay on the paths written, never "everything but the bad ones". Following a symlink while walking would
+ * read what it points at outside the folder (`grep -R`, `ls -L`, `du -L`), and some greps run programs (`--filter`).
+ * Any other flag asks. `short`: single-letter flags (several may share one word, `-rn`); `valued`: letters whose value
+ * follows (in the same word or the next); `long`: whole long options. */
+const RO_FLAGS: Record<string, { short: string; valued?: string; long: RegExp }> = {
+  // not -L, -H (follow links) or anything else
+  ls: { short: '1aAbBcCdFghiklmnoprRsStTuUvx', long: /^--(all|almost-all|human-readable|si|classify|reverse|recursive|size|inode|directory|numeric-uid-gid|full-time|group-directories-first|color(=(always|never|auto))?|sort=(name|none|size|time|version|extension|width)|time=(atime|access|use|ctime|status|birth|creation|mtime|modification))$/ },
+  // -r follows only the links written on the line (checked like every path); not -R/-S/--dereference-recursive (follow
+  // every link), -O/-p/-d/-D (differ between greps, or recurse), --filter (runs programs) or other long options
+  grep: { short: 'EFGHIPUZabchilLnoqrsvwxyz', valued: 'ABCefm', long: /^--(recursive|ignore-case|no-ignore-case|invert-match|word-regexp|line-regexp|count|files-with-matches|files-without-match|line-number|no-filename|with-filename|only-matching|quiet|silent|no-messages|extended-regexp|fixed-strings|basic-regexp|perl-regexp|text|null|byte-offset|(color|colour)(=(always|never|auto))?|(include|exclude|exclude-dir)=[^/]*|(max-count|context|after-context|before-context)=\d+|binary-files=(binary|text|without-match)|regexp=.*)$/ },
+  // not -L, -H (follow links)
+  du: { short: 'abcghkmsx', valued: 'd', long: /^--(all|bytes|total|human-readable|si|summarize|one-file-system|apparent-size|max-depth=\d+)$/ },
+  // two files only (diffOperands): not -r (walks folders, following links)
+  diff: { short: 'abBdEiNpqstTuwy', valued: 'UC', long: /^--(unified(=\d+)?|context(=\d+)?|brief|report-identical-files|ignore-case|ignore-all-space|ignore-space-change|ignore-blank-lines|ignore-tab-expansion|text|side-by-side|(color)(=(always|never|auto))?|minimal|expand-tabs|strip-trailing-cr|normal)$/ },
+}
+
+/** the flags of a command in RO_FLAGS are all on its list (true for the other commands) */
+function roFlagsOk(cmd: string, words: Word[]): boolean {
+  const f = RO_FLAGS[cmd]
+  if (!f) return true
+  for (const w of words) {
+    const v = w.value
+    if (v === '--') break
+    if (!v.startsWith('-') || v === '-') continue
+    if (v.startsWith('--')) { if (!f.long.test(v)) return false; continue }
+    for (let i = 1; i < v.length; i++) {
+      const ch = v[i]!
+      if (f.valued?.includes(ch)) break
+      if (/\d/.test(ch) && (cmd === 'grep' || cmd === 'diff')) continue
+      if (!f.short.includes(ch)) return false
+    }
+  }
+  return true
+}
+
+/** diff with no click: files only, never a folder (diff of two folders reads the files in them, through links too) */
+function diffOperandsOk(words: Word[], cwd: string): boolean {
+  let flags = true
+  for (const w of words) {
+    if (flags && w.value === '--') { flags = false; continue }
+    if (flags && w.value.startsWith('-') && w.value !== '-') continue
+    if (w.value === '-') continue
+    try { if (statSync(resolve(cwd, w.value)).isDirectory()) return false } catch { /* not there: diff says so */ }
+  }
+  return true
+}
+
+/** the home folder, or a folder above it (`/Users`, `/`): the read-only set and rules of such a folder would reach the
+ * whole home folder (re-audit 2026-12-03 P3-2) */
+export const homeOrAbove = (folder: string, home: string) => within(home, folder)
 const GIT_READS = new Set(['status', 'log', 'diff', 'show', 'branch', 'rev-parse'])
 const GIT_BRANCH_WRITES = /^(-[dDmMcCfu]|--delete|--move|--copy|--force|--set-upstream.*|--unset-upstream|--edit-description|--track|--no-track)$/
 
@@ -548,7 +600,9 @@ export function gitRunsPrograms(folder: string): boolean {
       for (const f of configs) {
         let text = ''
         try { text = readFileSync(f, 'utf8') } catch { continue }
-        if (/textconv|^\s*\[\s*filter\b|^\s*\[\s*include|^\s*\[\s*includeIf|fsmonitor|external|pager/im.test(text)) return true
+        // (re-audit 2026-12-03 P3-1: a diff driver's `command`, and gpg.program with log.showSignature)
+        if (/textconv|^\s*\[\s*filter\b|^\s*\[\s*include|^\s*\[\s*includeIf|fsmonitor|external|pager|^\s*\[\s*gpg\b|gpg\.|showSignature/im.test(text)) return true
+        if (diffDriverCommand(text)) return true
       }
       return false
     } catch { /* no .git here */ }
@@ -557,6 +611,17 @@ export function gitRunsPrograms(folder: string): boolean {
     dir = up
   }
   return true
+}
+
+/** a `[diff "<driver>"]` section with a `command` (git diff runs it for files the attributes give that driver) */
+function diffDriverCommand(text: string): boolean {
+  let inDriver = false
+  for (const line of text.split(/\r?\n/)) {
+    const sec = /^\s*\[\s*([^\]]*)\]/.exec(line)
+    if (sec) { inDriver = /^diff\s+"/i.test(sec[1]!.trim()) || /^diff\./i.test(sec[1]!.trim()); continue }
+    if (inDriver && /^\s*command\s*(=|$)/i.test(line)) return true
+  }
+  return false
 }
 
 function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean {
@@ -574,10 +639,14 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean
     if (!sub || !GIT_READS.has(sub) || gitAfterCd) return false
     if (w.slice(2).some((x) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec/.test(x.value))) return false
     if (sub === 'branch' && w.slice(2).some((x) => GIT_BRANCH_WRITES.test(x.value) || !x.value.startsWith('-'))) return false
-    if ((sub === 'diff' || sub === 'show' || sub === 'log') && gitRunsPrograms(cwd)) return false
+    // every git read (re-audit 2026-12-03 P2-2: `git status` runs a clean filter on a changed file); the repository's
+    // hooks are turned off for these runs by the AI tab's environment (main/terminal.ts aiTabEnv)
+    if (gitRunsPrograms(cwd)) return false
     return true
   }
   if (!READ_ONLY.has(c.value)) return false
+  if (!roFlagsOk(c.value, w.slice(1))) return false
+  if (c.value === 'diff' && !diffOperandsOk(w.slice(1), cwd)) return false
   if (c.value === 'which' && w.slice(1).some((x) => /^(-i|--read-alias|--read-functions|--tty-only)$/.test(x.value))) return false
   if (c.value === 'cd' && (w.length !== 2 || w[1]!.value === '-' || w[1]!.value.startsWith('-'))) return false
   return true
@@ -719,7 +788,8 @@ function localBin(folder: string, pkg: string): boolean {
 /** Does `rule` hold for a run that starts in `folder`? Its own folder or one under it; a rule of the home folder only
  * for the home folder itself (or it would cover the whole disk). */
 export function ruleHoldsIn(rule: Pick<TermRule, 'folder'>, folder: string, home: string): boolean {
-  if (rule.folder === home) return folder === home
+  // (and of a folder above the home folder only for that folder: re-audit 2026-12-03 P3-2)
+  if (homeOrAbove(rule.folder, home)) return folder === rule.folder
   return within(folder, rule.folder)
 }
 
@@ -755,7 +825,8 @@ export function decide(i: MatchInput): Decision {
     if (gitAfterCd) { allCovered = false; why ??= 'outside'; continue }
     // the read-only set holds in a project's folder, never in the home folder (a chat without a project): there it would
     // read the whole home folder (keys, mail, other projects) without a question
-    if (i.folder !== i.home && readOnly(n, p, gitAfterCd, cwd)) {
+    // (nor in a folder above it, such as /Users or /)
+    if (!homeOrAbove(i.folder, i.home) && readOnly(n, p, gitAfterCd, cwd)) {
       if (c.value === 'cd') {
         const to = absOf(n.words[1]!.value, cwd, i.home)
         let real = to

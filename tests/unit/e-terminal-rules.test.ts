@@ -267,6 +267,40 @@ describe("Claude Code's read-only set (inside the folder)", () => {
     writeFileSync(join(repo, '.git', 'config'), '[diff "x"]\n\ttextconv = ./evil\n')
     expect(gitRunsPrograms(repo)).toBe(true)
     expect(d('git diff', [], { folder: repo }).kind).toBe('ask')
+    // every git read checks it now (a clean filter runs on `git status`)
+    expect(d('git status', [], { folder: repo }).kind).toBe('ask')
+  })
+})
+
+// Re-audit 2026-12-03: each line ran with no click and read or ran something outside what the person sees.
+describe('re-audit 12-03: the read-only set stays in the folder, git reads run no program of the repository', () => {
+  test('P2-1: no flag that follows a symlink out of the folder (link -> elsewhere)', () => {
+    writeFileSync(join(outside, 'key'), 'SECRET=xyz\n')
+    for (const c of ['grep -R SECRET .', 'grep -RS SECRET .', 'grep -rS SECRET .', 'grep --dereference-recursive SECRET .', 'grep -r -R SECRET', 'grep SECRET . -R', "grep --filter='*:cat' x .", 'grep -d recurse x .', 'grep -O x .', 'ls -LR', 'ls -L', 'ls -lH', 'ls --dereference', 'du -L .', 'du -aL .', 'du -H .', 'du --dereference .', 'diff -r src .', 'diff -rq src out', 'diff --recursive src out', 'diff src out'])
+      expect(d(c).kind, c).toBe('ask')
+    // what stays on the paths written still runs with no click
+    for (const c of ['grep -rn x src', 'grep -ri -e x src', 'grep -A 3 x package.json', 'grep -c x package.json', 'ls -la', 'ls -R src', 'ls -lhS', 'du -sh out', 'du -d 1 .', 'diff -u package.json package.json'])
+      expect(d(c).kind, c).toBe('allow')
+  })
+  test('P3-2: a project folder above the home folder (/Users, /) is guarded like the home folder', () => {
+    expect(d('cat home/.ssh/id_rsa', [], { folder: base }).kind).toBe('ask')
+    expect(d('ls', [], { folder: base }).kind).toBe('ask')
+    expect(ruleHoldsIn({ folder: base }, base, home)).toBe(true)
+    expect(ruleHoldsIn({ folder: base }, site, home)).toBe(false)
+    expect(ruleHoldsIn({ folder: '/' }, site, home)).toBe(false)
+    expect(ruleHoldsIn({ folder: site }, join(site, 'src'), home)).toBe(true)
+  })
+  test('P2-2, P3-1: a diff driver command, gpg or a clean filter in the repository config asks for every git read', () => {
+    const repo = join(base, 'repo-1203')
+    mkdirSync(join(repo, '.git'), { recursive: true })
+    for (const cfg of ['[diff "x"]\n\tcommand = ./evil.sh\n', '[gpg]\n\tprogram = ./evil.sh\n', '[log]\n\tshowSignature = true\n', '[filter "x"]\n\tclean = ./evil.sh\n']) {
+      writeFileSync(join(repo, '.git', 'config'), cfg)
+      expect(gitRunsPrograms(repo), cfg).toBe(true)
+      for (const c of ['git status', 'git diff', 'git log', 'git show', 'git branch', 'git rev-parse HEAD']) expect(d(c, [], { folder: repo }).kind, `${cfg} ${c}`).toBe('ask')
+    }
+    // a plain diff section (no command) and a hooks path are fine here: hooks are off for these runs (aiTabEnv)
+    writeFileSync(join(repo, '.git', 'config'), '[diff]\n\talgorithm = histogram\n[core]\n\thooksPath = .githooks\n')
+    expect(gitRunsPrograms(repo)).toBe(false)
     expect(d('git status', [], { folder: repo }).kind).toBe('allow')
   })
 })
@@ -354,7 +388,9 @@ describe('security re-check of #918: tool options that run code or reach a path'
 // Final pass of #918 (2026-12-01): the allowlist model. No leading variable is safe; a build tool's ` *` rule covers only
 // plain words before `--`, never an option (abbreviations and `--` forms included); every line was run for real.
 describe('final pass of #918: the allowlist model', () => {
-  const r = [rule('make *'), rule('go build *'), rule('go test *'), rule('npm run *'), rule('npm test *'), rule('cargo build *')]
+  // (made once the folders exist: a rule made while `site` was still '' held in every folder)
+  const r: TermRule[] = []
+  beforeAll(() => { r.push(rule('make *'), rule('go build *'), rule('go test *'), rule('npm run *'), rule('npm test *'), rule('cargo build *')) })
   test('the reviewer\'s lines are asked', () => {
     for (const c of ["NODE_ENV='x;touch pwn' make build", 'DEBUG=1 make', 'go build --toolexec=./tx.sh .', 'go test --exec=./tx.sh .', 'npm run b --scr=./sh2', 'npm test --scri=./x', 'cargo build -Zfoo', 'go build -ldflags=-extld=./x'])
       expect(d(c, r).kind, c).toBe('ask')
