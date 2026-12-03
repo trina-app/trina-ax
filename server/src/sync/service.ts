@@ -237,7 +237,7 @@ export class SyncService {
   /** The folder now (cached by stat). */
   private async state(root: Root): Promise<FolderState> {
     const st = await readFolderState(this.teamRoot, root.folder, root.limited, loadStateCache(this.cacheFile(root.row.id)))
-    if (st.truncated) refuse('payload_too_large', 'repo_full')
+    if (st.truncated) refuse('payload_too_large', 'too_many_files')
     saveStateCache(this.cacheFile(root.row.id), st.files)
     return st
   }
@@ -368,19 +368,22 @@ export class SyncService {
       if (v.kind !== 'ok') refuse('validation', 'bad_path', v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})`)
       if (isUnderAny(p, root.limited)) refuse('forbidden', 'bad_path', 'a folder with its own access')
     }
-    // the file type check of every upload (uploads/file-type.ts, CASA 5.2.1): a program or a disguised page is refused
-    for (const f of sent) {
+    // the file type check of every upload (uploads/file-type.ts, CASA 5.2.1): a program or a disguised page is left out
+    // and listed (the team-side walk leaves the same files out: state.ts), so one such file never stops the folder's sync
+    const refused: SyncSent['refused'] = []
+    sent = sent.filter((f) => {
       const tp = uploadTypeProblem(f.path.slice(f.path.lastIndexOf('/') + 1), f.bytes.subarray(0, 4096))
-      if (tp) refuse('validation', 'bad_path', `a file type the team files do not keep (${tp})`)
-    }
-    const media = await this.heldUploads(userId, root, meta.media)
-    for (const m of media) {
+      if (tp) refused.push({ path: f.path, reason: tp })
+      return !tp
+    })
+    const media = (await this.heldUploads(userId, root, meta.media)).filter((m) => {
       const tp = uploadTypeProblem(m.path.slice(m.path.lastIndexOf('/') + 1), readHead(m.file, 4096))
-      if (tp) { for (const x of media) fs.rmSync(x.file, { force: true }); refuse('validation', 'bad_path', `a file type the team files do not keep (${tp})`) }
-    }
+      if (tp) { refused.push({ path: m.path, reason: tp }); fs.rmSync(m.file, { force: true }) }
+      return !tp
+    })
     const repo = this.repo(syncId)
     try {
-      return await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media))
+      return { ...(await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media))), refused }
     } finally { for (const m of media) fs.rmSync(m.file, { force: true }) }
   }
 
@@ -404,7 +407,7 @@ export class SyncService {
     return out
   }
 
-  private async apply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[]): Promise<SyncSent> {
+  private async apply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[]): Promise<Omit<SyncSent, 'refused'>> {
     await repo.init()
     // 1. the team folder's own changes first
     const team = await this.teamCommit(root, repo, userId)

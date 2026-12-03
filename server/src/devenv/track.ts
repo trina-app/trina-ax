@@ -213,9 +213,19 @@ export function withChangeWindow<T>(ctx: AppContext, project: { id: string; fold
  * (server/src/sync/) uses it as its one writer per repo: a sync and a box command of one project never interleave.
  */
 export function inProjectQueue<T>(ctx: AppContext, project: { id: string; folderPath: string }, fn: () => Promise<T>): Promise<T> {
-  const s = state(ctx, project.id, project.folderPath)
-  const p = s.queue.then(fn, fn)
-  s.queue = p.catch(() => {})
+  const inProject = () => {
+    const s = state(ctx, project.id, project.folderPath)
+    const p = s.queue.then(fn, fn)
+    s.queue = p.catch(() => {})
+    return p
+  }
+  // a personal project (users/<id>/...): a command of that person's own chats writes there in the own folder's queue
+  // too, so the own queue is taken first, then the project's (the order of devenv/tool.ts srtShell)
+  const m = /^users\/([^/]+)\//.exec(project.folderPath)
+  if (!m) return inProject()
+  const own = state(ctx, `own:${m[1]}`, ownFolder(m[1]!), OWN_CAPS)
+  const p = own.queue.then(inProject, inProject)
+  own.queue = p.catch(() => {})
   return p
 }
 

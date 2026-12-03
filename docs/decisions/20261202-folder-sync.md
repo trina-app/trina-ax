@@ -55,8 +55,10 @@
     extension agrees; SVG, HTML, XML and unknown content are code. Media over 1 MB and any file over 5 MB never go into
     the repo; they are sent as chunked uploads (one held upload per file, placed by the send) and listed, not sent, to
     other computers. A folder with more than 200 pictures keeps its pictures out of the repo (rendered frames).
-  - **The upload type check applies** (`uploads/file-type.ts`): a send with a Windows program or script name, a native
-    program, or a page named as a picture is refused, as for any upload.
+  - **The upload type check applies** (`uploads/file-type.ts`) in both directions: a file with a Windows program or
+    script name, a native program, or a page named as a picture is left out of the send and listed (`refused`), and
+    the team-side walk leaves the same files out of the repo. One such file never stops the folder's sync.
+  - **A personal project's folder** also takes the person's own-folder queue first (the order of the box commands).
   - **Zip caps on real bytes:** each entry at most 5 MB, 45 MB and 5,000 entries in all; an entry must inflate to its
     declared size and check sum. Refused: two entries with one name (also after NFC), a central-directory name that
     differs from the local-header name, a name that is not UTF-8, a link or special entry.

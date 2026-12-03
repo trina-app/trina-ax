@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import { API, type SyncChangesList } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
+import { mapErrors } from '../team-files/errors'
 import { syncOf } from '../sync/service'
 import { recoverJournals } from '../sync/journal'
 import { zipOut, type ZipOutEntry } from '../system/zip-out'
@@ -18,9 +19,10 @@ export const syncRoutes: RouteModule = {
   register(kit, ctx) {
     const sync = syncOf(ctx)
     void recoverJournals(ctx).catch((e) => ctx.log.warn('folder sync: start-up recovery failed', { err: e }))
-    kit.handle(API.syncLink, ({ auth, body }) => sync.link(auth.user.id, body.chatId, body.subfolder))
-    kit.handle(API.syncChanges, async ({ auth, params, query }) => {
-      const { list, read, oids } = await sync.changes(auth.user.id, params.id, query.chatId, query.since ?? null)
+    // TeamFiles' own refusals (a managed folder, a path that changed while writing) become their HTTP answers
+    kit.handle(API.syncLink, ({ c, auth, body }) => mapErrors(c.get('locale'), () => sync.link(auth.user.id, body.chatId, body.subfolder)))
+    kit.handle(API.syncChanges, async ({ c, auth, params, query }) => {
+      const { list, read, oids } = await mapErrors(c.get('locale'), () => sync.changes(auth.user.id, params.id, query.chatId, query.since ?? null))
       const now = new Date()
       async function* entries(): AsyncIterable<ZipOutEntry> {
         const head: SyncChangesList = list
@@ -41,12 +43,12 @@ export const syncRoutes: RouteModule = {
       })
       return new Response(stream, { status: 200, headers: { 'content-type': 'application/zip', 'cache-control': 'no-store' } })
     })
-    kit.handle(API.syncSend, async ({ auth, params, body }) => {
+    kit.handle(API.syncSend, async ({ c, auth, params, body }) => {
       let meta: unknown
       try { meta = JSON.parse(body.fields.meta) } catch { throw new HttpError('validation', undefined, { fields: { 'body.meta': 'not JSON' } }) }
       let zip: Uint8Array
       try { zip = body.file.size ? fs.readFileSync(body.file.path) : new Uint8Array(0) } finally { fs.rmSync(body.file.path, { force: true }) }
-      return sync.send(auth.user.id, params.id, meta, zip)
+      return mapErrors(c.get('locale'), () => sync.send(auth.user.id, params.id, meta, zip))
     })
   },
 }

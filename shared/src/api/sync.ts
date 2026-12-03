@@ -43,6 +43,8 @@ export const SYNC_REFUSALS = [
   'bad_subfolder',
   // the repo is over SYNC_REPO_MAX
   'repo_full',
+  // the folder holds more files than one sync reads (20,000)
+  'too_many_files',
   // a path in the send is refused by the exclusion table's rules (a name with ':', a control or format character, a
   // device name, an 8.3 name, '..', an absolute path), or two paths fold to one name
   'bad_path',
@@ -112,6 +114,9 @@ export const SyncSent = z.object({
   conflicts: z.array(z.string()),
   /** a file changed on the team since `base`: the team file stays, the computer's version is a conflict copy */
   keptBoth: z.array(z.object({ path: z.string(), copy: z.string() })),
+  /** files of the send left out, each with its reason: a type the team files do not keep (a program or script name, a
+   * native program, a page named as a picture: uploads/file-type.ts). The team side leaves the same files out. */
+  refused: z.array(z.object({ path: z.string(), reason: z.string() })),
   /** `base` is not the folder's latest point: nothing was written. The computer receives first (changes since `base`)
    * and sends again on the new point. `paths`: the sent paths that the team changed too. */
   needsCombine: z.object({ head: SyncCommit.nullable(), paths: z.array(z.string()) }).optional(),

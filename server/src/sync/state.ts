@@ -14,6 +14,7 @@ import { isRunPlaceholder } from '../devenv/srt/placeholders'
 import { hiddenEntry } from '../policy/names'
 import { hashFile } from '../team-files/place'
 import { mediaKind, repoFile, type MediaKind } from './media'
+import { uploadTypeProblem } from '../uploads/file-type'
 import { blobOid, isUnderAny } from './tree'
 
 export interface FileInfo {
@@ -35,11 +36,13 @@ export interface FolderState {
 
 const HEAD = 64
 
-function headOf(abs: string): Uint8Array {
+function headOf(abs: string, len = HEAD): Uint8Array {
   let fd: number
   try { fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK ?? 0)) } catch { return new Uint8Array(0) }
-  try { const b = Buffer.alloc(HEAD); const n = fs.readSync(fd, b, 0, HEAD, 0); return b.subarray(0, n) } catch { return new Uint8Array(0) } finally { fs.closeSync(fd) }
+  try { const b = Buffer.alloc(len); const n = fs.readSync(fd, b, 0, len, 0); return b.subarray(0, n) } catch { return new Uint8Array(0) } finally { fs.closeSync(fd) }
 }
+/** The last name of a path. */
+const lastName = (rel: string) => rel.slice(rel.lastIndexOf('/') + 1)
 
 /** Read the folder `teamRoot/folder` (`limited`: limited subfolders, relative to it). `cache`: the last state. */
 export async function readFolderState(teamRoot: string, folder: string, limited: readonly string[], cache: Map<string, FileInfo> | null): Promise<FolderState> {
@@ -72,12 +75,15 @@ export async function readFolderState(teamRoot: string, folder: string, limited:
       const got = readInside(abs, real, SYNC_FILE_REPO_MAX)
       if (!got) return
       const b = got.bytes
+      // a type the team files do not keep (uploads/file-type.ts): left out, as in a send
+      if (uploadTypeProblem(lastName(rel), b.subarray(0, 4096))) { refused.push(rel); return }
       const kind = mediaKind(rel, b.subarray(0, HEAD))
       files.set(rel, { size: b.length, mtimeMs: got.st.mtimeMs, ctimeMs: got.st.ctimeMs, ino: got.st.ino, sha256: crypto.createHash('sha256').update(b).digest('hex'), kind, oid: repoFile(b.length, kind) ? blobOid(b) : null })
     },
   })
   // large files: hashed as a stream (never read whole), their kind from the first bytes; never in the repo
   for (const f of big) {
+    if (uploadTypeProblem(lastName(f.rel), headOf(f.abs, 4096))) { refused.push(f.rel); continue }
     try {
       const sha256 = await hashFile(f.abs)
       files.set(f.rel, { size: f.st.size, mtimeMs: f.st.mtimeMs, ctimeMs: f.st.ctimeMs, ino: f.st.ino, sha256, kind: mediaKind(f.rel, headOf(f.abs)), oid: null })

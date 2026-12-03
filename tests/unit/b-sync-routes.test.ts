@@ -217,10 +217,7 @@ describe('changes and send', () => {
       expect({ name, status: r.status, reason: r.body.error?.params?.reason }).toEqual({ name, status: 400, reason: 'bad_path' })
     }
     expect((await send(alice, syncId, { chatId: aliceChat, base }, zipOf({ 'finance/x.txt': 'x' }))).status).toBe(403)
-    // the upload type check: a Windows script, a native program, a page named as a picture
-    for (const [name, data] of [['tools/run.bat', 'echo x'], ['bin/tool', Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0])], ['logo.png', '<svg onload="x"/>']] as const) {
-      expect((await send(alice, syncId, { chatId: aliceChat, base }, zipOf({ [name]: data }))).body.error?.params?.reason).toBe('bad_path')
-    }
+    expect(await head(syncId)).toBe(base)
     expect((await send(alice, syncId, { chatId: aliceChat, base, deletes: ['../x'] })).status).toBe(400)
     const folds = await send(alice, syncId, { chatId: aliceChat, base }, zipOf({ 'Readme.md': 'a', 'README.md': 'b' }))
     expect(folds.body.error.params.reason).toBe('bad_path')
@@ -274,6 +271,57 @@ describe('changes and send', () => {
     const other = await put(big)
     expect((await send(alice, syncId, { chatId: aliceChat, base: r2.body.head, media: [{ path: 'render/other.mp4', uploadId: other, baseSha256: null }] })).body.error.params.reason).toBe('bad_upload')
   }, 60_000)
+
+  test('the upload type check: a Windows script, a native program, a page named as a picture are left out and listed, in both directions', async () => {
+    const base = (await head(syncId))!
+    const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0])
+    const r = await send(alice, syncId, { chatId: aliceChat, base }, zipOf({ 'tools/run.bat': 'echo x', 'bin/tool': elf, 'pic.png': '<svg onload="x"/>', 'ok.js': 'ok\n' }))
+    expect(r.status).toBe(200)
+    expect(r.body.applied).toEqual(['ok.js'])
+    expect(r.body.refused.map((x: { path: string }) => x.path).sort()).toEqual(['bin/tool', 'pic.png', 'tools/run.bat'])
+    expect(fs.existsSync(teamFile('tools/run.bat'))).toBe(false)
+    // the same file put in the team folder another way (a dev environment command) stays out of the repo
+    fs.mkdirSync(teamFile('bin'), { recursive: true })
+    fs.writeFileSync(teamFile('bin/tool'), elf)
+    const c = await changes(alice, syncId, aliceChat, r.body.head)
+    expect(c.list.files.map((f: { path: string }) => f.path)).not.toContain('bin/tool')
+    fs.rmSync(teamFile('bin'), { recursive: true })
+  })
+
+  test('a team-side link, hard link or linked folder is left out of the repo; a .png holding JS is code, a real large PNG is media', async () => {
+    const base = (await head(syncId))!
+    fs.symlinkSync('/etc/hosts', teamFile('hosts-link'))
+    fs.linkSync(teamFile('src/scene1.js'), teamFile('hard.js'))
+    fs.symlinkSync('/etc', teamFile('etc-link'))
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2 * 1024 * 1024, 1)])
+    fs.writeFileSync(teamFile('big.png'), png)
+    fs.writeFileSync(teamFile('fake.png'), Buffer.concat([Buffer.from('alert(1)//'), Buffer.alloc(2 * 1024 * 1024, 0x20)]))
+    try {
+      const c = await changes(alice, syncId, aliceChat, base)
+      const tree = (await git(syncId, ['ls-tree', '-r', '--name-only', 'main'])).split('\n')
+      for (const p of ['hosts-link', 'hard.js', 'etc-link/hosts', 'big.png']) expect(tree).not.toContain(p)
+      expect(tree).toContain('fake.png')
+      expect(c.list.media.map((m: { path: string }) => m.path)).toContain('big.png')
+      expect(c.list.media.map((m: { path: string }) => m.path)).not.toContain('fake.png')
+    } finally { for (const p of ['hosts-link', 'hard.js', 'etc-link', 'big.png', 'fake.png']) fs.rmSync(teamFile(p), { force: true }) }
+  })
+
+  test('a binary file changed on the team meanwhile: both kept', async () => {
+    // the team-side commit of the files the test before took away first
+    const base0 = (await changes(alice, syncId, aliceChat)).list.head
+    const r0 = await send(alice, syncId, { chatId: aliceChat, base: base0 }, zipOf({ 'assets/k.bin': Buffer.from([0, 1, 2]) }))
+    const cur = fs.readFileSync(teamFile('assets/k.bin'))
+    syncHooks.afterTeamCommit = async () => {
+      const f = path.join(h.ctx.config.dataDir, 'k.tmp')
+      fs.writeFileSync(f, Buffer.from([0, 9, 9]))
+      await files().writeIfUnchanged(ids.alice, `${folder}/assets/k.bin`, { file: f, sha256: sha(Buffer.from([0, 9, 9])) }, sha(cur))
+    }
+    const r = await send(alice, syncId, { chatId: aliceChat, base: r0.body.head }, zipOf({ 'assets/k.bin': Buffer.from([0, 7, 7]) }))
+    expect(r.body.applied).toEqual([])
+    expect(r.body.keptBoth).toHaveLength(1)
+    expect([...fs.readFileSync(teamFile('assets/k.bin'))]).toEqual([0, 9, 9])
+    expect([...fs.readFileSync(teamFile(r.body.keptBoth[0].copy))]).toEqual([0, 7, 7])
+  })
 
   test('the head cache is rebuilt from the ref', async () => {
     h.ctx.db.query('UPDATE sync_roots SET head = ? WHERE id = ?').run('f'.repeat(40), syncId)
@@ -361,6 +409,23 @@ describe('keyed by id', () => {
     expect(after.leftOut).toContain('hr')
     expect((await changes(bob, syncId, bobChat)).list.leftOut).not.toContain('hr')
   })
+})
+
+describe('git missing', () => {
+  test('sync off: Admin › System says so; a git below 2.43 is named with its version', async () => {
+    const owner = h.client()
+    await owner.login('olga', 'owner horse battery 42')
+    const line = async () => ((await owner.call('GET', '/api/admin/diagnostics')).checks as { id: string; status: string; detail: string }[]).find((c) => c.id === 'folder_sync')
+    configureSyncGit(null)
+    expect(await line()).toMatchObject({ status: 'warn' })
+    const fake = path.join(h.ctx.config.dataDir, 'git-2.40')
+    fs.writeFileSync(fake, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "git version 2.40.1"; exit 0; fi\nexit 1\n`, { mode: 0o755 })
+    configureSyncGit(fake)
+    expect((await line())).toMatchObject({ status: 'ok' })
+    expect((await line())!.detail).toContain('2.40.1')
+    configureSyncGit(undefined)
+    expect(await line()).toBeUndefined()
+  }, 60_000)
 })
 
 describe('limits', () => {
