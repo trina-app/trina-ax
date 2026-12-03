@@ -409,6 +409,18 @@ description: 허용된 회의록의 결정과 할 일을 정리합니다.
   배포 스크립트가 root 부분을 두 채널의 현재 버전과 비교해 `rootSince`를 정한다. `needsRoot`는 `rootSince`를 모르는 0.2.18
   이하 서버를 위해 `rootSince`가 0.2.18보다 새로우면 켜 둔다(그런 서버의 앱이 root 부분 없이 새 앱을 받지 않도록).
 
+### AI 엔진도 키트를 따라 업데이트
+
+릴리스마다 함께 시험한 Claude Code·Codex 버전을 고정한다(`engines.lock.json`, root는 `root/engines.lock.json`에 따로 둔다). `sudo mycel-ctl update`(업데이트 타이머, 관리자, 호스팅 서비스)는 가져오는 릴리스가 고정한 엔진도 설치한다. 그래서 스스로 업데이트하는 서버도 새 엔진을 받는다.
+
+- **바꾸기 전에:** 서버가 도는 동안, 엔진은 공식 주소(`downloads.claude.ai`, `github.com/openai/codex/releases`)나 호스트의 읽기 전용 캐시에서만 받고, 고정값의 SHA-256·크기와 맞아야 하고 이 서버의 리눅스 프로그램이어야 한다. `app/engines/<이름>/<sha12>/`에 놓은 뒤, 엔진 계정으로 네트워크 없는 샌드박스에서 `--version`이 고정 버전을 말해야 한다.
+- **바꾸기:** 앱을 바꾸는 같은 조용한 때(돌고 있는 답변이 없을 때) `app/engines/<이름>/current`가 새 엔진을 가리킨다. 서버가 이미 그 릴리스를 돌리고 있으면(이 기능이 들어온 첫 업데이트, 설치기 `--engine` 없이 한 업데이트) 업데이트 시간의 다음 확인에서 엔진만 따라잡고, 실행기가 새 엔진을 답변 샌드박스에서 한 번 켜 본다. 켜지지 않으면 바로 되돌린다.
+- **되돌리기:** 바꾼 뒤 bootstrap이 평소 확인과 함께 새 엔진을 `--version`으로 켜 본다. 이번 업데이트가 넣은 엔진이 켜지지 않으면 버전을 되돌리고 엔진도 함께 되돌린다. 앱이 이전 버전으로 돌아가면(시작 실패, 또는 나중에 관리자 › 시스템 › 업데이트 › 되돌리기) 그 버전의 엔진도 폴더가 남아 있는 동안 함께 돌아온다(이전 버전을 남겨 두는 동안 서버가 마지막 엔진 전환의 폴더를 남긴다). 폴더가 지워졌으면 새 엔진을 그대로 쓰고 진단이 알려 준다.
+- **엔진 설치가 실패하면:** 앱 업데이트는 지금 엔진으로 그대로 진행한다(앱은 앞뒤 릴리스의 고정 엔진과 함께 동작한다). 업데이트 타이머는 같은 고정 버전을 20시간 뒤 다시 시도하고, `sudo mycel-ctl update`는 바로 시도한다. 모든 확인을 통과하기 전에는 아무것도 바뀌지 않는다.
+- **직접 넣은 엔진:** 자체 설치에서 `--engine claude=FILE`(또는 `codex=FILE`)로 넣은 엔진은 그대로 두고, `sudo mycel-ctl status`와 진단에 "직접 넣은 파일"로 보인다. `sudo ./install-linux.sh update --from . --engine claude`로 고정 버전을 다시 넣으면 그때부터 키트를 따른다. 이 기능 전에 설치한 Codex는 이 명령을 한 번 돌리기 전까지 직접 넣은 것으로 본다.
+- **어디서 보나:** 업데이트 저널(`journalctl -u <id>-update`)에 엔진 단계마다 한 줄, `sudo mycel-ctl update --json`과 `root/update-last.json`의 `engines`, `sudo mycel-ctl status`의 `engines:` 줄, 관리자 › 시스템 › 진단의 **AI 엔진 업데이트** 행(최대 경고, 오류로는 표시하지 않음). 이유에는 URL 쿼리, 프록시 주소의 비밀번호, 엔진의 출력이 들어가지 않는다.
+- **이 기능 전의 root 파일:** root 파일에 `root/engines.lock.json`이 없는 서버는 엔진을 그대로 두고, 진단에 **needs_root**가 보인다. 다음 root 업데이트(업데이트 타이머 또는 `sudo mycel-ctl update`)가 사본을 가져온다. 고정 버전을 바꾸는 릴리스는 root 릴리스라서, 업데이트 타이머를 끈 자체 설치(`sudo mycel-ctl auto-update off`)는 관리자가 `sudo mycel-ctl update`를 돌리기 전까지 그런 릴리스를 받지 않는다.
+
 ### 8a. Windows 앱 (Windows app)
 
 Windows 데스크톱 앱은 자기 팀 서버의 `/downloads/latest.yml`만 보고 업데이트한다(4시간마다, 앱을 닫을 때 설치). 리눅스 서버는
