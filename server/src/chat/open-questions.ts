@@ -23,7 +23,7 @@ import { BROWSER_TOOL_NAMES } from '../realtime/browser-tools'
 import { TEXT, tr } from './i18n'
 import type { Locale } from '@mycel/shared/api'
 import { answerRecord } from './shared-answers'
-import { formBlank, formOwn, formQuestions, formText } from './ask-form'
+import { formBlank, formOwn, formQuestions, formShown, formText } from './ask-form'
 
 type AskRequest = Extract<TurnRequest, { kind: 'ask_user' }>
 interface Row { request_id: string; chat_id: string; message_id: string; turn_id: string; user_id: string; request: string; answer: string | null; created_at: string; call_tool: string | null; call_args: string | null; window_id: string | null; call_meta?: string | null }
@@ -461,7 +461,9 @@ export function answersToSave(answers: AnsweredQuestion[], requests: readonly Tu
     return form && a.answer !== null && a.answer !== undefined ? { ...a, answer: formText(form, a.answer, formBlank(L)) } : a
   }
   if (typed) return answers.map((a, i) => ({ ...text(a, i), typed: true as const, own: own[i]! }))
-  return answers.map((a, i) => ({ ...text(a, i), shown: skips[i] ? null : labels[i]!, ...(hideLabels && !skips[i] ? { hidden: true as const } : {}), own: [] }))
+  // the one quiet line of a card that asks several: the picked labels, never every question again
+  const shownOf = (i: number) => { const form = formQuestions(requests[i]); return form ? formShown(form, answers[i]!.answer, L) : labels[i]! }
+  return answers.map((a, i) => ({ ...text(a, i), shown: skips[i] ? null : shownOf(i), ...(hideLabels && !skips[i] ? { hidden: true as const } : {}), own: [] }))
 }
 
 /**

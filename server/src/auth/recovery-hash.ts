@@ -2,8 +2,8 @@
 // same strength as the authenticator, yet it sits in the database and in every backup, while the authenticator's
 // secret is sealed with credentials.key outside them. A code has about 50 bits: as a fast unsalted SHA-256 (the
 // first form) a copy of the database could be searched in hours on one GPU. Now each code is kept as scrypt, with its
-// own salt, of that same SHA-256 ("s1$<salt>$<hash>"), so the codes already stored are converted without the plain
-// codes (db-steps.ts mfaRecoveryScrypt), and a guess costs one scrypt per code tried per row.
+// salt (one per person's set of codes), of that same SHA-256 ("s1$<salt>$<hash>"), so the codes already stored are converted without the plain
+// codes (db-steps.ts mfaRecoveryScrypt), and a guess costs one scrypt.
 import crypto from 'node:crypto'
 import { hashToken, safeEqual } from './passwords'
 
@@ -18,19 +18,29 @@ export const normalRecoveryCode = (code: string): string => code.trim().toLowerC
 
 const slow = (digest: string, salt: Buffer): string => crypto.scryptSync(digest, salt, 32, PARAMS).toString('base64url')
 
-/** the stored form of a digest (recoveryDigest), with a new salt */
-export function sealDigest(digest: string): string {
-  const salt = crypto.randomBytes(16)
+/** a new salt for one person's set of codes: one scrypt per check compares against all of them */
+export const newRecoverySalt = (): Buffer => crypto.randomBytes(16)
+
+/** the stored form of a digest (recoveryDigest) with this salt (one per person's set: newRecoverySalt) */
+export function sealDigest(digest: string, salt: Buffer = newRecoverySalt()): string {
   return `${PREFIX}${salt.toString('base64url')}$${slow(digest, salt)}`
 }
 
 /** a stored row in the first form (a bare SHA-256): converted at start */
 export const isOldRecoveryHash = (stored: string): boolean => !stored.startsWith(PREFIX)
 
-/** does a stored code (either form) match this digest */
-export function recoveryMatches(stored: string, digest: string): boolean {
-  if (isOldRecoveryHash(stored)) return safeEqual(stored, digest)
-  const [salt, hash] = stored.slice(PREFIX.length).split('$')
-  if (!salt || !hash) return false
-  return safeEqual(slow(digest, Buffer.from(salt, 'base64url')), hash)
+/** The stored code (either form) this digest matches, or null: one scrypt per distinct salt (one per person's set),
+ * so a wrong guess costs one slow hash, not one per code. */
+export function findRecovery(stored: readonly string[], digest: string): string | null {
+  const bySalt = new Map<string, string>()
+  let hit: string | null = null
+  for (const row of stored) {
+    if (isOldRecoveryHash(row)) { if (safeEqual(row, digest)) hit ??= row; continue }
+    const [salt, hash] = row.slice(PREFIX.length).split('$')
+    if (!salt || !hash) continue
+    let mine = bySalt.get(salt)
+    if (mine === undefined) { mine = slow(digest, Buffer.from(salt, 'base64url')); bySalt.set(salt, mine) }
+    if (safeEqual(mine, hash)) hit ??= row
+  }
+  return hit
 }

@@ -160,6 +160,26 @@ describe('P2/P3: the code step', () => {
     // a recovery code still signs in
     expect((await real.try('POST', '/api/me/mfa/verify', { code: recovery[0]! })).status).toBe(200)
     expect((await real.try('GET', '/api/admin/users')).status).toBe(200)
+    // a new password (or an authenticator reset) clears the day's counter: whoever filled it cannot keep TOTP off
+    h.auth.limiter.clearAccount('olga')
+    h.advance(30_000)
+    const after = await signIn('10.0.5.10')
+    expect((await after.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
+  })
+
+  test('one salt per person: a wrong recovery code costs one slow hash, not one per code', () => {
+    const rows = h.ctx.db.query("SELECT code_hash FROM user_mfa_recovery WHERE user_id = (SELECT id FROM users WHERE username = 'olga') AND used_at IS NULL").all() as { code_hash: string }[]
+    expect(new Set(rows.map((r) => r.code_hash.split('$')[1])).size).toBe(1)
+  })
+
+  test('a member made admin where two-step sign-in applies: their open sign-ins are closed to the code step', async () => {
+    h.advance(30_000)
+    const v = await signIn('10.0.6.1')
+    await v.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })
+    const mia = await addMember(h, v, { username: 'mia2', ip: '10.0.6.2' })
+    ;(h.hub as RecordingHub).events.length = 0
+    await v.call('PATCH', `/api/admin/users/${mia.id}`, { role: 'admin' })
+    expect((h.hub as RecordingHub).events.filter((e) => e.kind === 'closeForSignInStep').map((e) => e.target)).toContain(sessionOf(h, mia.client))
   })
 })
 

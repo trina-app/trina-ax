@@ -411,7 +411,7 @@ export const ASK_ANSWER_ITEM_MAX = 1000
  * in order (an option value, the person's own words, several, or null) and the words typed in the message box. The
  * server writes the one text the AI reads from it; only `extra` and a question's typed words count as the person's. */
 export const AskFormBody = z.object({
-  form: z.array(z.union([z.string().max(ASK_ANSWER_ITEM_MAX), z.array(z.string().max(ASK_ANSWER_ITEM_MAX)).max(20)]).nullable()).min(1).max(4),
+  form: z.array(z.union([z.string().max(ASK_ANSWER_MAX), z.array(z.string().max(ASK_ANSWER_ITEM_MAX)).max(20)]).nullable()).min(1).max(4),
   extra: z.string().max(ASK_ANSWER_MAX).optional(),
 }).strict()
 export const TurnAnswerBody = z.discriminatedUnion('kind', [

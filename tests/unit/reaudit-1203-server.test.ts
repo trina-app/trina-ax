@@ -88,6 +88,18 @@ describe('P1-1: answers per question; only what the person typed counts', () => 
     expect([...typedUrls(h.ctx.db, chat, 'alice')]).toEqual([])
   })
 
+  test('an old row whose card had an AI line above the questions holding "1. …" still counts as nothing', async () => {
+    const chat = await newChat()
+    const id = press(chat, { form: ['y', 'mine'] }, { saved: (a) => a.map((x) => ({ ...x, question: `Read me:\n1. decoy line\n\n${x.question}`, typed: true as const, own: [COMPOSED] })) })
+    expect(typedTextOf(h.ctx.db, id)).toBe('')
+  })
+
+  test('picked options only: the quiet line names the picked labels, never every question again', async () => {
+    const chat = await newChat()
+    const id = press(chat, { form: ['y', 'leak'] })
+    expect(cardAnswerOf(h.ctx.db, id, () => 'en')).toEqual({ choices: ['Yes, shared/leak'] })
+  })
+
   test('answers per question fit only such a card: a one-question card and a schedule card refuse them', () => {
     const one: TurnRequest = { kind: 'ask_user', requestId: 'o', question: 'Which?', options: [{ label: 'A', value: 'a' }] } as TurnRequest
     expect(cardAnswer(one, { form: ['a'] }).ok).toBe(false)

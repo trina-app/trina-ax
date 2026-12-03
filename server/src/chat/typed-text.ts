@@ -28,9 +28,10 @@ export interface TypedRow { content: string | null; cid: string | null; answered
  * keeps only the words of a question's text box and the message box there.
  */
 function composedOwn(question: unknown, s: string): boolean {
-  if (typeof question !== 'string') return false
-  const first = question.split('\n').find((l) => /^1\. /.test(l))
-  return !!first && s.startsWith(`${first}\n`)
+  if (typeof question !== 'string' || !s.startsWith('1. ')) return false
+  // any numbered line of the card's text (the AI writes the line above the questions too, which may hold one)
+  const first = s.split('\n')[0]!
+  return question.split('\n').some((l) => l === first)
 }
 
 /** The text of a user message the person typed themselves ('' when none of it is). */

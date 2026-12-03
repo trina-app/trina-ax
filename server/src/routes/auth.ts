@@ -37,7 +37,7 @@ import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, closePendingSockets, confirmEnrolment, markSessionVerified, mfaBroken, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
-import { mfaDayKey, mfaKey } from '../auth/rate-limit'
+import { mfaDayKey, mfaKey, mfaRecoveryDayKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -140,22 +140,27 @@ export const authRoutes: RouteModule = {
      *   locks their own sign-in, never the real person's code step or password re-checks;
      * - 20 wrong authenticator codes per person a day across sign-ins (mfaDayKey): past it only a recovery code (about
      *   50 bits, never practical to guess) is taken, so guessing the 6 digits stops at ~0.006% a day instead of ~0.14%;
+     *   recovery codes have their own 50 a day (mfaRecoveryDayKey: each try costs a slow hash). Both are cleared by a
+     *   new password and an authenticator reset (rate-limit.ts clearAccount, auth/mfa.ts resetMfa); an enrolment
+     *   counts on its sign-in only;
      * - the person and the owners are told (Activity) when a sign-in locks or the day's limit is reached, at most once
      *   an hour per person.
      */
-    const withCodeLimit = <T>(auth: AuthInfo, code: string, locale: Locale, check: () => T | null): T | null => {
+    const withCodeLimit = <T>(auth: AuthInfo, code: string, locale: Locale, check: () => T | null, o: { daily?: boolean } = {}): T | null => {
       const userId = auth.user.id
       const totp = /^\d{6}$/.test(code.trim())
-      const session = mfaKey(auth.session.id), day = mfaDayKey(userId)
-      if (totp) {
+      const session = mfaKey(auth.session.id)
+      // the daily counters (not for an enrolment: the person who confirms it made the secret in this sign-in)
+      const day = o.daily === false ? null : totp ? mfaDayKey(userId) : mfaRecoveryDayKey(userId)
+      if (day && totp) {
         const wait = a().limiter.retryAfter([day])
         if (wait > 0) fail('rate_limited', msg('mfaCodesLimited', locale), { retryAfter: wait, params: { reason: 'mfa_daily' } })
       }
-      const hold = a().limiter.hold([session, ...(totp ? [day] : [])])
+      const hold = a().limiter.hold([session, ...(day ? [day] : [])])
       if (hold.wait > 0) fail('rate_limited', undefined, { retryAfter: hold.wait })
       const out = check()
       if (out !== null) hold.release()
-      else if (a().limiter.retryAfter([session, day]) > 0) codeFailuresNotice(userId)
+      else if (a().limiter.retryAfter([session, ...(day ? [day] : [])]) > 0) codeFailuresNotice(userId)
       return out
     }
     const noticedAt = new Map<string, number>()
@@ -177,7 +182,7 @@ export const authRoutes: RouteModule = {
       mfaFor(auth, locale)
       if (mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaAlreadyEnrolled', locale))
       if (!ctx.db.query('SELECT 1 FROM user_mfa WHERE user_id = ?').get(auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
-      const codes = withCodeLimit(auth, body.code, locale, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()))
+      const codes = withCodeLimit(auth, body.code, locale, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()), { daily: false })
       if (!codes) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol' } })
         fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })

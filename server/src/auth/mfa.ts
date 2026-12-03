@@ -39,7 +39,7 @@ import { Vault } from '../credentials/vault'
 import { getSetting } from '../admin/settings'
 import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
-import { normalRecoveryCode, recoveryDigest, recoveryMatches, sealDigest } from './recovery-hash'
+import { findRecovery, newRecoverySalt, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -239,8 +239,8 @@ function newRecoveryCodes(): string[] {
   return out
 }
 
-/** a new code's stored form: salted scrypt of its SHA-256 (auth/recovery-hash.ts) */
-const recoveryHash = (code: string) => sealDigest(recoveryDigest(code))
+/** a new set of codes' stored forms: scrypt of each SHA-256 with one new salt for the person (auth/recovery-hash.ts) */
+const recoveryHashes = (codes: string[]) => { const salt = newRecoverySalt(); return codes.map((c) => sealDigest(recoveryDigest(c), salt)) }
 
 /** Accept a TOTP code for the person's secret (pending or confirmed): the step is used up atomically. */
 function spendTotp(ctx: AppContext, r: MfaRow, code: string, now: number): boolean {
@@ -264,7 +264,7 @@ export function confirmEnrolment(ctx: AppContext, userId: string, code: string, 
   const done = ctx.db.transaction(() => {
     if (ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ? AND enabled_at IS NULL AND secret_enc = ?').run(at, userId, r.secret_enc).changes !== 1) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
-    for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
+    for (const h of recoveryHashes(codes)) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, h)
     return true
   }).immediate()
   return done ? codes : null
@@ -278,7 +278,7 @@ export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | 
   const done = ctx.db.transaction(() => {
     if (!mfaEnrolled(ctx.db, userId)) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
-    for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
+    for (const h of recoveryHashes(codes)) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, h)
     return true
   }).immediate()
   return done ? codes : null
@@ -295,9 +295,10 @@ export function checkCode(ctx: AppContext, userId: string, code: string, now: nu
   if (n.length !== 10 || [...n].some((ch) => !RECOVERY_ALPHABET.includes(ch))) return null
   const digest = recoveryDigest(c)
   const rows = ctx.db.query('SELECT code_hash FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').all(userId) as { code_hash: string }[]
-  const hit = rows.find((r) => recoveryMatches(r.code_hash, digest))
-  if (!hit) return null
-  const spent = ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(new Date(now).toISOString(), userId, hit.code_hash).changes
+  const hit = findRecovery(rows.map((r) => r.code_hash), digest)
+  const hitRow = hit === null ? null : { code_hash: hit }
+  if (!hitRow) return null
+  const spent = ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(new Date(now).toISOString(), userId, hitRow.code_hash).changes
   return spent === 1 ? 'recovery' : null
 }
 
@@ -326,5 +327,7 @@ export function markSessionVerified(db: Database, sessionId: string, now: number
 export function resetMfa(db: Database, userId: string): boolean {
   const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
   db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
+  // the daily code counters too: whoever filled them must not keep the person from enrolling again
+  db.query("DELETE FROM login_attempts WHERE key IN (?, ?)").run(`mfa-day:${userId}`, `mfa-recovery-day:${userId}`)
   return n > 0
 }

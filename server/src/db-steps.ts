@@ -9,7 +9,7 @@
 import type { Database } from 'bun:sqlite'
 import { FOLDER_ACCESS_MODEL_KEY } from './policy/access'
 import { runFolderAccessConversion } from './policy/convert-additive'
-import { sealDigest } from './auth/recovery-hash'
+import { newRecoverySalt, sealDigest } from './auth/recovery-hash'
 
 export interface PostMigrationStep {
   name: string
@@ -101,9 +101,15 @@ export const POST_MIGRATION_STEPS: readonly PostMigrationStep[] = [
     name: 'mfaRecoveryScrypt',
     gate: (db) => columnExists(db, 'user_mfa_recovery', 'code_hash') && !!db.query("SELECT 1 FROM user_mfa_recovery WHERE code_hash NOT LIKE 's1$%' LIMIT 1").get(),
     run: (db) => {
-      const rows = db.query("SELECT rowid AS id, code_hash FROM user_mfa_recovery WHERE code_hash NOT LIKE 's1$%'").all() as { id: number; code_hash: string }[]
+      const rows = db.query("SELECT rowid AS id, user_id, code_hash FROM user_mfa_recovery WHERE code_hash NOT LIKE 's1$%'").all() as { id: number; user_id: string; code_hash: string }[]
       const set = db.query('UPDATE user_mfa_recovery SET code_hash = ? WHERE rowid = ?')
-      for (const r of rows) set.run(sealDigest(r.code_hash), r.id)
+      // one salt per person (auth/recovery-hash.ts findRecovery: one scrypt per check)
+      const salts = new Map<string, Buffer>()
+      for (const r of rows) {
+        let salt = salts.get(r.user_id)
+        if (!salt) { salt = newRecoverySalt(); salts.set(r.user_id, salt) }
+        set.run(sealDigest(r.code_hash, salt), r.id)
+      }
     },
   },
 ]
