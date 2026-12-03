@@ -4,7 +4,7 @@
 // compared in e-terminal-rules-ps-parser.test.ts.
 import { describe, expect, test } from 'bun:test'
 import { checkCommand } from '../../desktop/src/common/terminal-guard'
-import { decide, ruleHoldsIn, type Decision, type TermRule } from '../../desktop/src/common/terminal-rules'
+import { decide, ruleHoldsIn, type Decision, type NoAlways, type TermRule } from '../../desktop/src/common/terminal-rules'
 import { psCommand, psWords, winPathKind, winWithin, type WinFs } from '../../desktop/src/common/terminal-rules-ps'
 
 const home = 'C:\\Users\\me'
@@ -45,7 +45,7 @@ const rule = (pattern: string, folder = site): TermRule => ({ id: `r${++n}`, pat
 const d = (command: string, rules: TermRule[] = [], o: { folder?: string } = {}): Decision =>
   decide({ command, folder: o.folder ?? site, home, platform: 'win32', shell: 'powershell', rules, winFs: fakeFs })
 const allow = (c: string, rules: TermRule[] = []) => expect(d(c, rules), c).toEqual({ kind: 'allow', rules: [] })
-const ask = (c: string, why: string, rules: TermRule[] = []) => expect(d(c, rules), c).toEqual({ kind: 'ask', offer: [], why })
+const ask = (c: string, why: NoAlways, rules: TermRule[] = []) => expect(d(c, rules), c).toEqual({ kind: 'ask', offer: [], why })
 const offers = (c: string, offer: string[], rules: TermRule[] = []) => expect(d(c, rules), c).toEqual({ kind: 'ask', offer })
 
 describe('the guard on Windows', () => {
@@ -313,7 +313,7 @@ describe('rules for programs on Windows: what POSIX offers', () => {
 
 describe('the POSIX attack set, in PowerShell', () => {
   test('each is asked with no Always', () => {
-    const cases: [string, string][] = [
+    const cases: [string, NoAlways][] = [
       // a second command after a rule's command (`make build\ntouch pwn`, `npm run x; curl`)
       ['npm test\nRemove-Item x', 'form'], ['npm test; Remove-Item x', 'form'], ['npm test | iex', 'form'],
       // an environment change before the command (`NODE_OPTIONS=... npm test`)
