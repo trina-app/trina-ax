@@ -9,7 +9,7 @@ Trina AX puts your team's files, skills and tools on one server. Everyone's AI s
 
 </div>
 
-**How it works.** One server runs the real Claude Code and Codex CLIs for the whole team. Their own tools are turned off (Bash, Read, Edit and the rest in Claude Code; shell and patch in Codex), so the engine acts only through Trina's tools. The server adds who asked to every call, which the AI cannot change, and every file request is checked for that person. On Linux the engine runs as its own OS account inside bubblewrap, Landlock and seccomp. [How it's built](#how-its-built) · [Security and permissions](docs/security-and-permissions.md)
+**How it works.** One server runs the real Claude Code and Codex CLIs for the whole team. Their own tools are turned off (Bash, Read, Edit and the rest in Claude Code; shell and patch in Codex), so apart from web search the engine acts only through Trina's tools. The server adds who asked to every tool call, which the AI cannot change, and every file request is checked for that person. On Linux the engine runs as its own OS account inside bubblewrap, Landlock and seccomp. [How it's built](#how-its-built) · [Security and permissions](docs/security-and-permissions.md)
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
 
@@ -26,6 +26,8 @@ git clone https://github.com/trina-app/trina-ax.git && cd trina-ax/docker
 cp env.example .env && docker compose up -d --build
 docker compose exec trina-ax trina-ax-setup-link   # open the link and create the owner
 ```
+
+Newer and less tested than the Linux install; an Ubuntu 24.04 server needs one host setting first. [Docker guide](docs/INSTALL-DOCKER.md)
 
 <div align="center">
 
