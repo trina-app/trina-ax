@@ -583,7 +583,21 @@ export function editDraft(ctx: AppContext, userId: string, rel: string): SkillEd
   const p = person(ctx, userId)
   const s = readableSkill(ctx, p, rel)
   const { name, title } = skillNameOf(ctx, s)
-  return { path: s.path, name, title, version: currentVersion(ctx, s), files: textsNow(ctx, s, p), canChange: mayChangeSkill(ctx, p, s), canSuggest: p.role !== 'guest' && suggestable(s) }
+  const canChange = mayChangeSkill(ctx, p, s)
+  const canSuggest = p.role !== 'guest' && suggestable(s)
+  return { path: s.path, name, title, version: currentVersion(ctx, s), files: textsNow(ctx, s, p), canChange, canSuggest, ...(!canChange && canSuggest ? { reviewers: reviewersOf(ctx, skillHome(s), userId) } : {}) }
+}
+
+/** REVIEWER_NAMES of the people who would review a suggestion to the skills in `folder` (managersOf, the caller left
+ * out; owners first, then by name), and how many more: the Suggest edit dialog names them (QA 12-03 #32). */
+const REVIEWER_NAMES = 2
+function reviewersOf(ctx: AppContext, folder: string, caller: string): { names: string[]; more: number } {
+  const ids = managersOf(ctx, folder).map((m) => m.id).filter((id) => id !== caller)
+  if (!ids.length) return { names: [], more: 0 }
+  const rows = ctx.db.query(`SELECT name, role FROM users WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { name: string; role: string }[]
+  const rank = (r: string) => (r === 'owner' ? 0 : r === 'admin' ? 1 : 2)
+  const named = rows.sort((a, b) => rank(a.role) - rank(b.role) || a.name.localeCompare(b.name)).map((r) => r.name)
+  return { names: named.slice(0, REVIEWER_NAMES), more: Math.max(0, named.length - REVIEWER_NAMES) }
 }
 
 /** The files an edit changes: only text files the skill has (`add`: new ones too, a converted suggestion's), each

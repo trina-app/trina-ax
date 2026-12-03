@@ -8,7 +8,7 @@
 // needs, and one person's files do not delay the files of other people. The query is literal text (ripgrep -F, any case), so a query cannot be a slow or
 // bad regular expression. Limits: results (FileContentHits.items), lines per file, time (office extraction included),
 // file size (RG_BASE), line length (RG_MAX_RECORD_CHARS) and a rate limit per person. A line of an HTML file is shown
-// as its text, not its markup (QA TC-260); the screen finds files by name with GET /api/files/find (team-files/find.ts).
+// as its text, not its markup (QA TC-260), and a match inside encoded data is not shown at all (inEncodedBlob); the screen finds files by name with GET /api/files/find (team-files/find.ts).
 import type { FileContentHits } from '@mycel/shared/api'
 import { grepFiles } from '../files/search'
 import { decodeEntities, htmlToText } from '../tools/web-fetch'
@@ -162,6 +162,40 @@ export function htmlLineText(line: string, q: string): string | null {
   return folded(bare).includes(want) ? bare : null
 }
 
+/** a run of the base64 alphabet this long around a match is encoded data (a picture in a page, a key), not words */
+export const BLOB_RUN = 100
+/** a run of hex digits this long around a match is a hash or bytes written out */
+const HEX_RUN = 64
+const B64 = /[A-Za-z0-9+/=_-]/
+/**
+ * Whether the match of `q` in `line` (any case; the first one) sits inside encoded data rather than text a person
+ * wrote (QA 12-03 #27: "quote" matched inside an HTML file's base64 picture): after "base64," in the same word, or in
+ * a run of base64 or hex characters at least BLOB_RUN / HEX_RUN long that mixes upper case, lower case and digits (a
+ * long URL or a long word of one case is text). Any text file, not only HTML: JSON, CSS, Markdown and e-mails carry
+ * pictures the same way. One pass around the match, no regular expression over the whole line.
+ */
+export function inEncodedBlob(line: string, q: string): boolean {
+  const text = line.normalize('NFC')
+  const low = text.toLowerCase()
+  const want = q.trim().normalize('NFC').toLowerCase()
+  if (!want || low.length !== text.length) return false
+  const at = low.indexOf(want)
+  if (at < 0) return false
+  // the word around the match: up to white space or a quote
+  const wordEnd = (c: string) => /[\s"'<>()]/.test(c)
+  let ws = at
+  while (ws > 0 && !wordEnd(text[ws - 1]!)) ws--
+  if (text.slice(ws, at).toLowerCase().includes('base64,')) return true
+  // the run of the base64 alphabet around the match (only when the query is in that alphabet itself)
+  if (![...want].every((c) => B64.test(c))) return false
+  let s = at, e = at + want.length
+  while (s > 0 && B64.test(text[s - 1]!)) s--
+  while (e < text.length && B64.test(text[e]!)) e++
+  const run = text.slice(s, e)
+  if (run.length >= HEX_RUN && /^[0-9a-fA-F]+$/.test(run)) return true
+  return run.length >= BLOB_RUN && /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run)
+}
+
 export async function searchFileContents(files: TeamFiles, userId: string, q: string, base: string, limit: number, clientSignal?: AbortSignal): Promise<FileContentHits> {
   const user = files.principal(userId)
   const rules = files.rules()
@@ -186,9 +220,10 @@ export async function searchFileContents(files: TeamFiles, userId: string, q: st
     const items = res.hits
       .flatMap((h) => {
         const name = h.path.slice(h.path.lastIndexOf('/') + 1)
-        if (!HTML_FILE.test(name)) return [{ path: h.path, name, line: h.line, snippet: snippetOf(h.text, query) }]
+        // a match inside encoded data (a picture, a key) is no line to show (QA 12-03 #27)
+        if (!HTML_FILE.test(name)) return inEncodedBlob(h.text, query) ? [] : [{ path: h.path, name, line: h.line, snippet: snippetOf(h.text, query) }]
         const text = htmlLineText(h.text, query)
-        return text === null ? [] : [{ path: h.path, name, line: h.line, snippet: snippetOf(text, htmlQuery(query)) }]
+        return text === null || inEncodedBlob(text, htmlQuery(query)) ? [] : [{ path: h.path, name, line: h.line, snippet: snippetOf(text, htmlQuery(query)) }]
       })
       .sort((x, y) => x.path.localeCompare(y.path) || x.line - y.line)
     return { items, truncated: res.truncated && !res.timedOut, timedOut: res.timedOut, indexing: res.stats.officePending, notQueued: res.stats.officeNotQueued, retryLater: res.stats.officeRetryLater, longSkipped: res.stats.longSkipped }

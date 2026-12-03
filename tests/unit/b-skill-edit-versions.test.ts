@@ -102,6 +102,10 @@ describe('edit suggestions', () => {
   test('a member suggests an edit: it waits outside the team files, the folder\'s managers are told and see the diff', async () => {
     const draft = await h.api('alice').call(API.skillEditDraft, { query: { path: SKILL } })
     expect(draft).toMatchObject({ canChange: false, canSuggest: true, version: 3 })
+    // who reviews it, by name, the owner first (QA 12-03 #32: "someone who manages this skill" named nobody)
+    expect(draft.reviewers).toEqual({ names: ['Dana Choi', 'Carol Park'], more: 0 })
+    // someone who saves at once is told no reviewers
+    expect((await h.api('carol').call(API.skillEditDraft, { query: { path: SKILL } })).reviewers).toBeUndefined()
     const main = draft.files.find((f) => f.path === 'SKILL.md')!.text!
     sug = await h.api('alice').call(API.suggestSkillEdit, { body: { path: SKILL, baseVersion: draft.version, files: [{ path: 'SKILL.md', text: main.replace('3. Add the tax.', '3. Add the tax.\n4. Say when it expires.') }], note: 'Quotes should say when they expire' } })
     expect(sug).toMatchObject({ status: 'pending', source: { kind: 'edit', path: SKILL }, description: 'Quotes should say when they expire', canReview: false })

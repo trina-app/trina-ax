@@ -305,6 +305,18 @@ export function accessRequestText(item: InboxNotification, t: T): string {
   return t('notifications.event.access.requested')
 }
 
+/** What makes two notices of the same day one Activity row (foldSame; docs/decisions/20261202-activity-quiet-cleanup.md):
+ * the same words and the same place they open (two answers in two chats say the same words and stay two rows). The place
+ * is the link's page, not its item: three "Your edit to 'leave-request' was approved" each open Skills › Mine at their
+ * own suggestion (?mine=<id>) and are one row (QA 12-03 #37). Null: the notice never folds (its words are not text). */
+export function noticeFoldKey(item: InboxNotification, t: T, locale: Locale): string | null {
+  const words = noticeText(item, t, locale)
+  if (typeof words !== 'string') return null
+  const to = noticeLink(item)?.to ?? ''
+  const q = to.indexOf('?')
+  return `${words}|${q < 0 ? to : to.slice(0, q)}|${item.chatId ?? ''}`
+}
+
 /** Where a notice of the app's own opens, with its link's test id: the result chat of a scheduled run, the page of the
  * rest. Null: nowhere (a source I may no longer read, a notice that only tells), and its row is no link. */
 export function noticeLink(item: InboxNotification): { to: string; testId: string } | null {

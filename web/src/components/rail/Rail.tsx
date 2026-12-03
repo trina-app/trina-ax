@@ -88,8 +88,11 @@ export function Rail({ showList }: { showList: boolean }) {
                     {icon(item, lit)}
                     <Mark mark={marks[item]} item={item} />
                   </span>
-                  {/* up to two lines, never an ellipsis: ja "プロジェクト", "アクティビティ" were cut (QA 2026-11-22 F15) */}
-                  <span className="line-clamp-2 w-full text-center leading-tight [overflow-wrap:anywhere]" data-testid="rail-label">{label[item]}</span>
+                  {/* up to two lines, never an ellipsis: ja "プロジェクト", "アクティビティ" were cut (QA 2026-11-22 F15). It
+                      takes the item's side padding too (the lit block is behind it), and a word breaks only where the
+                      language allows (hyphens), never at any letter: the lit item's bolder "Projects" broke as
+                      "Project/s" (QA 12-03 NEW-B-1/2); a word wider still (es "Proyectos" on a wide font) gets a hyphen */}
+                  <span className="-mx-1 line-clamp-2 self-stretch text-center leading-tight break-words hyphens-auto" data-testid="rail-label">{label[item]}</span>
                   <MarkWords mark={marks[item]} item={item} />
                 </Link>
               </Tooltip>
