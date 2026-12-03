@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { Database } from 'bun:sqlite'
 import path from 'node:path'
-import { ADMIN_MFA_SETTING, base32Decode, base32Encode, devNoMfa, GOOGLE_SINCE_SETTING, googleDataConnected, googleSince, matchTotp, mfaPolicy, mfaRequired, stepOf, totpAt, TRUSTED_DEVICE_MS } from '../../server/src/auth/mfa'
+import { ADMIN_MFA_SETTING, base32Decode, base32Encode, devNoMfa, googleDataConnected, matchTotp, mfaPolicy, mfaRequired, stepOf, totpAt, TRUSTED_DEVICE_MS } from '../../server/src/auth/mfa'
 import { getSetting, setSetting } from '../../server/src/admin/settings'
 import { googleDriveOf } from '../../server/src/integrations/google-drive/oauth'
 import { runCli } from '../../server/src/auth/cli'
@@ -348,7 +348,6 @@ describe('two-step sign-in is required while the team has Google data', () => {
       expect(mfaPolicy(h.ctx)).toBe('team')
       setSetting(h.ctx.db, ADMIN_MFA_SETTING, false)
       expect(mfaPolicy(h.ctx)).toBe('personal')
-      expect(getSetting(h.ctx.db, GOOGLE_SINCE_SETTING)).toBeUndefined()
       // a demo server asks nobody, Google or not
       addDrive(h, member.id)
       h.ctx.config.demo = true as never
@@ -377,32 +376,32 @@ describe('two-step sign-in is required while the team has Google data', () => {
     } finally { await h.close() }
   })
 
-  test('a sign-in made before Google was connected is asked at its next sign-in; a reconnect does not move the start', async () => {
+  test('with Google connected every sign-in without a code is held at once, also one made before; remove + re-add lets none through', async () => {
     delete process.env.MYCEL_ADMIN_MFA
     const h = await harness('admin-mfa-google-existing', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
       const member = await addMember(h, owner, { username: 'mia' })
+      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
       h.advance(1000)
       addDrive(h, member.id)
-      // the open sign-in keeps working (no kick in the middle of work)
-      expect((await owner.call('GET', '/api/me')).session.mfa).toBeUndefined()
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
-      // a new sign-in is asked: it enrols
-      const next = h.client({ ip: '10.0.0.40' })
-      await next.login('olga', OWNER_PW)
-      expect((await next.call('GET', '/api/me')).session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
-      expect((await next.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'mfa_required' })
-      // the member reconnects their Drive (the row is deleted and added): the start stays, the new sign-in stays asked
-      const since = getSetting<string>(h.ctx.db, GOOGLE_SINCE_SETTING)
-      h.advance(60_000)
-      h.ctx.db.query('DELETE FROM drive_connections').run()
-      addDrive(h, member.id)
-      expect(googleSince(h.ctx.db)).toBe(since!)
-      expect((await next.try('GET', '/api/admin/users')).status).toBe(403)
-      // Google removed: the pending sign-in is usable again (the team's own rule is off)
+      // the open sign-in (made before Google) is held at its code step on its next request (no grace period)
+      expect((await owner.call('GET', '/api/me')).session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
+      expect((await owner.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'mfa_required' })
+      // a sign-in with only the password (held), then Google goes, a request is made, Google comes back: still held
+      const attacker = h.client({ ip: '10.0.0.40' })
+      await attacker.login('olga', OWNER_PW)
+      expect((await attacker.try('GET', '/api/admin/users')).status).toBe(403)
       allGoogleGone(h)
-      expect((await next.try('GET', '/api/admin/users')).status).toBe(200)
+      expect((await attacker.try('GET', '/api/admin/users')).status).toBe(200)
+      h.advance(60_000)
+      addDrive(h, member.id)
+      expect((await attacker.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'mfa_required' })
+      // the owner enrols in the held sign-in and reaches admin work
+      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
+      expect((await attacker.try('GET', '/api/admin/users')).status).toBe(403)
     } finally { await h.close() }
   })
 })

@@ -9,9 +9,10 @@
 //   auth.adminMfa, the owner re-enters the password): every owner and admin is asked, and enrols at the next sign-in;
 // - 'google': the server holds Google data (googleDataConnected: a member's own Drive, a Drive shared with the team, a
 //   Gmail, Calendar, Docs or Sheets connection, personal or team, direct or through the service's Google app; "Sign in
-//   with Google" alone does not count): every owner and admin is asked, whatever the setting. A sign-in made before
-//   Google was connected (googleSince) is asked at its next sign-in, not at once; one that entered a code stays verified.
-//   When the last Google connection goes, the team setting decides again;
+//   with Google" alone does not count): every owner and admin is asked, whatever the setting, in every sign-in that has
+//   not entered a code, also one made before Google was connected (it is held at its code step on its next request; no
+//   grace period, so no admin function of a server with Google data answers without the factor). One that entered a
+//   code stays verified. When the last Google connection goes, the team setting decides again;
 // - 'server': MYCEL_ADMIN_MFA=required in the server's environment forces it on (the CASA-assessed hosted servers),
 //   whatever the setting says.
 // A person who set up an authenticator is always asked for it (except where the policy is 'off'). There is no way to
@@ -53,7 +54,7 @@ import { DEV_MFA_DEVICE_COOKIE, MFA_DEVICE_COOKIE, type Role } from '@mycel/shar
 import { PRODUCT } from '@mycel/shared'
 import type { AppContext } from '../context'
 import { Vault } from '../credentials/vault'
-import { getSetting, setSetting } from '../admin/settings'
+import { getSetting } from '../admin/settings'
 import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
 
@@ -103,7 +104,7 @@ export const mfaOff = (ctx: AppContext): boolean => !!ctx.config.demo || mfaOffF
 export function mfaPolicy(ctx: AppContext): MfaPolicy {
   if (mfaOff(ctx)) return 'off'
   if (adminMfaForced()) return 'server'
-  if (googleSince(ctx.db) !== null) return 'google'
+  if (googleDataConnected(ctx.db)) return 'google'
   return getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true ? 'team' : 'personal'
 }
 /** every owner and admin is asked at this level */
@@ -119,43 +120,17 @@ export function googleDataConnected(db: Database): boolean {
     OR EXISTS (SELECT 1 FROM integrations WHERE google_app IS NOT NULL AND secret_enc IS NOT NULL) AS on_`).get() as { on_: number }).on_
 }
 
-/** settings key: when the server's Google data was first seen (an ISO time), kept while any connection is left */
-export const GOOGLE_SINCE_SETTING = 'auth.adminMfaGoogleSince'
-const oldestGoogle = (db: Database): string | null => (db.query(`SELECT MIN(at) AS at FROM (
-    SELECT MIN(created_at) AS at FROM drive_connections
-    UNION ALL SELECT MIN(created_at) FROM drive_team_shares WHERE secret_enc IS NOT NULL
-    UNION ALL SELECT MIN(created_at) FROM integrations WHERE google_app IS NOT NULL AND secret_enc IS NOT NULL)`).get() as { at: string | null }).at
-
-/**
- * Since when the server holds Google data (an ISO time), or null when it holds none. The first time it is seen it is
- * kept (the oldest live connection's time): a person's reconnect deletes and adds their row, and that must not move it
- * later (a sign-in left pending since the first connection would become usable). Cleared when nothing is left, so
- * Google added again later starts from then.
- */
-export function googleSince(db: Database): string | null {
-  const kept = getSetting<unknown>(db, GOOGLE_SINCE_SETTING)
-  if (!googleDataConnected(db)) {
-    if (kept !== undefined) db.query('DELETE FROM settings WHERE key = ?').run(GOOGLE_SINCE_SETTING)
-    return null
-  }
-  if (typeof kept === 'string') return kept
-  const at = oldestGoogle(db) ?? new Date().toISOString()
-  setSetting(db, GOOGLE_SINCE_SETTING, at)
-  return at
-}
-
 const isAdminRole = (role: Role) => role === 'owner' || role === 'admin'
 
 /** This person must enter a code in each sign-in: an owner or admin where the policy asks them all, or anyone who set
- * up an authenticator (never where the policy is 'off'). `sessionCreatedAt`: the sign-in in question; under 'google'
- * only, one made before Google was connected is asked at the next sign-in instead (its person's own authenticator, the
- * team setting and the server's still ask at once). The Google check runs only for owners and admins. */
-export function mfaRequired(ctx: AppContext, role: Role, userId: string, sessionCreatedAt?: string): boolean {
+ * up an authenticator (never where the policy is 'off'). Every sign-in without a code is asked, whenever it was made (no
+ * grace period: a time-based one let a held sign-in through after Google was removed and added again). The Google check
+ * runs only for owners and admins. */
+export function mfaRequired(ctx: AppContext, role: Role, userId: string): boolean {
   if (mfaOff(ctx)) return false
   if (isAdminRole(role)) {
     if (adminMfaForced() || getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true) return true
-    const since = googleSince(ctx.db)
-    if (since !== null && (sessionCreatedAt === undefined || sessionCreatedAt >= since)) return true
+    if (googleDataConnected(ctx.db)) return true
   }
   return mfaEnrolled(ctx.db, userId)
 }
@@ -257,7 +232,7 @@ export function mfaState(ctx: AppContext, userId: string, role: Role, sessionId:
   const r = rowOf(ctx.db, userId)
   const s = ctx.db.query('SELECT mfa_at, created_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null; created_at: string } | null
   const left = (ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
-  return { required: mfaRequired(ctx, role, userId, s?.created_at), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
+  return { required: mfaRequired(ctx, role, userId), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
 }
 
 /** The active owners and admins without a confirmed authenticator (Admin › Members: asked at their next sign-in);

@@ -132,8 +132,8 @@ export class AuthService implements SessionService {
   async resolve(req: Request, _info: RequestInfo, o: { panel?: boolean } = {}): Promise<AuthInfo | null> {
     const t = readToken(req, isFreeRoam(this.ctx.config))
     if (!t) return null
-    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, s.created_at AS s_created, ${USER_COLS_U}
-      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null; s_created: string }) | null
+    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, ${USER_COLS_U}
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null }) | null
     if (!row) return null
     const now = this.now()
     if (Date.parse(row.s_expires) <= now || row.status !== 'active' || row.deleted_at) {
@@ -158,7 +158,7 @@ export class AuthService implements SessionService {
     }
     return {
       user: { id: row.id, username: row.username, name: row.name, role: row.role, locale: row.locale, mustChangePassword: !!row.must_change_password },
-      session: { id: row.sid, client: row.client, expiresAt: row.s_expires, ...(tempLoginOf(row, row) ? { tempLogin: true } : {}), ...(row.s_panel ? { panel: row.s_panel } : {}), ...(!row.s_mfa && mfaRequired(this.ctx, row.role, row.id, row.s_created) ? { mfaPending: true } : {}) },
+      session: { id: row.sid, client: row.client, expiresAt: row.s_expires, ...(tempLoginOf(row, row) ? { tempLogin: true } : {}), ...(row.s_panel ? { panel: row.s_panel } : {}), ...(!row.s_mfa && mfaRequired(this.ctx, row.role, row.id) ? { mfaPending: true } : {}) },
       via: t.via,
     }
   }

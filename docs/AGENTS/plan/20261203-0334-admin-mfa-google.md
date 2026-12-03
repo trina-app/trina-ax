@@ -93,3 +93,12 @@ Built as planned on `feat/admin-mfa-google`; decision
 - Differences: the cookie names live in `shared/src/api/auth.ts`, not `common.ts` (the Chrome extension bundles
   `common.ts`; a change there would need an extension release). There is no self-removal of an authenticator, so
   nothing to refuse under `google`. Forget is for all devices at once.
+
+### Review change (2026-12-03)
+
+The independent review found that the grace period for sign-ins made before Google was connected (`auth.adminMfaGoogleSince`)
+could be reset by removing and adding Google again, after which a sign-in held at its code step did admin work without a
+code. The grace period is removed: with Google connected every owner and admin sign-in without a code is held at its code
+step on its next request, whenever it was made. Steps 26-27, the risk at line 67 and the Result line 83-84 above describe the
+first draft; the decision file and auth/mfa.ts describe what ships.
+

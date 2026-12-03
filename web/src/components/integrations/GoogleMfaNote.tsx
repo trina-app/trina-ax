@@ -1,7 +1,7 @@
 // Before an owner or admin connects Google data (their own Drive or Google app, a Drive or Google app for the team):
 // owners and admins of a team with Google data must use two-step sign-in (server/src/auth/mfa.ts, policy 'google',
 // docs/decisions/20261203-admin-mfa-google.md). Shown only to an owner or admin who has no authenticator yet, so the
-// code step at their next sign-in is no surprise. Members never see it (they are not asked).
+// code step right after connecting is no surprise. Members never see it (they are not asked).
 import type { Me } from '@mycel/shared/api'
 import { useT } from '../../i18n'
 import { useMe } from '../../store/session'
