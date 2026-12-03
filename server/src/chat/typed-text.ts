@@ -4,7 +4,7 @@
 // (author = the person, auto_sent = 0):
 //   - an answer to the AI's cards (chat/open-questions.ts answerWords): with several questions it holds each question
 //     the AI wrote and the option labels the AI wrote; with one, the label. Only text the person typed into the card
-//     (an answer that is not one of its options) is theirs. answersToSave keeps that text per answer (`own`); an
+//     (an answer that is not one of its options, a question's text box, the message box: chat/ask-form.ts) is theirs. answersToSave keeps that text per answer (`own`); an
 //     answer row saved before it carries none, so nothing of such a message counts (fails closed).
 //   - a rewrite request the server sends in a skill draft chat (onboarding/skill-draft.ts askRewrite): its list is
 //     taken from the AI's own draft.
@@ -21,6 +21,18 @@ export const TYPED_COLS = (m: string) =>
 
 export interface TypedRow { content: string | null; cid: string | null; answered: string | null }
 
+/**
+ * An `own` that the code before the re-audit of 2026-12-03 (P1-1) saved for a card that asks several: the whole text the
+ * app composed, starting with the card's first numbered question (shared/src/ask-questions.ts askFormAnswer and
+ * askQuestionsText). It holds the AI's questions and labels, so nothing of it counts (fails closed). The code since
+ * keeps only the words of a question's text box and the message box there.
+ */
+function composedOwn(question: unknown, s: string): boolean {
+  if (typeof question !== 'string') return false
+  const first = question.split('\n').find((l) => /^1\. /.test(l))
+  return !!first && s.startsWith(`${first}\n`)
+}
+
 /** The text of a user message the person typed themselves ('' when none of it is). */
 export function typedText(r: TypedRow): string {
   if (r.answered === null && !NOT_TYPED_CID.test(r.cid ?? '')) return r.content ?? ''
@@ -31,7 +43,8 @@ export function typedText(r: TypedRow): string {
   const out: string[] = []
   for (const a of list) {
     const own = a && typeof a === 'object' ? (a as { own?: unknown }).own : undefined
-    if (Array.isArray(own)) for (const s of own) if (typeof s === 'string' && s) out.push(s)
+    const question = a && typeof a === 'object' ? (a as { question?: unknown }).question : undefined
+    if (Array.isArray(own)) for (const s of own) if (typeof s === 'string' && s && !composedOwn(question, s)) out.push(s)
   }
   return out.join('\n')
 }

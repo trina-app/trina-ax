@@ -1,7 +1,8 @@
 // A card that asks several things at once (components/chat/AskCard.tsx AskForm, docs/decisions/20261202-ask-several-
 // questions.md; audit 2026-12-02 A#2: a card with six questions in its text could be answered with one chip). Each
-// question shows with its own options and box; one [답하기] sends one text naming every question with its answer, a
-// blank one marked; the message box answers the whole card with what is picked on it (lib/askAnswer.ts).
+// question shows with its own options and box; one [답하기] sends the answers per question (the server writes the text
+// that names each question with its answer: re-audit 2026-12-03 P1-1); the message box answers the whole card with
+// what is picked on it (lib/askAnswer.ts).
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import type { TurnRequest } from '@mycel/shared/api'
 import AskCard from '../../src/components/chat/AskCard'
@@ -19,7 +20,7 @@ const questions: NonNullable<Ask['questions']> = [
 ]
 const form = (o: Partial<Ask> = {}): Ask => ({ kind: 'ask_user', requestId: 'f1', question: '1. Which day works best?\n2. Any dietary needs?\n3. Budget per person?', allowText: true, questions, intro: 'A few things for the team lunch', ...o })
 
-test('every question shows with its own options; one send names each question with its answer', async () => {
+test('every question shows with its own options; one send gives each question its answer', async () => {
   const answers: unknown[] = []
   const m = await mount(<AskCard req={{ request: form() }} onAnswer={async (_id, body) => void answers.push(body)} />)
   try {
@@ -37,19 +38,19 @@ test('every question shows with its own options; one send names each question wi
     await m.click(chips[3]!)
     await m.type(m.container.querySelectorAll('[data-testid="ask-question-text"]')[0]!, '20 dollars')
     await m.click('ask-send')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: '1. Which day works best?\nFriday\n\n2. Any dietary needs?\nVegetarian, Halal\n\n3. Budget per person?\n20 dollars' }])
+    expect(answers).toEqual([{ kind: 'ask_user', answer: { form: ['fri', ['veg', 'halal'], '20 dollars'] } }])
   } finally {
     await m.unmount()
   }
 })
 
-test('a question left blank says so; Skip sends no answer', async () => {
+test('a question left blank is null; Skip sends no answer', async () => {
   const answers: unknown[] = []
   const m = await mount(<AskCard req={{ request: form() }} onAnswer={async (_id, body) => void answers.push(body)} />)
   try {
     await m.click(m.container.querySelectorAll('[data-testid="ask-chip"]')[0]!)
     await m.click('ask-send')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: '1. Which day works best?\nTuesday\n\n2. Any dietary needs?\n(no answer)\n\n3. Budget per person?\n(no answer)' }])
+    expect(answers).toEqual([{ kind: 'ask_user', answer: { form: ['tue', [], null] } }])
   } finally {
     await m.unmount()
   }
@@ -67,10 +68,10 @@ test('a question left blank says so; Skip sends no answer', async () => {
 test('the message box answers the whole card, with what is picked on it', () => {
   const r = form({ requestId: 'f2' })
   // nothing picked: the typed text alone
-  expect(composerAnswer(r, [], 'Tuesday, 8 people, no limits', '(no answer)')).toBe('Tuesday, 8 people, no limits')
+  expect(composerAnswer(r, [], 'Tuesday, 8 people, no limits')).toEqual({ form: [null, null, null], extra: 'Tuesday, 8 people, no limits' })
   rememberForm('f2', ['fri', null, null])
   expect(formOf('f2')).toEqual(['fri', null, null])
-  expect(composerAnswer(r, [], 'around 20 each', '(no answer)')).toBe('1. Which day works best?\nFriday\n\n2. Any dietary needs?\n(no answer)\n\n3. Budget per person?\n(no answer)\n\naround 20 each')
+  expect(composerAnswer(r, [], 'around 20 each')).toEqual({ form: ['fri', null, null], extra: 'around 20 each' })
   forgetForm('f2')
   // a one-question card is answered as before
   expect(composerAnswer({ kind: 'ask_user', requestId: 'one', question: 'Which?' }, [], ' mine ')).toBe('mine')
