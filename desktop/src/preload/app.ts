@@ -87,7 +87,7 @@ const bridge: DesktopBridge = {
         },
       }
     : {}),
-  // the Mac's share menu (common/share-in.ts): what waits, whole; done by its id; a new one came
+  // the Mac's share menu and Windows' Send to (common/share-in.ts): what waits, whole; done by its id; a new one came
   ...(info?.shareIn
     ? {
         shareIn: {
