@@ -196,18 +196,20 @@ describe('changes and send', () => {
     expect(c.list.files.map((f: { path: string }) => f.path).sort()).toEqual([r.body.keptBoth[0].copy, 'index.html'].sort())
   })
 
-  test('a base that is not the latest point: nothing written, needsCombine with the paths the team changed too', async () => {
+  test('a known base that is not the latest point is merged (PR 1b); an unknown base: nothing written, needsCombine', async () => {
     const old = (await head(syncId))!
     files().save(ids.alice, `${folder}/src/scene1.js`, 'export const a = 2\n', sha(fs.readFileSync(teamFile('src/scene1.js'))))
-    const r = await send(alice, syncId, { chatId: aliceChat, base: old }, zipOf({ 'src/scene1.js': 'export const a = 3\n', 'src/new.js': 'n\n' }))
+    const r = await send(alice, syncId, { chatId: aliceChat, base: old }, zipOf({ 'src/new.js': 'n\n' }))
     expect(r.status).toBe(200)
-    expect(r.body.applied).toEqual([])
-    expect(r.body.needsCombine.paths).toEqual(['src/scene1.js'])
-    expect(r.body.needsCombine.head).toBe(await head(syncId))
-    expect(fs.existsSync(teamFile('src/new.js'))).toBe(false)
-    // an unknown base: the same
-    const u = await send(alice, syncId, { chatId: aliceChat, base: '1'.repeat(40) }, zipOf({ 'src/new.js': 'n\n' }))
-    expect(u.body.needsCombine).toBeTruthy()
+    expect(r.body.applied).toEqual(['src/new.js'])
+    expect(r.body.needsCombine).toBeUndefined()
+    expect(fs.readFileSync(teamFile('src/scene1.js'), 'utf8')).toBe('export const a = 2\n')
+    expect((await git(syncId, ['log', '-1', '--format=%P', 'main'])).trim().split(' ')).toHaveLength(2)
+    // an unknown base: nothing written, needsCombine with the sent paths the team holds
+    const u = await send(alice, syncId, { chatId: aliceChat, base: '1'.repeat(40) }, zipOf({ 'src/new.js': 'n2\n' }))
+    expect(u.body.applied).toEqual([])
+    expect(u.body.needsCombine.paths).toEqual(['src/new.js'])
+    expect(fs.readFileSync(teamFile('src/new.js'), 'utf8')).toBe('n\n')
   })
 
   test('refused on send: the exclusion table, .system, bad names, a limited folder; bob reads only', async () => {

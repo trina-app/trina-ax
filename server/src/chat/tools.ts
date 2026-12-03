@@ -8,6 +8,7 @@ import { isReservedPlace, parsePlace, type Place } from '@mycel/shared/places'
 import { chatKindOf, chatPlaces } from './place-ctx'
 import { chatFilesOf } from './chat-files'
 import { PLACE_WORDS } from '../files/places'
+import { syncPlaceFor } from '../sync/place'
 import { PLACE_PRODUCE_TOOLS } from '../files/place-output'
 import { isFreeRoam } from '../app-config'
 import { freeRoamToolCallRefused, freeRoamToolFenced } from '../demo/guard'
@@ -348,6 +349,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     // only (a sub-agent's view of the turn has no chatPlace)
     exec.files.chatPlace = chatPlaceHooks(exec)
   }
+  // folder sync conflicts that wait to be combined, as the chat place chat:sync/ (server/src/sync/place.ts): the main AI
+  // only (a sub-agent's view has no syncPlace); the hook checks the chat and the folder access again at each call
+  if (!exec.templateRun) exec.files.syncPlace = syncPlaceFor(exec)
   // the comments under answers in this chat, read as this person while they see the chat (chat/answer-comments.ts):
   // a shared chat or one that still holds replies; never a scheduled run, Slack, a confidential, template or restricted
   // run, nor a sub-agent (PARENT_ONLY_TOOLS)
@@ -2459,6 +2463,8 @@ export function placeRefusal(name: string, args: unknown): string | null {
     if (!isReservedPlace(value)) continue
     const place = parsePlace(value)
     if (place?.kind === 'reserved') return `Not done (${name}): ${place.why}.`
+    // folder sync conflicts (chat:sync/): list and read only, in every tool
+    if (place?.kind === 'sync') return `Not done (${name}): ${PLACE_WORDS.syncRead}`
     if ((PLACE_ARGS[name] ?? []).includes(key) && !(name === 'save_work_file' && place?.kind !== 'work')) continue
     // P3 (docs/AGENTS/plan/20261121-0652-places-outputs.md): a produce tool's output (or split_pdf's and resize_images'
     // folder) and make_file's source and template; the tool's own place check decides (files/place-output.ts: who may

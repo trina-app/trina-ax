@@ -1,7 +1,7 @@
 // Route module "sync" (docs/decisions/20261202-folder-sync.md). Implements: SYNC (shared/src/api/sync.ts). Logic:
 // server/src/sync/service.ts. The person comes from the session (the desktop app uses the team page's session, with the
 // CSRF header); every call finds the chat through chatFor and checks the folder again. Start-up finishes or rolls back
-// the sends a crash cut off (server/src/sync/journal.ts).
+// the sends a crash cut off (server/src/sync/journal.ts); an hourly timer closes text conflicts left 24 h (pending.ts).
 import fs from 'node:fs'
 import { API, type SyncChangesList } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
@@ -19,6 +19,8 @@ export const syncRoutes: RouteModule = {
   register(kit, ctx) {
     const sync = syncOf(ctx)
     void recoverJournals(ctx).catch((e) => ctx.log.warn('folder sync: start-up recovery failed', { err: e }))
+    // text conflicts no one combined in 24 h become conflict copies (server/src/sync/pending.ts), also with no sync call
+    setInterval(() => { void sync.expireAll().catch((e) => ctx.log.warn('folder sync: closing old conflicts failed', { err: e })) }, 3_600_000).unref?.()
     // TeamFiles' own refusals (a managed folder, a path that changed while writing) become their HTTP answers
     kit.handle(API.syncLink, ({ c, auth, body }) => mapErrors(c.get('locale'), () => sync.link(auth.user.id, body.chatId, body.subfolder)))
     kit.handle(API.syncChanges, async ({ c, auth, params, query }) => {
