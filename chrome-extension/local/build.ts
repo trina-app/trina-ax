@@ -1,11 +1,14 @@
-// Builds the local program (docs/decisions/20261201-chrome-standalone-local-mcp.md) into chrome-extension/local/dist/:
-//   trina-chrome-darwin-arm64, trina-chrome-darwin-x64   one executable each (bun --compile: no Node or Bun needed)
-//   install.sh                                         the setup command's script, with both programs' sha256 inside
+// Builds the local program (docs/decisions/20261201-chrome-standalone-local-mcp.md, 20261202-chrome-local-installer.md)
+// into chrome-extension/local/dist/, one executable each (bun --compile: no Node or Bun needed):
+//   trina-chrome-darwin-arm64, trina-chrome-darwin-x64    Mac (the setup command; the Mac app's two helpers)
+//   trina-chrome-linux-x64, trina-chrome-linux-arm64      Linux (the setup command; the .deb and .rpm)
+//   trina-chrome-windows-x64.exe                          Windows (the installer people double-click, once signed)
+//   install.sh                                            the setup command's script (Mac, Linux), the sha256 inside
 //   SHA256SUMS
-// The version is the extension's (EXTENSION_VERSION): the popup of that version shows
-// `curl -fsSL https://trina.app/chrome/<version>/install.sh | sh`, which the GitHub Release chrome-v<version> serves.
-// On a Mac each program is signed ad hoc (Apple silicon runs nothing unsigned); a Developer ID signature, when the
-// release has one, replaces it. Run: bun chrome-extension/local/build.ts [--only=arm64|x64]
+// The version is the extension's (EXTENSION_VERSION): the popup of that version downloads the files of the GitHub
+// Release chrome-v<version> through https://trina.app/chrome/<version>/<file>. On a Mac each Mac program is signed ad
+// hoc (Apple silicon runs nothing unsigned); the release signs them again with the Developer ID (package.ts).
+// Run: bun chrome-extension/local/build.ts [--only=darwin-arm64,windows-x64,…]
 import { $ } from 'bun'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync, existsSync } from 'node:fs'
@@ -15,16 +18,45 @@ import { CHROME_LOCAL_INSTALL_BASE } from '../../shared/src/chrome-local'
 
 const HERE = import.meta.dir
 const DIST = join(HERE, 'dist')
-export const TARGETS = { arm64: 'bun-darwin-arm64', x64: 'bun-darwin-x64' } as const
+const ROOT = join(HERE, '..', '..')
+export const TARGETS = {
+  'darwin-arm64': 'bun-darwin-arm64',
+  'darwin-x64': 'bun-darwin-x64',
+  'linux-x64': 'bun-linux-x64',
+  'linux-arm64': 'bun-linux-arm64',
+  'windows-x64': 'bun-windows-x64',
+} as const
+export type Target = keyof typeof TARGETS
+export const programFile = (t: Target) => `trina-chrome-${t}${t.startsWith('windows') ? '.exe' : ''}`
+/** the programs install.sh takes, by system and processor */
+export type ScriptSums = Record<'darwin-arm64' | 'darwin-x64' | 'linux-x64' | 'linux-arm64', string>
 
 const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
 
-/** The setup script: everything in one function called on its last line (a download cut short runs nothing). It takes
- * the program for this Mac from the same release, checks its sha256, puts it in ~/.trina-chrome/bin and runs its
- * install. `TRINA_CHROME_FROM` (a folder) takes the programs from there instead: tests and a release check. */
-export function installScript(version: string, sums: Record<keyof typeof TARGETS, string>): string {
+/** An .ico of the extension's PNG icons (Windows reads PNG entries since Vista): the exe's icon */
+export function icoOf(pngs: { size: number; data: Buffer }[]): Buffer {
+  const head = Buffer.alloc(6 + 16 * pngs.length)
+  head.writeUInt16LE(0, 0)
+  head.writeUInt16LE(1, 2)
+  head.writeUInt16LE(pngs.length, 4)
+  let offset = head.length
+  pngs.forEach((p, i) => {
+    const e = 6 + 16 * i
+    head.writeUInt8(p.size >= 256 ? 0 : p.size, e)
+    head.writeUInt8(p.size >= 256 ? 0 : p.size, e + 1)
+    head.writeUInt16LE(1, e + 4)
+    head.writeUInt16LE(32, e + 6)
+    head.writeUInt32LE(p.data.length, e + 8)
+    head.writeUInt32LE(offset, e + 12)
+    offset += p.data.length
+  })
+  return Buffer.concat([head, ...pngs.map((p) => p.data)])
+}
+
+export function installScript(version: string, sums: ScriptSums): string {
   return `#!/bin/sh
-# Trina AX in Chrome for Claude Code, Codex and Claude: the one-time setup on a Mac (version ${version}).
+# Trina AX in Chrome for Claude Code, Codex and Claude: the one-time setup on a Mac or Linux (version ${version}).
+# Most people use the installer file the extension offers instead; this is the same, for a terminal.
 # What it does: puts one program in ~/.trina-chrome (checked by its sha256 below), registers it with your browsers
 # and adds it to Claude Code, Codex and the Claude desktop app when they are there. No sudo; only your own files.
 # Each step names the settings file it changed. Codex's is in $CODEX_HOME when that is set, Claude Code's in
@@ -37,15 +69,27 @@ set -eu
 trina_chrome_setup() {
   version="${version}"
   base="${CHROME_LOCAL_INSTALL_BASE}/$version"
-  sum_arm64="${sums.arm64}"
-  sum_x64="${sums.x64}"
-  if [ "$(uname -s)" != "Darwin" ]; then
-    echo "This setup is for a Mac for now. Windows and Linux are coming soon."
-    exit 1
-  fi
-  arch="x64"
-  if [ "$(uname -m)" = "arm64" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then arch="arm64"; fi
-  if [ "$arch" = "arm64" ]; then want="$sum_arm64"; else want="$sum_x64"; fi
+  sum_darwin_arm64="${sums['darwin-arm64']}"
+  sum_darwin_x64="${sums['darwin-x64']}"
+  sum_linux_x64="${sums['linux-x64']}"
+  sum_linux_arm64="${sums['linux-arm64']}"
+  case "$(uname -s)" in
+    Darwin)
+      os="darwin"
+      arch="x64"
+      if [ "$(uname -m)" = "arm64" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then arch="arm64"; fi
+      if [ "$arch" = "arm64" ]; then want="$sum_darwin_arm64"; else want="$sum_darwin_x64"; fi ;;
+    Linux)
+      os="linux"
+      case "$(uname -m)" in
+        x86_64|amd64) arch="x64"; want="$sum_linux_x64" ;;
+        aarch64|arm64) arch="arm64"; want="$sum_linux_arm64" ;;
+        *) echo "This computer's processor ($(uname -m)) is not supported yet."; exit 1 ;;
+      esac ;;
+    *)
+      echo "This command is for a Mac or Linux. On Windows, download the installer from the extension's window."
+      exit 1 ;;
+  esac
   dir="$HOME/.trina-chrome"
   if [ -L "$dir" ] || [ -L "$dir/bin" ]; then
     echo "! $dir is a link to somewhere else, so nothing was installed. Remove it and run the same command again."
@@ -57,12 +101,12 @@ trina_chrome_setup() {
   trap 'rm -f "$tmp"' EXIT
   echo "Setting up Trina AX in Chrome $version for Claude Code, Codex and Claude…"
   if [ -n "\${TRINA_CHROME_FROM:-}" ]; then
-    cp "$TRINA_CHROME_FROM/trina-chrome-darwin-$arch" "$tmp"
-  elif ! curl -fsSL --proto '=https' --retry 3 "$base/trina-chrome-darwin-$arch" -o "$tmp"; then
+    cp "$TRINA_CHROME_FROM/trina-chrome-$os-$arch" "$tmp"
+  elif ! curl -fsSL --proto '=https' --retry 3 "$base/trina-chrome-$os-$arch" -o "$tmp"; then
     echo "! The download did not work. Check your internet connection and run the same command again."
     exit 1
   fi
-  got="$(shasum -a 256 "$tmp" | cut -d ' ' -f 1)"
+  if command -v sha256sum > /dev/null 2>&1; then got="$(sha256sum "$tmp" | cut -d ' ' -f 1)"; else got="$(shasum -a 256 "$tmp" | cut -d ' ' -f 1)"; fi
   if [ "$got" != "$want" ]; then
     echo "! The downloaded program did not match its checksum, so nothing was installed. Run the same command again."
     exit 1
@@ -79,20 +123,30 @@ trina_chrome_setup "$@"
 }
 
 async function build() {
-  const only = process.argv.find((a) => a.startsWith('--only='))?.split('=')[1]
+  const only = process.argv.find((a) => a.startsWith('--only='))?.split('=')[1]?.split(',')
   rmSync(DIST, { recursive: true, force: true })
   mkdirSync(DIST, { recursive: true })
-  const sums = {} as Record<keyof typeof TARGETS, string>
-  for (const [arch, target] of Object.entries(TARGETS) as [keyof typeof TARGETS, string][]) {
-    const out = join(DIST, `trina-chrome-darwin-${arch}`)
-    if (only && only !== arch) continue
-    await $`bun build --compile --minify --target=${target} --define __LOCAL_VERSION__=${JSON.stringify(EXTENSION_VERSION)} ${join(HERE, 'src', 'main.ts')} --outfile ${out}`.quiet()
-    if (process.platform === 'darwin' && existsSync('/usr/bin/codesign')) await $`/usr/bin/codesign --force --sign - ${out}`.quiet()
-    chmodSync(out, 0o755)
-    sums[arch] = sha256(out)
+  const sums = {} as Record<Target, string>
+  const icons = join(ROOT, 'editions', 'trina', 'branding')
+  const ico = join(DIST, '.icon.ico')
+  writeFileSync(ico, icoOf([...[16, 32, 48, 128].map((size) => ({ size, data: readFileSync(join(icons, 'chrome', `icon-${size}.png`)) })), { size: 256, data: readFileSync(join(icons, 'logo', 'app-icon-512.png')) }]))
+  for (const [t, target] of Object.entries(TARGETS) as [Target, string][]) {
+    if (only && !only.includes(t)) continue
+    const out = join(DIST, programFile(t))
+    const define = ['--define', `__LOCAL_VERSION__=${JSON.stringify(EXTENSION_VERSION)}`]
+    // Windows: the installer's icon and the words Windows shows in its file properties and in SmartScreen (bun takes
+    // these only when it compiles on Windows: the release builds the exe on a Windows runner)
+    const win = t.startsWith('windows') && process.platform === 'win32'
+      ? ['--windows-icon', ico, '--windows-title', 'Trina AX for Chrome', '--windows-publisher', 'Trina Inc.', '--windows-version', `${EXTENSION_VERSION}.0`, '--windows-description', 'Trina AX for Claude Code and Codex: setup and connector', '--windows-copyright', 'Trina Inc.']
+      : []
+    await $`bun build --compile --minify --target=${target} ${define} ${win} ${join(HERE, 'src', 'main.ts')} --outfile ${out}`.quiet()
+    if (t.startsWith('darwin') && process.platform === 'darwin' && existsSync('/usr/bin/codesign')) await $`/usr/bin/codesign --force --sign - ${out}`.quiet()
+    if (!t.startsWith('windows')) chmodSync(out, 0o755)
+    sums[t] = sha256(out)
   }
-  writeFileSync(join(DIST, 'install.sh'), installScript(EXTENSION_VERSION, { arm64: sums.arm64 ?? '', x64: sums.x64 ?? '' }), { mode: 0o755 })
-  writeFileSync(join(DIST, 'SHA256SUMS'), Object.entries(sums).map(([a, s]) => `${s}  trina-chrome-darwin-${a}\n`).join('') + `${sha256(join(DIST, 'install.sh'))}  install.sh\n`)
+  rmSync(ico, { force: true })
+  writeFileSync(join(DIST, 'install.sh'), installScript(EXTENSION_VERSION, { 'darwin-arm64': sums['darwin-arm64'] ?? '', 'darwin-x64': sums['darwin-x64'] ?? '', 'linux-x64': sums['linux-x64'] ?? '', 'linux-arm64': sums['linux-arm64'] ?? '' }), { mode: 0o755 })
+  writeFileSync(join(DIST, 'SHA256SUMS'), Object.entries(sums).map(([t, s]) => `${s}  ${programFile(t as Target)}\n`).join('') + `${sha256(join(DIST, 'install.sh'))}  install.sh\n`)
   console.log(`built ${DIST} (version ${EXTENSION_VERSION})`)
 }
 

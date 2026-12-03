@@ -159,21 +159,33 @@ own server. The extension itself is free.
 
 ## Quick start
 
-**With Claude Code, Codex or Claude, no team (Mac).** Click the extension's icon: the first screen shows one command.
-Paste it into Terminal once:
+**With Claude Code, Codex or Claude, no team (Mac, Windows, Linux).** Click the extension's icon and press
+**Download the installer**. A page opens with the two or three buttons to press on your computer:
+
+- **Mac:** open the downloaded `.dmg`, double-click **Trina AX Setup**, choose **Open**.
+- **Windows:** open the downloaded `.exe` (if Windows says it protected your PC: **More info › Run anyway**). No
+  administrator rights needed; it shows up in Settings › Apps.
+- **Linux:** open the downloaded `.deb` (or `.rpm` on Fedora and openSUSE) in your Software app and press **Install**.
+
+The page notices by itself when it is done. Quit your AI app completely and open it again, then ask: *"Open example.com
+in my Chrome and summarize it."* The first time the AI needs a site, a small window in that profile asks you.
+**Connect all profiles** turns on every Chrome, Edge and Brave profile that has the extension with no click, and opens
+the store page in the others. Nothing goes to Trina: page text and screenshots go only to the AI app that asked.
+
+What the installer changes, and only that (each file is listed in its **Details**): one program in your own folder
+(`~/.trina-chrome`, or `%LOCALAPPDATA%\trina-chrome` on Windows; `/opt/trina-chrome` from the Linux package), its
+registration with your browsers, and an entry named `trina-chrome` in Claude Code (`claude mcp add --scope user`; in
+`$CLAUDE_CONFIG_DIR` when that is set), Codex (`codex mcp add`; in `$CODEX_HOME` when set) and the Claude app's
+settings (a backup first), each only when it is there.
+
+For developers, the same from a terminal (Mac, Linux):
 
 ```sh
 curl -fsSL https://trina.app/chrome/<version>/install.sh | sh
 ```
 
-It puts one small program in `~/.trina-chrome`, registers it with your browsers and adds it to Claude Code, Codex and the
-Claude desktop app when they are there (no sudo, only your own files). Each step prints the settings file it changed;
-Codex's is in `$CODEX_HOME` when that is set. To set up only one app, add `-s -- --only claude` (or `codex`,
-`claude-desktop`) after `sh`. Quit your AI app and open it again, press
-**Done — check** in the extension, then ask: *"Open example.com in my Chrome and summarize it."* The first time the AI needs
-a site, a small window in that profile asks you. **Connect all profiles** turns on every Chrome, Edge and Brave profile
-that has the extension with no click, and opens the store page in the others. Windows and Linux: coming soon.
-Nothing goes to Trina: page text and screenshots go only to the AI app that asked.
+To set up only one app, add `-s -- --only claude` (or `codex`, `claude-desktop`) after `sh`; `--dry-run` says what it
+would change.
 
 **In Trina.** On a Mac with the desktop app: Settings › Browser › **Connect all**. Anywhere else: open your team in
 the profile, click the extension's icon, **Connect**. Then just ask in any chat: *"In my Work profile, open our CRM
@@ -217,15 +229,27 @@ Full policy: [trina.app/privacy](https://trina.app/privacy) (section "Trina AX i
 
 ## Remove it
 
-Remove the extension in `chrome://extensions`. If you set it up for Claude Code, Codex or Claude, also run
-`~/.trina-chrome/bin/trina-chrome uninstall`: it removes the program, its registration with your browsers and its entry
-in your AI apps, and nothing else.
+Click the extension's icon › **Stop using with Claude Code · Codex** › **Remove from this computer**: it removes the
+program, its registration with your browsers and its entry in your AI apps, and nothing else. Then remove the extension
+in `chrome://extensions`. Also possible: on a Mac, open the installer again and choose **Remove**; on Windows, Settings ›
+Apps › **Trina AX for Claude Code and Codex** › Uninstall; on Linux, remove the package `trina-chrome` in your Software
+app; from a terminal, `~/.trina-chrome/bin/trina-chrome uninstall`.
+
+## For IT teams
+
+The installer needs no administrator rights on a Mac or on Windows; the Linux package installs like any package.
+Chrome runs the program only for this extension's id (`pfalalpmbomdafcmobbjlgekhdfjepmc`); it opens no network port.
+If your Chrome policies block it, allow the native messaging host `com.mycel.chrome_local`
+(`NativeMessagingAllowlist`), and per-user hosts (`NativeMessagingUserLevelHosts`) on a Mac and on Windows, where it is
+registered for the person (Windows: `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.mycel.chrome_local`;
+Mac: `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`). With AppLocker or similar, allow
+`%LOCALAPPDATA%\trina-chrome\bin\trina-chrome.exe` (signed by Trina Inc.).
 
 ## Limits
 
 - While the AI works, Chrome shows its own "started debugging this browser" bar. It is Chrome's safety notice and
   cannot be hidden; closing it stops every task.
-- Connecting profiles from the desktop app works on Mac for now; Windows is coming soon. Elsewhere, connect each
+- Connecting profiles from the desktop app works on Mac for now; Windows and Linux are next. Elsewhere, connect each
   profile from the extension's icon.
 - Apps connected over Trina AX MCP (Claude Code, Codex) cannot run their own scripts in pages or read network
   responses.

@@ -18,13 +18,12 @@ Claude Code, Codex, Claude에서 바로 쓰세요. 계정은 필요 없어요.
 양식을 채우고, 가격을 비교하고, 표를 모아 달라고 시키면 돼요. Trina에는 아무것도 보내지 않아요. 회사에서 Trina AX를
 쓴다면 팀과 연결해서 쓸 수도 있어요(아래 "Trina AX 팀과 쓰기").
 
-Claude Code · Codex · Claude로 시작하기 (Mac)
+Claude Code · Codex · Claude로 시작하기 (Mac, Windows, Linux)
 1. Chrome에 확장 프로그램을 추가하고 아이콘을 눌러요.
-2. "Claude Code · Codex와 쓰기"를 고르고, 나오는 명령 한 줄을 복사해서 터미널에 한 번 붙여 넣어요. Mac에 작은 도우미
-   프로그램이 깔리고, 쓰고 있는 Claude Code, Codex, Claude 데스크톱 앱에 Trina AX가 자동으로 들어가요. Node도 관리자
-   암호도 필요 없어요. 명령은 이렇게 생겼어요.
-   curl -fsSL https://trina.app/chrome/0.10.3/install.sh | sh
-3. AI 앱을 완전히 종료했다가 다시 열고, 확장 프로그램에서 "확인"을 눌러요.
+2. "설치 파일 받기"를 누르고 받은 파일을 열어요. Mac은 Trina AX Setup 앱, Windows는 설치 프로그램, Linux는 소프트웨어
+   앱의 패키지예요. Mac과 Windows는 터미널도 관리자 암호도 필요 없어요. 쓰고 있는 Claude Code, Codex, Claude 앱에
+   Trina AX가 들어가고, 열린 페이지가 끝났다고 알려 줘요.
+3. AI 앱을 완전히 종료했다가 다시 열어요.
 4. AI에게 "내 Chrome에서 example.com 열어서 요약해 줘"라고 말해 보세요.
 5. Chrome 프로필이 여러 개예요(회사용, 개인용)? "모든 프로필 연결"을 누르면 확장 프로그램이 있는 프로필은 한 번에
    연결되고, 아직 없는 프로필은 이 페이지가 열려서 한 번만 누르면 돼요.
