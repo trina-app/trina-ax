@@ -173,7 +173,9 @@ test('#32 Suggest edit names who reviews it and starts at the first line of inst
   await page.getByTestId('skill-edit-open').click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByTestId('skill-edit')).toHaveAttribute('data-mode', 'suggest')
-  await expect(dialog.getByTestId('skill-edit-reviewers')).toContainText('Olga')
+  // the owner and admins by name (the mock's: two named, then how many more), never "someone who manages this skill"
+  await expect(dialog.getByTestId('skill-edit-reviewers')).toHaveText(/^Your edit waits until .+ applies it\./)
+  await expect(dialog.getByTestId('skill-edit-reviewers')).not.toHaveText(t['skillEdit.suggestDesc'])
   expect((await dialog.getByTestId('skill-edit-text').inputValue()).startsWith('\n')).toBe(false)
   await shots(page, 'suggest-edit-en')
 })

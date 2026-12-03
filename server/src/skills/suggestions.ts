@@ -589,14 +589,13 @@ export function editDraft(ctx: AppContext, userId: string, rel: string): SkillEd
 }
 
 /** REVIEWER_NAMES of the people who would review a suggestion to the skills in `folder` (managersOf, the caller left
- * out; owners first, then by name), and how many more: the Suggest edit dialog names them (QA 12-03 #32). */
+ * out; by name), and how many more: the Suggest edit dialog names them (QA 12-03 #32). */
 const REVIEWER_NAMES = 2
 function reviewersOf(ctx: AppContext, folder: string, caller: string): { names: string[]; more: number } {
   const ids = managersOf(ctx, folder).map((m) => m.id).filter((id) => id !== caller)
   if (!ids.length) return { names: [], more: 0 }
-  const rows = ctx.db.query(`SELECT name, role FROM users WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { name: string; role: string }[]
-  const rank = (r: string) => (r === 'owner' ? 0 : r === 'admin' ? 1 : 2)
-  const named = rows.sort((a, b) => rank(a.role) - rank(b.role) || a.name.localeCompare(b.name)).map((r) => r.name)
+  // (by name: who they are is all the dialog says; managersOf already left out anyone who may not review)
+  const named = (ctx.db.query(`SELECT name FROM users WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { name: string }[]).map((r) => r.name).sort((a, b) => a.localeCompare(b))
   return { names: named.slice(0, REVIEWER_NAMES), more: Math.max(0, named.length - REVIEWER_NAMES) }
 }
 

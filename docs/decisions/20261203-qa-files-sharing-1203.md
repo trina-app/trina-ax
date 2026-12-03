@@ -26,7 +26,7 @@
   that mixes cases and digits), in any text file (#27).
 - Copy link says beside the button that it works only for people with access (#31). A Share dialog names a folder by
   its screen name, never its disk name (NEW-B-5).
-- Suggest edit names who reviews it: up to two names, owners first, and how many more (#32; `SkillEditDraft.reviewers`).
+- Suggest edit names who reviews it: up to two names (by name) and how many more (#32; `SkillEditDraft.reviewers`).
 - A project's new-chat chip says "N people, not guests" when the project has guests (#33).
 - Shared with me gets a search box (name or who shared it). Still no folder or path in a row: [No path,
   ever](20261116-files-shared-with-me.md) stands (#34).
