@@ -20,9 +20,10 @@
   whose pid no longer runs.
 - **Rule, who serves the pipe (Windows):** before connecting, the session opens the pipe once through kernel32
   (`bun:ffi`) at SECURITY_IDENTIFICATION, asks for the serving process and compares its user with its own, as the
-  desktop app's Go helper does (`desktop/native/term/pair_windows.go`). Another user: not connected. When it cannot be
-  looked at (no `bun:ffi`, the pipe busy, a process this user may not query) the session goes on, and the handshake
-  still sends nothing before the helper's proof.
+  desktop app's Go helper does (`desktop/native/term/pair_windows.go`). Another user, or a server that cannot be looked
+  at (no server pid, a process or token this user may not open, which is what another user's process is): not
+  connected. Only when the check cannot be made at all (no `bun:ffi`) or the pipe cannot be opened (busy, gone) does
+  the session go on to the handshake, which still sends nothing before the helper's proof.
 - **Mixed versions:** a helper of this version still takes an older session's token line (that session leaks only a
   token of a helper that is gone: useless). A session of this version does not use a helper from before (it cannot
   prove itself): that profile shows as not connected until the browser starts its helper again (closing and opening
@@ -31,10 +32,12 @@
 - **Why not only the SQOS check:** Bun's pipe client cannot be opened at identification level, and the check could
   not be run on a real Windows here; the handshake carries the protection, is the same on every system and is tested
   on Unix sockets.
-- **Residual risk:** a squatter of a dead helper's name still sees that a session tried (the nonce line), and one with
-  SeImpersonatePrivilege could impersonate the session on that one write when the owner check could not run. It gets
-  no token, no call and no answer accepted. A relay needs the live helper's name, which nobody else can serve while
-  it runs (the pipe's default DACL does not let other users add instances).
+- **Residual risk:** where the owner check cannot run (no `bun:ffi`, or the pipe was busy at that moment), a squatter
+  of a dead helper's name sees that a session tried (the nonce line), and one with SeImpersonatePrivilege could
+  impersonate the session on that one write. It gets no token, no call and no answer accepted. A relay needs the live
+  helper's name, which nobody else can serve while it runs (the pipe's default DACL does not let other users add
+  instances). The kernel32 calls were not run on a real Windows before this was merged; a fault in them refuses the
+  connection (the profile shows as not connected), it does not let a squatter in.
 - **Left out:** a random suffix for the desktop app's fixed pairing pipe name (#997, P3-4, DoS only).
 - **Tests:** `tests/unit/chrome-local-windows.test.ts` (a squatter that says hello at once, one with a made-up proof,
   an older entry, an older session's token line, a session's wrong proof, the sweep).

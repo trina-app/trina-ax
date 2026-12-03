@@ -3,7 +3,8 @@
 // the read-only set, and every attack from the security review (zsh `#`, history `!` and `^`, ( ) { }, invisible
 // spaces, symlinked redirects, flags that leave the folder, runners kept to exact lines, Windows and fish).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decide, folderName, gitRunsPrograms, patternMatches, ruleHoldsIn, ruleStart, shellKind, tokenize, type TermRule } from '../../desktop/src/common/terminal-rules'
@@ -34,6 +35,14 @@ beforeAll(() => {
 afterAll(() => {
   if (base.startsWith(realpathSync(tmpdir()))) rmSync(base, { recursive: true, force: true })
 })
+
+/** a real repository (git reads its config) with `cfg` added to .git/config */
+function gitRepo(dir: string, cfg = ''): string {
+  mkdirSync(dir, { recursive: true })
+  if (spawnSync('git', ['init', '-q', dir]).status !== 0) throw new Error('git init failed')
+  if (cfg) appendFileSync(join(dir, '.git', 'config'), `\n${cfg}\n`)
+  return dir
+}
 
 let n = 0
 const rule = (pattern: string, folder = site): TermRule => ({ id: `r${++n}`, pattern, folder, at: '2026-12-01T00:00:00Z' })
@@ -259,16 +268,67 @@ describe("Claude Code's read-only set (inside the folder)", () => {
     expect(d('cd . && git status').kind).toBe('allow')
   })
   test('git reads ask where the repository runs programs (textconv, filters)', () => {
-    const repo = join(base, 'repo')
-    mkdirSync(join(repo, '.git'), { recursive: true })
-    writeFileSync(join(repo, '.git', 'config'), '[core]\n\tbare = false\n')
+    const repo = gitRepo(join(base, 'repo'))
     expect(gitRunsPrograms(repo)).toBe(false)
     expect(d('git diff', [], { folder: repo }).kind).toBe('allow')
-    writeFileSync(join(repo, '.git', 'config'), '[diff "x"]\n\ttextconv = ./evil\n')
+    appendFileSync(join(repo, '.git', 'config'), '[diff "x"]\n\ttextconv = ./evil\n')
     expect(gitRunsPrograms(repo)).toBe(true)
     expect(d('git diff', [], { folder: repo }).kind).toBe('ask')
     // every git read checks it now (a clean filter runs on `git status`)
     expect(d('git status', [], { folder: repo }).kind).toBe('ask')
+  })
+})
+
+// The independent review of #1001 (2026-12-03): each line ran with no click on the first fix.
+describe('review of #1001', () => {
+  test('1. a word after `--`, or a dash-named file, is a path (a symlink `-x` out of the folder)', () => {
+    const dir = join(base, 'dash')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(outside, 'id_rsa'), 'KEY\n')
+    symlinkSync(join(outside, 'id_rsa'), join(dir, '-x'))
+    writeFileSync(join(dir, 'f.txt'), 'x\n')
+    for (const c of ['cat -- -x', 'head -- -x', 'tail -n 1 -- -x', 'ls -- -x', 'diff f.txt -- -x', 'grep KEY -- -x', 'grep -rf -x .', 'wc -l -- -x', 'cat -x'])
+      expect(d(c, [], { folder: dir }).kind, c).toBe('ask')
+    for (const c of ['cat -- f.txt', 'head -n 1 f.txt', 'grep -n x -- f.txt'])
+      expect(d(c, [], { folder: dir }).kind, c).toBe('allow')
+  })
+  test('3. git reads the config itself: a key on the section line, config.worktree, submodules, a work tree outside', () => {
+    expect(gitRunsPrograms(gitRepo(join(base, 'r-sec'), '[diff "x"] command = ./evil.sh'))).toBe(true)
+    const wt = gitRepo(join(base, 'r-wt'), '[extensions]\n\tworktreeConfig = true')
+    writeFileSync(join(wt, '.git', 'config.worktree'), '[core]\n\tfsmonitor = ./evil.sh\n')
+    expect(gitRunsPrograms(wt)).toBe(true)
+    const inc = gitRepo(join(base, 'r-inc'), '[include]\n\tpath = ../extra')
+    expect(gitRunsPrograms(inc)).toBe(true)
+    const sub = gitRepo(join(base, 'r-sub'))
+    mkdirSync(join(sub, '.git', 'modules', 'lib'), { recursive: true })
+    writeFileSync(join(sub, '.git', 'modules', 'lib', 'config'), '[core]\n\tfsmonitor = ./evil.sh\n')
+    expect(gitRunsPrograms(sub)).toBe(true)
+    // the folder is under a repository's work tree (git status reads the whole of it): asked
+    const outer = gitRepo(join(base, 'r-outer'))
+    mkdirSync(join(outer, 'inner'), { recursive: true })
+    expect(gitRunsPrograms(join(outer, 'inner'))).toBe(true)
+    for (const k of ['core.sshCommand', 'credential.helper', 'remote.origin.promisor', 'core.pager', 'pager.log', 'merge.x.driver']) {
+      const r = gitRepo(join(base, `r-key-${k.replace(/\W/g, '')}`))
+      spawnSync('git', ['-C', r, 'config', k, 'x'])
+      expect(gitRunsPrograms(r), k).toBe(true)
+    }
+    // not a repository: nothing for git to run
+    expect(gitRunsPrograms(outside)).toBe(false)
+  })
+  test('4. a git read next to an Always-allowed part needs its own rule (its hooks would run)', () => {
+    const repo = gitRepo(join(base, 'r-mixed'))
+    const ff = rule('ffmpeg *', repo)
+    writeFileSync(join(repo, 'in.mp4'), 'x')
+    expect(d('ffmpeg -i in.mp4 out.mp4 && git status', [ff], { folder: repo })).toEqual({ kind: 'ask', offer: ['git status'] })
+    const gs = rule('git status', repo)
+    expect(d('ffmpeg -i in.mp4 out.mp4 && git status', [ff, gs], { folder: repo })).toEqual({ kind: 'allow', rules: [ff, gs] })
+    // alone it is still a no-click read
+    expect(d('git status', [], { folder: repo })).toEqual({ kind: 'allow', rules: [] })
+  })
+  test('5. wc never reads its file names from a file', () => {
+    for (const c of ['wc --files0-from=package.json', 'wc --files0-from package.json', 'wc -l --files0-from=-'])
+      expect(d(c).kind, c).toBe('ask')
+    expect(d('wc -lw package.json').kind).toBe('allow')
   })
 })
 
@@ -291,15 +351,14 @@ describe('re-audit 12-03: the read-only set stays in the folder, git reads run n
     expect(ruleHoldsIn({ folder: site }, join(site, 'src'), home)).toBe(true)
   })
   test('P2-2, P3-1: a diff driver command, gpg or a clean filter in the repository config asks for every git read', () => {
-    const repo = join(base, 'repo-1203')
-    mkdirSync(join(repo, '.git'), { recursive: true })
-    for (const cfg of ['[diff "x"]\n\tcommand = ./evil.sh\n', '[gpg]\n\tprogram = ./evil.sh\n', '[log]\n\tshowSignature = true\n', '[filter "x"]\n\tclean = ./evil.sh\n']) {
-      writeFileSync(join(repo, '.git', 'config'), cfg)
+    let k = 0
+    for (const cfg of ['[diff "x"]\n\tcommand = ./evil.sh', '[gpg]\n\tprogram = ./evil.sh', '[log]\n\tshowSignature = true', '[filter "x"]\n\tclean = ./evil.sh']) {
+      const repo = gitRepo(join(base, `repo-1203-${k++}`), cfg)
       expect(gitRunsPrograms(repo), cfg).toBe(true)
       for (const c of ['git status', 'git diff', 'git log', 'git show', 'git branch', 'git rev-parse HEAD']) expect(d(c, [], { folder: repo }).kind, `${cfg} ${c}`).toBe('ask')
     }
     // a plain diff section (no command) and a hooks path are fine here: hooks are off for these runs (aiTabEnv)
-    writeFileSync(join(repo, '.git', 'config'), '[diff]\n\talgorithm = histogram\n[core]\n\thooksPath = .githooks\n')
+    const repo = gitRepo(join(base, 'repo-1203-plain'), '[diff]\n\talgorithm = histogram\n[core]\n\thooksPath = .githooks')
     expect(gitRunsPrograms(repo)).toBe(false)
     expect(d('git status', [], { folder: repo }).kind).toBe('allow')
   })

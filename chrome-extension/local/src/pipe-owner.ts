@@ -4,10 +4,11 @@
 // (the server cannot act as this user on this handle), asks for the serving process (GetNamedPipeServerProcessId) and
 // compares that process's user with this one's. Nothing is written on this handle.
 //
-// 'other': the server runs as another user: the session does not connect. 'unknown': it could not be looked at (no
-// bun:ffi, the pipe busy or gone, a process this user may not query): the session goes on, and the handshake (peers.ts)
-// still sends nothing before the server proves it knows the token. Not run on a real Windows in CI: the handshake
-// carries the protection; this check narrows what a squatter could try before it.
+// 'other': the server runs as another user, or it could not be looked at (no server pid, a process this user may not
+// open or whose token it may not read: exactly what another user's process is), as the Go helper decides: the session
+// does not connect. 'unknown' only when the check cannot be made at all (no bun:ffi) or the pipe cannot be opened (busy,
+// or gone): the session goes on, and the handshake (peers.ts) still sends nothing before the server proves it knows
+// the token. The decision (ownerOf) is unit-tested with a fake API; the kernel32 calls are not run in CI.
 import type { Pointer } from 'bun:ffi'
 import type { Sys } from './paths'
 
@@ -23,7 +24,7 @@ const TOKEN_QUERY = 0x0008
 const TOKEN_USER_CLASS = 1
 const INVALID_HANDLE = 0xffffffffffffffffn
 
-type Api = {
+export type Api = {
   open(name: string): bigint
   close(h: bigint): void
   serverPid(h: bigint): number
@@ -94,24 +95,29 @@ async function load(): Promise<Api | null> {
   return api
 }
 
+/** The decision, given the calls (pure: tests/unit/chrome-local-windows.test.ts). Once the pipe is open, anything
+ * that cannot be checked is 'other' (review of #1001: another user's process is what fails to open). */
+export function ownerOf(w: Api, name: string): PipeOwner {
+  let h = 0n
+  try { h = w.open(name) } catch { return 'unknown' }
+  if (h === INVALID_HANDLE || h === 0n) return 'unknown'
+  try {
+    const pid = w.serverPid(h)
+    if (!pid) return 'other'
+    const me = w.processUser(null)
+    const them = w.processUser(pid)
+    if (!me || !them) return 'other'
+    return w.equal(me.sid, them.sid) ? 'mine' : 'other'
+  } catch {
+    return 'other'
+  } finally {
+    try { w.close(h) } catch { /* closed */ }
+  }
+}
+
 /** Who serves the pipe `name` (Windows only; elsewhere 'unknown': a Unix socket is in a folder only this user opens) */
 export async function pipeOwner(name: string, sys: Sys): Promise<PipeOwner> {
   if (sys !== 'win32' || process.platform !== 'win32') return 'unknown'
   const w = await load()
-  if (!w) return 'unknown'
-  let h = 0n
-  try {
-    h = w.open(name)
-    if (h === INVALID_HANDLE || h === 0n) return 'unknown'
-    const pid = w.serverPid(h)
-    if (!pid) return 'unknown'
-    const me = w.processUser(null)
-    const them = w.processUser(pid)
-    if (!me || !them) return 'unknown'
-    return w.equal(me.sid, them.sid) ? 'mine' : 'other'
-  } catch {
-    return 'unknown'
-  } finally {
-    if (h !== INVALID_HANDLE && h !== 0n) try { w.close(h) } catch { /* closed */ }
-  }
+  return w ? ownerOf(w, name) : 'unknown'
 }

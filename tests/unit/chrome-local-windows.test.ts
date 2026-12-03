@@ -13,6 +13,7 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { CHROME_LOCAL_PROTOCOL, localSetupFile, localSetupUrl } from '@mycel/shared/chrome-local'
 import { appsSetUp, claudeDesktopConfigs, cmdLine, cmdSafe, findProgram, installDetailed, lastApps, placeProgram, registerHost, removeOldCopies, runProgram, systemProgram, uninstall, UNINSTALL_KEY, WINDOWS_HOST_KEYS, type Reg } from '../../chrome-extension/local/src/install'
 import { childEnv, hardenProcess, type ChildApi } from '../../chrome-extension/local/src/child'
+import { ownerOf, type Api } from '../../chrome-extension/local/src/pipe-owner'
 import { pathsFor, pathsOfProgram, type Paths } from '../../chrome-extension/local/src/paths'
 import { runHost, tokenMatches } from '../../chrome-extension/local/src/host'
 import { auth2Line, authLine, authProof, connectPeer, endpoints, pidAlive, sweepStale } from '../../chrome-extension/local/src/peers'
@@ -325,6 +326,40 @@ describe('no program from the working folder', () => {
     const dir = path.join(import.meta.dir, '../../chrome-extension/local/src')
     const starts = fs.readdirSync(dir).filter((f) => f.endsWith('.ts') && f !== 'child.ts').filter((f) => /^import\s+(?!type\b)[^\n]*from\s+['"](node:)?child_process['"]/m.test(fs.readFileSync(path.join(dir, f), 'utf8')))
     expect(starts).toEqual([])
+  })
+})
+
+// review of #1001: the server-owner check refused nobody, because another user's process is exactly what cannot be opened
+describe('who serves a pipe (the decision, with a fake kernel32)', () => {
+  const ME = 1 as any
+  const OTHER = 2 as any
+  const fake = (o: Partial<{ open: bigint; pid: number; me: any; them: any; throws: boolean }> = {}): Api & { closed: bigint[] } => {
+    const closed: bigint[] = []
+    return {
+      closed,
+      open: () => { if (o.throws) throw new Error('x'); return o.open ?? 5n },
+      close: (h) => { closed.push(h) },
+      serverPid: () => o.pid ?? 42,
+      processUser: (pid) => (pid === null ? ('me' in o ? o.me : { sid: ME, buf: new Uint8Array() }) : ('them' in o ? o.them : { sid: ME, buf: new Uint8Array() })),
+      equal: (a, b) => a === b,
+    }
+  }
+  test('this user: mine; another user: other', () => {
+    expect(ownerOf(fake(), 'p')).toBe('mine')
+    expect(ownerOf(fake({ them: { sid: OTHER, buf: new Uint8Array() } }), 'p')).toBe('other')
+  })
+  test('a server that cannot be looked at is refused (no pid, its process or token unreadable, our own unreadable)', () => {
+    expect(ownerOf(fake({ pid: 0 }), 'p')).toBe('other')
+    expect(ownerOf(fake({ them: null }), 'p')).toBe('other')
+    expect(ownerOf(fake({ me: null }), 'p')).toBe('other')
+    const f = fake()
+    f.serverPid = () => { throw new Error('x') }
+    expect(ownerOf(f, 'p')).toBe('other')
+    expect(f.closed).toEqual([5n])
+  })
+  test('only a pipe that cannot be opened (busy, gone) leaves it to the handshake', () => {
+    expect(ownerOf(fake({ open: 0xffffffffffffffffn }), 'p')).toBe('unknown')
+    expect(ownerOf(fake({ throws: true }), 'p')).toBe('unknown')
   })
 })
 

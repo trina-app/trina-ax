@@ -11,7 +11,8 @@
 // characters. Windows, fish and other shells are asked every time for now.
 // A rule is never offered for what it could not show in full: runners of code get exact lines only, installs and
 // shells with -c are asked every time, and a part whose paths or flags leave the folder is asked.
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 export { ruleStart } from './terminal'
 
@@ -459,6 +460,11 @@ export function insideFolder(abs: string, folder: string): boolean {
   try { return within(realpathSync(abs), folder) } catch { return false }
 }
 
+/** something by this name is in `cwd` (a file or link whose name starts with a dash) */
+function existsIn(value: string, cwd: string): boolean {
+  try { return value.length < 256 && !value.includes('\0') && !!lstatSync(join(cwd, value)) } catch { return false }
+}
+
 /** a word that names a path: absolute, from the home folder, with a `..` step, with a slash (not an address), or an
  * existing file or folder under the working folder */
 function pathLike(value: string, cwd: string): boolean {
@@ -496,7 +502,10 @@ function embedded(value: string): { paths: string[]; unsure: boolean } {
 /** every path the part names stays in the folder (its arguments, an option's value after `=`, its redirect targets,
  * the wrappers' own options, and paths written inside a word) */
 function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: string): boolean {
+  // after `--` every word is a name, dashes or not (`cat -- -x`)
+  let names = false
   for (const w of [...n.wrapperArgs, ...n.words.slice(1)]) {
+    if (!names && w.value === '--') { names = true; continue }
     // an unquoted glob with a slash: what it matches is not known here (`lin*/.zshrc` through a symlink)
     if (w.glob && w.value.includes('/')) return false
     const inside = embedded(w.value)
@@ -507,7 +516,8 @@ function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: stri
     const eq = w.value.indexOf('=')
     if (w.value.startsWith('-') && eq > 0) vals.push(w.value.slice(eq + 1))
     for (const v of vals) {
-      if (v.startsWith('-') && v === w.value) continue
+      // a flag, unless it names something here (a file `-x`, or the value of `-f -x`; review of #1001): checked as a path
+      if (v.startsWith('-') && v === w.value && !names && !existsIn(v, cwd)) continue
       if (!pathLike(v, cwd)) continue
       // a glob outside the folder (/etc/*): its matches are not known here
       if (!insideFolder(absOf(v, cwd, home), folder)) return false
@@ -541,6 +551,8 @@ const RO_FLAGS: Record<string, { short: string; valued?: string; long: RegExp }>
   grep: { short: 'EFGHIPUZabchilLnoqrsvwxyz', valued: 'ABCefm', long: /^--(recursive|ignore-case|no-ignore-case|invert-match|word-regexp|line-regexp|count|files-with-matches|files-without-match|line-number|no-filename|with-filename|only-matching|quiet|silent|no-messages|extended-regexp|fixed-strings|basic-regexp|perl-regexp|text|null|byte-offset|(color|colour)(=(always|never|auto))?|(include|exclude|exclude-dir)=[^/]*|(max-count|context|after-context|before-context)=\d+|binary-files=(binary|text|without-match)|regexp=.*)$/ },
   // not -L, -H (follow links)
   du: { short: 'abcghkmsx', valued: 'd', long: /^--(all|bytes|total|human-readable|si|summarize|one-file-system|apparent-size|max-depth=\d+)$/ },
+  // not --files0-from (the names come from a file; review of #1001)
+  wc: { short: 'clmwL', long: /^--(bytes|chars|lines|words|max-line-length)$/ },
   // two files only (diffOperands): not -r (walks folders, following links)
   diff: { short: 'abBdEiNpqstTuwy', valued: 'UC', long: /^--(unified(=\d+)?|context(=\d+)?|brief|report-identical-files|ignore-case|ignore-all-space|ignore-space-change|ignore-blank-lines|ignore-tab-expansion|text|side-by-side|(color)(=(always|never|auto))?|minimal|expand-tabs|strip-trailing-cr|normal)$/ },
 }
@@ -582,44 +594,36 @@ export const homeOrAbove = (folder: string, home: string) => within(home, folder
 const GIT_READS = new Set(['status', 'log', 'diff', 'show', 'branch', 'rev-parse'])
 const GIT_BRANCH_WRITES = /^(-[dDmMcCfu]|--delete|--move|--copy|--force|--set-upstream.*|--unset-upstream|--edit-description|--track|--no-track)$/
 
-/** a repository config that runs programs on a read (a textconv or a clean/smudge filter): git reads ask there */
-export function gitRunsPrograms(folder: string): boolean {
-  let dir = folder
-  for (let i = 0; i < 64; i++) {
-    const dot = join(dir, '.git')
-    try {
-      const st = lstatSync(dot)
-      let gitDir = dot
-      if (st.isFile()) {
-        const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, 'utf8'))
-        if (!m) return true
-        gitDir = resolve(dir, m[1]!.trim())
-      } else if (!st.isDirectory()) return true
-      const configs = [join(gitDir, 'config')]
-      try { configs.push(join(resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim()), 'config')) } catch {}
-      for (const f of configs) {
-        let text = ''
-        try { text = readFileSync(f, 'utf8') } catch { continue }
-        // (re-audit 2026-12-03 P3-1: a diff driver's `command`, and gpg.program with log.showSignature)
-        if (/textconv|^\s*\[\s*filter\b|^\s*\[\s*include|^\s*\[\s*includeIf|fsmonitor|external|pager|^\s*\[\s*gpg\b|gpg\.|showSignature/im.test(text)) return true
-        if (diffDriverCommand(text)) return true
-      }
-      return false
-    } catch { /* no .git here */ }
-    const up = dirname(dir)
-    if (up === dir) return false
-    dir = up
-  }
-  return true
-}
+/** keys of a repository's own config (local or worktree scope, includes followed) that make a git read start a
+ * program: drivers, filters, helpers, pagers, signature and ssh programs, fetches of missing objects (review of #1001:
+ * read through git itself, so `[diff "x"] command = …` on the section line, config.worktree and include files count) */
+const GIT_PROGRAM_KEY = /^(core\.(fsmonitor|pager|sshcommand|askpass|gitproxy|editor|alternaterefscommand)|diff\.external|log\.showsignature|extensions\.partialclone|filter\..*|pager\..*|gpg\..*|credential\..*|remote\..*\.(promisor|uploadpack|receivepack|vcs|proxy)|include\..*|includeif\..*|.*\.(command|textconv|program|helper|driver|cmd))$/i
 
-/** a `[diff "<driver>"]` section with a `command` (git diff runs it for files the attributes give that driver) */
-function diffDriverCommand(text: string): boolean {
-  let inDriver = false
-  for (const line of text.split(/\r?\n/)) {
-    const sec = /^\s*\[\s*([^\]]*)\]/.exec(line)
-    if (sec) { inDriver = /^diff\s+"/i.test(sec[1]!.trim()) || /^diff\./i.test(sec[1]!.trim()); continue }
-    if (inDriver && /^\s*command\s*(=|$)/i.test(line)) return true
+/** Does a git read in `folder` start a program of the repository's own config, or reach outside the folder? Asked
+ * through git (`config --list --show-scope --includes`, which runs nothing): any program-starting key of local or
+ * worktree scope, an initialised submodule (its own config; git status walks into it), or a work tree that is not this
+ * folder or inside it. Not a repository: false (git only says so). Git cannot answer: true (asked). */
+export function gitRunsPrograms(folder: string): boolean {
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string' && !/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG.*|NAMESPACE|CEILING_DIRECTORIES)$/.test(k)) env[k] = v
+  env.GIT_OPTIONAL_LOCKS = '0'
+  const git = (args: string[]) => {
+    try { return spawnSync('git', args, { cwd: folder, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 }) } catch { return null }
+  }
+  const where = git(['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--git-common-dir'])
+  if (!where || where.error) return true
+  if (where.status !== 0) return false
+  const [inside, top, common] = where.stdout.split(/\r?\n/)
+  if (inside !== 'true' || !top || !common) return true
+  let realTop = top
+  try { realTop = realpathSync(top) } catch {}
+  if (!within(realTop, folder)) return true
+  try { if (readdirSync(join(resolve(folder, common), 'modules')).length) return true } catch { /* no submodules */ }
+  const list = git(['config', '--list', '--show-scope', '--includes'])
+  if (!list || list.error || list.status !== 0) return true
+  for (const line of list.stdout.split(/\r?\n/)) {
+    const m = /^(local|worktree)\t([^=\s]+)/.exec(line)
+    if (m && GIT_PROGRAM_KEY.test(m[2]!)) return true
   }
   return false
 }
@@ -807,6 +811,8 @@ export function decide(i: MatchInput): Decision {
   let allCovered = true
   let cwd = i.folder
   let movedCd = false
+  /** git reads the read-only set covered */
+  const roGit: Normal[] = []
   /** a part before this one was not read-only (it may have changed the folder's files) */
   let changedBefore = false
   for (const p of parts) {
@@ -834,6 +840,7 @@ export function decide(i: MatchInput): Decision {
         if (real !== cwd) movedCd = true
         cwd = real
       }
+      if (isGit) roGit.push(n)
       continue
     }
     const text = textOf(n)
@@ -851,6 +858,18 @@ export function decide(i: MatchInput): Decision {
     if (!offer) why ??= 'unshowable'
     else if (!offers.includes(offer)) offers.push(offer)
     if (c.value === 'cd') { movedCd = true; cwd = absOf(n.words[1]?.value ?? i.home, cwd, i.home) }
+  }
+  // a git read next to a part a rule covered (`ffmpeg … && git status`): the run is not a no-click one, so the
+  // repository's hooks would run in it (main/terminal.ts aiTabEnv); the git read then needs a rule of its own, as in
+  // Claude Code (review of #1001)
+  if (allCovered && used.length && roGit.length) {
+    const lacking: string[] = []
+    for (const g of roGit) {
+      const text = textOf(g)
+      const hit = rules.find((r) => patternMatches(r.pattern, text))
+      if (hit) { if (!used.includes(hit)) used.push(hit) } else if (!lacking.includes(text)) lacking.push(text)
+    }
+    if (lacking.length) return lacking.some((t) => t.includes('*')) ? { kind: 'ask', offer: [], why: 'unshowable' } : { kind: 'ask', offer: lacking.slice(0, OFFER_MAX) }
   }
   if (allCovered) return { kind: 'allow', rules: used }
   if (why) return { kind: 'ask', offer: [], why }
