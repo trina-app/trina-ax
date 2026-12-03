@@ -60,7 +60,8 @@ beforeAll(async () => {
     Default: { name: 'Work' },
     'Profile 2': { name: 'Home' },
   } } }))
-  const bin = chromium.executablePath()
+  // CHROME_BIN: another browser program (a container without user namespaces: a wrapper that adds --no-sandbox)
+  const bin = process.env.CHROME_BIN || chromium.executablePath()
   host = new ChromeProfilesHost({
     userData, dataDirName: 'Team AX', dev: true, execPath: '/nowhere/Electron',
     env: { platform: process.platform, home: os.homedir(), overrides: true, env: { MYCEL_CHROME_DATA_DIRS: `chrome=${ud}`, MYCEL_CHROME_BINARIES: `chrome=${bin}`, MYCEL_CHROME_HOST_HELPER: HELPER } },
