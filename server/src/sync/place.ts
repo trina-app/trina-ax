@@ -45,7 +45,7 @@ export function syncPlaceFor(exec: Pick<TurnExec, 'rt' | 'spec'>): SyncPlaceHook
         lines.push(`(about ${left} h left; then the team's version stays and the computer's becomes a conflict copy)`)
       }
       return {
-        text: `Files that two people changed in the synced project folder. Read each one: it has git conflict markers (<<<<<<< the team's version, ======= , >>>>>>> the computer's version). Combine both changes and write the whole file, with no marker left, to its team path with write or edit. The next sync records it. Ask the user only when you cannot tell which change is wanted.\n${lines.join('\n')}`,
+        text: `${SYNC_PLACE_NOTE}\nFiles that two people changed in the synced project folder. Read each one: it has git conflict markers (<<<<<<< the team's version, ======= , >>>>>>> the computer's version). Combine both changes and write the whole file, with no marker left, to its team path with write or edit. The next sync records it. Ask the user only when you cannot tell which change is wanted.\n${lines.join('\n')}`,
         summary: `list chat:sync/ -> ${lines.length - all.length}`,
       }
     },

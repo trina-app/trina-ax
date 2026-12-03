@@ -71,6 +71,7 @@ describe('chat:sync/', () => {
   test('the chat\'s own turn lists and reads the conflict, fenced and marked as data', async () => {
     const list = await run('alice', aliceChat, fake({ tool: 'list', args: { path: 'chat:sync/' }, sayResult: true }))
     expect(list).toContain(`chat:sync/${pendingId}/page.html -> write the combined file to ${folder}/page.html`)
+    expect(list).toContain(SYNC_PLACE_NOTE)
     const read = await run('alice', aliceChat, fake({ tool: 'read', args: { file_path: `chat:sync/${pendingId}/page.html` }, sayResult: true }))
     expect(read).toContain(SYNC_PLACE_NOTE)
     expect(read).toContain('<<<<<<<')

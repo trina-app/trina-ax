@@ -81,6 +81,9 @@
     - The answer's `own` is the computer's own commit. After a merge `head` holds bytes the computer did not send, so
       the computer receives changes since `own` before it uses `head` as its base: every byte from someone else (a
       teammate, the merge, the AI's combine) arrives as a received change, whoever the commit author is (decision 12).
+    - A file the repo does not keep (media over 1 MB, a frames folder's pictures) sent in the zip on an older base
+      has no base in the repo: it is kept both when the team has that file. The app sends such files as media
+      uploads with `baseSha256` (written only when the team file still has that hash).
     - An unknown base (not in the repo; the id map comes in PR 1c) and a null base on a folder with files: nothing is
       written; the answer is `needsCombine` with `main` and the sent paths the team changed too.
   - **Media by content, not by name.** A picture, video or audio file only when its first bytes say so and the

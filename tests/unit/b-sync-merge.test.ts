@@ -15,6 +15,7 @@ import { copyPathFor, MERGE_LIMITS, mergeByPath, mergeSend, parseMergeTree, rena
 import { hasMarkers, keptLine } from '../../server/src/sync/pending'
 import { GitRepo, blobOid, type TreeEntry } from '../../server/src/sync/tree'
 import { getChatRuntime } from '../../server/src/chat/runtime'
+import { personLocale } from '../../server/src/files/media-text'
 
 let h: Harness
 let alice: Client
@@ -244,8 +245,11 @@ describe('merge', () => {
     const msg = h.ctx.db.query("SELECT steps FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY created_at DESC LIMIT 1").get(chat) as { steps: string }
     const step = JSON.parse(msg.steps).find((s: any) => s.id === `sync-${id}`)
     // a project chat is shared: the file names only for those who may see the paths (sv)
-    expect(step.label).toBe('Changes from a computer are kept as a conflict copy.')
-    expect(step.sv.label).toBe(`ALICE's changes to late.html are kept as ${copy}.`)
+    // in the turn person's language
+    const locale = personLocale(h.ctx.db, aliceId)
+    expect(step.label).not.toContain('late')
+    expect(step.sv.label).toBe(keptLine('ALICE', [{ path: 'late.html', copy }], locale))
+    expect(step.sv.label).toContain(copy)
     expect(step.sv.paths).toEqual([`${folder}/late.html`, `${folder}/${copy}`])
     // the next sync records the copy
     await sync()
@@ -309,7 +313,9 @@ describe('merge pieces', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
 
-  test('the step line words', () => {
-    expect(keptLine('Raka', [{ path: 'src/index.html', copy: 'src/index (Conflict copy - Raka 2026-12-02 14.05).html' }])).toBe("Raka's changes to index.html are kept as index (Conflict copy - Raka 2026-12-02 14.05).html.")
+  test('the step line words, in six languages', () => {
+    const kept = [{ path: 'src/index.html', copy: 'src/index (Conflict copy - Raka 2026-12-02 14.05).html' }]
+    expect(keptLine('Raka', kept)).toBe("Raka's changes to index.html are kept as index (Conflict copy - Raka 2026-12-02 14.05).html.")
+    for (const l of ['ko', 'id', 'ja', 'es', 'zh'] as const) { const s = keptLine('Raka', kept, l); expect(s).toContain('Raka'); expect(s).toContain('index (Conflict copy'); expect(s).not.toContain('{') }
   })
 })

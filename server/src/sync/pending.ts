@@ -25,6 +25,7 @@ import { stepToOthers } from '../chat/turn'
 import { publicStep, type StoredStep } from '../chat/store'
 import { savableAsText } from '../team-files/service'
 import { hashFile } from '../team-files/place'
+import { personLocale } from '../files/media-text'
 import type { GitRepo } from './tree'
 import type { Root, SyncService } from './service'
 import type { TextConflict } from './merge'
@@ -143,32 +144,66 @@ function decode(b: Uint8Array): string | null { try { return UTF8.decode(b) } ca
 
 const last = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 
+type L = 'ko' | 'en' | 'id' | 'ja' | 'es' | 'zh'
+/** The step line in the six languages (the turn person's language, as the server's other step notices) */
+const LINE: Record<'kept' | 'back' | 'plain' | 'former', Record<L, string>> = {
+  kept: {
+    en: "{person}'s changes to {file} are kept as {copy}.",
+    ko: '{person}님이 {file}에서 바꾼 내용은 {copy}에 따로 남겼어요.',
+    id: 'Perubahan {person} pada {file} disimpan sebagai {copy}.',
+    ja: '{person}さんによる{file}の変更は{copy}として残しました。',
+    es: 'Los cambios de {person} en {file} se guardan como {copy}.',
+    zh: '{person}对{file}的修改已另存为{copy}。',
+  },
+  back: {
+    en: "{person}'s version of {file} is back in the folder.",
+    ko: '{file}: {person}님이 바꾼 내용을 폴더에 다시 넣었어요.',
+    id: 'Versi {person} dari {file} dikembalikan ke folder.',
+    ja: '{file}は{person}さんの版をフォルダーに戻しました。',
+    es: 'La versión de {person} de {file} está de nuevo en la carpeta.',
+    zh: '{file}已按{person}的版本放回文件夹。',
+  },
+  plain: {
+    en: 'Changes from a computer are kept as a conflict copy.',
+    ko: '컴퓨터에서 바꾼 내용을 충돌 사본으로 남겼어요.',
+    id: 'Perubahan dari komputer disimpan sebagai salinan konflik.',
+    ja: 'コンピューターでの変更を競合コピーとして残しました。',
+    es: 'Los cambios de un equipo se guardan como copia en conflicto.',
+    zh: '来自电脑的修改已另存为冲突副本。',
+  },
+  former: { en: 'Former member', ko: '이전 멤버', id: 'Mantan anggota', ja: '以前のメンバー', es: 'Antiguo miembro', zh: '前成员' },
+}
+const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (all, k: string) => v[k] ?? all)
+
 /** The step line words: "Raka's changes to index.html are kept as index (Conflict copy - Raka 2026-12-02 14.05).html." */
-export function keptLine(person: string, kept: readonly { path: string; copy: string }[]): string {
-  const line = kept.map((k) => (k.copy === k.path ? `${person}'s changes to ${last(k.path)} are back in ${last(k.path)}.` : `${person}'s changes to ${last(k.path)} are kept as ${last(k.copy)}.`)).join(' ')
+export function keptLine(person: string, kept: readonly { path: string; copy: string }[], locale: L = 'en'): string {
+  const line = kept.map((k) => fill(LINE[k.copy === k.path ? 'back' : 'kept'][locale], { person, file: last(k.path), copy: last(k.copy) })).join(' ')
   return line.length > 500 ? `${line.slice(0, 497)}...` : line
 }
 
 /** One step line on the answer of the row's turn (or the chat's newest answer), shown to everyone in the chat: in a
  * shared chat the file names only to those who may see those paths (StoredStep.sv). */
-function stepLine(ctx: AppContext, row: PendingRow, root: Root, kept: { path: string; copy: string }[], why: 'expired' | 'restore') {
+function stepLine(ctx: AppContext, row: PendingRow, root: Root, kept: { path: string; copy: string }[], _why: 'expired' | 'restore') {
   if (!row.chat_id) return
   try {
     const rt = getChatRuntime(ctx)
     const msg = (row.turn_id
-      ? ctx.db.query("SELECT id, steps FROM messages WHERE turn_id = ? AND role = 'assistant' AND chat_id = ? ORDER BY created_at DESC LIMIT 1").get(row.turn_id, row.chat_id)
+      ? ctx.db.query("SELECT id, steps FROM messages WHERE turn_id = ? AND role = 'assistant' AND chat_id = ? AND status != 'streaming' ORDER BY created_at DESC LIMIT 1").get(row.turn_id, row.chat_id)
       : null) as { id: string; steps: string | null } | null
-      ?? ctx.db.query("SELECT id, steps FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY created_at DESC LIMIT 1").get(row.chat_id) as { id: string; steps: string | null } | null
+      // never an answer still streaming: its turn writes its steps again at the end
+      ?? ctx.db.query("SELECT id, steps FROM messages WHERE chat_id = ? AND role = 'assistant' AND status != 'streaming' ORDER BY created_at DESC LIMIT 1").get(row.chat_id) as { id: string; steps: string | null } | null
     if (!msg) return
     const chat = rt.store.chatRow(row.chat_id)
     if (!chat || chat.deleted_at) return
-    const person = (ctx.db.query('SELECT name FROM users WHERE id = ?').get(row.user_id ?? '') as { name: string } | null)?.name ?? 'Former member'
-    const full = keptLine(person, kept)
+    const asker = (row.turn_id ? (ctx.db.query('SELECT user_id FROM turns WHERE id = ?').get(row.turn_id) as { user_id: string } | null)?.user_id : null) ?? chat.user_id
+    const locale = personLocale(ctx.db, asker)
+    const person = (ctx.db.query('SELECT name FROM users WHERE id = ?').get(row.user_id ?? '') as { name: string } | null)?.name ?? LINE.former[locale]
+    const full = keptLine(person, kept, locale)
     const at = new Date().toISOString()
     const shared = isSharedRow(chat)
     const st: StoredStep = {
       id: `sync-${row.id}`, kind: 'tool', tool: 'sync', status: 'ok', startedAt: at, endedAt: at,
-      label: shared ? (why === 'restore' ? 'Changes from a computer are kept as a conflict copy (the folder was restored).' : 'Changes from a computer are kept as a conflict copy.') : full,
+      label: shared ? LINE.plain[locale] : full,
       ...(shared ? { sv: { label: full, paths: kept.flatMap((k) => [`${root.folder}/${k.path}`, `${root.folder}/${k.copy}`]) } } : {}),
     }
     let steps: StoredStep[] = []
@@ -176,7 +211,6 @@ function stepLine(ctx: AppContext, row: PendingRow, root: Root, kept: { path: st
     if (!Array.isArray(steps)) steps = []
     steps.push(st)
     ctx.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify(steps), msg.id)
-    const asker = (row.turn_id ? (ctx.db.query('SELECT user_id FROM turns WHERE id = ?').get(row.turn_id) as { user_id: string } | null)?.user_id : null) ?? chat.user_id
     const own: StoredStep = st.sv ? { ...publicStep(st), label: st.sv.label } : st
     rt.hub.publish(asker, { type: 'message.step', data: { chatId: row.chat_id, messageId: msg.id, step: own } })
     stepToOthers(rt, row.chat_id, msg.id, asker, st)
