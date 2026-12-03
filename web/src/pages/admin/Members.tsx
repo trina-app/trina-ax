@@ -23,7 +23,7 @@
 // invite "이 사람이 팀장이에요" (components/handover/LeadInvite.tsx, docs/DECISIONS.md "W6"); a flagged one is listed as
 // "팀장 링크 · 받는 사람: …". Under the list, one quiet line (a phone: in the bar's ⋯) "Ask everyone to set up <app> in
 // Chrome": the Everyone room opens with a short how-to in its box, a draft the admin sends themselves (lib/chromeAsk.ts).
-import { Crown, FolderLock, Gauge, Globe, KeyRound, Link2, LogOut, Pencil, Plus, QrCode as QrIcon, RefreshCw, Trash2, UserPlus, UserRoundKey, UserRoundX, UserRoundCheck } from 'lucide-react'
+import { Crown, FolderLock, Gauge, Globe, KeyRound, Link2, LogOut, Pencil, Plus, QrCode as QrIcon, RefreshCw, ShieldOff, Trash2, UserPlus, UserRoundKey, UserRoundX, UserRoundCheck } from 'lucide-react'
 import clsx from 'clsx'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -44,7 +44,7 @@ import { LanguageSelect } from '../../components/LanguageSelect'
 import { PageActions } from '../../components/PageActions'
 import { PhoneFilters } from '../../components/PhoneFilters'
 import { CompactRow } from '../../components/CompactRow'
-import { AdminPageHeader, Card, CountBadge, Loadable, OneLine, ReauthDialog, SearchBox, SecretBox, matches, useAction, useActionOk, useFocusAfterRemove, useLoad, useOneAtATime } from './common'
+import { AdminPageHeader, Card, CountBadge, Loadable, OneLine, passwordRefusal, ReauthDialog, SearchBox, SecretBox, matches, useAction, useActionOk, useFocusAfterRemove, useLoad, useOneAtATime } from './common'
 import { FilterPill } from '../../components/usage/FilterPill'
 import { MemberMenu, type MemberMenuItem } from './RowMenu'
 import { GroupChecks, RoleSelect, type MemberRole } from './people-choices'
@@ -127,6 +127,8 @@ export default function Members() {
   /** a temporary password to hand over, shown once with the sign-in address and the username */
   const [secret, setSecret] = useState<HandoverInfo | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
+  /** the owner removes someone's authenticator app (a lost phone): their next sign-in is password only, or adds a new one */
+  const [mfaResetting, setMfaResetting] = useState<User | null>(null)
   /** an admin removing a member: asked for their password first (`off`: the AI connections the delete switches off) */
   const [removing, setRemoving] = useState<{ user: User; off: string[]; sharedChats: number } | null>(null)
   const [resetLink, setResetLink] = useState<{ name: string; url: string; expiresAt: string } | null>(null)
@@ -233,6 +235,7 @@ export default function Members() {
    * the others, on a wide screen in the row's "…" menu next to Edit and Reset password, so the row keeps one line. */
   const moreActions = (u: User): MemberMenuItem[] => [
     { label: t('members.resetLinkButton'), icon: <UserRoundKey size={14} aria-hidden />, onSelect: () => void createResetLink(u), testId: `reset-link-${u.username}` },
+    ...(isOwner(me) && users.data?.mfaOn?.includes(u.id) ? [{ label: t('members.mfaReset'), icon: <ShieldOff size={14} aria-hidden />, onSelect: () => setMfaResetting(u), testId: `mfa-reset-${u.username}` }] : []),
     ...(google(u) ? [{ label: t('members.googleDisconnect'), icon: <LogOut size={14} aria-hidden />, onSelect: () => void disconnectGoogle(u), testId: `google-disconnect-${u.username}` }] : []),
     u.status === 'active'
       ? { label: t('members.disable'), icon: <UserRoundX size={14} aria-hidden />, onSelect: () => void toggleDisabled(u), testId: `disable-member-${u.username}` }
@@ -660,6 +663,30 @@ export default function Members() {
             setSecret({ name: resetting.name, username: resetting.username, ...r })
             setResetting(null)
             void users.reload()
+          }}
+        />
+      )}
+      {mfaResetting && (
+        <ReauthDialog
+          danger
+          title={t('members.mfaResetTitle', { name: mfaResetting.name })}
+          body={t('members.mfaResetBody')}
+          confirm={t('members.mfaResetConfirm')}
+          onClose={() => setMfaResetting(null)}
+          onConfirm={async (proof) => {
+            try {
+              await api.call(API.resetUserMfa, { params: { id: mfaResetting.id }, body: { ...proof } })
+            } catch (e) {
+              const refused = passwordRefusal(e, locale)
+              if (refused) return refused
+              setMfaResetting(null)
+              toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+              return null
+            }
+            toast({ level: 'success', text: t('members.mfaResetDone', { name: mfaResetting.name }) })
+            setMfaResetting(null)
+            await users.reload()
+            return null
           }}
         />
       )}

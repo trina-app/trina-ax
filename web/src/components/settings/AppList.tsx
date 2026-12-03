@@ -1,4 +1,4 @@
-// Settings › Apps: the phone apps and the desktop apps, one row each with its name and one way to get it (lib/apps.ts
+// Settings › Get the apps: the phone apps and the desktop apps, one row each with its name and one way to get it (lib/apps.ts
 // decides which rows and which action). The edition's store listings and download page are APP_DOWNLOADS
 // (shared/src/app-downloads.ts); the team server's installers come from /downloads/index.json. A build with neither shows
 // only what the team server has (and its empty state).

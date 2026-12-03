@@ -230,6 +230,21 @@ describe('notify: what is worth telling', () => {
     expect((await listed(chat.id))?.unseen).toBeUndefined()
   })
 
+  // review of QA 12-02 #76: a Slack turn marks the chat seen at its end; a question it leaves open must stay news in the
+  // app (Chat.askSeen absent) until the person opens the chat there
+  test('a Slack turn that leaves a question open: the chat is not marked seen past it', async () => {
+    const chat = await newChat()
+    const t = serverTurn(chat.id, 'slack', fake({ sleep: 1500 }, { say: 'asked' }))
+    await waitFor(async () => (await listed(chat.id))?.runState === 'running', { timeoutMs: 10_000 })
+    h.ctx.db.query(`INSERT INTO open_questions (request_id, chat_id, message_id, turn_id, user_id, request, created_at)
+      VALUES (?, ?, ?, ?, 'alice', ?, ?)`).run(crypto.randomUUID(), chat.id, t.assistantMessage.id, t.turnId, JSON.stringify({ kind: 'ask_user', requestId: 'r-slack', question: 'From Slack?' }), new Date().toISOString())
+    await main.next('message.done', (f) => f.data.messageId === t.assistantMessage.id, 20_000)
+    await waitFor(async () => (await listed(chat.id))?.runState === 'idle', { timeoutMs: 10_000 })
+    const c = await listed(chat.id)
+    expect(c?.waiting).toBe(true)
+    expect(c?.askSeen).toBeUndefined()
+  })
+
   test('a card opens: \'card\' with Chat.waiting in every window; the answer ends with the card open, and nothing more is told', async () => {
     const chat = await newChat()
     const from = other.frames.length

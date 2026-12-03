@@ -183,7 +183,7 @@ test('Settings › Notifications: 대화 → 작업·연결 알림 → 이 기�
     expect(sent.filter((s) => s.key === 'PATCH /api/notification-preferences')[1]!.body).toEqual({ roomThreadReplies: false })
     // quiet hours: off with no hours shown; on shows the hours (team time zone in the line) and saves them whole
     expect(m.find('notification-quiet-start')).toBeNull()
-    expect(m.get('notification-quiet-row').textContent).toContain('Asia/Seoul')
+    expect(m.get('notification-quiet-row').textContent).toContain('팀 시간대(서울, UTC+9) 기준') // the zone by its city, not "Asia/Seoul" (QA 12-03)
     await press(m, 'notification-quiet')
     await m.until(() => m.find('notification-quiet-start'), 'the hours')
     await m.until(() => sent.filter((s) => s.key === 'PATCH /api/notification-preferences').length === 3, 'the third PATCH')

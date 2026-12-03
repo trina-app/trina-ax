@@ -1,6 +1,6 @@
 // The team time zone picker's words (lib/time-zones.ts): city and offset, common zones first, a search, the IANA value kept.
 import { expect, test } from 'bun:test'
-import { COMMON_ZONES, zoneGroups, zoneLabel } from '../../src/lib/time-zones'
+import { COMMON_ZONES, zoneGroups, zoneLabel, zoneLabelInline } from '../../src/lib/time-zones'
 
 const at = new Date('2026-11-14T00:00:00Z')
 
@@ -11,9 +11,11 @@ test('a label is the city and the UTC offset in the page language, not the IANA 
   expect(zoneLabel('America/New_York', 'es', at)).toBe('Nueva York (UTC-5)')
   expect(zoneLabel('Asia/Singapore', 'id', at)).toBe('Singapura (UTC+8)')
   expect(zoneLabel('America/Argentina/Buenos_Aires', 'en', at)).toBe('Buenos Aires (UTC-3)')
-  // a zone outside the common list is its IANA city in every language, so Paris and Berlin never read the same
-  expect(zoneLabel('Europe/Paris', 'ko', at)).toBe('Paris (UTC+1)')
-  expect(zoneLabel('Europe/Berlin', 'ko', at)).toBe('Berlin (UTC+1)')
+  // a zone with no city name of its own in the page language leads with the language's name of the zone (QA 12-03: 400
+  // bare English cities in the Korean list) and keeps the IANA city, so Paris and Berlin never read the same
+  expect(zoneLabel('Europe/Paris', 'ko', at)).toBe('중부유럽 시간 · Paris (UTC+1)')
+  expect(zoneLabel('Europe/Berlin', 'ko', at)).toBe('중부유럽 시간 · Berlin (UTC+1)')
+  expect(zoneLabel('Europe/Paris', 'en', at)).toBe('Paris (UTC+1)')
   expect(zoneLabel('Africa/Abidjan', 'en', at)).toBe('Abidjan (UTC+0)')
   expect(zoneLabel('UTC')).toBe('UTC')
   expect(zoneLabel('Not/AZone')).toBe('Not/AZone')
@@ -46,4 +48,33 @@ test('the search matches the city in the page language, the IANA name and the of
   expect(zoneGroups('Asia/Seoul', 'en', 'zzzz', null).none).toBe(true)
   expect(zoneGroups('Asia/Seoul', 'en', 'seoul', null).none).toBe(false)
   expect(zoneGroups('Asia/Seoul', 'en', '', null).none).toBe(false)
+})
+
+test('every zone in a non-English list starts in that language, not with a bare English city (QA 12-03 gap-tzlist)', () => {
+  for (const locale of ['ko', 'ja', 'zh']) {
+    const g = zoneGroups('Asia/Seoul', locale, '', null)
+    const latin = [...g.common, ...g.other].filter((c) => c.value !== 'UTC' && /^[A-Za-z]/.test(c.label))
+    expect(latin.map((c) => c.label), locale).toEqual([])
+  }
+})
+
+test('old zone names (Asmera, Godthab, Kiev, Calcutta) and the Etc/GMT offsets are not listed; a saved old name stays', () => {
+  const values = [...zoneGroups('Asia/Seoul', 'en', '', null).other].map((c) => c.value)
+  for (const old of ['Africa/Asmera', 'America/Godthab', 'Europe/Kiev', 'Asia/Calcutta', 'Asia/Saigon', 'America/Buenos_Aires', 'Etc/GMT+5'])
+    expect(values).not.toContain(old)
+  expect(values).toContain('Africa/Asmara')
+  expect(values).toContain('Europe/Kyiv')
+  const saved = zoneGroups('Asia/Calcutta', 'en', '', null)
+  expect(saved.common[0]!.value).toBe('Asia/Calcutta')
+})
+
+test('the other zones run west to east by UTC offset', () => {
+  const offs = zoneGroups('Asia/Seoul', 'en', '', null).other.map((c) => /\(UTC([+-]\d+)(?::(\d+))?\)/.exec(c.label)).map((m) => (m ? Number(m[1]) * 60 + Math.sign(Number(m[1]) || 1) * Number(m[2] ?? 0) : 0))
+  expect(offs).toEqual([...offs].sort((a, b) => a - b))
+})
+
+test('inside a sentence that brackets the zone, the label has no second bracket ("팀 시간대(서울, UTC+9)")', () => {
+  expect(zoneLabelInline('Asia/Seoul', 'ko', at)).toBe('서울, UTC+9')
+  expect(zoneLabelInline('Europe/Paris', 'ko', at)).toBe('중부유럽 시간 · Paris, UTC+1')
+  expect(zoneLabelInline('UTC', 'en', at)).toBe('UTC')
 })

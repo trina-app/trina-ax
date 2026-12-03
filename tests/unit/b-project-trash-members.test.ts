@@ -110,8 +110,9 @@ describe('its creator restores it', () => {
       expect(await row(u)).toBeUndefined()
       expect((await errOf(h.api(u).call(API.restoreTrash, { params: { id: trashId } }))).status).toBe(404)
     }
-    // deleting it for good stays the owner's and admins'
-    expect((await errOf(h.api('alice').call(API.purgeTrash, { params: { id: trashId } }))).status).toBe(403)
+    // deleting it for good stays the owner's and admins' (the route takes members since QA audit 12-02 #62, for their own
+    // personal items only: a project's folder answers them 404)
+    expect((await errOf(h.api('alice').call(API.purgeTrash, { params: { id: trashId } }))).status).toBe(404)
     expect((await errOf(h.api('alice').call(API.deleteProject, { params: { id: p.id } }))).status).toBe(404)
     await h.api('alice').call(API.restoreTrash, { params: { id: trashId } })
     const now = await h.api('bob').call(API.getProject, { params: { id: p.id } })

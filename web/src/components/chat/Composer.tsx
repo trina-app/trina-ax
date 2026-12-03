@@ -53,7 +53,7 @@ import { useLocale, useT } from '../../i18n'
 import { useMe } from '../../store/session'
 import { ComposerFileList, SharedUploadLine, useComposerFiles, useFileDrop } from './ComposerFiles'
 import { useDropTarget } from '../FileDropZone'
-import { EFFORT_KEY, ENGINE_LABEL, EffortRow, EngineOptions, onlyModels, showsEnginePicker, type EnginePick } from './EngineMenu'
+import { EFFORT_KEY, EffortRow, engineModelLabel, EngineOptions, onlyModels, showsEnginePicker, type EnginePick } from './EngineMenu'
 import { useEngines } from '../../store/engines'
 import { useMediaQuery } from '../ui'
 import { useSaysConnection } from '../LoadError'
@@ -406,7 +406,7 @@ export default function Composer({
   const pickModel = pick && ((p: EnginePick) => pick({ ...p, ...(engine.effort !== undefined ? { effort: engine.effort } : {}) }))
   const pickEffort = pick && ((e: Effort) => pick({ engine: engine.engine, model: engine.model, effort: e }))
   const effortWord = effortOn && effortNow !== 'normal' ? t(EFFORT_KEY[effortNow]) : null
-  const engineLabel = (engine.engine ? ENGINE_LABEL[engine.engine] + (shownModel ? ` · ${shownModel}` : '') : t('composer.defaultEngine')) + (effortWord ? ` · ${effortWord}` : '')
+  const engineLabel = (engine.engine ? engineModelLabel(engine.engine, shownModel) : t('composer.defaultEngine')) + (effortWord ? ` · ${effortWord}` : '')
   // the text on top and one row under it inside the box (ComposerToolbar: + and the box's choices on the left, the
   // engine, the mic and send on the right), as in the AI apps' boxes (QA TC-1400): every computer, and a phone whenever the box has more
   // than + and send (Home's card, the engine picker, a team project's who-sees chip). A phone's plain chat box keeps

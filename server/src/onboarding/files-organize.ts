@@ -247,7 +247,8 @@ function applyMoves(ctx: AppContext, who: OrganizeCaller, moves: readonly { from
         try { svc.mkdir(who.id, dir) } catch (e) { if ((e as { code?: string })?.code !== 'conflict' && !/exist/i.test(String((e as Error)?.message))) throw e }
         made.add(folder.toLowerCase())
       }
-      const r = svc.move(who.id, from, `${dir}/${baseOf(from)}`, 'rename', { tool: 'onboarding-organize' })
+      // the plan the person accepted on its card is their yes, also where it lets more people read (QA audit 12-02 #65)
+      const r = svc.move(who.id, from, `${dir}/${baseOf(from)}`, 'rename', { tool: 'onboarding-organize', confirm: true })
       moved.push({ from, to: r.entry.path })
       const segs = from.split('/')
       for (let i = segs.length - 1; i >= 2; i--) left.add(segs.slice(0, i).join('/'))

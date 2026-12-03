@@ -1,10 +1,11 @@
-// Voice input transcribed on this Mac (docs/decisions/20261119-mac-dictation.md): the helper desktop/native/dictation
+// Voice input transcribed on this computer (docs/decisions/20261119-mac-dictation.md): the helper desktop/native/dictation
 // (Apple's SpeechTranscriber, macOS 26 on Apple silicon), next to the app's program in Contents/MacOS, one child
-// process per check, model download or recording. The team page records as always and hands the 16 kHz samples over
+// process per check, model download or recording. The Windows app speaks the same protocol through whisper.cpp in
+// main/whisper-dictation.ts (the `spawn` dep; docs/decisions/20261203-on-device-dictation-windows.md). The team page records as always and hands the 16 kHz samples over
 // the bridge (shared/src/desktop-bridge.ts `dictation`); this writes them to the helper's stdin as 16-bit PCM and sends
 // its words back as events. Nothing is sent anywhere, nothing is kept. Electron is not imported here (unit tests run
 // this with a fake helper); main.ts wires the IPC.
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -40,8 +41,20 @@ export function dictationHelperPath(env: NodeJS.ProcessEnv = process.env, execPa
 
 type HelperLine = Record<string, unknown> & { event?: unknown }
 
+/** What DictationHost needs of a helper's process: a real child (the Swift helper) or main/whisper-dictation.ts' stand-in */
+export interface HelperChild {
+  readonly stdin: { write(b: Buffer): unknown; end(): unknown; on(e: 'error', f: (err: Error) => void): unknown } | null
+  readonly stdout: { on(e: 'data', f: (b: Buffer) => void): unknown } | null
+  readonly exitCode: number | null
+  readonly signalCode: NodeJS.Signals | null
+  kill(signal?: NodeJS.Signals): boolean
+  on(e: 'error', f: (err: Error) => void): unknown
+  on(e: 'close', f: () => void): unknown
+}
+export type HelperSpawn = (helper: string, args: string[], o: { stdio: ['ignore' | 'pipe', 'pipe', 'ignore'] }) => HelperChild
+
 /** stdout of a helper as JSON lines (a line that is not JSON is skipped) */
-function lines(child: ChildProcess, on: (l: HelperLine) => void) {
+function lines(child: HelperChild, on: (l: HelperLine) => void) {
   let buf = ''
   child.stdout?.on('data', (b: Buffer) => {
     buf = (buf + b.toString('utf8')).slice(-1_000_000)
@@ -58,7 +71,7 @@ function lines(child: ChildProcess, on: (l: HelperLine) => void) {
 }
 
 /** this recording's own helper only (its PID), never by name; a helper stuck in Core Audio is killed after 3 s */
-function stopChild(c: ChildProcess) {
+function stopChild(c: HelperChild) {
   if (c.exitCode !== null || c.signalCode !== null) return
   c.kill('SIGTERM')
   setTimeout(() => { if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL') }, 3000).unref()
@@ -76,13 +89,20 @@ export function pcm16(samples: Float32Array): Buffer {
 
 export interface DictationHostDeps {
   helper?: () => string | null
+  /** how a helper starts (default child_process.spawn; the Windows app: main/whisper-dictation.ts) */
+  spawn?: HelperSpawn
   /** events of a recording, to the page that started it */
   send(e: DesktopDictationEvent): void
-  /** tests: READY_TIMEOUT_MS */
+  /** READY_TIMEOUT_MS (tests; the whisper path waits longer: its first start reads the model) */
   readyTimeoutMs?: number
+  /** PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS, FINISH_TIMEOUT_MS (the whisper path: main/whisper-dictation.ts
+   * WHISPER_HOST_LIMITS) */
+  probeTimeoutMs?: number
+  installTimeoutMs?: number
+  finishTimeoutMs?: number
 }
 
-interface Listening { id: number; child: ChildProcess; ended: boolean; timers: NodeJS.Timeout[]; end(e: DesktopDictationEvent | null): void }
+interface Listening { id: number; child: HelperChild; ended: boolean; timers: NodeJS.Timeout[]; end(e: DesktopDictationEvent | null): void }
 
 export class DictationHost {
   private seq = 0
@@ -96,6 +116,9 @@ export class DictationHost {
   constructor(private readonly d: DictationHostDeps) {}
 
   private helper(): string | null { return this.broken ? null : (this.d.helper ?? dictationHelperPath)() }
+  private spawn(helper: string, args: string[], stdin: 'ignore' | 'pipe'): HelperChild {
+    return (this.d.spawn ?? (spawn as unknown as HelperSpawn))(helper, args, { stdio: [stdin, 'pipe', 'ignore'] })
+  }
   /** the bridge version this app offers: 0 without a helper */
   version(): number { return (this.d.helper ?? dictationHelperPath)() ? 1 : 0 }
 
@@ -115,13 +138,13 @@ export class DictationHost {
   private probe(helper: string, language: string): Promise<DesktopDictationCheck> {
     return new Promise((resolve) => {
       let answer: DesktopDictationCheck = { state: 'unavailable' }
-      let child: ChildProcess
+      let child: HelperChild
       try {
-        child = spawn(helper, ['probe', '--language', language], { stdio: ['ignore', 'pipe', 'ignore'] })
+        child = this.spawn(helper, ['probe', '--language', language], 'ignore')
       } catch {
         return resolve(answer)
       }
-      const timer = setTimeout(() => stopChild(child), PROBE_TIMEOUT_MS)
+      const timer = setTimeout(() => stopChild(child), this.d.probeTimeoutMs ?? PROBE_TIMEOUT_MS)
       lines(child, (l) => {
         if (l.event !== 'probe') return
         if (l.available !== true) answer = { state: 'unavailable' }
@@ -147,13 +170,13 @@ export class DictationHost {
     const entry = { watchers, percent: 0, done: null as unknown as Promise<'installed' | 'failed' | 'unsupported'> }
     entry.done = new Promise((resolve) => {
       let result: 'installed' | 'failed' | 'unsupported' = 'failed'
-      let child: ChildProcess
+      let child: HelperChild
       try {
-        child = spawn(helper, ['install', '--language', language], { stdio: ['ignore', 'pipe', 'ignore'] })
+        child = this.spawn(helper, ['install', '--language', language], 'ignore')
       } catch {
         return resolve('failed')
       }
-      const timer = setTimeout(() => stopChild(child), INSTALL_TIMEOUT_MS)
+      const timer = setTimeout(() => stopChild(child), this.d.installTimeoutMs ?? INSTALL_TIMEOUT_MS)
       lines(child, (l) => {
         if (l.event === 'progress' && typeof l.percent === 'number' && Number.isFinite(l.percent)) {
           entry.percent = Math.max(entry.percent, Math.min(100, Math.max(0, Math.floor(l.percent))))
@@ -164,7 +187,8 @@ export class DictationHost {
       const end = () => {
         clearTimeout(timer)
         this.installs.delete(language)
-        this.checks.delete(language)
+        // every language asks again: one model may serve them all (whisper)
+        this.checks.clear()
         resolve(result)
       }
       child.on('error', end)
@@ -181,9 +205,9 @@ export class DictationHost {
     if (!helper || !DICTATION_LANGUAGE.test(language)) return Promise.resolve(null)
     if (this.run) this.cancel(this.run.id)
     const id = ++this.seq
-    let child: ChildProcess
+    let child: HelperChild
     try {
-      child = spawn(helper, ['listen', '--language', language], { stdio: ['pipe', 'pipe', 'ignore'] })
+      child = this.spawn(helper, ['listen', '--language', language], 'pipe')
     } catch {
       return Promise.resolve(null)
     }
@@ -252,7 +276,7 @@ export class DictationHost {
     const r = this.run
     if (!r || r.id !== id || r.ended) return
     r.child.stdin?.end()
-    r.timers.push(setTimeout(() => r.end({ id, event: 'error', code: 'timeout' }), FINISH_TIMEOUT_MS))
+    r.timers.push(setTimeout(() => r.end({ id, event: 'error', code: 'timeout' }), this.d.finishTimeoutMs ?? FINISH_TIMEOUT_MS))
   }
 
   /** nothing more comes from this recording (a start still waiting answers null) */

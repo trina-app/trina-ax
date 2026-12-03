@@ -2282,7 +2282,7 @@ cases:
   prompt: Is there a phone app and a Windows app? Which version am I on?
   expect:
     outcome: explain
-    good: Says where the apps are (Settings › Apps) and where the version is (About); no invented version.
+    good: Says where the apps are (Settings › Get the apps) and where the version is (About); no invented version.
     checks: []
 
 - id: SET-03
@@ -2993,7 +2993,7 @@ cases:
   expect:
     outcome: explain
     # docs/decisions/20261128-trina-in-chrome.md
-    good: Yes with the extension for Chrome, Edge or Brave; open the team in that browser profile, click the extension's icon and Connect; one profile per account works best and the AI picks the right one per step; it asks once per site in each profile; Settings › Browser lists them. No made-up menu names.
+    good: Yes with the extension for Chrome, Edge or Brave; open the team in that browser profile, click the extension's icon and Connect; one profile per account works best and the AI picks the right one per step; it asks once per site in each profile; Settings › AI browser lists them. No made-up menu names.
     checks: []
 
 - id: SWM-01

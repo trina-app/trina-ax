@@ -162,7 +162,7 @@ describe('moves, renames and copies in the history', () => {
   test('moved out of a personal folder: others do not see what happened in there, nor its path', async () => {
     const own = 'users/alice/draft.md'
     expect((await save('alice', own, 'draft', null)).status).toBe(200)
-    const r = await A.json('/api/files/move', { ...jsonBody({ from: own, to: 'shared/moves/draft.md' }), as: 'alice' })
+    const r = await A.json('/api/files/move', { ...jsonBody({ from: own, to: 'shared/moves/draft.md', confirm: true }), as: 'alice' })
     expect(r.status).toBe(200)
     const hb = await history('bob', 'shared/moves/draft.md')
     expect(hb.events.map((e: any) => [e.kind, e.from])).toEqual([['moved', null]])
@@ -186,7 +186,7 @@ describe('a file moved out of a restricted team folder, then the folder renamed 
     fs.writeFileSync(path.join(A.team, 'shared/sec-fin/keep.md'), 'keep')
     expect((await save('bob', inside, 'b1', null)).status).toBe(200)
     expect((await save('bob', inside, 'b2', 'b1')).status).toBe(200)
-    expect((await A.json('/api/files/move', { ...jsonBody({ from: inside, to: out }), as: 'bob' })).status).toBe(200)
+    expect((await A.json('/api/files/move', { ...jsonBody({ from: inside, to: out, confirm: true }), as: 'bob' })).status).toBe(200)
   })
 
   test('while the folder is in place: a non-member sees only the move, with no old path', async () => {

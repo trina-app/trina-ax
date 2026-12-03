@@ -17,7 +17,7 @@
 import { HomeCardsShowAgain, MySetupShowAgain } from '../components/onboarding/CardHide'
 import clsx from 'clsx'
 import { rowName } from '../components/list/List'
-import { Brain, KeyRound, Laptop, Loader2, LogOut, MessageSquareWarning, Monitor, Pencil, Plus, Send, ShieldAlert, Smartphone, Tablet, Trash2 } from 'lucide-react'
+import { Brain, KeyRound, Laptop, Loader2, LogOut, MessageSquareWarning, Monitor, Pencil, Plus, Send, ShieldAlert, Smartphone, Tablet, Trash2, X } from 'lucide-react'
 import { lazy, useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { type Effort, type EngineId, type Memory, type Session, type TextSize, type Theme } from '@mycel/shared/api'
@@ -37,7 +37,7 @@ import { useFreeRoam } from '../store/demo'
 import { isGuestMe, meGuest } from '../lib/guests'
 import { peekCached, rememberCached } from '../store/listCache'
 import { useEngines } from '../store/engines'
-import { EFFORTS, EFFORT_KEY, ENGINE_LABEL } from '../components/chat/EngineMenu'
+import { EFFORTS, EFFORT_KEY, ENGINE_LABEL, engineModelLabel } from '../components/chat/EngineMenu'
 import { PhoneChoiceRow } from '../components/phone/PhoneChoice'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { toast } from '../store/ui'
@@ -80,6 +80,17 @@ import MyUsage from '../components/settings/MyUsage'
 
 /** Connectors and the pages under it (a connector's), loaded when the section opens */
 const ConnectorsSettings = lazy(() => import('./Connectors').then((m) => ({ default: m.ConnectorsSettings })))
+
+/** Settings › Security's "your password was reset" notice (audit 12-02 #80): 7 days, unless closed in this browser */
+export const RESET_NOTICE_DAYS = 7
+const RESET_CLOSED_KEY = 'mycel.resetNoticeClosed'
+export const resetNoticeFresh = (at: string, now = Date.now()): boolean => now - Date.parse(at) < RESET_NOTICE_DAYS * 24 * 3600_000
+export function resetNoticeClosed(at: string): boolean {
+  try { return localStorage.getItem(RESET_CLOSED_KEY) === at } catch { return false }
+}
+function closeResetNotice(at: string) {
+  try { localStorage.setItem(RESET_CLOSED_KEY, at) } catch { /* storage blocked: closed for this visit only */ }
+}
 
 /** What a phone's 트리나에게 허용한 것 holds besides its own list: the Browser and Dev environment sites sections, each
  * while the dialog shows it (SettingsDialog.tsx PHONE_FOLDED). */
@@ -618,7 +629,7 @@ function MyEngine() {
       toast({ level: 'error', text: errorText(err, locale, t('error.network')) })
     }
   }
-  const teamLabel = ENGINE_LABEL[defaultEngine] + (defaultModel ? ` · ${models[defaultEngine]?.find((x) => x.id === defaultModel)?.label ?? defaultModel}` : '')
+  const teamLabel = engineModelLabel(defaultEngine, defaultModel ? models[defaultEngine]?.find((x) => x.id === defaultModel)?.label ?? defaultModel : null)
   const phone = useMediaQuery('(max-width: 767.98px)')
   if (phone && loaded)
     return (
@@ -741,10 +752,16 @@ function Security({ all = false }: { all?: boolean }) {
   const signOutOthers = () => askThenSignOut(t('settings.devicesSignOutOthersConfirm', { n: others.length }), others)
   /** "Last used …", and how many sign-ins the row stands for when more than one */
   const groupMeta = (g: DeviceGroup) => t('settings.lastSeen', { date: formatDateTime(g.lastSeenAt, locale) }) + (g.sessions.length > 1 ? ` · ${t('settings.deviceSignIns', { n: g.sessions.length })}` : '')
-  const resetLine = reset && (
+  // (audit 12-02 #80: it stayed for weeks with no way to close it) shown for 7 days, and closed for good with ×
+  // (the reset time closed here; a newer reset while this stays open shows again)
+  const [closedAt, setClosedAt] = useState<string | null>(null)
+  const resetLine = reset && closedAt !== reset.at && !resetNoticeClosed(reset.at) && resetNoticeFresh(reset.at) && (
     <p className="mb-6 flex items-start gap-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="last-reset">
       <ShieldAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-      <span>{reset.by ? t('settings.lastReset', { name: reset.by.name, date: formatDateTime(reset.at, locale) }) : t('settings.lastResetRecovery', { date: formatDateTime(reset.at, locale) })}</span>
+      <span className="min-w-0 flex-1">{reset.by ? t('settings.lastReset', { name: reset.by.name, date: formatDateTime(reset.at, locale) }) : t('settings.lastResetRecovery', { date: formatDateTime(reset.at, locale) })}</span>
+      <IconButton compact label={t('common.close')} className="-my-1 -mr-2 shrink-0 text-warn" onClick={() => { closeResetNotice(reset.at); setClosedAt(reset.at) }} data-testid="last-reset-close">
+        <X size={14} aria-hidden />
+      </IconButton>
     </p>
   )
   const loading = (
@@ -794,7 +811,7 @@ function Security({ all = false }: { all?: boolean }) {
           </PhoneListGroup>
           {/* Sign in with Google: shown where it can work, or while one is connected */}
           <GoogleAccount phone />
-          {/* an owner's or admin's authenticator and recovery codes */}
+          {/* the authenticator and recovery codes, or "Set up" for an owner or admin who has none */}
           <TwoStepSignIn phone />
           <PhoneListGroup title={t('settings.devices')} labelId="security-devices-title" footer={t('settings.devicesHint')} testId="security-devices">
             {current.map((s) => deviceRow(own(s)))}
@@ -817,7 +834,7 @@ function Security({ all = false }: { all?: boolean }) {
         </Section>
       )}
       {!all && <GoogleAccount phone={false} frame={(row) => <Section title={t('settings.google.title')} desc={t('settings.google.desc')}>{row}</Section>} />}
-      {!all && <TwoStepSignIn phone={false} frame={(rows) => <Section title={t('settings.twoStep.title')} desc={t('settings.twoStep.desc')}>{rows}</Section>} />}
+      {!all && <TwoStepSignIn phone={false} frame={(rows, desc) => <Section title={t('settings.twoStep.title')} desc={desc}>{rows}</Section>} />}
       <Section title={t('settings.devices')} desc={t('settings.devicesHint')}>
         {loading}
         {/* this device first, then the others with the same name as one row each, newest first (QA 12-03 #46) */}
