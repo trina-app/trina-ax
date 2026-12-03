@@ -27,7 +27,7 @@
  *                              Electron loader sets --password-store=basic, Electron's fixed-key fallback, which "Apps on
  *                              your computer" refuses to seal settings with)
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
@@ -47,7 +47,7 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
 import { windowsAppUserModelId } from '../common/app-id'
-import { macShareExtensionPath, macShareGroupDir, ShareInbox, shareLinkId } from '../common/share-in'
+import { macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
@@ -204,17 +204,51 @@ if (primary && process.platform === 'darwin' && !process.mas) {
 // Only an app that carries the extension (the dmg) looks at the App Group: another build (the unsigned dmg, a
 // development run) would make macOS ask about another app's data.
 const testShareGroup = !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SHARE_GROUP : undefined
+// Windows: Explorer's Send to › <app> (common/share-in.ts sendToPaths; docs/decisions/20261203-send-to-windows.md): the
+// app keeps a shortcut in the person's SendTo folder (sendToFolder) and takes the files a start after its marker names,
+// into the same inbox and the same sheet. Not the Microsoft Store build. The installed app writes the person's SendTo
+// folder; a copy with its own data folder does not, and a development run only into MYCEL_DESKTOP_TEST_SEND_TO_DIR.
+const sendToFolder = process.platform !== 'win32' || storeBuild(process) ? null
+  : !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SEND_TO_DIR || null
+  : process.env.MYCEL_DESKTOP_USER_DATA ? null : join(app.getPath('appData'), 'Microsoft', 'Windows', 'SendTo')
+const sendToWanted = process.platform === 'win32' && !storeBuild(process) && (app.isPackaged || !!process.env.MYCEL_DESKTOP_TEST_SEND_TO_DIR)
 const shareInbox = primary && process.platform === 'darwin' && !process.mas && (testShareGroup || (app.isPackaged && existsSync(macShareExtensionPath(process.execPath))))
   ? new ShareInbox({ groupDir: testShareGroup || macShareGroupDir(homedir()), dataDir: join(app.getPath('userData'), 'share-in') })
+  : primary && sendToWanted ? new ShareInbox({ groupDir: null, dataDir: join(app.getPath('userData'), 'share-in') })
   : null
 const shareInboxReady = shareInbox?.start() ?? Promise.resolve()
 /** the first window was made (whenReady): a later share with no window opens one */
 let windowStarted = false
+/** Send to's files from this app's own start (Windows), taken once the window is up */
+let launchSendTo: string[] | null = sendToWanted ? sendToPaths(process.argv) : null
+async function receiveSendTo(paths: string[]) {
+  await shareInboxReady
+  const ok = await shareInbox!.receiveFiles(paths)
+  handoffLog(`send-to: ${ok ? 'a share came in' : 'nothing to take'}`)
+  if (ok) showShare()
+}
+/** the Send to shortcut points at this program (written again when it is missing or points elsewhere) */
+function keepSendToShortcut() {
+  if (!sendToFolder) return
+  const lnk = join(sendToFolder, `${PRODUCT.displayName}.lnk`)
+  try {
+    const cur = shell.readShortcutLink(lnk)
+    if (cur.target.toLowerCase() === process.execPath.toLowerCase() && cur.args === SEND_TO_MARKER) return
+  } catch { /* none yet */ }
+  try {
+    mkdirSync(sendToFolder, { recursive: true })
+    const ok = shell.writeShortcutLink(lnk, 'replace', { target: process.execPath, args: SEND_TO_MARKER, description: PRODUCT.displayName, icon: process.execPath, iconIndex: 0 })
+      || shell.writeShortcutLink(lnk, 'create', { target: process.execPath, args: SEND_TO_MARKER, description: PRODUCT.displayName, icon: process.execPath, iconIndex: 0 })
+    handoffLog(`send-to shortcut: ${ok ? 'written' : 'failed'}`)
+  } catch { handoffLog('send-to shortcut: failed') }
+}
 async function receiveShare(id: string) {
   await shareInboxReady
   const ok = await shareInbox!.receive(id)
   handoffLog(`share-in: ${ok ? 'a share came in' : 'nothing to take'}`)
-  if (!ok) return
+  if (ok) showShare()
+}
+function showShare() {
   // no window: the team page takes it when it is up (still starting), or a window opens for it (the window was closed
   // and the app kept running, as the Dock's click does)
   if (!win || win.win.isDestroyed()) {
@@ -740,7 +774,7 @@ function registerIpc() {
   // the team page draws the address and "Switch team" under its sign-in card: no strip above it there
   ipcMain.on('bridge:host-line', (e, drawn: unknown) => fromApp(e) && win?.setPageHostLine(drawn === true))
   ipcMain.on('bridge:set-locale', (e, l: unknown) => fromApp(e) && setUiLocale(asUiLocale(l)))
-  // the Mac's share menu (common/share-in.ts): the team page's top frame takes what waits, whole, and says when it is done
+  // the Mac's share menu and Windows' Send to (common/share-in.ts): the team page's top frame takes what waits, whole, and says when it is done
   ipcMain.handle('bridge:share-take', async (e) => {
     if (!fromApp(e) || !shareInbox) return null
     await shareInboxReady
@@ -1046,6 +1080,10 @@ if (primary) {
     await createWindow()
     // Windows and Linux: an icon in the notification area keeps the app reachable after its window closes (./tray.ts)
     if (appTray) void appTray.start()
+    // Windows: Send to › <app> (the shortcut, and the files this start was given)
+    keepSendToShortcut()
+    if (launchSendTo?.length) void receiveSendTo(launchSendTo)
+    launchSendTo = null
     updater.start()
     // still the old version after the update was installed twice on quit: one plain line with the download page
     if (updateFailed) void updater.offerDownload(updateFailed)
@@ -1060,6 +1098,9 @@ if (primary) {
       // click on the Dock does on a Mac (a link opens it through onLink below)
       void createWindow()
     }
+    // Windows: Explorer's Send to (a start with the shortcut's marker and the picked files)
+    const sent = sendToWanted && shareInbox ? sendToPaths(argv) : null
+    if (sent) { if (sent.length) void receiveSendTo(sent); return }
     // Windows and Linux: a link opens a second instance with the link as an argument
     const link = linkFromArgv(argv)
     linkLog('second-instance', link)
