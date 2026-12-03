@@ -51,6 +51,11 @@ describe('rules on this computer, per team and person', () => {
     writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm run *'), rule('b', 'x\ny'), rule('c', ''), { id: 'd' }, rule('e', 'ls *', 'relative/path'), rule('f', 'npm run *')] } }))
     expect(host(dir).rules('team', 'u1').map((r) => r.id)).toEqual(['a'])
   })
+  test('a rule of a Windows folder (a drive path) is kept; a share or a drive-relative path is dropped', () => {
+    const dir = userData()
+    writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm test *', 'C:\\Users\\me\\Site'), rule('b', 'npm test *', '\\\\server\\share'), rule('c', 'npm test *', 'C:Site')] } }))
+    expect(host(dir).rules('team', 'u1').map((r) => r.id)).toEqual(['a'])
+  })
   test('remove: only that person\'s rule, kept on disk', () => {
     const dir = userData()
     writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm run *'), rule('b', 'git commit *')], 'team/u2': [rule('c', 'ffmpeg *')] } }))
