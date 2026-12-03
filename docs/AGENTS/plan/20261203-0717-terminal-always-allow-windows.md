@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 07:17
 - Branch: `feat/terminal-always-allow-windows`
-- Status: in progress
+- Status: done
 - Where: desktop (`desktop/src/common/terminal-rules*.ts`, `terminal-guard.ts`, `terminal.ts`, `main/terminal.ts`).
   Why: the Windows desktop app is the person's own computer, like the Mac (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new choice on the Windows terminal's question: Always allow, and runs without a click)
@@ -76,4 +76,15 @@ as they are. Mac and Linux unchanged (all existing tests stay). No migration, no
 
 ## Result
 
-(filled in at the end)
+Built as planned. `desktop/src/common/terminal-rules-ps.ts` (reader, 5.1 alias table, read-only cmdlets with their
+full parameter lists, Windows paths), `decide()` dispatches to it on win32; the POSIX helpers it reuses are exported
+unchanged (the git read check moved into `gitReadOk`, same behaviour). Differences from the plan:
+- the differential test also records what a program really receives (an argument printer in the command's place, for
+  lines PowerShell itself reads as one constant command) and what each command name resolves to. It showed that 5.1
+  splits `-x.y` into two words, drops `''`, and reads `--name` as a string: the reader refuses the first two and
+  follows the third;
+- `~` in a word going to a program (git's `HEAD~1`) is outside only when something by that name exists (an 8.3 name);
+  for a cmdlet any `~` is outside. A last `...` part going to a program is a package pattern (`go test ./...`);
+- `decide()` also ran on the QA PC (node, in the work folder) on a real NTFS folder: junctions, 8.3 names, case,
+  streams and git reads gave the expected answers (25 of 25). The work folder was removed afterwards.
+Corpus: 453 lines, 308 read by the reader, all of them one plain constant command to PowerShell 5.1.26100.
