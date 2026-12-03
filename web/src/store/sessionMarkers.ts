@@ -126,7 +126,8 @@ function recheck() {
     if (!c) seen(id, 'unlisted')
     else if (c.unseen) seen(id, stateOf(c))
     // a card waiting on me, on screen now: seen (Chat.askSeen), so 트리나's mark stops counting it (QA 12-04 #76)
-    else if (c.waiting && !c.askSeen) seen(id, `${stateOf(c)}|ask`)
+    // (keyed by the cards open now: a new card in the same running answer changes no updatedAt but is news to mark)
+    else if (c.waiting && !c.askSeen) seen(id, `${stateOf(c)}|ask|${Object.values(useChats.getState().requests).filter((r) => r.chatId === id).map((r) => r.request.requestId).sort().join(',')}`)
   }
 }
 
@@ -364,7 +365,7 @@ export function startSessionMarkers() {
   setVisible(computeVisible())
   // the list changed (a chat.updated, a reload, a resync after a server restart): the chat on screen may have an unseen
   // answer now
-  offs.push(useChats.subscribe((now, before) => { if (now.chats !== before.chats) recheck() }))
+  offs.push(useChats.subscribe((now, before) => { if (now.chats !== before.chats || now.requests !== before.requests) recheck() }))
   recheck()
   const onOpen = app?.onOpen?.((path) => {
     const chat = /^\/c\/([0-9a-f-]{36})$/.exec(String(path))

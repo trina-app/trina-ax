@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
-import { addToClaudeDesktop, claudeCodeConfig, type InstallDeps, codexConfig, codexEntry, hostManifest, install, parseOnly, removeFromClaudeDesktop, setupApps, uninstall } from '../../chrome-extension/local/src/install'
+import { addToClaudeDesktop, claudeCodeConfig, type InstallDeps, codexConfig, codexEntry, hostManifest, ourEntry, install, parseOnly, removeFromClaudeDesktop, setupApps, uninstall } from '../../chrome-extension/local/src/install'
 import { fakeMcpApps } from '../lib/fake-mcp-apps'
 import { pathsFor, pathsOfProgram } from '../../chrome-extension/local/src/paths'
 import { installScript } from '../../chrome-extension/local/build'
@@ -259,5 +259,16 @@ describe('re-audit 12-04: only our own "trina-chrome" entry in Claude Code and C
     fs.writeFileSync(f, `[mcp_servers.trina-chrome]\nurl = "https://x"\n`)
     expect(codexEntry(f)).toBe('unknown')
     expect(codexEntry(path.join(home, 'none.toml'))).toBeNull()
+    // a list over several lines: not read half
+    fs.writeFileSync(f, `[mcp_servers.trina-chrome]\ncommand = "/x/trina-chrome"\nargs = [\n  "mcp",\n]\n`)
+    expect(codexEntry(f)).toBe('unknown')
+  })
+
+  test('our program from an earlier install elsewhere (a package folder) is still ours', () => {
+    const paths = { program: '/home/a/.trina-chrome/bin/trina-chrome', base: '/home/a/.trina-chrome' }
+    expect(ourEntry({ command: '/usr/lib/trina-chrome/trina-chrome', args: ['mcp'] }, paths, 'linux')).toBe(true)
+    expect(ourEntry({ command: '/usr/lib/trina-chrome/trina-chrome', args: ['serve'] }, paths, 'linux')).toBe(false)
+    expect(ourEntry({ command: '/opt/other/server', args: ['mcp'] }, paths, 'linux')).toBe(false)
+    expect(ourEntry('unknown', paths, 'linux')).toBe(false)
   })
 })

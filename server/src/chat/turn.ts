@@ -310,8 +310,10 @@ export function sharedNote(L: Locale, service: string): string {
 /** openedAt: when the tool call asked (performance.now()), for the engine's tool timeout (ChatRuntime.slotWaitMaxMs) */
 /** `full`: the whole texts of the card's details it carries only the start of (chat/card-fold.ts), by detail index */
 interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null; later?: () => void
-  /** the tool whose call showed the card (its step gets the answer: Step.answer) */
+  /** the tool whose call showed the card, and that call's step as it ran when the card opened (it gets the answer:
+   * Step.answer, written straight onto that step, never through patchToolStep's one patch per call) */
   tool?: string | null
+  stepId?: string | null
   /** when it showed (wall clock): a card shown before the person last had the chat on screen is seen (Chat.askSeen) */
   shownAt?: number }
 /** A card's answer and, with none, why there was none (policy/refusal.ts CardEnd): a refusal then says the real reason. */
@@ -6687,7 +6689,7 @@ export class TurnExec {
     return new Promise((resolve) => {
       // still open after the wait: a card that can wait after the answer is kept (cardLater), any other closes
       const timer = setTimeout(() => (later ? this.keepLater(request.requestId) : this.closeRequest(request.requestId, null, 'timeout')), o.timeoutMs)
-      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer, ...(later ? { later } : {}), tool: TOOL_NOW.getStore() ?? null, shownAt: Date.now() })
+      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer, ...(later ? { later } : {}), ...(() => { const tool = TOOL_NOW.getStore() ?? null; return { tool, stepId: tool ? this.runningStepId(tool) : null } })(), shownAt: Date.now() })
       // a card of a call of the engine: kept until the call's result reaches it (chat/earlier-cards.ts)
       const call = CARDS_NOW.getStore()
       if (call && this.raisedCards) { call.add(request.requestId); this.raisedCards.set(request.requestId, { request, tool: TOOL_NOW.getStore() ?? null, delivered: false, closed: null, answer: undefined }) }
@@ -6800,10 +6802,11 @@ export class TurnExec {
     if (reason !== 'answered') this.cardMissing.set(requestId, reason === 'timeout' ? 'timeout' : 'ended')
     // what was chosen stays in view on the step of the call that asked (QA 12-04 NEW-A-1); the ask_user tool writes its
     // own (several questions at once)
-    else if (r.tool && r.tool !== 'ask_user') {
+    else if (r.tool && r.tool !== 'ask_user' && r.stepId) {
       try {
         const line = cardAnswerLine(r.request, value, this.spec.locale)
-        if (line) this.patchToolStep(r.tool, (st) => ({ answer: (st.answer ? `${st.answer}\n${line}` : line).slice(0, 4000) }))
+        const st = line ? this.steps.find((x) => x.id === r.stepId) : undefined
+        if (line && st) this.updateStep(st.id, { answer: (st.answer ? `${st.answer}\n${line}` : line).slice(0, 4000) })
       } catch (e) { this.rt.log.warn('the answer line of a card failed', { err: e, turn: this.id }) }
     }
     // A card of a turn that holds no slot closed (answered or timed out): its answer reaches the engine only once the

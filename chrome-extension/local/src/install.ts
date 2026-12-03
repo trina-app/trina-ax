@@ -349,6 +349,8 @@ export function codexEntry(file: string, name = CHROME_LOCAL_MCP_NAME): McpEntry
     if (!m) continue
     if (m[1] === 'command') command = tomlString(m[2]!)
     else if (m[1] === 'args') {
+      // a list over several lines is not read: the entry is 'unknown' (never removed, never put back half)
+      if (!/^\[.*\]/.test(m[2]!.trim())) return 'unknown'
       const list = /^\[(.*)\]/.exec(m[2]!.trim())?.[1] ?? ''
       args = (list.match(/"(?:[^"\\]|\\.)*"|'[^']*'/g) ?? []).map((x) => tomlString(x) ?? '').filter(Boolean)
     }
@@ -362,6 +364,10 @@ export function ourEntry(e: McpEntry, paths: Pick<Paths, 'program' | 'base'>, sy
   const p = sys === 'win32' ? path.win32 : path.posix
   if (sameCommand(e.command, paths.program, sys)) return true
   if (!p.isAbsolute(e.command)) return false
+  // our program wherever an earlier install put it (a package's folder, an older own folder): its name and our one
+  // argument
+  const base = p.basename(e.command).toLowerCase()
+  if ((base === 'trina-chrome' || base === 'trina-chrome.exe') && e.args.length === 1 && e.args[0] === 'mcp') return true
   const rel = p.relative(p.resolve(paths.base), p.resolve(e.command))
   return !!rel && !rel.startsWith('..') && !p.isAbsolute(rel)
 }
@@ -419,7 +425,9 @@ export async function setupApps(d: InstallDeps, only?: AiApp[]): Promise<LocalAp
       // the one we removed goes back as it was
       const back = !!prev && entryOf(app, d) === null && run(bin, addArgs(app, prev.command, prev.args))
       out.push({ app, state: 'failed' })
-      d.log(`! Could not add it to ${name}${back ? ' (the earlier setup was put back)' : ''}. Type: ${typeLine(app, program)}`)
+      d.log(before === 'unknown'
+        ? `! Could not add it to ${name}: its settings (${file.file}) could not be read, so a "${CHROME_LOCAL_MCP_NAME}" entry there was left as it is. Check it, then type: ${typeLine(app, program)}`
+        : `! Could not add it to ${name}${back ? ' (the earlier setup was put back)' : ''}. Type: ${typeLine(app, program)}`)
     }
   }
   if (want('claude-desktop')) {

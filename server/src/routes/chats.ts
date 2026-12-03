@@ -622,7 +622,9 @@ export const chatsRoutes: RouteModule = {
       const a = chatOf(rt, c, auth, params.id, 'view', { deleted: true })
       const snap = rt.queueSnapshot(a.row.id)
       const runner = rt.activeTurnUser(a.row.id)
-      return a.shared && runner && runner !== auth.user.id ? { ...snap, turnId: null, messageId: null, position: null } : snap
+      if (!(a.shared && runner && runner !== auth.user.id)) return snap
+      const { held: _held, ...rest } = snap
+      return { ...rest, turnId: null, messageId: null, position: null }
     })
 
     kit.handle(API.updateChat, ({ c, params, body, auth }) => {
