@@ -6841,6 +6841,7 @@ export const ja: Record<MessageKey, string> = {
   "rail.hideList": "リストを隠す",
   "rail.resizeList": "リストの幅を調整",
   "rail.showList": "リストを表示",
+  "rail.aiWaiting": "{ai}があなたの返事を待っています",
   "rail.searchChats": "トークを検索",
   "rail.unreadRooms": "{n, plural, one {未読のトーク#件} other {未読のトーク#件}}",
   "rail.unreadProjects": "{n, plural, one {未読のメンション・メッセージがあるプロジェクト#件} other {未読のメンション・メッセージがあるプロジェクト#件}}",

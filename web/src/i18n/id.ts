@@ -6885,6 +6885,7 @@ export const id: Record<MessageKey, string> = {
   "rail.hideList": "Sembunyikan daftar",
   "rail.resizeList": "Atur lebar daftar",
   "rail.showList": "Tampilkan daftar",
+  "rail.aiWaiting": "{ai} menunggu jawaban Anda",
   "rail.searchChats": "Cari percakapan",
   "rail.unreadRooms": "{n} percakapan belum dibaca",
   "rail.unreadProjects": "{n} proyek dengan sebutan atau pesan belum dibaca",

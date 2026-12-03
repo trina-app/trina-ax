@@ -11,7 +11,7 @@ export type MarkerReason = 'card' | 'someone' | 'error' | 'paused' | 'running' |
 /** `count`: a chat shared with people, its unread messages (the row shows the number, as a group chat's) */
 export interface Marker { kind: MarkerKind; reason: MarkerReason; count?: number }
 
-export type MarkedChat = Pick<Chat, 'runState' | 'waiting' | 'unseen' | 'lastOutcome'> & Partial<Pick<Chat, 'unreadCount' | 'waitsFor'>>
+export type MarkedChat = Pick<Chat, 'runState' | 'waiting' | 'unseen' | 'lastOutcome'> & Partial<Pick<Chat, 'unreadCount' | 'waitsFor' | 'askSeen'>>
 /** How this window sees a chat: `here`, it is on screen and the window is visible; `card`, a card of it is open in this
  * window (a card one desktop window shows alone is in no list). */
 export interface MarkerView { here?: boolean; card?: boolean }
@@ -34,6 +34,11 @@ export function markerOf(c: MarkedChat, v: MarkerView = {}): Marker | null {
 
 /** A chat that needs me: its row shows "?" or a dot (the spinner does not: it works on its own). */
 export const needsMe = (m: Marker | null) => m?.kind === 'ask' || m?.kind === 'new'
+
+/** A card's "?" I already saw (Chat.askSeen: asked before I last had the chat on screen) while nothing runs there: the
+ * row keeps it (the question still waits, as long as it takes), but it is not news any more, so it adds nothing to the
+ * one count n and to 트리나's mark (QA 12-02 #76). A card raised while an answer runs always counts. */
+export const seenAsk = (c: MarkedChat, m: Marker | null) => m?.reason === 'card' && !!c.askSeen && c.runState === 'idle'
 
 /** A room's count for me: its unread messages, and the threads I follow there with replies I have not read (each one
  * thing to read). Thread replies never count otherwise (docs/DECISIONS.md "스레드와 반응"). */
@@ -104,8 +109,9 @@ type CountedRoom = Parameters<typeof roomWantsMe>[0]
  * (docs/decisions/20261120-push-every-message.md: before, five DMs from one person showed 1); a room at 멘션만 (a team
  * room or the everyone room by default) only 1, as Slack counts a channel's mention and not its plain messages: its row
  * shows every unread message once one mentions me, so one "@전체" in a busy everyone room would put hundreds on every
- * member's icon after one push (review of #108, finding 1). `ask`: any of
- * the chats is a "?"; `chats` and `chatAsk`: the AI chats' part of it (the mark on 트리나 in the rail and the phone tabs).
+ * member's icon after one push (review of #108, finding 1). `ask`: any of the chats is a "?" (a card's "?" already
+ * seen, seenAsk, counts nowhere); `chats` and `chatAsk`: the AI chats' part of it (the mark on 트리나 in the rail and the
+ * phone tabs).
  * `unread`: some other room has unread messages n does not count, in a room I did not turn off or hide (roomLightsDot:
  * a plain message in a team room at its default), the app icon's dot while n is 0 (iconBadge). `here`: the chat on
  * screen in a visible window; `cards`: the chats with a card open in this window. `mentions`: my unread thread mentions
@@ -115,7 +121,7 @@ export function attentionCount(chats: readonly CountedChat[], rooms: readonly Co
   let chatsN = 0, chatAsk = false
   for (const c of chats) {
     const m = markerOf(c, { here: c.id === o.here, card: o.cards?.has(c.id) })
-    if (!needsMe(m)) continue
+    if (!needsMe(m) || seenAsk(c, m)) continue
     // a chat shared with people counts its unread messages, as a group chat in a room does (push-every-message)
     chatsN += m!.count ?? 1
     if (m!.kind === 'ask') chatAsk = true

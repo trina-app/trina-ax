@@ -495,13 +495,13 @@ export function chatView(rt: ChatRuntime, viewer: string, r: ChatRow, o: { aud?:
   const hide = o.hide ?? redactorFor(rt.ctx, r.user_id).hide
   if (!isSharedRow(r)) {
     // a chat that stopped being shared after others wrote in it: its marker and last outcome are its creator's answers'
-    const c = rt.store.toChat(r, rt.runState(r.id), rt.waitsForPerson(r.id), { ...(severalAuthors(rt.db, r.id) ? { answersOf: r.user_id } : {}), viewer, ending: rt.endingUnconfirmed(r.id), waitingForPlace: rt.waitsForPlace(r.id) })
+    const c = rt.store.toChat(r, rt.runState(r.id), rt.waitsForPerson(r.id), { ...(severalAuthors(rt.db, r.id) ? { answersOf: r.user_id } : {}), viewer, ending: rt.endingUnconfirmed(r.id), waitingForPlace: rt.waitsForPlace(r.id), askSeen: rt.askSeen(r, viewer) })
     const forked = viewer === r.user_id ? forkedFromOf(rt, viewer, r) : undefined
     const parents = viewer === r.user_id ? forkParentsOf(rt.db, r, viewer) : []
     return { ...c, title: hide(c.title), ...(forked ? { forkedFrom: forked } : {}), ...(parents.length ? { forkParents: parents } : {}) }
   }
   const runner = rt.activeTurnUser(r.id)
-  const c = rt.store.toChat(r, rt.runState(r.id), rt.waitsForPerson(r.id, viewer), { answersOf: r.user_id === viewer ? viewer : null, viewer, ending: rt.endingUnconfirmed(r.id), waitingForPlace: runner === viewer && rt.waitsForPlace(r.id) })
+  const c = rt.store.toChat(r, rt.runState(r.id), rt.waitsForPerson(r.id, viewer), { answersOf: r.user_id === viewer ? viewer : null, viewer, ending: rt.endingUnconfirmed(r.id), waitingForPlace: runner === viewer && rt.waitsForPlace(r.id), askSeen: rt.askSeen(r, viewer) })
   const aud = o.aud ?? new Audiences(rt.db, rt.files)
   const shared = sharedOf(rt, viewer, r, aud)
   // my history section holds a shared chat only while I see it (chat/history-list.ts inHistory; the SQL part is

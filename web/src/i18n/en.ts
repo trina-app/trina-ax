@@ -6887,6 +6887,7 @@ export const en: Record<MessageKey, string> = {
   "rail.hideList": "Hide list",
   "rail.resizeList": "Resize the list",
   "rail.showList": "Show list",
+  "rail.aiWaiting": "{ai} is waiting for your answer",
   "rail.searchChats": "Search conversations",
   "rail.unreadRooms": "{n, plural, one {# conversation with unread messages} other {# conversations with unread messages}}",
   "rail.unreadProjects": "{n, plural, one {# project with unread mentions or messages} other {# projects with unread mentions or messages}}",

@@ -11,6 +11,7 @@ import { waitFor } from '../lib/wait'
 import { answeredNote, answersToSave, answerText, cardAnswerOf, labelsHidden, saveAnswered } from '../../server/src/chat/open-questions'
 import { setAnswerReads } from '../../server/src/chat/shared-answers'
 import { ASK_USER_LATER_NOTE } from '../../server/src/chat/tools'
+import { pushBadge } from '../../server/src/notifications/push-badge'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -62,6 +63,14 @@ describe('ask_user waits as long as it takes', () => {
     const open = await h.api('alice').call(API.listTurnRequests, { params: { id: chat.id } })
     expect(open.items.map((x) => [x.turnId, x.messageId, x.request.requestId])).toEqual([[r.turnId, r.assistantMessage.id, card.data.request.requestId]])
     expect((await h.api('alice').call(API.getChat, { params: { id: chat.id } })).waiting).toBe(true)
+    // not on her screen since it asked: news on the rail and the icon. Once she had the chat on screen it is seen
+    // (Chat.askSeen): the row keeps its "?", the rail's mark and the icon's number let it go (QA 12-02 #76)
+    const aliceId = (h.ctx.db.query("SELECT id FROM users WHERE username = 'alice'").get() as { id: string }).id
+    expect((await h.api('alice').call(API.getChat, { params: { id: chat.id } })).askSeen).toBeUndefined()
+    const badge = pushBadge(h.ctx, aliceId)!
+    await h.api('alice').call(API.markChatSeen, { params: { id: chat.id } })
+    expect(await h.api('alice').call(API.getChat, { params: { id: chat.id } })).toMatchObject({ waiting: true, askSeen: true })
+    expect(pushBadge(h.ctx, aliceId)).toBe(badge - 1)
     // someone else cannot answer it
     const bobTry = await h.req('bob', `/api/turns/${r.turnId}/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'ask_user', requestId: card.data.request.requestId, answer: 'red' }) })
     expect(bobTry.status).toBe(404)

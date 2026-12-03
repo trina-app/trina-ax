@@ -6812,6 +6812,7 @@ export const zh: Record<MessageKey, string> = {
   "rail.hideList": "隐藏列表",
   "rail.resizeList": "调整列表宽度",
   "rail.showList": "显示列表",
+  "rail.aiWaiting": "{ai}在等你的回答",
   "rail.searchChats": "搜索聊天",
   "rail.unreadRooms": "{n, plural, one {#个有未读消息的聊天} other {#个有未读消息的聊天}}",
   "rail.unreadProjects": "{n, plural, one {#个有未读提及或消息的项目} other {#个有未读提及或消息的项目}}",

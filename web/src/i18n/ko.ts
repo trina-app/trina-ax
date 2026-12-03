@@ -6886,6 +6886,7 @@ export const ko = {
   "rail.hideList": "목록 숨기기",
   "rail.resizeList": "목록 너비 조절",
   "rail.showList": "목록 보기",
+  "rail.aiWaiting": "{ai}가 답을 기다려요",
   "rail.searchChats": "대화 검색",
   "rail.unreadRooms": "안 읽은 대화 {n}개",
   "rail.unreadProjects": "안 읽은 멘션·메시지가 있는 프로젝트 {n}개",
