@@ -13,6 +13,9 @@ export const Schedule = z.object({
   id: z.string(),
   title: z.string(),
   prompt: z.string(),
+  /** what each run does in one line for the person, in their app language (written by the AI with the task; QA 12-04
+   * NEW-A-5). Absent: older tasks and an instruction edited by hand: the app shows the instruction */
+  summary: z.string().optional(),
   /** interval: every `everyMinutes` from `date` + `time`; cron: `cron` (five fields, the team's time zone; `L` = the
    * last day of the month). Older servers send only the first five */
   repeat: z.enum(['once', 'daily', 'weekdays', 'weekly', 'monthly', 'interval', 'cron']),

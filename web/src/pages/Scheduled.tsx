@@ -195,7 +195,8 @@ function ScheduleCard({ s, tz }: { s: Schedule; tz: string }) {
         <span className="min-w-0 truncate text-row font-medium">{scheduleName(s, t)}</span>
         {waiting && <ShieldAlert size={14} className="shrink-0 text-warn" aria-hidden />}
       </span>
-      <span className="mt-1 line-clamp-2 text-label leading-5 text-muted">{s.templateId ? schedulePreview(s, place) : <WithRoomNames text={s.prompt} />}</span>
+      {/* what it does for the person, in their app language (Schedule.summary, QA 12-04 NEW-A-5); an older task: its instruction */}
+      <span className="mt-1 line-clamp-2 text-label leading-5 text-muted" data-testid="schedule-card-text">{s.templateId ? schedulePreview(s, place) : s.summary ? s.summary : <WithRoomNames text={s.prompt} />}</span>
       <span className={clsx('mt-1.5 block truncate text-xs', waiting ? 'text-warn' : 'text-faint')}>{cardLine(s, t, locale, { team: tz, viewer: browserTimeZone() })}</span>
       {/* where its runs may save without asking, like a template's folders; a lapsed one asks to be checked again */}
       {s.saveFolder && (
@@ -484,6 +485,7 @@ export function ScheduleView({ s, tz, project, onToggle, onRunNow, running, onRe
       <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
         <div className="min-w-0 flex-[1_1_18rem]">
           <h1 className="text-display font-semibold tracking-tight break-words">{name}</h1>
+          {!s.templateId && s.summary && <p className="mt-1 text-sm text-muted break-words" data-testid="schedule-summary">{s.summary}</p>}
           {(status || badOutcome) && (
             <p className={clsx('mt-1.5 text-sm', waiting ? 'text-warn' : 'text-muted')} data-testid="schedule-status">
               {status}
