@@ -7,3 +7,7 @@
   it up can turn it on there with **Set up**. The owner can reset someone's two-step sign-in in Admin › Members (a lost
   phone).
 - The sign-in page shows the team's address under its title in a browser too.
+- Settings: the tab "Browser" is now **AI browser** and "Apps" is **Get the apps**.
+- Admin › Usage says "+ some unpriced" instead of "+?"; the team time-zone list names every zone in your language
+  without old duplicate names; the phone admin menu uses the same page names as on a computer; the model button reads
+  "Claude Sonnet" instead of "Claude · Claude Sonnet"; Team settings shows its sections at once while it loads.
