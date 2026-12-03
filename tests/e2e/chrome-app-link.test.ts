@@ -117,11 +117,8 @@ test('both profiles link with no click, named from Local State', async () => {
   // each profile's extension went online on its own link
   await until(async () => (await h.api('alice').call(API.chromeLinks, {})).links.filter((l) => l.online).length === 2, 'both online')
   // the pair pages close themselves and the nonce is out of the address
-  const cdp = await chromium.connectOverCDP(`http://127.0.0.1:${fs.readFileSync(path.join(ud, 'DevToolsActivePort'), 'utf8').split('\n')[0]}`)
-  try {
-    await until(() => cdp.contexts().flatMap((c) => c.pages()).every((p) => !p.url().includes('nonce=')), 'no page with a nonce')
-    await until(() => !cdp.contexts().flatMap((c) => c.pages()).some((p) => p.url().startsWith(`chrome-extension://${DEV}/pair.html`)), 'the pair pages closed', 10_000)
-  } finally {
-    await cdp.close().catch(() => {})
-  }
+  // every page of every profile, from the browser's DevTools list (a CDP attach of Playwright's is slow in a container)
+  const urls = async () => ((await (await fetch(`http://127.0.0.1:${fs.readFileSync(path.join(ud, 'DevToolsActivePort'), 'utf8').split('\n')[0]}/json/list`)).json()) as { url: string }[]).map((p) => p.url)
+  await until(async () => (await urls()).every((u) => !u.includes('nonce=')), 'no page with a nonce')
+  await until(async () => !(await urls()).some((u) => u.startsWith(`chrome-extension://${DEV}/pair.html`)), 'the pair pages closed', 10_000)
 })
