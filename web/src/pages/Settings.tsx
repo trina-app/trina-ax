@@ -17,7 +17,7 @@
 import { HomeCardsShowAgain, MySetupShowAgain } from '../components/onboarding/CardHide'
 import clsx from 'clsx'
 import { rowName } from '../components/list/List'
-import { Brain, KeyRound, Laptop, Loader2, LogOut, MessageSquareWarning, Monitor, Pencil, Plus, Send, ShieldAlert, Smartphone, Tablet, Trash2 } from 'lucide-react'
+import { Brain, KeyRound, Laptop, Loader2, LogOut, MessageSquareWarning, Monitor, Pencil, Plus, Send, ShieldAlert, Smartphone, Tablet, Trash2, X } from 'lucide-react'
 import { lazy, useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { type Effort, type EngineId, type Memory, type Session, type TextSize, type Theme } from '@mycel/shared/api'
@@ -80,6 +80,17 @@ import MyUsage from '../components/settings/MyUsage'
 
 /** Connectors and the pages under it (a connector's), loaded when the section opens */
 const ConnectorsSettings = lazy(() => import('./Connectors').then((m) => ({ default: m.ConnectorsSettings })))
+
+/** Settings › Security's "your password was reset" notice (audit 12-02 #80): 7 days, unless closed in this browser */
+export const RESET_NOTICE_DAYS = 7
+const RESET_CLOSED_KEY = 'mycel.resetNoticeClosed'
+export const resetNoticeFresh = (at: string, now = Date.now()): boolean => now - Date.parse(at) < RESET_NOTICE_DAYS * 24 * 3600_000
+export function resetNoticeClosed(at: string): boolean {
+  try { return localStorage.getItem(RESET_CLOSED_KEY) === at } catch { return false }
+}
+function closeResetNotice(at: string) {
+  try { localStorage.setItem(RESET_CLOSED_KEY, at) } catch { /* storage blocked: closed for this visit only */ }
+}
 
 /** What a phone's 트리나에게 허용한 것 holds besides its own list: the Browser and Dev environment sites sections, each
  * while the dialog shows it (SettingsDialog.tsx PHONE_FOLDED). */
@@ -729,10 +740,15 @@ function Security({ all = false }: { all?: boolean }) {
   }
   const current = sessions?.filter((x) => x.current) ?? []
   const others = sessions?.filter((x) => !x.current) ?? []
-  const resetLine = reset && (
+  // (audit 12-02 #80: it stayed for weeks with no way to close it) shown for 7 days, and closed for good with ×
+  const [resetClosed, setResetClosed] = useState(() => !!reset && resetNoticeClosed(reset.at))
+  const resetLine = reset && !resetClosed && resetNoticeFresh(reset.at) && (
     <p className="mb-6 flex items-start gap-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="last-reset">
       <ShieldAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
-      <span>{reset.by ? t('settings.lastReset', { name: reset.by.name, date: formatDateTime(reset.at, locale) }) : t('settings.lastResetRecovery', { date: formatDateTime(reset.at, locale) })}</span>
+      <span className="min-w-0 flex-1">{reset.by ? t('settings.lastReset', { name: reset.by.name, date: formatDateTime(reset.at, locale) }) : t('settings.lastResetRecovery', { date: formatDateTime(reset.at, locale) })}</span>
+      <IconButton compact label={t('common.close')} className="-my-1 -mr-2 shrink-0 text-warn" onClick={() => { closeResetNotice(reset.at); setResetClosed(true) }} data-testid="last-reset-close">
+        <X size={14} aria-hidden />
+      </IconButton>
     </p>
   )
   const loading = (
