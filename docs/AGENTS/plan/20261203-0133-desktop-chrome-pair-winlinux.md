@@ -113,4 +113,4 @@ Test runs (2026-12-03):
   - Refusal: a wrong key got nothing.
   - Clean-up: no keys were left.
 
-PR: (added when opened).
+PR: https://github.com/trina-app/trina-ax/pull/992
