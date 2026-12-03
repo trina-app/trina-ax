@@ -729,16 +729,16 @@ function Security({ all = false }: { all?: boolean }) {
     if (failed) toast({ level: 'error', text: errorText(failed, locale, t('error.network')) })
   }
   // a phone: a tap is easily made by mistake there, so a question before the device is signed out
-  const askSignOut = async (g: DeviceGroup) => {
-    if (await confirmDialog({ title: t('settings.signOutDeviceConfirm', { device: g.name }), body: t('settings.signOutDeviceConfirmBody'), confirm: t('settings.signOutDevice'), danger: true })) void signOut(g.sessions)
+  // one question for a row and for "every other device" (signing out cannot be undone)
+  const askThenSignOut = async (title: string, list: Session[]) => {
+    if (await confirmDialog({ title, body: t('settings.signOutDeviceConfirmBody'), confirm: t('settings.signOutDevice'), danger: true })) void signOut(list)
   }
+  const askSignOut = (g: DeviceGroup) => askThenSignOut(t('settings.signOutDeviceConfirm', { device: g.name }), g.sessions)
   const current = sessions?.filter((x) => x.current) ?? []
   const others = sessions?.filter((x) => !x.current) ?? []
   const groups = groupDevices(others, name, (s) => deviceKind(s.client, s.userAgent))
   // every other device at once, asked first (a row's own Sign out is not: one row, one device)
-  const signOutOthers = async () => {
-    if (await confirmDialog({ title: t('settings.devicesSignOutOthersConfirm', { n: others.length }), body: t('settings.signOutDeviceConfirmBody'), confirm: t('settings.signOutDevice'), danger: true })) void signOut(others)
-  }
+  const signOutOthers = () => askThenSignOut(t('settings.devicesSignOutOthersConfirm', { n: others.length }), others)
   /** "Last used …", and how many sign-ins the row stands for when more than one */
   const groupMeta = (g: DeviceGroup) => t('settings.lastSeen', { date: formatDateTime(g.lastSeenAt, locale) }) + (g.sessions.length > 1 ? ` · ${t('settings.deviceSignIns', { n: g.sessions.length })}` : '')
   const resetLine = reset && (

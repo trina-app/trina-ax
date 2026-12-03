@@ -541,7 +541,7 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
       const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
       const words = JSON.stringify(card.data.request)
       expect(words).toContain("It opens in your browser profile 'Work'.")
-      expect(words).toContain("saved for your browser profile 'Work'")
+      expect(words).toContain("saves it for your browser profile 'Work'")
       expect(words).not.toContain('in all your chats from now on. Addresses')
       // "Allow all websites" never reaches a browser profile, so its card does not offer it
       expect(words).not.toContain('Allow all websites')
