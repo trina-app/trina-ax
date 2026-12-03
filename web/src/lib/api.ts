@@ -116,11 +116,21 @@ export function onDemoLimit(fn: () => void): () => void {
   demoLimitListeners.add(fn)
   return () => { demoLimitListeners.delete(fn) }
 }
-/** a 403's body read once more for its reason (only 403: nothing else carries the demo limit) */
-function noteDemoLimit(res: Response) {
-  if (res.status !== 403 || !demoLimitListeners.size) return
+const mfaRequiredListeners = new Set<() => void>()
+/** Told when a request is refused because this sign-in has not entered its code yet (403, params.reason
+ * "mfa_required", server/src/http/route.ts): store/session.ts reads /api/me again and the app shows the code step, never
+ * an error or a sign-out (made admin meanwhile; a server that started to ask). Returns the unsubscribe. */
+export function onMfaRequired(fn: () => void): () => void {
+  mfaRequiredListeners.add(fn)
+  return () => { mfaRequiredListeners.delete(fn) }
+}
+/** a 403's body read once more for its reason (only 403: nothing else carries the demo limit or mfa_required) */
+function noteRefusal(res: Response) {
+  if (res.status !== 403 || (!demoLimitListeners.size && !mfaRequiredListeners.size)) return
   void res.clone().json().then((b: { error?: { params?: { reason?: unknown } } }) => {
-    if (b?.error?.params?.reason === 'demo_limit') for (const fn of demoLimitListeners) fn()
+    const reason = b?.error?.params?.reason
+    if (reason === 'demo_limit') for (const fn of demoLimitListeners) fn()
+    if (reason === 'mfa_required') for (const fn of mfaRequiredListeners) fn()
   }, () => {})
 }
 
@@ -132,7 +142,7 @@ const fetchWithWindow = (async (input: RequestInfo | URL, init?: RequestInit) =>
   if (appReturnReady) await appReturnReady
   const res = await fetch(input, inWindow(init))
   noteAnswer(res)
-  noteDemoLimit(res)
+  noteRefusal(res)
   return storeSafeError(res)
 })) as typeof fetch
 

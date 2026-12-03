@@ -1,7 +1,7 @@
 // Who is signed in (GET /api/me), first-run setup state, and the person's language / theme / text size.
 import { create } from 'zustand'
 import { SETUP_TOKEN_HEADER, type Locale, type Me, type TextSize, type Theme, type UserPrefs } from '@mycel/shared/api'
-import { api, API, isApiError } from '../lib/api'
+import { api, API, isApiError, onMfaRequired } from '../lib/api'
 import { optimistic, optimisticPending, optimisticPendingKeys } from '../lib/optimistic'
 import { applyTheme, storedTheme, storeTheme } from '../lib/theme'
 import { applyTextSize, pickTextSize, storedTextSize, storeTextSize, textSizeFailed, textSizeSettled, unsavedTextSize } from '../lib/textSize'
@@ -16,6 +16,7 @@ import { forgetTeamAttach } from '../lib/teamAttach'
 import { forgetStarters } from '../lib/starter'
 import { forgetSkillList } from '../lib/skillTitles'
 import { accountRemoved, guestRemoval, type SignedOutReason } from '../lib/signedOut'
+import { notePageServer } from '../lib/pageVersion'
 import { meGuest, myUploadMax } from '../lib/guests'
 import { freeRoamNow, useDemo } from './demo'
 
@@ -235,6 +236,8 @@ export const useSession = create<SessionState>((set, get) => ({
     }
     // a read of my account from before a change still on its way (a preference, my status) keeps what is on screen
     const kept = keepPendingPrefs(me, before)
+    // the server version this page started with (lib/pageVersion.ts: an open page across an update loads again)
+    notePageServer(me.server?.version)
     applyMe(kept)
     set({ status: { kind: 'signed-in', me: kept } })
     if (pendingPick && !me.user.mustChangePassword) {
@@ -414,6 +417,16 @@ export const useSession = create<SessionState>((set, get) => ({
     }
   },
 }))
+
+/** A request refused because this sign-in has not entered its code yet (lib/api.ts onMfaRequired): /api/me again, so
+ * the app shows the code step (App.tsx mfaPending) instead of the refusal; one read at a time. */
+let mfaRead: Promise<void> | null = null
+export function readMeForCodeStep(): Promise<void> {
+  if (mfaRead || useSession.getState().status.kind !== 'signed-in') return mfaRead ?? Promise.resolve()
+  mfaRead = useSession.getState().refreshMe().catch(() => {}).finally(() => { mfaRead = null })
+  return mfaRead
+}
+onMfaRequired(() => { void readMeForCodeStep() })
 
 type Get = () => SessionState
 type Set = (s: Partial<SessionState>) => void

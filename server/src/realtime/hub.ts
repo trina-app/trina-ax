@@ -324,8 +324,9 @@ export class Hub implements RealtimeHub {
     // a session that must still change its (temporary) password reaches nothing but /api/me, the password change and
     // logout (http/route.ts enforceAuth): no team events either
     if (auth.user.mustChangePassword) { conn.close(WsClose.unauthorized, 'password change required'); return }
-    // an owner's or admin's sign-in before its second factor (auth/mfa.ts): no team events either
-    if (auth.session.mfaPending) { conn.close(WsClose.unauthorized, 'sign-in code required'); return }
+    // an owner's or admin's sign-in before its second factor (auth/mfa.ts): no team events either. Its own close code,
+    // never 4401: a page that signs out at 4401 would say "session expired" instead of showing the code step
+    if (auth.session.mfaPending) { conn.close(WsClose.signInStep, 'sign-in code required'); return }
 
     const userId = auth.user.id
     const windowId = q.data.windowId
