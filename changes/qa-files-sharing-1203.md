@@ -1,0 +1,10 @@
+- Files: the first screen calls your own folder **My files** and project folders **Project folders**, as the list on the left does. Chat attachments are no longer listed in My files, and names the app uses itself (`_FILES.md`, `.attachments`) can't be used for new folders or files.
+- Searching inside files no longer shows lines of picture data from web pages and other files.
+- Share dialogs say beside **Copy link** that the link works only for people with access, and name team folders as the sidebar does (**Company-wide**).
+- **Suggest edit** on a team skill names who will review it. **Shared with me** has a search box.
+- A project with guests says the new chat is seen by "N people, not guests". **Share with the room** says the room's guests are not counted.
+- Guests no longer see empty Channels and Direct messages sections, nor "Your files" on the delete-account page. New accounts are not asked to turn on notifications on their first day.
+- Activity folds repeated "Your edit was approved" rows of one day into one, and drops thread notices you can no longer open.
+- A message you send in an AI chat or a chat thread while offline says it will go once you're back online, and can be cancelled.
+- The left rail no longer breaks "Projects" and "Activity" in the middle of the word.
+- **Security & devices** groups sign-ins with the same name into one row and adds **Sign out of all other devices**.

@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { FileChangeSummary, Locale } from '@mycel/shared/api'
-import { TOP_FOLDER_LABELS } from '@mycel/shared'
 import { translate, useLocaleStore } from '../../src/i18n'
 import FileSummary from '../../src/components/chat/FileSummary'
 
@@ -81,7 +80,8 @@ describe('file summary: friendly names, the count first', () => {
         more: { count: 50, folders: [{ path: 'projects/QA284-scratch/notes', count: 50 }] },
       }
       const html = render(f)
-      const projects = TOP_FOLDER_LABELS.projects[locale]
+      // projects/ by the name Files' places give it (QA 12-03 #29, web/src/lib/folderLabels.ts)
+      const projects = translate(locale, 'filesPanel.projects')
       expect(html).toContain('title="projects/QA284-scratch/notes/note-092.txt"')
       expect(html).toContain(esc(`${projects} › QA284-scratch › notes › note-092.txt`))
       expect(html).not.toContain('>projects/QA284-scratch/notes/note-092.txt<')

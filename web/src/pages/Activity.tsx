@@ -35,7 +35,7 @@ import { useUnreadsOnly } from '../lib/unreadsOnly'
 import { Button, EmptyState, ErrorNote, IconButton, Skeleton, inputCls, pageColumn, stickyCls, useMediaQuery } from '../components/ui'
 import { PhoneBarAction } from '../components/phone/PhoneBarAction'
 import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, type RoomNotice } from '../components/settings/RoomNoticeRow'
-import { chatThreadRowLine, noticeLink, noticeText } from '../components/settings/Notifications'
+import { chatThreadRowLine, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
 import { HandoverNoticeExtras } from '../components/handover/HandoverNotice'
 import { FileRequestExtras } from '../components/FileRequestNotice'
 import { AccessRequestExtras } from '../components/AccessRequestNotice'
@@ -452,7 +452,7 @@ function ActivityPage() {
             <h2 id={`activity-day-${g.day}`} className={clsx('-mx-4 border-line px-4 pt-4 pb-1 text-sm font-semibold text-ink sm:-mx-6 sm:px-6', i > 0 && 'mt-1 border-t')}>{g.label}</h2>
             <ul data-testid="notifications-inbox">
               {/* the same words on one day are one row (lib/activityKinds.ts foldSame); opening it reads them all */}
-              {foldSame(g.items, (x) => { if (isRoomRow(x) || !foldable(x)) return null; const w = noticeText(x, t, locale); return typeof w === 'string' ? `${w}|${noticeLink(x)?.to ?? ''}|${x.chatId ?? ''}` : null }).map(({ item, more }) => isRoomRow(item)
+              {foldSame(g.items, (x) => (isRoomRow(x) || !foldable(x) ? null : noticeFoldKey(x, t, locale))).map(({ item, more }) => isRoomRow(item)
                 ? <RoomRow key={item.id} item={item} onOpen={() => void read(item)} />
                 : isChatThreadRow(item)
                   ? <ChatThreadRow key={item.id} item={item} onOpen={() => void read(item)} />

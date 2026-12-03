@@ -95,7 +95,13 @@ try {
     const r = spawnSync(installer, [], { env, encoding: 'utf8', timeout: 120_000, cwd: path.dirname(installer) })
     console.log(r.stdout)
     check(r.status === 0, 'the installer (no arguments) finished')
-    check(regq(key).status === 0, 'registry key for this browser')
+    // the installer writes the store ids only and turns the public dev id off (re-audit 2026-12-03 P3-3); this test's
+    // extension is the dev build: it is let in again the way a development run does
+    check(regq('HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.mycel.chrome_local').status === 0, 'the installer registered the helper with Chrome')
+    const dev = spawnSync(program, ['install', '--dev', '--profiles=none'], { env, encoding: 'utf8', timeout: 120_000 })
+    check(dev.status === 0 && regq(key).status === 0, 'install --dev for this test\'s extension (and Chrome for Testing)')
+    // Chrome refused the dev build's id until then (the extension shows "blocked" and does not retry by itself)
+    await evalIn(guide, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent === 'Check again'); b?.click() })()`)
   } else {
     const r = spawnSync('dpkg', ['-i', installer], { encoding: 'utf8', timeout: 120_000 })
     console.log(r.stdout, r.stderr)
@@ -116,7 +122,7 @@ try {
   await s.rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code' } })
   const list = (await s.rpc('tools/call', { name: 'list_browser_profiles', arguments: {} })).result.content[0].text as string
   console.log(list)
-  check(/"Work".*connected/.test(list), `MCP session sees the profile "Work" over its ${WIN ? 'named pipe' : 'socket'}`)
+  check(/"Work".* · connected/.test(list) && !/not connected/.test(list), `MCP session sees the profile "Work" over its ${WIN ? 'named pipe' : 'socket'}`)
   check(!!(await until(async () => (await textOf(guide)).includes('Claude Code is using this Chrome'), 'in use', 20_000)), 'the guide says Claude Code is using this Chrome')
   let stop = false
   void (async () => { while (!stop) { for (const t of await targets().catch(() => [])) if (t.url.includes('/ask.html')) await evalIn(t.webSocketDebuggerUrl, 'document.querySelector("[data-decision=always]")?.click()'); await Bun.sleep(300) } })()

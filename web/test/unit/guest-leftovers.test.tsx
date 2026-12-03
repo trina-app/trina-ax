@@ -60,6 +60,9 @@ describe("a guest's delete-account page", () => {
     expect(text).toContain('Deleted: your sign-in, your profile and photo, and your notifications.')
     expect(text).toContain("Stays with the team: the messages and files you sent in 'Quote prep' and to its people")
     for (const member of ['personal folder', 'team folders', 'skills', 'scheduled tasks', 'app connections', 'memories']) expect(text).not.toContain(member)
+    // AI off: nothing can be in their own folder, and a guest has no "Your files" place (QA 12-03 NEW-B-6)
+    expect(text).not.toContain('Your files')
+    expect(text).not.toContain('archive')
   })
 
   test('a project guest with their own sign-in: their AI chats and AI sign-in go; the files and chats they added stay', async () => {
@@ -67,7 +70,9 @@ describe("a guest's delete-account page", () => {
     expect(text).toContain('your chats with the AI, your AI sign-in')
     expect(text).toContain("the files and chats you added to 'Acme bid'")
     expect(text).not.toContain('personal folder')
-    expect(text).toContain('Files you saved in Your files move to an archive')
+    // said by what put files there, never by a "Your files" place a guest does not have (QA 12-03 NEW-B-6)
+    expect(text).toContain('Files you attached, or the AI saved for you, in your chats with the AI move to an archive')
+    expect(text).not.toContain('Your files')
   })
 
   test('a member keeps the full list', async () => {

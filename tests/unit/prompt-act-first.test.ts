@@ -22,15 +22,15 @@ describe('act first', () => {
     for (const s of ['do it now instead of asking', 'sample rows labelled as samples', 'also for a short request such as "make a web page"', 'say in one line what you assumed', 'any tool limit you met',
       'Ask first only when a choice cannot be undone, reaches other people, or has no sensible default', 'Never ask again what the user already answered', 'When the target is clear (which file, person or place), never ask first what a confirmation card would ask', 'when more than one fits, ask as the asking rule says'])
       expect(ACT_FIRST_RULE).toContain(s)
-    // about 180 tokens
-    expect(ACT_FIRST_RULE.length).toBeLessThanOrEqual(900)
+    // about 180 tokens (+30: a fact nobody gave is looked up first, re-QA 12-03 A-2)
+    expect(ACT_FIRST_RULE.length).toBeLessThanOrEqual(930)
   })
 
   test('agrees with the honesty line: defaults are never facts, a fact nobody gave stays a blank', () => {
     expect(ACT_FIRST_RULE).toContain('Defaults shape the work, never the facts')
-    expect(ACT_FIRST_RULE).toContain('nobody gave stays a visible blank, not a question')
+    expect(ACT_FIRST_RULE).toContain('nobody gave is looked up when a tool can, else left open as "Never invent" says, never a question')
     // the honesty line still says to write the blank and go on (not to ask)
-    expect(NO_INVENT_RULE).toContain('write a visible blank such as [rate?], go on')
+    expect(NO_INVENT_RULE).toContain("a visible blank only in a file, such as a missing price in a quote")
     // "decide yourself" keeps its follow-up question (no hard stop after it since the parity audit, C1); act first says
     // nothing that forbids it (no "twice"/"third")
     expect(ASK_USER_RULE).toContain('When they leave the choice to you')

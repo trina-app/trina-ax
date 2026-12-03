@@ -5,7 +5,7 @@
 // (lib/team-address.ts teamOrigin, as a message's Copy link: never the 192.168.x.x the desktop app may be at), and an
 // address on this computer only (127.0.0.1: a tunnel, no team address yet) says so in the toast of a copy, not as a
 // fixed line in the dialog (components/LocalLinkNote.tsx localLinkToast; QA TC-ask1-14). It opens only for people who can already open it, everyone else gets the plain "not
-// found" page. While people are picked but not saved yet, one short line above the buttons says the link works for them
+// found" page; one short line beside the button says so (share.linkWho). While people are picked but not saved yet, one short line above the buttons says the link works for them
 // only after the save (`unsaved`: the save button's words). A copy the browser refuses says so, with the link to copy by
 // hand, never "Link copied".
 import type { Project } from '@mycel/shared/api'
@@ -58,7 +58,12 @@ export function ShareCopyLink({ onCopy, unsaved, testId }: { onCopy: () => void;
   return (
     <>
       {unsaved && <p className="mr-auto w-full text-sm break-keep text-muted" data-testid={`${testId}-unsaved`}>{t('share.linkAfterSave', { button: unsaved })}</p>}
-      <Button variant="secondary" onClick={onCopy} className="mr-auto max-sm:shrink-0" data-testid={testId}>{t('rooms.menu.copyLink')}</Button>
+      {/* who the link works for, beside the button (QA 12-03 #31): sent to anyone else it opens a "no access" page;
+          while people are picked, the line above says it instead */}
+      <span className="mr-auto flex min-w-0 items-center gap-2">
+        <Button variant="secondary" onClick={onCopy} className="shrink-0" aria-describedby={unsaved ? undefined : `${testId}-who`} data-testid={testId}>{t('rooms.menu.copyLink')}</Button>
+        {!unsaved && <span id={`${testId}-who`} className="min-w-0 text-xs leading-snug break-keep text-muted" data-testid={`${testId}-who`}>{t('share.linkWho')}</span>}
+      </span>
     </>
   )
 }

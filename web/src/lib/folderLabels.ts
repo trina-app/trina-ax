@@ -1,8 +1,8 @@
 // The team's top folders in words on screen (docs/DECISIONS.md "Team folder basics"; the table is shared with the AI's
 // instructions: shared/src/folder-labels.ts). Only what is shown changes: links, API calls, drag and drop and tooltips
 // that show a path keep the disk path.
-import { chatFilesWord, folderLabel, labeledPath, TOP_FOLDER_LABELS, TOP_FOLDERS } from '@mycel/shared'
-import { useLocale, useT } from '../i18n'
+import { chatFilesWord, folderLabel, labeledPath, TOP_FOLDERS } from '@mycel/shared'
+import { translate, useLocale, useT } from '../i18n'
 import { useMe } from '../store/session'
 
 export interface FolderWords {
@@ -19,8 +19,10 @@ export interface FolderWords {
 /** The words for this person (their language, their own folder). */
 export function folderWords(locale: Parameters<typeof folderLabel>[1], me: string | null | undefined): FolderWords {
   const own = me ? `users/${me}` : null
-  // one folder's words: my own "projects" (where my own projects keep their folders) is 프로젝트, as the team's is
-  const label = (p: string) => (own && p === `${own}/projects` ? (TOP_FOLDER_LABELS.projects[locale] ?? TOP_FOLDER_LABELS.projects.en) : folderLabel(p, locale, me))
+  // the team's projects/ and my own "projects" (where my own projects keep their folders) by the name 파일's places give
+  // them, "프로젝트 폴더" (QA 12-03 #29: the root list said 프로젝트, the places 프로젝트 폴더, for one place)
+  const projectsWord = translate(locale, 'filesPanel.projects')
+  const label = (p: string) => (p === 'projects' || (own && p === `${own}/projects`) ? projectsWord : folderLabel(p, locale, me))
   const crumbs = (p: string) => {
     if (!p) return []
     const parts = p.split('/')
@@ -35,7 +37,7 @@ export function folderWords(locale: Parameters<typeof folderLabel>[1], me: strin
   return {
     name: (p, name) => label(p) ?? chatFilesWord(name, locale),
     // the person's own folder and its projects in words; any other path as the shared table says it
-    path: (p, sep = '/') => (own && (p === own || p.startsWith(`${own}/`)) ? crumbs(p).map((c) => c.name).join(sep) : labeledPath(p.split('/').map((s) => chatFilesWord(s, locale)).join('/'), locale, me, sep)),
+    path: (p, sep = '/') => (own && (p === own || p.startsWith(`${own}/`)) || p === 'projects' || p.startsWith('projects/') ? crumbs(p).map((c) => c.name).join(sep) : labeledPath(p.split('/').map((s) => chatFilesWord(s, locale)).join('/'), locale, me, sep)),
     crumbs,
   }
 }
