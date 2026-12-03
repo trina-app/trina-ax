@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 01:33
 - Branch: `feat/desktop-chrome-pair-winlinux`
-- Status: in progress
+- Status: done
 - Where: `desktop/` (a pairing helper for Windows and Linux, the app's side), `chrome-extension/src/platform.ts`,
   `scripts/release/windows-cadence.ts`, docs. Why: app-led linking ([decision](../../decisions/20261128-chrome-app-led-linking.md))
   works only on a Mac, because its helper is a Swift program; Windows and Linux people need 4 clicks per profile and a
@@ -86,4 +86,31 @@ the e2e runs above.
 
 ## Result
 
-(filled in at the end)
+Built after one review (GO with changes, all must-fix taken). Differences from the first draft:
+- **No new program:** the pairing helper is a second mode of the terminal helper `mycel-term` (`desktop/native/term/pair*.go`;
+  Chrome starts it with `chrome-extension://…/` first), already shipped beside the app on Windows and Linux and signed
+  with it: no new file and no extra signing. (`SIGNINGS_PER_RELEASE` already undercounts `mycel-term.exe`; left for
+  the release owner, not changed here.)
+- **Windows pipe:** the app writes a per-run key into the person's `%LOCALAPPDATA%` and takes nothing on the pipe before
+  that key; the helper opens the pipe with identification only, checks the pipe's owner and the serving process's user
+  (and, in a release build, that it is the app's program next to it), and waits for a busy pipe. The pipe is per user
+  and Windows session.
+- **Windows manifest** next to `mycel-term.exe` in the install folder; the uninstaller removes the keys that point there.
+- **A closed browser on Windows** is started first (its `lockfile`), as on a Mac.
+- **Linux:** a development run's socket in `$XDG_RUNTIME_DIR` when set; a browser started from an AppImage does not get
+  its mount's environment; an AppImage's helper is copied to a 0700 folder of the app's by a rename.
+- Not done (review SHOULDs, written down): system-wide manifests from the .deb; an Authenticode check of the pipe's
+  server instead of its path.
+
+Test runs (2026-12-03):
+- **Mac:** the real app-link e2e passes with the Swift helper and with the Go helper.
+- **Linux** (Debian container, Chromium 1248 under Xvfb, a normal user): the same e2e passes. A real team server linked two
+  profiles with no click through `mycel-term` and the app's socket.
+- **Windows 11 QA PC** (Chrome for Testing 158, throwaway profile, `tests/e2e/chrome-app-link-windows.ts`): all passed.
+  - Registration: the manifest and the HKCU keys.
+  - Linking: the app opened the profile on the pair page, and the extension paired through `mycel-term.exe` over the
+    pipe with the key and got the app's linked notice.
+  - Refusal: a wrong key got nothing.
+  - Clean-up: no keys were left.
+
+PR: (added when opened).
