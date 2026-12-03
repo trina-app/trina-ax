@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 17:08
 - Branch: `fix/terminal-screen-model`
-- Status: in progress
+- Status: done
 - Where: desktop (`desktop/src/main`, `desktop/src/common`). Why: the desktop app turns the tab's bytes into text
   for the AI (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (the text the AI reads from a terminal tab is now what the person sees; no new feature)
@@ -44,7 +44,7 @@ Out: the dock's own rendering (unchanged).
 
 ## Decisions
 
-`docs/decisions/<date>-terminal-screen-model.md`
+`docs/decisions/20261204-terminal-screen-model.md`
 
 ## Risks
 
@@ -57,4 +57,22 @@ e2e terminal spec on this Mac.
 
 ## Result
 
-(filled in at the end)
+Built as planned (`desktop/src/main/term-screen.ts`; `plainLines` and `lastLines` removed).
+
+- **Fixtures** (`tests/fixtures/term-screen/`): recorded with `capture.mjs`. The Windows QA PC gave PowerShell 5.1 in
+  ConPTY; this Mac gave zsh and bash 3.2; a Debian container gave bash. Each runs the same eight steps. On Windows the
+  user name in the path was replaced by one of the same length. No other names or paths.
+- **Windows QA PC, real run.** The setup: the dev bundle on Electron 44.11.6, mycel-term windows-x64, ConPTY,
+  PowerShell 5.1 with -NoProfile. terminal_run and terminal_read were driven through the fake team server. The same
+  three commands ran on the origin/dev reader and then on this branch:
+  - `Get-ChildItem`. Before, the header and the listing were joined ("poMode …", "notes.txtPS C:\…>"). After, the lines
+    are as on the screen.
+  - `git status`. Before: "(use "git add <file>…)long.txtnew.txtsub/nothing added…". After: each file on its own line.
+  - A `\r` progress loop. Before, PSReadLine's wrapped redraw showed the command twice. After, the command once, then
+    "100%" (the run's own result, taken mid-run, showed "20%", as the screen did then).
+- **This Mac, dev app.** `desktop/e2e/terminal-ai.spec.ts` passes 6/6, including the new zsh test (a right prompt, a
+  cursor-move rewrite, a progress bar, a 120-character line). `terminal.spec.ts` passed 4/4 on four runs. One earlier
+  run had a single failure that did not come back.
+- **Cost:** see the decision (50 000 lines: ingest 54 ms; a read of 200 lines 1.5 ms instead of 5.9 ms; about 4 MB for
+  a full tab, 0.2 MB for a short one).
+
