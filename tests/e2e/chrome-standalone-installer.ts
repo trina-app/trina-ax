@@ -83,7 +83,7 @@ try {
   await Bun.sleep(3000)
   const popup = ((await (await fetch(`${devtools()}/json/new?chrome-extension://${DEV}/popup.html`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl
   const first = await until(async () => { const t = await textOf(popup); return t.includes('Download the installer') ? t : null }, 'the popup')
-  check(!!first && !first.includes('coming soon'), `popup offers the Windows installer: ${JSON.stringify(first?.split('\n')[1] ?? '')}`)
+  check(!!first && !first.includes('coming soon'), `popup offers this system's installer: ${JSON.stringify(first?.split('\n')[1] ?? '')}`)
   await evalIn(popup, 'document.querySelector("[data-testid=local-download]").click()')
   const guide = (await until(async () => (await targets()).find((t) => t.url.startsWith(`chrome-extension://${DEV}/setup.html`)), 'guide'))?.webSocketDebuggerUrl ?? ''
   const waiting = await until(async () => { const t = await textOf(guide); return t.includes('Waiting for the installer') ? t : null }, 'guide waits')
@@ -103,8 +103,9 @@ try {
     const sys = JSON.parse(fs.readFileSync('/etc/chromium/native-messaging-hosts/com.mycel.chrome_local.json', 'utf8'))
     check(sys.path === program && sys.allowed_origins.length === 1, 'the package\'s manifest: our program, the store id')
     check(!fs.existsSync(path.join(base, 'state.json')), 'the package wrote nothing in the home folder')
-    // the dev extension's id is not the store's: a per-user manifest for this test run only (as install --dev writes)
-    const userDir = path.join(os.homedir(), '.config', 'chromium', 'NativeMessagingHosts')
+    // the dev extension's id is not the store's: a per-user manifest for this test run only (as install --dev writes),
+    // in the folder a browser started with --user-data-dir reads
+    const userDir = path.join(ud, 'NativeMessagingHosts')
     fs.mkdirSync(userDir, { recursive: true })
     fs.writeFileSync(path.join(userDir, 'com.mycel.chrome_local.json'), JSON.stringify({ ...sys, allowed_origins: [`chrome-extension://${DEV}/`] }))
   }
@@ -115,7 +116,7 @@ try {
   await s.rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code' } })
   const list = (await s.rpc('tools/call', { name: 'list_browser_profiles', arguments: {} })).result.content[0].text as string
   console.log(list)
-  check(/"Work".*connected/.test(list), 'MCP session sees the profile "Work" over the named pipe')
+  check(/"Work".*connected/.test(list), `MCP session sees the profile "Work" over its ${WIN ? 'named pipe' : 'socket'}`)
   check(!!(await until(async () => (await textOf(guide)).includes('Claude Code is using this Chrome'), 'in use', 20_000)), 'the guide says Claude Code is using this Chrome')
   let stop = false
   void (async () => { while (!stop) { for (const t of await targets().catch(() => [])) if (t.url.includes('/ask.html')) await evalIn(t.webSocketDebuggerUrl, 'document.querySelector("[data-decision=always]")?.click()'); await Bun.sleep(300) } })()
