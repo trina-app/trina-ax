@@ -1619,6 +1619,7 @@ body.term[data-place='window'] .term-bar {
 .term-ask-note[hidden],
 .term-ask-details[hidden],
 .term-ask-why[hidden],
+.term-ask-shared[hidden],
 .term-rules[hidden],
 .term-rules-btn[hidden] {
   display: none;
@@ -1696,4 +1697,11 @@ body.term[data-place='window'] .term-bar {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* a shared chat's question: which chat asked */
+.term-ask-shared {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
