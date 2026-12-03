@@ -17,6 +17,7 @@ import { toast } from '../../store/ui'
 import { errorText } from '../../lib/api'
 import { MENTION_ALL_CONFIRM } from '../../lib/rooms'
 import { useLocale, useT } from '../../i18n'
+import { zoneLabel } from '../../lib/time-zones'
 import { inputCls, Switch, useMediaQuery } from '../ui'
 import { RoomIcon, useRoomTitle } from '../rooms/RoomIcon'
 import { roomNotify } from '../rooms/RoomNotifyMenu'
@@ -101,6 +102,7 @@ function AskEveryoneRow() {
  * whole and the two differ. */
 function QuietHoursRow({ quiet, onChange }: { quiet: QuietHours; onChange: (q: QuietHours) => void }) {
   const t = useT()
+  const locale = useLocale()
   // the zone the server reads quiet hours in: the rooms list's (kept fresh by room_alerts_changed), else the team's from /me
   const listed = useRooms((s) => s.alerts?.timeZone), team = useMeStrict().server.timeZone
   const tz = listed ?? team ?? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -114,7 +116,7 @@ function QuietHoursRow({ quiet, onChange }: { quiet: QuietHours; onChange: (q: Q
     if (HHMM.test(next.start) && HHMM.test(next.end) && next.start !== next.end) onChange(next)
   }
   return (
-    <PrefRow id="np-quiet" title={t('notifications.quiet')} desc={t('notifications.quietDesc', { tz })} testId="notification-quiet-row" attrs={{ 'data-on': quiet.on ? 'true' : 'false' }}
+    <PrefRow id="np-quiet" title={t('notifications.quiet')} desc={t('notifications.quietDesc', { tz: zoneLabel(tz, locale) })} testId="notification-quiet-row" attrs={{ 'data-on': quiet.on ? 'true' : 'false' }}
       control={<Switch id="np-quiet" external describedBy="np-quiet-desc" checked={quiet.on} onChange={(on) => onChange({ ...quiet, on })} label={t('notifications.quiet')} testId="notification-quiet" />}
       below={quiet.on && (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2.5">

@@ -29,6 +29,7 @@ import { AdminPageHeader, Loadable, OneLine, USAGE_LIMITS_LINK } from './common'
 import { usageCsv } from '../../lib/usage-csv'
 import { usageShares } from '../../lib/usage-share'
 import { costParts, costTile } from '../../lib/usage-cost'
+import { zoneLabel } from '../../lib/time-zones'
 import { Tooltip } from '../../components/Tooltip'
 import { AdminBarActions, BarAdd, BarMore } from './barActions'
 import { isUnversionedClaude, modelDisplayName } from '@mycel/shared'
@@ -198,7 +199,7 @@ export default function Usage() {
           engines › Team provider settings, so a link goes there */}
       <AdminPageHeader
         title={t('admin.usage')}
-        desc={t('usage.console.desc', { tz: tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, at: report.at ? formatDateTime(new Date(report.at).toISOString(), locale) : '…' })}
+        desc={t('usage.console.desc', { tz: zoneLabel(tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, locale), at: report.at ? formatDateTime(new Date(report.at).toISOString(), locale) : '…' })}
         testId="usage-header"
         className="!mb-0"
         actions={
