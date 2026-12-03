@@ -26,6 +26,8 @@ import type { NavFolder, Room } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 import { isProjectRoom, pinnedRooms, shownInLists } from '../../lib/rooms'
 import { useRooms } from '../../store/rooms'
+import { roomCounts } from '@mycel/shared/api'
+import { useRoomsUnreadsOnly } from '../../lib/unreadsOnly'
 import { DROP_OVER, RoomFolderPillView, roomFolderBold, roomFolderPill } from '../nav/NavFolders'
 import { SectionEmpty, SectionMenu, useSectionDrop, useSections } from '../nav/SidebarSections'
 import { RoomRow, RoomSectionAction, roomSections, SECTION_WORD } from '../nav/RoomsList'
@@ -67,7 +69,11 @@ export function RoomsByKind() {
   const loaded = useRooms((s) => s.loaded)
   const { pathname } = useLocation()
   const openId = /^\/rooms\/([^/]+)/.exec(pathname)?.[1] ?? null
-  const rooms = shownInLists(everyRoom, openId)
+  // 안 읽음 on (ChatsPanel): only the conversations with something new (bold, or a followed thread's replies), and the
+  // one on screen so it stays in sight
+  const unreadsOnly = useRoomsUnreadsOnly((s) => s.on)
+  const listed = shownInLists(everyRoom, openId)
+  const rooms = unreadsOnly ? listed.filter((r) => r.id === openId || roomCounts(r).bold || r.threadsUnread > 0) : listed
   // only the conversations I hid (not a project room still waiting for its first message), the page's own count
   const hidden = everyRoom.filter((r) => r.hidden && r.id !== openId).length
   const folders = useSections()
@@ -104,6 +110,7 @@ export function RoomsByKind() {
   return (
     <div data-testid="sidebar-rooms-list" data-rooms={flat.length} data-drawn={Math.min(draw, flat.length)}>
       {loaded && !everyRoom.length && <p className="px-3 py-2 text-sm text-faint">{t('rooms.listEmpty')}</p>}
+      {loaded && everyRoom.length > 0 && unreadsOnly && !rooms.length && <p className="px-3 py-2 text-sm text-faint" data-testid="chats-panel-caught-up">{t('rooms.noUnreads')}</p>}
       {out}
       {more && <ul aria-hidden><li ref={end} className="h-px" data-testid="chats-panel-more" /></ul>}
       {/* not on the conversations page itself, which lists them already */}

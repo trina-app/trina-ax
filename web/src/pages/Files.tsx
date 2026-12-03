@@ -63,6 +63,7 @@ import { dropFolders, FOLDER_PAGE, folderKey, keptFolder, readFolder } from '../
 import { DECLINED, fileChangeKey, fileChangePending, fileEdits, later, madeEntry, onListingEdit, placeEntry } from '../store/fileChanges'
 import { optimistic } from '../lib/optimistic'
 import { toast } from '../store/ui'
+import { destructive } from '../lib/destructive'
 import { contentQueryReady, FileContentResults, FileNameResults } from '../components/FileContentSearch'
 import FileUploads from '../components/FileUploads'
 import FolderPicker from '../components/FolderPicker'
@@ -139,6 +140,8 @@ function dragBadge(dt: DataTransfer, text: string) {
 /** /files: the team folder explorer; also 파일's "최근 파일" (`?view=recent`, pages/RecentFiles.tsx) and "Shared with me"
  * (`?view=shared`, pages/SharedFiles.tsx), rows of the list
  * beside the rail; on a phone /files itself is the 파일 tab's places (components/panels/FilesPanel.tsx PhoneFilesHome) and a folder is a place's screen. */
+const ADD_OFF_ID = 'files-cannot-add-why'
+
 export default function FilesRoute() {
   const [params] = useSearchParams()
   const phone = useMediaQuery('(max-width: 767.98px)')
@@ -447,6 +450,10 @@ function Files() {
   const canAdd = canWrite && !projectsTop
   // Personal (users/), where a member sees only their own folder
   const personal = tree?.path === 'users'
+  /** why New folder and Upload are off here (QA audit 12-02 #30): said beside the breadcrumbs, by the buttons' tooltip
+   * and to screen readers (aria-describedby), and in a toast on a click (a disabled button gave no reason at all) */
+  const addOff = tree && !canWrite ? t(personal ? 'files.addInMyFolderFiles' : 'files.addHere') : null
+  const sayAddOff = () => { if (addOff) toast({ level: 'info', text: addOff }) }
   const errText = (e: unknown) => errorText(e, locale, t('error.network'))
   const fail = (e: unknown) => toast({ level: 'error', text: errText(e) })
 
@@ -1134,8 +1141,8 @@ function Files() {
               <RefreshCw size={16} />
             </IconButton>
             {!projectsTop && (
-            <Tooltip label={t('files.newFolder')}>
-              <Button size="sm" variant="ghost" className={clsx(tree && !canWrite && 'max-md:hidden')} onClick={mkdir} disabled={!canWrite} aria-label={t('files.newFolder')} data-testid="new-folder-button">
+            <Tooltip label={addOff ?? t('files.newFolder')} description={!!addOff}>
+              <Button size="sm" variant="ghost" className={clsx(tree && !canWrite && 'max-md:hidden', addOff && 'cursor-default opacity-50')} onClick={addOff ? sayAddOff : mkdir} disabled={!tree} aria-disabled={addOff ? true : undefined} aria-describedby={addOff ? ADD_OFF_ID : undefined} aria-label={t('files.newFolder')} data-testid="new-folder-button">
                 <FolderPlus size={15} aria-hidden /> <span className="@max-2xl:hidden">{t('files.newFolder')}</span>
               </Button>
             </Tooltip>
@@ -1163,8 +1170,8 @@ function Files() {
                 ]}
               />
             ) : (
-            <Tooltip label={t('files.upload')}>
-              <Button size="sm" variant="primary" className={clsx(tree && !canWrite && 'max-md:hidden')} onClick={() => fileInput.current?.click()} disabled={!canWrite} aria-label={t('files.upload')} data-testid="upload-button">
+            <Tooltip label={addOff ?? t('files.upload')} description={!!addOff}>
+              <Button size="sm" variant="primary" className={clsx(tree && !canWrite && 'max-md:hidden', addOff && 'cursor-default opacity-50')} onClick={addOff ? sayAddOff : () => fileInput.current?.click()} disabled={!tree} aria-disabled={addOff ? true : undefined} aria-describedby={addOff ? ADD_OFF_ID : undefined} aria-label={t('files.upload')} data-testid="upload-button">
                 <Upload size={15} aria-hidden /> <span className="@max-2xl:hidden">{t('files.upload')}</span>
               </Button>
             </Tooltip>
@@ -1242,7 +1249,7 @@ function Files() {
               {folderNotes}
               {/* why New folder and Upload are off here (computers: phones hide them) */}
               {tree && !canWrite && (
-                <span className="ml-2 text-xs text-muted max-md:hidden" data-testid="files-cannot-add">{t(personal ? ('files.addInMyFolderFiles') : 'files.addHere')}</span>
+                <span id={ADD_OFF_ID} className="ml-2 text-xs text-muted max-md:hidden" data-testid="files-cannot-add">{addOff}</span>
               )}
             </nav>
           )}
@@ -1252,7 +1259,7 @@ function Files() {
           <TeamFilesEntry here={path} />
           {/* My files in a Mac or Windows browser: where the app's "Find work files on this computer" would be, one quiet
               line that the app does that (components/onboarding/OpenAppLine.tsx; never a guest, a phone or inside the apps) */}
-          {path === `users/${me.user.id}` && <OpenAppLine className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}
+          {path === `users/${me.user.id}` && <OpenAppLine dismissible className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}
           {/* computer files over the list go to this folder; over a folder row, into that folder (the row shows it) */}
           <div className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
             {phone && (
@@ -1833,13 +1840,19 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
               <Badge tone="neutral">{t('files.currentVersion')}</Badge>
             </li>
           )}
-          {items.map((v) => (
-            <li key={v.id} className="flex flex-wrap items-center gap-2 py-2.5 text-sm" data-version={v.version}>
-              <span className="w-10 font-medium tabular-nums">v{v.version}</span>
+          {items.map((v) => {
+            // a save conflict's other text (QA audit 12-02 #26): it went to its own copy and was never this file's, so it
+            // has no version number and no Restore here, only the way to that copy; a version whose content is no
+            // longer kept says so instead of a Restore that fails
+            const conflict = v.kind === 'conflict_copy'
+            const restorable = v.restorable ?? !conflict
+            return (
+            <li key={v.id} className="flex flex-wrap items-center gap-2 py-2.5 text-sm" data-version={v.version} data-kind={v.kind}>
+              <span className="w-10 font-medium tabular-nums">{conflict ? '' : `v${v.version}`}</span>
               <span className="min-w-0 flex-1">
                 {/* the person whose save made this content; for versions stored before that was recorded only the
                     person who replaced it is known, and the line says so */}
-                <span className="block">{v.savedBy ? v.savedBy.name : t('files.replacedBy', { name: v.author?.name ?? t('files.byAi') })}</span>
+                <span className="block">{conflict ? t('files.conflictRow', { name: (v.savedBy ?? v.author)?.name ?? t('files.byAi') }) : v.savedBy ? v.savedBy.name : t('files.replacedBy', { name: v.author?.name ?? t('files.byAi') })}</span>
                 <span className="block text-xs text-faint">
                   {formatDateTime(v.createdAt, locale)} · {formatSize(v.size, locale)}
                   {v.savedBy ? v.savedTurnId && ` · ${t('files.byAiTurn')}` : v.turnId && ` · ${t('files.replacedDuringAi')}`}
@@ -1852,10 +1865,14 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
                 )}
                 {v.kind === 'restore' && <span className="block text-xs text-faint">{t('files.restoredVersion')}</span>}
               </span>
-              <IconButton label={t('common.download')} onClick={() => startDownload(versionDownloadUrl(v.id), `${baseName(path)}`)}>
-                <Download size={15} />
-              </IconButton>
-              {current.sha256 === v.sha256 ? (
+              {restorable && (
+                <IconButton label={t('common.download')} onClick={() => startDownload(versionDownloadUrl(v.id), `${baseName(path)}`)}>
+                  <Download size={15} />
+                </IconButton>
+              )}
+              {!restorable ? (
+                !conflict && <span className="text-xs text-faint" data-testid="history-not-kept">{t('files.versionNotKept')}</span>
+              ) : current.sha256 === v.sha256 ? (
                 <Badge tone="neutral">{t('files.sameAsNow')}</Badge>
               ) : (
                 current.canRestore && (
@@ -1865,7 +1882,8 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
                 )
               )}
             </li>
-          ))}
+            )
+          })}
         </ul>
       )}
       {events.length > 0 && (
@@ -1986,6 +2004,23 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
       void readManagedList({ fresh: true }).catch(() => {})
     }
   }
+  // one of my own personal items, deleted for good now instead of waiting for the purge date (QA audit 12-02 #62;
+  // TrashItem.canPurge), asked first: nothing brings it back
+  // (an irreversible delete: the one confirm the shared helper keeps, lib/destructive.ts)
+  const purge = (it: TrashItem, name: string) => destructive({
+    confirm: { title: t('files.purgeTitle', { name }), body: t('files.purgeBody'), confirm: t('projects.deleteForGood') },
+    run: async () => {
+      try {
+        await api.call(API.purgeTrash, { params: { id: it.id } })
+        setItems((cur) => cur && cur.filter((x) => x.id !== it.id))
+        return true
+      } catch (e) {
+        toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+        return false
+      }
+    },
+    done: () => null,
+  })
   // a team project in the trash, deleted for good from here (the owner and admins): the project's own delete, with its
   // confirm (pages/Projects.tsx useDeleteProject: its files, and where its shared chats go; QA TC-1061, TC-1063)
   const forGood = async (it: TrashItem) => {
@@ -2054,6 +2089,13 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
                 p.kind === 'project' && latest.project && isAdmin(meNow) && !phone ? (
                   <span className="flex items-center gap-1">
                     <Button size="sm" variant="ghost-danger" onClick={() => void forGood(latest)} data-testid="trash-project-delete">
+                      {t('projects.deleteForGood')}
+                    </Button>
+                    {restoreButton(latest, undefined, 'trash-restore')}
+                  </span>
+                ) : latest.canPurge && !many && !phone ? (
+                  <span className="flex items-center gap-1">
+                    <Button size="sm" variant="ghost-danger" onClick={() => void purge(latest, p.name)} data-testid="trash-purge-now">
                       {t('projects.deleteForGood')}
                     </Button>
                     {restoreButton(latest, undefined, 'trash-restore')}

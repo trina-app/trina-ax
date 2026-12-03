@@ -212,9 +212,13 @@ html[data-page-zoom='off'] { touch-action: pan-x pan-y; }
 [data-own-zoom] { touch-action: none; }
 #root { height: var(--app-h, 100dvh); }
 body { background: var(--c-canvas); color: var(--c-ink); -webkit-font-smoothing: antialiased; }
-/* Korean wraps between words, not in the middle of one ("정|한"); a very long unbroken run still wraps instead of
-   overflowing. Elements that set their own word-break (break-all, overflow-wrap:anywhere) keep it. */
-:lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }
+/* Korean wraps between words, not in the middle of one ("정|한"), whatever the language of the screen: Korean text in
+   an English or Indonesian screen broke as "부탁드|려요" (QA audit 12-02 #67), since the rule followed the screen's
+   language. keep-all changes nothing for text with spaces between words; a very long unbroken run (a Chinese line, a
+   URL) still wraps instead of overflowing (overflow-wrap). Chinese and Japanese screens break between characters as
+   their text needs. Elements that set their own word-break (break-all, overflow-wrap:anywhere) keep it. */
+body { word-break: keep-all; overflow-wrap: break-word; }
+:lang(zh) body, :lang(ja) body { word-break: normal; }
 /* Chinese takes the Simplified Chinese system face first: Apple SD Gothic Neo and Noto Sans KR draw Han characters in
    their Korean shapes and lack many simplified ones (PingFang SC on Apple devices, Microsoft YaHei on Windows) */
 :root:lang(zh) { --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", Roboto, system-ui, sans-serif; }

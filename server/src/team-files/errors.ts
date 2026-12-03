@@ -10,6 +10,16 @@ type Msg = Record<Locale, string>
 export const MSG = {
   readOnly: { ko: '읽기 전용이라 바꿀 수 없어요.', en: 'This is read-only for you.', id: 'Ini hanya bisa dibaca oleh Anda.', ja: "この項目は読み取り専用のため、変更できません。", es: "Solo tiene permiso de lectura.", zh: "你对此只有只读权限。" },
   badName: { ko: '이름에 쓸 수 없는 글자나 형식이 있어요.', en: 'The name contains characters or a form that is not allowed.', id: 'Nama berisi karakter atau bentuk yang tidak diizinkan.', ja: "名前に使用できない文字または形式が含まれています。", es: "El nombre contiene caracteres o un formato no permitido.", zh: "名称中包含不允许的字符或格式。" },
+  // a name's problem said by what is wrong (QA audit 12-02 #63: one sentence for every rule); badNameKey picks one
+  nameChars: { ko: '이름에 < > : " | ? * \\ / 는 쓸 수 없어요.', en: 'A name can\'t contain < > : " | ? * \\ or /.', id: 'Nama tidak boleh berisi < > : " | ? * \\ atau /.', ja: '名前に < > : " | ? * \\ / は使えません。', es: 'Un nombre no puede contener < > : " | ? * \\ ni /.', zh: '名称中不能包含 < > : " | ? * \\ 或 /。' },
+  nameEnd: { ko: '이름은 마침표(.)나 공백으로 끝날 수 없어요.', en: 'A name can\'t end with a dot or a space.', id: 'Nama tidak boleh diakhiri titik atau spasi.', ja: '名前の末尾にピリオド(.)や空白は使えません。', es: 'Un nombre no puede terminar en punto ni en espacio.', zh: '名称不能以句点或空格结尾。' },
+  nameStart: { ko: '이름은 공백으로 시작할 수 없어요.', en: 'A name can\'t start with a space.', id: 'Nama tidak boleh diawali spasi.', ja: '名前の先頭に空白は使えません。', es: 'Un nombre no puede empezar con un espacio.', zh: '名称不能以空格开头。' },
+  nameReserved: { ko: 'CON, PRN, AUX, NUL, COM1, LPT1 같은 이름은 Windows가 쓰는 이름이라 쓸 수 없어요.', en: 'Names like CON, PRN, AUX, NUL, COM1 and LPT1 are kept by Windows and can\'t be used.', id: 'Nama seperti CON, PRN, AUX, NUL, COM1, dan LPT1 dipakai Windows dan tidak bisa digunakan.', ja: 'CON、PRN、AUX、NUL、COM1、LPT1 などは Windows が使う名前のため使えません。', es: 'Nombres como CON, PRN, AUX, NUL, COM1 y LPT1 los reserva Windows y no se pueden usar.', zh: 'CON、PRN、AUX、NUL、COM1、LPT1 等名称由 Windows 保留，不能使用。' },
+  nameLong: { ko: '이름이 너무 길어요. 줄여 주세요.', en: 'The name is too long. Make it shorter.', id: 'Nama terlalu panjang. Persingkat.', ja: '名前が長すぎます。短くしてください。', es: 'El nombre es demasiado largo. Acórtelo.', zh: '名称太长，请缩短。' },
+  nameEmpty: { ko: '이름을 입력해 주세요.', en: 'Enter a name.', id: 'Masukkan nama.', ja: '名前を入力してください。', es: 'Escriba un nombre.', zh: '请输入名称。' },
+  nameHidden: { ko: '이름에 보이지 않는 글자나 제어 문자가 있어요. 지우고 다시 입력해 주세요.', en: 'The name has invisible or control characters. Remove them and type it again.', id: 'Nama berisi karakter tak terlihat atau karakter kontrol. Hapus lalu ketik ulang.', ja: '名前に見えない文字や制御文字が含まれています。削除してもう一度入力してください。', es: 'El nombre tiene caracteres invisibles o de control. Quítelos y vuelva a escribirlo.', zh: '名称中有不可见字符或控制字符，请删除后重新输入。' },
+  nameLookalike: { ko: '슬래시(/)처럼 보이는 글자나 전각 글자만으로 된 이름은 쓸 수 없어요.', en: 'A name can\'t use characters that look like a slash (/), or only full-width letters.', id: 'Nama tidak boleh memakai karakter yang mirip garis miring (/) atau hanya huruf lebar penuh.', ja: 'スラッシュ(/)に似た文字や、全角文字だけの名前は使えません。', es: 'Un nombre no puede usar caracteres que parecen una barra (/) ni solo letras de ancho completo.', zh: '名称不能使用看起来像斜杠（/）的字符，也不能只由全角字母组成。' },
+  nameShort: { ko: 'ABCDEF~1 같은 이름(Windows 짧은 이름)은 쓸 수 없어요.', en: 'Names like ABCDEF~1 (Windows short names) can\'t be used.', id: 'Nama seperti ABCDEF~1 (nama pendek Windows) tidak bisa dipakai.', ja: 'ABCDEF~1 のような名前（Windows の短い名前）は使えません。', es: 'No se pueden usar nombres como ABCDEF~1 (nombres cortos de Windows).', zh: '不能使用 ABCDEF~1 这类名称（Windows 短文件名）。' },
   nearDuplicate: { ko: '거의 같은 이름(대소문자·글자 모양만 다름)이 이미 있어요. 그 이름을 쓰거나 다른 이름을 골라 주세요.', en: 'An item with almost the same name (differs only by case or character form) exists. Use that name or pick a clearly different one.', id: 'Sudah ada item dengan nama hampir sama (hanya beda huruf besar/kecil atau bentuk karakter).', ja: "大文字・小文字や文字の形式だけが異なる、ほぼ同じ名前の項目が存在します。その名前を使うか、明確に異なる名前を選んでください。", es: "Existe un elemento con un nombre casi igual (solo cambia el uso de mayúsculas o la forma de los caracteres). Use ese nombre o elija uno claramente distinto.", zh: "已有一个名称几乎相同的项目（只有大小写或字符形式不同）。请使用那个名称，或换一个明显不同的名称。" },
   exists: { ko: '같은 이름이 이미 있어요.', en: 'An item with this name already exists.', id: 'Item dengan nama ini sudah ada.', ja: "同名の項目が存在します。", es: "Ya existe un elemento con este nombre.", zh: "已有同名的项目。" },
   isFolder: { ko: '폴더예요. 파일을 골라 주세요.', en: 'This is a folder; pick a file.', id: 'Ini folder; pilih berkas.', ja: "これはフォルダーです。ファイルを選んでください。", es: "Es una carpeta; elija un archivo.", zh: "这是文件夹，请选择文件。" },
@@ -74,6 +84,22 @@ type Params = Record<string, string | number | boolean>
 export const httpError = (code: ConstructorParameters<typeof HttpError>[0], key: MsgKey, locale: Locale, fields?: Record<string, string>, params?: Params) =>
   new HttpError(code, MSG[key][locale], { ...(fields ? { fields } : {}), ...(params ? { params } : {}) })
 
+/** The words for a name's problem (policy/names.ts badSegment's reason, English, for the AI and logs): what is wrong,
+ * not one sentence for every rule (QA audit 12-02 #63). badName for a reason not known here. */
+export function badNameKey(reason: string | undefined): MsgKey {
+  const r = reason ?? ''
+  if (/^empty name/.test(r)) return 'nameEmpty'
+  if (/too long/.test(r)) return 'nameLong'
+  if (/control characters|invisible/.test(r)) return 'nameHidden'
+  if (/look-alike slash|fullwidth/.test(r)) return 'nameLookalike'
+  if (/characters < > :|cannot contain "\/"|names cannot contain/.test(r)) return 'nameChars'
+  if (/end with a dot or a space|^'\.\.?' is not allowed/.test(r)) return 'nameEnd'
+  if (/start with a space/.test(r)) return 'nameStart'
+  if (/reserved device name/.test(r)) return 'nameReserved'
+  if (/Windows short names/.test(r)) return 'nameShort'
+  return 'badName'
+}
+
 /** Thrown by the file services (which don't know the caller's language); the route layer localizes it. */
 export class FileError extends Error {
   constructor(readonly code: ConstructorParameters<typeof HttpError>[0], readonly key: MsgKey, readonly fields?: Record<string, string>, readonly params?: Params) {
@@ -86,7 +112,7 @@ export function fileError(code: FileError['code'], key: MsgKey, fields?: Record<
 /** Translate a policy / file-tool error into an HttpError (other errors pass through). */
 export function toHttp(e: unknown, locale: Locale, field = 'path'): unknown {
   if (e instanceof HttpError) return e
-  if (e instanceof FileError) return httpError(e.code, e.key, locale, e.fields, e.params)
+  if (e instanceof FileError) return httpError(e.code, e.key === 'badName' ? badNameKey(Object.values(e.fields ?? {})[0]) : e.key, locale, e.fields, e.params)
   if (e instanceof Denied) {
     const m = e.message
     if (m.startsWith('not found or no access')) return new HttpError('not_found')
@@ -98,7 +124,7 @@ export function toHttp(e: unknown, locale: Locale, field = 'path'): unknown {
     if (m.includes('already exists with almost the same name')) return httpError('conflict', 'nearDuplicate', locale, { [field]: 'an item with almost the same name already exists' })
     if (m.startsWith('not a folder')) return httpError('validation', 'notFolder', locale, { [field]: m })
     if (/symbolic link|hard-linked|not a regular file|path changed|resolves outside|ambiguous|cannot open folder/.test(m)) return httpError('conflict', 'unsafe', locale, { [field]: m })
-    return httpError('validation', 'badName', locale, { [field]: m })
+    return httpError('validation', badNameKey(m), locale, { [field]: m })
   }
   if (e instanceof ToolError) {
     if (e.code === 'safe_ops_quarantined') return new HttpError('unavailable', SAFE_OPS_TEXT.quarantined[locale], {params:{reason:'quarantined'}})

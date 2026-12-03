@@ -146,9 +146,10 @@ describe('out of users/<me>/ to where more people see it (askWiden, QA TC-115)',
     expect(JSON.parse(ev.detail).audienceWidened).toBe(4)
   })
 
-  test('without askWiden (an older client, the AI) the move goes as before', async () => {
+  test('without askWiden (an older client, an app over the API) the move is asked the same (QA audit 12-02 #65)', async () => {
     fs.writeFileSync(path.join(A.team, 'users', 'alice', 'old-client.md'), 'x')
-    expect((await move('alice', 'users/alice/old-client.md', 'shared/old-client.md')).status).toBe(200)
+    expect((await move('alice', 'users/alice/old-client.md', 'shared/old-client.md')).status).toBe(409)
+    expect((await move('alice', 'users/alice/old-client.md', 'shared/old-client.md', { confirm: true })).status).toBe(200)
   })
 })
 

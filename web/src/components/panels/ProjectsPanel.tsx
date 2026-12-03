@@ -48,6 +48,7 @@ import { whoSeesProject } from '../projectWho'
 import { ListIcon, ListRow } from '../list/List'
 import { PanelFrame, PanelSection, panelRow } from './PanelFrame'
 import { useGroupsRead } from './TrinaList'
+import { byRecentActivity } from '../../lib/projectOrder'
 import { ProjectsTrash } from './ProjectsTrash'
 import { useProjectRoom } from '../rooms/ProjectRoomButton'
 import { IconButton, useMediaQuery } from '../ui'
@@ -112,8 +113,7 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
   const projects = useMemo(() => {
     // (never one in the trash: the plain list has none, but a project read on its page may be in the store)
     const seen = [...Object.values(byId).filter((p) => listed?.has(p.id) && !p.inTrash), ...managed.filter((p) => !listed?.has(p.id))]
-    const at = (p: Project) => activity.get(p.id)?.lastActivityAt ?? ''
-    return seen.sort((a, b) => at(b).localeCompare(at(a)) || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+    return byRecentActivity(seen, (id) => activity.get(id)?.lastActivityAt)
   }, [byId, listed, activity, managed])
 
   // the project on screen: its page (and its files), or the chat of it opened from here (프로젝트 still lit)
@@ -146,7 +146,9 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
         // "나만" for mine; "멤버 N명" (its page's words) for a team one
         const who = onlyMine(p) ? t('projects.meta.me') : whoSeesProject(t, p, 'projects.whoMembers')
         // a guest with no AI has no chats here (no Chats tab): no count of the team's chats either
-        const meta = noAiGuest ? who : [who, ...(a ? [formatRelative(a.lastActivityAt, locale), t('projectsPanel.chats', { n: a.count })] : [t('projectsPanel.noChats')])].filter(Boolean).join(' · ')
+        // who and when, short enough for the list's width (QA audit 12-02 #64: "3 people · 5 days ago · 12 chats" was cut);
+        // how many chats is on the project's page
+        const meta = noAiGuest ? who : [who, a ? formatRelative(a.lastActivityAt, locale) : t('projectsPanel.noChats')].filter(Boolean).join(' · ')
         const on = lit === p.id
         // no chats to open for a guest with no AI
         const foldable = !noAiGuest && p.member !== false

@@ -214,15 +214,15 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `GET` | `/api/files/html-pdf` | Signed in | The same PDF of an .html file as an attachment; nothing is saved (read access to the page). |
 | `POST` | `/api/files/upload` | Signed in | Upload one file up to 50 MB into a folder (write access). |
 | `POST` | `/api/files/mkdir` | Signed in | Create a folder (name rules + collision check). |
-| `POST` | `/api/files/move` | Signed in | Move / rename (write access at both ends; folders.path follows). Group / project / rule folders: admin or owner only, never into users/ (400). Into users/<me>/ when others lose sight of it: 409 audience_narrowed unless confirm. |
-| `POST` | `/api/files/copy` | Signed in | Copy a readable file into a writable folder (sharing a personal file). dryRun: {viewersAdded} only (also 201). |
+| `POST` | `/api/files/move` | Signed in | Move / rename (write access at both ends; folders.path follows). Group / project / rule folders: admin or owner only, never into users/ (400). Into users/<me>/ when others lose sight of it: 409 audience_narrowed unless confirm; to where more people can read it: 409 audience_widened unless confirm. |
+| `POST` | `/api/files/copy` | Signed in | Copy a readable file into a writable folder (sharing a personal file). dryRun: {viewersAdded} only (also 201). A copy more people can read than the original: 409 audience_widened {viewersAdded} unless confirm, from every client. |
 | `DELETE` | `/api/files` | Signed in | Move a file or folder to the trash (30 days). Group / project / rule folders: admin or owner only. |
 | `GET` | `/api/files/history` | Signed in | Version history of a file. |
 | `GET` | `/api/files/history/:versionId/download` | Signed in | Download an old version (read access to its path). |
 | `POST` | `/api/files/restore` | Signed in | Restore an old version of a file. |
 | `GET` | `/api/files/trash` | Signed in | Trash items the caller could restore (write access to the original path; a team project's own folder, named as the project: the owner, admins and its creator while a member). |
 | `POST` | `/api/files/trash/:id/restore` | Signed in | Put a trashed item back (write access to the original path; " (restored)", in the team language, is added when the name is taken). |
-| `DELETE` | `/api/files/trash/:id` | Admin | Delete a trashed item for good (admin or owner). A team project's own folder: the project is deleted for good with it, as DELETE /api/projects/:id does. |
+| `DELETE` | `/api/files/trash/:id` | Signed in | Delete a trashed item for good: the owner and admins (any item they see), anyone for an item of their own personal folder (TrashItem.canPurge); else 404. A team project's own folder (admins and the owner): the project is deleted for good with it, as DELETE /api/projects/:id does. |
 | `POST` | `/api/uploads` | Signed in | Attach a file (≤ 50 MB) to an own chat: stored in users/<me>/.attachments/<chatId>/. In a shared project chat the caller sees: saved in the project's chat attachments folder (named in the team's language, made when missing; a taken name gets " (2)") and attached as a team file (source team); 403 shared_upload_read_only without write access there. |
 | `GET` | `/api/uploads/:id/thumbnail` | Signed in | Small JPEG/PNG thumbnail of an image attachment (a team file: the image itself, up to 2 MB, while the caller can read it). |
 | `POST` | `/api/attachments/team-file` | Signed in | Attach a team-folder file the caller can read to an own chat, as a reference (re-checked on every send and turn). |

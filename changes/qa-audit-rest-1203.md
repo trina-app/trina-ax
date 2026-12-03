@@ -1,0 +1,8 @@
+- Copying, moving or saving a file to where more people can see it now asks first from every app, not only the web.
+- You can delete items from your own folder in Files › Trash for good. The other tab is now called **Deleted by anyone**.
+- Version history no longer lists the other side of a save conflict as a version you can restore, and says when a version's content is no longer kept.
+- **New folder** and **Upload** say why they are off; a folder that only you see says when things inside it are shared; the "use the desktop app" line in My files can be hidden.
+- Name errors say what is wrong (for example a ":" or a name like CON).
+- Projects are in the same order beside the rail and on the Projects page (newest activity first).
+- Chats has an **Unreads** switch. Several deleted messages in a row show as one line. Hovering a message time shows the team's time when you are in another time zone.
+- Korean text no longer breaks in the middle of a word on English screens. Small fixes for screen readers and the phone Activity tabs.

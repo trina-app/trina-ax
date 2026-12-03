@@ -143,6 +143,8 @@ function ActivityOpened({ id }: { id: string | null }) {
   if (!id)
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center" data-testid="activity-pick">
+        {/* the page's heading also before a notice is picked (QA audit 12-02 #66: /activity on a computer had no h1) */}
+        <h1 className="sr-only">{t('inbox.title')}</h1>
         <Bell size={28} className="text-faint" aria-hidden />
         {unread > 0 ? <p className="text-sm font-semibold text-ink">{t('notifications.unread', { count: unread })}</p> : empty && <p className="text-sm font-semibold text-ink">{t('notifications.empty')}</p>}
         {!empty && <p className="max-w-sm text-sm text-muted" data-testid="activity-pick-hint">{t('activity.pick')}</p>}
@@ -375,7 +377,9 @@ function ActivityPage() {
               </Link>
             </Tooltip>
           </div>
-          <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-0 max-md:overflow-visible" data-testid="activity-tabs">
+          {/* a phone: the tabs share the width with a small gap and keep clear of the screen's edges (QA audit 12-02 #71:
+              "Threads" and its underline ran to the right edge) */}
+          <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-1 max-md:overflow-visible max-md:px-1" data-testid="activity-tabs">
             {filters.map(({ id, label, short, icon: Icon }) => {
               const on = filter === id
               const word = phone && short ? t(short) : t(label)
