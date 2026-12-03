@@ -14,6 +14,7 @@ import { runHost, VERSION } from './host'
 import { runMcp } from './mcp'
 import { install, parseOnly, registerHost, removeOldCopies, status, uninstall } from './install'
 import { hideConsole } from './console'
+import { hardenProcess } from './child'
 import { macDialogs, printDialogs, runSetup, runUninstallGui, systemLocale, windowsDialogs, type SetupDeps } from './setup'
 import { checklistText, ConnectAll } from './connect-all'
 import { liveProfiles } from './peers'
@@ -50,6 +51,8 @@ function setupDeps(): SetupDeps {
 }
 
 async function main() {
+  // Windows: out of the folder it was started in (Downloads, for the installer); no program from the working folder
+  hardenProcess(sys)
   // Windows: double-clicked, the exe gets no arguments: it is the installer
   const mode = args[0] ?? (sys === 'win32' && self ? 'setup' : '')
   if (mode.startsWith('chrome-extension://')) {
