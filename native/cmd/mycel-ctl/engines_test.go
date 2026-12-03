@@ -74,7 +74,11 @@ type engineFix struct {
 }
 
 func newEngineFix(t *testing.T, from string) *engineFix {
-	f := &engineFix{t: t, tb: newTestBase(t, from), files: map[string][]byte{}, hits: map[string]int{}, checkErr: map[string]string{}}
+	return newEngineFixOn(t, newTestBase(t, from))
+}
+
+func newEngineFixOn(t *testing.T, tb *testBase) *engineFix {
+	f := &engineFix{t: t, tb: tb, files: map[string][]byte{}, hits: map[string]int{}, checkErr: map[string]string{}}
 	systemdRunDir = filepath.Join(t.TempDir(), "none")
 	t.Cleanup(func() { systemdRunDir = "/run/systemd/system" })
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -836,5 +840,39 @@ func TestEngineReasonsCarryNoSecrets(t *testing.T) {
 	}
 	if !strings.Contains(all, `"step":"version"`) || !strings.Contains(all, "engine address refused") {
 		t.Fatalf("the failures are not said: %s", all)
+	}
+}
+
+// the update timer's run when the release already runs: the gate finds nothing for root to install, but an engine is
+// behind the root lock, so the run catches it up at a quiet moment inside the window
+func TestScheduledRunCatchesTheEnginesUp(t *testing.T) {
+	feed := newFeedServer(t)
+	feed.channel("0.2.18", true)
+	tb := schedBase(t, feed)
+	f := newEngineFixOn(t, tb)
+	prog := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.333")
+	oldSha := f.install("claude", prog)
+	f.writeRecord(&enginesRecord{Engines: map[string]engineEntry{"claude": {Version: "2.1.333", Sha12: oldSha, LockSha256: sum256(prog), Source: "lock"}}})
+	nb := fakeELF(runtime.GOARCH, glibcLoader, "version=2.1.340")
+	f.writeRootLock(lockJSON(map[string]map[string]any{"claude": claudeEntry(f.serve("/c/claude", nb), nb, "2.1.340")}))
+	r := &schedRun{clock: at("2026-11-01T18:10:00Z"), window: "03:00-05:00", zone: "Asia/Seoul"}
+	scheduledHooks(t, tb, r)
+	sched := updateTestHook
+	f.hooks(nil, nil)
+	eng := updateTestHook
+	updateTestHook = func(u *updater) {
+		sched(u)
+		lt, rs := u.liveTurns, u.runAsSrv
+		eng(u)
+		u.liveTurns, u.runAsSrv, u.e.now, u.sleep = lt, rs, r.clock.now, r.clock.sleep
+	}
+	code, res := tb.scheduled(t, feed)
+	if code != 0 || f.current("claude") != sum256(nb)[:12] || stepOfEngine(res, "claude").Result != "ok" || !strings.HasPrefix(res.Detail, "already at 0.2.18") {
+		t.Fatalf("%d %+v current %s", code, res, f.current("claude"))
+	}
+	// the next check: nothing behind, so nothing to do (no download)
+	hits := f.hits["/c/claude"]
+	if code, res := tb.scheduled(t, feed); code != 0 || len(res.Engines) != 0 || f.hits["/c/claude"] != hits {
+		t.Fatalf("second check %d %+v", code, res)
 	}
 }
