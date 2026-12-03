@@ -1,25 +1,30 @@
-// End to end on a real Windows computer (docs/decisions/20261202-chrome-local-installer.md): the same path a person takes,
-// in throwaway folders. Compiled for Windows and run there (the release's QA, by hand; not a CI test):
-//   bun build --compile --target=bun-windows-x64 tests/e2e/chrome-standalone-windows.ts --outfile e2e-win.exe
-//   e2e-win.exe <work folder> <chrome.exe of Chrome for Testing> <the unpacked dev extension> <the installer exe>
-// The caller points USERPROFILE, LOCALAPPDATA and APPDATA at throwaway folders (the AI apps' settings and the program
-// land there). It writes per-user registry keys (HKCU) that the uninstall at the end removes again, and checks they are
-// gone. Steps: Chrome for Testing (headless, a throwaway profile "Work", the dev extension) → the popup's Download → the
-// guide page waits → the installer with no arguments (setup mode, no dialogs) → the guide says "almost done" by itself →
-// an MCP session (as Claude Code starts it) → the guide says "in use" → it opens a page of this computer after the site
-// question (answered Always allow in the extension's window) and reads its secret word → uninstall.
+// End to end on a real Windows computer or Linux machine (docs/decisions/20261202-chrome-local-installer.md): the path
+// a person takes, in throwaway folders and a throwaway browser profile. Run there by hand (the release's QA; not a CI
+// test; the Mac's is tests/e2e/chrome-standalone.test.ts):
+//   Windows: bun build --compile --target=bun-windows-x64 tests/e2e/chrome-standalone-installer.ts --outfile e2e.exe
+//            e2e.exe <work folder> <chrome.exe of Chrome for Testing> <the unpacked dev extension> <the installer exe>
+//            (USERPROFILE, LOCALAPPDATA, APPDATA pointed at throwaway folders; it writes HKCU keys and checks the
+//            removal at the end takes every one away again)
+//   Linux:   bun tests/e2e/chrome-standalone-installer.ts <work> <chromium> <extension> <the .deb>   (as root in a
+//            throwaway container: dpkg installs the package, as the Software app does)
+// Steps: the browser (headless, a throwaway profile "Work", the dev extension) → the popup's Download → the guide page
+// waits → the installer (Windows: the exe with no arguments; Linux: the package) → the guide says "almost done" by
+// itself (Linux: after the connector set up this person's AI apps, asked by the guide) → an MCP session as Claude Code
+// starts it → "in use" → it opens a page of this computer after the site question (Always allow in the extension's
+// window) and reads its secret word → the popup's "Remove from this computer" → nothing of ours left.
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const [work, chrome, ext, installer] = process.argv.slice(2)
-if (!work || !chrome || !ext || !installer) { console.log('usage: e2e-win <work> <chrome.exe> <extension folder> <installer.exe>'); process.exit(2) }
+if (!work || !chrome || !ext || !installer) { console.log('usage: e2e <work> <browser> <extension folder> <installer>'); process.exit(2) }
+const WIN = process.platform === 'win32'
 const DEV = 'mjajhjlbdnncdbjdmlncmhdpcombjjgk'
 const SECRET = `PERIWINKLE-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
 const ud = path.join(work, 'ud')
-const local = process.env.LOCALAPPDATA!
-const base = path.join(local, 'trina-chrome')
-const program = path.join(base, 'bin', 'trina-chrome.exe')
+const base = WIN ? path.join(process.env.LOCALAPPDATA!, 'trina-chrome') : path.join(os.homedir(), '.trina-chrome')
+const program = WIN ? path.join(base, 'bin', 'trina-chrome.exe') : '/opt/trina-chrome/trina-chrome'
 let failures = 0
 const check = (ok: boolean, what: string) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); if (!ok) failures++ }
 const until = async <T>(f: () => T | Promise<T>, what: string, ms = 30_000): Promise<T | null> => {
@@ -37,14 +42,15 @@ fs.writeFileSync(path.join(ud, 'Local State'), JSON.stringify({ profile: { info_
 // a development run lets the dev extension id in (the installer never takes it from outside)
 fs.mkdirSync(base, { recursive: true })
 fs.writeFileSync(path.join(base, 'dev'), 'x')
-// a stand-in for Claude Code's npm command: it records how setup called it
-const fakeBin = path.join(process.env.USERPROFILE!, '.local', 'bin')
+// a stand-in for Claude Code (its npm command on Windows): it records how setup called it
+const fakeBin = path.join(os.homedir(), '.local', 'bin')
 fs.mkdirSync(fakeBin, { recursive: true })
-fs.writeFileSync(path.join(fakeBin, 'claude.cmd'), `@echo %* >> "${path.join(work, 'claude-calls.txt')}"\r\n`)
+if (WIN) fs.writeFileSync(path.join(fakeBin, 'claude.cmd'), `@echo %* >> "${path.join(work, 'claude-calls.txt')}"\r\n`)
+else fs.writeFileSync(path.join(fakeBin, 'claude'), `#!/bin/sh\necho "$*" >> "${path.join(work, 'claude-calls.txt')}"\n`, { mode: 0o755 })
 const env = { ...process.env, MYCEL_CHROME_DATA_DIRS: `chrome=${ud}`, MYCEL_CHROME_BINARIES: `chrome=${chrome}`, TRINA_CHROME_NO_DIALOG: '1' }
 
 const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(`<!doctype html><title>Local test page</title><p>The secret word is ${SECRET}.</p>`, { headers: { 'content-type': 'text/html' } }) })
-const browser = spawn(chrome, [`--user-data-dir=${ud}`, '--profile-directory=Default', '--headless=new', '--lang=en-US', '--host-resolver-rules=MAP trina.app 0.0.0.0', `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore', env })
+const browser = spawn(chrome, [`--user-data-dir=${ud}`, '--profile-directory=Default', '--headless=new', '--lang=en-US', ...(WIN ? [] : ['--no-sandbox']), '--host-resolver-rules=MAP trina.app 0.0.0.0', `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore', env })
 
 const devtools = () => `http://127.0.0.1:${fs.readFileSync(path.join(ud, 'DevToolsActivePort'), 'utf8').split('\n')[0]}`
 const targets = async () => (await (await fetch(`${devtools()}/json/list`)).json()) as { url: string; webSocketDebuggerUrl: string }[]
@@ -81,14 +87,27 @@ try {
   await evalIn(popup, 'document.querySelector("[data-testid=local-download]").click()')
   const guide = (await until(async () => (await targets()).find((t) => t.url.startsWith(`chrome-extension://${DEV}/setup.html`)), 'guide'))?.webSocketDebuggerUrl ?? ''
   const waiting = await until(async () => { const t = await textOf(guide); return t.includes('Waiting for the installer') ? t : null }, 'guide waits')
-  check(!!waiting && waiting.includes('Trina-AX-Chrome-Setup-') && waiting.includes('Run anyway'), 'guide shows the Windows steps and waits')
+  check(!!waiting && (WIN ? waiting.includes('Trina-AX-Chrome-Setup-') && waiting.includes('Run anyway') : waiting.includes('.deb') && waiting.includes('Software app')), 'guide shows this system\'s steps and waits')
 
-  const r = spawnSync(installer, [], { env, encoding: 'utf8', timeout: 120_000, cwd: path.dirname(installer) })
-  console.log(r.stdout)
-  check(r.status === 0, 'the installer (no arguments) finished')
   const key = 'HKCU\\Software\\Google\\Chrome for Testing\\NativeMessagingHosts\\com.mycel.chrome_local'
   const regq = (k: string) => spawnSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'), ['query', k], { encoding: 'utf8' })
-  check(regq(key).status === 0, 'registry key for this browser')
+  if (WIN) {
+    const r = spawnSync(installer, [], { env, encoding: 'utf8', timeout: 120_000, cwd: path.dirname(installer) })
+    console.log(r.stdout)
+    check(r.status === 0, 'the installer (no arguments) finished')
+    check(regq(key).status === 0, 'registry key for this browser')
+  } else {
+    const r = spawnSync('dpkg', ['-i', installer], { encoding: 'utf8', timeout: 120_000 })
+    console.log(r.stdout, r.stderr)
+    check(r.status === 0, 'the package installed')
+    const sys = JSON.parse(fs.readFileSync('/etc/chromium/native-messaging-hosts/com.mycel.chrome_local.json', 'utf8'))
+    check(sys.path === program && sys.allowed_origins.length === 1, 'the package\'s manifest: our program, the store id')
+    check(!fs.existsSync(path.join(base, 'state.json')), 'the package wrote nothing in the home folder')
+    // the dev extension's id is not the store's: a per-user manifest for this test run only (as install --dev writes)
+    const userDir = path.join(os.homedir(), '.config', 'chromium', 'NativeMessagingHosts')
+    fs.mkdirSync(userDir, { recursive: true })
+    fs.writeFileSync(path.join(userDir, 'com.mycel.chrome_local.json'), JSON.stringify({ ...sys, allowed_origins: [`chrome-extension://${DEV}/`] }))
+  }
   const almost = await until(async () => { const t = await textOf(guide); return t.includes('Almost done') ? t : null }, 'almost done', 60_000)
   check(!!almost, `the guide noticed by itself: ${JSON.stringify(almost?.split('\n').find((l) => l.includes('Almost')) ?? '')}`)
 
@@ -105,10 +124,10 @@ try {
   stop = true
   check(JSON.stringify(page).includes(SECRET), 'navigate + get_page_text read the page of this computer')
   const run = fs.readdirSync(path.join(base, 'run'))
-  check(run.some((n) => n.endsWith('.json')) && !run.some((n) => n.endsWith('.sock')), `endpoint files: ${run.join(', ')}`)
+  check(WIN ? run.some((n) => n.endsWith('.json')) && !run.some((n) => n.endsWith('.sock')) : run.some((n) => n.endsWith('.sock')), `endpoint files: ${run.join(', ')}`)
   s.close()
 
-  check(fs.readFileSync(path.join(work, 'claude-calls.txt'), 'utf8').includes(`mcp add --scope user trina-chrome -- ${program} mcp`), 'Claude Code (npm .cmd) got the MCP server')
+  check(fs.readFileSync(path.join(work, 'claude-calls.txt'), 'utf8').includes(`mcp add --scope user trina-chrome -- ${program} mcp`), `Claude Code${WIN ? ' (npm .cmd)' : ''} got the MCP server`)
   // "Remove from this computer" in the popup, as a person does it: the helper runs the uninstall while Chrome runs
   await evalIn(popup, 'location.reload()')
   const click = (label: string) => evalIn(popup, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent === ${JSON.stringify(label)}); b?.click(); return !!b })()`)
@@ -116,12 +135,21 @@ try {
   check(await click('Stop using with Claude Code · Codex') === true, 'Stop using asks first')
   await until(async () => (await textOf(popup)).includes('remove it from this computer too'), 'the question')
   check(await click('Remove from this computer') === true, 'Remove from this computer pressed')
-  const gone = await until(() => regq('HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.mycel.chrome_local').status !== 0 && regq('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TrinaAXChrome').status !== 0, 'keys gone', 30_000)
-  check(!!gone && regq(key).status !== 0, 'the popup\'s remove left no registry key')
+  if (WIN) {
+    const gone = await until(() => regq('HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.mycel.chrome_local').status !== 0 && regq('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TrinaAXChrome').status !== 0, 'keys gone', 30_000)
+    check(!!gone && regq(key).status !== 0, 'the popup\'s remove left no registry key')
+  } else {
+    check(!!(await until(() => fs.readFileSync(path.join(work, 'claude-calls.txt'), 'utf8').includes('mcp remove --scope user trina-chrome'), 'removed from Claude Code', 30_000)), 'the popup\'s remove took it out of Claude Code')
+  }
   check(!!(await until(async () => (await textOf(popup)).includes('Removed from this computer'), 'removed line', 15_000)), 'the popup says it was removed')
   check(!!(await until(() => !fs.existsSync(base), 'folder gone', 30_000)), 'the program folder is gone (the helper cleaned up as it ended)')
-  const temp = process.env.TEMP ?? ''
-  check(!!(await until(() => !fs.readdirSync(temp).some((n) => n.startsWith('trina-chrome-removed-')), 'temp copy gone', 60_000)), 'no copy left in the temporary folder')
+  if (WIN) {
+    const temp = process.env.TEMP ?? ''
+    check(!!(await until(() => !fs.readdirSync(temp).some((n) => n.startsWith('trina-chrome-removed-')), 'temp copy gone', 60_000)), 'no copy left in the temporary folder')
+  } else {
+    const r = spawnSync('dpkg', ['-r', 'trina-chrome'], { encoding: 'utf8' })
+    check(r.status === 0 && !fs.existsSync(program) && !fs.existsSync('/etc/chromium/native-messaging-hosts/com.mycel.chrome_local.json'), 'removing the package takes the program and the manifests')
+  }
 } finally {
   browser.kill()
   server.stop(true)
