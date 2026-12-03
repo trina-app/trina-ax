@@ -1,7 +1,7 @@
 // Preload of the team page (sandboxed, contextIsolation). Exposes window.mycelDesktop (shared/src/desktop-bridge.ts)
 // and nothing else: browser relay functions, pane open/close/state, connection state, notifications (a click opens the
 // address the page named; Settings › Notifications' test notification), downloads (a notice when one ends, Show in folder by its number), what the Mac's share menu brought (take, done), the dock badge, the window's focus, a picture put on the clipboard (이미지 복사), team list and the teams menu, and
-// a connector sign-in's one-time return address (its port only), apps on this computer (calls, Stop, setting values in; never the confirm), Settings > Browser (read the site setting, back to asking, remove / clear always-allowed sites; "all" only asks the
+// a connector sign-in's one-time return address (its port only), apps on this computer (calls, Stop, setting values in; never the confirm), Settings > AI browser (read the site setting, back to asking, remove / clear always-allowed sites; "all" only asks the
 // main process, which shows its own confirmation dialog).
 // The main process re-checks every call: top frame only, team origin only (main/main.ts, common/trust.ts).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'

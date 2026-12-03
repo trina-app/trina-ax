@@ -37,7 +37,7 @@ import { useFreeRoam } from '../store/demo'
 import { isGuestMe, meGuest } from '../lib/guests'
 import { peekCached, rememberCached } from '../store/listCache'
 import { useEngines } from '../store/engines'
-import { EFFORTS, EFFORT_KEY, ENGINE_LABEL } from '../components/chat/EngineMenu'
+import { EFFORTS, EFFORT_KEY, ENGINE_LABEL, engineModelLabel } from '../components/chat/EngineMenu'
 import { PhoneChoiceRow } from '../components/phone/PhoneChoice'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { toast } from '../store/ui'
@@ -618,7 +618,7 @@ function MyEngine() {
       toast({ level: 'error', text: errorText(err, locale, t('error.network')) })
     }
   }
-  const teamLabel = ENGINE_LABEL[defaultEngine] + (defaultModel ? ` · ${models[defaultEngine]?.find((x) => x.id === defaultModel)?.label ?? defaultModel}` : '')
+  const teamLabel = engineModelLabel(defaultEngine, defaultModel ? models[defaultEngine]?.find((x) => x.id === defaultModel)?.label ?? defaultModel : null)
   const phone = useMediaQuery('(max-width: 767.98px)')
   if (phone && loaded)
     return (

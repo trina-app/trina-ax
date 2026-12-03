@@ -207,7 +207,12 @@ export default function TeamSettingsPage() {
         {!group ? <AdminPageHeader title={t('admin.settings')} /> : group.heading && <h2 className="sr-only">{t(group.label)}</h2>}
         <div ref={page} className="max-w-3xl" data-testid="team-settings" data-group={group?.id}>
           {(!group || group.form) && (
-            <Loadable state={state}>
+            <Loadable state={state} skeleton={<FormSkeleton sections={[
+              ...(shows('general') ? [{ title: t('teamSettings.section.general'), rows: 3 }, { title: t('teamSettings.section.time'), rows: 2 }] : []),
+              ...(shows('data') ? [{ title: t('teamSettings.section.data'), rows: 4 }] : []),
+              ...(shows('members') ? [{ title: t('teamSettings.section.ai'), rows: 6 }] : []),
+              ...(shows('voice') ? [{ title: t('speech.title'), rows: 2 }] : []),
+            ]} />}>
               {() =>
                 f && (
                   <>
@@ -301,11 +306,33 @@ export default function TeamSettingsPage() {
           {/* the file list the AI greps first (server/src/file-list/): saves on its own, like the AI groups */}
           {(phone ? group?.id === 'file-list' : !!state.data) && <FileListSettings />}
           {/* what every team chat's AI is told about the company (docs/DECISIONS.md "D — Company profile") */}
-          {shows('company') && <CompanyProfileCard />}
-          {shows('dev-env') && <DevEnvTeamCard />}
+          {/* a computer: under the form once it is in, so the page does not open on this card alone above grey bars (QA 12-03) */}
+          {shows('company') && (phone || !!state.data) && <CompanyProfileCard />}
+          {shows('dev-env') && (phone || !!state.data) && <DevEnvTeamCard />}
         </div>
       </BarTitleProvider>
     </FlatCardsProvider>
+  )
+}
+
+/** The form while its settings load: the sections it will have, by name, with grey rows where their fields go, so the
+ * first paint is the page's own outline, not bars under a lone card (QA 12-03 gap-skeleton). */
+export function FormSkeleton({ sections }: { sections: { title: string; rows: number }[] }) {
+  return (
+    <div data-testid="team-settings-loading">
+      {sections.map((s) => (
+        <SettingsSection key={s.title} title={s.title}>
+          <div className="space-y-5 py-3" aria-hidden>
+            {Array.from({ length: s.rows }, (_, i) => (
+              <div key={i} className="flex items-center gap-6">
+                <div className="h-4 flex-1 animate-pulse rounded bg-subtle" style={{ maxWidth: `${40 - ((i * 7) % 15)}%` }} />
+                <div className="ml-auto h-8 w-64 max-w-[45%] animate-pulse rounded-lg bg-subtle" />
+              </div>
+            ))}
+          </div>
+        </SettingsSection>
+      ))}
+    </div>
   )
 }
 

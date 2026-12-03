@@ -85,7 +85,7 @@ export type AddTeamResult =
   | { ok: false; error: AddressError | 'unreachable' | 'certUntrusted' | 'certInvalid' | 'notTeamServer' | 'teamUnknown' | 'suspended' | 'wakeTimeout' | 'confirmOutside' | 'renamed' | 'cancelled'; message: string; host?: string; next?: string }
 
 /**
- * How a request from the team page's Settings > Browser to turn on "Allow all websites" ended (bridge
+ * How a request from the team page's Settings > AI browser to turn on "Allow all websites" ended (bridge
  * browserSettings.setAccess('all')): changed only after the person confirmed the app's own dialog.
  */
 export type AllowAllOutcome = 'changed' | 'unchanged' | 'cancelled' | 'not-allowed' | 'busy' | 'unavailable'
@@ -986,7 +986,7 @@ export class AppWindow {
         onActivity: (a) => this.send(this.chrome, 'ui:pane-activity', a),
         onSavePermissions: (p) => {
           this.o.store.savePermissions(id, p)
-          // the pane's ⚙ panel and the team page's Settings > Browser show the same value: both hear every change
+          // the pane's ⚙ panel and the team page's Settings > AI browser show the same value: both hear every change
           if (this.pane) this.sendSiteSettings(this.pane.siteSettings())
         },
         teamHosts: () => teamHostnames(this.teams.teams),
@@ -1242,7 +1242,7 @@ export class AppWindow {
    * GET /api/me with the team page's own session (the authenticated path this app already reads the team name from):
    * the team's name, and its browser policy (Admin > Team settings "members can turn on 'Allow all websites'"), which
    * the pane enforces here in the main process: off refuses "all" and turns a saved "all" back to "ask". Read when the
-   * team page loads, every RECHECK_MS, when the team page reads Settings > Browser, and right before the "Allow all
+   * team page loads, every RECHECK_MS, when the team page reads Settings > AI browser, and right before the "Allow all
    * websites" dialog. One request at a time. Signed out, offline or an older server (no field): the last policy stays.
    */
   refreshTeamInfo(): Promise<boolean> {
@@ -1440,9 +1440,9 @@ export class AppWindow {
     }, RECHECK_MS)
   }
 
-  // ------------------------------------------------- Settings > Browser (team page)
+  // ------------------------------------------------- Settings > AI browser (team page)
 
-  /** What Settings > Browser shows; also re-reads the team's policy now and then (a change arrives as an event). */
+  /** What Settings > AI browser shows; also re-reads the team's policy now and then (a change arrives as an event). */
   browserSettings(): SiteSettings | null {
     if (!this.pane) return null
     if (Date.now() - this.teamInfoAt > POLICY_READ_MS) void this.refreshTeamInfo()

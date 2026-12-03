@@ -62,7 +62,7 @@ export interface DesktopConnection {
 }
 
 /**
- * The in-app browser's site setting for this team on this computer, as Settings > Browser shows it. It lives only in
+ * The in-app browser's site setting for this team on this computer, as Settings > AI browser shows it. It lives only in
  * the desktop app (per team, on this computer); the pane's ⚙ panel shows the same value.
  */
 export interface DesktopBrowserSettings {
@@ -264,7 +264,7 @@ export interface DesktopBridge {
   appVersion: string
   platform: 'darwin' | 'win32' | 'linux'
   /** true in a Mac App Store or Microsoft Store build (Electron's process.mas / process.windowsStore): the store updates
-   * it, so Settings > Apps offers no desktop installer at all (App Review Guideline 2.4.5, Microsoft Store Policy 10.2.4:
+   * it, so Settings > Get the apps offers no desktop installer at all (App Review Guideline 2.4.5, Microsoft Store Policy 10.2.4:
    * no installs or updates from outside the store). Optional: desktop apps before this addition do not have it, and
    * none of them came from a store. Only the Mac App Store build answers the page's file inputs itself (platform
    * 'darwin' with store: web/src/lib/desktop.ts answersFileInputs). */
@@ -463,7 +463,7 @@ export interface DesktopBridge {
    */
   googleSignIn?: number
   /**
-   * Settings > Browser: the same setting as the pane's ⚙ panel, and nothing else. The page can read it, go back to
+   * Settings > AI browser: the same setting as the pane's ⚙ panel, and nothing else. The page can read it, go back to
    * asking, remove an always-allowed site and clear them all. setAccess('all') only asks: the desktop app shows its
    * own confirmation dialog and changes the setting only when the person confirms there; it is refused while the
    * team does not allow it. Optional: desktop apps before this addition do not have it (the section stays hidden).
@@ -577,7 +577,7 @@ export interface DesktopBrowserProfile {
   /** the extension is installed in it (its Preferences list our id) */
   installed: boolean
   /** this computer's key for it (`<computer>:<browser>/<dir>`, ChromeAppProfile): a link the app made keeps the same
-   * key, so Settings › Browser matches it exactly. An older app sends none. */
+   * key, so Settings › AI browser matches it exactly. An older app sends none. */
   key?: string
 }
 

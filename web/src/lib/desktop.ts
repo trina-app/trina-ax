@@ -12,12 +12,12 @@ export type { DesktopAccessOutcome, DesktopBridge, DesktopBrowserSettings, Deskt
 export const desktop = (): DesktopBridge | null => getDesktopBridge()
 export const isDesktop = () => !!desktop()
 
-/** The in-app browser's site setting (Settings > Browser): only inside a desktop app new enough to offer it. The value
+/** The in-app browser's site setting (Settings > AI browser): only inside a desktop app new enough to offer it. The value
  * lives in the desktop app, so a normal browser or the PWA has no such section. */
 export type BrowserSettingsBridge = NonNullable<DesktopBridge['browserSettings']>
 export const browserSettingsBridge = (bridge: DesktopBridge | null = desktop()): BrowserSettingsBridge | null => bridge?.browserSettings ?? null
 
-/** Inside a Mac App Store or Microsoft Store build of the desktop app: the store updates it, so Settings > Apps offers
+/** Inside a Mac App Store or Microsoft Store build of the desktop app: the store updates it, so Settings > Get the apps offers
  * no installer, only the store's line (lib/downloads.ts offeredDownloads). A desktop app from before the flag leaves it
  * out: not a store build. */
 export const storeApp = (bridge: DesktopBridge | null = desktop()): boolean => bridge?.store === true

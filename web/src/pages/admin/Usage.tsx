@@ -28,7 +28,8 @@ import { ENGINE_LABEL } from '../../components/chat/EngineMenu'
 import { AdminPageHeader, Loadable, OneLine, USAGE_LIMITS_LINK } from './common'
 import { usageCsv } from '../../lib/usage-csv'
 import { usageShares } from '../../lib/usage-share'
-import { costParts, costText } from '../../lib/usage-cost'
+import { costParts, costTile } from '../../lib/usage-cost'
+import { zoneLabelInline } from '../../lib/time-zones'
 import { Tooltip } from '../../components/Tooltip'
 import { AdminBarActions, BarAdd, BarMore } from './barActions'
 import { isUnversionedClaude, modelDisplayName } from '@mycel/shared'
@@ -59,16 +60,18 @@ function daysBetween(from: string, to: string): string[] {
 }
 
 // The cost of one breakdown row or the total row: the tile's rule (costParts), so a person whose answers are all unpriced
-// reads "No price", not "$0.00 +?" (QA TC-3467). `tip` adds the hover note to "+?" on the wide table; `row` marks a row's
-// cell for tests.
+// reads "No price", not "$0.00 + some unpriced" (QA TC-3467). A partly priced amount gets the short plain-words marker
+// (usage.unpricedShort, a cryptic "+?" until QA 12-03); its hover (`tip`, the wide table) and its accessible name say how
+// many answers have no price. `row` marks a row's cell for tests.
 function CostCell({ amount, row = false, tip = false }: { amount: { costUsd: number; turns: number; unpricedTurns?: number }; row?: boolean; tip?: boolean }) {
   const t = useT()
   const locale = useLocale()
   const p = costParts(amount, locale)
   if (p.noPrice) return <span data-testid={row ? 'usage-no-price' : undefined}>{t('usage.noPrice')}</span>
   if (!p.partial) return <>{p.usd}</>
-  const mark = <span className="ml-1 text-warn" aria-label={t('usage.unpricedMark')} data-testid={row ? 'usage-unpriced' : undefined}>+?</span>
-  return <>{p.usd}{tip ? <Tooltip label={t('usage.unpricedMark')}>{mark}</Tooltip> : mark}</>
+  const why = t('usage.unpriced', { n: amount.unpricedTurns ?? 0 })
+  const mark = <span className="ml-1 whitespace-nowrap text-xs text-warn" aria-label={why} data-testid={row ? 'usage-unpriced' : undefined}>{t('usage.unpricedShort')}</span>
+  return <>{p.usd}{tip ? <Tooltip label={why}>{mark}</Tooltip> : mark}</>
 }
 
 /** A model's name in Admin › Usage: the rows, the chart and the model filter all name it here. The server names it as
@@ -196,7 +199,7 @@ export default function Usage() {
           engines › Team provider settings, so a link goes there */}
       <AdminPageHeader
         title={t('admin.usage')}
-        desc={t('usage.console.desc', { tz: tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, at: report.at ? formatDateTime(new Date(report.at).toISOString(), locale) : '…' })}
+        desc={t('usage.console.desc', { tz: zoneLabelInline(tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, locale), at: report.at ? formatDateTime(new Date(report.at).toISOString(), locale) : '…' })}
         testId="usage-header"
         className="!mb-0"
         actions={
@@ -259,7 +262,7 @@ export default function Usage() {
                   { label: t('usage.stat.in'), value: formatNumber(d.totals.inputTokens, locale), testId: 'usage-stat-in' },
                   { label: t('usage.stat.out'), value: formatNumber(d.totals.outputTokens, locale), testId: 'usage-stat-out' },
                   { label: t('usage.turns'), value: formatNumber(d.totals.turns, locale), testId: 'usage-stat-turns' },
-                  { label: t('usage.cost'), value: costText(d.totals, locale, t('usage.noPrice')), testId: 'usage-stat-cost' },
+                  { label: t('usage.cost'), ...costTile(d.totals, locale, t), testId: 'usage-stat-cost' },
                 ]}
               />
               <UsageChart

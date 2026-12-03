@@ -1,5 +1,5 @@
 // PWA: service worker registration (production builds only), the "install as an app" prompt and the facts that the
-// install guide (Settings > Apps, components/settings/InstallGuide.tsx) uses: the platform, "already installed" and
+// install guide (Settings > Get the apps, components/settings/InstallGuide.tsx) uses: the platform, "already installed" and
 // the step order. The service worker caches only hashed static files; index.html, /api and the WebSocket always go
 // to the network.
 import { useEffect, useState } from 'react'

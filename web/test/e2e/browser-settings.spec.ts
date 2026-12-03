@@ -1,4 +1,4 @@
-// Settings > Browser (clinic pilot: the "allow all websites" setting was only in the browser panel's ⚙) and the admin
+// Settings > AI browser (clinic pilot: the "allow all websites" setting was only in the browser panel's ⚙) and the admin
 // switch "members can turn on 'Allow all websites'". The value lives in the desktop app: here a stand-in for the
 // desktop bridge (window.mycelDesktop) keeps it and answers like the real main process (desktop/src/main/main.ts):
 // "all" changes only when the stand-in's confirmation dialog is confirmed, and a team policy that is off (read from
@@ -115,7 +115,7 @@ test('on the web the Browser section is there only while the person\'s own "Allo
   await expect(page.getByTestId('browser-settings')).toHaveCount(0)
 })
 
-test('desktop app: Settings > Browser shows the same setting; "all" only after the app\'s confirmation; the admin can turn the choice off', async ({ page }) => {
+test('desktop app: Settings > AI browser shows the same setting; "all" only after the app\'s confirmation; the admin can turn the choice off', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   await page.addInitScript(fakeDesktop)

@@ -1,7 +1,7 @@
 // "Allowed sites" of the in-app browser (design tab 5 "브라우저 안전장치"): before the AI acts on a site the person
 // allows it for this turn ("once"), always (saved per team), or denies. Office-network (private) addresses have
 // their own grants: allowing example.com as a public site doesn't allow it once its DNS points into the office.
-// Site access "all" (the person's choice in the pane's settings or the team page's Settings > Browser): every public
+// Site access "all" (the person's choice in the pane's settings or the team page's Settings > AI browser): every public
 // site counts as allowed, so the AI opens public websites without asking. It never touches the office-network scope:
 // those addresses still ask. The team can switch the choice off (Admin > Team settings, `browserAllowAll`): then "all"
 // is refused and a saved "all" goes back to "ask" (teamAllowsAll, the last policy the team server sent, kept here).
@@ -31,7 +31,7 @@ export interface SavedPermissions {
   personAllowsAll?: boolean
 }
 
-/** What the pane's ⚙ panel and the team page's Settings > Browser show (the same value, read from the main process). */
+/** What the pane's ⚙ panel and the team page's Settings > AI browser show (the same value, read from the main process). */
 export interface SiteSettings {
   always: string[]
   privateAlways: string[]
@@ -203,7 +203,7 @@ export class SitePermissions {
   }
 
 
-  /** Remove a saved site (the "allowed sites" list in the pane or in Settings > Browser). */
+  /** Remove a saved site (the "allowed sites" list in the pane or in Settings > AI browser). */
   revoke(host: string): boolean {
     const a = this.always.site.delete(host)
     const b = this.always.private.delete(host)
@@ -242,7 +242,7 @@ export class SitePermissions {
     return { always: [...this.always.site].sort(), privateAlways: [...this.always.private].sort() }
   }
 
-  /** The pane's ⚙ panel and Settings > Browser. */
+  /** The pane's ⚙ panel and Settings > AI browser. */
   settings(): SiteSettings {
     return { ...this.list(), siteAccess: this.access, teamAllowsAll: this.policyAll }
   }
