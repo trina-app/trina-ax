@@ -2566,7 +2566,9 @@ export class TeamFiles {
     const rules = this.rules()
     const bad = name.includes('/') ? 'names cannot contain "/"' : badSegment(name.normalize('NFC'))
     if (bad) fileError('validation', 'badName', { name: bad })
-    refuseKept(name, 'name')
+    // a kept name is refused, unless the caller counts it as taken (`taken` with rename: a room's upload into its team
+    // folder gets "_FILES (2).md", rooms/files.ts takenInTeamPlace)
+    if (!(onExists === 'rename' && o.taken?.(name.normalize('NFC')))) refuseKept(name, 'name')
     const fr = authorize(this.fx, rules, user, folder, 'write', { mustExist: true })
     if (!fr.st!.isDirectory()) throw new ToolError('not a folder', 'not_folder')
     let finalName = name.normalize('NFC')
