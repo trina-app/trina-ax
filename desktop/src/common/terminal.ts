@@ -47,6 +47,10 @@ export interface TermState {
    * the one shown */
   ask: {
     id: string
+    /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths) */
+    kind: 'run' | 'in' | 'out'
+    /** the call is for this shared chat (its name): the bar says so */
+    shared?: string
     command: string
     /** the folder, shortened (~/work/Site), and its last name (Site) */
     folder: string

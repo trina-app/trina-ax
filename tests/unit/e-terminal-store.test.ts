@@ -79,7 +79,7 @@ describe('the person', () => {
   test('the app\'s own check, never the call: main.ts asks the window for the person it passes on', () => {
     const main = readFileSync(join(root, 'desktop/src/main/main.ts'), 'utf8')
     expect(main).toContain('const me = await win!.terminalPerson()')
-    expect(main).toContain('return terminal.aiCall(team, me, call.data)')
+    expect(main).toContain('return terminal.aiCall(team, me, call.data, win!.teamIo())')
     const win = readFileSync(join(root, 'desktop/src/main/app-window.ts'), 'utf8')
     expect(win).toContain('this.o.terminal?.setPerson(teamId, change.owner)')
   })
