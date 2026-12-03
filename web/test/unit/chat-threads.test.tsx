@@ -155,3 +155,36 @@ test('while the server is updating the thread says so in the one line under the 
     expect({ l, sentence: /[.。]$/.test(text), own: text !== translate(l, 'conn.updatingUnsent') }).toEqual({ l, sentence: true, own: true })
   }
 })
+
+test('a reply sent offline waits for the connection (no "not sent"), goes by itself once back; Cancel drops one (QA 12-03 #38)', async () => {
+  const { useUi } = await import('../../src/store/ui')
+  const realFetch = globalThis.fetch
+  let online = false
+  const posted: string[] = []
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    if (!online) throw new TypeError('Failed to fetch')
+    const body = JSON.parse(String(init.body)) as { text: string; clientId: string }
+    posted.push(body.text)
+    return new Response(JSON.stringify({ id: '0190a0a0-0000-7000-8000-000000000101', chatId: CHAT, rootId: '0190a0a0-0000-7000-8000-0000000000bb', author: null, content: body.text, createdAt: '2026-11-16T05:00:00.000Z', canDelete: true }), { status: 201, headers: { 'content-type': 'application/json' } })
+  }) as unknown as typeof fetch
+  const root = '0190a0a0-0000-7000-8000-0000000000bb'
+  const key = `${CHAT}:${root}`
+  useUi.setState({ conn: 'offline' })
+  try {
+    const first = useChatThreads.getState().send(CHAT, root, 'goes later')
+    const second = useChatThreads.getState().send(CHAT, root, 'cancelled')
+    await new Promise((r) => setTimeout(r, 10))
+    const waiting = useChatThreads.getState().pending[key]!
+    expect(waiting.map((p) => [p.text, p.state, p.offline])).toEqual([['goes later', 'sending', true], ['cancelled', 'sending', true]])
+    useChatThreads.getState().dropPending(CHAT, root, waiting[1]!.clientId)
+    online = true
+    useUi.setState({ conn: 'open' })
+    await Promise.all([first, second])
+    expect(posted).toEqual(['goes later'])
+    expect(useChatThreads.getState().pending[key]).toBeUndefined()
+  } finally {
+    globalThis.fetch = realFetch
+    useUi.setState({ conn: 'open' })
+    useChatThreads.getState().reset()
+  }
+})

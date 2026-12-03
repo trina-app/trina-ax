@@ -135,8 +135,9 @@ describe('B3: "이 사이트 항상 허용" is for good, listed and removable in
     expect(await gate(first, 'https://news.forgood.example/a', person('site', asked))).toBe('confirmed')
     // the card says "always", in every chat, and how to undo it
     expect(asked[0]!.options!.find((x) => x.value === 'site')!.label).toBe('Always allow this site (forgood.example)')
-    expect(asked[0]!.question).toContain('in all your chats from now on')
-    expect(asked[0]!.question).toContain('Settings › Allowed for Trina')
+    // what "always" covers is the line under the buttons (re-QA 12-03 #18)
+    expect(asked[0]!.extra?.note).toContain('open without asking in all your chats')
+    expect(asked[0]!.extra?.note).toContain('Settings › Allowed for Trina')
     expect(db().query('SELECT site FROM user_allowed_sites WHERE user_id = ?').all('alice')).toEqual([{ site: 'forgood.example' }])
     // a new chat of hers, a shared chat she asks in, and her scheduled run: no card
     const none: Asked[] = []

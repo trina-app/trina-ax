@@ -36,11 +36,10 @@ import { Avatar } from './Avatar'
 import { ListHeading, ListRow } from './list/List'
 import { ParticipantPicker, participantKey, useParticipantOptions, type ParticipantOption } from './ProjectParticipants'
 import { ShareCopyLink, useCopyLink, useTeamOrigin } from './ShareCopyLink'
+import { useFolderName } from '../lib/folderLabels'
 import { localLinkToast } from './LocalLinkNote'
 import { EveryoneLine, useWithEveryone } from './ShareEveryone'
 import { Button, ErrorNote, IconButton, Modal, Skeleton, menuOpener } from './ui'
-
-const nameOfPath = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
 /** The words of a refusal: the server's own (403, 400, 429), else "try again". */
 function refusal(e: unknown, locale: ReturnType<typeof useLocale>, fallback: string): string {
@@ -88,7 +87,10 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
   const t = useT()
   const locale = useLocale()
   const me = useMe()
-  const name = nameOfPath(path)
+  // a folder by the name the screens give it ("Company-wide", "My files"), never its name on disk ("shared": QA 12-03
+  // NEW-B-5); a file keeps its own name
+  const folderName = useFolderName()
+  const name = folderName(path)
   const [shares, setShares] = useState<FileShares | null>(null)
   const [loadError, setLoadError] = useState<unknown>(null)
   const [picks, setPicks] = useState<ProjectParticipant[]>([])
@@ -297,7 +299,7 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
                   face
                   icon={<Face row={row} />}
                   name={row.name}
-                  meta={t('fileShare.through', { folder: f.name })}
+                  meta={t('fileShare.through', { folder: folderName(f.path) })}
                   tag={t('fileShare.canView')}
                   li={{ 'data-testid': `file-share-through-${row.subjectType}-${row.subjectId}` }}
                   // no-tooltip: an invisible spacer (the rows with ✕ above end at the same edge), never focused or pressed
@@ -310,7 +312,7 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
                 <ListRow
                   face
                   icon={<Folder />}
-                  name={t('fileShare.folderRow', { folder: nameOfPath(folderPath) })}
+                  name={t('fileShare.folderRow', { folder: folderName(folderPath) })}
                   meta={folderAud?.everyone ? t('fileShare.folderRowTeam') : folderAud?.people ? t('fileShare.folderRowCount', { n: folderAud.people }) : undefined}
                   li={{ 'data-testid': 'file-share-folder-row' }}
                   // no-tooltip: an invisible spacer (the rows with ✕ above end at the same edge), never focused or pressed

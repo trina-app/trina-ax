@@ -98,6 +98,15 @@ export interface FromHtml { pages: number; blocked: string[]; blockedCount: numb
  * with block characters but no picture. */
 export interface FromMarkdown { pages?: number; pictures: number; textBars: boolean }
 export interface MadeFile { path: string; size: number; sha256: string; conflictCopyOf?: string; chatFile?: ChatMade; deck?: Deck; formulas?: number; stored?: number; charts?: number; html?: FromHtml; conditional?: number; svgPictures?: number; csvSheet?: string; linksRemoved?: string[]; doc?: FromMarkdown }
+/** Column width units (characters) a portrait A4 or Letter page holds at 100% with default margins: about 90 */
+export const PORTRAIT_COLUMN_UNITS = 90
+/** How a sheet the AI makes prints: one page wide (a chart beside the table shrinks with it), as many pages tall as it
+ * needs, landscape when its columns are wider than a portrait page. */
+export function printFit(ws: { columns?: ({ width?: number } | undefined)[] | null }): { fitToPage: true; fitToWidth: 1; fitToHeight: 0; orientation: 'portrait' | 'landscape' } {
+  const units = (ws.columns ?? []).reduce((n, c) => n + (c?.width ?? 9), 0)
+  return { fitToPage: true, fitToWidth: 1, fitToHeight: 0, orientation: units > PORTRAIT_COLUMN_UNITS ? 'landscape' : 'portrait' }
+}
+
 /** the sources make_file prints as a page (format pdf only) */
 export const HTML_SOURCE_EXT = new Set(['html', 'htm'])
 
@@ -928,6 +937,9 @@ export class MakeFile {
     if (charts.length) placeCharts(charts, written)
     // number formats, widths, frozen panes, filter, conditional formatting (xlsx-format.ts), refused before writing
     const { conditional } = applySheetOptions(options, styled, (f) => { const r = formulaOf(f); return 'formula' in r ? r.formula : { error: r.error } })
+    // every sheet prints one page wide, landscape when its columns are wider than a portrait page (audit 12-02 #21: a
+    // sheet and its chart printed cut over two pages, and the AI described the cut instead of fixing it)
+    for (const st of styled) st.ws.pageSetup = { ...st.ws.pageSetup, ...printFit(st.ws) }
     await wb.xlsx.writeFile(out)
     if (charts.length) fs.writeFileSync(out, addCharts(new Uint8Array(fs.readFileSync(out)), charts, written))
     const csvSheet = csvFirst && written[0] && written[0].name !== csvFirst.name ? written[0].name : undefined

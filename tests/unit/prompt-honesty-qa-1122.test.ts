@@ -30,7 +30,7 @@ const input = (extra: Partial<PromptInput> = {}): PromptInput => ({
 
 describe('the three honesty lines', () => {
   test('say what they must, and stay short (they go with every turn)', () => {
-    for (const s of ['Quote people word for word', 'only from messages or files you read', 'never say nobody said or decided something beyond what you read', 'write a visible blank such as [rate?], go on, and say it needs filling', 'Label sample numbers as samples', 'a message you wrote but did not send is a draft', 'statistic or source'])
+    for (const s of ['Quote people word for word', 'only from messages or files you read', 'never say nobody said or decided something beyond what you read', "leave it out (a visible blank only in a file, such as a missing price in a quote), go on, and say in plain words what is still open", 'Label sample numbers as samples', 'a message you wrote but did not send is a draft', 'statistic or source'])
       expect(NO_INVENT_RULE).toContain(s)
     for (const s of ['name it', 'shared, group or project folders before an old or personal copy', 'add up again the totals you use or change', 'which value you used'])
       expect(FIGURES_RULE).toContain(s)
@@ -40,7 +40,8 @@ describe('the three honesty lines', () => {
     // (+60: a changed file keeps its name, so it is a version: ask audit TC-ask2-2)
     // (+280: one computed number for the answer and the file, and the data's date on a page: TC-b3s-7 / S-102)
     // (+20: that S-102 line came out at 1515 after its review fixes; batch 20261123-a keeps the prompt as reviewed)
-    expect(NO_INVENT_RULE.length + FIGURES_RULE.length + CHECK_MADE_RULE.length).toBeLessThanOrEqual(1520)
+    // (+60: a blank only in a file; the answer says in words what is open: re-QA 12-03 A-2)
+    expect(NO_INVENT_RULE.length + FIGURES_RULE.length + CHECK_MADE_RULE.length).toBeLessThanOrEqual(1580)
     for (const s of ['compute it once', 'never a second calculation in your head', "shows its data's date by the source, as a tool result gives it (none given: no date)"]) expect(FIGURES_RULE).toContain(s)
   })
 
