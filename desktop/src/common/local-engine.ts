@@ -8,13 +8,83 @@ import path from 'node:path'
 import type { LocalEngineEvent, LocalEngineId, LocalEngineMcp } from '@mycel/shared/local-engine'
 import { SessionId } from '@mycel/shared/local-engine'
 import { PRODUCT } from '@mycel/shared/product'
+import { readNpmShim, type ProgramHost } from './programs'
 
 export const ENGINE_PROGRAM: Record<LocalEngineId, string> = { 'claude-code': 'claude', codex: 'codex' }
 
-/** where the CLIs install themselves, after PATH and the app's usual places (an app opened from the Dock has a short
- * PATH): Claude Code's native and older local installs, npm, bun and volta global folders */
-export function engineSearchDirs(home: string, base: string[]): string[] {
+/** where the CLIs install themselves, after PATH and the app's usual places (an app opened from the Dock or the Start
+ * menu has a short PATH):
+ * - Mac and Linux: Claude Code's native and older local installs, npm, bun and volta global folders, Homebrew;
+ * - Windows (docs/decisions/20261203-local-engines-winlinux.md): Claude Code's native `%USERPROFILE%\.local\bin`, WinGet's
+ *   `%LOCALAPPDATA%\Microsoft\WinGet\Links`, npm's `%APPDATA%\npm`, Codex's own `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`
+ *   (its install.ps1), bun's `%USERPROFILE%\.bun\bin`. Only full local paths with a drive letter: a POSIX folder
+ *   (`/usr/bin` is C:\usr\bin there), a relative folder or a `\\` share is dropped, so a program planted there is never
+ *   started.
+ * On every system, never a folder inside the person's Downloads (a file a page downloaded is not an installed CLI). */
+export function engineSearchDirs(home: string, base: string[], platform: string = process.platform, env: NodeJS.ProcessEnv = {}): string[] {
+  if (platform === 'win32') {
+    const w = path.win32
+    const v = (name: string, fallback: string) => {
+      const k = Object.keys(env).find((x) => x.toUpperCase() === name)
+      const got = k === undefined ? undefined : env[k]
+      return got && /^[A-Za-z]:[\\/]/.test(got) ? got : fallback
+    }
+    const profile = v('USERPROFILE', home)
+    const local = v('LOCALAPPDATA', w.join(home, 'AppData', 'Local'))
+    const roaming = v('APPDATA', w.join(home, 'AppData', 'Roaming'))
+    const own = [w.join(profile, '.local', 'bin'), w.join(local, 'Microsoft', 'WinGet', 'Links'), w.join(roaming, 'npm'), w.join(local, 'Programs', 'OpenAI', 'Codex', 'bin'), w.join(profile, '.bun', 'bin')]
+    const downloads = [w.join(home, 'Downloads'), w.join(profile, 'Downloads')].map((d) => d.toLowerCase())
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const raw of [...base, ...own]) {
+      if (!/^[A-Za-z]:[\\/]/.test(raw) || /[\u0000-\u001f"%;]/.test(raw)) continue
+      const n = w.normalize(raw)
+      const d = n.length > 3 ? n.replace(/[\\/]+$/, '') : n
+      const id = d.toLowerCase()
+      if (seen.has(id) || downloads.some((x) => id === x || id.startsWith(x + '\\'))) continue
+      seen.add(id)
+      out.push(d)
+    }
+    return out
+  }
+  const downloads = path.posix.join(home, 'Downloads')
   return [...new Set([...base, path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local'), path.join(home, '.npm-global', 'bin'), path.join(home, '.bun', 'bin'), path.join(home, '.volta', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'])]
+    .filter((d) => path.posix.isAbsolute(d) && !(path.posix.normalize(d) === downloads || path.posix.normalize(d).startsWith(downloads + '/')))
+}
+
+/** Where the side panel's CLIs work and their sessions list is kept: on Windows `%LOCALAPPDATA%\<app data folder>\
+ * local-engine` when the app's data folder is in `%APPDATA%` (Roaming roams to other computers, and a mode such as 0o700
+ * means nothing there), else (MYCEL_DESKTOP_USER_DATA) inside that folder; on a Mac and Linux `<user data>/local-engine`. */
+export function engineDataDir(o: { platform: string; userData: string; env: NodeJS.ProcessEnv }): string {
+  if (o.platform !== 'win32') return path.join(o.userData, 'local-engine')
+  const w = path.win32
+  const get = (name: string) => { const k = Object.keys(o.env).find((x) => x.toUpperCase() === name); return k === undefined ? undefined : o.env[k] }
+  const abs = (p: string | undefined) => (p && /^[A-Za-z]:[\\/]/.test(p) ? p : null)
+  const roaming = abs(get('APPDATA')), local = abs(get('LOCALAPPDATA'))
+  const data = w.resolve(o.userData)
+  if (roaming && local && w.dirname(data).toLowerCase() === w.resolve(roaming).toLowerCase()) return w.join(local, w.basename(data), 'local-engine')
+  return w.join(o.userData, 'local-engine')
+}
+
+/** How a found CLI starts: its program and the arguments before the CLI's own (an npm shim's script). */
+export interface EngineLaunch { file: string; pre: string[] }
+
+/** The launch for a CLI found at `program`, or the words why it is not started. A Mac and Linux: the program itself.
+ * Windows: an `.exe` as it is; a `.cmd` or `.bat` only when it is an npm shim (readNpmShim: node.exe and the script, or
+ * the .exe beside it, so no cmd.exe ever reads the arguments: Codex's hold `"`, BatBadBut); anything else is refused
+ * (never common/programs.ts cmdLaunch). */
+export function engineLaunch(program: string, host: Pick<ProgramHost, 'platform'> & Partial<ProgramHost>): EngineLaunch | { refused: string } {
+  if (host.platform !== 'win32') return { file: program, pre: [] }
+  const w = path.win32
+  const ext = w.extname(program).toLowerCase()
+  const name = w.basename(program)
+  if (ext === '.exe') return { file: program, pre: [] }
+  if (ext === '.cmd' || ext === '.bat') {
+    const shim = readNpmShim(program, host)
+    if (shim) return { file: shim.file, pre: shim.args }
+    return { refused: `${name} in ${w.dirname(program).slice(0, 120)} is a batch file that npm did not make, so ${PRODUCT.displayName} does not start it (cmd.exe would read what is passed to it). Install it again with its own installer or with npm, then press Retry.` }
+  }
+  return { refused: `${name} is not a program Windows starts by itself (${ext || 'no ending'}). Install it again with its own installer or with npm, then press Retry.` }
 }
 
 /** Claude Code's name for a server in tool names (`mcp__<it>__<tool>`): anything but letters, digits, _ and - becomes _ */
