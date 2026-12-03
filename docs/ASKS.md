@@ -295,6 +295,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.admin.members.disable` | `web/src/pages/admin/Members.tsx:191` | Disable an active member. | Disable {name}? / {name}님을 비활성화할까요? | Disable / Cancel | none | n/a | n/a | admin only | security | OK |
 | `ui.admin.members.remove` | `web/src/pages/admin/Members.tsx:218` | The owner removes a member. | Remove {name}? / {name}님을 삭제할까요? | Delete / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.members.removeReauth` | `web/src/pages/admin/Members.tsx:641` | An admin removes a member: password again. | Remove {name}? + password | Delete / Cancel | none | n/a | n/a | admin only | irreversible, security | OK |
+| `ui.admin.members.mfaReset` | `web/src/pages/admin/Members.tsx:670` | The owner resets someone's two-step sign-in (a lost phone): password again. Only for people with an authenticator set up. | Reset {name}'s two-step sign-in? / {name} 님의 2단계 로그인을 초기화할까요? (`members.mfaResetTitle`) + password | Reset / Cancel | none | n/a | n/a | owner only | security | OK |
 | `ui.admin.home.oldProjects.join` | `web/src/pages/admin/OldProjectsCard.tsx:37` | Admin home › add me to old projects. | Add yourself to # projects? / 프로젝트 {count}개에 나를 추가할까요? | Add me / Cancel | none | n/a | n/a | admin only | sends-to-others | OK |
 | `ui.admin.plugins.remove` | `web/src/pages/admin/Plugins.tsx:265` | Remove a plugin. | Remove {name}? / {name}을(를) 제거할까요? | Remove / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.skillManagers.remove` | `web/src/pages/admin/SkillManagers.tsx:221` | Take a skill manager's write access off. | Remove {name}? / {name}: 고칠 수 있는 사람에서 뺄까요? | Remove / Cancel | none | n/a | n/a | admin only | other:access | OK |
@@ -319,6 +320,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.drive.confirmAccount` | `web/src/components/integrations/DriveConnector.tsx:106` | After the Google sign-in for Drive: is this the right account? | (`drive.confirmAccount`) | Connect / Cancel | none | n/a | n/a | hidden for guests | other:sign-in | OK |
 | `ui.leave.unsaved` | `web/src/components/FilePanel.tsx:321` | Closing the browser tab with an unsaved file edit (the browser's own "Leave site?"). | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
 | `ui.leave.uploads` | `web/src/components/FolderUploads.tsx:33` and `web/src/store/roomUploads.ts:254` | Closing the tab while files or room files are still uploading. | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
+| `ui.leave.recoveryCodes` | `web/src/components/RecoveryCodes.tsx:40` | Closing or reloading the tab while two-step recovery codes that were neither copied nor downloaded are on screen (they are not shown again). | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
 | `ui.leave.recording` | `web/src/lib/useVoiceInput.ts:603` | Closing the tab while a voice recording runs. | (browser) | Leave / Stay | none | n/a | n/a | same | other:unsaved | OK |
 | `ui.leave.aiDefaults` | `web/src/pages/admin/TeamAiSettings.tsx:105` | Reloading or closing the tab with a change to Admin › Team settings › AI defaults or Who picks the engine not saved. | (browser) | Leave / Stay | none | n/a | n/a | admin only | other:unsaved | OK |
 
@@ -521,6 +523,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/components/AccessRequestNotice.tsx` | 1 | `ui.access.approve` |
 | `web/src/components/FilePanel.tsx` | 2 | `ui.file.discardEdit`, `ui.leave.unsaved` |
 | `web/src/components/FolderUploads.tsx` | 1 | `ui.leave.uploads` |
+| `web/src/components/RecoveryCodes.tsx` | 1 | `ui.leave.recoveryCodes` |
 | `web/src/components/GuestInvite.tsx` | 1 | `ui.guest.convert` |
 | `web/src/components/ProjectMembersDialog.tsx` | 4 | `ui.project.members`, `ui.project.addMe` |
 | `web/src/components/chat/ChatShareDialog.tsx` | 1 | `ui.chat.shareDiscard` |
@@ -572,7 +575,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/pages/admin/FolderSharing.tsx` | 4 | `ui.admin.folderSharing.discard`, `ui.admin.folderSharing.save` |
 | `web/src/pages/admin/Groups.tsx` | 1 | `ui.admin.groups.delete` |
 | `web/src/pages/admin/Guests.tsx` | 1 | `ui.admin.guests.remove` |
-| `web/src/pages/admin/Members.tsx` | 6 | `ui.admin.members.revokeTeamLink`, `ui.admin.members.resetLink`, `ui.admin.members.googleDisconnect`, `ui.admin.members.disable`, `ui.admin.members.remove`, `ui.admin.members.removeReauth` |
+| `web/src/pages/admin/Members.tsx` | 7 | `ui.admin.members.revokeTeamLink`, `ui.admin.members.resetLink`, `ui.admin.members.googleDisconnect`, `ui.admin.members.disable`, `ui.admin.members.remove`, `ui.admin.members.removeReauth`, `ui.admin.members.mfaReset` |
 | `web/src/pages/admin/OfficeUpdate.tsx` | 2 | `ui.admin.officeUpdate` |
 | `web/src/pages/admin/OldProjectsCard.tsx` | 1 | `ui.admin.home.oldProjects.join` |
 | `web/src/pages/admin/Plugins.tsx` | 1 | `ui.admin.plugins.remove` |
