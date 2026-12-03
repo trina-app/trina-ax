@@ -22,8 +22,11 @@ import { Button, Spinner } from './ui'
  * first, the guard allows it) */
 interface State { error: unknown; decided: boolean; reloading: boolean; unsent?: boolean; offline?: boolean }
 
-/** `resetKey`: when it changes (another page), the next render tries the children again; nothing is remounted otherwise */
-export class ChunkErrorBoundary extends Component<{ children?: ReactNode; resetKey?: string }, State> {
+/** `resetKey`: when it changes (another page), the next render tries the children again; nothing is remounted otherwise.
+ * `onFailed`: told when its part could not load (true) and when it is tried again (false), so the layout can put back
+ * what the page would have drawn itself (a phone's top bar and tab bar, hidden in a room or an AI chat whose own header
+ * never came: gap QA 2026-12-02, a room opened offline was a dead end). */
+export class ChunkErrorBoundary extends Component<{ children?: ReactNode; resetKey?: string; onFailed?: (failed: boolean) => void }, State> {
   state: State = { error: null, decided: false, reloading: false }
   /** after the connection is back, how long it waits before asking again while something would be lost */
   static retryMs = 3_000
@@ -39,11 +42,13 @@ export class ChunkErrorBoundary extends Component<{ children?: ReactNode; resetK
     if (this.state.error !== null && !this.state.reloading && prev.resetKey !== this.props.resetKey) {
       this.stopWaiting()
       this.setState({ error: null, decided: false, offline: false })
+      this.props.onFailed?.(false)
     }
   }
 
   componentDidCatch(error: unknown) {
     if (!isChunkLoadError(error)) return
+    this.props.onFailed?.(true)
     const reloading = reloadForChunkError(error)
     const away = !reloading && serverUnreachable()
     const unsent = !reloading && unfinishedWork()

@@ -1,9 +1,11 @@
 // The phone app's identity for universal links (iOS) and app links (Android) (docs/DECISIONS.md "First run, phase 2"):
 // every team server serves these two files under /.well-known/, so a tapped invite or team link on a hosted team
-// address (`https://<name>.<teamDomain>/invite/…`, `/join#t=…`) opens the phone app (its screen ④ asks first). The
+// address (`https://<name>.<teamDomain>/invite/…`, `/join#t=…`) opens the phone app (its screen ④ asks first), and so
+// does a link to one of the team's pages (a chat, a room, a file: team-link.ts APP_PAGE_LINKS), which opens there. The
 // values are the edition's (editions/<name>/branding/mobile.json: appleTeamId, bundleId); a test keeps them equal.
 // Self-hosted servers serve the files too (harmless); the app declares only the hosted domain, so their links open
 // the app through "앱에서 열기" (`<linkScheme>://open?url=…`) instead.
+import { APP_PAGE_LINKS } from './team-link'
 
 export const APP_LINKS = {
   /** <Apple developer team>.<bundle id> */
@@ -21,8 +23,12 @@ export const APP_LINKS = {
   ] as readonly string[],
 }
 
-/** The pages that open the app: an invite link and the team link (its token is in the fragment, `#t=`). */
+/** The pages that open the app: an invite link and the team link (its token is in the fragment, `#t=`); and the team's
+ * own pages people send each other (team-link.ts APP_PAGE_LINKS: a chat, a room, a file link, a project, Files). */
 export const APP_LINK_PATHS = { invite: '/invite/*', join: '/join' } as const
+
+/** APP_PAGE_LINKS as iOS components: a prefix with `*` after it, a whole path as it is. */
+export const appPageComponents = () => APP_PAGE_LINKS.map((l) => ({ '/': 'prefix' in l ? `${l.prefix}*` : l.path, comment: 'a page of the team' }))
 
 /** /.well-known/apple-app-site-association (iOS 13+ `components`; JSON, served without a redirect). */
 export function appleAppSiteAssociation(ids = APP_LINKS) {
@@ -34,6 +40,7 @@ export function appleAppSiteAssociation(ids = APP_LINKS) {
           components: [
             { '/': APP_LINK_PATHS.invite, comment: 'an invite link' },
             { '/': APP_LINK_PATHS.join, '#': 't=*', comment: 'the team link' },
+            ...appPageComponents(),
           ],
         },
       ],

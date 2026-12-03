@@ -448,14 +448,6 @@ export function answersToSave(answers: AnsweredQuestion[], requests: readonly Tu
   return answers.map((a, i) => ({ ...a, shown: skips[i] ? null : labels[i]!, ...(hideLabels && !skips[i] ? { hidden: true as const } : {}), own: [] }))
 }
 
-/** A safety card is decided by its own buttons only (as when it waited inside its call, TurnExec.answer): a typed
- * answer is not one of them. True: this answer may go to it. */
-export function cardAnswerOk(r: TurnRequest, value: unknown): boolean {
-  if (value === null || r.kind !== 'ask_user' || r.origin !== 'server') return true
-  const one = Array.isArray(value) && value.length === 1 ? value[0] : value
-  return typeof one === 'string' && (r.options ?? []).some((o) => o.value === one)
-}
-
 /**
  * In a shared chat, the card's option labels are the AI's words from the asking answer, which may hold what a connected
  * service returned (shared_answer_reads k) or what is not all known (x): that answer is hidden from people who join

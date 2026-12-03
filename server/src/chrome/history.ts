@@ -185,7 +185,13 @@ export interface HistoryRun {
   /** profiles where the person said no (in this answer, or an MCP app's recent call): searched without the window that
    * asks, so a permission they gave since (in a chat, in Chrome) works at once and a no is never asked again */
   denied?: Set<string>
+  /** once a profile answered with its history, how long the quiet pass still waits for the others (default 2 s) */
+  graceMs?: number
 }
+
+/** after the first profile answered with its history, the others get this long: a silent profile (asleep, slow, a
+ * window open there for another search) never holds the answer (gap QA 2026-12-02: ~36 s on one silent profile) */
+const QUIET_GRACE_MS = 2_000
 
 /** One search_browser_history call: which profiles, the searches, the words. */
 export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{ text: string; isError: boolean; summary: string; hits: HistoryHit[]; searched: string[]; unanswered: string[] }> {
@@ -224,23 +230,38 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   const searched: string[] = []
   /** the profiles whose window nobody answered in time (not a no; the caller may hold the window a while) */
   const unanswered: string[] = []
-  const search = (p: ChromeProfile, ask: boolean) => run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask }, {
-    timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(run.signal ? { signal: run.signal } : {}), asking: () => run.asking?.(p.label),
+  const search = (p: ChromeProfile, ask: boolean, signal = run.signal) => run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask }, {
+    timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(signal ? { signal } : {}), asking: () => run.asking?.(p.label),
   })
   // no profile named and several open: first only the ones that already allow it (quietly, no window); a window asks
-  // only when none of them does (QA run 3: a search opened a window in every profile)
+  // only when none of them does (QA run 3: a search opened a window in every profile). All at once, and once one has
+  // answered with its history the others get a moment more (QUIET_GRACE_MS), never their whole wait each.
   const quietFirst = !asked && usable.length > 1 && run.ask
   const early = new Map<string, Awaited<ReturnType<typeof search>>>()
   if (quietFirst) {
-    for (const p of usable) {
-      const r = await search(p, false)
-      if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
-      early.set(p.linkId, r)
+    const stop = new AbortController()
+    const onAbort = () => stop.abort()
+    run.signal?.addEventListener('abort', onAbort, { once: true })
+    // (a run already cancelled: no listener fires for it)
+    if (run.signal?.aborted) stop.abort()
+    let grace: ReturnType<typeof setTimeout> | null = null
+    try {
+      await Promise.all(usable.map(async (p) => {
+        const r = await search(p, false, stop.signal)
+        early.set(p.linkId, r)
+        if (r?.outcome === 'ok' && !grace) grace = setTimeout(() => stop.abort(), run.graceMs ?? QUIET_GRACE_MS)
+      }))
+    } finally {
+      if (grace) clearTimeout(grace)
+      run.signal?.removeEventListener('abort', onAbort)
     }
+    if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
   }
   const someAllow = [...early.values()].some((r) => r?.outcome === 'ok')
-  // one profile at a time: at most one window that asks is in front of the person
-  for (const p of usable) {
+  // one profile at a time: at most one window that asks is in front of the person, first in the profile they are at
+  // (the side panel's, `here`), not one they are not looking at
+  const order = [...usable].sort((x, y) => Number(y.here === true) - Number(x.here === true))
+  for (const p of order) {
     // where the person said no: no window, only what Chrome already allows (they may have allowed it since)
     const saidNo = !!run.denied?.has(p.linkId)
     const quiet = early.get(p.linkId)

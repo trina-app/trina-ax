@@ -66,8 +66,9 @@ export function showsEnginePicker(engines: readonly EngineId[], models?: EngineM
   return engines.length === 1 && (models?.[engines[0]]?.length ?? 0) > 1
 }
 
-/** With one engine the picker lists only that engine's models (no engine row, no "Default model" row): the engine is
- * not a choice there (AP-032). Until the person picks a model, no row is ticked. */
+/** With one engine the picker lists that engine's models under one "Default model" row (no engine row): the engine is
+ * not a choice there (AP-032). "Default model" is ticked until the person picks a model, and takes a pick back (gap QA
+ * 2026-12-02: once a model was picked nothing went back to the default). */
 export const onlyModels = (engines: readonly EngineId[]): boolean => engines.length === 1
 
 export function EngineOptions({
@@ -82,7 +83,7 @@ export function EngineOptions({
   models?: EngineModels
   current?: { engine: EngineId | undefined; model: string | null | undefined }
   onPick: (p: EnginePick) => void
-  /** one engine in the composer's picker: its models only, without the engine's "Default model" row (onlyModels) */
+  /** one engine in the composer's picker: "Default model", then its models, without the engine's row (onlyModels) */
   modelsOnly?: boolean
   /** how the person's connection of each engine is paid: a plain hint line under each Claude model (modelHintKey) */
   billing?: Partial<Record<EngineId, 'limit' | 'cost'>>
@@ -95,6 +96,20 @@ export function EngineOptions({
   }
   if (modelsOnly) return (
     <>
+      {engines.map((id) => (
+        <li key={`${id}:default`}>
+          <button
+            type="button"
+            role="option"
+            aria-selected={!current?.model}
+            className="flex w-full flex-col items-start rounded-lg px-2.5 py-2 text-left text-sm hover:bg-hover"
+            onClick={() => onPick({ engine: id, model: null })}
+            data-testid="engine-default-model"
+          >
+            {t('composer.defaultModel')}
+          </button>
+        </li>
+      ))}
       {engines.flatMap((id) => (models?.[id] ?? []).map((m) => (
         <li key={`${id}:${m.id}`}>
           <button
