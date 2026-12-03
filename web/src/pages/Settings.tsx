@@ -753,12 +753,13 @@ function Security({ all = false }: { all?: boolean }) {
   /** "Last used …", and how many sign-ins the row stands for when more than one */
   const groupMeta = (g: DeviceGroup) => t('settings.lastSeen', { date: formatDateTime(g.lastSeenAt, locale) }) + (g.sessions.length > 1 ? ` · ${t('settings.deviceSignIns', { n: g.sessions.length })}` : '')
   // (audit 12-02 #80: it stayed for weeks with no way to close it) shown for 7 days, and closed for good with ×
-  const [resetClosed, setResetClosed] = useState(() => !!reset && resetNoticeClosed(reset.at))
-  const resetLine = reset && !resetClosed && resetNoticeFresh(reset.at) && (
+  // (the reset time closed here; a newer reset while this stays open shows again)
+  const [closedAt, setClosedAt] = useState<string | null>(null)
+  const resetLine = reset && closedAt !== reset.at && !resetNoticeClosed(reset.at) && resetNoticeFresh(reset.at) && (
     <p className="mb-6 flex items-start gap-2 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="last-reset">
       <ShieldAlert size={16} className="mt-0.5 shrink-0" aria-hidden />
       <span className="min-w-0 flex-1">{reset.by ? t('settings.lastReset', { name: reset.by.name, date: formatDateTime(reset.at, locale) }) : t('settings.lastResetRecovery', { date: formatDateTime(reset.at, locale) })}</span>
-      <IconButton compact label={t('common.close')} className="-my-1 -mr-2 shrink-0 text-warn" onClick={() => { closeResetNotice(reset.at); setResetClosed(true) }} data-testid="last-reset-close">
+      <IconButton compact label={t('common.close')} className="-my-1 -mr-2 shrink-0 text-warn" onClick={() => { closeResetNotice(reset.at); setClosedAt(reset.at) }} data-testid="last-reset-close">
         <X size={14} aria-hidden />
       </IconButton>
     </p>
