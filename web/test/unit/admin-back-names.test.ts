@@ -12,9 +12,10 @@ import { barFit } from '../../src/components/phone/PhonePageBar'
 
 const t = (key: MessageKey) => translate('en', key)
 const owner = { owner: true, features: {} as never }
-/** each section's name on a phone: the team's pages that 나 also has are "Team …" there */
+/** each section's name on a phone: the same as the computer's Admin list (QA 12-03 gap-nav: the phone said "Team AI
+ * providers" / "Team connected apps" where the computer said "AI providers" / "Connected apps") */
 const SECTION_NAME: Record<string, MessageKey> = {
-  connectors: 'admin.team.integrations', plugins: 'admin.plugins', providers: 'admin.team.providers', members: 'admin.members',
+  connectors: 'admin.integrations', plugins: 'admin.plugins', providers: 'admin.providers', members: 'admin.members',
   groups: 'admin.groups', audit: 'admin.audit', settings: 'admin.settings', system: 'admin.system',
 }
 
@@ -47,12 +48,12 @@ describe('barFit: the label whole, the title centred when both fit', () => {
   const back = (label: number) => 42 + label
   test('a short label beside a centred title', () => {
     expect(barFit({ bar, back: back(43), title: 96, right: 44 })).toBe('centred') // ‹ Admin · Activity log
-    expect(barFit({ bar, back: back(121), title: 54, right: 44 })).toBe('centred') // ‹ Team AI providers · Codex
+    expect(barFit({ bar, back: back(121), title: 54, right: 44 })).toBe('centred') // ‹ AI providers · Codex
   })
   test('a long label: the title moves over, the label stays whole', () => {
-    expect(barFit({ bar, back: back(121), title: 100, right: 44 })).toBe('moved') // ‹ Team AI providers · Claude Code
+    expect(barFit({ bar, back: back(121), title: 100, right: 44 })).toBe('moved') // ‹ AI providers · Claude Code
     expect(barFit({ bar, back: back(96), title: 120, right: 44 })).toBe('moved') // ‹ Team settings · Members and AI
-    expect(barFit({ bar, back: back(151), title: 123, right: 44 })).toBe('moved') // ‹ Team connected apps · Google Calendar
+    expect(barFit({ bar, back: back(151), title: 123, right: 44 })).toBe('moved') // ‹ Connected apps · Google Calendar
   })
   test('no room for both: ‹ alone, the title whole', () => {
     expect(barFit({ bar, back: back(200), title: 140, right: 44 })).toBe('alone')
@@ -61,4 +62,11 @@ describe('barFit: the label whole, the title centred when both fit', () => {
     expect(barFit({ bar, back: back(43), title: 190, right: 100 })).toBe('moved')
     expect(barFit({ bar, back: back(43), title: 190, right: 44 })).toBe('centred')
   })
+})
+
+test('a phone names Admin pages as the computer does: "AI providers", "Connected apps", "Trina AX MCP"', () => {
+  for (const [path, key] of [['/admin/providers', 'admin.providers'], ['/admin/connectors', 'admin.integrations'], ['/admin/ai-apps', 'aiApps.title']] as const)
+    expect(pageName(path, t, false, owner)).toBe(t(key))
+  expect(pageName('/admin/providers', t, false, owner)).toBe('AI providers')
+  expect(pageName('/admin/connectors', (k) => translate('ko', k), false, owner)).toBe('연결한 서비스')
 })
