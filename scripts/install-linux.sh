@@ -966,17 +966,29 @@ if [ "$LIST_OK" = 1 ]; then
     if pk_video_prepare "$PK_OPT/hyperframes" "linux-$ARCH"; then VIDEO_READY=1; else warn "the promo video's MP4 tools were not installed (see above)"; fi
   fi
 fi
+# the engines' official places only (the same rule as mycel-ctl engines.go engineURLAllowed)
+engine_url_ok() {  # url
+  [[ "$1" =~ ^https://[A-Za-z0-9./_+%-]+$ ]] && [[ "$1" != *..* ]] || return 1
+  case "$1" in https://downloads.claude.ai/claude-code-releases/*|https://github.com/openai/codex/releases/*) return 0 ;; esac
+  return 1
+}
 download() {  # url sha256 size out
   local url=$1 sha=$2 size=$3 out=$4
-  [[ "$url" =~ ^https://[A-Za-z0-9./_+%-]+$ ]] || die "engines.lock.json: bad address $url"
+  engine_url_ok "$url" || die "engines.lock.json: $url is not an official engine address (downloads.claude.ai, github.com/openai/codex/releases)"
   curl --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 3 -o "$out" "$url" || die "downloading $url failed"
   [ "$(sha256sum "$out" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$out"; die "$url: SHA-256 does not match engines.lock.json"; }
   if [[ "$size" =~ ^[1-9][0-9]*$ ]] && [ "$(stat -c %s "$out")" != "$size" ]; then rm -f "$out"; die "$url: size does not match engines.lock.json"; fi
 }
-from_cache() {  # name sha256 file-name out: the host's read-only engine cache (hosted tenants, spec 3.5.2)
-  local c="$ENGINE_CACHE/$1/${2:0:12}/$3"
+# the host's read-only engine cache (hosted tenants, spec 3.5.2) holds the lock's download as published:
+# <cache>/<name>/<lock sha256's first 12>/<the URL's file name> (Claude Code: the program; Codex: the .tar.gz, which is
+# what the lock's sha256 is of). A cached Codex program cannot be checked against the lock and is not taken; the same
+# rule as mycel-ctl engines.go stageEngine.
+from_cache() {  # name sha256 size url out
+  engine_url_ok "$4" || return 1
+  local c="$ENGINE_CACHE/$1/${2:0:12}/${4##*/}"
   [ -f "$c" ] && [ ! -L "$c" ] || return 1
-  cp "$c" "$4" && [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$2" ] || { rm -f "$4"; return 1; }
+  cp "$c" "$5" && [ "$(sha256sum "$5" | cut -d' ' -f1)" = "$2" ] || { rm -f "$5"; return 1; }
+  if [[ "$3" =~ ^[1-9][0-9]*$ ]] && [ "$(stat -c %s "$5")" != "$3" ]; then rm -f "$5"; return 1; fi
 }
 # the pinned engines named without FILE: $DL_WORK/engine-<name>, a Linux program of this arch (step 8 installs it)
 for name in claude codex; do
@@ -985,17 +997,15 @@ for name in claude codex; do
   stage="$DL_WORK/engine-$name"
   sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size)
   if [ "$name" = claude ]; then
-    from_cache claude "$sha" claude "$stage" || download "$url" "$sha" "$size" "$stage"
+    from_cache claude "$sha" "$size" "$url" "$stage" || download "$url" "$sha" "$size" "$stage"
   else
     member=$(lockget codex member)
     [[ "$member" =~ ^[A-Za-z0-9._-]+$ ]] || die "engines.lock.json: bad codex member name"
-    if ! from_cache codex "$sha" codex "$stage"; then
-      download "$url" "$sha" "$size" "$DL_WORK/codex.tar.gz"
-      mkdir -m 700 "$DL_WORK/codex-x"
-      tar -xzf "$DL_WORK/codex.tar.gz" -C "$DL_WORK/codex-x" --no-same-owner --no-same-permissions "$member" || die "codex: $member not in the release archive"
-      [ -f "$DL_WORK/codex-x/$member" ] && [ ! -L "$DL_WORK/codex-x/$member" ] || die "codex: $member is not a file"
-      mv "$DL_WORK/codex-x/$member" "$stage"; rm -rf "$DL_WORK/codex-x" "$DL_WORK/codex.tar.gz"
-    fi
+    from_cache codex "$sha" "$size" "$url" "$DL_WORK/codex.tar.gz" || download "$url" "$sha" "$size" "$DL_WORK/codex.tar.gz"
+    mkdir -m 700 "$DL_WORK/codex-x"
+    tar -xzf "$DL_WORK/codex.tar.gz" -C "$DL_WORK/codex-x" --no-same-owner --no-same-permissions "$member" || die "codex: $member not in the release archive"
+    [ -f "$DL_WORK/codex-x/$member" ] && [ ! -L "$DL_WORK/codex-x/$member" ] || die "codex: $member is not a file"
+    mv "$DL_WORK/codex-x/$member" "$stage"; rm -rf "$DL_WORK/codex-x" "$DL_WORK/codex.tar.gz"
   fi
   [ "$(elf_arch "$stage")" = "$ARCH" ] || die "engine $name: the download is not a Linux $ARCH program"
 done
@@ -1123,6 +1133,9 @@ rootfile 644 safe-fs.sh
 # the one list of system packages, its flat copy and its reader: `mycel-ctl update` syncs this machine to them
 # (packages.sh sync) and compares root/packages.synced with the list. A kit from before the list has none.
 for f in packages.json packages.flat packages.sh; do [ ! -f "$KROOT/$f" ] || rootfile 644 "$f"; done
+# root's copies of the engine pins: `mycel-ctl update` installs the engines from these only (app/ is the server
+# account's; docs/decisions/20261203-engines-follow-kit.md). A kit from before engine updates has none.
+for f in engines.lock.json codex.model_catalog.json; do [ ! -f "$KROOT/$f" ] || rootfile 644 "$f"; done
 # the promo video's HyperFrames lock (the sync of the video group installs from root/hyperframes/)
 if [ -f "$KROOT/hyperframes/package-lock.json" ]; then
   mk root root 755 "$BASE/root/hyperframes"
@@ -1223,6 +1236,9 @@ engine_version() {  # path
     | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
 }
 CLAUDE_CMD="" CODEX_CMD=""
+# root/engines.json (mycel-ctl engines.go): what each engine named here is, for `mycel-ctl update` to follow the pin
+# (source lock) or leave the person's own build alone (source file); lines name|version|sha12|lock sha256|source
+ENG_REC=""
 for name in claude codex; do
   if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
   cmd="$BASE/app/engines/$name/current/$name"
@@ -1268,6 +1284,8 @@ for name in claude codex; do
     mv -f -T "$BASE/app/engines/$name/.current-install" "$BASE/app/engines/$name/current"
     sync "$BASE/app/engines/$name" || warn "engine $name: syncing app/engines/$name after the switch failed (the file system may not sync folders)"
     say "engine $name: ${got:-version unknown} ($sha)"
+    if [ -n "$src" ]; then ENG_REC+="$name|${got:-}|$sha||file"$'\n'
+    else ENG_REC+="$name|${got:-$pin}|$sha|$(lockget "$name" sha256)|lock"$'\n'; fi
   else
     t=$(readlink "$BASE/app/engines/$name/current" 2>/dev/null || true)
     if [[ "$t" =~ ^[0-9a-f]{12}$ ]] && [ ! -L "$BASE/app/engines/$name" ] && [ -f "$BASE/app/engines/$name/$t/$name" ] && [ ! -L "$BASE/app/engines/$name/$t/$name" ]; then
@@ -1299,6 +1317,24 @@ for name in claude codex; do
   fi
 done
 [ -n "$CLAUDE_CMD$CODEX_CMD" ] || die "no engine: give --engine claude and/or --engine codex"
+if [ -n "$ENG_REC" ]; then
+  # merged into the record root has (other engines stay); a switch mycel-ctl left unsettled is over: this run set the
+  # links, so mycel-ctl must not put them back
+  MYCEL_R="$BASE/root/engines.json" MYCEL_E="$ENG_REC" kitbun -e '
+const fs = require("fs"), e = process.env; let j = {}
+try { const x = JSON.parse(fs.readFileSync(e.MYCEL_R, "utf8")); if (x && x.format === 1) j = x } catch {}
+j.format = 1; if (!j.engines || typeof j.engines !== "object") j.engines = {}
+for (const l of e.MYCEL_E.trim().split("\n")) {
+  const [n, v, s, k, src] = l.split("|")
+  const hex = (x, len) => typeof x === "string" && x.length === len && /^[0-9a-f]+$/.test(x)
+  if (!/^(claude|codex)$/.test(n) || !hex(s, 12)) continue
+  j.engines[n] = { version: /^[0-9]+\.[0-9]+\.[0-9]+$/.test(v) ? v : "", sha12: s, ...(hex(k, 64) ? { lockSha256: k } : {}), source: src === "file" ? "file" : "lock" }
+  if (j.failed) delete j.failed[n]
+}
+delete j.switch
+process.stdout.write(JSON.stringify(j, null, 2) + "\n")' > "$ITMP/engines.json" || die "writing root/engines.json failed"
+  install -o root -g root -m 644 "$ITMP/engines.json" "$BASE/root/engines.json"
+fi
 ENGINE_ARGS=""
 [ -n "$CLAUDE_CMD" ] && ENGINE_ARGS+="--allow-cmd $CLAUDE_CMD"
 [ -n "$CODEX_CMD" ] && ENGINE_ARGS+="${ENGINE_ARGS:+ }--allow-cmd $CODEX_CMD"

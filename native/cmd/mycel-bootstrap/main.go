@@ -386,7 +386,8 @@ func rollBack(st *appState, failed, why string) bool {
 	}
 	// the failed version stays in versions/ for diagnosis but is not offered as a roll-back target
 	st.Current, st.Previous = sp(prev), nil
-	record(st, sp(failed), prev, "rolled_back", why)
+	// the AI engines go back with it (engines.go): the detail says so for Admin › System and mycel-ctl status
+	record(st, sp(failed), prev, "rolled_back", why+alignEngines(prev))
 	_ = writeState(*st)
 	return true
 }
@@ -597,6 +598,11 @@ func run() int {
 			st.Current = sp(v)
 			_ = writeState(st)
 		}
+		// the AI engines where this version belongs (engines.go): a manual Go back, a forward start, a crash restart
+		// after mycel-ctl's switch
+		if d := alignEngines(v); d != "" {
+			logf("version %s: AI engines%s", v, d)
+		}
 		cmd, err := startServer(v)
 		if err != nil {
 			logf("cannot start server %s: %v", v, err)
@@ -675,7 +681,7 @@ func run() int {
 						// kept only once the engine can start with it too; meanwhile the server runs and is watched
 						// (it exiting, a stop) as before, and health is not asked again
 						logf("version %s answers health; checking that the AI engine can start with it", v)
-						engineCh, healthyCh = startEngineCheck(), nil
+						engineCh, healthyCh = startEngineCheck(v), nil
 						continue
 					}
 					st = readState()

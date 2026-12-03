@@ -11,6 +11,7 @@ import zlib from 'node:zlib'
 import { assertLinuxHost, elfArch, kitName, LINUX_FONT_FILES, LINUX_ROOT_COPIES, LINUX_ROOT_NATIVE, LINUX_ROOT_SCRIPTS, linuxBundleFiles, parseBundleArgs, SERVER_KIT, whisperFiles } from '../../scripts/build-bundle'
 import { downloadFor, LINUX_DOWNLOADS, LINUX_FONTS, parseChecksums, unzipMember } from '../../scripts/linux/downloads'
 import { catalogFromCache, checkEnginesLock, checkLockedCatalog, codexAsset, codexCatalogName, pinnedVersion } from '../../scripts/linux/lock-engines'
+import { rootManaged } from '../../scripts/release/publish-server'
 
 const ROOT = path.resolve(import.meta.dir, '..', '..')
 const versions = JSON.parse(fs.readFileSync(path.join(ROOT, 'versions.json'), 'utf8')) as Record<string, string>
@@ -44,7 +45,9 @@ describe('build-bundle.ts arguments', () => {
       'server/src/main.js', 'server/src/admin.js', 'server/src/account.js', 'server/src/office-worker.js', 'server/src/deck-worker.js',
       'server/src/hwp-preflight.js', 'root/mycel-bootstrap', 'root/mycel-launcher', 'root/mycel-sandbox', 'root/mycel-ctl',
       'root/mycel-account', 'root/set-claude-token', 'root/safe-fs.sh', 'root/apparmor-bwrap.in', 'root/systemd/launcher.service.in', 'engines.lock.json',
-      'engines/codex-0.163.0.model_catalog.json', 'root/packages.json', 'root/packages.sh']) expect(files).toContain(f)
+      'engines/codex-0.163.0.model_catalog.json', 'root/packages.json', 'root/packages.sh',
+      // root's copies of the pins (mycel-ctl update reads only these)
+      'root/engines.lock.json', 'root/codex.model_catalog.json']) expect(files).toContain(f)
     // the list of system packages replaced deps.txt (scripts/system/packages.json; tests/unit/system-packages.test.ts)
     expect(files).not.toContain('deps.txt')
     // the knowledge graph's workers went with it (docs/DECISIONS.md, 2026-11-11)
@@ -145,6 +148,14 @@ describe('engine pins (scripts/linux/engines.lock.json)', () => {
     const bad2 = structuredClone(lock); bad2.codex['linux-arm64'].sha256 = 'x'
     expect(() => checkEnginesLock(bad2)).toThrow(/codex linux-arm64/)
     expect(() => checkEnginesLock({ format: 2 })).toThrow(/format-1/)
+  })
+  test('root gets the same bytes as the top-level copies (build-bundle.ts copies one source to both)', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'scripts', 'build-bundle.ts'), 'utf8')
+    expect(src).toContain("fs.copyFileSync(lockFile, path.join(dir, 'engines.lock.json'))")
+    expect(src).toContain("fs.copyFileSync(lockFile, path.join(root, 'engines.lock.json'))")
+    expect(src).toContain("fs.copyFileSync(catalogSrc, path.join(dir, codexCatalogName(codexV)))")
+    expect(src).toContain("fs.copyFileSync(catalogSrc, path.join(root, 'codex.model_catalog.json'))")
+    expect(rootManaged('root/engines.lock.json')).toBe(true)
   })
   test('pinned versions are plain versions', () => {
     expect(pinnedVersion({ 'claude-code': '2.1.305' }, 'claude-code')).toBe('2.1.305')

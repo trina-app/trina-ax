@@ -83,7 +83,7 @@ const SLICE = `${ID.replaceAll('-', '_')}.slice`
  * folder copied, the version the server reports (a literal of the same length in the three entry files) replaced,
  * and the manifest written for it. crash: main.js exits at once (the bootstrap must roll back). tarball: the update
  * archive `mycel-ctl update --bundle` takes (zstd level 3 here; releases use 19). */
-async function deriveKit(n: number, o: { crash?: boolean; tarball?: boolean }) {
+async function deriveKit(n: number, o: { crash?: boolean; tarball?: boolean; lock?: string }) {
   const src = path.join(kit(1), 'app', V(1)), out = kit(n), dir = path.join(out, 'app', V(n))
   fs.mkdirSync(path.join(out, 'app'), { recursive: true })
   if (sh(['cp', '-a', src, dir]).code !== 0) throw new Error(`copying ${src} failed`)
@@ -93,6 +93,8 @@ async function deriveKit(n: number, o: { crash?: boolean; tarball?: boolean }) {
     fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replaceAll(V(1), V(n)))
   }
   if (o.crash) fs.writeFileSync(path.join(dir, 'server', 'src', 'main.js'), 'process.exit(3)\n')
+  // root's copy of the engine pins (mycel-ctl update installs the engines from it: engines.go)
+  if (o.lock) fs.writeFileSync(path.join(dir, 'root', 'engines.lock.json'), o.lock)
   fs.copyFileSync(path.join(kit(1), 'product.env'), path.join(out, 'product.env'))
   fs.writeFileSync(path.join(out, 'VERSION'), V(n) + '\n')
   await writeManifest(dir, V(n))
@@ -486,6 +488,52 @@ socket.once('connect', () => {
   const re = installer('install', '--from', kit(4), '--allow-unsigned', '--engine', `claude=${engine}`)
   check('reinstall on the kept data: the server account owns it again, the team is still there (no new setup code)', re.code === 0 && statOf(`${BASE}/data`) === `${SRV}:${SRV} 700`
     && (await healthIs(V(4)))?.version === V(4) && !fs.existsSync(`${BASE}/data/setup-token`), tail(re))
+  // ---- the AI engines follow the kit (docs/decisions/20261203-engines-follow-kit.md) ----
+  // The fake engine stands for a pinned build: the install's record says it came from the lock, and the host's
+  // read-only cache holds the "download" (an official address in the lock; nothing is fetched). Kit 6 pins a new build
+  // (the same program with bytes appended: another sha256), kit 7 another one and crashes at start.
+  {
+    const rec = readJson(`${BASE}/root/engines.json`)
+    check('the installer records each engine (root/engines.json, root 644): from a file is the person\'s own', rec?.engines?.claude?.source === 'file'
+      && /^[0-9a-f]{12}$/.test(rec?.engines?.claude?.sha12 ?? '') && statOf(`${BASE}/root/engines.json`) === 'root:root 644', JSON.stringify(rec))
+    rec.engines.claude.source = 'lock'
+    fs.writeFileSync(`${BASE}/root/engines.json`, JSON.stringify(rec))
+    const cacheDirs: string[] = []
+    const pinned = (tag: string) => {
+      const b = Buffer.concat([fs.readFileSync(engine), Buffer.from(`\n${tag}\n`)])
+      const sha = new Bun.CryptoHasher('sha256').update(b).digest('hex')
+      const d = `/var/cache/mycel-engines/claude/${sha.slice(0, 12)}`
+      fs.mkdirSync(d, { recursive: true, mode: 0o755 }); fs.writeFileSync(path.join(d, 'claude'), b, { mode: 0o644 }); cacheDirs.push(d)
+      const url = `https://downloads.claude.ai/claude-code-releases/0.0.0/linux-${ARCH === 'amd64' ? 'x64' : 'arm64'}/claude`
+      return { sha, lock: JSON.stringify({ format: 1, claude: { version: '0.0.0', [`linux-${ARCH}`]: { url, sha256: sha, size: b.length } } }) }
+    }
+    const e6 = pinned('pin-6'), e7 = pinned('pin-7')
+    await deriveKit(6, { tarball: true, lock: e6.lock })
+    await deriveKit(7, { crash: true, tarball: true, lock: e7.lock })
+    sh(['chmod', '-R', 'a+rX', kit(6), kit(7)])
+    const before = fs.readlinkSync(`${BASE}/app/engines/claude/current`)
+    const cu6 = sh([CTL, 'update', '--base', BASE, '--bundle', path.join(kit(6), `${V(6)}-linux-${ARCH}.tar.zst`), '--json'])
+    const c6 = lastJson(cu6.out), h6 = await healthIs(V(6))
+    const s6 = (c6?.engines ?? []).find((x: { engine: string }) => x.engine === 'claude')
+    check('mycel-ctl update installs the kit\'s pinned engine: from the cache, checked, --version in the sandbox, switched with the app',
+      cu6.code === 0 && h6?.version === V(6) && s6?.step === 'switch' && s6?.result === 'ok' && s6?.source === 'cache'
+      && fs.readlinkSync(`${BASE}/app/engines/claude/current`) === e6.sha.slice(0, 12) && statOf(`${BASE}/app/engines/claude/${e6.sha.slice(0, 12)}/claude`) === `${SRV}:${AGT} 750`
+      && readJson(`${BASE}/root/engines.json`)?.engines?.claude?.sha12 === e6.sha.slice(0, 12) && /engine claude: .*switch switched/.test(cu6.err),
+      `${tail(cu6)} ${JSON.stringify(c6?.engines)}`)
+    const t6 = turn('c_t2e', 'id')
+    check('a turn runs on the new engine after the switch', t6.code === 0, JSON.stringify(t6))
+    const last6 = readJson(`${BASE}/root/update-last.json`), st6 = sh([CTL, 'status', '--base', BASE]).out
+    check('the engine step is in root/update-last.json and mycel-ctl status', (last6?.engines ?? []).some((x: { engine: string; result: string }) => x.engine === 'claude' && x.result === 'ok')
+      && /^ {2}engines: claude 0\.0\.0/m.test(st6), `${JSON.stringify(last6)} ${st6.split('\n').find((l) => l.includes('engines:'))}`)
+    const cu7 = sh([CTL, 'update', '--base', BASE, '--bundle', path.join(kit(7), `${V(7)}-linux-${ARCH}.tar.zst`), '--json'])
+    const c7 = lastJson(cu7.out), h7 = await healthIs(V(6), 30_000)
+    const st = readJson(`${BASE}/app/state.json`)
+    check('a crashing release with a new pin: rolled back, and the bootstrap puts the engine back with it',
+      cu7.code === 10 && c7?.result === 'rolled_back' && h7?.version === V(6) && fs.readlinkSync(`${BASE}/app/engines/claude/current`) === e6.sha.slice(0, 12)
+      && /engines back to: claude 0\.0\.0/.test(st?.history?.at(-1)?.detail ?? '') && readJson(`${BASE}/root/engines.json`)?.switch?.result === 'rolled_back',
+      `${tail(cu7)} ${JSON.stringify(st?.history?.at(-1))} ${before}`)
+    for (const d of cacheDirs) fs.rmSync(d, { recursive: true, force: true })
+  }
   const pu = installer('uninstall', '--purge')
   check('uninstall --purge: nothing of the install left', pu.code === 0 && !fs.existsSync(BASE) && sh(['getent', 'passwd', SRV]).code !== 0 && sh(['getent', 'passwd', AGT]).code !== 0
     && !fs.existsSync(`/etc/sysctl.d/60-${ID}.conf`) && !fs.existsSync(`/usr/local/sbin/${ID}-ctl`), tail(pu))

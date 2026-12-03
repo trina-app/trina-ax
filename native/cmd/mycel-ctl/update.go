@@ -44,6 +44,8 @@ type UpdateResult struct {
 	Detail      string   `json:"detail,omitempty"`
 	Notes       []string `json:"notes,omitempty"`
 	DurationMs  int64    `json:"durationMs"`
+	// Engines: what each AI engine's step did (engines.go); absent when the run did not look at them
+	Engines []EngineStep `json:"engines,omitempty"`
 }
 
 var resultCodes = map[string]int{"ok": 0, "rolled_back": 10, "verify_failed": 20, "busy": 30, "error": 1}
@@ -127,6 +129,16 @@ type updater struct {
 	sleep           func(time.Duration)
 	// maintenance is the server's own operation running now (a backup, a restore), "" for none (status/status.json)
 	maintenance func() string
+	// the AI engines (engines.go): placed and ready for the switch; engineOnlyRun: the scheduled gate found nothing for
+	// root to install but an engine behind the root lock (catch-up)
+	ready         []*engineWork
+	engineOnlyRun bool
+	// engineVersion runs `--version` of a placed engine as the engine account (bwrap, no network)
+	engineVersion func(path string) (string, error)
+	// restartLauncher restarts the launcher after an engine flip whose program loader changed
+	restartLauncher func() error
+	// launcherEngineCheck asks the launcher's engine check: the engines that failed it
+	launcherEngineCheck func() (map[string]string, []string, error)
 }
 
 // errDeferred: a scheduled run left the update for later (answers kept running); nothing is an error.
@@ -217,6 +229,20 @@ func cmdUpdate(e *env, args []string) (int, error) {
 	u.prepareLauncher = u.launcherPrepareStop
 	u.sleep = time.Sleep
 	u.maintenance = u.serverMaintenance
+	u.engineVersion = u.engineVersionAsAgent
+	u.launcherEngineCheck = u.launcherCheck
+	u.restartLauncher = func() error {
+		if !u.in.Systemd || !fileExists(systemdRunDir) {
+			return nil
+		}
+		if u.prepareLauncher != nil {
+			u.prepareLauncher("update-root")
+		}
+		if out, err := exec.Command(u.e.systemctl, "restart", u.in.ID+"-launcher.service").CombinedOutput(); err != nil {
+			return fmt.Errorf("%v %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
 	if updateTestHook != nil {
 		updateTestHook(u)
 	}
@@ -331,7 +357,7 @@ func (u *updater) gate(onlyRoot bool) (bool, error) {
 		}
 		clearDeferred(u.e)
 		clearFailedUpTo(u.e, u.res.From) // a hold of a version the app has reached is over
-		return u.syncOnly(why), nil
+		return u.engineOnly(why, s, now), nil
 	}
 	// a release that cannot open this server's database (a dev build migrated it to a higher reader level) is left
 	// without a download: installing it would only end in exit 75 and a roll-back, again after every hold. It is no
@@ -464,13 +490,20 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 	u.work = work
 	defer os.RemoveAll(work)
 	dir := filepath.Join(work, "bundle")
+	// a switch of the AI engines an earlier run left unfinished (engines.go)
+	u.engineReconcile()
 	// the system packages last, after the root files and the app (neither waits for apt or a download), and also when
 	// there was nothing to install but the list in place is not synced here (sync.go)
 	defer u.syncAfter()
 	// before the sync (defers run last first): install-srt.sh may install packages, and the sync's own unit uses apt too
 	defer u.devEnvAfter()
-	if u.syncOnlyRun {
-		return nil // the gate found no release for root to install now; syncAfter syncs the list in place
+	if u.syncOnlyRun || u.engineOnlyRun {
+		// the gate found no release for root to install now; syncAfter syncs the list in place, and the AI engines
+		// catch up with the root lock (engines.go)
+		if u.engineOnlyRun {
+			u.engineCatchUp()
+		}
+		return nil
 	}
 	needsRoot := true
 	if bundleFile != "" {
@@ -512,7 +545,13 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 		}
 		if feed.Version == u.res.From && rootVersion(u.e) == feed.Version {
 			u.retireNow()
-			return skip("already at " + feed.Version)
+			if err := skip("already at " + feed.Version); err != nil {
+				return err
+			}
+			// the AI engines may still be behind the root lock (the first update with engine updates ran the older
+			// mycel-ctl; install-linux.sh update without --engine; a retry): they catch up
+			u.engineCatchUp()
+			return nil
 		}
 		// the publisher paused the release (rollout.go hold; the held head also names it as its own minFrom, which holds
 		// the timers that do not know hold): not installed until it resumes, by the timer or by hand. A server that
@@ -557,6 +596,15 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 		u.res.Result, u.res.Skipped, u.res.Detail = "ok", true, why
 		return nil
 	}
+	// the AI engines of this release, staged and placed while the server runs (engines.go): from the verified bundle's
+	// root copy of the lock when its root files replace root's, else root's own
+	if m.Version != u.res.From {
+		lockP, catP := u.e.root(enginesLockFile), u.e.root(codexCatalogFile)
+		if rv := rootVersion(u.e); rv == "" || compareVersions(rv, m.Version) <= 0 {
+			lockP, catP = filepath.Join(dir, "root", enginesLockFile), filepath.Join(dir, "root", codexCatalogFile)
+		}
+		u.enginesPrepare(lockP, catP)
+	}
 	if err := u.updateRoot(dir, m.Version); err != nil {
 		return err
 	}
@@ -568,9 +616,19 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 	if m.Version == u.res.From {
 		u.retireNow()
 		u.res.Result = "ok"
+		u.engineCatchUp()
 		return nil
 	}
-	return u.updateApp(dir, m.Version)
+	err = u.updateApp(dir, m.Version)
+	switch {
+	case u.res.Result == "ok" && err == nil && u.res.AppUpdated:
+		u.enginesSettle("ok", "", true)
+	case u.res.Result == "rolled_back":
+		// the bootstrap put the links back with the app (mycel-bootstrap alignEngines); recorded here
+		u.enginesSettle("rolled_back", "the app went back: "+u.res.Detail, true)
+	}
+	u.ready = nil
+	return err
 }
 
 // unfinishedError: root files (half) are not those of root/VERSION (root) and the release the feed names (feed) is no
@@ -1417,8 +1475,9 @@ func cmdLauncherStatusChild(e *env, args []string) (int, error) {
 	fs := flag.NewFlagSet("launcher-status-as-server", flag.ContinueOnError)
 	sock := fs.String("sock", "", "launcher.sock")
 	prepare := fs.String("prepare-stop", "", "instead of the status: tell the launcher it stops for this reason (update, update-root)")
-	if err := fs.Parse(args); err != nil || *sock == "" || (*prepare != "" && *prepare != "update" && *prepare != "update-root") {
-		return 2, usageError{"--sock [--prepare-stop update|update-root]"}
+	engineCheck := fs.Bool("engine-check", false, "instead of the status: the launcher's engine check (the bridge and every engine in the turn sandbox)")
+	if err := fs.Parse(args); err != nil || *sock == "" || (*prepare != "" && *prepare != "update" && *prepare != "update-root") || (*engineCheck && *prepare != "") {
+		return 2, usageError{"--sock [--prepare-stop update|update-root | --engine-check]"}
 	}
 	c, err := net.DialTimeout("unix", *sock, 3*time.Second)
 	if err != nil {
@@ -1430,6 +1489,10 @@ func cmdLauncherStatusChild(e *env, args []string) (int, error) {
 	if *prepare != "" {
 		// the launcher ends the running turns first (a kill takes up to 5 s) and answers then
 		req, wait = `{"op":"prepare-stop","reason":"`+*prepare+`"}`, 15*time.Second
+	}
+	if *engineCheck {
+		// the bridge and the engines run in parallel, 15 s each (mycel-launcher enginecheck.go)
+		req, wait = `{"op":"sandbox-check"}`, 60*time.Second
 	}
 	_ = c.SetDeadline(time.Now().Add(wait))
 	if _, err := c.Write([]byte(req + "\n")); err != nil {
@@ -1503,7 +1566,13 @@ func (u *updater) updateApp(dir, v string) error {
 	}
 	// the newest history entry before this switch: a roll-back of v recorded by an earlier try is not this try's
 	histBefore := u.lastHistory()
+	// the AI engines switch at the same quiet moment, right before the app (engines.go); the record first
+	u.enginesSwitch(v, false)
 	if out, err := u.runAsSrv(sw, nil); err != nil {
+		if rec := readEnginesRecord(u.e); rec.Switch != nil && !rec.Switch.Done && rec.Switch.App == v {
+			u.putBack(rec.Switch)
+			u.enginesSettle("aborted", "the app's switch failed", false)
+		}
 		return fmt.Errorf("switch: %v %s", err, strings.TrimSpace(out))
 	}
 	if systemd {

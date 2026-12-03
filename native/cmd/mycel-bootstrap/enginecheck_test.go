@@ -61,6 +61,8 @@ func startFakeLauncher(t *testing.T, f *fakeInstall, mode string) *fakeLauncher 
 					ans["skipped"], ans["hostProblem"] = "bwrap: setting up uid map: Permission denied (exit status 1)", true
 				} else if mode == "timeout" {
 					ans["skipped"] = "the engine sandbox did not end within 15s"
+				} else if n, ok := strings.CutPrefix(mode, "engine:"); ok {
+					ans["engines"], ans["engineErrors"] = []string{"claude", "codex"}, map[string]string{n: "--version failed (exit status 1)"}
 				} else if why := otherAccountReaches(f.app); why != "" {
 					ans = map[string]any{"ev": "sandbox-check", "ok": false, "error": why}
 				}

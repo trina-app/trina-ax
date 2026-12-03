@@ -212,3 +212,58 @@ func TestEngineCheckTimeoutIsSkipped(t *testing.T) {
 		t.Fatalf("answer %v (%v)", a, err)
 	}
 }
+
+// The check also starts every allowed engine with --version (docs/decisions/20261203-engines-follow-kit.md): one that
+// prints a version passes, one that exits non-zero or hangs fails in fixed words (never its output), in parallel and
+// within the limit each; the answer carries them only when the bridge's own launch worked.
+func TestEngineCheckRunsTheEngines(t *testing.T) {
+	checkInstall(t, "/bin/true")
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	saved := allowCmd
+	t.Cleanup(func() { allowCmd = saved })
+	prevTimeout := engineCheckTimeout
+	t.Cleanup(func() { engineCheckTimeout = prevTimeout })
+	engineCheckTimeout = 2 * time.Second
+
+	allowCmd = multi{write("claude", `[ "$1" = --version ] && [ "$DISABLE_AUTOUPDATER" = 1 ] && echo "2.1.340 (Claude Code)"`), write("codex", `echo "secret sk-ant-planted" >&2; exit 1`)}
+	ran, failed := runEngineVersions()
+	if len(ran) != 2 || failed["claude"] != "" || failed["codex"] != "--version failed (exit status 1)" {
+		t.Fatalf("ran %v failed %v", ran, failed)
+	}
+	a := engineAnswer(checkAnswer("", nil), "", nil, ran, failed)
+	if a["ok"] != true || a["engineErrors"] == nil || strings.Contains(fmt.Sprint(a), "sk-ant") {
+		t.Fatalf("answer %v", a)
+	}
+	// the sandbox itself failed (the machine's problem): the engines' failures prove nothing and are left out
+	if a := engineAnswer(checkAnswer("", errors.New("bwrap: setting up uid map: Permission denied")), "", errors.New("x"), ran, failed); a["engineErrors"] != nil {
+		t.Fatalf("answer %v", a)
+	}
+	// two hanging engines end within one limit (in parallel), not two
+	allowCmd = multi{write("claude", "sleep 30"), write("codex", "sleep 30")}
+	start := time.Now()
+	_, failed = runEngineVersions()
+	if took := time.Since(start); took > 2*engineCheckTimeout || !strings.Contains(failed["claude"], "did not end within") || !strings.Contains(failed["codex"], "did not end within") {
+		t.Fatalf("took %v failed %v", took, failed)
+	}
+	// a program that prints no version fails too; the check folders are gone afterwards
+	allowCmd = multi{write("claude", "echo hello")}
+	if _, failed = runEngineVersions(); failed["claude"] != "--version printed no version" {
+		t.Fatalf("%v", failed)
+	}
+	if _, err := os.Stat(filepath.Join(*agentRoot, checkFolderName+"-claude")); !os.IsNotExist(err) {
+		t.Fatalf("check folder left behind: %v", err)
+	}
+	if _, err := chatFolder(checkFolderName + "-codex"); err == nil {
+		t.Fatal("an engine's check folder is a chat folder")
+	}
+}
