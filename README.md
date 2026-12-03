@@ -7,10 +7,29 @@
 <b>The AI workspace your whole team shares.</b><br>
 Trina AX puts your team's files, skills and tools on one server. Everyone's AI starts from them.<br>Pick up a teammate's AI session where they left off. It can open only the files the person asking can open.
 
+</div>
+
+**How it works.** One server runs the real Claude Code and Codex CLIs for the whole team. Their own tools are turned off (Bash, Read, Edit and the rest in Claude Code; shell and patch in Codex), so the engine acts only through Trina's tools. The server adds who asked to every call, which the AI cannot change, and every file request is checked for that person. On Linux the engine runs as its own OS account inside bubblewrap, Landlock and seccomp. [How it's built](#how-its-built) · [Security and permissions](docs/security-and-permissions.md)
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
+<div align="center">
+
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-en.png" height="40" alt="Try it in 1 minute, no sign-up"></a>
 
-<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-mac-en.png" height="40" alt="Download for Mac"></a>&nbsp;&nbsp;<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-windows-en.png" height="40" alt="Download for Windows"></a>&nbsp;&nbsp;<a href="https://apps.apple.com/app/trina-ax/id6829192435"><img src="docs/images/readme/v3/badge-app-store.svg" height="40" alt="Download on the App Store"></a>&nbsp;&nbsp;<a href="https://play.google.com/store/apps/details?id=app.trina.ax"><img src="docs/images/readme/v3/badge-google-play.png" height="40" alt="Get it on Google Play"></a><br>
-<sub>Linux: .deb and AppImage (x64, arm64) on the <a href="https://ax.trina.app/download">download page</a></sub>
+</div>
+
+**Self-host with Docker** (Linux, or a Mac with OrbStack)
+
+```sh
+git clone https://github.com/trina-app/trina-ax.git && cd trina-ax/docker
+cp env.example .env && docker compose up -d --build
+docker compose exec trina-ax trina-ax-setup-link   # open the link and create the owner
+```
+
+<div align="center">
+
+Open source (AGPL-3.0) · Self-host free, no seat limit
 
 [Website](https://ax.trina.app) · [Docs](docs/README.md) · [Pricing](https://ax.trina.app/pricing) · [Discord](https://discord.gg/zUVfSR8MVk)
 
@@ -20,7 +39,16 @@ English · [한국어](README.ko.md) · [日本語](README.ja.md) · [Español](
 
 https://github.com/user-attachments/assets/03c2f2a7-1b6c-45b0-ad7f-4a5fcfc228ea
 
-<p align="center"><sub>What a new hire's AI can do on day one. The 80-second story.</sub><br>Open source (AGPL-3.0) · Self-host free, no seat limit<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-en.png" height="44" alt="Star Trina AX on GitHub"></a><br><sub>Then press ☆ Star at the top of the page. A star helps more teams find Trina AX.</sub></p>
+<p align="center"><sub>What a new hire's AI can do on day one. The 80-second story.</sub></p>
+
+<div align="center">
+
+<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-mac-en.png" height="40" alt="Download for Mac"></a>&nbsp;&nbsp;<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-windows-en.png" height="40" alt="Download for Windows"></a>&nbsp;&nbsp;<a href="https://apps.apple.com/app/trina-ax/id6829192435"><img src="docs/images/readme/v3/badge-app-store.svg" height="40" alt="Download on the App Store"></a>&nbsp;&nbsp;<a href="https://play.google.com/store/apps/details?id=app.trina.ax"><img src="docs/images/readme/v3/badge-google-play.png" height="40" alt="Get it on Google Play"></a><br>
+<sub>Linux: .deb and AppImage (x64, arm64) on the <a href="https://ax.trina.app/download">download page</a></sub>
+
+</div>
+
+<p align="center"><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-en.png" height="44" alt="Star Trina AX on GitHub"></a><br><sub>Then press ☆ Star at the top of the page. A star helps more teams find Trina AX.</sub></p>
 
 <br>
 
