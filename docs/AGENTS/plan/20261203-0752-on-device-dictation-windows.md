@@ -143,6 +143,17 @@ silence never sent, a worker that fails once or always, a slow computer, cancel 
 `bun run check:docs`, `bun run check:prepush`. Real run on the Windows QA PC: the cross-built worker with the pinned model, generated
 Korean and English WAV fed through the same protocol, and the folder checked for files afterwards.
 
+## Follow-up (coordinator, 2026-12-03, same PR)
+
+1. The release job and the PR's Windows job install CMake 4.5.1 and llvm-mingw 20261202 (exact versions, sha256 per
+   zip) with `scripts/ci/windows-toolchain.ps1`; `build.sh win` fails without them (no silent ship).
+2. `SIGNINGS_PER_RELEASE` 4 → 6 (five signed files + a retry); the guard is not loosened.
+3. The model is mirrored on the update feed (`models/whisper/ggml-small-q8_0-49c8fb02.bin`, Worker rule added) and
+   fetched from there first, Hugging Face second, the same sha256 for both.
+4. The uninstaller removes the model folder (not on an update), with a unit test.
+5. packages.json: unchanged (its rule covers the server, dev and office-Mac install paths, not CI build tools or app
+   data); `tests/unit/system-packages.test.ts` passes.
+
 ## Result
 
 Built as in Design (after the review): the static worker `desktop/native/whisper` (cross-built here with llvm-mingw;

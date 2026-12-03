@@ -17,10 +17,12 @@ import { PC_MODEL_MB } from '../../web/src/lib/macDictation'
 
 const FAKE = path.join(import.meta.dir, '../fixtures/dictation/fake-whisper.ts')
 const MODEL_BYTES = crypto.randomBytes(300_000)
-const MODEL: WhisperModelSpec = { file: 'ggml-test.bin', size: MODEL_BYTES.length, sha256: crypto.createHash('sha256').update(MODEL_BYTES).digest('hex'), url: '' }
+const MODEL: WhisperModelSpec = { file: 'ggml-test.bin', size: MODEL_BYTES.length, sha256: crypto.createHash('sha256').update(MODEL_BYTES).digest('hex'), urls: [] }
 
 let server: ReturnType<typeof Bun.serve>
-const seen: { range: string | null }[] = []
+const seen: { path: string; range: string | null }[] = []
+/** the feed's answer (the first source): ok (as `serve` says) | down (404) | bad (wrong bytes) */
+let feedMode: 'ok' | 'down' | 'bad' = 'ok'
 /** the server's answer: whole | bad (wrong bytes) | cut (part of the file, then nothing) | norange (ignores Range) */
 let serve: 'whole' | 'bad' | 'cut' | 'norange' = 'whole'
 beforeAll(() => {
@@ -28,7 +30,10 @@ beforeAll(() => {
     port: 0,
     fetch(req) {
       const range = req.headers.get('range')
-      seen.push({ range })
+      const p = new URL(req.url).pathname
+      seen.push({ path: p, range })
+      if (p === '/feed/model.bin' && feedMode === 'down') return new Response('Not found', { status: 404 })
+      if (p === '/feed/model.bin' && feedMode === 'bad') return new Response(crypto.randomBytes(MODEL.size))
       if (serve === 'bad') return new Response(crypto.randomBytes(MODEL.size))
       if (serve === 'cut') {
         return new Response(new ReadableStream({
@@ -41,7 +46,7 @@ beforeAll(() => {
       return new Response(MODEL_BYTES)
     },
   })
-  MODEL.url = `http://127.0.0.1:${server.port}/model.bin`
+  MODEL.urls = [`http://127.0.0.1:${server.port}/feed/model.bin`, `http://127.0.0.1:${server.port}/hf/model.bin`]
 })
 afterAll(() => server.stop(true))
 
@@ -51,6 +56,7 @@ afterEach(() => {
   for (const h of hosts.splice(0)) h.stopAll()
   forgetVerified()
   serve = 'whole'
+  feedMode = 'ok'
   seen.length = 0
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
@@ -105,8 +111,8 @@ describe('where things are', () => {
     expect(env).toEqual({ SystemRoot: 'C:\\Windows', windir: 'C:\\Windows', PATH: 'C:\\app;C:\\Windows\\System32' })
     expect(serveArgs({ model: 'C:\\Users\\김\\m.bin', language: 'ko', threads: 4 })).toEqual(['serve', '--model', 'C:\\Users\\김\\m.bin', '--language', 'ko', '--threads', '4'])
   })
-  test('the pinned model, and the size the page says', () => {
-    expect(WHISPER_MODEL.url).toMatch(/^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[0-9a-f]{40}\/ggml-small-q8_0\.bin$/)
+  test('the pinned model: our update feed first (its name carries the sha256), Hugging Face after; the size the page says', () => {
+    expect(WHISPER_MODEL.urls).toEqual([`https://updates.trina.app/models/whisper/ggml-small-q8_0-${WHISPER_MODEL.sha256.slice(0, 8)}.bin`, expect.stringMatching(/^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[0-9a-f]{40}\/ggml-small-q8_0\.bin$/)])
     expect(WHISPER_MODEL.sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(PC_MODEL_MB).toBe(WHISPER_MODEL_MB)
   })
@@ -146,6 +152,20 @@ describe('the model download', () => {
     const n = seen.length
     expect(await h.install('ja')).toBe('installed')
     expect(seen.length).toBe(n)
+  })
+  test('the feed first; when it is down or sends other bytes, Hugging Face (the same sha256 check)', async () => {
+    const a = host()
+    expect(await a.h.install('ko')).toBe('installed')
+    expect(seen.map((x) => x.path)).toEqual(['/feed/model.bin'])
+    for (const f of ['down', 'bad'] as const) {
+      forgetVerified()
+      seen.length = 0
+      feedMode = f
+      const b = host()
+      expect(await b.h.install('ko')).toBe('installed')
+      expect(seen.map((x) => x.path)).toEqual(['/feed/model.bin', '/hf/model.bin'])
+      expect(fs.readFileSync(path.join(b.modelDir, MODEL.file)).equals(MODEL_BYTES)).toBe(true)
+    }
   })
   test('wrong bytes: failed, nothing kept', async () => {
     serve = 'bad'

@@ -15,7 +15,14 @@
 ; HKCU\Software\<browser>\NativeMessagingHosts\com.mycel.chrome_host pointing at <install dir>\com.mycel.chrome_host.json.
 ; The uninstaller removes each key that still points into this install folder (another copy of the app keeps its own).
 
+;
+; Voice input's speech model (docs/decisions/20261203-on-device-dictation-windows.md): the app downloads it on first use
+; into %LOCALAPPDATA%\<data dir>\models\whisper (desktop/src/main/whisper-dictation.ts whisperModelDir; 264 MB). The
+; uninstaller removes that folder, then models\ and the data dir itself only when they are empty (RMDir without /r).
+; Not on an update. The data dir is PRODUCT.desktopDataDir; tests/unit/e-desktop-common.test.ts keeps them equal.
+
 !define MYCEL_LINK_SCHEME "trina-ax"
+!define MYCEL_DATA_DIR "Team AX"
 !define MYCEL_CHROME_HOST "com.mycel.chrome_host"
 
 !macro mycelRemoveChromeHost ROOT
@@ -52,6 +59,9 @@
     !insertmacro mycelRemoveChromeHost "Software\Google\Chrome\NativeMessagingHosts"
     !insertmacro mycelRemoveChromeHost "Software\Microsoft\Edge\NativeMessagingHosts"
     !insertmacro mycelRemoveChromeHost "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"
+    RMDir /r "$LOCALAPPDATA\${MYCEL_DATA_DIR}\models\whisper"
+    RMDir "$LOCALAPPDATA\${MYCEL_DATA_DIR}\models"
+    RMDir "$LOCALAPPDATA\${MYCEL_DATA_DIR}"
     Pop $3
     Pop $2
     Pop $1

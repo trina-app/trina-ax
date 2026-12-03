@@ -17,6 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Writable } from 'node:stream'
 import { keepSpeech, silent, soundOf, UNSURE_FIRST_P } from '@mycel/shared/no-speech'
+import { RELEASE_CHANNEL } from '@mycel/shared/release-channel'
 
 /** The model: whisper small, 8-bit, multilingual (one file for every language). Pinned by the Hugging Face commit and
  * its LFS sha256. Measured on a 4-core i5-1135G7 (whisper-cli, 4 threads): 9 s of speech in about 2.3 s with the model
@@ -25,9 +26,14 @@ export const WHISPER_MODEL = {
   file: 'ggml-small-q8_0.bin',
   size: 264_464_607,
   sha256: '49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f',
-  url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q8_0.bin',
+  /** our update feed first (the same file, its name carrying the sha256's first 8 hex digits; scripts/release/worker.js
+   * models/whisper/), then Hugging Face at the pinned commit: some networks block one or the other */
+  urls: [
+    `${RELEASE_CHANNEL.feed}/models/whisper/ggml-small-q8_0-49c8fb02.bin`,
+    'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q8_0.bin',
+  ] as readonly string[],
 } as const
-export type WhisperModelSpec = { file: string; size: number; sha256: string; url: string }
+export type WhisperModelSpec = { file: string; size: number; sha256: string; urls: readonly string[] }
 /** the model's size in MB, as the page says it before the first download */
 export const WHISPER_MODEL_MB = Math.round(WHISPER_MODEL.size / 1_000_000)
 
@@ -175,6 +181,61 @@ export function workerRuns(worker: string, testEnv?: Record<string, string>): Pr
   return r
 }
 
+/** One source of the model into `part`: on from the bytes already there (hashed again first; Range), the whole file
+ * when the server does not take the Range. ok: the file is whole and its sha256 matched; failed: try another source
+ * (a part with good bytes so far stays for the next one); bad: the whole file came with other bytes (removed). A source
+ * that sends nothing for `stallMs` is given up. */
+export async function fetchInto(url: string, part: string, m: WhisperModelSpec, fetchFn: WhisperDeps['fetch'], signal: AbortSignal, stallMs: number, progress: (got: number) => void): Promise<'ok' | 'failed' | 'bad'> {
+  const ac = new AbortController()
+  const stop = () => ac.abort()
+  signal.addEventListener('abort', stop, { once: true })
+  let stall: NodeJS.Timeout | null = null
+  const arm = () => {
+    if (stall) clearTimeout(stall)
+    stall = setTimeout(stop, stallMs)
+  }
+  let h = crypto.createHash('sha256')
+  let got = 0
+  let out: fs.WriteStream | null = null
+  try {
+    try {
+      const st = fs.statSync(part)
+      if (st.size > 0 && st.size < m.size) { await hashInto(h, part, ac.signal); got = st.size }
+      else fs.rmSync(part, { force: true })
+    } catch { /* none yet */ }
+    arm()
+    const res = await fetchFn(url, { signal: ac.signal, ...(got ? { headers: { Range: `bytes=${got}-` } } : {}) })
+    if (!res.ok || !res.body) return 'failed'
+    if (got && res.status !== 206) {
+      // the server sent the whole file (no Range): the part is written again from it
+      got = 0
+      h = crypto.createHash('sha256')
+    }
+    out = fs.createWriteStream(part, { flags: got ? 'a' : 'w' })
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      arm()
+      got += chunk.byteLength
+      if (got > m.size) { got = -1; break }
+      h.update(chunk)
+      if (!out.write(chunk)) await new Promise<void>((r) => out!.once('drain', () => r()))
+      progress(got)
+    }
+    if (got === m.size && h.digest('hex') === m.sha256) return 'ok'
+    if (got < 0 || got >= m.size) { got = -1; return 'bad' }
+    return 'failed'
+  } catch {
+    return 'failed'
+  } finally {
+    if (stall) clearTimeout(stall)
+    signal.removeEventListener('abort', stop)
+    if (out) {
+      const o = out
+      await new Promise<void>((r) => { o.end(() => r()) })
+    }
+    if (got < 0) fs.rmSync(part, { force: true })
+  }
+}
+
 /** One worker for one recording: the model loaded once, one request at a time. */
 class Worker {
   private c: ChildProcess
@@ -313,77 +374,31 @@ export class WhisperProcess extends EventEmitter {
     fs.mkdirSync(this.d.modelDir, { recursive: true })
     const part = path.join(this.d.modelDir, `${m.file}.part`)
     const file = path.join(this.d.modelDir, m.file)
-    // a download that stopped earlier goes on from where it was (its bytes are hashed again first)
-    const h = crypto.createHash('sha256')
-    let got = 0
+    // the disk: the model and a margin, else say so before it is half written
     try {
-      const st = fs.statSync(part)
-      if (st.size > 0 && st.size < m.size) { await hashInto(h, part, this.abort.signal); got = st.size }
-      else fs.rmSync(part, { force: true })
-    } catch { /* none */ }
-    // the disk: the rest of the model and a margin, else say so before it is half written
-    try {
+      const have = fs.existsSync(part) ? fs.statSync(part).size : 0
       const s = fs.statfsSync(this.d.modelDir)
-      if (s.bavail * s.bsize < m.size - got + 64 * 1024 * 1024) return this.fail('disk')
+      if (s.bavail * s.bsize < m.size - have + 64 * 1024 * 1024) return this.fail('disk')
     } catch { /* unknown: try */ }
-    let stall: NodeJS.Timeout | null = null
-    const arm = () => {
-      if (stall) clearTimeout(stall)
-      stall = setTimeout(() => this.abort.abort(), this.d.stallMs ?? STALL_MS)
+    // our own update feed first, then Hugging Face; the same bytes from each (sha256), so a part goes on from either
+    let pct = -1
+    const progress = (got: number) => {
+      const p = Math.floor((got * 100) / m.size)
+      if (p !== pct && p < 100) { pct = p; this.emitLine({ event: 'progress', percent: p }) }
     }
-    let ok = false
-    let out: fs.WriteStream | null = null
-    try {
-      arm()
-      const res = await this.d.fetch(m.url, { signal: this.abort.signal, ...(got ? { headers: { Range: `bytes=${got}-` } } : {}) })
-      if (!res.ok || !res.body) throw new Error(`http ${res.status}`)
-      if (got && res.status !== 206) {
-        // the server sent the whole file: start over
-        await res.body.cancel().catch(() => {})
-        return this.restart(language)
-      }
-      out = fs.createWriteStream(part, { flags: got ? 'a' : 'w' })
-      let pct = -1
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        arm()
-        got += chunk.byteLength
-        if (got > m.size) throw new Error('too big')
-        h.update(chunk)
-        if (!out.write(chunk)) await new Promise<void>((r) => out!.once('drain', () => r()))
-        const p = Math.floor((got * 100) / m.size)
-        if (p !== pct && p < 100) { pct = p; this.emitLine({ event: 'progress', percent: p }) }
-      }
-      ok = got === m.size && h.digest('hex') === m.sha256
-      // a whole file with the wrong bytes: never kept, never resumed
-      if (!ok && got >= m.size) got = -1
-    } catch {
-      ok = false
-    } finally {
-      if (stall) clearTimeout(stall)
-      if (out) {
-        const o = out
-        await new Promise<void>((r) => { o.end(() => r()) })
+    for (const url of m.urls) {
+      if (this.done()) break
+      const r = await fetchInto(url, part, m, this.d.fetch, this.abort.signal, this.d.stallMs ?? STALL_MS, progress)
+      if (this.done()) return
+      if (r === 'ok') {
+        fs.renameSync(part, file)
+        const st = fs.statSync(file)
+        verified.set(file, `${st.size}:${st.mtimeMs}`)
+        this.emitLine({ event: 'progress', percent: 100 })
+        return this.out({ event: 'installed', locale: language })
       }
     }
-    if (this.done()) return
-    if (!ok) {
-      if (got < 0) fs.rmSync(part, { force: true })
-      return this.fail('assets')
-    }
-    fs.renameSync(part, file)
-    const st = fs.statSync(file)
-    verified.set(file, `${st.size}:${st.mtimeMs}`)
-    this.emitLine({ event: 'progress', percent: 100 })
-    this.out({ event: 'installed', locale: language })
-  }
-
-  /** a server that did not take the Range: the part goes and the download starts again, once */
-  private restarted = false
-  private restart(language: string): Promise<void> {
-    fs.rmSync(path.join(this.d.modelDir, `${this.model.file}.part`), { force: true })
-    if (this.restarted) return Promise.resolve(this.fail('assets'))
-    this.restarted = true
-    return this.install(language)
+    this.fail('assets')
   }
 
   private async listen(language: string) {

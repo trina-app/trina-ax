@@ -55,6 +55,8 @@ export const RAW_FILES = [
   'desktop/native/whisper/build.sh',
   'desktop/native/whisper/CMakeLists.txt',
   'desktop/native/whisper/main.cpp',
+  // the pinned CMake and llvm-mingw it is built with
+  'scripts/ci/windows-toolchain.ps1',
   'scripts/release-notices.ts',
   'LICENSE',
   'NOTICE',

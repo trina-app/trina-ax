@@ -4,7 +4,6 @@
 // GUID come from it), so an update after a rename replaces the old app instead of installing a second one.
 // The office server recognizes the installers by <artifactBase>-Setup-<v>-x64.exe / <artifactBase>-<v>-mac-*.dmg
 // (server/src/office/desktop.ts), built from the same PRODUCT.
-import fs from 'node:fs'
 import path from 'node:path'
 import { PRODUCT } from '../shared/src/product'
 import { winSignOptions } from './scripts/win-sign'
@@ -95,12 +94,11 @@ export default {
     signAndEditExecutable: true,
     artifactName: `${A}-\${version}-win-\${arch}.\${ext}`,
     // the terminal dock's pty helper beside the app's program (desktop/native/term/build.sh win), and voice input's
-    // worker (desktop/native/whisper/build.sh win; docs/decisions/20261203-on-device-dictation-windows.md) when the
-    // build had a MinGW-w64 toolchain (without it the team server transcribes on Windows, as before). Both .exe files
-    // are signed with the app.
+    // worker (desktop/native/whisper/build.sh win, which fails without its toolchain;
+    // docs/decisions/20261203-on-device-dictation-windows.md). Both .exe files are signed with the app.
     extraFiles: [
       { from: 'native-build/term/windows-${arch}/mycel-term.exe', to: 'mycel-term.exe' },
-      ...(fs.existsSync(path.join(__dirname, 'native-build', 'whisper', 'windows-x64', 'mycel-whisper.exe')) ? [{ from: 'native-build/whisper/windows-${arch}/mycel-whisper.exe', to: 'mycel-whisper.exe' }] : []),
+      { from: 'native-build/whisper/windows-${arch}/mycel-whisper.exe', to: 'mycel-whisper.exe' },
     ],
     // Authenticode signing with SSL.com eSigner, only when the release job sets MYCEL_WIN_SIGN_PROVIDER
     // (scripts/win-sign.ts, docs/RELEASE-CI.md 11장); otherwise unsigned as before. No publisherName: electron-updater

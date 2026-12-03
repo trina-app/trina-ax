@@ -525,6 +525,27 @@ describe('links from outside (trina-ax://open?url=…) and screen ④', () => {
     expect(macro.indexOf('!insertmacro mycelRemoveChromeHost')).toBeLessThan(macro.indexOf('Pop $3'))
     for (const r of ['$0', '$1', '$2', '$3']) expect(macro.indexOf(`Push ${r}`)).toBeLessThan(macro.indexOf(`Pop ${r}`))
   })
+  test('the Windows uninstaller removes voice input\'s downloaded model (not on an update), and nothing else of the user\'s', async () => {
+    const base = (await import('../../desktop/electron-builder.config')).default as { directories: { buildResources: string }; nsis: { include?: string } }
+    const nsh = readFileSync(join(import.meta.dir, '../../desktop', base.directories.buildResources, base.nsis.include!), 'utf8')
+    const code = nsh.split('\n').filter((l) => !l.trimStart().startsWith(';')).join('\n')
+    // the folder the app downloads into (main/whisper-dictation.ts whisperModelDir): %LOCALAPPDATA%\<data dir>\models\whisper
+    expect(code).toContain(`!define MYCEL_DATA_DIR "${PRODUCT.desktopDataDir}"`)
+    expect(PRODUCT.desktopDataDir.trim()).not.toBe('')
+    const { whisperModelDir } = await import('../../desktop/src/main/whisper-dictation')
+    expect(whisperModelDir({ LOCALAPPDATA: 'L' }, 'R', PRODUCT.desktopDataDir)).toBe(join('L', PRODUCT.desktopDataDir, 'models', 'whisper'))
+    const macro = code.match(/!macro customUnInstall\n([\s\S]*?)!macroend/)?.[1] ?? ''
+    const inside = macro.slice(macro.indexOf('${ifNot} ${isUpdated}'), macro.lastIndexOf('${endIf}'))
+    // one recursive delete, of exactly that folder; its parents only when empty (RMDir without /r); all inside the
+    // "not an update" branch, so an update keeps the model
+    expect(code.match(/RMDir[^\n]*/g)).toEqual([
+      'RMDir /r "$LOCALAPPDATA\\${MYCEL_DATA_DIR}\\models\\whisper"',
+      'RMDir "$LOCALAPPDATA\\${MYCEL_DATA_DIR}\\models"',
+      'RMDir "$LOCALAPPDATA\\${MYCEL_DATA_DIR}"',
+    ])
+    for (const l of code.match(/RMDir[^\n]*/g)!) expect(inside).toContain(l)
+    expect(code).not.toMatch(/Delete\s|\$APPDATA|\$INSTDIR\\models/)
+  })
   test('④ strings name the host and never the page', () => {
     expect(t('ko', 'link.title', { host: 'acme.trina.app' })).toBe('acme.trina.app에 연결할까요?')
     expect(t('ko', 'link.body')).toBe('직접 받은 링크가 맞을 때만 연결하세요.')

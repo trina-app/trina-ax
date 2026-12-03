@@ -141,9 +141,10 @@ describe('the rule', () => {
   })
   test('the monthly signing plan: an automatic day skips with a warning, a forced one stops before anything is built', () => {
     expect(DEFAULT_MONTHLY_LIMIT).toBe(20)
-    expect(SIGNINGS_PER_RELEASE).toBe(4)
-    // four signed Windows releases in 30 days: 4 x 4 + 4 = 20, still inside
-    const four = [rel('v0.20.4', 8), rel('v0.20.3', 15), rel('v0.20.2', 22), rel('v0.20.1', 29), rel('v0.19.0', 31)]
+    // five files (the app, mycel-term, mycel-whisper, the uninstaller, the installer) and one retry
+    expect(SIGNINGS_PER_RELEASE).toBe(6)
+    // two signed Windows releases in 30 days: 2 x 6 + 6 = 18, still inside
+    const four = [rel('v0.20.4', 8), rel('v0.20.3', 15), rel('v0.19.0', 31)]
     expect(decideWindows(ctx(four, { signing: true, signed: () => true }))).toMatchObject({ windows: true })
     const five = [rel('v0.20.5', 7), ...four]
     const d = decideWindows(ctx(five, { signing: true, signed: () => true }))
