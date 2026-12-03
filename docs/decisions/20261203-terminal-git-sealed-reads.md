@@ -23,8 +23,18 @@
   - Then git, with no GIT_* variable of the person and the sealed config: work tree, git dir and common dir inside;
     local and worktree config on the allowlist again; no checked-out gitlink (a submodule or an embedded
     repository), no initialised submodule, no untracked repository except this repository's own worktrees.
-  - Drivers named in `.gitattributes` can then only come from the person's own global or system config (for example
-    git-lfs): their own programs, as when they run git themselves.
+  - Second review of #1035, whole state instead of name lists: the WHOLE git dir and common dir are walked (lstat, at
+    most 100,000 entries, else asked) and any link or special file asks; every alternate store is walked too; the
+    `.git` file and `commondir` are trimmed exactly as git trims them (line ends only), and the git dir and common
+    dir git reports must be the very ones checked; every index path must pass git's verify_path rules (no absolute
+    path, no `..`/`.`/empty part, no `.git` in any case or NTFS/HFS spelling); git is run by an absolute path from
+    PATH, never from the folder (a spawn on Windows looks in its cwd first).
+  - The check and the no-click run use no system or global config (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL`
+    = /dev/null or NUL), none of the person's GIT_* variables and only absolute PATH entries: so a driver named in
+    `.gitattributes` (even the person's own git-lfs) is not defined and nothing runs. `--show-signature` and `%G`
+    format placeholders are never zero-click.
+  - A run in a subfolder of the repository, or in a linked worktree whose main repository is outside the folder,
+    is asked (the check sees only the run's folder).
   - The run itself is sealed too (`gitSeal`, through GIT_CONFIG_* in the AI tab of a no-click run only): no hooks,
     no signature check, `diff.ignoreSubmodules=all`, `status.submoduleSummary=false`, `submodule.recurse=false`,
     `protocol.allow=never`, no credential helper. Clicked and Always-allowed runs keep the person's own git.
@@ -32,7 +42,9 @@
   and a `.gitmodules` `ignore = none` wins over `diff.ignoreSubmodules` (tested with git 2.50). The sealed config is the
   second line.
 - **Also:** a saved `npx/bunx <bin> *` rule matches only while `<bin>` is in the run folder's `node_modules/.bin`
-  (bunx otherwise downloads and runs the registry package of that name with no prompt); `nohup` and GNU `time -o`
+  (bunx otherwise downloads and runs the registry package of that name with no prompt), and `pnpx`, `pnpm dlx`,
+  `yarn dlx`, `bun x`, `npm exec` never take a ` *` rule; a part with a writing wrapper is covered only by an exact
+  rule of the whole part; `nohup` and GNU `time -o`
   (any long option of `time`, since GNU takes abbreviations) keep a line out of the read-only set (they write a file); PowerShell words that 5.1 runs as `Get-<word>`
   (`clipboard`, `content`, `childitem`, ...) and Pester's no-dash functions are never offered as a program rule.
 - **Left out:** the trina-chrome pipe reconnect (peers.ts checks the owner on one handle and connects on another);

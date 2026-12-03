@@ -261,6 +261,13 @@ function assignmentOf(w: Word): string | null {
  * wrappers that write a file or detach (`nohup` writes nohup.out and ignores hangups; re-audit 12-03b P3-C) */
 const WRAPPERS = new Set(['timeout', 'time', 'nice', 'nohup', 'stdbuf', 'command', 'builtin', 'noglob'])
 const WRITING_WRAPPERS = new Set(['nohup'])
+/** a stripped wrapper writes a file: nohup (nohup.out), GNU time with an output file (`-o`, `-a`, and any long option,
+ * since GNU takes abbreviations such as `--o=f`; review of #1035). Such a part is never read-only, and only an exact
+ * rule of the whole part (wrapper included) covers it. */
+function wrapperWrites(n: Normal): boolean {
+  if (n.wrappers?.some((x) => WRITING_WRAPPERS.has(x))) return true
+  return !!n.wrappers?.includes('time') && n.wrapperArgs.some((x) => /^(-[a-zA-Z]*[oa]|--)/.test(x.value))
+}
 /** options of a wrapper that take the next word as their value */
 const WRAPPER_VALUE_OPTS: Record<string, Set<string>> = {
   timeout: new Set(['-s', '--signal', '-k', '--kill-after']),
@@ -619,6 +626,10 @@ const GIT_SAFE_KEYS = new Set([
   'branch.*.remote', 'branch.*.merge', 'branch.*.rebase', 'branch.*.pushremote', 'branch.*.description', 'branch.*.vscode-merge-base',
   'user.name', 'user.email', 'init.defaultbranch', 'extensions.objectformat', 'extensions.worktreeconfig', 'extensions.refstorage',
   'pull.rebase', 'pull.ff', 'push.default', 'push.autosetupremote', 'fetch.prune', 'gc.auto', 'diff.algorithm', 'diff.renames', 'diff.indentheuristic',
+  // what GitHub's CLI, signing setups and git-lfs leave (values only: no gpg.*.program, no lfs transfer agents; the
+  // signature itself is never checked on these runs)
+  'remote.*.gh-resolved', 'commit.gpgsign', 'tag.gpgsign', 'user.signingkey', 'gpg.format',
+  'lfs.repositoryformatversion', 'lfs.url', 'lfs.pushurl', 'lfs.locksverify', 'lfs.*.access', 'lfs.*.locksverify',
 ])
 
 /** a key as git prints it (`section.leaf`, `section.<subsection, anything>.leaf`) is on GIT_SAFE_KEYS */
@@ -654,6 +665,57 @@ export function gitSeal(platform: NodeJS.Platform = process.platform): (readonly
   ]
 }
 
+/** The environment of a sealed git run, under the command-line config (gitSeal): none of the person's GIT_* variables
+ * (GIT_DIR, GIT_OBJECT_DIRECTORY, GIT_EXTERNAL_DIFF, GIT_CONFIG_*, ... would make the run read another repository than
+ * the check did), no system or global config (review of #1035: the person's global `filter.lfs.process` ran on a
+ * no-click `git status` for a `.gitattributes` of the folder; only the repository's own config applies, and the
+ * allowlist covers it), a PATH of absolute folders only, and on Windows no program looked up in the current folder. */
+export function gitSealedBase(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) if (typeof v === 'string' && !/^GIT_/i.test(k)) out[k] = v
+  const pathKey = Object.keys(out).find((k) => k.toUpperCase() === 'PATH')
+  if (pathKey) {
+    const delim = platform === 'win32' ? ';' : ':'
+    out[pathKey] = out[pathKey]!.split(delim).filter((d) => absDir(d, platform)).join(delim)
+  }
+  out.GIT_CONFIG_NOSYSTEM = '1'
+  out.GIT_CONFIG_GLOBAL = platform === 'win32' ? 'NUL' : '/dev/null'
+  if (platform === 'win32') out.NoDefaultCurrentDirectoryInExePath = '1'
+  return out
+}
+
+/** a PATH entry that is an absolute local folder (not relative, not empty, not a share) */
+function absDir(d: string, platform: NodeJS.Platform): boolean {
+  if (!d || /^[\\/]{2}/.test(d)) return false
+  return platform === 'win32' ? /^[A-Za-z]:[\\/]/.test(d) : d.startsWith('/')
+}
+
+/** git's own program, by an absolute path from PATH: never one in the folder (review of #1035: on Windows a spawn
+ * with `cwd` looks for git.exe in that folder before PATH, so a git.exe the repository ships would run in the check) */
+export function gitProgram(folder: string, env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): string | null {
+  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH')
+  const value = pathKey ? env[pathKey] ?? '' : ''
+  for (const dir of value.split(platform === 'win32' ? ';' : ':')) {
+    if (!absDir(dir, platform) || within(resolve(dir), folder)) continue
+    const file = join(dir, platform === 'win32' ? 'git.exe' : 'git')
+    try { if (statSync(file).isFile()) return file } catch { /* not here */ }
+  }
+  return null
+}
+
+/** A path git keeps in its index passes git's verify_path (review of #1035: a crafted entry `../../../etc/hosts` made
+ * `git diff` print any file): relative, no empty, `.` or `..` part, no `.git` part in any case or NTFS/HFS spelling
+ * (`.GIT.`, `git~1`, ignorable characters), no backslash, and on Windows no colon (a stream or a drive). */
+export function gitIndexPathOk(p: string): boolean {
+  if (!p || p.startsWith('/') || /[\\\u0000]/.test(p) || (process.platform === 'win32' && p.includes(':'))) return false
+  for (const seg of p.split('/')) {
+    if (seg === '' || seg === '.' || seg === '..') return false
+    const bare = seg.toLowerCase().replace(/[\u200b-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').replace(/[. ]+$/, '')
+    if (bare === '.git' || bare === 'git~1' || bare === '.gitmodules' && seg !== '.gitmodules') return false
+  }
+  return true
+}
+
 /** A path as written in a git file (`.git`'s `gitdir:`, `commondir`, an alternates line): false when it names another
  * computer or device (`\\host\share`, `\\?\`, `\\.\`, `//host`), a drive's current folder (`C:rel`), is C-quoted, has a
  * control character or space at an end. Checked as text, before any file system call touches it. */
@@ -683,8 +745,10 @@ function gitFileText(p: string, max = 1_000_000): string | null | undefined {
 
 /** an object store and every store its alternates name (git follows them 5 deep) are inside the folder; an
  * http-alternates file with any line is not */
-function objectStoresInside(objects: string, folder: string, depth = 0): boolean {
+function objectStoresInside(objects: string, folder: string, budget: { left: number }, depth = 0): boolean {
   if (depth > 5 || !insideFolder(objects, folder)) return false
+  // every store, walked: no link in its pack/, info/ or loose folders (review of #1035)
+  if (depth > 0 && !noLinksUnder(objects, budget)) return false
   for (const name of ['alternates', 'http-alternates']) {
     const text = gitFileText(join(objects, 'info', name))
     if (text === undefined) continue
@@ -693,18 +757,18 @@ function objectStoresInside(objects: string, folder: string, depth = 0): boolean
       if (line === '' || line.startsWith('#')) continue
       if (name === 'http-alternates') return false
       const alt = gitPathInside(line, objects, folder)
-      if (!alt || !objectStoresInside(alt, folder, depth + 1)) return false
+      if (!alt || !objectStoresInside(alt, folder, budget, depth + 1)) return false
     }
   }
   return true
 }
 
-/** what a git dir holds that git reads: none may be a link or lead out of the folder, at any depth (review of #1035:
- * `.git/refs/remotes` or `.git/objects/pack` as a link to another repository). The folders are walked; more than
- * GIT_WALK_MAX entries in them: asked (packed repositories hold a few hundred; loose objects are packed by gc at ~6700) */
-const GIT_DIR_FILES = ['config', 'config.worktree', 'HEAD', 'index', 'packed-refs', 'shallow', 'commondir', 'gitdir', 'modules']
-const GIT_DIR_WALKED = ['refs', 'objects', 'logs', 'worktrees', 'info', 'reftable']
-export const GIT_WALK_MAX = 20_000
+/** The whole git dir and common dir are walked (lstat only) before git reads them: any link, or anything but a file or
+ * a folder, at any depth asks (review of #1035: refs/remotes, objects/pack, BISECT_LOG, rebase-merge/*,
+ * sharedindex.*, lfs/ as links to another repository were read or written). More than GIT_WALK_MAX entries: asked
+ * (a packed repository holds a few hundred; gc packs loose objects at ~6700; a repository with many loose objects or
+ * a large lfs/ cache asks until it is packed). */
+export const GIT_WALK_MAX = 100_000
 
 /** no link anywhere under `dir` (lstat only); false also when it holds more than `budget.left` entries */
 function noLinksUnder(dir: string, budget: { left: number }): boolean {
@@ -724,11 +788,11 @@ function noLinksUnder(dir: string, budget: { left: number }): boolean {
 
 /** the keys of one config file as git parses it, includes NOT followed; null: git could not read it. Run outside any
  * repository (an empty folder of its own, discovery stopped above it), so nothing else is read. */
-function gitConfigFileKeys(file: string, env: Record<string, string>): string[] | null {
+function gitConfigFileKeys(program: string, file: string, env: Record<string, string>): string[] | null {
   let tmp = ''
   try {
     tmp = realpathSync(mkdtempSync(join(tmpdir(), 'mycel-gitcfg-')))
-    const r = spawnSync('git', ['config', '--file', file, '--no-includes', '--list', '-z'], { cwd: tmp, env: { ...env, GIT_CEILING_DIRECTORIES: dirname(tmp) }, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 })
+    const r = spawnSync(program, ['config', '--file', file, '--no-includes', '--list', '-z'], { cwd: tmp, env: { ...env, GIT_CEILING_DIRECTORIES: dirname(tmp) }, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 })
     return r.error || r.status !== 0 ? null : gitConfigKeys(r.stdout)
   } catch { return null } finally { if (tmp) try { rmdirSync(tmp) } catch { /* left empty in the temp folder */ } }
 }
@@ -767,7 +831,8 @@ export function gitRunsPrograms(folder: string): boolean {
   if (st.isDirectory()) gitDir = dotGit
   else if (st.isFile()) {
     const text = gitFileText(dotGit, 4096)
-    const m = typeof text === 'string' ? /^gitdir: ([^\n]*)$/.exec(text.replace(/\s+$/, '')) : null
+    // trimmed as git trims it (only line ends): `gitdir: g ` names `g `, which gitPathText refuses
+    const m = typeof text === 'string' ? /^gitdir: ([^\n]*)$/.exec(text.replace(/[\r\n]+$/, '')) : null
     const at = m ? gitPathInside(m[1]!, folder, folder) : null
     if (!at) return true
     gitDir = at
@@ -776,12 +841,13 @@ export function gitRunsPrograms(folder: string): boolean {
   const cd = gitFileText(join(gitDir, 'commondir'), 4096)
   if (cd === null) return true
   if (cd !== undefined) {
-    const at = gitPathInside(cd.replace(/\n$/, ''), gitDir, folder)
+    const at = gitPathInside(cd.replace(/[\r\n]+$/, ''), gitDir, folder)
     if (!at) return true
     common = at
   }
-  const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string' && !/^GIT_/i.test(k)) env[k] = v
+  const program = gitProgram(folder)
+  if (!program) return true
+  const env = gitSealedBase(process.env)
   env.GIT_OPTIONAL_LOCKS = '0'
   env.GIT_TERMINAL_PROMPT = '0'
   const seal: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', ''], ...gitSeal()]
@@ -789,26 +855,24 @@ export function gitRunsPrograms(folder: string): boolean {
   env.GIT_CONFIG_COUNT = String(seal.length)
   const budget = { left: GIT_WALK_MAX }
   for (const dir of new Set([gitDir, common])) {
-    if (!insideFolder(dir, folder)) return true
-    for (const e of [...GIT_DIR_FILES, ...GIT_DIR_WALKED]) if (!insideFolder(join(dir, e), folder)) return true
-    for (const e of GIT_DIR_WALKED) if (!noLinksUnder(join(dir, e), budget)) return true
+    if (!insideFolder(dir, folder) || !noLinksUnder(dir, budget)) return true
     // the config, read by git's own parser with includes off, before git reads it as a repository: an include of any
     // kind, or any key not on the allowlist, is asked (so the check itself never opens a file the config names)
     for (const f of ['config', 'config.worktree']) {
       const text = gitFileText(join(dir, f))
       if (text === null) return true
       if (text === undefined) continue
-      const keys = gitConfigFileKeys(join(dir, f), env)
+      const keys = gitConfigFileKeys(program, join(dir, f), env)
       if (!keys || !keys.every(gitKeySafe)) return true
     }
   }
-  if (!objectStoresInside(join(common, 'objects'), folder)) return true
+  if (!objectStoresInside(join(common, 'objects'), folder, budget)) return true
   try { if (readdirSync(join(common, 'modules')).length) return true } catch { /* no submodules */ }
 
   // 2. git itself, sealed
   const git = (args: string[]) => {
     try {
-      const r = spawnSync('git', args, { cwd: folder, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 })
+      const r = spawnSync(program, args, { cwd: folder, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 })
       return r.error || r.status !== 0 ? null : r.stdout
     } catch { return null }
   }
@@ -819,10 +883,8 @@ export function gitRunsPrograms(folder: string): boolean {
   const real = (p: string) => { try { return realpathSync(p) } catch { return null } }
   const realTop = real(top)
   if (!realTop || !within(realTop, folder)) return true
-  for (const p of [absGit, resolve(folder, commonOut)]) {
-    const r = real(p)
-    if (!r || !within(r, folder)) return true
-  }
+  // the git dir and common dir git itself uses are the ones checked above (not only "inside")
+  if (real(absGit) !== real(gitDir) || real(resolve(folder, commonOut)) !== real(common)) return true
   // the repository's config as git sees it now (local and worktree scope): the allowlist again
   const list = git(['config', '--list', '-z', '--show-scope', '--no-includes'])
   if (list === null) return true
@@ -835,9 +897,11 @@ export function gitRunsPrograms(folder: string): boolean {
   const staged = git(['ls-files', '--stage', '-z'])
   if (staged === null) return true
   for (const rec of staged.split('\0')) {
-    if (!rec.startsWith('160000 ')) continue
+    if (rec === '') continue
     const path = rec.slice(rec.indexOf('\t') + 1)
-    if (exists(join(folder, path, '.git'))) return true
+    // every path in the index as git itself would accept it (a crafted `../x` reads a file outside)
+    if (!gitIndexPathOk(path)) return true
+    if (rec.startsWith('160000 ') && exists(join(folder, path, '.git'))) return true
   }
   // an untracked repository in the folder (not one of this repository's own worktrees); git lists one as `dir/`
   const others = git(['ls-files', '--others', '--exclude-standard', '-z'])
@@ -849,7 +913,7 @@ export function gitRunsPrograms(folder: string): boolean {
     try { ns = lstatSync(nested) } catch { continue }
     if (!ns.isFile()) return true
     const text = gitFileText(nested, 4096)
-    const m = typeof text === 'string' ? /^gitdir: ([^\n]*)$/.exec(text.replace(/\s+$/, '')) : null
+    const m = typeof text === 'string' ? /^gitdir: ([^\n]*)$/.exec(text.replace(/[\r\n]+$/, '')) : null
     const at = m ? gitPathInside(m[1]!, join(folder, rel), folder) : null
     if (!at || !within(at, join(common, 'worktrees'))) return true
   }
@@ -862,6 +926,8 @@ export function gitReadOk(w: readonly Word[], cwd: string, runsPrograms: (folder
   const sub = w[1]?.value
   if (!sub || !GIT_READS.has(sub)) return false
   if (w.slice(2).some((x) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec/.test(x.value))) return false
+  // a signature check runs gpg (or ssh-keygen): `--show-signature`, and %G placeholders in a format (review of #1035)
+  if (w.slice(2).some((x) => /^--show-signature$/.test(x.value) || x.value.includes('%G'))) return false
   if (sub === 'branch' && w.slice(2).some((x) => GIT_BRANCH_WRITES.test(x.value) || !x.value.startsWith('-'))) return false
   // every git read (re-audit 2026-12-03 P2-2: `git status` runs a clean filter on a changed file); the repository's
   // hooks, submodule walks and transports are turned off for these runs by the AI tab's environment (gitSeal)
@@ -874,10 +940,7 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean
   if (!w.length || n.unsafeEnv) return false
   const c = w[0]!
   if (c.quoted) return false
-  // (and GNU time's output file, `command time -o out.txt ls`: a write)
-  if (n.wrappers?.some((x) => WRITING_WRAPPERS.has(x))) return false
-  // (any long option of time: GNU takes abbreviations, `--o=f`, `--ap`; review of #1035)
-  if (n.wrappers?.includes('time') && n.wrapperArgs.some((x) => /^(-[a-zA-Z]*[oa]|--)/.test(x.value))) return false
+  if (wrapperWrites(n)) return false
   // a part that writes is never read-only (Claude Code checks redirect targets as writes)
   if (p.redirects.some((r) => r.target && r.target.value !== '/dev/null')) return false
   if (p.redirects.some((r) => r.op.startsWith('<') && r.target)) return false
@@ -1020,6 +1083,8 @@ function runnerPkg(n: Normal): string | null {
   const w = n.words
   const c = w[0]
   if (!c || c.quoted) return null
+  // runners that always fetch from the registry: never a ` *` rule (review of #1035)
+  if (c.value === 'pnpx' || (['pnpm', 'yarn'].includes(c.value) && w[1]?.value === 'dlx') || (c.value === 'bun' && w[1]?.value === 'x') || (c.value === 'npm' && ['exec', 'x'].includes(w[1]?.value ?? ''))) return ''
   const at = c.value === 'npx' || c.value === 'bunx' ? 1 : c.value === 'pnpm' && w[1]?.value === 'exec' ? 2 : 0
   if (!at) return null
   const pkg = w[at]
@@ -1105,8 +1170,10 @@ export function decide(i: MatchInput): Decision {
       if (isGit) roGit.push(n)
       continue
     }
-    const text = textOf(n)
-    const starOk = !onlyExact(n, cwd, changedBefore)
+    // a wrapper that writes (nohup, time -o) never rides on a rule of the command inside it: the whole part, exactly
+    const writes = wrapperWrites(n)
+    const text = writes ? p.words.map((x) => x.raw).join(' ') : textOf(n)
+    const starOk = !writes && !onlyExact(n, cwd, changedBefore)
     const hit = n.unsafeEnv ? undefined : rules.find((r) => (!r.pattern.includes('*') || (starOk && starRuleHolds(n, cwd))) && patternMatches(r.pattern, text))
     if (hit) {
       if (!used.includes(hit)) used.push(hit)
@@ -1115,7 +1182,7 @@ export function decide(i: MatchInput): Decision {
       continue
     }
     allCovered = false
-    const offer = offerFor(n, i.folder, cwd, changedBefore)
+    const offer = writes ? (text.includes('*') ? null : text) : offerFor(n, i.folder, cwd, changedBefore)
     changedBefore = true
     if (!offer) why ??= 'unshowable'
     else if (!offers.includes(offer)) offers.push(offer)

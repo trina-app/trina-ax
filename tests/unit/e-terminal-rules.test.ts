@@ -237,7 +237,9 @@ describe('wrappers and variables (as Claude Code)', () => {
     const r = [rule('npm test *')]
     expect(allowed('timeout 30 npm test', r)).toBe(true)
     expect(allowed('nice -n 5 npm test', r)).toBe(true)
-    expect(allowed('nohup npm test', r)).toBe(true)
+    // nohup writes nohup.out: only an exact rule of the whole part (review of #1035)
+    expect(allowed('nohup npm test', r)).toBe(false)
+    expect(allowed('nohup npm test', [rule('nohup npm test')])).toBe(true)
     expect(allowed('time npm test', r)).toBe(true)
   })
   test('any leading variable stops a match (no variable is safe: the tools read the environment)', () => {
@@ -401,7 +403,9 @@ describe('security review of #918: every exploit line is asked', () => {
   test('D. a wrapper\'s own options are checked before it is stripped', () => {
     asked('command time -o ~/.zshrc npm run build', [rule('npm run *')])
     asked('time -o /tmp/x npm run build', [rule('npm run *')])
-    expect(d('time -o out/t.txt npm run build', [rule('npm run *')]).kind).toBe('allow')
+    // (review of #1035: a wrapper that writes never rides on the inner command's rule; only the exact whole part)
+    expect(d('time -o out/t.txt npm run build', [rule('npm run *')])).toEqual({ kind: 'ask', offer: ['time -o out/t.txt npm run build'] })
+    expect(d('time -o out/t.txt npm run build', [rule('time -o out/t.txt npm run build')]).kind).toBe('allow')
   })
   test('E. git branch is read-only only without a name', () => {
     expect(d('git branch -a').kind).toBe('allow')

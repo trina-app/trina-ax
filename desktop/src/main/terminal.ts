@@ -12,7 +12,7 @@ import { debug } from './debug'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH, TerminalFileReceived, type BrowserResult, type TerminalOutcome } from '@mycel/shared/api/browser'
 import { asTerminalData, checkCommand, lastLines } from '../common/terminal-guard'
-import { decide, folderName, gitSeal, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
+import { decide, folderName, gitSeal, gitSealedBase, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
 
 interface Tab {
   id: string
@@ -839,15 +839,19 @@ function cleanRules(v: unknown): Record<string, TermRule[]> {
 /** The environment of the AI's own tabs, on top of the shell's: git reads never run a program the repository names
  * (its fsmonitor, its pager, an external diff) and nothing waits in a pager. A run that needed no click (the read-only
  * set) is sealed further (gitSeal): no hook (`git status` runs post-index-change), no signature check (gpg.program), no
- * walk into a submodule, no fetch and no credential helper. Command-line-level
+ * walk into a submodule, no fetch and no credential helper, and none of the person's GIT_* variables or global and
+ * system config (only the repository's own config, which the check allowlisted). Command-line-level
  * git config (GIT_CONFIG_COUNT) wins over the repository's own. */
 export function aiTabEnv(env: Record<string, string>, o: { noClick?: boolean; platform?: NodeJS.Platform } = {}): Record<string, string> {
-  const out: Record<string, string> = { ...env, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
-  const at = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10)
+  const platform = o.platform ?? process.platform
+  // a no-click run: none of the person's GIT_* variables, no system or global config, an absolute PATH (gitSealedBase)
+  const base = o.noClick ? gitSealedBase(env, platform) : env
+  const out: Record<string, string> = { ...base, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
+  const at = Number.parseInt(base.GIT_CONFIG_COUNT ?? '0', 10)
   let n = Number.isFinite(at) && at > 0 ? at : 0
   const set: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', '']]
   // (re-audit 12-03b P2-A: and no walk into a submodule, no transport; terminal-rules.ts gitSeal)
-  if (o.noClick) set.push(...gitSeal(o.platform ?? process.platform))
+  if (o.noClick) set.push(...gitSeal(platform))
   for (const [key, value] of set) {
     out[`GIT_CONFIG_KEY_${n}`] = key
     out[`GIT_CONFIG_VALUE_${n}`] = value

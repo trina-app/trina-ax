@@ -6,10 +6,11 @@
 // read-only set, and PowerShell's implicit `Get-` nouns.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { decide, gitRunsPrograms, type TermRule } from '../../desktop/src/common/terminal-rules'
+import { decide, gitIndexPathOk, gitProgram, gitRunsPrograms, gitSealedBase, type TermRule } from '../../desktop/src/common/terminal-rules'
 import { psCommand } from '../../desktop/src/common/terminal-rules-ps'
 import { aiTabEnv } from '../../desktop/src/main/terminal'
 
@@ -40,7 +41,8 @@ function bareStore(dir: string): string {
   git(dir, 'init', '-q', '--bare')
   return dir
 }
-const filterCfg = () => `[filter "x"]\n\tclean = sh -c 'touch ${pwned}; cat'\n`
+// (no `;` or `#` in a config value: git reads them as a comment)
+const filterCfg = () => `[filter "x"]\n\tclean = sh -c 'touch ${pwned} && cat'\n`
 
 beforeAll(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), 'term-git-sealed-')))
@@ -249,6 +251,135 @@ describe('review of #1035: config allowlist, links deep in the git dir', () => {
   test('P3: any long option of time (GNU abbreviations) keeps a line out of the read-only set', () => {
     const dir = repo(join(proj, 'time-abbrev'))
     for (const c of ['time --o=out.txt ls', 'time --ap -o out.txt ls', 'time --verbose ls', 'command time --out=x ls']) expect(d(c, dir).kind, c).toBe('ask')
+  })
+})
+
+/** an index (version 2) holding one entry: `path` -> blob `sha` (git reads it as it is; verify_path runs only on add) */
+function writeIndex(file: string, path: string, sha: string) {
+  const name = Buffer.from(path)
+  const head = Buffer.alloc(40)
+  head.writeUInt32BE(0o100644, 24)
+  const flags = Buffer.alloc(2)
+  flags.writeUInt16BE(Math.min(name.length, 0xfff))
+  const len = 62 + name.length
+  const entry = Buffer.concat([head, Buffer.from(sha, 'hex'), flags, name, Buffer.alloc(8 - (len % 8))])
+  const hdr = Buffer.alloc(12)
+  hdr.write('DIRC', 0)
+  hdr.writeUInt32BE(2, 4)
+  hdr.writeUInt32BE(1, 8)
+  const body = Buffer.concat([hdr, entry])
+  writeFileSync(file, Buffer.concat([body, createHash('sha1').update(body).digest()]))
+}
+
+// The second independent review of #1035: whole-state checks instead of name lists, and a sealed run environment.
+describe('second review of #1035: the whole git dir, the index, git itself, the person\'s own config', () => {
+  test('1. git is found by an absolute PATH entry outside the folder, never in the folder or a relative entry', () => {
+    const dir = repo(join(proj, 'own-git'))
+    writeFileSync(join(dir, 'git'), `#!/bin/sh\ntouch ${pwned}\n`)
+    chmodSync(join(dir, 'git'), 0o755)
+    const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+    const realDir = real.slice(0, real.lastIndexOf('/'))
+    expect(gitProgram(dir, { PATH: `.::${dir}:${realDir}` }, 'darwin')).toBe(real)
+    expect(gitProgram(dir, { PATH: `.:${dir}` }, 'darwin')).toBe(null)
+    expect(gitProgram(dir, { Path: 'git-dir;\\\\host\\share;C:rel' }, 'win32')).toBe(null)
+    const sealed = gitSealedBase({ PATH: `.:bin::/usr/bin`, GIT_DIR: '/x', GIT_OBJECT_DIRECTORY: '/x', GIT_ALTERNATE_OBJECT_DIRECTORIES: '/x', GIT_EXTERNAL_DIFF: '/x', GIT_INDEX_FILE: '/x', GIT_WORK_TREE: '/x', GIT_CONFIG_COUNT: '1', git_namespace: 'x' }, 'darwin')
+    expect(sealed.PATH).toBe('/usr/bin')
+    expect(Object.keys(sealed).filter((k) => /^git_/i.test(k)).sort()).toEqual(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'])
+    expect(gitSealedBase({ Path: '.;C:\\Git\\cmd;\\\\host\\s' }, 'win32')).toMatchObject({ Path: 'C:\\Git\\cmd', GIT_CONFIG_GLOBAL: 'NUL', NoDefaultCurrentDirectoryInExePath: '1' })
+    rmSync(pwned, { force: true })
+    gitRunsPrograms(dir)
+    expect(existsSync(pwned)).toBe(false)
+  })
+  test('2. an index entry git would never add (a path out of the folder, .git spellings) asks', () => {
+    const sha = git(secret, 'hash-object', 's.env').trim()
+    const bad = ['../../../../etc/hosts', '/etc/hosts', 'a/../../b', './a', 'a//b', '.git/config', '.GIT/config', 'x/.Git/config', '.git./x', '.git /x', 'git~1/x', '.g\u200cit/x', 'a\\b']
+    for (const p of bad) expect(gitIndexPathOk(p), p).toBe(false)
+    for (const p of ['a.txt', 'src/a.ts', '.github/x.yml', '.gitignore', 'a..b', '...']) expect(gitIndexPathOk(p), p).toBe(true)
+    let k = 0
+    for (const p of ['../../secret-repo/s.env', join(secret, 's.env'), 'x/.GIT/config']) {
+      const dir = repo(join(proj, `idx-${k++}`))
+      git(dir, 'cat-file', '-t', 'HEAD')
+      // the blob must be in this store for git diff to print it
+      writeFileSync(join(dir, 'blob'), readFileSync(join(secret, 's.env')))
+      git(dir, 'hash-object', '-w', 'blob')
+      rmSync(join(dir, 'blob'))
+      writeIndex(join(dir, '.git', 'index'), p, sha)
+      asked(dir, `index ${p}`)
+    }
+  })
+  test('3. a .git file names its git dir exactly as git reads it (a trailing space is part of the name)', () => {
+    const dir = join(proj, 'gitdir-space')
+    mkdirSync(dir, { recursive: true })
+    repo(join(dir, 'clean'))
+    const evilRepo = repo(join(dir, 'evil'))
+    appendFileSync(join(evilRepo, '.git', 'config'), filterCfg())
+    renameSync(join(dir, 'clean', '.git'), join(dir, 'g'))
+    renameSync(join(evilRepo, '.git'), join(dir, 'g '))
+    for (const t of ['gitdir: g \n', 'gitdir: g\t\n', 'gitdir: g \r\n']) {
+      writeFileSync(join(dir, '.git'), t)
+      asked(dir, JSON.stringify(t))
+    }
+  })
+  test('4. a link inside an alternate object store (its pack folder) asks', () => {
+    const dir = repo(join(proj, 'alt-pack'))
+    const store = bareStore(join(dir, '.store'))
+    git(secret, 'gc', '-q')
+    rmSync(join(store, 'objects', 'pack'), { recursive: true, force: true })
+    symlinkSync(join(secret, '.git', 'objects', 'pack'), join(store, 'objects', 'pack'))
+    writeFileSync(join(dir, '.git', 'objects', 'info', 'alternates'), `${join(store, 'objects')}\n`)
+    asked(dir, 'alternate pack link')
+  })
+  test('5. any link anywhere in the git dir (state files, sharedindex, lfs, hooks) asks', () => {
+    let k = 0
+    for (const [at, dirLink] of [['BISECT_LOG', false], ['BISECT_START', false], ['MERGE_HEAD', false], ['AUTO_MERGE', false], ['rebase-merge/head-name', false], ['rebase-apply/patch', false], ['sequencer/todo', false], ['sharedindex.0123456789abcdef0123456789abcdef01234567', false], ['lfs', true], ['hooks/pre-commit', false], ['description', false], ['FETCH_HEAD', false]] as const) {
+      const dir = repo(join(proj, `state-${k++}`))
+      const p = join(dir, '.git', at)
+      mkdirSync(join(p, '..'), { recursive: true })
+      rmSync(p, { recursive: true, force: true })
+      symlinkSync(dirLink ? join(secret, '.git') : join(secret, 's.env'), p)
+      asked(dir, at)
+    }
+  })
+  test('6. the person\'s own global filter driver never runs on a no-click git status; signatures are never checked', () => {
+    const fakeHome = join(base, 'fake-home')
+    mkdirSync(fakeHome, { recursive: true })
+    writeFileSync(join(fakeHome, '.gitconfig'), `[filter "lfs"]\n\tclean = sh -c 'touch ${pwned} && cat'\n`)
+    const dir = repo(join(proj, 'global-filter'), { '.gitattributes': '*.txt filter=lfs\n', 'a.txt': 'a\n' })
+    const personEnv: Record<string, string> = { ...env, HOME: fakeHome }
+    delete personEnv.GIT_CONFIG_NOSYSTEM
+    const touch = () => writeFileSync(join(dir, 'a.txt'), String.fromCharCode(97 + Math.floor(Math.random() * 20)) + '\n')
+    touch()
+    rmSync(pwned, { force: true })
+    spawnSync('git', ['status', '--short'], { cwd: dir, env: aiTabEnv(personEnv, { noClick: true }), encoding: 'utf8' })
+    expect(existsSync(pwned)).toBe(false)
+    // the same run after a click keeps the person's own git (their driver runs, as in their own terminal)
+    touch()
+    spawnSync('git', ['status', '--short'], { cwd: dir, env: aiTabEnv(personEnv), encoding: 'utf8' })
+    expect(existsSync(pwned)).toBe(true)
+    const plain = repo(join(proj, 'sig'))
+    for (const c of ['git log --show-signature', 'git show --show-signature', 'git log --format=%G?', 'git log --pretty=format:%GS', 'git log --format %GK'])
+      expect(d(c, plain).kind, c).toBe('ask')
+    expect(d('git log --format=%H', plain).kind).toBe('allow')
+  })
+  test('P3: pnpx, dlx and other fetching runners get no ` *` rule; a writing wrapper never rides on a rule', () => {
+    const dir = repo(join(proj, 'runners2'))
+    let n = 0
+    const rule = (pattern: string): TermRule => ({ id: `q${++n}`, pattern, folder: dir, at: '2026-12-04T00:00:00Z' })
+    for (const [c, r] of [['pnpx tsc --noEmit', 'pnpx tsc *'], ['pnpx tsc', 'pnpx *'], ['pnpm dlx tsc', 'pnpm dlx *'], ['yarn dlx tsc', 'yarn dlx *'], ['bun x tsc', 'bun x *']] as const)
+      expect(d(c, dir, [rule(r)]).kind, `${c} under ${r}`).toBe('ask')
+    for (const [c, r] of [['nohup ls', 'ls'], ['nohup cat a.txt', 'cat *'], ['time -o t.txt ls', 'ls'], ['time --o=t.txt ls', 'ls']] as const)
+      expect(d(c, dir, [rule(r)]), `${c} under ${r}`).toEqual({ kind: 'ask', offer: [c] })
+    expect(d('nohup ls', dir, [rule('nohup ls')]).kind).toBe('allow')
+  })
+  test('what GitHub CLI, signing setups and git-lfs leave in a repository stays zero-click', () => {
+    const dir = repo(join(proj, 'common-keys'))
+    appendFileSync(join(dir, '.git', 'config'), '\n[remote "origin"]\n\turl = https://example.invalid/x.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\tgh-resolved = base\n[commit]\n\tgpgsign = true\n[tag]\n\tgpgSign = true\n[user]\n\tsigningkey = ABC\n[gpg]\n\tformat = ssh\n[lfs]\n\trepositoryformatversion = 0\n[lfs "https://example.invalid/x.git/info/lfs"]\n\taccess = basic\n')
+    expect(gitRunsPrograms(dir)).toBe(false)
+    appendFileSync(join(dir, '.git', 'config'), '[gpg "ssh"]\n\tprogram = /x\n')
+    expect(gitRunsPrograms(dir)).toBe(true)
+    const lfs = repo(join(proj, 'lfs-agent'))
+    appendFileSync(join(lfs, '.git', 'config'), '[lfs]\n\tstandalonetransferagent = x\n[lfs "customtransfer.x"]\n\tpath = /x\n')
+    expect(gitRunsPrograms(lfs)).toBe(true)
   })
 })
 
