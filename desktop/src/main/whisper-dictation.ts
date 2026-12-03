@@ -125,6 +125,9 @@ export const serveArgs = (o: { model: string; language: string; threads: number 
 
 /** per model file: verified in this app run (size and mtime when its sha256 matched) */
 const verified = new Map<string, string>()
+/** The download running into a model's .part file now (every language takes the same model and file): a second
+ * install while one runs waits for it, never a second writer appending to the same part (review of #1024) */
+const downloading = new Map<string, Promise<unknown>>()
 /** tests */
 export const forgetVerified = () => { verified.clear(); runs.clear() }
 
@@ -206,6 +209,12 @@ export async function fetchInto(url: string, part: string, m: WhisperModelSpec, 
     arm()
     const res = await fetchFn(url, { signal: ac.signal, ...(got ? { headers: { Range: `bytes=${got}-` } } : {}) })
     if (!res.ok || !res.body) return 'failed'
+    // a reply that is not the bytes asked for (a portal's or a CDN's error page sent with 200, a range from elsewhere):
+    // failed before a byte is written, so the part keeps only good bytes (review of #1024)
+    const len = Number(res.headers?.get?.('content-length') ?? NaN)
+    const range = res.status === 206 ? /^bytes (\d+)-/.exec(res.headers?.get?.('content-range') ?? '') : null
+    if (range && Number(range[1]) !== got) return 'failed'
+    if (Number.isFinite(len) && len !== (res.status === 206 ? m.size - got : m.size)) return 'failed'
     if (got && res.status !== 206) {
       // the server sent the whole file (no Range): the part is written again from it
       got = 0
@@ -374,6 +383,22 @@ export class WhisperProcess extends EventEmitter {
     fs.mkdirSync(this.d.modelDir, { recursive: true })
     const part = path.join(this.d.modelDir, `${m.file}.part`)
     const file = path.join(this.d.modelDir, m.file)
+    // another language's install of the same model is downloading: wait for it, then it may be there already
+    for (let running = downloading.get(part); running; running = downloading.get(part)) {
+      await running.catch(() => {})
+      if (this.done()) return
+    }
+    // (set before any await, so a second install never starts between this check and the download)
+    const run = this.download(language, m, part, file)
+    downloading.set(part, run)
+    try { await run } finally { if (downloading.get(part) === run) downloading.delete(part) }
+  }
+
+  private async download(language: string, m: WhisperModelSpec, part: string, file: string) {
+    if (await modelReady(this.d.modelDir, m, this.abort.signal).catch(() => false)) {
+      this.emitLine({ event: 'progress', percent: 100 })
+      return this.out({ event: 'installed', locale: language })
+    }
     // the disk: the model and a margin, else say so before it is half written
     try {
       const have = fs.existsSync(part) ? fs.statSync(part).size : 0

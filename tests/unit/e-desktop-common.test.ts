@@ -544,7 +544,8 @@ describe('links from outside (trina-ax://open?url=…) and screen ④', () => {
       'RMDir "$LOCALAPPDATA\\${MYCEL_DATA_DIR}"',
     ])
     for (const l of code.match(/RMDir[^\n]*/g)!) expect(inside).toContain(l)
-    expect(code).not.toMatch(/Delete\s|\$APPDATA|\$INSTDIR\\models/)
+    // (the one Delete is Send to's own shortcut: desktop-send-to.test.ts)
+    expect(code.replace('Delete "$APPDATA\\Microsoft\\Windows\\SendTo\\${MYCEL_SENDTO_NAME}.lnk"', '')).not.toMatch(/Delete\s|\$APPDATA|\$INSTDIR\\models/)
   })
   test('④ strings name the host and never the page', () => {
     expect(t('ko', 'link.title', { host: 'acme.trina.app' })).toBe('acme.trina.app에 연결할까요?')

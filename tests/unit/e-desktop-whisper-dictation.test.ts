@@ -23,8 +23,9 @@ let server: ReturnType<typeof Bun.serve>
 const seen: { path: string; range: string | null }[] = []
 /** the feed's answer (the first source): ok (as `serve` says) | down (404) | bad (wrong bytes) */
 let feedMode: 'ok' | 'down' | 'bad' = 'ok'
-/** the server's answer: whole | bad (wrong bytes) | cut (part of the file, then nothing) | norange (ignores Range) */
-let serve: 'whole' | 'bad' | 'cut' | 'norange' = 'whole'
+/** the server's answer: whole | bad (wrong bytes) | cut (part of the file, then nothing) | norange (ignores Range) |
+ * page (a portal's short page with 200) */
+let serve: 'whole' | 'bad' | 'cut' | 'norange' | 'page' = 'whole'
 beforeAll(() => {
   server = Bun.serve({
     port: 0,
@@ -35,6 +36,7 @@ beforeAll(() => {
       if (p === '/feed/model.bin' && feedMode === 'down') return new Response('Not found', { status: 404 })
       if (p === '/feed/model.bin' && feedMode === 'bad') return new Response(crypto.randomBytes(MODEL.size))
       if (serve === 'bad') return new Response(crypto.randomBytes(MODEL.size))
+      if (serve === 'page') return new Response('<html>Sign in to the Wi-Fi</html>', { headers: { 'content-type': 'text/html' } })
       if (serve === 'cut') {
         return new Response(new ReadableStream({
           // the line goes quiet after 120 000 bytes (the app gives up after stallMs)
@@ -182,6 +184,23 @@ describe('the model download', () => {
     expect(await h.install('ko')).toBe('installed')
     expect(seen.at(-1)!.range).toBe('bytes=120000-')
     expect(fs.readFileSync(path.join(modelDir, MODEL.file)).equals(MODEL_BYTES)).toBe(true)
+  })
+  test('a short page sent with 200 (a Wi-Fi portal): failed, and the part keeps only the good bytes', async () => {
+    serve = 'cut'
+    const { h, modelDir } = host()
+    expect(await h.install('ko')).toBe('failed')
+    serve = 'page'
+    expect(await h.install('ko')).toBe('failed')
+    expect(fs.statSync(path.join(modelDir, `${MODEL.file}.part`)).size).toBe(120_000)
+    serve = 'whole'
+    expect(await h.install('ko')).toBe('installed')
+    expect(fs.readFileSync(path.join(modelDir, MODEL.file)).equals(MODEL_BYTES)).toBe(true)
+  })
+  test('two languages installed at once: one download, both ready', async () => {
+    const { h, modelDir } = host()
+    expect(await Promise.all([h.install('ko'), h.install('en')])).toEqual(['installed', 'installed'])
+    expect(seen.filter((x) => x.path === '/feed/model.bin').length).toBe(1)
+    expect(fs.readdirSync(modelDir)).toEqual([MODEL.file])
   })
   test('a server that ignores Range: the download starts over', async () => {
     const { h, modelDir } = host()

@@ -226,10 +226,12 @@ const restoreUploadsOf = (s: ReturnType<typeof useSession.getState>) => {
 restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
 // recovery codes on screen belong to the sign-in that made them: a sign-out takes them off (never shown to the next)
-// (and another person's sign-in over this one: they belong to the person who made them)
+// (and another person's sign-in over this one: they belong to the person who made them). A server that does not
+// answer (status error, a network blip on the re-read right after the codes were made) says nothing about who is
+// here: the codes stay, as the server already saved them and they are shown only once
 useSession.subscribe((s) => {
   const shown = useShownRecoveryCodes.getState()
-  if (!shown.codes || s.status.kind === 'loading') return
+  if (!shown.codes || s.status.kind === 'loading' || s.status.kind === 'error') return
   if (s.status.kind !== 'signed-in' || s.status.me.user.id !== shown.userId) shown.clear()
 })
 
