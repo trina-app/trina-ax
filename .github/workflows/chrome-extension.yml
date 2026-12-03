@@ -493,7 +493,8 @@ jobs:
   chrome-store:
     name: Chrome Web Store
     needs: [build, github-release]
-    if: github.event_name == 'push' || inputs.store != 'none'
+    # after a run again with the signing jobs skipped too
+    if: ${{ !failure() && !cancelled() && needs.github-release.result == 'success' && (github.event_name == 'push' || inputs.store != 'none') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: chrome-store
@@ -545,7 +546,7 @@ jobs:
   edge-store:
     name: Edge Add-ons
     needs: [build, github-release]
-    if: vars.EDGE_ADDONS == 'on' && (github.event_name == 'push' || inputs.store != 'none')
+    if: ${{ !failure() && !cancelled() && needs.github-release.result == 'success' && vars.EDGE_ADDONS == 'on' && (github.event_name == 'push' || inputs.store != 'none') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: edge-addons
