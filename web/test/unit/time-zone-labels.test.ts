@@ -1,6 +1,6 @@
 // The team time zone picker's words (lib/time-zones.ts): city and offset, common zones first, a search, the IANA value kept.
-import { expect, test } from 'bun:test'
-import { COMMON_ZONES, zoneGroups, zoneLabel, zoneLabelInline } from '../../src/lib/time-zones'
+import { describe, expect, test } from 'bun:test'
+import { COMMON_ZONES, zoneGroups, zoneLabel, zoneLabelInline, zoneLead } from '../../src/lib/time-zones'
 
 const at = new Date('2026-11-14T00:00:00Z')
 
@@ -77,4 +77,22 @@ test('inside a sentence that brackets the zone, the label has no second bracket 
   expect(zoneLabelInline('Asia/Seoul', 'ko', at)).toBe('서울, UTC+9')
   expect(zoneLabelInline('Europe/Paris', 'ko', at)).toBe('중부유럽 시간 · Paris, UTC+1')
   expect(zoneLabelInline('UTC', 'en', at)).toBe('UTC')
+})
+
+// QA 12-04 gap-tzlist: 8 labels of the Korean list still started in Latin letters, where Chrome's Intl has no Korean
+// name for the zone ("GMT-03:00") or one still in Latin letters ("Godthab 시간"): the zone's part of the world leads
+describe('zoneLead: no label starts in another script', () => {
+  test('no name, or a Latin one, in Korean, Japanese, Chinese: the part of the world', () => {
+    expect(zoneLead('GMT-03:00', 'America/Punta_Arenas', 'ko')).toBe('아메리카')
+    expect(zoneLead('GMT-03:00', 'Antarctica/Palmer', 'ko')).toBe('남극')
+    expect(zoneLead('Godthab 시간', 'America/Nuuk', 'ko')).toBe('아메리카')
+    expect(zoneLead('', 'Asia/Urumqi', 'ja')).toBe('アジア')
+    expect(zoneLead('GMT+11:00', 'Pacific/Bougainville', 'zh')).toBe('太平洋')
+  })
+  test('a real name stays; English, Spanish, Indonesian lead with nothing when Intl has no name', () => {
+    expect(zoneLead('중부유럽 시간', 'Europe/Paris', 'ko')).toBe('중부유럽 시간')
+    expect(zoneLead('Central European Time', 'Europe/Paris', 'en')).toBe('Central European Time')
+    expect(zoneLead('GMT-03:00', 'America/Punta_Arenas', 'en')).toBe('')
+    expect(zoneLead('GMT-03:00', 'America/Punta_Arenas', 'es')).toBe('')
+  })
 })

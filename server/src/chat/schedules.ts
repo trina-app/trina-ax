@@ -80,6 +80,8 @@ export const ScheduleInput = z.object({
   everyMinutes: z.number().int().min(1).max(MAX_EVERY_MINUTES).optional().describe('interval: minutes between runs'),
   cron: z.string().trim().min(1).max(200).optional().describe('cron: five fields in the team\'s time zone'),
   projectId: z.string().optional(),
+  /** one line for the person (migration 479): what each run does, in their app language */
+  summary: z.string().trim().max(140).optional(),
 }).superRefine((s, c) => {
   if (s.repeat !== 'cron' && !s.time) c.addIssue({ code: 'custom', path: ['time'], message: 'needs a time (HH:MM)' })
   if (s.repeat === 'weekly' && s.weekday === undefined && !s.weekdays?.length) c.addIssue({ code: 'custom', path: ['weekday'], message: 'weekly needs a weekday' })
@@ -97,6 +99,8 @@ export interface ScheduleRow {
   /** `repeat` and the columns after it as an older build reads them; `rule` (migration 426) holds the kinds it does not
    * know (chat/schedule-timing.ts): read a row's timing with timingOf */
   id: string; user_id: string; title: string; prompt: string; repeat: LegacyRepeat; time: string
+  /** what each run does in one line for the person, in their app language (migration 479); null: show the instruction */
+  summary?: string | null
   weekday: number | null; day: number | null; date: string | null; project_id: string | null; enabled: number
   template_id: string | null; template_version: number | null; template_source_path: string | null; template_output_path: string | null
   pending_due_at: string | null; retry_at: string | null; deferred_count: number
@@ -203,10 +207,10 @@ export class Schedules {
     const id = newId()
     const scope = scopeColumns(approval?.save ?? null, approval?.sources ?? [], approval?.personalSends ?? [])
     this.db.query(`INSERT INTO schedules (id, user_id, title, prompt, repeat, time, weekday, day, date, project_id, next_run_at, allowed_urls, write_connections, confirmed_at,
-      save_folder, save_folder_id, save_rule, save_readers, save_sources, personal_sends, rule, chat_id, quiet)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, userId, input.title, input.prompt, s.repeat, s.time, s.weekday, s.day, s.date, input.projectId ?? null, next.toISOString(),
+      save_folder, save_folder_id, save_rule, save_readers, save_sources, personal_sends, rule, chat_id, quiet, summary)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, userId, input.title, input.prompt, s.repeat, s.time, s.weekday, s.day, s.date, input.projectId ?? null, next.toISOString(),
       approval?.allowedUrls.length ? JSON.stringify(approval.allowedUrls) : null, approval?.writeConnections.length ? JSON.stringify(approval.writeConnections) : null,
-      approval ? now.toISOString() : null, scope.save_folder, scope.save_folder_id, scope.save_rule, scope.save_readers, scope.save_sources, scope.personal_sends, s.rule, o.chatId ?? null, approval?.quiet ? 1 : 0)
+      approval ? now.toISOString() : null, scope.save_folder, scope.save_folder_id, scope.save_rule, scope.save_readers, scope.save_sources, scope.personal_sends, s.rule, o.chatId ?? null, approval?.quiet ? 1 : 0, input.summary || null)
     return this.get(userId, id)!
   }
 
