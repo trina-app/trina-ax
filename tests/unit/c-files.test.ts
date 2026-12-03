@@ -123,6 +123,31 @@ describe('mkdir / move / rename', () => {
     expect((await A.json('/api/files/mkdir', { ...jsonBody({ path: 'shared/CON' }), as: 'alice' })).status).toBe(400)
     expect((await A.json('/api/files/mkdir', { ...jsonBody({ path: 'skills/x' }), as: 'alice' })).status).toBe(403)
   })
+  // QA 12-03 #28: a member made a folder named _FILES.md; the chat attachments folder showed in My files
+  test('names the system keeps are refused for a new folder, a new file, a rename and a copy, in any case', async () => {
+    for (const p of ['shared/_FILES.md', 'shared/_files.MD', 'shared/sub/.attachments', 'users/alice/.Attachments']) {
+      const r = await A.json('/api/files/mkdir', { ...jsonBody({ path: p }), as: 'alice' })
+      expect([p, r.status]).toEqual([p, 400])
+      expect(r.body.error.fields).toBeDefined()
+      expect(exists(T(), p)).toBe(false)
+    }
+    expect((await A.json('/api/files/content', { ...jsonBody({ path: 'shared/kept/_FILES.md', content: 'x', baseSha256: null }, 'PUT'), as: 'alice' })).status).toBe(400)
+    write('shared/kept/note.md', 'n')
+    expect((await A.json('/api/files/move', { ...jsonBody({ from: 'shared/kept/note.md', to: 'shared/kept/_FILES.md' }), as: 'alice' })).status).toBe(400)
+    expect((await A.json('/api/files/copy', { ...jsonBody({ from: 'shared/kept/note.md', to: 'shared/kept/.attachments' }), as: 'alice' })).status).toBe(400)
+    expect(exists(T(), 'shared/kept/note.md')).toBe(true)
+    // a name that only contains one of them is fine
+    expect((await A.json('/api/files/mkdir', { ...jsonBody({ path: 'shared/kept/_FILES.md notes' }), as: 'alice' })).status).toBe(201)
+  })
+  test("the chat attachments folder is not listed in one's own folder; its files still open", async () => {
+    write('users/alice/.attachments/chat-1/photo.txt', 'p')
+    write('users/alice/.hidden-but-mine/x.md', 'x')
+    const mine = await A.json('/api/files/tree' + q({ path: 'users/alice' }), { as: 'alice' })
+    const names = mine.body.entries.map((e: FileEntry) => e.name)
+    expect(names).not.toContain('.attachments')
+    expect(names).toContain('.hidden-but-mine')
+    expect((await A.json('/api/files/content' + q({ path: 'users/alice/.attachments/chat-1/photo.txt' }), { as: 'alice' })).status).toBe(200)
+  })
   test('rename a file; history follows the file', async () => {
     write('shared/mv/a.md', 'v1')
     await A.json('/api/files/content', { ...jsonBody({ path: 'shared/mv/a.md', content: 'v2', baseSha256: sha256hex('v1') }, 'PUT'), as: 'alice' })

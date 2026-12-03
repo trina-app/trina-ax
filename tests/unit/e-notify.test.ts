@@ -184,7 +184,7 @@ describe('checks', () => {
     const win = fs.readFileSync(path.join(dir, 'main/app-window.ts'), 'utf8')
     const preload = fs.readFileSync(path.join(dir, 'preload/app.ts'), 'utf8')
     expect(main).toContain("win!.notify({ title: String(n?.title ?? ''), body: String(n?.body ?? ''), tag: n?.tag, open: n?.open, read: n?.read })")
-    expect(main).toMatch(/bridge:badge', \(e, n: unknown, dot: unknown\) => \{\s*if \(!fromApp\(e\) \|\| process\.platform !== 'darwin'\) return\s*const badge = dockBadgeOf\(n, dot\)\s*if \(badge === DOCK_DOT\) app\.dock\?\.setBadge\(DOCK_DOT\)\s*else app\.setBadgeCount\(badge\)/)
+    expect(main).toMatch(/bridge:badge', \(e, n: unknown, dot: unknown\) => \{\s*if \(!fromApp\(e\)\) return\s*const badge = dockBadgeOf\(n, dot\)\s*if \(process\.platform === 'darwin'\) \{\s*if \(badge === DOCK_DOT\) app\.dock\?\.setBadge\(DOCK_DOT\)\s*else app\.setBadgeCount\(badge\)/)
     expect(preload).toContain("setBadgeCount: (n, dot) => ipcRenderer.send('bridge:badge', Number(n), dot === true)")
     expect(win).toContain("open: (path) => this.send(this.app, 'bridge:open', path)")
     // the focus word: the window's focus while the team page is shown (not under the team list or the offline screen),

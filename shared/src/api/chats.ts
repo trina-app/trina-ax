@@ -529,7 +529,10 @@ export const ChatAudience = z.object({
   /** a room's side chat, to someone in its room: the room it can be shared with (its only people;
    * docs/decisions/20261202-side-chat-share-room.md), how many would see it then (its creator included, never a guest)
    * and whether it is shared with them now. Absent: not a side chat, or its room is gone for its creator. */
-  room: z.object({ id: z.string(), name: z.string(), members: z.number().int().nonnegative(), shared: z.boolean() }).optional(),
+  room: z.object({ id: z.string(), name: z.string(), members: z.number().int().nonnegative(), shared: z.boolean(),
+    /** guests in the room, who are not in `members` and never see the chat (QA 12-03 NEW-B-4: the dialog says they are
+     * not counted). Absent: none, or an older server. */
+    guests: z.number().int().positive().optional() }).optional(),
 })
 export type ChatAudience = z.infer<typeof ChatAudience>
 export const PutChatAudienceBody = z.object({

@@ -341,6 +341,9 @@ export const SkillEditDraft = z.object({
   canChange: z.boolean(),
   /** send it as a suggestion (someone manages the skill's folder; never a guest) */
   canSuggest: z.boolean(),
+  /** with canSuggest: who would review it (active people who manage the skill's folder, the caller left out), the
+   * first names by name and how many more (QA 12-03 #32). Absent: an older server, or not a suggestion. */
+  reviewers: z.object({ names: z.array(z.string()).max(3), more: z.number().int().nonnegative() }).optional(),
 })
 export type SkillEditDraft = z.infer<typeof SkillEditDraft>
 /** `baseSha256`: the file's hash as the editor read it (GET /api/skills/edit); a file changed since is refused (409) */

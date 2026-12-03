@@ -76,14 +76,15 @@ export function useMyDeletionRequest() {
 function WhatHappens({ value, viewerIsAdmin }: { value: AccountDeletionRequest; viewerIsAdmin: boolean }) {
   const t = useT()
   // a guest (lib/guests.ts) has none of a member's things (team folders, shared skills, scheduled tasks or app
-  // connections): only their account, their chats with the AI when it is on for them, the files they saved in "Your
-  // files", and what they sent in their group chat and their project, which stays
+  // connections): only their account, their chats with the AI and its files when it is on for them, and what they sent
+  // in their group chat and their project, which stays
   const guest = meGuest(useMe())
   const lines = guest ? [
     t('accountDeletion.told'),
     t(guest.ai === 'own' ? 'accountDeletion.goesGuestOwn' : guest.ai === 'team' ? 'accountDeletion.goesGuestAi' : 'accountDeletion.goesGuest'),
-    // their own folder ("Your files" in the pickers): what they saved there goes to the owner's archive, as a member's
-    t('accountDeletion.folderGuest'),
+    // their own folder, which a guest never sees as a place (no Files): only with the AI on can anything be in it (their
+    // chat attachments, what the AI saved for them), and the line says it that way (QA 12-03 NEW-B-6)
+    ...(guest.ai === 'team' || guest.ai === 'own' ? [t('accountDeletion.folderGuest')] : []),
     // what stays in each of their places: their group chat and/or their project (a group chat when the server names none)
     ...(guest.room || !guest.project ? [t('accountDeletion.staysGuestRoom', { place: guest.room?.name ? t('accountDeletion.placeNamed', { name: guest.room.name }) : t('accountDeletion.guestRoom') })] : []),
     ...(guest.project ? [t('accountDeletion.staysGuestProject', { place: guest.project.name ? t('accountDeletion.placeNamed', { name: guest.project.name }) : t('accountDeletion.guestProject') })] : []),

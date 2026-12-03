@@ -8,7 +8,7 @@ import { act } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { RoomFileSearchPage, RoomSearchPage, uuidv7, type Chat, type Me, type Person, type RoomFileSearchHit, type RoomSearchHit } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import SearchDialog, { FILES_FEW, NAMED_FEW, roomFileHref, roomsAndPeople, titleFirst, wordSpans } from '../../src/components/SearchDialog'
+import SearchDialog, { FILES_FEW, HISTORY_FEW, NAMED_FEW, roomFileHref, roomsAndPeople, titleFirst, wordSpans } from '../../src/components/SearchDialog'
 import { usePeople } from '../../src/store/people'
 import { useRooms } from '../../src/store/rooms'
 import { useSession } from '../../src/store/session'
@@ -24,6 +24,7 @@ const me = { user: { id: ME.id, username: ME.id, name: ME.name, email: null, rol
 
 const chat = (title: string): Chat => ({ id: uuidv7(), projectId: null, title, engine: 'claude-code', model: null, createdAt: at(-100), updatedAt: at(-5), deletedAt: null, runState: 'idle' })
 const QUOTE = chat('견적서 초안'), MINUTES = chat('회의록 정리'), OTHER = chat('다른 기록')
+const MANY = Array.from({ length: 8 }, (_, i) => chat(`보고서 ${i + 1}`))
 const TEAM = room({ name: '견적 요청', activityAt: at(-1) })
 const DM = room({ kind: 'dm', name: null, peers: [BEN], memberCount: 2, groupId: null, activityAt: at(-2) })
 const PEOPLE: Person[] = [{ id: ME.id, name: ME.name }, { id: BEN.id, name: BEN.name }, { id: 'minhee', name: '김민희', title: '디자이너' }]
@@ -64,7 +65,7 @@ beforeAll(() => {
     switch (url.pathname) {
       case '/api/chats':
         await wait(`chats:${q}`)
-        return json({ items: q.includes('견적') ? [QUOTE, OTHER] : q.includes('회의록') ? [MINUTES] : [], nextCursor: null })
+        return json({ items: q.includes('견적') ? [QUOTE, OTHER] : q.includes('회의록') ? [MINUTES] : q.includes('보고') ? MANY : [], nextCursor: null })
       case '/api/projects': return json({ items: [PROJECT] })
       case '/api/skills': case '/api/schedules': return json({ items: [] })
       case '/api/integrations': return json({ items: [], personalAllowed: false })
@@ -438,5 +439,32 @@ describe('Ask Trina with the typed text (docs/decisions/20261130-past-chat-searc
       await v.until(() => v.get('where').textContent === `/c/${NEW_CHAT.id}` || null, 'the new chat')
       await v.unmount()
     } finally { (globalThis as { matchMedia: unknown }).matchMedia = was }
+  })
+})
+
+// re-QA 12-03 #59: 전체 showed 5 기록 rows of 15 and no way to the rest
+describe('기록 on 전체: the first few, then a row to all of them', () => {
+  test('more than HISTORY_FEW: a "show all" row opens the 기록 tab with every chat found', async () => {
+    const { v, input } = await openPalette()
+    await v.type(input, '보고서')
+    const section = await v.until(() => v.find('search-section-chats'), 'the chats of 보고서')
+    await v.until(() => section.textContent?.includes(ko('search.moreHistory', { n: '8' })), 'the show-all row')
+    const rows = rowsIn(section)
+    expect(rows.length).toBe(HISTORY_FEW + 1)
+    expect(rows[HISTORY_FEW]!.getAttribute('data-key')).toBe('chats:more')
+    await v.click(rows[HISTORY_FEW]!)
+    const all = await v.until(() => (v.find('search-section-chats') && rowsIn(v.find('search-section-chats')!).length === 8 ? v.find('search-section-chats') : null), 'all 8 in 기록')
+    expect(all!.textContent).toContain('보고서 8')
+    expect(all!.textContent).not.toContain(ko('search.moreHistory', { n: '8' }))
+    await v.unmount()
+  })
+
+  test('HISTORY_FEW or fewer: no extra row', async () => {
+    const { v, input } = await openPalette()
+    await v.type(input, '견적서')
+    const section = await v.until(() => v.find('search-section-chats'), 'the chats of 견적서')
+    await v.settle(100)
+    expect([...rowsIn(section)].map((r) => r.getAttribute('data-key'))).not.toContain('chats:more')
+    await v.unmount()
   })
 })
