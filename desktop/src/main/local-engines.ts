@@ -6,14 +6,20 @@
 // What it never does: run any other program, pass the person's words or the page in argv (stdin only), use a shell,
 // or hold a team token (the CLIs use their own sign-in and their own <app> MCP connection; `explicitMcp` exists for
 // tests only and main.ts never sets it). No Electron import (tests drive it directly).
+//
+// On a Mac, Linux and Windows alike (docs/decisions/20261203-local-engines-winlinux.md). Windows: the CLI is looked for
+// with common/programs.ts' rules (full drive-letter folders only, PATHEXT's order, the registry's Path, never a share, a
+// POSIX folder or Downloads) and started as an .exe or through its npm shim's node.exe (engineLaunch: never cmd.exe);
+// it is not detached (no process groups there) and is stopped with taskkill /T /F by its own PID.
 import { execFile, spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type net from 'node:net'
 import { LOCAL_ENGINE_LINE_MAX, LocalEngineRequest, localEnginePrompt, type LocalEngineEvent, type LocalEngineId, type LocalEngineMcp, type LocalEngineStatus, type LocalRunError, type LocalSetupError, type LocalSetupResult } from '@mycel/shared/local-engine'
-import { claudeMcpFrom, codexApproveConfig, codexMcpFrom, mcpNamesFrom, setupServerName, ENGINE_PROGRAM, EngineReader, engineArgs, engineSearchDirs, setupArgs, setupNameOk, type ExplicitMcp } from '../common/local-engine'
+import { claudeMcpFrom, codexApproveConfig, codexMcpFrom, mcpNamesFrom, setupServerName, ENGINE_PROGRAM, EngineReader, engineArgs, engineDataDir, engineLaunch, engineSearchDirs, setupArgs, setupNameOk, type EngineLaunch, type ExplicitMcp } from '../common/local-engine'
 import { defaultSearchPath, envFor } from '../common/local-apps'
+import { expandWinVars, findProgram, realProgramHost, systemRoot, type ProgramHost } from '../common/programs'
 
 export interface LocalEnginesDeps {
   /** the app's data folder: the CLIs' working folders are under it */
@@ -23,6 +29,8 @@ export interface LocalEnginesDeps {
   searchPath?: () => string[]
   /** tests: another way to start the programs (the same argument list, never a shell) */
   spawn?: typeof nodeSpawn
+  /** tests: another way to run the status checks (the same argument list, never a shell) */
+  execFile?: typeof execFile
   /** tests only: a <app> MCP server named directly instead of the CLI's own list */
   explicitMcp?: (engine: LocalEngineId, origin: string) => ExplicitMcp | null
   log?: (msg: string, detail?: unknown) => void
@@ -34,6 +42,14 @@ export interface LocalEnginesDeps {
   signinMs?: number
   /** Codex's folder (default CODEX_HOME, else ~/.codex) */
   codexHome?: string
+  /** tests: the system (default process.platform) */
+  platform?: string
+  /** tests: the environment the CLIs' own is made from (default process.env) */
+  env?: NodeJS.ProcessEnv
+  /** tests: the computer the programs are looked for on (Windows rules on any computer; default: this one) */
+  programHost?: Partial<ProgramHost>
+  /** tests: Windows, end a process and the processes it started (default: taskkill /T /F by its PID) */
+  killTree?: (pid: number) => void
 }
 
 const STATUS_TTL_MS = 5 * 60_000
@@ -42,26 +58,15 @@ const CHECK_MS = 20_000
 const KILL_GRACE_MS = 3000
 const TEXT_CHUNK = 16_000
 
-interface Found { status: LocalEngineStatus; bin?: string; mcpUrl?: string; others?: string[]; names?: string[]; at: number }
+interface Found { status: LocalEngineStatus; bin?: string; launch?: EngineLaunch; mcpUrl?: string; others?: string[]; names?: string[]; at: number }
 
 const CACHE_MAX = 8
 const LOOKS_MAX = 2
 const FRESH_MIN_MS = 10_000
 const SESSIONS_MAX = 500
 const SIGNIN_MS = 3 * 60_000
-
-/** run a CLI with fixed arguments, no shell, a time limit; its output (null: it did not start or timed out) */
-function check(bin: string, args: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; out: string } | null> {
-  return new Promise((resolve) => {
-    try {
-      execFile(bin, args, { env, cwd, timeout: CHECK_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (err, stdout) => {
-        const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : -1) : 0
-        if (err && (err as { killed?: boolean }).killed) return resolve(null)
-        resolve({ code, out: String(stdout ?? '') })
-      })
-    } catch { resolve(null) }
-  })
-}
+/** Windows: how long the registry's Path is kept */
+const REG_PATH_KEEP_MS = 60_000
 
 export class LocalEngines {
   private cache = new Map<string, Found>()
@@ -76,21 +81,61 @@ export class LocalEngines {
   private setups = new Map<LocalEngineId, { origin: string; done: Promise<LocalSetupResult> }>()
   private setupKids = new Set<{ pid?: number; kill: (s?: NodeJS.Signals) => boolean }>()
 
+  /** Windows: the system's and the person's Path from the registry, expanded, as last read (a CLI installed after the
+   * app started is found without a restart) */
+  private regPath: { at: number; dirs: string[] } | null = null
+  private regReading: Promise<void> | null = null
+
   constructor(private d: LocalEnginesDeps) { this.home = d.home ?? os.homedir() }
 
-  private dirs(): string[] { return engineSearchDirs(this.home, this.d.searchPath ? this.d.searchPath() : defaultSearchPath()) }
-  /** the CLIs' environment: the app's without Electron's, a PATH with their folders and the system's (they run git,
-   * node and the system's tools themselves) */
-  private env(extra: Record<string, string> = {}): NodeJS.ProcessEnv { return envFor(extra, [...new Set([...this.dirs(), '/usr/bin', '/bin', '/usr/sbin', '/sbin'])]) }
+  private platform(): string { return this.d.platform ?? this.d.programHost?.platform ?? process.platform }
+  private win(): boolean { return this.platform() === 'win32' }
+  private baseEnv(): NodeJS.ProcessEnv { return this.d.env ?? process.env }
+  private host(): ProgramHost { return { ...realProgramHost(), env: this.baseEnv(), home: this.home, ...this.d.programHost, platform: this.platform() } }
+  private dirs(): string[] {
+    const base = this.d.searchPath ? this.d.searchPath() : defaultSearchPath(this.baseEnv(), this.home, this.platform())
+    return engineSearchDirs(this.home, this.win() && this.regPath ? [...base, ...this.regPath.dirs] : base, this.platform(), this.baseEnv())
+  }
+  /** Windows: read the registry's Path again when the copy kept is older than a minute (one read at a time, async) */
+  private async readRegistry(): Promise<void> {
+    if (!this.win() || (this.regPath && Date.now() - this.regPath.at < REG_PATH_KEEP_MS)) return
+    if (!this.regReading) {
+      const host = this.host()
+      this.regReading = (async () => {
+        let raw: string[] | null = null
+        try { raw = (await host.registryPath?.()) ?? null } catch { raw = null }
+        this.regPath = { at: Date.now(), dirs: (raw ?? []).map((e) => expandWinVars(e, host.env, host.home)).filter((x): x is string => !!x) }
+      })().finally(() => { this.regReading = null })
+    }
+    await this.regReading
+  }
+  /** the CLIs' environment: the app's without Electron's, one PATH with their folders and (a Mac, Linux) the system's
+   * (they run git, node and the system's tools themselves); Windows: no POSIX folder, and a command a CLI runs is never
+   * looked for in its current folder first (NoDefaultCurrentDirectoryInExePath) */
+  private env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+    if (this.win()) return envFor({ ...extra, NoDefaultCurrentDirectoryInExePath: '1' }, this.dirs(), this.baseEnv(), 'win32')
+    return envFor(extra, [...new Set([...this.dirs(), '/usr/bin', '/bin', '/usr/sbin', '/sbin'])], this.baseEnv(), this.platform())
+  }
+  /** the folder the CLIs work in and their sessions list (Windows: under %LOCALAPPDATA%, engineDataDir) */
+  private dataDir(): string { return engineDataDir({ platform: this.platform(), userData: this.d.userData, env: this.baseEnv() }) }
   private workDir(engine: LocalEngineId): string {
-    const dir = path.join(this.d.userData, 'local-engine', engine)
+    const dir = path.join(this.dataDir(), engine)
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     return dir
   }
 
-  /** the program, as an executable file in the search folders (never a name the extension sent) */
-  find(engine: LocalEngineId): string | null {
+  /** the program, found in the search folders (never a name the extension sent), and how it starts: Windows by
+   * programs.ts' rules and engineLaunch (an .exe, or an npm shim's node.exe; else `refused` with words) */
+  find(engine: LocalEngineId): { program: string; launch: EngineLaunch } | { program: string; refused: string } | null {
     const name = ENGINE_PROGRAM[engine]
+    if (this.win()) {
+      const host = this.host()
+      const program = findProgram(name, this.dirs(), host).program
+      if (!program) return null
+      // node.exe for an npm shim that names plain `node`: looked for in the CLIs' own PATH
+      const l = engineLaunch(program, { ...host, env: { ...host.env, PATH: this.dirs().join(';'), Path: undefined } })
+      return 'refused' in l ? { program, refused: l.refused } : { program, launch: l }
+    }
     for (const dir of this.dirs()) {
       if (!path.isAbsolute(dir)) continue
       const p = path.join(dir, name)
@@ -98,10 +143,53 @@ export class LocalEngines {
         const real = fs.realpathSync(p)
         if (!fs.statSync(real).isFile()) continue
         fs.accessSync(real, fs.constants.X_OK)
-        return p
+        return { program: p, launch: { file: p, pre: [] } }
       } catch { /* not here */ }
     }
     return null
+  }
+
+  /** start a found CLI with fixed arguments, no shell (Windows: not detached, so taskkill can end its tree by its PID) */
+  private start(l: EngineLaunch, args: string[], cwd: string, env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
+    return (this.d.spawn ?? nodeSpawn)(l.file, [...l.pre, ...args], { cwd, env, stdio: 'pipe', detached: !this.win(), windowsHide: true, shell: false }) as ChildProcessWithoutNullStreams
+  }
+
+  /** run a CLI with fixed arguments, no shell, a time limit; its output (null: it did not start or timed out). Past the
+   * limit its whole tree ends (Windows: taskkill; an npm shim's node.exe has the CLI's own .exe under it). */
+  private check(l: EngineLaunch, args: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; out: string } | null> {
+    return new Promise((resolve) => {
+      let late = false
+      try {
+        const child = (this.d.execFile ?? execFile)(l.file, [...l.pre, ...args], { env, cwd, maxBuffer: 1024 * 1024, windowsHide: true, shell: false }, (err, stdout) => {
+          clearTimeout(timer)
+          if (late) return resolve(null)
+          const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : -1) : 0
+          resolve({ code, out: String(stdout ?? '') })
+        })
+        const timer = setTimeout(() => { late = true; this.endTree(child, true) }, CHECK_MS)
+        timer.unref?.()
+      } catch { resolve(null) }
+    })
+  }
+
+  /** end a CLI this app started and what it started: a Mac and Linux its process group (SIGTERM, then SIGKILL after a
+   * grace period, or at once when `hard`); Windows taskkill.exe from System32 by full path with /T /F by this PID only,
+   * never by a name */
+  private endTree(child: { pid?: number; kill: (s?: NodeJS.Signals) => boolean }, hard: boolean): void {
+    if (this.win()) {
+      if (child.pid) { try { (this.d.killTree ?? ((p: number) => this.taskkill(p)))(child.pid) } catch { /* gone */ } }
+      try { child.kill() } catch { /* gone */ }
+      return
+    }
+    if (hard) return killGroup(child, 'SIGKILL')
+    killGroup(child, 'SIGTERM')
+    setTimeout(() => killGroup(child, 'SIGKILL'), KILL_GRACE_MS).unref?.()
+  }
+  private taskkill(pid: number): void {
+    const exe = path.win32.join(systemRoot(this.baseEnv()), 'System32', 'taskkill.exe')
+    const k = (this.d.spawn ?? nodeSpawn)(exe, ['/pid', String(pid), '/T', '/F'], { shell: false, stdio: 'ignore', windowsHide: true })
+    k.on('error', () => { /* gone */ })
+    k.unref?.()
   }
 
   /** installed, signed in, and this team's <app> MCP in the CLI's own list (cached a few minutes) */
@@ -131,7 +219,7 @@ export class LocalEngines {
   private release() { this.looking--; this.waiting.shift()?.() }
 
   /** the CLI sessions this app started (a chat resumes only one of these, never another session of the person's) */
-  private sessionsFile() { return path.join(this.d.userData, 'local-engine', 'sessions.json') }
+  private sessionsFile() { return path.join(this.dataDir(), 'sessions.json') }
   private knownSessions(): Set<string> {
     if (this.sessions) return this.sessions
     try { this.sessions = new Set((JSON.parse(fs.readFileSync(this.sessionsFile(), 'utf8')) as unknown[]).filter((x): x is string => typeof x === 'string')) } catch { this.sessions = new Set() }
@@ -151,15 +239,20 @@ export class LocalEngines {
   private async look(engine: LocalEngineId, origin: string): Promise<Found> {
     const at = Date.now()
     const base = { type: 'engine.status' as const, engine }
-    if (process.platform === 'win32') return { status: { ...base, ready: false, block: 'unsupported' }, at }
-    const bin = this.find(engine)
-    if (!bin) return { status: { ...base, ready: false, block: 'not_installed' }, at }
+    await this.readRegistry()
+    const found = this.find(engine)
+    if (!found) return { status: { ...base, ready: false, block: 'not_installed' }, at }
+    if ('refused' in found) {
+      this.d.log?.('local engine not started', { engine, program: found.program })
+      return { status: { ...base, ready: false, block: 'not_installed', detail: found.refused.slice(0, 300) }, at }
+    }
+    const bin = found.program, launch = found.launch
     const env = this.env(), cwd = this.workDir(engine)
     const explicit = this.d.explicitMcp?.(engine, origin) ?? null
     const [ver, auth, mcpOut] = await Promise.all([
-      check(bin, ['--version'], env, cwd),
-      check(bin, engine === 'claude-code' ? ['auth', 'status'] : ['login', 'status'], env, cwd),
-      explicit ? Promise.resolve(null) : check(bin, engine === 'claude-code' ? ['mcp', 'list'] : ['mcp', 'list', '--json'], env, cwd),
+      this.check(launch, ['--version'], env, cwd),
+      this.check(launch, engine === 'claude-code' ? ['auth', 'status'] : ['login', 'status'], env, cwd),
+      explicit ? Promise.resolve(null) : this.check(launch, engine === 'claude-code' ? ['mcp', 'list'] : ['mcp', 'list', '--json'], env, cwd),
     ])
     const version = ver?.code === 0 ? ver.out.trim().split('\n')[0]!.slice(0, 80) : undefined
     if (!ver) return { status: { ...base, ready: false, block: 'not_installed' }, at }
@@ -169,7 +262,7 @@ export class LocalEngines {
     if (engine === 'claude-code') {
       try { if (auth && auth.out.trim().startsWith('{')) signedIn = (JSON.parse(auth.out) as { loggedIn?: unknown }).loggedIn !== false } catch { /* unknown: the run says */ }
     } else signedIn = auth?.code === 0
-    if (!signedIn) return { bin, status: { ...base, ready: false, block: 'signed_out', ...(version ? { version } : {}) }, at }
+    if (!signedIn) return { bin, launch, status: { ...base, ready: false, block: 'signed_out', ...(version ? { version } : {}) }, at }
     let mcp: LocalEngineMcp = { state: 'missing' }
     let mcpUrl: string | undefined
     let others: string[] | undefined
@@ -187,7 +280,7 @@ export class LocalEngines {
       // the list did not come (a timeout): no deny list, so no MCP server is allowed either (the panel says how to add it)
       mcp = { state: 'missing' }
     }
-    return { bin, mcpUrl, ...(others ? { others } : {}), ...(names ? { names } : {}), status: { ...base, ready: true, ...(version ? { version } : {}), mcp }, at }
+    return { bin, launch, mcpUrl, ...(others ? { others } : {}), ...(names ? { names } : {}), status: { ...base, ready: true, ...(version ? { version } : {}), mcp }, at }
   }
 
   /** a connection the pair socket handed over: its first request, then (a run) its further lines */
@@ -227,7 +320,7 @@ export class LocalEngines {
     const key = `${engine} ${origin}`
     this.cache.delete(key)
     const f = await this.status(engine, origin)
-    if (!f.status.ready || !f.bin) return no(f.status.block === 'signed_out' ? 'signed_out' : f.status.block === 'unsupported' ? 'unsupported' : 'not_installed')
+    if (!f.status.ready || !f.launch) return no(f.status.block === 'signed_out' ? 'signed_out' : f.status.block === 'unsupported' ? 'unsupported' : 'not_installed')
     const mcp = f.status.mcp ?? { state: 'missing' as const }
     if (mcp.state === 'ready') return { type: 'engine.setup.done', engine, ok: true, status: f.status }
     // the CLI's own name when it lists the team's server (another name than ours, a claude.ai connector), else ours
@@ -237,7 +330,7 @@ export class LocalEngines {
     if (!setupNameOk(engine, name)) return no('failed')
     const argv = setupArgs(engine, name, origin)
     if (mcp.state === 'missing') {
-      const add = await this.cli(engine, f.bin, argv.add, CHECK_MS, true)
+      const add = await this.cli(engine, f.launch, argv.add, CHECK_MS, true)
       if (add.code !== 0) return no('add_failed', add.tail)
     }
     if (engine === 'codex') {
@@ -246,7 +339,7 @@ export class LocalEngines {
         this.d.log?.('codex config not changed', { err: String((err as Error)?.message ?? err) })
       }
     }
-    const login = await this.cli(engine, f.bin, argv.login, this.d.signinMs ?? SIGNIN_MS)
+    const login = await this.cli(engine, f.launch, argv.login, this.d.signinMs ?? SIGNIN_MS)
     this.cache.delete(key)
     const after = await this.status(engine, origin)
     if (login.timedOut) return { ...no('timeout'), status: after.status }
@@ -256,11 +349,11 @@ export class LocalEngines {
   }
 
   /** a setup step: the found program with fixed arguments, no shell, its own process group (ended at the limit) */
-  private cli(engine: LocalEngineId, bin: string, args: string[], ms: number, closeStdin = false): Promise<{ code: number; tail: string; timedOut: boolean }> {
+  private cli(engine: LocalEngineId, launch: EngineLaunch, args: string[], ms: number, closeStdin = false): Promise<{ code: number; tail: string; timedOut: boolean }> {
     return new Promise((resolve) => {
       let child: ChildProcessWithoutNullStreams
       try {
-        child = (this.d.spawn ?? nodeSpawn)(bin, args, { cwd: this.workDir(engine), env: this.env(), stdio: 'pipe', detached: true, windowsHide: true, shell: false }) as ChildProcessWithoutNullStreams
+        child = this.start(launch, args, this.workDir(engine), this.env())
       } catch { return resolve({ code: -1, tail: '', timedOut: false }) }
       this.setupKids.add(child)
       let tail = ''
@@ -271,7 +364,7 @@ export class LocalEngines {
       child.stdin?.on('error', () => { /* closed */ })
       // the sign-in keeps stdin open (a CLI may wait there for a pasted address next to the browser's callback)
       if (closeStdin) child.stdin?.end()
-      const timer = setTimeout(() => { timedOut = true; killGroup(child, 'SIGTERM'); setTimeout(() => killGroup(child, 'SIGKILL'), KILL_GRACE_MS).unref?.() }, ms)
+      const timer = setTimeout(() => { timedOut = true; this.endTree(child, false) }, ms)
       timer.unref?.()
       let settled = false
       const done = (code: number) => {
@@ -360,7 +453,7 @@ export class LocalEngines {
 
     void this.status(q.engine, q.origin).then((f) => {
       if (gone || ended) { this.runs.delete(runId); return }
-      if (!f.status.ready || !f.bin) {
+      if (!f.status.ready || !f.launch) {
         this.runs.delete(runId)
         return end('error', { error: f.status.block === 'signed_out' ? 'signed_out' : f.status.block === 'unsupported' ? 'unsupported' : 'not_installed' })
       }
@@ -369,7 +462,7 @@ export class LocalEngines {
       const cwd = this.workDir(q.engine)
       let configFile: string | undefined
       if (explicit && q.engine === 'claude-code') {
-        const dir = path.join(this.d.userData, 'local-engine', 'tmp')
+        const dir = path.join(this.dataDir(), 'tmp')
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
         configFile = path.join(dir, `${runId}.json`)
         fs.writeFileSync(configFile, JSON.stringify({ mcpServers: { trina: { type: 'http', url: explicit.url, headers: { Authorization: `Bearer ${explicit.token}` } } } }), { mode: 0o600 })
@@ -384,7 +477,7 @@ export class LocalEngines {
       const reader = new EngineReader(q.engine, runId, mcpOrigin, server)
       let child: ChildProcessWithoutNullStreams
       try {
-        child = (this.d.spawn ?? nodeSpawn)(f.bin, args, { cwd, env: this.env(env), stdio: 'pipe', detached: true, windowsHide: true, shell: false }) as ChildProcessWithoutNullStreams
+        child = this.start(f.launch, args, cwd, this.env(env))
       } catch (err) {
         this.runs.delete(runId)
         if (configFile) fs.rmSync(configFile, { force: true })
@@ -392,13 +485,8 @@ export class LocalEngines {
         return end('error', { error: 'failed' })
       }
       let why: 'stopped' | 'too_long' | null = null
-      const kill = (hard = false) => {
-        // the app quits: no time for a grace period (an unref'd timer would not fire)
-        if (hard) { try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch { /* gone */ } } return }
-        try { if (child.pid) process.kill(-child.pid, 'SIGTERM') } catch { try { child.kill('SIGTERM') } catch { /* gone */ } }
-        const t = setTimeout(() => { try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* gone */ } }, KILL_GRACE_MS)
-        t.unref?.()
-      }
+      // the app quits (`hard`): no time for a grace period (an unref'd timer would not fire)
+      const kill = (hard = false) => this.endTree(child, hard)
       const timer = setTimeout(() => { why = 'too_long'; kill() }, this.d.runMs ?? 15 * 60_000)
       timer.unref?.()
       this.runs.set(runId, { child, stop: (w, hard) => { if (!why || hard) { why = why ?? w; kill(hard) } } })
@@ -442,7 +530,7 @@ export class LocalEngines {
   /** the app quits: every run ends */
   stopAll(): void {
     for (const r of this.runs.values()) r.stop('stopped', true)
-    for (const k of this.setupKids) killGroup(k, 'SIGKILL')
+    for (const k of this.setupKids) this.endTree(k, true)
   }
 }
 

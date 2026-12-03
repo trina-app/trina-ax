@@ -94,6 +94,9 @@ export const LocalEngineStatus = z.object({
   block: LocalEngineBlock.optional(),
   version: z.string().max(80).optional(),
   mcp: LocalEngineMcp.optional(),
+  /** plain words when the program found cannot be started (Windows: a batch file that is not npm's); a panel older than
+   * this field drops it and shows the install steps */
+  detail: z.string().max(300).optional(),
 })
 export type LocalEngineStatus = z.infer<typeof LocalEngineStatus>
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,27 +40,133 @@ func pairKeyFile() string {
 	return PairKeyFile(os.Getenv("LOCALAPPDATA"), pairAppDataDir, os.Getenv("USERDOMAIN"), os.Getenv("USERNAME"), os.Getenv("SESSIONNAME"))
 }
 
-// A pipe opened without FILE_FLAG_OVERLAPPED: Windows runs its reads and writes one at a time. Fine for a pair round
-// trip; a streamed local-engine run (not offered on Windows: the app's engines are Mac-only) would need overlapped I/O
-// so that a cancel could be written while a read waits.
+// The pipe is opened with FILE_FLAG_OVERLAPPED, and each Read and Write is its own overlapped call with its own event:
+// a streamed local-engine run reads the app's lines while the extension's engine.cancel is written on the same handle
+// (a pipe opened without the flag runs one call at a time, so the cancel waited behind the read until the CLI printed
+// something). Close cancels the calls in progress (CancelIoEx), waits for them to end, then closes the handle; a
+// deadline past is a Close.
 type pairPipe struct {
-	f     *os.File
-	mu    sync.Mutex
-	timer *time.Timer
+	h      windows.Handle
+	mu     sync.Mutex
+	closed bool
+	busy   sync.WaitGroup
+	timer  *time.Timer
+	// the calls in progress: held here so their memory is on the heap and reachable until the kernel is done with it
+	ops map[*pairOp]struct{}
 }
 
-func (p *pairPipe) Read(b []byte) (int, error)  { return p.f.Read(b) }
-func (p *pairPipe) Write(b []byte) (int, error) { return p.f.Write(b) }
+var errPairClosed = errors.New("pipe closed")
+
+// one overlapped call; the buffer and the OVERLAPPED live on the heap (the kernel writes them until the call ends)
+func (p *pairPipe) io(b []byte, write bool) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
+	ev, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(ev)
+	op := &pairOp{buf: make([]byte, len(b))}
+	op.ov.HEvent = ev
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return 0, errPairClosed
+	}
+	p.busy.Add(1)
+	if p.ops == nil {
+		p.ops = map[*pairOp]struct{}{}
+	}
+	p.ops[op] = struct{}{}
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		delete(p.ops, op)
+		p.mu.Unlock()
+		p.busy.Done()
+	}()
+	if write {
+		copy(op.buf, b)
+		err = windows.WriteFile(p.h, op.buf, nil, &op.ov)
+	} else {
+		err = windows.ReadFile(p.h, op.buf, nil, &op.ov)
+	}
+	if err != nil && !errors.Is(err, windows.ERROR_IO_PENDING) {
+		if errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, windows.ERROR_PIPE_NOT_CONNECTED) {
+			return 0, io.EOF
+		}
+		return 0, err
+	}
+	// a Close that came between the check above and this call: its CancelIoEx ran before the call started
+	p.mu.Lock()
+	closing := p.closed
+	p.mu.Unlock()
+	if closing {
+		windows.CancelIoEx(p.h, &op.ov)
+	}
+	var n uint32
+	err = windows.GetOverlappedResult(p.h, &op.ov, &n, true)
+	if err != nil {
+		if errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, windows.ERROR_PIPE_NOT_CONNECTED) {
+			return 0, io.EOF
+		}
+		if errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
+			return 0, errPairClosed
+		}
+		// a message longer than the buffer: the rest comes with the next read
+		if !(errors.Is(err, windows.ERROR_MORE_DATA) && !write) {
+			return int(n), err
+		}
+	}
+	if !write {
+		copy(b, op.buf[:n])
+		if n == 0 {
+			return 0, io.EOF
+		}
+	}
+	return int(n), nil
+}
+
+type pairOp struct {
+	ov  windows.Overlapped
+	buf []byte
+}
+
+func (p *pairPipe) Read(b []byte) (int, error) { return p.io(b, false) }
+func (p *pairPipe) Write(b []byte) (int, error) {
+	// WriteFile on a byte pipe may take part of it: the rest goes after
+	done := 0
+	for done < len(b) {
+		n, err := p.io(b[done:], true)
+		done += n
+		if err != nil {
+			return done, err
+		}
+		if n == 0 {
+			return done, io.ErrShortWrite
+		}
+	}
+	return done, nil
+}
+
 func (p *pairPipe) Close() error {
 	p.mu.Lock()
 	if p.timer != nil {
 		p.timer.Stop()
 	}
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	p.closed = true
 	p.mu.Unlock()
-	return p.f.Close()
+	windows.CancelIoEx(p.h, nil)
+	p.busy.Wait()
+	return windows.CloseHandle(p.h)
 }
 
-// a blocking pipe has no deadline of its own: past it, the pipe is closed (the read in progress ends)
+// past the deadline, the pipe is closed (the calls in progress end)
 func (p *pairPipe) SetDeadline(t time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -67,7 +174,7 @@ func (p *pairPipe) SetDeadline(t time.Time) error {
 		p.timer.Stop()
 	}
 	if !t.IsZero() {
-		p.timer = time.AfterFunc(time.Until(t), func() { p.f.Close() })
+		p.timer = time.AfterFunc(time.Until(t), func() { p.Close() })
 	}
 	return nil
 }
@@ -81,7 +188,7 @@ func pairOpen(name string) (windows.Handle, error) {
 	}
 	for i := 0; ; i++ {
 		h, err := windows.CreateFile(n, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
-			windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
+			windows.FILE_FLAG_OVERLAPPED|windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
 		if err == nil {
 			return h, nil
 		}
@@ -103,7 +210,7 @@ func pairAppDialer() pairDialer {
 			windows.CloseHandle(h)
 			return nil, errPairNotOurs
 		}
-		c := &pairPipe{f: os.NewFile(uintptr(h), "pair-pipe")}
+		c := &pairPipe{h: h}
 		key, err := os.ReadFile(pairKeyFile())
 		k := strings.TrimSpace(string(key))
 		if err != nil || len(k) != 64 {
