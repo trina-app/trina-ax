@@ -1,6 +1,6 @@
 - Two-step sign-in: someone who knows only your password can no longer keep you out of the code step. Wrong codes now
-  count per sign-in and per network, so their tries slow down only their own sign-in and network; your right
-  authenticator code and your recovery codes keep working from any other sign-in, and a trusted device is not affected.
+  count per sign-in and per network. Your recovery codes always work, your authenticator code always works on a
+  network where you entered it before (also when the attacker shares it), and a trusted device is not affected.
   The owners are still told when wrong codes pile up.
 - Adding an authenticator app from a signed-in browser now asks for your password again (right after signing in at
   the code step it does not), so someone with only your open browser cannot put their own authenticator on your
@@ -11,4 +11,4 @@
   data) is sent to the code step within a minute.
 - Uploads refuse more Windows file types that run or connect on a double click: Remote Desktop files (.rdp),
   troubleshooting packs, saved searches and search connectors, App Installer files, pinned-site shortcuts, shell
-  scraps, script components and Access programs and add-ins.
+  scraps, script components, Windows themes, Windows Sandbox files, update packages and Access programs and add-ins.

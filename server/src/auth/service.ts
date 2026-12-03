@@ -209,13 +209,15 @@ export class AuthService implements SessionService {
 
   // ---------------- sessions ----------------
   /** tempLogin: signed in with a temporary password (one hour; may set the new password without the current one) */
-  createSession(userId: string, client: ClientKind, userAgent: string | null, o: { tempLogin?: boolean } = {}): { id: string; token: string; expiresAt: string } {
+  /** provedAt: when the person last proved a secret for this sign-in (sessions.proved_at, migration 139_a): null for a
+   * session no secret made (the default here); signIn passes it */
+  createSession(userId: string, client: ClientKind, userAgent: string | null, o: { tempLogin?: boolean; provedAt?: string | null } = {}): { id: string; token: string; expiresAt: string } {
     const token = newToken()
     const id = newId()
     const now = this.now()
     const expiresAt = this.iso(now + (o.tempLogin ? TEMP_SESSION_TTL_MS : SESSION_TTL_MS))
-    this.db.query('INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, userId, hashToken(token), client, userAgent ? userAgent.slice(0, 300) : null, this.iso(now), this.iso(now), expiresAt, o.tempLogin ? 1 : 0)
+    this.db.query('INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login, proved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, userId, hashToken(token), client, userAgent ? userAgent.slice(0, 300) : null, this.iso(now), this.iso(now), expiresAt, o.tempLogin ? 1 : 0, o.provedAt ?? null)
     this.db.query('UPDATE users SET last_seen_at = ? WHERE id = ?').run(this.iso(now), userId)
     return { id, token, expiresAt }
   }
@@ -272,14 +274,19 @@ export class AuthService implements SessionService {
   }
 
   // ---------------- sign-in ----------------
-  /** Create a session, set the cookie (cookie mode) and return the LoginResponse. */
-  signIn(c: Context<AppEnv>, userId: string, client: ClientKind, tokenMode: 'cookie' | 'bearer', o: { tempLogin?: boolean } = {}): LoginResponse {
+  /**
+   * Create a session, set the cookie (cookie mode) and return the LoginResponse. `provedAt`: when a secret was proved
+   * for it (sessions.proved_at): now for every caller that checked one (password, Google, invite, reset link, team link,
+   * setup); a sign-in derived from another session (the desktop app's one-time code) passes that session's, never now,
+   * so it is never "fresh" without a secret (routes/auth.ts startMfaEnrolment; round 2 of the re-audit 2026-12-03).
+   */
+  signIn(c: Context<AppEnv>, userId: string, client: ClientKind, tokenMode: 'cookie' | 'bearer', o: { tempLogin?: boolean; provedAt?: string | null } = {}): LoginResponse {
     // every caller proved a secret (password, invite or reset link): this network is now one the person uses, so
     // failed sign-ins from elsewhere cannot lock them out here (accounts.ts login, rate-limit.ts AccountScope)
     const info = c.get('info')
     if (info.ip && !(!info.tunnel && isLoopback(info.ip))) this.limiter.rememberNet(userId, limitIp(info.ip))
     if (tokenMode === 'cookie') this.endReplacedSession(c.req.raw, userId)
-    const s = this.createSession(userId, client, c.req.header('user-agent') ?? null, o)
+    const s = this.createSession(userId, client, c.req.header('user-agent') ?? null, { tempLogin: o.tempLogin, provedAt: o.provedAt === undefined ? this.iso() : o.provedAt })
     this.trustedDevice(c.req.raw, userId, s.id)
     // someone an admin added directly joins with their first sign-in: the everyone room's line and the owners' notice
     firstSignIn(this.ctx, userId)

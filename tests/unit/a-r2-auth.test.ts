@@ -108,19 +108,6 @@ describe('P2-3: an attacker with the password cannot lock the real person out of
     await realPasses(() => recovery[0]!)
   })
 
-  test('ten times that (200 + 500): the real code and a recovery code still pass, and a trusted device skips the code', async () => {
-    // 200 counted failures: one guess a sign-in, a network each (under attack a network gets one)
-    expect(await attackTotp(200, 1, 1)).toBe(200)
-    await attackRecovery(500)
-    await realPasses(() => codeFor(secret, h.auth.now()))
-    await realPasses(() => recovery[1]!)
-    const device = h.client({ ip: '172.16.9.9' })
-    device.device = trusted
-    await device.login('olga', OWNER_PW)
-    expect((await device.call('GET', '/api/me')).session.mfa).toMatchObject({ verified: true })
-    expect((await device.try('GET', '/api/admin/users')).status).toBe(200)
-  })
-
   test('the attacker\'s own sign-in and network are slowed: 5 a sign-in, and under attack 1 wrong code a network a day', async () => {
     const ip = freshIp()
     const c = await signIn(ip)
@@ -134,7 +121,40 @@ describe('P2-3: an attacker with the password cannot lock the real person out of
     expect((await c2.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(429)
   })
 
-  test('brute force is bounded: one network gets at most 10 authenticator guesses a day, N networks about 20 + N', async () => {
+  test('ten times that (200 + 500): the real code on a network they passed on, a recovery code anywhere, and a trusted device still pass', async () => {
+    // 200 guesses, one a sign-in and a network each: past 100 wrong a day the unknown networks are closed (the
+    // ceiling); the tests above used 21 of them
+    expect(await attackTotp(200, 1, 1)).toBe(79)
+    await attackRecovery(500)
+    // the real person's own network (they passed the code step there when they enrolled: 10.0.0.x), a new sign-in
+    h.advance(31_000)
+    const home = await signIn('10.0.0.99')
+    expect((await home.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
+    expect((await home.try('GET', '/api/admin/users')).status).toBe(200)
+    // a recovery code from a network nobody used
+    await realPasses(() => recovery[1]!)
+    const device = h.client({ ip: '172.16.9.9' })
+    device.device = trusted
+    await device.login('olga', OWNER_PW)
+    expect((await device.call('GET', '/api/me')).session.mfa).toMatchObject({ verified: true })
+    expect((await device.try('GET', '/api/admin/users')).status).toBe(200)
+  })
+
+  test('the attacker on the person\'s own /24 (carrier NAT, office): the person\'s right code and a recovery code still pass there, a typo does not lock it', async () => {
+    // 10.0.0.x is where the person passed the code step; the attacker shares it
+    for (let s = 0; s < 6; s++) {
+      const c = attackerSignIn(`10.0.0.${150 + s}`)
+      for (let i = 0; i < 5; i++) expect((await c.try('POST', '/api/me/mfa/verify', { code: i % 2 ? wrongRecovery(9000 + s * 5 + i) : wrongCode(secret, h.auth.now(), 500 + s * 5 + i) })).status).toBe(400)
+    }
+    const real = await signIn('10.0.0.42')
+    expect((await real.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now(), 999) })).status).toBe(400)
+    h.advance(31_000)
+    expect((await real.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
+    const real2 = await signIn('10.0.0.43')
+    expect((await real2.try('POST', '/api/me/mfa/verify', { code: recovery[2]! })).status).toBe(200)
+  })
+
+  test('brute force is bounded: one network 10 authenticator guesses a day, N networks about 20 + N, any number at most 100', async () => {
     const g = await harness('r2-lockout-bound', {}, { mfa: true })
     try {
       const owner = await withOwner(g)
@@ -160,6 +180,13 @@ describe('P2-3: an attacker with the password cannot lock the real person out of
       }
       // 10 (the first network) + 5 + 5 (two more until 20 a day) + 38 (one each) = 58 of the 230 tried
       expect(checked).toBe(58)
+      // unlimited networks: at most 100 wrong a day from networks the person never passed on (58 so far + 42)
+      for (let n = 40; n < 160; n++) {
+        const c = g.client({ ip: `2001:db8:${n.toString(16)}::9` })
+        await c.login('olga', OWNER_PW)
+        if ((await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(e.secret, g.auth.now(), 400 + n) })).status === 400) checked++
+      }
+      expect(checked).toBe(100)
       // IPv6: a /48 is one network
       expect(codeNet('2001:db8:1:2::1')).toBe(codeNet('2001:db8:1:ffff::9'))
       expect(codeNet('2001:db8:1:2::1')).not.toBe(codeNet('2001:db8:2:2::1'))
@@ -188,6 +215,22 @@ describe('P2-4: adding an authenticator needs the password again, except a fresh
       await desktop.call('POST', '/api/auth/app-signin/redeem', { code, client: 'desktop' })
       expect((await desktop.try('POST', '/api/me/mfa/enrol')).status).toBe(403)
       expect(h.ctx.db.query('SELECT 1 FROM user_mfa').get()).toBeNull()
+      // the same code redeemed after Google data gets connected: the new desktop sign-in is pending and young, but it
+      // proved no secret (it inherits the browser sign-in's proof, an hour old): still refused (review of #1040, P1)
+      h.advance(60 * 60_000)
+      const late = await thief.call('POST', '/api/auth/app-signin')
+      const me = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
+      const at = new Date(h.auth.now()).toISOString()
+      h.ctx.db.query(`INSERT INTO drive_connections(id,user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'connected',?,?,?)`)
+        .run(crypto.randomUUID(), me, 'direct', '{}', '[]', 'sealed', 1, at, at, at)
+      const desktop2 = h.client({ ip: '10.9.9.11' })
+      await desktop2.call('POST', '/api/auth/app-signin/redeem', { code: late.code, client: 'desktop' })
+      expect((await desktop2.call('GET', '/api/me')).session.mfa).toMatchObject({ verified: false })
+      const r2 = await desktop2.try('POST', '/api/me/mfa/enrol')
+      expect(r2.status).toBe(403)
+      expect(r2.body.error.params).toEqual({ reason: 'reauth_required' })
+      expect(h.ctx.db.query('SELECT 1 FROM user_mfa').get()).toBeNull()
+      h.ctx.db.query('DELETE FROM drive_connections').run()
       // the real person, with the password: enrols
       h.advance(31_000)
       const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
@@ -331,8 +374,8 @@ describe('P3: a trusted device ends with the password or the authenticator it wa
 describe('P3: upload block list, round 2', () => {
   test('Remote Desktop, troubleshooting packs, saved searches, App Installer, shell scraps and Access programs are refused; code files are not', () => {
     const text = (s: string) => new TextEncoder().encode(s)
-    for (const n of ['host.rdp', 'fix.diagcab', 'q.search-ms', 'share.searchConnector-ms', 'app.appinstaller', 'pin.website', 'c.sct', 'x.shs', 'y.shb', 'old.hlp', 'n.ins', 'n.isp', 'm.xnk', 'db.mde', 'db.accde', 'db.ade', 'db.adp', 'db.accda', 'db.accdr', 'db.mda', 'go.mam', 'GO.MAW', 'trail.rdp.', 'two.pdf.rdp'])
+    for (const n of ['host.rdp', 'fix.diagcab', 'q.search-ms', 'share.searchConnector-ms', 'app.appinstaller', 'pin.website', 'c.sct', 'x.shs', 'y.shb', 'old.hlp', 'n.ins', 'n.isp', 'm.xnk', 'db.mde', 'db.accde', 'db.ade', 'db.adp', 'db.accda', 'db.accdr', 'db.mda', 'go.mam', 'GO.MAW', 'trail.rdp.', 'two.pdf.rdp', 'dark.theme', 'x.themepack', 'x.deskthemepack', 'box.wsb', 'kb.msu', 'a.ps2', 'a.ps2xml', 'c.psc1', 'c.psc2', 'o.prf', 'p.printerexport', 'h.its', 'h.hpj', 'h.cnt'])
       expect(uploadTypeProblem(n, text('x'))).toBe('blocked_extension')
-    for (const n of ['script.js', 'build.sh', 'notes.txt', 'data.accdb', 'report.pdf']) expect(uploadTypeProblem(n, text('x'))).toBeNull()
+    for (const n of ['script.js', 'build.sh', 'notes.txt', 'data.accdb', 'report.pdf', 'model.mat', 'root.cer', 'ca.crt', 'k.der', 'app.dmg', 'setup.pkg']) expect(uploadTypeProblem(n, text('x'))).toBeNull()
   })
 })

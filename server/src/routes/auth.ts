@@ -38,7 +38,7 @@ import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
-import { codeNet, mfaDayKey, mfaKey, mfaNetKey, mfaRecoveryNetKey, reauthKey } from '../auth/rate-limit'
+import { codeNet, mfaDayKey, mfaKey, mfaNetKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -140,21 +140,22 @@ export const authRoutes: RouteModule = {
       if (!mfaRequired(ctx, auth.user.role, auth.user.id) && !mfaEligible(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
     }
     /**
-     * One code check, held before the check so parallel guesses cannot slip past. What an attacker's wrong codes may
-     * block is only their own sign-in and their own network, never the real person's code (round 2 of the re-audit of
-     * 2026-12-03: per-person daily limits let a password holder lock the real owner out every day):
-     * - 5 wrong codes per sign-in session in 15 minutes (rate-limit.ts mfaKey);
-     * - per person and network (rate-limit.ts codeNet: an IPv4 /24, an IPv6 /48): 10 wrong authenticator codes a day
-     *   (mfaNetKey) and 10 wrong recovery codes a day (mfaRecoveryNetKey; each costs a slow hash);
-     * - per person across networks, a count that never refuses (mfaDayKey): at 20 wrong codes a day the person is under
-     *   attack, the owners and the person are told, and a network gets only 1 wrong authenticator code a day. A
-     *   network's first code is always checked, so the real person's right code from a network that has not failed today
-     *   passes; a recovery code (about 50 bits) is never refused by a per-person counter. With the password and N
-     *   networks an attacker gets about 20 + N guesses a day: (20 + N) x 3e-6 expected success (N = 100: 0.04 %),
-     *   while the owners are told and any new password ends it (docs/decisions/20261203-mfa-code-limits-per-network.md);
+     * One code check, held before the check so parallel guesses cannot slip past. Someone else's wrong codes never keep
+     * the real person's right code from being checked on a network they passed the code step on, on a trusted device or
+     * with a recovery code (round 2 of the re-audit of 2026-12-03: per-person daily limits let a password holder lock
+     * the real owner out every day; docs/decisions/20261203-mfa-code-limits-per-network.md):
+     * - every code: 5 wrong per sign-in session in 15 minutes (rate-limit.ts mfaKey);
+     * - recovery codes (about 50 bits): nothing more; each try costs a slow hash and a sign-in;
+     * - authenticator codes on a network where the person passed the code step before (rate-limit.ts codeNet: an IPv4
+     *   /24, an IPv6 /48; mfa_code_nets, only after a right code, never after a password): nothing more;
+     * - authenticator codes on any other network: 10 wrong a day for that network (mfaNetKey; 1 while the person is
+     *   under attack, a network's first code is always checked) and at most 100 wrong a day across all such networks
+     *   (mfaUnknownDayKey): the ceiling with unlimited networks, 100 x 3e-6 = 0.03 % a day;
+     * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person is under attack
+     *   and the person and the owners are told (at most once an hour);
      * - a trusted device (auth/mfa.ts) skips the code step at sign-in, so none of this applies to it;
-     * - all are cleared by a new password and an authenticator reset (rate-limit.ts clearMfaCounters); an enrolment
-     *   counts on its sign-in only.
+     * - all counters are cleared by a new password and an authenticator reset (rate-limit.ts clearMfaCounters); an
+     *   enrolment counts on its sign-in only.
      */
     const withCodeLimit = <T>(c: Context<AppEnv>, auth: AuthInfo, code: string, check: () => T | null, o: { daily?: boolean } = {}): T | null => {
       const userId = auth.user.id
@@ -162,20 +163,24 @@ export const authRoutes: RouteModule = {
       const totp = /^\d{6}$/.test(code.trim())
       const session = mfaKey(auth.session.id)
       const net = codeNet(c.get('info').ip)
+      const daily = o.daily !== false
       const day = mfaDayKey(userId)
-      const underAttack = o.daily !== false && limiter.count(day) >= limiter.limits.perMfaDay
-      // the refusing keys: this sign-in, and (not for an enrolment: the person who confirms it made the secret in this
-      // sign-in) this person's tries from this network
-      const netKey = o.daily === false ? null : totp ? mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined) : mfaRecoveryNetKey(userId, net)
-      const keys = [session, ...(netKey ? [netKey] : [])]
-      const hold = limiter.hold(keys, o.daily === false ? [] : [day])
+      // the refusing keys: this sign-in, and (an authenticator code at sign-in from a network the person never passed the
+      // code step on) that network and the unknown networks' day; an enrolment confirms a secret this sign-in made
+      const unknown = daily && totp && !limiter.knownCodeNet(userId, net)
+      const underAttack = unknown && limiter.count(day) >= limiter.limits.perMfaDay
+      const keys = [session, ...(unknown ? [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)] : [])]
+      const hold = limiter.hold(keys, daily ? [day] : [])
       if (hold.wait > 0) {
         codeFailuresNotice(userId)
         fail('rate_limited', undefined, { retryAfter: hold.wait })
       }
       const out = check()
-      if (out !== null) hold.release()
-      else if (limiter.retryAfter(keys) > 0 || (o.daily !== false && limiter.count(day) >= limiter.limits.perMfaDay)) codeFailuresNotice(userId)
+      if (out !== null) {
+        hold.release()
+        // a right code: this network is the person's from now on (90 days)
+        limiter.rememberCodeNet(userId, net)
+      } else if (limiter.retryAfter(keys) > 0 || (daily && limiter.count(day) >= limiter.limits.perMfaDay)) codeFailuresNotice(userId)
       return out
     }
     /** "Trust this device for 30 days" (auth/mfa.ts): only after an authenticator code, never a recovery code. The
@@ -197,19 +202,21 @@ export const authRoutes: RouteModule = {
      * 2026-12-03, P2: a stolen session cookie of an owner or admin without an authenticator put the thief's on the
      * account, and the real person's other sign-ins were then held at a code step they could not pass). Every path:
      * - starting an enrolment (here; starting again replaces an unconfirmed secret): the password again or a Google
-     *   check (auth/reauth.ts), except a sign-in still at its code step made in the last MFA_FRESH_SIGNIN_MS. Every way
-     *   that makes such a sign-in proved a secret just now (password, Google, invite, reset link, setup); the desktop
-     *   app's one-time code is made only by a sign-in past its code step (http/route.ts enforceAuth), so a pending
-     *   person cannot mint a fresh one. An older pending sign-in (one made before Google was connected, say) signs in
-     *   again: an account without a password cannot run a Google check from its code step;
+     *   check (auth/reauth.ts), except a sign-in still at its code step whose secret was proved in the last
+     *   MFA_FRESH_SIGNIN_MS (sessions.proved_at, set by AuthService.signIn for password, Google, invite, reset link,
+     *   team link and setup sign-ins; a sign-in made with the desktop app's one-time code inherits the minting
+     *   sign-in's time, a Chrome panel or MCP connector row has none). An older pending sign-in (one made before Google
+     *   was connected, say) signs in again: an account without a password cannot run a Google check from its code step;
      * - confirming it: needs a code of the secret only the started request saw (no second proof);
      * - new recovery codes (renewMfaRecoveryCodes): admin-reauth; an owner's reset of someone's authenticator
      *   (routes/admin.ts resetUserMfa): owner-reauth; the server CLI `mfa-reset`: the server's own operator.
      */
     const freshCodeStep = (auth: AuthInfo): boolean => {
       if (!auth.session.mfaPending || auth.session.panel) return false
-      const s = ctx.db.query('SELECT created_at FROM sessions WHERE id = ?').get(auth.session.id) as { created_at: string } | null
-      return !!s && a().now() - Date.parse(s.created_at) <= MFA_FRESH_SIGNIN_MS
+      // when a secret was proved for this sign-in (sessions.proved_at), never when the row was made: a sign-in derived
+      // from another (the desktop app's one-time code) carries that one's time, a panel or connector row none
+      const s = ctx.db.query('SELECT proved_at FROM sessions WHERE id = ?').get(auth.session.id) as { proved_at: string | null } | null
+      return !!s?.proved_at && a().now() - Date.parse(s.proved_at) <= MFA_FRESH_SIGNIN_MS
     }
     kit.handle(API.startMfaEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')

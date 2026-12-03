@@ -50,9 +50,13 @@ export const BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set([
   // drives with it), troubleshooting packs, saved searches and search connectors (point Explorer at a remote share),
   // App Installer files, pinned-site shortcuts, script components, shell scraps, old WinHelp, Internet settings,
   // Exchange shortcuts, and Access programs, projects, add-ins and their shortcuts (they run macros and VBA when
-  // opened). Not .js or .sh: ordinary code files people keep in a project.
+  // opened), Windows themes (a remote wallpaper path sends the person's NTLM hash, CVE-2024-21320), Windows Sandbox
+  // configs, update packages, PowerShell consoles and second-version scripts, Outlook profiles, printer exports and
+  // old compiled-help parts. Not .js or .sh (ordinary code files people keep in a project), not .mat (MATLAB data), not
+  // certificates (.cer, .crt, .der) or macOS .dmg / .pkg: normal files to share.
   'rdp', 'diagcab', 'search-ms', 'searchconnector-ms', 'appinstaller', 'website', 'sct', 'shb', 'shs', 'hlp', 'ins', 'isp', 'xnk', 'mcf',
-  'mde', 'accde', 'ade', 'adp', 'accda', 'accdr', 'accdu', 'mda', 'mdt', 'mdw', 'mdz', 'mam', 'maq', 'mar', 'mas', 'mat', 'mau', 'mav', 'maw',
+  'mde', 'accde', 'ade', 'adp', 'accda', 'accdr', 'accdu', 'mda', 'mdt', 'mdw', 'mdz', 'mam', 'maq', 'mar', 'mas', 'mau', 'mav', 'maw',
+  'theme', 'themepack', 'deskthemepack', 'wsb', 'msu', 'ps2', 'ps2xml', 'psc1', 'psc2', 'prf', 'printerexport', 'its', 'hpj', 'cnt',
 ])
 
 export type UploadKind = 'any' | 'audio'

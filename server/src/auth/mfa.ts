@@ -43,14 +43,14 @@
 // - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), stored only as salted scrypt of
 //   their SHA-256 (auth/recovery-hash.ts), each spent once. Shown once, when the authenticator is confirmed, or when the person makes new ones in Settings ›
 //   Security (renewRecoveryCodes: a verified sign-in and the password again; the old ones stop working).
-// - Wrong codes count per sign-in session (rate-limit.ts mfaKey, 5 in 15 minutes) and per person and network
-//   (codeNet: an IPv4 /24, an IPv6 /48; 10 authenticator and 10 recovery codes a day), held before the check so
-//   parallel guesses cannot slip past. Per person only a count that never refuses: at 20 a day the owners and the
-//   person are told and a network gets 1 wrong authenticator code a day, so someone else's failures never keep the real
-//   person's right code from being checked (routes/auth.ts withCodeLimit, docs/decisions/20261203-mfa-code-limits-per-
-//   network.md). Audit rows auth.mfa_* carry who and which way, never the code.
-// - Adding an authenticator needs the password again or a Google check, except in a sign-in at its code step made in
-//   the last 10 minutes (routes/auth.ts startMfaEnrolment).
+// - Wrong codes count per sign-in session (rate-limit.ts mfaKey, 5 in 15 minutes). Authenticator codes from a network
+//   where the person never passed the code step (codeNet /24 or /48; mfa_code_nets) also count per network (10 a day,
+//   1 under attack) and on a day's ceiling of 100 across such networks. Recovery codes and known networks have only the
+//   per-sign-in limit, and a per-person count only tells the owners, so someone else's failures never keep the real
+//   person out (routes/auth.ts withCodeLimit, docs/decisions/20261203-mfa-code-limits-per-network.md). Audit rows
+//   auth.mfa_* carry who and which way, never the code.
+// - Adding an authenticator needs the password again or a Google check, except in a sign-in at its code step whose
+//   secret was proved in the last 10 minutes (sessions.proved_at; routes/auth.ts startMfaEnrolment).
 // - A person who lost the authenticator and the recovery codes: the server CLI `mfa-reset --username U` (auth/cli.ts),
 //   run by whoever runs the server, removes it; the next sign-in enrols again. Ends the person's sessions.
 // - A demo server (MYCEL_DEMO: fictional people with a public password, no real data) asks for none.
@@ -371,8 +371,10 @@ export function resetMfa(db: Database, userId: string): boolean {
   const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
   db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
   forgetTrustedDevices(db, userId)
-  // the daily code counters too (every network): whoever filled them must not keep the person from enrolling again
+  // the daily code counters too (every network): whoever filled them must not keep the person from enrolling again;
+  // and the networks known from the old authenticator
   clearMfaCounters(db, userId)
+  db.query('DELETE FROM mfa_code_nets WHERE user_id = ?').run(userId)
   return n > 0
 }
 
