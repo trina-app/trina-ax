@@ -100,6 +100,9 @@ export interface AppWindowOptions {
   pageScript: string
   /** the app restarted by itself to install an update: the window as it was then, without taking the focus */
   quietStart?: ResumeWindow
+  /** the team page went away: its unread count leaves the taskbar button (Windows) and the launcher (Linux) too, as
+   * it leaves the Dock on a Mac (main.ts bridge:badge) */
+  badgeCleared?: () => void
   appVersion: string
   classifier: HostClassifier
   /** a kit build's team address (common/kit.ts), or null */
@@ -1146,6 +1149,7 @@ export class AppWindow {
     // and the dock's count was this team's (the next team page sets its own)
     this.notifier.closeAll()
     if (process.platform === 'darwin') electronApp.setBadgeCount(0)
+    else this.o.badgeCleared?.()
     this.pane?.dispose()
     this.pane = undefined
     // this computer leaves the team: its server hears it at once, not after the last report goes stale (phone rule)

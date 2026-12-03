@@ -44,6 +44,7 @@ import { dataDirName, partitionFor } from '../common/teams'
 import { NO_KIT, parseKit, type Kit } from '../common/kit'
 import { answersFileChoosers } from '../common/file-chooser'
 import { DOCK_DOT, dockBadgeOf } from '../common/notify'
+import { overlayPng } from '../common/taskbar-badge'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
 import { windowsAppUserModelId } from '../common/app-id'
@@ -704,13 +705,19 @@ function registerIpc() {
   // off for the app in the system's settings)
   ipcMain.handle('bridge:notify-test', (e) => (fromApp(e) ? win!.testNotify() : 'unsupported'))
   // session markers (docs/DECISIONS.md): the dock shows how many chats and rooms want the person, at 0 a dot while rooms
-  // have unread messages the number does not count (macOS; Windows has no count). setBadgeCount(0) clears the dot too:
-  // both set the Dock's one label.
+  // have unread messages the number does not count. setBadgeCount(0) clears the dot too: both set the Dock's one label.
+  // Windows: the same count (1-9, 9+) or dot drawn over the taskbar button (common/taskbar-badge.ts); Linux: the
+  // launcher's count where the desktop reads it (GNOME and KDE docks with the Unity count), no dot there.
   ipcMain.on('bridge:badge', (e, n: unknown, dot: unknown) => {
-    if (!fromApp(e) || process.platform !== 'darwin') return
+    if (!fromApp(e)) return
     const badge = dockBadgeOf(n, dot)
-    if (badge === DOCK_DOT) app.dock?.setBadge(DOCK_DOT)
-    else app.setBadgeCount(badge)
+    if (process.platform === 'darwin') {
+      if (badge === DOCK_DOT) app.dock?.setBadge(DOCK_DOT)
+      else app.setBadgeCount(badge)
+    } else if (process.platform === 'win32') {
+      taskbarBadge = badge
+      showTaskbarBadge()
+    } else if (process.platform === 'linux') app.setBadgeCount(badge === DOCK_DOT ? 0 : badge)
   })
   ipcMain.handle('bridge:focus', (e) => (fromApp(e) ? win!.teamFocused() : false))
   ipcMain.on('bridge:open-teams', (e) => fromApp(e) && win!.showWelcome())
@@ -963,7 +970,14 @@ async function createWindow() {
     downloadsDir: () => (process.mas ? null : (!app.isPackaged && process.env.MYCEL_DESKTOP_TEST_DOWNLOADS) || app.getPath('downloads')),
     onTeamsChanged: () => buildMenu(),
     quietStart: resume?.window,
+    badgeCleared: () => {
+      taskbarBadge = 0
+      showTaskbarBadge()
+      if (process.platform === 'linux') app.setBadgeCount(0)
+    },
   })
+  // the taskbar's count comes back on a new window (Windows keeps it per window)
+  showTaskbarBadge()
   win.win.on('closed', () => {
     // quitting closes the window before will-quit: keep which team it showed (its cookies are written on quit)
     lastTeam = win?.team?.id ?? lastTeam
@@ -985,6 +999,17 @@ async function createWindow() {
     if (isAppFinishSetupLink(link, LINK_SCHEME)) finishSetup('link')
     else win.offerLink(link)
   }
+}
+
+/** Windows: the last count or dot the page sent, drawn over the taskbar button of the window (none at 0) */
+let taskbarBadge: number | typeof DOCK_DOT = 0
+function showTaskbarBadge() {
+  if (process.platform !== 'win32' || !win || win.win.isDestroyed()) return
+  const o = overlayPng(taskbarBadge)
+  try {
+    if (!o) win.win.setOverlayIcon(null, '')
+    else win.win.setOverlayIcon(nativeImage.createFromBuffer(o.png, { scaleFactor: 2 }), o.label === DOCK_DOT ? t(locale(), 'badge.dot') : t(locale(), 'badge.count', { n: o.label }))
+  } catch (err) { debug('taskbar badge failed', String(err)) }
 }
 
 /** "Get a new link" for a team whose owner account is not made yet. From the team page's own button (`page`, the bridge
