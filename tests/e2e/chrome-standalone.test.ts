@@ -166,7 +166,7 @@ test('the installer (setup mode) sets it up; the guide notices by itself, with n
   console.log(r.stdout, r.stderr)
   expect(r.status).toBe(0)
   expect(r.stdout).toContain('[ask] Done. Trina AX now works with: Claude Code, Codex and the Claude app.')
-  await until(async () => (await textOf(guide)).includes('Almost done: quit Claude Code, Codex and the Claude app completely'), 'almost done, no click', 60_000)
+  await until(async () => (await textOf(guide)).includes('Almost done: quit and reopen Claude Code, Codex and the Claude app'), 'almost done, no click', 60_000)
   // the popup opened in whichever profile Chrome had in front: it names that one, from Local State
   await evalIn(popup, 'location.reload()')
   popupProfile = (await until(async () => /This profile: (Work|Home)/.exec(await textOf(popup)), 'the profile named'))[1]!

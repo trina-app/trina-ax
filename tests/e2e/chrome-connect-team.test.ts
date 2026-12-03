@@ -83,8 +83,12 @@ async function popupOn(front: Page): Promise<Page> {
   }
   await p.bringToFront()
   await p.waitForSelector('h1')
+  // nothing linked: the first screen is "Use with Claude Code or Codex" (its installer button); the team's Connect is the
+  // link under it (docs/decisions/20261202-chrome-local-installer.md)
+  const team = p.locator('button.link', { hasText: /Trina AX|team|팀/ }).last()
+  if (await p.locator('[data-testid=local-download]').count()) await team.click()
   // the check of the page in front (at most 3 s) has finished when a Connect button or the address field shows
-  await p.waitForSelector('button.primary, #team-address', { timeout: 10_000 })
+  await p.waitForSelector('button.primary:not([data-testid=local-download]), #team-address', { timeout: 10_000 })
   return p
 }
 

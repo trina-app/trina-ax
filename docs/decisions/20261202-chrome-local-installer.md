@@ -42,7 +42,8 @@
   Codex's, honouring `CODEX_HOME`; the Claude app's, a backup first) in its window and in `setup.log`, in the system's
   language (the extension's six).
 - **Rule, signing:** files are built and tested in jobs with no secrets; separate jobs sign what they download, with
-  pinned tools, from environments that hold only their own secrets and allow `chrome-v*` and `v*` tags. A chrome tag
+  pinned tools, from the environments `chrome-sign-mac` (the five Apple secrets) and `chrome-sign-windows` (the four
+  SSL.com secrets), each allowing `chrome-v*` tags only. A chrome tag
   signs one Windows file; it counts toward the one Windows-signed release a day. Never published unsigned.
 - **Why not keep the command only:** people who are not developers do not open Terminal; Windows has no `sh`.
 - **Why the program itself is the installer:** one file to build, sign and test; what the installer does is exactly what
@@ -53,7 +54,8 @@
   own PR), the side panel's chat engines on Windows, automatic updates of the program, an apt/dnf repository, a Windows
   terminal script, snap/flatpak browsers (they cannot start helpers: the guide says so).
 - **Tests:** `tests/unit/chrome-local-install.test.ts`, `tests/unit/chrome-local-windows.test.ts`,
-  `tests/unit/chrome-local-setup.test.ts`, `tests/unit/chrome-local-host.test.ts`, the popup tests, and
-  `tests/e2e/chrome-standalone.test.ts` (Download, then setup mode, then Connected without Check); a real run on a
-  Windows PC is recorded in the PR.
+  `tests/unit/chrome-local-setup.test.ts`, `tests/unit/chrome-local-host.test.ts`, `tests/e2e/chrome-standalone.test.ts`
+  (Mac: Download, the installer in setup mode, the guide notices with no click, real `claude -p` and `codex exec`),
+  `tests/e2e/chrome-standalone-installer.ts` (run by hand on a real Windows PC and in a Linux container: the same path
+  through the exe or the package, an MCP session reading a page, Remove from this computer leaving nothing).
 - **Version impact:** minor (extension 0.11.0: a new way to set it up and a new system; no new permission).

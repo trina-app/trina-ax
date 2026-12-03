@@ -125,9 +125,8 @@ In:
     Trina AX connector on this computer" / "이 컴퓨터의 Trina AX 연결 프로그램".
   - Downloads through `trina.app/chrome/<version>/<file>` (existing redirect, only to the `chrome-v<version>` release).
 - **Release workflow:** build and test in jobs **without secrets**; signing in separate jobs that only download the
-  built files and run pinned tools: `sign-mac` (Developer ID + notarize + staple; secrets moved to an environment
-  `chrome-signing` gated to `chrome-v*` and `v*` tags — the owner creates it), `sign-windows` (SSL.com: an environment
-  with only the four `SSLCOM_*` secrets for `v*` and `chrome-v*`; the owner copies them). A Windows job on
+  built files and run pinned tools: `sign-mac` (Developer ID + notarize + staple; environment `chrome-sign-mac`),
+  `sign-windows` (SSL.com; environment `chrome-sign-windows`); the owner creates both once. A Windows job on
   `windows-2025` installs the unsigned build for real (register, token handshake, uninstall, no keys left) before
   signing. Linux packages built and installed in an Ubuntu container (dpkg) in CI. `spctl`, `stapler validate`,
   `signtool verify /pa` checks.
@@ -167,8 +166,8 @@ setup and Left-out rules of the 12-01 decision).
 
 ## Risks
 
-- **Signing setup needs the owner once:** two GitHub environments (`chrome-signing` with the Mac secrets, a Windows one
-  with the `SSLCOM_*` secrets), both allowing `chrome-v*` and `v*` tags. Until then the signing jobs fail and nothing is
+- **Signing setup needs the owner once:** two GitHub environments, `chrome-sign-mac` (the five Apple secrets, copied)
+  and `chrome-sign-windows` (the four `SSLCOM_*` secrets), each allowing `chrome-v*` tags. Until then the signing jobs fail and nothing is
   published (never an unsigned exe or app). SSL.com: one signing per chrome release, inside the one-Windows-signed-
   release-a-day rule; a paid plan after the free period is the owner's call.
 - **SmartScreen / Chrome download warnings / Defender** on a new certificate and a large bun exe: the guide shows the

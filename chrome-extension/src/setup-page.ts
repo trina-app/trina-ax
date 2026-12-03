@@ -96,9 +96,10 @@ function render(l: LocalStatus | null) {
       break
     }
   }
-  // the footer: download again, and the command for developers (Mac, Linux)
-  const foot = el('div', { cls: 'foot' }, el('button', { cls: 'link', textContent: t('setupDownloadAgain'), onclick: download }))
-  if (s !== 'inUse' && s !== 'almost') foot.append(el('button', { cls: 'link', textContent: t('localCheck'), onclick: () => void tick(true) }))
+  // the footer while it is not set up yet: download again, check again, and the command for developers (Mac, Linux)
+  if (s === 'almost' || s === 'inUse') return app.replaceChildren(...parts)
+  const foot = el('div', { cls: 'foot' }, el('button', { cls: 'link', textContent: t('setupDownloadAgain'), onclick: download }),
+    el('button', { cls: 'link', textContent: t('localCheck'), onclick: () => void tick(true) }))
   if (os !== 'win') foot.append(el('button', { cls: 'link', textContent: t('setupTerminal'), onclick: () => { showCommand = !showCommand; render(l) } }))
   parts.push(el('hr'), foot)
   if (showCommand) {
