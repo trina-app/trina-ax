@@ -158,7 +158,7 @@ describe('two-step sign-in: edges', () => {
         let closed = null as number | null
         const conn: RealtimeConn = { send() {}, close(code) { closed = code }, bufferedAmount: () => 0, ping() {}, onMessage() {}, onClose() {} }
         await hub.attach(conn, new Request('http://team.localhost/api/ws?windowId=win-olga-0001', { headers: { cookie: c.cookie!, origin: 'http://team.localhost' } }), { ip: null, via: 'test' })
-        expect(closed).toBe(WsClose.unauthorized)
+        expect(closed).toBe(WsClose.signInStep) // #986: a pending sign-in closes with its own code, never 4401
         const dl = await h.fetch('/downloads/index.json', { headers: { cookie: c.cookie! } })
         expect(dl.status).toBe(403)
         expect(await dl.text()).toContain('sign-in code')
