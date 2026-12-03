@@ -436,6 +436,9 @@ describe('repos never outlive their synced folder', () => {
     expect((await link(alice, aliceChat, 'm3')).body.error?.params?.reason).toBe('too_many_roots')
     // moved out (into alice's own files): gone from this project's sync for good
     files().move(ids.alice, `${folder}/m1`, `users/${ids.alice}/m1-out`, 'fail', { confirm: true })
+    // the sweep (start-up, a purge, a project delete) holds no project lock: it leaves a moved-out one to the link below
+    sweepSyncOrphans(h.ctx)
+    expect(!!row(m1)).toBe(true)
     // missing from the disk (an AI shell's rm -rf, a rename outside the app): no longer live, but kept (it may come back)
     fs.rmSync(teamFile('m2'), { recursive: true })
     expect((await link(alice, aliceChat, 'm3')).status).toBe(200)

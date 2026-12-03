@@ -15,7 +15,8 @@ export function dropSyncFiles(ctx: AppContext, id: string) {
 /** Repos and state caches with no sync_roots row (a deleted project's: the rows go by cascade; or from an older build).
  * At start-up and after a project is deleted. */
 export function sweepSyncOrphans(ctx: AppContext): number {
-  dropDeadSyncRoots(ctx)
+  // (only purged ones: a folder moved out of its project is dropped under that project's lock, sync/service.ts dropDead)
+  dropDeadSyncRoots(ctx, undefined, { purgedOnly: true })
   const known = new Set((ctx.db.query('SELECT id FROM sync_roots').all() as { id: string }[]).map((r) => r.id))
   const ids = new Set<string>()
   const list = (dir: string, re: RegExp) => { try { for (const n of fs.readdirSync(dir)) { const m = re.exec(n); if (m && !known.has(m[1]!)) ids.add(m[1]!) } } catch { /* none yet */ } }
@@ -27,16 +28,17 @@ export function sweepSyncOrphans(ctx: AppContext): number {
 
 /** Linked subfolders gone for good: purged (no folders row) or moved out of their project (not into the trash: a
  * restore brings that back). One missing from the disk is not: it may come back (a rename outside the app, a mount). */
-export function deadSyncRoots(ctx: AppContext, projectId?: string): string[] {
+export function deadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOnly?: boolean } = {}): string[] {
   const rows = ctx.db.query(`SELECT s.id, f.path, p.folder_path FROM sync_roots s LEFT JOIN folders f ON f.id = s.folder_id JOIN projects p ON p.id = s.project_id WHERE s.kind = 'folder'${projectId ? ' AND s.project_id = ?' : ''}`).all(...(projectId ? [projectId] : [])) as { id: string; path: string | null; folder_path: string }[]
-  return rows.filter((r) => r.path === null || (!r.path.startsWith(r.folder_path + '/') && r.path.split('/')[0] !== PRODUCT.systemDir)).map((r) => r.id)
+  return rows.filter((r) => r.path === null || (!o.purgedOnly && !r.path.startsWith(r.folder_path + '/') && r.path.split('/')[0] !== PRODUCT.systemDir)).map((r) => r.id)
 }
 
 /** Drop them: the row (the cascade takes its journal, pending and id map rows), the repo and the state cache. Callers
- * hold the project's lock, or run where no sync call can be running on that folder (start-up; a purge: its folder is
- * gone, so every call on it is refused). */
-export function dropDeadSyncRoots(ctx: AppContext, projectId?: string): number {
-  const ids = deadSyncRoots(ctx, projectId)
+ * hold the project's lock, or drop only purged ones (`purgedOnly`: start-up, a trash purge, a project delete; the folder
+ * is gone, so every call on it is refused). A folder moved out of its project, without the lock, is not dropped there:
+ * a send may be running on it (batch 20261204a review of #1036). */
+export function dropDeadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOnly?: boolean } = {}): number {
+  const ids = deadSyncRoots(ctx, projectId, o)
   for (const id of ids) { ctx.db.query('DELETE FROM sync_roots WHERE id = ?').run(id); dropSyncFiles(ctx, id) }
   return ids.length
 }

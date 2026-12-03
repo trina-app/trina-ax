@@ -457,7 +457,8 @@ export class TeamFiles {
       // there while staging (a copy across disks takes seconds) is never replaced: both are kept
       const s = await stageInstall(this.root, r.segs.slice(0, -1), src.file)
       let taken = false
-      try { commitStaged(s, r.segs, { noReplace: true }) } catch (e) { if ((e as { code?: string }).code !== 'EEXIST') throw e; taken = true } finally { abortStaged(s) }
+      // (ENOTSUP: a disk that cannot refuse a taken name atomically; both kept there too)
+      try { commitStaged(s, r.segs, { noReplace: true }) } catch (e) { const c = (e as { code?: string }).code; if (c !== 'EEXIST' && c !== 'ENOTSUP') throw e; taken = true } finally { abortStaged(s) }
       if (taken) return keepBoth()
       fileEvent(this.ctx.db, { turnId, userId, path: r.rel, action: 'create', size, sha256: src.sha256, detail })
       this.extractText(r.rel)
@@ -2546,7 +2547,7 @@ export class TeamFiles {
         db.query('DELETE FROM folders WHERE id = ?').run(fid)
       }
       // a synced subfolder among them: its hidden repo goes too (server/src/sync/cleanup.ts)
-      if (ids.length) dropDeadSyncRoots(this.ctx)
+      if (ids.length) dropDeadSyncRoots(this.ctx, undefined, { purgedOnly: true })
     }
     sharesPurged(db, t.id)
     db.query('DELETE FROM trash_items WHERE id = ?').run(t.id)

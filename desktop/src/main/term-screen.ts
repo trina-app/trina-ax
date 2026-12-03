@@ -16,6 +16,8 @@ export const ALT_SCREEN_NOTE = '[A full-screen program is open in this tab (for 
 export class TermScreen {
   private term: Terminal
   private disposed = false
+  /** reads waiting for the parser (resolved by dispose: xterm drops a write callback once disposed) */
+  private waiting = new Set<() => void>()
 
   constructor(cols = 80, rows = 24, scrollback = SCREEN_SCROLLBACK) {
     // (the buffer is a "proposed" API in the headless build; the version is pinned and tests read it)
@@ -24,7 +26,10 @@ export class TermScreen {
 
   /** More output of the tab (parsed in order; a read waits for what came before it). */
   write(data: string) {
-    if (!this.disposed && data) this.term.write(data)
+    if (this.disposed || !data) return
+    // xterm throws once more than 50 MB waits to be parsed (a fast `yes` or `cat` of a huge file): that chunk is left
+    // out of the screen model, never thrown into the output handler of the main process (batch 20261204a review)
+    try { this.term.write(data) } catch { /* the screen catches up with what comes next */ }
   }
 
   resize(cols: number, rows: number) {
@@ -34,7 +39,11 @@ export class TermScreen {
   /** Every byte written so far is on the screen. */
   flushed(): Promise<void> {
     if (this.disposed) return Promise.resolve()
-    return new Promise((resolve) => this.term.write('', resolve))
+    return new Promise((resolve) => {
+      const done = () => { this.waiting.delete(done); resolve() }
+      this.waiting.add(done)
+      try { this.term.write('', done) } catch { done() }
+    })
   }
 
   /** The last `n` lines as the person sees them: wrapped rows joined into their line, trailing spaces and the empty
@@ -73,6 +82,7 @@ export class TermScreen {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    for (const done of [...this.waiting]) done()
     this.term.dispose()
   }
 }

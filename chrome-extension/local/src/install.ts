@@ -339,7 +339,12 @@ export function codexEntry(file: string, name = CHROME_LOCAL_MCP_NAME): McpEntry
   const heads = new Set([`[mcp_servers.${name}]`, `[mcp_servers."${name}"]`, `[mcp_servers.'${name}']`])
   const lines = raw.split(/\r?\n/)
   const at = lines.findIndex((l) => heads.has(l.replace(/#.*$/, '').trim()))
-  if (at < 0) return null
+  // the name in another TOML form (an inline table under [mcp_servers], dotted keys, a header with spaces): there, but
+  // not read; `codex mcp add` would overwrite it (batch 20261204a review of #1043)
+  if (at < 0) {
+    const n = name.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')
+    return new RegExp(`(^|[\\s."'])${n}["']?\\s*[=.\\]]`, 'm').test(raw) ? 'unknown' : null
+  }
   let command: string | null = null
   let args: string[] = []
   for (const l of lines.slice(at + 1)) {
@@ -415,6 +420,12 @@ export async function setupApps(d: InstallDeps, only?: AiApp[]): Promise<LocalAp
     if (before && before !== 'unknown' && !ourEntry(before, d.paths, sys)) {
       out.push({ app, state: 'failed', file: file.file })
       d.log(`! ${name} already has another server named "${CHROME_LOCAL_MCP_NAME}" (${before.command}); it was left as it is. To use this one instead, remove that one first, then type: ${typeLine(app, program)}`)
+      continue
+    }
+    // Codex's add overwrites a server of the same name (Claude Code's refuses): one it could not read stays as it is
+    if (before === 'unknown' && app === 'codex') {
+      out.push({ app, state: 'failed', file: file.file })
+      d.log(`! Could not add it to ${name}: its settings (${file.file}) could not be read, so a "${CHROME_LOCAL_MCP_NAME}" entry there was left as it is. Check it, then type: ${typeLine(app, program)}`)
       continue
     }
     const prev = before && before !== 'unknown' ? before : null

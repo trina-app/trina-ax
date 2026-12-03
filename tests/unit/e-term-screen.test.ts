@@ -93,6 +93,19 @@ describe('recorded shells read as the person sees them', () => {
 })
 
 describe('the screen', () => {
+  test('a write the parser refuses (over its queue) is dropped, never thrown; a read waiting at dispose ends', async () => {
+    const s = new TermScreen(20, 5)
+    const term = (s as unknown as { term: { write: (d: string, cb?: () => void) => void } }).term
+    const write = term.write.bind(term)
+    term.write = (d, cb) => { if (d === 'boom') throw new Error('write data discarded, use flow control'); write(d, cb) }
+    expect(() => s.write('boom')).not.toThrow()
+    s.write('ok\r\n')
+    expect(await s.lines(5)).toBe('ok')
+    term.write = () => { /* a callback xterm never calls */ }
+    const read = s.lines(5)
+    s.dispose()
+    expect(await read).toBe('')
+  })
   test('only the lines asked for, the end kept within a size, trailing empty rows left out', async () => {
     const s = new TermScreen(80, 24)
     for (let i = 1; i <= 100; i++) s.write(`line ${i}\r\n`)

@@ -262,6 +262,25 @@ describe('re-audit 12-04: only our own "trina-chrome" entry in Claude Code and C
     // a list over several lines: not read half
     fs.writeFileSync(f, `[mcp_servers.trina-chrome]\ncommand = "/x/trina-chrome"\nargs = [\n  "mcp",\n]\n`)
     expect(codexEntry(f)).toBe('unknown')
+    // the name in other TOML forms: there, not read (codex mcp add would overwrite it)
+    for (const t of ['[mcp_servers]\ntrina-chrome = { command = "x" }\n', 'mcp_servers.trina-chrome.command = "x"\n', '[ mcp_servers.trina-chrome ]\ncommand = "x"\n', '[mcp_servers]\n"trina-chrome" = { command = "x" }\n']) {
+      fs.writeFileSync(f, t)
+      expect(codexEntry(f)).toBe('unknown')
+    }
+    fs.writeFileSync(f, `[mcp_servers.other]\ncommand = "/a/trina-chrome"\nargs = ["--trina-chrome-x"]\n`)
+    expect(codexEntry(f)).toBeNull()
+  })
+
+  test('Codex: an entry under our name it could not read is never overwritten (codex mcp add replaces one)', async () => {
+    const d = deps()
+    const codexFile = codexConfig(d).file
+    fs.mkdirSync(path.dirname(codexFile), { recursive: true })
+    const other = `[mcp_servers]\ntrina-chrome = { command = "/other/tool", args = ["serve"] }\n`
+    fs.writeFileSync(codexFile, other)
+    calls = []
+    expect(await setupApps(d, ['codex'])).toEqual([{ app: 'codex', state: 'failed', file: codexFile }])
+    expect(calls.filter((c) => c[0] === 'codex')).toEqual([])
+    expect(fs.readFileSync(codexFile, 'utf8')).toBe(other)
   })
 
   test('our program from an earlier install elsewhere (a package folder) is still ours', () => {
