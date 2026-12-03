@@ -56,6 +56,7 @@ import { scanAsk } from '../common/work-files'
 import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
 import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
+import { AppTray, keepsRunningInTray } from './tray'
 import { HostClassifier } from './pane/classify'
 import { openExternal } from './security'
 import { asSiteAccess } from '../common/site-permissions'
@@ -242,6 +243,8 @@ function onLink(url: string) {
   if (!win || win.win.isDestroyed()) {
     linkLog('link kept until the window is up', url)
     launchLink = url
+    // the app runs in the tray with no window (Windows, Linux): a window opens and takes the link
+    if (windowStarted && !win && appTray) void createWindow()
     return
   }
   if (isAppFinishSetupLink(url, LINK_SCHEME)) finishSetup('link')
@@ -384,6 +387,16 @@ const localEngines = process.platform === 'darwin' && !storeBuild(process) ? new
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
   ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
+// Windows and Linux: the app keeps running in the notification area after its window closes (./tray.ts)
+const appTray = primary && keepsRunningInTray(process.platform, process.env)
+  ? new AppTray({ userData: app.getPath('userData'), locale: () => locale(), open: () => openFromTray(), quit: () => app.quit() })
+  : null
+function openFromTray() {
+  if (!win || win.win.isDestroyed()) return void createWindow()
+  if (win.win.isMinimized()) win.win.restore()
+  win.win.show()
+  win.win.focus()
+}
 const updater = new DesktopUpdater({
   team: () => (win?.team && win.app ? { id: win.team.id, origin: win.team.origin } : null),
   window: () => win?.win ?? null,
@@ -890,14 +903,15 @@ function buildMenu() {
         ...(process.platform === 'darwin'
           ? [{ role: 'zoom' as const, label: tr('menu.zoom') }, { type: 'separator' as const }, { role: 'front' as const, label: tr('menu.front') }]
           : [{ role: 'close' as const, label: tr('menu.close') },
-              // no tray: closing the last window quits, and Linux had no other way to say Quit (Windows: Alt+F4)
-              ...(process.platform === 'linux' ? [{ type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit'), accelerator: 'Ctrl+Q' }] : [])]),
+              // closing the window leaves the app in the tray (./tray.ts): Quit is here and in the tray's menu
+              { type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit'), accelerator: 'Ctrl+Q' }]),
       ],
     },
     // the Help menu (on a Mac with the system's search field over the menus)
     { label: tr('menu.help'), role: 'help', submenu: help },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  appTray?.menu()
 }
 
 // ------------------------------------------------------------- lifecycle
@@ -1024,6 +1038,8 @@ if (primary) {
     chromeProfiles?.start()
     windowStarted = true
     await createWindow()
+    // Windows and Linux: an icon in the notification area keeps the app reachable after its window closes (./tray.ts)
+    if (appTray) void appTray.start()
     updater.start()
     // still the old version after the update was installed twice on quit: one plain line with the download page
     if (updateFailed) void updater.offerDownload(updateFailed)
@@ -1033,6 +1049,10 @@ if (primary) {
     if (win && !win.win.isDestroyed()) {
       if (win.win.isMinimized()) win.win.restore()
       win.win.focus()
+    } else if (windowStarted && !win && !linkFromArgv(argv)) {
+      // started again from the Start menu or the desktop while the app runs in the tray: the window comes back, as a
+      // click on the Dock does on a Mac (a link opens it through onLink below)
+      void createWindow()
     }
     // Windows and Linux: a link opens a second instance with the link as an argument
     const link = linkFromArgv(argv)
@@ -1043,7 +1063,7 @@ if (primary) {
     if (!win) void createWindow()
   })
   // write cookies of the open team (page and browser) to disk before quitting (lastTeam, flushed: above)
-  app.on('before-quit', () => { debug('before-quit'); terminal.closeAll(); localApps?.apps.stopAll(); dictation.stopAll(); chromeProfiles?.stop(); localEngines?.stopAll() })
+  app.on('before-quit', () => { debug('before-quit'); appTray?.stop(); terminal.closeAll(); localApps?.apps.stopAll(); dictation.stopAll(); chromeProfiles?.stop(); localEngines?.stopAll() })
   app.on('will-quit', (e) => {
     debug('will-quit', flushed)
     // every program an app on this computer started ends with the app: asked to stop first (before-quit, and here),
@@ -1063,6 +1083,9 @@ if (primary) {
   })
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
+    if (process.platform === 'darwin') return
+    // Windows and Linux: the app stays in the tray as a Mac app stays in the Dock (./tray.ts); Quit is in its menu
+    if (appTray) return appTray.closedToTray()
+    app.quit()
   })
 }
