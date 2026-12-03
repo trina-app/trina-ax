@@ -52,4 +52,4 @@ deletes. No migration.
 
 ## Result
 
-Built as planned. Regression set tests/unit/b-sync-guards.test.ts (10 of 12 fail on origin/dev). PR: see the branch fix/r2-sync-media-disk.
+Built as planned. Review round (12-04): deletes re-stat the file in the same step as the remove (a change during the hash, a folder in its place = not done, gone = done) and are listed in `notDeleted`; the root cap counts every row (trashed ones too) and nested subfolder links are refused (`nested_root`); a full repo or storage no longer blocks receiving (`full` in the changes list, sends refused). Regression set tests/unit/b-sync-guards.test.ts (10 of 12 fail on origin/dev). PR: see the branch fix/r2-sync-media-disk.

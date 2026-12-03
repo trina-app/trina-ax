@@ -56,6 +56,8 @@ export const SYNC_REFUSALS = [
   'bad_upload',
   // the project has SYNC_ROOTS_MAX synced folders already (link of one more)
   'too_many_roots',
+  // the subfolder is inside or around a subfolder that is linked already
+  'nested_root',
 ] as const
 export type SyncRefusal = (typeof SYNC_REFUSALS)[number]
 
@@ -123,6 +125,9 @@ export const SyncSent = z.object({
   conflicts: z.array(z.string()),
   /** a file changed on the team since `base`: the team file stays, the computer's version is a conflict copy */
   keptBoth: z.array(z.object({ path: z.string(), copy: z.string() })),
+  /** deletes not done: the team file changed since the computer's base, the base is unknown (`bases`), or the path is
+   * now a folder. The team file stays and comes back with the next receive. Absent when every delete was done. */
+  notDeleted: z.array(z.string()).optional(),
   /** files of the send left out, each with its reason: a type the team files do not keep (a program or script name, a
    * native program, a page named as a picture: uploads/file-type.ts). The team side leaves the same files out. */
   refused: z.array(z.object({ path: z.string(), reason: z.string() })),
@@ -142,6 +147,9 @@ export const SyncChangesList = z.object({
   /** every media file and large file of the folder now (never in the repo): fetched with the download route on request */
   media: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), version: z.number().int().nonnegative() })),
   leftOut: z.array(z.string()),
+  /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX or the team's storage is full.
+   * The list is as of `head`; sends are refused (repo_full, storage_full) until space is freed. */
+  full: z.enum(['repo_full', 'storage_full']).optional(),
 })
 export type SyncChangesList = z.infer<typeof SyncChangesList>
 

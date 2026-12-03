@@ -14,7 +14,7 @@ import { rawZip } from '../lib/sync-zip'
 import { componentC } from '../../server/src/team-files/component'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
 import { configureSyncGit } from '../../server/src/sync/git'
-import { syncOf, syncLimits } from '../../server/src/sync/service'
+import { syncHooks, syncOf, syncLimits } from '../../server/src/sync/service'
 import { readSendZip } from '../../server/src/sync/zip'
 import { configureStorageGuard } from '../../server/src/system/storage'
 import { SYNC_REPO_MAX, SYNC_ROOTS_MAX } from '@mycel/shared/api'
@@ -91,7 +91,7 @@ beforeAll(async () => {
   syncId = (await link(alice, aliceChat)).body.syncId
 }, 60_000)
 afterAll(() => h.close())
-afterEach(() => { configureStorageGuard(null); syncLimits.repoMax = SYNC_REPO_MAX; syncLimits.rootsMax = SYNC_ROOTS_MAX; clearLimits() })
+afterEach(() => { for (const k of Object.keys(syncHooks)) delete (syncHooks as Record<string, unknown>)[k]; configureStorageGuard(null); syncLimits.repoMax = SYNC_REPO_MAX; syncLimits.rootsMax = SYNC_ROOTS_MAX; clearLimits() })
 
 describe('P2-6: files the repo does not keep are checked against the computer\'s base', () => {
   test('zip entry: a teammate\'s newer media is kept, the computer\'s version next to it (stale base; no base at all)', async () => {
@@ -144,6 +144,7 @@ describe('P2-6: files the repo does not keep are checked against the computer\'s
     const v8 = sha(png(2 * MB, 8)), v9 = sha(png(2 * MB, 9))
     let r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['assets/hero.png'], bases: [{ path: 'assets/hero.png', baseSha256: v8 }] })
     expect(r.body.applied).toEqual([])
+    expect(r.body.notDeleted).toEqual(['assets/hero.png'])
     expect(fs.existsSync(teamFile('assets/hero.png'))).toBe(true)
     r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['assets/hero.png'] })
     expect(r.body.applied).toEqual([])
@@ -156,13 +157,45 @@ describe('P2-6: files the repo does not keep are checked against the computer\'s
     for (const bases of [[{ path: 'render/big.bin', baseSha256: b1 }], [], [{ path: 'render/big.bin', baseSha256: null }]]) {
       r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['render/big.bin'], bases })
       expect(r.body.applied).toEqual([])
+      expect(r.body.notDeleted).toEqual(['render/big.bin'])
       expect(fs.existsSync(teamFile('render/big.bin'))).toBe(true)
     }
     // the computer's base is the team file: deleted
     r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['assets/hero.png', 'render/big.bin'], bases: [{ path: 'assets/hero.png', baseSha256: v9 }, { path: 'render/big.bin', baseSha256: sha(Buffer.alloc(6 * MB, 2)) }] })
     expect(r.body.applied.sort()).toEqual(['assets/hero.png', 'render/big.bin'])
+    expect(r.body.notDeleted).toBeUndefined()
     expect(fs.existsSync(teamFile('assets/hero.png'))).toBe(false)
     expect(fs.existsSync(teamFile('render/big.bin'))).toBe(false)
+  }, 60_000)
+
+  test('a delete checks the file it removes: a change during the read, a folder in its place; gone counts as done', async () => {
+    // tracked and untracked paths alike
+    files().save(ids.alice, `${folder}/t.txt`, 't\n', null)
+    put('pics/x.png', png(2 * MB, 1))
+    const xs = sha(png(2 * MB, 1))
+    // the teammate replaces the file after it was hashed (the same bytes would not matter: a new file is a new file)
+    for (const p of ['t.txt', 'pics/x.png']) {
+      syncHooks.afterHash = (q) => { if (q === p) put(p, Buffer.from('teammate\n')) }
+      const r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: [p], bases: [{ path: 'pics/x.png', baseSha256: xs }] })
+      expect({ p, applied: r.body.applied, notDeleted: r.body.notDeleted }).toEqual({ p, applied: [], notDeleted: [p] })
+      expect(fs.readFileSync(teamFile(p), 'utf8')).toBe('teammate\n')
+      delete syncHooks.afterHash
+      put(p, p === 't.txt' ? Buffer.from('t\n') : png(2 * MB, 1))
+    }
+    // the path became a teammate's folder before the delete step
+    syncHooks.afterJournal = () => { fs.rmSync(teamFile('pics/x.png')); put('pics/x.png/work.txt', Buffer.from('important\n')) }
+    let r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['pics/x.png'], bases: [{ path: 'pics/x.png', baseSha256: xs }] })
+    expect(r.body.notDeleted).toEqual(['pics/x.png'])
+    expect(fs.readFileSync(teamFile('pics/x.png/work.txt'), 'utf8')).toBe('important\n')
+    delete syncHooks.afterJournal
+    fs.rmSync(teamFile('pics'), { recursive: true })
+    // gone meanwhile: done
+    put('pics/y.png', png(2 * MB, 2))
+    syncHooks.afterJournal = () => { fs.rmSync(teamFile('pics/y.png')) }
+    r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['pics/y.png'], bases: [{ path: 'pics/y.png', baseSha256: sha(png(2 * MB, 2)) }] })
+    expect(r.body.applied).toEqual(['pics/y.png'])
+    expect(r.body.notDeleted).toBeUndefined()
+    fs.rmSync(teamFile('pics'), { recursive: true, force: true })
   }, 60_000)
 
   test('frames folder: a small picture a teammate changed is kept both', async () => {
@@ -216,40 +249,51 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
     expect(s.recent.size).toBeLessThanOrEqual(10_000)
   })
 
-  test('at most SYNC_ROOTS_MAX synced folders per project: nested links refused; a linked folder again and a gone one are fine', async () => {
-    let nested = 'n1'
-    files().save(ids.alice, `${folder}/n1/n2/n3/n4/n5/n6/x.txt`, 'x\n', null)
-    const live = () => (h.ctx.db.query('SELECT id FROM sync_roots WHERE project_id = ?').all(projectId) as { id: string }[]).filter((r) => syncOf(h.ctx).rootById(r.id)).length
-    let refused: any = null
-    for (let i = 1; i <= 6 && !refused; i++) {
-      const r = await link(bob, bobChat, nested)
-      if (r.status !== 200) refused = r
-      nested += `/n${i + 1}`
-    }
-    expect(refused?.status).toBe(400)
-    expect(refused?.body.error.params.reason).toBe('too_many_roots')
-    expect(live()).toBe(SYNC_ROOTS_MAX)
+  test('at most SYNC_ROOTS_MAX synced folders per project, trashed ones included; no subfolder inside or around another', async () => {
+    for (const d of ['n1', 'n2', 'outer/in']) files().save(ids.alice, `${folder}/${d}/x.txt`, 'x\n', null)
+    const rows = () => (h.ctx.db.query('SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ?').get(projectId) as { n: number }).n
+    // the project folder, only, s1, s2
+    expect(rows()).toBe(SYNC_ROOTS_MAX - 1)
+    expect((await link(bob, bobChat, 'n1')).status).toBe(200)
+    let r = await link(bob, bobChat, 'n2')
+    expect(r.status).toBe(400)
+    expect(r.body.error.params.reason).toBe('too_many_roots')
+    // a linked folder in the trash still counts (its restore brings it back): trash, link, restore cannot pass the cap
+    const { trashId } = files().remove(ids.alice, `${folder}/s1`)
+    expect((await link(bob, bobChat, 'n2')).body.error?.params?.reason).toBe('too_many_roots')
+    files().restoreTrash(ids.alice, trashId)
     // one that is linked already: still linked
     expect((await link(bob, bobChat)).status).toBe(200)
     expect((await link(bob, bobChat, 'n1')).status).toBe(200)
-    // a synced folder whose folder is gone no longer counts
-    files().remove(ids.alice, `${folder}/s1`)
-    expect((await link(bob, bobChat, 'n1/n2/n3/n4/n5/n6')).status).toBe(200)
+    // nested subfolders copy the same files again: refused both ways
+    syncLimits.rootsMax = 100
+    files().save(ids.alice, `${folder}/n1/inner/y.txt`, 'y\n', null)
+    r = await link(bob, bobChat, 'n1/inner')
+    expect(r.body.error?.params?.reason).toBe('nested_root')
+    expect((await link(bob, bobChat, 'outer/in')).status).toBe(200)
+    expect((await link(bob, bobChat, 'outer')).body.error?.params?.reason).toBe('nested_root')
   })
 
-  test('the team-side commit (a reader\'s receive) is refused over the repo cap; main stays', async () => {
+  test('over the repo cap the team-side commit is not recorded: a receive answers main with full, a send is refused', async () => {
     const before = await now()
     syncLimits.repoMax = syncOf(h.ctx).repo(syncId).bytes() + 1000
     files().save(ids.alice, `${folder}/grow.txt`, 'g'.repeat(50_000), null)
+    // receiving keeps working (main as it is, and why); a send is refused
     const r = await changes(bob, syncId, bobChat)
-    expect(r.status).toBe(413)
-    expect(r.body.error.params.reason).toBe('repo_full')
+    expect(r.status).toBe(200)
+    expect(r.list).toMatchObject({ head: before, full: 'repo_full' })
     expect(await head(syncId)).toBe(before)
+    const s = await send(alice, syncId, { chatId: aliceChat, base: before }, zipOf({ 'a.txt': 'a\n' }))
+    expect(s.status).toBe(413)
+    expect(s.body.error.params.reason).toBe('repo_full')
+    expect(fs.existsSync(teamFile('a.txt'))).toBe(false)
     syncLimits.repoMax = SYNC_REPO_MAX
-    expect((await changes(bob, syncId, bobChat)).status).toBe(200)
+    const ok = await changes(bob, syncId, bobChat)
+    expect(ok.list.full).toBeUndefined()
+    expect(ok.list.head).not.toBe(before)
   })
 
-  test('the team-side commit and a new synced folder are refused while the team\'s storage is full (plan guard; free-disk floor)', async () => {
+  test('while the team\'s storage is full (plan guard; free-disk floor): a receive answers main with full, a send and a new synced folder are refused', async () => {
     syncLimits.rootsMax = 100 // the test before used them all
     const before = await now()
     files().save(ids.alice, `${folder}/grow2.txt`, 'h'.repeat(50_000), null)
@@ -258,8 +302,10 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
     for (const enforce of [true, false]) {
       configureStorageGuard({ root: '/', statfs: () => full, enforce: () => enforce })
       const r = await changes(bob, syncId, bobChat)
-      expect({ enforce, status: r.status }).toEqual({ enforce, status: 507 })
+      expect({ enforce, status: r.status, full: r.list?.full }).toEqual({ enforce, status: 200, full: 'storage_full' })
       expect(await head(syncId)).toBe(before)
+      const s = await send(alice, syncId, { chatId: aliceChat, base: before }, zipOf({ 'b.txt': 'b\n' }))
+      expect({ enforce, status: s.status }).toEqual({ enforce, status: 507 })
       const l = await link(bob, bobChat, 'fresh')
       expect({ enforce, status: l.status }).toEqual({ enforce, status: 507 })
     }
