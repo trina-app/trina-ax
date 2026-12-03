@@ -1084,8 +1084,8 @@ if (primary) {
 
   app.on('window-all-closed', () => {
     if (process.platform === 'darwin') return
-    // Windows and Linux: the app stays in the tray as a Mac app stays in the Dock (./tray.ts); Quit is in its menu
-    if (appTray) return appTray.closedToTray()
+    // Windows, Linux: the app stays in the tray as a Mac app in the Dock (./tray.ts); no icon made: it quits
+    if (appTray?.active) return appTray.closedToTray()
     app.quit()
   })
 }

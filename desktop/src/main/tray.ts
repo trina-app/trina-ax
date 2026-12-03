@@ -32,6 +32,9 @@ export class AppTray {
 
   constructor(private d: AppTrayDeps) {}
 
+  /** the icon is in the notification area (start() made it) */
+  get active(): boolean { return this.tray !== null }
+
   /** the icon: Windows takes the program's own icon; Linux the installed hicolor icon (.deb), else the program's */
   private async icon(): Promise<NativeImage> {
     if (process.platform === 'linux') {

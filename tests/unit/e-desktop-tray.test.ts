@@ -18,8 +18,9 @@ describe('tray', () => {
     expect(keepsRunningInTray('win32', { MYCEL_DESKTOP_NO_TRAY: '1' })).toBe(false)
   })
   test('the last window closing does not quit when the tray is there', () => {
+    expect(fs.readFileSync(path.join(import.meta.dir, '../../desktop/src/main/tray.ts'), 'utf8')).toContain('get active(): boolean { return this.tray !== null }')
     const h = main.slice(main.indexOf("app.on('window-all-closed'"))
-    expect(h).toMatch(/if \(process\.platform === 'darwin'\) return\s*\/\/[^\n]*\n\s*if \(appTray\) return appTray\.closedToTray\(\)\s*app\.quit\(\)/)
+    expect(h).toMatch(/if \(process\.platform === 'darwin'\) return\s*\/\/[^\n]*\n\s*if \(appTray\?\.active\) return appTray\.closedToTray\(\)\s*app\.quit\(\)/)
   })
   test('starting the app again or a link brings the window back while it runs in the tray', () => {
     expect(main).toMatch(/else if \(windowStarted && !win && !linkFromArgv\(argv\)\) \{[\s\S]{0,300}void createWindow\(\)/)
