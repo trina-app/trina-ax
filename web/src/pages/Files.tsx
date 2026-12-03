@@ -140,8 +140,6 @@ function dragBadge(dt: DataTransfer, text: string) {
 /** /files: the team folder explorer; also 파일's "최근 파일" (`?view=recent`, pages/RecentFiles.tsx) and "Shared with me"
  * (`?view=shared`, pages/SharedFiles.tsx), rows of the list
  * beside the rail; on a phone /files itself is the 파일 tab's places (components/panels/FilesPanel.tsx PhoneFilesHome) and a folder is a place's screen. */
-const ADD_OFF_ID = 'files-cannot-add-why'
-
 export default function FilesRoute() {
   const [params] = useSearchParams()
   const phone = useMediaQuery('(max-width: 767.98px)')
@@ -451,7 +449,7 @@ function Files() {
   // Personal (users/), where a member sees only their own folder
   const personal = tree?.path === 'users'
   /** why New folder and Upload are off here (QA audit 12-02 #30): said beside the breadcrumbs, by the buttons' tooltip
-   * and to screen readers (aria-describedby), and in a toast on a click (a disabled button gave no reason at all) */
+   * (its description reaches screen readers), and in a toast on a click (a disabled button gave no reason at all) */
   const addOff = tree && !canWrite ? t(personal ? 'files.addInMyFolderFiles' : 'files.addHere') : null
   const sayAddOff = () => { if (addOff) toast({ level: 'info', text: addOff }) }
   const errText = (e: unknown) => errorText(e, locale, t('error.network'))
@@ -1142,7 +1140,7 @@ function Files() {
             </IconButton>
             {!projectsTop && (
             <Tooltip label={addOff ?? t('files.newFolder')} description={!!addOff}>
-              <Button size="sm" variant="ghost" className={clsx(tree && !canWrite && 'max-md:hidden', addOff && 'cursor-default opacity-50')} onClick={addOff ? sayAddOff : mkdir} disabled={!tree} aria-disabled={addOff ? true : undefined} aria-describedby={addOff ? ADD_OFF_ID : undefined} aria-label={t('files.newFolder')} data-testid="new-folder-button">
+              <Button size="sm" variant="ghost" className={clsx(tree && !canWrite && 'max-md:hidden', addOff && 'cursor-default opacity-50')} onClick={addOff ? sayAddOff : mkdir} disabled={!tree} aria-disabled={addOff ? true : undefined} aria-label={t('files.newFolder')} data-testid="new-folder-button">
                 <FolderPlus size={15} aria-hidden /> <span className="@max-2xl:hidden">{t('files.newFolder')}</span>
               </Button>
             </Tooltip>
@@ -1171,7 +1169,7 @@ function Files() {
               />
             ) : (
             <Tooltip label={addOff ?? t('files.upload')} description={!!addOff}>
-              <Button size="sm" variant="primary" className={clsx(tree && !canWrite && 'max-md:hidden', addOff && 'cursor-default opacity-50')} onClick={addOff ? sayAddOff : () => fileInput.current?.click()} disabled={!tree} aria-disabled={addOff ? true : undefined} aria-describedby={addOff ? ADD_OFF_ID : undefined} aria-label={t('files.upload')} data-testid="upload-button">
+              <Button size="sm" variant="primary" className={clsx(tree && !canWrite && 'max-md:hidden', addOff && 'cursor-default opacity-50')} onClick={addOff ? sayAddOff : () => fileInput.current?.click()} disabled={!tree} aria-disabled={addOff ? true : undefined} aria-label={t('files.upload')} data-testid="upload-button">
                 <Upload size={15} aria-hidden /> <span className="@max-2xl:hidden">{t('files.upload')}</span>
               </Button>
             </Tooltip>
@@ -1249,7 +1247,7 @@ function Files() {
               {folderNotes}
               {/* why New folder and Upload are off here (computers: phones hide them) */}
               {tree && !canWrite && (
-                <span id={ADD_OFF_ID} className="ml-2 text-xs text-muted max-md:hidden" data-testid="files-cannot-add">{addOff}</span>
+                <span className="ml-2 text-xs text-muted max-md:hidden" data-testid="files-cannot-add">{addOff}</span>
               )}
             </nav>
           )}
@@ -1791,6 +1789,14 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path])
+  // the numbers people see (QA audit 12-02 #26): the file's own versions counted in order, a save conflict's row (never
+  // this file's text) not counted, so "edited twice" is v1, v2 and the current v3, whatever numbers the rows are stored
+  // under; the current content is the next one
+  const shown = useMemo(() => {
+    const real = (items ?? []).filter((v) => v.kind !== 'conflict_copy').sort((a, b) => a.version - b.version)
+    return { of: new Map(real.map((v, i) => [v.id, i + 1])), current: real.length + 1 }
+  }, [items])
+  const numberOf = (v: FileVersion) => shown.of.get(v.id) ?? v.version
   const restore = async (v: FileVersion) => {
     // the people whose later versions drop out of the latest content are named first (QA TC-7246); when nobody else's
     // edits drop out, the restore goes at once: the current content is kept as a version anyway
@@ -1798,11 +1804,11 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
     // (the history not loaded yet: nothing to restore from, never taken as nobody else's edits)
     if (!items) return
     const dropouts = restoreDropouts(items, now, v.version, me.user.id)
-    if (dropouts.length && !(await confirmDialog({ title: t('files.restoreTitle', { version: v.version }), body: t('files.restoreBodyNames', { names: nameList(locale, dropouts) }), confirm: t('common.restore') }))) return
+    if (dropouts.length && !(await confirmDialog({ title: t('files.restoreTitle', { version: numberOf(v) }), body: t('files.restoreBodyNames', { names: nameList(locale, dropouts) }), confirm: t('common.restore') }))) return
     setBusy(v.id)
     try {
       await sendWidening((confirm) => api.call(API.restoreVersion, { body: { path, versionId: v.id, ...(confirm ? { confirm: true } : {}) } }), (n) => confirmDialog({ title: t('files.widenTitle'), body: t('files.restoreWidenBody', { n }), confirm: t('common.restore') }))
-      toast({ level: 'success', text: t('files.restored', { version: v.version }) })
+      toast({ level: 'success', text: t('files.restored', { version: numberOf(v) }) })
       // the open preview reads the file again at once, without waiting for the server's files.changed (QA TC-f2-d03)
       filesChanged.emit([{ path, action: 'restore', by: null, turnId: null }])
       onRestored()
@@ -1828,7 +1834,7 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
         <ul className="divide-y divide-line" data-testid="history-list">
           {now && (
             <li className="flex flex-wrap items-center gap-2 py-2.5 text-sm" data-current data-version={now.version}>
-              <span className="w-10 font-medium tabular-nums">v{now.version}</span>
+              <span className="w-10 font-medium tabular-nums">v{shown.current}</span>
               <span className="min-w-0 flex-1">
                 <span className="block">{now.author?.name ?? t('files.unknownAuthor')}</span>
                 <span className="block text-xs text-faint">
@@ -1848,7 +1854,7 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
             const restorable = v.restorable ?? !conflict
             return (
             <li key={v.id} className="flex flex-wrap items-center gap-2 py-2.5 text-sm" data-version={v.version} data-kind={v.kind}>
-              <span className="w-10 font-medium tabular-nums">{conflict ? '' : `v${v.version}`}</span>
+              <span className="w-10 font-medium tabular-nums">{conflict ? '' : `v${numberOf(v)}`}</span>
               <span className="min-w-0 flex-1">
                 {/* the person whose save made this content; for versions stored before that was recorded only the
                     person who replaced it is known, and the line says so */}
@@ -2093,7 +2099,7 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
                     </Button>
                     {restoreButton(latest, undefined, 'trash-restore')}
                   </span>
-                ) : latest.canPurge && !many && !phone ? (
+                ) : latest.canPurge && latest.originalPath.startsWith(`users/${meNow.user.id}/`) && !many && !phone ? (
                   <span className="flex items-center gap-1">
                     <Button size="sm" variant="ghost-danger" onClick={() => void purge(latest, p.name)} data-testid="trash-purge-now">
                       {t('projects.deleteForGood')}

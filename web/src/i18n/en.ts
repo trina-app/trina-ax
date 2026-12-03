@@ -1316,7 +1316,7 @@ export const en: Record<MessageKey, string> = {
   'folderAccess.addBackShort': "Add",
   'folderAccess.addBack': "Add {name} back as Viewer",
   'folderAccess.onlyYou': "Only you see it",
-  "folderAccess.onlyYouSharedInside": "Only you · {n, plural, one {# item} other {# items}} inside shared",
+  "folderAccess.onlyYouSharedInside": "Only you · {n} shared inside",
   'folderAccess.team': "The whole team sees it",
   'folderAccess.people': "{n, plural, one {# person sees it} other {# people see it}}",
   'folderAccess.peopleAll': "{n, plural, one {# person sees it} other {# people see it}} (owner and admins included)",

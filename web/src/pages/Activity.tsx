@@ -18,6 +18,7 @@ import { AtSign, Bell, BellRing, Check, CheckCheck, CircleUserRound, Folder, Has
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { activityTabHas, type ActivityTab, type InboxNotification } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
+import { koreanKeep } from '../lib/koreanWords'
 import { intlTag, localDay } from '../lib/format'
 import { badgeText, isPrivateChannel, isProjectRoom } from '../lib/rooms'
 import { aiName, TAB_ROOT } from '../lib/tabs'
@@ -552,7 +553,7 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
           who={<bdi data-testid="notification-room-who">{who}</bdi>}
           iso={item.room.at ?? item.createdAt}
           unread={unread}
-          line={<><span className="line-clamp-2" data-testid="notification-room-line">
+          line={<><span className={clsx('line-clamp-2', koreanKeep(line))} data-testid="notification-room-line">
             {mark && <><span aria-hidden className="mr-1 font-semibold text-accent-text">@</span><span className="sr-only">{mark}: </span></>}
             <bdi>{line}</bdi>
           </span>{file && <RoomRowFile name={file} />}</>}

@@ -7,6 +7,7 @@ import { dropEmptyListItems } from '../../src/lib/messageMarkdown'
 import { timeTitle } from '../../src/lib/format'
 import { byRecentActivity } from '../../src/lib/projectOrder'
 import { restoreDropouts } from '../../src/lib/restoreDropouts'
+import { koreanKeep } from '../../src/lib/koreanWords'
 
 const msg = (id: string, at: string, o: Record<string, unknown> = {}) => ({ id, createdAt: at, author: { id: o.by as string ?? 'a' }, authorKind: 'user' as const, deletedAt: null as string | null, ...o })
 
@@ -69,10 +70,12 @@ describe('#26 a save conflict row is no version in the restore confirm', () => {
 })
 
 describe('#67 Korean wraps between words on any screen', () => {
-  test('keep-all for the whole page, Chinese and Japanese screens excepted', () => {
+  test('a Korean screen keeps words whole; elsewhere text with Hangul does, text with Chinese or Japanese does not', () => {
     const css = fs.readFileSync(path.join(import.meta.dir, '../../src/index.css'), 'utf8')
-    expect(css).toMatch(/\nbody \{ word-break: keep-all; overflow-wrap: break-word; \}/)
-    expect(css).toContain(':lang(zh) body, :lang(ja) body { word-break: normal; }')
-    expect(css).not.toContain(':lang(ko) body { word-break: keep-all')
+    expect(css).toContain(':lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }')
+    expect(koreanKeep('내일 오전 10시 회의 자료 한 번만 확인 부탁드려요')).toBe('break-keep')
+    expect(koreanKeep('Please check')).toBeUndefined()
+    expect(koreanKeep('회의 会议 资料')).toBeUndefined()
+    expect(koreanKeep('会議の資料')).toBeUndefined()
   })
 })

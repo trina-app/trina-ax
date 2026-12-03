@@ -1292,7 +1292,7 @@ export const es: Record<MessageKey, string> = {
   'folderAccess.addBackShort': "Añadir",
   'folderAccess.addBack': "Volver a añadir a {name} como lector",
   'folderAccess.onlyYou': "Solo usted la ve",
-  "folderAccess.onlyYouSharedInside": "Solo usted · {n, plural, one {# elemento} other {# elementos}} dentro compartidos",
+  "folderAccess.onlyYouSharedInside": "Solo usted · {n} compartidos dentro",
   'folderAccess.team': "Todo el equipo la ve",
   'folderAccess.people': "{n, plural, one {# persona la ve} other {# personas la ven}}",
   'folderAccess.peopleAll': "{n, plural, one {# persona la ve} other {# personas la ven}} (incluidos el propietario y los administradores)",

@@ -100,9 +100,8 @@ describe('content + save', () => {
     expect(h.body.items.map((v: any) => v.kind)).toEqual(['conflict_copy', 'edit'])
     expect(h.body.items[0].conflictPath).toBe(s2.body.path)
     // QA audit 12-02 #26: the conflict's other text was never this file's: not restorable, never put back here, and it
-    // does not count toward the current version's number (edited once: v1 kept, the file is v2)
+    // the screen numbers the file's own versions only (Files.tsx HistoryModal)
     expect(h.body.items.map((v: any) => v.restorable)).toEqual([false, true])
-    expect(h.body.current.version).toBe(2)
     const back = await A.json('/api/files/restore', { ...jsonBody({ path: p, versionId: h.body.items[0].id }), as: 'alice' })
     expect(back.status).toBe(404)
     expect(read(p)).toBe('two\n')

@@ -71,6 +71,8 @@ interface Node {
   identifier?: string
   title?: string | null
   spread?: boolean | null
+  ordered?: boolean | null
+  checked?: boolean | null
   children?: Node[]
   position?: { start: { offset?: number }; end: { offset?: number } }
   data?: { hName?: string; hProperties?: Record<string, unknown>; hChildren?: unknown[] }
@@ -631,7 +633,8 @@ export function dropEmptyListItems(tree: Node) {
     const node = work.pop()!
     if (!node.children) continue
     node.children = node.children
-      .map((c) => (c.type === 'list' && c.children ? { ...c, children: c.children.filter((li) => li.type !== 'listItem' || !!li.children?.length) } : c))
+      // (a bulleted list only: a numbered one would renumber, and an empty "- [ ]" is a task box someone made)
+      .map((c) => (c.type === 'list' && !c.ordered && c.children ? { ...c, children: c.children.filter((li) => li.type !== 'listItem' || !!li.children?.length || (li.checked !== null && li.checked !== undefined)) } : c))
       .filter((c) => c.type !== 'list' || !!c.children?.length)
     for (const c of node.children) work.push(c)
   }

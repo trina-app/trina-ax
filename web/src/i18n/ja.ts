@@ -1292,7 +1292,7 @@ export const ja: Record<MessageKey, string> = {
   'folderAccess.addBackShort': "追加",
   'folderAccess.addBack': "{name} を閲覧者として再追加",
   'folderAccess.onlyYou': "自分だけが見られます",
-  "folderAccess.onlyYouSharedInside": "自分だけ · 中の{n, plural, one {#件} other {#件}}を共有中",
+  "folderAccess.onlyYouSharedInside": "自分だけ · 中の{n}件を共有中",
   'folderAccess.team': "チーム全員が見られます",
   'folderAccess.people': "{n, plural, one {#人} other {#人}}が見られます",
   'folderAccess.peopleAll': "{n, plural, one {#人} other {#人}}が見られます（オーナー・管理者を含む）",

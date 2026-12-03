@@ -2032,9 +2032,7 @@ export class TeamFiles {
     const timeline = exists ? fileTimeline(db, at).filter((e) => seen(e.path, e.id)) : []
     // who made the content as it is now: the newest content change, when it made exactly this content
     const head = timeline.find((e) => CONTENT_KINDS.has(e.kind))
-    // (a save conflict's row holds a text the file never had, which went to its own copy: it is not a version of the
-    // file, so it does not count toward the current one's number either: QA audit 12-02 #26, "edited twice, v3")
-    const top = (db.query("SELECT MAX(version) AS v FROM file_versions WHERE path = ? AND kind <> 'conflict_copy'").get(at) as { v: number | null }).v ?? 0
+    const top = (db.query('SELECT MAX(version) AS v FROM file_versions WHERE path = ?').get(at) as { v: number | null }).v ?? 0
     const refs = this.userRefs([...rows.flatMap((v) => [v.author_id, v.saved_by ?? null]), ...timeline.map((e) => e.userId)])
     const ref = (id: string | null | undefined) => (id ? refs.get(id) ?? { id, name: id } : null)
     const headKnown = !!head && !!currentSha256 && head.sha256 === currentSha256

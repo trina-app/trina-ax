@@ -1417,7 +1417,7 @@ export const id: Record<MessageKey, string> = {
   'files.byAiTurn': 'disimpan saat AI menjawab',
   'files.openChat': "Buka chat",
   'files.conflictSaved': "Salinan terpisah: {path}",
-  "files.conflictRow": "Disimpan bersamaan oleh {name}, disimpan sebagai salinan terpisah",
+  "files.conflictRow": "Disimpan bersamaan oleh {name}, jadi salinan terpisah",
   'files.conflictNoticeMine': "{name} berubah sementara itu, jadi versi Anda disimpan sebagai salinan terpisah. ({place})",
   'files.conflictNoticeOther': "{name} berubah bersamaan, jadi versi dari {by} disimpan sebagai salinan terpisah. ({place})",
   'files.openCopy': 'Buka salinan',

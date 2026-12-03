@@ -1291,7 +1291,7 @@ export const zh: Record<MessageKey, string> = {
   "folderAccess.addBackShort": "添加",
   "folderAccess.addBack": "将{name}重新添加为查看者",
   "folderAccess.onlyYou": "只有你能看到",
-  "folderAccess.onlyYouSharedInside": "仅你可见 · 其中 {n, plural, one {# 项} other {# 项}}已共享",
+  "folderAccess.onlyYouSharedInside": "仅你可见 · 其中 {n} 项已共享",
   "folderAccess.team": "整个团队都能看到",
   "folderAccess.people": "{n, plural, one {#人可以看到} other {#人可以看到}}",
   "folderAccess.peopleAll": "{n, plural, one {#人可以看到} other {#人可以看到}}（包括所有者和管理员）",
