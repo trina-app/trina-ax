@@ -30,7 +30,7 @@ describe('act first', () => {
     expect(ACT_FIRST_RULE).toContain('Defaults shape the work, never the facts')
     expect(ACT_FIRST_RULE).toContain('nobody gave is looked up when a tool can, else left open as "Never invent" says, never a question')
     // the honesty line still says to write the blank and go on (not to ask)
-    expect(NO_INVENT_RULE).toContain('a visible blank only in a file made to be filled in), go on')
+    expect(NO_INVENT_RULE).toContain("a visible blank only in a file, such as a missing price in a quote")
     // "decide yourself" keeps its follow-up question (no hard stop after it since the parity audit, C1); act first says
     // nothing that forbids it (no "twice"/"third")
     expect(ASK_USER_RULE).toContain('When they leave the choice to you')

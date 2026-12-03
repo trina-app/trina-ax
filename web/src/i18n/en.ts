@@ -5101,7 +5101,7 @@ export const en: Record<MessageKey, string> = {
   "search.inInstruction": "In the instruction: {text}",
   "search.messages": "Messages",
   "search.moreMessages": "More messages",
-  "search.moreHistory": "Show all {n} in History",
+  "search.moreHistory": "See {n} in History",
   "search.messagesFailed": "Couldn't search the messages.",
   "search.messagesNear": "Close matches",
   "search.fromWho": "from {name}",

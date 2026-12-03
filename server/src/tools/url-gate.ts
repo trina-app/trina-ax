@@ -1109,17 +1109,17 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   // 매번 매번 띄울꺼야???"): where ①d could open this address next time, the profile asking per site
   const offerProfileAll = !!(o.profile?.offerAll && o.profile.allowAll && !o.profile.allSites && person.choose && plain && why !== 'echo' && why !== 'echoWeb' && allSitesTurn())
   // The card is one sentence and the address, its choices buttons like every other server card (re-QA 12-03 #18: two
-  // long paragraphs over four choices, a radio list and a disabled button on a phone). What each "always" choice covers
-  // goes in the one line under the buttons (`note`), each in one sentence; "Allow all websites" keeps its risk sentence
-  // there (shared WEB_ALLOW_ALL_RISK: the sentence a person accepts by picking it)
-  // The line fits the card's note (AskUserRequest.note, NOTE_MAX characters): the risk sentence always, what the site
-  // allowance covers when it fits beside it (its button names the site either way)
+  // long paragraphs over four choices, a radio list and a disabled button on a phone). What "always allow this site"
+  // covers is the one line under the buttons (`note`, at most NOTE_MAX characters, else left out: its button names the
+  // site). The "Allow all websites" risk sentence (shared WEB_ALLOW_ALL_RISK, the sentence a person accepts by picking it)
+  // stays in the question itself, one short line: every app that can answer the card shows the question, the Chrome side
+  // panel too, which shows no note
   const risk = offerAll ? `${TEXT.all[L]} ${WEB_ALLOW_ALL_RISK[L]}` : offerProfileAll ? `${TEXT.profileAll[L].replace('{profile}', () => clipLabel(o.profile!.label))} ${WEB_ALLOW_ALL_RISK[L]}` : ''
+  if (risk) lines.push(risk)
   const siteLine = !offerSite ? '' : o.profile?.keepsSites
     ? TEXT.siteAlwaysProfile[L].replace(/\{(profile|site)\}/g, (_m, k: string) => (k === 'profile' ? clipLabel(o.profile!.label) : siteLabel(site!)))
     : TEXT.siteAlways[L].replace('{site}', () => siteLabel(site!))
-  const notes = [siteLine, risk].filter(Boolean)
-  if (notes.join(' ').length > NOTE_MAX && risk) notes.splice(0, notes.length, risk)
+  const notes = siteLine && siteLine.length <= NOTE_MAX ? [siteLine] : []
   const question = lines.join('\n\n')
   const options = [
     { label: TEXT.allow[L], value: 'allow' },
@@ -1134,7 +1134,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
       ...(marks.length ? { details: [{ label: TEXT.labelUrl[L], text: readable, marks }] } : {}),
       // three or four choices are buttons (tools.ts pick: four in one row); five keep the list
       ...(options.length === 3 || options.length === 4 ? { buttons: true as const } : {}),
-      ...(notes.length ? { note: notes.join(' ').slice(0, NOTE_MAX) } : {}),
+      ...(notes.length ? { note: notes[0]! } : {}),
     }
     : undefined
   const answer = offerSite || offerAll || offerProfileAll

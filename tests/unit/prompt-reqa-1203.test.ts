@@ -44,10 +44,10 @@ describe('#23: memories only when the request needs them', () => {
   })
 })
 
-describe('A-2: a fact nobody gave is looked up, or said in words; a blank only in a file made to be filled in', () => {
+describe('A-2: a fact nobody gave is looked up, or said in words; a blank only in a file', () => {
   test('the two lines agree', () => {
     // no bracket example ("[rate?]") left to copy: held-out plans had "[budget?]" in 4 of 6 answers before, 0 of 6 after
-    expect(NO_INVENT_RULE).toContain('nobody gave into a file or an answer: leave it out (a visible blank only in a file made to be filled in), go on, and say in plain words what is still open.')
+    expect(NO_INVENT_RULE).toContain("nobody gave into a file or an answer: leave it out (a visible blank only in a file, such as a missing price in a quote), go on, and say in plain words what is still open.")
     expect(NO_INVENT_RULE).not.toContain('[rate?]')
     expect(ACT_FIRST_RULE).toContain('is looked up when a tool can, else left open as "Never invent" says, never a question')
   })
@@ -68,6 +68,11 @@ describe('#58: something on a computer, asked from the web or a phone', () => {
     const s = section(phone)
     expect(s).toContain('Nothing here reaches a computer itself')
     expect(s).toContain("their computer's system (ask which if it matters)")
+  })
+  test('their desktop app open on another computer: that one by name, no download link', () => {
+    const s = deviceSection({ current: phone, others: [{ ...desk, name: 'MacBook Pro' } as DeviceFacts], changedFrom: null, appBrowser: false })
+    expect(s).toContain('(open now on "MacBook Pro")')
+    expect(s).not.toContain(APP_DOWNLOADS.page)
   })
   test('the desktop app: no such line', () => {
     expect(section(desk)).not.toContain('Nothing here reaches')

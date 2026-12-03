@@ -2271,15 +2271,15 @@ export class MockServer {
             note: CHAT_TEXT.cardAlwaysNoteSaveWider[L] }
         })()
         // the address card as server/src/tools/url-gate.ts raises it (re-QA 12-03 #18): one sentence and the address, the
-        // choices as buttons, what each "always" covers in the one line under them (the risk sentence with all sites)
+        // choices as buttons, the all-sites risk line in the question, what the site's "always" covers under them
         : /siteask/i.test(prompt)
         ? (() => {
           const en = user.locale === 'en'
           const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['열기', '이 사이트 항상 허용 (example.co.kr)', '모든 사이트 허용', '열지 않기'] }
           return { kind: 'ask_user' as const, origin: 'server' as const, requestId, allowText: false, multiple: false, buttons: true as const, row: true as const,
-            question: w.unseen.replace('{url}', siteUrl),
+            question: `${w.unseen.replace('{url}', siteUrl)}\n\n${w.all} ${WEB_ALLOW_ALL_RISK[en ? 'en' : 'ko']}`,
             options: ['allow', 'site', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
-            note: `${w.siteAlways.replace('{site}', 'example.co.kr')} ${w.all} ${WEB_ALLOW_ALL_RISK[en ? 'en' : 'ko']}` }
+            note: w.siteAlways.replace('{site}', 'example.co.kr') }
         })()
         : /markask/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,

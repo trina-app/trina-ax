@@ -1109,7 +1109,7 @@ export const LANGUAGE_RULE = 'Write everything you say to the user in that langu
 /** The person's own words on an answer's length or form win (re-QA 12-03 #20: "in one line" got three lines and four
  * plans; the audit 12-02 #20: "two lines" got eight). The rules that add to an answer (sources, assumptions, what is
  * still open) fit inside the shape asked for, not around it. */
-export const ANSWER_FORM_RULE = 'When the user asks for a length or a form ("in one line", "two sentences", "just the number", "a table", "no list"), that is the shape of your answer: keep to it even when there is more to say, and fit what the rules here add (a source, an assumption, what is still open) inside it or leave it out.'
+export const ANSWER_FORM_RULE = 'When the user asks for a length or a form ("in one line", "two sentences", "just the number", "a table", "no list"), that is the shape of your answer: keep to it even when there is more to say: a source, an assumption or what is still open fits inside it or is left out; a warning and what was or was not done stay, said briefly.'
 /** A sub-agent's report is not shown as it is, but the assistant passes parts of it on (QA 0.2.12 B6). */
 export const SUBAGENT_LANGUAGE_RULE = 'Write your report in that language too, unless your task names another: the assistant may pass parts of it on to the user.'
 
@@ -1576,9 +1576,9 @@ export const SOURCE_LINK_RULE = 'Name a team file or folder by a link labelled w
  * it from a private chat" where it can only draft (S-049). One line in every turn, guests too; the API engine's old
  * "state facts only when…" bullet (engine/api-agent.ts) is folded in here. */
 /* (re-QA 12-03 A-2: a lunch plan in the chat said "[price?]" (and its Korean "to be confirmed" blank), copying the "[rate?]" example this line
- * had: a blank belongs only in a file made to be filled in; elsewhere what is open is said in words, after looking it up
- * where a tool can (ACT_FIRST_RULE). Held-out plans: brackets in 4 of 6 answers before, 0 of 6 after.) */
-export const NO_INVENT_RULE = 'Never invent. Quote people word for word, and say who said, decided or promised what, only from messages or files you read; what you could not read you do not know, so never say nobody said or decided something beyond what you read. Never put a price, rate, percentage, date, name, statistic or source nobody gave into a file or an answer: leave it out (a visible blank only in a file made to be filled in), go on, and say in plain words what is still open. Label sample numbers as samples. Promise only what you can do; a message you wrote but did not send is a draft.'
+ * had: a blank belongs in a file (a quote keeps its row, TEAM_FACTS_FIRST_RULE); a chat answer says in words what is
+ * open, after looking it up where a tool can (ACT_FIRST_RULE). Held-out plans: brackets in 4 of 6 answers before.) */
+export const NO_INVENT_RULE = 'Never invent. Quote people word for word, and say who said, decided or promised what, only from messages or files you read; what you could not read you do not know, so never say nobody said or decided something beyond what you read. Never put a price, rate, percentage, date, name, statistic or source nobody gave into a file or an answer: leave it out (a visible blank only in a file, such as a missing price in a quote), go on, and say in plain words what is still open. Label sample numbers as samples. Promise only what you can do; a message you wrote but did not send is a draft.'
 /** Numbers from files (S-048: a wrong row total used as it was; S-041: an old personal quote's prices instead of the team
  * price list, no source named; TC-7245: a total left wrong after a change; TC-b3s-7 / S-102: the answer said the top 3
  * had 77.6% while the page it made computed 66.9% from its own data, and the page showed no date for its data). */

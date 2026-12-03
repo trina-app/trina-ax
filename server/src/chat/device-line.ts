@@ -79,7 +79,12 @@ export function deviceSection(d: DevicePrompt | null | undefined): string {
   }
   // the web app or a phone: nothing here reaches a computer itself (re-QA 12-03 #58: "check my disk space" from the web
   // got steps for Windows, Mac and Linux and no way to the app that can do it)
-  if (f.kind === 'web' || f.kind === 'phone') lines.push(`- Nothing here reaches ${onPhone(f) ? 'a computer' : 'this computer'} itself (its disk, settings, programs or files). The ${P} desktop app on a computer can do that there with the user's OK: when they ask for it, say so in one line${APP_DOWNLOADS.page ? ` with a link to ${APP_DOWNLOADS.page}` : ''}. If they want to do it themselves, give the steps for ${onPhone(f) || !f.os ? 'their computer\'s system (ask which if it matters)' : 'this computer\'s system only'}.`)
+  if (f.kind === 'web' || f.kind === 'phone') {
+    // their desktop app open on a computer now: that one by name, else the download page
+    const desk = d.others.find((o) => o.kind === 'desktop')
+    const where = desk ? ` (open now on "${deviceName(desk)}")` : APP_DOWNLOADS.page ? ` with a link to ${APP_DOWNLOADS.page}` : ''
+    lines.push(`- Nothing here reaches ${onPhone(f) ? 'a computer' : 'this computer'} itself (its disk, settings, programs or files). The ${P} desktop app on a computer can do that there with the user's OK: when they ask for it, say so in one line${where}. If they want to do it themselves, give the steps for ${onPhone(f) || !f.os ? 'their computer\'s system (ask which if it matters)' : 'this computer\'s system only'}.`)
+  }
   if (f.kind === 'desktop' && lacks(f, 'chromeLink')) lines.push(`- Linking a Chrome, Edge or Brave profile from this desktop app needs a newer app (${DESKTOP_ABILITIES.chromeLink} or later). In this one, the user links a profile from the browser itself: install the ${P} extension there and press Connect in it.`)
   lines.push('- Never guess why something on a device failed (not installed, another computer, an old version): say what the result said, or what this section says.')
   // held-out run 2026-12-01: the AI promised "restart the app and it updates" for a Windows app whose system had no newer

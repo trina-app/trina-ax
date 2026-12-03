@@ -5099,7 +5099,7 @@ export const id: Record<MessageKey, string> = {
   "search.inInstruction": "Di instruksi: {text}",
   "search.messages": "Pesan",
   "search.moreMessages": "Pesan lainnya",
-  "search.moreHistory": "Lihat semua {n} di Riwayat",
+  "search.moreHistory": "Lihat {n} di Riwayat",
   "search.messagesFailed": "Tidak bisa mencari pesan.",
   "search.messagesNear": "Hasil yang mirip",
   "search.fromWho": "dari {name}",

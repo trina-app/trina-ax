@@ -49,6 +49,9 @@ describe('a search of several alternatives shows no keyword list', () => {
     // one term, with or without wildcards, reads as before
     expect(stepLabel('grep', { pattern: '견적서' }, 'ko', none)).toBe('내용 검색 "견적서"')
     expect(stepLabel('grep', { pattern: 'Q[34] report' }, 'en', none)).toBe('Search "Q report"')
+    // a comma in one term is no list
+    expect(stepLabel('grep', { pattern: '1,000원', path: 'shared' }, 'ko', none)).toBe('내용 검색 "1,000원" · shared')
+    expect(stepLabel('grep', { pattern: 'Smith, John' }, 'en', none)).toBe('Search "Smith, John"')
   })
 
   test('glob: a list of names is the verb and the place; kinds of file still show', () => {

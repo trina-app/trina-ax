@@ -409,7 +409,7 @@ export function globLabel(verb: string, pattern: unknown, folder: unknown): stri
   // ("*{견적,단가}*": the names it looks for, a comma and a space between them)
   const what = exts ? (exts[1] ?? exts[2]!).split(',').filter(Boolean).slice(0, 3).map((e) => `.${e}`).join(', ')
     : classWords(last, /\[([^\]]*)\]()/g).replace(/[*?[\]{}]/g, ' ').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').trim()
-  const term = exts ? what : oneSearchTerm(what)
+  const term = exts ? what : oneSearchTerm(what, /\{[^}]*,[^}]*\}/.test(last))
   const quoted = term && !exts ? `"${clip(term, 40)}"` : term
   // the place last, as every other path line ("파일 찾기 \"단가표\" · 전사 공유"), so the screen says it in words
   // (stepPlace; QA TC-b4s: "· shared ·" and "· groups/마케팅 ·" in the middle of the line stayed raw)
@@ -447,7 +447,9 @@ export function searchPatternWords(pattern: unknown): string {
  * #24: 'Search "(주소, address, office, 사무실, 서울, 강남, …)"' in an English chat, the AI's own keyword list in two
  * languages). A list inside the words drops out and the rest stays ("A형 (원, 단가, 가격)" -> "A형"); a list alone says
  * nothing a person needs, so the step is its verb and place ("Search · Company-wide"), like Claude Code's own rows. */
-export function oneSearchTerm(words: string): string {
+export function oneSearchTerm(words: string, alternatives: boolean): string {
+  // only words that came from alternatives ("a|b", "{a,b}") are a list: "1,000원" or "Smith, John" is one term
+  if (!alternatives) return words
   const rest = words.replace(/\s*\([^()]*,[^()]*\)/g, ' ').replace(/\s+/g, ' ').trim()
   return rest.includes(',') ? '' : rest
 }
@@ -480,7 +482,7 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
   switch (tool) {
     case 'list': return `${verb} · ${clip(a.path || '/', 80)}`
     case 'glob': return globLabel(verb!, a.pattern, a.path)
-    case 'grep': { const q = oneSearchTerm(searchPatternWords(a.pattern)); return `${verb}${q ? ` "${clip(q, 60)}"` : ''}${a.path ? ` · ${clip(a.path, 50)}` : ''}` }
+    case 'grep': { const q = oneSearchTerm(searchPatternWords(a.pattern), /(^|[^\\])\|/.test(String(a.pattern ?? ''))); return `${verb}${q ? ` "${clip(q, 60)}"` : ''}${a.path ? ` · ${clip(a.path, 50)}` : ''}` }
     case 'read': {
       const k = mediaKind(String(a.file_path ?? ''))
       if (!k && /\.pptx$/i.test(String(a.file_path ?? '').trim()) && (a.pages !== undefined || a.as_images === true)) {

@@ -105,22 +105,20 @@ describe('the card', () => {
     expect(asked[0]!.options![2]!.label).toBe('Allow all websites')
     // re-QA 12-03 #18: a short card like the others: the question is one sentence and the address, the four choices are
     // buttons, and what each "always" covers is one sentence in the line under them, the risk sentence included
-    expect(asked[0]!.question).toBe("The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\nhttps://first.example/page")
+    // re-QA 12-03 #18: a short card like the others: the question is one sentence, the address and the one risk line
+    // (in the question, so every app that answers the card shows it, the Chrome side panel too), the four choices are
+    // buttons, and what "always allow this site" covers is the one line under them
+    expect(asked[0]!.question).toBe(`The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\nhttps://first.example/page\n\nAllow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
     expect(asked[0]!.extra?.buttons).toBe(true)
-    const note = asked[0]!.extra?.note ?? ''
-    expect(note).toContain('Always allow: other pages on first.example open without asking in all your chats.')
-    expect(note).toContain(`Allow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
-    // the note fits the card's 300 characters in every language (a longer one is refused by the frame's schema): the risk
-    // sentence always stays; the site's sentence only beside it when both fit
+    expect(asked[0]!.extra?.note).toBe('Always allow: other pages on first.example open without asking in all your chats. Remove it in Settings › Allowed for Trina.')
+    expect(asked[0]!.question).not.toMatch(/token/i)
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect([l, /토큰|문자열|token|トークン|令牌/i.test(GATE_TEXT.all[l])]).toEqual([l, false])
+    // in every language: the risk sentence in the question, the note within the card's 300 characters
     for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       const shown: Asked[] = []
       await gateUrl(db(), chat, `https://shop.example-company-online.co.kr/${l}`, { ...person('allow', shown), locale: l }, { turnId: `t-${l}`, userId: 'alice' })
-      const n = shown[0]!.extra?.note ?? ''
-      expect([l, n.length <= 300, n.includes(WEB_ALLOW_ALL_RISK[l])]).toEqual([l, true, true])
+      expect([l, (shown[0]!.extra?.note ?? '').length <= 300, shown[0]!.question.includes(WEB_ALLOW_ALL_RISK[l])]).toEqual([l, true, true])
     }
-    expect(note).not.toMatch(/token/i)
-    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect([l, /토큰|문자열|token|トークン|令牌/i.test(GATE_TEXT.all[l])]).toEqual([l, false])
-    expect(note).toContain(WEB_ALLOW_ALL_RISK.en)
     // the team key off, or the browser switch above it off: not offered
     for (const s of [{ webAllowAll: false }, { browserAllowAll: false }]) {
       updateTeamSettings(db(), { browserAllowAll: true, webAllowAll: true, ...s })
@@ -140,7 +138,7 @@ describe('the card', () => {
     const asked: Asked[] = []
     let told = 0
     expect(await gate(chat, 'https://third.example/a', person(ALL_SITES_ANSWER, asked, { changed: () => told++ }), { turn: 'pick' })).toBe('confirmed')
-    expect(asked[0]!.extra?.note).toContain(WEB_ALLOW_ALL_RISK.en)
+    expect(asked[0]!.question).toContain(WEB_ALLOW_ALL_RISK.en)
     expect(webAllowAll(db(), 'alice')).toBe(true)
     expect(told).toBe(1)
     expect(db().query('SELECT allow_all, warning, via, turn_id FROM user_web_access WHERE user_id = ?').get('alice')).toEqual({ allow_all: 1, warning: WEB_ALLOW_ALL_WARNING_VERSION, via: 'card', turn_id: 'pick' })
@@ -343,7 +341,7 @@ describe('only the person turns it on', () => {
     const r3 = await send(fake({ tool: 'web_fetch', args: { url: 'https://real-card.example/a' } }, { tool: 'web_fetch', args: { url: 'https://after-card.example/b' } }, { say: 'done' }))
     const real = await alice.next('turn.request', (f) => f.data.turnId === r3.turnId, 20_000)
     expect(req(real).options!.map((o) => o.value)).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
-    expect((real.data.request as { note?: string }).note).toContain(WEB_ALLOW_ALL_RISK.en)
+    expect(req(real).question).toContain(WEB_ALLOW_ALL_RISK.en)
     expect((real.data.request as { buttons?: boolean; row?: boolean })).toMatchObject({ buttons: true, row: true })
     await h.api('alice').call(API.answerTurn, { params: { id: r3.turnId }, body: { kind: 'ask_user', requestId: real.data.request.requestId, answer: ALL_SITES_ANSWER } })
     await alice.next('message.done', (f) => f.data.messageId === r3.assistantMessage.id, 30_000)
