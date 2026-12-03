@@ -59,9 +59,10 @@ export function proofMatches(got: unknown, want: string): boolean {
 }
 export const auth2Line = (nonce: string) => `${JSON.stringify({ type: 'auth2', nonce })}\n`
 
-/** the helper process is still there (a pid nobody runs any more: its endpoint is left over) */
+/** the helper process is still there (a pid nobody runs any more: its endpoint is left over). Only a certain "no such
+ * process" counts as gone: any other answer keeps the entry. */
 export function pidAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException)?.code === 'EPERM' }
+  try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException)?.code !== 'ESRCH' }
 }
 
 /** what a run-folder entry says about its helper (pure: tests) */
