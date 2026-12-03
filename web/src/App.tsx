@@ -226,7 +226,12 @@ const restoreUploadsOf = (s: ReturnType<typeof useSession.getState>) => {
 restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
 // recovery codes on screen belong to the sign-in that made them: a sign-out takes them off (never shown to the next)
-useSession.subscribe((s) => { if (s.status.kind === 'signed-out' && useShownRecoveryCodes.getState().codes) useShownRecoveryCodes.getState().clear() })
+// (and another person's sign-in over this one: they belong to the person who made them)
+useSession.subscribe((s) => {
+  const shown = useShownRecoveryCodes.getState()
+  if (!shown.codes || s.status.kind === 'loading') return
+  if (s.status.kind !== 'signed-in' || s.status.me.user.id !== shown.userId) shown.clear()
+})
 
 /** An owner's or admin's sign-in that has not entered its second factor yet (server/src/auth/mfa.ts): the app shows
  * only the code step until it has. */

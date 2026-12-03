@@ -328,6 +328,7 @@ describe('errorText', () => {
     expect(fieldHint('Too small: expected string to have >=1 characters', 'en')).toBe("This can't be empty.")
     expect(fieldHint('Too big: expected number to be <=1440', 'ko')).toBe('1440 이하로 입력해 주세요.')
     expect(fieldHint('Too small: expected number to be >=5', 'en')).toBe('Use 5 or more.')
+    expect(fieldHint('Too small: expected number to be >0', 'en')).toBe('Use more than 0.')
     expect(fieldHint('Too big: expected array to have <=50 items', 'en')).toBe('At most 50 at a time.')
     expect(fieldHint('Too small: expected array to have >=1 items', 'en')).toBe('Choose at least one.')
     expect(fieldHint('Invalid email address', 'ko')).toBe('이메일 주소 형식이 아니에요.')

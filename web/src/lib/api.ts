@@ -187,7 +187,8 @@ export function fieldHint(detail: string, locale: Locale = currentLocale()): str
     // an exclusive bound (">5") reads as the next whole number for lengths and counts
     const n = Number(raw) + (kind !== 'number' && op === '>' ? 1 : kind !== 'number' && op === '<' ? -1 : 0)
     if (kind === 'string') return way === 'small' ? (n <= 1 ? t('error.field.empty') : t('error.field.tooShort', { n })) : t('error.field.tooLong', { n })
-    if (kind === 'number') return t(way === 'small' ? 'error.field.tooSmall' : 'error.field.tooBig', { n: raw! })
+    // a strict bound (">0") reads "more than 0", never "0 or more"
+    if (kind === 'number') return t(op!.length === 1 ? (way === 'small' ? 'error.field.moreThan' : 'error.field.lessThan') : (way === 'small' ? 'error.field.tooSmall' : 'error.field.tooBig'), { n: raw! })
     return way === 'small' ? (n <= 1 ? t('error.field.pickOne') : t('error.field.tooFew', { n })) : t('error.field.tooMany', { n })
   }
   if (/^Invalid email address$/i.test(detail.trim())) return t('error.field.email')

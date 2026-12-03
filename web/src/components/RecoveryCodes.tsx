@@ -20,12 +20,13 @@ type Kept = 'copied' | 'downloaded' | null
  * kept in that screen's own state were gone with it, with "Page not found" at /mfa (re-QA 12-03 NEW-C-2). They stay
  * here, in this tab's memory only, until "I saved them"; `next` is where the person was heading.
  */
-export const useShownRecoveryCodes = create<{ codes: string[] | null; next: string | null; show: (codes: string[], next: string | null) => void; clear: () => void; reset: () => void }>((set) => ({
+export const useShownRecoveryCodes = create<{ codes: string[] | null; next: string | null; userId: string | null; show: (codes: string[], next: string | null, userId: string) => void; clear: () => void; reset: () => void }>((set) => ({
   codes: null,
   next: null,
-  show: (codes, next) => set({ codes, next }),
-  clear: () => set({ codes: null, next: null }),
-  reset: () => set({ codes: null, next: null }),
+  userId: null,
+  show: (codes, next, userId) => set({ codes, next, userId }),
+  clear: () => set({ codes: null, next: null, userId: null }),
+  reset: () => set({ codes: null, next: null, userId: null }),
 }))
 
 /** While codes not copied or downloaded are on screen, closing or reloading the tab asks first (they are not shown

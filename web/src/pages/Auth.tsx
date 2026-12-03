@@ -1659,7 +1659,7 @@ export function MfaGate() {
         onDone={async (codes) => {
           // the codes first, above the routes: this sign-in is verified now, so the next read of the account ends the
           // code step (App.tsx)
-          if (codes) return useShownRecoveryCodes.getState().show(codes, next)
+          if (codes && me) return useShownRecoveryCodes.getState().show(codes, next, me.user.id)
           await load()
           navigate(next ?? signedInHome(), { replace: true })
         }}
