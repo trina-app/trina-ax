@@ -824,6 +824,11 @@ function addressArg(v: unknown, depth: number): boolean {
 const hasText = (v: unknown, depth: number): boolean =>
   typeof v === 'string' ? v.trim() !== '' : !!v && typeof v === 'object' && (depth > MAX_DEPTH || Object.values(v).some((x) => hasText(x, depth + 1)))
 
+/** the most a card's note holds (shared/src/api/ws.ts AskUserRequest.note) */
+const NOTE_MAX = 300
+/** a browser profile's name inside the note, cut so the note's sentences fit */
+const clipLabel = (label: string) => (label.length > 40 ? `${label.slice(0, 39)}…` : label)
+
 export const TEXT = {
   unseen: {
     ko: "AI가 이 대화에 없던 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
@@ -899,12 +904,12 @@ export const TEXT = {
   },
   /** the line of "이 사이트 항상 허용": for good, every chat (Rule A, B3) */
   siteAlways: {
-    ko: "사이트를 항상 허용하면 앞으로 모든 대화에서 {site}의 다른 주소도 묻지 않고 열어요. 알아보기 어려운 긴 글자가 있는 주소는 계속 물어봐요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.",
-    en: "If you always allow the site, other addresses on {site} open without asking in all your chats from now on. Addresses with long hard-to-read strings still ask. Remove it in Settings › Allowed for Trina.",
-    id: "Jika situs selalu diizinkan, alamat lain di {site} dibuka tanpa bertanya di semua obrolan Anda mulai sekarang. Alamat dengan teks panjang yang sulit dibaca tetap ditanyakan. Hapus di Pengaturan › Diizinkan untuk Trina.",
-    ja: "サイトを常に許可すると、今後はすべての会話で{site}の他のアドレスも確認なしで開きます。読み取りにくい長い文字列があるアドレスは引き続き確認します。設定 › トリナに許可したこと で削除できます。",
-    es: "Si permite siempre el sitio, otras direcciones de {site} se abren sin preguntar en todos sus chats a partir de ahora. Las direcciones con cadenas largas difíciles de leer siguen preguntando. Puede quitarlo en Configuración › Permisos para Trina.",
-    zh: "如果始终允许此网站，今后在你所有的对话中，{site} 上的其他地址都会不经询问直接打开。带有难以看懂的长字符串的地址仍会询问。可以在设置 › 允许Trina做的事中删除。",
+    ko: "항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.",
+    en: "Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.",
+    id: "Selalu izinkan: halaman lain di {site} dibuka tanpa bertanya di semua obrolan Anda. Hapus di Pengaturan › Diizinkan untuk Trina.",
+    ja: "常に許可すると、すべての会話で{site}の他のページも確認なしで開きます。設定 › トリナに許可したこと で削除できます。",
+    es: "Permitir siempre: otras páginas de {site} se abren sin preguntar en todos sus chats. Puede quitarlo en Configuración › Permisos para Trina.",
+    zh: "始终允许后，你所有的对话中 {site} 的其他页面都会不经询问直接打开。可以在设置 › 允许Trina做的事中删除。",
   },
   /** a call in the person's own Chrome: which of their browser profiles the address opens in */
   inProfile: {
@@ -917,34 +922,27 @@ export const TEXT = {
   },
   /** "이 사이트 항상 허용" for a call in a browser profile: kept for that profile too (chat/tools.ts addLinkSite) */
   siteAlwaysProfile: {
-    ko: "사이트를 항상 허용하면 브라우저 프로필 '{profile}'에 저장돼요. 앞으로 모든 대화에서 그 프로필은 {site}의 다른 주소도 묻지 않고 열어요(AI가 웹을 읽을 때도 마찬가지예요). 알아보기 어려운 긴 글자가 있는 주소는 계속 물어봐요. 설정 › 브라우저와 설정 › 트리나에게 허용한 것에서 지울 수 있어요.",
-    en: "If you always allow the site, it's saved for your browser profile '{profile}': other addresses on {site} open there without asking in all your chats from now on (and when the AI reads the web for you). Addresses with long hard-to-read strings still ask. Remove it in Settings › Browser and Settings › Allowed for Trina.",
-    id: "Jika situs selalu diizinkan, situs itu disimpan untuk profil browser Anda '{profile}': alamat lain di {site} dibuka di sana tanpa bertanya di semua obrolan Anda mulai sekarang (juga saat AI membaca web untuk Anda). Alamat dengan teks panjang yang sulit dibaca tetap ditanyakan. Hapus di Pengaturan › Browser dan Pengaturan › Diizinkan untuk Trina.",
-    ja: "サイトを常に許可すると、ブラウザープロフィール「{profile}」に保存されます。今後はすべての会話で、そのプロフィールでは{site}の他のアドレスも確認なしで開きます（AIがWebを読むときも同じです）。読み取りにくい長い文字列があるアドレスは引き続き確認します。設定 › ブラウザー と 設定 › トリナに許可したこと で削除できます。",
-    es: "Si permite siempre el sitio, se guarda para su perfil de navegador «{profile}»: a partir de ahora, otras direcciones de {site} se abren allí sin preguntar en todos sus chats (y cuando la IA lee la web por usted). Las direcciones con cadenas largas difíciles de leer siguen preguntando. Puede quitarlo en Configuración › Navegador y Configuración › Permisos para Trina.",
-    zh: "如果始终允许此网站，它会保存到你的浏览器配置文件“{profile}”：今后在你所有的对话中，该配置文件里 {site} 上的其他地址都会不经询问直接打开（AI 为你读取网页时也一样）。带有难以看懂的长字符串的地址仍会询问。可以在设置 › 浏览器和设置 › 允许Trina做的事中删除。",
+    ko: "항상 허용하면 브라우저 프로필 '{profile}'에 저장돼서, 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 브라우저에서 지울 수 있어요.",
+    en: "Always allow saves it for your browser profile '{profile}': other pages on {site} open there without asking in all your chats. Remove it in Settings › Browser.",
+    id: "Selalu izinkan menyimpannya untuk profil browser Anda '{profile}': halaman lain di {site} dibuka di sana tanpa bertanya di semua obrolan Anda. Hapus di Pengaturan › Browser.",
+    ja: "常に許可するとブラウザープロフィール「{profile}」に保存され、すべての会話で{site}の他のページも確認なしで開きます。設定 › ブラウザー で削除できます。",
+    es: "Permitir siempre lo guarda en su perfil de navegador «{profile}»: otras páginas de {site} se abren allí sin preguntar en todos sus chats. Puede quitarlo en Configuración › Navegador.",
+    zh: "始终允许会保存到你的浏览器配置文件“{profile}”：你所有的对话中 {site} 的其他页面都会在那里不经询问直接打开。可以在设置 › 浏览器中删除。",
   },
-  /** the line of the fourth answer; the risk sentence (shared WEB_ALLOW_ALL_RISK) follows it */
+  /** the start of the line about the fourth answer, under the buttons; the risk sentence (shared WEB_ALLOW_ALL_RISK)
+   * follows it */
   all: {
-    en: 'If you allow all websites, the AI opens public websites without asking when you ask it, in your chats and conversations, until you turn it off in Settings. Addresses with long hard-to-read strings still ask, but that only catches what is easy to spot.',
-    ko: '모든 사이트를 허용하면 설정에서 끌 때까지, 내가 물을 때는 내 채팅과 대화에서 AI가 공개 웹사이트를 묻지 않고 열어요. 알아보기 어려운 긴 글자가 있는 주소는 계속 묻지만, 눈에 띄는 것만 걸러요.',
-    id: 'Jika semua situs web diizinkan, AI membuka situs web publik tanpa bertanya saat Anda memintanya, di chat Anda dan di percakapan, sampai Anda mematikannya di Pengaturan. Alamat dengan teks panjang yang sulit dibaca tetap ditanyakan, tetapi itu hanya menangkap yang mudah terlihat.',
-    ja: 'すべてのサイトを許可すると、設定でオフにするまで、あなたが頼んだときはチャットでもトークでもAIが公開Webサイトを確認なしで開きます。読み取りにくい長い文字列があるアドレスは引き続き確認しますが、見つけられるのは目立つものだけです。',
-    es: 'Si permite todos los sitios web, la IA abre sitios públicos sin preguntar cuando usted se lo pide, en sus chats y conversaciones, hasta que lo desactive en Configuración. Las direcciones con cadenas largas difíciles de leer siguen preguntando, pero eso solo detecta lo que salta a la vista.',
-    zh: '如果允许所有网站，你让 AI 打开公共网站时，它会不经询问直接打开，在你的对话和聊天中都是如此，直到你在设置中关闭。带有难以看懂的长字符串的地址仍会询问，但这只能拦住容易发现的情况。',
+    en: 'Allow all websites:', ko: '모든 사이트 허용:', id: 'Izinkan semua situs web:',
+    ja: 'すべてのサイトを許可：', es: 'Permitir todos los sitios web:', zh: '允许所有网站：',
   },
   allowAll: {
-    en: 'Allow all websites (turn off in Settings)', ko: '모든 사이트 허용 (설정에서 끌 수 있어요)', id: 'Izinkan semua situs web (matikan di Pengaturan)',
-    ja: 'すべてのサイトを許可（設定でオフにできます）', es: 'Permitir todos los sitios web (desactívelo en Configuración)', zh: '允许所有网站（可在设置中关闭）',
+    en: 'Allow all websites', ko: '모든 사이트 허용', id: 'Izinkan semua situs web',
+    ja: 'すべてのサイトを許可', es: 'Permitir todos los sitios web', zh: '允许所有网站',
   },
-  /** the line of "이 프로필에서 모든 사이트 허용" on the card of a call in a browser profile; the risk sentence follows */
+  /** the start of the line about "이 프로필에서 모든 사이트 허용" (a call in a browser profile); the risk sentence follows */
   profileAll: {
-    en: "If you allow all sites in this profile, the AI stops asking about sites in your browser profile '{profile}', in all your chats and scheduled tasks, until you change it in Settings › Browser. Banking and payment sites still ask, and your team's own pages and this computer stay off limits.",
-    ko: "이 프로필에서 모든 사이트를 허용하면, 설정 › 브라우저에서 바꿀 때까지 브라우저 프로필 '{profile}'에서는 모든 대화와 예약 작업에서 사이트마다 묻지 않아요. 은행·결제 사이트는 계속 묻고, 팀 페이지와 이 컴퓨터 주소는 계속 열지 않아요.",
-    id: "Jika semua situs diizinkan di profil ini, AI tidak lagi bertanya soal situs di profil browser Anda '{profile}', di semua obrolan dan tugas terjadwal, sampai Anda mengubahnya di Pengaturan › Browser. Situs bank dan pembayaran tetap ditanyakan, dan halaman tim Anda sendiri dan komputer ini tetap tidak dibuka.",
-    ja: "このプロフィールですべてのサイトを許可すると、設定 › ブラウザー で変えるまで、ブラウザープロフィール「{profile}」ではすべての会話と予約タスクでサイトごとに確認しません。銀行・決済サイトは引き続き確認し、チーム自身のページとこのコンピューターのアドレスは引き続き開きません。",
-    es: "Si permite todos los sitios en este perfil, la IA deja de preguntar por los sitios en su perfil de navegador «{profile}», en todos sus chats y tareas programadas, hasta que lo cambie en Configuración › Navegador. Los sitios de bancos y pagos siguen preguntando, y las páginas de su propio equipo y de este ordenador siguen sin abrirse.",
-    zh: "如果在此配置文件中允许所有网站，在你于设置 › 浏览器中更改之前，AI 在你的浏览器配置文件“{profile}”中、在所有对话和定时任务里都不再逐个询问网站。银行和支付网站仍会询问，团队自己的页面和本机地址仍不会打开。",
+    en: "All sites in profile '{profile}':", ko: "프로필 '{profile}'의 모든 사이트 허용:", id: "Semua situs di profil '{profile}':",
+    ja: "プロフィール「{profile}」のすべてのサイト：", es: "Todos los sitios del perfil «{profile}»:", zh: "配置文件“{profile}”中的所有网站：",
   },
   allowProfileAll: {
     en: 'Allow all sites in this profile', ko: '이 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di profil ini',
@@ -1101,31 +1099,46 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   // For good in every chat (Rule A, B3), a shared chat with a guest too; not offered where it cannot be kept (the team's
   // switch off, a Slack question, a draft): there is no site for this chat only (docs/decisions/20261123-one-always-allow.md)
   const offerSite = !!(site && person.choose && why !== 'echo' && why !== 'echoWeb' && !noEgress && !marks.length && !userinfo && siteScope(db, chatId, o.userId)) && sitesForGood(db, person)
-  if (offerSite) lines.push(o.profile?.keepsSites
-    ? TEXT.siteAlwaysProfile[L].replace(/\{(profile|site)\}/g, (_m, k: string) => (k === 'profile' ? o.profile!.label : siteLabel(site!)))
-    : TEXT.siteAlways[L].replace('{site}', () => siteLabel(site!)))
   // "Allow all websites (turn off in Settings)": on the first card already (the owner's call, 2026-11-11, as Claude's own
   // apps offer "always allow" at once), only where ①d could open this very address next time (a plain address, not an
   // echo, in a turn ①d applies to), while the team allows it and the person's switch is off. Picking it opens this
   // address and turns the switch on (read with the team's policy in one transaction)
   // (never on a card for the person's own Chrome: "all websites" is not sent to a browser profile, whose sites are its own)
   const offerAll = !!(!o.profile && person.choose && plain && why !== 'echo' && why !== 'echoWeb' && allSitesTurn() && teamAllowsWebAll(db) && !webAllowAll(db, o.userId))
-  if (offerAll) lines.push(`${TEXT.all[L]} ${WEB_ALLOW_ALL_RISK[L]}`)
   // ...and its own "이 프로필에서 모든 사이트 허용" on a card for a call in a profile (the owner, 2026-11-29: "이걸 진짜
   // 매번 매번 띄울꺼야???"): where ①d could open this address next time, the profile asking per site
   const offerProfileAll = !!(o.profile?.offerAll && o.profile.allowAll && !o.profile.allSites && person.choose && plain && why !== 'echo' && why !== 'echoWeb' && allSitesTurn())
-  if (offerProfileAll) lines.push(`${TEXT.profileAll[L].replace('{profile}', () => o.profile!.label)} ${WEB_ALLOW_ALL_RISK[L]}`)
-  const extra: ConfirmExtra | undefined = marks.length ? { details: [{ label: TEXT.labelUrl[L], text: readable, marks }] } : undefined
+  // The card is one sentence and the address, its choices buttons like every other server card (re-QA 12-03 #18: two
+  // long paragraphs over four choices, a radio list and a disabled button on a phone). What each "always" choice covers
+  // goes in the one line under the buttons (`note`), each in one sentence; "Allow all websites" keeps its risk sentence
+  // there (shared WEB_ALLOW_ALL_RISK: the sentence a person accepts by picking it)
+  // The line fits the card's note (AskUserRequest.note, NOTE_MAX characters): the risk sentence always, what the site
+  // allowance covers when it fits beside it (its button names the site either way)
+  const risk = offerAll ? `${TEXT.all[L]} ${WEB_ALLOW_ALL_RISK[L]}` : offerProfileAll ? `${TEXT.profileAll[L].replace('{profile}', () => clipLabel(o.profile!.label))} ${WEB_ALLOW_ALL_RISK[L]}` : ''
+  const siteLine = !offerSite ? '' : o.profile?.keepsSites
+    ? TEXT.siteAlwaysProfile[L].replace(/\{(profile|site)\}/g, (_m, k: string) => (k === 'profile' ? clipLabel(o.profile!.label) : siteLabel(site!)))
+    : TEXT.siteAlways[L].replace('{site}', () => siteLabel(site!))
+  const notes = [siteLine, risk].filter(Boolean)
+  if (notes.join(' ').length > NOTE_MAX && risk) notes.splice(0, notes.length, risk)
   const question = lines.join('\n\n')
+  const options = [
+    { label: TEXT.allow[L], value: 'allow' },
+    ...(offerSite ? [{ label: TEXT.allowSiteAlways[L].replace('{site}', () => siteLabel(site!)), value: 'site' }] : []),
+    ...(offerAll ? [{ label: TEXT.allowAll[L], value: ALL_SITES_ANSWER }] : []),
+    ...(offerProfileAll ? [{ label: TEXT.allowProfileAll[L], value: PROFILE_ALL_ANSWER }] : []),
+    ...(offerProfileAll && o.profile!.allowAllProfiles ? [{ label: TEXT.allowProfilesAll[L], value: PROFILES_ALL_ANSWER }] : []),
+    { label: TEXT.deny[L], value: 'deny' },
+  ]
+  const extra: ConfirmExtra | undefined = marks.length || notes.length
+    ? {
+      ...(marks.length ? { details: [{ label: TEXT.labelUrl[L], text: readable, marks }] } : {}),
+      // three or four choices are buttons (tools.ts pick: four in one row); five keep the list
+      ...(options.length === 3 || options.length === 4 ? { buttons: true as const } : {}),
+      ...(notes.length ? { note: notes.join(' ').slice(0, NOTE_MAX) } : {}),
+    }
+    : undefined
   const answer = offerSite || offerAll || offerProfileAll
-    ? await person.choose!(question, [
-      { label: TEXT.allow[L], value: 'allow' },
-      ...(offerSite ? [{ label: TEXT.allowSiteAlways[L].replace('{site}', () => siteLabel(site!)), value: 'site' }] : []),
-      ...(offerAll ? [{ label: TEXT.allowAll[L], value: ALL_SITES_ANSWER }] : []),
-      ...(offerProfileAll ? [{ label: TEXT.allowProfileAll[L], value: PROFILE_ALL_ANSWER }] : []),
-      ...(offerProfileAll && o.profile!.allowAllProfiles ? [{ label: TEXT.allowProfilesAll[L], value: PROFILES_ALL_ANSWER }] : []),
-      { label: TEXT.deny[L], value: 'deny' },
-    ], extra)
+    ? await person.choose!(question, options, extra)
     : (await person.confirm(question, TEXT.allow[L], TEXT.deny[L], extra)) ? 'allow' : null
   if (answer !== 'allow' && answer !== 'site' && answer !== ALL_SITES_ANSWER && !((answer === PROFILE_ALL_ANSWER || answer === PROFILES_ALL_ANSWER) && offerProfileAll)) {
     throw new ToolError('the user did not allow opening this address. Do not try other addresses to get around this; tell the user what you could not do')

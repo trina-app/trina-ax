@@ -102,7 +102,7 @@ import { serveWeb } from '../../../server/src/routes/web-static'
 import { SITE_ICON_TEXT, TEXT as TEAM_ICON_TEXT } from '../../../server/src/admin/team-icon'
 import { msg as serverMsg } from '../../../server/src/auth/messages'
 import { folderKeep, isParkedRow, isTeamDefaultFolder } from '../../../server/src/admin/folder-keep'
-import { checkTeamIcon, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
+import { checkTeamIcon, CHAT_FILES_FOLDER, FROM_COMPUTER_DIR, offersFolderShare, stepLabel, stepText, TEAM_ICON_MAX_BYTES, WEB_ALLOW_ALL_RISK, WEB_ALLOW_ALL_WARNING_VERSION, type TeamIconFile } from '@mycel/shared'
 import { MSG as FILE_MSG } from '../../../server/src/team-files/errors'
 import { TEXT as CHAT_TEXT, tr as chatTr } from '../../../server/src/chat/i18n'
 import { say as connectionSay } from '../../../server/src/integrations/connections/text'
@@ -110,7 +110,15 @@ import { say as connectionSay } from '../../../server/src/integrations/connectio
 // server's file and connection code into the browser TypeScript program)
 const URL_TEXT = {
   unseen: { ko: 'AI가 이 대화에 없던 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}' },
-  siteAlways: { ko: '사이트를 항상 허용하면 앞으로 모든 대화에서 {site}의 다른 주소도 묻지 않고 열어요. 알아보기 어려운 긴 글자가 있는 주소는 계속 물어봐요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
+  siteAlways: { ko: '항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
+  all: { ko: '모든 사이트 허용:' },
+  /** the same card in English (a person whose app is in English) */
+  en: {
+    unseen: "The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\n{url}",
+    siteAlways: 'Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.',
+    all: 'Allow all websites:',
+    options: ['Open', 'Always allow this site (example.co.kr)', 'Allow all websites', 'Don’t open'],
+  },
   opaque: { ko: '주소에 알아보기 어려운 긴 글자가 있어요(강조 표시). 내 정보가 숨어 있을 수 있으니 확인해 주세요.' },
 }
 import { Sealer } from '../../../server/src/credentials/seal'
@@ -2262,10 +2270,17 @@ export class MockServer {
             options: [{ label: CHAT_TEXT.widenSave[L], value: 'save' }, { label: CHAT_TEXT.cardAlways[L], value: '__always' }, { label: CHAT_TEXT.widenDont[L], value: 'skip' }],
             note: CHAT_TEXT.cardAlwaysNoteSaveWider[L] }
         })()
+        // the address card as server/src/tools/url-gate.ts raises it (re-QA 12-03 #18): one sentence and the address, the
+        // choices as buttons, what each "always" covers in the one line under them (the risk sentence with all sites)
         : /siteask/i.test(prompt)
-        ? { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
-          question: `${URL_TEXT.unseen.ko.replace('{url}', siteUrl)}\n\n${URL_TEXT.siteAlways.ko.replace('{site}', 'example.co.kr')}`,
-          options: [{ label: '열기', value: 'allow' }, { label: '이 사이트 항상 허용 (example.co.kr)', value: 'site' }, { label: '열지 않기', value: 'deny' }] }
+        ? (() => {
+          const en = user.locale === 'en'
+          const w = en ? URL_TEXT.en : { unseen: URL_TEXT.unseen.ko, siteAlways: URL_TEXT.siteAlways.ko, all: URL_TEXT.all.ko, options: ['열기', '이 사이트 항상 허용 (example.co.kr)', '모든 사이트 허용', '열지 않기'] }
+          return { kind: 'ask_user' as const, origin: 'server' as const, requestId, allowText: false, multiple: false, buttons: true as const, row: true as const,
+            question: w.unseen.replace('{url}', siteUrl),
+            options: ['allow', 'site', 'all_sites', 'deny'].map((value, i) => ({ label: w.options[i]!, value })),
+            note: `${w.siteAlways.replace('{site}', 'example.co.kr')} ${w.all} ${WEB_ALLOW_ALL_RISK[en ? 'en' : 'ko']}` }
+        })()
         : /markask/i.test(prompt)
         ? { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
           question: `${URL_TEXT.unseen.ko.replace('{url}', markUrl)}\n\n${URL_TEXT.opaque.ko}`,

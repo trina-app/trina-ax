@@ -1935,7 +1935,7 @@ function bTools(exec: TurnExec): Tool[] {
         }
         // the step shows and keeps a picked option's label, never text the person typed (a password, a code: chat/ask-record.ts);
         // the AI gets the real answer as this call's result
-        exec.patchToolStep('ask_user', () => ({ detail: askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L).slice(0, 4000) }))
+        exec.patchToolStep('ask_user', () => ({ detail: askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L, request.kind === 'ask_user' ? request.questions : undefined).slice(0, 4000) }))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },
     },

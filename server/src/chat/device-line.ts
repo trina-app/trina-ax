@@ -4,7 +4,7 @@
 // drove the Mac's Chrome from Windows without saying so, and guessed "not installed" for a program the app's own browser
 // can never reach (2026-12-01). Facts only, from realtime/hub.ts (display facts: shared/src/device.ts).
 import type { Database } from 'bun:sqlite'
-import { PRODUCT } from '@mycel/shared'
+import { APP_DOWNLOADS, PRODUCT } from '@mycel/shared'
 import { deviceKey, deviceName, describeDevice, lacks, onPhone, sameDevice, DESKTOP_ABILITIES, type DeviceFacts } from '@mycel/shared/device'
 
 export interface DevicePrompt {
@@ -77,6 +77,9 @@ export function deviceSection(d: DevicePrompt | null | undefined): string {
     // (QA 0.32.1: tell the person plainly that updating the app is what lets it type passwords, in everyday words)
     if (lacks(f, 'passwords')) lines.push(`- This desktop app (${f.appVersion}) is older than ${DESKTOP_ABILITIES.passwords}: its own browser refuses to type into password fields. If a step needs a password or code, tell the user plainly, in everyday words and without version numbers or technical terms, that this desktop app needs an update before you can type passwords for them, and that it updates itself when it restarts once a newer version is out for this computer (never promise that one is out now). Meanwhile you can do the step in Chrome or Edge with the extension on this computer, or they can type it themselves in that browser.`)
   }
+  // the web app or a phone: nothing here reaches a computer itself (re-QA 12-03 #58: "check my disk space" from the web
+  // got steps for Windows, Mac and Linux and no way to the app that can do it)
+  if (f.kind === 'web' || f.kind === 'phone') lines.push(`- Nothing here reaches ${onPhone(f) ? 'a computer' : 'this computer'} itself (its disk, settings, programs or files). The ${P} desktop app on a computer can do that there with the user's OK: when they ask for it, say so in one line${APP_DOWNLOADS.page ? ` with a link to ${APP_DOWNLOADS.page}` : ''}. If they want to do it themselves, give the steps for ${onPhone(f) || !f.os ? 'their computer\'s system (ask which if it matters)' : 'this computer\'s system only'}.`)
   if (f.kind === 'desktop' && lacks(f, 'chromeLink')) lines.push(`- Linking a Chrome, Edge or Brave profile from this desktop app needs a newer app (${DESKTOP_ABILITIES.chromeLink} or later). In this one, the user links a profile from the browser itself: install the ${P} extension there and press Connect in it.`)
   lines.push('- Never guess why something on a device failed (not installed, another computer, an old version): say what the result said, or what this section says.')
   // held-out run 2026-12-01: the AI promised "restart the app and it updates" for a Windows app whose system had no newer

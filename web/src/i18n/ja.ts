@@ -5055,6 +5055,7 @@ export const ja: Record<MessageKey, string> = {
   "search.inInstruction": "指示内: {text}",
   "search.messages": "メッセージ",
   "search.moreMessages": "メッセージをもっと見る",
+  "search.moreHistory": "履歴で{n}件すべて表示",
   "search.messagesFailed": "メッセージを検索できませんでした。",
   "search.messagesNear": "近い候補",
   "search.fromWho": "送信者 {name}",

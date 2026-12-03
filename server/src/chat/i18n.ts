@@ -39,6 +39,8 @@ export const TEXT = {
   attachmentsTeamUnavailable: t('추가한 팀 파일 중 더 이상 열 수 없는 파일이 있어요. 그 파일을 빼고 보내려면 다시 보내기를 눌러 주세요.', 'A team file you added is no longer available to you. Send again to send the message without it.', 'Ada berkas tim yang Anda tambahkan yang tidak lagi tersedia untuk Anda. Kirim ulang untuk mengirim pesan tanpa berkas itu.', "追加したチームのファイルが利用できなくなりました。再送信すると、そのファイルなしで送信します。", "Un archivo del equipo que añadió ya no está disponible. Vuelva a enviar para mandar el mensaje sin él.", "你添加的一个团队文件已无法使用。再次发送即可不带这个文件发送消息。"),
   attachmentsUnavailable: t('첨부 파일을 찾을 수 없어요. 다시 올려 주세요.', 'The attachments could not be found. Please upload them again.', 'Lampiran tidak ditemukan. Unggah ulang.', "添付ファイルが見つかりませんでした。再度アップロードしてください。", "No se encontraron los archivos adjuntos. Vuelva a subirlos.", "找不到附件。请重新上传。"),
   /** the user message of a skipped question (Skip on the AI's question card: the AI goes on without that answer) */
+  /** what the card writes for a question of several left blank (web 'ask.formBlank'; chat/ask-record.ts reads it back) */
+  formBlank: t('(답 안 함)', '(no answer)', '(tidak dijawab)', '（未回答）', '(sin respuesta)', '（未回答）'),
   questionSkipped: t('(질문 건너뜀)', '(Skipped the question)', '(Pertanyaan dilewati)', "（質問をスキップ）", "(Omitió la pregunta)", "（已跳过问题）"),
   /** the label of an answer's to-do step (todo_write): apps that know Step.todos show the checklist instead */
   todoList: t('할 일 목록', 'To-do list', 'Daftar tugas', "ToDoリスト", "Lista de tareas", "待办清单"),

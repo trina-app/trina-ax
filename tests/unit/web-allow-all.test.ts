@@ -102,15 +102,25 @@ describe('the card', () => {
     const asked: Asked[] = []
     await gate(chat, 'https://first.example/page', person('allow', asked))
     expect(values(asked[0])).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
-    expect(asked[0]!.options![2]!.label).toBe('Allow all websites (turn off in Settings)')
-    expect(asked[0]!.question).toContain('If you allow all websites, the AI opens public websites without asking when you ask it, in your chats and conversations')
-    // the same plain words as the site line beside it (#348), no "token"
-    expect(asked[0]!.question).toContain('Addresses with long hard-to-read strings still ask, but that only catches what is easy to spot.')
-    expect(asked[0]!.question).not.toMatch(/token/i)
-    // in Korean too: "긴 글자" as on the lines beside it, never "긴 문자열" or "토큰"; every language without "token"
-    for (const k of ['opaque', 'siteAlways', 'all'] as const) expect([k, GATE_TEXT[k].ko.includes('긴 글자')]).toEqual([k, true])
+    expect(asked[0]!.options![2]!.label).toBe('Allow all websites')
+    // re-QA 12-03 #18: a short card like the others: the question is one sentence and the address, the four choices are
+    // buttons, and what each "always" covers is one sentence in the line under them, the risk sentence included
+    expect(asked[0]!.question).toBe("The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\nhttps://first.example/page")
+    expect(asked[0]!.extra?.buttons).toBe(true)
+    const note = asked[0]!.extra?.note ?? ''
+    expect(note).toContain('Always allow: other pages on first.example open without asking in all your chats.')
+    expect(note).toContain(`Allow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
+    // the note fits the card's 300 characters in every language (a longer one is refused by the frame's schema): the risk
+    // sentence always stays; the site's sentence only beside it when both fit
+    for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
+      const shown: Asked[] = []
+      await gateUrl(db(), chat, `https://shop.example-company-online.co.kr/${l}`, { ...person('allow', shown), locale: l }, { turnId: `t-${l}`, userId: 'alice' })
+      const n = shown[0]!.extra?.note ?? ''
+      expect([l, n.length <= 300, n.includes(WEB_ALLOW_ALL_RISK[l])]).toEqual([l, true, true])
+    }
+    expect(note).not.toMatch(/token/i)
     for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) expect([l, /토큰|문자열|token|トークン|令牌/i.test(GATE_TEXT.all[l])]).toEqual([l, false])
-    expect(asked[0]!.question).toContain(WEB_ALLOW_ALL_RISK.en)
+    expect(note).toContain(WEB_ALLOW_ALL_RISK.en)
     // the team key off, or the browser switch above it off: not offered
     for (const s of [{ webAllowAll: false }, { browserAllowAll: false }]) {
       updateTeamSettings(db(), { browserAllowAll: true, webAllowAll: true, ...s })
@@ -130,7 +140,7 @@ describe('the card', () => {
     const asked: Asked[] = []
     let told = 0
     expect(await gate(chat, 'https://third.example/a', person(ALL_SITES_ANSWER, asked, { changed: () => told++ }), { turn: 'pick' })).toBe('confirmed')
-    expect(asked[0]!.question).toContain(WEB_ALLOW_ALL_RISK.en)
+    expect(asked[0]!.extra?.note).toContain(WEB_ALLOW_ALL_RISK.en)
     expect(webAllowAll(db(), 'alice')).toBe(true)
     expect(told).toBe(1)
     expect(db().query('SELECT allow_all, warning, via, turn_id FROM user_web_access WHERE user_id = ?').get('alice')).toEqual({ allow_all: 1, warning: WEB_ALLOW_ALL_WARNING_VERSION, via: 'card', turn_id: 'pick' })
@@ -324,7 +334,7 @@ describe('only the person turns it on', () => {
     const answer = (who: string, value: unknown) => h.req(who, `/api/turns/${r2.turnId}/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'ask_user', requestId: card.data.request.requestId, answer: value }) })
     expect(req(card).options!.map((o) => o.value)).not.toContain(ALL_SITES_ANSWER)
     expect((await answer('alice', ALL_SITES_ANSWER)).status).toBe(400)
-    expect((await answer('alice', 'Allow all websites (turn off in Settings)')).status).toBe(400)
+    expect((await answer('alice', 'Allow all websites')).status).toBe(400)
     expect((await answer('bob', ALL_SITES_ANSWER)).status).toBe(404)
     expect((await answer('alice', 'deny')).status).toBe(204)
     await alice.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 30_000)
@@ -333,7 +343,8 @@ describe('only the person turns it on', () => {
     const r3 = await send(fake({ tool: 'web_fetch', args: { url: 'https://real-card.example/a' } }, { tool: 'web_fetch', args: { url: 'https://after-card.example/b' } }, { say: 'done' }))
     const real = await alice.next('turn.request', (f) => f.data.turnId === r3.turnId, 20_000)
     expect(req(real).options!.map((o) => o.value)).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
-    expect(req(real).question).toContain(WEB_ALLOW_ALL_RISK.en)
+    expect((real.data.request as { note?: string }).note).toContain(WEB_ALLOW_ALL_RISK.en)
+    expect((real.data.request as { buttons?: boolean; row?: boolean })).toMatchObject({ buttons: true, row: true })
     await h.api('alice').call(API.answerTurn, { params: { id: r3.turnId }, body: { kind: 'ask_user', requestId: real.data.request.requestId, answer: ALL_SITES_ANSWER } })
     await alice.next('message.done', (f) => f.data.messageId === r3.assistantMessage.id, 30_000)
     expect(webAllowAll(db(), 'alice')).toBe(true)
