@@ -5851,6 +5851,7 @@ export const es: Record<MessageKey, string> = {
   "notifications.credentialChange.signin_mfa_enrolled": "{subject} añadió una app de autenticación para el inicio de sesión en dos pasos. Si no fue esa persona, restablézcala en Administración › Miembros.",
   "notifications.credentialChange.signin_mfa_codes_renewed": "{subject} creó códigos de recuperación nuevos; los anteriores ya no funcionan. Si no fue esa persona, revíselo en Administración › Miembros.",
   "notifications.credentialChange.signin_mfa_reset": "Se quitó la app de autenticación de {subject}. Añadirá una nueva en su próximo inicio de sesión.",
+  "notifications.credentialChange.signin_mfa_failures": "Se introdujeron muchas veces códigos incorrectos del inicio de sesión en dos pasos de {subject}. Si no fue esa persona, alguien podría conocer su contraseña: cámbiela.",
   "credentials.loginBusy": "{name} tiene un inicio de sesión de IA en curso ({kind}). Solo puede haber uno a la vez.",
   "credentials.loginBusyTeam": "del equipo",
   "credentials.loginBusyPersonal": "personal",

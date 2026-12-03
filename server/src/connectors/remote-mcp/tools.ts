@@ -11,7 +11,7 @@ import { sourceKey, sourceOf } from '../../chat/read-scope'
 import { teamRuleFiles } from '../../chat/prompt'
 import { audit } from '../../admin/audit'
 import { ADMIN_SCOPE, hash, OAuthError, ROOMS_SCOPE, ROOMS_WRITE_SCOPE } from './policy'
-import { dropAdminScope, isTeamAdmin, remoteOAuthOf, type Grant, type RemoteOAuth } from './oauth'
+import { adminScopeVerified, dropAdminScope, dropUnverifiedAdminScope, isTeamAdmin, remoteOAuthOf, type Grant, type RemoteOAuth } from './oauth'
 import { checkWriteTarget, isOutcome, uploadFile, uploadTool, writeNotes } from './upload'
 import { openScope, saveScope, scopeFull, scopeSources, SCOPE_SOURCES_MAX } from './scope'
 import { createUploadLink, uploadLinkTool } from './upload-link'
@@ -49,7 +49,7 @@ export class RemoteTools {
   list(g: Grant) {
     const scopes = JSON.parse(g.scopes) as string[]
     // the group tools: the scope, and the person's role now (a demoted admin's grant does not list them)
-    const admin = scopes.includes(ADMIN_SCOPE) && isTeamAdmin(this.ctx.db, g.user_id)
+    const admin = scopes.includes(ADMIN_SCOPE) && isTeamAdmin(this.ctx.db, g.user_id) && adminScopeVerified(this.ctx, g)
     const rooms = scopes.includes(ROOMS_SCOPE), roomsWrite = rooms && scopes.includes(ROOMS_WRITE_SCOPE)
     return [...[...toolList, uploadTool, uploadLinkTool, downloadLinkTool].filter(t => !WRITE.has(t.name) || scopes.includes('mcp:write')), skillTool,
       ...(scopes.includes('mcp:write') ? [shareSkillsTool] : []), ...(rooms ? roomReadTools : []), ...(roomsWrite ? [roomSendTool] : []), ...(admin ? groupTools : []),
@@ -143,6 +143,12 @@ export class RemoteTools {
           dropAdminScope(this.ctx.db, user.id, 'role')
           audit(this.ctx.db, { actor: user.id, action: 'remote_mcp.tool', target: fresh.id, detail: { tool: name, ok: false, via: 'connector', reason: 'not_admin' } })
           return result('Only an owner or admin can manage groups. This connection can no longer use the group tools.', true)
+        }
+        // approved without a code, and two-step sign-in applies to the person now: the scope goes (oauth.ts adminScopeVerified)
+        if (!adminScopeVerified(this.ctx, fresh)) {
+          dropUnverifiedAdminScope(this.ctx.db, { grantId: fresh.id })
+          audit(this.ctx.db, { actor: user.id, action: 'remote_mcp.tool', target: fresh.id, detail: { tool: name, ok: false, via: 'connector', reason: 'mfa' } })
+          return result('Two-step sign-in now applies to this account. To manage groups, approve this connection again from a sign-in that entered its code.', true)
         }
         const out = groupTool(this.ctx, oauth, user, name, args)
         audit(this.ctx.db, { actor: user.id, action: 'remote_mcp.tool', target: fresh.id, detail: { tool: name, ok: !out.isError, via: 'connector', ...out.audit } })

@@ -5834,6 +5834,7 @@ export const zh: Record<MessageKey, string> = {
   "notifications.credentialChange.signin_mfa_enrolled": "{subject} 添加了用于两步登录的身份验证器。如果不是本人操作，请在 管理 › 成员 中重置。",
   "notifications.credentialChange.signin_mfa_codes_renewed": "{subject} 生成了新的两步登录恢复代码，旧代码已失效。如果不是本人操作，请在 管理 › 成员 中查看。",
   "notifications.credentialChange.signin_mfa_reset": "{subject} 的身份验证器已被重置。下次登录时会重新添加。",
+  "notifications.credentialChange.signin_mfa_failures": "{subject} 的两步登录多次输入了错误的验证码。如果不是本人操作，可能有人知道其密码：请更改密码。",
   "credentials.loginBusy": "{name}有一个正在进行的 AI 登录（{kind}）。一次只能进行一个。",
   "credentials.loginBusyTeam": "团队的",
   "credentials.loginBusyPersonal": "个人的",
