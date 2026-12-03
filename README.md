@@ -1,18 +1,25 @@
 # Trina AX
 
-**An open-source server that runs the real Claude Code and Codex CLIs for a whole team. Every tool call runs as the person who asked, so a prompt injection in one person's PDF can't use anyone else's access.**
+Run the real Claude Code and Codex CLIs on one server for your whole team. Every tool call runs as the person who asked, so a prompt injection in one person's PDF can't use anyone else's access.
 
 **[Live demo, AI on, no sign-up](https://demo.trina.app)** · [Video (80 s)](https://youtu.be/-Nd5EiLh6z8) · [Install](#install) · [Threat model](#threat-model) · [Design write-up](docs/how-permissions-work.md) · AGPL-3.0, no CLA, self-hosting free, no seat limit
 
-## TL;DR
+**Tested as if the injection already won.** On every merge that touches code, CI plays a hijacked engine signed in as Alice, on amd64 and arm64 ([last run](https://github.com/trina-app/trina-ax/actions/runs/47109581907)):
+
+| What the hijacked engine tries | Tries | Got through |
+| --- | --- | --- |
+| Read, list, grep, glob or write Bob's and Finance's files with path tricks: `../`, %2f, look-alike letters, NFD, null bytes, symlinks, hard links, `/proc/self/root` ([cases](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/fuzz/cases.ts)) | 1,186 | 0 |
+| From inside the sandbox: a stolen turn token, the server API, cloud metadata, DNS, the database file, other chats ([checks](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/linux/driver.ts)) | 53 checks | 0 (53 of 53 passed) |
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
+## How it works
 
 1. **Claude Code's permissions pick tools, not people.** On a shared server every allowed Bash, Read or Edit call runs as the server's OS account, whoever asked.
 2. **Turning tools off leaks.** Deny Bash and Claude Code makes Glob and Grep default tools again ([`claude.ts:41-45`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L41-L45)). Codex's server-side model catalog gave the model an exec tool despite our feature flags; it ran `id` and read a file outside the team folder ([`codex.ts:4-7`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L4-L7)).
 3. **So both CLIs run with their shell and file tools off** and act only through Trina's tools on an MCP socket. A model proxy re-checks the tool names in every model request from either CLI, sub-agents included.
 4. **The server, not the model, says who asked.** Each answer is a fresh engine process with a random token the model never sees; the socket maps every call to the person from that token plus the kernel's peer credentials. No tool takes "who" as an argument, and one function decides every file access through the tools (the optional `box_shell` gets sandbox mounts built from the same rules).
 5. **Prompt injection is bounded, not detected.** It can misuse the asker's own access, but through Trina's tools never anyone else's. On Linux the engine also runs as its own account in bubblewrap, Landlock and seccomp and can reach only the model proxy.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
 
 ## Install
 
@@ -90,7 +97,7 @@ The engine and everything the model writes are untrusted. The boundary is the to
 | Same | Use a stolen turn token | Token is checked against the engine uid and the turn's process session | [`turns.ts:151`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L151-L155) |
 | Same | Reach the network, the server API or cloud metadata | nftables lets the engine uid reach only the model proxy port; each turn has its own network namespace | [`firewall.go:106`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/native/cmd/mycel-ctl/firewall.go#L106-L115) |
 
-CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as the engine account, and a red run blocks the release. It uses a fake engine that makes the calls, not Claude Code or Codex. [The full write-up](docs/how-permissions-work.md) covers the process model, the token, the path checks and the sandbox, with every claim linked to code.
+CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as the engine account, and a red run blocks the release. It uses a fake engine that makes the calls, not Claude Code or Codex, so it shows what a hijacked model can reach, not how often a model gets hijacked. Run the path fuzzer yourself: `bun install --frozen-lockfile && bash native/build.sh && bun run test:fuzz:fast` (1,168 calls on macOS, which skips the case-sensitive cases). [The full write-up](docs/how-permissions-work.md) covers the process model, the token, the path checks and the sandbox, with every claim linked to code.
 
 ## Where it stops
 
