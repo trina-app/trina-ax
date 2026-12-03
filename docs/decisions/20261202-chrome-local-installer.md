@@ -31,8 +31,8 @@
   Settings › Apps (uninstall removes exactly what it added; a registry key only when it points at our manifest).
   Helpers serve a named pipe with a random name; the pipe's name and a random token are in a file of the person's own
   folder, and a connection gets nothing until it sends the token in its first line within 2 s (named pipes are readable by
-  other users by default); the pipe is created owner-only and refuses remote clients. Every system program by its
-  absolute path; npm `.cmd` shims only with allowlisted arguments.
+  other users by default). Every system program by its absolute path; npm `.cmd` shims only with allowlisted
+  arguments.
 - **Rule, Linux:** a `.deb`/`.rpm` the Software app installs (the person's password): the program in
   `/opt/trina-chrome`, the helper manifest in the browsers' system folders, nothing in anyone's home. The per-person
   step (adding the MCP server to Claude Code and Codex) runs from the connector when that person's Chrome first starts
@@ -49,7 +49,11 @@
 - **Why the program itself is the installer:** one file to build, sign and test; what the installer does is exactly what
   `install` does, already tested; nothing to keep in step between a wizard and the program.
 - **Residual risk:** as in the 12-01 decision (same-user programs can use the helper); a new OV certificate may still
-  meet SmartScreen until it has reputation; the programs are large (~115 MB) because they carry their runtime.
+  meet SmartScreen until it has reputation; the programs are large (~115 MB) because they carry their runtime. The
+  named pipe keeps Windows' default security (Bun's pipes take no security descriptor, and the client does not check
+  the server's owner): another user of the computer could open it for reading but gets nothing before the token, which
+  only this person's folder holds; one who squats a dead helper's pipe name would get an MCP session's calls (no token
+  is useful to it), never this person's browser.
 - **Left out:** the desktop app's pairing helper on Windows and Linux (the team way's 2-click Connect all; phase 2, its
   own PR), the side panel's chat engines on Windows, automatic updates of the program, an apt/dnf repository, a Windows
   terminal script, snap/flatpak browsers (they cannot start helpers: the guide says so).

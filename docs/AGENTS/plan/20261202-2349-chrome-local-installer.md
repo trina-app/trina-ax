@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 23:49 (revised 2026-12-03 after two reviews and the owner's scope)
 - Branch: `feat/chrome-local-installer`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/` (popup, a new guide page, worker, the local program and its build),
   `.github/workflows/chrome-extension.yml`, `scripts/system/packages.json` (nfpm), docs.
   Why: the standalone way ([decision](../../decisions/20261201-chrome-standalone-local-mcp.md)) is set up today only by
@@ -192,4 +192,28 @@ setup and Left-out rules of the 12-01 decision).
 
 ## Result
 
-(filled in at the end)
+Built as planned, with these differences:
+- **Mac app:** a small C launcher runs one of two separately signed helpers (a fat bun program takes no signature, seen
+  with Bun 1.3.12 and 1.4). The dmg is ~60 MB.
+- **Windows console:** the exe is a console program (Chrome and the AI apps talk to it over stdin/stdout; bun's
+  `--windows-hide-console` is only for programs built on Windows and changes that), so setup mode lets go of its console
+  at once (FreeConsole) and shows its own windows. The icon and file details need a build on Windows: the release builds
+  the exe on `windows-2025`.
+- **Owner-only pipe DACL / SECURITY_IDENTIFICATION:** not set (Bun's named pipes take no security descriptor); the
+  random name, the token file in the person's folder and the 2-s first-line token keep other users out. Written as a
+  residual risk in the decision.
+- **Removal on Windows:** Chrome runs the helper through `cmd.exe` whose working folder is `bin`, and a running exe
+  cannot be deleted: the program is moved to `%TEMP%` and a hidden `cmd.exe` removes it and the folder once nothing
+  runs from them (seen working on the QA PC).
+- **Linux per-person step:** the guide page asks the connector to add the MCP server to that person's Claude Code and
+  Codex as soon as it answers (`local.setupApps`), once per person.
+
+Test matrix as run (2026-12-03):
+
+| | Claude Code | Codex | Claude app | Trina team |
+|---|---|---|---|---|
+| Mac (this Mac) | real `claude -p` read a local page through the installed program (e2e) | real `codex exec`, same | settings entry written and merged (e2e, unit); the app itself not started (it would use this Mac's real settings) | in-profile Connect against a real team server (e2e `chrome-connect-team`, 2/2) |
+| Windows 11 (QA PC, Chrome for Testing 158, throwaway folders) | npm `claude.cmd` stand-in got `mcp add`; an MCP session as Claude Code starts it read a local page over the named pipe (no Claude Code sign-in on that PC) | not installed there | settings entry (throwaway `APPDATA`) | not run (code unchanged; phase 2 PR) |
+| Linux (Debian container, Chromium 1248) | stand-in `claude` got `mcp add` from the connector; MCP session read a local page | same path as Claude Code | n/a (no Linux Claude app) | not run (code unchanged; phase 2 PR) |
+
+PR: (link added when opened).
