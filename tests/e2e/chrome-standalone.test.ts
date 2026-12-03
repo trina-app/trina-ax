@@ -166,6 +166,11 @@ test('the installer (setup mode) sets it up; the guide notices by itself, with n
   console.log(r.stdout, r.stderr)
   expect(r.status).toBe(0)
   expect(r.stdout).toContain('[ask] Done. Trina AX now works with: Claude Code, Codex and the Claude app.')
+  // the installer writes the store ids only and turns the public dev id off (re-audit 2026-12-03 P3-3); this test's
+  // extension is the dev build: it is let in again the way a development run does
+  expect(spawnSync(path.join(home, '.trina-chrome', 'bin', 'trina-chrome'), ['install', '--dev', '--profiles=none'], { env, encoding: 'utf8', timeout: 120_000 }).status).toBe(0)
+  // Chrome refused the dev build's id until then (the extension shows "blocked" and does not retry by itself)
+  await evalIn(guide, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent === 'Check again'); b?.click() })()`)
   await until(async () => (await textOf(guide)).includes('Almost done: quit and reopen Claude Code, Codex and the Claude app'), 'almost done, no click', 60_000)
   // the popup opened in whichever profile Chrome had in front: it names that one, from Local State
   await evalIn(popup, 'location.reload()')
@@ -187,7 +192,8 @@ test('the installer registered the helper for our ids and added the MCP to Claud
   const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'))
   expect(cfg.mcpServers.other).toEqual({ command: '/bin/echo', env: { KEY: 'x' } })
   expect(cfg.mcpServers['trina-chrome']).toEqual({ command: program(), args: ['mcp'] })
-  expect(fs.statSync(`${cfgFile}.trina-chrome.bak`).mode & 0o777).toBe(0o600)
+  // the backup is kept only while the change is not known to be good (re-audit 2026-12-03 P3-2): gone after a good write
+  expect(fs.existsSync(`${cfgFile}.trina-chrome.bak`)).toBe(false)
   expect(fs.statSync(path.join(home, '.trina-chrome')).mode & 0o777).toBe(0o700)
 })
 
