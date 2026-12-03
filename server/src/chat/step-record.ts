@@ -39,9 +39,10 @@ const CONTENT_TOOLS: ReadonlySet<string> = new Set(['read', 'grep', 'glob', 'Rea
 const CONTENT_NAME = /(^|_)(read|reads|get|fetch|search|find|list|lookup|query|grep|glob|cat|open|download|export|view|show|recall|history|context|tabs|page|pages|screenshot|snapshot|scrape|crawl|inbox|messages|thread|threads)(_|$)/i
 /** a tool's own name as words joined by "_": "mcp__x__getJiraIssue" and "notion-fetch" as get_jira_issue, notion_fetch */
 const nameWords = (tool: string): string => tool.replace(/^.*__/, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[-.\s]+/g, '_').toLowerCase()
-/** the in-app browser's own tools (what a signed-in page showed or ran: a cookie, a token, an open tab) and the tools
- * that show a skill's or a room's text: their results are never kept */
-const NO_RESULT_TOOLS: ReadonlySet<string> = new Set([...BROWSER_TOOL_NAMES, 'skill', 'rooms', 'tabs_context', 'javascript_tool'])
+/** the in-app browser's own tools (what a signed-in page showed or ran: a cookie, a token, an open tab), the desktop
+ * terminal's (what the person's own computer printed: docs/decisions/20261201-terminal-shared-heavy-jobs.md) and the
+ * tools that show a skill's or a room's text: their results are never kept */
+const NO_RESULT_TOOLS: ReadonlySet<string> = new Set([...BROWSER_TOOL_NAMES, 'terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files', 'skill', 'rooms', 'tabs_context', 'javascript_tool'])
 export const contentTool = (tool: string): boolean => CONTENT_TOOLS.has(tool) || NO_RESULT_TOOLS.has(tool) || NO_RESULT_TOOLS.has(tool.replace(/^.*__/, '')) || CONTENT_NAME.test(nameWords(tool))
 /** steps that are server notes, not the AI's work */
 const NOTE_TOOLS: ReadonlySet<string> = new Set(['engine', 'refusal', 'demo_replay', 'attachment', 'history_summary', 'todo_write', 'context',

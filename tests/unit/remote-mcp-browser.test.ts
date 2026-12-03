@@ -267,7 +267,9 @@ describe('runs and Stop', () => {
     const e = await ext(w.token), ep = await ext(p.token)
     const stop = serve(e), stopP = serve(ep)
     const before = { ...MCP_RUN_IDLE }
-    MCP_RUN_IDLE.ms = 150; MCP_RUN_IDLE.closeMs = 600
+    // (400 ms, not 150: the first calls on a slow CI runner took longer than 150 ms, so a run ended before the check
+    // "no run.end while calls keep coming")
+    MCP_RUN_IDLE.ms = 400; MCP_RUN_IDLE.closeMs = 1200
     try {
       const c = connect('alice', true)
       for (let i = 0; i < RUNS_PER_CONNECTION; i++) expect((await call(c.token, 'tabs_context', { profile: 'Ends' }, `end-${i}`)).isError).toBeFalsy()
@@ -276,11 +278,11 @@ describe('runs and Stop', () => {
       // no run.end while calls keep coming
       expect(e.frames.some((f) => f.type === 'run.end')).toBe(false)
       const ends = () => e.frames.filter((f) => f.type === 'run.end')
-      for (let i = 0; i < 40 && ends().length < ids.length; i++) await Bun.sleep(25)
+      for (let i = 0; i < 80 && ends().length < ids.length; i++) await Bun.sleep(25)
       expect(ends()).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: false })))
       // finished runs hold nothing: a new session gets a run at once
       expect((await call(c.token, 'tabs_context', { profile: 'Ends' }, 'end-new')).isError).toBeFalsy()
-      for (let i = 0; i < 60 && ends().filter((f) => (f as { close: boolean }).close).length < ids.length; i++) await Bun.sleep(25)
+      for (let i = 0; i < 120 && ends().filter((f) => (f as { close: boolean }).close).length < ids.length; i++) await Bun.sleep(25)
       expect(ends().filter((f) => (f as { close: boolean }).close)).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: true })))
       expect(ep.frames.some((f) => f.type === 'run.end')).toBe(false)
     } finally { Object.assign(MCP_RUN_IDLE, before); stop(); stopP(); e.ws.close(); ep.ws.close() }

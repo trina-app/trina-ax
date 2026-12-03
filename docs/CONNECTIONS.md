@@ -76,9 +76,11 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
   Sheets, personal or team; Sign in with Google does not count) every owner and admin must use two-step sign-in. An
   owner or admin without an authenticator sees one line about it before Google opens (`GoogleMfaNote.tsx`, in the
   Drive and Google app rows and the team Drive and team Google app dialogs); members see nothing.
-- The desktop terminal (not a connection; the person's own computer): desktop app only, never the web or a phone. Its
-  "Always allow" rules are kept by the desktop app per person, computer and folder, and listed in Settings › Allowed
-  for Trina only when that page is open in the desktop app (docs/decisions/20261201-terminal-always-allow.md).
+- The desktop terminal (`terminal_*` tools; not a connection, the person's own computer): desktop app only, never the
+  web or a phone. It works in shared and project chats behind the person's once-per-person notice, as their own
+  connections do (docs/decisions/20261201-terminal-shared-heavy-jobs.md). Its "Always allow" rules are kept by the
+  desktop app per person, computer and folder, and listed in Settings › Allowed for Trina only when that page is open
+  in the desktop app (docs/decisions/20261201-terminal-always-allow.md).
 - Docs site: `docs/site/use/connect-apps.md`, `google-apps.md`, `mcp.md`, `slack.md`, `api-connections.md`,
   `get-started/team-setup.md`.
 

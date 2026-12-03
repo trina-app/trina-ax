@@ -11,6 +11,8 @@
 // they have no connection row either. Since docs/decisions/20261130-shared-notice-once-team-change-always.md they are
 // once per person, like a connection's: kind `seen:<service>:*` (rows kept per place before, `seen:<service>:<place>`,
 // count the same), Settings id `oseen:<service>:*` (removing it removes them all). The browser stays per place.
+// The desktop terminal the same way, once per person (docs/decisions/20261201-terminal-shared-heavy-jobs.md): kind
+// `seen:terminal:*`, Settings id `oseen:terminal:*`.
 import type { Database } from 'bun:sqlite'
 import type { ConnectorToolAllowance, Locale } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
@@ -22,9 +24,10 @@ export const BROWSER_NOTICE = '\u0000browser'
 /** card_always_allow.kind of a kept notice: this prefix and the place */
 const KIND = 'seen:browser:'
 const PLACE = /^[pc]:[^\s]{1,200}$/
-/** the asker's own services with a notice of their own (no connection row): Google Drive, Slack */
-export type OwnService = 'drive' | 'slack'
-const OWN_SERVICES: readonly OwnService[] = ['drive', 'slack']
+/** the asker's own services with a notice of their own (no connection row): Google Drive, Slack, and their desktop
+ * terminal */
+export type OwnService = 'drive' | 'slack' | 'terminal'
+const OWN_SERVICES: readonly OwnService[] = ['drive', 'slack', 'terminal']
 const kindOf = (what: 'browser' | OwnService) => `seen:${what}:`
 /** the place of an own service's one kept notice: every shared chat and project */
 const ALL = '*'
@@ -44,7 +47,7 @@ export function keepBrowserWarnSeen(db: Database, userId: string, place: string,
 }
 
 /** The service's name as Settings lists it */
-const serviceName = (what: OwnService) => (what === 'drive' ? 'Google Drive' : 'Slack')
+const serviceName = (what: OwnService, locale: Locale) => (what === 'drive' ? 'Google Drive' : what === 'slack' ? 'Slack' : tr('terminalName', locale))
 
 /** The person's kept browser notices, as Settings lists a connection's (ConnectorToolAllowance with `warned`): id
  * `bseen:<place>` */
@@ -55,7 +58,7 @@ export function listBrowserWarned(db: Database, userId: string, locale: Locale):
     const k = kindOf(what)
     return (db.query('SELECT kind, created_at FROM card_always_allow WHERE user_id = ? AND substr(kind, 1, ?) = ? ORDER BY created_at DESC').all(userId, k.length, k) as { kind: string; created_at: string }[])
       // once per service (the newest), whatever places it was kept in
-      .slice(0, 1).map((r) => ({ kind: 'connector_tool' as const, id: `oseen:${what}:${ALL}`, connection: serviceName(what), tool: '', shared: true as const, warned: '', createdAt: r.created_at }))
+      .slice(0, 1).map((r) => ({ kind: 'connector_tool' as const, id: `oseen:${what}:${ALL}`, connection: serviceName(what, locale), tool: '', shared: true as const, warned: '', createdAt: r.created_at }))
   })
   return [...rows.map((r) => {
     const place = r.kind.slice(KIND.length)

@@ -130,7 +130,7 @@ export class ScheduleCover {
   private aiName(s: ReadSource): string {
     const db = this.host.rt.db
     if (s.type === 'user' || s.type === 'room' || s.type === 'folder' || s.type === 'root') {
-      if (s.type === 'user' && s.via) return s.via === 'browser' ? 'a page of the in-app browser' : 'an answer of the user\'s own connected service'
+      if (s.type === 'user' && s.via) return s.via === 'browser' ? 'a page of the in-app browser' : s.via === 'terminal' ? 'the user\'s own desktop terminal' : 'an answer of the user\'s own connected service'
       return sourceForAi(db, s as ScopeSource, this.host.spec.userId)
     }
     if (s.type === 'integration') return `the team connection ${getRow(db, s.id)?.name ?? '?'}`
