@@ -30,6 +30,7 @@ const ACCEPTED: Record<string, string> = {
   [`0.10.6: server frame [browser.call].call.tool: "terminal_read", "terminal_run", "terminal_stop", "terminal_files" not read`]: 'never sent to an extension',
   [`0.10.7: server frame [browser.call].call.tool: "terminal_read", "terminal_run", "terminal_stop", "terminal_files" not read`]: 'never sent to an extension',
   [`0.11.0: server frame [browser.call].call.tool: "terminal_read", "terminal_run", "terminal_stop", "terminal_files" not read`]: 'never sent to an extension',
+  [`0.11.1: server frame [browser.call].call.tool: "terminal_read", "terminal_run", "terminal_stop", "terminal_files" not read`]: 'never sent to an extension',
 }
 
 describe('older extension versions still work with this server', () => {
