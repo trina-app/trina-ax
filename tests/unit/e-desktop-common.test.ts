@@ -516,8 +516,13 @@ describe('links from outside (trina-ax://open?url=…) and screen ④', () => {
     // the command must start with "<install dir>\ (Electron writes "<exe>" "%1"), or the key is someone else's and stays
     expect(macro).toContain('StrCpy $1 "$\\"$INSTDIR\\"')
     expect(macro).toMatch(/StrLen \$2 \$1\n\s*StrCpy \$3 \$0 \$2\n\s*\$\{if\} \$3 == \$1\n\s*DeleteRegKey HKCU "Software\\Classes\\\$\{MYCEL_LINK_SCHEME\}"\n\s*\$\{endIf\}/)
-    // exactly one delete, of that key only; registers the uninstaller still uses come back as they were
-    expect(code.match(/DeleteRegKey|DeleteRegValue/g)).toEqual(['DeleteRegKey'])
+    // two deletes only: the link key above and the Chrome pairing host key (#992), each only when it points into
+    // $INSTDIR; registers the uninstaller still uses come back as they were
+    expect(code.match(/DeleteRegKey|DeleteRegValue/g)).toEqual(['DeleteRegKey', 'DeleteRegKey'])
+    const host = code.match(/!macro mycelRemoveChromeHost ROOT\n([\s\S]*?)!macroend/)?.[1] ?? ''
+    expect(host).toMatch(/StrCpy \$1 "\$INSTDIR\\"\n\s*StrLen \$2 \$1\n\s*StrCpy \$3 \$0 \$2\n\s*\$\{if\} \$3 == \$1\n\s*DeleteRegKey HKCU "\$\{ROOT\}\\\$\{MYCEL_CHROME_HOST\}"\n\s*\$\{endIf\}/)
+    expect(macro.indexOf('!insertmacro mycelRemoveChromeHost')).toBeGreaterThan(macro.indexOf('Push $3'))
+    expect(macro.indexOf('!insertmacro mycelRemoveChromeHost')).toBeLessThan(macro.indexOf('Pop $3'))
     for (const r of ['$0', '$1', '$2', '$3']) expect(macro.indexOf(`Push ${r}`)).toBeLessThan(macro.indexOf(`Pop ${r}`))
   })
   test('④ strings name the host and never the page', () => {
