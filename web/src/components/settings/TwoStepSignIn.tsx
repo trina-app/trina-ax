@@ -2,10 +2,14 @@
 // person the server asks for a code (Me.session.mfa) it says the authenticator is on, how many recovery codes are left,
 // and makes ten new ones after the password again or a Google check (POST /api/me/mfa/recovery-codes, admin-reauth);
 // the old ones stop working, the new ones are shown once (components/RecoveryCodes.tsx). For an owner or admin who is
-// not asked (the default) it offers "Set up" (Me.session.mfaSetup): the QR code, a code from the app, the recovery
-// codes. Once set up, it stays: removing it is a reset by the owner (Admin › Members) or `mfa-reset` on the server.
-import { KeyRound, ShieldCheck, ShieldOff } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+// not asked (Me.session.mfaPolicy 'personal', no authenticator yet) it offers "Set up": the QR code, a code from the
+// app, the recovery codes. Once set up, it stays: removing it is a reset by the owner (Admin › Members) or `mfa-reset`
+// on the server. Trusted devices: the devices where "Trust this device for 30 days" was ticked at the code step (GET
+// /api/me/mfa/trusted-devices), and "Forget trusted devices", after which every one of them asks for the code again.
+import { KeyRound, MonitorSmartphone, ShieldCheck, ShieldOff } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { MfaTrustedDevice } from '@mycel/shared/api'
+import { deviceLabel } from '../../lib/userAgent'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
 import { toast } from '../../store/ui'
@@ -31,6 +35,15 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   const [codes, setCodes] = useState<string[] | null>(null)
   // the codes just made stay on screen while the account is read again (it is set up now): the dialogs come first
   const keep = useRecoveryKeep()
+  const [devices, setDevices] = useState<MfaTrustedDevice[] | null>(null)
+  const [forgetting, setForgetting] = useState(false)
+  const enrolled = !!mfa?.enrolled
+  useEffect(() => {
+    if (!enrolled) return
+    let live = true
+    api.call(API.myTrustedDevices).then((r) => { if (live) setDevices(r.items) }).catch(() => { if (live) setDevices(null) })
+    return () => { live = false }
+  }, [enrolled])
   const close = () => {
     if (!keep.leave()) return
     setCodes(null)
@@ -51,7 +64,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
     </Modal>
   )
   if (!mfa?.enrolled) {
-    if (!session?.mfaSetup && !codes) return null
+    // (where everyone of them is asked, an owner or admin without one is at the code step, never here)
+    if (session?.mfaPolicy !== 'personal' && !codes) return null
     // not set up: an owner or admin may add it (nobody asks them to by default)
     const off = (
       <>
@@ -73,6 +87,21 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
     )
     return off
   }
+  const forget = async () => {
+    setForgetting(true)
+    try {
+      const r = await api.call(API.forgetTrustedDevices)
+      setDevices([])
+      toast({ level: 'success', text: t('settings.twoStep.forgotten', { count: r.forgotten }) })
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setForgetting(false)
+    }
+  }
+  const trustedText = !devices?.length ? t('settings.twoStep.trustedNone')
+    : devices.map((d) => `${deviceLabel(d.client, d.userAgent, t)}${d.current ? ` (${t('settings.twoStep.thisDevice')})` : ''}`).join(', ')
+  const forgetButton = <Button size="sm" busy={forgetting} disabled={!devices?.length} onClick={() => void forget()} data-testid="two-step-forget">{t('settings.twoStep.forget')}</Button>
   const left = mfa.recoveryLeft
   const low = left <= RECOVERY_LOW
   const renew = async (proof: ReauthProof): Promise<string | null> => {
@@ -112,6 +141,12 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             onClick={() => setAsking(true)}
             testId="two-step-renew"
           />
+          <PhoneListRow
+            icon={<MonitorSmartphone size={16} />}
+            title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.forget')}</span><span className="block truncate text-xs text-faint" data-testid="two-step-trusted">{trustedText}</span></span>}
+            onClick={devices?.length && !forgetting ? () => void forget() : undefined}
+            testId="two-step-forget"
+          />
         </PhoneListGroup>
         {dialogs}
       </>
@@ -126,6 +161,12 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
         title={t('settings.twoStep.codes')}
         desc={<span className={low ? 'text-warn' : undefined} data-testid="two-step-left">{leftText}{low ? ` · ${t('settings.twoStep.lowHint')}` : ''}</span>}
         control={<Button size="sm" onClick={() => setAsking(true)} data-testid="two-step-renew">{t('settings.twoStep.renew')}</Button>}
+      />
+      <SettingRow
+        inline
+        title={t('settings.twoStep.trusted')}
+        desc={<span data-testid="two-step-trusted">{t('settings.twoStep.trustedDesc')} {trustedText}</span>}
+        control={forgetButton}
       />
     </div>
   )

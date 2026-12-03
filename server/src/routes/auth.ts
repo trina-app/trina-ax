@@ -35,9 +35,12 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, confirmEnrolment, markSessionVerified, mfaBroken, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment } from '../auth/mfa'
-import { reauthKey } from '../auth/rate-limit'
+import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
+import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
+import { isFreeRoam } from '../app-config'
+import { mfaDayKey, mfaKey, mfaRecoveryDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
+import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
 
 /** a guest's e-mail changes (an address, not clearing it) per hour, in this process: enough for typos, too few to probe */
@@ -132,13 +135,48 @@ export const authRoutes: RouteModule = {
     const mfaFor = (auth: { user: { id: string; role: Role } }, locale: Locale) => {
       if (!mfaRequired(ctx, auth.user.role, auth.user.id) && !mfaEligible(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
     }
-    /** one code check on the person's re-check limit (rate-limit.ts reauthKey): held before the check */
-    const withCodeLimit = <T>(userId: string, check: () => T | null): T | null => {
-      const hold = a().limiter.hold([reauthKey(userId)])
+    /**
+     * One code check (re-audit 2026-12-03 P2), held before the check so parallel guesses cannot slip past:
+     * - 5 wrong codes per sign-in session in 15 minutes (rate-limit.ts mfaKey): someone who holds only the password
+     *   locks their own sign-in, never the real person's code step or password re-checks;
+     * - 20 wrong authenticator codes per person a day across sign-ins (mfaDayKey): past it only a recovery code (about
+     *   50 bits, never practical to guess) is taken, so guessing the 6 digits stops at ~0.006% a day instead of ~0.14%;
+     *   recovery codes have their own 50 a day (mfaRecoveryDayKey: each try costs a slow hash). Both are cleared by a
+     *   new password and an authenticator reset (rate-limit.ts clearAccount, auth/mfa.ts resetMfa); an enrolment
+     *   counts on its sign-in only;
+     * - the person and the owners are told (Activity) when a sign-in locks or the day's limit is reached, at most once
+     *   an hour per person.
+     */
+    const withCodeLimit = <T>(auth: AuthInfo, code: string, locale: Locale, check: () => T | null, o: { daily?: boolean } = {}): T | null => {
+      const userId = auth.user.id
+      const totp = /^\d{6}$/.test(code.trim())
+      const session = mfaKey(auth.session.id)
+      // the daily counters (not for an enrolment: the person who confirms it made the secret in this sign-in)
+      const day = o.daily === false ? null : totp ? mfaDayKey(userId) : mfaRecoveryDayKey(userId)
+      if (day && totp) {
+        const wait = a().limiter.retryAfter([day])
+        if (wait > 0) fail('rate_limited', msg('mfaCodesLimited', locale), { retryAfter: wait, params: { reason: 'mfa_daily' } })
+      }
+      const hold = a().limiter.hold([session, ...(day ? [day] : [])])
       if (hold.wait > 0) fail('rate_limited', undefined, { retryAfter: hold.wait })
       const out = check()
       if (out !== null) hold.release()
+      else if (a().limiter.retryAfter([session, ...(day ? [day] : [])]) > 0) codeFailuresNotice(userId)
       return out
+    }
+    /** "Trust this device for 30 days" (auth/mfa.ts): only after an authenticator code, never a recovery code. The
+     * token goes only into this device's HttpOnly cookie; the audit row names the device row, never the token. */
+    const trustThisDevice = (c: Context<AppEnv>, auth: { user: { id: string }; session: { client: 'web' | 'desktop' | 'mobile' } }) => {
+      const d = trustDevice(ctx.db, auth.user.id, { client: auth.session.client, userAgent: c.req.header('user-agent') ?? null }, a().now())
+      c.header('Set-Cookie', mfaDeviceCookie(c.req.url, d.token, Math.floor(TRUSTED_DEVICE_MS / 1000), isFreeRoam(ctx.config)), { append: true })
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_trusted_device_added', target: auth.user.id, detail: { device: d.id, client: auth.session.client } })
+    }
+    const noticedAt = new Map<string, number>()
+    const codeFailuresNotice = (userId: string) => {
+      const now = a().now(), last = noticedAt.get(userId) ?? 0
+      if (now - last < 3600_000) return
+      noticedAt.set(userId, now)
+      notifySignInChange(ctx, userId, null, 'signin_mfa_failures', { alsoTarget: true, owners: true })
     }
     kit.handle(API.startMfaEnrolment, ({ c, auth }) => {
       mfaFor(auth, c.get('locale'))
@@ -152,13 +190,18 @@ export const authRoutes: RouteModule = {
       mfaFor(auth, locale)
       if (mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaAlreadyEnrolled', locale))
       if (!ctx.db.query('SELECT 1 FROM user_mfa WHERE user_id = ?').get(auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
-      const codes = withCodeLimit(auth.user.id, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()))
+      const codes = withCodeLimit(auth, body.code, locale, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()), { daily: false })
       if (!codes) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol' } })
         fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
       }
       markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrolled', target: auth.user.id })
+      // the confirming code is the authenticator's own: it may trust this device
+      if (body.trustDevice) trustThisDevice(c, auth)
+      // the person's other sign-ins and connectors made without a code are no longer enough (re-audit 2026-12-03 P2, P3)
+      dropUnverifiedAdminScope(ctx.db, { userIds: [auth.user.id] }, auth.user.id)
+      closePendingSockets(ctx, [auth.user.id])
       // the person and the owner see it in Activity: an authenticator someone else added with a leaked password is
       // noticed (a first enrolment needs only the password)
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_enrolled', { alsoTarget: true, owners: true })
@@ -183,14 +226,24 @@ export const authRoutes: RouteModule = {
       if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
       // the key no longer opens the secret: no code can be right; it must be reset (auth/mfa.ts)
       if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
-      const how = withCodeLimit(auth.user.id, () => checkCode(ctx, auth.user.id, body.code, a().now()))
+      const how = withCodeLimit(auth, body.code, locale, () => checkCode(ctx, auth.user.id, body.code, a().now()))
       if (!how) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })
         fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
       }
       markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })
+      // a recovery code never makes a trusted device: it is the way in after a lost phone, not a device to keep
+      if (body.trustDevice && how === 'totp') trustThisDevice(c, auth)
       return { ok: true as const }
+    })
+    // Settings › Security: my trusted devices, and "Forget trusted devices" (all of them; this device's cookie goes too)
+    kit.handle(API.myTrustedDevices, ({ c, auth }) => ({ items: listTrustedDevices(ctx.db, auth.user.id, a().now(), mfaDeviceTokenOf(c.req.raw, isFreeRoam(ctx.config))) }))
+    kit.handle(API.forgetTrustedDevices, ({ c, auth }) => {
+      const forgotten = forgetTrustedDevices(ctx.db, auth.user.id)
+      c.header('Set-Cookie', mfaDeviceCookie(c.req.url, '', 0, isFreeRoam(ctx.config)), { append: true })
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_trusted_devices_forgotten', target: auth.user.id, detail: { count: forgotten } })
+      return { forgotten }
     })
 
     // my "Allow all websites" for the AI's web reads (tools/web-allow-all.ts, docs/DECISIONS.md "Allow all websites

@@ -87,7 +87,7 @@ const bridge: DesktopBridge = {
         },
       }
     : {}),
-  // the Mac's share menu (common/share-in.ts): what waits, whole; done by its id; a new one came
+  // the Mac's share menu and Windows' Send to (common/share-in.ts): what waits, whole; done by its id; a new one came
   ...(info?.shareIn
     ? {
         shareIn: {
@@ -147,7 +147,7 @@ const bridge: DesktopBridge = {
         },
       }
     : {}),
-  ...(info?.platform === 'darwin' ? { openMicSettings: () => ipcRenderer.send('bridge:mic-settings') } : {}),
+  ...(info?.platform === 'darwin' || info?.platform === 'win32' ? { openMicSettings: () => ipcRenderer.send('bridge:mic-settings') } : {}),
   // voice input on this Mac (main/dictation.ts): the page hands over samples and gets words; never a file or a path
   ...(info?.dictation
     ? {

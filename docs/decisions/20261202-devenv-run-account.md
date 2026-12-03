@@ -115,6 +115,12 @@
   - The folders above a run's folders in `devenv/` (`devenv/`, `home/`, `logs/` ...) are r-x to `axrun`, not only
     --x: bubblewrap 0.12 (Debian 13) opens every folder above a mount point it binds. A run can list the names there
     (people's ids), not what is in them. `devenv/run` (every run's settings and arguments) stays pass-through only.
+- **`team/` shows `750`, not `700` (2026-12-03, T2):** the group bits `stat` shows on a folder with an ACL are its mask,
+  and the mask is `r-x` for `axrun`'s entry on `team/`. The owning group's own entry stays `---` and others `---`;
+  `axrun` is the only named entry. The install test (`tests/install/g-linux-install.ts`, spec 3.1.1) checks that ACL.
+  An uninstall runs `uninstall-srt.sh` with the server's units already gone: it gives the run account's files back
+  (`--server-user`) and leaves the firewall and the server alone, and the installer deletes the firewall table after
+  it (before, `firewall apply` there loaded the table again).
 - **Why ACLs, not a group:** the server unit's `UMask=0027` and the server's explicit `0600`/`0700` modes take every
   group bit, and `run-launcher/` already relies on group ownership. Root's passes fix the mask instead of every writer.
 - **Tests:** `tests/linux/srt-axrun.ts` P1-P15 in the Linux attack suite (P12: skills/ cannot be renamed, made or swapped

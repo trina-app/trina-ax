@@ -12,8 +12,8 @@ describe('the listed apps on the computer', () => {
       expect(args[0]).toBe('-y')
       // a version, never @latest or a range: the computer's one-time confirm covers this exact command
       expect(args[1]).toMatch(new RegExp(`^${pkg.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\d+\\.\\d+\\.\\d+$`))
-      // npx is npx.cmd on Windows, and a .cmd does not start with shell: false
-      expect(p.notOn).toEqual(['win32'])
+      // every system: on Windows npx.cmd is read as npm's shim and node.exe starts directly (programs.ts readNpmShim)
+      expect(p.notOn).toBeUndefined()
       // their tools mark themselves read-only (readOnlyHint): no list of Trina's own
       expect(p.reads).toBeUndefined()
     }

@@ -27,7 +27,7 @@
  *                              Electron loader sets --password-store=basic, Electron's fixed-key fallback, which "Apps on
  *                              your computer" refuses to seal settings with)
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
@@ -47,15 +47,16 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
 import { windowsAppUserModelId } from '../common/app-id'
-import { macShareExtensionPath, macShareGroupDir, ShareInbox, shareLinkId } from '../common/share-in'
+import { macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
-import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
 import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
+import { AppTray, keepsRunningInTray } from './tray'
 import { HostClassifier } from './pane/classify'
 import { openExternal } from './security'
 import { asSiteAccess } from '../common/site-permissions'
@@ -203,17 +204,51 @@ if (primary && process.platform === 'darwin' && !process.mas) {
 // Only an app that carries the extension (the dmg) looks at the App Group: another build (the unsigned dmg, a
 // development run) would make macOS ask about another app's data.
 const testShareGroup = !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SHARE_GROUP : undefined
+// Windows: Explorer's Send to › <app> (common/share-in.ts sendToPaths; docs/decisions/20261203-send-to-windows.md): the
+// app keeps a shortcut in the person's SendTo folder (sendToFolder) and takes the files a start after its marker names,
+// into the same inbox and the same sheet. Not the Microsoft Store build. The installed app writes the person's SendTo
+// folder; a copy with its own data folder does not, and a development run only into MYCEL_DESKTOP_TEST_SEND_TO_DIR.
+const sendToFolder = process.platform !== 'win32' || storeBuild(process) ? null
+  : !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SEND_TO_DIR || null
+  : process.env.MYCEL_DESKTOP_USER_DATA ? null : join(app.getPath('appData'), 'Microsoft', 'Windows', 'SendTo')
+const sendToWanted = process.platform === 'win32' && !storeBuild(process) && (app.isPackaged || !!process.env.MYCEL_DESKTOP_TEST_SEND_TO_DIR)
 const shareInbox = primary && process.platform === 'darwin' && !process.mas && (testShareGroup || (app.isPackaged && existsSync(macShareExtensionPath(process.execPath))))
   ? new ShareInbox({ groupDir: testShareGroup || macShareGroupDir(homedir()), dataDir: join(app.getPath('userData'), 'share-in') })
+  : primary && sendToWanted ? new ShareInbox({ groupDir: null, dataDir: join(app.getPath('userData'), 'share-in') })
   : null
 const shareInboxReady = shareInbox?.start() ?? Promise.resolve()
 /** the first window was made (whenReady): a later share with no window opens one */
 let windowStarted = false
+/** Send to's files from this app's own start (Windows), taken once the window is up */
+let launchSendTo: string[] | null = sendToWanted ? sendToPaths(process.argv) : null
+async function receiveSendTo(paths: string[]) {
+  await shareInboxReady
+  const ok = await shareInbox!.receiveFiles(paths)
+  handoffLog(`send-to: ${ok ? 'a share came in' : 'nothing to take'}`)
+  if (ok) showShare()
+}
+/** the Send to shortcut points at this program (written again when it is missing or points elsewhere) */
+function keepSendToShortcut() {
+  if (!sendToFolder) return
+  const lnk = join(sendToFolder, `${PRODUCT.displayName}.lnk`)
+  try {
+    const cur = shell.readShortcutLink(lnk)
+    if (cur.target.toLowerCase() === process.execPath.toLowerCase() && cur.args === SEND_TO_MARKER) return
+  } catch { /* none yet */ }
+  try {
+    mkdirSync(sendToFolder, { recursive: true })
+    const ok = shell.writeShortcutLink(lnk, 'replace', { target: process.execPath, args: SEND_TO_MARKER, description: PRODUCT.displayName, icon: process.execPath, iconIndex: 0 })
+      || shell.writeShortcutLink(lnk, 'create', { target: process.execPath, args: SEND_TO_MARKER, description: PRODUCT.displayName, icon: process.execPath, iconIndex: 0 })
+    handoffLog(`send-to shortcut: ${ok ? 'written' : 'failed'}`)
+  } catch { handoffLog('send-to shortcut: failed') }
+}
 async function receiveShare(id: string) {
   await shareInboxReady
   const ok = await shareInbox!.receive(id)
   handoffLog(`share-in: ${ok ? 'a share came in' : 'nothing to take'}`)
-  if (!ok) return
+  if (ok) showShare()
+}
+function showShare() {
   // no window: the team page takes it when it is up (still starting), or a window opens for it (the window was closed
   // and the app kept running, as the Dock's click does)
   if (!win || win.win.isDestroyed()) {
@@ -242,6 +277,8 @@ function onLink(url: string) {
   if (!win || win.win.isDestroyed()) {
     linkLog('link kept until the window is up', url)
     launchLink = url
+    // the app runs in the tray with no window (Windows, Linux): a window opens and takes the link
+    if (windowStarted && !win && appTray) void createWindow()
     return
   }
   if (isAppFinishSetupLink(url, LINK_SCHEME)) finishSetup('link')
@@ -377,13 +414,24 @@ let dictationPage: WebContents | null = null
 const dictation = new DictationHost({
   send: (ev) => { if (dictationPage && !dictationPage.isDestroyed()) dictationPage.send('bridge:dictation-event', ev) },
 })
-// app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): macOS, not a store build, for now (the
-// helper is a Mac program; Windows and Linux keep the in-profile Connect)
 // the side panel's local engines (main/local-engines.ts): the person's own Claude Code and Codex, over the same socket
-const localEngines = process.platform === 'darwin' && !storeBuild(process) ? new LocalEngines({ userData: app.getPath('userData'), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
-const chromeProfiles = process.platform === 'darwin' && !storeBuild(process)
+// or named pipe, on a Mac, Windows and Linux alike (docs/decisions/20261203-local-engines-winlinux.md)
+const localEngines = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process) ? new LocalEngines({ userData: app.getPath('userData'), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
+// app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
+// program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)
+const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
   ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
+// Windows and Linux: the app keeps running in the notification area after its window closes (./tray.ts)
+const appTray = primary && keepsRunningInTray(process.platform, process.env)
+  ? new AppTray({ userData: app.getPath('userData'), locale: () => locale(), open: () => openFromTray(), quit: () => app.quit() })
+  : null
+function openFromTray() {
+  if (!win || win.win.isDestroyed()) return void createWindow()
+  if (win.win.isMinimized()) win.win.restore()
+  win.win.show()
+  win.win.focus()
+}
 const updater = new DesktopUpdater({
   team: () => (win?.team && win.app ? { id: win.team.id, origin: win.team.origin } : null),
   window: () => win?.win ?? null,
@@ -589,7 +637,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SHARED : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -637,8 +685,13 @@ function registerIpc() {
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))
   ipcMain.handle('bridge:chrome-profiles-connect', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.connect(p as { browser: unknown; dir: unknown }) : 'failed'))
   ipcMain.on('bridge:chrome-pair-answer', (e, id: unknown, r: unknown) => { if (fromApp(e)) chromeProfiles?.answer(e.sender, id, r) })
-  // a refused microphone is turned on again in System Settings (a fixed address; the page names nothing)
-  ipcMain.on('bridge:mic-settings', (e) => { if (fromApp(e) && process.platform === 'darwin') void shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone').catch(() => {}) })
+  // a refused microphone is turned on again in the system's settings (a fixed address; the page names nothing): macOS
+  // System Settings › Privacy & Security › Microphone, Windows Settings › Privacy & security › Microphone
+  ipcMain.on('bridge:mic-settings', (e) => {
+    if (!fromApp(e)) return
+    const page = process.platform === 'darwin' ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone' : process.platform === 'win32' ? 'ms-settings:privacy-microphone' : null
+    if (page) void shell.openExternal(page).catch(() => {})
+  })
   ipcMain.on('bridge:dictation-push', (e, id: unknown, samples: unknown) => fromApp(e) && e.sender === dictationPage && typeof id === 'number' && samples instanceof Float32Array && dictation.push(id, samples))
   ipcMain.on('bridge:dictation-stop', (e, id: unknown) => fromApp(e) && e.sender === dictationPage && typeof id === 'number' && dictation.stop(id))
   ipcMain.on('bridge:dictation-cancel', (e, id: unknown) => fromApp(e) && e.sender === dictationPage && typeof id === 'number' && dictation.cancel(id))
@@ -655,7 +708,7 @@ function registerIpc() {
       // the person signed in to this team, as the app itself checks it (the tabs and rules are theirs)
       const me = await win!.terminalPerson()
       if (!me || win!.team?.id !== team) return errorResult(call.data.callId, 'Who is signed in could not be checked. Sign in and try again.')
-      return terminal.aiCall(team, me, call.data)
+      return terminal.aiCall(team, me, call.data, win!.teamIo())
     }
     if (!win!.pane) return errorResult(call.data.callId, 'The browser pane is not available (no team is open).')
     const pane = win!.pane
@@ -721,7 +774,7 @@ function registerIpc() {
   // the team page draws the address and "Switch team" under its sign-in card: no strip above it there
   ipcMain.on('bridge:host-line', (e, drawn: unknown) => fromApp(e) && win?.setPageHostLine(drawn === true))
   ipcMain.on('bridge:set-locale', (e, l: unknown) => fromApp(e) && setUiLocale(asUiLocale(l)))
-  // the Mac's share menu (common/share-in.ts): the team page's top frame takes what waits, whole, and says when it is done
+  // the Mac's share menu and Windows' Send to (common/share-in.ts): the team page's top frame takes what waits, whole, and says when it is done
   ipcMain.handle('bridge:share-take', async (e) => {
     if (!fromApp(e) || !shareInbox) return null
     await shareInboxReady
@@ -890,14 +943,15 @@ function buildMenu() {
         ...(process.platform === 'darwin'
           ? [{ role: 'zoom' as const, label: tr('menu.zoom') }, { type: 'separator' as const }, { role: 'front' as const, label: tr('menu.front') }]
           : [{ role: 'close' as const, label: tr('menu.close') },
-              // no tray: closing the last window quits, and Linux had no other way to say Quit (Windows: Alt+F4)
-              ...(process.platform === 'linux' ? [{ type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit'), accelerator: 'Ctrl+Q' }] : [])]),
+              // closing the window leaves the app in the tray (./tray.ts): Quit is here and in the tray's menu
+              { type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit'), accelerator: 'Ctrl+Q' }]),
       ],
     },
     // the Help menu (on a Mac with the system's search field over the menus)
     { label: tr('menu.help'), role: 'help', submenu: help },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  appTray?.menu()
 }
 
 // ------------------------------------------------------------- lifecycle
@@ -1024,6 +1078,12 @@ if (primary) {
     chromeProfiles?.start()
     windowStarted = true
     await createWindow()
+    // Windows and Linux: an icon in the notification area keeps the app reachable after its window closes (./tray.ts)
+    if (appTray) void appTray.start()
+    // Windows: Send to › <app> (the shortcut, and the files this start was given)
+    keepSendToShortcut()
+    if (launchSendTo?.length) void receiveSendTo(launchSendTo)
+    launchSendTo = null
     updater.start()
     // still the old version after the update was installed twice on quit: one plain line with the download page
     if (updateFailed) void updater.offerDownload(updateFailed)
@@ -1033,7 +1093,14 @@ if (primary) {
     if (win && !win.win.isDestroyed()) {
       if (win.win.isMinimized()) win.win.restore()
       win.win.focus()
+    } else if (windowStarted && !win && !linkFromArgv(argv)) {
+      // started again from the Start menu or the desktop while the app runs in the tray: the window comes back, as a
+      // click on the Dock does on a Mac (a link opens it through onLink below)
+      void createWindow()
     }
+    // Windows: Explorer's Send to (a start with the shortcut's marker and the picked files)
+    const sent = sendToWanted && shareInbox ? sendToPaths(argv) : null
+    if (sent) { if (sent.length) void receiveSendTo(sent); return }
     // Windows and Linux: a link opens a second instance with the link as an argument
     const link = linkFromArgv(argv)
     linkLog('second-instance', link)
@@ -1043,7 +1110,7 @@ if (primary) {
     if (!win) void createWindow()
   })
   // write cookies of the open team (page and browser) to disk before quitting (lastTeam, flushed: above)
-  app.on('before-quit', () => { debug('before-quit'); terminal.closeAll(); localApps?.apps.stopAll(); dictation.stopAll(); chromeProfiles?.stop(); localEngines?.stopAll() })
+  app.on('before-quit', () => { debug('before-quit'); appTray?.stop(); terminal.closeAll(); localApps?.apps.stopAll(); dictation.stopAll(); chromeProfiles?.stop(); localEngines?.stopAll() })
   app.on('will-quit', (e) => {
     debug('will-quit', flushed)
     // every program an app on this computer started ends with the app: asked to stop first (before-quit, and here),
@@ -1063,6 +1130,9 @@ if (primary) {
   })
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
+    if (process.platform === 'darwin') return
+    // Windows, Linux: the app stays in the tray as a Mac app in the Dock (./tray.ts); no icon made: it quits
+    if (appTray?.active) return appTray.closedToTray()
+    app.quit()
   })
 }

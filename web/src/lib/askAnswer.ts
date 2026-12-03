@@ -8,7 +8,7 @@
 // the card, sealed, to /connect; nothing typed here finishes a connection). A typed "yes" must not pass for a
 // decision that only their buttons make; messages typed meanwhile wait like during any answer.
 import { ASK_ANSWER_ITEM_MAX, ASK_ANSWER_MAX, type TurnRequest } from '@mycel/shared/api'
-import { askFormAnswer, type AskFormAnswer } from '@mycel/shared'
+import type { AskFormAnswer, AskFormValue } from '@mycel/shared'
 import { createContext } from 'react'
 import type { OpenRequest } from '../store/chats'
 
@@ -43,11 +43,14 @@ export function choiceWaiting(requests: Readonly<Record<string, OpenRequest>>, c
  * The answer a message typed in the message box gives: the text, as the person's own answer (like typing in the
  * card's own box). On a question that takes several answers, the options already ticked on the card go along.
  */
-export function composerAnswer(request: AskUserRequest, picked: readonly string[], text: string, blank = ''): string | string[] {
+export function composerAnswer(request: AskUserRequest, picked: readonly string[], text: string): string | string[] | AskFormValue {
   const own = text.trim()
   // a card that asks several things (shared/src/ask-questions.ts): the text answers the whole card; what is already
-  // picked on it goes along, each under its question (`blank`: the words for one left blank)
-  if (request.questions && request.questions.length > 1) return askFormAnswer(request.questions, formOf(request.requestId), blank, own) ?? own
+  // picked on it goes along, per question (the server writes the text that names each question with its answer)
+  if (request.questions && request.questions.length > 1) {
+    const answers = formOf(request.requestId)
+    return { form: request.questions.map((_, i) => { const a = answers[i]; return Array.isArray(a) ? [...a] : (a as string | null | undefined) ?? null }), ...(own ? { extra: own } : {}) }
+  }
   if (!request.multiple) return own
   const valid = new Set((request.options ?? []).map((o) => o.value))
   return [...picked.filter((v) => valid.has(v)), own]

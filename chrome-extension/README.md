@@ -8,7 +8,7 @@
 Ask from Trina, Claude Code, Codex or Chrome's side panel. It works in its own background windows,<br>
 so your mouse, your keyboard and the tab you are reading stay yours.
 
-[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.3, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
+[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.7, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
 
 </div>
 
@@ -150,7 +150,7 @@ Every task, judge's reason, script and result file: [docs/benchmarks/chrome-onli
 ## Install
 
 1. **Chrome Web Store:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc)
-   (version 0.10.3, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
+   (version 0.10.7, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
 2. **As a developer, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
    turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
 
@@ -187,7 +187,7 @@ curl -fsSL https://trina.app/chrome/<version>/install.sh | sh
 To set up only one app, add `-s -- --only claude` (or `codex`, `claude-desktop`) after `sh`; `--dry-run` says what it
 would change.
 
-**In Trina.** On a Mac with the desktop app: Settings › Browser › **Connect all**. Anywhere else: open your team in
+**In Trina.** With the desktop app (Mac, Windows, Linux): Settings › Browser › **Connect all**. Without it: open your team in
 the profile, click the extension's icon, **Connect**. Then just ask in any chat: *"In my Work profile, open our CRM
 and list today's new leads."*
 
@@ -249,8 +249,6 @@ Mac: `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`). With A
 
 - While the AI works, Chrome shows its own "started debugging this browser" bar. It is Chrome's safety notice and
   cannot be hidden; closing it stops every task.
-- Connecting profiles from the desktop app works on Mac for now; Windows and Linux are next. Elsewhere, connect each
-  profile from the extension's icon.
 - Apps connected over Trina AX MCP (Claude Code, Codex) cannot run their own scripts in pages or read network
   responses.
 - Phones, guests and restricted chats never use your browser.

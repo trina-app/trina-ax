@@ -20,9 +20,12 @@ export function codeProblem(raw: string, recoveryToo: boolean): 'mfa.codeSix' | 
   return recoveryToo ? 'mfa.codeSixOrRecovery' : 'mfa.codeSix'
 }
 
-export function MfaCodeForm({ enrol, onDone, submitBar = (c) => c, testId = 'mfa-gate' }: {
+export function MfaCodeForm({ enrol, onDone, submitBar = (c) => c, testId = 'mfa-gate', trustDefault }: {
   /** adding the authenticator (QR code first); else the code of this sign-in */
   enrol: boolean
+  /** the sign-in code step: "Trust this device for 30 days", ticked or not at first (server/src/auth/mfa.ts); left out
+   * in Settings, where this sign-in is already past its code */
+  trustDefault?: boolean
   /** enrol: the recovery codes; a sign-in: nothing */
   onDone: (recoveryCodes: string[] | null) => void | Promise<void>
   /** the error line and the button, wrapped (the sign-in pages keep them above a phone's keyboard) */
@@ -33,6 +36,8 @@ export function MfaCodeForm({ enrol, onDone, submitBar = (c) => c, testId = 'mfa
   const locale = useLocale()
   const [enrolment, setEnrolment] = useState<{ secret: string; otpauthUrl: string } | null>(null)
   const [code, setCode] = useState('')
+  const [trust, setTrust] = useState(!!trustDefault)
+  const trustBody = trustDefault === undefined ? {} : { trustDevice: trust }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -54,10 +59,10 @@ export function MfaCodeForm({ enrol, onDone, submitBar = (c) => c, testId = 'mfa
     setError(null)
     try {
       if (enrol) {
-        const r = await api.call(API.confirmMfaEnrolment, { body: { code: typedCode(code) } })
+        const r = await api.call(API.confirmMfaEnrolment, { body: { code: typedCode(code), ...trustBody } })
         await onDone(r.recoveryCodes)
       } else {
-        await api.call(API.verifyMfa, { body: { code: typedCode(code) } })
+        await api.call(API.verifyMfa, { body: { code: typedCode(code), ...trustBody } })
         await onDone(null)
       }
     } catch (err) {
@@ -79,6 +84,12 @@ export function MfaCodeForm({ enrol, onDone, submitBar = (c) => c, testId = 'mfa
       <Field label={t(enrol ? 'mfa.code' : 'mfa.codeOrRecovery')}>
         <input className={inputCls} name="code" inputMode={enrol ? 'numeric' : 'text'} autoComplete="one-time-code" autoCapitalize="none" value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
       </Field>
+      {trustDefault !== undefined && (
+        <label className="flex items-start gap-2 text-sm" data-testid="mfa-trust">
+          <input type="checkbox" className="mt-0.5" checked={trust} onChange={(e) => setTrust(e.target.checked)} data-testid="mfa-trust-check" />
+          <span className="min-w-0"><span className="block text-ink">{t('mfa.trustDevice')}</span><span className="block text-xs text-muted">{t('mfa.trustDeviceHint')}</span></span>
+        </label>
+      )}
       {submitBar(
         <>
           {error && <p role="alert" className="text-sm text-danger" data-testid="mfa-error">{error}</p>}

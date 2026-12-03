@@ -6,6 +6,8 @@ import type { AppConfig } from '../../app-config'
 import type { AppContext } from '../../context'
 import type { AuthInfo } from '../../services'
 import { audit } from '../../admin/audit'
+import { mfaRequired } from '../../auth/mfa'
+import type { Role } from '@mycel/shared/api'
 import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, resourceMatches, scopes, secret, validOrigin, BROWSER_SCOPE } from './policy'
 import { pruneScopes } from './scope'
 
@@ -125,6 +127,43 @@ export function dropAdminScope(db: Database, userId: string, reason: 'role' | 's
     if (!scopes.includes(ADMIN_SCOPE)) continue
     db.query('UPDATE remote_mcp_grants SET scopes=? WHERE id=?').run(JSON.stringify(scopes.filter(s => s !== ADMIN_SCOPE)), g.id)
     audit(db, { actor, action: 'remote_mcp.scope_dropped', target: g.id, detail: { scope: ADMIN_SCOPE, user: userId, reason, app: grantApp(db, g.id) } })
+    n++
+  }
+  return n
+}
+
+/**
+ * mcp:admin (the group tools) holds while the person needs no second factor, or when the grant was approved from a
+ * sign-in that entered its code (its own session row's mfa_at, set at consent: decide). Checked when the tools are
+ * listed and called (tools.ts), not only at consent: a connection approved without a code before two-step sign-in
+ * applied to its person (the owner turned on the requirement, the person set up an authenticator, a grant an older
+ * build made) no longer manages groups (re-audit 2026-12-03 P2).
+ */
+export function adminScopeVerified(ctx: AppContext, g: Pick<Grant, 'user_id' | 'session_id'>): boolean {
+  const u = ctx.db.query('SELECT role FROM users WHERE id=?').get(g.user_id) as { role: Role } | null
+  if (!u) return false
+  if (!mfaRequired(ctx, u.role, g.user_id)) return true
+  const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id=? AND user_id=?').get(g.session_id, g.user_id) as { mfa_at: string | null } | null
+  return !!s?.mfa_at
+}
+
+/**
+ * Take mcp:admin off the grants that were approved without a code (their own session row has no mfa_at), of these
+ * people (`userIds`) or of everyone (null): when two-step sign-in starts to apply to them (routes/admin.ts setAdminMfa
+ * turning it on, routes/auth.ts an enrolment). The person approves the connection again from a verified sign-in to
+ * get it back. One grant only: `grantId`.
+ */
+export function dropUnverifiedAdminScope(db: Database, o: { userIds?: readonly string[] | null; grantId?: string }, actor: string | null = null): number {
+  let n = 0
+  const rows = db.query(`SELECT g.id, g.user_id, g.scopes FROM remote_mcp_grants g LEFT JOIN sessions s ON s.id = g.session_id
+    WHERE g.revoked_at IS NULL AND s.mfa_at IS NULL`).all() as { id: string; user_id: string; scopes: string }[]
+  for (const g of rows) {
+    if (o.grantId !== undefined && g.id !== o.grantId) continue
+    if (o.userIds && !o.userIds.includes(g.user_id)) continue
+    const scopes = JSON.parse(g.scopes) as string[]
+    if (!scopes.includes(ADMIN_SCOPE)) continue
+    db.query('UPDATE remote_mcp_grants SET scopes=? WHERE id=?').run(JSON.stringify(scopes.filter(s => s !== ADMIN_SCOPE)), g.id)
+    audit(db, { actor, action: 'remote_mcp.scope_dropped', target: g.id, detail: { scope: ADMIN_SCOPE, user: g.user_id, reason: 'mfa', app: grantApp(db, g.id) } })
     n++
   }
   return n
@@ -346,8 +385,11 @@ export class RemoteOAuth {
       // out there, or that sign-in expiring, does not end it. Ending every session of the person (password change,
       // sign out everywhere, disabled, removed) does (ON DELETE CASCADE). No token exists for the row.
       const grant = secret('tax_grant_'), code = secret('tax_code_'), end = this.now() + GRANT_MS, anchor = 'connector-' + grant
-      this.db.query("INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login, connector) VALUES (?, ?, ?, 'web', 'MCP connector', ?, ?, ?, 0, 1)")
-        .run(anchor, auth.user.id, 'connector:' + grant, iso(this.now()), iso(this.now()), iso(end))
+      // the row keeps whether the approving sign-in entered its code (mfa_at): mcp:admin needs it once two-step sign-in
+      // applies to the person (adminScopeVerified)
+      const verified = (this.db.query('SELECT mfa_at FROM sessions WHERE id=? AND user_id=?').get(auth.session.id, auth.user.id) as { mfa_at: string | null } | null)?.mfa_at ?? null
+      this.db.query("INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login, connector, mfa_at) VALUES (?, ?, ?, 'web', 'MCP connector', ?, ?, ?, 0, 1, ?)")
+        .run(anchor, auth.user.id, 'connector:' + grant, iso(this.now()), iso(this.now()), iso(end), auth.session.mfaPending ? null : verified)
       const asked = JSON.parse(r.scopes) as string[], chosen = new Set<string>(['mcp:read'])
       if (o.write ?? asked.includes('mcp:write')) chosen.add('mcp:write')
       if (o.rooms === true) chosen.add(ROOMS_SCOPE)

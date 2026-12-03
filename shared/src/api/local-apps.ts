@@ -278,12 +278,13 @@ export const LOCAL_APP_PRESETS: readonly LocalAppPreset[] = [
   // MCP and Google's Chrome DevTools MCP (research 2026-11-24, recommendation #6). npx runs a pinned version: the
   // computer's one-time confirm covers the command, so a new version asks again (never @latest); -y so npx never stops
   // at its install prompt, which would read the JSON-RPC as the answer. Both mark their read tools (readOnlyHint, checked
-  // 2026-11-24 with tools/list: 25 and 33 tools), so no `reads` here. `notOn` win32: npx is npx.cmd there, and a .cmd
-  // does not start with shell: false (Node's EINVAL, QA 2026-11-24 on Windows 11 with Node 24).
+  // 2026-11-24 with tools/list: 25 and 33 tools), so no `reads` here. On Windows npx is npm's npx.cmd: the desktop
+  // app reads that shim and starts node.exe with npx's script directly, never through cmd.exe (desktop/src/common/
+  // programs.ts readNpmShim), so both run there too (they were `notOn: ['win32']` until 2026-12-03).
   // Playwright MCP uses the computer's Google Chrome by default (not a browser of its own): without Chrome its tools fail
   // "Chromium distribution 'chrome' is not found" (QA 2026-11-24 on a Mac mini without Chrome), so its card says so
-  { id: 'playwright', name: 'Playwright', spec: { adapter: 'mcp', command: 'npx', args: ['-y', '@playwright/mcp@0.0.86'], env: [] }, notOn: ['win32'] },
-  { id: 'chrome-devtools', name: 'Chrome DevTools', spec: { adapter: 'mcp', command: 'npx', args: ['-y', 'chrome-devtools-mcp@1.13.0'], env: [] }, notOn: ['win32'] },
+  { id: 'playwright', name: 'Playwright', spec: { adapter: 'mcp', command: 'npx', args: ['-y', '@playwright/mcp@0.0.86'], env: [] } },
+  { id: 'chrome-devtools', name: 'Chrome DevTools', spec: { adapter: 'mcp', command: 'npx', args: ['-y', 'chrome-devtools-mcp@1.13.0'], env: [] } },
 ]
 
 /** The tools Trina takes as reads for this spec: a listed preset's `reads` when the spec is exactly that preset's

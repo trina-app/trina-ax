@@ -54,7 +54,8 @@ describe('install', () => {
     expect(calls).toContainEqual(['codex', 'mcp', 'add', 'trina-chrome', '--', d.paths.program, 'mcp'])
     const cfg = JSON.parse(fs.readFileSync(path.join(desk, 'claude_desktop_config.json'), 'utf8'))
     expect(cfg).toEqual({ mcpServers: { other: { command: 'x', env: { API_KEY: 'k' } }, 'trina-chrome': { command: d.paths.program, args: ['mcp'] } }, theme: 'dark' })
-    expect(fs.statSync(path.join(desk, 'claude_desktop_config.json.trina-chrome.bak')).mode & 0o777).toBe(0o600)
+    // the backup was only kept until the change was written and read back
+    expect(fs.existsSync(path.join(desk, 'claude_desktop_config.json.trina-chrome.bak'))).toBe(false)
     expect(lines.some((l) => l.startsWith('✓ Added to Claude Code'))).toBe(true)
     expect(fs.existsSync(d.paths.devFlag)).toBe(false)
   })
@@ -140,6 +141,36 @@ describe('uninstall', () => {
     expect(calls).toContainEqual(['claude', 'mcp', 'remove', '--scope', 'user', 'trina-chrome'])
     expect(calls).toContainEqual(['codex', 'mcp', 'remove', 'trina-chrome'])
     expect(JSON.parse(fs.readFileSync(path.join(desk, 'claude_desktop_config.json'), 'utf8'))).toEqual({ mcpServers: { other: { command: 'x' } } })
+  })
+})
+
+// Re-audit 2026-12-03 P3-2, P3-3
+describe('re-audit 12-03: nothing of an earlier install stays behind', () => {
+  test('the Claude app settings backup (which may hold other servers\' keys) goes after a good install and on uninstall', async () => {
+    const desk = path.join(home, 'Library', 'Application Support', 'Claude')
+    const bak = path.join(desk, 'claude_desktop_config.json.trina-chrome.bak')
+    fs.mkdirSync(desk, { recursive: true })
+    fs.writeFileSync(path.join(desk, 'claude_desktop_config.json'), JSON.stringify({ mcpServers: { other: { command: 'x', env: { API_KEY: 'new' } } } }))
+    // an older version's backup, from before the key was rotated
+    fs.writeFileSync(bak, JSON.stringify({ mcpServers: { other: { command: 'x', env: { API_KEY: 'old' } } } }), { mode: 0o600 })
+    const d = deps()
+    await install(d, { profiles: 'none' })
+    expect(fs.existsSync(bak)).toBe(false)
+    fs.writeFileSync(bak, 'left by an older version', { mode: 0o600 })
+    uninstall(d)
+    expect(fs.existsSync(bak)).toBe(false)
+  })
+  test('a normal install turns `install --dev` off again: the flag goes, the manifest has the store id only', async () => {
+    const d = { ...deps(), ids: [STORE, CHROME_EXTENSION_IDS.dev] }
+    fs.mkdirSync(d.paths.base, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(d.paths.devFlag, 'x')
+    await install(d, { profiles: 'none' })
+    expect(fs.existsSync(d.paths.devFlag)).toBe(false)
+    const m = JSON.parse(fs.readFileSync(path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_local.json'), 'utf8'))
+    expect(m.allowed_origins).toEqual([`chrome-extension://${STORE}/`])
+    // `install --dev` still sets it
+    await install(d, { profiles: 'none', dev: true })
+    expect(fs.existsSync(d.paths.devFlag)).toBe(true)
   })
 })
 

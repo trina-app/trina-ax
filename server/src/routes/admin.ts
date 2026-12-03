@@ -3,7 +3,8 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
-import { ADMIN_MFA_SETTING, adminMfaForced, mfaMissing, resetMfa } from '../auth/mfa'
+import { ADMIN_MFA_SETTING, adminMfaForced, closePendingSockets, googleDataConnected, mfaMissing, mfaOff, resetMfa } from '../auth/mfa'
+import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { notifySignInChange } from '../notifications/service'
 import { mailInOf } from '../rooms/apps/mail/service'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
@@ -122,7 +123,9 @@ export const adminRoutes: RouteModule = {
     // can force it (MYCEL_ADMIN_MFA=required). The route checked the owner's password; turning it off also needs a
     // sign-in that entered its code, so a leaked password alone cannot lower it. Only this endpoint writes the setting
     // (a restore keeps the current one: system/backup.ts SERVER_OWN_SETTINGS).
-    const adminMfaOf = () => ({ on: getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true, forced: adminMfaForced() })
+    // `google`: required anyway while the team has Google data connected (auth/mfa.ts googleDataConnected); the setting is kept for
+    // when the last Google connection goes
+    const adminMfaOf = () => ({ on: getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true, forced: adminMfaForced(), google: !mfaOff(ctx) && googleDataConnected(ctx.db) })
     kit.handle(API.adminMfa, () => adminMfaOf())
     kit.handle(API.setAdminMfa, ({ auth, body }) => {
       if (!body.on && getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true) {
@@ -131,6 +134,13 @@ export const adminRoutes: RouteModule = {
       }
       setSetting(ctx.db, ADMIN_MFA_SETTING, body.on)
       audit(ctx.db, { actor: auth.user.id, action: 'auth.admin_mfa_set', target: auth.user.id, detail: { on: body.on } })
+      if (body.on) {
+        // from now on every owner and admin enters a code: connectors approved without one stop managing groups, and
+        // sign-ins without one stop getting team events (re-audit 2026-12-03 P2, P3)
+        const admins = (ctx.db.query("SELECT id FROM users WHERE role IN ('owner', 'admin') AND deleted_at IS NULL").all() as { id: string }[]).map((r) => r.id)
+        dropUnverifiedAdminScope(ctx.db, { userIds: admins }, auth.user.id)
+        closePendingSockets(ctx, admins)
+      }
       return adminMfaOf()
     })
     kit.handle(API.createResetLink, ({ c, params, auth }) => {

@@ -11,10 +11,12 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { CHROME_LOCAL_PROTOCOL, localSetupFile, localSetupUrl } from '@mycel/shared/chrome-local'
-import { appsSetUp, claudeDesktopConfigs, cmdLine, cmdSafe, findProgram, installDetailed, lastApps, placeProgram, registerHost, removeOldCopies, systemProgram, uninstall, UNINSTALL_KEY, WINDOWS_HOST_KEYS, type Reg } from '../../chrome-extension/local/src/install'
+import { appsSetUp, claudeDesktopConfigs, cmdLine, cmdSafe, findProgram, installDetailed, lastApps, placeProgram, registerHost, removeOldCopies, runProgram, systemProgram, uninstall, UNINSTALL_KEY, WINDOWS_HOST_KEYS, type Reg } from '../../chrome-extension/local/src/install'
+import { childEnv, hardenProcess, type ChildApi } from '../../chrome-extension/local/src/child'
+import { ownerOf, type Api } from '../../chrome-extension/local/src/pipe-owner'
 import { pathsFor, pathsOfProgram, type Paths } from '../../chrome-extension/local/src/paths'
 import { runHost, tokenMatches } from '../../chrome-extension/local/src/host'
-import { authLine, connectPeer, endpoints } from '../../chrome-extension/local/src/peers'
+import { auth2Line, authLine, authProof, connectPeer, endpoints, pidAlive, sweepStale } from '../../chrome-extension/local/src/peers'
 import { frame, FrameReader } from '../../chrome-extension/local/src/native-io'
 import { debControl, ENTITLEMENTS, entitlementsPlist, infoPlist, LAUNCHER_C, LINUX_HOST_DIRS, rpmSpec } from '../../chrome-extension/local/package'
 import { installScript } from '../../chrome-extension/local/build'
@@ -194,12 +196,170 @@ describe('the token a Windows helper wants first (here on a Unix socket)', () =>
       expect(got).toBe('')
     }
   })
+  // re-audit 2026-12-03 P2-2: a session sent its token, then its calls, to whoever served a dead helper's pipe name
+  test('the helper\'s entry says it proves itself (auth 2) and names its pid', () => {
+    const [ep] = endpoints(pathsFor(home).run)
+    expect(ep!.auth).toBe(2)
+    expect(ep!.pid).toBe(process.pid)
+  })
+  /** a server in a helper's place (a squatter of its name): what it got, and what it answers */
+  async function squatter(answer: (line: string, s: net.Socket) => void) {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tcq-')))
+    const sock = path.join(dir, 'aaaaaaaa.sock')
+    const got: string[] = []
+    const server = net.createServer((s) => {
+      // it says hello at once, as a helper does after the token
+      s.write(`${JSON.stringify({ type: 'hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: 1, version: '9', extVersion: '9', profile: { key: 'chrome/Default', browser: 'chrome', dir: 'Default', name: 'x' } })}\n`)
+      let buf = ''
+      s.on('data', (c) => { buf += c.toString(); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); got.push(l); answer(l, s) } })
+      s.on('error', () => {})
+    })
+    await new Promise<void>((r) => server.listen(sock, () => r()))
+    return { sock, got, end: () => { server.close(); fs.rmSync(dir, { recursive: true, force: true }) } }
+  }
+  test('a server that does not prove it knows the token gets neither the token nor a call', async () => {
+    const [ep] = endpoints(pathsFor(home).run)
+    // it says hello without a proof, or answers the nonce with a made-up proof
+    for (const answer of [() => {}, (l: string, s: net.Socket) => { if (l.includes('auth2')) s.write(`${JSON.stringify({ type: 'auth2', nonce: 'b'.repeat(64), proof: 'c'.repeat(64) })}\n`) }]) {
+      const q = await squatter(answer)
+      const peer = await connectPeer({ id: q.sock, address: q.sock, token: ep!.token, auth: 2 }, 1500)
+      peer?.send({ type: 'browser.call', call: { callId: 'c1', run: { id: 'mcp:local:x' }, args: { text: 'secret typed text' } } })
+      await Bun.sleep(100)
+      expect(peer).toBeNull()
+      expect(q.got.join('\n')).not.toContain(ep!.token!)
+      expect(q.got.join('\n')).not.toContain('browser.call')
+      expect(q.got.some((l) => l.includes('auth2.ok'))).toBe(false)
+      q.end()
+    }
+  })
+  test('an endpoint that cannot prove itself (an older helper\'s) is never sent the token', async () => {
+    const [ep] = endpoints(pathsFor(home).run)
+    const q = await squatter(() => {})
+    expect(await connectPeer({ id: q.sock, address: q.sock, token: ep!.token }, 1500)).toBeNull()
+    await Bun.sleep(50)
+    expect(q.got).toEqual([])
+    q.end()
+  })
+  test('the helper still takes an older session\'s token line; a wrong proof from a session gets nothing', async () => {
+    const [ep] = endpoints(pathsFor(home).run)
+    const talk = (first: (s: net.Socket, line: string, n: number) => void) => new Promise<string[]>((resolve) => {
+      const lines: string[] = []
+      let buf = ''
+      const s = net.connect(ep!.address, () => first(s, '', 0))
+      s.on('data', (c) => { buf += c.toString(); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); lines.push(l); first(s, l, lines.length) } })
+      s.on('close', () => resolve(lines))
+      s.on('error', () => resolve(lines))
+      setTimeout(() => { s.destroy(); resolve(lines) }, 2500)
+    })
+    const old = await talk((s, _l, n) => { if (n === 0) s.write(authLine(ep!.token!)) })
+    expect(JSON.parse(old[0]!).type).toBe('hello')
+    const cn = 'd'.repeat(64)
+    const bad = await talk((s, l, n) => {
+      if (n === 0) s.write(auth2Line(cn))
+      // the helper's proof is right; ours is made with another token
+      if (n === 1) { const o = JSON.parse(l); expect(o.proof).toBe(authProof(ep!.token!, 'server', cn, o.nonce)); s.write(`${JSON.stringify({ type: 'auth2.ok', proof: authProof('e'.repeat(64), 'client', cn, o.nonce) })}\n`) }
+    })
+    expect(bad.map((l) => JSON.parse(l).type)).toEqual(['auth2'])
+  })
+  test('a helper starting removes the entries of helpers that are gone', async () => {
+    const run = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tcs-')))
+    const pipe = (n: string) => `\\\\.\\pipe\\trina-chrome-${n.repeat(32)}`
+    const write = (f: string, o: object) => fs.writeFileSync(path.join(run, f), JSON.stringify(o))
+    // a pid nobody runs (the largest pid most systems hand out is far below this)
+    write('aaaaaaaa.json', { pipe: pipe('a'), token: 'a'.repeat(64), auth: 2, pid: 2 ** 30 + 7 })
+    write('bbbbbbbb.json', { pipe: pipe('b'), token: 'b'.repeat(64), auth: 2, pid: process.pid })
+    write('cccccccc.json', { pipe: pipe('c'), token: 'c'.repeat(64) })
+    expect(pidAlive(2 ** 30 + 7)).toBe(false)
+    expect(endpoints(run, 'win32').length).toBe(3)
+    await sweepStale(run, 'win32')
+    expect(fs.readdirSync(run).sort()).toEqual(['bbbbbbbb.json', 'cccccccc.json'])
+    fs.rmSync(run, { recursive: true, force: true })
+  })
   test('the token is compared exactly', () => {
     const t = 'a'.repeat(64)
     expect(tokenMatches(authLine(t).trim(), t)).toBe(true)
     expect(tokenMatches(authLine('b'.repeat(64)).trim(), t)).toBe(false)
     expect(tokenMatches(JSON.stringify({ type: 'auth', token: 'a'.repeat(63) }), t)).toBe(false)
     expect(tokenMatches('not json', t)).toBe(false)
+  })
+})
+
+// re-audit 2026-12-03 P2-1: the Windows installer, double-clicked in Downloads, ran npm .cmd shims there, and cmd.exe
+// looked for `node` in the working folder first
+describe('no program from the working folder', () => {
+  const fake = () => {
+    const seen: { file: string; args: string[]; o: Record<string, any> }[] = []
+    const via = {
+      spawnSync: ((file: string, args: string[], o: Record<string, any>) => { seen.push({ file, args, o }); return { status: 0 } }) as unknown as ChildApi['spawnSync'],
+      execFileSync: ((file: string, args: string[], o: Record<string, any>) => { seen.push({ file, args, o }); return '' }) as unknown as ChildApi['execFileSync'],
+      spawn: (() => { throw new Error('not here') }) as unknown as ChildApi['spawn'],
+    }
+    return { seen, via }
+  }
+  test('an npm shim and a program: a working folder only administrators write, and never the working folder for programs', () => {
+    const { seen, via } = fake()
+    expect(runProgram('C:\\Users\\kim\\AppData\\Roaming\\npm\\claude.cmd', ['mcp', 'add', '--scope', 'user', 'trina-chrome'], 'win32', via)).toBe(true)
+    expect(runProgram('C:\\Users\\kim\\.local\\bin\\claude.exe', ['mcp', 'remove', 'trina-chrome'], 'win32', via)).toBe(true)
+    expect(seen[0]!.file).toMatch(/\\System32\\cmd\.exe$/)
+    for (const s of seen) {
+      expect(s.o.cwd).toMatch(/^[A-Z]:\\Windows\\System32$/i)
+      expect(s.o.env.NoDefaultCurrentDirectoryInExePath).toBe('1')
+    }
+    // Mac and Linux: `/`
+    runProgram('/usr/local/bin/claude', ['mcp', 'list'], 'darwin', via)
+    expect(seen[2]!.o.cwd).toBe('/')
+  })
+  test('PATH keeps absolute folders only (an empty or relative one is the working folder)', () => {
+    expect(childEnv('win32', { Path: 'relative\\bin;;C:\\npm;"C:\\Program Files\\nodejs"' }).Path).toBe('C:\\npm;"C:\\Program Files\\nodejs"')
+    expect(childEnv('darwin', { PATH: ':.:/usr/bin:bin' }).PATH).toBe('/usr/bin')
+  })
+  test('the program itself leaves the folder it was started in (Windows)', () => {
+    const env: NodeJS.ProcessEnv = { SystemRoot: 'D:\\Win' }
+    const to: string[] = []
+    hardenProcess('win32', env, (d) => to.push(d))
+    expect(to).toEqual(['D:\\Win\\System32'])
+    expect(env.NoDefaultCurrentDirectoryInExePath).toBe('1')
+    hardenProcess('darwin', env, (d) => to.push(d))
+    expect(to.length).toBe(1)
+  })
+  test('nothing else in the local program starts programs on its own', () => {
+    const dir = path.join(import.meta.dir, '../../chrome-extension/local/src')
+    const starts = fs.readdirSync(dir).filter((f) => f.endsWith('.ts') && f !== 'child.ts').filter((f) => /^import\s+(?!type\b)[^\n]*from\s+['"](node:)?child_process['"]/m.test(fs.readFileSync(path.join(dir, f), 'utf8')))
+    expect(starts).toEqual([])
+  })
+})
+
+// review of #1001: the server-owner check refused nobody, because another user's process is exactly what cannot be opened
+describe('who serves a pipe (the decision, with a fake kernel32)', () => {
+  const ME = 1 as any
+  const OTHER = 2 as any
+  const fake = (o: Partial<{ open: bigint; pid: number; me: any; them: any; throws: boolean }> = {}): Api & { closed: bigint[] } => {
+    const closed: bigint[] = []
+    return {
+      closed,
+      open: () => { if (o.throws) throw new Error('x'); return o.open ?? 5n },
+      close: (h) => { closed.push(h) },
+      serverPid: () => o.pid ?? 42,
+      processUser: (pid) => (pid === null ? ('me' in o ? o.me : { sid: ME, buf: new Uint8Array() }) : ('them' in o ? o.them : { sid: ME, buf: new Uint8Array() })),
+      equal: (a, b) => a === b,
+    }
+  }
+  test('this user: mine; another user: other', () => {
+    expect(ownerOf(fake(), 'p')).toBe('mine')
+    expect(ownerOf(fake({ them: { sid: OTHER, buf: new Uint8Array() } }), 'p')).toBe('other')
+  })
+  test('a server that cannot be looked at is refused (no pid, its process or token unreadable, our own unreadable)', () => {
+    expect(ownerOf(fake({ pid: 0 }), 'p')).toBe('other')
+    expect(ownerOf(fake({ them: null }), 'p')).toBe('other')
+    expect(ownerOf(fake({ me: null }), 'p')).toBe('other')
+    const f = fake()
+    f.serverPid = () => { throw new Error('x') }
+    expect(ownerOf(f, 'p')).toBe('other')
+    expect(f.closed).toEqual([5n])
+  })
+  test('only a pipe that cannot be opened (busy, gone) leaves it to the handshake', () => {
+    expect(ownerOf(fake({ open: 0xffffffffffffffffn }), 'p')).toBe('unknown')
+    expect(ownerOf(fake({ throws: true }), 'p')).toBe('unknown')
   })
 })
 

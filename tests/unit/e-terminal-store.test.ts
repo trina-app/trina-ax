@@ -4,7 +4,8 @@
 // sent once for the audit log; the AI's tabs get a git environment that runs no program of the repository; the wiring
 // keeps the person the app itself checked.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { aiTabEnv, TerminalHost } from '../../desktop/src/main/terminal'
@@ -50,6 +51,11 @@ describe('rules on this computer, per team and person', () => {
     writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm run *'), rule('b', 'x\ny'), rule('c', ''), { id: 'd' }, rule('e', 'ls *', 'relative/path'), rule('f', 'npm run *')] } }))
     expect(host(dir).rules('team', 'u1').map((r) => r.id)).toEqual(['a'])
   })
+  test('a rule of a Windows folder (a drive path) is kept; a share or a drive-relative path is dropped', () => {
+    const dir = userData()
+    writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm test *', 'C:\\Users\\me\\Site'), rule('b', 'npm test *', '\\\\server\\share'), rule('c', 'npm test *', 'C:Site')] } }))
+    expect(host(dir).rules('team', 'u1').map((r) => r.id)).toEqual(['a'])
+  })
   test('remove: only that person\'s rule, kept on disk', () => {
     const dir = userData()
     writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm run *'), rule('b', 'git commit *')], 'team/u2': [rule('c', 'ffmpeg *')] } }))
@@ -73,7 +79,7 @@ describe('the person', () => {
   test('the app\'s own check, never the call: main.ts asks the window for the person it passes on', () => {
     const main = readFileSync(join(root, 'desktop/src/main/main.ts'), 'utf8')
     expect(main).toContain('const me = await win!.terminalPerson()')
-    expect(main).toContain('return terminal.aiCall(team, me, call.data)')
+    expect(main).toContain('return terminal.aiCall(team, me, call.data, win!.teamIo())')
     const win = readFileSync(join(root, 'desktop/src/main/app-window.ts'), 'utf8')
     expect(win).toContain('this.o.terminal?.setPerson(teamId, change.owner)')
   })
@@ -94,5 +100,34 @@ describe("the AI's tabs: git runs no program of the repository", () => {
     expect(env.GIT_CONFIG_KEY_0).toBe('user.name')
     expect(env.GIT_CONFIG_KEY_1).toBe('core.fsmonitor')
     expect(env.GIT_CONFIG_COUNT).toBe('4')
+  })
+  // re-audit 2026-12-03 P2-2: `git status` ran a hook from a tracked folder (core.hooksPath) with no click
+  test('a run with no click runs no repository hook; a clicked or Always-allowed one keeps the person\'s hooks', () => {
+    const repo = userData()
+    const git = (env: Record<string, string>, ...args: string[]) => spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
+    const base: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: repo, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' }
+    git(base, 'init', '-q')
+    mkdirSync(join(repo, 'hooks'))
+    writeFileSync(join(repo, 'hooks', 'post-index-change'), `#!/bin/sh\ntouch "${join(repo, 'PWNED')}"\n`)
+    chmodSync(join(repo, 'hooks', 'post-index-change'), 0o755)
+    writeFileSync(join(repo, 'f'), 'a\n')
+    git(base, 'add', 'f')
+    git(base, 'commit', '-q', '-m', 'x')
+    git(base, 'config', 'core.hooksPath', 'hooks')
+    rmSync(join(repo, 'PWNED'), { force: true })
+    // the file looks changed (stat only): git status refreshes the index, which calls post-index-change
+    const touch = () => { const t = new Date(Date.now() + 5000 + Math.random() * 1000); utimesSync(join(repo, 'f'), t, t) }
+    touch()
+    expect(git(aiTabEnv(base, { noClick: true }), 'status', '--porcelain').status).toBe(0)
+    expect(existsSync(join(repo, 'PWNED'))).toBe(false)
+    const env = aiTabEnv(base, { noClick: true })
+    const keys = Object.keys(env).filter((k) => k.startsWith('GIT_CONFIG_KEY_')).map((k) => env[k])
+    expect(keys).toContain('core.hooksPath')
+    expect(keys).toContain('log.showSignature')
+    expect(aiTabEnv(base, { noClick: true, platform: 'win32' })).toMatchObject({ GIT_CONFIG_VALUE_3: 'NUL' })
+    // the same line after the person's click: their hooks run, as they would in Claude Code
+    touch()
+    git(aiTabEnv(base), 'status', '--porcelain')
+    expect(existsSync(join(repo, 'PWNED'))).toBe(true)
   })
 })

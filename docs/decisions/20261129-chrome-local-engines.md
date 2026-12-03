@@ -61,7 +61,7 @@
   the model's: the panel must render it without images and only http(s) links (the side panel's Markdown).
   (Security review 2026-11-29: shell in Codex, the person's allow rules and other MCP servers in Claude Code, check
   limits, quit cleanup, foreign sessions, links from other tools, the MCP address's scheme: fixed.)
-- **Left out:** Windows and Linux, pictures and files to the local engines, a model picker, Claude Code's own permission
+- **Left out:** Windows and Linux (since 2026-12-03: [20261203-local-engines-winlinux](20261203-local-engines-winlinux.md)), pictures and files to the local engines, a model picker, Claude Code's own permission
   prompts in the panel.
 - **Tests:** `tests/unit/e-desktop-local-engine.test.ts` (arguments, readers, the runner on the real socket with fake
   CLIs, Stop, limits, refusals, the real helper's stream mode), `tests/unit/chrome-ext-local-engine.test.ts` (the

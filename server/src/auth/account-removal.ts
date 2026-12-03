@@ -82,6 +82,8 @@ export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.use
  * this list against the schema). Anything not here and not removed is a leak.
  */
 export const KEPT_WITH_ACCOUNT: Record<string, string> = {
+  'sync_roots.linked_by': 'who first linked a synced folder (server/src/sync/): never shown, no access comes from it; set to NULL with the user row (ON DELETE SET NULL)',
+  'sync_pending.user_id': 'whose computer sent a change that waits to be combined (folder sync, a later version closes it within 24 h): set to NULL with the user row (ON DELETE SET NULL)',
   'person_aliases.user_id': 'the names the person called teammates by (a title meaning someone): never read for an account that is gone (aliasOf joins active users), removed with the user row (CASCADE)',
   'person_aliases.target_id': 'as user_id: an alias that points at a removed account resolves to nobody (aliasOf only takes an active person), removed with the user row (CASCADE)',
   'account_deletion_requests.user_id': 'the handled request (dates only) stays with the tombstone; the audit log has the history',
@@ -147,7 +149,7 @@ export function registerAccountsCleanup(ctx: AppContext): void {
       'sessions.user_id', 'app_signin_codes.user_id', 'login_nets.user_id', 'login_identities.user_id', 'google_signin_flows.user_id', 'card_always_allow.user_id', 'user_web_access.user_id',
       'member_welcome.user_id', 'group_member_since.user_id',
       // the person's authenticator and recovery codes (auth/mfa.ts): nothing of a second factor outlives the account
-      'user_mfa.user_id', 'user_mfa_recovery.user_id',
+      'user_mfa.user_id', 'user_mfa_recovery.user_id', 'mfa_trusted_devices.user_id',
       'account_deletion_notices.user_id', 'account_deletion_due_notices.user_id', 'reset_link_notices.user_id', 'google_connect_notices.user_id', 'handover_notices.user_id',
       'hosting_notices.user_id', 'engine_start_notices.user_id', 'storage_notices.user_id', 'credential_change_notices.user_id', 'team_join_notices.user_id',
       // the person's problem reports' outbox rows (system/problem-reports.ts): a pending report is not sent after the account goes

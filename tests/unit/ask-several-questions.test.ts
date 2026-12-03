@@ -10,6 +10,7 @@ import { askFormAnswer, AskUserInput, stepLabel } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { answeredNote } from '../../server/src/chat/open-questions'
+import { typedTextOf } from '../../server/src/chat/typed-text'
 import { askOne, B_TOOL_DESCRIPTIONS } from '../../server/src/chat/tools'
 
 setDefaultTimeout(60_000)
@@ -102,5 +103,30 @@ describe('in a chat', () => {
     const note = answeredNote(h.ctx.db, (user as Message).id)
     expect(note).toContain('2. About how many people?')
     expect(note).toContain('Under 10')
+  })
+
+  // re-audit 2026-12-03 P1-1: the app sends the answers per question; the server writes the text, and only typed words count
+  const formAnswer = (turnId: string, requestId: string, value: { form: (string | string[] | null)[]; extra?: string }) =>
+    h.api('alice').call(API.answerTurn, { params: { id: turnId }, body: { kind: 'ask_user', requestId, answer: value } })
+
+  test('answers per question inside the call: the AI gets the same one text, written by the server', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const r = await send(chat.id, fake({ tool: 'ask_user', args: { question: 'For the lunch', questions: LUNCH }, sayResult: true }))
+    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
+    await formAnswer(r.turnId, card.data.request.requestId, { form: ['Friday', 'small', null] })
+    expect(JSON.parse((await doneOf(r.assistantMessage.id)).content)).toEqual({ answer: TEXT })
+  })
+
+  test('answers per question after the answer ended: the message is the server\'s text; only the typed budget is the person\'s', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const r = await send(chat.id, fake({ tool: 'ask_user', args: { questions: LUNCH }, sayResult: true }))
+    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
+    await doneOf(r.assistantMessage.id)
+    expect(await waitFor(() => h.rt().runState(chat.id) === 'idle', { timeoutMs: 10_000 })).toBe(true)
+    const from = alice.frames.length
+    await formAnswer(r.turnId, card.data.request.requestId, { form: ['fri', 'small', '20 dollars'] })
+    const user = await waitFor(() => alice.frames.slice(from).flatMap((f) => (f.type === 'message.created' && f.data.chatId === chat.id && f.data.message.role === 'user' ? [f.data.message as Message] : []))[0], { timeoutMs: 20_000 })
+    expect((user as Message).content).toBe('1. Which day works best?\nFriday\n\n2. About how many people?\nUnder 10\n\n3. Budget per person?\n20 dollars')
+    expect(typedTextOf(h.ctx.db, (user as Message).id)).toBe('20 dollars')
   })
 })

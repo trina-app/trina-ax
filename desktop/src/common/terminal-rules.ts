@@ -8,11 +8,14 @@
 // guessed: an unquoted `#` (interactive zsh does not treat it as a comment), `!` and `^` (history expansion, zsh's
 // EXTENDED_GLOB), any unquoted ( ) { } (subshells, groups, functions, brace expansion), `$` and backticks (expansions
 // and command substitution), control characters (a newline, a carriage return, a tab), Unicode spaces and invisible
-// characters. Windows, fish and other shells are asked every time for now.
+// characters. Windows PowerShell has a reader of its own (terminal-rules-ps.ts): one plain command with constant words;
+// fish and other shells are asked every time for now.
 // A rule is never offered for what it could not show in full: runners of code get exact lines only, installs and
 // shells with -c are asked every time, and a part whose paths or flags leave the folder is asked.
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { psCommand, psReadOnly, psWords, realWinFs, winDriveFolder, winPathsInside, winWithin, type WinFs } from './terminal-rules-ps'
 export { ruleStart } from './terminal'
 
 /** a rule: a Claude Code style pattern for the runs that start in `folder` (a real path) or a folder under it */
@@ -24,7 +27,8 @@ export interface TermRule {
   at: string
 }
 
-/** the shell of the AI's tab: only the POSIX family is matched; fish, PowerShell and others are asked every time */
+/** the shell of the AI's tab: the POSIX family, and Windows PowerShell on Windows (terminal-rules-ps.ts); fish and
+ * others are asked every time */
 export type TermShell = 'posix' | 'fish' | 'powershell' | 'other'
 
 export function shellKind(argv0: string): TermShell {
@@ -43,6 +47,8 @@ export interface MatchInput {
   platform: NodeJS.Platform
   shell: TermShell
   rules: readonly TermRule[]
+  /** Windows: the file system checks of the PowerShell reader (tests give their own) */
+  winFs?: WinFs
 }
 
 /** why a line is asked without an Always button */
@@ -61,7 +67,7 @@ export const RULES_MAX = 500
 
 // ------------------------------------------------------------------ tokenizer
 
-interface Word {
+export interface Word {
   /** as typed (quotes kept): what patterns match */
   raw: string
   /** after quote removal */
@@ -74,7 +80,7 @@ interface Word {
 type Tok = { t: 'w'; w: Word } | { t: 'op'; op: string } | { t: 'redir'; op: string; fd: string }
 
 /** Unicode spaces other than the plain space, invisible format characters and the BOM: refused anywhere in a line */
-const ODD_CHAR = /[\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f-\u2064\u2066-\u206f\u3000\ufeff\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\uffa0\ufe00-\ufe0f]/
+export const ODD_CHAR = /[\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f-\u2064\u2066-\u206f\u3000\ufeff\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\uffa0\ufe00-\ufe0f]/
 
 const OPS = ['&&', '||', '|&', ';;', ';', '|', '&']
 
@@ -260,7 +266,7 @@ const WRAPPER_VALUE_OPTS: Record<string, Set<string>> = {
   time: new Set(['-f', '--format', '-o', '--output']),
 }
 
-interface Normal {
+export interface Normal {
   words: Word[]
   /** a leading assignment of a variable that is not on the safe list */
   unsafeEnv: string | null
@@ -336,8 +342,8 @@ const INSTALL: Record<string, Set<string>> = {
   corepack: new Set(['enable', 'install', 'prepare']),
 }
 /** flags that move the work out of the folder (a prefix, another folder, a global install) */
-const CONTEXT_C = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'diff', 'git-grep'])
-const LEAVES = /^(--prefix|--cwd|--dir|--manifest-path|--git-dir|--work-tree|--global|--location|--root|--target-dir|--cache|--userconfig|--globalconfig)(=|$)|^-C|^-g$/
+export const CONTEXT_C = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'diff', 'git-grep'])
+export const LEAVES = /^(--prefix|--cwd|--dir|--manifest-path|--git-dir|--work-tree|--global|--location|--root|--target-dir|--cache|--userconfig|--globalconfig)(=|$)|^-C|^-g$/
 
 /** git subcommands that talk to another repository */
 const GIT_NET = new Set(['pull', 'push', 'fetch', 'clone', 'ls-remote', 'remote', 'archive', 'request-pull'])
@@ -373,7 +379,7 @@ function gitOtherRepo(rest: string[], cwd: string): boolean {
   return false
 }
 
-function never(n: Normal, piped = false, cwd = ''): boolean {
+export function never(n: Normal, piped = false, cwd = ''): boolean {
   const w = n.words
   if (!w.length) return false
   const c = w[0]!.value
@@ -459,6 +465,11 @@ export function insideFolder(abs: string, folder: string): boolean {
   try { return within(realpathSync(abs), folder) } catch { return false }
 }
 
+/** something by this name is in `cwd` (a file or link whose name starts with a dash) */
+function existsIn(value: string, cwd: string): boolean {
+  try { return value.length < 256 && !value.includes('\0') && !!lstatSync(join(cwd, value)) } catch { return false }
+}
+
 /** a word that names a path: absolute, from the home folder, with a `..` step, with a slash (not an address), or an
  * existing file or folder under the working folder */
 function pathLike(value: string, cwd: string): boolean {
@@ -496,7 +507,10 @@ function embedded(value: string): { paths: string[]; unsure: boolean } {
 /** every path the part names stays in the folder (its arguments, an option's value after `=`, its redirect targets,
  * the wrappers' own options, and paths written inside a word) */
 function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: string): boolean {
+  // after `--` every word is a name, dashes or not (`cat -- -x`)
+  let names = false
   for (const w of [...n.wrapperArgs, ...n.words.slice(1)]) {
+    if (!names && w.value === '--') { names = true; continue }
     // an unquoted glob with a slash: what it matches is not known here (`lin*/.zshrc` through a symlink)
     if (w.glob && w.value.includes('/')) return false
     const inside = embedded(w.value)
@@ -507,7 +521,8 @@ function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: stri
     const eq = w.value.indexOf('=')
     if (w.value.startsWith('-') && eq > 0) vals.push(w.value.slice(eq + 1))
     for (const v of vals) {
-      if (v.startsWith('-') && v === w.value) continue
+      // a flag, unless it names something here (a file `-x`, or the value of `-f -x`; review of #1001): checked as a path
+      if (v.startsWith('-') && v === w.value && !names && !existsIn(v, cwd)) continue
       if (!pathLike(v, cwd)) continue
       // a glob outside the folder (/etc/*): its matches are not known here
       if (!insideFolder(absOf(v, cwd, home), folder)) return false
@@ -527,35 +542,107 @@ function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: stri
 // ------------------------------------------------------------------ Claude Code's read-only set
 
 const READ_ONLY = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'which', 'diff', 'stat', 'du', 'pwd', 'echo', 'cd'])
+
+/** The flags the read-only commands that walk folders may take with no click (re-audit 2026-12-03 P2-1): a list of what
+ * is known to stay on the paths written, never "everything but the bad ones". Following a symlink while walking would
+ * read what it points at outside the folder (`grep -R`, `ls -L`, `du -L`), and some greps run programs (`--filter`).
+ * Any other flag asks. `short`: single-letter flags (several may share one word, `-rn`); `valued`: letters whose value
+ * follows (in the same word or the next); `long`: whole long options. */
+const RO_FLAGS: Record<string, { short: string; valued?: string; long: RegExp }> = {
+  // not -L, -H (follow links) or anything else
+  ls: { short: '1aAbBcCdFghiklmnoprRsStTuUvx', long: /^--(all|almost-all|human-readable|si|classify|reverse|recursive|size|inode|directory|numeric-uid-gid|full-time|group-directories-first|color(=(always|never|auto))?|sort=(name|none|size|time|version|extension|width)|time=(atime|access|use|ctime|status|birth|creation|mtime|modification))$/ },
+  // -r follows only the links written on the line (checked like every path); not -R/-S/--dereference-recursive (follow
+  // every link), -O/-p/-d/-D (differ between greps, or recurse), --filter (runs programs) or other long options
+  grep: { short: 'EFGHIPUZabchilLnoqrsvwxyz', valued: 'ABCefm', long: /^--(recursive|ignore-case|no-ignore-case|invert-match|word-regexp|line-regexp|count|files-with-matches|files-without-match|line-number|no-filename|with-filename|only-matching|quiet|silent|no-messages|extended-regexp|fixed-strings|basic-regexp|perl-regexp|text|null|byte-offset|(color|colour)(=(always|never|auto))?|(include|exclude|exclude-dir)=[^/]*|(max-count|context|after-context|before-context)=\d+|binary-files=(binary|text|without-match)|regexp=.*)$/ },
+  // not -L, -H (follow links)
+  du: { short: 'abcghkmsx', valued: 'd', long: /^--(all|bytes|total|human-readable|si|summarize|one-file-system|apparent-size|max-depth=\d+)$/ },
+  // not --files0-from (the names come from a file; review of #1001)
+  wc: { short: 'clmwL', long: /^--(bytes|chars|lines|words|max-line-length)$/ },
+  // two files only (diffOperands): not -r (walks folders, following links)
+  diff: { short: 'abBdEiNpqstTuwy', valued: 'UC', long: /^--(unified(=\d+)?|context(=\d+)?|brief|report-identical-files|ignore-case|ignore-all-space|ignore-space-change|ignore-blank-lines|ignore-tab-expansion|text|side-by-side|(color)(=(always|never|auto))?|minimal|expand-tabs|strip-trailing-cr|normal)$/ },
+}
+
+/** the flags of a command in RO_FLAGS are all on its list (true for the other commands) */
+function roFlagsOk(cmd: string, words: Word[]): boolean {
+  const f = RO_FLAGS[cmd]
+  if (!f) return true
+  for (const w of words) {
+    const v = w.value
+    if (v === '--') break
+    if (!v.startsWith('-') || v === '-') continue
+    if (v.startsWith('--')) { if (!f.long.test(v)) return false; continue }
+    for (let i = 1; i < v.length; i++) {
+      const ch = v[i]!
+      if (f.valued?.includes(ch)) break
+      if (/\d/.test(ch) && (cmd === 'grep' || cmd === 'diff')) continue
+      if (!f.short.includes(ch)) return false
+    }
+  }
+  return true
+}
+
+/** diff with no click: files only, never a folder (diff of two folders reads the files in them, through links too) */
+function diffOperandsOk(words: Word[], cwd: string): boolean {
+  let flags = true
+  for (const w of words) {
+    if (flags && w.value === '--') { flags = false; continue }
+    if (flags && w.value.startsWith('-') && w.value !== '-') continue
+    if (w.value === '-') continue
+    try { if (statSync(resolve(cwd, w.value)).isDirectory()) return false } catch { /* not there: diff says so */ }
+  }
+  return true
+}
+
+/** the home folder, or a folder above it (`/Users`, `/`): the read-only set and rules of such a folder would reach the
+ * whole home folder (re-audit 2026-12-03 P3-2) */
+export const homeOrAbove = (folder: string, home: string) => within(home, folder)
 const GIT_READS = new Set(['status', 'log', 'diff', 'show', 'branch', 'rev-parse'])
 const GIT_BRANCH_WRITES = /^(-[dDmMcCfu]|--delete|--move|--copy|--force|--set-upstream.*|--unset-upstream|--edit-description|--track|--no-track)$/
 
-/** a repository config that runs programs on a read (a textconv or a clean/smudge filter): git reads ask there */
+/** keys of a repository's own config (local or worktree scope, includes followed) that make a git read start a
+ * program: drivers, filters, helpers, pagers, signature and ssh programs, fetches of missing objects (review of #1001:
+ * read through git itself, so `[diff "x"] command = …` on the section line, config.worktree and include files count) */
+const GIT_PROGRAM_KEY = /^(core\.(fsmonitor|pager|sshcommand|askpass|gitproxy|editor|alternaterefscommand)|diff\.external|log\.showsignature|extensions\.partialclone|filter\..*|pager\..*|gpg\..*|credential\..*|remote\..*\.(promisor|uploadpack|receivepack|vcs|proxy)|include\..*|includeif\..*|.*\.(command|textconv|program|helper|driver|cmd))$/i
+
+/** Does a git read in `folder` start a program of the repository's own config, or reach outside the folder? Asked
+ * through git (`config --list --show-scope --includes`, which runs nothing): any program-starting key of local or
+ * worktree scope, an initialised submodule (its own config; git status walks into it), or a work tree that is not this
+ * folder or inside it. Not a repository: false (git only says so). Git cannot answer: true (asked). */
 export function gitRunsPrograms(folder: string): boolean {
-  let dir = folder
-  for (let i = 0; i < 64; i++) {
-    const dot = join(dir, '.git')
-    try {
-      const st = lstatSync(dot)
-      let gitDir = dot
-      if (st.isFile()) {
-        const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, 'utf8'))
-        if (!m) return true
-        gitDir = resolve(dir, m[1]!.trim())
-      } else if (!st.isDirectory()) return true
-      const configs = [join(gitDir, 'config')]
-      try { configs.push(join(resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim()), 'config')) } catch {}
-      for (const f of configs) {
-        let text = ''
-        try { text = readFileSync(f, 'utf8') } catch { continue }
-        if (/textconv|^\s*\[\s*filter\b|^\s*\[\s*include|^\s*\[\s*includeIf|fsmonitor|external|pager/im.test(text)) return true
-      }
-      return false
-    } catch { /* no .git here */ }
-    const up = dirname(dir)
-    if (up === dir) return false
-    dir = up
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string' && !/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG.*|NAMESPACE|CEILING_DIRECTORIES)$/.test(k)) env[k] = v
+  env.GIT_OPTIONAL_LOCKS = '0'
+  const git = (args: string[]) => {
+    try { return spawnSync('git', args, { cwd: folder, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 }) } catch { return null }
   }
+  const where = git(['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--git-common-dir'])
+  if (!where || where.error) return true
+  if (where.status !== 0) return false
+  const [inside, top, common] = where.stdout.split(/\r?\n/)
+  if (inside !== 'true' || !top || !common) return true
+  let realTop = top
+  try { realTop = realpathSync(top) } catch {}
+  if (!within(realTop, folder)) return true
+  try { if (readdirSync(join(resolve(folder, common), 'modules')).length) return true } catch { /* no submodules */ }
+  const list = git(['config', '--list', '--show-scope', '--includes'])
+  if (!list || list.error || list.status !== 0) return true
+  for (const line of list.stdout.split(/\r?\n/)) {
+    const m = /^(local|worktree)\t([^=\s]+)/.exec(line)
+    if (m && GIT_PROGRAM_KEY.test(m[2]!)) return true
+  }
+  return false
+}
+
+/** `git status`, `log`, `diff`, `show`, `branch` (no name) or `rev-parse` with no output file, in a repository whose own
+ * config starts no program (`words[0]` is git). Also the PowerShell reader's git reads (terminal-rules-ps.ts). */
+export function gitReadOk(w: readonly Word[], cwd: string, runsPrograms: (folder: string) => boolean = gitRunsPrograms): boolean {
+  const sub = w[1]?.value
+  if (!sub || !GIT_READS.has(sub)) return false
+  if (w.slice(2).some((x) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec/.test(x.value))) return false
+  if (sub === 'branch' && w.slice(2).some((x) => GIT_BRANCH_WRITES.test(x.value) || !x.value.startsWith('-'))) return false
+  // every git read (re-audit 2026-12-03 P2-2: `git status` runs a clean filter on a changed file); the repository's
+  // hooks are turned off for these runs by the AI tab's environment (main/terminal.ts aiTabEnv)
+  if (runsPrograms(cwd)) return false
   return true
 }
 
@@ -569,15 +656,10 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean
   if (p.redirects.some((r) => r.op.startsWith('<') && r.target)) return false
   // an unquoted glob could expand to a flag
   if (w.slice(1).some((x) => x.glob)) return false
-  if (c.value === 'git') {
-    const sub = w[1]?.value
-    if (!sub || !GIT_READS.has(sub) || gitAfterCd) return false
-    if (w.slice(2).some((x) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec/.test(x.value))) return false
-    if (sub === 'branch' && w.slice(2).some((x) => GIT_BRANCH_WRITES.test(x.value) || !x.value.startsWith('-'))) return false
-    if ((sub === 'diff' || sub === 'show' || sub === 'log') && gitRunsPrograms(cwd)) return false
-    return true
-  }
+  if (c.value === 'git') return !gitAfterCd && gitReadOk(w, cwd)
   if (!READ_ONLY.has(c.value)) return false
+  if (!roFlagsOk(c.value, w.slice(1))) return false
+  if (c.value === 'diff' && !diffOperandsOk(w.slice(1), cwd)) return false
   if (c.value === 'which' && w.slice(1).some((x) => /^(-i|--read-alias|--read-functions|--tty-only)$/.test(x.value))) return false
   if (c.value === 'cd' && (w.length !== 2 || w[1]!.value === '-' || w[1]!.value.startsWith('-'))) return false
   return true
@@ -624,7 +706,7 @@ const PLAIN = /^[a-z][a-z0-9._:-]*$/
 const PKG = /^[a-z0-9][a-z0-9._-]*$/
 
 /** the text a part is matched as: its words as typed, one space apart, after the wrappers and safe variables */
-const textOf = (n: Normal) => n.words.map((w) => w.raw).join(' ')
+export const textOf = (n: Normal) => n.words.map((w) => w.raw).join(' ')
 
 /** The rule "Always allow" offers for one part, or null where no rule could cover it safely. */
 /** Build tools and runners: a ` *` rule covers only plain words after it (targets, script names, package paths), never
@@ -649,7 +731,7 @@ function packageScripts(cwd: string): Set<string> {
 /** Only an exact rule may cover this part (final pass of #918, the allowlist model): a build tool, runner or git with
  * an option before `--` (git commit's `-m <one word>` is the one option a ` *` rule takes), or `<pm> run <name>` where
  * `<name>` is not a script of the folder's package.json (bun and yarn would start any program of that name). */
-function onlyExact(n: Normal, cwd: string, changedBefore = false): boolean {
+export function onlyExact(n: Normal, cwd: string, changedBefore = false): boolean {
   const w = n.words
   if (!w.length || !BUILD_TOOLS.has(w[0]!.value)) return false
   const c = w[0]!.value
@@ -672,7 +754,7 @@ function onlyExact(n: Normal, cwd: string, changedBefore = false): boolean {
   return false
 }
 
-function offerFor(n: Normal, folder: string, cwd: string = folder, changedBefore = false): string | null {
+export function offerFor(n: Normal, folder: string, cwd: string = folder, changedBefore = false): string | null {
   const w = n.words
   if (!w.length || n.unsafeEnv || w[0]!.quoted) return null
   // options of a build tool, or a run of something that is not the folder's script: only the exact line
@@ -718,13 +800,20 @@ function localBin(folder: string, pkg: string): boolean {
 
 /** Does `rule` hold for a run that starts in `folder`? Its own folder or one under it; a rule of the home folder only
  * for the home folder itself (or it would cover the whole disk). */
-export function ruleHoldsIn(rule: Pick<TermRule, 'folder'>, folder: string, home: string): boolean {
-  if (rule.folder === home) return folder === home
+export function ruleHoldsIn(rule: Pick<TermRule, 'folder'>, folder: string, home: string, platform?: NodeJS.Platform): boolean {
+  if (platform === 'win32') {
+    // Windows: case-folded, `\` and `/` alike
+    if (winWithin(home, rule.folder)) return winWithin(folder, rule.folder) && winWithin(rule.folder, folder)
+    return winWithin(folder, rule.folder)
+  }
+  // (and of a folder above the home folder only for that folder: re-audit 2026-12-03 P3-2)
+  if (homeOrAbove(rule.folder, home)) return folder === rule.folder
   return within(folder, rule.folder)
 }
 
 /** What happens to one command line that passed the guard (terminal-guard.ts checkCommand). */
 export function decide(i: MatchInput): Decision {
+  if (i.platform === 'win32' && i.shell === 'powershell') return decidePowerShell(i)
   if (i.platform === 'win32' || i.shell !== 'posix') return { kind: 'ask', offer: [], why: 'platform' }
   const toks = tokenize(i.command)
   if (!toks) return { kind: 'ask', offer: [], why: 'form' }
@@ -737,6 +826,8 @@ export function decide(i: MatchInput): Decision {
   let allCovered = true
   let cwd = i.folder
   let movedCd = false
+  /** git reads the read-only set covered */
+  const roGit: Normal[] = []
   /** a part before this one was not read-only (it may have changed the folder's files) */
   let changedBefore = false
   for (const p of parts) {
@@ -755,7 +846,8 @@ export function decide(i: MatchInput): Decision {
     if (gitAfterCd) { allCovered = false; why ??= 'outside'; continue }
     // the read-only set holds in a project's folder, never in the home folder (a chat without a project): there it would
     // read the whole home folder (keys, mail, other projects) without a question
-    if (i.folder !== i.home && readOnly(n, p, gitAfterCd, cwd)) {
+    // (nor in a folder above it, such as /Users or /)
+    if (!homeOrAbove(i.folder, i.home) && readOnly(n, p, gitAfterCd, cwd)) {
       if (c.value === 'cd') {
         const to = absOf(n.words[1]!.value, cwd, i.home)
         let real = to
@@ -763,6 +855,7 @@ export function decide(i: MatchInput): Decision {
         if (real !== cwd) movedCd = true
         cwd = real
       }
+      if (isGit) roGit.push(n)
       continue
     }
     const text = textOf(n)
@@ -781,10 +874,69 @@ export function decide(i: MatchInput): Decision {
     else if (!offers.includes(offer)) offers.push(offer)
     if (c.value === 'cd') { movedCd = true; cwd = absOf(n.words[1]?.value ?? i.home, cwd, i.home) }
   }
+  // a git read next to a part a rule covered (`ffmpeg … && git status`): the run is not a no-click one, so the
+  // repository's hooks would run in it (main/terminal.ts aiTabEnv); the git read then needs a rule of its own, as in
+  // Claude Code (review of #1001)
+  if (allCovered && used.length && roGit.length) {
+    const lacking: string[] = []
+    for (const g of roGit) {
+      const text = textOf(g)
+      const hit = rules.find((r) => patternMatches(r.pattern, text))
+      if (hit) { if (!used.includes(hit)) used.push(hit) } else if (!lacking.includes(text)) lacking.push(text)
+    }
+    if (lacking.length) return lacking.some((t) => t.includes('*')) ? { kind: 'ask', offer: [], why: 'unshowable' } : { kind: 'ask', offer: lacking.slice(0, OFFER_MAX) }
+  }
   if (allCovered) return { kind: 'allow', rules: used }
   if (why) return { kind: 'ask', offer: [], why }
   if (offers.length > OFFER_MAX) return { kind: 'ask', offer: [], why: 'too many' }
   return { kind: 'ask', offer: offers }
+}
+
+/** Windows PowerShell (docs/decisions/20261203-terminal-rules-powershell.md): one plain command with constant words
+ * (terminal-rules-ps.ts psWords), else asked with no Always. Its name through 5.1's aliases: the read-only cmdlets run
+ * with no click in a project's folder (and get their exact line offered elsewhere), every other cmdlet, alias or
+ * built-in function is never covered; a program gets what it gets on POSIX (the same never-rules, ` *` table and
+ * offers), on the words PowerShell passes it. */
+function decidePowerShell(i: MatchInput): Decision {
+  const fs = i.winFs ?? realWinFs(gitRunsPrograms)
+  // a share or a device as the folder: no rule is kept or matched there
+  if (!winDriveFolder(i.folder)) return { kind: 'ask', offer: [], why: 'outside' }
+  const words = psWords(i.command)
+  if (!words) return { kind: 'ask', offer: [], why: 'form' }
+  const cmd = psCommand(words[0]!.value)
+  if (cmd.kind === 'keyword') return { kind: 'ask', offer: [], why: 'form' }
+  if (cmd.kind === 'never') return { kind: 'ask', offer: [], why: 'never' }
+  // the command as PowerShell resolves it (an alias as its cmdlet, a program by its lower-case name): what the rules
+  // match and what Always offers
+  const head: Word = { raw: cmd.name, value: cmd.name, quoted: false, glob: false }
+  const n: Normal = { words: [head, ...words.slice(1)], unsafeEnv: null, wrapperArgs: [] }
+  const text = textOf(n)
+  const rules = i.rules.filter((r) => ruleHoldsIn(r, i.folder, i.home, 'win32'))
+  const roHere = !winWithin(i.home, i.folder)
+  if (cmd.kind === 'cmdlet') {
+    // only the read-only cmdlets; any other one (Invoke-*, Start-Process, Add-Type, Set-*, New-*, Remove-*, ...) never
+    if (!['Get-ChildItem', 'Get-Content', 'Select-String', 'Get-Location', 'Set-Location', 'Write-Output', 'Get-Item'].includes(cmd.name)) return { kind: 'ask', offer: [], why: 'never' }
+    if (!winPathsInside(words, i.folder, i.folder, fs)) return { kind: 'ask', offer: [], why: 'outside' }
+    if (roHere && psReadOnly(cmd.name, words)) return { kind: 'allow', rules: [] }
+    // anything else of theirs (another flag, the home folder): the exact line, never a ` *` rule
+    const hit = rules.find((r) => !r.pattern.includes('*') && r.pattern === text)
+    if (hit) return { kind: 'allow', rules: [hit] }
+    return text.includes('*') ? { kind: 'ask', offer: [], why: 'unshowable' } : { kind: 'ask', offer: [text] }
+  }
+  // a program: POSIX's never-rules (shells with -c, runners reading their input, installs, git's other repositories,
+  // ffmpeg's protocols, ...), on the words as PowerShell passes them
+  if (never(n, false, i.folder)) return { kind: 'ask', offer: [], why: 'never' }
+  // `py` and `pythonw` (the Python launcher) read their program from the input with no script
+  if ((cmd.name === 'py' || cmd.name === 'pythonw') && (words.length === 1 || words.some((w) => w.value === '-'))) return { kind: 'ask', offer: [], why: 'never' }
+  if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(cmd.name)))) return { kind: 'ask', offer: [], why: 'outside' }
+  if (!winPathsInside(words, i.folder, i.folder, fs, { program: true })) return { kind: 'ask', offer: [], why: 'outside' }
+  // git reads, as on POSIX (PowerShell passes no glob to a program: a `*` goes to git as written; still asked)
+  if (cmd.name === 'git' && roHere && !words.some((w) => w.glob) && gitReadOk(n.words, i.folder, fs.gitRunsPrograms)) return { kind: 'allow', rules: [] }
+  const starOk = !onlyExact(n, i.folder)
+  const hit = rules.find((r) => (starOk || !r.pattern.includes('*')) && patternMatches(r.pattern, text))
+  if (hit) return { kind: 'allow', rules: [hit] }
+  const offer = offerFor(n, i.folder, i.folder)
+  return offer ? { kind: 'ask', offer: [offer] } : { kind: 'ask', offer: [], why: 'unshowable' }
 }
 
 // ------------------------------------------------------------------ the person's words

@@ -8,7 +8,7 @@
 트리나, Claude Code, Codex, 크롬 옆 패널 어디서든 시키면 돼요.<br>
 AI는 뒤에 따로 띄운 창에서 일해요. 마우스도, 키보드도, 보던 탭도 그대로예요.
 
-[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.3, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
+[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.7, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
 
 </div>
 
@@ -143,7 +143,7 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 
 ## 설치
 
-1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.3, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
+1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.7, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
 2. **개발자라면 직접 설치:** 빌드하고([DEVELOPING.md](DEVELOPING.md#build)), `chrome://extensions`를 열어 **개발자 모드**를 켠 다음 **압축해제된 확장 프로그램을 로드합니다**에서 `chrome-extension/dist`를 고르면 돼요.
 
 내 Claude Code, Codex, Claude 앱으로 쓰면 팀도 계정도 필요 없어요. 트리나 AX 팀과 쓸 수도 있어요(호스팅이든 우리 서버든 괜찮아요). 확장 프로그램은 무료예요.
@@ -166,7 +166,7 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 curl -fsSL https://trina.app/chrome/<버전>/install.sh | sh
 ```
 
-**트리나에서.** 맥에서 데스크톱 앱을 쓰면 설정 › 브라우저 › **모두 연결**. 그 밖에는 그 프로필에서 우리 팀을 열고 확장 아이콘 › **연결**을 누르면 돼요.
+**트리나에서.** 데스크톱 앱(맥, 윈도우, 리눅스)이 있으면 설정 › 브라우저 › **모두 연결**. 없으면 그 프로필에서 우리 팀을 열고 확장 아이콘 › **연결**을 누르면 돼요.
 그다음엔 아무 채팅에서나 말하면 돼요. *"회사 프로필에서 CRM 열고 오늘 들어온 신규 리드 정리해 줘."*
 
 **Claude Code에서.** 설정 › Trina AX MCP에서 주소를 복사해요(`/mcp`로 끝나요).
@@ -210,7 +210,6 @@ default_tools_approval_mode = "approve"
 ## 아직 안 되는 것
 
 - AI가 일하는 동안 크롬이 "디버깅을 시작했습니다" 막대를 띄워요. 크롬이 띄우는 안전 표시라 숨길 수 없고, 닫으면 모든 작업이 멈춰요.
-- 데스크톱 앱에서 프로필을 연결하는 건 지금은 맥에서만 돼요. Windows는 곧 지원해요. 그 밖에는 프로필마다 확장 아이콘에서 연결하면 돼요.
 - Trina AX MCP로 연결한 앱(Claude Code, Codex)은 페이지에서 자기 스크립트를 실행하거나 네트워크 응답을 읽을 수 없어요.
 - 휴대폰, 게스트, 제한된 채팅에서는 내 브라우저를 쓰지 않아요.
 - 사이트마다 자동화 이용 규칙이 있다면 그건 직접 지켜 주세요.

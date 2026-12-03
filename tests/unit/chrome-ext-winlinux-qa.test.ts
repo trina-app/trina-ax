@@ -69,14 +69,32 @@ describe('the panel\'s Claude Code and Codex on Windows and Linux (TC-9638)', ()
     link: async () => ({ origin: 'https://acme.trina.test', label: 'Work', locale: 'en' }),
     platform: async () => os,
   })
-  test('Windows and Linux: "only on a Mac for now", never "install the app for Mac"; cannot be picked', async () => {
+  test('Windows and Linux: the same install/open steps as a Mac, no system named (docs/decisions/20261203-local-engines-winlinux.md)', async () => {
     for (const os of ['win', 'linux']) {
       const e = new local.LocalEngine('claude-code', deps(os))
       await e.start()
-      expect(e.state()).toMatchObject({ ready: false, title: 'Only on a Mac for now' })
-      expect(JSON.stringify(e.state())).not.toContain('Install the Trina AX desktop app for Mac')
-      expect(e.availability().disabled).toBeTruthy()
+      expect(e.state()).toEqual({ ready: false, title: 'Open the Trina AX desktop app', body: 'Claude Code runs on this computer, under your own Claude Code sign-in, through the Trina AX desktop app.', steps: ['Install the Trina AX desktop app and open it.', 'Keep it open, then press Retry.'], retry: true })
+      expect(JSON.stringify(e.state())).not.toContain('Mac')
+      expect(e.availability()).toEqual({ disabled: 'Needs the Trina AX desktop app' })
     }
+  })
+  test('ChromeOS: no desktop app there, said so; cannot be picked', async () => {
+    const e = new local.LocalEngine('codex', deps('cros'))
+    await e.start()
+    expect(e.state()).toMatchObject({ ready: false, title: 'Not on this computer yet' })
+    expect(e.availability().disabled).toBeTruthy()
+  })
+  test('the app answers on Windows: its status decides (here: signed out), as on a Mac', async () => {
+    const e = new local.LocalEngine('claude-code', { ...deps('win'), sendNative: async () => ({ type: 'engine.status', engine: 'claude-code', ready: false, block: 'signed_out' }) })
+    await e.start()
+    expect(e.state()).toMatchObject({ ready: false, title: 'Sign in to Claude Code', retry: true })
+    expect(e.availability()).toEqual({ hint: 'Sign in to Claude Code' })
+  })
+  test('a batch file that is not npm\'s: the app\'s words, then the install steps', async () => {
+    const detail = 'claude.cmd in C:\\Tools is a batch file that npm did not make, so Trina AX does not start it.'
+    const e = new local.LocalEngine('claude-code', { ...deps('win'), sendNative: async () => ({ type: 'engine.status', engine: 'claude-code', ready: false, block: 'not_installed', detail }) })
+    await e.start()
+    expect(e.state()).toEqual({ ready: false, title: 'Install Claude Code on this computer', body: detail, steps: ['Install Claude Code: https://claude.com/product/claude-code', 'Press Retry.'], retry: true })
   })
   test('a Mac: open or install the app, with Retry', async () => {
     const e = new local.LocalEngine('codex', deps('mac'))
@@ -89,10 +107,10 @@ describe('the panel\'s Claude Code and Codex on Windows and Linux (TC-9638)', ()
 })
 
 describe('the desktop app\'s linking hint (TC-9639)', () => {
-  test('only where the app registers its helper: a Mac and Linux, not Windows', () => {
+  test('where the desktop app registers its helper: a Mac, Windows and Linux (not ChromeOS)', () => {
     expect(appLinksOn('mac')).toBe(true)
     expect(appLinksOn('linux')).toBe(true)
-    expect(appLinksOn('win')).toBe(false)
+    expect(appLinksOn('win')).toBe(true)
     expect(appLinksOn('cros')).toBe(false)
     expect(appLinksOn(undefined)).toBe(false)
   })

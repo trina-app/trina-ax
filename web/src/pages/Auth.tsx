@@ -1620,9 +1620,10 @@ export function ForcedPassword() {
 
 /**
  * A sign-in before its second factor (server/src/auth/mfa.ts): a person who set up an authenticator app, or an owner or
- * admin where the team or the server asks every one of them. Not set up yet: add one (a QR code and the key to type,
- * then a code from it, then the ten recovery codes shown once, App.tsx RecoveryCodesStep); after that, the code from the
- * app (or one recovery code). Until then the server answers nothing else, so the app shows nothing else.
+ * admin where the team, Google data or the server asks every one of them. Not set up yet: add one (a QR code and the
+ * key to type, then a code from it, then the ten recovery codes shown once, App.tsx RecoveryCodesStep); after that, the
+ * code from the app (or one recovery code), except on a device trusted for 30 days ("Trust this device"). Until then
+ * the server answers nothing else, so the app shows nothing else.
  */
 export function MfaGate() {
   const t = useT()
@@ -1632,6 +1633,9 @@ export function MfaGate() {
   const navigate = useNavigate()
   const next = safeNext(useLocation().search)
   const enrolled = !!me?.session.mfa?.enrolled
+  // "Trust this device for 30 days" (server/src/auth/mfa.ts): ticked in the phone and desktop apps (one person's own
+  // device), not in a browser (maybe a shared computer). Only an authenticator code trusts it, never a recovery code.
+  const [trust] = useState(() => clientKind() !== 'web')
   const broken = !!me?.session.mfa?.broken
 
   const otherAccount = async () => {
@@ -1652,9 +1656,10 @@ export function MfaGate() {
     )
   }
   return (
-    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t('mfa.enrolSub')}>
+    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t(me?.session.mfaPolicy === 'google' ? 'mfa.enrolSubGoogle' : 'mfa.enrolSub')}>
       <MfaCodeForm
         enrol={!enrolled}
+        trustDefault={trust}
         submitBar={(c) => <SubmitBar>{c}</SubmitBar>}
         onDone={async (codes) => {
           // the codes first, above the routes: this sign-in is verified now, so the next read of the account ends the

@@ -13,7 +13,7 @@ import { applyMePolicy } from '../common/me-policy'
 import { PRODUCT } from '@mycel/shared/product'
 import { WEB_ALLOW_ALL_RISK } from '@mycel/shared/web-allow-all'
 import { APP_RETURN_PROOF_HEADER, type DesktopConnection, type DesktopPaneState } from '@mycel/shared/desktop-bridge'
-import { CSRF_HEADER } from '@mycel/shared/api/common'
+import { CSRF_HEADER, WINDOW_HEADER } from '@mycel/shared/api/common'
 import { CLAIM_DRIVE_FLOW_PATH, GOOGLE_APP_RETURN_PATH, Me } from '@mycel/shared/api/auth'
 import { Health } from '@mycel/shared/api/system'
 import { answersAgain, asksOutside, certTrouble, checkTeam, desktopPagePath, googleSignInCode, hostLineNow, hostOf, isShownTeamStart, isSignInPath, signInCode, officeCertPage, offlineRetryDelay, onThisComputer, originOf, parseTeamAddress, readDesktopLink, retypablePath, startupLinkTarget, teamLabel, type AddressError, type CertTrouble, type HealthAnswer } from '../common/address'
@@ -26,7 +26,7 @@ import { addTeam, findTeam, partitionFor, removeTeam, sortedTeams, touchTeam, up
 import { isTrustedAppSender, UI_ORIGIN } from '../common/trust'
 import { askConsent, consentMemoryFile } from './work-consent-window'
 import { openDialogChoice } from '../common/file-chooser'
-import { makeNotifier, platformNotifyDeps, type NotifyInput } from '../common/notify'
+import { makeNotifier, markReadShown, platformNotifyDeps, type NotifyInput } from '../common/notify'
 import { directFromConnectInfo, fetchConnectInfo, lanFailureCode, lanFailureToReport, mirrorSessionCookie, pinCertificates, probeDirect, reportLanFailure, type ProbeResult } from './direct'
 import { BrowserPane, type PaneActivity, type PanePrompt } from './pane/pane'
 import { HostClassifier, sessionResolver } from './pane/classify'
@@ -46,7 +46,7 @@ import { DirectDownloads } from './downloads'
 import { PAGE_BUSY_GLOBAL, resumePage, type Resume, type ResumeWindow } from '../common/update-guard'
 import { findTarget } from '../common/find-bar'
 import { FindBar } from './find-bar'
-import type { TerminalHost, TermProject } from './terminal'
+import type { TeamIo, TerminalHost, TermProject } from './terminal'
 import { chatOfUrl, termHeight, termWidth, TERM_HEIGHT, TERM_WIDTH, type TermPlace } from '../common/terminal'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
@@ -207,8 +207,8 @@ export class AppWindow {
       if (this.keysWanted && this.keysReady()) this.keysBack()
     },
     open: (path) => this.send(this.app, 'bridge:open', path),
-    // "Mark as read" on a room notification: macOS only (Electron's buttons); the page calls the read API
-    markReadLabel: () => process.platform === 'darwin' ? t(this.o.locale(), 'notify.markRead') : null,
+    // "Mark as read" on a room notification (Electron's buttons: macOS, Windows, Linux); the page calls the read API
+    markReadLabel: () => markReadShown(process.platform) ? t(this.o.locale(), 'notify.markRead') : null,
     read: (token) => this.send(this.app, 'bridge:read', token),
     // macOS asks about notifications once, when Electron first touches them: touching them is the question, while the
     // window is in front (common/notify.ts ask); and it takes a notification it will not show (off, or not answered yet)
@@ -1340,6 +1340,28 @@ export class AppWindow {
   async ensureBrowserOwner(): Promise<boolean> {
     if (this.teamInfo) await this.teamInfo.p
     return this.refreshTeamInfo()
+  }
+
+  /** The team server through the team page's own session (its sign-in), at the address the page is on now: the
+   * terminal's terminal_files tickets (main/terminal.ts). Only `/api/` paths; a PUT carries the CSRF header the
+   * server wants of a session's change. */
+  teamIo(): TeamIo | undefined {
+    const at = () => {
+      const app = this.app, origin = this.currentOrigin
+      return app && origin ? { session: app.webContents.session, origin } : null
+    }
+    return {
+      get: (path) => {
+        const t = at()
+        if (!t || !path.startsWith('/api/')) return Promise.reject(new Error('no team page'))
+        return t.session.fetch(t.origin + path, { redirect: 'error', cache: 'no-store', headers: { accept: 'application/octet-stream' }, signal: AbortSignal.timeout(120_000) })
+      },
+      put: (path, body, window) => {
+        const t = at()
+        if (!t || !path.startsWith('/api/')) return Promise.reject(new Error('no team page'))
+        return t.session.fetch(t.origin + path, { method: 'PUT', body: Buffer.from(body.buffer, body.byteOffset, body.byteLength) as unknown as BodyInit, redirect: 'error', cache: 'no-store', headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1', accept: 'application/json', ...(window && /^[A-Za-z0-9_-]{8,64}$/.test(window) ? { [WINDOW_HEADER]: window } : {}) }, signal: AbortSignal.timeout(300_000) })
+      },
+    }
   }
 
   /** The person the app itself checked is signed in to the open team now (a fresh check), for the terminal's AI calls

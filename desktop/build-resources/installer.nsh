@@ -10,7 +10,31 @@
 ;
 ; The scheme is PRODUCT.linkScheme (shared/src/product.ts); tests/unit/e-desktop-common.test.ts keeps them equal.
 
+;
+; The Chrome extension's pairing helper (docs/decisions/20261203-desktop-chrome-pair-winlinux.md): the app writes
+; HKCU\Software\<browser>\NativeMessagingHosts\com.mycel.chrome_host pointing at <install dir>\com.mycel.chrome_host.json.
+; The uninstaller removes each key that still points into this install folder (another copy of the app keeps its own).
+
+;
+; Explorer's Send to › <app> (docs/decisions/20261203-send-to-windows.md): the app writes
+; %APPDATA%\Microsoft\Windows\SendTo\<display name>.lnk itself; the uninstaller removes it (not on an update).
+
 !define MYCEL_LINK_SCHEME "trina-ax"
+!define MYCEL_SENDTO_NAME "Trina AX"
+!define MYCEL_CHROME_HOST "com.mycel.chrome_host"
+
+!macro mycelRemoveChromeHost ROOT
+  ClearErrors
+  ReadRegStr $0 HKCU "${ROOT}\${MYCEL_CHROME_HOST}" ""
+  ${ifNot} ${Errors}
+    StrCpy $1 "$INSTDIR\"
+    StrLen $2 $1
+    StrCpy $3 $0 $2
+    ${if} $3 == $1
+      DeleteRegKey HKCU "${ROOT}\${MYCEL_CHROME_HOST}"
+    ${endIf}
+  ${endIf}
+!macroend
 
 !macro customUnInstall
   ${ifNot} ${isUpdated}
@@ -30,6 +54,10 @@
         DeleteRegKey HKCU "Software\Classes\${MYCEL_LINK_SCHEME}"
       ${endIf}
     ${endIf}
+    !insertmacro mycelRemoveChromeHost "Software\Google\Chrome\NativeMessagingHosts"
+    !insertmacro mycelRemoveChromeHost "Software\Microsoft\Edge\NativeMessagingHosts"
+    !insertmacro mycelRemoveChromeHost "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"
+    Delete "$APPDATA\Microsoft\Windows\SendTo\${MYCEL_SENDTO_NAME}.lnk"
     Pop $3
     Pop $2
     Pop $1

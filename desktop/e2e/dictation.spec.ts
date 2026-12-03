@@ -20,7 +20,7 @@ test('the Mac transcribes: model fetched once with its progress, words while tal
   try {
     const page = await addTeam(app, 'acme.localhost:19151', ACME)
     expect(await page.evaluate(() => (window as any).mycelDesktop.dictation?.version)).toBe(1)
-    expect(await page.evaluate(() => typeof (window as any).mycelDesktop.openMicSettings)).toBe(process.platform === 'darwin' ? 'function' : 'undefined')
+    expect(await page.evaluate(() => typeof (window as any).mycelDesktop.openMicSettings)).toBe(process.platform === 'darwin' || process.platform === 'win32' ? 'function' : 'undefined')
     // the model is missing: fetched once, with its progress
     expect(await page.evaluate(() => (window as any).mycelDesktop.dictation.check('ko'))).toEqual({ state: 'needs-model', locale: 'ko-KO' })
     const install = await page.evaluate(async () => {

@@ -7,6 +7,7 @@
 import { createBrowserRelay, PRODUCT, type BrowserRelay as SharedRelay, type DesktopBridge } from '@mycel/shared'
 import type { BrowserCall, BrowserResult, ClientFrame } from '@mycel/shared/api'
 import { desktop } from './desktop'
+import { windowId } from './api'
 
 export const NO_PANE_ERROR = `This window has no in-app browser. The person is using the web or mobile app; the browser tools work only in the ${PRODUCT.displayName} desktop app.`
 const NO_PANE_KEEP = 200
@@ -28,7 +29,8 @@ export class BrowserRelay {
 
   handleCall(call: BrowserCall) {
     const bridge = this.app()
-    if (bridge) return this.relayFor(bridge).run(call)
+    // terminal_files: the app sends its out files with this window's id, which the server checks against the call's
+    if (bridge) return this.relayFor(bridge).run(call.tool === 'terminal_files' ? { ...call, window: windowId() } : call)
     // no pane: answer every time the call comes (a replay after a reconnect needs the result again)
     this.send({ type: 'browser.ack', callId: call.callId })
     const result: BrowserResult = { callId: call.callId, ok: false, content: [], error: NO_PANE_ERROR }

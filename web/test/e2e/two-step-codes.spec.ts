@@ -193,7 +193,6 @@ test('the code step\'s address after the code: where it was heading, never "Page
 
 test('NEW-C-3: an owner who has not set it up: Settings › Security says it is optional and sets it up', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
-  let setup = true
   let state: { enrolled: boolean; verified: boolean; recoveryLeft: number } | null = null
   await page.route(/\/api\/me$/, async (r) => {
     if (r.request().method() !== 'GET') return r.fallback()
@@ -201,11 +200,11 @@ test('NEW-C-3: an owner who has not set it up: Settings › Security says it is 
     if (!res.ok()) return r.fulfill({ response: res })
     const body = await res.json()
     if (state) body.session.mfa = state
-    if (setup) body.session.mfaSetup = true
+    body.session.mfaPolicy = 'personal'
     await r.fulfill({ response: res, json: body })
   })
   await page.route(/\/api\/me\/mfa\/enrol$/, (r) => r.fulfill({ json: { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/App:olga?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' } }))
-  await page.route(/\/api\/me\/mfa\/enrol\/confirm$/, (r) => { setup = false; state = { enrolled: true, verified: true, recoveryLeft: 10 }; return r.fulfill({ json: { recoveryCodes: CODES } }) })
+  await page.route(/\/api\/me\/mfa\/enrol\/confirm$/, (r) => { state = { enrolled: true, verified: true, recoveryLeft: 10 }; return r.fulfill({ json: { recoveryCodes: CODES } }) })
   await signIn(page)
   await page.goto('/settings/security')
   const section = page.getByTestId('security-two-step')

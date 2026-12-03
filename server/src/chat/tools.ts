@@ -50,6 +50,7 @@ import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
 import { askShownAnswer } from './ask-record'
+import { formBlank, formQuestions, formShown, formText } from './ask-form'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
@@ -377,8 +378,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the person's own browsing history in their linked profiles (chat/browser-history.ts): their own private chat only
   // (never a scheduled run, a shared or project chat, a guest, Slack, confidential, restricted)
   if (!historyOff(exec)) add(historyTool(exec))
-  // the desktop terminal (chat/terminal-tools.ts): the person's own private chat in their desktop app only
-  if (!terminalOff(exec)) for (const n of TERMINAL_TOOL_NAMES) add(terminalTool(exec, n))
+  // the desktop terminal (chat/terminal-tools.ts): a chat the person sends from their desktop app (shared chats from an
+  // app of TERMINAL_BRIDGE_VERSION_SHARED, behind their one notice; terminal_files only from such an app)
+  for (const n of TERMINAL_TOOL_NAMES) if (!terminalOff(exec, n)) add(terminalTool(exec, n))
   // the person's past chats and the shared ones they can open (chat/past-chats.ts): their own chat and a shared one (hits
   // some people there cannot open behind the read card); never a scheduled run, Slack, a template or restricted run, a
   // confidential chat (add())
@@ -1934,8 +1936,11 @@ function bTools(exec: TurnExec): Tool[] {
           return { ...text(JSON.stringify({ skipped: true })), summary: 'ask_user -> skipped' }
         }
         // the step shows and keeps a picked option's label, never text the person typed (a password, a code: chat/ask-record.ts);
-        // the AI gets the real answer as this call's result
-        exec.patchToolStep('ask_user', () => ({ detail: askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L).slice(0, 4000) }))
+        // the AI gets the real answer as this call's result. A card that asks several: one text with each question and its
+        // answer, written here from the answers per question (chat/ask-form.ts)
+        const form = formQuestions(request)
+        exec.patchToolStep('ask_user', () => ({ detail: (form ? formShown(form, answer, L) : askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L)).slice(0, 4000) }))
+        if (form) answer = formText(form, answer, formBlank(L))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },
     },

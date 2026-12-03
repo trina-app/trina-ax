@@ -31,7 +31,7 @@ export function testConfig(name: string, over: Partial<AppConfig> = {}, o: { reu
   }
 }
 
-export interface RecordedEvent { kind: 'publish' | 'disconnectUser' | 'disconnectSession'; target: string; data: unknown }
+export interface RecordedEvent { kind: 'publish' | 'disconnectUser' | 'disconnectSession' | 'closeForSignInStep'; target: string; data: unknown }
 export class RecordingHub implements RealtimeHub {
   events: RecordedEvent[] = []
   publish(userId: string, ev: unknown) { this.events.push({ kind: 'publish', target: userId, data: ev }) }
@@ -39,6 +39,7 @@ export class RecordingHub implements RealtimeHub {
   publishEach(build: (userId: string) => unknown) { const ev = build('*'); if (ev) this.events.push({ kind: 'publish', target: '*', data: ev }) }
   disconnectUser(userId: string, reason: string) { this.events.push({ kind: 'disconnectUser', target: userId, data: reason }) }
   disconnectSession(sessionId: string, reason: string) { this.events.push({ kind: 'disconnectSession', target: sessionId, data: reason }) }
+  closeForSignInStep(sessionId: string) { this.events.push({ kind: 'closeForSignInStep', target: sessionId, data: null }) }
   /** people whose replay buffer was dropped (access changed) */
   forgotten: string[] = []
   forgetReplay(userId: string) { this.forgotten.push(userId) }
@@ -103,6 +104,9 @@ export class ApiFail extends Error {
 /** Keeps a session like a browser (cookie) or an app (bearer). */
 export class Client {
   cookie: string | null = null
+  /** the trusted device cookie (auth/mfa.ts): kept across sign-ins of this client, like a browser keeps it; copy it to
+   * another client to sign in again "on the same device" */
+  device: string | null = null
   token: string | null = null
   lastHeaders: Headers | null = null
   constructor(private h: Harness, private o: { ip?: string | null; base?: string; via?: 'direct' | 'relay' | 'test'; port?: number } = {}) {}
@@ -111,7 +115,7 @@ export class Client {
     const headers: Record<string, string> = { ...extra }
     if (body !== undefined) headers['content-type'] = 'application/json'
     if (method !== 'GET' && !('x-mycel-csrf' in extra)) headers['x-mycel-csrf'] = '1'
-    if (this.cookie) headers.cookie = this.cookie
+    if (this.cookie || this.device) headers.cookie = [this.cookie, this.device].filter(Boolean).join('; ')
     if (this.token) headers.authorization = `Bearer ${this.token}`
     const res = await this.h.fetch(p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), ip: this.o.ip, base: this.o.base, via: this.o.via, port: this.o.port })
     for (const sc of res.headers.getSetCookie()) {
@@ -119,6 +123,7 @@ export class Client {
       const [k, v] = pair!.split('=')
       // a free-roam demo sets __Host-sid on plain http too (auth/service.ts FREE_ROAM_SESSION_COOKIE)
       if (k === '__Host-sid' || k === 'mycel-dev-sid') this.cookie = v ? `${k}=${v}` : null
+      if (k === '__Host-mfa_device' || k === 'mycel-dev-mfa_device') this.device = v ? `${k}=${v}` : null
     }
     this.lastHeaders = res.headers
     return res

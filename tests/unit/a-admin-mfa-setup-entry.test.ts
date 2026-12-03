@@ -1,6 +1,6 @@
 // Where an owner or admin sets up two-step sign-in when nobody asks them to (the default "personal" policy,
-// docs/decisions/20261202-admin-mfa-opt-in.md; re-QA 12-03 NEW-C-3): Me.session.mfaSetup offers it in Settings ›
-// Security, and the owner sees who has it set up (GET /api/admin/users mfaOn) to reset it in Admin › Members.
+// docs/decisions/20261202-admin-mfa-opt-in.md; re-QA 12-03 NEW-C-3): Me.session.mfaPolicy 'personal' with no Me.session.mfa
+// offers it in Settings › Security, and the owner sees who has it set up (GET /api/admin/users mfaOn) to reset it in Admin › Members.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { base32Decode, stepOf, totpAt } from '../../server/src/auth/mfa'
 import { addMember, harness, OWNER_PW, withOwner } from './a-lib'
@@ -16,25 +16,24 @@ describe('two-step sign-in: the way in when it is optional', () => {
     try {
       const owner = await withOwner(h)
       const me = await owner.call('GET', '/api/me')
-      expect(me.session.mfaSetup).toBe(true)
+      expect(me.session.mfaPolicy).toBe('personal')
       expect(me.session.mfa).toBeUndefined()
       const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
-      expect((await admin.client.call('GET', '/api/me')).session.mfaSetup).toBe(true)
+      expect((await admin.client.call('GET', '/api/me')).session.mfaPolicy).toBe('personal')
       const member = await addMember(h, owner, { username: 'mia' })
-      expect((await member.client.call('GET', '/api/me')).session.mfaSetup).toBeUndefined()
+      expect((await member.client.call('GET', '/api/me')).session.mfaPolicy).toBeUndefined()
       // the owner's list says nobody has it yet; an admin's list does not carry it
       expect((await owner.call('GET', '/api/admin/users')).mfaOn).toEqual([])
       expect((await admin.client.call('GET', '/api/admin/users')).mfaOn).toBeUndefined()
 
       // set up from Settings: the sign-in that did it counts as verified, the offer is gone
       const e = await admin.client.call('POST', '/api/me/mfa/enrol')
-      // a started but unconfirmed one still offers it
-      expect((await admin.client.call('GET', '/api/me')).session.mfaSetup).toBe(true)
+      // a started but unconfirmed one still offers it (no code asked yet)
+      expect((await admin.client.call('GET', '/api/me')).session.mfa).toBeUndefined()
       const r = await admin.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       expect(r.recoveryCodes).toHaveLength(10)
       const after = await admin.client.call('GET', '/api/me')
-      expect(after.session.mfaSetup).toBeUndefined()
-      expect(after.session.mfa).toEqual({ enrolled: true, verified: true, recoveryLeft: 10 })
+            expect(after.session.mfa).toEqual({ enrolled: true, verified: true, recoveryLeft: 10 })
       expect((await owner.call('GET', '/api/admin/users')).mfaOn).toEqual([admin.id])
 
       // the owner resets it (a lost phone): offered again, nobody listed
@@ -49,7 +48,7 @@ describe('two-step sign-in: the way in when it is optional', () => {
     try {
       const owner = await withOwner(h)
       const me = await owner.call('GET', '/api/me')
-      expect(me.session.mfaSetup).toBeUndefined()
+      expect(me.session.mfaPolicy).toBe('server')
       expect(me.session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
     } finally { await h.close() }
   })

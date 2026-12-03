@@ -30,6 +30,7 @@ import { getTeamSettings, LOCALE_CHANGED } from './settings'
 import { MY_PROFILE_CHANGED } from '../auth/profiles'
 import { revokeTeamLinksBy } from '../auth/team-links'
 import { dropAdminScope } from '../connectors/remote-mcp/oauth'
+import { closePendingSockets } from '../auth/mfa'
 import { integrationsOf } from '../integrations/connections/service'
 import { syncRoomsNow } from '../rooms/service'
 import { cancelDeletion, closeDeletionRequest } from '../auth/deletion-requests'
@@ -46,6 +47,7 @@ import { accountDeactivated } from '../tools/web-allow-all'
 import { pruneMemberAllows } from '../integrations/connections/store'
 import { GUEST_ONE_PLACE_MSG, GUEST_ROLE_MSG, assertGuestFree, emailUsedByOther, isGuest, placeOut, seenBy } from '../auth/guests'
 import { forgetLoginIdentities } from '../auth/login-identities'
+import { forgetTrustedDevices } from '../auth/mfa'
 
 type In<T extends z.ZodType> = z.output<T>
 
@@ -195,6 +197,9 @@ export function updateUser(c: Context<AppEnv>, ctx: AppContext, id: string, b: I
     // their own open reset links end with the account (and stay ended if it is enabled again), and with a new role: a
     // link the owner or the server Mac made for a member would otherwise sign its holder in as the new admin
     if (changed.status === 'disabled' || changed.role !== undefined) revokeResetLinksFor(ctx.db, id, authOf(ctx).now())
+    // a member has no admin work to protect: the devices they trusted to skip the code as an owner or admin end, and a
+    // role given back later asks for the code again on every device (auth/mfa.ts)
+    if (changed.role === 'member') forgetTrustedDevices(ctx.db, id)
     // a disabled account's own Always allow on team connections goes and does not come back when it is enabled again
     if (changed.status === 'disabled') { ctx.db.query('DELETE FROM integration_user_allow WHERE user_id = ?').run(id); ctx.db.query('DELETE FROM connector_tool_allow WHERE user_id = ?').run(id) }
     // null = follow the team default again
@@ -249,6 +254,8 @@ export function updateUser(c: Context<AppEnv>, ctx: AppContext, id: string, b: I
   if (changed.status === 'disabled' || changed.role === 'member') { revokeInvitesBy(ctx, id); revokeResetLinksBy(ctx, id); revokeTeamLinksBy(ctx, id) }
   // their AI apps' group management (connector scope mcp:admin) ends for good, like their invites
   if (changed.status === 'disabled' || changed.role === 'member') dropAdminScope(ctx.db, id, changed.role === 'member' ? 'role' : 'status', auth.user.id)
+  // made an admin where two-step sign-in applies to admins: their sign-ins without a code stop getting team events now
+  if (changed.role === 'admin') closePendingSockets(ctx, [id])
   // enabled again: whatever it reads now counts from here (captureState holds active accounts only), so the team projects
   // it gets back are recorded and their members told like any other join (chat/project-joins.ts; docs/DECISIONS.md
   // "Project contents only for members")
@@ -699,6 +706,8 @@ export async function transferOwnership(c: Context<AppEnv>, ctx: AppContext, b: 
   let ended: EndedConnection[] = []
   try { ended = toEnd.length ? await endConnections(ctx, me, toEnd) : [] } catch (err) { c.get('log').error('ending connections after a handover failed', { err }) }
   recordEnded(ctx, t, ended)
+  // the new owner's sign-ins without a code (two-step sign-in for owners): no more team events on them
+  closePendingSockets(ctx, [b.userId])
   return { ok: true, ended }
 }
 
