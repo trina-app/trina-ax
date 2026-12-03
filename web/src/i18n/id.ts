@@ -5005,6 +5005,7 @@ export const id: Record<MessageKey, string> = {
   "audit.act.sync.receive": "Menerima file folder yang disinkronkan di komputer",
   "audit.act.sync.refused": "Sinkronisasi folder dihentikan oleh aturan file",
   "audit.act.sync.recover": "Menyelesaikan atau membatalkan sinkronisasi folder setelah server dimulai ulang",
+  "audit.act.sync.reroot": "Memulai ulang riwayat folder yang disinkronkan (sudah penuh)",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Persiapan awal",
   "welcome.progress.label": "Langkah persiapan awal",

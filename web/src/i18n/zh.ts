@@ -4949,6 +4949,7 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.sync.receive": "在电脑上接收了同步文件夹的文件",
   "audit.act.sync.refused": "文件规则停止了一次文件夹同步",
   "audit.act.sync.recover": "重启后完成或撤销了一次文件夹同步",
+  "audit.act.sync.reroot": "重新开始了同步文件夹的历史(已满)",
   "welcome.eyebrow": "开始使用",
   "welcome.progress.label": "开始使用步骤",
   "welcome.progress.item": "{n}/{total} {label}",

@@ -5005,6 +5005,7 @@ export const ko = {
   "audit.act.sync.receive": "동기화 폴더의 파일을 컴퓨터로 받음",
   "audit.act.sync.refused": "파일 규칙 때문에 폴더 동기화를 멈춤",
   "audit.act.sync.recover": "다시 시작한 뒤 폴더 동기화를 마치거나 되돌림",
+  "audit.act.sync.reroot": "동기화 폴더의 기록을 새로 시작함(가득 참)",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "시작 설정",
   "welcome.progress.label": "시작 설정 단계",

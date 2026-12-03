@@ -4961,6 +4961,7 @@ export const es: Record<MessageKey, string> = {
   "audit.act.sync.receive": "Recibió en un equipo los archivos de una carpeta sincronizada",
   "audit.act.sync.refused": "Las reglas de archivos detuvieron una sincronización de carpeta",
   "audit.act.sync.recover": "Terminó o deshizo una sincronización de carpeta tras un reinicio",
+  "audit.act.sync.reroot": "Reinició el historial de una carpeta sincronizada (estaba lleno)",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Primeros pasos",
   "welcome.progress.label": "Pasos para empezar",

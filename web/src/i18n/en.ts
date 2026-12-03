@@ -5007,6 +5007,7 @@ export const en: Record<MessageKey, string> = {
   "audit.act.sync.receive": "Got a synced folder's files on a computer",
   "audit.act.sync.refused": "A folder sync was stopped by the file rules",
   "audit.act.sync.recover": "Finished or rolled back a folder sync after a restart",
+  "audit.act.sync.reroot": "Started a synced folder's history again (it was full)",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Getting started",
   "welcome.progress.label": "Getting started steps",

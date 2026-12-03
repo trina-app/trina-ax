@@ -4961,6 +4961,7 @@ export const ja: Record<MessageKey, string> = {
   "audit.act.sync.receive": "同期フォルダーのファイルをパソコンで受信",
   "audit.act.sync.refused": "ファイルのルールによりフォルダー同期を停止",
   "audit.act.sync.recover": "再起動後にフォルダー同期を完了または取り消し",
+  "audit.act.sync.reroot": "同期フォルダーの履歴を最初からやり直し(いっぱいだったため)",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "はじめの設定",
   "welcome.progress.label": "はじめの設定のステップ",
