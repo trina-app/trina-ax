@@ -26,9 +26,13 @@
   - The bootstrap points `app/engines/<n>/current` where the version it starts belongs: `to` for the switch's version,
     `from` for an older one while its folder is kept (prune keeps the last switch's folders while `state.json` has a
     `previous`), else the newer engine stays and Admin › System warns.
-  - A run with nothing for root to install catches the engines up when the app runs the root files' version, then asks
-    the launcher's engine check; a failing switched engine goes back at once.
-  - An unfinished switch whose app is not `app/current` goes back to `from` at the start of the next run.
+  - A run with nothing for root to install catches the engines up when the app runs the root files' version or a newer
+    one (never an older one: that is a roll-back), then asks the launcher's engine check (asked again for 30 s while
+    it does not answer); a switched engine that fails it, or that it did not start, goes back at once (only a failure
+    holds the pin for 20 h). A verified download that waited for its switch is kept in `.install-tmp/engine-downloads`
+    and not fetched again.
+  - An unfinished switch at the start of the next run: an app older than its version, or rolled back from it, puts the
+    engines back to `from` (no hold); an app at it or newer keeps them (an unchecked catch-up is checked first).
   - An engine installed from the person's own file (`--engine X=FILE`) on a self-install stays and is said so.
     Adoption of an install from before the record: the program's sha256 equals a lock's → follows the pin, else the
     person's own (hosted: always the pin).

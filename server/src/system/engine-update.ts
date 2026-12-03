@@ -29,6 +29,9 @@ function readJson<X>(p: string): X | null {
   } catch { return null }
 }
 
+/** Node's arch as the lock names it (x64 → amd64) */
+export const linuxArch = (a: string) => (a === 'x64' ? 'amd64' : a)
+
 const pinOf = (lock: Record<string, unknown> | null, n: string) => {
   const e = lock?.[n] as { version?: unknown } | undefined
   return typeof e?.version === 'string' ? e.version : ''
@@ -108,7 +111,7 @@ export const ENGINE_UPDATE_TEXT = {
 
 /** The diagnostics row, or null where there is nothing to say (not a Linux install, a kit without pins, no engine
  *  record yet). rootDir: <base>/root; appDir: <base>/app; running: the version this server runs. */
-export function engineUpdateDiagnostic(o: { rootDir: string | null; appDir: string | null; running: string; now: Date; by: SyncBy }): { status: 'ok' | 'warn'; text: T } | null {
+export function engineUpdateDiagnostic(o: { rootDir: string | null; appDir: string | null; running: string; now: Date; by: SyncBy; arch?: string }): { status: 'ok' | 'warn'; text: T } | null {
   if (!o.rootDir || !o.appDir) return null
   const appLock = readJson<Record<string, unknown>>(path.join(o.appDir, 'current', 'engines.lock.json'))
   const rootLock = readJson<Record<string, unknown>>(path.join(o.rootDir, 'engines.lock.json'))
@@ -122,7 +125,8 @@ export function engineUpdateDiagnostic(o: { rootDir: string | null; appDir: stri
   for (const n of names) {
     const f = rec.failed?.[n]
     const lock = rootLock[n] as Record<string, { sha256?: unknown }> | undefined
-    const pinSha = Object.entries(lock ?? {}).find(([k]) => k.startsWith('linux-'))?.[1]?.sha256
+    // this machine's entry (the lock's keys are Go's names: linux-amd64, linux-arm64)
+    const pinSha = lock?.[`linux-${linuxArch(o.arch ?? process.arch)}`]?.sha256
     if (f && recent(f.at) && (!pinSha || f.lockSha256 === pinSha)) {
       return { status: 'warn', text: ENGINE_UPDATE_TEXT.failed(NAMES[n]!, f.version ?? pinOf(rootLock, n), f.step ?? 'update', (f.reason ?? '').slice(0, 200), o.by) }
     }

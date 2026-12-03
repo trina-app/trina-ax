@@ -9,7 +9,7 @@ import { ENGINE_UPDATE_TEXT, engineUpdateDiagnostic } from '../../server/src/sys
 
 const LOCALES = ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const
 const NOW = new Date('2026-12-03T10:00:00Z')
-const LOCK = { format: 1, claude: { version: '2.1.340', 'linux-amd64': { sha256: 'b'.repeat(64) } }, codex: { version: '0.172.0', 'linux-amd64': { sha256: 'c'.repeat(64) } } }
+const LOCK = { format: 1, claude: { version: '2.1.340', 'linux-amd64': { sha256: 'b'.repeat(64) }, 'linux-arm64': { sha256: 'a'.repeat(64) } }, codex: { version: '0.172.0', 'linux-amd64': { sha256: 'c'.repeat(64) } } }
 
 function base(o: { appLock?: boolean; rootLock?: boolean; rec?: unknown; current?: string }) {
   const b = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-eu-'))
@@ -25,7 +25,7 @@ function base(o: { appLock?: boolean; rootLock?: boolean; rec?: unknown; current
   }
   return { rootDir: path.join(b, 'root'), appDir: path.join(b, 'app') }
 }
-const diag = (d: { rootDir: string; appDir: string }, running = '0.35.0', by: 'timer' | 'admin' | 'hosted' = 'timer') => engineUpdateDiagnostic({ ...d, running, now: NOW, by })
+const diag = (d: { rootDir: string; appDir: string }, running = '0.35.0', by: 'timer' | 'admin' | 'hosted' = 'timer', arch = 'x64') => engineUpdateDiagnostic({ ...d, running, now: NOW, by, arch })
 const rec = (over: object = {}) => ({ format: 1, engines: { claude: { version: '2.1.340', sha12: 'b'.repeat(12), lockSha256: 'b'.repeat(64), source: 'lock' }, codex: { version: '0.172.0', sha12: 'd'.repeat(12), lockSha256: 'c'.repeat(64), source: 'lock' } }, ...over })
 
 describe('engine_update diagnostics', () => {
@@ -53,6 +53,16 @@ describe('engine_update diagnostics', () => {
     // a failure of a pin the lock no longer names is over
     const other = { claude: { ...failed.claude, lockSha256: 'e'.repeat(64) } }
     expect(diag(base({ rec: rec({ failed: other }) }))?.status).toBe('ok')
+  })
+  test('the failure is matched against this machine\'s pin (review of #988: it always took linux-amd64)', () => {
+    const failed = { claude: { at: '2026-12-03T04:10:00Z', version: '2.1.340', lockSha256: 'a'.repeat(64), step: 'verify', reason: 'x', until: '2026-12-04T00:10:00Z' } }
+    expect(diag(base({ rec: rec({ failed }) }), '0.35.0', 'timer', 'arm64')?.status).toBe('warn')
+    expect(diag(base({ rec: rec({ failed }) }), '0.35.0', 'timer', 'x64')?.status).toBe('ok')
+  })
+  test('a failure is matched against this machine\'s pin (review of #988: it always took linux-amd64)', () => {
+    const failed = { claude: { at: '2026-12-03T04:10:00Z', version: '2.1.340', lockSha256: 'a'.repeat(64), step: 'verify', reason: 'x', until: '2026-12-04T00:10:00Z' } }
+    expect(diag(base({ rec: rec({ failed }) }), '0.35.0', 'timer', 'arm64')?.status).toBe('warn')
+    expect(diag(base({ rec: rec({ failed }) }), '0.35.0', 'timer', 'x64')?.status).toBe('ok')
   })
   test('the person\'s own file stays and is said', () => {
     const r = diag(base({ rec: rec({ engines: { claude: { version: '2.1.300', sha12: 'f'.repeat(12), source: 'file' } } }) }))
