@@ -1,7 +1,7 @@
 // Does this release ship the Windows installer? (owner, 2026-11-26; docs/RELEASE-CI.md 11장 "윈도우는 바뀔 때만";
 // docs/decisions/20261126-windows-weekly.md, docs/decisions/20261126-windows-when-changed.md). The
-// Windows app is signed with SSL.com eSigner, and its plan counts every signing (3–4 a release: the app exe, the
-// uninstaller, the installer). The Windows app is the desk shell only: the team's pages come from the team server, so
+// Windows app is signed with SSL.com eSigner, and its plan counts every signing (5–6 a release: the app exe, the two
+// helper exes, the uninstaller, the installer, a retry). The Windows app is the desk shell only: the team's pages come from the team server, so
 // a web or server change reaches Windows users without a new installer. So the Mac app, the office zip, the Linux
 // server and the phone ship with every release, and the Windows installer only when the Windows app itself changed
 // (scripts/release/windows-inputs.ts), at most about once a week. On the other days the office feed keeps naming the
@@ -46,8 +46,11 @@ import { bridgeVersions, changedBridges, changedParts, windowsFingerprint } from
 export const WIN_ASSET = /^.+-Setup-.+-win-x64\.exe$/
 /** at least this many days between two Windows releases (unless a bridge version changed) */
 export const WINDOWS_EVERY_DAYS = 7
-/** what one Windows build may sign: the app exe, the uninstaller, the installer, and one retry */
-export const SIGNINGS_PER_RELEASE = 4
+/** what one Windows build may sign: the app exe, mycel-term.exe (the terminal helper), mycel-whisper.exe (voice input's
+ * worker, docs/decisions/20261203-on-device-dictation-windows.md), the uninstaller, the installer, and one retry.
+ * electron-builder signs every .exe beside the app's program. With the tier-1 plan's 20 a month that leaves room for
+ * two signed Windows releases in any 30 days plus the next one (3 x 6 = 18); a third within 30 days is skipped. */
+export const SIGNINGS_PER_RELEASE = 6
 /** SSL.com eSigner OV tier 1: 20 signings a month (docs/RELEASE-CI.md 11장 "비용") */
 export const DEFAULT_MONTHLY_LIMIT = 20
 /** the GitHub Release body's line on a release without a new Windows installer (github-release in release.yml) */
