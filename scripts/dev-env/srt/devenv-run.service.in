@@ -7,20 +7,32 @@
 # A run is not a child of the server, so it does not inherit the server unit's sandbox as a scope did. The lines
 # below the mark copy it from scripts/linux/systemd/server.service.in, except the folders, which are fewer
 # (tests/unit/dev-env-srt.test.ts compares them).
+# A run is the dev environment's own account @RUN@ (docs/decisions/20261202-devenv-run-account.md), not the server
+# account: it reaches the team files and its own folders through ACLs that root sets (mycel-ctl devenv-acl), never
+# data/, secrets/, config/ or the engine's folders. install-srt.sh writes the server account here (and no devenv-acl
+# lines) when the team folder's file system takes no ACLs: then runs are the server account as before.
 # install=@ID@
+# run-uid=@RUN_UID@
 [Unit]
 Description=Trina dev environment run %i (@ID@)
 
 [Service]
 Type=exec
-User=@SRV@
-Group=@SRV@
+User=@RUN@
+Group=@RUN@
 Slice=@ID@-devenv.slice
+# root, before the run: the run's folders and files get the run account's entry (what the server made since the last
+# pass too). "-": a pass that fails leaves the run with less access, never more
+ExecStartPre=-+@BASE@/root/mycel-ctl devenv-acl run %i --base @BASE@ --run-uid @RUN_UID@ --server-uid @SRV_UID@ --server-gid @SRV_GID@ --limit 60s
 # "-": the run's own exit code goes to the exit file; a failed command must not leave a failed unit. OOM and the
-# runtime limit still end the unit with Result=oom-kill or timeout.
-ExecStart=-/opt/trina/devenv/run-wrap --unit @BASE@/devenv/run %i
+# runtime limit still end the unit with Result=oom-kill or timeout. The last argument: the server's uid, the owner the
+# arguments file must have
+ExecStart=-/opt/trina/devenv/run-wrap --unit @BASE@/devenv/run %i @SRV_UID@
 # set-property --runtime writes drop-ins for this instance; root removes them when the run ends
 ExecStopPost=+/usr/bin/rm -rf /run/systemd/system.control/trina-dev@%i.service.d /etc/systemd/system.control/trina-dev@%i.service.d
+# root, after the run: what the run made in the folders it could write goes back to the server account
+ExecStopPost=-+@BASE@/root/mycel-ctl devenv-acl done %i --base @BASE@ --run-uid @RUN_UID@ --server-uid @SRV_UID@ --server-gid @SRV_GID@ --limit 40s
+TimeoutStartSec=120
 OOMPolicy=kill
 MemoryAccounting=yes
 MemorySwapMax=0
@@ -28,17 +40,24 @@ MemorySwapMax=0
 # at its timeout and a job at 6 hours itself.
 RuntimeMaxSec=29400
 KillMode=control-group
-TimeoutStopSec=20
-# ---- the server unit's sandbox (same values, but the folders: below) ----
-UMask=0027
+# the stop and the pass after it (ExecStopPost)
+TimeoutStopSec=60
+# ---- the server unit's sandbox (same values, but the folders: below, and the lines the test lists) ----
+# 0007: the server (through the folders' ACL) reads and replaces what a run makes while it still runs
+UMask=0007
 NoNewPrivileges=yes
 ProtectSystem=strict
-# A run writes only the team folder and the dev environment's folders (srt's settings narrow it further per run). The
-# server's own folders, the engine's and the server's environment file are not there at all in a run unit: a second
-# wall under srt's settings, so a settings or srt bug does not reach the database, the secrets or the engine's login
-# (docs/decisions/20261202-box-shell-dedicated-user.md; the account switch of the Mac team server is not here yet).
+# A run writes only the team folder and the dev environment's folders (srt's settings narrow it further per run, and the
+# run account's ACLs under them). The server's own folders, the engine's and the server's environment file are not there
+# at all in a run unit: a second wall under srt's settings and the ACLs, so a settings or srt bug does not reach the
+# database, the secrets or the engine's login (docs/decisions/20261202-box-shell-dedicated-user.md,
+# docs/decisions/20261202-devenv-run-account.md).
 ReadWritePaths=-@BASE@/team -@BASE@/devenv
-InaccessiblePaths=-@BASE@/data -@BASE@/config -@BASE@/secrets -@BASE@/setup -@BASE@/status -@BASE@/root -@BASE@/run -@BASE@/run-launcher -@BASE@/agent -/etc/default/@ID@
+InaccessiblePaths=-@BASE@/data -@BASE@/config -@BASE@/secrets -@BASE@/setup -@BASE@/status -@BASE@/root -@BASE@/run -@BASE@/run-launcher -@BASE@/agent -@BASE@/team/.system -/etc/default/@ID@
+# another account's processes (the server's command lines and environment, other units) are not in a run's /proc, and
+# a run has its own System V IPC and POSIX message queues (security review L5)
+ProtectProc=invisible
+PrivateIPC=yes
 ProtectHome=yes
 PrivateTmp=yes
 ProtectClock=yes

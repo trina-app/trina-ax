@@ -39,7 +39,9 @@ import { MeButton } from './MeButton'
 
 const icon = 'size-11 shrink-0'
 
-export function PhoneTopBar() {
+/** `pageFailed`: the page's part could not load (Layout's ChunkErrorBoundary): a room or an AI chat, whose own header
+ * is the bar there, gets this bar with its ‹ instead, so the page is never a dead end. */
+export function PhoneTopBar({ pageFailed = false }: { pageFailed?: boolean } = {}) {
   const t = useT()
   const navigate = useNavigate()
   const { pathname: path, search, state } = useLocation()
@@ -60,7 +62,7 @@ export function PhoneTopBar() {
   // opened from the welcome steps: their way back (onboarding/SetupReturn.tsx) is the page's one back, no ‹ beside it
   const setupBack = useSetupReturnShown() !== null
   // 파일 draws its own bar, as Admin does
-  if (hidesTabs(path) || path === '/files' || path.startsWith('/files/') || path === '/admin' || path.startsWith('/admin/')) return null
+  if ((hidesTabs(path) && !pageFailed) || path === '/files' || path.startsWith('/files/') || path === '/admin' || path.startsWith('/admin/')) return null
   if (path.startsWith('/f/') && (state as { from?: unknown } | null)?.from === FILES_SHARED) return null
   // a project's new chat ("/?project=") is reached from the project: a way back there, not the history drawer
   const home = path === '/' && !new URLSearchParams(search).has('project')

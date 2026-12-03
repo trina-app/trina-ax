@@ -82,7 +82,6 @@ const SAME: Record<string, string> = {
   'web:search.tab.rooms': 'es',
   'web:settings.browser': 'id',
   'web:settings.email': 'id',
-  'web:settings.group.app': 'es',
   'web:settings.myEngine.model': 'id',
   'web:sidebar.admin': 'id',
   'web:sidebar.label': 'id',

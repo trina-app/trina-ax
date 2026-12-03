@@ -381,6 +381,17 @@ export const useChats = create<ChatsState>((set, get) => {
   const thread = (chatId: string) => get().threads[chatId] ?? emptyThread()
   const setThread = (chatId: string, fn: (t: Thread) => Thread) =>
     set((s) => ({ threads: { ...s.threads, [chatId]: fn(s.threads[chatId] ?? emptyThread()) } }))
+  /** A card that is done here (answered, connected or skipped, or closed by the server): gone, and remembered as closed so
+   * a list read before it closed (a reload in flight) or a late event cannot bring it back live (client review W-2). */
+  const closeRequest = (requestId: string) => {
+    rememberClosed(requestId)
+    set((s) => {
+      if (!(requestId in s.requests)) return s
+      const next = { ...s.requests }
+      delete next[requestId]
+      return { requests: next }
+    })
+  }
 
   /** Apply what arrived for a message before we knew it (event raced the POST response). */
   const flushPending = (chatId: string, ids: string[]) => {
@@ -920,11 +931,7 @@ export const useChats = create<ChatsState>((set, get) => {
       if (!r) return
       await api.call(API.answerTurn, { params: { id: r.turnId }, body: { ...body, requestId } as never })
       if (session !== generation) return
-      set((s) => {
-        const next = { ...s.requests }
-        delete next[requestId]
-        return { requests: next }
-      })
+      closeRequest(requestId)
     },
 
     async connect(requestId, body) {
@@ -932,14 +939,7 @@ export const useChats = create<ChatsState>((set, get) => {
       const r = get().requests[requestId]
       if (!r || r.request.kind !== 'connect_service') return null
       const res = await api.call(API.connectTurn, { params: { id: r.turnId }, body: { ...body, requestId } })
-      if (session === generation && (res.state === 'connected' || res.state === 'skipped')) {
-        rememberClosed(requestId)
-        set((s) => {
-          const next = { ...s.requests }
-          delete next[requestId]
-          return { requests: next }
-        })
-      }
+      if (session === generation && (res.state === 'connected' || res.state === 'skipped')) closeRequest(requestId)
       return res
     },
 
@@ -1046,16 +1046,13 @@ export const useChats = create<ChatsState>((set, get) => {
         }
         case 'turn.request': {
           const { turnId, chatId, messageId, request } = ev.data
+          // a card answered or closed here never comes back live (a late or replayed event)
+          if (closedRequests.has(request.requestId)) return
           set((s) => ({ requests: { ...s.requests, [request.requestId]: { turnId, chatId, messageId, request } } }))
           return
         }
         case 'turn.request.closed':
-          rememberClosed(ev.data.requestId)
-          set((s) => {
-            const next = { ...s.requests }
-            delete next[ev.data.requestId]
-            return { requests: next }
-          })
+          closeRequest(ev.data.requestId)
           return
         case 'artifact.updated': {
           const d = ev.data

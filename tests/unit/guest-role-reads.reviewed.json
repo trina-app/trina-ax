@@ -60,6 +60,11 @@
   "reason": "roleSql(): the guest-aware role (inPlaceEvenIfOff: a removed guest's own access)"
  },
  {
+  "file": "auth/mfa.ts",
+  "sql": "SELECT u.id FROM users u WHERE u.role IN ('owner','admin') AND u.status = 'active' AND u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL) ORDER BY u.created_at, u.id",
+  "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
+ },
+ {
   "file": "auth/team-links.ts",
   "sql": "SELECT id FROM users WHERE role = 'owner' AND status = 'active' AND deleted_at IS NULL",
   "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
@@ -270,6 +275,16 @@
   "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
  },
  {
+  "file": "notifications/service.ts",
+  "sql": "SELECT role FROM users WHERE id = ?",
+  "reason": "only whether a two-step sign-in change is an owner's account (then every admin is told too); a guest reads 'member' and is never an owner"
+ },
+ {
+  "file": "notifications/service.ts",
+  "sql": "SELECT id FROM users WHERE role = 'owner' AND status = 'active' AND deleted_at IS NULL",
+  "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
+ },
+ {
   "file": "files/share-fixes.ts",
   "sql": "SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL AND guest = 0 AND role IN ('owner','admin') AND id <> ? ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, name, id LIMIT ?",
   "reason": "the team owner and admins an \"Ask an admin\" next step writes to (owner first); guest = 0 and the owner/admin filter exclude guests (stored as role 'member')"
@@ -294,9 +309,9 @@
   "sql": "SELECT 1 FROM users u WHERE u.id = ? AND u.status = 'active' AND u.deleted_at IS NULL AND u.role NOT IN ('owner', 'admin') AND NOT EXISTS (SELECT 1 FROM room_members m WHERE m.room_id = ? AND m.user_id = u.id)",
   "reason": "a person rule reaching a group folder (widerThanRoom): anyone named who is outside the room counts, a guest too (stored as role 'member'), so the role filter only drops the owner and admins, who read every folder outside users/ anyway"
  },
-  {
-    "file": "rooms/reader.ts",
-    "sql": "SELECT id, username, name, role FROM users WHERE status = 'active' AND deleted_at IS NULL AND id <> ? ORDER BY name, id",
-    "reason": "reachablePeople: an owner title resolves to the owner, a generic lead word to the one owner or admin (resolvedByTitle); a guest is role 'member' and resolvedByTitle drops guests by users.guest first, so a title never names a guest (docs/decisions/20261123-do-then-undo.md)"
-  }
+ {
+  "file": "rooms/reader.ts",
+  "sql": "SELECT id, username, name, role FROM users WHERE status = 'active' AND deleted_at IS NULL AND id <> ? ORDER BY name, id",
+  "reason": "reachablePeople: an owner title resolves to the owner, a generic lead word to the one owner or admin (resolvedByTitle); a guest is role 'member' and resolvedByTitle drops guests by users.guest first, so a title never names a guest (docs/decisions/20261123-do-then-undo.md)"
+ }
 ]

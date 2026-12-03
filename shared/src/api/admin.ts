@@ -56,6 +56,7 @@ export const UsersResponse = z.object({
   /** "No AI": the active people who cannot use any AI connection now: no personal connection of theirs and no team
    * connection they may use, for every engine that answers them (server/src/credentials/access.ts, the same rules as
    * the turn and the model proxy). A provider's limit that ends within the hour counts as usable (not out of credit).
+   * A guest invited without AI (the default) is not in it: no AI is what the invite chose, not a problem to fix.
    * Only when asked for (`?noAi=1`), and absent when this server does not answer with AI connections (engine.authMode
    * other than managed). */
   noAi: z.array(UserId).optional(),
@@ -72,6 +73,10 @@ export const UsersResponse = z.object({
   /** The people who connected a Google account to sign in with (Sign in with Google, server/src/auth/google-login.ts):
    * Admin › Members shows "Google" beside them. Never the Google account or its address. Absent from older servers. */
   google: z.array(UserId).optional(),
+  /** The active owners and admins who have not set up two-step sign-in yet (server/src/auth/mfa.ts): they are asked at
+   * their next sign-in. Admin › Members shows them with a reminder to send. Absent where no second factor is asked (a
+   * demo server) and from older servers. */
+  mfaMissing: z.array(UserId).optional(),
 })
 export type UsersResponse = z.infer<typeof UsersResponse>
 /** Sign in with Google for Admin › Sign-in methods (server/src/auth/google-login-admin.ts). `client`: this server has a
@@ -128,6 +133,33 @@ export const CreateGuestInviteBody = z.object({
   /** who the link is for, in the inviter's words (shown in the invite list); not the account's name */
   name: z.string().trim().min(1).max(100).optional(),
 })
+/** A group as Admin › Groups reads it: also its folder (groups/<name>; the owner's and admins' answers only). It keeps
+ * its name when the group is renamed and stays, for admins only, when the group is deleted (the dialogs say so). Null:
+ * none; absent from older servers. (Not on Group itself: entities.ts is part of the Chrome extension's inputs.) */
+export const AdminGroup = Group.extend({ folder: z.string().nullable().optional() })
+export type AdminGroup = z.infer<typeof AdminGroup>
+
+/** GET /api/guest-invites?kind=&id=: the guest links into one place nobody has used yet that still work (each holds one
+ * of the plan's guest places), for someone who may invite into that place (else 403). A member gets the ones they made;
+ * the owner and admins every one into it. The token is never here (it is kept hashed): a lost link is replaced with
+ * POST /api/guest-invites/:id/renew. */
+export const GuestLinksQuery = z.object({ kind: z.enum(['room', 'project']), id: z.string().min(1).max(64) })
+export const PendingGuestLink = z.object({
+  id: Uuid7,
+  /** who the link is for, in its maker's words; absent when none was given */
+  guestName: z.string().optional(),
+  createdBy: UserRef.nullable(),
+  createdAt: IsoTime,
+  expiresAt: IsoTime,
+  /** the caller made it */
+  mine: z.boolean(),
+  /** the guest's AI it carries ('team': the owner's or an admin's link with a team connection) */
+  ai: z.enum(['none', 'own', 'team']),
+})
+export type PendingGuestLink = z.infer<typeof PendingGuestLink>
+export const PendingGuestLinks = z.object({ items: z.array(PendingGuestLink) })
+export type PendingGuestLinks = z.infer<typeof PendingGuestLinks>
+
 /** GET /api/guest-invites/limit: whether one more guest fits the plan, read before the invite dialog shows its form.
  * `limit`: the plan's guests (null: no cap). For the owner and admins also whether every seat is taken (making a guest a
  * team member needs one) and the plan page when the server knows it. */
@@ -725,11 +757,14 @@ export const ADMIN = {
   guestInviteLimit: endpoint({ method: 'GET', path: '/api/guest-invites/limit', auth: 'user', owner: 'A', response: GuestInviteLimit, summary: "Whether the plan has room for one more guest (and, for the owner and admins, whether every seat is taken), so the invite and Make team member dialogs say so before the form." }),
   updateGuestAi: endpoint({ method: 'PATCH', path: '/api/admin/users/:id/guest-ai', auth: 'admin', owner: 'A', body: GuestAiChoiceBody, response: User, summary: "Change a guest's AI: none, own sign-in, or a team connection with a monthly token limit." }),
   convertGuest: endpoint({ method: 'POST', path: '/api/admin/users/:id/convert-guest', auth: 'admin', owner: 'A', response: User, summary: 'Make a guest a team member (takes a seat: 409 plan_limit reason seat_limit when none is free). They keep their place.' }),
+  listGuestLinks: endpoint({ method: 'GET', path: '/api/guest-invites', auth: 'user', owner: 'A', query: GuestLinksQuery, response: PendingGuestLinks, summary: 'The unused guest links into one place that still work (each holds a guest place), for someone who may invite there: a member\'s own, the owner\'s and admins\' every one. Never the token.' }),
+  cancelGuestLink: endpoint({ method: 'DELETE', path: '/api/guest-invites/:id', auth: 'user', owner: 'A', response: empty, status: 204, summary: 'Cancel an unused guest link (its maker, the owner, an admin): its guest place is free again. 404 for anyone else and for a used, cancelled or member link.' }),
+  renewGuestLink: endpoint({ method: 'POST', path: '/api/guest-invites/:id/renew', auth: 'user', owner: 'A', status: 201, response: CreatedInvite, summary: 'A new link for the same guest, place and AI in place of an unused one (its maker, the owner, an admin): the old link stops in the same write, so no second guest place is taken. 404 as cancel.' }),
   revokeInvite: endpoint({ method: 'DELETE', path: '/api/admin/invites/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Revoke an unused invite.' }),
 
-  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(Group) }), summary: 'Groups with members.' }),
-  createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: Group, summary: 'New group.' }),
-  updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: Group, summary: 'Rename / change members.' }),
+  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(AdminGroup) }), summary: 'Groups with members and their folders.' }),
+  createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: AdminGroup, summary: 'New group.' }),
+  updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: AdminGroup, summary: 'Rename / change members.' }),
   deleteGroup: endpoint({ method: 'DELETE', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Delete a group (its folder rules go too).' }),
   folderAccessNotice: endpoint({ method: 'GET', path: '/api/admin/folder-access/notice', auth: 'admin', owner: 'A', response: FolderAccessNotice, summary: 'The one-time notice after the folder access conversion: folders that now list their people by name.' }),
   dismissFolderAccessNotice: endpoint({ method: 'POST', path: '/api/admin/folder-access/notice/dismiss', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Dismiss the folder access conversion notice for the team.' }),

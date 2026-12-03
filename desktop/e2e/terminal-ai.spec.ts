@@ -156,14 +156,30 @@ test('Always allow: the rule, the next run without a question, compound lines, r
     const term = await dock(app)
     const outcome = (r: { result: unknown }) => (r.result as { terminal?: { outcome: string; tab?: string; rule?: string; added?: { pattern: string }[]; removed?: { pattern: string }[] } }).terminal
 
+    // a press right away is not taken: the bar's buttons are off while the line is new (#967). The press goes in the
+    // moment the bar shows; a Playwright click would wait for the button to come on and land up to a second later, past
+    // the settle time, where a press is meant to be taken (the dev failure after #975 on slower runners).
+    await term.evaluate(() => { (window as any).earlyPress = new Promise<{ disabled: boolean; locked: boolean }>((done) => {
+      const bar = document.querySelector<HTMLElement>('[data-testid="term-ask"]')!
+      const press = () => {
+        if (bar.hidden) return false
+        const b = bar.querySelector<HTMLButtonElement>('[data-testid="term-ask-always"]')!
+        const seen = { disabled: b.disabled, locked: bar.dataset.locked === 'true' }
+        b.click()
+        done(seen)
+        return true
+      }
+      if (press()) return
+      const watch = new MutationObserver(() => { if (press()) watch.disconnect() })
+      watch.observe(bar, { attributes: true, attributeFilter: ['hidden'] })
+    }) })
     // the question offers the rule in plain words; the exact pattern is behind Details
     const first = await call(ACME, 'terminal_run', { command: 'ffmpeg -version' }, { chatId: chat })
+    expect(await term.evaluate(() => (window as any).earlyPress)).toEqual({ disabled: true, locked: true })
     await expect(term.getByTestId('term-ask-line')).toHaveText('ffmpeg -version')
     await expect(term.getByTestId('term-ask-always')).toBeVisible()
     await expect(term.getByTestId('term-ask-rule')).toContainText('ffmpeg')
     await expect(term.getByTestId('term-ask-patterns')).toContainText('ffmpeg *')
-    // a press right away is not taken: the question stays
-    await term.getByTestId('term-ask-always').click()
     await term.waitForTimeout(300)
     await expect(term.getByTestId('term-ask')).toBeVisible()
     await settled(term)
@@ -198,8 +214,11 @@ test('Always allow: the rule, the next run without a question, compound lines, r
     await term.getByTestId('term-ask-deny').click()
     expect(outcome(await result(ACME, both.callId))?.outcome).toBe('declined')
 
-    // forms that are always asked: an unquoted # (zsh), history !, a subshell, installs: no Always button
-    for (const command of ['ffmpeg -version #x', 'ffmpeg -version !!', '(ffmpeg -version)', 'brew install ffmpeg']) {
+    // history ! is refused before any question (common/terminal-guard.ts, client review D2)
+    const bang = await call(ACME, 'terminal_run', { command: 'ffmpeg -version !!' }, { chatId: chat })
+    expect(outcome(await result(ACME, bang.callId))?.outcome).toBe('guard')
+    // forms that are always asked: an unquoted # (zsh), a subshell, installs: no Always button
+    for (const command of ['ffmpeg -version #x', '(ffmpeg -version)', 'brew install ffmpeg']) {
       const c = await call(ACME, 'terminal_run', { command }, { chatId: chat })
       await expect(term.getByTestId('term-ask-line')).toHaveText(command)
       await expect(term.getByTestId('term-ask-always')).toBeHidden()

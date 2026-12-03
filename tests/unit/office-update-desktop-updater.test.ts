@@ -399,6 +399,55 @@ describe('Linux: the AppImage installs only what the signed release names; the .
   })
 })
 
+// the app menu's "Check for updates…" (audit 2026-12-02 #45): a check now, and one line on what it found, every time
+describe('Check for updates… checks now and says what it found', () => {
+  test('nothing newer: "You have the newest version"', async () => {
+    fake.available = null
+    const u = updater()
+    await u.checkNow()
+    expect(dialogs).toEqual(['You have the newest version (0.2.5).'])
+    expect(fake.downloads).toBe(0)
+  })
+
+  test('a newer version: "downloading" at once; once ready, "ready to install" with Restart now (Later installs nothing)', async () => {
+    const exe = crypto.randomBytes(3000)
+    const file = path.join(DIR, 'menu.exe')
+    served.set(`${TEAM}/downloads/stable.json`, signed(exe))
+    fake.next = { file, bytes: exe }
+    const u = updater()
+    await u.checkNow()
+    await settle()
+    expect(dialogs[0]).toBe("Version 0.3.0 is downloading. It installs when you quit the app, or by itself while you're away.")
+    expect(u.ready).toBe('0.3.0')
+    await u.checkNow()
+    expect(dialogs[1]).toBe('Version 0.3.0 is ready to install.')
+    expect(fake.installs).toEqual([])
+    expect(fake.downloads).toBe(1)
+    u.stop()
+  })
+
+  test('no team open: sign in first; nothing could be read: say so', async () => {
+    const none = new DesktopUpdater({ team: () => null, window: () => null, locale: () => 'en', openApps: () => {}, changed: () => {}, restartBlockers: async () => blockers }, { keys: KEYS, product: OFFICE_PRODUCT, platform: 'win32' })
+    ;(none as unknown as { mode: string }).mode = 'auto-install'
+    await none.checkNow()
+    expect(dialogs).toEqual(['Sign in to a team first. Updates come from your team.'])
+    fake.checkForUpdates = async () => { throw new Error('offline') }
+    try { await updater().checkNow() } finally { delete (fake as Partial<FakeUpdater>).checkForUpdates }
+    expect(dialogs[1]).toBe("Couldn't check for updates. Check your internet connection and try again.")
+  })
+
+  test('.deb: the line about a newer version comes again from the menu, though the timer says it once per version', async () => {
+    fs.rmSync(path.join(DIR, 'update-notice.json'), { force: true })
+    served.set(`${TEAM}/downloads/stable.json`, signedLinux(crypto.randomBytes(10)))
+    await updater('linux', 'notice').check()
+    await updater('linux', 'notice').check()
+    expect(dialogs).toEqual(['Version 0.3.0 is out. You have 0.2.5.'])
+    await updater('linux', 'notice').checkNow()
+    expect(dialogs).toEqual(['Version 0.3.0 is out. You have 0.2.5.', 'Version 0.3.0 is out. You have 0.2.5.'])
+    fs.rmSync(path.join(DIR, 'update-notice.json'), { force: true })
+  })
+})
+
 describe('a ready update restarts by itself only when nobody uses the app and nothing would be lost', () => {
   async function ready() {
     const zip = crypto.randomBytes(3000)

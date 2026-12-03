@@ -31,6 +31,7 @@
     "./cloud-protocol/owner-claim": "./src/cloud-protocol/owner-claim.ts",
     "./plugins": "./src/plugins.ts",
     "./plural": "./src/plural.ts",
+    "./schedule-zone": "./src/schedule-zone.ts",
     "./honorific": "./src/honorific.ts",
     "./ko-particle": "./src/ko-particle.ts",
     "./es-contract": "./src/es-contract.ts",

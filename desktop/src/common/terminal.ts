@@ -219,3 +219,38 @@ export function shortFolder(folder: string, home: string): string {
   if (home && (folder === home || folder.startsWith(home + '/') || folder.startsWith(home + '\\'))) return '~' + folder.slice(home.length)
   return folder
 }
+
+// ------------------------------------------------------------------ the AI's run question (client review D1, D2)
+
+/** The bar's Run and Don't run stay off this long after its line changes: a double-click, or a second click meant for
+ * the question before, cannot answer a line the person has not read (the browser permission prompt pattern). */
+export const TERM_ASK_LOCK_MS = 700
+/** The main process takes no answer for a question that has been the bar's for less than this (the dock's own lock is
+ * longer, so a real click never meets it). */
+export const TERM_ASK_MIN_SHOWN_MS = 500
+
+/** Is an answer from the bar for the question it showed? `head`: the question on the bar now (the first); `id` and
+ * `shown`: the question and the exact line the bar showed when the person clicked. */
+export function askAnswerable(head: { id: string; command: string; shownAt?: number } | undefined, id: string, shown: unknown, now: number): boolean {
+  if (!head || head.id !== id || typeof shown !== 'string' || shown !== head.command) return false
+  return head.shownAt !== undefined && now - head.shownAt >= TERM_ASK_MIN_SHOWN_MS
+}
+
+/** The line typed into a new AI tab before the approved one: history expansion off, so `!` and `^` in the approved line
+ * run as shown (zsh and bash have it on in an interactive shell; zsh's hist_verify would even put an expanded line back
+ * unrun). A leading space keeps it out of the history where the shell is set to. Null: a shell without `!` history. */
+export function historyOffLine(shell: string): string | null {
+  const name = (shell.split(/[\\/]/).pop() || shell).replace(/\.exe$/i, '').toLowerCase()
+  if (name === 'zsh') return ' setopt no_bang_hist'
+  if (name === 'bash') return ' set +H'
+  if (name === 'tcsh' || name === 'csh') return ' unset histchars'
+  return null
+}
+
+/** Did the shell show the typed line back (it echoes what it reads)? Compared as plain text, spaces ignored, on the
+ * first 40 characters (a long line wraps and a line editor redraws it). */
+export function echoedLine(output: string, command: string): boolean {
+  const flat = (s: string) => s.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\u0000-\u001f\u007f\s]/g, '')
+  const want = flat(command).slice(0, 40)
+  return !!want && flat(output).includes(want)
+}

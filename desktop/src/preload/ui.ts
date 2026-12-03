@@ -97,7 +97,9 @@ contextBridge.exposeInMainWorld('mycelUi', {
     clipboard: () => ipcRenderer.invoke('ui:term-clipboard'),
     drag: (phase: string, x?: number, y?: number) => ipcRenderer.send('ui:term-drag', String(phase), x === undefined ? undefined : Number(x), y === undefined ? undefined : Number(y)),
     placeMenu: () => ipcRenderer.send('ui:term-place-menu'),
-    answer: (id: string, yes: boolean, always?: string[]) => ipcRenderer.send('ui:term-answer', String(id), yes === true, ...(Array.isArray(always) ? [always.map(String)] : [])),
+    /** `shown`: the exact line the bar showed (main takes the answer only for that line); `always`: the rules the bar
+     * showed under Always allow, exactly */
+    answer: (id: string, yes: boolean, shown: string, always?: string[]) => ipcRenderer.send('ui:term-answer', String(id), yes === true, String(shown), ...(Array.isArray(always) ? [always.map(String)] : [])),
     removeRule: (id: string) => ipcRenderer.send('ui:term-remove-rule', String(id)),
   },
 })

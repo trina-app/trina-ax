@@ -196,7 +196,7 @@ export default function Usage() {
           engines › Team provider settings, so a link goes there */}
       <AdminPageHeader
         title={t('admin.usage')}
-        desc={t('usage.console.desc', { tz: tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, at: report.at ? formatDateTime(new Date(report.at).toISOString(), locale, tz) : '…' })}
+        desc={t('usage.console.desc', { tz: tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, at: report.at ? formatDateTime(new Date(report.at).toISOString(), locale) : '…' })}
         testId="usage-header"
         className="!mb-0"
         actions={

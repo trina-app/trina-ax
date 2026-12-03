@@ -13,7 +13,7 @@ export function registerChatAccountCleanup(ctx: AppContext): void {
       'chat_answer_notices.user_id', 'chat_card_approvals.user_id', 'chat_queue_users.user_id', 'browser_site_grants.user_id', 'chat_allowed_sites.user_id', 'user_allowed_sites.user_id',
       // the Chromes they linked (chrome/store.ts): their link tokens, codes and browser choice
       'chrome_links.user_id', 'chrome_pair_codes.user_id', 'user_browser_target.user_id', 'user_chrome_all_profiles.user_id',
-      'project_notices.user_id', 'room_notices.user_id', 'room_app_notices.user_id', 'room_app_leaver_notices.user_id', 'room_thread_follows.user_id', 'room_hidden_answers.user_id', 'room_ai_grants.user_id',
+      'project_notices.user_id', 'room_added_notices.user_id', 'room_notices.user_id', 'room_app_notices.user_id', 'room_app_leaver_notices.user_id', 'room_thread_follows.user_id', 'room_hidden_answers.user_id', 'room_ai_grants.user_id',
       'schedule_outcomes.user_id', 'schedule_project_skips.user_id', 'schedule_template_requests.user_id', 'schedule_template_skips.user_id', 'schedules.user_id',
       'dev_env_jobs.user_id', 'dev_env_notices.user_id', 'dev_env_runs.user_id', 'dev_env_site_grants.user_id', 'dev_env_user_net.user_id',
       'suggestion_dismissals.user_id', 'skill_notices.user_id', 'skill_merge_notices.user_id', 'service_request_notices.user_id', 'service_request_closed_notices.user_id', 'stored_key_file_notices.user_id',
@@ -21,7 +21,7 @@ export function registerChatAccountCleanup(ctx: AppContext): void {
       'onboarding_file_ranks.user_id', 'onboarding_goal_notices.user_id', 'onboarding_notices.user_id', 'onboarding_profile_drafts.user_id', 'onboarding_skill_drafts.user_id',
       // chats shared with people and groups (chat/people-share.ts): their "Hide from my list" rows, their Inbox notices and
       // that they were in one (chat_audience_past: chat/chat-audience.ts)
-      'chat_list_hidden.user_id', 'chat_share_notices.user_id', 'chat_audience_past.user_id', 'chat_lost_notices.user_id', 'chat_left_notices.user_id',
+      'chat_list_hidden.user_id', 'chat_share_notices.user_id', 'chat_audience_past.user_id', 'chat_lost_notices.user_id', 'chat_left_notices.user_id', 'group_notices.user_id',
       // threads on AI answers (chat/threads.ts): what they follow and their notices; their replies stay (KEPT_WITH_ACCOUNT)
       'chat_thread_follows.user_id', 'chat_thread_notices.user_id',
       // a new message in a chat shared with people (chat/message-notices.ts): their notices and the chats they muted

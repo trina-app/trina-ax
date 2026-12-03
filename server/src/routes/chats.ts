@@ -20,6 +20,7 @@ import { CHAT_COLS, PROJECT_COLS, decodeCursor, encodeCursor, iso, type ChatRow,
 import { hideTitle } from '../chat/title'
 import { isInternalChat, notInternalChat } from '../chat/internal-chats'
 import fs from 'node:fs'
+import { teamFs } from '../policy/pinned'
 import path from 'node:path'
 import { assertFolderFree, canRead, canSeeProject, canWrite, ensureProjectFolderEx, isTeamProject, lookupFolder, mayEditProject, mayManageProject, projectFolderName, projectPaths } from '../chat/projects'
 import { projectsRestored } from '../chat/project-restore'
@@ -35,13 +36,15 @@ import { disablePlacelessGuests } from '../admin/guests'
 import { atLeast, type Principal } from '../policy/access'
 import { audit } from '../admin/audit'
 import { tr } from '../chat/i18n'
-import { answersToSave, answerWords, cardAnswerOk, labelsHidden, openQuestion, openQuestionsOf, pressParent, recordAnswer, turnOfQuestion } from '../chat/open-questions'
+import { cardAnswer, notOption } from '../chat/card-answer'
+import { answersToSave, answerWords, labelsHidden, openQuestion, openQuestionsOf, pressParent, recordAnswer, turnOfQuestion } from '../chat/open-questions'
 import { noLongerMember } from '../chat/project-joins'
 import { chatEnginesFor, checkChatEngineChange, newChatEngine, turnEngine, type TurnEngine } from '../admin/engine-choice'
 import { budgetBlock } from '../admin/budgets'
 import { viewSources } from '../files/sources'
 import { shareAnswerToRoom } from '../chat/answer-share'
 import { deleteReply, listThread, markRead as markThreadRead, sendReply, threadSummaries } from '../chat/threads'
+import { markStepsUndone } from '../chat/step-undone'
 import { roomsOf } from '../rooms/service'
 import { confirmMac } from '../chat/confirm-key'
 import { WIDENING_PAGE } from '../chat/widening'
@@ -148,7 +151,8 @@ function stillEmpty(ctx: AppContext, me: string, r: ProjectRowT): boolean {
 }
 
 /** a folder made for a request goes again when a later step of it fails: nothing half-made stays behind */
-const removeMade = (top: string | null) => { if (top) try { fs.rmSync(top, { recursive: true, force: true }) } catch {} }
+// through held folders (policy/pinned.ts): a folder on the way swapped for a link is refused, never followed
+const removeMade = (root: string, top: string | null) => { if (top) try { teamFs.rmTree(root, top) } catch {} }
 
 /** Tell everyone else who sees the project that its instructions changed (tab 3 지침 6): who can read its folder, and
  * while the folder is in the trash only admins and the owner (canSeeProject; its old path may be read by others now). */
@@ -743,6 +747,15 @@ export const chatsRoutes: RouteModule = {
       return viewSources(ctx.db, ctx.files.fx, () => ctx.files.rules(), auth.user.id, m.id)
     })
 
+    // "Undone" on steps of my own answer the app took back (chat/step-undone.ts): the asker alone; anyone else, or a
+    // question, gets the 404 of a missing message
+    kit.handle(API.markStepsUndone, ({ c, params, body, auth }) => {
+      const chat = chatOf(rt, c, auth, params.id, 'view').row
+      const m = messageInChat(rt, chat.id, params.messageId)
+      if (m.role !== 'assistant' || !m.turn_id || rt.store.turnUser(m.turn_id) !== auth.user.id) fail('not_found')
+      markStepsUndone(rt, auth.user.id, m.id, body.stepIds)
+    })
+
     // "대화방에 보내기": a finished answer of my own chat to a room I am in, as my message, with the linked files asked
     // for attached; "confirm" first when some member cannot open a linked file or see material it used
     // (chat/answer-share.ts). Not from a room's AI session or a deleted chat (404).
@@ -1016,7 +1029,7 @@ export const chatsRoutes: RouteModule = {
      * message the answers (Claude resumes its session there). The chat must still take a message from the caller now
      * (access, no other answer running, the budget): else the card stays open and the error says why.
      */
-    const answerLater = (c: Context<AppEnv>, auth: AuthInfo, turnId: string, requestId: string, q: NonNullable<ReturnType<typeof openQuestion>>, value: unknown) => {
+    const answerLater = (c: Context<AppEnv>, auth: AuthInfo, turnId: string, requestId: string, q: NonNullable<ReturnType<typeof openQuestion>>, raw: unknown) => {
       const locale = c.get('locale')
       const a = chatOf(rt, c, auth, q.chatId, 'continue')
       messageInChat(rt, a.row.id, q.messageId)
@@ -1025,8 +1038,11 @@ export const chatsRoutes: RouteModule = {
       const asking = rt.activeTurn(a.row.id) === turnId
       if (!asking) { busy(a, locale, auth.user.id); nextCheck(rt, a, locale, auth.user.id) }
       checkBudget(ctx, auth.user.id, locale)
-      // a safety card: its own buttons only, as before (its call runs again with this answer)
-      if (!cardAnswerOk(q.request, value)) fail('validation', tr('answerNotOption', locale))
+      // a safety card: its own buttons only, as before (its call runs again with this answer); an option named by its
+      // button's words counts as that option (chat/card-answer.ts)
+      const matched = cardAnswer(q.request, raw)
+      if (!matched.ok) fail('validation', notOption(matched.options, locale))
+      const value = matched.ok ? matched.value : null
       const r = recordAnswer(ctx.db, requestId, value)
       if (r.state === 'closed') fail('conflict', tr('requestClosed', locale))
       // (the other waiting cards an "Always allow" answered with it close too: chat/open-questions.ts alwaysAlso)
@@ -1073,9 +1089,10 @@ export const chatsRoutes: RouteModule = {
       // a card for one desktop window (a browser site) is answered from that window only, as when it waited in its call
       if (later?.window && windowOf(c, rt.hub, auth) !== later.window) fail('conflict', tr('requestClosed', c.get('locale')))
       if (later) return answerLater(c, auth, params.id, body.requestId, later, value)
+      const open = exec?.openRequest(body.requestId)
       const done = exec ? exec.answer(body.requestId, body.kind, value) : 'closed'
       if (done === 'closed') fail('conflict', tr('requestClosed', c.get('locale')))
-      if (done === 'not_an_option') fail('validation', tr('answerNotOption', c.get('locale')))
+      if (done === 'not_an_option') fail('validation', notOption(open?.kind === 'ask_user' ? (open.options ?? []).map((o) => o.label) : [], c.get('locale')))
     })
 
     // a card's long text (chat/card-fold.ts): the turn's own person, while the card is open
@@ -1143,8 +1160,8 @@ export const chatsRoutes: RouteModule = {
         const want = typed ? `${parent.path}/${typed[3]}` : `${parent.path}/${projectFolderName(path.join(root, ...parent.path.split('/')), parent.path, projectPaths(db), slug ?? body.name, id)}`
         const f = ensureProjectFolderEx(ctx.files, p, want, locale)
         const segs = f.path.split('/')
-        if (segs.length !== 4 || segs[0] !== 'users' || segs[1] !== p.id || segs[2] !== 'projects') { removeMade(parent.createdTop ?? f.createdTop); place(false) }
-        try { db.transaction(() => { insert(f.path); audit(db, { actor: auth.user.id, action: 'project.create', target: id, detail: null }) })() } catch (e) { removeMade(parent.createdTop ?? f.createdTop); throw e }
+        if (segs.length !== 4 || segs[0] !== 'users' || segs[1] !== p.id || segs[2] !== 'projects') { removeMade(ctx.files.fx.root, parent.createdTop ?? f.createdTop); place(false) }
+        try { db.transaction(() => { insert(f.path); audit(db, { actor: auth.user.id, action: 'project.create', target: id, detail: null }) })() } catch (e) { removeMade(ctx.files.fx.root, parent.createdTop ?? f.createdTop); throw e }
         return projectOut(rt.store.projectRow(id)!, p, true, auth.user.id)
       }
 

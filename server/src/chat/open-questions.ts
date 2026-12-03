@@ -52,6 +52,9 @@ export interface AnsweredQuestion {
   typed?: true
   /** saved since 2026-11-20: the labels are hidden in this shared chat (labelsHidden): the line says only "answered" */
   hidden?: true
+  /** saved since 2026-12-02: the text the person typed into this card themselves (never an option's value or label, never
+   * the question): the only part of the message that counts as their typing (chat/typed-text.ts) */
+  own?: string[]
 }
 
 /** Tools whose safety cards (delete, share, a website, a browser site) can wait after the answer ends: the call raises
@@ -395,8 +398,9 @@ export function closedQuestionNote(closed: readonly { name: string }[]): string 
 /** Each answer in words: the picked options by their labels (`picked`: as these words instead), a site card's choice in
  * the person's words (`decisions`), `skipped` for Skip, typed text as typed (`typed` true: some answer was the person's
  * own text, not a card's choice). */
-function answerLabels(answers: AnsweredQuestion[], requests: readonly TurnRequest[], skipped: string, decisions: Partial<Record<string, string>>, picked?: string): { labels: string[]; skips: boolean[]; typed: boolean } {
+function answerLabels(answers: AnsweredQuestion[], requests: readonly TurnRequest[], skipped: string, decisions: Partial<Record<string, string>>, picked?: string): { labels: string[]; skips: boolean[]; typed: boolean; own: string[][] } {
   let typed = false
+  const own: string[][] = answers.map(() => [])
   const label = (i: number, v: unknown): string => {
     if (v === null || v === undefined) return skipped
     const r = requests[i]
@@ -407,12 +411,14 @@ function answerLabels(answers: AnsweredQuestion[], requests: readonly TurnReques
       const s = typeof x === 'string' ? x : JSON.stringify(x)
       const o = opts.find((y) => y.value === s)
       if (!o) typed = true
+      // the person's own text on the AI's question (a safety card's value is one of its buttons, never typing)
+      if (!o && r?.kind === 'ask_user' && typeof x === 'string') own[i]!.push(x)
       return o ? picked ?? o.label : s
     }
     return Array.isArray(v) ? v.map(one).join(', ') : one(v)
   }
   const labels = answers.map((a, i) => label(i, a.answer))
-  return { labels, skips: answers.map((a) => a.answer === null || a.answer === undefined), typed }
+  return { labels, skips: answers.map((a) => a.answer === null || a.answer === undefined), typed, own }
 }
 
 /** What the answer's user message says on screen: the picked options by their labels, typed text as typed, `skipped`
@@ -441,17 +447,9 @@ export const answerWords = (answers: AnsweredQuestion[], requests: readonly Turn
  * text: their message), or the words its card shows (`shown`, null for Skip), with `hidden` when the labels are hidden
  * in a shared chat. cardAnswerOf reads these marks; only rows saved before them go by the older rules. */
 export function answersToSave(answers: AnsweredQuestion[], requests: readonly TurnRequest[], L: Locale, hideLabels = false): AnsweredQuestion[] {
-  const { labels, skips, typed } = answerLabels(answers, requests, tr('questionSkipped', L), decisionWords(L))
-  if (typed) return answers.map((a) => ({ ...a, typed: true as const }))
-  return answers.map((a, i) => ({ ...a, shown: skips[i] ? null : labels[i]!, ...(hideLabels && !skips[i] ? { hidden: true as const } : {}) }))
-}
-
-/** A safety card is decided by its own buttons only (as when it waited inside its call, TurnExec.answer): a typed
- * answer is not one of them. True: this answer may go to it. */
-export function cardAnswerOk(r: TurnRequest, value: unknown): boolean {
-  if (value === null || r.kind !== 'ask_user' || r.origin !== 'server') return true
-  const one = Array.isArray(value) && value.length === 1 ? value[0] : value
-  return typeof one === 'string' && (r.options ?? []).some((o) => o.value === one)
+  const { labels, skips, typed, own } = answerLabels(answers, requests, tr('questionSkipped', L), decisionWords(L))
+  if (typed) return answers.map((a, i) => ({ ...a, typed: true as const, own: own[i]! }))
+  return answers.map((a, i) => ({ ...a, shown: skips[i] ? null : labels[i]!, ...(hideLabels && !skips[i] ? { hidden: true as const } : {}), own: [] }))
 }
 
 /**
@@ -481,7 +479,7 @@ export function answeredNote(db: Database, messageId: string): string {
   // the safety cards' calls run again at the turn's start (chat/turn.ts replayCalls): they say what happened themselves
   list = list.filter((a) => !a.call)
   // the apps' marks (answersToSave) are not the AI's business
-  list = list.map(({ shown: _s, typed: _t, hidden: _h, ...a }) => a)
+  list = list.map(({ shown: _s, typed: _t, hidden: _h, own: _o, ...a }) => a)
   if (!list.length) return ''
   // a skipped question reads as it did when the card closed without an answer ({"skipped": true})
   list = list.map((a) => (a.answer === null || a.answer === undefined ? { question: a.question, skipped: true } as unknown as AnsweredQuestion : a))

@@ -386,7 +386,9 @@ describe('links from outside (trina-ax://open?url=…) and screen ④', () => {
   })
   test('the page opens only on a team the app already has, by exact origin; any other link goes to ④', () => {
     const win = readFileSync(join(import.meta.dir, '../../desktop/src/main/app-window.ts'), 'utf8')
-    const opener = win.slice(win.indexOf('  private openLinkedPage(raw: string): boolean {'), win.indexOf('  /** The create screens changed'))
+    const start = win.indexOf('  private openLinkedPage(raw: string): boolean {')
+    // the method alone (it ends at its own closing brace): the menu's openPage after it may load a page of a known team
+    const opener = win.slice(start, win.indexOf('\n  }\n', start) + 4)
     expect(opener).toContain('const page = desktopPagePath(raw)')
     expect(opener).toContain('this.teams.teams.find((x) => x.origin === page.origin)')
     expect(opener).toContain('if (!page || !known) return false')

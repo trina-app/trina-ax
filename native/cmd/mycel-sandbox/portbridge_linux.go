@@ -95,8 +95,9 @@ func cmdPortBridge(args []string) {
 	cg := fs.String("cgroup", "", "the new run's unit cgroup folder")
 	port := fs.Int("port", 0, "the port to listen on in the run")
 	sock := fs.String("socket", "", "the dev server's forwarder socket")
+	inUnit := fs.Bool("unit", false, "started as a run unit of the run account: ends when the unit stops")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		fail("port-bridge: usage: port-bridge --cgroup DIR --port N --socket PATH")
+		fail("port-bridge: usage: port-bridge --cgroup DIR --port N --socket PATH [--unit]")
 	}
 	if err := previewPort(*port); err != nil {
 		fail("port-bridge: %v", err)
@@ -149,11 +150,11 @@ func cmdPortBridge(args []string) {
 	if err != nil {
 		fail("port-bridge: %v", err)
 	}
-	fail("port-bridge: %v", enterAndBridge(netFd, userFd, *port, *sock))
+	fail("port-bridge: %v", enterAndBridge(netFd, userFd, *port, *sock, *inUnit))
 }
 
 // enterAndBridge execs nsenter into the run's namespaces with port-bridge-inner. It returns only on a failure.
-func enterAndBridge(netFd, userFd, port int, sock string) error {
+func enterAndBridge(netFd, userFd, port int, sock string, inUnit bool) error {
 	for _, fd := range []int{netFd, userFd} {
 		if err := keepOpen(fd); err != nil {
 			return err
@@ -167,6 +168,9 @@ func enterAndBridge(netFd, userFd, port int, sock string) error {
 	argv := []string{nsenterPath, "--preserve-credentials", "--user=" + fd(userFd), "--net=" + fd(netFd), "--",
 		self, "port-bridge-inner", "--netns-fd", strconv.Itoa(netFd), "--userns-fd", strconv.Itoa(userFd),
 		"--port", strconv.Itoa(port), "--socket", sock}
+	if inUnit {
+		argv = append(argv, "--unit")
+	}
 	err = unix.Exec(nsenterPath, argv, []string{"PATH=/usr/bin:/bin", "LANG=C"})
 	return fmt.Errorf("exec %s: %v", nsenterPath, err)
 }
@@ -178,6 +182,7 @@ func cmdPortBridgeInner(args []string) {
 	userFd := fs.Int("userns-fd", -1, "the run's user namespace")
 	port := fs.Int("port", 0, "the port to listen on")
 	sock := fs.String("socket", "", "the dev server's forwarder socket")
+	inUnit := fs.Bool("unit", false, "a run unit: ends when the unit stops")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *netFd < 3 || *userFd < 3 {
 		fail("port-bridge-inner: started only by port-bridge")
 	}
@@ -207,7 +212,9 @@ func cmdPortBridgeInner(args []string) {
 	if err := dropCaps(); err != nil {
 		fail("port-bridge-inner: %v", err)
 	}
-	go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+	if !*inUnit {
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+	}
 	fmt.Println("ready")
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, maxConns)

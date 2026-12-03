@@ -856,8 +856,9 @@ describe('the card, clicked', () => {
 
 // #253: Google from a chat, for the team. An owner's or admin's card (teamOffer) also has Connect for the team, the
 // very dialog of Admin › Connected apps (integrations/GoogleTeam.tsx), where this server can connect it for the team; a
-// member's card has their own way only and never reads the admin endpoints. Gmail (google_app): their own connects on
-// its page, then "I've connected it" finishes the card.
+// member's card has their own way only and never reads the admin endpoints. Gmail (google_app): their own Connect (or
+// Reconnect) starts Google's sign-in on the card, and the card finishes once Google is done; in the phone app
+// "I've connected it" finishes it after connecting on a computer.
 describe('Connect for the team on a Google card (#253)', () => {
   const localeBefore = useLocaleStore.getState().locale
   beforeAll(() => {
@@ -916,11 +917,22 @@ describe('Connect for the team on a Google card (#253)', () => {
     await m.unmount()
   })
 
-  test('Gmail for an owner or admin: Connect for the team, or their own on its page, then "I\'ve connected it" finishes the card', async () => {
+  /** Google's sign-in for Gmail, as on its page in Settings: started, the account to confirm, then connected */
+  const googleSignIn = (flow: string) => {
+    const expiresAt = new Date(Date.now() + 600_000).toISOString()
+    const account = { name: 'Sam Lee', email: 'sam@example.com' }
+    routes['POST /api/integrations/google-apps/gmail/authorize'] = () => json({ flowId: flow, authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x', expiresAt })
+    routes[`GET /api/integrations/google-apps/gmail/flows/${flow}`] = () => json({ flowId: flow, state: 'ready', account, expiresAt, reason: null })
+    routes[`POST /api/integrations/google-apps/gmail/flows/${flow}/complete`] = () => json({ id: 'gmail', available: true, reason: null, status: 'connected', account, writePolicy: 'ask', serviceDown: false, tools: [] })
+  }
+  const googleCalls = () => calls.filter((c) => c.path.startsWith('/api/integrations/google-apps/gmail/')).map((c) => `${c.method} ${c.path}`)
+
+  test('Gmail for an owner or admin: Connect for the team, or their own: Google\'s sign-in starts on the card (audit 2026-12-02 #5)', async () => {
     admin()
     const went: string[] = []
     setNavigator((to) => { went.push(to) })
     routes[CONNECT] = () => json({ state: 'connected' })
+    googleSignIn('g1')
     const r = gmail()
     open(r)
     const m = await mount(<ConnectCard request={r} />)
@@ -928,21 +940,25 @@ describe('Connect for the team on a Google card (#253)', () => {
     expect(m.get('connect-card').getAttribute('data-case')).toBe('google_app')
     expect(m.get('connect-title').textContent).toBe(translate('en', 'connect.title', { name: 'Gmail' }))
     expect(m.get('connect-card').textContent).toContain(translate('en', 'gapps.gmail.line'))
-    expect(m.get('connect-own-where').textContent).toBe(translate('en', 'connect.ownWhere'))
+    expect(m.get('connect-own-where').textContent).toBe(translate('en', 'connect.signInWhere'))
     await m.click('connect-own')
-    expect(went).toEqual(['/settings/connectors/gmail'])
-    // nothing was told to the server yet
+    // Google opens from the card: no trip to the app's page, where the person had to press Connect a second time
+    await m.until(() => m.find('connect-gapp-confirm'), 'the account to confirm', 8000)
+    expect(went).toEqual([])
+    // nothing was told to the server's card before the person confirmed the account
     expect(calls.some((c) => c.path.endsWith('/connect'))).toBe(false)
-    await m.click('connect-own-done')
+    await m.click('connect-gapp-confirm')
     await m.until(() => !useChats.getState().requests.c1, 'the card closed')
+    expect(googleCalls()).toEqual(['POST /api/integrations/google-apps/gmail/authorize', 'GET /api/integrations/google-apps/gmail/flows/g1', 'POST /api/integrations/google-apps/gmail/flows/g1/complete'])
     expect(calls.filter((c) => c.path.endsWith('/connect')).map((c) => c.body)).toEqual([{ action: 'done', requestId: 'c1' }])
     await m.unmount()
   })
 
-  test('Gmail for a member: "Connect my Gmail" to its page, then "I\'ve connected it"; no team way, no admin endpoint', async () => {
+  test('Gmail for a member: "Connect my Gmail" signs in to Google on the card; no team way, no admin endpoint', async () => {
     const went: string[] = []
     setNavigator((to) => { went.push(to) })
     routes[CONNECT] = () => json({ state: 'connected' })
+    googleSignIn('g2')
     const r = gmail({ teamOffer: undefined })
     open(r)
     const m = await mount(<ConnectCard request={r} />)
@@ -950,25 +966,44 @@ describe('Connect for the team on a Google card (#253)', () => {
     expect(m.find('connect-team')).toBeNull()
     expect(m.find('connect-team-way')).toBeNull()
     expect(m.get('connect-own').textContent).toBe(translate('en', 'connect.ownConnectApp', { name: 'Gmail' }))
-    expect(m.get('connect-own-where').textContent).toBe(translate('en', 'connect.ownWhere'))
     await m.click('connect-own')
-    expect(went).toEqual(['/settings/connectors/gmail'])
-    await m.click('connect-own-done')
+    await m.until(() => m.find('connect-gapp-confirm'), 'the account to confirm', 8000)
+    await m.click('connect-gapp-confirm')
     await m.until(() => !useChats.getState().requests.c1, 'the card closed')
+    expect(went).toEqual([])
     expect(adminCalls()).toEqual([])
     await m.unmount()
   })
 
-  test('Gmail for a member, not connected yet: "I\'ve connected it" keeps the card and says so; Not now still closes it', async () => {
-    setNavigator(() => {})
+  test('Gmail whose sign-in stopped working: a reconnect card, "Reconnect" signs in to Google again on the card', async () => {
+    routes[CONNECT] = () => json({ state: 'connected' })
+    googleSignIn('g3')
+    const r = gmail({ teamOffer: undefined, reconnect: true })
+    open(r)
+    const m = await mount(<ConnectCard request={r} />)
+    await m.settle(50)
+    expect(m.get('connect-card').getAttribute('data-reconnect')).toBe('yes')
+    expect(m.get('connect-title').textContent).toBe(translate('en', 'connect.reconnectTitle', { name: 'Gmail' }))
+    expect(m.get('connect-own').textContent).toBe(translate('en', 'drive.reconnect'))
+    await m.click('connect-own')
+    await m.until(() => m.find('connect-gapp-confirm'), 'the account to confirm', 8000)
+    await m.click('connect-gapp-confirm')
+    await m.until(() => !useChats.getState().requests.c1, 'the card closed')
+    expect(calls.filter((c) => c.path.endsWith('/connect')).map((c) => c.body)).toEqual([{ action: 'done', requestId: 'c1' }])
+    await m.unmount()
+  })
+
+  test('Gmail for a member, signed in but the server does not find it connected: the card stays and says so; Not now still closes it', async () => {
     routes[CONNECT] = (c) => json(c.body.action === 'skip' ? { state: 'skipped' } : { state: 'retry', lastError: 'Not connected yet.' })
+    googleSignIn('g4')
     const r = gmail({ teamOffer: undefined })
     open(r)
     const m = await mount(<ConnectCard request={r} />)
     await m.click('connect-own')
-    await m.click('connect-own-done')
+    await m.until(() => m.find('connect-gapp-confirm'), 'the account to confirm', 8000)
+    await m.click('connect-gapp-confirm')
     await m.until(() => m.find('connect-last-error'), 'the reason')
-    expect(m.find('connect-own-done')).toBeTruthy()
+    expect(m.find('connect-own')).toBeTruthy()
     await m.click('connect-skip')
     await m.until(() => !useChats.getState().requests.c1, 'the card closed')
     await m.unmount()

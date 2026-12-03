@@ -316,6 +316,35 @@ export const knownStepTool = (tool: string): boolean => Object.hasOwn(FILE_STEP_
 const INTERNAL_STEP_TOOLS: ReadonlySet<string> = new Set(['agent', 'todo_write', 'attachment', 'engine', 'refusal', 'context', 'history_summary', 'demo_replay'])
 export const internalStepTool = (tool: string): boolean => INTERNAL_STEP_TOOLS.has(tool)
 
+/**
+ * An engine's own tools that only get other tools ready, never work the person asked for: Claude Code's tool search
+ * (it loads a deferred tool's definition: "select:mcp__team__connect_service"), its wait for and listing of MCP servers,
+ * and the API engine's load_tools (engine/api-tools-defer.ts). They make no step (server/src/chat/turn.ts), and a step
+ * of one saved before is not shown (web Steps.tsx): a row "Tool search · "select:mcp__team__…"" told the person nothing
+ * (audit 2026-12-02 A7). Claude Code's own screen does not list them either.
+ */
+const ENGINE_PREP_TOOLS: ReadonlySet<string> = new Set(['ToolSearch', 'WaitForMcpServers', 'ListMcpResourcesTool', 'load_tools'])
+export const enginePrepTool = (tool: string | undefined): boolean => !!tool && ENGINE_PREP_TOOLS.has(tool)
+
+/** An MCP tool's id inside a line ("mcp__team__connect_service", "mcp__claude_ai_Notion__search") as the tool's words
+ * ("Connect service", "Search"): a step, a card or a notice never shows the id itself. */
+export const plainToolIds = (s: string): string => s.replace(/\bmcp__[A-Za-z0-9_-]+/g, (id) => readableToolName(id) || 'tool')
+
+/** A web address inside a step line ("Fetch page · https://help.fathom.video/en/articles/123?x=1") as its site
+ * ("help.fathom.video"); the first address whole goes in `url` (the line's tooltip). Not in a command's line. */
+function webSites(label: string): { label: string; url?: string } {
+  let url: string | undefined
+  const out = label.replace(/\bhttps?:\/\/[^\s"'<>`]+/gi, (u) => {
+    try {
+      const h = new URL(u).hostname.replace(/^www\./, '')
+      if (!h) return u
+      url ??= u
+      return h
+    } catch { return u }
+  })
+  return url ? { label: out, url } : { label }
+}
+
 const fill = (template: string, vars: Record<string, string>) => template.replace(/\{(\w+)\}/g, (all, k: string) => vars[k] ?? all)
 export const stepText = (key: StepTextKey, locale: Locale, vars: Record<string, string> = {}) => fill(STEP_TEXT[key][locale] ?? STEP_TEXT[key].en, vars)
 
@@ -529,7 +558,8 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     // the step is opened (localizeStep); an app that does not shows the whole line
     // a command that builds a document with the document skills: the same plain words whatever the AI described
     case 'box_shell': return `${(makesDocument(String(a.command ?? '')) ? STEP_TEXT.makingDocument[locale] : '') || shellDescription(a.description) || verb} · ${clip(shellWorkWords(String(a.command ?? '').split('\n')[0]!, locale), 80)}${a.job ? ` (${STEP_TEXT.jobSuffix[locale]})` : a.background ? ` (${STEP_TEXT.backgroundSuffix[locale]})` : ''}`
-    case 'ask_user': return stepText('asked', locale, { q: clip(a.question, 120) })
+    // several questions on one card (shared/src/ask-questions.ts): its line above them, else the questions in a row
+    case 'ask_user': { const qs = Array.isArray(a.questions) ? (a.questions as { question?: unknown }[]).map((q) => (typeof q?.question === 'string' ? q.question : '')).filter(Boolean) : []; return stepText('asked', locale, { q: clip(a.question ?? qs.join(' · '), 120) }) }
     case 'remember': return stepText('remembered', locale, { text: clip(a.text, 120) })
     case 'forget': return stepText('forgot', locale)
     // the service's name as the AI wrote it, with anything that looks like a key and characters that show nothing left
@@ -547,7 +577,8 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     }
     // a tool without words of its own (an engine's, an outside one's): its name and its key input, like Claude Code
     // (step-key-input.ts: a query, an address, a path or a command, secrets never)
-    default: return verb ?? knownPrefixVerb(tool, locale) ?? `${readableToolName(tool) || STEP_WORDS_OTHER[locale]}${keyInputSuffix(a)}`
+    // (an MCP tool's id in its input, a tool search's "select:mcp__team__…", in words)
+    default: return verb ?? knownPrefixVerb(tool, locale) ?? `${readableToolName(tool) || STEP_WORDS_OTHER[locale]}${plainToolIds(keyInputSuffix(a))}`
   }
 }
 
@@ -816,7 +847,12 @@ export function stepPlace(step: { tool?: string }, label: string, locale: Locale
   // whatever is left of a chat place or a box_shell variable in a tool's line (a tool whose line is not a path, a path
   // cut short), in words: never "chat:files/<id>/", "chat:work/" or "$TRINA_WORK" (QA TC-r2u-09/12/23). Not in the
   // words of a question, a memory or a sub-task, which are someone's own
-  return TEXT_STEP_TOOLS.has(step.tool ?? '') ? r : { ...r, label: plainPlaces(arrowPlace(r.label, locale, viewer), locale) }
+  if (TEXT_STEP_TOOLS.has(step.tool ?? '')) return r
+  // a web address by its site, the whole address in the tooltip; an MCP tool's id in words (also in a line saved
+  // before: audit 2026-12-02 A7). A command's line keeps what it ran
+  const site = step.tool === 'box_shell' ? { label: r.label } : webSites(r.label)
+  const path = r.path ?? site.url
+  return { label: plainToolIds(plainPlaces(arrowPlace(site.label, locale, viewer), locale)), ...(path !== undefined ? { path } : {}) }
 }
 
 /** A line's "<what> → <where>" with <where> in words when it is a team path ("… → users/qa-member/보고서/" reads

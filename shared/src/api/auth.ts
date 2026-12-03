@@ -443,6 +443,8 @@ export type MfaEnrolment = z.infer<typeof MfaEnrolment>
 export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20) })
 export const MfaRecoveryCodes = z.object({ recoveryCodes: z.array(z.string()) })
 export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>
+/** new recovery codes (Settings › Security › Two-step sign-in): the caller's password again, or a Google check */
+export const RenewMfaRecoveryBody = z.object({ ...ReauthFields })
 
 export const MyUsageQuery = z.object({ period: MyUsagePeriod.default('month') })
 const MyUsageAmount = z.object({ turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
@@ -516,6 +518,9 @@ export const AUTH = {
   // its code reaches them; every admin and owner endpoint refuses it until then
   startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). Refused (409) when one is set up already.' }),
   confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in counts as verified, and ten one-time recovery codes are shown once. Rate-limited.' }),
+  // new recovery codes: admin-reauth (an owner or admin, this sign-in past its code, the password again or a Google
+  // check), so an open browser alone cannot mint codes that sign in as them
+  renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin-reauth', owner: 'A', body: RenewMfaRecoveryBody, response: MfaRecoveryCodes, summary: 'Owner or admin: make ten new recovery codes (shown once); the old ones stop working. Needs the authenticator set up and this sign-in verified, and the password again (or a Google check). Audited, never the codes.' }),
   verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in. Rate-limited per person.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),
 } as const

@@ -14,8 +14,16 @@ export interface Toast {
   detail?: string
   /** a small picture on the left (a finished deck's cover) */
   image?: string
+  /** a toast with an action may fold into the same one on screen (its newest action wins): server notices */
+  fold?: boolean
   /** `primary`: the toast's one main action as a button (else an underlined link like Undo) */
   action?: { label: string; run: () => void; primary?: boolean }
+  /** how many times the same notice came while it was on screen (folded into this one, shown as "×3"); unset = once */
+  count?: number
+  /** one of a kind on screen: a toast of the same group takes the place of the one showing (the newest wins, no count).
+   * The AI chats' "waiting for you" and "answer ready" notices: one per chat stacked over the page's last rows on a
+   * phone (gap QA 2026-12-02) */
+  group?: string
 }
 
 interface UiState {
@@ -37,6 +45,14 @@ interface UiState {
 }
 
 let nextId = 1
+/** each shown toast's own timer (not sticky): a folded repeat starts it again */
+const timers = new Map<number, ReturnType<typeof setTimeout>>()
+/** The same notice (level and words) a second time while the first is on screen is one notice with a count, never a
+ * second box: three conflict copies of one file, or one notice said again by two sources, stacked over the card and the
+ * composer on a phone (audit 2026-12-02 A1). */
+/** a toast with an action (an Undo of one change) folds only when it says so (`fold`): two "Moved" toasts each undo
+ * their own move, so neither may take the other's place; a server notice's action opens the newest of the same thing */
+const sameNotice = (a: Omit<Toast, 'id'>, b: Omit<Toast, 'id'>) => (!b.action || !!b.fold) && (!a.action || !!a.fold) && a.level === b.level && a.text === b.text && (a.detail ?? '') === (b.detail ?? '')
 /** Toasts a screen holds back while it is on screen (holdToasts): each match is asked before a toast shows. */
 const holds = new Set<(t: Omit<Toast, 'id'>) => boolean>()
 /**
@@ -48,24 +64,56 @@ export function holdToasts(match: (t: Omit<Toast, 'id'>) => boolean): () => void
   holds.add(match)
   return () => { holds.delete(match) }
 }
-export const useUi = create<UiState>((set, get) => ({
-  toasts: [],
-  conn: 'idle',
-  updateReady: false,
-  searchOpen: false,
-  searchScope: null,
-  searchHere: null,
-  toast(t) {
-    const id = nextId++
-    for (const match of holds) { try { if (match(t)) return id } catch { /* a broken match holds nothing */ } }
-    set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }))
-    if (!t.sticky) setTimeout(() => get().dismiss(id), t.ms ?? (t.level === 'error' ? 8000 : 4500))
-    return id
-  },
-  dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
-  setConn: (conn) => set({ conn }),
-  setUpdateReady: (updateReady) => set({ updateReady }),
-  setSearchOpen: (searchOpen, scope, here) => set({ searchOpen, searchScope: searchOpen ? (scope ?? null) : null, searchHere: searchOpen ? (here ?? null) : null }),
-}))
+export const useUi = create<UiState>((set, get) => {
+  /** a toast that is not sticky goes after its time (default 4.5 s, 8 s for errors), counted from its last repeat */
+  const later = (t: Toast) => {
+    const was = timers.get(t.id)
+    if (was) clearTimeout(was)
+    timers.delete(t.id)
+    if (t.sticky) return
+    timers.set(t.id, setTimeout(() => get().dismiss(t.id), t.ms ?? (t.level === 'error' ? 8000 : 4500)))
+  }
+  return {
+    toasts: [],
+    conn: 'idle',
+    updateReady: false,
+    searchOpen: false,
+    searchScope: null,
+    searchHere: null,
+    toast(t) {
+      const id = nextId++
+      for (const match of holds) { try { if (match(t)) return id } catch { /* a broken match holds nothing */ } }
+      // one of its group on screen: this one takes that one's place
+      const mate = t.group ? get().toasts.find((x) => x.group === t.group) : undefined
+      if (mate) {
+        // in its place, under its id (no second entrance, and whoever holds the id can still close it)
+        const next: Toast = { ...t, id: mate.id }
+        set((s) => ({ toasts: s.toasts.map((x) => (x.id === mate.id ? next : x)) }))
+        later(next)
+        return mate.id
+      }
+      const same = get().toasts.find((x) => sameNotice(x, t))
+      if (same) {
+        // folded: the latest action (it opens the newest copy), the count, and its time on screen starts again
+        const folded: Toast = { ...same, ...t, id: same.id, count: (same.count ?? 1) + 1, sticky: !!(same.sticky || t.sticky) }
+        set((s) => ({ toasts: s.toasts.map((x) => (x.id === same.id ? folded : x)) }))
+        later(folded)
+        return same.id
+      }
+      set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }))
+      later({ ...t, id })
+      return id
+    },
+    dismiss: (id) => {
+      const timer = timers.get(id)
+      if (timer) clearTimeout(timer)
+      timers.delete(id)
+      set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) }))
+    },
+    setConn: (conn) => set({ conn }),
+    setUpdateReady: (updateReady) => set({ updateReady }),
+    setSearchOpen: (searchOpen, scope, here) => set({ searchOpen, searchScope: searchOpen ? (scope ?? null) : null, searchHere: searchOpen ? (here ?? null) : null }),
+  }
+})
 
 export const toast = (t: Omit<Toast, 'id'>) => useUi.getState().toast(t)

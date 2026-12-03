@@ -10,12 +10,12 @@
 // person creates it, creates it without those sends, or declines. Only what the card showed is carried into runs
 // (schedules.allowed_urls, write_connections).
 import { z } from 'zod'
-import type { Locale } from '@mycel/shared/api'
+import type { ConfirmDetail, Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import type { ToolCtx } from '../files/service'
 import { ToolError } from '../policy/errors'
 import { getChatRuntime } from '../chat/runtime'
-import { describeSchedule, inputTiming, needsReview, ScheduleInput, zonedParts, type ScheduleInput as ScheduleInputT, type ScheduleRow, type ScheduleRow as ScheduleRowT } from '../chat/schedules'
+import { describeSchedule, inputTiming, needsReview, nextRun, ScheduleInput, zonedParts, type ScheduleInput as ScheduleInputT, type ScheduleRow, type ScheduleRow as ScheduleRowT } from '../chat/schedules'
 import { namesTemplate } from '../integrations/connections/schedule-needs'
 import { redactorFor } from '../integrations/connections/redact'
 import { usable, type Row } from '../integrations/connections/store'
@@ -25,7 +25,8 @@ import { extractUrls, MAX_UNCONFIRMED_QUERY, opaqueParts, opensUnderAllSites, ty
 import { isGuestUser } from '../credentials/guest-ai'
 import { cardSources, cleanPins, makeSaveFolder, MAX_PINS, MAX_SOURCES, resolveSaveFolder, saveFolderChanged, resolveSources, rowSends, rowSources, scopeKey, sourceForAi, sourceText, withRules, type PersonalSend, type SaveFolder, type SaveLapse, type ScopeSource } from '../chat/schedule-scope'
 import type { Database } from 'bun:sqlite'
-import { MAX_EVERY_MINUTES, REPEATS, timingOf, type TimingSource } from '../chat/schedule-timing'
+import { MAX_EVERY_MINUTES, REPEATS, timingOf, type Timing, type TimingSource } from '../chat/schedule-timing'
+import { teamTimeNote, timingInZone, zoneOnlyNote } from '@mycel/shared/schedule-zone'
 import { Audiences, isSharedRow } from '../chat/shared'
 import type { ChatRow } from '../chat/store'
 import { profileIdsAsNames } from '../chrome/store'
@@ -38,7 +39,7 @@ export const SCHEDULE_TIME_DESCRIPTION = 'HH:MM, 24-hour, in the team\'s time zo
 
 const CreateInput = z.object({
   title: z.string().max(80).describe('Short name, e.g. "Weekly meeting digest"'),
-  prompt: z.string().max(4000).describe('The full instruction to run each time, written so it works without this conversation (name the folders and the output)'),
+  prompt: z.string().max(4000).describe('The full instruction to run each time, written so it works without this conversation (name the folders and the output), in the language of the user\'s own messages (the user reads it on the card and the Scheduled page).'),
   repeat: z.enum(REPEATS).describe('once; daily; weekdays (Mon–Fri); weekly (one or more days: weekdays); monthly (day 1–31 or "last"); interval (every N minutes: every_minutes, e.g. 60 = every hour, counted from date + time); cron (any other pattern: cron). Any frequency the user asks for is fine.'),
   time: z.string().optional().describe(`${SCHEDULE_TIME_DESCRIPTION}. Every kind but cron needs it; for interval it is when the counting starts`),
   weekday: z.number().int().min(0).max(6).optional().describe('weekly, one day: 0 = Sunday … 6 = Saturday'),
@@ -78,21 +79,21 @@ const fill = (t: string, v: Record<string, string>) => t.replace(/\{(\w+)\}/g, (
 
 export const TEXT = {
   reviewQuestion: {
-    ko: '이 예약 작업은 확인 카드 없이 만들어져서 멈춰 뒀어요. 예약 작업은 아무도 지켜보지 않을 때 아래 지시문을 그대로 실행해요. 지시문과 주소를 확인하고 다시 켤지 골라 주세요.\n\n제목: {title}\n일정: {when}',
-    en: 'This scheduled task was made without its confirmation card, so it is paused. It runs the instruction below on its own, with nobody watching. Check the instruction and its addresses, then choose whether to resume it.\n\nTitle: {title}\nSchedule: {when}',
-    id: 'Tugas terjadwal ini dibuat tanpa kartu konfirmasi, jadi dijeda. Tugas ini menjalankan instruksi di bawah sendiri, tanpa ada yang mengawasi. Periksa instruksi dan alamatnya, lalu pilih apakah akan melanjutkannya.\n\nJudul: {title}\nJadwal: {when}',
-    ja: 'この定期タスクは確認カードなしで作成されたため一時停止しています。定期タスクは誰も見ていないときに下の指示をそのまま実行します。指示とアドレスを確認し、再開するか選んでください。\n\nタイトル：{title}\n予定：{when}',
-    es: 'Esta tarea programada se creó sin su tarjeta de confirmación, así que está en pausa. Ejecuta la instrucción de abajo por su cuenta, sin que nadie la vigile. Revise la instrucción y sus direcciones y elija si reanudarla.\n\nTítulo: {title}\nHorario: {when}',
-    zh: '此定时任务创建时没有经过确认卡片，因此已暂停。它会在无人看管的情况下自动执行下面的指令。请检查指令和其中的地址，然后选择是否恢复。\n\n标题：{title}\n时间：{when}',
+    ko: '이 예약 작업은 확인 카드 없이 만들어져서 멈춰 뒀어요. 예약 작업은 아무도 지켜보지 않을 때 아래 지시문을 그대로 실행해요. {check} 확인하고 다시 켤지 골라 주세요.\n\n제목: {title}\n일정: {when}',
+    en: 'This scheduled task was made without its confirmation card, so it is paused. It runs the instruction below on its own, with nobody watching. Check {check}, then choose whether to resume it.\n\nTitle: {title}\nSchedule: {when}',
+    id: 'Tugas terjadwal ini dibuat tanpa kartu konfirmasi, jadi dijeda. Tugas ini menjalankan instruksi di bawah sendiri, tanpa ada yang mengawasi. Periksa {check}, lalu pilih apakah akan melanjutkannya.\n\nJudul: {title}\nJadwal: {when}',
+    ja: 'この定期タスクは確認カードなしで作成されたため一時停止しています。定期タスクは誰も見ていないときに下の指示をそのまま実行します。{check}確認し、再開するか選んでください。\n\nタイトル：{title}\n予定：{when}',
+    es: 'Esta tarea programada se creó sin su tarjeta de confirmación, así que está en pausa. Ejecuta la instrucción de abajo por su cuenta, sin que nadie la vigile. Revise {check} y elija si reanudarla.\n\nTítulo: {title}\nHorario: {when}',
+    zh: '此定时任务创建时没有经过确认卡片，因此已暂停。它会在无人看管的情况下自动执行下面的指令。请检查{check}，然后选择是否恢复。\n\n标题：{title}\n时间：{when}',
   } satisfies L5,
   /** "수정" in Settings (chat/schedule-edit.ts): the edited task, as it will run */
   editQuestion: {
-    ko: '예약 작업을 이렇게 바꿀까요? 예약 작업은 아무도 지켜보지 않을 때 아래 지시문을 그대로 실행해요. 지시문과 주소를 확인해 주세요.\n\n제목: {title}\n일정: {when}',
-    en: 'Change this scheduled task to the following? It runs the instruction below on its own, with nobody watching. Check the instruction and its addresses.\n\nTitle: {title}\nSchedule: {when}',
-    id: 'Ubah tugas terjadwal ini menjadi seperti berikut? Tugas ini menjalankan instruksi di bawah sendiri, tanpa ada yang mengawasi. Periksa instruksi dan alamatnya.\n\nJudul: {title}\nJadwal: {when}',
-    ja: 'この定期タスクを次のように変更しますか？定期タスクは誰も見ていないときに下の指示をそのまま実行します。指示とアドレスを確認してください。\n\nタイトル：{title}\n予定：{when}',
-    es: '¿Cambiar esta tarea programada a lo siguiente? Ejecuta la instrucción de abajo por su cuenta, sin que nadie la vigile. Revise la instrucción y sus direcciones.\n\nTítulo: {title}\nHorario: {when}',
-    zh: '要把此定时任务改成下面这样吗？它会在无人看管的情况下自动执行下面的指令。请检查指令和其中的地址。\n\n标题：{title}\n时间：{when}',
+    ko: '예약 작업을 이렇게 바꿀까요? 예약 작업은 아무도 지켜보지 않을 때 아래 지시문을 그대로 실행해요. {check} 확인해 주세요.\n\n제목: {title}\n일정: {when}',
+    en: 'Change this scheduled task to the following? It runs the instruction below on its own, with nobody watching. Check {check}.\n\nTitle: {title}\nSchedule: {when}',
+    id: 'Ubah tugas terjadwal ini menjadi seperti berikut? Tugas ini menjalankan instruksi di bawah sendiri, tanpa ada yang mengawasi. Periksa {check}.\n\nJudul: {title}\nJadwal: {when}',
+    ja: 'この定期タスクを次のように変更しますか？定期タスクは誰も見ていないときに下の指示をそのまま実行します。{check}確認してください。\n\nタイトル：{title}\n予定：{when}',
+    es: '¿Cambiar esta tarea programada a lo siguiente? Ejecuta la instrucción de abajo por su cuenta, sin que nadie la vigile. Revise {check}.\n\nTítulo: {title}\nHorario: {when}',
+    zh: '要把此定时任务改成下面这样吗？它会在无人看管的情况下自动执行下面的指令。请检查{check}。\n\n标题：{title}\n时间：{when}',
   } satisfies L5,
   // under the buttons: why this card shows (its runs may send or post: docs/decisions/20261201-undo-not-cards.md); where the
   // card offers "Always allow" its own line stands there instead
@@ -105,14 +106,27 @@ export const TEXT = {
     zh: '此任务会在无人看管时运行，并可能以你的名义发送或发布，所以先和你确认。',
   } satisfies L5,
   project: { ko: '프로젝트: {name}', en: 'Project: {name}', id: 'Proyek: {name}', ja: 'プロジェクト：{name}', es: 'Proyecto: {name}', zh: '项目：{name}' } satisfies L5,
+  // the AI's create card (audit 2026-12-02 A16): what it is and when, the instruction under it as always (a run acts on
+  // every line of it, so it is never folded); `unattended` and "addresses" only when something in it needs a look
   question: {
-    ko: 'AI가 예약 작업을 만들려고 해요. 예약 작업은 아무도 지켜보지 않을 때 아래 지시문을 그대로 실행해요. 지시문과 주소를 확인해 주세요.\n\n제목: {title}\n일정: {when}',
-    en: 'The AI wants to create a scheduled task. It runs the instruction below on its own, with nobody watching. Check the instruction and its addresses.\n\nTitle: {title}\nSchedule: {when}',
-    id: 'AI ingin membuat tugas terjadwal. Tugas ini menjalankan instruksi di bawah sendiri, tanpa ada yang mengawasi. Periksa instruksi dan alamatnya.\n\nJudul: {title}\nJadwal: {when}',
-    ja: 'AIが定期タスクを作成しようとしています。定期タスクは誰も見ていないときに下の指示をそのまま実行します。指示とアドレスを確認してください。\n\nタイトル：{title}\n予定：{when}',
-    es: 'La IA quiere crear una tarea programada. Ejecuta la instrucción de abajo por su cuenta, sin que nadie la vigile. Revise la instrucción y sus direcciones.\n\nTítulo: {title}\nHorario: {when}',
-    zh: 'AI 想创建一个定时任务。它会在无人看管的情况下自动执行下面的指令。请检查指令和其中的地址。\n\n标题：{title}\n时间：{when}',
+    ko: 'AI가 예약 작업을 만들려고 해요.\n\n제목: {title}\n일정: {when}',
+    en: 'The AI wants to create a scheduled task.\n\nTitle: {title}\nSchedule: {when}',
+    id: 'AI ingin membuat tugas terjadwal.\n\nJudul: {title}\nJadwal: {when}',
+    ja: 'AIが定期タスクを作成しようとしています。\n\nタイトル：{title}\n予定：{when}',
+    es: 'La IA quiere crear una tarea programada.\n\nTítulo: {title}\nHorario: {when}',
+    zh: 'AI 想创建一个定时任务。\n\n标题：{title}\n时间：{when}',
   } satisfies L5,
+  unattended: {
+    ko: '예약 작업은 아무도 지켜보지 않을 때 아래 지시문을 그대로 실행해요. {check} 확인해 주세요.',
+    en: 'It runs the instruction below on its own, with nobody watching. Check {check}.',
+    id: 'Tugas ini menjalankan instruksi di bawah sendiri, tanpa ada yang mengawasi. Periksa {check}.',
+    ja: '定期タスクは誰も見ていないときに下の指示をそのまま実行します。{check}確認してください。',
+    es: 'Ejecuta la instrucción de abajo por su cuenta, sin que nadie la vigile. Revise {check}.',
+    zh: '它会在无人看管的情况下自动执行下面的指令。请检查{check}。',
+  } satisfies L5,
+  /** what {check} names: the instruction and, when it has some, its addresses */
+  checkUrls: { ko: '지시문과 주소를', en: 'the instruction and its addresses', id: 'instruksi dan alamatnya', ja: '指示とアドレスを', es: 'la instrucción y sus direcciones', zh: '指令和其中的地址' } satisfies L5,
+  checkPlain: { ko: '지시문을', en: 'the instruction', id: 'instruksinya', ja: '指示を', es: 'la instrucción', zh: '指令' } satisfies L5,
   urls: {
     ko: '실행할 때마다 아래 주소 {n}개는 묻지 않고 열어요. 주소에 내용을 실어 밖으로 보낼 수도 있으니 주소 전체를 확인해 주세요.',
     en: 'On each run it opens the {n} addresses below without asking. An address can carry data out, so check each one in full.',
@@ -335,8 +349,23 @@ export function cardScope(db: Database, userId: string, L: Locale, save: SaveFol
 
 /** The schedule in the person's language ("매주 월요일 09:00"), for the card: a row, ScheduleInput's fields or a
  * Timing (chat/schedule-timing.ts). */
-export function scheduleWhen(src: TimingSource, L: Locale): string {
-  const s = timingOf(src)
+export function scheduleWhen(src: TimingSource, L: Locale, zone?: CardZone): string {
+  const team = timingOf(src)
+  // in the reader's clock, the team's time as a note when the zones differ (shared/src/schedule-zone.ts, audit
+  // 2026-12-02 A3: the card said 11:00 where the answer said 9:00 for a person in Jakarta on a Seoul team)
+  const z = zone && zone.viewer !== undefined ? timingInZone(team, zone.team, zone.viewer, zone.at ?? new Date()) : null
+  // no reader zone (the Scheduled page's edit and review cards, whose form edits the team's clock): the zone is named
+  const note = z ? teamTimeNote(z, zone!.team, L) : zone ? zoneOnlyNote(zone.team, L) : ''
+  const said = whenText(z ? z.timing : team, L)
+  return note ? `${said} (${note})` : said
+}
+
+/** The zones a card's time is said in: the team's (the task runs in it) and the reader's (the person's device zone,
+ * chat/turn.ts shownZone; undefined: not known, the time stays on the team's clock with its zone named); `at`: the
+ * instant the offsets are read at (the task's next run). */
+export interface CardZone { team: string; viewer?: string | null; at?: Date }
+
+function whenText(s: Timing, L: Locale): string {
   const dayName = (n: number) => new Intl.DateTimeFormat(L, { weekday: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, 7 + n)))
   // several days of the week as the language lists them ("월요일 및 목요일", "Monday and Thursday")
   const weekday = new Intl.ListFormat(L, { type: 'conjunction' }).format((s.weekdays ?? []).map(dayName))
@@ -366,7 +395,7 @@ export function runOpensUnderAllSites(ctx: AppContext, chatId: string | null, us
  * 'edit': the person changed a task in Settings (chat/schedule-edit.ts), with the project it runs in, if any.
  * `urlsOpen`: can a run open addresses without a person on this server now? Not while it does not know its own exit
  * address (tools/egress.ts egressOf): then every address needs a person, and the card says so instead of promising. */
-export function scheduleCard(input: Pick<ScheduleInputT, 'title' | 'prompt'> & TimingSource, connections: string[], L: Locale, mode: CardMode = 'create', o: { urlsOpen?: boolean; allSites?: (url: string) => boolean; project?: string | null; scope?: CardScope; why?: SaveLapse; sharedWith?: number } = {}): { question: string; urls: string[]; longQuery: string[]; extra: ConfirmExtra } {
+export function scheduleCard(input: Pick<ScheduleInputT, 'title' | 'prompt'> & TimingSource, connections: string[], L: Locale, mode: CardMode = 'create', o: { urlsOpen?: boolean; allSites?: (url: string) => boolean; project?: string | null; scope?: CardScope; why?: SaveLapse; sharedWith?: number; zone?: CardZone } = {}): { question: string; urls: string[]; longQuery: string[]; extra: ConfirmExtra } {
   const known = o.urlsOpen !== false
   const urls = [...new Set(extractUrls(input.prompt))]
   // a query over MAX_UNCONFIRMED_QUERY characters always needs a person (url-gate.ts ③): runs never open such an
@@ -379,9 +408,16 @@ export function scheduleCard(input: Pick<ScheduleInputT, 'title' | 'prompt'> & T
   const open = known || allSites
   const promptMarks = opaqueParts(input.prompt)
   // the title is the AI's: one line, so it cannot add lines that look like the server's own
-  const head = fill(TEXT[mode === 'review' ? 'reviewQuestion' : mode === 'edit' ? 'editQuestion' : mode === 'recheck' ? 'recheckQuestion' : 'question'][L], { title: input.title.replace(/\s+/g, ' ').trim(), when: scheduleWhen(input, L), why: TEXT[`lapse_${o.why ?? 'folder'}`][L] })
+  const check = TEXT[urls.length ? 'checkUrls' : 'checkPlain'][L]
+  const head = fill(TEXT[mode === 'review' ? 'reviewQuestion' : mode === 'edit' ? 'editQuestion' : mode === 'recheck' ? 'recheckQuestion' : 'question'][L], { title: input.title.replace(/\s+/g, ' ').trim(), when: scheduleWhen(input, L, o.zone), why: TEXT[`lapse_${o.why ?? 'folder'}`][L], check })
+  // the create card of a task with nothing in it to look at (no address, no random-looking part, no send, no save
+  // folder or rooms, not a shared chat) is title, schedule and the instruction, without the "nobody watching" warning
+  // (audit 2026-12-02 A16: a plain Monday reminder read "nobody watching … check its addresses" with no address)
+  const scopeSaid = scopeLines(o.scope, L).length > 0
+  const plain = mode === 'create' && !urls.length && !promptMarks.length && !connections.length && !scopeSaid && o.sharedWith === undefined
   // an edit can move the task into a project (its folder and instructions); the project's name is one line too
   const lines = [o.project ? `${head}\n${fill(TEXT.project[L], { name: o.project.replace(/\s+/g, ' ').trim() })}` : head]
+  if (mode === 'create' && !plain) lines.push(fill(TEXT.unattended[L], { check }))
   if (opens.length) lines.push(fill(TEXT[opens.length === 1 ? (known ? 'urlsOne' : allSites ? 'urlsAllSitesOne' : 'urlsBlockedOne') : known ? 'urls' : allSites ? 'urlsAllSites' : 'urlsBlocked'][L], { n: String(opens.length) }))
   if (longQuery.length) lines.push(fill(TEXT[longQuery.length === 1 ? 'longQueryOne' : 'longQuery'][L], { n: String(longQuery.length), max: String(MAX_UNCONFIRMED_QUERY) }))
   if (promptMarks.length) lines.push(TEXT.opaque[L])
@@ -389,7 +425,7 @@ export function scheduleCard(input: Pick<ScheduleInputT, 'title' | 'prompt'> & T
   lines.push(...scopeLines(o.scope, L))
   // made in a shared chat: its runs post there, for everyone who sees it
   if (o.sharedWith !== undefined) lines.push(fill(TEXT.sharedChat[L], { n: String(o.sharedWith) }))
-  const details = [{ label: TEXT.labelPrompt[L], text: input.prompt, ...(promptMarks.length ? { marks: promptMarks } : {}) }]
+  const details: ConfirmDetail[] = [{ label: TEXT.labelPrompt[L], text: input.prompt, ...(promptMarks.length ? { marks: promptMarks } : {}) }]
   if (opens.length) { const t = opens.join('\n'); const m = opaqueParts(t); details.push({ label: TEXT[open ? 'labelUrls' : 'labelUrlsBlocked'][L], text: t, ...(m.length ? { marks: m } : {}) }) }
   if (longQuery.length) {
     const t = longQuery.join('\n')
@@ -570,12 +606,13 @@ export function madeWithoutCard(ctx: AppContext, turnId: string | null | undefin
 
 export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
   const rt = getChatRuntime(ctx)
-  const local = (iso: string | null) => {
+  const local = (iso: string | null, zone = rt.timeZone) => {
     if (!iso) return 'not scheduled'
-    const p = zonedParts(new Date(iso), rt.timeZone)
-    return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')} ${String(p.h).padStart(2, '0')}:${String(p.min).padStart(2, '0')} (${rt.timeZone})`
+    const p = zonedParts(new Date(iso), zone)
+    return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')} ${String(p.h).padStart(2, '0')}:${String(p.min).padStart(2, '0')} (${zone})`
   }
-  const line = (s: ScheduleRow) => `- ${s.id}: "${s.title}", ${describeSchedule(s)}${s.enabled ? `, next ${local(s.next_run_at)}` : needsReview(s) ? ', paused until the user confirms it again on the Scheduled page (it was made without its card)' : ', off'}${s.last_run_at ? `, last ran ${local(s.last_run_at)}` : ''}\n  prompt: ${s.prompt.replace(/\s+/g, ' ').slice(0, 200)}`
+  // on the person's own clock too when it differs (audit 2026-12-02 A3), as the card and the Scheduled page say it
+  const line = (s: ScheduleRow, viewer?: string) => `- ${s.id}: "${s.title}", ${describeSchedule(s)}${viewer && viewer !== rt.timeZone ? ` (on the user's clock, ${viewer}: ${scheduleWhen(s, 'en', { team: rt.timeZone, viewer, at: s.next_run_at ? new Date(s.next_run_at) : new Date() })}${s.enabled && s.next_run_at ? `, next ${local(s.next_run_at, viewer)}` : ''}; say it that way)` : ''}${s.enabled ? `, next ${local(s.next_run_at)}` : needsReview(s) ? ', paused until the user confirms it again on the Scheduled page (it was made without its card)' : ', off'}${s.last_run_at ? `, last ran ${local(s.last_run_at)}` : ''}\n  prompt: ${s.prompt.replace(/\s+/g, ' ').slice(0, 200)}`
 
   reg.register({
     name: 'schedule_create',
@@ -623,7 +660,9 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
       // a run of this person in this chat opens a plain address under their own "Allow all websites" (AB4)
       const allSites = runOpensUnderAllSites(ctx, shared?.id ?? null, t.user.id)
       const timing = inputTiming(parsed.data, new Date(), rt.timeZone)
-      const card = scheduleCard({ ...parsed.data, ...timing, prompt: profileIdsAsNames(ctx.db, t.user.id, parsed.data.prompt) }, offered.map((r) => r.name), L, 'create', { urlsOpen, allSites, scope: cardScope(ctx.db, t.user.id, L, scope.save, scope.sources, scope.sends),
+      // the card says the time on the person's own clock, the team's as a note (audit 2026-12-02 A3)
+      const zone: CardZone = { team: rt.timeZone, viewer: person.timeZone ?? null, at: nextRun(timing, new Date(), rt.timeZone) ?? new Date() }
+      const card = scheduleCard({ ...parsed.data, ...timing, prompt: profileIdsAsNames(ctx.db, t.user.id, parsed.data.prompt) }, offered.map((r) => r.name), L, 'create', { urlsOpen, allSites, zone, scope: cardScope(ctx.db, t.user.id, L, scope.save, scope.sources, scope.sends),
         ...(shared ? { sharedWith: new Audiences(ctx.db, ctx.files).ofChat(shared).length } : {}) })
       const options = scheduleOptions(L, offered.length > 0 || scope.sends.length > 0)
       // the person's own words asked for it and it sends nowhere: made without the card, undone from its step
@@ -665,7 +704,9 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
       const scopeText = scopeNote(ctx.db, t.user.id, save, scope.sources, own, !!scope.save?.create)
       const here = shared ? ' Its runs are turns in this shared chat, as this user: they read this chat\'s messages, post their results here, and skip places some people here cannot open.' : ''
       const quietNote = quiet ? ' It was made without a confirmation card because its runs send and post nothing; the step under your answer shows it with Pause and Delete buttons. Say in one short sentence that it is made, when it first runs, and that they can pause or delete it there.' : ''
-      return { text: `Scheduled "${s.title}": ${describeSchedule(s)}. First run: ${local(s.next_run_at)}. Id ${s.id}. The user can turn it off on the Scheduled page.${quietNote}${here}${blocked}${longQuery}${sendNote}${scopeText}`, summary: `schedule_create ${s.id} ${timingOf(s).repeat} ${s.time}${shared ? ' in a shared chat' : ''} (${quiet ? 'asked in the user\'s own words, no card' : 'confirmed by the user'}${sends.length ? `, may send to ${sends.length} connections` : ''}${scope.save ? ', save folder' : ''}${own.length ? `, ${own.length} pinned own connections` : ''})`, structured: { id: s.id, nextRunAt: s.next_run_at }, stepScheduled: { id: s.id, title: s.title, nextRunAt: s.next_run_at, ...(quiet ? { quiet: true as const } : {}) } }
+      // the person's own clock first, as the card and the Scheduled page say it, so the answer agrees with them
+      const theirs = zone.viewer && zone.viewer !== rt.timeZone ? ` On the user's clock (${zone.viewer}, as the card and the Scheduled page show it): ${scheduleWhen(s, 'en', { ...zone, at: s.next_run_at ? new Date(s.next_run_at) : zone.at })}, first run ${local(s.next_run_at, zone.viewer)}; say it that way.` : ''
+      return { text: `Scheduled "${s.title}": ${describeSchedule(s)}. First run: ${local(s.next_run_at)}.${theirs} Id ${s.id}. The user can turn it off on the Scheduled page.${quietNote}${here}${blocked}${longQuery}${sendNote}${scopeText}`, summary: `schedule_create ${s.id} ${timingOf(s).repeat} ${s.time}${shared ? ' in a shared chat' : ''} (${quiet ? 'asked in the user\'s own words, no card' : 'confirmed by the user'}${sends.length ? `, may send to ${sends.length} connections` : ''}${scope.save ? ', save folder' : ''}${own.length ? `, ${own.length} pinned own connections` : ''})`, structured: { id: s.id, nextRunAt: s.next_run_at }, stepScheduled: { id: s.id, title: s.title, nextRunAt: s.next_run_at, ...(quiet ? { quiet: true as const } : {}) } }
     },
   })
   reg.register({
@@ -675,7 +716,7 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
     run(_a, t) {
       const here = turnInfo(ctx, t).sharedChat
       const all = rt.schedules.list(t.user.id).filter(visibleIn(here))
-      return { text: all.length ? all.map(line).join('\n') : here ? 'No scheduled task of the user posts in this shared chat (their other tasks are listed only in a chat only they see).' : 'The user has no scheduled tasks.', summary: `schedule_list -> ${all.length}${here ? ' (this shared chat)' : ''}` }
+      return { text: all.length ? all.map((s) => line(s, t.person?.timeZone)).join('\n') : here ? 'No scheduled task of the user posts in this shared chat (their other tasks are listed only in a chat only they see).' : 'The user has no scheduled tasks.', summary: `schedule_list -> ${all.length}${here ? ' (this shared chat)' : ''}` }
     },
   })
   reg.register({

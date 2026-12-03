@@ -14,7 +14,8 @@
 //   another does not open. A secret the key no longer opens (a restore without the key) is "broken": the person is told
 //   the authenticator must be reset (an owner, or `mfa-reset` on the server), never "wrong code".
 // - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), only their SHA-256 stored, each
-//   spent once. Shown once, when the authenticator is confirmed.
+//   spent once. Shown once, when the authenticator is confirmed, or when the person makes new ones in Settings ›
+//   Security (renewRecoveryCodes: a verified sign-in and the password again; the old ones stop working).
 // - Wrong codes count on the person's re-check limit (rate-limit.ts reauthKey: the same counter as a wrong password at
 //   a re-check), held before the check so parallel guesses cannot slip past it; audit rows auth.mfa_* carry who and
 //   which way, never the code.
@@ -151,6 +152,14 @@ export function mfaState(ctx: AppContext, userId: string, role: Role, sessionId:
   return { required: mfaRequired(ctx, role), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
 }
 
+/** The active owners and admins without a confirmed authenticator (Admin › Members: asked at their next sign-in);
+ * null where no second factor is asked (a demo server, a developer's own). */
+export function mfaMissing(ctx: AppContext): string[] | null {
+  if (!mfaRequired(ctx, 'owner')) return null
+  return (ctx.db.query(`SELECT u.id FROM users u WHERE u.role IN ('owner','admin') AND u.status = 'active' AND u.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL) ORDER BY u.created_at, u.id`).all() as { id: string }[]).map((r) => r.id)
+}
+
 /** An authenticator is set up and confirmed for this person. */
 export const mfaEnrolled = (db: Database, userId: string): boolean => !!rowOf(db, userId)?.enabled_at
 
@@ -201,12 +210,29 @@ export function confirmEnrolment(ctx: AppContext, userId: string, code: string, 
   if (!spendTotp(ctx, r, code.trim(), now)) return null
   const codes = newRecoveryCodes()
   const at = new Date(now).toISOString()
-  ctx.db.transaction(() => {
-    ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ?').run(at, userId)
+  // only the secret the code was checked against: a new enrolment started meanwhile (another sign-in replaced the
+  // unconfirmed secret) is not switched on by this code
+  const done = ctx.db.transaction(() => {
+    if (ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ? AND enabled_at IS NULL AND secret_enc = ?').run(at, userId, r.secret_enc).changes !== 1) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
     for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
-  })()
-  return codes
+    return true
+  }).immediate()
+  return done ? codes : null
+}
+
+/** New recovery codes for a confirmed authenticator (Settings › Security): the old ones are gone in the same
+ * transaction, so a lost sheet stops working at once. null when no authenticator is confirmed or it is broken. */
+export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | null {
+  if (mfaBroken(ctx, userId)) return null
+  const codes = newRecoveryCodes()
+  const done = ctx.db.transaction(() => {
+    if (!mfaEnrolled(ctx.db, userId)) return false
+    ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
+    for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
+    return true
+  }).immediate()
+  return done ? codes : null
 }
 
 /** A code at sign-in: the authenticator's, or one recovery code (spent). Which way, for the audit; null = wrong. */

@@ -3,6 +3,7 @@
 import type { Schedule, ScheduleRun } from '@mycel/shared/api'
 import type { Locale } from '@mycel/shared/api'
 import type { MessageKey, Params } from '../i18n'
+import { teamTimeNote, timingInZone } from '@mycel/shared/schedule-zone'
 
 type T = (key: MessageKey, params?: Params) => string
 const TAG: Record<Locale, string> = { ko: 'ko-KR', en: 'en-US', id: 'id-ID', ja: 'ja-JP', es: 'es-ES', zh: 'zh-CN' }
@@ -49,6 +50,28 @@ export function repeatText(s: Schedule, t: T, locale: Locale): string {
   if (s.repeat === 'cron') return t('schedules.repeat.cron', { cron: s.cron ?? '' })
   if (s.repeat === 'monthly' && s.day === 'last') return t('schedules.repeat.monthlyLast', { time: s.time })
   return t(`schedules.repeat.${s.repeat}` as MessageKey, { time: s.time, date: onceDate(s.date, locale), day: String(s.day ?? ''), weekday })
+}
+
+/** A task's repeat as the reader's clock shows it (audit 2026-12-02 A3: the card and the list said the team's 11:00
+ * where the answer and the created card said 9:00 for a reader in Jakarta): the repeat in the reader's zone, and
+ * `note`, the team's time in small print ("11:00 Seoul time"), only when the two zones differ. Without both zones
+ * (an older server) it is the repeat as stored. The offsets are taken at the task's next run (a daylight-saving change
+ * before it is then right), else now. */
+export function zonedRepeat(s: Schedule, t: T, locale: Locale, teamZone: string | null | undefined, viewerZone: string | null | undefined): { text: string; note: string } {
+  if (!teamZone) return { text: repeatText(s, t, locale), note: '' }
+  const z = timingInZone(s, teamZone, viewerZone, s.nextRunAt ? new Date(s.nextRunAt) : new Date())
+  return { text: repeatText(z.timing, t, locale), note: teamTimeNote(z, teamZone, locale) }
+}
+
+/** Under a form's time field, which edits the team's clock (the time a task is stored and run in): the same time on
+ * the reader's clock ("Monday 09:00", the day named in full as the repeat says it), or null when the two zones show the same time. Forms keep the team's clock because a
+ * monthly day near a month's edge cannot always be said on the reader's (shared/src/schedule-zone.ts `exact`). */
+export function readerTime(time: string, weekday: number | null, teamZone: string | null | undefined, viewerZone: string | null | undefined, locale: Locale): string | null {
+  if (!teamZone || !/^\d{1,2}:\d{2}$/.test(time)) return null
+  const z = timingInZone({ repeat: weekday === null ? 'daily' : 'weekly', time, weekdays: weekday === null ? null : [weekday] }, teamZone, viewerZone)
+  if (!z.shifted || !z.exact) return null
+  const day = weekday === null ? '' : `${new Intl.DateTimeFormat(TAG[locale] ?? locale, { weekday: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 0, 4 + (z.timing.weekdays?.[0] ?? 0))))} `
+  return `${day}${z.timing.time}`
 }
 
 /** on · paused · waiting for its owner's check ("다시 확인") · a one-time task that ran or whose time passed */
@@ -124,7 +147,8 @@ export function lastRunOf(s: Schedule): ScheduleRun | null {
 
 /** The card's dim line, like Claude's: "Paused · Weekdays (Mon–Fri) at 09:00". The last result has its own line under
  *  it (outcomeLabel), so a long repeat never cuts it off. */
-export const cardLine = (s: Schedule, t: T, locale: Locale) => [stateLabel(s, t), repeatText(s, t, locale)].filter(Boolean).join(' · ')
+export const cardLine = (s: Schedule, t: T, locale: Locale, zones?: { team: string | null | undefined; viewer: string | null | undefined }) =>
+  [stateLabel(s, t), zones ? zonedRepeat(s, t, locale, zones.team, zones.viewer).text : repeatText(s, t, locale)].filter(Boolean).join(' · ')
 
 /** A team path in words for the viewer ("전사 공유 › 주간보고", "내 폴더 › reports": lib/teamPlace.ts useTeamPlace). */
 type Place = (path: string) => string

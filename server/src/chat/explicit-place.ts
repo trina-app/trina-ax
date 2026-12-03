@@ -16,6 +16,7 @@ import type { FileService } from '../files/service'
 import { siblingVisible } from '../policy/authorize'
 import { inSkills } from '../skills/guard'
 import { withoutQuoteLines } from './read-rooms'
+import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 import { actionOff, fold, fromAsker, namedInFull, othersWordsIn, ownWords, saysDont } from './shared-actions'
 import type { TurnExec } from './turn'
 import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
@@ -169,9 +170,10 @@ export function explicitPlaceAsk(exec: PlaceExec, dir: string): boolean {
     if (!path.length || path.some((s) => s.startsWith('.') || s === '..') || inSkills(path.join('/')) || inSkills(`${path.join('/')}/x`)) return false
     if (othersWordsIn(exec) || actionOff(exec, null)) return false
     const db = exec.rt.db
-    const m = db.query('SELECT content, auto_sent FROM messages WHERE id = ?').get(askerMessageId(exec)) as { content: string | null; auto_sent: number | null } | null
+    const m = db.query(`SELECT ${TYPED_COLS('m')}, m.auto_sent AS auto_sent FROM messages m WHERE m.id = ?`).get(askerMessageId(exec)) as (TypedRow & { auto_sent: number | null }) | null
     if (!m || m.auto_sent) return false
-    return asksToPlaceIn(m.content ?? '', placeFacts(db, exec.spec.chatId, path.join('/'), { files: exec.rt.files, userId: exec.spec.userId }))
+    // only what the person typed (chat/typed-text.ts: never the AI's question on a card answer)
+    return asksToPlaceIn(typedText(m), placeFacts(db, exec.spec.chatId, path.join('/'), { files: exec.rt.files, userId: exec.spec.userId }))
   } catch { return false }
 }
 

@@ -44,6 +44,7 @@ import { ShareCopyLink, useCopyProjectLink } from './ShareCopyLink'
 import { freshDraft, useWideningDraft, type WideningDraft } from '../store/wideningDraft'
 import { hasPeopleList, PeopleList, useProjectPeople } from './ProjectPeople'
 import { GuestInviteDialog, InviteGuestRow, OnePlaceNote, onePlaceOf, useGuestsElsewhere } from './GuestInvite'
+import { GuestLinks } from './GuestLinks'
 import { isGuestMe } from '../lib/guests'
 import { isGuestNow } from './GuestTag'
 import { hasProjectRoom } from './rooms/ProjectRoomButton'
@@ -334,6 +335,8 @@ export function ProjectMembersDialog({ project, onClose, onSaved, initial }: { p
                 <InviteGuestRow place="project" onOpen={() => setGuestInvite(true)} />
               </ul>
             )}
+            {/* the guest links into it nobody has used yet: copy a new one, cancel (QA audit 12-02 B3) */}
+            {!isGuestMe(me) && !freeRoam && <GuestLinks place={{ kind: 'project', id: project.id }} />}
             <ParticipantPicker options={options} value={participants} onChange={setParticipants} fixed={fixed} current={current} groupPeople={groupPeople} notes={notes} unavailable={elsewhere} />
             {/* the one count of this dialog: everyone who sees it, me included (after the change while one is pending) */}
             <AccessSummary count={count} />

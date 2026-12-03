@@ -8,6 +8,7 @@
 // Uses the same config as the server (--config / MYCEL_* env). The password is read from stdin, never from argv.
 // Installed server: bundled as server/src/account.js and run through root/mycel-account (scripts/macos/account.sh), so a
 // Mac administrator (sudo) can recover the owner without email: the local admin password is the proof.
+import { notifySignInChange } from '../notifications/service'
 import { PRODUCT } from '@mycel/shared'
 import { DEFAULT_LOCALE, Locale, PersonName, Username } from '@mycel/shared/api'
 import { loadAppConfig, type AppConfig } from '../app-config'
@@ -91,6 +92,7 @@ export async function runCli(argv: string[], o: { config?: AppConfig; stdin?: ()
         const had = resetMfa(ctx.db, user.id)
         authOf(ctx).endUserSessions(user.id, 'logout')
         audit(ctx.db, { actor: null, action: 'auth.mfa_reset', target: user.id, detail: { via: 'cli' } })
+        notifySignInChange(ctx, user.id, null, 'signin_mfa_reset', { alsoTarget: true, owners: true })
         return had ? `authenticator removed for "${user.username}"; they add a new one at their next sign-in` : `"${user.username}" had no authenticator; their sign-ins were ended`
       }
       case 'list-owners': {

@@ -25,6 +25,7 @@ import { PERSON_REF } from '../rooms/reader'
 import { confidentialChat } from '../safe-ops/confidential'
 import { alwaysHere } from './always-allow'
 import { readRooms, withoutQuoteLines } from './read-rooms'
+import { TYPED_COLS, typedText, typedTextOf, type TypedRow } from './typed-text'
 import type { TurnExec } from './turn'
 
 /** Why an action that reaches others is not offered in this turn, or null: it is. `scheduleKind`: the Always allow
@@ -211,8 +212,9 @@ export function soleNames(db: Database, userId: string): string[] {
   return [...(theirs(u.name) ? [u.name] : []), ...(theirs(u.username) ? [u.username] : [])]
 }
 
-/** The turn's own question (`messageId`): its text. */
-export const askerText = (db: Database, messageId: string): string => (db.query('SELECT content FROM messages WHERE id = ?').get(messageId) as { content: string | null } | null)?.content ?? ''
+/** The turn's own question (`messageId`): the text the person typed in it (chat/typed-text.ts: an answer to the AI's
+ * cards is only what they typed into a card, never the AI's question or option labels). */
+export const askerText = (db: Database, messageId: string): string => typedTextOf(db, messageId)
 
 /** namesRecipient on the turn's own question (`messageId`). */
 export function namedByAsker(db: Database, messageId: string, ref: string | undefined, r0: { names: readonly string[]; person: boolean }): boolean {
@@ -549,9 +551,10 @@ export function unaskedSideShare(exec: Pick<TurnExec, 'rt' | 'spec'> & Partial<P
     const asker = exec.askedIn?.userMessageId ?? exec.spec.userMessageId
     if (talksOfSharing(askerText(db, asker))) return null
     // ...or the person's message before it in this chat ("share it" → the AI's question "which file?" → a button's words)
-    const before = db.query(`SELECT q.content FROM messages m JOIN messages a ON a.id = m.parent_id JOIN messages q ON q.id = a.parent_id
-      WHERE m.id = ? AND q.role = 'user' AND q.chat_id = m.chat_id`).get(asker) as { content: string | null } | null
-    if (before?.content && talksOfSharing(before.content)) return null
+    const before = db.query(`SELECT ${TYPED_COLS('q')} FROM messages m JOIN messages a ON a.id = m.parent_id JOIN messages q ON q.id = a.parent_id
+      WHERE m.id = ? AND q.role = 'user' AND q.chat_id = m.chat_id`).get(asker) as TypedRow | null
+    const beforeText = before ? typedText(before) : ''
+    if (beforeText && talksOfSharing(beforeText)) return null
     return `Nothing was ${what}: the user did not ask to share, send or post anything in their message, and in this side chat nothing goes to the room or its people unless they ask. Do not share, send or post it, and do not offer to: answer what they asked (say where a file you made is). They can ask you to share it, or send your answer with the button under it.`
   } catch { return null }
 }

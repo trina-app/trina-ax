@@ -182,7 +182,9 @@ function tell(chatId: string, notify: 'card' | 'answer') {
   if (railHidden() && pageVisible()) {
     const b = useDeckBuilds.getState().builds[chatId]?.[0]
     const cover = !secret && b?.phase === 'done' && b.thumbs && b.slides[0]?.status === 'done' ? slideUrl(b, 0) : undefined
-    toast({ level: 'info', text: title, detail: body, image: cover, ms: 10_000, action: { label: t('marker.open'), primary: true, run: () => openChat(chatId) } })
+    // one such notice at a time: the newest chat's takes the place of the one showing (each chat keeps its mark in the
+    // drawer); one per chat covered the page's last rows (gap QA 2026-12-02)
+    toast({ level: 'info', text: title, detail: body, image: cover, ms: 10_000, group: 'ai-chat', action: { label: t('marker.open'), primary: true, run: () => openChat(chatId) } })
   }
 }
 

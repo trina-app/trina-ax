@@ -168,8 +168,8 @@ export interface MycelUi {
     /** the place menu: under the page, on the right, in its own window */
     placeMenu(): void
     /** the person's answer to the AI's command line (Run / Don't run) */
-    /** `always`: the rules the bar showed under Always allow, exactly */
-    answer(id: string, yes: boolean, always?: string[]): void
+    /** `shown`: the exact line the bar showed; `always`: the rules the bar showed under Always allow, exactly */
+    answer(id: string, yes: boolean, shown: string, always?: string[]): void
     removeRule(id: string): void
   }
 }

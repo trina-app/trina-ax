@@ -386,7 +386,8 @@ describe('saves in a run', () => {
     const r = await run(s.id)
     expect(fs.existsSync(abs(`${SAVE}/r.md`))).toBe(false)
     expect(fs.readFileSync(abs('users/alice/r.md'), 'utf8')).toBe('mine')
-    expect(said(r.answer)).toContain('this run read groups/marketing/, which fewer people can see than')
+    // (the answer repeats the tool's line; a folder written with its slash shows as its link: file-link-repair.ts)
+    expect(said(r.answer)).toContain(`this run read [marketing](/files/view?path=${encodeURIComponent('groups/marketing')}), which fewer people can see than`)
     expect(said(r.answer)).toContain("save it in the user's personal folder (users/alice) instead")
     fs.rmSync(abs('users/alice/r.md'), { force: true })
     // listed, it may go there

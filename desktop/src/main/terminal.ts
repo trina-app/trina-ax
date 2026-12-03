@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, userInfo } from 'node:os'
 import { isAbsolute, join, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { asTermPlace, FrameReader, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
+import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH, TerminalFileReceived, type BrowserResult, type TerminalOutcome } from '@mycel/shared/api/browser'
@@ -19,6 +19,8 @@ interface Tab {
   /** team + chat (chatKey) */
   key: string
   title: string
+  /** the shell program the tab started */
+  argv0: string
   by: TermOwner
   typed: boolean
   exited: number | null
@@ -302,9 +304,10 @@ export class TerminalHost {
 
   state(): TermState {
     const key = this.key
+    // the question on the bar: when it was first shown (an answer that comes sooner is not taken: answer())
     const tabs: TermTabView[] = [...this.tabs.values()].filter((t) => t.key === key).map((t) => ({ id: t.id, title: t.title, by: t.by, typed: t.typed, exited: t.exited, ...(t.rule ? { rule: t.rule } : {}) }))
     const a = this.asks[0]
-    if (a && !a.shownAt) a.shownAt = Date.now()
+    if (a && a.shownAt === undefined) a.shownAt = Date.now()
     const person = this.personOf(this.team)
     const active = this.active.get(key)
     const f = this.folder()
@@ -346,7 +349,7 @@ export class TerminalHost {
     const id = `t${++this.seq}`
     const cwd = at ?? (key === this.key ? this.folder().path : homedir())
     const argv = this.shellArgv()
-    const tab: Tab = { id, key, title: shellName(argv[0]), by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
+    const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
     this.tabs.set(id, tab)
     // a tab the AI opens is not put in front of the person's own tab
     if (by === 'person' || !this.active.has(key)) this.active.set(key, id)
@@ -481,19 +484,23 @@ export class TerminalHost {
   }
 
   /**
-   * The person's answer on the pane's own bar (main.ts fromTerm only). `always`: the rules the bar showed under
-   * "Always allow", exactly; they are kept only when they are the ones this question offers. A press within a second of
-   * the question showing is not taken (a click meant for the one before).
+   * The person's answer on the pane's own bar (main.ts fromTerm only). Taken only for the question on the bar, with the
+   * exact line the bar showed (`shown`), once it has been shown for a moment: a double-click on Run cannot answer the next
+   * queued line that took the first one's place under the pointer (client review D1), and a press within a second of the
+   * question showing is not taken. `always`: the rules the bar showed under "Always allow", exactly; they are kept only
+   * when they are the ones this question offers.
    */
-  answer(id: string, yes: boolean, always?: unknown) {
-    const a = this.asks.find((x) => x.id === id)
-    if (!a || a !== this.asks[0]) return
-    if (!a.shownAt || Date.now() - a.shownAt < ASK_SETTLE_MS) return
-    if (always !== undefined) {
-      if (!yes || !Array.isArray(always) || !a.offer.length || always.length !== a.offer.length || always.some((x, i) => x !== a.offer[i])) return
-      a.always = true
+  answer(id: string, yes: boolean, shown: unknown, always?: unknown) {
+    const a = this.asks[0]
+    if (!askAnswerable(a, id, shown, Date.now()) || !a!.shownAt || Date.now() - a!.shownAt < ASK_SETTLE_MS) {
+      debug('terminal answer not taken', id)
+      return
     }
-    a.answer(yes ? 'ran' : 'declined')
+    if (always !== undefined) {
+      if (!yes || !Array.isArray(always) || !a!.offer.length || always.length !== a!.offer.length || always.some((x, i) => x !== a!.offer[i])) return
+      a!.always = true
+    }
+    a!.answer(yes ? 'ran' : 'declined')
   }
 
   /** Put a question on the pane's bar and wait for the person's answer (or no answer in ASK_WAIT_MS). */
@@ -641,7 +648,7 @@ export class TerminalHost {
     }
     // terminal_run: one line, checked; then the person's rules, else their yes on the pane's own bar
     const command = c.input.command
-    const guard = checkCommand(command)
+    const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
     // the folder, resolved once: what the rules are matched against, what the bar shows and where the tab starts
     const folder = realFolder(key === this.key ? this.folder().path : homedir())
@@ -672,12 +679,26 @@ export class TerminalHost {
     if (!tab?.proc) return result('The terminal tab could not start.', false, 'error', { rule, added })
     if (rule) tab.rule = rule
     this.tell()
-    // the shell first prints its prompt (its startup files ran), then the line goes in, exactly as approved
+    // the shell first prints its prompt (its startup files ran); history expansion goes off (common/terminal.ts
+    // historyOffLine), then the line goes in, exactly as approved
     await settle(tab, 300, 4000)
+    const off = process.platform === 'win32' && !this.o.testShell ? null : historyOffLine(tab.argv0)
+    if (off) {
+      tab.proc?.stdin.write(encodeFrame('d', Buffer.from(off + '\r', 'utf8')))
+      await settle(tab, 200, 2000)
+    }
+    const mark = tab.tail.text().length
     tab.proc?.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
+    // "started" only when the shell read the line (it shows it back); else say what is known (client review D2)
+    const all = tab.tail.text()
+    const seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
+    const where = `new tab ${tab.id} (in ${shortFolder(folder, homedir())})`
     const by = rule ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`) : ''
-    return result(`Started in new tab ${tab.id} (in ${shortFolder(folder, homedir())}).${by} It keeps running: read it later with terminal_read, stop it with terminal_stop.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added })
+    const lead = seen
+      ? `Started in ${where}.${by} It keeps running: read it later with terminal_read, stop it with terminal_stop.`
+      : `Typed into ${where}, but the shell did not show the line back, so it may not have run.${by} Check with terminal_read before telling the user it ran.`
+    return result(`${lead}\n${asTerminalData(view(tab), lastLines(all, 60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added })
   }
 
   /** The app quits: every tab ends. The helpers finish ending their processes after the app is gone. */

@@ -228,7 +228,9 @@ export function chatsTabCases() {
       const asked = await startBusy(page, 1500)
       await tab(page, 'activity').click()
       await expect(page).toHaveURL(/\/activity$/)
-      await expect(page.getByTestId('notification-item')).toHaveCount(30)
+      // the 30 alike notices of one day are one row (lib/activityKinds.ts foldSame)
+      await expect(page.getByTestId('notification-item')).toHaveCount(1)
+      await expect(page.getByTestId('notification-times')).toContainText('30')
       await page.getByTestId('activity-tab-mentions').click()
       // the second page is on its way: a skeleton, not the empty text
       await expect(page.locator('.animate-pulse').first()).toBeVisible()

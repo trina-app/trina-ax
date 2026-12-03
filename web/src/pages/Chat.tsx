@@ -633,7 +633,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     const max = answerTooLong(q.request, text)
     if (max) throw new Error(t('composer.answerTooLong', { n: max.toLocaleString(locale) }))
     stick.current = true
-    await useChats.getState().answer(requestId, { kind: 'ask_user', answer: composerAnswer(q.request, picksOf(requestId), text) })
+    await useChats.getState().answer(requestId, { kind: 'ask_user', answer: composerAnswer(q.request, picksOf(requestId), text, t('ask.formBlank')) })
   }
 
   /** "이어서 하기" under an answer that paused at the per-answer limit: a plain message in this chat; the server tells

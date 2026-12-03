@@ -82,7 +82,7 @@ const NAMED: Record<FenceArea, readonly (keyof typeof API)[]> = {
   account: ['setup', 'setupConsolePreview', 'setupConsole', 'login', 'changePassword', 'passwordResetInfo', 'completePasswordReset', 'appSignIn', 'redeemAppSignIn',
     'startGoogleSignIn', 'redeemGoogleSignIn', 'connectGoogle', 'disconnectGoogle', 'startGoogleSetup', 'startGoogleReauth', 'googleReauthState', 'setPassword',
     'requestAccountDeletion', 'cancelAccountDeletion'],
-  invite: ['inviteInfo', 'acceptInvite', 'startGoogleInvite', 'createGuestInvite', 'guestInviteLimit'],
+  invite: ['inviteInfo', 'acceptInvite', 'startGoogleInvite', 'createGuestInvite', 'guestInviteLimit', 'listGuestLinks', 'cancelGuestLink', 'renewGuestLink'],
   admin: [],
   connect: [
     'requestAiAccess', 'tellAiNotReady', 'sealingKey', 'myCredentials', 'createMyCredential', 'deleteMyCredential', 'startMyCredentialLogin',

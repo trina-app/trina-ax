@@ -105,7 +105,7 @@ import { clearRecoveryLock, resetLinkRefused } from '../admin/handover'
 import { authOf, installAuth } from '../auth/service'
 import { resetMfa } from '../auth/mfa'
 import { audit } from '../admin/audit'
-import { notifyHosting, type HostingNoticeEvent } from '../notifications/service'
+import { notifyHosting, notifySignInChange, type HostingNoticeEvent } from '../notifications/service'
 
 async function stdinJson(): Promise<unknown> {
   const text = await new Response(Bun.stdin.stream()).text()
@@ -394,6 +394,7 @@ export async function main(argv: string[]): Promise<number> {
         const removed = resetMfa(ctx.db, row.id)
         authOf(ctx).endUserSessions(row.id, 'logout')
         audit(ctx.db, { actor: null, action: 'auth.mfa_reset', target: row.id, detail: { via: 'ctl', had: removed } })
+        notifySignInChange(ctx, row.id, null, 'signin_mfa_reset', { alsoTarget: true, owners: true })
         out({ ok: true, removed })
       } finally { await ctx.close() }
       return 0

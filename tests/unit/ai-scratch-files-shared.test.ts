@@ -49,7 +49,7 @@ describe('QA TC-7332: delete_files in a shared project chat', () => {
     const sys = (await ask('alice', fake({ echo: 'system' }))).content
     expect(sys).not.toContain('You cannot delete files or folders in this chat')
     expect(sys).not.toContain('putting team files in the trash;')
-    expect(sys).toContain('putting team files in the trash (delete_files: at once with Undo on its step')
+    expect(sys).toContain('putting team files in the trash (delete_files: at once, with Undo under your answer')
   })
 
   test('the AI\'s own file of this chat goes to the trash with no card; a teammate\'s file asks on the delete card (no answer: nothing moved)', async () => {

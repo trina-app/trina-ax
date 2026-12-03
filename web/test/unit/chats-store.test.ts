@@ -230,6 +230,33 @@ describe('events', () => {
     expect(Object.keys(useChats.getState().requests)).toEqual(['r-new'])
   })
 
+  test('a card answered here while a list is on its way stays answered; a late event does not bring it back (W-2)', async () => {
+    const turnId = uuidv7()
+    const messageId = uuidv7()
+    const card = (requestId: string) => ({ turnId, chatId: CHAT, messageId, request: { kind: 'ask_user' as const, requestId, question: 'Q?' } })
+    const h = useChats.getState().handleEvent
+    h({ type: 'turn.request', seq: 1, at: 0, data: card('r-ans') })
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    route = async (m, p) => {
+      if (m === 'POST') return new Response(null, { status: 204 })
+      if (!p.endsWith('/requests')) return json({ items: [], nextCursor: null })
+      await gate
+      return json({ items: [card('r-ans')] }) // the server built the list before the answer landed
+    }
+    const loading = useChats.getState().loadThread(CHAT)
+    await tick()
+    // answered before the list arrives; the server's closed event is late (not here yet)
+    await useChats.getState().answer('r-ans', { kind: 'ask_user', answer: 'yes' })
+    expect(useChats.getState().requests).toEqual({})
+    release()
+    await loading
+    expect(useChats.getState().requests).toEqual({})
+    // a replayed open event for the same card after a resume
+    h({ type: 'turn.request', seq: 2, at: 0, data: card('r-ans') })
+    expect(useChats.getState().requests).toEqual({})
+  })
+
   test('artifact writing opens the panel once and keeps the code; done bumps the list', () => {
     const h = useChats.getState().handleEvent
     const base = { chatId: CHAT, messageId: null, key: 'k', type: 'html' as const, title: 'T' }

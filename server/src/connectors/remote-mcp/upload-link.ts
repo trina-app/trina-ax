@@ -13,6 +13,7 @@ import { hash, OAuthError, secret } from './policy'
 import { remoteOAuthOf, type Grant, type RemoteOAuth } from './oauth'
 import { checkUploadTarget, fail, isOutcome, placeConnectorUpload, uploadFailure, uploadTmp, writeNotes, type UploadOutcome } from './upload'
 import { scopeSources, type ConnectorScope } from './scope'
+import { invalidInput } from './input'
 
 /** Public path of the one-time upload links (outside /api: no cookie session, no CSRF header; the token is the auth). */
 export const LINK_PATH = '/connector-uploads/'
@@ -51,7 +52,7 @@ type LinkRow = { hash: string; grant_id: string; user_id: string; path: string; 
  * with the read scope of the session that made the link (`scope`; the link keeps its key). */
 export function createUploadLink(ctx: AppContext, oauth: RemoteOAuth, grant: Grant, user: Principal, args: unknown, scope: ConnectorScope): UploadOutcome {
   const input = CreateUploadLinkInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send path (and optionally overwrite and size in bytes).')
+  if (!input.success) return fail(invalidInput(input.error, 'Send path (and optionally overwrite and size in bytes).'))
   const { path: filePath, size } = input.data, overwrite = input.data.overwrite === true
   if (size !== undefined && size > LINK_LIMITS.maxBytes) return fail(`File too large: an upload link takes at most ${mib(LINK_LIMITS.maxBytes)} MiB.`)
   try { oauth.rate('upload-link-grant', grant.id, LINK_LIMITS.perGrantPerMinute) } catch (e) {

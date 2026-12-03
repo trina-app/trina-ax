@@ -8,6 +8,7 @@ import type { Database } from 'bun:sqlite'
 import type { Locale } from '@mycel/shared/api'
 import { memberRow, roomRow, SEE_MEMBER_SQL } from '../rooms/store'
 import { roomTitleFor } from './post-to-room'
+import { roomClosed } from '../rooms/files'
 
 /** At most this many changed files are looked up per tool call, and this many rooms named per file. */
 const PATHS_MAX = 5
@@ -28,7 +29,8 @@ export function roomCopiesOf(db: Database, userId: string, paths: readonly strin
       GROUP BY m.room_id ORDER BY at DESC LIMIT ?`).all(userId, rel, rel, ROOMS_MAX) as { room_id: string; at: string }[]
     const rooms = rows.flatMap((r) => {
       const room = roomRow(db, r.room_id), me = memberRow(db, r.room_id, userId)
-      return room && me ? [{ id: room.id, title: roomTitleFor(db, room, me, locale), at: r.at }] : []
+      // (a room closed to everyone in it, as the room itself is: rooms/files.ts roomClosed)
+      return room && me && !roomClosed(db, room) ? [{ id: room.id, title: roomTitleFor(db, room, me, locale), at: r.at }] : []
     })
     if (rooms.length) out.push({ path: rel, rooms })
   }

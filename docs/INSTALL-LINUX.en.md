@@ -167,7 +167,7 @@ sudo ./install-linux.sh install --from . --engine claude --engine codex
 sudo mycel-ctl status
 ```
 
-The installer creates `axserver` and `axagent`, installs into `/var/lib/mycel`, configures sandbox/firewall and systemd units (`mycel-server`, `mycel-launcher`, firewall and update timers). It downloads pinned engine binaries. Default app port: 47820, loopback. `--id`, `--port`, `--proxy-port` and `--no-auto-update` are advanced options; preserve the same install identity when maintaining it. `--id` cannot be `system`, `user`, `machine` or `capsule` (systemd's own slices).
+The installer creates `axserver` and `axagent` (and, with the dev environment on, `axrun` for the AI's `box_shell` commands, which cannot reach the database, secrets or config; updates move existing servers to it on their own, see [the decision](decisions/20261202-devenv-run-account.md)), installs into `/var/lib/mycel`, configures sandbox/firewall and systemd units (`mycel-server`, `mycel-launcher`, firewall and update timers). It downloads pinned engine binaries. Default app port: 47820, loopback. `--id`, `--port`, `--proxy-port` and `--no-auto-update` are advanced options; preserve the same install identity when maintaining it. `--id` cannot be `system`, `user`, `machine` or `capsule` (systemd's own slices).
 
 ### System packages
 

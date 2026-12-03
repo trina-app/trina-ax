@@ -10,7 +10,7 @@
 // - Signed out, or another person signed in in this window (App.tsx dropPersonStores): everything is dropped, and an
 //   answer to a request made before that is thrown away.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { API, type Group, type User, type UsersResponse } from '@mycel/shared/api'
+import { API, type AdminGroup as Group, type User, type UsersResponse } from '@mycel/shared/api'
 import { api, errorText, onApiWrite } from '../lib/api'
 import { useLocale, useT } from '../i18n'
 

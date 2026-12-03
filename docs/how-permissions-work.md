@@ -232,6 +232,13 @@ not from `authorize()`.
 - After the walk, `realpath` must equal the root plus the names found [`server/src/policy/resolve.ts:80-85`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/resolve.ts#L80-L85).
 - Creating a name that differs from an existing sibling only by case, Unicode form or width is refused
   [`server/src/policy/authorize.ts:94-100`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/authorize.ts#L94-L100).
+- Writes (save, replace, upload, new folder, move, copy, trash, recursive delete) do not resolve the path again. They
+  walk from the team root one name at a time with `O_NOFOLLOW|O_DIRECTORY`, keep the last folder open and change names
+  inside it only (`openat`, `mkdirat`, `renameat`, `unlinkat`); the open folder must still be at its checked path before
+  and after the change. A person's own dev environment run that swaps a folder for a link mid-write gets "path changed
+  while writing" (the held-folder section of [`server/src/policy/pinned.ts`](../server/src/policy/pinned.ts), the one
+  helper for team paths),
+  [decision](decisions/20261202-store-race-free-writes.md).
 
 Tests: [`tests/unit/policy.test.ts:45-90`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/unit/policy.test.ts#L45-L90) (symlinks, case, look-alikes, same message for denied and missing).
 
@@ -319,6 +326,10 @@ pinned 0.0.81) on the server, and the engine and model token never enter the run
   [`shared/src/dev-env-domains.ts:6-13`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/shared/src/dev-env-domains.ts#L6-L13), plus team and person additions. Private, link-local, loopback and metadata
   ranges are always denied, also with a person's "Full internet" switch [`server/src/devenv/srt/config.ts:213-217`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/devenv/srt/config.ts#L213-L217),
   [`server/src/devenv/srt/config.ts:311-320`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/devenv/srt/config.ts#L311-L320).
+- Each run runs as its own system account `axrun`, not the server account: outside srt it still cannot read the
+  database, secrets, config, the Codex login or `team/.system`. Root gives it the team folder through POSIX ACLs and
+  never follows a link while doing so ([decision](decisions/20261202-devenv-run-account.md); attack suite
+  `tests/linux/srt-axrun.ts`).
 - Each run is a systemd unit with memory, CPU, task and runtime limits, `NoNewPrivileges` and an empty capability set
   [`scripts/dev-env/srt/devenv-run.service.in:23-45`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/scripts/dev-env/srt/devenv-run.service.in#L23-L45).
 

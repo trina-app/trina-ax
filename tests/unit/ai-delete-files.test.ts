@@ -827,7 +827,8 @@ describe('the card, the answer, the audit and the restore', () => {
     const day = (ms: number) => new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: teamTimeZone(h.ctx.db) }).format(new Date(ms + 7 * 86_400_000))
     const dates = [day(Date.now())]
     try {
-      const r = await turn('alice', fake(del('shared/del-card', 'users/alice/del-card.md')), () => 'trash', { chatId: await cardChat('alice') })
+      // answered with the button's words, as an API client may send it: the same option (card-answer.ts)
+      const r = await turn('alice', fake(del('shared/del-card', 'users/alice/del-card.md')), (c) => c.options!.find((o) => o.value === 'trash')!.label, { chatId: await cardChat('alice') })
       dates.push(day(Date.now()))
       expect(r.cards).toHaveLength(1)
       const c = r.cards[0]!
@@ -1103,7 +1104,7 @@ describe('the prompt', () => {
     const withTool = buildTurnPrompt(h.ctx.files, input(['move_files', 'copy_files', 'delete_files']))
     expect(withTool).toContain(DELETE_RULE)
     expect(DELETE_RULE).toContain('only when the user\'s own message asks you to delete')
-    expect(withTool).toContain('nothing is deleted unless the user asks, and then only with delete_files (to the team trash, with Undo on its step)')
+    expect(withTool).toContain('nothing is deleted unless the user asks, and then only with delete_files (to the team trash, with Undo under your answer)')
     const without = buildTurnPrompt(h.ctx.files, input(['move_files', 'copy_files']))
     expect(without).not.toContain('delete_files')
     expect(without).toContain('you cannot delete files here: the user deletes them on the Files screen')

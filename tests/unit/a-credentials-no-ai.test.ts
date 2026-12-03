@@ -195,3 +195,21 @@ test('only active people; nothing to say when the server does not answer with AI
   expect(noAi()).toEqual(new Set(['alice', 'bob', 'carol', 'dana']))
   expect(peopleWithoutAi({ db: env.db, config: config('local-login') })).toBeNull()
 })
+
+test('a guest invited without AI (the default) is not "No AI": that is the invite\'s choice; one given their own login is', () => {
+  try {
+    // erin as a guest whose invite gave no AI (no guests row reads 'none', as does ai 'none')
+    env.db.query("UPDATE users SET guest = 1 WHERE id = 'erin'").run()
+    expect(noAi()).toEqual(new Set(['alice', 'bob', 'carol', 'dana']))
+    env.db.query("INSERT INTO guests (user_id, place_kind, place_id, ai, created_at) VALUES ('erin', 'room', 'r1', 'none', ?)").run(new Date().toISOString())
+    expect(noAi()).toEqual(new Set(['alice', 'bob', 'carol', 'dana']))
+    // given their own login but without one: a real problem, listed
+    env.db.query("UPDATE guests SET ai = 'own' WHERE user_id = 'erin'").run()
+    expect(noAi()).toEqual(new Set(EVERYONE))
+    addCred(cc, 'anthropic-oauth', sub('erin'), { owner: 'erin' })
+    expect(noAi().has('erin')).toBe(false)
+  } finally {
+    env.db.query("DELETE FROM guests WHERE user_id = 'erin'").run()
+    env.db.query("UPDATE users SET guest = 0 WHERE id = 'erin'").run()
+  }
+})

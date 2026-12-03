@@ -13,8 +13,9 @@
 //   - a file with more than one name (a hard link): the hook's name gets a copy of its own without the exec bit, so the
 //     other name (possibly outside the team folder) is never changed;
 //   - the mode is changed through the file itself (Linux: an O_PATH descriptor, so an exec-only 0111 file is changed
-//     too; macOS: the descriptor, else lchmod), checked by device and inode first; a file that cannot be changed fails
-//     the sweep (fail closed).
+//     too; macOS: the descriptor, else lchmod), checked by device and inode first; a file of another account (a live run
+//     of the dev environment's run account made it, docs/decisions/20261202-devenv-run-account.md) gets a copy of the
+//     server's own without the bit, as a hard link does; a file that cannot be changed fails the sweep (fail closed).
 // When: before a run starts (its writable folders, and the folders other people's live runs may write that it may
 // read), after it ends (its writable folders), when the server starts (the whole team folder), and when Files moves,
 // copies or restores something (that entry). See docs/decisions/20261119-git-hooks-bypass-shared.md.
@@ -56,6 +57,10 @@ export interface SweepOptions {
   mayRead?: (abs: string) => boolean
   /** the platform's rules (tests) */
   platform?: NodeJS.Platform
+  /** this account's uid (tests): a file of another account is replaced by a copy when its mode cannot be changed */
+  uid?: number
+  /** tests: the mode change (default: through the file itself) */
+  setMode?: (abs: string, want: fs.Stats, mode: number, linux: boolean) => boolean
 }
 
 /** Executable files and links that git could take for a hook under `roots` (absolute real paths): `find -P` (fast; on
@@ -182,32 +187,48 @@ function withModeFor<T>(dir: string, st: fs.Stats, mode: number, fn: () => T): T
  * outside the team folder, keeps its mode); a file it cannot read loses that name. True when done. */
 function splitLink(abs: string, st: fs.Stats): boolean {
   const dir = path.dirname(abs)
-  const tmp = path.join(dir, `.trina-hook-${process.pid}-${Date.now().toString(36)}`)
+  const name = path.basename(abs)
   // the folder is checked by device and inode before and after the copy is made: a folder swapped for a link meanwhile
   // (the copy would land elsewhere) stops it and the copy is removed
   let d0: fs.Stats
   try { d0 = fs.lstatSync(dir); if (!d0.isDirectory()) return false } catch { return false }
-  const sameDir = () => { try { const d = fs.lstatSync(dir); return d.isDirectory() && d.dev === d0.dev && d.ino === d0.ino && realOfEntry(dir) === dir } catch { return false } }
+  // Linux: every step goes through the folder's own descriptor (/proc/self/fd/<fd>/<name>), so a folder another account
+  // swaps for a link between the check and the step (a live run of the run account, which owns what it made) cannot
+  // send the unlink, the copy or the rename into another folder (docs/decisions/20261202-devenv-run-account.md)
+  let dfd = -1
+  if (process.platform === 'linux') {
+    try { dfd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW) } catch { return false }
+  }
+  const at = (n: string) => (dfd >= 0 ? `/proc/self/fd/${dfd}/${n}` : path.join(dir, n))
+  const tmpName = `.trina-hook-${process.pid}-${Date.now().toString(36)}`
+  const tmp = at(tmpName)
+  const sameDir = () => {
+    try {
+      if (dfd >= 0) { const f = fs.fstatSync(dfd); if (f.dev !== d0.dev || f.ino !== d0.ino) return false }
+      const d = fs.lstatSync(dir); return d.isDirectory() && d.dev === d0.dev && d.ino === d0.ino && realOfEntry(dir) === dir
+    } catch { return false }
+  }
   try {
+    if (!sameDir()) return false
     let bytes: Buffer | null = null
     try {
-      const fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+      const fd = fs.openSync(at(name), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
       try { if (fs.fstatSync(fd).ino !== st.ino) return false; bytes = fs.readFileSync(fd) } finally { fs.closeSync(fd) }
     } catch { bytes = null }
-    const now = fs.lstatSync(abs)
+    const now = fs.lstatSync(at(name))
     if (now.ino !== st.ino || now.dev !== st.dev || !sameDir()) return false
-    if (bytes === null) { fs.unlinkSync(abs); return true }
+    if (bytes === null) { fs.unlinkSync(at(name)); return true }
     fs.writeFileSync(tmp, bytes, { mode: st.mode & 0o666, flag: 'wx' })
     const t = fs.lstatSync(tmp)
     if (!sameDir() || t.dev !== d0.dev) { fs.rmSync(tmp, { force: true }); return false }
-    fs.renameSync(tmp, abs)
+    fs.renameSync(tmp, at(name))
     return true
-  } catch { try { fs.rmSync(tmp, { force: true }) } catch { /* gone */ } return false }
+  } catch { try { fs.rmSync(tmp, { force: true }) } catch { /* gone */ } return false } finally { if (dfd >= 0) fs.closeSync(dfd) }
 }
 
 // ---------------- the sweep ----------------
 
-interface Ctx { roots: string[]; visible: Visible; mayRead?: (abs: string) => boolean; linux: boolean; mac: boolean; changed: string[]; failed: string[] }
+interface Ctx { roots: string[]; visible: Visible; mayRead?: (abs: string) => boolean; linux: boolean; mac: boolean; changed: string[]; failed: string[]; uid: number; setMode: typeof setMode }
 
 /** Is this entry a file git could open by a hook's name? An ASCII name: one of the names in any case. Another name
  * (macOS): one of the hook names, looked up in its folder, is this very entry. */
@@ -249,7 +270,9 @@ function makeSafe(c: Ctx, abs: string, st: fs.Stats, within: readonly string[]) 
   let real: string
   try { real = realOfEntry(abs) } catch { return }
   if (!within.some((r) => inside(real, r))) return
-  const ok = st.nlink > 1 ? splitLink(real, st) : setMode(real, st, st.mode & 0o666, c.linux)
+  // a file of another account (a live run of the dev environment's run account made it: Linux gives no chmod right
+  // through an ACL) gets a copy of the server's own without the exec bit, through its folder, as a hard link does
+  const ok = st.nlink > 1 ? splitLink(real, st) : c.setMode(real, st, st.mode & 0o666, c.linux) || (st.uid !== c.uid && splitLink(real, st))
   if (ok) c.changed.push(real)
   else {
     // gone or changed meanwhile is no failure; an executable hook that is still there is
@@ -283,7 +306,7 @@ function ctxOf(roots: readonly string[], o: SweepOptions): Ctx | null {
   const platform = o.platform ?? process.platform
   // no view given: a link is not followed (its target might be a file its maker may not open)
   const visible = o.visible ? { read: realOf(o.visible.read), deny: realOf(o.visible.deny ?? []) } : { read: [] }
-  return { roots: real, visible, mayRead: o.mayRead, linux: platform === 'linux', mac: platform === 'darwin', changed: [], failed: [] }
+  return { roots: real, visible, mayRead: o.mayRead, linux: platform === 'linux', mac: platform === 'darwin', changed: [], failed: [], uid: o.uid ?? process.getuid?.() ?? -1, setMode: o.setMode ?? setMode }
 }
 function finish(c: Ctx): string[] {
   if (c.failed.length) throw new Error(`a git hook file could not be made safe (${c.failed.length})`)

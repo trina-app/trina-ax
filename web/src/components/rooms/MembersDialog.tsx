@@ -90,7 +90,8 @@ export function MembersDialog({ open, onClose, room, members, meId, onInvite }: 
                       <StatusEmoji userId={user.id} tap className="relative shrink-0 self-center" />
                       <PresenceText userId={user.id} offline />
                       {user.id === meId && <span className="shrink-0 text-meta text-faint">· {t('rooms.you')}</span>}
-                      {group && user.id === room?.managerId && <span className="shrink-0 text-meta text-faint" data-testid="room-manager">· {t('rooms.info.manager')}</span>}
+                      {/* what the word means, on hover and to a screen reader (audit 12-02 #39) */}
+                      {group && user.id === room?.managerId && <span className="shrink-0 text-meta text-faint" title={t('rooms.info.managerHint')} data-testid="room-manager">· {t('rooms.info.manager')}<span className="sr-only">: {t('rooms.info.managerHint')}</span></span>}
                     </span>
                   }
                   meta={p?.title || undefined}

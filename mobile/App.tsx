@@ -29,7 +29,7 @@ import { currentDevice, leaveTeam, rememberDevice, startRemovals } from './src/d
 import { fill, inputError, offlineError, stringsFor, type Strings } from './src/strings'
 import { checkTeam, leftSessions, pageLanguageOf, readTeamInput, rememberPageLanguage, rememberSelfPadded, savedTeam, savedTeamSince, saveTeamUrl, selfPaddedTeam } from './src/team'
 import { moveSecureItems } from './src/secure'
-import { LinkGate, readAppLink, type LinkOffer } from './src/team-link'
+import { LinkGate, isPageEntry, readAppLink, type LinkOffer, type TeamInputOk } from './src/team-link'
 import { ReinstallSignOut, reinstallDone, wasReinstalled } from './src/install'
 import { reinstallDeps } from './src/files'
 import type { TeamAddress } from './src/address'
@@ -157,14 +157,38 @@ export default function App() {
   // screen ④: a link from outside waits for the person's yes (nothing is fetched before it)
   const gate = useRef(new LinkGate()), [link, setLink] = useState<LinkOffer | null>(null), linkRef = useRef<LinkOffer | null>(null)
   linkRef.current = link
+  // the team this phone is in, for a link to one of its pages: undefined until the saved team is surely read
+  const teamNow = useRef<string | null | undefined>(undefined)
+  teamNow.current = team === undefined || team === 'unreadable' ? undefined : team?.origin ?? null
+  // a page link that came before the saved team was read (the link started the app): decided once it is
+  const pagePending = useRef<TeamInputOk | null>(null)
+  /** A link to a page of a team (a room, a file a teammate sent: src/team-link.ts APP_PAGE_LINKS): on the team this
+   * phone is in it opens there at once, nothing to connect. Another team's page opens in the browser as before, so the
+   * phone never leaves its team for a link (④ would only offer to switch); with no team yet, ④ offers to connect. */
+  const pageLink = (p: TeamInputOk) => {
+    if (teamNow.current === p.origin) { setOpened(o => ({ path: p.entryPath, n: (o?.n ?? 0) + 1 })); return }
+    if (teamNow.current) { inBrowser(p.origin + p.entryPath); return }
+    setLink(gate.current.put(p))
+  }
+  /** an https link the app was handed but does not open itself: the browser's in-app tab (it never hands the link back) */
+  const inBrowser = (url: string) => { void WebBrowser.openBrowserAsync(url).catch(() => Alert.alert(product.name, words.current.browserFailed)) }
   useEffect(() => {
     const take = (url: string | null | undefined) => {
       if (!url) return
       // a share from another app's share sheet: its items, not a team link
       if (isShareLink(url)) { void shares.ingest(); return }
       const p = readAppLink(url, LINKS)
-      if (!p) return
+      // an https link the system handed to the app that is none of the pages it opens (a crafted path the filters
+      // matched): the browser, never nothing
+      if (!p) { if (/^https:\/\//i.test(url)) inBrowser(url); return }
       if (!p.ok) { Alert.alert(product.name, words.current.linkBad); return }
+      if (isPageEntry(p.entryPath)) {
+        if (teamNow.current === undefined) { pagePending.current = p; return }
+        pageLink(p)
+        return
+      }
+      // an invite or a team link after a page link that still waits for the saved team: the newer one counts
+      pagePending.current = null
       setLink(gate.current.put(p))
     }
     void Linking.getInitialURL().then(take, () => {})
@@ -173,6 +197,14 @@ export default function App() {
   }, [])
   // A tapped notification's path on the current team, with a counter so the same path can be opened twice.
   const [opened, setOpened] = useState<{ path: string; n: number } | null>(null)
+  // the saved team is read: a page link that waited for it opens there, or asks on ④ for another team
+  useEffect(() => {
+    if (teamNow.current === undefined || !pagePending.current) return
+    const p = pagePending.current
+    pagePending.current = null
+    pageLink(p)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [team])
   const since = useRef(Date.now()), hasTeam = useRef(false), device = useRef<string | null>(null), padsAtLaunch = useRef<string | null>(null)
   // deleted and installed again: the team address (keychain) is still there, the session the WebView kept is ended once
   // (one object for the whole launch, so switching teams and back never signs out again)
