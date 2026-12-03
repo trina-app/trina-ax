@@ -190,12 +190,12 @@ export async function stageInstall(root: string, dir: string[], src: string, o: 
  * is checked again, then one rename. Synchronous, and cheap. Throws (nothing in place, `s` still staged) when the
  * place is not a plain file any more.
  */
-export function commitStaged(s: Staged, segs: string[]): void {
+export function commitStaged(s: Staged, segs: string[], o: { noReplace?: boolean } = {}): void {
   if (s.done) throw new Error('staged content was already placed or dropped')
   if (segs.length !== s.dir.length + 1 || segs.slice(0, -1).some((x, i) => x !== s.dir[i])) throw new Error('staged in another folder')
   // through the held folder (policy/pinned.ts): a regular file there is replaced, anything else refused; a folder that
   // changed since the check is refused and the staged file stays at its temp name
-  withDir(s.root, s.dir, (d) => placeIn(d, s.tmp, s.st, segs[segs.length - 1]!, { keepTemp: true }))
+  withDir(s.root, s.dir, (d) => placeIn(d, s.tmp, s.st, segs[segs.length - 1]!, { keepTemp: true, noReplace: o.noReplace }))
   s.done = true
   // the target holds the bytes now; a source that cannot be removed is a leftover copy, not a failed install
   if (s.copied) try { unlinkPinned(s.src) } catch { /* left */ }

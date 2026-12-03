@@ -26,7 +26,7 @@ export const SYNC_NO_HISTORY_FROM = 20 * 1024 * 1024
 export const SYNC_FRAMES_MAX = 200
 /** The repo of one synced folder at most (code and text only). */
 export const SYNC_REPO_MAX = 1024 * 1024 * 1024
-/** Synced folders (the project folder and linked subfolders, each its own repo) of one project at most. */
+/** Linked subfolders (each its own repo) of one project at most, besides the project folder itself. */
 export const SYNC_ROOTS_MAX = 5
 
 /** Why a call was refused (HttpError params.reason). */
@@ -54,7 +54,8 @@ export const SYNC_REFUSALS = [
   'bad_zip',
   // a media upload that is missing, not finished, or for another path
   'bad_upload',
-  // the project has SYNC_ROOTS_MAX synced folders already (link of one more)
+  // the project has SYNC_ROOTS_MAX linked subfolders already (link of one more, or use of one past them that came back
+  // from the trash); the project folder itself is always allowed
   'too_many_roots',
   // the subfolder is inside or around a subfolder that is linked already
   'nested_root',
@@ -63,7 +64,7 @@ export type SyncRefusal = (typeof SYNC_REFUSALS)[number]
 
 export const SyncLinkBody = z.strictObject({
   chatId: Uuid7,
-  /** a folder inside the project's folder, relative to it; absent: the whole project folder */
+  /** a folder inside the project's folder, relative to it (needs write access); absent: the whole project folder */
   subfolder: RelPath.refine((p) => p !== '', { message: 'required' }).optional(),
 })
 export const SyncLinked = z.object({
@@ -147,8 +148,9 @@ export const SyncChangesList = z.object({
   /** every media file and large file of the folder now (never in the repo): fetched with the download route on request */
   media: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), version: z.number().int().nonnegative() })),
   leftOut: z.array(z.string()),
-  /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX or the team's storage is full.
-   * The list is as of `head`; sends are refused (repo_full, storage_full) until space is freed. */
+  /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX (stays so until an admin
+   * resets it: no history clean-up in this version) or the team's storage is full (until space is freed). The list is
+   * as of `head`; sends are refused (repo_full, storage_full) meanwhile. */
   full: z.enum(['repo_full', 'storage_full']).optional(),
 })
 export type SyncChangesList = z.infer<typeof SyncChangesList>

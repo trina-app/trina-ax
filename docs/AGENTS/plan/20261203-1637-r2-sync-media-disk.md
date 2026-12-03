@@ -52,4 +52,8 @@ deletes. No migration.
 
 ## Result
 
-Built as planned. Review round (12-04): deletes re-stat the file in the same step as the remove (a change during the hash, a folder in its place = not done, gone = done) and are listed in `notDeleted`; the root cap counts every row (trashed ones too) and nested subfolder links are refused (`nested_root`); a full repo or storage no longer blocks receiving (`full` in the changes list, sends refused). Regression set tests/unit/b-sync-guards.test.ts (10 of 12 fail on origin/dev). PR: see the branch fix/r2-sync-media-disk.
+Built as planned. Review round (12-04): deletes re-stat the file in the same step as the remove (a change during the hash, a folder in its place = not done, gone = done) and are listed in `notDeleted`; the root cap counts every row (trashed ones too) and nested subfolder links are refused (`nested_root`); a full repo or storage no longer blocks receiving (`full` in the changes list, sends refused). Regression set tests/unit/b-sync-guards.test.ts (10 of 12 fail on origin/dev). PR: see the branch fix/r2-sync-media-disk. Second review (12-04): the cap counts live linked subfolders only and never the project folder's root; a subfolder
+that comes back from the trash past the cap is refused at use (oldest first win); a purged subfolder's row, repo and
+state cache are removed at the next link; linking a subfolder needs write access; a new file written by sync never
+replaces a file made while it was staged (both kept); the >20 MB write re-stats after its hash; a receive reads the
+storage state only. repo_full stays until an admin resets the repo (no history clean-up yet: follow-up).

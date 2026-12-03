@@ -435,8 +435,10 @@ export class TeamFiles {
       try {
         if (o.noVersion) {
           const s = await stage()
-          // checked again right before the one rename: still the content the send was based on
-          if ((await this.sha(r.abs, checkRegular(r.abs))) !== baseSha) { abortStaged(s); inc = null; return keepBoth() }
+          // checked again right before the one rename: still the content the send was based on, and still that very file
+          // after the (yielding) hash, as replacing() does
+          const st0 = checkRegular(r.abs)
+          if ((await this.sha(r.abs, st0)) !== baseSha || !sameFile(st0, checkRegular(r.abs))) { abortStaged(s); inc = null; return keepBoth() }
           commitStaged(s, r.segs)
         } else {
           const done = await this.replacing(r, { userId, kind: 'edit', incoming: stage, skip: (h) => (h !== baseSha ? 'changed' as const : undefined) })
@@ -447,9 +449,12 @@ export class TeamFiles {
       this.extractText(r.rel)
       this.publish([{ path: r.rel, action: 'update', by: this.by(userId), turnId }])
     } else {
-      // not there: new, or deleted on the team meanwhile (the edit wins: plan "Edit against delete")
+      // not there: new, or deleted on the team meanwhile (the edit wins: plan "Edit against delete"). A file someone made
+      // there while staging (a copy across disks takes seconds) is never replaced: both are kept
       const s = await stageInstall(this.root, r.segs.slice(0, -1), src.file)
-      try { commitStaged(s, r.segs) } finally { abortStaged(s) }
+      let taken = false
+      try { commitStaged(s, r.segs, { noReplace: true }) } catch (e) { if ((e as { code?: string }).code !== 'EEXIST') throw e; taken = true } finally { abortStaged(s) }
+      if (taken) return keepBoth()
       fileEvent(this.ctx.db, { turnId, userId, path: r.rel, action: 'create', size, sha256: src.sha256, detail })
       this.extractText(r.rel)
       this.publish([{ path: r.rel, action: 'create', by: this.by(userId), turnId }])

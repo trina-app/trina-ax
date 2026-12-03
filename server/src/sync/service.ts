@@ -39,7 +39,7 @@ import { componentC } from '../team-files/component'
 import { savableAsText, type TeamFiles } from '../team-files/service'
 import { hashFile, sameFile } from '../team-files/place'
 import { uploadTypeProblem } from '../uploads/file-type'
-import { assertStorageRoom, simpleRoom, storageRoom, storageSnapshot } from '../system/storage'
+import { assertStorageRoom, simpleRoom, storageRoom, storageSnapshot, storageState } from '../system/storage'
 import { syncGit, type GitState } from './git'
 import { mediaKind, type MediaKind } from './media'
 import { frameFolders, inRepo, loadStateCache, readFolderState, readForRepo, saveStateCache, type FileInfo, type FolderState } from './state'
@@ -167,7 +167,32 @@ export class SyncService {
     if (cp.projectId !== row!.project_id) refuse('not_found', 'no_access')
     const root = this.where(row!)
     this.access(user, root.folder, op)
+    this.withinCap(root.row)
     return { root, user }
+  }
+
+  /** The live linked subfolders of a project (folder there, in the project), oldest first. The project folder's own
+   * root is not one of them: it is always allowed. */
+  private liveFolderRoots(projectId: string): Root[] {
+    const rows = this.ctx.db.query("SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ? AND kind = 'folder' ORDER BY created_at, id").all(projectId) as RootRow[]
+    return rows.flatMap((r) => { try { return [this.where(r)] } catch { return [] } })
+  }
+
+  /** A linked subfolder past the first `rootsMax` live ones (one came back from the trash, say) is refused at use. */
+  private withinCap(row: RootRow) {
+    if (row.kind !== 'folder') return
+    const allowed = this.liveFolderRoots(row.project_id).slice(0, syncLimits.rootsMax)
+    if (!allowed.some((r) => r.row.id === row.id)) refuse('validation', 'too_many_roots')
+  }
+
+  /** Linked subfolders whose folder is gone for good (purged: no folders row): the row, its repo and its state cache. */
+  private dropPurged(projectId: string) {
+    const gone = this.ctx.db.query("SELECT s.id FROM sync_roots s WHERE s.project_id = ? AND s.kind = 'folder' AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.id = s.folder_id)").all(projectId) as { id: string }[]
+    for (const { id } of gone) {
+      this.ctx.db.query('DELETE FROM sync_roots WHERE id = ?').run(id)
+      fs.rmSync(path.join(this.teamRoot, PRODUCT.systemDir, 'git', `${id}.git`), { recursive: true, force: true })
+      fs.rmSync(this.cacheFile(id), { force: true })
+    }
   }
 
   /** The limited subfolders the person can see (the others are left out without a name). */
@@ -201,29 +226,28 @@ export class SyncService {
       folder = r!.rel
       if (isUnderAny(subfolder, this.limitedIn(cp.folder))) refuse('validation', 'bad_subfolder')
     }
-    this.access(user, folder, 'read')
+    // a subfolder (a repo of its own) needs write access; a reader links the project folder only
+    this.access(user, folder, subfolder ? 'write' : 'read')
     // after the checks, per person and project: another subfolder name is not another allowance
     this.limit(`link:${userId}:${cp.projectId}`, SYNC_RATE.linkPerMinute)
+    this.dropPurged(cp.projectId)
     const folderId = subfolder ? ensureFolderRow(this.ctx.db, folder).id : null
     let row = this.ctx.db.query("SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ? AND COALESCE(folder_id, '') = ?").get(cp.projectId, folderId ?? '') as RootRow | null
     if (!row) {
-      // a new synced folder is a new repo with its own copy of its files: a few per project (nested links would
-      // multiply the disk use), and room on the team's disk before it is made
-      // every row counts (one in the trash comes back with its restore); a subfolder inside or around another linked
-      // subfolder would copy the same files again
-      const rows = this.ctx.db.query('SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ?').all(cp.projectId) as RootRow[]
-      if (rows.length >= syncLimits.rootsMax) refuse('validation', 'too_many_roots')
-      if (folderId) for (const r of rows) {
-        if (r.kind !== 'folder') continue
-        const other = this.rootById(r.id)?.folder
-        if (other && (isUnderAny(folder, [other]) || isUnderAny(other, [folder]))) refuse('validation', 'nested_root')
+      // a new linked subfolder is a new repo with its own copy of its files: a few live ones per project (one that
+      // comes back from the trash past the cap is refused at use: withinCap), none inside or around another (the same
+      // files again), and room on the team's disk before it is made. The project folder's own root is always allowed.
+      if (folderId) {
+        const live = this.liveFolderRoots(cp.projectId)
+        if (live.length >= syncLimits.rootsMax) refuse('validation', 'too_many_roots')
+        for (const r of live) if (isUnderAny(folder, [r.folder]) || isUnderAny(r.folder, [folder])) refuse('validation', 'nested_root')
       }
       assertSyncRoom(0)
       const id = newId()
       this.ctx.db.query('INSERT INTO sync_roots (id, kind, project_id, folder_id, mode, linked_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(id, folderId ? 'folder' : 'project', cp.projectId, folderId, 'trina', userId, new Date().toISOString())
       row = { id, kind: folderId ? 'folder' : 'project', project_id: cp.projectId, folder_id: folderId, head: null }
-    }
+    } else this.withinCap(row)
     const root = this.where(row)
     const head = await this.locked(root, async () => {
       const repo = this.repo(row!.id)
@@ -301,10 +325,8 @@ export class SyncService {
         if (o.stale) return { head: before, state, entries: mainEntries, full: 'repo_full' }
         refuse('payload_too_large', 'repo_full')
       }
-      try { assertSyncRoom(adding) } catch (e) {
-        if (o.stale && e instanceof HttpError && e.code === 'storage_full') return { head: before, state, entries: mainEntries, full: 'storage_full' }
-        throw e
-      }
+      // a receive only reads the storage state (no grace period starts from a read)
+      if (o.stale) { if (!syncRoomNow(adding)) return { head: before, state, entries: mainEntries, full: 'storage_full' } } else assertSyncRoom(adding)
     }
     await repo.writeBlobs(blobs)
     const entries = [...want.values()].sort((a, b) => (a.path < b.path ? -1 : 1))
@@ -491,7 +513,7 @@ export class SyncService {
     }
     if (missing.size) throw new HttpError('conflict')
     // the plan's storage: the repo's new objects and the team files the send writes
-    assertSyncRoom(blobs.reduce((n, b) => n + b.length, 0) + sent.reduce((n, f) => n + f.bytes.length, 0))
+    assertSyncRoom(blobs.reduce((n, b) => n + b.length, 0) + sent.reduce((n, f) => n + f.bytes.length, 0) + media.reduce((n, m) => n + m.size, 0))
     await repo.writeBlobs(blobs)
     if (repo.bytes() > syncLimits.repoMax) {
       this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
@@ -589,6 +611,11 @@ function assertSyncRoom(bytes: number): void {
     return
   }
   if (!r.ok) assertStorageRoom(bytes)
+}
+
+/** Room for `bytes` more, read only (storageState: starts no grace period): the plan's guard, else the free-disk floor. */
+function syncRoomNow(bytes: number): boolean {
+  return !storageState().writesRefused && simpleRoom(bytes) !== false
 }
 
 /** lstat, 'gone' when nothing is there, null when it cannot be read. */

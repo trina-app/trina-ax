@@ -17,6 +17,7 @@ import { configureSyncGit } from '../../server/src/sync/git'
 import { syncHooks, syncOf, syncLimits } from '../../server/src/sync/service'
 import { readSendZip } from '../../server/src/sync/zip'
 import { configureStorageGuard } from '../../server/src/system/storage'
+import { __setRaceHook } from '../../server/src/policy/pinned'
 import { SYNC_REPO_MAX, SYNC_ROOTS_MAX } from '@mycel/shared/api'
 
 let h: Harness
@@ -91,7 +92,7 @@ beforeAll(async () => {
   syncId = (await link(alice, aliceChat)).body.syncId
 }, 60_000)
 afterAll(() => h.close())
-afterEach(() => { for (const k of Object.keys(syncHooks)) delete (syncHooks as Record<string, unknown>)[k]; configureStorageGuard(null); syncLimits.repoMax = SYNC_REPO_MAX; syncLimits.rootsMax = SYNC_ROOTS_MAX; clearLimits() })
+afterEach(() => { __setRaceHook(null); for (const k of Object.keys(syncHooks)) delete (syncHooks as Record<string, unknown>)[k]; configureStorageGuard(null); syncLimits.repoMax = SYNC_REPO_MAX; syncLimits.rootsMax = SYNC_ROOTS_MAX; clearLimits() })
 
 describe('P2-6: files the repo does not keep are checked against the computer\'s base', () => {
   test('zip entry: a teammate\'s newer media is kept, the computer\'s version next to it (stale base; no base at all)', async () => {
@@ -198,6 +199,17 @@ describe('P2-6: files the repo does not keep are checked against the computer\'s
     fs.rmSync(teamFile('pics'), { recursive: true, force: true })
   }, 60_000)
 
+  test('a new file is never placed over one a teammate made while it was staged: both kept', async () => {
+    const src = path.join(h.ctx.config.dataDir, 'staged.png')
+    fs.writeFileSync(src, png(2 * MB, 40))
+    __setRaceHook((op, dir, name) => { if (op === 'place' && name === 'late.png' && !fs.existsSync(path.join(dir, name))) fs.writeFileSync(path.join(dir, name), 'teammate\n') })
+    const r = await files().writeIfUnchanged(ids.alice, `${folder}/assets/late.png`, { file: src, sha256: sha(png(2 * MB, 40)) }, null)
+    __setRaceHook(null)
+    expect(r.conflict).toBe(true)
+    expect(fs.readFileSync(teamFile('assets/late.png'), 'utf8')).toBe('teammate\n')
+    expect(fs.readFileSync(path.join(files().root, r.path)).equals(png(2 * MB, 40))).toBe(true)
+  })
+
   test('frames folder: a small picture a teammate changed is kept both', async () => {
     for (let i = 0; i <= 200; i++) put(`frames/f${String(i).padStart(3, '0')}.png`, png(100, i % 250))
     await now()
@@ -238,7 +250,7 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
   test('link: limited per person and project, whatever the subfolder name', async () => {
     for (const d of ['s1', 's2']) files().save(ids.alice, `${folder}/${d}/x.txt`, 'x\n', null)
     const codes: number[] = []
-    for (let i = 0; i < 11; i++) codes.push((await link(bob, bobChat, [undefined, 's1', 's2'][i % 3])).status)
+    for (let i = 0; i < 11; i++) codes.push((await link(alice, aliceChat, [undefined, 's1', 's2'][i % 3])).status)
     expect(codes.slice(0, 10).every((c) => c === 200)).toBe(true)
     expect(codes[10]).toBe(429)
   })
@@ -249,29 +261,46 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
     expect(s.recent.size).toBeLessThanOrEqual(10_000)
   })
 
-  test('at most SYNC_ROOTS_MAX synced folders per project, trashed ones included; no subfolder inside or around another', async () => {
-    for (const d of ['n1', 'n2', 'outer/in']) files().save(ids.alice, `${folder}/${d}/x.txt`, 'x\n', null)
-    const rows = () => (h.ctx.db.query('SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ?').get(projectId) as { n: number }).n
-    // the project folder, only, s1, s2
-    expect(rows()).toBe(SYNC_ROOTS_MAX - 1)
-    expect((await link(bob, bobChat, 'n1')).status).toBe(200)
-    let r = await link(bob, bobChat, 'n2')
+  test('linked subfolders: at most SYNC_ROOTS_MAX live ones besides the project folder; writers only; trash, restore and purge cycles cannot pass or fill the cap; none nested', async () => {
+    for (const d of ['n1', 'n2', 'n3', 'c', 'outer/in']) files().save(ids.alice, `${folder}/${d}/x.txt`, 'x\n', null)
+    const idOf = (sub: string) => (h.ctx.db.query('SELECT id FROM sync_roots WHERE folder_id = (SELECT id FROM folders WHERE path = ?)').get(`${folder}/${sub}`) as { id: string }).id
+    // only, s1, s2 are linked: two more
+    expect((await link(alice, aliceChat, 'n1')).status).toBe(200)
+    expect((await link(alice, aliceChat, 'n2')).status).toBe(200)
+    let r = await link(alice, aliceChat, 'n3')
     expect(r.status).toBe(400)
     expect(r.body.error.params.reason).toBe('too_many_roots')
-    // a linked folder in the trash still counts (its restore brings it back): trash, link, restore cannot pass the cap
-    const { trashId } = files().remove(ids.alice, `${folder}/s1`)
-    expect((await link(bob, bobChat, 'n2')).body.error?.params?.reason).toBe('too_many_roots')
-    files().restoreTrash(ids.alice, trashId)
-    // one that is linked already: still linked
+    // the project folder's own root is always allowed, also for a reader; a reader links no subfolder
     expect((await link(bob, bobChat)).status).toBe(200)
-    expect((await link(bob, bobChat, 'n1')).status).toBe(200)
+    expect((await link(bob, bobChat, 'n3')).body.error.params.reason).toBe('read_only')
+    // one in the trash leaves room; after its restore the newest one past the cap is refused at use
+    const s1 = idOf('s1')
+    const { trashId } = files().remove(ids.alice, `${folder}/s1`)
+    const n3 = (await link(alice, aliceChat, 'n3')).body.syncId
+    expect(n3).toBeTruthy()
+    files().restoreTrash(ids.alice, trashId)
+    expect((await changes(alice, n3, aliceChat)).body?.error?.params?.reason).toBe('too_many_roots')
+    expect((await link(alice, aliceChat, 'n3')).body.error?.params?.reason).toBe('too_many_roots')
+    expect((await changes(alice, s1, aliceChat)).status).toBe(200)
+    // purged for good: the row, the repo and the cache go, so delete-and-recreate cycles never fill the cap
+    for (const sub of ['n3', 'n2']) files().purgeTrash(files().remove(ids.alice, `${folder}/${sub}`).trashId, ids.alice)
+    for (let i = 0; i < 3; i++) {
+      clearLimits()
+      files().save(ids.alice, `${folder}/c/x.txt`, `x${i}\n`, null)
+      const l = await link(alice, aliceChat, 'c')
+      expect({ i, status: l.status }).toEqual({ i, status: 200 })
+      files().purgeTrash(files().remove(ids.alice, `${folder}/c`).trashId, ids.alice)
+      // the next link drops it
+      await link(alice, aliceChat, 'n1')
+      expect(h.ctx.db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(l.body.syncId)).toBeNull()
+      expect(fs.existsSync(path.join(files().root, '.system', 'git', `${l.body.syncId}.git`))).toBe(false)
+    }
     // nested subfolders copy the same files again: refused both ways
     syncLimits.rootsMax = 100
     files().save(ids.alice, `${folder}/n1/inner/y.txt`, 'y\n', null)
-    r = await link(bob, bobChat, 'n1/inner')
-    expect(r.body.error?.params?.reason).toBe('nested_root')
-    expect((await link(bob, bobChat, 'outer/in')).status).toBe(200)
-    expect((await link(bob, bobChat, 'outer')).body.error?.params?.reason).toBe('nested_root')
+    expect((await link(alice, aliceChat, 'n1/inner')).body.error?.params?.reason).toBe('nested_root')
+    expect((await link(alice, aliceChat, 'outer/in')).status).toBe(200)
+    expect((await link(alice, aliceChat, 'outer')).body.error?.params?.reason).toBe('nested_root')
   })
 
   test('over the repo cap the team-side commit is not recorded: a receive answers main with full, a send is refused', async () => {
@@ -306,7 +335,7 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
       expect(await head(syncId)).toBe(before)
       const s = await send(alice, syncId, { chatId: aliceChat, base: before }, zipOf({ 'b.txt': 'b\n' }))
       expect({ enforce, status: s.status }).toEqual({ enforce, status: 507 })
-      const l = await link(bob, bobChat, 'fresh')
+      const l = await link(alice, aliceChat, 'fresh')
       expect({ enforce, status: l.status }).toEqual({ enforce, status: 507 })
     }
     configureStorageGuard(null)
