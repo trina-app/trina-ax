@@ -9,18 +9,19 @@
 // folded under a small disclosure.
 import { ExternalLink, GripVertical, Loader2, MoreHorizontal, Plug, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { DuplicateCredentialParams, LoginBusyParams, type Credential, type EngineId, type CredentialAssignment, type CredentialKind, type CredentialLogin, type CredentialLoginKind, type CredentialsResponse, type Group, type User } from '@mycel/shared/api'
+import { DuplicateCredentialParams, LoginBusyParams, type Credential, type Locale, type EngineId, type CredentialAssignment, type CredentialKind, type CredentialLogin, type CredentialLoginKind, type CredentialsResponse, type Group, type User } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { canSeal, sealSecret } from '../../lib/seal'
 import { dropIndex, moveItem, priorityPatches } from '../../lib/reorder'
-import { formatDateTime, formatNumber, formatUsd } from '../../lib/format'
+import { formatDate, formatDateTime, formatNumber, formatUsd } from '../../lib/format'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { isAdmin, isOwner, useMe, useMeStrict } from '../../store/session'
 import { isGuestMe } from '../../lib/guests'
+import { useAiAccess } from '../../store/aiAccess'
 import { credentialLogin } from '../../store/live'
 import { toast } from '../../store/ui'
 import { Badge, Button, CopyButton, Field, IconButton, Modal, SignInLinks, confirmDialog, inputCls, useAnnounce, useMediaQuery } from '../../components/ui'
-import { Card, Loadable, useAction, useActionOk, useLoad } from './common'
+import { Loadable, useAction, useActionOk, useLoad } from './common'
 import { CREDENTIAL_PROBLEMS } from './overview'
 import { LogoTile } from '../../components/integrations/ConnectorsView'
 import { useAdminGroups, useAdminRead, useAdminUsers } from '../../store/adminPeople'
@@ -352,6 +353,14 @@ function fixOf(c: Credential): 'reconnect' | 'replace' | null {
 /** One account: its mark, its name, its plan in short and one state; one short line when something needs doing. The
  * name opens the rest under it (who uses it, this month's use, when it was last used, the server's longer explanation).
  * Check again, move up / down and the rest are in the ⋯ menu. */
+/** "3 people used it in the last 30 days · Last used Dec 1", "Not used in the last 30 days · Last used Oct 2", or "Not
+ * used yet" (Credential.usedBy, lastUsedAt). */
+export function usageLine(c: Pick<Credential, 'usedBy' | 'lastUsedAt'>, t: ReturnType<typeof useT>, locale: Locale): string {
+  if (!c.lastUsedAt && !c.usedBy) return t('credentials.neverUsed')
+  const who = c.usedBy ? t('credentials.usedBy', { n: c.usedBy }) : t('credentials.notUsed30')
+  return c.lastUsedAt ? `${who} · ${t('credentials.lastUsed', { date: formatDate(c.lastUsedAt, locale) })}` : who
+}
+
 export function CredentialRow({ c, target, owner, checking, personal, ownDelete, gateway, pricesAsOf, onCheck, onEdit, onReplace, onRemove, onToggle, onUp, onDown, handle, shift = 0, moving = false }: {
   c: Credential; target: string; owner: boolean; checking: boolean; personal?: boolean
   /** a member's own row (Settings): a delete button instead of the owner's menu */
@@ -401,6 +410,8 @@ export function CredentialRow({ c, target, owner, checking, personal, ownDelete,
             {c.hint && <span className="shrink-0 text-xs text-faint">…{c.hint}</span>}
           </p>
           <p className="text-sm text-muted">{plan}</p>
+          {/* a team account: who it answers and when it last did, so a leftover one shows itself (QA 12-02 #78) */}
+          {c.scope === 'team' && c.usedBy !== undefined && <p className="text-xs text-faint" data-testid="credential-usage">{usageLine(c, t, locale)}</p>}
           {fix && (
             <p className="text-xs text-warn" data-testid="credential-fix">
               {owner && !personal
@@ -940,7 +951,10 @@ function EditCredential({ c, groups, users, onClose, onSaved }: { c: Credential;
 }
 
 /** Settings › AI providers: one's own accounts, by provider (Claude, Codex), each with Add account while the team allows
- * members their own (shown only then, or while one is still there). */
+ * members their own (shown only then, or while one is still there). Laid out as the other tabs are (QA 12-02 #77): the
+ * heading and its line above, no card around them. With no account of their own, one line says so once (not once per
+ * provider), and says that the team's account answers them meanwhile when it does (GET /api/me/ai-access usable; never
+ * for a guest, whom only their own account answers). */
 export function MyCredentials() {
   const t = useT()
   const actOk = useActionOk()
@@ -950,11 +964,18 @@ export function MyCredentials() {
   const [adding, setAdding] = useState<Family | null>(null)
   // a guest with their own sign-in: only their own account answers them, never the team's (lib/guests.ts)
   const guest = isGuestMe(useMe())
+  const ai = useAiAccess()
+  useEffect(() => { void useAiAccess.getState().load() }, [])
   return (
     <Loadable state={state}>
       {(d) => (
-        // a phone: Settings' bar says "AI providers", so the card has no frame and its title is for screen readers
-        <Card flat title={<span className="max-md:sr-only">{t('settings.providers')}</span>} desc={t(guest ? 'settings.credentials.descGuest' : 'settings.credentials.desc')}>
+        // a phone: Settings' bar says "AI providers", so the heading is for screen readers
+        <section className="mb-8" aria-labelledby="my-providers-title">
+          <h2 id="my-providers-title" className="mb-1 text-title-sm font-semibold max-md:sr-only">{t('settings.providers')}</h2>
+          <p className="mb-3 text-sm text-muted">{t(guest ? 'settings.credentials.descGuest' : 'settings.credentials.desc')}</p>
+          {!d.items.length && (
+            <p className="mb-4 text-sm text-faint" data-testid="my-providers-none">{t(!guest && ai.answered && ai.usable ? 'providers.noOwnTeamUsed' : 'providers.noAccounts')}</p>
+          )}
           <div className="space-y-5" data-testid="my-providers">
             {(['claude', 'codex'] as const).map((fam) => {
               const kinds = d.allowedKinds.filter((k) => FAMILY[fam].includes(k))
@@ -968,7 +989,7 @@ export function MyCredentials() {
                       <Button size="sm" onClick={() => setAdding(fam)} data-testid={`my-credential-add-${fam}`}><Plus size={14} aria-hidden /> {t('providers.addAccount')}</Button>
                     )}
                   </div>
-                  {!list.length && phone && d.allowed && kinds.length > 0 ? null : !list.length ? <p className="text-sm text-faint">{t('providers.noAccounts')}</p> : (
+                  {!list.length ? null : (
                     <ul className="divide-y divide-line rounded-xl border border-line" data-testid="my-credentials">
                       {list.map((c) => (
                         <CredentialRow key={c.id} c={c} target={t('credentials.target.personal', { name: c.owner?.name ?? '' })} owner={false} checking={false} personal ownDelete
@@ -990,7 +1011,7 @@ export function MyCredentials() {
             })}
           </div>
           {adding && <AddCredential personal allowedKinds={d.allowedKinds} family={adding} gateway={d.anthropicGateway} groups={[]} users={[]} onClose={() => setAdding(null)} onDone={() => { setAdding(null); void state.reload() }} />}
-        </Card>
+        </section>
       )}
     </Loadable>
   )

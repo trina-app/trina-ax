@@ -75,7 +75,9 @@ export function Rail({ showList }: { showList: boolean }) {
           const to = item === 'ai' && firstWaiting ? `/c/${firstWaiting.id}` : railTarget(item, current, last, meId)
           return (
             <li key={item}>
-              <Tooltip label={label[item]}>
+              {/* 트리나's "?" says what it means on hover (QA 12-02 #76: an amber "?" with no words); the other places' names
+                  are on screen already, so their tip stays away */}
+              <Tooltip label={item === 'ai' && marks.ai?.kind === 'ask' ? t('rail.aiWaiting', { ai: label.ai }) : label[item]}>
                 <Link
                   to={to}
                   state={railLinkState(item)}
@@ -136,7 +138,7 @@ function MarkWords({ mark, item }: { mark: RailMark; item: RailItem }) {
   const t = useT()
   if (!mark) return null
   const words =
-    mark.kind === 'ask' ? t('marker.card')
+    mark.kind === 'ask' ? (item === 'ai' ? t('rail.aiWaiting', { ai: aiName(t) }) : t('marker.card'))
     : mark.kind === 'dot' ? t('marker.new')
     : item === 'chats' ? t('rail.unreadRooms', { n: mark.n }) : item === 'projects' ? t('rail.unreadProjects', { n: mark.n }) : t('notifications.unread', { count: mark.n })
   return <span className="sr-only" data-testid={`rail-${item}-mark-words`}>, {words}</span>
