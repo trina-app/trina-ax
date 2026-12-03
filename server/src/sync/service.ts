@@ -38,6 +38,7 @@ import { Denied, ToolError } from '../policy/errors'
 import { componentC } from '../team-files/component'
 import { savableAsText, type TeamFiles } from '../team-files/service'
 import { hashFile } from '../team-files/place'
+import { uploadTypeProblem } from '../uploads/file-type'
 import { syncGit, type GitState } from './git'
 import { mediaKind, type MediaKind } from './media'
 import { frameFolders, inRepo, loadStateCache, readFolderState, readForRepo, saveStateCache, type FileInfo, type FolderState } from './state'
@@ -175,9 +176,10 @@ export class SyncService {
 
   // ---------------- link ----------------
   async link(userId: string, chatId: string, subfolder?: string): Promise<SyncLinked> {
-    this.needGit()
     const user = this.person(userId)
     const cp = this.chatProject(userId, chatId)
+    // after the chat: someone who cannot see it learns nothing of the server
+    this.needGit()
     this.limit(`link:${userId}:${cp.projectId}:${subfolder ?? ''}`, SYNC_RATE.linkPerMinute)
     let folder = cp.folder
     if (subfolder) {
@@ -305,8 +307,8 @@ export class SyncService {
   // ---------------- changes (receive) ----------------
   /** The changes since `since` (see SyncChangesList) and a reader for each file's bytes. */
   async changes(userId: string, syncId: string, chatId: string, since: string | null): Promise<{ list: SyncChangesList; read: (oid: string) => Promise<Buffer>; oids: Map<string, string> }> {
-    this.needGit()
     const { root, user } = this.rootFor(userId, syncId, chatId, 'read')
+    this.needGit()
     this.limit(`receive:${userId}:${syncId}`, SYNC_RATE.receivePerMinute)
     const repo = this.repo(syncId)
     const r = await this.locked(root, async () => {
@@ -341,11 +343,11 @@ export class SyncService {
 
   // ---------------- send ----------------
   async send(userId: string, syncId: string, metaIn: unknown, zip: Uint8Array): Promise<SyncSent> {
-    this.needGit()
     const parsed = SyncSendMeta.safeParse(metaIn)
     if (!parsed.success) throw new HttpError('validation', undefined, { fields: { 'body.meta': parsed.error.issues[0]?.message ?? 'invalid' } })
     const meta = parsed.data
     const { root } = this.rootFor(userId, syncId, meta.chatId, 'write')
+    this.needGit()
     this.limit(`send:${userId}:${syncId}`, SYNC_RATE.sendPerMinute)
     const turnId = this.turnOf(userId, meta.chatId, meta.turnId)
     let sent: SentFile[]
@@ -359,7 +361,16 @@ export class SyncService {
       if (v.kind !== 'ok') refuse('validation', 'bad_path', v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})`)
       if (isUnderAny(p, root.limited)) refuse('forbidden', 'bad_path', 'a folder with its own access')
     }
+    // the file type check of every upload (uploads/file-type.ts, CASA 5.2.1): a program or a disguised page is refused
+    for (const f of sent) {
+      const tp = uploadTypeProblem(f.path.slice(f.path.lastIndexOf('/') + 1), f.bytes.subarray(0, 4096))
+      if (tp) refuse('validation', 'bad_path', `a file type the team files do not keep (${tp})`)
+    }
     const media = await this.heldUploads(userId, root, meta.media)
+    for (const m of media) {
+      const tp = uploadTypeProblem(m.path.slice(m.path.lastIndexOf('/') + 1), readHead(m.file, 4096))
+      if (tp) { for (const x of media) fs.rmSync(x.file, { force: true }); refuse('validation', 'bad_path', `a file type the team files do not keep (${tp})`) }
+    }
     const repo = this.repo(syncId)
     try {
       return await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media))
@@ -510,9 +521,9 @@ function utf8(b: Uint8Array): string | null {
   if (b.includes(0)) return null
   try { return UTF8.decode(b) } catch { return null }
 }
-function readHead(file: string): Uint8Array {
+function readHead(file: string, n = 64): Uint8Array {
   const fd = fs.openSync(file, 'r')
-  try { const b = Buffer.alloc(64); const n = fs.readSync(fd, b, 0, 64, 0); return b.subarray(0, n) } finally { fs.closeSync(fd) }
+  try { const b = Buffer.alloc(n); const got = fs.readSync(fd, b, 0, n, 0); return b.subarray(0, got) } finally { fs.closeSync(fd) }
 }
 
 const services = new WeakMap<AppContext, SyncService>()

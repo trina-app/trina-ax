@@ -35,7 +35,7 @@ async function send(c: Client, syncId: string, meta: Record<string, unknown>, zi
   const res = await h.fetch(`/api/sync/${syncId}/send`, { method: 'POST', body: form, headers: { cookie: c.cookie!, 'x-mycel-csrf': '1' } })
   return { status: res.status, body: await res.json() as any }
 }
-async function changes(c: Client, syncId: string, chatId: string, since?: string) {
+async function changes(c: Client, syncId: string, chatId: string, since?: string): Promise<any> {
   const res = await c.raw('GET', `/api/sync/${syncId}/changes?chatId=${chatId}${since ? `&since=${since}` : ''}`)
   if (res.status !== 200) return { status: res.status, body: await res.json() as any }
   const zip = Buffer.from(await res.arrayBuffer())
@@ -217,6 +217,10 @@ describe('changes and send', () => {
       expect({ name, status: r.status, reason: r.body.error?.params?.reason }).toEqual({ name, status: 400, reason: 'bad_path' })
     }
     expect((await send(alice, syncId, { chatId: aliceChat, base }, zipOf({ 'finance/x.txt': 'x' }))).status).toBe(403)
+    // the upload type check: a Windows script, a native program, a page named as a picture
+    for (const [name, data] of [['tools/run.bat', 'echo x'], ['bin/tool', Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0])], ['logo.png', '<svg onload="x"/>']] as const) {
+      expect((await send(alice, syncId, { chatId: aliceChat, base }, zipOf({ [name]: data }))).body.error?.params?.reason).toBe('bad_path')
+    }
     expect((await send(alice, syncId, { chatId: aliceChat, base, deletes: ['../x'] })).status).toBe(400)
     const folds = await send(alice, syncId, { chatId: aliceChat, base }, zipOf({ 'Readme.md': 'a', 'README.md': 'b' }))
     expect(folds.body.error.params.reason).toBe('bad_path')
