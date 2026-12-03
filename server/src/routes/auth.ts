@@ -35,7 +35,7 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
+import { checkCode, closePendingSockets, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
 import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
@@ -180,6 +180,8 @@ export const authRoutes: RouteModule = {
       const keys = [session]
       if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
       if (daily && !totp) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net), mfaRecoveryUnknownDayKey(userId)]))
+      // a recovery code that would only be refused for a full line: refused before anything is held or written
+      if (daily && !totp && recoveryWouldWaitFull(userId, known)) fail('rate_limited', undefined, { retryAfter: 2 })
       // this sign-in's tries in all (no window): counted before the check, given back when the code is right
       const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
       if (!tried) {

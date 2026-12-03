@@ -66,7 +66,7 @@ import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
 import { clearMfaCounters, limitIp } from './rate-limit'
 import { HttpError } from '../http/errors'
-import { findRecoveryAsync, newRecoverySalt, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
+import { findRecoveryAsync, newRecoverySalt, recoveryLineFull, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -337,6 +337,13 @@ const RECOVERY_UNKNOWN_PER_PERSON = 2
 const recoveryBySession = new Set<string>()
 const recoveryByAddress = new Set<string>()
 const recoveryUnknownByUser = new Map<string, number>()
+
+/** A recovery check from this request would be refused at once without telling anything about the code (this person
+ * already has RECOVERY_UNKNOWN_PER_PERSON checks from unknown addresses in flight, or the line is full): routes/auth.ts
+ * asks first, before any limit is held or written, so these refusals cost nothing to make (sixth review of #1040). */
+export function recoveryWouldWaitFull(userId: string, known: boolean): boolean {
+  return !known && ((recoveryUnknownByUser.get(userId) ?? 0) >= RECOVERY_UNKNOWN_PER_PERSON || recoveryLineFull())
+}
 
 /**
  * A code at sign-in: the authenticator's, or one recovery code (spent). Which way, for the audit; null = wrong. A

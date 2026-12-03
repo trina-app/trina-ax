@@ -32,7 +32,9 @@
   - recovery checks (scrypt, off the event loop, two at a time server-wide): one at a time per sign-in and per
     (person, address); a second at once is refused and counted. From unknown addresses at most two per person are
     queued or running (more: refused at once, not counted). Waiting checks are served **one person at a time in turn**,
-    and a check from the person's known address goes first. So no account delays another by more than one check, and
+    and a check from the person's known address goes first (the line's memory bound applies only to checks from unknown
+    addresses, and a refusal for a full line is decided before anything is counted). So no account delays another by
+    more than one check, and
     guesses from elsewhere never take the person's place on their own address;
   - per person, a count of every wrong code that never refuses: at 20 a day the person and the owners are told
     (Activity, at most once an hour);
