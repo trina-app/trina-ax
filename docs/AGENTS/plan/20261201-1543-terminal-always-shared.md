@@ -396,7 +396,10 @@ PR 2 unit tests:
 - **`tests/unit/e-terminal-files.test.ts` (new):**
   - `in`: always asked, never overwrites, refuses dot-paths, `node_modules`, `.git`, symlinks and over-cap files;
   - `out`: inside the folder only.
-- **Engine parity:** the tool lists of the Codex and API engines.
+- **`tests/unit/b-terminal-off.test.ts` (new):** `terminalOff` for a guest's turn, a confidential chat, restricted,
+  template, Slack, scheduled and resumed turns and older apps; sub-agents never get the tools and their call is refused.
+- **Engine parity:** a Codex turn's tool list and enabled tools (`b-terminal-shared.test.ts`), and the tools an
+  API-engine turn sends to the model (`b-terminal-api-engine.test.ts`), from the desktop app and from the web.
 - **Bridge version:** `tests/unit/e-browser-tools.test.ts` and `tests/unit/windows-cadence.test.ts` follow
   `TERMINAL_BRIDGE_VERSION` 3.
 
@@ -419,7 +422,7 @@ before the batch.
 1. **PR 1:** (a)–(f). New decision file `docs/decisions/20261201-terminal-always-allow.md`, `changes/terminal-always.md`
    and `docs/ASKS.md`.
 2. **PR 2:** (g)–(j). Bump `TERMINAL_BRIDGE_VERSION` to 3. New decision file
-   `docs/decisions/20261201-terminal-shared-heavy-jobs.md`, `changes/terminal-shared.md`, and `docs/ASKS.md` (the
+   `docs/decisions/20261201-terminal-shared-heavy-jobs.md`, `changes/terminal-shared-chats.md`, and `docs/ASKS.md` (the
    notice; `desktop.terminal.files`). Add one line to `docs/CONNECTIONS.md` "Where the surfaces are": the terminal is
    desktop only and works in shared chats.
 3. Both PRs go in one batch to `dev`, as the batch rule says.
@@ -499,5 +502,7 @@ Only one needs the owner. Everything else is the normal thing, decided above.
   tokenizer (b.4), a path that cannot be resolved counts as outside, the removal queue dropped on a sign-out or a
   change of person, the person check before every other check, and behaviour tests for tabs per person, the person
   check and the pane-only Always (`tests/unit/e-terminal-tabs.test.ts`).
-- **PR 2, #919** (`feat/terminal-shared-chats`): (g)–(j) built, stacked on #918.
+- **PR 2, #919** (`feat/terminal-shared-chats`): (g)–(j) built, stacked on #918. Review fixes of 2026-12-02: the
+  Indonesian "Folder" word, `changes/terminal-shared-chats.md`, the `desktop.terminal.files` entry in `docs/ASKS.md`
+  (no Always, a kept exception), and tests for where the tools are off and for Codex.
 - Neither PR is merged yet.
