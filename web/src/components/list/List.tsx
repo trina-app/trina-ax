@@ -354,9 +354,6 @@ export function ListHeading({ id, children, className, as: Tag = 'h3', testId }:
   )
 }
 
-/** A group's ▸ (left of its name): folds and opens it. The same 24px slot as a section header's own ▸, so a header
- * with a link (파일's 팀 폴더) starts its words where the others do (QA TC-1082). A finger gets 44px: on a phone from
- * touch-hit, on a touch screen wider than a phone a 44px box that takes only the slot's 24px (its margins). */
 /** A row's second line in parts joined by " · " ("3 people · 6 days ago · 14 chats"). No part is cut while it fits a
  * line of its own: when they do not fit side by side, the next part goes to a second line whole, and a part that
  * starts a line draws no " · " (its dot sits in a gutter the line clips: QA 12-04 NEW-B-7, where the first part was cut
@@ -376,6 +373,9 @@ export function MetaParts({ parts, testId }: { parts: ReactNode[]; testId?: stri
   )
 }
 
+/** A group's ▸ (left of its name): folds and opens it. The same 24px slot as a section header's own ▸, so a header
+ * with a link (파일's 팀 폴더) starts its words where the others do (QA TC-1082). A finger gets 44px: on a phone from
+ * touch-hit, on a touch screen wider than a phone a 44px box that takes only the slot's 24px (its margins). */
 export function GroupChevron({ folded, controls, label, onClick, testId }: { folded: boolean; controls: string; label?: string; onClick: () => void; testId: string }) {
   return (
     // no-tooltip: a disclosure's ▸ (aria-expanded)

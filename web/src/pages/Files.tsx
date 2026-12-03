@@ -2133,7 +2133,7 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
                   meta={<>{formatSize(it.size, locale)} · {goes(it)}</>}
                   // each copy of my own file can go for good too, as a single one can
                   actions={ownPurge(it)
-                    ? withForGood(forGoodButton(() => void purge(it, p.name), p.name, 'trash-copy-purge'), it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')
+                    ? withForGood(forGoodButton(() => void purge(it, p.name), `${p.name} (${formatShortDateTime(it.deletedAt, locale)})`, 'trash-copy-purge'), it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')
                     : restoreButton(it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')}
                   li={{ className: 'pl-row-indent', 'data-testid': 'trash-copy', 'data-id': it.id }}
                 />

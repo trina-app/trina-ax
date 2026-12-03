@@ -32,9 +32,10 @@ try {
       if (open) document.documentElement.setAttribute('data-sales-open', '')
       else document.documentElement.removeAttribute('data-sales-open')
       try { localStorage.setItem('trina_sales', open ? 'open' : 'waitlist') } catch (e) {}
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', salesWords)
-      else salesWords()
     }
+    // the words back as soon as the page is read, whatever the console answers (the remembered answer above shows one)
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', salesWords)
+    else salesWords()
     fetch('https://account.trina.app/api/public/waitlist', { credentials: 'omit' })
       .then(function (r) { if (!r.ok) throw 0; return r.json() })
       .then(function (d) { salesOpen(!!d && d.waitlist === false) })

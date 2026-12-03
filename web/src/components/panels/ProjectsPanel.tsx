@@ -443,9 +443,6 @@ function ProjectChatItem({ chat, mention: m, selected, rowClass, tag, onMove, on
   )
 }
 
-/** 내 프로젝트: a project only I see: a personal one (in my own folder), or a team project nobody else sees by its rules
- * (just me, or me and the admins by their role: Project.alone); never one I only manage. Everything else is 팀
- * 프로젝트. A server without the count: by its folder. */
 /** A project row's second line: who sees it ("나만" for mine, "멤버 N명" as its page says for a team one), when its last
  * chat moved and how many chats, each a whole part (list/List.tsx MetaParts). In the list's width "3 people · 5 days
  * ago · 12 chats" lost its end (QA audit 12-02 #64), then its start with a stray dot in front (12-04 NEW-B-7); now a
@@ -456,5 +453,8 @@ export function projectRowMeta(t: ReturnType<typeof useT>, locale: Parameters<ty
   return { meta, metaKeep: a ? [formatRelative(a.lastActivityAt, locale), t('projectsPanel.chats', { n: a.count })] : t('projectsPanel.noChats') }
 }
 
+/** 내 프로젝트: a project only I see: a personal one (in my own folder), or a team project nobody else sees by its rules
+ * (just me, or me and the admins by their role: Project.alone); never one I only manage. Everything else is 팀
+ * 프로젝트. A server without the count: by its folder. */
 export const onlyMine = (p: Project) =>
   p.folderPath.startsWith('users/') || (p.member !== false && p.audience !== undefined && (p.audience <= 1 || !!p.alone))
