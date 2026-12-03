@@ -3985,7 +3985,6 @@ export const id: Record<MessageKey, string> = {
   "folderHistory.team": "Tim",
   "folderHistory.former": "Mantan anggota",
   "folderHistory.files": "{n} berkas",
-  "folderHistory.oneFile": "1 berkas",
   "folderHistory.merge": "Perubahan {names} digabungkan",
   "folderHistory.restore": "{name} mengembalikan folder ke {time}",
   "folderHistory.restart": "{name} memulai riwayat dari awal",

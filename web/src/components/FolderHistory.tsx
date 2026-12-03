@@ -16,7 +16,8 @@ import { formatDateTime, formatSize, intlTag } from '../lib/format'
 import { baseName } from '../lib/paths'
 import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
-import { Badge, Button, ErrorNote, Modal, Skeleton, confirmDialog } from './ui'
+import { destructive } from '../lib/destructive'
+import { Badge, Button, ErrorNote, Modal, Skeleton } from './ui'
 
 type T = ReturnType<typeof useT>
 
@@ -79,16 +80,20 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
       () => setOpened((o) => ({ ...o, [p.commit]: 'error' })),
     )
   }
+  // restore and start again go through lib/destructive.ts (one confirm call for the app): restore asks first and its
+  // toast offers Undo (a restore of the point it replaced); start again asks first and cannot be undone
   const restore = async (p: SyncPoint) => {
     const time = formatDateTime(p.at, locale)
-    if (!(await confirmDialog({ title: t('folderHistory.restoreTitle', { time }), body: t('folderHistory.restoreBody'), confirm: t('folderHistory.restoreConfirm') }))) return
+    const before = data?.points[0]?.commit ?? null
+    const to = (commit: string) => api.call(API.syncRestore, { params: { id: syncId }, body: { commit } })
+    const after = async () => { onRestored(); setOpened({}); await load() }
     setBusy(p.commit)
     try {
-      await api.call(API.syncRestore, { params: { id: syncId }, body: { commit: p.commit } })
-      toast({ level: 'success', text: t('folderHistory.restored', { time }) })
-      onRestored()
-      setOpened({})
-      await load()
+      await destructive({
+        confirm: { title: t('folderHistory.restoreTitle', { time }), body: t('folderHistory.restoreBody'), confirm: t('folderHistory.restoreConfirm') },
+        run: async () => { const r = await to(p.commit); await after(); return r },
+        done: () => ({ level: 'success', text: t('folderHistory.restored', { time }), ...(before ? { undo: async () => { await to(before); await after() } } : {}) }),
+      })
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally {
@@ -96,13 +101,13 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
     }
   }
   const restart = async () => {
-    if (!(await confirmDialog({ title: t('folderHistory.restartTitle'), body: t('folderHistory.restartBody'), confirm: t('folderHistory.restartConfirm'), danger: true }))) return
     setBusy('restart')
     try {
-      await api.call(API.syncRestart, { params: { id: syncId } })
-      toast({ level: 'success', text: t('folderHistory.restarted') })
-      setOpened({})
-      await load()
+      await destructive({
+        confirm: { title: t('folderHistory.restartTitle'), body: t('folderHistory.restartBody'), confirm: t('folderHistory.restartConfirm') },
+        run: async () => { const r = await api.call(API.syncRestart, { params: { id: syncId } }); setOpened({}); await load(); return r },
+        done: () => ({ level: 'success', text: t('folderHistory.restarted') }),
+      })
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
     } finally {
@@ -130,7 +135,7 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
                       <span className="min-w-0">
                         <span className="block" data-testid="folder-history-who">{pointText(p, locale, t)}</span>
                         <span className="block text-xs text-faint">
-                          {t(p.files === 1 ? 'folderHistory.oneFile' : 'folderHistory.files', { n: p.files })} · {formatDateTime(p.at, locale)}
+                          {t('folderHistory.files', { n: p.files })} · {formatDateTime(p.at, locale)}
                         </span>
                       </span>
                     </button>

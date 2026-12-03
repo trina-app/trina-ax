@@ -3985,7 +3985,6 @@ export const ko = {
   "folderHistory.team": "팀",
   "folderHistory.former": "이전 멤버",
   "folderHistory.files": "파일 {n}개",
-  "folderHistory.oneFile": "파일 1개",
   "folderHistory.merge": "{names}님의 변경을 합쳤어요",
   "folderHistory.restore": "{name}님이 폴더를 {time}(으)로 되돌렸어요",
   "folderHistory.restart": "{name}님이 기록을 새로 시작했어요",
