@@ -351,7 +351,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   }
   // folder sync conflicts that wait to be combined, as the chat place chat:sync/ (server/src/sync/place.ts): the main AI
   // only (a sub-agent's view has no syncPlace); the hook checks the chat and the folder access again at each call
-  if (!exec.templateRun) exec.files.syncPlace = syncPlaceFor(exec)
+  if (!exec.templateRun && exec.files) exec.files.syncPlace = syncPlaceFor(exec)
   // the comments under answers in this chat, read as this person while they see the chat (chat/answer-comments.ts):
   // a shared chat or one that still holds replies; never a scheduled run, Slack, a confidential, template or restricted
   // run, nor a sub-agent (PARENT_ONLY_TOOLS)
