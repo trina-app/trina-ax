@@ -7,7 +7,7 @@ import type { Locale } from './messages'
 import { connectFailureKey } from './pair-errors'
 import { appLinksOn, PANEL_COMMAND, shortcutText } from './platform'
 import { plainHost, probeTeam } from './pairing'
-import { guideOs, guideState, setupDownload } from './setup-guide'
+import { guideOs, guideState, helperCanSetUp, setupDownload } from './setup-guide'
 import type { LocalStatus } from './local'
 const app = document.getElementById('app')!
 /** the page in front's origin, only once it answered as a team (probeTeam): never just any site (the owner's 0.9.3
@@ -243,7 +243,7 @@ function localBlock(s: PopupStatus): Node[] {
     // only here, or this computer too (the uninstall, through the connector)
     out.push(el('p', { textContent: t('localStopAsk') }),
       el('button', { textContent: t('localStopHere'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localOff' })) } }),
-      el('button', { textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } }),
+      ...(helperCanSetUp(l.helperVersion) ? [el('button', { textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } })] : []),
       el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { stopAsking = false; render(s) } }))
   } else out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: () => { stopAsking = true; render(s) } }))
   if (l.helperVersion) out.push(el('p', { cls: 'note small', textContent: t('localHelperVersion', [l.helperVersion]) }))

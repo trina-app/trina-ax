@@ -1,5 +1,5 @@
 // The guide that replaces the Terminal command (docs/decisions/20261202-chrome-local-installer.md): which installer this
-// computer gets, the steps to show, and where the person is. Pure: tests/unit/chrome-ext-setup-guide.test.ts.
+// computer gets, the steps to show, and where the person is. Pure: tests/unit/chrome-local-setup.test.ts ("the guide page").
 import { localSetupFile, localSetupUrl, type SetupSystem } from '../../shared/src/chrome-local'
 import type { LocalStatus } from './local'
 
@@ -30,6 +30,16 @@ export function guideState(l: Pick<LocalStatus, 'state' | 'older' | 'clients' | 
   if (l.appsBusy || !l.appsSetUp) return 'apps'
   if (l.apps && !l.apps.some((a) => a.state === 'added')) return 'noApp'
   return 'almost'
+}
+
+/** The connector answers but this person's AI apps were never set up (a Linux package installed some other way, or a
+ * day later): the guide asks it to, once per helper answer (opening the guide is the person's go) */
+export const shouldSetUpApps = (l: Pick<LocalStatus, 'state' | 'appsSetUp' | 'appsBusy'>) => l.state === 'ready' && !l.appsSetUp && !l.appsBusy
+
+/** the helper knows local.setupApps and local.uninstall (0.11.0 and later; an older one drops them) */
+export const helperCanSetUp = (version: string | undefined) => {
+  const [a = 0, b = 0] = String(version ?? '').split('.').map(Number)
+  return a > 0 || b >= 11
 }
 
 /** the steps for this system (message keys) */

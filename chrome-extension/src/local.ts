@@ -8,6 +8,7 @@ import { CHROME_LOCAL_HOST, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LO
 import { ChromeServerFrame, type ChromeClientFrame } from '../../shared/src/api/chrome'
 import type { BrowserCall, BrowserResult } from '../../shared/src/api/browser'
 import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
+import { helperCanSetUp } from './setup-guide'
 import { allRuns, endRun, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { searchHistory } from './history'
@@ -157,7 +158,7 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
         void loadSettings().then((s) => { if (!s.on) void saveSettings({ ...s, on: true }) })
         // the installer could not reach this person's AI apps (a Linux package): set them up now, once, when this
         // profile's person started the setup
-        if (!st.appsSetUp && !st.appsBusy) void setupStartedAt().then((at) => { if (at && Date.now() - at < 24 * 3600_000) setupApps(false) })
+        if (!st.appsSetUp && !st.appsBusy) void setupStartedAt().then((at) => { if (at && Date.now() - at < SETUP_WATCH_MS) setupApps(false) })
         return
       case 'local.mismatch':
         return mismatch(f)
@@ -177,7 +178,7 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
         return
       case 'local.removed':
         st.removed = f.ok
-        if (f.ok) void turnOffLocal()
+        void turnOffLocal()
         return
     }
     return
@@ -405,12 +406,12 @@ export async function markSetupStarted(): Promise<void> {
 /** the alarm's turn: after a Download, look for the helper again until it answers (Chrome said "not found" before) */
 export async function watchSetup(): Promise<void> {
   const at = await setupStartedAt()
-  if (!at || Date.now() - at > SETUP_WATCH_MS || port) return
+  if (!at || Date.now() - at > SETUP_WATCH_MS || port || !(await loadSettings()).on) return
   if (st.state === 'missing' || st.state === 'off' || st.state === 'connecting') await checkLocal(2000)
 }
 /** add the MCP server to this person's AI apps (the helper does it; `force`: Set up again) */
 export function setupApps(force: boolean): void {
-  if (!port || st.state !== 'ready') return
+  if (!port || st.state !== 'ready' || !helperCanSetUp(st.helperVersion)) return
   st.appsBusy = true
   post({ type: 'local.setupApps', force })
   setTimeout(() => { st.appsBusy = false }, 120_000)
@@ -419,6 +420,7 @@ export function setupApps(force: boolean): void {
 export async function uninstallLocal(): Promise<void> {
   if (st.state !== 'ready') await checkLocal()
   st.removed = null
+  if (!helperCanSetUp(st.helperVersion)) { st.removed = false; return }
   post({ type: 'local.uninstall' })
 }
 
@@ -436,6 +438,8 @@ export async function checkLocal(waitMs = 4000): Promise<LocalStatus> {
 
 /** "Stop using with Claude Code": off in this profile; its allowed sites are forgotten and its tasks' windows close */
 export async function turnOffLocal(): Promise<void> {
+  // the setup is over: nothing looks for the helper again by itself (the alarm, an open guide page)
+  await chrome.storage.local.remove(SETUP_KEY).catch(() => {})
   const s = await loadSettings()
   await saveSettings({ ...EMPTY, skip: s.skip })
   stopPort()

@@ -249,11 +249,35 @@ jobs:
           path: chrome-extension/local/dist/trina-chrome-windows-x64.exe
           retention-days: 7
 
+  # A run again of a tag whose release has the signed installers already: they are never signed again (each Windows
+  # signing counts toward the one a day, and a release's files never change)
+  release-assets:
+    name: signed installers already released?
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      dmg: ${{ steps.have.outputs.dmg }}
+      exe: ${{ steps.have.outputs.exe }}
+    steps:
+      - id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          if printf '%s\n' "$have" | grep -q -- "-Chrome-Setup-$VERSION\.dmg$"; then echo dmg=true >> "$GITHUB_OUTPUT"; else echo dmg=false >> "$GITHUB_OUTPUT"; fi
+          if printf '%s\n' "$have" | grep -q -- "-Chrome-Setup-$VERSION\.exe$"; then echo exe=true >> "$GITHUB_OUTPUT"; else echo exe=false >> "$GITHUB_OUTPUT"; fi
+
   # The Mac app signed with the Developer ID (hardened runtime; the helpers with exactly two entitlements), put in a dmg,
   # notarized and stapled. Environment chrome-sign-mac (chrome-v* tags) holds the five Apple secrets. No checkout.
   sign-mac:
     name: sign the Mac installer
-    needs: [build, local-program]
+    needs: [build, local-program, release-assets]
+    if: needs.release-assets.outputs.dmg != 'true'
     runs-on: macos-14
     timeout-minutes: 90
     environment: chrome-sign-mac
@@ -344,7 +368,8 @@ jobs:
   # release: it counts toward the one Windows-signed release a day (docs/RELEASE-CI.md 11).
   sign-windows:
     name: sign the Windows installer
-    needs: [build, local-windows]
+    needs: [build, local-windows, release-assets]
+    if: needs.release-assets.outputs.exe != 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     environment: chrome-sign-windows
@@ -405,7 +430,9 @@ jobs:
 
   github-release:
     name: GitHub release
-    needs: [build, local-program, local-linux, sign-mac, sign-windows]
+    needs: [build, local-program, local-linux, release-assets, sign-mac, sign-windows]
+    # a signing job skipped on a run again (its file is in the release already) is fine; a failed one stops it
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -424,10 +451,12 @@ jobs:
           name: chrome-local-linux
           path: out/local
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.release-assets.outputs.dmg != 'true'
         with:
           name: chrome-local-mac-signed
           path: out/local
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.release-assets.outputs.exe != 'true'
         with:
           name: chrome-local-windows-signed
           path: out/local
@@ -447,7 +476,8 @@ jobs:
             # its file times). Delete the release by hand first to replace it.
             echo "the release $TAG exists: its zip stays as it is"
             # the setup files only when they are missing (an older release made before them); never replaced: the
-            # setup command and the popup of this version point at these very bytes
+            # setup command and the popup of this version point at these very bytes. SHA256SUMS keeps the first run's
+            # list (each file's sum is in the release's asset digest too)
             have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
             for f in "${files[@]}"; do
               printf '%s\n' "$have" | grep -qx "$f" || gh release upload "$TAG" "out/local/$f" --repo "$GITHUB_REPOSITORY"

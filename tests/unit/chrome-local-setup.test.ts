@@ -9,7 +9,7 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { printDialogs, resultText, runSetup, takeLock, type SetupDeps } from '../../chrome-extension/local/src/setup'
 import { SETUP_LOCALES, SETUP_TEXT, setupLocale } from '../../chrome-extension/local/src/setup-text'
 import { pathsFor } from '../../chrome-extension/local/src/paths'
-import { appList, guideOs, guideState, setupDownload } from '../../chrome-extension/src/setup-guide'
+import { appList, guideOs, guideState, helperCanSetUp, setupDownload, shouldSetUpApps } from '../../chrome-extension/src/setup-guide'
 
 describe('setup texts', () => {
   test('every language has every text; the system locale picks one', () => {
@@ -93,6 +93,16 @@ describe('the guide page', () => {
     expect(setupDownload('0.11.0', 'linux', 'arm64')!.file).toBe('trina-chrome_0.11.0_arm64.deb')
     expect(setupDownload('0.11.0', 'linux', 'x86-64', true)!.file).toBe('trina-chrome-0.11.0-1.x86_64.rpm')
     expect(setupDownload('0.11.0', 'other', undefined)).toBeNull()
+  })
+  test('a connector whose person was never set up: the guide asks it once; an older connector is not asked', () => {
+    expect(shouldSetUpApps({ state: 'ready', appsSetUp: false, appsBusy: false })).toBe(true)
+    expect(shouldSetUpApps({ state: 'ready', appsSetUp: false, appsBusy: true })).toBe(false)
+    expect(shouldSetUpApps({ state: 'missing', appsSetUp: false, appsBusy: false })).toBe(false)
+    expect(shouldSetUpApps({ state: 'ready', appsSetUp: true, appsBusy: false })).toBe(false)
+    expect(helperCanSetUp('0.11.0')).toBe(true)
+    expect(helperCanSetUp('1.0.0')).toBe(true)
+    expect(helperCanSetUp('0.10.7')).toBe(false)
+    expect(helperCanSetUp(undefined)).toBe(false)
   })
   test('the apps set up, as a list', () => {
     const words = { claudeApp: 'the Claude app', and: ' and ' }

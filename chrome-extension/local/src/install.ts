@@ -42,7 +42,7 @@ export const systemProgram = (name: 'reg.exe' | 'cmd.exe', env: NodeJS.ProcessEn
 
 /** what an npm `.cmd` shim may be given: plain path characters only. cmd.exe reads `% ! ^ & | < > ( ) "` even with
  * /d /s; anything else is refused and the line to type is shown instead. */
-export const CMD_SAFE = /^[A-Za-z0-9 _.:\\/-]+$/
+export const CMD_SAFE = /^[\p{L}\p{N} _.:\\/-]+$/u
 export const cmdSafe = (args: string[]) => args.every((a) => a.length > 0 && CMD_SAFE.test(a))
 
 /** The command line cmd.exe gets for a `.cmd` shim (null: an argument it could misread) */
@@ -523,7 +523,7 @@ function removeOwnFolder(d: InstallDeps, sys: Sys) {
   const ours = p.isAbsolute(base) && (sys === 'win32' ? p.basename(base).toLowerCase() === 'trina-chrome' : p.basename(base) === '.trina-chrome')
   if (!ours || !fs.existsSync(base) || fs.lstatSync(base).isSymbolicLink()) return
   // never from inside the folder being removed
-  try { process.chdir(os.tmpdir()) } catch { /* stays */ }
+  leaveFolder(base)
   if (sys === 'win32') {
     const tmp = d.env.env.TEMP && p.isAbsolute(d.env.env.TEMP) ? d.env.env.TEMP : os.tmpdir()
     try {
@@ -545,12 +545,19 @@ function removeOwnFolder(d: InstallDeps, sys: Sys) {
   }
 }
 
-/** A helper or session ending on Windows after an uninstall: its own moved-aside file and what is left of the folder go */
+/** step out of a folder about to be removed (only when the working folder is in it) */
+function leaveFolder(base: string) {
+  const rel = path.relative(base, process.cwd())
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) try { process.chdir(os.tmpdir()) } catch { /* stays */ }
+}
+
+/** A helper ending on Windows after an uninstall: what is left of the folder goes (its own moved-aside file is deleted
+ * by the cmd.exe the uninstall started) */
 export function cleanUpAfterUninstall(p: Paths): void {
   if (process.platform !== 'win32') return
-  if (path.win32.basename(process.execPath).startsWith(REMOVED_PREFIX)) deleteAfterExit(process.execPath)
   if (fs.existsSync(p.program) || path.win32.basename(p.base).toLowerCase() !== 'trina-chrome') return
-  try { process.chdir(os.tmpdir()); fs.rmSync(p.base, { recursive: true, force: true }) } catch { removeFolderLater(p.base) }
+  leaveFolder(p.base)
+  try { fs.rmSync(p.base, { recursive: true, force: true }) } catch { removeFolderLater(p.base) }
 }
 
 export function status(d: InstallDeps): void {

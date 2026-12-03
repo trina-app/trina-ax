@@ -7,7 +7,7 @@
 import { localSetupCommand } from '../../shared/src/chrome-local'
 import { t, uiLanguage, useLocale } from './i18n'
 import type { LocalStatus } from './local'
-import { appList, CLAUDE_DOWNLOAD_URL, GUIDE_STEPS, guideOs, guideState, IT_HELP_URL, setupDownload, type GuideOs } from './setup-guide'
+import { appList, CLAUDE_DOWNLOAD_URL, GUIDE_STEPS, guideOs, guideState, IT_HELP_URL, setupDownload, shouldSetUpApps, type GuideOs } from './setup-guide'
 import { loadLink, rememberedLocale } from './state'
 
 const app = document.getElementById('app')!
@@ -115,10 +115,12 @@ let timer: ReturnType<typeof setTimeout> | undefined
 async function tick(now = false) {
   clearTimeout(timer)
   let l = await send<LocalStatus>({ type: 'localStatus' })
-  if (l && (l.state === 'missing' || l.state === 'off' || now)) {
+  // look for the helper only while a setup is going on here (Download pressed, not stopped since), or when asked
+  if (l && (((l.state === 'missing' || l.state === 'off') && l.setupAt > 0) || now)) {
     const s = await send<{ local: LocalStatus }>({ type: 'localCheck' })
     if (s?.local) l = s.local
   }
+  if (l && shouldSetUpApps(l)) { await send({ type: 'localSetupApps', force: false }); l = { ...l, appsBusy: true } }
   render(l)
   waitedMs += POLL_MS
   timer = setTimeout(() => void tick(), POLL_MS)

@@ -60,6 +60,8 @@ describe('Windows folders', () => {
     for (const bad of ['C:\\Users\\a&b\\x.exe', 'C:\\Users\\50%\\x', 'C:\\Users\\hi!\\x', 'C:\\Users\\(x)\\x', 'a^b', 'a|b', 'a<b', 'a"b', 'line\nbreak', '']) expect(cmdSafe([bad])).toBe(false)
     expect(cmdLine('C:\\npm\\claude.cmd', ['mcp', 'add', 'C:\\Program Files\\x.exe'])).toBe('"C:\\npm\\claude.cmd mcp add "C:\\Program Files\\x.exe""')
     expect(cmdLine('C:\\npm\\claude.cmd', ['C:\\Users\\a&b\\x.exe'])).toBeNull()
+    // a Korean (or any) account name is plain letters to cmd.exe
+    expect(cmdSafe(['C:\\Users\\홍길동\\AppData\\Roaming\\npm\\codex.cmd', 'C:\\Users\\Zoë\\x.exe'])).toBe(true)
   })
   test('the Claude app: %APPDATA%, and nothing on Linux', () => {
     expect(claudeDesktopConfigs('C:\\Users\\kim', 'win32', { APPDATA: 'C:\\Users\\kim\\AppData\\Roaming', LOCALAPPDATA: 'C:\\nowhere' })).toEqual(['C:\\Users\\kim\\AppData\\Roaming\\Claude\\claude_desktop_config.json'])
@@ -125,6 +127,8 @@ describe('Windows setup (a fake registry, throwaway folders)', () => {
     expect(reg.get(UNINSTALL_KEY, 'DisplayName')).toBeNull()
     expect(fs.existsSync(paths.base)).toBe(false)
     expect(calls).toContainEqual(['claude.cmd', 'mcp', 'remove', '--scope', 'user', 'trina-chrome'])
+    // the test runner's working folder was not in it: left as it was
+    expect(process.cwd()).not.toBe(fs.realpathSync(os.tmpdir()))
   })
   test('a newer installer over a running program: the old one is renamed .old, then cleaned up', () => {
     fs.mkdirSync(paths.bin, { recursive: true })
