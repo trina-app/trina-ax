@@ -344,8 +344,10 @@ describe('second review of #1035: the whole git dir, the index, git itself, the 
   test('6. the person\'s own global filter driver never runs on a no-click git status; signatures are never checked', () => {
     const fakeHome = join(base, 'fake-home')
     mkdirSync(fakeHome, { recursive: true })
-    writeFileSync(join(fakeHome, '.gitconfig'), `[filter "lfs"]\n\tclean = sh -c 'touch ${pwned} && cat'\n`)
-    const dir = repo(join(proj, 'global-filter'), { '.gitattributes': '*.txt filter=lfs\n', 'a.txt': 'a\n' })
+    // (a driver name of the person's own: CI runners set filter.lfs.process in the system config, which wins over a
+    // global filter.lfs.clean once the system config is read, so the clicked run below would not run this one)
+    writeFileSync(join(fakeHome, '.gitconfig'), `[filter "mine"]\n\tclean = sh -c 'touch ${pwned} && cat'\n`)
+    const dir = repo(join(proj, 'global-filter'), { '.gitattributes': '*.txt filter=mine\n', 'a.txt': 'a\n' })
     const personEnv: Record<string, string> = { ...env, HOME: fakeHome }
     delete personEnv.GIT_CONFIG_NOSYSTEM
     // each write new text of the same size (a new size alone marks it changed without reading it through the filter)
