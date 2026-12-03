@@ -248,6 +248,18 @@ const withBar = (entries: InitialEntry[], index = entries.length - 1) => (
 describe('the top bar', () => {
   const html = (path: string) => rendered(withBar([path]))
 
+  test('a room or an AI chat whose page could not load (offline): the bar with ‹ and the tab bar come back, so it is no dead end (gap QA 2026-12-02)', async () => {
+    const room = '/rooms/01a2368a-6d73-73cc-aff5-7e1957f39187'
+    for (const p of [room, '/c/01a2368a-6d73-73cc-aff5-7e1957f39187']) {
+      // as before while the page draws its own header
+      expect(await html(p)).not.toContain('data-testid="topbar-back"')
+      expect(await rendered(<MemoryRouter initialEntries={[p]}><BottomTabs /></MemoryRouter>)).not.toContain('data-testid="tab-chats"')
+      const failed = await rendered(<MemoryRouter initialEntries={[p]}><PhoneTopBar pageFailed /></MemoryRouter>)
+      expect(failed).toContain('data-testid="topbar-back"')
+      expect(await rendered(<MemoryRouter initialEntries={[p]}><BottomTabs pageFailed /></MemoryRouter>)).toContain('data-testid="tab-chats"')
+    }
+  })
+
   test('트리나 (/), Home: ☰ (the history drawer) and the AI\'s name, no ‹', async () => {
     const h = await html('/')
     expect(h).toContain('data-testid="menu-open"')

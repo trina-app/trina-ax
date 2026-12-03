@@ -2294,6 +2294,13 @@ export class TeamFiles {
     // members-only zone has no rule for its name yet): the person may restore it (trashVisible, or `manager`: the owner
     // or an admin restoring a project they manage, routes/chats.ts restoreProject), the system puts it back
     const projectFolder = !!t && t.kind === 'folder' && home !== null && segsOf(home).length === 2 && inProjectZone(segsOf(home))
+    // already put back (a second press, the Files screen, another window): said as such, so an Undo counts it as back
+    // and a purged item (the trash emptied: no row) as gone (gap QA 2026-12-02: Undo said "Undone" for a purged one).
+    // Only to whoever deleted it or may read where it was: anyone else gets the same 404 as for no item at all.
+    if (!t) {
+      const was = this.ctx.db.query('SELECT original_path, deleted_by FROM trash_items WHERE id = ? AND restored_at IS NOT NULL').get(id) as { original_path: string; deleted_by: string | null } | null
+      if (was && (was.deleted_by === person.id || atLeast(rules.access(person, segsOf(was.original_path)), 'read'))) fileError('conflict', 'restoreAlready', undefined, { reason: 'already_restored' })
+    }
     if (!t || !(o.manager && projectFolder ? isStaff(person) : this.trashVisible(person, rules, t))) throw new HttpError('not_found')
     const user = projectFolder ? SYSTEM_PRINCIPAL : person
     const isDir = t.kind === 'folder'

@@ -586,7 +586,7 @@ export default function Members() {
                   <li key={i.id} className="flex flex-wrap items-center gap-2 py-2.5">
                     <Badge>{t(`role.${i.role}`)}</Badge>
                     <span className="min-w-0 flex-1 text-xs text-muted" data-testid={i.leadFor ? 'invite-lead' : undefined}>
-                      {i.leadFor ? t('handover.inviteRow', { leadFor: i.leadFor }) : i.guestPlace ? [inviteGuestName(i), guestWhere(i.guestPlace)].filter(Boolean).join(' · ') : joinsText(t, i.groupIds, groups.data ?? [])} · {t('members.expires', { date: formatDateTime(i.expiresAt, locale, me.server.timeZone) })}
+                      {i.leadFor ? t('handover.inviteRow', { leadFor: i.leadFor }) : i.guestPlace ? [inviteGuestName(i), guestWhere(i.guestPlace)].filter(Boolean).join(' · ') : joinsText(t, i.groupIds, groups.data ?? [])} · {t('members.expires', { date: formatDateTime(i.expiresAt, locale) })}
                     </span>
                     {/* a lead link is the owner's to revoke (the server refuses anyone else) */}
                     {(!i.leadFor || isOwner(me)) && (

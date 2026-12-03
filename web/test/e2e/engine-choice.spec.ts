@@ -67,9 +67,18 @@ test('one engine with two models: the picker lists the models only, and a pick i
   await expect(page.getByTestId('engine-picker')).toBeVisible()
   await page.getByTestId('engine-picker').click()
   const list = page.getByRole('listbox', { name: 'AI 고르기' })
-  // the models of Claude only: no engine row ("기본 모델"), no ChatGPT
+  // "기본 모델" (ticked, nothing picked yet) and the models of Claude: no engine row, no ChatGPT
   // (each Claude model with its one-line hint; the depth row under them is not a model)
-  await expect(list.locator('[role="option"]:not([data-testid^="effort-"])')).toHaveText([/^Sonnet/, /^Opus/])
+  await expect(list.locator('[role="option"]:not([data-testid^="effort-"])')).toHaveText([/^기본 모델/, /^Sonnet/, /^Opus/])
+  await expect(list.getByTestId('engine-default-model')).toHaveAttribute('aria-selected', 'true')
+  await list.getByRole('option', { name: 'Opus' }).click()
+  await expect(page.getByTestId('engine-picker')).toContainText('Claude · Opus')
+  // "기본 모델" takes the pick back (gap QA 2026-12-02: nothing went back), then Opus again for the send below
+  await page.getByTestId('engine-picker').click()
+  await expect(list.getByTestId('engine-default-model')).toHaveAttribute('aria-selected', 'false')
+  await list.getByTestId('engine-default-model').click()
+  await expect(page.getByTestId('engine-picker')).not.toContainText('Opus')
+  await page.getByTestId('engine-picker').click()
   await list.getByRole('option', { name: 'Opus' }).click()
   await expect(page.getByTestId('engine-picker')).toContainText('Claude · Opus')
   await ask(page, 'hello')

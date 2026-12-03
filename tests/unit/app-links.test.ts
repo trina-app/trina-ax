@@ -6,6 +6,7 @@ import path from 'node:path'
 import { PRODUCT } from '@mycel/shared'
 import { APP_LINKS, appleAppSiteAssociation, assetLinks } from '../../shared/src/app-links'
 import { harness, type Harness } from './a-lib'
+import appConfig from '../../mobile/app.config'
 
 setDefaultTimeout(30_000)
 const ROOT = path.join(import.meta.dir, '../..')
@@ -17,10 +18,23 @@ describe('the app ids come from the branding', () => {
     expect(APP_LINKS.androidPackage).toBe(branding.bundleId)
     expect(String(PRODUCT.linkScheme)).toBe(branding.scheme)
   })
-  test('the iOS file opens the app for invite links and the team link only', () => {
+  test('the iOS file opens the app for invite links, the team link and the team\'s pages people send (one list with Android\'s filters)', () => {
     const f = appleAppSiteAssociation()
     expect(f.applinks.details).toHaveLength(1)
-    expect(f.applinks.details[0]!.components.map((c) => [c['/'], (c as { '#'?: string })['#'] ?? null])).toEqual([['/invite/*', null], ['/join', 't=*']])
+    expect(f.applinks.details[0]!.components.map((c) => [c['/'], (c as { '#'?: string })['#'] ?? null])).toEqual([['/invite/*', null], ['/join', 't=*'],
+      ['/c/*', null], ['/rooms/*', null], ['/f/*', null], ['/projects/*', null], ['/files', null], ['/files/view', null]])
+  })
+  test('the Android intent filters are the same list (mobile/app.config.ts from team-link.ts APP_PAGE_LINKS)', () => {
+    const was = process.env.MYCEL_MOBILE_EDITION
+    process.env.MYCEL_MOBILE_EDITION = 'trina'
+    let c: ReturnType<typeof appConfig>
+    try { c = appConfig({ config: {}, projectRoot: path.join(ROOT, 'mobile') } as never) } finally { if (was === undefined) delete process.env.MYCEL_MOBILE_EDITION; else process.env.MYCEL_MOBILE_EDITION = was }
+    const filters = (c.android as { intentFilters?: { data: { host: string; path?: string; pathPrefix?: string }[] }[] } | undefined)?.intentFilters ?? []
+    expect(filters).toHaveLength(1)
+    const paths = filters[0]!.data.map((d) => d.pathPrefix ? `${d.pathPrefix}*` : d.path)
+    // the same paths as the iOS file serves, in the same order
+    expect(paths).toEqual(appleAppSiteAssociation().applinks.details[0]!.components.map((x) => x['/']))
+    expect(new Set(filters[0]!.data.map((d) => d.host)).size).toBe(1)
   })
   test('the Android file needs a valid certificate fingerprint; a malformed one is never served', () => {
     expect(assetLinks({ ...APP_LINKS, androidCertSha256: [] })).toBeNull()

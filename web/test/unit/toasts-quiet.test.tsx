@@ -68,6 +68,22 @@ describe('the same notice twice is one notice', () => {
     expect(undone).toBe('ab')
   })
 
+  test('a toast of a group takes the place of the one of its group on screen; other toasts stay', () => {
+    let opened = ''
+    const other = toast({ level: 'success', text: 'Saved' })
+    const a = toast({ level: 'info', text: 'Chat A', group: 'ai-chat', action: { label: 'Open', primary: true, run: () => { opened = 'a' } } })
+    const b = toast({ level: 'info', text: 'Chat B', detail: 'Waiting for you', group: 'ai-chat', action: { label: 'Open', primary: true, run: () => { opened = 'b' } } })
+    // in its place, under its id
+    expect(b).toBe(a)
+    const list = useUi.getState().toasts
+    expect(list.map((x) => x.text)).toEqual(['Saved', 'Chat B'])
+    expect(list[1]!.count).toBeUndefined()
+    list[1]!.action!.run()
+    expect(opened).toBe('b')
+    useUi.getState().dismiss(other)
+    useUi.getState().dismiss(b)
+  })
+
   test('a repeat starts its time on screen again', async () => {
     const id = toast({ level: 'info', text: 'Saved', ms: 60 })
     await new Promise((r) => setTimeout(r, 40))
