@@ -265,9 +265,16 @@ describe("Claude Code's read-only set (inside the folder)", () => {
     for (const c of ['ls > out/x.txt', 'cat package.json >> out/x', 'echo x > package.json', 'git branch -D main', 'git log --output=out/x', 'which -i node'])
       expect(d(c).kind, c).toBe('ask')
   })
-  test('cd then git in another folder asks (its hooks would run)', () => {
-    expect(d('cd src && git status').kind).toBe('ask')
+  test('cd then git: a subfolder of the folder\'s repository stays a read; a repository on the way or out of the folder asks', () => {
+    // (third review of #1035: `cd src && git status` reads the folder's own repository, checked there)
+    expect(d('cd src && git status').kind).toBe('allow')
     expect(d('cd . && git status').kind).toBe('allow')
+    mkdirSync(join(site, 'src', 'inner'), { recursive: true })
+    writeFileSync(join(site, 'src', '.git'), 'gitdir: ../../elsewhere\n')
+    expect(d('cd src && git status').kind).toBe('ask')
+    expect(d('cd src/inner && git status').kind).toBe('ask')
+    rmSync(join(site, 'src', '.git'))
+    expect(d('cd link && git status').kind).toBe('ask')
   })
   test('git reads ask where the repository runs programs (textconv, filters)', () => {
     const repo = gitRepo(join(base, 'repo'))

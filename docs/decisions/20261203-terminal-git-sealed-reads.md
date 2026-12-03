@@ -33,8 +33,30 @@
     = /dev/null or NUL), none of the person's GIT_* variables and only absolute PATH entries: so a driver named in
     `.gitattributes` (even the person's own git-lfs) is not defined and nothing runs. `--show-signature` and `%G`
     format placeholders are never zero-click.
-  - A run in a subfolder of the repository, or in a linked worktree whose main repository is outside the folder,
-    is asked (the check sees only the run's folder).
+  - A linked worktree whose main repository is outside the folder is asked (the check sees only the run's folder).
+    `cd sub && git status` stays a read when `sub` is inside the folder and no repository sits on the way.
+  - Third review of #1035: **the AI's tab never runs the person's interactive prompt.** A git-aware prompt
+    (oh-my-zsh, powerlevel10k, `__git_ps1`, direnv or nvm hooks) ran `git status` in the folder before every line,
+    so a zero-click `ls` started the repository's filter. Claude Code, the floor, never runs a prompt either. zsh
+    starts with a ZDOTDIR of ours whose files source the person's own (following a ZDOTDIR their .zshenv sets) and
+    then drop every hook (precmd, preexec, chpwd, periodic, zle hook widgets, prompt_subst) and set a plain prompt;
+    bash starts with an rcfile that reads what a login bash reads and then unsets PROMPT_COMMAND and the DEBUG trap
+    and sets a plain PS1 (desktop/src/common/terminal-ai-shell.ts). The shell starts in an empty folder of ours, so
+    anything the startup files run runs there; a per-tab script then `cd`s into the folder and, for a no-click run,
+    removes the GIT_* variables the startup files set, puts the sealed config back and keeps only absolute PATH
+    entries outside the folder. Any other login shell (dash, ksh, fish, ...) gets no zero-click run at all.
+  - Files whose content names other files: the multi-pack-index (PNAM) and the commit-graph chain are not read in
+    sealed runs (`core.multiPackIndex=false`, `core.commitGraph=false`), and reftable (`tables.list`) is refused
+    (`extensions.refStorage` is off the allowlist). The other git-dir files that hold names were audited:
+    `worktrees/*/gitdir` is read only by `git worktree`; `modules/` asks; `objects/info/packs` is for dumb http;
+    `HEAD` and refs are validated ref names; `commondir`, `.git` and alternates are checked above.
+  - `git branch --sort`/`--format` (ref-filter atoms such as `%(signature)` run gpg or gpgsm) and any word with
+    `signature` or `%G` are never zero-click. `diff.external=` is no longer set (it broke every git diff).
+- **Known limits:** the check and the run are separate moments (a file swapped between them is not seen; the run
+  is sealed by config either way); the walk of the git dir is synchronous on the app's main process (a few
+  milliseconds for a packed repository, up to the 100,000-entry bound otherwise); the check runs git from an
+  absolute PATH entry outside the folder while the run's shell finds git on its own PATH (absolute entries outside
+  the folder only), which may be another git installation.
   - The run itself is sealed too (`gitSeal`, through GIT_CONFIG_* in the AI tab of a no-click run only): no hooks,
     no signature check, `diff.ignoreSubmodules=all`, `status.submoduleSummary=false`, `submodule.recurse=false`,
     `protocol.allow=never`, no credential helper. Clicked and Always-allowed runs keep the person's own git.

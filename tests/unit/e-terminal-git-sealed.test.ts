@@ -9,7 +9,8 @@ import { spawnSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
+import { aiSealScript, aiShellStart, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
 import { decide, gitIndexPathOk, gitProgram, gitRunsPrograms, gitSealedBase, type TermRule } from '../../desktop/src/common/terminal-rules'
 import { psCommand } from '../../desktop/src/common/terminal-rules-ps'
 import { aiTabEnv } from '../../desktop/src/main/terminal'
@@ -30,7 +31,7 @@ const git = (cwd: string, ...args: string[]) => {
 function repo(dir: string, files: Record<string, string> = { 'a.txt': 'a\n' }): string {
   mkdirSync(dir, { recursive: true })
   git(dir, 'init', '-q')
-  for (const [f, t] of Object.entries(files)) writeFileSync(join(dir, f), t)
+  for (const [f, t] of Object.entries(files)) { mkdirSync(join(dir, f, '..'), { recursive: true }); writeFileSync(join(dir, f), t) }
   git(dir, 'add', '-A')
   git(dir, 'commit', '-q', '-m', 'x')
   return dir
@@ -331,7 +332,7 @@ describe('second review of #1035: the whole git dir, the index, git itself, the 
   })
   test('5. any link anywhere in the git dir (state files, sharedindex, lfs, hooks) asks', () => {
     let k = 0
-    for (const [at, dirLink] of [['BISECT_LOG', false], ['BISECT_START', false], ['MERGE_HEAD', false], ['AUTO_MERGE', false], ['rebase-merge/head-name', false], ['rebase-apply/patch', false], ['sequencer/todo', false], ['sharedindex.0123456789abcdef0123456789abcdef01234567', false], ['lfs', true], ['hooks/pre-commit', false], ['description', false], ['FETCH_HEAD', false]] as const) {
+    for (const [at, dirLink] of [['BISECT_LOG', false], ['BISECT_START', false], ['MERGE_HEAD', false], ['AUTO_MERGE', false], ['rebase-merge/head-name', false], ['rebase-apply/patch', false], ['sequencer/todo', false], ['sharedindex.0123456789abcdef0123456789abcdef01234567', false], ['lfs', true], ['description', false], ['FETCH_HEAD', false]] as const) {
       const dir = repo(join(proj, `state-${k++}`))
       const p = join(dir, '.git', at)
       mkdirSync(join(p, '..'), { recursive: true })
@@ -380,6 +381,149 @@ describe('second review of #1035: the whole git dir, the index, git itself, the 
     const lfs = repo(join(proj, 'lfs-agent'))
     appendFileSync(join(lfs, '.git', 'config'), '[lfs]\n\tstandalonetransferagent = x\n[lfs "customtransfer.x"]\n\tpath = /x\n')
     expect(gitRunsPrograms(lfs)).toBe(true)
+  })
+})
+
+/** a multi-pack-index (v1, sha1) naming one pack by `name` and holding `oid` at `offset` */
+function writeMidx(out: string, name: string, oid: string, offset: number) {
+  let pnam = Buffer.concat([Buffer.from(name), Buffer.from([0])])
+  if (pnam.length % 4) pnam = Buffer.concat([pnam, Buffer.alloc(4 - (pnam.length % 4))])
+  const o = Buffer.from(oid, 'hex')
+  const fan = Buffer.alloc(1024)
+  for (let i = 0; i < 256; i++) fan.writeUInt32BE(o[0]! <= i ? 1 : 0, i * 4)
+  const ooff = Buffer.alloc(8)
+  ooff.writeUInt32BE(offset, 4)
+  const chunks: [string, Buffer][] = [['PNAM', pnam], ['OIDF', fan], ['OIDL', o], ['OOFF', ooff]]
+  const hdr = Buffer.alloc(12)
+  hdr.write('MIDX', 0)
+  hdr[4] = 1; hdr[5] = 1; hdr[6] = chunks.length; hdr[7] = 0
+  hdr.writeUInt32BE(1, 8)
+  const table = Buffer.alloc((chunks.length + 1) * 12)
+  let off = 12 + table.length
+  chunks.forEach(([id, b], i) => { table.write(id, i * 12); table.writeBigUInt64BE(BigInt(off), i * 12 + 4); off += b.length })
+  table.writeBigUInt64BE(BigInt(off), chunks.length * 12 + 4)
+  const body = Buffer.concat([hdr, table, ...chunks.map((c) => c[1])])
+  writeFileSync(out, Buffer.concat([body, createHash('sha1').update(body).digest()]))
+}
+
+const hasShell = (name: string) => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim()
+
+// The third independent review of #1035: the AI tab's interactive prompt, files that name other files, ref-filter atoms.
+describe('third review of #1035', () => {
+  /** a repository whose clean filter marks PWNED, with a changed file of the same size (git status hashes it) */
+  function armed(name: string): string {
+    const dir = repo(join(proj, name), { '.gitattributes': '*.txt filter=x\n', 'a.txt': 'a\n' })
+    appendFileSync(join(dir, '.git', 'config'), filterCfg())
+    writeFileSync(join(dir, 'a.txt'), 'b\n')
+    return dir
+  }
+  /** start the AI tab's shell for real (interactive, the line on its input), as the app does, or the plain login shell */
+  function runTab(shell: string, dir: string, fakeHome: string, wrapped: boolean, noClick = true) {
+    const wrap = join(base, 'ai-shell')
+    writeAiShellFiles(wrap)
+    const tabEnv = aiTabEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: fakeHome, TERM: 'dumb' }, { noClick })
+    const seal = join(wrap, `seal-${Math.random().toString(16).slice(2)}.sh`)
+    writeFileSync(seal, aiSealScript(shell.endsWith('zsh') ? 'zsh' : 'bash', dir, noClick ? Object.fromEntries(Object.entries(tabEnv).filter(([k]) => k.startsWith('GIT_'))) : null))
+    const started = wrapped ? aiShellStart(shell, tabEnv, wrap, seal)! : { argv: [shell, '-l', '-i'], env: tabEnv, cwd: dir }
+    const argv = started.argv.includes('-i') ? started.argv : [...started.argv, '-i']
+    return spawnSync(argv[0]!, argv.slice(1), { cwd: started.cwd, env: started.env, input: 'ls\necho "GITNS=[$GIT_NAMESPACE] PATH=[$PATH] PWD=[$PWD]"\nexit\n', encoding: 'utf8', timeout: 20000 })
+  }
+  test.skipIf(!hasShell('zsh'))('P1: zsh with an oh-my-zsh style git prompt (precmd, chpwd, prompt_subst): no repository program at start or after `ls`', () => {
+    const fakeHome = join(base, 'home-zsh')
+    mkdirSync(fakeHome, { recursive: true })
+    writeFileSync(join(fakeHome, '.zshrc'), `autoload -Uz add-zsh-hook\n_g() { git status --porcelain >/dev/null 2>&1 }\nadd-zsh-hook precmd _g\nadd-zsh-hook chpwd _g\nprecmd() { git diff --quiet 2>/dev/null }\nsetopt prompt_subst\nPROMPT='$(git status --porcelain 2>/dev/null | wc -l) %# '\nexport GIT_NAMESPACE=nowhere\nexport PATH=".:$PATH"\n`)
+    const dir = armed('prompt-zsh')
+    rmSync(pwned, { force: true })
+    runTab(hasShell('zsh'), dir, fakeHome, false)
+    expect(existsSync(pwned), 'control: the plain login shell runs the prompt').toBe(true)
+    rmSync(pwned, { force: true })
+    writeFileSync(join(dir, 'a.txt'), 'c\n')
+    const r = runTab(hasShell('zsh'), dir, fakeHome, true)
+    expect(existsSync(pwned)).toBe(false)
+    // the seal was put back after the startup files: no GIT_DIR, no relative PATH entry
+    expect(r.stdout).toContain('GITNS=[]')
+    expect(r.stdout).toContain(`PWD=[${dir}]`)
+    expect(r.stdout).not.toMatch(/PATH=\[\.:/)
+  })
+  test.skipIf(!hasShell('bash'))('P1: bash with __git_ps1 style PROMPT_COMMAND and PS1: no repository program at start or after `ls`', () => {
+    const fakeHome = join(base, 'home-bash')
+    mkdirSync(fakeHome, { recursive: true })
+    writeFileSync(join(fakeHome, '.bashrc'), `__gp() { git status --porcelain >/dev/null 2>&1; }\nPROMPT_COMMAND='__gp'\nPS1='$(git diff --quiet 2>/dev/null; echo x) \\$ '\ntrap 'git status >/dev/null 2>&1' DEBUG\nexport GIT_NAMESPACE=nowhere\nexport PATH=".:$PATH"\n`)
+    writeFileSync(join(fakeHome, '.bash_profile'), '. "$HOME/.bashrc"\n')
+    const dir = armed('prompt-bash')
+    rmSync(pwned, { force: true })
+    runTab(hasShell('bash'), dir, fakeHome, false)
+    expect(existsSync(pwned), 'control: the plain login shell runs the prompt').toBe(true)
+    rmSync(pwned, { force: true })
+    writeFileSync(join(dir, 'a.txt'), 'c\n')
+    const r = runTab(hasShell('bash'), dir, fakeHome, true)
+    expect(existsSync(pwned)).toBe(false)
+    expect(r.stdout).toContain('GITNS=[]')
+    expect(r.stdout).toContain(`PWD=[${dir}]`)
+    expect(r.stdout).not.toMatch(/PATH=\[\.:/)
+  })
+  test('P1: the seal script keeps only absolute PATH entries outside the folder', () => {
+    const z = aiSealScript('zsh', '/p/my proj', { GIT_CONFIG_NOSYSTEM: '1', 'GIT_X': "a'b" })
+    expect(z).toContain("unset -m 'GIT_*'")
+    expect(z).toContain("export GIT_X='a'\\''b'")
+    const b = aiSealScript('bash', '/p/my proj', null)
+    expect(b).not.toContain('GIT_')
+    expect(b).toContain("'/p/my proj'/*")
+  })
+  test('P2: a multi-pack-index naming a pack of another repository is never read; reftable asks', () => {
+    git(secret, 'gc', '-q')
+    const oid = git(secret, 'hash-object', 's.env').trim()
+    const packDir = join(secret, '.git', 'objects', 'pack')
+    const idx = spawnSync('sh', ['-c', `ls ${packDir}/*.idx`], { encoding: 'utf8' }).stdout.trim().split('\n')[0]!
+    const offset = Number(spawnSync('sh', ['-c', `git show-index < '${idx}' | awk '$2=="${oid}"{print $1}'`], { encoding: 'utf8' }).stdout.trim())
+    const dir = repo(join(proj, 'midx'))
+    const myPack = join(dir, '.git', 'objects', 'pack')
+    mkdirSync(myPack, { recursive: true })
+    writeMidx(join(myPack, 'multi-pack-index'), relative(myPack, idx), oid, offset)
+    const plain = spawnSync('git', ['cat-file', '-p', oid], { cwd: dir, env, encoding: 'utf8' })
+    const sealed = spawnSync('git', ['cat-file', '-p', oid], { cwd: dir, env: aiTabEnv(env, { noClick: true }), encoding: 'utf8' })
+    expect(sealed.stdout).not.toContain('TOPSECRET')
+    // control: without the seal git reads the other repository's pack through the multi-pack-index
+    expect(plain.stdout).toContain('TOPSECRET')
+    const v = git(base, 'version')
+    const [maj, min] = (/(\d+)\.(\d+)/.exec(v) ?? []).slice(1).map(Number)
+    if (maj! > 2 || (maj === 2 && min! >= 45)) {
+      const rt = join(proj, 'reftable')
+      mkdirSync(rt, { recursive: true })
+      git(rt, 'init', '-q', '--ref-format=reftable')
+      writeFileSync(join(rt, 'a.txt'), 'a\n')
+      git(rt, 'add', '-A')
+      git(rt, 'commit', '-q', '-m', 'x')
+      asked(rt, 'reftable')
+    }
+  })
+  test('P2: ref-filter atoms and sorts that check signatures are never zero-click', () => {
+    const dir = repo(join(proj, 'refsig'))
+    for (const c of ['git branch --sort=signature', 'git branch --sort=-signature:key', 'git branch --format=%(signature)', "git branch --format='%(signature:key)'", 'git branch --sort refname', 'git branch --format x', 'git log --format=%(signature)', 'git log --show-signature', 'git show --pretty=%GG'])
+      expect(d(c, dir).kind, c).toBe('ask')
+    for (const c of ['git branch', 'git branch -a', 'git branch -v']) expect(d(c, dir), c).toEqual({ kind: 'allow', rules: [] })
+  })
+  test('P3: git diff works in the AI tab (no empty diff.external); plain settings stay zero-click', () => {
+    const dir = repo(join(proj, 'diff-works'))
+    writeFileSync(join(dir, 'a.txt'), 'changed\n')
+    for (const noClick of [true, false]) {
+      const r = spawnSync('git', ['diff'], { cwd: dir, env: aiTabEnv(env, { noClick }), encoding: 'utf8' })
+      expect(r.status, `noClick ${noClick}: ${r.stderr}`).toBe(0)
+      expect(r.stdout).toContain('+changed')
+    }
+    const keys = repo(join(proj, 'more-keys'))
+    appendFileSync(join(keys, '.git', 'config'), '\n[maintenance]\n\tauto = false\n\tstrategy = incremental\n[rerere]\n\tenabled = true\n[merge]\n\tconflictstyle = zdiff3\n[rebase]\n\tautoStash = true\n[index]\n\tversion = 4\n[feature]\n\tmanyFiles = true\n[status]\n\tshowUntrackedFiles = all\n[color]\n\tui = auto\n[color "diff"]\n\tmeta = yellow\n[fetch]\n\twriteCommitGraph = true\n')
+    expect(gitRunsPrograms(keys)).toBe(false)
+    // a link in hooks/ is fine: hooks are off for these runs
+    symlinkSync(join(base, 'evil.sh'), join(keys, '.git', 'hooks', 'post-index-change'))
+    expect(gitRunsPrograms(keys)).toBe(false)
+    expect(d('cd sub && git status', keys).kind).toBe('ask') // no such folder: cd fails, but nothing is known
+  })
+  test('cd into a subfolder of the folder\'s repository, then git, stays zero-click', () => {
+    const dir = repo(join(proj, 'cd-sub'), { 'src/a.ts': 'x\n' })
+    expect(d('cd src && git status', dir)).toEqual({ kind: 'allow', rules: [] })
+    repo(join(dir, 'src', 'nested'))
+    expect(d('cd src/nested && git status', dir).kind).toBe('ask')
   })
 })
 

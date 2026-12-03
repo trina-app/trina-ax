@@ -624,13 +624,19 @@ const GIT_SAFE_KEYS = new Set([
   'core.sparsecheckout', 'core.sparsecheckoutcone', 'core.untrackedcache', 'core.commitgraph', 'core.multipackindex', 'core.compression',
   'remote.*.url', 'remote.*.pushurl', 'remote.*.fetch', 'remote.*.tagopt', 'remote.*.prune',
   'branch.*.remote', 'branch.*.merge', 'branch.*.rebase', 'branch.*.pushremote', 'branch.*.description', 'branch.*.vscode-merge-base',
-  'user.name', 'user.email', 'init.defaultbranch', 'extensions.objectformat', 'extensions.worktreeconfig', 'extensions.refstorage',
+  // (not extensions.refStorage: reftable's tables.list names files git opens; third review of #1035)
+  'user.name', 'user.email', 'init.defaultbranch', 'extensions.objectformat', 'extensions.worktreeconfig',
   'pull.rebase', 'pull.ff', 'push.default', 'push.autosetupremote', 'fetch.prune', 'gc.auto', 'diff.algorithm', 'diff.renames', 'diff.indentheuristic',
   // what GitHub's CLI, signing setups and git-lfs leave (values only: no gpg.*.program, no lfs transfer agents; the
   // signature itself is never checked on these runs)
   'remote.*.gh-resolved', 'commit.gpgsign', 'tag.gpgsign', 'user.signingkey', 'gpg.format',
   'lfs.repositoryformatversion', 'lfs.url', 'lfs.pushurl', 'lfs.locksverify', 'lfs.*.access', 'lfs.*.locksverify',
+  // plain settings of maintenance, merge and rebase defaults, Windows' git and the index (none names a program or a file)
+  'maintenance.auto', 'maintenance.strategy', 'rerere.enabled', 'merge.conflictstyle', 'rebase.autostash', 'core.longpaths', 'core.fscache',
+  'index.version', 'feature.manyfiles', 'status.showuntrackedfiles', 'fetch.writecommitgraph',
 ])
+/** whole sections of plain values: colours */
+const GIT_SAFE_SECTIONS = new Set(['color'])
 
 /** a key as git prints it (`section.leaf`, `section.<subsection, anything>.leaf`) is on GIT_SAFE_KEYS */
 function gitKeySafe(key: string): boolean {
@@ -638,6 +644,7 @@ function gitKeySafe(key: string): boolean {
   const last = key.lastIndexOf('.')
   if (first <= 0 || last === key.length - 1) return false
   const section = key.slice(0, first).toLowerCase()
+  if (GIT_SAFE_SECTIONS.has(section)) return true
   const leaf = key.slice(last + 1).toLowerCase()
   return GIT_SAFE_KEYS.has(first === last ? `${section}.${leaf}` : `${section}.*.${leaf}`)
 }
@@ -662,6 +669,10 @@ export function gitSeal(platform: NodeJS.Platform = process.platform): (readonly
     ['submodule.recurse', 'false'],
     ['protocol.allow', 'never'],
     ['credential.helper', ''],
+    // files whose content names other files git then opens: the multi-pack-index (PNAM) and the commit-graph chain are
+    // not read at all (third review of #1035); reftable is refused by the allowlist
+    ['core.multiPackIndex', 'false'],
+    ['core.commitGraph', 'false'],
   ]
 }
 
@@ -771,10 +782,11 @@ function objectStoresInside(objects: string, folder: string, budget: { left: num
 export const GIT_WALK_MAX = 100_000
 
 /** no link anywhere under `dir` (lstat only); false also when it holds more than `budget.left` entries */
-function noLinksUnder(dir: string, budget: { left: number }): boolean {
+function noLinksUnder(dir: string, budget: { left: number }, skip: readonly string[] = []): boolean {
   let names: string[]
   try { names = readdirSync(dir) } catch (e) { return (e as NodeJS.ErrnoException)?.code === 'ENOENT' }
   for (const name of names) {
+    if (skip.includes(name)) continue
     if (--budget.left < 0) return false
     const p = join(dir, name)
     let st
@@ -795,6 +807,20 @@ function gitConfigFileKeys(program: string, file: string, env: Record<string, st
     const r = spawnSync(program, ['config', '--file', file, '--no-includes', '--list', '-z'], { cwd: tmp, env: { ...env, GIT_CEILING_DIRECTORIES: dirname(tmp) }, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 })
     return r.error || r.status !== 0 ? null : gitConfigKeys(r.stdout)
   } catch { return null } finally { if (tmp) try { rmdirSync(tmp) } catch { /* left empty in the temp folder */ } }
+}
+
+/** `cwd` is a folder under `folder` (by real path) and no `.git` or bare-looking repository is in it or between it and
+ * `folder`: git run there uses the folder's repository */
+function subfolderOfRepo(cwd: string, folder: string): boolean {
+  let real: string
+  try { real = realpathSync(cwd) } catch { return false }
+  if (real === folder) return true
+  if (!within(real, folder) || !insideFolder(real, folder)) return false
+  for (let d = real; d !== folder; d = dirname(d)) {
+    if (exists(join(d, '.git')) || bareLike(d)) return false
+    if (dirname(d) === d) return false
+  }
+  return true
 }
 
 /** looks like a bare repository (git takes such a folder as its git dir) */
@@ -850,12 +876,13 @@ export function gitRunsPrograms(folder: string): boolean {
   const env = gitSealedBase(process.env)
   env.GIT_OPTIONAL_LOCKS = '0'
   env.GIT_TERMINAL_PROMPT = '0'
-  const seal: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', ''], ...gitSeal()]
+  const seal: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ...gitSeal()]
   seal.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${i}`] = k; env[`GIT_CONFIG_VALUE_${i}`] = v })
   env.GIT_CONFIG_COUNT = String(seal.length)
   const budget = { left: GIT_WALK_MAX }
   for (const dir of new Set([gitDir, common])) {
-    if (!insideFolder(dir, folder) || !noLinksUnder(dir, budget)) return true
+    // (hooks/ is never read: hooks are off for these runs, core.hooksPath in gitSeal)
+    if (!insideFolder(dir, folder) || !noLinksUnder(dir, budget, ['hooks'])) return true
     // the config, read by git's own parser with includes off, before git reads it as a repository: an include of any
     // kind, or any key not on the allowlist, is asked (so the check itself never opens a file the config names)
     for (const f of ['config', 'config.worktree']) {
@@ -927,7 +954,10 @@ export function gitReadOk(w: readonly Word[], cwd: string, runsPrograms: (folder
   if (!sub || !GIT_READS.has(sub)) return false
   if (w.slice(2).some((x) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec/.test(x.value))) return false
   // a signature check runs gpg (or ssh-keygen): `--show-signature`, and %G placeholders in a format (review of #1035)
-  if (w.slice(2).some((x) => /^--show-signature$/.test(x.value) || x.value.includes('%G'))) return false
+  if (w.slice(2).some((x) => /signature/i.test(x.value) || x.value.includes('%G'))) return false
+  // branch's --sort and --format take ref-filter atoms (%(signature), sort=signature run gpg or gpgsm by the object's
+  // content; third review of #1035): never with no click
+  if (sub === 'branch' && w.slice(2).some((x) => /^--(sort|format)(=|$)/.test(x.value))) return false
   if (sub === 'branch' && w.slice(2).some((x) => GIT_BRANCH_WRITES.test(x.value) || !x.value.startsWith('-'))) return false
   // every git read (re-audit 2026-12-03 P2-2: `git status` runs a clean filter on a changed file); the repository's
   // hooks, submodule walks and transports are turned off for these runs by the AI tab's environment (gitSeal)
@@ -935,7 +965,7 @@ export function gitReadOk(w: readonly Word[], cwd: string, runsPrograms: (folder
   return true
 }
 
-function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean {
+function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string, gitFolder: string = cwd): boolean {
   const w = n.words
   if (!w.length || n.unsafeEnv) return false
   const c = w[0]!
@@ -946,7 +976,7 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean
   if (p.redirects.some((r) => r.op.startsWith('<') && r.target)) return false
   // an unquoted glob could expand to a flag
   if (w.slice(1).some((x) => x.glob)) return false
-  if (c.value === 'git') return !gitAfterCd && gitReadOk(w, cwd)
+  if (c.value === 'git') return !gitAfterCd && gitReadOk(w, gitFolder)
   if (!READ_ONLY.has(c.value)) return false
   if (!roFlagsOk(c.value, w.slice(1))) return false
   if (c.value === 'diff' && !diffOperandsOk(w.slice(1), cwd)) return false
@@ -1154,12 +1184,14 @@ export function decide(i: MatchInput): Decision {
     if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(c.value)))) { allCovered = false; why ??= 'outside'; continue }
     if (!pathsInside(n, p, cwd, i.folder, i.home)) { allCovered = false; why ??= 'outside'; continue }
     const isGit = c.value === 'git' && !c.quoted
-    const gitAfterCd = isGit && movedCd
+    // git after a cd: its repository is the folder's (checked there) when the cd stayed inside the folder and no
+    // repository sits on the way between (third review of #1035: `cd src && git status`)
+    const gitAfterCd = isGit && movedCd && !subfolderOfRepo(cwd, i.folder)
     if (gitAfterCd) { allCovered = false; why ??= 'outside'; continue }
     // the read-only set holds in a project's folder, never in the home folder (a chat without a project): there it would
     // read the whole home folder (keys, mail, other projects) without a question
     // (nor in a folder above it, such as /Users or /)
-    if (!homeOrAbove(i.folder, i.home) && readOnly(n, p, gitAfterCd, cwd)) {
+    if (!homeOrAbove(i.folder, i.home) && readOnly(n, p, gitAfterCd, cwd, isGit ? i.folder : cwd)) {
       if (c.value === 'cd') {
         const to = absOf(n.words[1]!.value, cwd, i.home)
         let real = to

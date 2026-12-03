@@ -2,13 +2,14 @@
 // (desktop/native/term), tabs grouped by AI chat. Only the dock's own page reaches this (main.ts fromTerm); nothing
 // here is sent to the team server.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
-import { homedir, userInfo } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
+import { aiSealScript, aiShellKind, aiShellStart, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH, TerminalFileReceived, type BrowserResult, type TerminalOutcome } from '@mycel/shared/api/browser'
 import { asTerminalData, checkCommand, lastLines } from '../common/terminal-guard'
@@ -348,15 +349,23 @@ export class TerminalHost {
     if (!this.available || !this.o.helper) return null
     const id = `t${++this.seq}`
     const cwd = at ?? (key === this.key ? this.folder().path : homedir())
-    const argv = this.shellArgv(by)
+    let argv = this.shellArgv(by)
+    let startIn = cwd
+    const base = shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version })
+    let env = by === 'ai' ? aiTabEnv(base, { noClick: o.noClick === true }) : base
+    // the AI's tab: the person's startup files, never their prompt or its hooks (common/terminal-ai-shell.ts)
+    if (by === 'ai' && !this.o.testShell && process.platform !== 'win32') {
+      const started = this.aiShell(argv[0] ?? '', env, cwd, id, o.noClick === true)
+      if (started) { argv = started.argv; env = started.env; startIn = started.cwd }
+    }
     const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
     this.tabs.set(id, tab)
     // a tab the AI opens is not put in front of the person's own tab
     if (by === 'person' || !this.active.has(key)) this.active.set(key, id)
     try {
-      const proc = spawn(this.o.helper, ['-cols', String(cols), '-rows', String(rows), '-cwd', cwd, '--', ...argv], {
-        cwd,
-        env: by === 'ai' ? aiTabEnv(shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }), { noClick: o.noClick === true }) : shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }),
+      const proc = spawn(this.o.helper, ['-cols', String(cols), '-rows', String(rows), '-cwd', startIn, '--', ...argv], {
+        cwd: startIn,
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         // macOS and Linux: the helper in a session of its own, so a signal to the app's process group (a launcher or a
@@ -391,6 +400,34 @@ export class TerminalHost {
 
   /** the shell a new tab starts (the rules read the POSIX family and Windows PowerShell); the AI's tabs on Windows
    * start it with -NoProfile */
+  private aiShellDir: string | null = null
+
+  /** zsh or bash for an AI tab with a plain prompt and the tab's seal script (null: this shell cannot be) */
+  private aiShell(argv0: string, env: Record<string, string>, folder: string, id: string, noClick: boolean): { argv: string[]; env: Record<string, string>; cwd: string } | null {
+    const kind = aiShellKind(argv0)
+    if (!kind) return null
+    try {
+      if (!this.aiShellDir) {
+        const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mycel-ai-shell-')))
+        writeAiShellFiles(dir)
+        this.aiShellDir = dir
+      }
+      const git = noClick ? Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith('GIT_'))) : null
+      const seal = join(this.aiShellDir, `seal-${process.pid}-${id}-${randomBytes(4).toString('hex')}.sh`)
+      writeFileSync(seal, aiSealScript(kind, folder, git), { mode: 0o600, flag: 'wx' })
+      return aiShellStart(argv0, env, this.aiShellDir, seal)
+    } catch {
+      return null
+    }
+  }
+
+  /** Can an AI tab of this shell run a line with no click (a plain prompt, no hook of the person's startup files)? */
+  aiShellSealed(): boolean {
+    if (this.o.testShell) return true
+    if (process.platform === 'win32') return true
+    return aiShellKind(this.shellArgv('ai')[0] ?? '') !== null
+  }
+
   shellArgv(by: TermOwner = 'person'): string[] {
     return this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell(), { ai: by === 'ai' })
   }
@@ -660,7 +697,10 @@ export class TerminalHost {
     // nothing runs without a click, no rule and no read-only set, and no Always is offered (security review of #918)
     const unchecked = call.user === undefined
     const rules = call.alwaysOff || unchecked ? [] : this.rules(team, me)
-    const decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
+    let decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
+    // a shell whose prompt cannot be kept plain (not zsh or bash): its prompt could run the folder's git, so nothing
+    // runs there with no click (third review of #1035)
+    if (decision.kind === 'allow' && !decision.rules.length && !this.aiShellSealed()) decision = { kind: 'ask', offer: [], why: 'platform' }
     let rule: string | undefined
     let added: TermRule[] | undefined
     if (decision.kind === 'allow') {
@@ -837,7 +877,7 @@ function cleanRules(v: unknown): Record<string, TermRule[]> {
 }
 
 /** The environment of the AI's own tabs, on top of the shell's: git reads never run a program the repository names
- * (its fsmonitor, its pager, an external diff) and nothing waits in a pager. A run that needed no click (the read-only
+ * (its fsmonitor, its pager) and nothing waits in a pager. A run that needed no click (the read-only
  * set) is sealed further (gitSeal): no hook (`git status` runs post-index-change), no signature check (gpg.program), no
  * walk into a submodule, no fetch and no credential helper, and none of the person's GIT_* variables or global and
  * system config (only the repository's own config, which the check allowlisted). Command-line-level
@@ -849,7 +889,10 @@ export function aiTabEnv(env: Record<string, string>, o: { noClick?: boolean; pl
   const out: Record<string, string> = { ...base, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
   const at = Number.parseInt(base.GIT_CONFIG_COUNT ?? '0', 10)
   let n = Number.isFinite(at) && at > 0 ? at : 0
-  const set: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', '']]
+  // (no `diff.external=` here: an empty one breaks every git diff, "cannot run"; with no click an external diff can come
+  // from nowhere now, the check allowlists the repository's config and no global config applies; after a click the
+  // person's own diff tool is theirs; third review of #1035)
+  const set: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat']]
   // (re-audit 12-03b P2-A: and no walk into a submodule, no transport; terminal-rules.ts gitSeal)
   if (o.noClick) set.push(...gitSeal(platform))
   for (const [key, value] of set) {
