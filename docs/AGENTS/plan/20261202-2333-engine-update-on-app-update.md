@@ -415,4 +415,18 @@ No secrets in any log:
 
 ## Result
 
-Filled in at the end.
+Built on `feat/engine-update-on-app-update` (2026-12-03) as planned, with every change in "Changes after the review":
+
+- `native/cmd/mycel-ctl/engines.go` (decide, stage, verify, place, switch, settle, reconcile, catch-up, status line),
+  wired into `update.go`, `sync.go` (`engineOnly`), `updatelast.go`, `status.go`; `launcher-status-as-server
+  --engine-check`.
+- `native/cmd/mycel-launcher/enginecheck.go`: the engines' `--version` beside the bridge, in parallel, `engineErrors`.
+- `native/cmd/mycel-bootstrap/engines.go` (`alignEngines`, `switchedFor`), `enginecheck.go` (`judgeEngines`, 45 s).
+- `scripts/build-bundle.ts` (root copies), `scripts/install-linux.sh` (root copies, `root/engines.json`, the cache as
+  the lock's download, official addresses only).
+- `server/src/system/engine-update.ts` (Admin › System row), `prune.ts` (keeps the last switch's folders),
+  `update-reports.ts` (error reports), `shared/src/api/system.ts` (`engines` in `UpdateCheckRecord`).
+- Docs: INSTALL-LINUX en/ko, `docs/decisions/20261203-engines-follow-kit.md`, docs/REPOSITORY-RULES.md,
+  `changes/engines-follow-kit.md`.
+- Tests: Go (mycel-ctl, mycel-bootstrap, mycel-launcher), TS unit tests, and new checks in the T2 install test
+  (`tests/install/g-linux-install.ts`).
