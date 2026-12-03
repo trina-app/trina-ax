@@ -20,6 +20,8 @@ This file summarizes user-visible changes; it is not a list of every commit.
 - Owners and admins: a window that was open while the team server updated no longer sends you back to the sign-in page with "session expired" after you sign in. It loads again and asks for your sign-in code (or to set up the authenticator app) instead. A request that needs the code now opens the code step instead of showing an error.
 - If the app still shows "reconnecting" right after you sign in, reload the window once.
 - On a phone with the app, a link to a room, a message, an AI chat, a file link, a file or folder, or a project of your team now opens in the app instead of the browser's sign-in page. A link to another team still opens in the browser. Needs the next phone app update.
+- Trina AX in Chrome works with your own Claude Code, Codex and Claude app on Windows and Linux too, and no longer needs Terminal: the extension's **Download the installer** gives a Mac app, a Windows setup program or a Linux package, and the page it opens notices by itself when it is done. Removing it is one button in the extension.
+- Phone app 1.0.17 for iPhone and Android: a link to your team's chat, room, file or project opens in the app.
 
 ## 0.34.0 — 2026-12-03
 

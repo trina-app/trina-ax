@@ -432,7 +432,10 @@ export class LinkGate {
   /** the offer the last yes confirmed: a connect that could not reach the team may go again with it (`retry`) */
   private confirmed: LinkOffer | null = null
   private next = 1
-  constructor(private minMs = 600) {}
+  private minMs: number
+  // a plain field, not a parameter property: mobile/app.config.ts imports this file, and Node loads it with type
+  // stripping only (expo config), which refuses parameter properties
+  constructor(minMs = 600) { this.minMs = minMs }
   /** a new link replaces the one waiting */
   put(link: TeamInputOk, _now?: number): LinkOffer {
     const offer = { id: this.next++, origin: link.origin, host: link.host, entryPath: link.entryPath, hosted: link.hosted, name: link.name }
