@@ -1,6 +1,6 @@
 // App-led linking, the running app's end (shared/src/chrome-native.ts): the nonces the app put in the pair pages it
-// opened, and the socket the native helper (desktop/native/chrome-host on a Mac, desktop/native/chrome-host-go on
-// Windows and Linux) relays each extension message to.
+// opened, and the socket the native helper (desktop/native/chrome-host on a Mac, desktop/native/term's pairing
+// mode on Windows and Linux) relays each extension message to.
 //
 // What protects it (docs/decisions/20261128-chrome-app-led-linking.md, 20261203-desktop-chrome-pair-winlinux.md):
 // - the socket is in a 0700 folder of this OS user's own (app data, or the per-user temp folder), and is 0600: another

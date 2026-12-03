@@ -68,6 +68,8 @@ export class ChromeProfilesHost {
   private listening: 'no' | 'yes' | 'failed' = 'no'
   /** Windows: this run's key the helper sends first on the pipe */
   private key: string | undefined
+  /** Windows: the helper the registry was pointed at this run */
+  private registeredWith: string | undefined
   /** manifests written this run (a development run that does not register has none) */
   private registered = false
 
@@ -121,7 +123,15 @@ export class ChromeProfilesHost {
       this.d.log?.('chrome pairing off: the pair socket folder is not usable', { socket: this.socket, err: String((err as Error)?.message ?? err) })
       return
     }
-    if (this.mayRegister()) this.register()
+    if (!this.mayRegister()) return
+    // Windows: the registry is asked through reg.exe; not before the window opens
+    if (this.env.platform === 'win32') setTimeout(() => this.registerSafe(), 0)
+    else this.registerSafe()
+  }
+
+  /** register, never throwing at start (a folder that is not ours, a full disk): pairing is then off with a log line */
+  private registerSafe(): void {
+    try { this.register() } catch (err) { this.d.log?.('chrome pairing off: the helper could not be registered', { err: String((err as Error)?.message ?? err) }) }
   }
 
   private listen(socket: string) {
@@ -168,17 +178,24 @@ export class ChromeProfilesHost {
     // name a helper that is gone (written again at the next start from the installed copy)
     if (!this.d.dev && /^\/Volumes\/|\/AppTranslocation\//.test(helper)) return []
     if (this.env.platform === 'win32') {
+      // registered this run with the same helper: nothing to ask the registry again (each Connect calls this)
+      if (this.registered && this.registeredWith === helper) return [helper]
       // Windows: the manifest next to the helper in the install folder (not the roaming app data; the uninstaller removes
       // both), a development run's in its own folder; a per-user key per browser points at it. The helper is started
       // directly (a development run names its pipe and key in the browser's environment).
       const manifestDir = this.d.dev ? path.join(this.d.userData, 'chrome') : path.dirname(helper)
       const m = nativeHostManifest(helper, this.d.dev)
       const done = m ? registerWindowsHost(manifestDir, m, this.d.reg ?? systemReg(this.env.env), this.d.dev) : []
-      if (done.length) this.registered = true
+      if (done.length) { this.registered = true; this.registeredWith = helper }
       return done
     }
     // an AppImage runs from a mount that changes every start: the helper is copied out into the app's own folder first
-    if (this.env.platform === 'linux' && this.env.env.APPIMAGE) helper = copyHelperOut(helper, path.join(this.d.userData, 'chrome', 'bin'))
+    if (this.env.platform === 'linux' && this.env.env.APPIMAGE) {
+      try { helper = copyHelperOut(helper, path.join(this.d.userData, 'chrome', 'bin')) } catch (err) {
+        this.d.log?.('chrome pairing off: the helper could not be copied out of the AppImage', { err: String((err as Error)?.message ?? err) })
+        return []
+      }
+    }
     // the helper finds the default folder's socket by itself; any other (a dev run, another user data folder) is named
     // by a start script in the app's own folder
     const target = this.socketFixed ? helper : devHostScript(path.join(this.d.userData, 'chrome', 'chrome-host.sh'), helper, this.socket)

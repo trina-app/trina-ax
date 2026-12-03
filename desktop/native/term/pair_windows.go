@@ -36,9 +36,12 @@ func pairKeyFile() string {
 			return p
 		}
 	}
-	return filepath.Join(os.Getenv("LOCALAPPDATA"), pairAppDataDir, "chrome", "pair-"+pairUserHash(os.Getenv("USERDOMAIN"), os.Getenv("USERNAME"), os.Getenv("SESSIONNAME"))+".key")
+	return PairKeyFile(os.Getenv("LOCALAPPDATA"), pairAppDataDir, os.Getenv("USERDOMAIN"), os.Getenv("USERNAME"), os.Getenv("SESSIONNAME"))
 }
 
+// A pipe opened without FILE_FLAG_OVERLAPPED: Windows runs its reads and writes one at a time. Fine for a pair round
+// trip; a streamed local-engine run (not offered on Windows: the app's engines are Mac-only) would need overlapped I/O
+// so that a cancel could be written while a read waits.
 type pairPipe struct {
 	f     *os.File
 	mu    sync.Mutex
@@ -47,7 +50,14 @@ type pairPipe struct {
 
 func (p *pairPipe) Read(b []byte) (int, error)  { return p.f.Read(b) }
 func (p *pairPipe) Write(b []byte) (int, error) { return p.f.Write(b) }
-func (p *pairPipe) Close() error                { return p.f.Close() }
+func (p *pairPipe) Close() error {
+	p.mu.Lock()
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+	p.mu.Unlock()
+	return p.f.Close()
+}
 
 // a blocking pipe has no deadline of its own: past it, the pipe is closed (the read in progress ends)
 func (p *pairPipe) SetDeadline(t time.Time) error {

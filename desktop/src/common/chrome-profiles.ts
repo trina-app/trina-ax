@@ -352,7 +352,9 @@ export const execBrowser: Exec = (file, args) =>
   })
 
 /** Chrome on macOS and Linux holds `SingletonLock` (a symlink) in its user data folder while it runs; on Windows it
- * keeps `lockfile` open with no sharing (another open fails: running; missing, or opens: not running) */
+ * keeps `lockfile` open for writing with no write sharing (an open for writing fails: running; missing, or opens: not
+ * running). Opening it for a moment could in theory meet Chrome's own creation of it at the very start; asked every
+ * 200 ms while waiting, that does not happen in practice. */
 export function browserRunning(dataDir: string, platform: string = process.platform): boolean {
   if (platform === 'win32') {
     try { fs.closeSync(fs.openSync(path.join(dataDir, 'lockfile'), 'r+')); return false } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT' }
@@ -360,7 +362,8 @@ export function browserRunning(dataDir: string, platform: string = process.platf
   try { fs.lstatSync(path.join(dataDir, 'SingletonLock')); return true } catch { return false }
 }
 
-/** A browser started from an AppImage would inherit its mount's environment (its libraries first): not passed on */
+/** A browser started from an AppImage would inherit its mount's environment (its libraries first): not passed on
+ * (LD_LIBRARY_PATH goes whole: the AppImage's runtime set it, and a person's own value is rare on a desktop) */
 export function browserSpawnEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   if (!env.APPIMAGE) return env
   const { APPIMAGE: _a, APPDIR: _d, ARGV0: _v, OWD: _o, LD_LIBRARY_PATH: _l, ...rest } = env

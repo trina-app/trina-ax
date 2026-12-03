@@ -377,11 +377,10 @@ let dictationPage: WebContents | null = null
 const dictation = new DictationHost({
   send: (ev) => { if (dictationPage && !dictationPage.isDestroyed()) dictationPage.send('bridge:dictation-event', ev) },
 })
-// app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): macOS, not a store build, for now (the
-// helper is a Mac program; Windows and Linux keep the in-profile Connect)
 // the side panel's local engines (main/local-engines.ts): the person's own Claude Code and Codex, over the same socket
 const localEngines = process.platform === 'darwin' && !storeBuild(process) ? new LocalEngines({ userData: app.getPath('userData'), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? '') }) : null
-// app-led linking of the Chrome extension: a Mac (the Swift helper), Windows and Linux (mycel-term's pairing mode); not the store builds
+// app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
+// program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
   ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null

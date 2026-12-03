@@ -19,7 +19,8 @@ profile opens on the extension's pair page and links with no click, no sign-in i
 ## Scope
 
 In:
-- **A pairing helper for Windows and Linux** (`desktop/native/chrome-host-go/`, Go, no cgo; built like the terminal
+- **A pairing helper for Windows and Linux** (first drafted as `desktop/native/chrome-host-go/`, built as a mode of the
+  terminal helper after review; Go, no cgo; built like the terminal
   helper `native/term`: `build.sh win|linux|host`). The same contract as the Swift helper
   (`desktop/native/chrome-host/main.swift`), byte for byte on the wire: each native message becomes one line
   `{"origin","request"}` to the running app; one reply line back; `engine.run` / `engine.setup` stream both ways;
@@ -106,7 +107,10 @@ Test runs (2026-12-03):
 - **Mac:** the real app-link e2e passes with the Swift helper and with the Go helper.
 - **Linux** (Debian container, Chromium 1248 under Xvfb, a normal user): the same e2e passes. A real team server linked two
   profiles with no click through `mycel-term` and the app's socket.
-- **Windows 11 QA PC** (Chrome for Testing 158, throwaway profile, `tests/e2e/chrome-app-link-windows.ts`): all passed.
+- **Windows 11 QA PC** (Chrome for Testing 158, throwaway profile, `tests/e2e/chrome-app-link-windows.ts`): all passed,
+  with a development helper and with the release helper (`build.sh win`) next to the runner copied as `Trina AX.exe`:
+  the fixed pipe and key file both sides work out by themselves, and the helper's "the server is the app next to me"
+  check.
   - Registration: the manifest and the HKCU keys.
   - Linking: the app opened the profile on the pair page, and the extension paired through `mycel-term.exe` over the
     pipe with the key and got the app's linked notice.

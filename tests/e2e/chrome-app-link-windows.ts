@@ -7,7 +7,11 @@
 // the app, which shows its notice. Then the pipe's key is checked: a connection with a wrong key gets nothing. The HKCU
 // keys it writes are removed at the end and checked gone. Run by hand on the Windows QA PC (not a CI test):
 //   bun build --compile --target=bun-windows-x64 tests/e2e/chrome-app-link-windows.ts --outfile e2e-pair.exe
-//   e2e-pair.exe <work folder> <chrome.exe of Chrome for Testing> <the unpacked dev extension> <mycel-term.exe>
+//   e2e-pair.exe <work folder> <chrome.exe of Chrome for Testing> <the unpacked dev extension> <mycel-term.exe> [release]
+// `release`: the helper is a release build (build.sh win) and this runner is copied next to it as "<product>.exe" (the
+// app's program name): the pipe and the key file are the ones both sides work out by themselves (APPDATA and
+// LOCALAPPDATA pointed at throwaway folders by the caller), with no development overrides, and the helper's check that
+// the pipe's server is the app next to it is the real one.
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -15,7 +19,8 @@ import path from 'node:path'
 import { ChromeProfilesHost, type PageLike } from '../../desktop/src/main/chrome-profiles'
 import { WINDOWS_HOST_KEYS } from '../../desktop/src/common/chrome-profiles'
 
-const [work, chrome, ext, helper] = process.argv.slice(2)
+const [work, chrome, ext, helper, mode] = process.argv.slice(2)
+const release = mode === 'release'
 if (!work || !chrome || !ext || !helper) { console.log('usage: e2e-pair <work> <chrome.exe> <extension> <mycel-term.exe>'); process.exit(2) }
 let failures = 0
 const check = (ok: boolean, what: string) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); if (!ok) failures++ }
@@ -31,7 +36,8 @@ const until = async <T>(f: () => T | Promise<T>, what: string, ms = 30_000): Pro
 const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
 
 const ud = path.join(work, 'ud')
-const userData = path.join(work, 'userData')
+// a release run: the app's default folder (in the throwaway APPDATA), so the pipe and key are the fixed ones
+const userData = release ? path.join(process.env.APPDATA!, 'Team AX') : path.join(work, 'userData')
 fs.mkdirSync(path.join(ud, 'Default'), { recursive: true })
 fs.mkdirSync(userData, { recursive: true })
 fs.writeFileSync(path.join(ud, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Work' } } } }))
@@ -64,10 +70,15 @@ const env = { ...process.env, MYCEL_CHROME_DATA_DIRS: `chrome=${ud}`, MYCEL_CHRO
 const host = new ChromeProfilesHost({ userData, dataDirName: 'Team AX', dev: true, execPath: path.join(work, 'nowhere', 'Electron.exe'), team: () => ({ origin, name: 'Acme', page }), env: { platform: 'win32', home: process.env.USERPROFILE!, overrides: true, env } })
 host.start()
 const pipe = host.socket!
-const keyFile = path.join(userData, 'chrome', 'pair.key')
-// the browser (and so the helper it starts) is told the development pipe and key, as a development run's start does
-process.env.MYCEL_CHROME_PAIR_SOCKET = pipe
-process.env.MYCEL_CHROME_PAIR_KEY = keyFile
+const keyFile = release
+  ? fs.readdirSync(path.join(process.env.LOCALAPPDATA!, 'Team AX', 'chrome')).map((n) => path.join(process.env.LOCALAPPDATA!, 'Team AX', 'chrome', n)).find((f) => f.endsWith('.key'))!
+  : path.join(userData, 'chrome', 'pair.key')
+console.log(`pipe ${pipe}; key file ${keyFile}`)
+// a development run tells the browser (and so the helper it starts) its pipe and key; a release helper ignores them
+if (!release) {
+  process.env.MYCEL_CHROME_PAIR_SOCKET = pipe
+  process.env.MYCEL_CHROME_PAIR_KEY = keyFile
+}
 const regq = (k: string) => spawnSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'), ['query', k], { encoding: 'utf8' })
 const keys = Object.values(WINDOWS_HOST_KEYS).map((k) => `${k}\\com.mycel.chrome_host`)
 

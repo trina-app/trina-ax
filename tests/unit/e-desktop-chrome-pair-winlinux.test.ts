@@ -116,6 +116,20 @@ describe('Linux', () => {
     fs.symlinkSync(path.join(dir, 'mount'), path.join(dir, 'link'))
     expect(() => copyHelperOut(helper, path.join(dir, 'link'))).toThrow()
   })
+  test('an AppImage whose helper cannot be copied out: pairing is off with a log line, the app still starts', () => {
+    const helper = path.join(dir, 'mount', 'mycel-term')
+    fs.mkdirSync(path.dirname(helper), { recursive: true })
+    fs.writeFileSync(helper, 'x')
+    const userData = path.join(dir, 'data')
+    fs.mkdirSync(path.join(userData, 'chrome'), { recursive: true })
+    fs.symlinkSync(path.join(dir, 'mount'), path.join(userData, 'chrome', 'bin'))
+    const logs: string[] = []
+    const host = new ChromeProfilesHost({ userData, dataDirName: 'Team AX', dev: true, execPath: path.join(dir, 'mount', 'app'), team: () => null, log: (m) => logs.push(m), tempDir: () => dir,
+      env: { platform: 'linux', home: dir, overrides: true, env: { APPIMAGE: '/a.AppImage', MYCEL_CHROME_HOST_HELPER: helper, MYCEL_CHROME_REGISTER_HOST: '1' } } })
+    expect(() => host.start()).not.toThrow()
+    expect(logs).toContain('chrome pairing off: the helper could not be copied out of the AppImage')
+    host.stop()
+  })
   test('a browser started from an AppImage does not get its mount\'s environment', () => {
     const env = browserSpawnEnv({ APPIMAGE: '/a.AppImage', APPDIR: '/tmp/.mount', LD_LIBRARY_PATH: '/tmp/.mount/usr/lib', ARGV0: 'x', OWD: '/h', HOME: '/home/kim', PATH: '/usr/bin' })
     expect(env).toEqual({ HOME: '/home/kim', PATH: '/usr/bin' })

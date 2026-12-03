@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -23,4 +24,10 @@ func pairSlug(dataDir string) string {
 func pairUserHash(domain, user, session string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(domain + `\` + user + "|" + session)))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// PairKeyFile is where the Windows app keeps its per-run key for this user and session (pure; the app's
+// chromePairKeyFile names the same file, and both tests check one value)
+func PairKeyFile(localAppData, dataDir, domain, user, session string) string {
+	return filepath.Join(localAppData, dataDir, "chrome", "pair-"+pairUserHash(domain, user, session)+".key")
 }

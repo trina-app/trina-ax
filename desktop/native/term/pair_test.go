@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -125,5 +126,13 @@ func TestPairPipeName(t *testing.T) {
 	}
 	if got := pairUserHash("ACME", "Kim", "Console"); got != "707211dca915bc64" {
 		t.Fatalf("hash %q", got)
+	}
+}
+
+// the same value as tests/unit/e-desktop-chrome-pair-winlinux.test.ts (chromePairKeyFile)
+func TestPairKeyFile(t *testing.T) {
+	got := PairKeyFile("L", "Team AX", "ACME", "Kim", "Console")
+	if got != filepath.Join("L", "Team AX", "chrome", "pair-707211dca915bc64.key") {
+		t.Fatalf("got %q", got)
 	}
 }
