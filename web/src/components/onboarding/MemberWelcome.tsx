@@ -34,7 +34,7 @@
 //   e. this computer's files (optional, not counted), by where the card is seen: the desktop app (useMyWorkFiles)
 //      "Bring work files from this computer", My files' own dialog (done once a file is in My files › From this
 //      computer; Undo makes it not done again); a Mac or Windows browser "Open the desktop app" (/open-app, lib/
-//      open-app.ts openAppLineShown); nothing on a phone, Linux or a narrow window.
+//      open-app.ts openAppLineShown); nothing on a phone or a narrow window.
 // - Every counted row done: "You're all set" for a few seconds (Close ends it sooner), then gone.
 // An admin's "팀 파일 정리하기" is on Admin › Home now (OrganizeTeamFiles.tsx).
 // Phones (below 768px): the same card without a frame, under the box like Home's other "one thing"; every control is a

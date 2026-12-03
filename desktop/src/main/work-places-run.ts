@@ -11,7 +11,7 @@ import { lstat, open, readdir, readFile, stat } from 'node:fs/promises'
 import { join, posix, win32 } from 'node:path'
 import { considered, neverListed } from '@mycel/shared/file-scan'
 import type { FullDiskState } from '@mycel/shared/desktop-bridge'
-import { mdlsArgs, mergeIndexed, parseMdfind, parseMdls, macPath, powershellArgs, RECENT_DAYS, type IndexedFile } from '../common/work-index'
+import { mdlsArgs, mergeIndexed, parseMdfind, parseMdls, macPath, parseRecentXbel, powershellArgs, RECENT_DAYS, type IndexedFile } from '../common/work-index'
 import { appDataAllowed, cloudStorageRoot, uniqueLabels, homeExcluded, macCloudPlaces, macDataless, messengerPlaces, parseLnk, parseOfficeBookmarks, parseSharedFileList, parseStatFlags, parseSyncRoots, windowsCloudPlaces, workFolders, type Place } from '../common/work-places'
 
 const run = (cmd: string, args: string[], ms: number) =>
@@ -184,6 +184,30 @@ export async function macRecent(home: string, deadline: number): Promise<Indexed
     for (const f of inCloud) f.cloud = dl ? dl.has(f.path) : true
   }
   return mergeIndexed([all, known.map((k) => ({ ...k, listed: all.find((a) => a.path === k.path)?.listed }))], 'darwin')
+}
+
+// ---------------------------------------------------------------- Linux: the desktop's recently used files
+
+/** The files opened lately anywhere in the home folder (Linux): GTK's recently-used.xbel ($XDG_DATA_HOME, else
+ * ~/.local/share), within RECENT_DAYS; never one inside the apps' data (homeExcluded) or a hidden folder. */
+export async function linuxRecent(home: string, env: NodeJS.ProcessEnv = process.env): Promise<IndexedFile[]> {
+  const dataHome = env.XDG_DATA_HOME && env.XDG_DATA_HOME.startsWith('/') ? env.XDG_DATA_HOME : join(home, '.local', 'share')
+  let xml = ''
+  try {
+    const f = join(dataHome, 'recently-used.xbel')
+    if ((await stat(f)).size > 8 * 1024 * 1024) return []
+    xml = await readFile(f, 'utf8')
+  } catch { return [] }
+  const homeSlash = home.endsWith('/') ? home : home + '/'
+  const since = Date.now() - RECENT_DAYS * 86_400_000
+  const out: IndexedFile[] = []
+  for (const r of parseRecentXbel(xml, 600)) {
+    if (!r.path.startsWith(homeSlash) || (r.used !== null && r.used < since)) continue
+    const parts = r.path.slice(homeSlash.length).split('/')
+    if (homeExcluded(parts, 'linux') || parts.slice(0, -1).some((x) => x.startsWith('.')) || !considered(parts.at(-1)!.normalize('NFC'), [])) continue
+    out.push({ path: r.path, used: r.used, modified: null, useCount: null, size: null, origins: [], authors: [], org: null, listed: true })
+  }
+  return mergeIndexed([out], 'linux')
 }
 
 // ---------------------------------------------------------------- Windows: the Recent folder's shortcuts
