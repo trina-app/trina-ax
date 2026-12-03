@@ -57,6 +57,11 @@ export const BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set([
   'rdp', 'diagcab', 'search-ms', 'searchconnector-ms', 'appinstaller', 'website', 'sct', 'shb', 'shs', 'hlp', 'ins', 'isp', 'xnk', 'mcf',
   'mde', 'accde', 'ade', 'adp', 'accda', 'accdr', 'accdu', 'mda', 'mdt', 'mdw', 'mdz', 'mam', 'maq', 'mar', 'mas', 'mau', 'mav', 'maw',
   'theme', 'themepack', 'deskthemepack', 'wsb', 'msu', 'ps2', 'ps2xml', 'psc1', 'psc2', 'prf', 'printerexport', 'its', 'hpj', 'cnt',
+  // second review: content shortcuts, VB modules, FoxPro, HTML components, Access shortcuts, Office profiles, VS
+  // macros, printer installers, shell scripts that run on a double click (ksh, csh, macOS .terminal/.tool, Linux .desktop
+  // launchers), program groups, Excel web queries and symbolic links, Excel/PowerPoint add-ins, data-link files. Not .cab:
+  // a cabinet opens as an archive, nothing runs.
+  'appcontent-ms', 'bas', 'fxp', 'htc', 'mad', 'maf', 'mag', 'ops', 'osd', 'pcd', 'plg', 'prg', 'vsmacros', 'vsw', 'webpnp', 'ksh', 'csh', 'grp', 'iqy', 'slk', 'xla', 'xlam', 'ppam', 'udl', 'terminal', 'tool', 'desktop',
 ])
 
 export type UploadKind = 'any' | 'audio'

@@ -13,7 +13,7 @@ import { forgetUserName } from '../chat/runtime'
 import { fail } from '../http/errors'
 import { routeMsg } from '../http/route-messages'
 import { acceptInvite, changePassword, completeReset, inviteInfo, login, resetInfo, setPassword, setup, setupStatusFor } from '../auth/accounts'
-import { authOf, installAuth } from '../auth/service'
+import { authOf, installAuth, MFA_SESSION_TRIES } from '../auth/service'
 import { mintAppSignIn, redeemAppSignIn, voidAppSignInCodes } from '../auth/app-signin'
 import { consoleSetup, previewConsoleSetup } from '../auth/setup-console'
 import { disconnectGoogle, finishGoogleBroker, googleAppLoginAvailable, googleReauthStatus, googleSignInPageAvailable, myGoogle, startGoogleConnect, startGoogleReauth, startGoogleSignIn } from '../auth/google-login'
@@ -38,7 +38,7 @@ import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
-import { codeNet, mfaDayKey, mfaKey, mfaNetKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
+import { codeNet, mfaDayKey, mfaIpKey, mfaKey, mfaKnownNetKey, mfaNetKey, mfaRecoveryNetKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -140,46 +140,67 @@ export const authRoutes: RouteModule = {
       if (!mfaRequired(ctx, auth.user.role, auth.user.id) && !mfaEligible(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
     }
     /**
-     * One code check, held before the check so parallel guesses cannot slip past. Someone else's wrong codes never keep
-     * the real person's right code from being checked on a network they passed the code step on, on a trusted device or
-     * with a recovery code (round 2 of the re-audit of 2026-12-03: per-person daily limits let a password holder lock
-     * the real owner out every day; docs/decisions/20261203-mfa-code-limits-per-network.md):
-     * - every code: 5 wrong per sign-in session in 15 minutes (rate-limit.ts mfaKey);
-     * - recovery codes (about 50 bits): nothing more; each try costs a slow hash and a sign-in;
-     * - authenticator codes on a network where the person passed the code step before (rate-limit.ts codeNet: an IPv4
-     *   /24, an IPv6 /48; mfa_code_nets, only after a right code, never after a password): nothing more;
-     * - authenticator codes on any other network: 10 wrong a day for that network (mfaNetKey; 1 while the person is
-     *   under attack, a network's first code is always checked) and at most 100 wrong a day across all such networks
-     *   (mfaUnknownDayKey): the ceiling with unlimited networks, 100 x 3e-6 = 0.03 % a day;
-     * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person is under attack
-     *   and the person and the owners are told (at most once an hour);
-     * - a trusted device (auth/mfa.ts) skips the code step at sign-in, so none of this applies to it;
-     * - all counters are cleared by a new password and an authenticator reset (rate-limit.ts clearMfaCounters); an
-     *   enrolment counts on its sign-in only.
+     * One code check, held before the check so parallel guesses cannot slip past. What bounds guessing is the supply of
+     * tries, not only windows: sign-ins with the right password are free, so every per-window key alone refills
+     * (round 2 of the re-audit of 2026-12-03, two reviews; docs/decisions/20261203-mfa-code-limits-per-network.md):
+     * - every code: 5 wrong per sign-in in 15 minutes (mfaKey), and MFA_SESSION_TRIES wrong per sign-in in all, then
+     *   that sign-in ends (sessions.mfa_failures). A held sign-in also ends after MFA_CODE_DUE_MS, and a person has at
+     *   most MFA_HELD_MAX of them (auth/service.ts limitHeldSignIns);
+     * - an authenticator code on a network where the person passed the code step (codeNet /24 or /48, mfa_code_nets;
+     *   never the unknown-address bucket, never through the office tunnel, whose client address a program on the
+     *   server could make up): 200 wrong a day on that network (mfaKnownNetKey) and 50 from one address (mfaIpKey);
+     * - an authenticator code on any other network: 10 wrong a day for that network (mfaNetKey; 1 while the person is
+     *   under attack, a network's first code is always checked), 50 from one address, and at most 100 a day across all
+     *   such networks (mfaUnknownDayKey);
+     * - a recovery code (about 50 bits): on a network the person never passed on, 20 wrong a day for it
+     *   (mfaRecoveryNetKey); its slow hash runs off the event loop, two at a time (recovery-hash.ts);
+     * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person and the owners
+     *   are told (at most once an hour);
+     * - a trusted device skips the code step at sign-in. What the attacker can fill (unknown networks, the day's
+     *   ceilings) leaves the real person their recovery codes, their known networks and their trusted devices;
+     * - all counters are cleared by a new password and an authenticator reset (rate-limit.ts clearMfaCounters).
      */
-    const withCodeLimit = <T>(c: Context<AppEnv>, auth: AuthInfo, code: string, check: () => T | null, o: { daily?: boolean } = {}): T | null => {
+    const withCodeLimit = async <T>(c: Context<AppEnv>, auth: AuthInfo, code: string, check: () => T | null | Promise<T | null>, o: { daily?: boolean } = {}): Promise<T | null> => {
       const userId = auth.user.id
       const limiter = a().limiter
       const totp = /^\d{6}$/.test(code.trim())
       const session = mfaKey(auth.session.id)
-      const net = codeNet(c.get('info').ip)
+      const info = c.get('info')
+      const net = codeNet(info.ip)
       const daily = o.daily !== false
       const day = mfaDayKey(userId)
-      // the refusing keys: this sign-in, and (an authenticator code at sign-in from a network the person never passed the
-      // code step on) that network and the unknown networks' day; an enrolment confirms a secret this sign-in made
-      const unknown = daily && totp && !limiter.knownCodeNet(userId, net)
-      const underAttack = unknown && limiter.count(day) >= limiter.limits.perMfaDay
-      const keys = [session, ...(unknown ? [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)] : [])]
+      // the office tunnel's client address comes from a header a program on this server could also send: never known
+      const known = daily && !info.tunnel && limiter.knownCodeNet(userId, net)
+      const underAttack = daily && totp && !known && limiter.count(day) >= limiter.limits.perMfaDay
+      const keys = [session]
+      if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [mfaKnownNetKey(userId, net)] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
+      if (daily && !totp && !known) keys.push(mfaRecoveryNetKey(userId, net))
+      // this sign-in's tries in all (no window): counted before the check, given back when the code is right
+      const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
+      if (!tried) {
+        a().revokeSession(auth.session.id, 'logout')
+        codeFailuresNotice(userId)
+        return fail('unauthorized', msg('mfaTriesUsed', c.get('locale')), { params: { reason: 'mfa_tries_used' } })
+      }
       const hold = limiter.hold(keys, daily ? [day] : [])
       if (hold.wait > 0) {
+        ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
         codeFailuresNotice(userId)
         fail('rate_limited', undefined, { retryAfter: hold.wait })
       }
-      const out = check()
+      let out: T | null
+      try { out = await check() } catch (e) { hold.release(); ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id); throw e }
       if (out !== null) {
         hold.release()
-        // a right code: this network is the person's from now on (90 days)
-        limiter.rememberCodeNet(userId, net)
+        ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
+        // a right code: this network is the person's from now on (90 days); never the tunnel's or an unknown address
+        if (!info.tunnel) limiter.rememberCodeNet(userId, net)
+        return out
+      }
+      if (tried.mfa_failures >= MFA_SESSION_TRIES) {
+        // the last wrong code this sign-in had: it ends now (a new sign-in is a new supply only up to MFA_HELD_MAX)
+        a().revokeSession(auth.session.id, 'logout')
+        codeFailuresNotice(userId)
       } else if (limiter.retryAfter(keys) > 0 || (daily && limiter.count(day) >= limiter.limits.perMfaDay)) codeFailuresNotice(userId)
       return out
     }
@@ -232,12 +253,12 @@ export const authRoutes: RouteModule = {
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrol_started', target: auth.user.id, detail: { recheck: !fresh } })
       return e!
     })
-    kit.handle(API.confirmMfaEnrolment, ({ c, auth, body }) => {
+    kit.handle(API.confirmMfaEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaAlreadyEnrolled', locale))
       if (!ctx.db.query('SELECT 1 FROM user_mfa WHERE user_id = ?').get(auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
-      const codes = withCodeLimit(c, auth, body.code, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()), { daily: false })
+      const codes = await withCodeLimit(c, auth, body.code, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()), { daily: false })
       if (!codes) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol' } })
         fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
@@ -267,13 +288,13 @@ export const authRoutes: RouteModule = {
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_codes_renewed', { alsoTarget: true, owners: true })
       return { recoveryCodes: codes! }
     })
-    kit.handle(API.verifyMfa, ({ c, auth, body }) => {
+    kit.handle(API.verifyMfa, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
       // the key no longer opens the secret: no code can be right; it must be reset (auth/mfa.ts)
       if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
-      const how = withCodeLimit(c, auth, body.code, () => checkCode(ctx, auth.user.id, body.code, a().now()))
+      const how = await withCodeLimit(c, auth, body.code, () => checkCode(ctx, auth.user.id, body.code, a().now()))
       if (!how) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })
         fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })

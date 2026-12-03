@@ -20,3 +20,8 @@ CREATE TABLE IF NOT EXISTS mfa_code_nets (
   last_at TEXT NOT NULL,
   PRIMARY KEY (user_id, net)
 );
+-- sessions.mfa_failures: wrong codes entered in this sign-in, ever (no window): at MFA_SESSION_TRIES the sign-in ends,
+-- so a held sign-in is never a lasting supply of guesses. sessions.code_due_at: a sign-in made at its code step must
+-- enter the code by then or it ends (AuthService.resolve); NULL for one that was not held when made.
+ALTER TABLE sessions ADD COLUMN mfa_failures INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN code_due_at TEXT;

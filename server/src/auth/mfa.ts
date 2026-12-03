@@ -43,12 +43,13 @@
 // - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), stored only as salted scrypt of
 //   their SHA-256 (auth/recovery-hash.ts), each spent once. Shown once, when the authenticator is confirmed, or when the person makes new ones in Settings ›
 //   Security (renewRecoveryCodes: a verified sign-in and the password again; the old ones stop working).
-// - Wrong codes count per sign-in session (rate-limit.ts mfaKey, 5 in 15 minutes). Authenticator codes from a network
-//   where the person never passed the code step (codeNet /24 or /48; mfa_code_nets) also count per network (10 a day,
-//   1 under attack) and on a day's ceiling of 100 across such networks. Recovery codes and known networks have only the
-//   per-sign-in limit, and a per-person count only tells the owners, so someone else's failures never keep the real
-//   person out (routes/auth.ts withCodeLimit, docs/decisions/20261203-mfa-code-limits-per-network.md). Audit rows
-//   auth.mfa_* carry who and which way, never the code.
+// - Wrong codes: per sign-in 5 in 15 minutes and 10 in all (then it ends); a held sign-in ends after 30 minutes and a
+//   person has at most 5; authenticator codes also count per network and address, with day ceilings (known networks,
+//   mfa_code_nets: 200 a network; others 10 a network and 100 in all; 50 an address), recovery codes 20 a day per
+//   unknown network. A per-person count only tells the owners, so someone else's failures never take the real person's
+//   recovery codes, known networks or trusted devices (routes/auth.ts withCodeLimit,
+//   docs/decisions/20261203-mfa-code-limits-per-network.md). Audit rows auth.mfa_* carry who and which way, never the
+//   code.
 // - Adding an authenticator needs the password again or a Google check, except in a sign-in at its code step whose
 //   secret was proved in the last 10 minutes (sessions.proved_at; routes/auth.ts startMfaEnrolment).
 // - A person who lost the authenticator and the recovery codes: the server CLI `mfa-reset --username U` (auth/cli.ts),
@@ -64,7 +65,8 @@ import { getSetting } from '../admin/settings'
 import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
 import { clearMfaCounters } from './rate-limit'
-import { findRecovery, newRecoverySalt, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
+import { fail } from '../http/errors'
+import { findRecoveryAsync, newRecoverySalt, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -327,8 +329,9 @@ export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | 
   return done ? codes : null
 }
 
-/** A code at sign-in: the authenticator's, or one recovery code (spent). Which way, for the audit; null = wrong. */
-export function checkCode(ctx: AppContext, userId: string, code: string, now: number): 'totp' | 'recovery' | null {
+/** A code at sign-in: the authenticator's, or one recovery code (spent). Which way, for the audit; null = wrong. A
+ * recovery code's slow hash runs off the event loop, a few at a time (recovery-hash.ts findRecoveryAsync). */
+export async function checkCode(ctx: AppContext, userId: string, code: string, now: number): Promise<'totp' | 'recovery' | null> {
   const r = rowOf(ctx.db, userId)
   if (!r?.enabled_at) return null
   const c = code.trim()
@@ -338,10 +341,9 @@ export function checkCode(ctx: AppContext, userId: string, code: string, now: nu
   if (n.length !== 10 || [...n].some((ch) => !RECOVERY_ALPHABET.includes(ch))) return null
   const digest = recoveryDigest(c)
   const rows = ctx.db.query('SELECT code_hash FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').all(userId) as { code_hash: string }[]
-  const hit = findRecovery(rows.map((r) => r.code_hash), digest)
-  const hitRow = hit === null ? null : { code_hash: hit }
-  if (!hitRow) return null
-  const spent = ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(new Date(now).toISOString(), userId, hitRow.code_hash).changes
+  const hit = await findRecoveryAsync(rows.map((r) => r.code_hash), digest, () => fail('rate_limited', undefined, { retryAfter: 2 }))
+  if (hit === null) return null
+  const spent = ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(new Date(now).toISOString(), userId, hit).changes
   return spent === 1 ? 'recovery' : null
 }
 

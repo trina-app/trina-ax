@@ -116,15 +116,15 @@ describe('P2/P3: the code step', () => {
     expect(rows.map((r) => r.code_hash)).not.toContain(hashToken(recovery[0]!.replace('-', '')))
   })
 
-  test('codes stored the old way are converted at start and still work', () => {
+  test('codes stored the old way are converted at start and still work', async () => {
     const userId = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
     const old = 'abcde-fghjk'
     h.ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, hashToken('abcdefghjk'))
     runPostMigrationSteps(h.ctx.db)
     const rows = h.ctx.db.query("SELECT code_hash FROM user_mfa_recovery WHERE code_hash NOT LIKE 's1$%'").all()
     expect(rows).toEqual([])
-    expect(checkCode(h.ctx, userId, old, h.auth.now())).toBe('recovery')
-    expect(checkCode(h.ctx, userId, old, h.auth.now())).toBeNull()
+    expect(await checkCode(h.ctx, userId, old, h.auth.now())).toBe('recovery')
+    expect(await checkCode(h.ctx, userId, old, h.auth.now())).toBeNull()
   })
 
   test('wrong codes lock only the sign-in that made them: the real person\'s sign-in and password re-check still work', async () => {

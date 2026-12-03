@@ -44,3 +44,40 @@ export function findRecovery(stored: readonly string[], digest: string): string 
   }
   return hit
 }
+
+// ---------------- the check at sign-in: off the event loop, a few at a time ----------------
+/** recovery-code checks hashing at once; more wait (each is ~16 MiB and tens of ms of scrypt) */
+const CHECK_SLOTS = 2
+/** waiting checks past which a new one is refused at once (429): wrong codes cannot queue up without end */
+const CHECK_QUEUE = 32
+let checking = 0
+const queued: (() => void)[] = []
+const slowAsync = (digest: string, salt: Buffer): Promise<string> =>
+  new Promise((resolve, reject) => crypto.scrypt(digest, salt, 32, PARAMS, (err, key) => (err ? reject(err) : resolve(key.toString('base64url')))))
+
+/** findRecovery for a sign-in (round 2 of the re-audit 2026-12-03): the scrypt runs in the thread pool, never on the
+ * event loop, at most CHECK_SLOTS at once; `full` is thrown when CHECK_QUEUE are already waiting. */
+export async function findRecoveryAsync(stored: readonly string[], digest: string, full: () => never): Promise<string | null> {
+  if (checking < CHECK_SLOTS) checking++
+  else {
+    if (queued.length >= CHECK_QUEUE) full()
+    await new Promise<void>((r) => queued.push(r))
+  }
+  try {
+    const bySalt = new Map<string, string>()
+    let hit: string | null = null
+    for (const row of stored) {
+      if (isOldRecoveryHash(row)) { if (safeEqual(row, digest)) hit ??= row; continue }
+      const [salt, hash] = row.slice(PREFIX.length).split('$')
+      if (!salt || !hash) continue
+      let mine = bySalt.get(salt)
+      if (mine === undefined) { mine = await slowAsync(digest, Buffer.from(salt, 'base64url')); bySalt.set(salt, mine) }
+      if (safeEqual(mine, hash)) hit ??= row
+    }
+    return hit
+  } finally {
+    const next = queued.shift()
+    if (next) next()
+    else checking--
+  }
+}

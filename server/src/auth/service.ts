@@ -50,6 +50,12 @@ export const SESSION_TTL_MS = 30 * 24 * 3600_000
 /** A session made by signing in with a temporary password lives this long unless the password is changed in it (it
  * then becomes a normal SESSION_TTL_MS session): "just signed in with it" is what lets it skip the current password. */
 export const TEMP_SESSION_TTL_MS = 3600_000
+/** a sign-in made at its code step enters its code within this, or it ends (limitHeldSignIns) */
+export const MFA_CODE_DUE_MS = 30 * 60_000
+/** held sign-ins (at their code step) one person may have at once: a new one ends the oldest */
+export const MFA_HELD_MAX = 5
+/** wrong codes one sign-in may enter in all (no window): then it ends (routes/auth.ts withCodeLimit) */
+export const MFA_SESSION_TRIES = 10
 /** last_seen_at is written at most this often per session */
 const TOUCH_MS = 60_000
 
@@ -132,12 +138,14 @@ export class AuthService implements SessionService {
   async resolve(req: Request, _info: RequestInfo, o: { panel?: boolean } = {}): Promise<AuthInfo | null> {
     const t = readToken(req, isFreeRoam(this.ctx.config))
     if (!t) return null
-    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, ${USER_COLS_U}
-      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null }) | null
+    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, s.code_due_at AS s_due, ${USER_COLS_U}
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null; s_due: string | null }) | null
     if (!row) return null
     const now = this.now()
-    if (Date.parse(row.s_expires) <= now || row.status !== 'active' || row.deleted_at) {
-      if (Date.parse(row.s_expires) <= now) {
+    // a sign-in made at its code step that did not enter its code in time ends (limitHeldSignIns)
+    const overdue = !row.s_mfa && !!row.s_due && Date.parse(row.s_due) <= now && mfaRequired(this.ctx, row.role, row.id)
+    if (Date.parse(row.s_expires) <= now || overdue || row.status !== 'active' || row.deleted_at) {
+      if (Date.parse(row.s_expires) <= now || overdue) {
         this.db.query('DELETE FROM sessions WHERE id = ?').run(row.sid)
         // a window still open on this session must not keep receiving team events
         this.ctx.services.realtime.disconnectSession?.(row.sid, 'expired')
@@ -288,6 +296,7 @@ export class AuthService implements SessionService {
     if (tokenMode === 'cookie') this.endReplacedSession(c.req.raw, userId)
     const s = this.createSession(userId, client, c.req.header('user-agent') ?? null, { tempLogin: o.tempLogin, provedAt: o.provedAt === undefined ? this.iso() : o.provedAt })
     this.trustedDevice(c.req.raw, userId, s.id)
+    this.limitHeldSignIns(userId, s.id)
     // someone an admin added directly joins with their first sign-in: the everyone room's line and the owners' notice
     firstSignIn(this.ctx, userId)
     // the cookie keeps the normal lifetime either way: the server decides when a temporary sign-in ends, and a changed
@@ -308,6 +317,23 @@ export class AuthService implements SessionService {
     if (!t || !/^[A-Za-z0-9_-]{20,200}$/.test(t)) return
     const old = this.db.query('SELECT id, user_id FROM sessions WHERE token_hash = ?').get(hashToken(t)) as { id: string; user_id: string } | null
     if (old && old.user_id !== userId) this.revokeSession(old.id, 'logout')
+  }
+
+  /**
+   * A sign-in held at its code step (auth/mfa.ts) is a supply of code guesses for whoever made it with the password,
+   * and correct-password sign-ins are free (round 2 of the re-audit 2026-12-03). So it must enter its code within
+   * MFA_CODE_DUE_MS (sessions.code_due_at; AuthService.resolve ends it after), and a person has at most MFA_HELD_MAX
+   * held sign-ins: a new one ends the oldest. Each held sign-in also has MFA_SESSION_TRIES wrong codes in all
+   * (routes/auth.ts withCodeLimit).
+   */
+  private limitHeldSignIns(userId: string, sessionId: string): void {
+    const u = this.db.query('SELECT role FROM users WHERE id = ?').get(userId) as { role: UserRow['role'] } | null
+    if (!u || !mfaRequired(this.ctx, u.role, userId)) return
+    if ((this.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null)?.mfa_at) return
+    this.db.query('UPDATE sessions SET code_due_at = ? WHERE id = ?').run(this.iso(this.now() + MFA_CODE_DUE_MS), sessionId)
+    const held = this.db.query('SELECT id FROM sessions WHERE user_id = ? AND mfa_at IS NULL AND connector = 0 AND chrome_link_id IS NULL ORDER BY created_at DESC, id DESC')
+      .all(userId) as { id: string }[]
+    for (const r of held.slice(MFA_HELD_MAX)) if (r.id !== sessionId) this.revokeSession(r.id, 'logout')
   }
 
   /** A sign-in on a device the person trusted at an earlier code step (auth/mfa.ts): its cookie names a live trusted

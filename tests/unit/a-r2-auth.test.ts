@@ -195,6 +195,137 @@ describe('P2-3: an attacker with the password cannot lock the real person out of
   })
 })
 
+// ---------------- second review: the supply of tries is bounded, not only the windows ----------------
+describe('P2-3, second review: held sign-ins are a bounded supply of guesses', () => {
+  let h: Harness
+  let secret = ''
+  let recovery: string[] = []
+  const userId = () => (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
+  const signIn = async (ip: string) => { const c = h.client({ ip }); await c.login('olga', OWNER_PW); return c }
+  beforeAll(async () => {
+    h = await harness('r2-supply', {}, { mfa: true })
+    const owner = await withOwner(h)
+    const e = await owner.call('POST', '/api/me/mfa/enrol')
+    secret = e.secret
+    recovery = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(secret, h.auth.now()) })).recoveryCodes
+  })
+  afterAll(() => h.close())
+
+  test('one sign-in gets 10 wrong codes in all, never refilled: then it ends', async () => {
+    const c = await signIn('10.0.0.60')
+    let wrong = 0
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 5; i++) {
+        const r = await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now(), 3000 + round * 5 + i) })
+        if (r.status === 400) wrong++
+      }
+      h.advance(16 * 60_000)
+    }
+    expect(wrong).toBe(10)
+    const after = await c.try('GET', '/api/me')
+    expect(after.status).toBe(401)
+  })
+
+  test('at most 5 held sign-ins a person: a new one ends the oldest; a held one ends after 30 minutes', async () => {
+    const held: Client[] = []
+    for (let i = 0; i < 6; i++) held.push(await signIn(`10.0.0.${70 + i}`))
+    expect((await held[0]!.try('GET', '/api/me')).status).toBe(401)
+    for (const c of held.slice(1)) expect((await c.try('GET', '/api/me')).status).toBe(200)
+    h.advance(31 * 60_000)
+    expect((await held[5]!.try('GET', '/api/me')).status).toBe(401)
+    // a sign-in that entered its code is not held, and stays
+    const ok = await signIn('10.0.0.80')
+    h.advance(31_000)
+    await ok.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })
+    h.advance(31 * 60_000)
+    expect((await ok.try('GET', '/api/admin/users')).status).toBe(200)
+  })
+
+  test('a known shared network: 50 wrong a day from one address, 200 from the whole network, then recovery codes still work', async () => {
+    let checked = 0
+    // many fresh sign-ins (free with the password) from many addresses of the person's own /24
+    for (let ip = 0; ip < 60; ip++) {
+      for (let s = 0; s < 2; s++) {
+        const c = await signIn(`10.0.0.${100 + ip}`)
+        for (let i = 0; i < 5; i++) if ((await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now(), 4000 + ip * 10 + s * 5 + i) })).status === 400) checked++
+      }
+    }
+    // the tests above spent 10 (their sign-in's codes count on the network too)
+    expect(checked).toBe(190)
+    const real = await signIn('10.0.0.250')
+    expect((await real.try('POST', '/api/me/mfa/verify', { code: recovery[0]! })).status).toBe(200)
+  })
+
+  test('one address: at most 50 wrong authenticator codes a day', async () => {
+    const g = await harness('r2-supply-ip', {}, { mfa: true })
+    try {
+      const owner = await withOwner(g)
+      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, g.auth.now()) })
+      let checked = 0
+      for (let s = 0; s < 14; s++) {
+        const c = g.client({ ip: '10.0.0.7' })
+        await c.login('olga', OWNER_PW)
+        for (let i = 0; i < 5; i++) if ((await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(e.secret, g.auth.now(), s * 5 + i) })).status === 400) checked++
+        g.advance(60_000)
+      }
+      expect(checked).toBe(50)
+    } finally { await g.close() }
+  })
+
+  test('recovery codes from a network the person never passed on: 20 wrong a day there; the check does not block the server', async () => {
+    let checked = 0
+    for (let s = 0; s < 6; s++) {
+      const c = await signIn('172.20.5.9')
+      for (let i = 0; i < 5; i++) if ((await c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(7000 + s * 5 + i) })).status === 400) checked++
+    }
+    expect(checked).toBe(20)
+    // the slow hash runs off the event loop: a timer set before the check fires before it ends
+    let ticked = false
+    setTimeout(() => { ticked = true }, 0)
+    const { checkCode } = await import('../../server/src/auth/mfa')
+    await checkCode(h.ctx, userId(), wrongRecovery(9999), h.auth.now())
+    expect(ticked).toBe(true)
+  })
+
+  test('the unknown-address bucket and rows from before the current authenticator are never known networks', () => {
+    const lim = h.auth.limiter
+    lim.rememberCodeNet(userId(), 'unknown')
+    expect(lim.knownCodeNet(userId(), 'unknown')).toBe(false)
+    expect(lim.knownCodeNet(userId(), codeNet('10.0.0.1'))).toBe(true)
+    // the authenticator enrolled again (an older build kept the rows): the old networks no longer count
+    h.ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ?').run(new Date(h.auth.now() + 1000).toISOString(), userId())
+    expect(lim.knownCodeNet(userId(), codeNet('10.0.0.1'))).toBe(false)
+  })
+})
+
+describe('P2-3, second review: the office tunnel\'s client address never makes a known network', () => {
+  test('a right code through the tunnel is not remembered, and the tunnel\'s address is never known', async () => {
+    const HOST = 'r2-tunnel.trina.test'
+    const h = await harness('r2-tunnel', { tunnel: { host: HOST, allowFrom: [], countries: [] } } as never, { mfa: true })
+    try {
+      const owner = await withOwner(h)
+      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      // as http/tunnel.ts hands a tunnel request over: its client address from CF-Connecting-IP, marked tunnel
+      const send = async (path: string, body: unknown, cookie?: string) => {
+        const req = new Request(`https://${HOST}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mycel-csrf': '1', host: HOST, ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) })
+        return h.app.fetch(req, { ip: '198.18.7.7', via: 'direct', port: h.ctx.config.listen.port, tunnel: true } as never)
+      }
+      const login = await send('/api/auth/login', { username: 'olga', password: OWNER_PW, tokenMode: 'cookie' })
+      expect(login.status).toBe(200)
+      const cookie = login.headers.getSetCookie().map((x) => x.split(';')[0]!).find((x) => /sid=/.test(x))!
+      h.advance(31_000)
+      expect((await send('/api/me/mfa/verify', { code: codeFor(e.secret, h.auth.now()) }, cookie)).status).toBe(200)
+      const me = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
+      // only the enrolment's own network (10.0.0.x), nothing from the tunnel sign-in
+      expect((h.ctx.db.query('SELECT net FROM mfa_code_nets WHERE user_id = ?').all(me) as { net: string }[]).map((r) => r.net)).toEqual([codeNet('10.0.0.7')])
+      // the request did come in as the tunnel's (its client address is the header's): the audit row says so
+      expect(JSON.stringify(h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'auth.login' ORDER BY id DESC LIMIT 1").get())).toContain('198.18.7.7')
+    } finally { await h.close() }
+  })
+})
+
 // ---------------- P2-4: enrolment needs a fresh proof ----------------
 describe('P2-4: adding an authenticator needs the password again, except a fresh sign-in at its code step', () => {
   test('personal (default): a stolen session cookie cannot enrol; the password or a wrong one is checked; the desktop one-time code is no way around', async () => {
@@ -374,8 +505,10 @@ describe('P3: a trusted device ends with the password or the authenticator it wa
 describe('P3: upload block list, round 2', () => {
   test('Remote Desktop, troubleshooting packs, saved searches, App Installer, shell scraps and Access programs are refused; code files are not', () => {
     const text = (s: string) => new TextEncoder().encode(s)
-    for (const n of ['host.rdp', 'fix.diagcab', 'q.search-ms', 'share.searchConnector-ms', 'app.appinstaller', 'pin.website', 'c.sct', 'x.shs', 'y.shb', 'old.hlp', 'n.ins', 'n.isp', 'm.xnk', 'db.mde', 'db.accde', 'db.ade', 'db.adp', 'db.accda', 'db.accdr', 'db.mda', 'go.mam', 'GO.MAW', 'trail.rdp.', 'two.pdf.rdp', 'dark.theme', 'x.themepack', 'x.deskthemepack', 'box.wsb', 'kb.msu', 'a.ps2', 'a.ps2xml', 'c.psc1', 'c.psc2', 'o.prf', 'p.printerexport', 'h.its', 'h.hpj', 'h.cnt'])
+    for (const n of ['host.rdp', 'fix.diagcab', 'q.search-ms', 'share.searchConnector-ms', 'app.appinstaller', 'pin.website', 'c.sct', 'x.shs', 'y.shb', 'old.hlp', 'n.ins', 'n.isp', 'm.xnk', 'db.mde', 'db.accde', 'db.ade', 'db.adp', 'db.accda', 'db.accdr', 'db.mda', 'go.mam', 'GO.MAW', 'trail.rdp.', 'two.pdf.rdp', 'dark.theme', 'x.themepack', 'x.deskthemepack', 'box.wsb', 'kb.msu', 'a.ps2', 'a.ps2xml', 'c.psc1', 'c.psc2', 'o.prf', 'p.printerexport', 'h.its', 'h.hpj', 'h.cnt',
+      'x.appcontent-ms', 'm.bas', 'f.fxp', 'c.htc', 'a.mad', 'a.maf', 'a.mag', 'o.ops', 'o.osd', 'p.pcd', 'p.plg', 'p.prg', 'v.vsmacros', 'v.vsw', 'w.webpnp',
+      'run.ksh', 'run.csh', 'g.grp', 'q.iqy', 's.slk', 'add.xla', 'add.xlam', 'add.ppam', 'db.udl', 'open.terminal', 'go.tool', 'app.desktop'])
       expect(uploadTypeProblem(n, text('x'))).toBe('blocked_extension')
-    for (const n of ['script.js', 'build.sh', 'notes.txt', 'data.accdb', 'report.pdf', 'model.mat', 'root.cer', 'ca.crt', 'k.der', 'app.dmg', 'setup.pkg']) expect(uploadTypeProblem(n, text('x'))).toBeNull()
+    for (const n of ['script.js', 'build.sh', 'notes.txt', 'data.accdb', 'report.pdf', 'model.mat', 'root.cer', 'ca.crt', 'k.der', 'app.dmg', 'setup.pkg', 'files.cab']) expect(uploadTypeProblem(n, text('x'))).toBeNull()
   })
 })

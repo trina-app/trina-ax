@@ -10,30 +10,42 @@
 
 - **Ask (owner, round 2 of the re-audit):** an attacker's failures must never block the real person, while brute force
   stays infeasible; a stolen session cookie must not be able to add the thief's authenticator.
-- **Rule, code step** (`server/src/routes/auth.ts` withCodeLimit, `server/src/auth/rate-limit.ts`):
-  - every code: 5 wrong per sign-in session in 15 minutes;
-  - recovery codes: nothing more. A recovery code is never refused by a per-person or per-network counter; each try
-    costs a sign-in and a slow hash;
-  - authenticator codes on a **known network** (`mfa_code_nets`, migration 139_a: a /24 or /48 where the person passed
-    the code step in the last 90 days; recorded only after a right code, never after a password): nothing more, so
-    an attacker on the same carrier NAT or office network, or the person's own typo, never locks them out there;
-  - authenticator codes on any other network (`codeNet`: an IPv4 /24, an IPv6 /48, one bucket when the IP is unknown):
-    10 wrong a day for that network (1 while the person is under attack; a network's first code is always checked),
-    and at most 100 wrong a day across all such networks (`mfaUnknownDayKey`);
-  - per person, a count of every wrong code that never refuses: at 20 a day the person is under attack and the
-    person and the owners are told (Activity, at most once an hour);
+- **Rule, code step** (`server/src/routes/auth.ts` withCodeLimit, `server/src/auth/rate-limit.ts`,
+  `server/src/auth/service.ts` limitHeldSignIns). Sign-ins with the right password are free, so what bounds guessing
+  is the **supply of tries**, not only per-window keys:
+  - every sign-in: 5 wrong codes in 15 minutes, and **10 wrong codes in all** (`sessions.mfa_failures`, no window):
+    then it ends. A sign-in held at its code step ends after **30 minutes** without a code (`code_due_at`), and a
+    person has at most **5 held sign-ins** (a new one ends the oldest);
+  - authenticator code on a **known network** (`mfa_code_nets`, migration 139_a: a /24 or /48 where the person passed
+    the code step in the last 90 days, recorded only after a right code, never for the unknown-address bucket or a
+    request through the office tunnel, ignored when older than the current authenticator): **200 wrong a day on that
+    network, 50 from one address** (IPv4 address, IPv6 /64);
+  - authenticator code on any **other network** (`codeNet` /24 or /48): 10 wrong a day for that network (1 while the
+    person is under attack; a network's first code is always checked), 50 from one address, and **100 a day across all
+    such networks**;
+  - **recovery code**: on a network the person never passed on, 20 wrong a day for that network; elsewhere only the
+    per-sign-in limits. Its scrypt runs off the event loop (`crypto.scrypt`), two at a time, 32 waiting at most;
+  - per person, a count of every wrong code that never refuses: at 20 a day the person and the owners are told
+    (Activity, at most once an hour);
   - a trusted device skips the code step at sign-in; a new password and an authenticator reset clear every counter
     (and the reset the known networks).
-- **Why this bound is enough:** a TOTP guess hits with p = 3e-6 (6 digits, the step before and after accepted).
-  Known networks are made only by passing the code, so the attacker has none. With the password and N unknown
-  networks an attacker gets at most min(100, about 20 + N) checked guesses a day, whatever N: N = 1: 10 (0.003 %),
-  N = 100: 100 (0.03 %), unlimited networks (an IPv6 /32 has 65,536 /48s): 100, **3e-4 = 0.03 % a day** at worst.
-  Every guess needs the password, the owners are told within the hour, and any new password ends it (counters cleared,
-  sessions ended). A recovery code (10 of 31^10) hits with p ~ 1.2e-14; with 5 tries per sign-in per 15 minutes and
-  each sign-in costing a password check, even 10^6 tries a day stay ~1e-8.
-- **Who can still be refused:** a right authenticator code on a network the person never passed on, after the
-  attacker spent that network's or the day's unknown-network budget. The person then uses a recovery code, a known
-  network or a trusted device; none of those can be filled by the attacker.
+- **Why this bound is enough** (a TOTP guess hits with p = 3e-6: 6 digits, the step before and after accepted). Every
+  guess needs the password; the owners are told within the hour; any new password ends it:
+  - **unknown networks**, any number of them (an IPv6 /32 has 65,536 /48s): at most 100 wrong a day = **0.03 % a day**
+    (one network: 10 = 0.003 %);
+  - **a known network the attacker shares** (an office, a carrier NAT, the server's own loopback): at most 200 a day on
+    that network, 50 from one address: **0.06 % a day** worst case (0.015 % from one address). An attacker inside several
+    of the person's known networks adds 200 a day for each;
+  - **recovery codes** (10 of 31^10, p ~ 1.2e-14 a guess): even 10^6 tries a day are ~1e-8; the limits there protect
+    the server's CPU (two slow hashes at a time) more than the codes.
+- **Who can still be refused:** a right authenticator code where the attacker spent the budget (that unknown network,
+  the day's 100 unknown-network codes, or the 200 of a shared known network). The person then uses a recovery code,
+  another known network or a trusted device; the attacker cannot fill those for them (a recovery code from an
+  unknown network the attacker also uses is the one remaining edge: 20 a day there).
+- **Left out:** owner re-check for resetting an admin's password or making their reset link (a stolen owner cookie
+  could reset an admin and enrol on that account): it needs request and screen changes in Admin › Members; a follow-up.
+  A Google-only account's trusted device is bound to the authenticator but not to its Google identity (no password
+  hash): listed, not changed.
 - **Why not per person:** any per-person limit that refuses is one an attacker with the password can fill from new
   sign-ins, which are free once the password is known; the daily limits did exactly that (24 h lockout, renewable).
 - **Rule, enrolment** (`startMfaEnrolment`, body `ReauthFields`): starting to add an authenticator (and starting again,
