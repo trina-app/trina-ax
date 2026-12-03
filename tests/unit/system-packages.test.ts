@@ -174,6 +174,10 @@ describe('packages.sh reads the list', () => {
     expect(packagesFor(LIST, 'debian-12', 'arm64', ['browser'])).toContain('libasound2')
     expect(packagesFor(LIST, 'debian-13', 'arm64', ['browser'])).toContain('libasound2t64')
     expect(packagesFor(LIST, 'ubuntu-24.04', 'amd64', ['devenv'])).not.toContain('chromium') // a snap there
+    // git is in core: every install has it, --minimal and the Docker image too (the history of synced project folders)
+    for (const [d, a] of systems) expect(packagesFor(LIST, d, a, ['minimal'])).toContain('git')
+    expect(LIST.groups.core!.packages!.git).toBe('>=1:2.39.2')
+    expect(Object.keys(LIST.groups.devenv!.packages!)).not.toContain('git')
     expect(sh(['groups', ...bun, 'nosuch']).err).toContain('no group or profile "nosuch"')
   }, 30_000)
 
