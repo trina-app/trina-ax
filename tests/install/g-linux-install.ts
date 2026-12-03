@@ -59,12 +59,12 @@ function sh(cmd: string[], o: { input?: string; env?: Record<string, string>; us
 }
 const tail = (r: { out: string; err: string }, n = 3) => (r.out + r.err).trim().split('\n').slice(-n).join(' | ')
 const statOf = (p: string) => { const r = sh(['stat', '-c', '%U:%G %a', p]); return r.code === 0 ? r.out.trim() : 'missing' }
-/** the access ACL of a path as getfacl would print it, one entry per item ('user::rwx', 'user:1001:r-x', 'mask::r-x'),
- *  [] when it has none. Read through libc (getxattr system.posix_acl_access): the test machine need not have the acl
- *  package. */
-function aclOf(p: string): string[] {
+/** an ACL of a path as getfacl would print it, one entry per item ('user::rwx', 'user:1001:r-x', 'mask::r-x'), sorted,
+ *  [] when it has none. Read through libc (getxattr system.posix_acl_access, or _default for what new entries inherit):
+ *  the test machine need not have the acl package. */
+function aclOf(p: string, kind: 'access' | 'default' = 'access'): string[] {
   const L = dlopen('libc.so.6', { getxattr: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i64 } }).symbols
-  const buf = Buffer.alloc(4096), P = Buffer.from(p + '\0'), N = Buffer.from('system.posix_acl_access\0')
+  const buf = Buffer.alloc(4096), P = Buffer.from(p + '\0'), N = Buffer.from(`system.posix_acl_${kind}\0`)
   const n = Number(L.getxattr(ptr(P), ptr(N), ptr(buf), buf.length))
   if (n < 4) return []
   const tags: Record<number, string> = { 1: 'user:', 2: 'user:', 4: 'group:', 8: 'group:', 16: 'mask:', 32: 'other:' }
@@ -74,7 +74,7 @@ function aclOf(p: string): string[] {
     const rwx = `${perm & 4 ? 'r' : '-'}${perm & 2 ? 'w' : '-'}${perm & 1 ? 'x' : '-'}`
     out.push(`${tags[tag] ?? `tag${tag}:`}${tag === 2 || tag === 8 ? id : ''}:${rwx}`)
   }
-  return out
+  return out.sort()
 }
 async function until<T>(fn: () => T | Promise<T>, ok: (v: T) => boolean, ms: number): Promise<T> {
   const end = Date.now() + ms
@@ -204,14 +204,20 @@ async function main() {
     ['/root', 'root:root 755'], ['/root/sandbox-etc', 'root:root 755'], ['/root/systemd', 'root:root 755'], ['/root/safe-ops', 'root:root 755'],
   ]
   // team/ with the dev environment's run account (axrun, docs/decisions/20261202-devenv-run-account.md): root gives it
-  // r-x on the team folder through a POSIX ACL, and the group bits stat shows are then the ACL's mask (750). The owning
-  // group's own entry and others stay ---, and axrun is the only named entry: it is still the server's folder alone.
+  // r-x on the team folder itself through a POSIX ACL, and the group bits stat shows are then the ACL's mask (750). The
+  // owning group's own entry and others stay ---, and axrun is the only named entry of team/ itself (below it, axrun
+  // gets rwx on most entries by design). The default ACL (what new entries inherit) is checked exactly too, so a
+  // widened inheritance (a group, others, another account) fails here.
   const runUid = sh(['id', '-u', 'axrun']).code === 0 ? uidOf('axrun') : 0
   const teamAcl = aclOf(`${BASE}/team`)
-  const teamAclWant = ['user::rwx', `user:${runUid}:r-x`, 'group::---', 'mask::r-x', 'other::---']
-  const teamOk = (got: string) => got === `${SRV}:${SRV} 700` || (got === `${SRV}:${SRV} 750` && runUid > 0 && teamAcl.join(',') === teamAclWant.join(','))
+  const teamAclWant = ['user::rwx', `user:${runUid}:r-x`, 'group::---', 'mask::r-x', 'other::---'].sort()
+  const teamDflt = aclOf(`${BASE}/team`, 'default')
+  const teamDfltWant = ['user::rwx', `user:${runUid}:r-x`, `user:${uidOf(SRV)}:rwx`, 'group::---', 'mask::rwx', 'other::---'].sort()
+  const teamOk = (got: string) => got === `${SRV}:${SRV} 700`
+    ? teamAcl.length === 0 && teamDflt.length === 0
+    : got === `${SRV}:${SRV} 750` && runUid > 0 && teamAcl.join(',') === teamAclWant.join(',') && teamDflt.join(',') === teamDfltWant.join(',')
   const bad = tree.filter(([p, want]) => (p === '/team' ? !teamOk(statOf(BASE + p)) : statOf(BASE + p) !== want))
-    .map(([p, want]) => `${p || '/'}: ${statOf(BASE + p)}${p === '/team' ? ` acl ${teamAcl.join(',') || 'none'}` : ''} (want ${want}${p === '/team' ? `, or 750 with acl ${teamAclWant.join(',')}` : ''})`)
+    .map(([p, want]) => `${p || '/'}: ${statOf(BASE + p)}${p === '/team' ? ` acl ${teamAcl.join(',') || 'none'} default ${teamDflt.join(',') || 'none'}` : ''} (want ${want}${p === '/team' ? ` with no ACL, or 750 with acl ${teamAclWant.join(',')} default ${teamDfltWant.join(',')}` : ''})`)
   check('folders: owners and modes (spec 3.1.1; team/ may carry the run account\'s r-x ACL entry)', bad.length === 0, bad.join('; '))
   const rootFiles = ['mycel-bootstrap', 'mycel-launcher', 'mycel-sandbox', 'mycel-ctl', 'mycel-account', 'set-claude-token'].map((f) => [f, statOf(`${BASE}/root/${f}`)])
   check('root programs: root:root 755', rootFiles.every(([, s]) => s === 'root:root 755'), JSON.stringify(rootFiles))

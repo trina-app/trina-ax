@@ -15,6 +15,8 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+# an account name only (a hand-run --server-user goes to id and to mycel-ctl)
+[ -z "$SRV_USER" ] || [[ "$SRV_USER" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || { echo "uninstall-srt: --server-user: not an account name: $SRV_USER" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "uninstall-srt: run as root" >&2; exit 1; }
 BASE=/var/lib/$ID
 DROPIN=/etc/systemd/system/$ID-server.service.d/dev-env.conf
@@ -25,14 +27,15 @@ for u in $(systemctl list-units --all --plain --no-legend 'trina-dev@*.service' 
 done
 TEMPLATE=/etc/systemd/system/trina-dev@.service
 # what runs of the run account (axrun) made goes back to the server account, so nothing of the team folder stays a
-# file the server cannot replace (docs/decisions/20261202-devenv-run-account.md). The ACL entries stay: harmless, the
-# account has no process and no login.
+# file the server cannot replace (docs/decisions/20261202-devenv-run-account.md). The same walk empties axrun's ACL
+# entries (they stay as entries with no permission) and removes the default ACLs, so axrun keeps no access to the team
+# folder; a reinstall's setup pass grants it again. With --purge the team folder goes anyway: no give-back.
 RUN_UID=$(sed -n 's/^# run-uid=\([0-9]*\)$/\1/p' "$TEMPLATE" 2>/dev/null | head -n 1)
 # the server's unit still installed (the dev environment alone is removed: --no-dev-env), not removed by an uninstall
 SERVER_UNIT=0; [ "$(systemctl show -p LoadState --value "$ID-server.service" 2>/dev/null)" = loaded ] && SERVER_UNIT=1
 [ -n "$SRV_USER" ] || [ "$SERVER_UNIT" = 0 ] || SRV_USER=$(systemctl show -p User --value "$ID-server.service" 2>/dev/null || true)
-if grep -qsx "# install=$ID" "$TEMPLATE" && [ -n "$RUN_UID" ] && [ "$RUN_UID" != 0 ] && [ -n "$SRV_USER" ] && [ -x "$BASE/root/mycel-ctl" ]; then
-  "$BASE/root/mycel-ctl" devenv-acl giveback-all --base "$BASE" --run-uid "$RUN_UID" --server-uid "$(id -u "$SRV_USER")" --server-gid "$(id -g "$SRV_USER")" \
+if [ "$PURGE" = 0 ] && grep -qsx "# install=$ID" "$TEMPLATE" && [ -n "$RUN_UID" ] && [ "$RUN_UID" != 0 ] && [ -n "$SRV_USER" ] && [ -x "$BASE/root/mycel-ctl" ]; then
+  "$BASE/root/mycel-ctl" devenv-acl giveback-all --base "$BASE" --run-uid "$RUN_UID" --server-uid "$(id -u -- "$SRV_USER")" --server-gid "$(id -g -- "$SRV_USER")" \
     || echo "uninstall-srt: some files of the run account were not given back (see above)" >&2
 fi
 rm -f "$BASE/root/devenv-acl.json"

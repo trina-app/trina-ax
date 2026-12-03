@@ -276,9 +276,9 @@ if [ "$CMD" = uninstall ]; then
   if grep -qs MYCEL_DEV_ENV_RUNNER=srt "$UNIT_DIR/$ID-server.service.d/dev-env.conf"; then
     U="$BASE/root/dev-env-srt/uninstall-srt.sh"
     if [ -f "$U" ] && [ ! -L "$U" ] && [ "$(stat -c %U "$U")" = root ]; then
-      # the units are gone: it gives the run account's files back to this server account and leaves the firewall and
-      # the server alone (it ran `firewall apply` and loaded the table again after it was deleted: T2, 2026-12-03)
-      UARGS=(--id "$ID" --server-user "$SRV_USER"); [ "$PURGE" = 1 ] && UARGS+=(--purge)
+      # the units are gone: it gives the run account's files back to this server account (not with --purge: the data
+      # goes) and leaves the firewall and the server alone (it ran `firewall apply` and loaded the table again after it was deleted: T2, 2026-12-03)
+      UARGS=(--id "$ID"); if [ "$PURGE" = 1 ]; then UARGS+=(--purge); else UARGS+=(--server-user "$SRV_USER"); fi
       bash "$U" "${UARGS[@]}" || warn "uninstall-srt.sh failed; the dev environment's files may stay (scripts/dev-env/srt/uninstall-srt.sh)"
     else
       warn "the dev environment on srt stays (no root copy of uninstall-srt.sh): run scripts/dev-env/srt/uninstall-srt.sh --id $ID"

@@ -864,7 +864,9 @@ describe('the argv of a run', () => {
     expect(un.match(/firewall apply|systemctl restart/g)?.length).toBe(2)
     const inst = fs.readFileSync(path.join(REPO, 'scripts/install-linux.sh'), 'utf8')
     const uninst = inst.slice(inst.indexOf('if [ "$CMD" = uninstall ]; then'))
-    expect(uninst).toContain('UARGS=(--id "$ID" --server-user "$SRV_USER")')
+    expect(uninst).toContain('UARGS=(--id "$ID"); if [ "$PURGE" = 1 ]; then UARGS+=(--purge); else UARGS+=(--server-user "$SRV_USER"); fi')
+    expect(un).toContain('[[ "$SRV_USER" =~ ^[a-z][a-z0-9-]{1,30}$ ]]')
+    expect(un).toContain('if [ "$PURGE" = 0 ] && grep -qsx')
     expect(uninst.indexOf('nft delete table')).toBeGreaterThan(uninst.indexOf('bash "$U" "${UARGS[@]}"'))
   })
   // run-wrap --unit needs bash 4.4 or later (mapfile -d); macOS has 3.2
