@@ -1570,7 +1570,7 @@ export const ko = {
   'files.trashMine': "내가 지운 것",
   "files.purgeTitle": "“{name}”을(를) 완전히 삭제할까요?",
   "files.purgeBody": "되돌릴 수 없어요.",
-  "files.trashEveryone": "전체",
+  "files.trashEveryone": "모든 사람이 지운 것",
   'files.trashMineEmpty': "내가 지운 항목이 휴지통에 없어요",
   'files.trashCopies': "사본 {n}개",
   'files.trashRestoreCopy': "{date}에 지운 사본 되돌리기",
@@ -8315,6 +8315,14 @@ export const ko = {
   "rooms.sendWhenOnline": "연결이 끊겼어요. 다시 연결되면 저절로 보내요.",
   "rooms.guestOnly": "게스트는 초대받은 곳만 볼 수 있어요.",
   "rooms.info.managerHint": "이 대화에서 사람을 내보낼 수 있어요",
+  "files.purgeNamed": "{name} 완전히 삭제",
+  "list.section.show": "{name} 펼치기",
+  "list.section.hide": "{name} 접기",
+  "guest.picker.inPlace": "{name}님은 게스트이고 이미 '{place}'에 있어요.",
+  "guest.picker.inGroup": "{name}님은 게스트이고 이미 다른 그룹 대화에 있어요.",
+  "guest.picker.rule": "게스트는 비공개 채널이나 그룹 대화 하나에만 들어갈 수 있어요.",
+  "guest.picker.doMember": "여기서는 빼거나, 관리자에게 팀 멤버로 바꿔 달라고 요청해 주세요.",
+  "guest.picker.doAdmin": "여기서는 빼거나, 팀 멤버로 바꿔 주세요.",
 } as const
 
 export type MessageKey = keyof typeof ko

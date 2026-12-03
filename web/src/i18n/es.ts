@@ -8270,4 +8270,12 @@ export const es: Record<MessageKey, string> = {
   "rooms.sendWhenOnline": "Sin conexión. Se enviará solo cuando vuelva a estar en línea.",
   "rooms.guestOnly": "Como invitado, solo ve los lugares a los que lo invitaron.",
   "rooms.info.managerHint": "Puede sacar a personas de este chat",
+  "files.purgeNamed": "Eliminar {name} definitivamente",
+  "list.section.show": "Mostrar {name}",
+  "list.section.hide": "Ocultar {name}",
+  "guest.picker.inPlace": "{name} es invitado y ya está en «{place}».",
+  "guest.picker.inGroup": "{name} es invitado y ya está en otro chat de grupo.",
+  "guest.picker.rule": "Un invitado solo puede estar en un canal privado o chat de grupo.",
+  "guest.picker.doMember": "Déjelo fuera de este chat o pida a un administrador que lo haga miembro del equipo.",
+  "guest.picker.doAdmin": "Déjelo fuera de este chat o hágalo miembro del equipo.",
 }

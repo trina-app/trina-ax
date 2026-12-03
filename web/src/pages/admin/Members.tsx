@@ -31,7 +31,7 @@ import type { z } from 'zod'
 import { cleanLeadFor, type Budget, type CreatedInvite as CreatedInviteSchema, type Group, type Invite, type Locale, type Me, type TeamLink, type User } from '@mycel/shared/api'
 import { PRODUCT, TEMP_PASSWORD_TTL_HOURS, tempPasswordCharsOk } from '@mycel/shared'
 import { api, API, errorText, isApiError } from '../../lib/api'
-import { formatDate, formatDateTime, formatMonthDay, formatShortDateTime } from '../../lib/format'
+import { formatDate, formatDateTime, formatMonthDay, formatShortDateTime, formatUntil } from '../../lib/format'
 import { chatTrashDays } from '../../lib/chat-trash'
 import { newTemporaryPassword } from '../../lib/temp-password'
 import { PASSWORD_MIN } from '../Auth'
@@ -378,7 +378,7 @@ export default function Members() {
     <>
       {/* which groups everyone who joins is put in, in words (QA TC-458) */}
       {joinsText(t, link.groupIds, groups.data ?? [])} · {t('teamLink.uses', { used: link.uses, max: link.maxUses })} ·{' '}
-      {t('teamLink.until', { date: formatDateTime(link.expiresAt, locale) })}
+      {t('teamLink.until', { date: formatUntil(link.expiresAt, locale) })}
     </>
   )
   const linkCopy = link?.url && <CopyButton text={link.url} label={t('rooms.menu.copyLink')} showLabel className="border border-line" />
@@ -589,7 +589,7 @@ export default function Members() {
                   <li key={i.id} className="flex flex-wrap items-center gap-2 py-2.5">
                     <Badge>{t(`role.${i.role}`)}</Badge>
                     <span className="min-w-0 flex-1 text-xs text-muted" data-testid={i.leadFor ? 'invite-lead' : undefined}>
-                      {i.leadFor ? t('handover.inviteRow', { leadFor: i.leadFor }) : i.guestPlace ? [inviteGuestName(i), guestWhere(i.guestPlace)].filter(Boolean).join(' · ') : joinsText(t, i.groupIds, groups.data ?? [])} · {t('members.expires', { date: formatDateTime(i.expiresAt, locale) })}
+                      {i.leadFor ? t('handover.inviteRow', { leadFor: i.leadFor }) : i.guestPlace ? [inviteGuestName(i), guestWhere(i.guestPlace)].filter(Boolean).join(' · ') : joinsText(t, i.groupIds, groups.data ?? [])} · {t('members.expires', { date: formatUntil(i.expiresAt, locale) })}
                     </span>
                     {/* a lead link is the owner's to revoke (the server refuses anyone else) */}
                     {(!i.leadFor || isOwner(me)) && (
@@ -648,7 +648,7 @@ export default function Members() {
       )}
       {resetLink && (
         <Modal open onClose={() => setResetLink(null)} title={t('members.resetLinkFor', { name: resetLink.name })} footer={<Button variant="primary" onClick={() => setResetLink(null)}>{t('common.done')}</Button>}>
-          <SecretBox label={t('members.resetLink')} value={resetLink.url} note={t('members.resetLinkNote', { date: formatDateTime(resetLink.expiresAt, locale) })} />
+          <SecretBox label={t('members.resetLink')} value={resetLink.url} note={t('members.resetLinkNote', { date: formatUntil(resetLink.expiresAt, locale) })} />
           <LocalLinkNote url={resetLink.url} className="mt-2" />
           <div className="mt-3">
             <CopyButton text={resetLink.url} label={t('rooms.menu.copyLink')} showLabel className="border border-line" />
@@ -963,7 +963,7 @@ function TempPasswordBadge({ user }: { user: User }) {
     ? (['danger', t('members.tempVoided'), t('members.tempVoidedHelp'), 'temp-voided'] as const)
     : tp && Date.parse(tp.expiresAt) <= Date.now()
       ? (['danger', t('members.tempExpired'), t('members.tempExpiredHelp'), 'temp-expired'] as const)
-      : (['warn', t('members.mustChange'), tp ? t('members.tempUntil', { date: formatDateTime(tp.expiresAt, locale) }) : undefined, 'must-change'] as const)
+      : (['warn', t('members.mustChange'), tp ? t('members.tempUntil', { date: formatUntil(tp.expiresAt, locale) }) : undefined, 'must-change'] as const)
   return (
     <span className="inline-flex" title={help} data-testid={testId}>
       <Badge tone={tone}>{text}</Badge>
@@ -1066,7 +1066,7 @@ export interface HandoverInfo { name: string; username: string; password: string
 function Handover({ name, username, password, expiresAt, signInUrl, onClose }: HandoverInfo & { onClose: () => void }) {
   const t = useT()
   const locale = useLocale()
-  const date = formatDateTime(expiresAt, locale)
+  const date = formatUntil(expiresAt, locale)
   const text = t('members.handoverText', { url: signInUrl, username, password, date })
   return (
     <Modal open onClose={onClose} title={t('members.handoverFor', { name })} footer={<Button variant="primary" onClick={onClose}>{t('common.done')}</Button>}>

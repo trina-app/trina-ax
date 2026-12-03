@@ -8319,4 +8319,12 @@ export const en: Record<MessageKey, string> = {
   "rooms.sendWhenOnline": "No connection. It sends by itself when you're back online.",
   "rooms.guestOnly": "As a guest, you see only the places you were invited to.",
   "rooms.info.managerHint": "Can remove people from this chat",
+  "files.purgeNamed": "Delete {name} for good",
+  "list.section.show": "Show {name}",
+  "list.section.hide": "Hide {name}",
+  "guest.picker.inPlace": "{name} is a guest and is already in '{place}'.",
+  "guest.picker.inGroup": "{name} is a guest and is already in another group chat.",
+  "guest.picker.rule": "A guest can be in only one private channel or group chat.",
+  "guest.picker.doMember": "Leave them out here, or ask an admin to make them a team member.",
+  "guest.picker.doAdmin": "Leave them out here, or make them a team member.",
 }

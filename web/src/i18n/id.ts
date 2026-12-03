@@ -8314,4 +8314,12 @@ export const id: Record<MessageKey, string> = {
   "rooms.sendWhenOnline": "Tidak ada koneksi. Pesan terkirim sendiri saat Anda kembali online.",
   "rooms.guestOnly": "Sebagai tamu, Anda hanya melihat tempat yang mengundang Anda.",
   "rooms.info.managerHint": "Bisa mengeluarkan orang dari obrolan ini",
+  "files.purgeNamed": "Hapus {name} permanen",
+  "list.section.show": "Tampilkan {name}",
+  "list.section.hide": "Sembunyikan {name}",
+  "guest.picker.inPlace": "{name} adalah tamu dan sudah ada di '{place}'.",
+  "guest.picker.inGroup": "{name} adalah tamu dan sudah ada di obrolan grup lain.",
+  "guest.picker.rule": "Tamu hanya bisa berada di satu saluran privat atau obrolan grup.",
+  "guest.picker.doMember": "Jangan sertakan dia di sini, atau minta admin menjadikannya anggota tim.",
+  "guest.picker.doAdmin": "Jangan sertakan dia di sini, atau jadikan dia anggota tim.",
 }
