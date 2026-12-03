@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 16:37
 - Branch: `fix/r2-terminal-sealed-git`
-- Status: in progress
+- Status: done
 - Where: desktop (terminal rules, AI tab env), desktop/src/common/chrome-pair.ts. Why: security re-audit 12-03b
   P2-A, P2-B and four P3s in the terminal and native slices.
 - Version impact: patch. Security hardening of existing behaviour; no new feature or setting.
@@ -63,4 +63,8 @@ regression file.
 
 ## Result
 
-(at the end)
+Built as planned. Additions found on the way: `.gitmodules` `ignore = none` overrides diff.ignoreSubmodules (git 2.50),
+so the pre-check is the gate and the env seal the second line; GNU `time -o` also left out of the read-only set; path
+keys (core.excludesFile, core.attributesFile, mailmap.file, ...) ask. Regression set
+tests/unit/e-terminal-git-sealed.test.ts: 14 of 18 tests fail on origin/dev, all pass here. The trina-chrome pipe
+reconnect stays open (Windows-only FFI handle plumbing).
