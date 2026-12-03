@@ -46,6 +46,13 @@ export const BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set([
   // add-ins, the macOS Terminal script, and disk images that carry files past the downloaded-file mark (MOTW)
   'chm', 'vb', 'ws', 'msh', 'msh1', 'msh2', 'mshxml', 'msh1xml', 'msh2xml', 'appref-ms', 'settingcontent-ms', 'library-ms', 'xll', 'command',
   'iso', 'img', 'vhd', 'vhdx',
+  // round 2 (2026-12-03b): Remote Desktop connection files (open a session to a host of the sender's choosing and share
+  // drives with it), troubleshooting packs, saved searches and search connectors (point Explorer at a remote share),
+  // App Installer files, pinned-site shortcuts, script components, shell scraps, old WinHelp, Internet settings,
+  // Exchange shortcuts, and Access programs, projects, add-ins and their shortcuts (they run macros and VBA when
+  // opened). Not .js or .sh: ordinary code files people keep in a project.
+  'rdp', 'diagcab', 'search-ms', 'searchconnector-ms', 'appinstaller', 'website', 'sct', 'shb', 'shs', 'hlp', 'ins', 'isp', 'xnk', 'mcf',
+  'mde', 'accde', 'ade', 'adp', 'accda', 'accdr', 'accdu', 'mda', 'mdt', 'mdw', 'mdz', 'mam', 'maq', 'mar', 'mas', 'mat', 'mau', 'mav', 'maw',
 ])
 
 export type UploadKind = 'any' | 'audio'

@@ -362,6 +362,8 @@ export const zh: Record<MessageKey, string> = {
   "auth.otherAccount": "使用其他账号登录",
   'mfa.enrolTitle': "添加身份验证器应用",
   'mfa.enrolSub': "所有者和管理员每次登录时都需用身份验证器应用（Google Authenticator、Microsoft Authenticator、1Password 等）中的验证码确认。请用该应用扫描二维码，然后输入它显示的 6 位验证码。",
+  'mfa.signInAgain': "你登录已有一段时间。要添加身份验证器应用，请先重新登录：这样只拿到你已打开的浏览器的人无法添加他自己的验证器。",
+  'mfa.signInAgainButton': "重新登录",
   'mfa.verifyTitle': "输入登录验证码",
   'mfa.verifySub': "打开身份验证器应用，输入 {app} 的 6 位验证码。手机丢失？请输入一个恢复码。",
   'mfa.qrLabel': "身份验证器应用的二维码",

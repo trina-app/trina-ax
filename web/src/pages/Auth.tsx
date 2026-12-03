@@ -1643,10 +1643,17 @@ export function MfaGate() {
   const [trust, setTrust] = useState(() => clientKind() !== 'web')
 
   const broken = !!me?.session.mfa?.broken
+  // a sign-in at its code step older than a few minutes cannot add an authenticator without proving it is the person
+  // again (server/src/routes/auth.ts startMfaEnrolment): a new sign-in is that proof, for accounts with or without a
+  // password
+  const [signInAgain, setSignInAgain] = useState(false)
   useEffect(() => {
-    if (enrolled || enrolment || broken) return
-    api.call(API.startMfaEnrolment).then(setEnrolment).catch((e: unknown) => setError(errorText(e, locale, t('error.network'))))
-  }, [enrolled, enrolment, broken, locale, t])
+    if (enrolled || enrolment || broken || signInAgain) return
+    api.call(API.startMfaEnrolment, { body: {} }).then(setEnrolment).catch((e: unknown) => {
+      if (isApiError(e, 'forbidden') && e.body.params?.reason === 'reauth_required') setSignInAgain(true)
+      else setError(errorText(e, locale, t('error.network')))
+    })
+  }, [enrolled, enrolment, broken, signInAgain, locale, t])
 
   const finish = async () => {
     await load()
@@ -1684,6 +1691,15 @@ export function MfaGate() {
         <button type="button" onClick={() => void otherAccount()} className="mt-2 block text-sm text-accent-text underline" data-testid="mfa-other-account">
           {t('auth.otherAccount')}
         </button>
+      </AuthFrame>
+    )
+  }
+  if (signInAgain) {
+    return (
+      <AuthFrame title={t('mfa.enrolTitle')} sub={t('mfa.signInAgain')}>
+        <Button variant="primary" className="w-full" onClick={() => void otherAccount()} data-testid="mfa-sign-in-again">
+          {t('mfa.signInAgainButton')}
+        </Button>
       </AuthFrame>
     )
   }

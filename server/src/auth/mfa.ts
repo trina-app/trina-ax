@@ -26,7 +26,8 @@
 //   __Host-mfa_device cookie (HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age 30 days; mycel-dev-mfa_device on a
 //   plain-http dev server); only its SHA-256 is stored, with the person and an absolute expiry 30 days after the code,
 //   never extended by use. A new sign-in of the same person (AuthService.signIn: every way in) that carries a live
-//   token is verified at once, audited auth.mfa_trusted_device_used. A token of someone else is ignored. All of a
+//   token is verified at once, audited auth.mfa_trusted_device_used. The row is bound to the person's password hash and
+//   authenticator (migration 139_a, deviceBound): a change of either by any build ends it. A token of someone else is ignored. All of a
 //   person's devices end with their sessions (AuthService.endUserSessions: password changed or reset, authenticator
 //   reset, disabled, deleted), when they become a member, and in Settings › Security ("Forget trusted devices").
 //
@@ -42,10 +43,14 @@
 // - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), stored only as salted scrypt of
 //   their SHA-256 (auth/recovery-hash.ts), each spent once. Shown once, when the authenticator is confirmed, or when the person makes new ones in Settings ›
 //   Security (renewRecoveryCodes: a verified sign-in and the password again; the old ones stop working).
-// - Wrong codes count per sign-in session (rate-limit.ts mfaKey, 5 in 15 minutes) and, for authenticator codes, per
-//   person a day (mfaDayKey, 20; then only a recovery code), held before the check so parallel guesses cannot slip
-//   past; the person and the owners are told (routes/auth.ts withCodeLimit). Audit rows auth.mfa_* carry who and which
-//   way, never the code.
+// - Wrong codes count per sign-in session (rate-limit.ts mfaKey, 5 in 15 minutes) and per person and network
+//   (codeNet: an IPv4 /24, an IPv6 /48; 10 authenticator and 10 recovery codes a day), held before the check so
+//   parallel guesses cannot slip past. Per person only a count that never refuses: at 20 a day the owners and the
+//   person are told and a network gets 1 wrong authenticator code a day, so someone else's failures never keep the real
+//   person's right code from being checked (routes/auth.ts withCodeLimit, docs/decisions/20261203-mfa-code-limits-per-
+//   network.md). Audit rows auth.mfa_* carry who and which way, never the code.
+// - Adding an authenticator needs the password again or a Google check, except in a sign-in at its code step made in
+//   the last 10 minutes (routes/auth.ts startMfaEnrolment).
 // - A person who lost the authenticator and the recovery codes: the server CLI `mfa-reset --username U` (auth/cli.ts),
 //   run by whoever runs the server, removes it; the next sign-in enrols again. Ends the person's sessions.
 // - A demo server (MYCEL_DEMO: fictional people with a public password, no real data) asks for none.
@@ -58,6 +63,7 @@ import { Vault } from '../credentials/vault'
 import { getSetting } from '../admin/settings'
 import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
+import { clearMfaCounters } from './rate-limit'
 import { findRecovery, newRecoverySalt, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
 
 export const TOTP_STEP_SEC = 30
@@ -365,8 +371,8 @@ export function resetMfa(db: Database, userId: string): boolean {
   const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
   db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
   forgetTrustedDevices(db, userId)
-  // the daily code counters too: whoever filled them must not keep the person from enrolling again
-  db.query("DELETE FROM login_attempts WHERE key IN (?, ?)").run(`mfa-day:${userId}`, `mfa-recovery-day:${userId}`)
+  // the daily code counters too (every network): whoever filled them must not keep the person from enrolling again
+  clearMfaCounters(db, userId)
   return n > 0
 }
 
@@ -403,19 +409,30 @@ export function trustDevice(db: Database, userId: string, device: { client: stri
   const token = crypto.randomBytes(32).toString('base64url')
   const id = crypto.randomUUID()
   const expiresAt = new Date(now + TRUSTED_DEVICE_MS).toISOString()
-  db.query('INSERT INTO mfa_trusted_devices (id, user_id, token_hash, client, user_agent, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(id, userId, hashToken(token), device.client, device.userAgent ? device.userAgent.slice(0, 300) : null, new Date(now).toISOString(), expiresAt)
+  db.query('INSERT INTO mfa_trusted_devices (id, user_id, token_hash, client, user_agent, created_at, expires_at, bound) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, userId, hashToken(token), device.client, device.userAgent ? device.userAgent.slice(0, 300) : null, new Date(now).toISOString(), expiresAt, deviceBound(db, userId))
   // the person's expired rows go now (nothing else reads them)
   db.query('DELETE FROM mfa_trusted_devices WHERE user_id = ? AND expires_at <= ?').run(userId, new Date(now).toISOString())
   return { id, token, expiresAt }
 }
 
-/** The live trusted device of this person the token names (its id), marked used; null for none, an expired one or one
- * of someone else. */
+/**
+ * What a trusted device is bound to (migration 139_a): the person, their password hash and when their authenticator was
+ * confirmed. A password change or reset, an authenticator reset or a new enrolment changes it, made by this build or by
+ * any other (an older build that did not delete the person's devices), so the device stops being trusted.
+ */
+function deviceBound(db: Database, userId: string): string {
+  const r = db.query('SELECT u.password_hash AS pw, m.enabled_at AS en FROM users u LEFT JOIN user_mfa m ON m.user_id = u.id WHERE u.id = ?').get(userId) as { pw: string | null; en: string | null } | null
+  return crypto.createHash('sha256').update(`trusted-device-v1\0${userId}\0${r?.pw ?? ''}\0${r?.en ?? ''}`).digest('hex')
+}
+
+/** The live trusted device of this person the token names (its id), marked used; null for none, an expired one, one of
+ * someone else, or one trusted under another password or authenticator (deviceBound; a row without it is not
+ * trusted). */
 export function useTrustedDevice(db: Database, userId: string, token: string, now: number): string | null {
   const at = new Date(now).toISOString()
-  const r = db.query('SELECT id FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, at) as { id: string } | null
-  if (!r) return null
+  const r = db.query('SELECT id, bound FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, at) as { id: string; bound: string | null } | null
+  if (!r || !r.bound || !safeEqual(r.bound, deviceBound(db, userId))) return null
   db.query('UPDATE mfa_trusted_devices SET last_used_at = ? WHERE id = ?').run(at, r.id)
   return r.id
 }

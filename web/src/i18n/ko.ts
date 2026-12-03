@@ -366,6 +366,8 @@ export const ko = {
   'auth.otherAccount': '다른 계정으로 로그인',
   'mfa.enrolTitle': "인증 앱 추가",
   'mfa.enrolSub': "팀장과 관리자는 로그인할 때마다 인증 앱(Google Authenticator, Microsoft Authenticator, 1Password 등)의 코드로 한 번 더 확인해요. 앱으로 QR 코드를 찍고, 앱에 보이는 6자리 코드를 입력해 주세요.",
+  'mfa.signInAgain': "로그인한 지 시간이 좀 지났어요. 인증 앱을 추가하려면 먼저 다시 로그인해 주세요. 열려 있는 브라우저만 가진 다른 사람이 자기 인증 앱을 넣지 못하게 하려는 거예요.",
+  'mfa.signInAgainButton': "다시 로그인",
   'mfa.verifyTitle': "로그인 코드 입력",
   'mfa.verifySub': "인증 앱을 열고 {app}에 보이는 6자리 코드를 입력해 주세요. 휴대폰을 잃어버렸다면 복구 코드 하나를 입력해 주세요.",
   'mfa.qrLabel': "인증 앱용 QR 코드",

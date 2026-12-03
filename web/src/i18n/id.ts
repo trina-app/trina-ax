@@ -366,6 +366,8 @@ export const id: Record<MessageKey, string> = {
   'auth.otherAccount': 'Masuk dengan akun lain',
   'mfa.enrolTitle': "Tambahkan aplikasi autentikator",
   'mfa.enrolSub': "Pemilik dan admin mengonfirmasi setiap masuk dengan kode dari aplikasi autentikator (Google Authenticator, Microsoft Authenticator, 1Password, dan sejenisnya). Pindai kode QR dengan aplikasi itu, lalu masukkan kode 6 digit yang ditampilkannya.",
+  'mfa.signInAgain': "Anda masuk sudah agak lama. Untuk menambahkan aplikasi autentikator, masuk lagi dulu: ini mencegah orang yang hanya memegang browser Anda yang terbuka menambahkan miliknya.",
+  'mfa.signInAgainButton': "Masuk lagi",
   'mfa.verifyTitle': "Masukkan kode masuk",
   'mfa.verifySub': "Buka aplikasi autentikator dan masukkan kode 6 digit untuk {app}. Ponsel hilang? Masukkan salah satu kode pemulihan Anda.",
   'mfa.qrLabel': "Kode QR untuk aplikasi autentikator",

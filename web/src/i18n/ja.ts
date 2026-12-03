@@ -362,6 +362,8 @@ export const ja: Record<MessageKey, string> = {
   'auth.otherAccount': "別のアカウントでログイン",
   'mfa.enrolTitle': "認証アプリを追加",
   'mfa.enrolSub': "オーナーと管理者は、サインインのたびに認証アプリ（Google Authenticator、Microsoft Authenticator、1Password など）のコードで確認します。アプリでQRコードを読み取り、表示された6桁のコードを入力してください。",
+  'mfa.signInAgain': "サインインしてから時間がたっています。認証アプリを追加するには、先にもう一度サインインしてください。開いたままのブラウザーを使える別の人が、自分の認証アプリを追加できないようにするためです。",
+  'mfa.signInAgainButton': "もう一度サインイン",
   'mfa.verifyTitle': "サインインコードを入力",
   'mfa.verifySub': "認証アプリを開き、{app} の6桁のコードを入力してください。スマートフォンをなくした場合は、リカバリーコードを1つ入力してください。",
   'mfa.qrLabel': "認証アプリ用のQRコード",

@@ -362,6 +362,8 @@ export const es: Record<MessageKey, string> = {
   'auth.otherAccount': "Iniciar sesión con otra cuenta",
   'mfa.enrolTitle': "Añadir una aplicación de autenticación",
   'mfa.enrolSub': "Los propietarios y administradores confirman cada inicio de sesión con un código de una aplicación de autenticación (Google Authenticator, Microsoft Authenticator, 1Password u otra). Escanee el código QR con ella y escriba el código de 6 dígitos que muestra.",
+  'mfa.signInAgain': "Inició sesión hace un rato. Para añadir una aplicación de autenticación, vuelva a iniciar sesión primero: así nadie que solo tenga su navegador abierto puede añadir la suya.",
+  'mfa.signInAgainButton': "Volver a iniciar sesión",
   'mfa.verifyTitle': "Introduzca su código de inicio de sesión",
   'mfa.verifySub': "Abra su aplicación de autenticación e introduzca el código de 6 dígitos de {app}. ¿Perdió el teléfono? Introduzca uno de sus códigos de recuperación.",
   'mfa.qrLabel': "Código QR para la aplicación de autenticación",

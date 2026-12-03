@@ -2,8 +2,7 @@
 //   P2 an MCP connector approved without a code keeps mcp:admin (the group tools) after two-step sign-in applies to its
 //      person: the owner turns the requirement on, the person sets up an authenticator, a grant an older build left;
 //   P2 wrong codes: 5 per sign-in (not per person, so a password holder cannot lock the real person's code step and
-//      password re-checks), 20 authenticator codes a person a day (then only a recovery code), the person and the owner
-//      are told;
+//      password re-checks), the person and the owner are told (the per-network limits of round 2: a-r2-auth.test.ts);
 //   P3 recovery codes are salted scrypt (old SHA-256 rows converted at start); sessions that become pending lose their
 //      sockets; the upload block list has the missing Windows program and disk-image types.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -52,7 +51,7 @@ describe('P2: mcp:admin needs a code once two-step sign-in applies', () => {
       const m = mcp(h)
       const before = await m.connect(owner.cookie!)
       expect(m.names(before.token)).toContain('groups_list')
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       expect(m.scopes(before.grantId)).not.toContain('mcp:admin')
       expect(m.names(before.token)).not.toContain('groups_list')
@@ -104,7 +103,7 @@ describe('P2/P3: the code step', () => {
   beforeAll(async () => {
     h = await harness('reaudit-mfa-limits', {}, { mfa: true })
     const owner = await withOwner(h)
-    const e = await owner.call('POST', '/api/me/mfa/enrol')
+    const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
     secret = e.secret
     recovery = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(secret, h.auth.now()) })).recoveryCodes
   })
@@ -143,29 +142,8 @@ describe('P2/P3: the code step', () => {
     expect(notices('signin_mfa_failures')).toContain('olga')
   })
 
-  test('20 wrong authenticator codes a day across sign-ins: then only a recovery code; told again past the hour', async () => {
-    h.advance(3 * 3600_000)
-    h.ctx.db.query('DELETE FROM credential_change_notices').run()
-    // the earlier test's five count too (same day): 15 more from three more sign-ins
-    for (let s = 0; s < 3; s++) {
-      const c = await signIn(`10.0.5.${s}`)
-      for (let i = 0; i < 5; i++) expect((await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now()) })).status).toBe(400)
-    }
-    h.advance(30_000)
-    const real = await signIn('10.0.5.9')
-    const r = await real.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })
-    expect(r.status).toBe(429)
-    expect(r.body.error.params).toEqual({ reason: 'mfa_daily' })
-    expect(notices('signin_mfa_failures')).toContain('olga')
-    // a recovery code still signs in
-    expect((await real.try('POST', '/api/me/mfa/verify', { code: recovery[0]! })).status).toBe(200)
-    expect((await real.try('GET', '/api/admin/users')).status).toBe(200)
-    // a new password (or an authenticator reset) clears the day's counter: whoever filled it cannot keep TOTP off
-    h.auth.limiter.clearAccount('olga')
-    h.advance(30_000)
-    const after = await signIn('10.0.5.10')
-    expect((await after.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
-  })
+  // the per-person daily lock this file had here was itself a lockout (round 2 of the re-audit): its replacement, the
+  // per-network limits, are tested in a-r2-auth.test.ts
 
   test('one salt per person: a wrong recovery code costs one slow hash, not one per code', () => {
     const rows = h.ctx.db.query("SELECT code_hash FROM user_mfa_recovery WHERE user_id = (SELECT id FROM users WHERE username = 'olga') AND used_at IS NULL").all() as { code_hash: string }[]
