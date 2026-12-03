@@ -41,7 +41,7 @@ import { parseMessageLinks, ROOM_QUOTE_EXCERPT_MAX, type Room, type RoomFile, ty
 import { errorText, roomFileUrl, startDownload } from '../../lib/api'
 import { formatDateTime, formatSize } from '../../lib/format'
 import { copiedMessages } from '../../lib/messageCopy'
-import { ALL_MENTION_ID, allMentionNames, eventProjectOf, eventText, groupRuns, highlightNow, lineBreaks, localDayKey, projectEventKey, projectRoomOf } from '../../lib/rooms'
+import { ALL_MENTION_ID, allMentionNames, eventProjectOf, eventText, foldDeleted, groupRuns, highlightNow, lineBreaks, localDayKey, projectEventKey, projectRoomOf } from '../../lib/rooms'
 import { aiName } from '../../lib/tabs'
 import { Markdown, PersonMarkdown } from '../LazyMarkdown'
 import { AppCardText } from './AppCard'
@@ -168,7 +168,7 @@ export function RoomMessages({ roomId, messages, pending, meId, members, onThrea
   // file too, in the same side chat (the room page's, or the image viewer's column: `onAskFile`)
   const askFile = useMemo(() => (onAskTrina ? (fileId: string, name: string) => void (onAskFile ? onAskFile(fileSeed(fileId, name)) : askTrinaInRoom(roomId, fileSeed(fileId, name))) : null), [onAskTrina, onAskFile, roomId])
   const locale = useLocale()
-  const runs = useMemo(() => groupRuns(messages), [messages])
+  const runs = useMemo(() => groupRuns(foldDeleted(messages)), [messages])
   const [editing, setEditing] = useState<string | null>(null)
   // a phone edits in the box at the bottom of the list's place (the room's, or the thread's), where it has one on
   // screen (store/roomEdit.ts, RoomComposer.tsx); a computer, and a place with no box, inside the message
@@ -231,7 +231,7 @@ export function RoomMessages({ roomId, messages, pending, meId, members, onThrea
         return (
           <Fragment key={run.key}>
             {run.newDay && !(i === 0 && dayBefore && localDayKey(dayBefore) === localDayKey(first.createdAt)) && <DayLine at={first.createdAt} />}
-            {first.event ? <EventLine m={first} /> : (
+            {first.event ? <EventLine m={first} /> : first.deletedRun ? <DeletedLine m={first} ids={first.deletedRun} /> : (
             <RunShell
               face={first.app ? <AppTile service={serviceOf(first.app)} app={first.app} size="face" className="mt-0.5" /> : <RunFace user={first.author} ai={first.authorKind === 'ai'} />}
               // an app's message: its name (who set it up, a tap away) and the "App" tag, never a person
@@ -375,6 +375,18 @@ export function FileStaysLines({ project, at, n, others = false }: { project: Pi
 }
 
 /** "가나님이 방 이름을 '주간 회의'로 바꿨어요": the names as the directory has them now, the room name as plain text. */
+/** Deleted messages in a row as one quiet line (lib/rooms.ts foldDeleted), with an anchor for each of them */
+function DeletedLine({ m, ids }: { m: RoomMessage; ids: readonly string[] }) {
+  const t = useT()
+  const locale = useLocale()
+  return (
+    <p className="relative px-6 pt-3 pb-1 text-center text-xs text-faint" title={formatDateTime(m.createdAt, locale)} data-testid="room-deleted-run" data-count={ids.length}>
+      {ids.map((id) => <span key={id} id={messageDomId(id)} className="absolute top-0" aria-hidden />)}
+      {t('rooms.deletedMany', { n: ids.length })}
+    </p>
+  )
+}
+
 function EventLine({ m }: { m: RoomMessage }) {
   const t = useT()
   const locale = useLocale()

@@ -322,12 +322,12 @@ export function ListSection({ id, label, icon, count, pill, unread = false, keep
   return (
     <section aria-labelledby={id} className={clsx('mt-4 first:mt-0', className)} data-folded={folded ? '' : undefined} data-unread={lit ? '' : undefined} {...rest}>
       <div className={clsx(headBox, headClassName ?? 'pr-1', headProps && 'pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]')} {...headProps} data-testid={labelTestId}>
-        <Heading id={id} className={clsx('flex min-w-0 flex-1 items-center gap-1.5 text-list-head', lit ? 'font-bold text-ink' : 'font-semibold text-list-head-ink')}>
+        {/* a header with a link (파일's 팀 폴더): its ▸ sits before the heading, not in it, so the heading and the section
+            are named by the link's words once (QA audit 12-02 #66: "Team folders Team folders" to a screen reader) */}
+        {link && <GroupChevron folded={folded} controls={bodyId} label={typeof label === 'string' ? label : undefined} onClick={toggle} testId="panel-section-fold" />}
+        <Heading id={id} className={clsx('flex min-w-0 flex-1 items-center gap-1.5 text-list-head', link && 'ml-0.5', lit ? 'font-bold text-ink' : 'font-semibold text-list-head-ink')}>
           {link ? (
-            <>
-              <GroupChevron folded={folded} controls={bodyId} label={typeof label === 'string' ? label : undefined} onClick={toggle} testId="panel-section-fold" />
-              <span className="flex min-w-0 items-center gap-1.5">{link}</span>
-            </>
+            <span className="flex min-w-0 items-center gap-1.5">{link}</span>
           ) : (
             <button type="button" aria-expanded={!folded} aria-controls={bodyId} onClick={toggle} className="flex h-row min-w-0 flex-1 items-center gap-1.5 rounded-md pr-1 text-left hover:text-muted pointer-coarse:min-h-11 max-md:min-h-11" data-testid="panel-section-fold">
               <span className="flex size-6 shrink-0 items-center justify-center text-muted">

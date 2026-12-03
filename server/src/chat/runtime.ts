@@ -53,7 +53,7 @@ import { publishDoneToOthers } from './live-answer'
 import { newAnswerRecord } from './shared-answers'
 import { OutsideText } from './auto-memory'
 import { SharedWaiting } from './shared-waiting'
-import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
+import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, questionsSeen, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
 
 export const DEFAULT_CONCURRENCY = 3
 export const DEFAULT_ASK_USER_TIMEOUT_MS = 10 * 60_000
@@ -513,6 +513,13 @@ export class ChatRuntime {
     if (exec && (userId === undefined || exec.spec.userId === userId) && exec.openRequests().some((r) => !r.window)) return true
     // or a question of the AI that waits after its answer ended (chat/open-questions.ts): `userId`'s own, when given
     return hasOpenQuestion(this.db, chatId, userId)
+  }
+  /** Chat.askSeen for `viewer`: the AI waits on a card of theirs here and they saw every one (questionsSeen), with no
+   * answer running (a live card of a running answer is news). Only the chat's own person, whose seen time it keeps
+   * (chats.seen_at: /seen marks it for the creator only). */
+  askSeen(r: Pick<ChatRow, 'id' | 'user_id' | 'seen_at'>, viewer: string): boolean {
+    if (r.user_id !== viewer || this.activeTurn(r.id)) return false
+    return questionsSeen(this.db, r.id, viewer, r.seen_at)
   }
   /** The person the AI of this shared chat is stopped on now, or null. While a turn runs: only that turn's open cards.
    * Idle: only the cards of the chat's latest turn (an older card stays for its person, but the chat went on without

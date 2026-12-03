@@ -922,12 +922,12 @@ export const TEXT = {
   },
   /** "이 사이트 항상 허용" for a call in a browser profile: kept for that profile too (chat/tools.ts addLinkSite) */
   siteAlwaysProfile: {
-    ko: "항상 허용하면 브라우저 프로필 '{profile}'에 저장돼서, 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 브라우저에서 지울 수 있어요.",
-    en: "Always allow saves it for your browser profile '{profile}': other pages on {site} open there without asking in all your chats. Remove it in Settings › Browser.",
-    id: "Selalu izinkan menyimpannya untuk profil browser Anda '{profile}': halaman lain di {site} dibuka di sana tanpa bertanya di semua obrolan Anda. Hapus di Pengaturan › Browser.",
-    ja: "常に許可するとブラウザープロフィール「{profile}」に保存され、すべての会話で{site}の他のページも確認なしで開きます。設定 › ブラウザー で削除できます。",
-    es: "Permitir siempre lo guarda en su perfil de navegador «{profile}»: otras páginas de {site} se abren allí sin preguntar en todos sus chats. Puede quitarlo en Configuración › Navegador.",
-    zh: "始终允许会保存到你的浏览器配置文件“{profile}”：你所有的对话中 {site} 的其他页面都会在那里不经询问直接打开。可以在设置 › 浏览器中删除。",
+    ko: "항상 허용하면 브라우저 프로필 '{profile}'에 저장돼서, 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › AI 브라우저에서 지울 수 있어요.",
+    en: "Always allow saves it for your browser profile '{profile}': other pages on {site} open there without asking in all your chats. Remove it in Settings › AI browser.",
+    id: "Selalu izinkan menyimpannya untuk profil browser Anda '{profile}': halaman lain di {site} dibuka di sana tanpa bertanya di semua obrolan Anda. Hapus di Pengaturan › Browser AI.",
+    ja: "常に許可するとブラウザープロフィール「{profile}」に保存され、すべての会話で{site}の他のページも確認なしで開きます。設定 › AIのブラウザー で削除できます。",
+    es: "Permitir siempre lo guarda en su perfil de navegador «{profile}»: otras páginas de {site} se abren allí sin preguntar en todos sus chats. Puede quitarlo en Configuración › Navegador de la IA.",
+    zh: "始终允许会保存到你的浏览器配置文件“{profile}”：你所有的对话中 {site} 的其他页面都会在那里不经询问直接打开。可以在设置 › AI 浏览器中删除。",
   },
   /** the start of the line about the fourth answer, under the buttons; the risk sentence (shared WEB_ALLOW_ALL_RISK)
    * follows it */

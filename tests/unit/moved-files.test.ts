@@ -35,7 +35,7 @@ describe('the AI is told where a moved file went', () => {
     const d = uniq('mkt')
     dir(`shared/${d}`)
     put('projects/falcon/poster.png', 'png bytes')
-    svc().move('alice', 'projects/falcon/poster.png', `shared/${d}/poster.png`, 'fail')
+    svc().move('alice', 'projects/falcon/poster.png', `shared/${d}/poster.png`, 'fail', { confirm: true })
     const r = await call('bob', 'read', { file_path: 'projects/falcon/poster.png' })
     expect(r.isError).toBe(true)
     expect(r.text).toContain(`Alice Kim moved it to 'shared/${d}/poster.png'`)
@@ -49,7 +49,7 @@ describe('the AI is told where a moved file went', () => {
   test('moved where the person cannot read: that it moved, never the place; someone who could not see the old folder hears nothing', async () => {
     const f = uniq('plan') + '.md'
     put(`projects/falcon/${f}`, 'plan')
-    svc().move('alice', `projects/falcon/${f}`, `groups/marketing/${f}`, 'fail')
+    svc().move('alice', `projects/falcon/${f}`, `groups/marketing/${f}`, 'fail', { confirm: true })
     // bob reads falcon (finance) but not groups/marketing
     const bob = await call('bob', 'read', { file_path: `projects/falcon/${f}` })
     expect(bob.text).toContain('moved it on')
@@ -67,7 +67,7 @@ describe('the AI is told where a moved file went', () => {
     const f = uniq('deal') + '.md'
     put(`shared/${f}`, 'deal')
     // alice moves it into the marketing folder, which bob cannot open
-    svc().move('alice', `shared/${f}`, `groups/marketing/${f}`, 'fail')
+    svc().move('alice', `shared/${f}`, `groups/marketing/${f}`, 'fail', { confirm: true })
     const chat = A.chat('alice')
     db.query('UPDATE chats SET people_shared_at = ? WHERE id = ?').run(new Date().toISOString(), chat)
     db.query("INSERT INTO chat_audience (chat_id, subject_type, subject_id, added_by, added_at) VALUES (?, 'user', 'bob', 'alice', ?)").run(chat, new Date().toISOString())
@@ -91,7 +91,7 @@ describe('the AI is told where a moved file went', () => {
     const sub = uniq('sub')
     put(`shared/${sub}/a.md`, 'a')
     const to = uniq('moved')
-    svc().move('bob', `shared/${sub}`, `shared/${to}`, 'fail')
+    svc().move('bob', `shared/${sub}`, `shared/${to}`, 'fail', { confirm: true })
     const r = await call('alice', 'read', { file_path: `shared/${sub}/a.md` })
     expect(r.text).toContain(`moved it to 'shared/${to}/a.md'`)
   })
@@ -100,16 +100,16 @@ describe('the AI is told where a moved file went', () => {
     const db = A.ctx.db
     const d1 = uniq('d1')
     put(`shared/${d1}/f.md`, 'f')
-    svc().move('alice', `shared/${d1}/f.md`, `shared/${d1}-f.md`, 'fail')
+    svc().move('alice', `shared/${d1}/f.md`, `shared/${d1}-f.md`, 'fail', { confirm: true })
     svc().remove('bob', `shared/${d1}`)
     expect(whereNow(db, `shared/${d1}/f.md`)).toMatchObject({ kind: 'moved', to: `shared/${d1}-f.md`, by: 'alice' })
     // moved on again by bob: the newest mover is named, the newest place given
-    svc().move('bob', `shared/${d1}-f.md`, `shared/${d1}-g.md`, 'fail')
+    svc().move('bob', `shared/${d1}-f.md`, `shared/${d1}-g.md`, 'fail', { confirm: true })
     expect(whereNow(db, `shared/${d1}/f.md`)).toMatchObject({ kind: 'moved', to: `shared/${d1}-g.md`, by: 'bob' })
     // a new file made at a moved file's old path, then trashed: that one is what the path says now
     const p = `shared/${uniq('p')}.md`
     put(p, 'one')
-    svc().move('alice', p, `${p}.moved`, 'fail')
+    svc().move('alice', p, `${p}.moved`, 'fail', { confirm: true })
     put(p, 'two')
     // (a file made outside the app leaves no event: the file screen's upload would; the trash is what counts)
     svc().remove('alice', p)
@@ -119,7 +119,7 @@ describe('the AI is told where a moved file went', () => {
   test('the place the moves lead to is gone: nothing is told rather than a wrong fact', async () => {
     const f = `shared/${uniq('gone')}.md`
     put(f, 'x')
-    svc().move('alice', f, `${f}.2`, 'fail')
+    svc().move('alice', f, `${f}.2`, 'fail', { confirm: true })
     fs.rmSync(path.join(A.team, ...`${f}.2`.split('/')))
     const r = await call('alice', 'read', { file_path: f })
     expect(r.text).not.toContain('moved')
@@ -165,7 +165,7 @@ describe('box_shell in a real run (QA TC-7234: the AI rebuilt the poster at its 
     const db = A.ctx.db
     const f = `projects/falcon/${uniq('poster')}.png`
     put(f, 'old poster')
-    svc().move('alice', f, `shared/${f.split('/').pop()}`, 'fail')
+    svc().move('alice', f, `shared/${f.split('/').pop()}`, 'fail', { confirm: true })
     const moved = `shared/${f.split('/').pop()}`
     // bob's command in the project after alice's move
     const ch = changesByOthers(A.ctx, { id: 'p-falcon', folderPath: 'projects/falcon' }, 'bob')
@@ -190,7 +190,7 @@ describe('saving where a file was moved away from, and a copy over a file read i
   test('make_file at a moved file\'s old place is said first (with where it is), the second call makes the new file', async () => {
     const f = `projects/falcon/${uniq('sheet')}.xlsx`
     put(f, 'old')
-    svc().move('alice', f, `shared/${f.split('/').pop()}`, 'fail')
+    svc().move('alice', f, `shared/${f.split('/').pop()}`, 'fail', { confirm: true })
     const turn = A.turn('alice', A.chat('alice'))
     const tc = A.toolCtx('alice', turn)
     const h = makeHandler(A.ctx.files, A.ctx.db, tc)
@@ -207,7 +207,7 @@ describe('saving where a file was moved away from, and a copy over a file read i
   test('the moved-place fact comes before the wider-audience card: no card for a save that is not made (re-review of batch 2)', async () => {
     const f = `projects/falcon/${uniq('sheet')}.xlsx`
     put(f, 'old')
-    svc().move('alice', f, `shared/${f.split('/').pop()}`, 'fail')
+    svc().move('alice', f, `shared/${f.split('/').pop()}`, 'fail', { confirm: true })
     const turn = A.turn('alice', A.chat('alice'))
     const tc = A.toolCtx('alice', turn)
     let asked = 0
@@ -249,7 +249,7 @@ describe('HTTP', () => {
   test('GET /api/files/moved: moved with the new path, hidden for someone who cannot see the old folder', async () => {
     const f = uniq('card') + '.png'
     put(`projects/falcon/${f}`, 'x')
-    svc().move('alice', `projects/falcon/${f}`, `shared/${f}`, 'fail')
+    svc().move('alice', `projects/falcon/${f}`, `shared/${f}`, 'fail', { confirm: true })
     const q = `/api/files/moved?path=${encodeURIComponent(`projects/falcon/${f}`)}`
     const a = await A.json(q, { as: 'alice' })
     expect(a.status).toBe(200)

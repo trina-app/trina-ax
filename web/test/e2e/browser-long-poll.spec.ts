@@ -3,7 +3,7 @@
 // come over the WebSocket (web/src/lib/browserRelay.ts) and no screen of the web app reads these two endpoints, so this
 // checks their contract from a signed-in window: only a signed-in person, only with a window id, nothing pending when the
 // AI has not asked, and a result for a call that is not waiting is refused (the mock makes no calls; delivery over the
-// WebSocket is the server's unit tests). Settings › Browser itself is browser-settings.spec.ts.
+// WebSocket is the server's unit tests). Settings › AI browser itself is browser-settings.spec.ts.
 import { expect, test } from '@playwright/test'
 import { CSRF_HEADER } from '@mycel/shared/api'
 import { reset, signIn } from './helpers'

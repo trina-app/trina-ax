@@ -871,7 +871,7 @@ export class BrowserPane {
   }
 
   /**
-   * The person's site-access setting (pane ⚙, or Settings > Browser after the app's own confirmation): 'all' lets the
+   * The person's site-access setting (pane ⚙, or Settings > AI browser after the app's own confirmation): 'all' lets the
    * AI open public websites without asking. Refused (false) while the team does not allow 'all'.
    */
   setSiteAccess(v: SiteAccess): boolean {
@@ -890,7 +890,7 @@ export class BrowserPane {
     if (this.perms.setPersonPolicy(on)) this.host.onSavePermissions(this.perms.toJSON())
   }
 
-  /** What the pane's settings panel and Settings > Browser show. */
+  /** What the pane's settings panel and Settings > AI browser show. */
   siteSettings(): SiteSettings {
     // the "Allow all websites" window (app-window.ts requestAllowAll) shows this version of the risk sentence: the team
     // page skips its own confirm only when it is the version the server asks for

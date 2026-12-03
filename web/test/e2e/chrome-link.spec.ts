@@ -1,5 +1,5 @@
 // The AI's browser in the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md), the web half against the
-// mock server: Settings › Browser › "Your Chrome" (how to connect; a linked Chrome with Disconnect), and the extension's
+// mock server: Settings › AI browser › "Your Chrome" (how to connect; a linked Chrome with Disconnect), and the extension's
 // Connect page /connect-chrome: a signed-out visitor signs in and comes back with the challenge, Connect moves the tab
 // to /connect-chrome/done with the code only after #, a page opened without a challenge offers nothing. The extension
 // itself is tests/e2e/chrome-extension.spec.ts.
@@ -9,7 +9,7 @@ import { OWNER, realErrors, reset, signIn, watchConsole } from './helpers'
 
 const CHALLENGE = 'abcDEF0123456789_-abcDEF0123456789_-abcDEF0'
 
-test('Settings › Browser on a computer: how to connect, then the linked Chrome; Disconnect takes it away at once', async ({ page }) => {
+test('Settings › AI browser on a computer: how to connect, then the linked Chrome; Disconnect takes it away at once', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   await signIn(page)
@@ -29,7 +29,7 @@ test('Settings › Browser on a computer: how to connect, then the linked Chrome
   expect(realErrors(errors)).toEqual([])
 })
 
-test('Settings › Browser: several profiles, each renamed in place, with its own sites and one site choice', async ({ page }) => {
+test('Settings › AI browser: several profiles, each renamed in place, with its own sites and one site choice', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   expect((await page.request.post('/__test/chrome', { data: { username: OWNER.username, links: [{ label: 'Chrome on Mac', online: true }, { label: 'Edge on Mac', sites: ['naver.com'] }] } })).ok()).toBe(true)
@@ -60,7 +60,7 @@ test('Settings › Browser: several profiles, each renamed in place, with its ow
   expect(realErrors(errors)).toEqual([])
 })
 
-test('Settings › Browser: "모든 프로필에서 사이트 묻지 않기" covers every profile; one profile still narrows to its list', async ({ page }) => {
+test('Settings › AI browser: "모든 프로필에서 사이트 묻지 않기" covers every profile; one profile still narrows to its list', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   expect((await page.request.post('/__test/chrome', { data: { username: OWNER.username, links: [{ label: 'Chrome on Mac', online: true }, { label: 'Edge on Mac', sites: ['naver.com'] }] } })).ok()).toBe(true)
@@ -118,7 +118,7 @@ test('/connect-chrome without a challenge: one plain line, no Connect; Cancel wi
   await expect(page.getByTestId('composer-input')).toBeVisible()
 })
 
-// docs/decisions/20261128-chrome-app-led-linking.md: inside the desktop app, Settings › Browser lists this computer's
+// docs/decisions/20261128-chrome-app-led-linking.md: inside the desktop app, Settings › AI browser lists this computer's
 // profiles; the app asks this page for a pair code and tells it when a profile linked (notice with Undo)
 test('desktop app: the profiles of this computer, Connect / Connect all, the pair code for the app, the notice with Undo', async ({ page }) => {
   await reset(page)

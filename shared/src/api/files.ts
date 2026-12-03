@@ -76,9 +76,10 @@ export const MkdirBody = z.object({ path: RelPath })
 /**
  * confirm: moving an ordinary item into the caller's own users/<me>/ that other people can read now answers 409
  * conflict {params: {reason:'audience_narrowed', lostViewers}} unless confirm is true (design tab 4 move).
- * askWiden (the Files screen): moving an item out of a personal folder users/<x>/ to a place where more people can read
- * it answers 409 conflict {params: {reason:'audience_widened', viewersAdded}} unless confirm is true (QA TC-115). A
- * client that does not send it (an older app) moves as before.
+ * Moving an item to a place where more people can read it (out of a personal folder, out of a group or project folder
+ * into a wider one, into a folder its owner shares) answers 409 conflict {params: {reason:'audience_widened',
+ * viewersAdded}} unless confirm is true, for every client (QA TC-115; QA audit 12-02 #65). askWiden is accepted for
+ * older clients and changes nothing.
  * Folders that are or contain group / project / rule folders (a folders row) move only for admins, never under users/.
  * skillsOk: a project's folder moved to projects/<name> from elsewhere turns on the skills in its skills/ folder (in that
  * project's chats): 409 conflict {params: {reason:'project_skills_on', skills (their names, one per line, at most 20),
@@ -359,15 +360,15 @@ export const FILES = {
   downloadHtmlPdf: endpoint({ method: 'GET', path: '/api/files/html-pdf', auth: 'user', owner: 'C', query: PathQuery, response: stream(false), summary: 'The same PDF of an .html file as an attachment; nothing is saved (read access to the page).' }),
   upload: endpoint({ method: 'POST', path: '/api/files/upload', auth: 'user', owner: 'C', status: 201, body: multipart(UploadFields, SMALL_UPLOAD_MAX), response: FileEntry, summary: 'Upload one file up to 50 MB into a folder (write access).' }),
   mkdir: endpoint({ method: 'POST', path: '/api/files/mkdir', auth: 'user', owner: 'C', status: 201, body: MkdirBody, response: FileEntry, summary: 'Create a folder (name rules + collision check).' }),
-  move: endpoint({ method: 'POST', path: '/api/files/move', auth: 'user', owner: 'C', body: MoveBody, response: MoveResult, summary: 'Move / rename (write access at both ends; folders.path follows). Group / project / rule folders: admin or owner only, never into users/ (400). Into users/<me>/ when others lose sight of it: 409 audience_narrowed unless confirm.' }),
-  copy: endpoint({ method: 'POST', path: '/api/files/copy', auth: 'user', owner: 'C', status: 201, body: CopyBody, response: CopyResult, summary: 'Copy a readable file into a writable folder (sharing a personal file). dryRun: {viewersAdded} only (also 201).' }),
+  move: endpoint({ method: 'POST', path: '/api/files/move', auth: 'user', owner: 'C', body: MoveBody, response: MoveResult, summary: 'Move / rename (write access at both ends; folders.path follows). Group / project / rule folders: admin or owner only, never into users/ (400). Into users/<me>/ when others lose sight of it: 409 audience_narrowed unless confirm; to where more people can read it: 409 audience_widened unless confirm.' }),
+  copy: endpoint({ method: 'POST', path: '/api/files/copy', auth: 'user', owner: 'C', status: 201, body: CopyBody, response: CopyResult, summary: 'Copy a readable file into a writable folder (sharing a personal file). dryRun: {viewersAdded} only (also 201). A copy more people can read than the original: 409 audience_widened {viewersAdded} unless confirm, from every client.' }),
   remove: endpoint({ method: 'DELETE', path: '/api/files', auth: 'user', owner: 'C', query: PathQuery, response: DeleteResult, summary: 'Move a file or folder to the trash (30 days). Group / project / rule folders: admin or owner only.' }),
   history: endpoint({ method: 'GET', path: '/api/files/history', auth: 'user', owner: 'C', query: PathQuery, response: HistoryResponse, summary: 'Version history of a file.' }),
   versionDownload: endpoint({ method: 'GET', path: '/api/files/history/:versionId/download', auth: 'user', owner: 'C', response: stream(true), summary: 'Download an old version (read access to its path).' }),
   restoreVersion: endpoint({ method: 'POST', path: '/api/files/restore', auth: 'user', owner: 'C', body: RestoreVersionBody, response: SaveResult, summary: 'Restore an old version of a file.' }),
   trash: endpoint({ method: 'GET', path: '/api/files/trash', auth: 'user', owner: 'C', query: TrashQuery, response: page(TrashItem), summary: 'Trash items the caller could restore (write access to the original path; a team project\'s own folder, named as the project: the owner, admins and its creator while a member).' }),
   restoreTrash: endpoint({ method: 'POST', path: '/api/files/trash/:id/restore', auth: 'user', owner: 'C', query: RestoreTrashQuery, response: MoveResult, summary: 'Put a trashed item back (write access to the original path; " (restored)", in the team language, is added when the name is taken).' }),
-  purgeTrash: endpoint({ method: 'DELETE', path: '/api/files/trash/:id', auth: 'admin', owner: 'C', response: empty, status: 204, summary: 'Delete a trashed item for good (admin or owner). A team project\'s own folder: the project is deleted for good with it, as DELETE /api/projects/:id does.' }),
+  purgeTrash: endpoint({ method: 'DELETE', path: '/api/files/trash/:id', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'Delete a trashed item for good: the owner and admins (any item they see), anyone for an item of their own personal folder (TrashItem.canPurge); else 404. A team project\'s own folder (admins and the owner): the project is deleted for good with it, as DELETE /api/projects/:id does.' }),
 
   uploadAttachment: endpoint({ method: 'POST', path: '/api/uploads', auth: 'user', owner: 'C', status: 201, body: multipart(AttachmentUploadFields, SMALL_UPLOAD_MAX), response: Attachment, summary: 'Attach a file (≤ 50 MB) to an own chat: stored in users/<me>/.attachments/<chatId>/. In a shared project chat the caller sees: saved in the project\'s chat attachments folder (named in the team\'s language, made when missing; a taken name gets " (2)") and attached as a team file (source team); 403 shared_upload_read_only without write access there.' }),
   attachmentThumbnail: endpoint({ method: 'GET', path: '/api/uploads/:id/thumbnail', auth: 'user', owner: 'C', response: stream(false), summary: 'Small JPEG/PNG thumbnail of an image attachment (a team file: the image itself, up to 2 MB, while the caller can read it).' }),

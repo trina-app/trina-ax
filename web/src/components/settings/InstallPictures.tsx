@@ -1,4 +1,4 @@
-// Settings > Apps: the steps of installing the app, each with a small picture of the screen and the place to tap or
+// Settings > Get the apps: the steps of installing the app, each with a small picture of the screen and the place to tap or
 // click: a phone's home screen (iPhone, Android) and a computer (Chrome or Edge from the address bar, Safari on a Mac
 // from File → Add to Dock). The pictures are drawn with HTML so their words follow the five languages and their colours
 // follow the theme; they repeat what the caption says, so screen readers skip them. They show this team's own address

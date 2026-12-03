@@ -4,7 +4,9 @@
 // tap with its progress, a failed download tried again, the server where the Mac cannot. The Mac's blocked-mic words.
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { DesktopDictationCheck, DesktopDictationEvent } from '@mycel/shared'
-import { checkMac, macFailed, macReadiness, OnDeviceRun, prepareMac, resetMacReadiness, shownText, watchMacReadiness, type MacDictationBridge } from '../../src/lib/macDictation'
+import { checkMac, deviceNotes, macFailed, macReadiness, onlyWhereBlocked, OnDeviceRun, prepareMac, resetMacReadiness, shownText, watchMacReadiness, type MacDictationBridge } from '../../src/lib/macDictation'
+import type { DesktopBridge } from '../../src/lib/desktop'
+import { translate } from '../../src/i18n'
 import { micBlocked, micErrorKey } from '../../src/lib/appWording'
 
 type Fake = MacDictationBridge & { emit(e: DesktopDictationEvent): void; pushed: number; stops: number[]; cancels: number[]; checks: string[]; installs: string[]; finishInstall(r: 'installed' | 'failed' | 'unsupported'): void; progress(p: number): void }
@@ -196,5 +198,21 @@ describe('a blocked microphone in the Mac app', () => {
     expect(micBlocked('voice.deniedWindows')).toBe(true)
     // Linux has no one settings page: the plain words
     expect(micErrorKey('denied', { app: null, desktop: 'linux', permission: 'denied' })).toBe('voice.denied')
+  })
+})
+
+describe('the Windows app (docs/decisions/20261203-on-device-dictation-windows.md)', () => {
+  test('its bridge is used only where the team server may not hear the sound; the Mac\'s everywhere', () => {
+    expect(onlyWhereBlocked({ ...fakeBridge(), scope: 'blocked' })).toBe(true)
+    expect(onlyWhereBlocked({ ...fakeBridge(), scope: 'all' })).toBe(false)
+    expect(onlyWhereBlocked(fakeBridge())).toBe(false)
+  })
+  test('its notes say "this computer", a Mac\'s "this Mac"; the first-use note says the download\'s size', () => {
+    const win = { platform: 'win32' } as DesktopBridge
+    const mac = { platform: 'darwin' } as DesktopBridge
+    expect(deviceNotes(win)).toEqual({ preparing: 'voice.pcPreparing', gettingReady: 'voice.pcGettingReady', stopped: 'voice.pcStopped' })
+    expect(deviceNotes(mac).gettingReady).toBe('voice.macGettingReady')
+    expect(translate('en', 'voice.pcGettingReady', { percent: 12, mb: 264 })).toBe("Setting up voice input on this computer (12%, a one-time 264 MB download). In this chat your voice will stay on this computer. Tap the mic again when it's done.")
+    expect(translate('ko', 'voice.pcGettingReady', { percent: 12, mb: 264 })).toContain('264MB')
   })
 })

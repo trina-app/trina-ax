@@ -6,7 +6,9 @@
 // out. Also the join pages' title (Auth.tsx joinTitle) and the room's one-time ✦ line (components/rooms/RoomAskHint.tsx).
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import WelcomePage from '../../src/pages/Welcome'
 import type { MemberWelcome, WelcomeProgress } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import Home from '../../src/pages/Home'
@@ -61,10 +63,10 @@ const started = (): WelcomeProgress => ({
 const neverOpened = (): WelcomeProgress => ({ ...started(), steps: { profile: null, result: null, skills: null, files: null, tools: null, invite: null } })
 const routes: Record<string, (body: any) => Response> = {
   'GET /api/me/welcome': () => json(200, { welcome, ...extra }),
-  'PATCH /api/me/welcome': (b: { hide?: true; show?: true; asked?: true; tools?: true }) => {
+  'PATCH /api/me/welcome': (b: { hide?: true; show?: true; again?: true; asked?: true; tools?: true }) => {
     if (b.tools && welcome) welcome = { ...welcome, steps: { ...welcome.steps, tools: true } }
     if (b.hide) { extra = { hidden: true }; welcome = null }
-    if (b.show) { extra = {}; welcome = shown ?? card() }
+    if (b.show || b.again) { extra = {}; welcome = shown ?? card() }
     if (b.asked && welcome) welcome = { ...welcome, steps: { ...welcome.steps, asked: true } }
     return json(200, { welcome })
   },
@@ -557,16 +559,58 @@ describe('when the card goes', () => {
       await n.click('member-welcome-hide')
       expect(useMemberWelcome.getState().hidden).toBe(true)
     } finally { await n.unmount() }
-    const s = await mount(<MemoryRouter><MySetupShowAgain /></MemoryRouter>)
+    const s = await mount(<MemoryRouter initialEntries={['/settings/profile']}><Routes><Route path="/settings/profile" element={<MySetupShowAgain />} /><Route path="*" element={<Where />} /></Routes></MemoryRouter>)
     try {
       await s.until(() => s.find('profile-my-setup-show'), 'the row')
-      expect(text(s, 'profile-my-setup-show')).toBe('Show my setup on Home again')
+      expect(text(s, 'profile-my-setup-show')).toBe('Show the welcome tour again')
       await s.click('profile-my-setup-show')
-      await s.until(() => (s.find('profile-my-setup') ? null : true), 'shown again')
-      expect(called('PATCH /api/me/welcome').map((c) => c.body)).toEqual([{ hide: true }, { show: true }])
+      // Home opens, with the card back
+      await s.until(() => s.find('where'), 'Home')
+      expect(text(s, 'where')).toBe('/')
+      expect(called('PATCH /api/me/welcome').map((c) => c.body)).toEqual([{ hide: true }, { again: true }])
       expect(useMemberWelcome.getState().welcome).not.toBeNull()
     } finally { await s.unmount() }
   }, 20_000)
+
+  test('"Show the welcome tour again" any time (QA 12-02 #75): a finished card shows its rows, not "You\'re all set"; a guest has no row', async () => {
+    signIn()
+    welcome = null
+    shown = card({ steps: { rooms: true, hi: true, photo: false, asked: true, tools: true }, allSet: true })
+    const s = await mount(<MemoryRouter><MySetupShowAgain /></MemoryRouter>)
+    try {
+      // offered with no card and nothing hidden
+      await s.until(() => s.find('profile-my-setup-show'), 'the row')
+      await s.click('profile-my-setup-show')
+      await s.until(() => useMemberWelcome.getState().welcome, 'the card back')
+    } finally { await s.unmount() }
+    expect(useMemberWelcome.getState().welcome?.allSet).toBe(false)
+    welcome = shown
+    const m = await home()
+    try {
+      await m.until(() => m.find('member-welcome'), 'the card')
+      expect(m.get('member-welcome').getAttribute('data-state')).toBe('open')
+      expect(text(m, 'member-welcome-progress')).toBe('Get started · 3 of 3 required')
+    } finally { await m.unmount() }
+    useSession.setState({ status: { kind: 'signed-in', me: { ...meOf(), user: { ...meOf().user, role: 'guest' } } } } as never)
+    const gst = await mount(<MemoryRouter><MySetupShowAgain /></MemoryRouter>)
+    try { expect(gst.find('profile-my-setup')).toBeNull() } finally { await gst.unmount() }
+  }, 20_000)
+
+  test('/welcome for a member: a direct visit brings the card back; one of the app\'s own redirects only goes Home', async () => {
+    signIn()
+    const m = await mount(<MemoryRouter initialEntries={['/welcome']}><Routes><Route path="/welcome" element={<WelcomePage />} /><Route path="*" element={<Where />} /></Routes></MemoryRouter>)
+    try {
+      await m.until(() => m.find('where'), 'Home')
+      expect(called('PATCH /api/me/welcome').map((c) => c.body)).toEqual([{ again: true }])
+    } finally { await m.unmount() }
+    calls = []
+    function GoWelcome() { const n = useNavigate(); useEffect(() => { n('/welcome', { replace: true }) }, [n]); return null }
+    const r = await mount(<MemoryRouter initialEntries={['/open-app']}><Routes><Route path="/open-app" element={<GoWelcome />} /><Route path="/welcome" element={<WelcomePage />} /><Route path="*" element={<Where />} /></Routes></MemoryRouter>)
+    try {
+      await r.until(() => r.find('where'), 'Home')
+      expect(called('PATCH /api/me/welcome')).toEqual([])
+    } finally { await r.unmount() }
+  })
 
   test('an admin\'s "Sort the team\'s files" is on Admin › Home, only while the server says so', async () => {
     signIn()

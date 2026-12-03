@@ -302,7 +302,9 @@ function Result({ org, uploaded, teamGroupId, nextLabel, busy, phone, onDone }: 
     let failed = 0
     for (const from of projectPaths(project.paths, applied)) {
       try {
-        const r = await api.call(API.move, { body: { from, to: `${made.folderPath}/${from.slice(from.lastIndexOf('/') + 1)}`, onExists: 'rename' } })
+        // the plan the person accepted is their yes, also where the project lets more people read it (QA audit 12-02
+        // #65: the server asks every client)
+        const r = await api.call(API.move, { body: { from, to: `${made.folderPath}/${from.slice(from.lastIndexOf('/') + 1)}`, onExists: 'rename', confirm: true } })
         where[from] = r.entry.path
       } catch { failed++ }
     }
