@@ -59,7 +59,8 @@ export interface RealtimeOptions {
   onEvent: (ev: ServerEvent, meta: { replay: boolean }) => void
   /** server restarted / we missed too much: reload chats and messages from REST */
   onReload: (reason: 'reset' | 'resync') => void
-  onState?: (s: ConnState) => void
+  /** code: the close code that signed this link out (4401, 4428), when a close did (not session.ended) */
+  onState?: (s: ConnState, code?: number) => void
   /** server version from hello (to notice an update) */
   onHello?: (h: { serverVersion: string; resumed: boolean; epoch: string }) => void
   /** who is online or away: the whole list (full) after each hello, then changes */
@@ -204,10 +205,10 @@ export class RealtimeClient {
   /** Frames waiting for the connection (tests). */
   get queued() { return this.outbox.length }
 
-  private setState(s: ConnState) {
+  private setState(s: ConnState, code?: number) {
     if (this.state === s) return
     this.state = s
-    this.o.onState?.(s)
+    this.o.onState?.(s, code)
   }
 
   private url(): string {
@@ -347,7 +348,7 @@ export class RealtimeClient {
     this.clearPing()
     if (this.stopped) return
     // 4428: signed in with a step left (the second factor): stop like at 4401; the app asks /api/me and shows the step
-    if (code === WsClose.unauthorized || code === WsClose.signInStep) return this.signedOut()
+    if (code === WsClose.unauthorized || code === WsClose.signInStep) return this.signedOut(code)
     if (code === WsClose.replaced) {
       // duplicated tab (same sessionStorage): this one takes a new id
       this.o.renewWindowId()
@@ -357,7 +358,7 @@ export class RealtimeClient {
     this.scheduleRetry()
   }
 
-  private signedOut() {
+  private signedOut(code?: number) {
     this.stopped = true
     this.clearTimers()
     const ws = this.ws
@@ -366,7 +367,7 @@ export class RealtimeClient {
       ws.onclose = null
       try { ws.close(1000) } catch { /* ignore */ }
     }
-    this.setState('signed-out')
+    this.setState('signed-out', code)
   }
 
   private scheduleRetry() {

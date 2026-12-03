@@ -19,14 +19,16 @@ export const pageServerChanged = (version: string | undefined): boolean => first
 export const pageReload = { reload: () => location.reload() }
 
 /** Loads the page again for `version`, once per version for this tab (a page that still differs after the reload, a
- * cached copy, does not loop): returns whether it did. */
-export function reloadForServer(version: string): boolean {
+ * cached copy, does not loop): returns whether it did. `before`: what to keep first (store/live.ts: the unsent text as
+ * drafts, as its serverHello does; not imported here, lib/reload-guard.ts reads the session store that imports this). */
+export function reloadForServer(version: string, before: () => void = () => {}): boolean {
   try {
     if (sessionStorage.getItem(KEY) === version) return false
     sessionStorage.setItem(KEY, version)
   } catch {
     return false
   }
+  before()
   pageReload.reload()
   return true
 }

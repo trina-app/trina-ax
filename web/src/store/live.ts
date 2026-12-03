@@ -1,6 +1,6 @@
 // Wires the WebSocket to the stores: one RealtimeClient per signed-in window.
 import { PRODUCT } from '@mycel/shared'
-import type { CredentialLogin, FileChange, Memory, ServerEvent, ServerEventData } from '@mycel/shared/api'
+import { WsClose, type CredentialLogin, type FileChange, type Memory, type ServerEvent, type ServerEventData } from '@mycel/shared/api'
 import { api, API, renewWindowId, windowId } from '../lib/api'
 import { guestRemoval } from '../lib/signedOut'
 import { BrowserRelay } from '../lib/browserRelay'
@@ -363,19 +363,31 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
   }
 }
 
+/** the live link's own restart after a 4428 that /api/me answered as complete (tests replace it) */
+export const liveRestart = { run: () => { stopLive(); startLive() } }
+/** when the link was last restarted that way: at most once a minute, so a server that keeps refusing never loops */
+let restartedAt = 0
+export function resetLiveRestartForTests() { restartedAt = 0 }
+
 /** The live link refused this sign-in (4401, or 4428: a step left): ask the server who this is first, never "session
  * expired" on a guess. A sign-in that really ended answers 401 and load() shows the sign-in page. One that has a step
  * left (an owner's or admin's code, server/src/auth/mfa.ts; a forced password change) answers /api/me and the app shows
  * that step. A server that now runs another version than this page started with may have a step this page does not
- * know: the page loads again (lib/pageVersion.ts). Only a sign-in the server still takes as complete, on the same
- * version, is signed out here as "expired". */
-export async function afterLinkSignedOut(): Promise<void> {
+ * know: the page loads again (lib/pageVersion.ts). After 4428 a sign-in /api/me takes as complete (the code was entered
+ * meanwhile) is never signed out: the link opens again. Only a 4401 for a complete sign-in on the same version is signed
+ * out here as "expired". */
+export async function afterLinkSignedOut(code?: number): Promise<void> {
   await useSession.getState().load().catch(() => {})
   const now = useSession.getState().status
   if (now.kind !== 'signed-in') return
   const version = now.me.server?.version
-  if (pageServerChanged(version) && reloadForServer(version!)) return
+  if (pageServerChanged(version) && reloadForServer(version!, keepUnsentAsDrafts)) return
   if (now.me.user.mustChangePassword || (now.me.session.mfa && !now.me.session.mfa.verified)) return
+  if (code === WsClose.signInStep) {
+    const at = Date.now()
+    if (at - restartedAt >= 60_000) { restartedAt = at; liveRestart.run() }
+    return
+  }
   useSession.getState().signedOut('expired')
 }
 
@@ -402,14 +414,14 @@ export function startLive() {
     onPresence: (f) => usePresence.getState().apply(f),
     // someone else writing in a room's or thread's box (docs/DECISIONS.md "입력 중 표시")
     onTyping: (f) => useTyping.getState().apply(f),
-    onState: (s: ConnState) => {
+    onState: (s: ConnState, code?: number) => {
       useUi.getState().setConn(s)
       // the server out of reach for a while: the dots would be guesses (the list comes again after the next hello)
       if (s === 'offline' || s === 'signed-out') usePresence.getState().clear()
       // a "stopped" may have been missed while the link was down: nobody stays "typing" on a guess
       if (s !== 'open') useTyping.getState().clear()
       // session.ended (handled above) comes before the close and already says why
-      if (s === 'signed-out' && useSession.getState().status.kind === 'signed-in') void afterLinkSignedOut()
+      if (s === 'signed-out' && useSession.getState().status.kind === 'signed-in') void afterLinkSignedOut(code)
     },
     onHello: ({ serverVersion }) => {
       // the server takes a window that has just connected as in use: say how this one is

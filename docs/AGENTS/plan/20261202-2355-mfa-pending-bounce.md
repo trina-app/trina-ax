@@ -59,4 +59,9 @@ Built as planned (steps 1-4). Evidence: potenlab.trina.app on 0.34.0, the admin'
 (23:42Z) and never reached the code step (no `auth.mfa_enrol_started` from it): a page of 0.33.1 signs out "expired" at
 4401 with no /api/me read. Reproduced the current page on a local server: a fresh sign-in and an open window across a
 restart both show the code step; with this branch the open window gets 4428 and shows it too. Tests:
-web/test/unit/mfa-pending-bounce.test.ts, web/test/unit/realtime.test.ts (4428), tests/unit/b-realtime.test.ts (hub).
+web/test/unit/mfa-pending-bounce.test.ts, web/test/unit/mfa-pending-live.test.tsx (the real lifecycle with sockets),
+web/test/unit/realtime.test.ts (4428), tests/unit/b-realtime.test.ts (hub).
+
+Review follow-ups: the close code reaches afterLinkSignedOut; after 4428 a sign-in /api/me takes as complete is never
+signed out, the link opens again (at most once a minute); the reload keeps unsent text as drafts first; the Chrome side
+panel is unchanged (4428 falls to its usual backoff, up to 10 s).
