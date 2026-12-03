@@ -84,8 +84,9 @@ describe('the walk and the safe read', () => {
     put(root, 'a.js', 'one')
     const st = scanFolder(root).files.get('a.js')!
     expect(readOneLink(path.join(root, 'a.js'), 100, st).toString()).toBe('one')
-    fs.rmSync(path.join(root, 'a.js'))
-    put(root, 'a.js', 'two')
+    // a new file put in its place (both exist at once, so the inode differs on every file system)
+    put(root, 'a2.js', 'two')
+    fs.renameSync(path.join(root, 'a2.js'), path.join(root, 'a.js'))
     expect(() => readOneLink(path.join(root, 'a.js'), 100, st)).toThrow()
   })
 })

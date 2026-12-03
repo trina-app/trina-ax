@@ -72,7 +72,9 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
     // a call to a linked Chrome always names its run: the extension keeps each run's tabs apart by it
     if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
     // the desktop terminal's tools go to the desktop app's own window only, never to a linked Chrome
-    if (isChromeWindow(o.windowId) && (TerminalToolName.safeParse(o.tool).success || o.tool === FOLDER_SYNC_CALL)) return { callId, ok: false, content: [], error: 'terminal tools run only in the desktop app' }
+    if (isChromeWindow(o.windowId) && TerminalToolName.safeParse(o.tool).success) return { callId, ok: false, content: [], error: 'terminal tools run only in the desktop app' }
+    // the turn's folder sync (docs/decisions/20261202-folder-sync.md): the desktop app's own window only, too
+    if (isChromeWindow(o.windowId) && o.tool === FOLDER_SYNC_CALL) return { callId, ok: false, content: [], error: 'the folder sync runs only in the desktop app' }
     const deadline = Date.now() + this.o.callTimeoutMs
     let args = o.args
     if (o.prepare) {
