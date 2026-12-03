@@ -36,6 +36,7 @@ import { configureNotices, noticesFileProblem } from './managed'
 import { feature, hostKind, isHosted } from './deployment'
 import { pruneOld } from './retention'
 import { errorReports } from './error-reports'
+import { sendUpdateReports } from './update-reports'
 import { cleanDevenv } from './devenv-clean'
 import { busyOwners, srtConfig } from '../devenv/srt/runner'
 import { activityFacts, configureActivityStore } from './activity'
@@ -1026,6 +1027,18 @@ export class OpsService {
     this.timers.push(firstMeasure as unknown as ReturnType<typeof setInterval>)
     this.timers.push(setInterval(measure, 60 * 60_000))
     this.timers.push(setInterval(() => { try { this.storage.checkAlert() } catch (e) { log.warn('storage check failed', { err: e }) } }, 10 * 60_000))
+    // update failures and roll-backs (root's runs, the app's own, the bootstrap's, the AI engines'), once each, where
+    // error reports are on (system/update-reports.ts): fixed text and codes only
+    if (errorReports() && this.layout.appDir) {
+      const look = () => {
+        const r = errorReports()
+        if (r) sendUpdateReports({ rootDir: this.layout.rootDir, appDir: this.layout.appDir, dataDir: this.ctx.config.dataDir }, (i) => r.reporter.capture(i))
+      }
+      const firstLook = setTimeout(look, 2 * 60_000)
+      ;(firstLook as unknown as { unref?: () => void }).unref?.()
+      this.timers.push(firstLook as unknown as ReturnType<typeof setInterval>)
+      this.timers.push(setInterval(look, 10 * 60_000))
+    }
     // Linux self-host: app-only releases from the feed, inside the team's update window (system/update-job.ts)
     if (this.autoUpdates) this.timers.push(setInterval(() => { void this.autoUpdateTick().catch((e) => log.warn('automatic update check failed', { err: e })) }, 60 * 60_000))
     // old version and engine folders (system/prune.ts): 10 minutes after start, when the bootstrap has confirmed this
