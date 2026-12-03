@@ -865,6 +865,464 @@ bun run chrome:bump patch     # 또는 minor, major
 
 ### 팀 없이 쓰기의 설치 파일 (standalone setup files)
 
+같은 태그가 확장 zip 옆에 **로컬 프로그램과 설치 파일**도 낸다([결정](decisions/20261201-chrome-standalone-local-mcp.md),
+[설치 파일 결정](decisions/20261202-chrome-local-installer.md)). 빌드·테스트 job에는 비밀값이 없고, 서명 job은 만든 파일만 받아
+Apple 도구나 CodeSignTool만 돌린다(저장소 코드와 `bun install`이 없다).
+
+| job | 러너 | 만드는 것 |
+|---|---|---|
+| `local-program` | macos-14 | `trina-chrome-darwin-arm64/x64`(ad hoc), `trina-chrome-linux-x64/arm64`, `install.sh`(맥·리눅스, sha256 내장), 서명 전 `Trina AX Setup.app` |
+| `local-linux` | ubuntu | `trina-chrome_<버전>_amd64/arm64.deb`, `trina-chrome-<버전>-1.x86_64/aarch64.rpm`, amd64 deb를 실제로 설치·확인·제거 |
+| `local-windows` | windows-2025 | `trina-chrome-windows-x64.exe`(아이콘·파일 정보는 윈도우에서만 빌드된다), 버려도 되는 폴더에 실제 설치·레지스트리 확인·제거 |
+| `sign-mac` | macos-14, 환경 `chrome-sign-mac` | 헬퍼 둘에 Developer ID + hardened runtime + 권한 정확히 둘(`allow-jit`, `allow-unsigned-executable-memory`; 다르면 실패), 앱 서명, `Trina-AX-Chrome-Setup-<버전>.dmg` 공증·staple·`spctl` |
+| `sign-windows` | windows-2025, 환경 `chrome-sign-windows` | `Trina-AX-Chrome-Setup-<버전>.exe`를 SSL.com eSigner로 서명, `signtool verify /pa` |
+
+`github-release`는 다섯 job이 모두 성공해야 돈다. **서명 안 된 설치 파일은 절대 나가지 않는다**: 서명 환경이 없거나 비밀값이 빠지면
+그 job이 실패하고 릴리스·스토어 업로드가 멈춘다. 파일은 **바꾸지 않는다**(다시 돌려도 없는 파일만 올린다): 그 버전의 팝업과 명령이
+바로 이 바이트를 가리킨다.
+
+- **처음 한 번(대표):** Settings › Environments에 둘을 만든다. 둘 다 Deployment branches and tags = 태그 규칙 `chrome-v*`.
+  - `chrome-sign-mac`: `MAC_DEVELOPER_ID_P12_BASE64`, `MAC_DEVELOPER_ID_P12_PASSWORD`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`,
+    `APPLE_API_KEY_P8`(저장소 secrets와 같은 값을 **복사**. 옮기지 않는다: mac-app.yml이 저장소 secrets를 읽는다)
+  - `chrome-sign-windows`: `SSLCOM_USERNAME`, `SSLCOM_PASSWORD`, `SSLCOM_CREDENTIAL_ID`, `SSLCOM_TOTP_SECRET`(`release` 환경과 같은 값)
+- **윈도우 서명 한도:** 크롬 태그 하나가 SSL.com 서명 1회를 쓴다. 윈도우 서명 릴리스는 하루 한 번 규칙에 같이 센다: 앱 릴리스가
+  윈도우를 서명한 날에는 크롬 태그를 달지 않는다.
+- **새 인증서의 평판:** 처음 몇 주는 SmartScreen이나 Chrome의 "흔하지 않은 파일" 경고가 뜰 수 있다. 안내 페이지가 누를 버튼을 보여
+  준다. 릴리스 뒤 exe를 Microsoft 보안 분석(https://www.microsoft.com/wdsi/filesubmission)에 제출한다.
+- 팝업의 버튼: `https://trina.app/chrome/<버전>/<파일>` → `https://github.com/trina-app/trina-ax/releases/download/chrome-v<버전>/<파일>`
+  리다이렉트(trina.app Worker의 규칙 한 줄, 파일 이름은 그대로). `trina.app/chrome/uninstall`은 확장 README의 "Remove it" 절로 간다.
+- 개발자용 명령: `curl -fsSL https://trina.app/chrome/<버전>/install.sh | sh`(맥·리눅스).
+- 확인: 릴리스 뒤 `curl -sI https://trina.app/chrome/<버전>/Trina-AX-Chrome-Setup-<버전>.exe`가 302, 맥에서 받은 dmg를 열어
+  `spctl -a -t open --context context:primary-signature -v`가 accepted, 윈도우 QA PC에서
+  `tests/e2e/chrome-standalone-installer.ts`(파일 머리의 방법)가 ALL PASSED.
+
+### 처음 한 번 (대표)
+
+**1–3을 마치기 전에는 `AWS_ROLE_ARN`을 넣지 않는다.** (2026-11-14 대표가 1–6을 마쳤다.) 보호가 없으면 push 권한이 있는 누구나 아무 브랜치에서 `environment: release`를 쓰는 workflow로 OIDC 토큰을 받을 수 있다. 보호는 세 겹이다: (1) `v*` 태그 ruleset(태그를 만들고 옮길 수 있는 사람을 제한), (2) environment의 배포 대상(`v*` 태그와 `main`만), (3) AWS 역할의 OIDC subject(`team-image.yml`의 `v*` 태그 run만). 승인자는 두지 않는다. 이 레포 설정은 대표만 바꾼다.
+
+1. **environment `release` 보호**: Settings → Environments → `release`.
+   - Deployment branches and tags → **Selected branches and tags** → 태그 규칙 `v*`와 브랜치 `main`. `main`이 필요한 이유: feed.yml(배포 멈추기·promote)이 main에서 돌고 이 environment를 쓴다. 이미지 역할은 신뢰 정책이 `team-image.yml`의 `v*` 태그 run만 받으므로 `main`을 허용해도 main의 run은 역할을 받지 못한다.
+   - **Required reviewers는 두지 않는다**(대표 결정 2026-11-14): 태그 push가 곧 승인이다. 그래서 release.yml·이미지 run은 승인을 기다리지 않는다.
+   - (권장) 레포 비밀값 `RELEASE_SIGNING_KEY`·`CLOUDFLARE_API_TOKEN`을 이 environment의 비밀값으로 옮긴다. 지금은 레포 비밀값이라 environment 보호가 키를 지키지 못한다.
+2. **`v*` 태그 ruleset**: Settings → Rules → Rulesets → New tag ruleset, 대상 `v*`, Restrict creations·updates·deletions. 우회 목록에는 admin과 maintain 역할을 넣는다(릴리스 태그는 maintain 계정이 push한다).
+3. **OIDC subject에 workflow를 넣는다**(레포 설정, 한 번). 기본 subject `repo:…:environment:release`는 release.yml·feed.yml도 받는다. subject에 `job_workflow_ref`를 넣으면 역할이 `team-image.yml`의 `v*` 태그 run만 믿을 수 있다:
+   ```sh
+   gh api -X PUT repos/trina-app/trina-ax/actions/oidc/customization/sub \
+     -F use_default=false -f 'include_claim_keys[]=repo' -f 'include_claim_keys[]=context' -f 'include_claim_keys[]=job_workflow_ref'
+   gh api repos/trina-app/trina-ax/actions/oidc/customization/sub     # 확인
+   ```
+   그 뒤 subject는 `repo:trina-app/trina-ax:environment:release:job_workflow_ref:trina-app/trina-ax/.github/workflows/team-image.yml@refs/tags/v0.5.3` 꼴이다. **이 레포는 `use_immutable_subject=true`**라 실제 subject의 앞부분은 이름 대신 owner·repo id가 붙은 `repo:trina-app@349611973/trina-ax@1436599521:…`이다(레포나 조직 이름이 바뀌어도, 같은 이름의 다른 레포가 생겨도 subject가 바뀌지 않는다). `job_workflow_ref` 부분은 그대로 이름이다. 신뢰 정책은 두 꼴을 모두 받는다. 이 레포에서 OIDC를 쓰는 다른 곳은 dev-build.yml의 cosign 서명뿐이고, 그 인증서는 subject가 아니라 workflow 경로(`--certificate-identity`)로 확인하므로 영향이 없을 것이다. 바꾼 뒤 dev 빌드 한 번이 서명·확인되는지 본다. 이 설정을 안 하면 아래 신뢰 정책이 맞지 않아 역할을 받을 수 없다.
+4. **GitHub OIDC 공급자**(계정에 아직 없으면): IAM → Identity providers → OpenID Connect, URL `https://token.actions.githubusercontent.com`, audience `sts.amazonaws.com`.
+5. **역할을 만든다**(예: `trina-team-image-ci`).
+   - 신뢰 정책: [`docs/runbooks/team-image-trust-policy.json`](runbooks/team-image-trust-policy.json). `<ACCOUNT_ID>`를 바꾼다. subject가 `repo:trina-app/trina-ax:environment:release:job_workflow_ref:trina-app/trina-ax/.github/workflows/team-image.yml@refs/tags/v*` 또는 immutable 꼴 `repo:trina-app@349611973/trina-ax@1436599521:environment:release:job_workflow_ref:trina-app/trina-ax/.github/workflows/team-image.yml@refs/tags/v*`인 토큰만 받는다(`StringLike`에 두 값의 목록, 3이 필요). 즉 environment `release`의 `team-image.yml`이 `v*` 태그에서 돌 때만이다. fork PR은 OIDC 토큰을 받지 못한다. 이 조건은 1·2(태그 대상 제한, 태그 ruleset)와 함께여야 뜻이 있다: `v*` 태그를 만들 수 있는 사람은 그 태그의 `team-image.yml`을 바꿀 수 있다.
+   - 권한 정책: [`docs/runbooks/team-image-iam-policy.json`](runbooks/team-image-iam-policy.json). `<ACCOUNT_ID>`, `<AMI_SUBNET_ID>`, 그 서브넷의 `<AMI_VPC_ID>`를 바꾼다. `<AMI_SUBNET_ID_2C>`, `<AMI_SUBNET_ID_2B>`는 같은 VPC의 2c·2b 서브넷이다(2026-11-17부터 운영 역할 `trina-team-image-ci`에 세 서브넷이 다 들어 있다). 다른 영역 서브넷을 쓰지 않으면 그 줄들은 지운다. 세 지역(ap-northeast-2, ap-southeast-1, us-east-1) 밖은 모두 거부. `AMI_COPY_TO`에 지역을 더하기 전에 운영 역할 `trina-team-image-ci`의 이 목록에 먼저 더한다(아니면 복사가 거부되고 run 전체가 실패한다). 만드는 것은 `ax:managed=ami-build`(빌더·작업 볼륨·보안 그룹) 또는 `ax:managed=ami` + `ax:built-by=release-ci`(AMI·스냅샷) 태그를 달아야만 되고, 지우기·종료·등록 해제는 그 태그가 있는 것만 된다. 빌더는 아마존 목록의 공개 이미지(`ec2:Owner` `amazon` + `ec2:Public` `true`)로만, 작업 볼륨은 Debian 계정(136693071363)의 스냅샷으로만 만든다(다른 스냅샷으로 볼륨을 만들어 읽을 수 없다). 조건이 둘로 나뉜 이유: Debian 공개 AMI 같은 아마존 목록 이미지는 요청의 `ec2:Owner`가 계정 번호가 아니라 `"amazon"`이고, 그 루트 스냅샷은 `ec2:Owner`가 소유 계정 번호(136693071363)이며 `ec2:Public`이 없다(v0.5.5 첫 실행이 `RunInstances`, 다음 실행이 `CreateVolume`에서 거부됨). Debian 이미지 고르기는 `build-ami.sh`가 소유자 136693071363으로 한다. IAM 권한(`iam:*`, `PassRole`)은 없다.
+   - The `qcow2` job needs the statements `QcowFromCiSnapshots` (`ebs:ListSnapshotBlocks`, `ebs:GetSnapshotBlock` on snapshots tagged `ax:managed=ami` + `ax:built-by=release-ci` in ap-northeast-2) and `QcowDecryptCiSnapshots` (`kms:Decrypt` through EBS for the encrypted root snapshot). Add them to the role `trina-team-image-ci` before the first run, or that job stops with `AccessDenied` (the AMI is not affected). The job also cuts its own session down to these three actions (`inline-session-policy` of `configure-aws-credentials`), so the role's build permissions are not usable in that job.
+   - 최대 세션 시간(MaxSessionDuration)을 **4시간**(14400초)으로 올린다. 워크플로가 4시간을 요청한다.
+   - 계정의 EBS 기본 암호화 키가 고객 관리 키(CMK)면 그 키의 `kms:CreateGrant`, `kms:Decrypt`, `kms:GenerateDataKeyWithoutPlaintext`, `kms:ReEncrypt*`, `kms:DescribeKey`를 더한다(AWS 관리 키 `aws/ebs`면 필요 없다).
+6. **레포 변수**(Settings → Secrets and variables → Actions → Variables, 비밀값이 아니다):
+   ```sh
+   gh variable set AWS_ROLE_ARN  --repo trina-app/trina-ax --body 'arn:aws:iam::<ACCOUNT_ID>:role/trina-team-image-ci'
+   gh variable set AMI_SUBNET_ID --repo trina-app/trina-ax --body 'subnet-…'     # ap-northeast-2, 위 "네트워크"
+   ```
+   계정 번호는 `AWS_ROLE_ARN`에서 읽는다(`build-ami.sh --account`). 비밀값 `RELEASE_SIGNING_KEY`·`CLOUDFLARE_API_TOKEN`은 이미 있는 것을 쓴다.
+7. **첫 확인**: 다음 stable 릴리스 뒤 Actions → Team image run을 본다. 또는 이미 나간 stable 태그로 손으로 돌린다(그 태그에 `team-image.yml`이 있어야 한다). 성공하면 `<feed>/server/<version>/team-image.json`이 열린다. `UnauthorizedOperation`으로 멈추면 메시지의 인코딩된 부분을 `aws sts decode-authorization-message`로 풀어 빠진 권한을 본다.
+
+### 실패했을 때
+
+| 어디서 | 상태 | 할 일 |
+|---|---|---|
+| 설정 확인: notice "not set up" | 아무것도 안 함 | 위 "처음 한 번" |
+| build-ami.sh 중간 | 스크립트가 만든 것(빌더, 작업 볼륨, 보안 그룹)을 스스로 지운다 | 다시 실행(Re-run failed jobs) |
+| 취소·시간 초과 | 마지막 단계가 상태 파일로 `--cleanup`을 돌린다 | 그 단계가 경고를 남겼으면 `ami-build-state` 아티팩트의 상태 파일로 `scripts/image/build-ami.sh --cleanup <파일> --account <id>`. 상태 파일이 없으면 태그 `ax:managed=ami-build`로 찾아 손으로 지운다 |
+| 복사·서명·올리기 | AMI는 남아 있다 | Re-run failed jobs. 같은 릴리스의 AMI를 다시 쓰고(아직 `pending`이면 기다린다), 복사는 client token으로 두 번 생기지 않는다. 목록이 이미 피드에 있으면 그것을 받아 쓰고 `team-image.json`만 올린다 |
+| `qcow2` job | The AMI and its manifest are on the feed; no qcow2 yet. Proxmox hosts keep the template they have | Fix the cause (IAM `AccessDenied`: the two `Qcow…` statements; upload: the token's R2 permission), then Re-run failed jobs. Only the qcow2 is made. `one qcow2 per template`: a different qcow2 is on the feed already; it is never replaced |
+| publish-ami: `names another image already` | 그 릴리스에 다른 이미지가 이미 올라가 있다 | 덮어쓰지 않는다. 다음 릴리스를 기다리거나 사람이 본다 |
+
+**정리(최근 5개 릴리스, 14일)**: 컨트롤 플레인이 새 팀에 쓰는 템플릿은 최근 5개 릴리스 안에 있거나 만든 지 14일이 안 됐어야 한다(자동 템플릿, F1c). CI는 컨트롤 플레인의 설정을 읽지 못한다. 컨트롤 플레인이나 hostd가 쓰는 템플릿의 AMI에 `ax:in-use=<쓰는 곳>`을 달면 CI가 남긴다(아직 아무도 달지 않는다). 무엇을 지울지 미리 보려면 `scripts/image/ami-prune.sh --dry-run --account <id> --region …`. 오래된 이미지를 남기려면 `aws ec2 create-tags --resources ami-… <snap-…> --tags Key=ax:keep,Value=true`(모든 지역).
+
+### 비용 (한 번 빌드)
+
+- 빌더 t3a.medium 약 30–45분 ≈ $0.04, 작업·루트 볼륨 gp3 20 GiB × 2 약 1시간 ≈ $0.01, 공인 IPv4 1시간 ≈ $0.005.
+- 싱가포르·버지니아 복사: 지역 간 전송 약 $0.08/GB(서울에서 나가는 쪽) × 실제 쓴 블록(이미지 약 4–6 GB) × 2지역 ≈ $0.6–1.0.
+- qcow2: EBS direct API reads (GetSnapshotBlock about $0.003 per 1,000 blocks: ≈ $0.03 for 4–6 GB), nothing kept in AWS. On R2 the qcow2 (≈ 2–3 GB compressed) of every release stays (≈ $0.04 per release-month, R2 has no egress fee).
+- 합 **≈ $0.7–1.1 / 빌드**. GitHub 러너는 공개 레포라 무료.
+- 보관: 스냅샷 약 $0.05/GB-월 × 4–6 GB × 3지역 × 최근 5개 릴리스(14일 안에 더 나왔으면 그만큼 더) ≈ **월 $3–4.5**(정리가 그 이상 쌓이지 않게 한다).
+
+## 11. 윈도우 코드 서명 (SSL.com eSigner)
+
+Windows installer signing. With a valid Authenticode signature the installer names the publisher (the company's
+validated legal name) instead of "Unknown publisher", Smart App Control stops blocking it, and SmartScreen's "Windows
+protected your PC" stops once the signed files have built up download reputation (reputation is earned per file over
+its downloads; a new certificate does not skip it).
+
+### 무엇을 쓰나
+
+- **SSL.com OV 코드 서명 인증서**(1년; eSigner 서명 인증서는 2026-11-26 발급, 2027-11-26까지; 주문 ref는 SSL.com 계정의 Orders에 있다), **eSigner** 클라우드 서명. 개인 키는 SSL.com의 HSM에 있고 받지 않는다: 잃어버리거나 샐 키 파일이 없다. 서명은 SSL.com 계정(사용자 이름·비밀번호) + eSigner 자격(credential id) + eSigner 일회용 코드(TOTP)로 한다.
+- 도구: SSL.com **CodeSignTool**(Java, https://github.com/SSLcom/CodeSignTool, 문서 https://www.ssl.com/guide/esigner-codesigntool-command-guide/). 서명마다 RFC 3161 타임스탬프(`http://ts.ssl.com`, 도구의 `conf/code_sign_tool.properties`)를 붙여 인증서가 끝난 뒤에도 서명은 유효하다.
+- **비용**(https://www.ssl.com/guide/esigner-pricing-for-code-signing/, 2026-03-25 갱신판): 인증서를 받은 뒤 **처음 30일은 서명 무제한 무료**. 그 뒤 eSigner 서명 요금제가 필요하다. OV 등급 1: 월 $20(한 달 20번) 또는 연 $180(한 해 240번), 넘으면 한 번에 $1. 등급 2: 월 $85(100번)/연 $765(1,200번), 넘으면 $0.85. 등급 3: 월 $175(300번)/연 $1,575, 넘으면 $0.58. 등급 4: 월 $250(1,000번)/연 $2,250, 넘으면 $0.25. 안 쓴 횟수는 구독이 이어지는 동안 다음 달로 넘어가고, 구독이 끊기면 사라진다. 한 릴리스는 파일 서너 개(앱 exe, 제거 프로그램, 설치 파일)를 서명한다(파일마다 한 번; 실패해서 다시 하면 그만큼 더).
+  결정 전의 속도: 레포 교체(11-19) 뒤 2026-11-19..11-25에 데스크톱 릴리스 21개(`gh release list`, 하루 약 3개) → 한 달 약 90개 × 3–4 = **월 270–360번**, 다시 돌린 job과 재시도를 더하면 그 이상. 이 속도면 등급 1(20)·2(100)로는 모자라고 등급 3(월 300번, $175)도 빠듯하다. 등급 4(월 1,000번, $250) 또는 일부 릴리스만 서명하는 쪽을 함께 봤다(아래 결정). **요금제는 대표가 고른다**(결제).
+- **대표의 결정(2026-11-26): 릴리스는 하루 한 번까지, 윈도우 설치 파일은 약 일주일에 한 번만 서명·게시**, 그리고 같은 날 **윈도우 앱이 바뀐 릴리스에서만**(아래 "윈도우는 바뀔 때만, 많아야 일주일에 한 번"). 그러면 한 달 4–5번 × 3–4 = 20번 안쪽이라 **등급 1(월 $20, 20번)** 이다.
+- Microsoft Artifact Signing은 2026-11-15부터 시도했지만(조직 확인이 끝나지 않았다) 2026-11-26 대표가 해지했다. release.yml에서 그 길은 지웠다.
+
+### 윈도우는 바뀔 때만, 많아야 일주일에 한 번 (Windows only when it changed, at most once a week)
+
+The Windows installer ships only when the Windows app itself changed since the last release with the installer, and
+then at most about once a week; the Mac app, the office zip, the Linux server and the phone ship with every release
+(owner, 2026-11-26; `docs/decisions/20261126-windows-weekly.md`, `docs/decisions/20261126-windows-when-changed.md`).
+Nobody has to do anything on a normal day: `prepare` decides from the GitHub Releases and a checkout of the last
+Windows release's tag, with no state of its own (`scripts/release/windows-cadence.ts`, `scripts/release/windows-inputs.ts`,
+`tests/unit/windows-cadence.test.ts`).
+
+윈도우 앱은 데스크 껍데기다: Electron, main 프로세스, preload 셋, 작은 화면 다섯(시작, 브라우저 패널, 주소 막대, 찾기, 동의)과 앱 안 브라우저에 넣는 스크립트(`desktop/build.ts`, 목록은 `desktop/build-entries.ts`). 팀 화면(웹 앱)은 들어 있지 않다: 앱은 팀 서버 주소를 열고 화면은 서버가 보낸다. 그래서 웹·서버만 바뀐 릴리스는 새 설치 파일 없이 윈도우 팀원에게 닿는다.
+
+- **무엇을 비교하나**(`windows-inputs.ts`): `dist:win`과 똑같이 만든 번들(압축, 소스 맵 없이) 아홉 개의 내용, electron-builder 설정과 그 파일들(`shared/src/product.ts`, `desktop/scripts/win-sign.ts`, 앱 id), 패키징이 그대로 읽는 파일(화면 html·css, page script, 아이콘, `installer.nsh`, `ensure-electron.ts`, `scripts/release-notices.ts`, LICENSE, NOTICE), `desktop/build-resources/`의 나머지 파일(electron-builder가 이름만으로 집어 가는 `icon.ico`, `installerSidebar.bmp`, `license.txt` 같은 것; 맥·리눅스 전용 제외), release.yml의 `BUN_VERSION`(두 트리를 이번 Bun으로 묶기 때문), `version`을 뺀 `desktop/package.json`(Electron·electron-builder 버전), bun.lock에서 Electron·electron-builder가 끌어오는 항목. 맥 전용(받아쓰기 도우미, InfoPlist, dmg 그림)과 리눅스 아이콘은 넣지 않는다. 번들은 실제 `dist/`와 바이트까지 같다. 주석, 버전 올림, 데스크톱이 쓰지 않는 파일의 변경은 바뀐 것이 아니다.
+  - 주의: 데스크톱은 `@mycel/shared`를 묶음(barrel)으로 가져와서 `shared/src`의 서버 API 스키마 대부분이 번들에 들어간다(zod 스키마는 tree shaking으로 빠지지 않는다). 그래서 API 스키마가 바뀐 릴리스는 데스크톱이 그 스키마를 쓰지 않아도 "바뀜"이다. 데스크톱의 import를 좁히면 이런 릴리스도 건너뛴다(후속 작업).
+- **안 넣는다(날짜와 상관없이)**: 윈도우 앱이 마지막 윈도우 릴리스와 같을 때.
+- **바로 넣는다**: 팀 화면과 앱이 맞추는 bridge 버전(`shared/src/desktop-bridge.ts`, `shared/src/api/local-apps.ts`의 `*_BRIDGE_VERSION`, `WORK_FILES_WIDE_VERSION`; 맥 전용 `DICTATION_BRIDGE_VERSION` 제외)이 바뀌었을 때. 새 서버의 화면은 옛 앱에 그 기능을 "too old"로 거절하기 때문이다. 서버가 요구하는 최소 데스크톱 버전 같은 것은 없다: 이 bridge 버전이 그 역할이다. 요금제 난간과 `Windows: no`는 그래도 앞선다.
+- **넣는다**: 바뀌었고 이 채널에서 윈도우 설치 파일이 든 마지막 릴리스(stable 태그는 stable 릴리스만, beta 태그는 아무 릴리스나: stable 릴리스는 beta 채널의 것도 된다)가 한국 날짜로 **7일 이상** 지났을 때(7일이 안 됐으면 그 뒤의 릴리스가 낸다), 그런 릴리스가 없을 때, 서명을 켰는데(`WINDOWS_SIGNING_PROVIDER`) 그 설치 파일이 서명되지 않았을 때(첫 서명판은 바뀌지 않았어도 바로 나간다; 설치 파일 앞 4 KiB의 PE 헤더로 본다, 업데이트 주소에서 먼저, 안 되면 GitHub에서).
+- **비교할 수 없을 때**(그 태그를 받지 못했거나 `bun install`·번들이 실패): 예전처럼 7일로만 정하고 warning을 남긴다.
+- **흐름**(prepare): "The last release with the Windows installer"(`windows-cadence.ts last`)가 그 태그를 찾고, "Check out the last Windows release"가 `.windows-last`에 받는다(실패해도 계속), "Does this release ship the Windows installer"가 두 트리에 `bun install --frozen-lockfile --ignore-scripts`를 하고 `decide --last-tree .windows-last --last-tree-tag <태그>`로 정한다. 이유는 notice에 바뀐 부분 이름과 함께 찍힌다. 손으로 볼 때: `bun scripts/release/windows-inputs.ts <레포 폴더>`.
+- **태그 메시지 한 줄**(그 줄만, 코드 블록 밖; 노트에서 빠진다): `Windows: yes`는 날짜와 상관없이 넣는다(윈도우 hotfix), `Windows: no`는 뺀다. "Windows: 트레이 아이콘…" 같은 다른 줄은 그냥 노트다. 손으로 돌릴 때는 입력 **windows**(tag / yes / no)가 태그 메시지보다 앞선다.
+- **다시 돌릴 때**: GitHub Release가 이미 있는 태그는 처음 run이 한 대로 한다(설치 파일이 있거나, 노트의 `**Windows:** no new Windows installer` 줄). 한 버전의 사무실 목록은 윈도우 앱을 바꾸지 않기 때문이다(`publish.ts` `versionManifestAction`). 다르게 하려면 새 버전으로 태그한다. "Re-run failed jobs"는 prepare를 다시 돌리지 않으므로 처음 결정을 그대로 쓴다.
+- **요금제 난간**: 서명을 켰을 때, 지난 30일의 서명된 윈도우 릴리스 × 4(파일 셋 + 재시도 하나) + 이번 4가 한 달 한도를 넘으면 자동으로는 윈도우를 빼고(warning), `Windows: yes`면 prepare가 빌드 전에 멈춘다. 한도는 레포 변수 `WINDOWS_SIGNING_MONTHLY_LIMIT`(없으면 20, 등급 1). 요금제를 올리면 그 값도 올린다.
+- **윈도우가 없는 날**: `build-windows`는 돌지 않는다(서명 0번). `publish.ts --keep-windows`가 사무실 피드(사무실 zip, 맥 앱, 리눅스 데스크톱 앱)를 채널 머리의 `windows` 그대로 낸다: 파일은 마지막 윈도우 버전의 폴더(`<officeDir>/<그 버전>/`)에 있던 것이다. 그래서 사무실 맥·리눅스 서버는 그 설치 파일을 계속 내주고(`system/windows-app.ts`), 팀원의 윈도우 앱은 그것으로 업데이트한다(`windows.version`으로 보며 릴리스 버전과 같을 필요가 없다). GitHub Release에는 설치 파일이 없고 노트 첫 줄이 `**Windows:** no new Windows installer in this release (a new one comes when the Windows app changes, at most about once a week); the current Windows installer is the one of vX.`이다. "Downloads not in this release yet"에 윈도우를 넣지 않는다. 웹사이트의 다운로드 링크는 "윈도우 설치 파일이 든 가장 새 릴리스"를 고르므로 그대로 마지막 윈도우 빌드를 가리킨다(웹사이트 레포 `src/windows-release.ts`).
+- **GitHub API가 답하지 않으면**(세 번 시도): 그 릴리스는 윈도우 없이 나간다(warning). 맥·서버·휴대폰 릴리스를 막지 않는다. 윈도우가 그 빌드를 꼭 받아야 하면 `Windows: yes`로 다음 버전을 낸다.
+- 채널 머리에 이어 줄 윈도우 앱이 없으면(그럴 일은 없다: 윈도우가 든 릴리스가 있을 때만 뺀다) `--keep-windows`가 멈춘다. 지우고 넘어가면 그 뒤 모든 릴리스에서 윈도우가 사라지기 때문이다(6장 표).
+
+### 흐름
+
+1. release.yml `build-windows`(job 환경 `release`, 권한 `contents: read`만; 서명을 켜지 않아도 이 job에 environment의 배포 대상 규칙이 걸린다. 릴리스 run은 늘 태그에서 돈다)가 레포 변수 `WINDOWS_SIGNING_PROVIDER`를 `MYCEL_WIN_SIGN_PROVIDER`로 넘긴다. 비어 있으면 서명 단계는 모두 건너뛰고 지금처럼 서명 없는 설치 파일을 만든다. `sslcom`이 아닌 값이거나, `sslcom`인데 비밀값 하나라도 없으면 빌드가 실패한다(실수로 서명 없이 나가지 않게).
+2. `actions/setup-java`(커밋 고정, Temurin 17)와 CodeSignTool(`CODESIGNTOOL_VERSION`, zip의 sha256을 `CODESIGNTOOL_SHA256`과 맞춰 본다)을 받아 `$RUNNER_TEMP/codesigntool`에 푼다. JDK가 든 `-windows` zip(200 MB)이 아닌 보통 zip을 쓴다.
+3. electron-builder가 `win.signtoolOptions.sign`(`desktop/scripts/win-sign.ts`)으로 앱 exe, 제거 프로그램, NSIS 설치 파일마다 `java -jar code_sign_tool-<v>.jar sign … -override`를 부른다(셸이나 .bat을 거치지 않는다: 비밀번호의 특수 문자가 그대로 간다). 비밀값 넷은 이 빌드 단계에만, 서명을 켰을 때만 환경 변수로 들어간다(서명 확인용 pwsh에는 넘기지 않는다). CodeSignTool은 자격을 명령줄 인자로만 받으므로(도구의 한계) 그 값은 같은 job 안의 다른 프로세스에 보인다: 러너는 job 하나만 돌고 끝나면 버려진다. 파일마다 CodeSignTool을 따로 돌리고, 돌 때마다 새 TOTP 코드로 로그인한다. CodeSignTool은 오류를 찍고도 0으로 끝날 수 있어서, 서명마다 `Get-AuthenticodeSignature`가 Valid이고 타임스탬프가 있는지 본다. 실패하면 두 번 더 해 본다(15초, 30초 뒤). `latest.yml`의 sha512는 서명된 파일의 것이다.
+4. 마지막 단계가 설치 파일과 `win-unpacked/*.exe`를 `signtool verify /pa /tw`로 다시 확인하고 서명자 이름을 로그에 남긴다.
+
+`publisherName`은 넣지 않았다: electron-updater는 지금처럼 윈도우 서명을 따로 요구하지 않고, 업데이트는 Ed25519로 서명된 릴리스와 맞는지로 확인한다(`desktop/src/common/update.ts`). 서명된 판이 퍼진 뒤 넣으면 그 뒤 업데이트는 서명자 이름이 맞아야만 설치된다(인증서를 갱신하거나 바꿀 때 이름이 같아야 한다).
+
+### 처음 한 번
+
+1. **eSigner 등록**(2026-11-26에 했다): secure.ssl.com → Orders → 그 코드 서명 주문 → Second factor **OTP APP**, 4자리 PIN을 정하면 QR 코드가 나온다. 그 뒤에는 같은 화면의 "reset eSigner PIN or get new QR Code"에서 PIN을 넣어 **같은** QR을 다시 볼 수 있다(reveal; 비밀값은 바뀌지 않는다). QR 안의 `otpauth://` URI의 `secret`은 base32다. CodeSignTool의 `-totp_secret`은 **그 바이트의 base64**를 받는다(`python3 -c 'import base64,sys; s=sys.argv[1].upper(); print(base64.b64encode(base64.b32decode(s+"="*(-len(s)%8))).decode())' <base32>`). 사람이 쓰는 인증 앱에는 같은 QR을 넣으면 된다. PIN을 바꾸거나 새 QR을 만들면(reset) 예전 비밀값의 코드는 더 이상 맞지 않는다.
+2. **credential id**: `CodeSignTool get_credential_ids -username=… -password=…`(또는 주문 화면의 signing credential).
+3. **GitHub에 넣는다**(environment `release`의 비밀값 넷; 값은 파이프로 넣고 화면·파일에 남기지 않는다):
+   ```sh
+   for n in SSLCOM_USERNAME SSLCOM_PASSWORD SSLCOM_CREDENTIAL_ID SSLCOM_TOTP_SECRET; do
+     <값을 내보내는 명령> | GH_TOKEN=$(gh auth token -u trina-app-admin) gh secret set "$n" --repo trina-app/trina-ax --env release
+   done
+   ```
+4. **켠다**(이 변경이 dev와 main에 들어간 뒤, 그리고 30일 무료가 끝나기 전에는 요금제를 정한 뒤):
+   ```sh
+   GH_TOKEN=$(gh auth token -u trina-app-admin) gh variable set WINDOWS_SIGNING_PROVIDER --repo trina-app/trina-ax --body sslcom
+   ```
+   넣는 순간부터 모든 릴리스가 서명을 시도하고, 서명이 안 되면 윈도우 설치 파일이 빠진다(6장 "Desktop builds missing"). 끄려면 `gh variable delete WINDOWS_SIGNING_PROVIDER --repo trina-app/trina-ax`.
+5. **첫 확인**: 다음 태그의 Windows installer job 로그에서 "signed: … (CN=…)"와 `signtool verify` 성공을 본다. 받은 설치 파일을 깨끗한 윈도우에서 열어 게시자 이름을 본다(QA 행).
+
+### 실패했을 때
+
+| 어디서 | 뜻 | 할 일 |
+|---|---|---|
+| `Windows signing is switched on but half set up` | 변수는 `sslcom`인데 비밀값이 빠졌다 | 처음 한 번 3을 다시 하거나 변수를 지운다 |
+| `not a known signing provider` | 변수 값이 `sslcom`이 아니다 | 값을 고치거나 지운다 |
+| `Error: invalid otp` | TOTP 비밀값이 틀렸거나(base32를 그대로 넣었다), QR이 다시 만들어졌다 | 처음 한 번 1처럼 QR의 base32를 base64로 바꿔 `SSLCOM_TOTP_SECRET`을 다시 넣는다 |
+| `The provided authorization grant is invalid` | 사용자 이름·비밀번호가 틀리거나 비밀번호가 바뀌었다 | `SSLCOM_USERNAME`·`SSLCOM_PASSWORD`를 다시 넣는다 |
+| 서명 거절, 횟수·구독 관련 오류 | 30일 무료가 끝났고 요금제가 없거나 횟수를 다 썼다 | 대표가 요금제를 고른다. 그동안은 변수를 지워 서명 없이 낸다 |
+| 서명 후 Status가 Valid가 아님 / 타임스탬프 없음 | 체인이나 `ts.ssl.com` 문제 | 다시 돌려 본다(Re-run failed jobs) |
+
+서명 job이 실패해도 리눅스 서버 릴리스는 나간다. 고친 뒤 같은 run에서 "Re-run failed jobs"(6장).
+
+### 갱신
+
+인증서는 2027-11-26에 끝난다. 이미 타임스탬프가 붙은 서명은 그 뒤에도 유효하다. 갱신하면 credential id가 바뀔 수 있다(`get_credential_ids`로 보고 `SSLCOM_CREDENTIAL_ID`를 바꾼다).
+
+## 12. 데스크톱 검사 (PR, desktop.yml)
+
+Desktop checks on pull requests: `.github/workflows/desktop.yml`. ci.yml은 리눅스만 돌므로, 데스크톱 앱이 바뀔 수 있는 PR
+(`desktop/**`, `shared/**`, `editions/trina/branding/**`, `scripts/release-notices.ts`, `scripts/ci/dmg-check.ts`,
+`scripts/ci/windows-install-check.ps1`, `scripts/ci/linux-install-check.sh`, `scripts/ci/appimage-runtime-check.sh`, offline·hwp spec이 쓰는 `web/test/mock/**`·`web/test/e2e/offline-server.ts`, `package.json`, `bun.lock`, 이 워크플로)에만 아래 여섯 job이 돈다. 비밀값은 쓰지 않는다
+(서명 없음). 필수 검사가 아니다: 필수 검사는 ci.yml의 것 그대로다. 빨간 데스크톱 job은 병합 전에 읽는다.
+결정: `docs/decisions/20261116-desktop-checks.md`.
+
+| job | runner | 하는 일 | 실패 때 artifact |
+|---|---|---|---|
+| Desktop e2e (macOS) | macos-15-intel (레포 변수 `DESKTOP_MAC_RUNNER`로 바꾼다) | `desktop/e2e/ci.config.ts`: 데스크톱 Playwright 전부(desktop.spec, work-files, work-files-wide, work-consent, folder-window …). 만든 홈·데이터 폴더만 쓴다. 가짜 팀 이름(`acme.localhost` …)을 `/etc/hosts`에 넣고 web 빌드와 rhwp를 준비한다. 전체 25분 한도, 재시도 1번 | `desktop-e2e-mac` (`desktop/e2e/.work/`: html 리포트, fixture 로그) |
+| Mac dmg | e2e와 같은 러너 | 서명 없는 universal `dist:mac` → `scripts/ci/dmg-check.ts` | 늘 `desktop-dmg` (dmg, 3일) |
+| Windows installer | windows-2025 | 서명 없는 NSIS 둘(`<version>-ci.1`, `-ci.2`) → `scripts/ci/windows-install-check.ps1` | 늘 `desktop-windows-install-logs` |
+| Linux packages (install, update over, uninstall) | ubuntu-24.04 | 서명 없는 빌드 둘: `-ci.2`는 `dist:linux` 그대로(.deb·AppImage, x64·arm64), `-ci.1`은 x64 .deb → `scripts/ci/appimage-runtime-check.sh`: 두 AppImage 런타임에 버전 없는 라이브러리(`libz.so` 같은 것) 없음(`readelf -d`), x86_64는 Fedora 42 컨테이너에서 `--appimage-version` → `scripts/ci/linux-install-check.sh full`: 설치(파일, 메뉴 항목, `trina-ax://` 형식, `Icon=` 이름의 256·512 px PNG와 scalable SVG, 올라간 AppArmor 프로필) → xvfb에서 시작, 첫 창, 샌드박스(`--no-sandbox` 없음, 렌더러가 제 user namespace), 링크 처리기 → 덮어 설치(버전, 처리기, 데이터 폴더) → 제거(파일·메뉴·프로필·처리기 없음, 데이터는 남음) → AppImage는 `.deb` 안내 창을 띄우고 끝나야 한다 | 늘 `desktop-linux-install-logs`; arm64 .deb와 AppImage는 `desktop-linux-arm64-deb` |
+| Linux package (arm64: install and start) | ubuntu-24.04-arm | arm64 AppImage 런타임 검사(Fedora 42 컨테이너에서 `--appimage-version`), 위 job의 arm64 .deb를 설치, xvfb에서 시작(첫 창, 샌드박스), 제거. 빌드는 하지 않는다 | 늘 `desktop-linux-arm64-logs` |
+| Desktop e2e (Linux, subset) | ubuntu-24.04 | `desktop/e2e/linux.config.ts`: smoke, desktop, quit, settings, language, offline, update, local-apps. 맥 e2e처럼 가짜 팀 이름, web 빌드, rhwp. xvfb + `dbus-run-session` + 비밀번호를 준 `gnome-keyring-daemon --unlock`(빈 비밀번호면 login 모음이 생기지 않는다; local-apps.spec이 설정을 봉인한다), `XDG_CURRENT_DESKTOP=GNOME`. node_modules의 Electron에는 AppArmor 프로필이 없어 이 run만 `kernel.apparmor_restrict_unprivileged_userns=0`, `--no-sandbox`는 쓰지 않는다. dev push에도 돈다 | `desktop-e2e-linux` |
+
+- **맥 job은 Intel 맥(macos-15-intel)에서 돈다.** 2026-11-16 08:30 UTC 뒤로 arm64 `macos-15` job은 러너를 하나도 받지 못하고
+  취소됐다("The job was not acquired by Runner of type hosted even after multiple attempts", "Due to capacity constraints, jobs
+  targeting macOS arm64 runners may experience longer queue times"). 테스트가 깨진 것이 아니라 GitHub의 arm64 맥 부족이다. Intel
+  맥은 다른 풀이다. arm64가 돌아오면 레포 변수 `DESKTOP_MAC_RUNNER=macos-15`로 커밋 없이 되돌린다. 캐시 키에 `runner.arch`가 있어
+  두 프로세서의 Electron·rhwp가 섞이지 않는다.
+
+- **dmg 검사는 설정을 읽는다.** 형식(`dmg.format`, 기본 UDZO), 볼륨 이름(`dmg.title`), 파일 시스템(`dmg.filesystem`, 없으면 설치된
+  electron-builder의 기본: 26.0.17까지 APFS, 26.0.18부터 HFS+), `dmg.contents`의 위치(`.DS_Store`의 Iloc), 배경 그림(`dmg.background`, 없으면
+  build-resources의 background.tiff|png, 없으면 electron-builder 기본 그림)이 볼륨에 있는지(`.background/<파일>` 또는 26.0.18부터 `/.background.<확장자>`; `@2x` 그림이 옆에 있으면 TIFF 하나), `.DS_Store`가 그 파일을 가리키는지, 창이 그림 배경인지, 아이콘·글자
+  크기. 값을 검사에 적지 않으므로 dmg 설정을 바꾸는 PR(#1036, #985)은 검사를 고칠 필요가 없다. 설정과 결과가 다르면 실패한다.
+- **윈도우 검사는 실제 PC를 쓰지 않는다.** 순서: 깨끗한 runner 프로필 확인 → `/S` 설치(제거 항목·파일·바로가기, 서명 상태
+  NotSigned/Valid 보고) → 버린 데이터 폴더(`MYCEL_DESKTOP_USER_DATA`)로 앱 실행, `trina-ax://` 처리기 확인 → 업데이터와 같은
+  `--updated /S --force-run`으로 덮어 설치(새 버전, 처리기 유지, 앱 재시작) → 조용한 제거(항목·파일·바로가기·처리기 삭제, 데이터는 남음).
+- **리눅스 검사는 Ubuntu 24.04의 샌드박스 규칙을 직접 켠다.** 스크립트가 `kernel.apparmor_restrict_unprivileged_userns=1`을 설정한다:
+  러너 이미지가 바뀌어도 .deb는 제 AppArmor 프로필로 샌드박스를 쓰고, AppImage는 AppRun이 `--no-sandbox`를 붙여 앱이 거절해야 한다.
+  AppImage의 자체 업데이트(받기, 서명된 릴리스와 대조, 끝날 때 교체)는 업데이터 설정과 `verifyInstaller`의 단위 테스트와 QA 행이
+  맡는다(살아 있는 업데이트 시험에는 서명된 가짜 피드가 필요하다). 결정: `docs/decisions/20261119-linux-desktop-app.md`.
+- **Electron이 안 끝나도 job은 멈추지 않는다.** 단독 fixture는 `desktop/e2e/fixture-run.ts`로 돌린다: 결과 줄이 나오면 SIGKILL로 끝낸다
+  (#1015). 로그는 `desktop/e2e/.work/logs/`.
+- **비용**: 공개 레포라 hosted runner는 무료. 경로 필터, PR마다 `cancel-in-progress`, bun 저장소와 Electron·electron-builder 내려받기 캐시.
+  dev push에는 e2e job만 경로 필터 없이 돈다(PR 필터에서 빠진 `web/src` 변경이 offline·HWP 데스크톱 시험을 깨면 병합 직후에 보인다). 뒤의 병합이 앞의 run을 멈춘다.
+- **실패했을 때**: e2e는 artifact의 html 리포트와 fixture 로그를 본다. dmg는 step summary의 `FAIL` 줄이 설정의 어느 값과 다른지 말한다
+  (artifact의 dmg를 열어 본다; 서명이 없으니 우클릭 › 열기). 윈도우는 step summary와 `install-check.log`. 설치 파일이 0이 아닌 코드로 끝나면 만든 electron-builder 버전, sha256, Application 이벤트 로그(`installer-crash-events.txt`)를 남긴다(QA TC-3590). 재시도는 없다: 설치 파일이 죽으면 사람에게도 죽을 수 있다.
+- 손으로 돌리기: `bun run --cwd desktop dist:mac:arm64 && bun scripts/ci/dmg-check.ts desktop/release` (맥),
+  `cd desktop && bun build.ts && bunx playwright test -c e2e/ci.config.ts`; 리눅스(Ubuntu 24.04, sudo):
+  `bun run --cwd desktop dist:linux && scripts/ci/linux-install-check.sh full <old.deb> <new.deb> <new.AppImage>`
+  (환경 변수는 desktop.yml의 linux-packages job).
+
+## 13. 릴리스용 맥 러너 (self-hosted, 사무실 맥)
+
+GitHub hosted macOS 풀에 러너가 없어 릴리스의 맥 job(사무실 zip, 맥 앱, whisper-cli)이 계속 취소될 때 쓰는, 사무실 맥 한 대의
+self-hosted 러너. 이 레포는 공개라 누구나 PR을 열 수 있다. 그래서 이 러너는 **v\* 태그의 release.yml만** 받고, job마다 새 일회용
+러너를 쓴다. When GitHub's hosted macOS pools have no capacity, the release's Mac jobs run on one office Mac. Only release.yml at a
+v\* tag may use it, each job gets a fresh one-time runner, and the runner account cannot reach the rest of the Mac.
+
+**지금 상태: 꺼져 있음 (준비만, 2026-11-17).** hosted 맥 러너가 돌아와 0.5.11은 hosted에서 빌드·서명·공증됐다. 이 맥에는 아무것도
+설치되지 않았다(계정, 볼륨, 데몬, GitHub 러너 등록 없음). 레포 변수 `RELEASE_MAC_RUNNER`는 없다(2026-11-17 19:49Z에 지움; 기본
+macos-15). 워크플로 변경은 그 변수가 `trina-mac-release`일 때만 이 러너를 고르므로, 쓰지 않는 동안 아무 비용도 없다. Status: off; nothing is installed. The workflows pick this runner only when
+`RELEASE_MAC_RUNNER=trina-mac-release`.
+
+**켜기는 대표만 (owner only).** 러너 등록(`root-steps.sh`/`setup.sh`)과 `RELEASE_MAC_RUNNER` 변경은 대표가 그때 명시적으로 OK한 뒤에만
+한다. 에이전트·릴리스 담당이 스스로 켜지 않는다. Switching on is owner-only: no registration and no variable change without the owner's
+explicit OK at that time.
+
+**켜기 전에 반드시 (mandatory before switching on)** — 하나라도 아니면 켜지 않는다:
+
+1. **러너 쪽 문(host-side gate)**: job-started hook(`/Library/TrinaCI/job-started.sh`)이 release.yml at v\* 태그(main에 있는 커밋)가 아닌
+   job을 step 전에 거절하고 그 job을 끝낸다. setup.sh가 설치하고, 일회성 데몬 검사가 "hook refusal kills Runner.Worker" PASS로 확인한다.
+2. **러너를 워크플로로 제한(runner group / selected workflows)**: 요금제가 허락하면 runner group을 "Selected workflows: release.yml at
+   refs/tags/v\*"로 제한하고 러너를 그 그룹에 둔다. 2026-11-17 현재 조직은 Free 요금제라(`gh api orgs/trina-app --jq .plan.name` = free) custom runner group이 없다.
+   그동안은 1·3·4와 라벨로 막고, 요금제가 바뀌면 이것을 먼저 한다.
+3. **fork PR 승인**: 레포 설정 "Require approval for all outside collaborators"(API `approval_policy: all_external_contributors`).
+   2026-11-17에 켰다. 켜기 전에 `gh api repos/trina-app/trina-ax/actions/permissions/fork-pr-contributor-approval`로 다시 확인한다.
+4. **레포 러너만**: 러너는 이 레포(trina-app/trina-ax)에만 등록한다. 조직(org) 러너로 절대 등록하지 않는다. supervisor는
+   `repos/trina-app/trina-ax/actions/runners/generate-jitconfig`만 부른다.
+
+각 job의 첫 step "Release Mac runner guard"는 **덧붙인 방어(defense in depth)일 뿐**이다. fork PR이 워크플로를 고쳐 이 라벨을 고르면
+그 step은 없으니, 막는 것은 위 1–4다.
+
+**켜기 (switch on, hosted 맥이 다시 없을 때, 대표 OK 뒤)**: 위 1–4를 확인하고, 아래 "설치" 1–3(토큰, 받기,
+`sudo bash ~/.tfx/mac-runner/root-steps.sh` = `setup.sh`)이 모두 PASS면 `gh variable set RELEASE_MAC_RUNNER --repo trina-app/trina-ax --body
+trina-mac-release`. **끄기**: 변수를 지우거나(기본 macos-15) hosted 라벨로 바꾸고, 러너도 멈춘다(`sudo launchctl bootout
+system/app.trina.ci.runner`, 기다리던 러너 등록은 "지우기" 2). 변수만 바꾸면 릴리스는 hosted로 가지만, 설치된 러너는 이 라벨을 고른
+job을 계속 기다린다(1이 막는다). 완전히 치우려면 "지우기".
+
+**누가 쓸 수 있나 (who may run on it)**
+
+- 라벨은 `trina-mac-release` 하나뿐인 레포 러너(`trina-mac-<시각>`). `self-hosted`·`macOS`·`ARM64` 라벨이 없어 `runs-on: [self-hosted]`
+  같은 job은 닿지 않는다. 조직이 Free 요금제라 runner group(워크플로 제한)은 없다.
+- 쓰는 job: release.yml의 build-office, build-mac-app(mac-app.yml), build-mac-whisper(mac-whisper.yml). 레포 변수
+  `RELEASE_MAC_RUNNER=trina-mac-release`로 고른다(Run workflow의 `mac_runner` 입력이 먼저). mac-app.yml·mac-whisper.yml은
+  release.yml이 v\* 태그에서 부를 때만 이 변수를 본다(`github.workflow_ref`는 부른 쪽). PR(Desktop e2e, unsigned dmg 검사,
+  whisper-cli PR 검사)과 그 워크플로들의 Run workflow는 hosted에 남는다.
+- 문 두 겹: (1) 러너의 job-started hook(`/Library/TrinaCI/job-started.sh`, 워크플로가 건너뛸 수 없다; 이것이 진짜 문)과 (2) 각 job의
+  첫 step "Release Mac runner guard"(self-hosted에서만; 덧붙인 방어, fork가 고친 워크플로에는 없다). 둘 다 `github.repository == trina-app/trina-ax`, 이벤트 push 또는 workflow_dispatch,
+  ref `refs/tags/v*`, `github.workflow_ref`가 `trina-app/trina-ax/.github/workflows/release.yml@refs/tags/v*`일 때만 통과한다. hook은
+  태그의 커밋이 main에 있는지도 본다(공개 API `compare/main...<sha>`가 identical/behind; prepare와 같은 규칙). 태그 ruleset을 건너뛸 수
+  있는 사람(maintain·admin)이 아무 커밋에 태그를 달아 자기 release.yml을 가져오는 길을 막는다. hook이 거절하면 그 job의
+  `Runner.Worker`를 바로 끝낸다(`if: always()` step도 돌지 않는다).
+- 레포 설정: 바깥 기여자의 fork PR 워크플로는 모두 승인이 있어야 돈다(`approval_policy: all_external_contributors`, 2026-11-17).
+- v\* 태그는 태그 ruleset으로 막혀 있다(10장). 그래도 maintain·admin 역할은 ruleset을 건너뛸 수 있다. 이 맥에서 도는 코드는 main에
+  들어간(리뷰된) 커밋뿐이다.
+- 남는 것: 거절당할 job도 러너를 잠깐 차지한다(한 번에 하나).
+
+**격리 (isolation)**
+
+- 계정 `_trinaci`: 숨김, 일반(관리자 아님), 자기 그룹(staff 아님), 암호·로그인 셸 없음, `cron.deny`·`at.deny`에 있다. 러너는 이
+  계정으로 돈다(관리자 계정이 아니다). 관리자 홈(750, staff)에는 그룹이 달라 못 들어가고, `_trinaci` deny ACL을 하나 더 둔다.
+- 러너와 모든 step은 샌드박스 `runner.sb` 안에서 돈다: `/Users` 아래 전부 금지, `/Volumes`는 자기 볼륨과 빌드가 붙이는 dmg
+  (`/Volumes/Trina AX …`)만, `/tmp`·`/private/var/tmp` 전부 금지(다른 세션의 파일과 로컬 DB 소켓; TMPDIR은 볼륨에 있다), localhost TCP 금지,
+  `launchctl`·`crontab`·`at` 실행 금지.
+- pf(`com.apple/260.trina-ci`, 루트 데몬 `app.trina.ci.pf`가 부팅 때와 1분마다 올린다)가 이 계정의 소켓에서 lo0의 모든 것(샌드박스가
+  이름 붙이지 못하는 `::ffff:127.0.0.1` 같은 IPv4-mapped 주소 포함), 이 맥 자신의 주소, LAN(IPv4 사설 대역, 이 맥 IPv6 주소의 /64), Tailscale, link-local로 가는 TCP/UDP를 막는다. 인터넷은 열려 있다. pf 규칙이
+  이번 부팅에 올라가지 않았으면 러너를 시작하지 않는다.
+- **이 계정에는 인증서도 키도 암호도 없다.** 서명은 지금처럼 레포 비밀값(`MAC_DEVELOPER_ID_P12_*`, `APPLE_API_*`, "맥 앱" 절)으로
+  job마다 `$RUNNER_TEMP`에 키체인을 만들고 끝에 지운다.
+- 이 맥에 있는 비밀은 하나: 일회용 러너를 받아 오는 fine-grained 토큰(trina-app-admin, 저장소 trina-ax 하나, Administration: Read and
+  write). `/Library/TrinaCI/secrets/github-auth.header`(root 600)에 있고 러너 계정은 읽지 못한다. curl이 파일에서 바로 읽는다(argv에 없다).
+- 남는 위험: 무언가 pf를 `com.apple` anchor 없이 다시 올리면 다음 1분 검사까지 pf 규칙이 빠진다(샌드박스의 localhost·소켓 차단은 그대로).
+
+**매번 새로 (ephemeral)**
+
+루트 데몬 `app.trina.ci.runner`(`/Library/TrinaCI/supervisor.sh`)가 job 하나마다:
+
+1. `_trinaci`의 프로세스를 모두 끝내고(kill -9), launchd job·crontab·`/tmp`의 파일·Apple 임시/캐시 폴더를 지우고, 볼륨의 HOME,
+   TMPDIR, 러너 폴더를 통째로 지운다. 남는 것이 있으면 job을 더 받지 않는다(로그에 남긴다).
+2. root 소유 원본(`/Library/TrinaCI/runner-dist`)에서 러너 폴더를 새로 복사한다(`.env`에 job hook, `.path`). 이 폴더는 `_trinaci`
+   소유다: 러너가 일회용 등록을 거기에 쓰고, GitHub이 새 버전을 내면 그 안에서 스스로 업데이트한다. 어차피 job 뒤에 통째로 지운다.
+3. GitHub에 일회용(JIT) 러너 설정을 받아(`generate-jitconfig`) `_trinaci`로 샌드박스 안에서 돌린다. 러너는 job 하나를 받고 끝나며,
+   supervisor가 그 등록을 지운다(job을 받지 않고 끝난 것도). job이 러너 자격 증명을 읽어도 그 job이 끝나면 쓸모가 없다. 1분 안에
+   끝나면(업데이트 실패, GitHub 오류) 5분 쉰다. job이 붙인 디스크 이미지도 떼고, 계정의 `/var/folders` 폴더 전체를 지운다.
+
+job 사이에 남는 도구 캐시(setup-bun, setup-go, bun 캐시, 내려받은 actions)는 없다. job-completed hook도 같은 것을 지운다(보조).
+
+**디스크 (disk)**
+
+- 맥 빌드 한 번에 약 15 GB(체크아웃·node_modules ~3 GB, Electron 두 아키텍처와 universal 앱·dmg·zip, Go·bun). 계정의 HOME, TMPDIR,
+  러너는 따로 만든 APFS 볼륨 `TrinaCI`(쿼터 60 GB, `nobrowse`라 Finder·데스크톱에 안 보인다)에 있다. 빌드가 시스템 디스크를 채울 수
+  없다. supervisor는 25 GB, job-started hook은 20 GB가 안 남았으면 job을 받지 않는다. 시스템 디스크에 남는 것(`/tmp`, Apple 임시 폴더)은
+  매 job 뒤에 지운다. 로그는 50 MB에서 한 번 돌린다.
+- 데몬은 `Nice 5`. 한 번에 job 하나(릴리스의 맥 job 셋은 차례로 돈다; 맥 앱은 공증 때문에 한 시간 넘게 걸린다).
+- Node.js는 하나의 목록(`scripts/system/packages.json`의 darwin-arm64 버전, 주소, sha256)을 그대로 따라 root 소유로 `/Library/TrinaCI/node`에 둔다. setup.sh는 Node.js를 따로 고정하지 않는다. Homebrew(관리자 소유)는 PATH에 없다.
+
+**설치 (setup, 관리자, sudo 한 번)**
+
+1. 토큰: trina-app-admin → Settings → Developer settings → Fine-grained tokens → Generate. Resource owner `trina-app`, Only select
+   repositories `trina-ax`, Repository permissions → **Administration: Read and write**. 만료일은 정한다(만료 전에 2·3을 다시).
+2. 받기(sha256은 setup.sh가 확인한다):
+
+```sh
+mkdir -p ~/.tfx/mac-runner-stage && cd ~/.tfx/mac-runner-stage
+curl -fsSLO https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-osx-arm64-2.338.2.tar.gz
+curl -fsSLO "$(jq -r '.artifacts.node.platforms["darwin-arm64"].url' <레포>/scripts/system/packages.json)"   # Node.js: 목록의 주소
+```
+
+3. 실행(토큰은 숨긴 입력으로 묻는다; 파일로 주면 읽고 지운다). 여러 번 돌려도 된다:
+
+```sh
+sudo bash <레포>/scripts/macos/release-runner/setup.sh
+```
+
+setup.sh는 두 번 검사한다: 관리자의 sudo로 한 번, 그리고 job과 같은 맥락(일회성 LaunchDaemon `app.trina.ci.selftest`, SessionCreate,
+`_trinaci`로 샌드박스 안, `selftest.sh`)에서 한 번(인터넷, swiftc, notarytool, node, job 키체인에 .p12 넣기와 key partition list,
+`/Volumes/Trina AX …`에 dmg 붙이기; 그리고 막혀야 할 것: localhost와 `::ffff:` 주소, LAN, `/tmp`, `/Users`, hook이 거절하면
+`Runner.Worker`가 끝나는지). codesign 자체는 믿을 수 있는 인증서가 있어야 해서 첫 릴리스 job이 진짜 검사다. 끝에 `PASS`/`FAIL`을 찍는다(관리자 홈·`.ssh`·키체인·토큰을 못 읽음, crontab·launchctl 안 됨, localhost·LAN 차단,
+인터넷·swiftc·notarytool·node·job 키체인·dmg 붙이기는 됨, 일회용 러너가 job을 기다림). 그 뒤 GitHub → Settings → Actions → Runners에
+`trina-mac-…`가 Idle인지 보고 레포 변수 `RELEASE_MAC_RUNNER`를 `trina-mac-release`로 바꾼다. hosted로 돌아가려면 변수를
+`macos-15`(또는 `macos-15-intel`)로 되돌린다. 커밋은 필요 없다.
+
+러너 업데이트: 새 actions/runner가 나오면 일회용 러너가 job마다 스스로 내려받아 업데이트한다(느려질 뿐). setup.sh의
+`RUNNER_VERSION`·`RUNNER_SHA256`을 새 릴리스로 바꾸고 새 tarball을 받아 setup.sh를 다시 돌리면 그 시간이 없어진다.
+
+로그: `/private/var/log/trina-ci/runner.log`(supervisor와 러너), `/private/var/log/trina-ci/pf.log`.
+
+**지우기 (removal)**
+
+```sh
+# 1) 이 맥에서: 데몬 둘, _trinaci의 프로세스·launchd job·crontab, pf 규칙과 우리 pf 참조, 관리자 홈의 deny ACL, cron/at deny 줄,
+#    /Library/TrinaCI(저장된 토큰 포함), 로그, TrinaCI 볼륨(/etc/fstab 줄도), _trinaci 계정과 그룹
+sudo bash <레포>/scripts/macos/release-runner/remove.sh
+# 2) GitHub: 남은 일회용 러너 등록(기다리던 것이 offline으로 남는다)을 지우고 hosted로 돌린다(sudo 필요 없음)
+export GH_TOKEN=$(gh auth token -u trina-app-admin)
+for id in $(gh api repos/trina-app/trina-ax/actions/runners --jq '.runners[] | select(.name | startswith("trina-mac-")) | .id'); do
+  gh api -X DELETE "repos/trina-app/trina-ax/actions/runners/$id"; done
+gh variable delete RELEASE_MAC_RUNNER --repo trina-app/trina-ax   # unset = hosted macos-15
+# 3) fine-grained 토큰을 GitHub에서 지운다(trina-app-admin → Settings → Developer settings → Fine-grained tokens)
+```
+
+손으로 하나씩 하려면(remove.sh가 하는 것): `sudo launchctl bootout system/app.trina.ci.runner`, `sudo launchctl bootout system/app.trina.ci.pf`,
+`sudo rm /Library/LaunchDaemons/app.trina.ci.{runner,pf}.plist`, `_trinaci`의 프로세스를 pid로 끝내기, `sudo pfctl -a com.apple/260.trina-ci -F all`,
+`sudo chmod -a "user:_trinaci deny list,search,readattr,readextattr,readsecurity" ~`, `/usr/lib/cron/cron.deny`·`at.deny`에서 `_trinaci` 줄 지우기,
+`sudo chflags -R nouchg /Library/TrinaCI /Volumes/TrinaCI && sudo rm -rf /Library/TrinaCI /private/var/log/trina-ci`,
+`sudo diskutil apfs deleteVolume TrinaCI`(그리고 `/etc/fstab`의 그 UUID 줄), `sudo dscl . -delete /Users/_trinaci`, `sudo dscl . -delete /Groups/_trinaci`.
+이 계정에는 키체인이 따로 없다(job 키체인은 job이 지운다).
+
+## 14. 웹 브라우저 시험 guard set (merge queue, 참고용)
+
+web e2e(Playwright, 2,400개쯤, 한 worker로 ~1.7시간)는 dev push마다 feature-map.yml이 돌리지만 필수 검사가 아니어서, 2026-11-17에
+30개가 아무도 모르게 깨져 있었다. 그래서 병합 큐의 항목(`merge_group`)마다 그중 작은 묶음(**guard set**)을 돌린다.
+
+- **어디서**: ci.yml의 따로 된 job `e2e-guard`("web e2e guard (advisory)"). 자기 checkout, bun install, web 빌드를 하고 guard를 돌린다
+  (native·HWP·pandoc은 필요 없다). `merge_group`에서만 돌고 PR·push에서는 건너뛴다.
+- **무엇을**: `bun run --cwd web e2e:guard` (web/package.json): Chromium, worker 하나(모의 팀 서버가 상태를 함께 쓴다). 휴대폰 글꼴은
+  feature-map.yml과 같다(Roboto를 sans-serif·system-ui로, `web/test/e2e/fonts/phone-font.conf`).
+- **참고용(advisory)**: 이 job은 `check`의 needs에 없어서 아무것도 이것을 요구하지 않는다. 빨개도 큐 항목은 기다리지 않고, 필수 검사
+  "typecheck, native, unit, fast fuzz, web, relay"의 판정은 전과 같다. guard step에는 자체 10분 한도가 있다(job 20분). 결과는 run summary에
+  통과/실패와 실패한 `spec:line` 표로 남고, 실패하면 artifact `web-e2e-guard-results`(trace, 스크린샷, 7일)가 생긴다.
+- **지금 묶음**: 6개 파일 `phone-targets`, `rail.spec`, `session-markers`, `chat-list-folds`, `chat-project-ask-access`,
+  `mentions-only-count` (67개 시험, Linux에서 ~3.5분; 설치와 web 빌드까지 job 전체 ~7분). 앞의 넷은 dev에서 실패하는 동안 빠져 있다가 drift 수정(#1224)
+  뒤에 다시 들어왔다(2026-11-17, dev bad5009a3에서 67 통과).
+- **필수로 올리기**: 큐에서 guard가 연속으로 ~20번 초록이면 `e2e-guard`를 `check`의 needs와 그 step의 판정에 넣는다(필수 이름은 `check`
+  그대로라 ruleset은 안 바꾼다).
+  그 전에 빨간 guard는 읽기만 하고 기다리지 않는다. 깨진 spec은 고치거나(제품 버그) 시험을 고친다(의도한 변경). 묶음에서 빼는 것은 마지막 수단이다.
+- **손으로**: 전체는 `bun run e2e:web`. Linux와 같은 글꼴로 돌리려면 Docker(`mcr.microsoft.com/playwright:v1.64.1-noble` + Bun 1.3.12 +
+  fonts-roboto-unhinted + phone-font.conf)에서 `bun run build:web` 뒤 `cd web && bun run e2e:guard`.
+
+## 15. dev의 웹 e2e (Feature map, feature-map.yml)
+
+`.github/workflows/feature-map.yml`: dev push마다 웹 Playwright 전체(`web/playwright.config.ts`, chromium + webkit, 모의 팀 서버)를
+리눅스 4 shard(shard마다 worker 1개: 모의 서버가 상태를 공유한다)로 돌리고, QA 시트 Features 탭을 고친다(`docs/FEATURES.md`).
+PR·merge queue에는 돌지 않고 필수 검사도 아니다. 따로 밤마다 도는 워크플로는 없다(4f 결정, 2026-11-17).
+
+- **언제**: dev push 중 웹 e2e 결과나 기능 지도가 바뀔 수 있는 경로만: `web/**`, `shared/**`, `server/**`, `mobile/src/**`·`tests/lib/**`
+  (모의 서버와 spec이 import한다), `resources/**`(skill-packs, promo-video, hwp), `scripts/hwp-bundle.ts`·`scripts/release-notices.ts`·
+  `versions.json`·`tsconfig.json`(빌드), `scripts/linux/apparmor-bwrap.in`(변환 격리), `docs/features.ts`·`scripts/features/**`(Features 탭),
+  요약 스크립트, `package.json`, `bun.lock`, 워크플로 자신. 경로 목록은 `tests/unit/ci-web-e2e-summary.test.ts`가 모의 서버·spec의 import와 맞춰 본다. 손으로: `gh workflow run feature-map.yml --ref dev`.
+- **한 번에 하나, 도는 run은 취소하지 않는다**: `concurrency: feature-map-<브랜치>`, `cancel-in-progress: false`. 하나가 돌고 하나만
+  기다리며, 더 새 push가 기다리는 run을 바꾼다(기다리던 run은 job 없이 끝나 러너를 쓰지 않는다). 러너를 아끼는 것은 위의 경로 필터다:
+  run 하나가 러너 ~4개를 30–40분 쓴다. 모든 run이 끝까지 돌므로 이슈는 끝까지 시험한 가장 새 dev 머리를 보여 준다. 시트 쓰기도 중간에 끊기지 않는다. 시트(Features 탭)는 dev run에서만 쓴다: 다른 브랜치를 손으로 돌려도 dev와 겹쳐 쓰지 않는다.
+- **요약과 이슈** (job `summary`, dev push만): shard의 blob 리포트를 `playwright merge-reports`로 합쳐 run summary에 합계와 실패한
+  spec:line·첫 오류 줄을 쓴다(`scripts/ci/web-e2e-summary.ts`). 라벨 `web-e2e-dev`가 붙은 이슈 하나("Web e2e on dev: N failing
+  (날짜, sha)")를 빨간 run에서 열거나 고치고(제목·본문; 댓글은 실패 수가 바뀔 때만), 초록 run에서 닫는다. 모든 shard가 끝까지 돈 run만 이슈를 건드린다
+  (취소된 run·shard는 아니다). `issues: write`는 이 job에만 있다. 합친 HTML 리포트(`playwright-report`)와 shard별 실패 trace는 7일 보관.
+- **리눅스 글꼴**: Roboto를 휴대폰 글꼴로 쓴다(`web/test/e2e/fonts/phone-font.conf`). 크기를 재는 spec(phone-targets, 44 px 검사)은
+  건너뛰지 않는다. 리눅스에서만 실패하면 러너 글꼴·픽셀 탓일 수 있으니 맥에서 다시 돌려 본 뒤 회귀로 판단한다.
+
+## 16. 크롬 확장 릴리스 (Chrome extension releases)
+
+브라우저 확장(`chrome-extension/`, Chrome Web Store id `pfalalpmbomdafcmobbjlgekhdfjepmc`)은 이 레포에 있지만 **앱 릴리스와
+따로** 낸다(대표 결정 2026-11-28, [docs/decisions/20261128-chrome-ext-own-release.md](decisions/20261128-chrome-ext-own-release.md)).
+`v*` 태그·`release.yml`·하루 한 번 규칙과 상관없다. 태그 `chrome-v<MAJOR.MINOR.PATCH>` 하나가 시험, zip, GitHub Release,
+스토어 업로드를 한다.
+
+- 워크플로: `.github/workflows/chrome-extension.yml`(태그 `chrome-v*`, 손으로: Actions › Chrome extension › Run workflow)
+- 스크립트: `chrome-extension/release.ts`(버전·검사), `chrome-extension/inputs.ts`(지문), `chrome-extension/protocol.ts`(호환),
+  `scripts/chrome-store/stores.ts`(스토어 API)
+- 버전: `chrome-extension/build.ts`의 `EXTENSION_VERSION`. 앱 버전(`server/package.json`)과 별개다.
+
+### 버전 올리기
+
+스토어에는 같은 버전을 두 번 올릴 수 없다. 그래서 **zip에 들어가는 것이 바뀌면 PR에서 버전을 올린다**:
+
+```sh
+bun run chrome:bump patch     # 또는 minor, major
+```
+
+`build.ts`의 `EXTENSION_VERSION`, `chrome-extension/shipped.json`(버전 + 지문), `tests/fixtures/chrome-protocol/<새 버전>.json`
+(이 버전이 서버와 주고받는 것)을 쓴다. 이전 버전이 한 번도 나가지 않았으면(origin에 `chrome-v<이전>` 태그 없음) 그 버전의
+프로토콜 파일은 지운다. 세 파일을 함께 커밋한다. `EXTENSION_VERSION`을 손으로 고치지 않는다.
+
+- **지문**(`bun chrome-extension/inputs.ts`): 진입점(`worker.ts`, `popup.ts`, `pair.ts`)과 `build.ts`가 import하는 모든 소스
+  (`shared/src/api/chrome.ts`, `browser.ts`, `desktop/src/common/…` 포함), 페이지·아이콘·페이지 스크립트, npm 패키지 버전.
+  주석과 타입만 바뀐 것은 세지 않는다(TypeScript 변환 뒤의 코드). 시험, 문서, `store/`(손으로 올리는 등록 정보)는 들어가지 않는다.
+  그래서 **`shared/`의 브라우저 계약을 바꾸는 서버 PR도 확장 버전을 올린다**: 다음 확장은 그 계약으로 빌드된다.
+- **검사**: guard test `tests/unit/chrome-ext-version.test.ts`(지문이 `shipped.json`과 같다)와 `bun run chrome:check`
+  (`check:prepush`, CI의 typecheck job): PR의 base와 지문이 다른데 버전이 base보다 높지 않으면 실패한다. 나간 버전의
+  프로토콜 파일을 지운 PR도 실패한다.
+- **어느 자리**: 고침만이면 PATCH, 새 기능·화면 변화·새 권한(`manifest`의 permissions; 크롬이 사용자에게 다시 묻고 그동안
+  확장을 끈다)이면 MINOR, 옛 서버와 안 되게 되는 변경이면 MAJOR. 숫자만 쓴다(스토어는 pre-release를 받지 않는다).
+  0.1.0은 손으로 올렸고, 이 레포의 자동 릴리스는 0.2.0부터다.
+
+### 내는 법
+
+1. 버전을 올린 PR이 dev에 들어간다(merge queue).
+2. 그 커밋(dev 또는 main에 있는 커밋만 된다)에 주석 태그를 단다:
+   ```sh
+   git fetch origin dev
+   git tag -a chrome-v0.2.0 origin/dev -m "Chrome extension 0.2.0"
+   git push origin chrome-v0.2.0
+   ```
+3. 워크플로가 한다: 태그와 `EXTENSION_VERSION`·`shipped.json`·프로토콜 파일 확인 → 확장 typecheck와 시험
+   (`tests/unit/chrome-ext-*.test.ts`, `chrome-store-publish.test.ts`) → zip(`bun chrome-extension/build.ts --zip`, dev key 없음)과
+   `SHA256SUMS` → GitHub Release "<확장 이름> <버전>"(예: "Trina AX in Chrome 0.2.0"). **latest로 만들지 않는다**:
+   설치 문서와 `llms.txt`가 `releases/latest`로 앱 버전을 읽는다 → environment `chrome-store`에서 Web Store API v2로
+   upload, 그 다음 publish(심사 뒤 자동 게시). 공개 범위(공개·미등록·비공개)와 단계 배포 비율은 대시보드에 둔 값 그대로다.
+4. 심사는 며칠 걸린다(`debugger` 권한은 정밀 심사). 상태: Developer Dashboard › 항목 › Status, 또는 run 로그.
+5. 다시 돌리기: Actions › Chrome extension › Run workflow, "Use workflow from"에서 같은 태그, `tag`에 같은 태그.
+   `store`: `publish`(기본), `staged`(심사 뒤 대시보드에서 Publish를 눌러야 나간다. Edge에는 없어 초안만 올린다), `upload-only`(패키지만 올리고 제출은
+   손으로), `none`(GitHub Release만). 스토어에 이미 있는 버전(게시됐거나 심사 중)은 다시 올리지 않고 성공으로 끝난다.
+
+태그를 옮기거나 다시 달지 않는다. 고치면 새 번호다(`chrome:bump patch`).
+
+### 팀 없이 쓰기의 설치 파일 (standalone setup files)
+
 같은 태그가 확장 zip 옆에 **로컬 프로그램**도 낸다([결정](decisions/20261201-chrome-standalone-local-mcp.md)): job
 `local program (Mac)`(macos-14, 몇 분)이 `bun chrome-extension/local/build.ts`로 `trina-chrome-darwin-arm64`,
 `trina-chrome-darwin-x64`(ad hoc 서명)와 두 파일의 sha256이 박힌 `install.sh`를 만들고, GitHub Release `chrome-v<버전>`에

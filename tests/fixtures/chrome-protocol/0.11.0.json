@@ -1,5 +1,5 @@
 {
-  "version": "0.10.8",
+  "version": "0.11.0",
   "protocol": "mycel.chrome.v1",
   "paths": {
     "ws": "/api/chrome/ws",
@@ -146,8 +146,7 @@
                       "enum": [
                         "terminal_read",
                         "terminal_run",
-                        "terminal_stop",
-                        "terminal_files"
+                        "terminal_stop"
                       ]
                     }
                   ]
@@ -222,23 +221,6 @@
                     "id",
                     "title"
                   ]
-                },
-                "shared": {
-                  "type": "object",
-                  "properties": {
-                    "chat": {
-                      "type": "string",
-                      "maxLength": 120
-                    }
-                  },
-                  "required": [
-                    "chat"
-                  ]
-                },
-                "window": {
-                  "type": "string",
-                  "minLength": 8,
-                  "maxLength": 64
                 }
               },
               "required": [
@@ -676,7 +658,6 @@
                         "closed",
                         "refused",
                         "cancelled",
-                        "copied",
                         "error"
                       ]
                     },
