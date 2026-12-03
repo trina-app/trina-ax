@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, X } from 'lucide-react'
 import clsx from 'clsx'
 import type { Project, Schedule, ScheduleReviewCard, ScheduleTaskEdit } from '@mycel/shared/api'
-import { api, API, errorText, isApiError } from '../../lib/api'
+import { api, API, errorText, fieldProblem, isApiError } from '../../lib/api'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { zoneDay } from '../../lib/format'
 import { intervalUnit, readerTime, sourceName } from '../../lib/scheduleText'
@@ -79,7 +79,8 @@ export function ScheduleEditDialog({ s, tz, onClose, onSaved }: { s: Schedule; t
   return s.templateId ? <TemplateEdit s={s} tz={tz} onClose={onClose} onSaved={onSaved} /> : <TaskEdit s={s} tz={tz} onClose={onClose} onSaved={onSaved} />
 }
 
-const fieldErr = (e: unknown, name: string) => (isApiError(e) ? e.body.fields?.[`body.${name}`] ?? null : null)
+// the server's detail is for developers (English): the person reads it in their language (lib/api.ts fieldHint)
+const fieldErr = (e: unknown, name: string) => fieldProblem(e, `body.${name}`)
 
 function TaskEdit({ s, tz, onClose, onSaved }: { s: Schedule; tz: string | null; onClose: () => void; onSaved: (s: Schedule) => void }) {
   const t = useT(), locale = useLocale()

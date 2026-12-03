@@ -112,13 +112,18 @@ export const Me = z.object({
     /** this sign-in's key for addresses of pictures that never change (a room file thumbnail's ?k=): with it the server
      * lets this browser keep them (server/src/auth/media-key.ts); a new sign-in gets a new one. Absent from older servers. */
     mediaKey: z.string().max(64).optional(),
-    /** an owner or admin (server/src/auth/mfa.ts, CASA 3.3.1): their authenticator is set up, this sign-in entered a
-     * code (until then no admin or owner endpoint answers: 403 forbidden, params.reason mfa_required), and how many
+    /** a person this server asks for a second factor (server/src/auth/mfa.ts mfaRequired: they set up an authenticator,
+     * or an owner or admin where the team or the server asks them all): their authenticator is set up, this sign-in
+     * entered a code (until then nothing else answers: 403 forbidden, params.reason mfa_required), and how many
      * recovery codes are left. Absent for everyone else and from older servers. */
     mfa: z.object({ enrolled: z.boolean(), verified: z.boolean(), recoveryLeft: z.number().int().min(0),
       /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
        * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server); no code is asked */
       broken: z.literal(true).optional() }).optional(),
+    /** an owner or admin who is not asked for a second factor and may add one (mfaEligible, the default "personal"
+     * policy of docs/decisions/20261202-admin-mfa-opt-in.md): Settings › Security offers "Set up". Absent otherwise
+     * and from older servers. */
+    mfaSetup: z.literal(true).optional(),
   }),
   server: z.object({
     version: z.string(), dev: z.boolean(),

@@ -5,7 +5,7 @@ import { BrowserRelay, NO_PANE_ERROR } from '../../src/lib/browserRelay'
 import { dateBucket, formatDateTime, formatRelative, formatSize, localDay } from '../../src/lib/format'
 import { baseName, crumbs, isConflictCopy, isInside, joinPath, nameProblem, parentPath } from '../../src/lib/paths'
 import { iconKind, previewFits, previewKind, previewLimit, PREVIEW_TEXT_MAX } from '../../src/lib/preview'
-import { errorText, PreviewTooLargeError, readBounded } from '../../src/lib/api'
+import { errorText, fieldHint, fieldProblem, PreviewTooLargeError, readBounded } from '../../src/lib/api'
 import { safeHref } from '../../src/lib/safeLinks'
 import { useJobs, waitForJob } from '../../src/store/jobs'
 
@@ -313,9 +313,33 @@ describe('errorText', () => {
   test('a specific server message is shown as is; the English field detail is not appended', () => {
     expect(errorText(validation('더 안전한 비밀번호를 정해 주세요. 아이디가 들어간 비밀번호는 쓸 수 없습니다.', { 'body.password': 'must not contain the username' }), 'ko', 'net')).toBe('더 안전한 비밀번호를 정해 주세요. 아이디가 들어간 비밀번호는 쓸 수 없습니다.')
   })
-  test('the default validation message follows the UI language and names the field problem', () => {
+  test('the default validation message follows the UI language; a developer detail is never shown', () => {
     const e = validation(ERROR_MESSAGES.validation!.en, { 'body.name': 'too long' })
-    expect(errorText(e, 'ko', 'net')).toBe(`${ERROR_MESSAGES.validation!.ko} (too long)`)
+    expect(errorText(e, 'ko', 'net')).toBe(ERROR_MESSAGES.validation!.ko)
+  })
+  test('a standard limit of the request check reads in the UI language (re-QA 12-03 NEW-C-1: a 5-digit code)', () => {
+    const short = validation(ERROR_MESSAGES.validation!.en, { 'body.code': 'Too small: expected string to have >=6 characters' })
+    expect(errorText(short, 'ko', 'net')).toBe(`${ERROR_MESSAGES.validation!.ko} 6자 이상 입력해 주세요.`)
+    expect(errorText(short, 'en', 'net')).toBe(`${ERROR_MESSAGES.validation!.en} Use at least 6 characters.`)
+    for (const l of ['ko', 'en', 'ja', 'es', 'id', 'zh'] as const) expect(errorText(short, l, 'net')).not.toMatch(/Too small|expected/)
+  })
+  test('fieldHint: lengths, numbers, items, email and URL; anything else is left out', () => {
+    expect(fieldHint('Too big: expected string to have <=200 characters', 'en')).toBe('Use at most 200 characters.')
+    expect(fieldHint('Too small: expected string to have >=1 characters', 'en')).toBe("This can't be empty.")
+    expect(fieldHint('Too big: expected number to be <=1440', 'ko')).toBe('1440 이하로 입력해 주세요.')
+    expect(fieldHint('Too small: expected number to be >=5', 'en')).toBe('Use 5 or more.')
+    expect(fieldHint('Too big: expected array to have <=50 items', 'en')).toBe('At most 50 at a time.')
+    expect(fieldHint('Too small: expected array to have >=1 items', 'en')).toBe('Choose at least one.')
+    expect(fieldHint('Invalid email address', 'ko')).toBe('이메일 주소 형식이 아니에요.')
+    expect(fieldHint('Invalid URL', 'en')).toBe("That isn't a web address.")
+    for (const raw of ['taken', 'Invalid string: must match pattern /^a$/', 'Invalid input: expected string, received number', 'wrong code']) expect(fieldHint(raw, 'en')).toBeNull()
+  })
+  test('fieldProblem: one field, in words; a handler message as it is; nothing for another field', () => {
+    const e = validation(ERROR_MESSAGES.validation!.en, { 'body.title': 'Too big: expected string to have <=120 characters', 'body.cron': 'Invalid string: must match pattern /x/' })
+    expect(fieldProblem(e, 'body.title', 'en')).toBe('Use at most 120 characters.')
+    expect(fieldProblem(e, 'body.cron', 'ko')).toBe(ERROR_MESSAGES.validation!.ko)
+    expect(fieldProblem(e, 'body.prompt', 'en')).toBeNull()
+    expect(fieldProblem(validation('이름이 이미 있어요.', { 'body.name': 'taken' }), 'body.name', 'ko')).toBe('이름이 이미 있어요.')
   })
 })
 

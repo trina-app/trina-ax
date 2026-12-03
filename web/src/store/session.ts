@@ -99,6 +99,9 @@ function guestSignedOut(g: { how: 'left' | 'removed'; team: string | null }, tea
   return { kind: 'signed-out', reason: g.how, ...(name ? { team: name } : {}) }
 }
 
+/** This sign-in still has to enter its second factor (App.tsx mfaPending): the account cannot be changed yet. */
+const atCodeStep = (me: Me): boolean => !!me.session.mfa && !me.session.mfa.verified
+
 function applyMe(me: Me) {
   // the server sends the language the person sees (own choice, else the team default)
   const locale = pickLocale(pendingPick ?? me.user.locale, me.team.defaultLocale)
@@ -240,7 +243,7 @@ export const useSession = create<SessionState>((set, get) => ({
     notePageServer(me.server?.version)
     applyMe(kept)
     set({ status: { kind: 'signed-in', me: kept } })
-    if (pendingPick && !me.user.mustChangePassword) {
+    if (pendingPick && !me.user.mustChangePassword && !atCodeStep(me)) {
       const l = pendingPick
       pendingPick = null
       void get().setLocale(l).catch(() => {
@@ -307,8 +310,9 @@ export const useSession = create<SessionState>((set, get) => ({
       useLocaleStore.getState().setLocale(l)
       return
     }
-    if (st.me.user.mustChangePassword) {
-      // the account cannot be changed before the password is: show it now, save it right after
+    if (st.me.user.mustChangePassword || atCodeStep(st.me)) {
+      // the account cannot be changed before the password is, nor before this sign-in's code (the server answers only
+      // the code step then, re-QA 12-03 NEW-C-4): show it now, save it right after
       pendingPick = l
       useLocaleStore.getState().setLocale(l)
       return

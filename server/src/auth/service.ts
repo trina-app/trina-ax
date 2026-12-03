@@ -44,7 +44,7 @@ import { mediaKeyOf } from './media-key'
 import { voidAppSignInCodes } from './app-signin'
 import { spendReauthFlow } from './reauth'
 import { problemReportsWhere } from '../system/problem-reports'
-import { mfaRequired, mfaState } from './mfa'
+import { mfaEligible, mfaRequired, mfaState } from './mfa'
 
 export const SESSION_TTL_MS = 30 * 24 * 3600_000
 /** A session made by signing in with a temporary password lives this long unless the password is changed in it (it
@@ -304,9 +304,11 @@ export class AuthService implements SessionService {
   }
 
   /** Me.session.mfa for an owner or admin (auth/mfa.ts): whether this sign-in still has to enter its code */
-  private mfaOfMe(userId: string, role: UserRow['role'], sessionId: string): { mfa?: { enrolled: boolean; verified: boolean; recoveryLeft: number; broken?: true } } {
+  private mfaOfMe(userId: string, role: UserRow['role'], sessionId: string): { mfa?: { enrolled: boolean; verified: boolean; recoveryLeft: number; broken?: true }; mfaSetup?: true } {
     const m = mfaState(this.ctx, userId, role, sessionId)
-    return m.required ? { mfa: { enrolled: m.enrolled, verified: m.verified, recoveryLeft: m.recoveryLeft, ...(m.broken ? { broken: true as const } : {}) } } : {}
+    if (m.required) return { mfa: { enrolled: m.enrolled, verified: m.verified, recoveryLeft: m.recoveryLeft, ...(m.broken ? { broken: true as const } : {}) } }
+    // not asked, but may add one (an owner or admin under the default policy): Settings › Security offers it
+    return !m.enrolled && mfaEligible(this.ctx, role) ? { mfaSetup: true } : {}
   }
 
   /** The HWP Preview plugin is on and usable here (plugins/manager.ts); a plugin store that cannot be read is off. */

@@ -776,7 +776,7 @@ function Security({ all = false }: { all?: boolean }) {
           </PhoneListGroup>
           {/* Sign in with Google: shown where it can work, or while one is connected */}
           <GoogleAccount phone />
-          {/* an owner's or admin's authenticator and recovery codes */}
+          {/* the authenticator and recovery codes, or "Set up" for an owner or admin who has none */}
           <TwoStepSignIn phone />
           <PhoneListGroup title={t('settings.devices')} labelId="security-devices-title" footer={t('settings.devicesHint')} testId="security-devices">
             {current.map((s) => deviceRow(s))}
@@ -799,7 +799,7 @@ function Security({ all = false }: { all?: boolean }) {
         </Section>
       )}
       {!all && <GoogleAccount phone={false} frame={(row) => <Section title={t('settings.google.title')} desc={t('settings.google.desc')}>{row}</Section>} />}
-      {!all && <TwoStepSignIn phone={false} frame={(rows) => <Section title={t('settings.twoStep.title')} desc={t('settings.twoStep.desc')}>{rows}</Section>} />}
+      {!all && <TwoStepSignIn phone={false} frame={(rows, desc) => <Section title={t('settings.twoStep.title')} desc={desc}>{rows}</Section>} />}
       <Section title={t('settings.devices')} desc={t('settings.devicesHint')}>
         {loading}
         <ul className="divide-y divide-line md:rounded-xl md:border md:border-line">

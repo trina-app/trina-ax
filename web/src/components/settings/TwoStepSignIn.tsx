@@ -1,9 +1,10 @@
-// Settings › Security › Two-step sign-in (server/src/auth/mfa.ts, CASA 3.3.1): for an owner or admin (Me.session.mfa
-// is only theirs). It says the authenticator is on, how many recovery codes are left, and makes ten new ones after the
-// password again or a Google check (POST /api/me/mfa/recovery-codes, admin-reauth); the old ones stop working, the new
-// ones are shown once (components/RecoveryCodes.tsx). It cannot be turned off: every owner and admin needs it, and
-// nobody else is asked for it. A lost phone is a reset by the owner (Admin › Members) or `mfa-reset` on the server.
-import { KeyRound, ShieldCheck } from 'lucide-react'
+// Settings › Security › Two-step sign-in (server/src/auth/mfa.ts, docs/decisions/20261202-admin-mfa-opt-in.md): for a
+// person the server asks for a code (Me.session.mfa) it says the authenticator is on, how many recovery codes are left,
+// and makes ten new ones after the password again or a Google check (POST /api/me/mfa/recovery-codes, admin-reauth);
+// the old ones stop working, the new ones are shown once (components/RecoveryCodes.tsx). For an owner or admin who is
+// not asked (the default) it offers "Set up" (Me.session.mfaSetup): the QR code, a code from the app, the recovery
+// codes. Once set up, it stays: removing it is a reset by the owner (Admin › Members) or `mfa-reset` on the server.
+import { KeyRound, ShieldCheck, ShieldOff } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
@@ -13,20 +14,65 @@ import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/adm
 import { Badge, Button, Modal } from '../ui'
 import { PhoneListGroup, PhoneListRow } from '../phone/PhoneList'
 import { RecoveryCodes, useRecoveryKeep } from '../RecoveryCodes'
+import { MfaCodeForm } from '../MfaCodeForm'
 import { SettingRow } from './SettingRow'
 
 /** at or below this many codes left the count is a warning */
 export const RECOVERY_LOW = 3
 
-export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (children: ReactNode) => ReactNode }) {
+export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (children: ReactNode, desc: string) => ReactNode }) {
   const t = useT()
   const locale = useLocale()
-  const mfa = useMe()?.session.mfa
+  const session = useMe()?.session
+  const mfa = session?.mfa
   const load = useSession((s) => s.load)
   const [asking, setAsking] = useState(false)
+  const [settingUp, setSettingUp] = useState(false)
   const [codes, setCodes] = useState<string[] | null>(null)
+  // the codes just made stay on screen while the account is read again (it is set up now): the dialogs come first
   const keep = useRecoveryKeep()
-  if (!mfa?.enrolled) return null
+  const close = () => {
+    if (!keep.leave()) return
+    setCodes(null)
+    setSettingUp(false)
+    // the count under the row (Me.session.mfa.recoveryLeft) is the server's: read again
+    void load()
+  }
+  const codesDialog = codes && (
+    <Modal open onClose={close} title={t('mfa.recoveryTitle')}>
+      <p className="mb-3 text-sm text-muted">{t(mfa?.enrolled && !settingUp ? 'settings.twoStep.newCodesSub' : 'mfa.recoverySub')}</p>
+      <RecoveryCodes codes={codes} keep={keep} onDone={close} />
+    </Modal>
+  )
+  const setupDialog = settingUp && !codes && (
+    <Modal open onClose={() => setSettingUp(false)} title={t('mfa.enrolTitle')}>
+      <p className="mb-4 text-sm text-muted">{t('settings.twoStep.enrolSub')}</p>
+      <MfaCodeForm enrol testId="two-step-setup-form" onDone={(made) => { keep.setKept(null); setCodes(made) }} />
+    </Modal>
+  )
+  if (!mfa?.enrolled) {
+    if (!session?.mfaSetup && !codes) return null
+    // not set up: an owner or admin may add it (nobody asks them to by default)
+    const off = (
+      <>
+        {phone ? (
+          <PhoneListGroup title={t('settings.twoStep.title')} labelId="security-two-step-title" footer={t('settings.twoStep.descOff')} testId="security-two-step">
+            <PhoneListRow icon={<ShieldOff size={16} />} title={t('settings.twoStep.app')} value={t('settings.twoStep.off')} onClick={() => setSettingUp(true)} testId="two-step-setup" />
+          </PhoneListGroup>
+        ) : (
+          (frame ?? ((c: ReactNode) => c))(
+            <div className="divide-y divide-line" data-testid="security-two-step">
+              <SettingRow inline testId="two-step-status" title={t('settings.twoStep.app')} desc={t('settings.twoStep.appDescOff')} control={<Button size="sm" onClick={() => setSettingUp(true)} data-testid="two-step-setup">{t('settings.twoStep.setUp')}</Button>} />
+            </div>,
+            t('settings.twoStep.descOff'),
+          )
+        )}
+        {setupDialog}
+        {codesDialog}
+      </>
+    )
+    return off
+  }
   const left = mfa.recoveryLeft
   const low = left <= RECOVERY_LOW
   const renew = async (proof: ReauthProof): Promise<string | null> => {
@@ -34,6 +80,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       const r = await api.call(API.renewMfaRecoveryCodes, { body: { ...proof } })
       keep.setKept(null)
       setAsking(false)
+      setSettingUp(false)
       setCodes(r.recoveryCodes)
       return null
     } catch (e) {
@@ -44,12 +91,6 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       return null
     }
   }
-  const close = () => {
-    if (!keep.leave()) return
-    setCodes(null)
-    // the count under the row (Me.session.mfa.recoveryLeft) is the server's: read again
-    void load()
-  }
   const leftText = t('settings.twoStep.left', { count: left })
   const status = <Badge tone="ok">{t('settings.twoStep.on')}</Badge>
   const dialogs = (
@@ -57,12 +98,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       {asking && (
         <ReauthDialog title={t('settings.twoStep.renewTitle')} body={t('settings.twoStep.renewBody')} confirm={t('settings.twoStep.renew')} onClose={() => setAsking(false)} onConfirm={renew} />
       )}
-      {codes && (
-        <Modal open onClose={close} title={t('mfa.recoveryTitle')}>
-          <p className="mb-3 text-sm text-muted">{t('settings.twoStep.newCodesSub')}</p>
-          <RecoveryCodes codes={codes} keep={keep} onDone={close} />
-        </Modal>
-      )}
+      {codesDialog}
     </>
   )
   if (phone) {
@@ -95,7 +131,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   )
   return (
     <>
-      {frame ? frame(rows) : rows}
+      {frame ? frame(rows, t('settings.twoStep.desc')) : rows}
       {dialogs}
     </>
   )

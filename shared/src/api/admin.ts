@@ -77,6 +77,9 @@ export const UsersResponse = z.object({
    * their next sign-in. Admin › Members shows them with a reminder to send. Absent where no second factor is asked (a
    * demo server) and from older servers. */
   mfaMissing: z.array(UserId).optional(),
+  /** The owner only: the people who have an authenticator app set up (server/src/auth/mfa.ts), for "Reset two-step
+   * sign-in" beside them (resetUserMfa). Absent for admins and from older servers. */
+  mfaOn: z.array(UserId).optional(),
 })
 export type UsersResponse = z.infer<typeof UsersResponse>
 /** Sign in with Google for Admin › Sign-in methods (server/src/auth/google-login-admin.ts). `client`: this server has a
