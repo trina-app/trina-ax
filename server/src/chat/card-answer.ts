@@ -9,7 +9,9 @@
 // - anything else: kept as typed on the AI's own question (typed text is an answer there), refused on a card decided by
 //   its buttons only (a server check, `origin: 'server'`; the schedule cards). Refused means a 400 that names the
 //   options, never a silent wait (gap QA 2026-12-02: a label sent to a schedule card left the turn waiting).
+import { isAskFormValue } from '@mycel/shared'
 import type { Locale, TurnRequest } from '@mycel/shared/api'
+import { formQuestions, formValue } from './ask-form'
 import { tr } from './i18n'
 
 export interface CardOption { label: string; value: string }
@@ -34,6 +36,11 @@ export function optionValue(options: readonly CardOption[], answer: string): str
  */
 export function cardAnswer(r: TurnRequest, value: unknown): { ok: true; value: unknown } | { ok: false; options: string[] } {
   if (value === null || r.kind !== 'ask_user') return { ok: true, value }
+  // a card that asks several: its answers per question, its text written by the server (chat/ask-form.ts)
+  const questions = formQuestions(r)
+  if (questions && r.origin !== 'server') return { ok: true, value: formValue(questions, value) }
+  // answers per question fit only such a card
+  if (isAskFormValue(value)) return { ok: false, options: (r.options ?? []).map((o) => o.label) }
   const buttonsOnly = r.origin === 'server'
   // a server check with no buttons takes no answer but Skip (fails closed, as before)
   if (!r.options?.length) return buttonsOnly ? { ok: false, options: [] } : { ok: true, value }

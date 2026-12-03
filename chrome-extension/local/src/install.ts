@@ -5,11 +5,12 @@
 // Code, Codex and the Claude app (each only when found, through the app's own command where it has one) and turns every
 // profile that has the extension on with no click. `uninstall` removes exactly what it added. One plain line per step;
 // nothing needs an administrator.
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_LOCAL_HOST, CHROME_LOCAL_MCP_NAME, type LocalAppResult } from '../../../shared/src/chrome-local'
+import { CHROME_EXTENSION_IDS } from '../../../shared/src/chrome-native'
+import { execSafe, spawnSafe, spawnSyncSafe, windowsRoot, type ChildApi } from './child'
 import { browserDataDirs, listProfiles, nativeHostDirs, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
 import { checklistText, ConnectAll } from './connect-all'
 import { liveProfiles } from './peers'
@@ -37,8 +38,7 @@ export interface InstallDeps {
 
 /** Windows: a system program by its full path (never one found next to the installer in Downloads, or in the working
  * folder) */
-export const systemProgram = (name: 'reg.exe' | 'cmd.exe', env: NodeJS.ProcessEnv = process.env) =>
-  path.win32.join(env.SystemRoot && path.win32.isAbsolute(env.SystemRoot) ? env.SystemRoot : 'C:\\Windows', 'System32', name)
+export const systemProgram = (name: 'reg.exe' | 'cmd.exe', env: NodeJS.ProcessEnv = process.env) => path.win32.join(windowsRoot(env), 'System32', name)
 
 /** what an npm `.cmd` shim may be given: plain path characters only. cmd.exe reads `% ! ^ & | < > ( ) "` even with
  * /d /s; anything else is refused and the line to type is shown instead. */
@@ -51,19 +51,22 @@ export function cmdLine(file: string, args: string[]): string | null {
   return `"${[file, ...args].map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}"`
 }
 
-const defaultRun = (file: string, args: string[]) => {
+/** Run an AI app's own command (`claude mcp add …`): true when it exited 0. A `.cmd` shim through cmd.exe by its full
+ * path; every program with a safe working folder and environment (child.ts: never `node` from Downloads). */
+export function runProgram(file: string, args: string[], sys: Sys = sysOf(), via?: ChildApi): boolean {
   try {
-    if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(file)) {
+    if (sys === 'win32' && /\.(cmd|bat)$/i.test(file)) {
       const line = cmdLine(file, args)
       if (!line) return false
-      return spawnSync(systemProgram('cmd.exe'), ['/d', '/s', '/c', line], { stdio: 'ignore', timeout: 60_000, windowsVerbatimArguments: true, windowsHide: true }).status === 0
+      return spawnSyncSafe(systemProgram('cmd.exe'), ['/d', '/s', '/c', line], { stdio: 'ignore', timeout: 60_000, windowsVerbatimArguments: true }, sys, via).status === 0
     }
-    execFileSync(file, args, { stdio: 'ignore', timeout: 60_000, windowsHide: true })
+    execSafe(file, args, { stdio: 'ignore', timeout: 60_000 }, sys, via)
     return true
   } catch {
     return false
   }
 }
+const defaultRun = (file: string, args: string[]) => runProgram(file, args)
 
 /** a program on PATH or in the usual install folders (`claude` from its installer is in ~/.local/bin). Only absolute
  * PATH entries: an empty or relative one would mean the working folder (Downloads, for the installer). */
@@ -118,7 +121,7 @@ export interface Reg {
 
 export function systemReg(env: NodeJS.ProcessEnv = process.env): Reg {
   const reg = systemProgram('reg.exe', env)
-  const run = (args: string[]) => execFileSync(reg, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000, windowsHide: true })
+  const run = (args: string[]) => String(execSafe(reg, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }))
   return {
     get(key, name) {
       try {
@@ -237,12 +240,15 @@ export function addToClaudeDesktopFile(file: string, program: string): 'added' |
     const raw = fs.readFileSync(file, 'utf8')
     try { cfg = raw.trim() ? JSON.parse(raw) : {} } catch { return 'unreadable' }
     if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return 'unreadable'
-    // it may hold other servers' keys: the backup is this user's only; the first one is kept (the settings before us)
-    if (!fs.existsSync(`${file}${BACKUP_SUFFIX}`)) writeFileAtomic(`${file}${BACKUP_SUFFIX}`, raw, 0o600)
+    // it may hold other servers' keys: the backup is this user's only, made fresh, and kept only while the change is not
+    // known to be good (re-audit 2026-12-03 P3-2: an old copy of the keys outlived their rotation and the uninstall)
+    writeFileAtomic(`${file}${BACKUP_SUFFIX}`, raw, 0o600)
   }
   const servers = (cfg.mcpServers && typeof cfg.mcpServers === 'object' ? cfg.mcpServers : {}) as Record<string, unknown>
   cfg.mcpServers = { ...servers, [CHROME_LOCAL_MCP_NAME]: { command: program, args: ['mcp'] } }
-  writeFileAtomic(file, `${JSON.stringify(cfg, null, 2)}\n`, 0o600)
+  const text = `${JSON.stringify(cfg, null, 2)}\n`
+  writeFileAtomic(file, text, 0o600)
+  try { if (fs.readFileSync(file, 'utf8') === text) fs.rmSync(`${file}${BACKUP_SUFFIX}`, { force: true }) } catch { /* the backup stays */ }
   return 'added'
 }
 
@@ -255,6 +261,8 @@ export function addToClaudeDesktop(home: string, program: string, sys: Sys = sys
 export function removeFromClaudeDesktop(home: string, program: string, sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): boolean {
   let any = false
   for (const file of claudeDesktopConfigs(home, sys, env)) {
+    // our backup goes with us (an older version kept one for good)
+    try { if (fs.lstatSync(`${file}${BACKUP_SUFFIX}`).isFile()) fs.rmSync(`${file}${BACKUP_SUFFIX}`, { force: true }) } catch { /* none */ }
     try {
       const cfg = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>
       const ours = cfg?.mcpServers?.[CHROME_LOCAL_MCP_NAME]
@@ -336,7 +344,7 @@ export async function setupApps(d: InstallDeps, only?: AiApp[]): Promise<LocalAp
   if (want('claude-desktop')) {
     const r = addToClaudeDesktop(d.home, program, sys, d.env.env)
     const file = claudeDesktopConfig(d.home, sys, d.env.env)
-    if (r === 'added') { out.push({ app: 'claude-desktop', state: 'added', file }); d.log(`✓ Added to the Claude app (${file}; the settings before are in ${file}${BACKUP_SUFFIX})`) }
+    if (r === 'added') { out.push({ app: 'claude-desktop', state: 'added', file }); d.log(`✓ Added to the Claude app (${file})`) }
     else if (r === 'unreadable') { out.push({ app: 'claude-desktop', state: 'failed', file }); d.log(`! The Claude app's settings file (${file}) could not be read; it was left as it is.`) }
     else out.push({ app: 'claude-desktop', state: 'absent' })
   }
@@ -362,7 +370,7 @@ export function placeProgram(self: string, program: string, sys: Sys = sysOf()):
   } else {
     fs.chmodSync(tmp, 0o755)
     // a Mac: the copy out of the downloaded app keeps its own Developer ID signature; only the quarantine mark goes
-    if (sys === 'darwin') try { execFileSync('/usr/bin/xattr', ['-d', 'com.apple.quarantine', tmp], { stdio: 'ignore' }) } catch { /* none */ }
+    if (sys === 'darwin') try { execSafe('/usr/bin/xattr', ['-d', 'com.apple.quarantine', tmp], { stdio: 'ignore' }) } catch { /* none */ }
   }
   fs.renameSync(tmp, program)
 }
@@ -414,7 +422,11 @@ export async function installDetailed(d: InstallDeps, o: InstallOptions): Promis
     if (d.self) placeProgram(d.self, program, sys)
     removeOldCopies(d.paths.bin)
   }
+  // the public dev id only while the last install asked for it: a normal install turns it off again (re-audit
+  // 2026-12-03 P3-3), and the helper's manifest is written without it
   if (o.dev) fs.writeFileSync(d.paths.devFlag, 'the public development extension id is allowed\n', { mode: 0o600 })
+  else fs.rmSync(d.paths.devFlag, { force: true })
+  if (!o.dev) d = { ...d, ids: d.ids.filter((id) => id !== CHROME_EXTENSION_IDS.dev) }
   d.log(`✓ Program in ${program}`)
   const files = registerHost({ ...d, sys })
   const browsers = Object.values(browserDataDirs(d.env).dirs).filter((x) => !!x && fs.existsSync(x)).length
@@ -503,7 +515,7 @@ export function removeFolderLater(base: string): void {
 function laterWindows(command: string, target: string) {
   const line = `for /l %i in (1,1,90) do (ping -n 11 127.0.0.1 >nul & ${command} 2>nul & if not exist "${target}" exit /b 0)`
   try {
-    spawn(systemProgram('cmd.exe'), ['/d', '/c', line], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true, cwd: os.tmpdir() }).unref()
+    spawnSafe(systemProgram('cmd.exe'), ['/d', '/c', line], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }, 'win32').unref()
   } catch { /* left: removed by hand or a later setup */ }
 }
 

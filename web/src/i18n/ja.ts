@@ -5851,6 +5851,7 @@ export const ja: Record<MessageKey, string> = {
   "notifications.credentialChange.signin_mfa_enrolled": "{subject}さんが2段階ログイン用の認証アプリを追加しました。本人でない場合は、管理 › メンバーでリセットしてください。",
   "notifications.credentialChange.signin_mfa_codes_renewed": "{subject}さんが2段階ログインのリカバリーコードを作り直しました。以前のコードは使えません。本人でない場合は、管理 › メンバーで確認してください。",
   "notifications.credentialChange.signin_mfa_reset": "{subject}さんの認証アプリがリセットされました。次回ログイン時に追加し直します。",
+  "notifications.credentialChange.signin_mfa_failures": "{subject}さんの2段階ログインで間違ったコードが何度も入力されました。本人でない場合、他の人がパスワードを知っている可能性があります。パスワードを変更してください。",
   "credentials.loginBusy": "{name}さんのAIサインインが進行中です（{kind}）。同時に実行できるのは1つだけです。",
   "credentials.loginBusyTeam": "チームの",
   "credentials.loginBusyPersonal": "個人の",

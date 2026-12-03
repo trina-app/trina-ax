@@ -20,12 +20,13 @@
 //   encrypted again by credentials-rekey), bound to the person's id and the kind "totp" (AAD) so a row copied onto
 //   another does not open. A secret the key no longer opens (a restore without the key) is "broken": the person is told
 //   the authenticator must be reset (an owner, or `mfa-reset` on the server), never "wrong code".
-// - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), only their SHA-256 stored, each
-//   spent once. Shown once, when the authenticator is confirmed, or when the person makes new ones in Settings ›
+// - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), stored only as salted scrypt of
+//   their SHA-256 (auth/recovery-hash.ts), each spent once. Shown once, when the authenticator is confirmed, or when the person makes new ones in Settings ›
 //   Security (renewRecoveryCodes: a verified sign-in and the password again; the old ones stop working).
-// - Wrong codes count on the person's re-check limit (rate-limit.ts reauthKey: the same counter as a wrong password at
-//   a re-check), held before the check so parallel guesses cannot slip past it; audit rows auth.mfa_* carry who and
-//   which way, never the code.
+// - Wrong codes count per sign-in session (rate-limit.ts mfaKey, 5 in 15 minutes) and, for authenticator codes, per
+//   person a day (mfaDayKey, 20; then only a recovery code), held before the check so parallel guesses cannot slip
+//   past; the person and the owners are told (routes/auth.ts withCodeLimit). Audit rows auth.mfa_* carry who and which
+//   way, never the code.
 // - A person who lost the authenticator and the recovery codes: the server CLI `mfa-reset --username U` (auth/cli.ts),
 //   run by whoever runs the server, removes it; the next sign-in enrols again. Ends the person's sessions.
 // - A demo server (MYCEL_DEMO: fictional people with a public password, no real data) asks for none.
@@ -38,6 +39,7 @@ import { Vault } from '../credentials/vault'
 import { getSetting } from '../admin/settings'
 import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
+import { findRecovery, newRecoverySalt, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -237,7 +239,8 @@ function newRecoveryCodes(): string[] {
   return out
 }
 
-const recoveryHash = (code: string) => hashToken(code.trim().toLowerCase().replace(/[\s-]/g, ''))
+/** a new set of codes' stored forms: scrypt of each SHA-256 with one new salt for the person (auth/recovery-hash.ts) */
+const recoveryHashes = (codes: string[]) => { const salt = newRecoverySalt(); return codes.map((c) => sealDigest(recoveryDigest(c), salt)) }
 
 /** Accept a TOTP code for the person's secret (pending or confirmed): the step is used up atomically. */
 function spendTotp(ctx: AppContext, r: MfaRow, code: string, now: number): boolean {
@@ -261,7 +264,7 @@ export function confirmEnrolment(ctx: AppContext, userId: string, code: string, 
   const done = ctx.db.transaction(() => {
     if (ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ? AND enabled_at IS NULL AND secret_enc = ?').run(at, userId, r.secret_enc).changes !== 1) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
-    for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
+    for (const h of recoveryHashes(codes)) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, h)
     return true
   }).immediate()
   return done ? codes : null
@@ -275,7 +278,7 @@ export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | 
   const done = ctx.db.transaction(() => {
     if (!mfaEnrolled(ctx.db, userId)) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
-    for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
+    for (const h of recoveryHashes(codes)) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, h)
     return true
   }).immediate()
   return done ? codes : null
@@ -287,9 +290,32 @@ export function checkCode(ctx: AppContext, userId: string, code: string, now: nu
   if (!r?.enabled_at) return null
   const c = code.trim()
   if (/^\d{6}$/.test(c)) return spendTotp(ctx, r, c, now) ? 'totp' : null
-  const h = recoveryHash(c)
-  const spent = ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(new Date(now).toISOString(), userId, h).changes
+  // a recovery code has 10 characters of RECOVERY_ALPHABET: anything else is no code (and costs no scrypt)
+  const n = normalRecoveryCode(c)
+  if (n.length !== 10 || [...n].some((ch) => !RECOVERY_ALPHABET.includes(ch))) return null
+  const digest = recoveryDigest(c)
+  const rows = ctx.db.query('SELECT code_hash FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').all(userId) as { code_hash: string }[]
+  const hit = findRecovery(rows.map((r) => r.code_hash), digest)
+  const hitRow = hit === null ? null : { code_hash: hit }
+  if (!hitRow) return null
+  const spent = ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(new Date(now).toISOString(), userId, hitRow.code_hash).changes
   return spent === 1 ? 'recovery' : null
+}
+
+/**
+ * Sessions of these people (`userIds`) that need a code now and have not entered one lose their open sockets (closed
+ * with the code step's close): the hub checks pending only when a socket opens (re-audit 2026-12-03 P3). Called when
+ * the requirement is turned on (every owner and admin) and after an enrolment (the person's other sign-ins).
+ */
+export function closePendingSockets(ctx: AppContext, userIds: readonly string[]): void {
+  const close = ctx.services.realtime.closeForSignInStep
+  if (!close) return
+  for (const userId of userIds) {
+    const u = ctx.db.query('SELECT role FROM users WHERE id = ?').get(userId) as { role: Role } | null
+    if (!u || !mfaRequired(ctx, u.role, userId)) continue
+    const rows = ctx.db.query('SELECT id FROM sessions WHERE user_id = ? AND mfa_at IS NULL AND connector = 0').all(userId) as { id: string }[]
+    for (const r of rows) try { close.call(ctx.services.realtime, r.id) } catch (err) { ctx.log.warn('closing a pending session\'s socket failed', { err }) }
+  }
 }
 
 /** This sign-in entered a code. */
@@ -301,5 +327,7 @@ export function markSessionVerified(db: Database, sessionId: string, now: number
 export function resetMfa(db: Database, userId: string): boolean {
   const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
   db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
+  // the daily code counters too: whoever filled them must not keep the person from enrolling again
+  db.query("DELETE FROM login_attempts WHERE key IN (?, ?)").run(`mfa-day:${userId}`, `mfa-recovery-day:${userId}`)
   return n > 0
 }

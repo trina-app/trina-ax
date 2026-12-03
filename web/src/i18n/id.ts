@@ -5895,6 +5895,7 @@ export const id: Record<MessageKey, string> = {
   "notifications.credentialChange.signin_mfa_enrolled": "{subject} menambahkan aplikasi autentikator untuk masuk dua langkah. Jika bukan dia, reset di Admin › Anggota.",
   "notifications.credentialChange.signin_mfa_codes_renewed": "{subject} membuat kode pemulihan baru untuk masuk dua langkah; kode lama tidak berlaku lagi. Jika bukan dia, periksa di Admin › Anggota.",
   "notifications.credentialChange.signin_mfa_reset": "Aplikasi autentikator {subject} sudah dihapus. Ia menambahkan yang baru saat masuk berikutnya.",
+  "notifications.credentialChange.signin_mfa_failures": "Kode masuk dua langkah yang salah dimasukkan berkali-kali untuk {subject}. Jika bukan dia, mungkin ada orang lain yang tahu kata sandinya: ganti kata sandinya.",
   "credentials.loginBusy": "{name} sedang menjalankan proses masuk AI ({kind}). Hanya satu yang bisa berjalan sekaligus.",
   "credentials.loginBusyTeam": "milik tim",
   "credentials.loginBusyPersonal": "pribadi",

@@ -5897,6 +5897,7 @@ export const en: Record<MessageKey, string> = {
   "notifications.credentialChange.signin_mfa_enrolled": "{subject} added an authenticator app for two-step sign-in. If that wasn't them, reset it in Admin › Members.",
   "notifications.credentialChange.signin_mfa_codes_renewed": "{subject} made new recovery codes for two-step sign-in; the old ones no longer work. If that wasn't them, check them in Admin › Members.",
   "notifications.credentialChange.signin_mfa_reset": "{subject}'s authenticator app was removed. They add a new one at their next sign-in.",
+  "notifications.credentialChange.signin_mfa_failures": "Wrong two-step sign-in codes were entered many times for {subject}. If that wasn't them, someone may know their password: change it.",
   "credentials.loginBusy": "{name} has an AI sign-in running ({kind}). Only one can run at a time.",
   "credentials.loginBusyTeam": "the team's",
   "credentials.loginBusyPersonal": "a personal one",

@@ -407,12 +407,19 @@ export const StopResponse = z.object({ stopped: z.boolean(), turnId: Uuid7.nulla
 /** the longest answer to a question (one text), and the longest of each when it takes several */
 export const ASK_ANSWER_MAX = 10_000
 export const ASK_ANSWER_ITEM_MAX = 1000
+/** a card that asks several (TurnRequest questions; shared/src/ask-questions.ts AskFormValue): each question's answer
+ * in order (an option value, the person's own words, several, or null) and the words typed in the message box. The
+ * server writes the one text the AI reads from it; only `extra` and a question's typed words count as the person's. */
+export const AskFormBody = z.object({
+  form: z.array(z.union([z.string().max(ASK_ANSWER_MAX), z.array(z.string().max(ASK_ANSWER_ITEM_MAX)).max(20)]).nullable()).min(1).max(4),
+  extra: z.string().max(ASK_ANSWER_MAX).optional(),
+}).strict()
 export const TurnAnswerBody = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('ask_user'),
     requestId: z.string().min(1).max(100),
     /** null = skipped */
-    answer: z.union([z.string().max(ASK_ANSWER_MAX), z.array(z.string().max(ASK_ANSWER_ITEM_MAX)).max(20)]).nullable(),
+    answer: z.union([z.string().max(ASK_ANSWER_MAX), z.array(z.string().max(ASK_ANSWER_ITEM_MAX)).max(20), AskFormBody]).nullable(),
   }),
   z.object({
     kind: z.literal('browser_site'),
