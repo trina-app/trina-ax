@@ -17,7 +17,7 @@ import { costTile } from '../../lib/usage-cost'
 import { zoneLabel } from '../../lib/time-zones'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { isAdmin, useMeStrict } from '../../store/session'
-import { ENGINE_LABEL } from '../chat/EngineMenu'
+import { ENGINE_LABEL, engineModelLabel } from '../chat/EngineMenu'
 import { ErrorNote, IconButton, Skeleton } from '../ui'
 import { UsageBar } from '../UsageBar'
 import { FilterPill } from '../usage/FilterPill'
@@ -134,8 +134,13 @@ export default function MyUsage() {
                 {d.byModel.map((r, i) => (
                   <li key={r.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1.5 py-3 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]">
                     <span className="truncate text-sm">
-                      {ENGINE_LABEL[r.engine as keyof typeof ENGINE_LABEL] ?? r.engine}
-                      <span className="text-muted"> · {r.model ? modelDisplayName(r.model) : t('composer.defaultModel')}</span>
+                      {/* "Claude Sonnet", not "Claude · Claude Sonnet" (engineModelLabel, QA 12-03) */}
+                      {(() => {
+                        const engine = ENGINE_LABEL[r.engine as keyof typeof ENGINE_LABEL] ?? r.engine
+                        const model = r.model ? modelDisplayName(r.model) : t('composer.defaultModel')
+                        return r.engine in ENGINE_LABEL && engineModelLabel(r.engine as keyof typeof ENGINE_LABEL, model) === model
+                          ? model : <>{engine}<span className="text-muted"> · {model}</span></>
+                      })()}
                     </span>
                     <UsageBar pct={shares[i] ?? 0} className="order-3 col-span-2 sm:order-none sm:col-span-1" />
                     <span className="text-sm text-muted tabular-nums">{formatNumber((shares[i] ?? 0) / 100, locale, { style: 'percent', maximumFractionDigits: 0 })}</span>
