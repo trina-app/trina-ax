@@ -80,7 +80,9 @@ export const SOCKET_PATH_MAX = 103
 /** This OS user's own temp folder: macOS's per-user DARWIN_USER_TEMP_DIR (0700, /var/folders/…/T/, short), never
  * $TMPDIR (a terminal or a tool may point it anywhere, long, or shared like /tmp); elsewhere the system's temp folder.
  * '' when macOS does not say (no shared folder is taken instead: no socket, and the app says so). */
-export function userTempDir(platform: NodeJS.Platform = process.platform): string {
+export function userTempDir(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  // Linux: the user's own runtime folder when there is one (/tmp is shared by every user)
+  if (platform === 'linux' && env.XDG_RUNTIME_DIR && path.isAbsolute(env.XDG_RUNTIME_DIR)) return env.XDG_RUNTIME_DIR
   if (platform !== 'darwin') return os.tmpdir()
   try {
     const d = execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8', timeout: 2000 }).trim()
