@@ -146,9 +146,10 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
         // "나만" for mine; "멤버 N명" (its page's words) for a team one
         const who = onlyMine(p) ? t('projects.meta.me') : whoSeesProject(t, p, 'projects.whoMembers')
         // a guest with no AI has no chats here (no Chats tab): no count of the team's chats either
-        // who and when, short enough for the list's width (QA audit 12-02 #64: "3 people · 5 days ago · 12 chats" was cut);
-        // how many chats is on the project's page
-        const meta = noAiGuest ? who : [who, a ? formatRelative(a.lastActivityAt, locale) : t('projectsPanel.noChats')].filter(Boolean).join(' · ')
+        // who, then when and how many chats, which are never cut (QA audit 12-02 #64: "3 people · 5 days ago · 12 chats"
+        // lost its end in the list's width): a long "who" gives way first
+        const meta = who
+        const metaKeep = noAiGuest ? undefined : a ? `${formatRelative(a.lastActivityAt, locale)} · ${t('projectsPanel.chats', { n: a.count })}` : t('projectsPanel.noChats')
         const on = lit === p.id
         // no chats to open for a guest with no AI
         const foldable = !noAiGuest && p.member !== false
@@ -157,6 +158,7 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
           <ProjectRow
             key={p.id}
             project={p}
+            metaKeep={metaKeep}
             selected={on}
             meta={meta}
             onMembers={() => setMembers(p)}
@@ -201,7 +203,7 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
  * touch screen): the Projects page cards' menu (projectActions.tsx useProjectMenuItems: 이름 바꾸기, 멤버, 링크 복사,
  * 나가기, 삭제 by the same rules), so a project is renamed where people look for it. `onGone`: it left the list (deleted,
  * or I left it) */
-function ProjectRow({ project: p, selected, meta, onMembers, onGone, fold, canStart, mention, unread: news, chats }: { project: Project; selected: boolean; meta?: string; onMembers: () => void; onGone: () => void; fold?: { open: boolean; toggle: () => void }; canStart: boolean; mention?: ChatMention; unread?: boolean; chats?: ReactNode }) {
+function ProjectRow({ project: p, selected, meta, metaKeep, onMembers, onGone, fold, canStart, mention, unread: news, chats }: { project: Project; selected: boolean; meta?: string; metaKeep?: string; onMembers: () => void; onGone: () => void; fold?: { open: boolean; toggle: () => void }; canStart: boolean; mention?: ChatMention; unread?: boolean; chats?: ReactNode }) {
   const t = useT()
   const navigate = useNavigate()
   const more = useRef<HTMLButtonElement>(null)
@@ -237,6 +239,7 @@ function ProjectRow({ project: p, selected, meta, onMembers, onGone, fold, canSt
       name={p.name}
       nameTitle={p.name}
       meta={meta}
+      metaKeep={metaKeep}
       rowMenu={{ items, label: t('rooms.menu.rowLabel', { name: p.name }), tip: t('rooms.menu.label'), sheetTitle: p.name, buttonRef: more, testId: 'projects-panel-menu' }}
       testId="projects-panel-row"
       nameTestId="projects-panel-name"
