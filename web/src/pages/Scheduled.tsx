@@ -195,8 +195,11 @@ function ScheduleCard({ s, tz }: { s: Schedule; tz: string }) {
         <span className="min-w-0 truncate text-row font-medium">{scheduleName(s, t)}</span>
         {waiting && <ShieldAlert size={14} className="shrink-0 text-warn" aria-hidden />}
       </span>
-      {/* what it does for the person, in their app language (Schedule.summary, QA 12-04 NEW-A-5); an older task: its instruction */}
-      <span className="mt-1 line-clamp-2 text-label leading-5 text-muted" data-testid="schedule-card-text">{s.templateId ? schedulePreview(s, place) : s.summary ? s.summary : <WithRoomNames text={s.prompt} />}</span>
+      {/* what it does for the person, in their app language (Schedule.summary, QA 12-04 NEW-A-5), with the instruction that
+          really runs under it (the AI's line is not what the person confirmed on the card, so it never hides it); an
+          older task: its instruction */}
+      {!s.templateId && s.summary && <span className="mt-1 block truncate text-label leading-5 text-ink" data-testid="schedule-card-summary">{s.summary}</span>}
+      <span className={clsx('mt-1 text-label leading-5 text-muted', s.summary && !s.templateId ? 'line-clamp-1' : 'line-clamp-2')} data-testid="schedule-card-text">{s.templateId ? schedulePreview(s, place) : <WithRoomNames text={s.prompt} />}</span>
       <span className={clsx('mt-1.5 block truncate text-xs', waiting ? 'text-warn' : 'text-faint')}>{cardLine(s, t, locale, { team: tz, viewer: browserTimeZone() })}</span>
       {/* where its runs may save without asking, like a template's folders; a lapsed one asks to be checked again */}
       {s.saveFolder && (
