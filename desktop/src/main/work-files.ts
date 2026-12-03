@@ -20,13 +20,14 @@ import { considered, neverListed } from '@mycel/shared/file-scan'
 import { macPath, parseMdfind, RECENT_DAYS, type IndexedFile, type WindowsLook } from '../common/work-index'
 import { cloudProviderOf, type Place } from '../common/work-places'
 import { macHints, windowsFixedDrives, windowsIndex } from './work-index-run'
-import { fullDiskState, macCloudOnly, macDatalessSet, macPlaceIndex, macRecent, MAC_FULL_DISK_SETTINGS, widePlaces } from './work-places-run'
+import { fullDiskState, linuxRecent, macCloudOnly, macDatalessSet, macPlaceIndex, macRecent, MAC_FULL_DISK_SETTINGS, widePlaces } from './work-places-run'
 import type { MeResult } from '../common/browser-owner'
 import { FOLDER_SYSTEM } from './security'
 
-/** The bridge's workFiles version this app offers, or 0: only the direct-download Mac app and Windows. */
+/** The bridge's workFiles version this app offers, or 0: the direct-download Mac app, Windows and Linux (not the Mac
+ * App Store build). */
 export function workFilesVersion(p: { platform: string; mas?: boolean }): number {
-  if (p.platform === 'win32') return WORK_FILES_BRIDGE_VERSION
+  if (p.platform === 'win32' || p.platform === 'linux') return WORK_FILES_BRIDGE_VERSION
   if (p.platform === 'darwin' && p.mas !== true) return WORK_FILES_BRIDGE_VERSION
   return 0
 }
@@ -175,9 +176,9 @@ export class WorkFilesController {
     const generation = this.generation
     try {
       const roots = this.roots()
-      // the wide look (part 5) only where the app sees the places without a question per folder: Windows, and a Mac with
-      // Full Disk Access (checked here, never taken from the page)
-      const wide = !!ask.wide && (process.platform === 'win32' || (process.platform === 'darwin' && (await this.fullDisk()) === 'granted'))
+      // the wide look (part 5) only where the app sees the places without a question per folder: Windows, Linux, and a
+      // Mac with Full Disk Access (checked here, never taken from the page)
+      const wide = !!ask.wide && (process.platform === 'win32' || process.platform === 'linux' || (process.platform === 'darwin' && (await this.fullDisk()) === 'granted'))
       const places = wide ? await widePlaces(app.getPath('home'), ask.words ?? []).catch(() => [] as Place[]) : []
       // asked once (owner, 2026-11-15): a yes for this team and person that already covered every place of this look,
       // within 90 days, and the person's own press on the page just now, go straight to the look; else the window
@@ -310,6 +311,12 @@ export class WorkFilesController {
         recent: async () => (await all).recent,
         network: (path) => path.startsWith('\\\\') || !fixedNow.some((d) => path.toLowerCase().startsWith(d.toLowerCase())),
       })
+    }
+    // Linux: no file index every desktop has; the places and the three folders are walked, and the desktop's recently
+    // used list (GTK's recently-used.xbel) gives the files opened lately across home
+    if (process.platform === 'linux') {
+      const recent = linuxRecent(home).catch(() => [] as IndexedFile[])
+      return lookWide(roots, NODE_WORK_FS, { ...common, index: async () => null, recent: () => recent, recentIn: () => recent })
     }
     // a Mac with Full Disk Access: Spotlight for each place at once (no question per folder now), the walk for the three
     const pre = new Map(places.map((x) => [x.path, macPlaceIndex({ path: x.path, id: x.kind }, deadline)]))

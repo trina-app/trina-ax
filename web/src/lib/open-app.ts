@@ -31,20 +31,19 @@ export const pageOrigin = (): string => (typeof window !== 'undefined' && window
 /** Where /setup goes once the team is made: /open-app on a Mac, Windows or Linux browser, else the welcome steps. */
 export const afterSetupPath = (o: Parameters<typeof appComputer>[0]): string => (appComputer(o) ? OPEN_APP_PATH : '/welcome')
 
-/** The files step's and My files' line ("… works in the Mac and Windows app. Open the app"): a Mac or Windows browser,
- * never a guest (they have no My files and no files step). Not Linux: the Linux app has no Find work files
- * (docs/decisions/20261119-linux-desktop-app.md "Off on Linux"), so the line would promise what it cannot do. */
+/** The files step's and My files' line ("… works in the desktop app. Open the app"): a Mac, Windows or Linux browser
+ * (the Linux app finds work files too since 2026-12-03), never a guest (they have no My files and no files step). */
 export const openAppLineShown = (o: Parameters<typeof appComputer>[0] & { guest: boolean }): boolean => {
   const c = appComputer(o)
-  return !o.guest && (c === 'mac' || c === 'windows')
+  return !o.guest && (c === 'mac' || c === 'windows' || c === 'linux')
 }
 
 /** The files line on a page at this computer's own address (the server and the browser on one Mac or PC, e.g.
  * http://127.0.0.1:47820 on Windows WSL), where no "Open the app" is offered (appComputer): it says instead that the app
  * connects when this address is pasted on its first screen (docs/INSTALL-WINDOWS.md). Mac and Windows browsers, never
- * a guest, as openAppLineShown. */
+ * a guest, as openAppLineShown (Linux too). */
 export const openAppLinePaste = (o: Parameters<typeof appComputer>[0] & { guest: boolean }): boolean => {
-  if (o.guest || o.client !== 'web' || (o.platform !== 'mac' && o.platform !== 'windows') || appComputer(o)) return false
+  if (o.guest || o.client !== 'web' || (o.platform !== 'mac' && o.platform !== 'windows' && o.platform !== 'linux') || appComputer(o)) return false
   try { return isLoopbackHost(new URL(o.origin).hostname) } catch { return false }
 }
 

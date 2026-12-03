@@ -45,7 +45,8 @@ export function consentView(L: UiLocale, platform: string, roots: WorkRoot[], pl
   const wide: ConsentPlace[] = places
     ? [
         ...places.map((x): ConsentPlace => (x.kind === 'messenger' ? { icon: 'messenger', name: t(L, 'workFiles.messenger', { name: x.label }) } : { icon: x.kind === 'cloud' ? 'cloud' : 'folder', name: x.label })),
-        { icon: 'recent', name: t(L, 'workFiles.recent'), note: t(L, mac ? 'workFiles.recentWhereMac' : 'workFiles.recentWhereWin') },
+        // a Mac and Linux look in the home folder; Windows also other drives and shares
+        { icon: 'recent', name: t(L, 'workFiles.recent'), note: t(L, platform === 'win32' ? 'workFiles.recentWhereWin' : 'workFiles.recentWhereMac') },
       ]
     : []
   const fine: UiKey = places ? (mac ? 'workFiles.fineWideMac' : 'workFiles.fineWide') : mac ? 'workFiles.fineMac' : 'workFiles.fine'
