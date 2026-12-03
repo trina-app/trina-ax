@@ -101,6 +101,12 @@ export const GoogleDomainsCheck = z.object({ lockedOut: z.number().int().min(0) 
  * the transfer (handover.ts HandoverState.connections; the confirm starts with all of them ticked); omitted = none. */
 /** an owner resets someone's authenticator app (server/src/auth/mfa.ts): their password again (or a Google check) */
 export const ResetUserMfaBody = z.object({ ...ReauthFields })
+/** Two-step sign-in for owners and admins (server/src/auth/mfa.ts mfaPolicy): `on` the owner requires it of every owner
+ * and admin (off by default: then only people who set up an authenticator themselves are asked); `forced` the server
+ * requires it whatever the setting (MYCEL_ADMIN_MFA=required). */
+export const AdminMfaSetting = z.object({ on: z.boolean(), forced: z.boolean() })
+export type AdminMfaSetting = z.infer<typeof AdminMfaSetting>
+export const SetAdminMfaBody = z.object({ ...ReauthFields, on: z.boolean() })
 export const TransferOwnershipBody = z.object({ userId: UserId, ...ReauthFields, end: z.array(HandoverConnectionRef).max(100).default([]) })
 /** `ended`: what became of each connection asked to be ended (handover.ts EndedConnection). Older servers answer
  * `{ ok: true }` only. A transfer that lost a race (the owner changed meanwhile) is 409 with params.reason
@@ -745,6 +751,8 @@ export const ADMIN = {
   updateUser: endpoint({ method: 'PATCH', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', body: UpdateUserBody, response: User, summary: 'Role, groups, disable (ends their sessions). Only the owner changes admins. An e-mail another account here already has is refused (409 conflict, reason email_in_use): one e-mail signs in one account.' }),
   deleteUser: endpoint({ method: 'DELETE', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', query: DeleteUserQuery, body: DeleteUserBody, response: empty, status: 204, summary: 'The owner removes anyone but themselves; an admin removes a member only (never the owner, an admin or themselves), with their password again in the body. Sessions end now, chats and memories are purged after the chat retention period; the personal folder goes to the owner or is deleted.' }),
   resetUserMfa: endpoint({ method: 'POST', path: '/api/admin/users/:id/mfa-reset', auth: 'owner-reauth', owner: 'A', body: ResetUserMfaBody, response: Ok, summary: 'Owner: remove a person\'s authenticator app and recovery codes (a lost phone, or one this server can no longer check) and end their sign-ins; they add a new one at their next sign-in. Password re-entry; audited.' }),
+  adminMfa: endpoint({ method: 'GET', path: '/api/admin/admin-mfa', auth: 'owner', owner: 'A', response: AdminMfaSetting, summary: 'Owner: whether two-step sign-in is required of every owner and admin (the team setting, and whether the server forces it).' }),
+  setAdminMfa: endpoint({ method: 'PUT', path: '/api/admin/admin-mfa', auth: 'owner-reauth', owner: 'A', body: SetAdminMfaBody, response: AdminMfaSetting, summary: 'Owner: require two-step sign-in of every owner and admin, or not (off: only people who set up an authenticator are asked). Password re-entry; audited.' }),
   resetPassword: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-password', auth: 'admin', owner: 'A', body: ResetPasswordBody, response: ResetPasswordResult, summary: 'New temporary password (given, or a memorable one is made); the person must change it at next sign-in; valid 48 hours; audited.' }),
   createResetLink: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-link', auth: 'admin', owner: 'A', response: ResetLinkResult, summary: 'One-time password reset link (24 h) to hand over; ends their sessions when used; audited.' }),
   // Sign in with Google (server/src/auth/google-login.ts): the same rules as the other actions on people

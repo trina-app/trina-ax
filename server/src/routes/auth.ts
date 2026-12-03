@@ -35,7 +35,7 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, confirmEnrolment, markSessionVerified, mfaBroken, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment } from '../auth/mfa'
+import { checkCode, confirmEnrolment, markSessionVerified, mfaBroken, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment } from '../auth/mfa'
 import { reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -128,9 +128,9 @@ export const authRoutes: RouteModule = {
 
     kit.handle(API.me, ({ c, auth }) => a().me(auth.user.id, auth.session.id, reachedAt(c)))
 
-    // the second factor of owners and admins (auth/mfa.ts, CASA 3.3.1)
+    // the second factor (auth/mfa.ts, CASA 3.3.1): whoever the policy asks, and owners and admins who choose to set it up
     const mfaFor = (auth: { user: { id: string; role: Role } }, locale: Locale) => {
-      if (!mfaRequired(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
+      if (!mfaRequired(ctx, auth.user.role, auth.user.id) && !mfaEligible(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
     }
     /** one code check on the person's re-check limit (rate-limit.ts reauthKey): held before the check */
     const withCodeLimit = <T>(userId: string, check: () => T | null): T | null => {
