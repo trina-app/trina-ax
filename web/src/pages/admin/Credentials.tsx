@@ -9,11 +9,11 @@
 // folded under a small disclosure.
 import { ExternalLink, GripVertical, Loader2, MoreHorizontal, Plug, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { DuplicateCredentialParams, LoginBusyParams, type Credential, type EngineId, type CredentialAssignment, type CredentialKind, type CredentialLogin, type CredentialLoginKind, type CredentialsResponse, type Group, type User } from '@mycel/shared/api'
+import { DuplicateCredentialParams, LoginBusyParams, type Credential, type Locale, type EngineId, type CredentialAssignment, type CredentialKind, type CredentialLogin, type CredentialLoginKind, type CredentialsResponse, type Group, type User } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { canSeal, sealSecret } from '../../lib/seal'
 import { dropIndex, moveItem, priorityPatches } from '../../lib/reorder'
-import { formatDateTime, formatNumber, formatUsd } from '../../lib/format'
+import { formatDate, formatDateTime, formatNumber, formatUsd } from '../../lib/format'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { isAdmin, isOwner, useMe, useMeStrict } from '../../store/session'
 import { isGuestMe } from '../../lib/guests'
@@ -353,6 +353,14 @@ function fixOf(c: Credential): 'reconnect' | 'replace' | null {
 /** One account: its mark, its name, its plan in short and one state; one short line when something needs doing. The
  * name opens the rest under it (who uses it, this month's use, when it was last used, the server's longer explanation).
  * Check again, move up / down and the rest are in the ⋯ menu. */
+/** "3 people used it in the last 30 days · Last used Dec 1", "Not used in the last 30 days · Last used Oct 2", or "Not
+ * used yet" (Credential.usedBy, lastUsedAt). */
+export function usageLine(c: Pick<Credential, 'usedBy' | 'lastUsedAt'>, t: ReturnType<typeof useT>, locale: Locale): string {
+  if (!c.lastUsedAt && !c.usedBy) return t('credentials.neverUsed')
+  const who = c.usedBy ? t('credentials.usedBy', { n: c.usedBy }) : t('credentials.notUsed30')
+  return c.lastUsedAt ? `${who} · ${t('credentials.lastUsed', { date: formatDate(c.lastUsedAt, locale) })}` : who
+}
+
 export function CredentialRow({ c, target, owner, checking, personal, ownDelete, gateway, pricesAsOf, onCheck, onEdit, onReplace, onRemove, onToggle, onUp, onDown, handle, shift = 0, moving = false }: {
   c: Credential; target: string; owner: boolean; checking: boolean; personal?: boolean
   /** a member's own row (Settings): a delete button instead of the owner's menu */
@@ -402,6 +410,8 @@ export function CredentialRow({ c, target, owner, checking, personal, ownDelete,
             {c.hint && <span className="shrink-0 text-xs text-faint">…{c.hint}</span>}
           </p>
           <p className="text-sm text-muted">{plan}</p>
+          {/* a team account: who it answers and when it last did, so a leftover one shows itself (QA 12-02 #78) */}
+          {c.scope === 'team' && c.usedBy !== undefined && <p className="text-xs text-faint" data-testid="credential-usage">{usageLine(c, t, locale)}</p>}
           {fix && (
             <p className="text-xs text-warn" data-testid="credential-fix">
               {owner && !personal

@@ -4,7 +4,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { MyCredentials } from '../../src/pages/admin/Credentials'
+import { MyCredentials, usageLine } from '../../src/pages/admin/Credentials'
 import { useAiAccess } from '../../src/store/aiAccess'
 import { useSession } from '../../src/store/session'
 import { installDom, mount, removeDom } from './dom-host'
@@ -69,5 +69,17 @@ describe('Settings › AI providers', () => {
       await Bun.sleep(50)
       expect(m.get('my-providers-none').textContent).toBe(en('providers.noAccounts'))
     } finally { await m.unmount() }
+  })
+})
+
+describe('Admin › AI providers: who uses an account (QA 12-02 #78)', () => {
+  const t = (k: Parameters<typeof translate>[1], p?: Parameters<typeof translate>[2]) => translate('en', k, p)
+  const ko = (k: Parameters<typeof translate>[1], p?: Parameters<typeof translate>[2]) => translate('ko', k, p)
+  test('people in the last 30 days and the last use; none lately; never', () => {
+    expect(usageLine({ usedBy: 3, lastUsedAt: '2026-12-01T10:00:00.000Z' }, t, 'en')).toMatch(/^3 people used it in the last 30 days · Last used /)
+    expect(usageLine({ usedBy: 1, lastUsedAt: '2026-12-01T10:00:00.000Z' }, t, 'en')).toMatch(/^1 person used it in the last 30 days · /)
+    expect(usageLine({ usedBy: 0, lastUsedAt: '2026-10-02T10:00:00.000Z' }, t, 'en')).toMatch(/^Not used in the last 30 days · Last used /)
+    expect(usageLine({ usedBy: 0, lastUsedAt: null }, t, 'en')).toBe('Not used yet')
+    expect(usageLine({ usedBy: 2, lastUsedAt: '2026-12-01T10:00:00.000Z' }, ko, 'ko')).toMatch(/^최근 30일 2명 사용 · 마지막 사용 /)
   })
 })
