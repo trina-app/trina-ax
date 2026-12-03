@@ -19,6 +19,7 @@ import { classifyImage, classifyLink, isDisplayableImagePath, prepareMarkdown, t
 import { footnotesTooHeavy, lineEnds, personWords, tableTooBig, protectMentions, remarkCapDepth, remarkFootnotesAsText, remarkGfmNoFootnotes, tooHeavyForMarkdown, type MessageMention } from '../lib/messageMarkdown'
 import { LinkedText, RoomLink } from './rooms/MessageText'
 import { capBlankLines } from '../lib/blankLines'
+import { koreanKeep } from '../lib/koreanWords'
 import { useLinkHosts } from './rooms/MessageLinkChip'
 import { AppLinkChip } from './AppLinkChip'
 import { appLinkRef, labelIsAddress } from '../lib/appLinks'
@@ -662,6 +663,7 @@ function AnswerMarkdown({ text, streaming, className, size, copyQuotes }: { text
         className={clsx(
           'answer prose max-w-none break-words prose-headings:mt-4 prose-headings:mb-1.5 prose-headings:font-semibold prose-p:my-2 prose-blockquote:font-normal prose-code:rounded prose-code:bg-subtle prose-code:px-1 prose-code:py-0.5 prose-code:text-[0.85em] prose-code:font-normal prose-code:box-decoration-clone prose-code:before:content-none prose-code:after:content-none prose-ol:my-2 prose-ul:my-2 prose-li:my-0.5 prose-hr:my-4 prose-table:my-0 prose-th:bg-subtle prose-th:px-3 prose-th:py-1.5 prose-td:px-3 prose-td:py-1.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
           SIZES[size],
+          koreanKeep(text),
           className,
         )}
       >
@@ -727,7 +729,7 @@ export const PersonMarkdown = memo(function PersonMarkdown({ text, mentions, cla
   }, [lines, names, heavy])
   // (if it cannot be drawn: its words, as a message being sent shows them)
   const plain = (
-    <div className={clsx('whitespace-pre-wrap break-words text-reading leading-reading text-ink', className)} data-testid="message-markdown" data-plain="">
+    <div className={clsx('whitespace-pre-wrap break-words text-reading leading-reading text-ink', koreanKeep(text), className)} data-testid="message-markdown" data-plain="">
       <LinkedText text={capBlankLines(text)} />
       {after}
     </div>
@@ -743,6 +745,7 @@ export const PersonMarkdown = memo(function PersonMarkdown({ text, mentions, cla
             // (around empty lines the blocks have no margin of their own: the gap is the lines typed; QA TC-4967)
             '[&_[data-blank-lines]+*]:mt-0 [&_*:has(+[data-blank-lines])]:mb-0',
             after != null && '[&>p:nth-last-child(2)]:inline',
+            koreanKeep(text),
             className,
           )}
           data-testid="message-markdown"

@@ -998,6 +998,10 @@ export const FileVersion = z.object({
    * (server/src/chat/version-chats.ts). Absent otherwise: someone else's chat, one in the trash or gone, a confidential
    * chat that is not theirs, an answer hidden from them in a shared chat, a room's AI, and older servers. */
   savedChatId: Uuid7.optional(),
+  /** false: this row cannot be restored (QA audit 12-02 #26): a save conflict's other text, which the file never
+   * held and which went to its own copy (`conflictPath`), or a version whose content is no longer kept. Absent (older
+   * server): as `kind` says. */
+  restorable: z.boolean().optional(),
 })
 export type FileVersion = z.infer<typeof FileVersion>
 
@@ -1034,6 +1038,9 @@ export const TrashItem = z.object({
    * shows it as the project (docs/DECISIONS.md "A team project in the trash: its members keep its card"). Absent: any
    * other item, an older server. */
   project: z.object({ id: Uuid7, name: z.string() }).optional(),
+  /** the caller may delete it for good now (DELETE /api/files/trash/:id): the owner and admins, and anyone for an item
+   * of their own personal folder (QA audit 12-02 #62). Absent: not, or an older server. */
+  canPurge: z.literal(true).optional(),
 })
 export type TrashItem = z.infer<typeof TrashItem>
 

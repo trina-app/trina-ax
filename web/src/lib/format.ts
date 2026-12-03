@@ -176,6 +176,16 @@ export function formatCardTime(value: string, locale: Locale): string | null {
   return `${text} UTC${o[1]}${+o[2]!}${o[3] === '00' ? '' : `:${o[3]}`}`
 }
 
+/** A message time's hover text (QA audit 12-02 #74): the date and time here, and when this device's zone is not the
+ * team's, the team's time too with its place ("Dec 3, 2026, 10:32 AM · Seoul Dec 3, 2026, 7:32 PM"), so "the meeting at
+ * 10" is read right while travelling. `team`: the team's zone (Me.server.timeZone). */
+export function timeTitle(iso: string, locale: Locale, team: string | null | undefined, device?: string): string {
+  const here = formatDateTime(iso, locale)
+  if (!team || !otherZone(team, device)) return here
+  const city = team.slice(team.lastIndexOf('/') + 1).replace(/_/g, ' ')
+  return `${here} · ${city} ${formatDateTime(iso, locale, team)}`
+}
+
 /** The device's time zone when it is not the team's (the app shows times in the device's: admin pages name it then,
  * docs/decisions/20261117-ai-times-viewer-zone.md), else null. */
 export function otherZone(team: string | null | undefined, device = Intl.DateTimeFormat().resolvedOptions().timeZone): string | null {
