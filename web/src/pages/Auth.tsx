@@ -1620,7 +1620,8 @@ export function ForcedPassword() {
 /**
  * An owner's or admin's sign-in before its second factor (server/src/auth/mfa.ts, CASA 3.3.1): the first time, add an
  * authenticator app (a QR code and the key to type, then a code from it, then the ten recovery codes shown once);
- * after that, the code from the app (or one recovery code) at every sign-in. Until then the server answers no admin or
+ * after that, the code from the app (or one recovery code) at every sign-in, except on a device trusted for 30 days
+ * ("Trust this device", server/src/auth/mfa.ts). Until then the server answers no admin or
  * owner endpoint, so the app shows nothing else.
  */
 export function MfaGate() {
@@ -1637,6 +1638,9 @@ export function MfaGate() {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // "Trust this device for 30 days" (server/src/auth/mfa.ts): ticked in the phone and desktop apps (one person's own
+  // device), not in a browser (maybe a shared computer). Only an authenticator code trusts it, never a recovery code.
+  const [trust, setTrust] = useState(() => clientKind() !== 'web')
 
   const broken = !!me?.session.mfa?.broken
   useEffect(() => {
@@ -1654,10 +1658,10 @@ export function MfaGate() {
     setError(null)
     try {
       if (enrolled) {
-        await api.call(API.verifyMfa, { body: { code } })
+        await api.call(API.verifyMfa, { body: { code, trustDevice: trust } })
         await finish()
       } else {
-        const r = await api.call(API.confirmMfaEnrolment, { body: { code } })
+        const r = await api.call(API.confirmMfaEnrolment, { body: { code, trustDevice: trust } })
         setRecovery(r.recoveryCodes)
       }
     } catch (err) {
@@ -1703,6 +1707,10 @@ export function MfaGate() {
         <Field label={t(enrolled ? 'mfa.codeOrRecovery' : 'mfa.code')}>
           <input className={inputCls} name="code" inputMode={enrolled ? 'text' : 'numeric'} autoComplete="one-time-code" autoCapitalize="none" value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
         </Field>
+        <label className="flex items-start gap-2 text-sm" data-testid="mfa-trust">
+          <input type="checkbox" className="mt-0.5" checked={trust} onChange={(e) => setTrust(e.target.checked)} data-testid="mfa-trust-check" />
+          <span className="min-w-0"><span className="block text-ink">{t('mfa.trustDevice')}</span><span className="block text-xs text-muted">{t('mfa.trustDeviceHint')}</span></span>
+        </label>
         <SubmitBar>
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="mfa-submit">
