@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 01:57
 - Branch: `feat/demo-refused-finance` (off `dev`)
-- Status: in progress
+- Status: done
 - Where: web/demo (the step format and the demo server), scripts/demo/mina (story and English words),
   web/test/demo/walk.spec.ts. Why: a blind panel of HN reader types who saw the demo asked, almost all of them, to see
   the core claim in it: a teammate's session continued by someone else runs with that person's access.
@@ -49,4 +49,4 @@ Out: other languages; the free-roam (live) demo; any product change.
 
 ## Result
 
-(to fill)
+Typecheck, demo build and the demo walk at 1440 and 390 px, light and dark: 35 passed, 9 skipped (the skips are the same as on dev).
