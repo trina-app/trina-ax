@@ -3106,7 +3106,7 @@ export const en: Record<MessageKey, string> = {
   'myUsage.teamLink': "Everyone's usage: Admin › Usage",
   "usage.costNote": "Amounts are estimates, not bills. API key connections use the cost the provider reports, or else the list price. Subscription sign-ins (Claude or ChatGPT) have no price per request, so their use is estimated at API list prices. A local login on this computer shows the AI's own estimate at API prices.",
   "usage.unpriced": "{n, plural, one {# answer has} other {# answers have}} no price. The amount counts only answers with a price.",
-  'usage.unpricedMark': 'Price partly unknown',
+  'usage.unpricedShort': '+ some unpriced',
   "usage.estimated": "{n, plural, one {# answer} other {# answers}} used a subscription sign-in. That part is estimated at API prices, not a bill.",
   "usage.noPrice": "No price",
 

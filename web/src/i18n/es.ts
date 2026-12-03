@@ -3067,7 +3067,7 @@ export const es: Record<MessageKey, string> = {
   'myUsage.teamLink': "Uso de todos: Administración › Uso",
   "usage.costNote": "Los importes son estimaciones, no facturas. Las conexiones de clave de API usan el costo que informa el proveedor o, si no, el precio de lista. Los inicios de sesión de suscripción (Claude o ChatGPT) no tienen precio por solicitud, así que su uso se estima a precios de lista de API. Un inicio de sesión local en este ordenador muestra la estimación de la propia IA a precios de API.",
   "usage.unpriced": "{n, plural, one {# respuesta no tiene} other {# respuestas no tienen}} precio. El importe solo suma las respuestas con precio.",
-  'usage.unpricedMark': "Precio parcialmente desconocido",
+  'usage.unpricedShort': '+ parte sin precio',
   "usage.estimated": "{n, plural, one {# respuesta usó} other {# respuestas usaron}} un inicio de sesión de suscripción. Esa parte se estima a precios de API; no es una factura.",
   "usage.noPrice": "Sin precio",
   'audit.desc': "Acciones de administración, cambios de archivos, uso de herramientas de IA e inicios de sesión.",

@@ -3104,7 +3104,7 @@ export const id: Record<MessageKey, string> = {
   'myUsage.teamLink': "Penggunaan semua orang: Admin › Penggunaan",
   "usage.costNote": "Jumlah adalah perkiraan, bukan tagihan. Koneksi kunci API memakai biaya yang dilaporkan penyedia, atau harga daftar jika tidak ada. Login langganan (Claude atau ChatGPT) tidak punya harga per permintaan, jadi pemakaiannya diperkirakan dengan harga daftar API. Login lokal di komputer ini menampilkan perkiraan AI sendiri dengan harga API.",
   "usage.unpriced": "{n} jawaban tidak punya harga. Jumlah hanya menghitung jawaban yang punya harga.",
-  'usage.unpricedMark': 'Harga sebagian tidak diketahui',
+  'usage.unpricedShort': '+ sebagian tanpa harga',
   "usage.estimated": "{n} jawaban memakai login langganan. Bagian itu diperkirakan dengan harga API, bukan tagihan.",
   "usage.noPrice": "Tanpa harga",
 

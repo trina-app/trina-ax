@@ -3104,7 +3104,7 @@ export const ko = {
   'myUsage.teamLink': "팀 전체 사용량: 관리자 › 사용량",
   "usage.costNote": "금액은 추정치예요. 실제 청구 금액이 아니에요. API 키 연결은 제공자가 알려 준 비용을 쓰고, 없으면 정가로 계산해요. 구독 로그인(Claude, ChatGPT)은 요청마다 매기는 가격이 없어서 API 정가로 추정해요. 이 컴퓨터의 로컬 로그인은 AI가 직접 추정한 API 가격을 보여 줘요.",
   "usage.unpriced": "답변 {n}개는 금액을 알 수 없어요. 금액은 가격을 아는 답변만 더해요.",
-  'usage.unpricedMark': '금액 일부 모름',
+  'usage.unpricedShort': '+ 일부 금액 모름',
   "usage.estimated": "답변 {n}개는 구독 로그인으로 썼어요. 이 부분은 API 가격으로 추정한 금액이고, 실제 청구 금액이 아니에요.",
   "usage.noPrice": "금액 없음",
 

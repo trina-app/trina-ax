@@ -356,7 +356,7 @@ Source change from potenlab/team-ax branch `feat/activity-log` (on top of `feat/
 The same change as potenlab/team-ax branch `feat/usage-personal-team` (not yet on core main), written here by hand. No core history was imported.
 
 - Taken as they are: `server/src/admin/my-usage.ts` and `GET /api/me/usage` in `shared/src/api/auth.ts` and `server/src/routes/auth.ts`, `web/src/components/settings/MyUsage.tsx`, `web/src/components/UsageBar.tsx`, `tests/unit/a-my-usage.test.ts`, `web/test/e2e/my-usage.spec.ts`, the Settings tab and the account menu's Usage item.
-- Only here: turns that have an unpriced part (`usage_source = 'engine_unpriced'`) count in `unpricedTurns` and show "+?" by the cost; Admin › Usage keeps its share column with percents and puts its long notes on one line with "More" (`OneLine`); strings in Japanese and Spanish too.
+- Only here: turns that have an unpriced part (`usage_source = 'engine_unpriced'`) count in `unpricedTurns` and show "+ some unpriced" by the cost (was "+?" until 12-03); Admin › Usage keeps its share column with percents and puts its long notes on one line with "More" (`OneLine`); strings in Japanese and Spanish too.
 
 ## 2026-11-04 Search like Claude's
 

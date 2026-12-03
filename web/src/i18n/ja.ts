@@ -3067,7 +3067,7 @@ export const ja: Record<MessageKey, string> = {
   'myUsage.teamLink': "全員の使用量: 管理 › 使用量",
   "usage.costNote": "金額は推定で、請求額ではありません。APIキー接続ではプロバイダーの報告額、なければ公表価格を使います。サブスクリプションのログイン（ClaudeまたはChatGPT）にはリクエストごとの価格がないため、APIの公表価格で推定します。このコンピューターのローカルログインでは、AIが推定したAPI価格を表示します。",
   "usage.unpriced": "{n, plural, one {#件の回答} other {#件の回答}}には価格がありません。金額には価格のある回答だけを含めています。",
-  'usage.unpricedMark': "一部の価格が不明",
+  'usage.unpricedShort': '+ 一部価格不明',
   "usage.estimated": "{n, plural, one {#件の回答} other {#件の回答}}はサブスクリプションのログインで使われました。この分はAPI価格での推定で、請求額ではありません。",
   "usage.noPrice": "価格なし",
   'audit.desc': "管理操作、ファイルの変更、AIツールの使用、ログインの記録です。",

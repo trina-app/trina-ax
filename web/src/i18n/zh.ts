@@ -3063,7 +3063,7 @@ export const zh: Record<MessageKey, string> = {
   "myUsage.teamLink": "所有人的用量：管理 › 用量",
   "usage.costNote": "金额是估算，不是账单。API密钥连接使用服务商报告的费用，否则按标价计算。订阅登录（Claude或ChatGPT）没有按次价格，因此按API标价估算。这台电脑上的本地登录显示AI自己按API价格的估算。",
   "usage.unpriced": "有{n, plural, one {#个回答} other {#个回答}}没有价格。金额只计入有价格的回答。",
-  "usage.unpricedMark": "部分价格未知",
+  'usage.unpricedShort': '+ 部分无价格',
   "usage.estimated": "有{n, plural, one {#个回答} other {#个回答}}使用订阅登录。这部分按API价格估算，不是账单。",
   "usage.noPrice": "无价格",
   "audit.desc": "管理员操作、文件更改、AI工具使用和登录。",

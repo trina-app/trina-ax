@@ -13,7 +13,7 @@ import { api, API, errorText } from '../../lib/api'
 import { limitResetText } from '@mycel/shared'
 import { formatDateTime, formatNumber, formatRelative } from '../../lib/format'
 import { usageShares } from '../../lib/usage-share'
-import { costText } from '../../lib/usage-cost'
+import { costTile } from '../../lib/usage-cost'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { isAdmin, useMeStrict } from '../../store/session'
 import { ENGINE_LABEL } from '../chat/EngineMenu'
@@ -116,7 +116,7 @@ export default function MyUsage() {
               testId="my-usage-totals"
               items={[
                 { label: t('usage.turns'), value: formatNumber(d.totals.turns, locale) },
-                { label: t('usage.cost'), value: costText(d.totals, locale, t('usage.noPrice')) },
+                { label: t('usage.cost'), ...costTile(d.totals, locale, t) },
               ]}
             />
           </div>
