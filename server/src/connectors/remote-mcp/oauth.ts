@@ -11,7 +11,7 @@ import { pruneScopes } from './scope'
 
 type Client = { id: string; name: string; redirects: string }
 type Pending = { id: string; client_id: string; redirect_uri: string; challenge: string; state: string | null; scopes: string; resource: string; user_id: string | null; session_id: string | null; expires_at: number }
-export type Grant = { id: string; client_id: string; user_id: string; session_id: string; resource: string; scopes: string; sources: string; created_at: number; expires_at: number; revoked_at: number | null }
+export type Grant = { id: string; client_id: string; user_id: string; session_id: string; resource: string; scopes: string; sources: string; created_at: number; expires_at: number; revoked_at: number | null; mfa_at: string | null }
 type TokenRow = { hash: string; kind: string; grant_id: string; expires_at: number; used_at: number | null }
 type CodeRow = { grant_id: string; redirect_uri: string; challenge: string; expires_at: number; used_at: number | null }
 const invalid = () => new OAuthError('invalid_grant')
@@ -116,6 +116,18 @@ export function onGrantEnded(l: (grantId: string) => void): () => void { grantEn
 export function grantApp(db: Database, grantId: string): string | null {
   const r = db.query('SELECT c.name FROM remote_mcp_grants g JOIN remote_mcp_clients c ON c.id=g.client_id WHERE g.id=?').get(grantId) as { name: string } | null
   return r?.name ?? null
+}
+
+/** mcp:admin off one grant that was approved without the second factor where every owner and admin now needs it (the
+ *  team setting, Google data or the server's environment: auth/mfa.ts); the person approves the connection again from a
+ *  sign-in that entered its code. */
+export function dropUnverifiedAdminScope(db: Database, grantId: string, userId: string): void {
+  const g = db.query('SELECT scopes FROM remote_mcp_grants WHERE id=?').get(grantId) as { scopes: string } | null
+  if (!g) return
+  const scopes = JSON.parse(g.scopes) as string[]
+  if (!scopes.includes(ADMIN_SCOPE)) return
+  db.query('UPDATE remote_mcp_grants SET scopes=? WHERE id=?').run(JSON.stringify(scopes.filter(s => s !== ADMIN_SCOPE)), grantId)
+  audit(db, { actor: null, action: 'remote_mcp.scope_dropped', target: grantId, detail: { scope: ADMIN_SCOPE, user: userId, reason: 'mfa', app: grantApp(db, grantId) } })
 }
 
 export function dropAdminScope(db: Database, userId: string, reason: 'role' | 'status', actor: string | null = null): number {
@@ -357,7 +369,9 @@ export class RemoteOAuth {
       if (this.mayGrantAdmin(auth)) chosen.add(ADMIN_SCOPE)
       chosen.add('offline_access')
       const selected = SCOPES.filter(s => chosen.has(s))
-      this.db.query('INSERT INTO remote_mcp_grants(id,client_id,user_id,session_id,resource,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)').run(grant, r.client_id, auth.user.id, anchor, r.resource, JSON.stringify(selected), this.now(), end)
+      // whether the approving sign-in entered its second factor (tools.ts: mcp:admin needs it wherever every admin is asked)
+      const mfaAt = (this.db.query('SELECT mfa_at FROM sessions WHERE id=?').get(auth.session.id) as { mfa_at: string | null } | null)?.mfa_at ?? null
+      this.db.query('INSERT INTO remote_mcp_grants(id,client_id,user_id,session_id,resource,scopes,created_at,expires_at,mfa_at) VALUES(?,?,?,?,?,?,?,?,?)').run(grant, r.client_id, auth.user.id, anchor, r.resource, JSON.stringify(selected), this.now(), end, mfaAt)
       this.db.query('INSERT INTO remote_mcp_codes VALUES(?,?,?,?,?,NULL)').run(hash(code), grant, r.redirect_uri, r.challenge, this.now() + CODE_MS)
       audit(this.db, { actor: auth.user.id, action: 'remote_mcp.connected', target: grant, detail: { scopes: selected, asked, app: grantApp(this.db, grant) } })
       this.tell(auth.user.id)

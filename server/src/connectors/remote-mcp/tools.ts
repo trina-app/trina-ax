@@ -10,8 +10,10 @@ import { versionNumbers } from '../../skills/versions'
 import { sourceKey, sourceOf } from '../../chat/read-scope'
 import { teamRuleFiles } from '../../chat/prompt'
 import { audit } from '../../admin/audit'
+import { mfaRequired } from '../../auth/mfa'
+import type { Role } from '@mycel/shared/api'
 import { ADMIN_SCOPE, hash, OAuthError, ROOMS_SCOPE, ROOMS_WRITE_SCOPE } from './policy'
-import { dropAdminScope, isTeamAdmin, remoteOAuthOf, type Grant, type RemoteOAuth } from './oauth'
+import { dropAdminScope, dropUnverifiedAdminScope, isTeamAdmin, remoteOAuthOf, type Grant, type RemoteOAuth } from './oauth'
 import { checkWriteTarget, isOutcome, uploadFile, uploadTool, writeNotes } from './upload'
 import { openScope, saveScope, scopeFull, scopeSources, SCOPE_SOURCES_MAX } from './scope'
 import { createUploadLink, uploadLinkTool } from './upload-link'
@@ -49,12 +51,18 @@ export class RemoteTools {
   list(g: Grant) {
     const scopes = JSON.parse(g.scopes) as string[]
     // the group tools: the scope, and the person's role now (a demoted admin's grant does not list them)
-    const admin = scopes.includes(ADMIN_SCOPE) && isTeamAdmin(this.ctx.db, g.user_id)
+    const admin = scopes.includes(ADMIN_SCOPE) && isTeamAdmin(this.ctx.db, g.user_id) && this.adminVerified(g, 'admin')
     const rooms = scopes.includes(ROOMS_SCOPE), roomsWrite = rooms && scopes.includes(ROOMS_WRITE_SCOPE)
     return [...[...toolList, uploadTool, uploadLinkTool, downloadLinkTool].filter(t => !WRITE.has(t.name) || scopes.includes('mcp:write')), skillTool,
       ...(scopes.includes('mcp:write') ? [shareSkillsTool] : []), ...(rooms ? roomReadTools : []), ...(roomsWrite ? [roomSendTool] : []), ...(admin ? groupTools : []),
       // the person's own browser profiles (mcp:browser, browser.ts)
       ...remoteBrowserOf(this.ctx).list(g)]
+  }
+  /** mcp:admin needs a grant approved from a sign-in that entered its code wherever every owner and admin must use one
+   *  (auth/mfa.ts: the team setting, Google data, the server's environment; CASA 3.3.1). `role`: the owner or admin
+   *  role the caller already checked (both are asked alike). */
+  private adminVerified(g: Grant, role: Role): boolean {
+    return !!g.mfa_at || !mfaRequired(this.ctx, role, g.user_id)
   }
   private policy(user: string) {
     return hash(JSON.stringify({
@@ -143,6 +151,12 @@ export class RemoteTools {
           dropAdminScope(this.ctx.db, user.id, 'role')
           audit(this.ctx.db, { actor: user.id, action: 'remote_mcp.tool', target: fresh.id, detail: { tool: name, ok: false, via: 'connector', reason: 'not_admin' } })
           return result('Only an owner or admin can manage groups. This connection can no longer use the group tools.', true)
+        }
+        // approved without the second factor, where every owner and admin now needs it: mcp:admin goes for this grant
+        if (!this.adminVerified(fresh, user.role)) {
+          dropUnverifiedAdminScope(this.ctx.db, fresh.id, user.id)
+          audit(this.ctx.db, { actor: user.id, action: 'remote_mcp.tool', target: fresh.id, detail: { tool: name, ok: false, via: 'connector', reason: 'mfa_required' } })
+          return result('Owners and admins of this team must use two-step sign-in. Connect this app again from a sign-in that entered its code to manage groups.', true)
         }
         const out = groupTool(this.ctx, oauth, user, name, args)
         audit(this.ctx.db, { actor: user.id, action: 'remote_mcp.tool', target: fresh.id, detail: { tool: name, ok: !out.isError, via: 'connector', ...out.audit } })

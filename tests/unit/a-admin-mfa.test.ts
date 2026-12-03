@@ -13,6 +13,9 @@ import { resolveLayout } from '../../server/src/system/layout'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { TENANT_COMMANDS, tenantCommandArgv } from '@mycel/shared/cloud-protocol/tenant-commands'
 import { addMember, harness, OWNER_PW, withOwner, type Client, type Harness } from './a-lib'
+import { RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
+import { RemoteTools } from '../../server/src/connectors/remote-mcp/tools'
+import { challenge } from '../../server/src/connectors/remote-mcp/policy'
 
 const codeFor = (secret: string, ms: number) => totpAt(base32Decode(secret), stepOf(ms))
 
@@ -402,6 +405,45 @@ describe('two-step sign-in is required while the team has Google data', () => {
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
       expect((await attacker.try('GET', '/api/admin/users')).status).toBe(403)
+    } finally { await h.close() }
+  })
+})
+
+describe('an MCP connector approved without the second factor', () => {
+  test('keeps its group tools without Google; loses them once Google makes the code required; one approved with the code keeps them', async () => {
+    delete process.env.MYCEL_ADMIN_MFA
+    const h = await harness('admin-mfa-google-mcp', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      const member = await addMember(h, owner, { username: 'mia' })
+      const oauth = new RemoteOAuth(h.ctx.db, { origin: 'https://team.example' }), tools = new RemoteTools(h.ctx, () => oauth)
+      const redirect = 'https://claude.ai/api/mcp/auth_callback', verifier = 'v'.repeat(43)
+      const client = oauth.register({ redirect_uris: [redirect] })
+      const connect = async (c: Client) => {
+        const auth = (await h.auth.resolve(new Request('http://team.localhost', { headers: { cookie: c.cookie! } }), { ip: '10.0.0.7', via: 'test' }))!
+        const id = new URL(oauth.authorize({ client_id: client.client_id, redirect_uri: redirect, resource: oauth.resource(), response_type: 'code', code_challenge_method: 'S256', code_challenge: challenge(verifier), scope: 'mcp:read mcp:admin offline_access' })).searchParams.get('id')!
+        const code = new URL(oauth.decide(id, auth, true, {}).redirectUrl).searchParams.get('code')!
+        return oauth.token({ client_id: client.client_id, code, grant_type: 'authorization_code', code_verifier: verifier, redirect_uri: redirect, resource: oauth.resource() }).access_token
+      }
+      const groupTools = (token: string) => tools.list(oauth.authenticate(token)).map(t => t.name).filter(n => n.startsWith('group'))
+      // no Google, no team rule: the owner's password-only sign-in may approve mcp:admin, and the group tools work
+      const plain = await connect(owner)
+      expect(oauth.authenticate(plain).scopes).toContain('mcp:admin')
+      expect(groupTools(plain).length).toBeGreaterThan(0)
+      expect((await tools.call(plain, 'groups_list', {}) as { isError?: boolean }).isError).toBeFalsy()
+      // Google connected: that grant had no second factor, so the group tools go and mcp:admin is taken off
+      addDrive(h, member.id)
+      expect(groupTools(plain)).toEqual([])
+      const r = await tools.call(plain, 'group_create', { name: 'Sneaky' }) as { isError?: boolean; content: { text: string }[] }
+      expect(r.isError).toBe(true)
+      expect(JSON.parse(oauth.authenticate(plain).scopes)).not.toContain('mcp:admin')
+      // the owner enrols (the code step of their sign-in) and approves again: that grant keeps mcp:admin
+      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      const verified = await connect(owner)
+      expect(oauth.authenticate(verified).mfa_at).toBeTruthy()
+      expect(groupTools(verified).length).toBeGreaterThan(0)
+      expect((await tools.call(verified, 'groups_list', {}) as { isError?: boolean }).isError).toBeFalsy()
     } finally { await h.close() }
   })
 })

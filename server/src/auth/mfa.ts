@@ -230,7 +230,7 @@ export interface MfaState { required: boolean; enrolled: boolean; verified: bool
 /** This person's authenticator and whether this sign-in entered a code. */
 export function mfaState(ctx: AppContext, userId: string, role: Role, sessionId: string): MfaState {
   const r = rowOf(ctx.db, userId)
-  const s = ctx.db.query('SELECT mfa_at, created_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null; created_at: string } | null
+  const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null
   const left = (ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
   return { required: mfaRequired(ctx, role, userId), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
 }

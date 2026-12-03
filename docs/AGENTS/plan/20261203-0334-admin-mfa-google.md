@@ -99,6 +99,6 @@ Built as planned on `feat/admin-mfa-google`; decision
 The independent review found that the grace period for sign-ins made before Google was connected (`auth.adminMfaGoogleSince`)
 could be reset by removing and adding Google again, after which a sign-in held at its code step did admin work without a
 code. The grace period is removed: with Google connected every owner and admin sign-in without a code is held at its code
-step on its next request, whenever it was made. Steps 26-27, the risk at line 67 and the Result line 83-84 above describe the
+step on its next request, whenever it was made. Scope items at lines 26-29, the risk at line 67 and the Result line 83-84 above describe the
 first draft; the decision file and auth/mfa.ts describe what ships.
 
