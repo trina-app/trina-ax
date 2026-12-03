@@ -96,6 +96,20 @@ export const PS_ALIASES: Readonly<Record<string, string>> = {
  * program */
 const MODULE_ALIASES = new Set('algm blsmba blsmbclas cmpcfg cssmbo cssmbse dlu dsmbd elu esmbd fimo gcai gcb gcfg gcfgs gcim gcls gcms gin gip glcm glg glgm glu grsmba grsmbclas gsmba gsmbb gsmbc gsmbcc gsmbccm gsmbclas gsmbcn gsmbd gsmbgm gsmbm gsmbmc gsmbo gsmbs gsmbsap gsmbsc gsmbscm gsmbscp gsmbse gsmbsn gsmbt gsmbw gtz icim inmo iru msmbw ncim ncms ncso nlg nlu nsmbccm nsmbgm nsmbm nsmbs nsmbsap nsmbscm nsmbt nwsn pbcfg pfn pumo rcie rcim rcms rksmba rksmbclas rlg rlgm rlu rnlg rnlu rsmbb rsmbc rsmbcc rsmbccm rsmbgm rsmbm rsmbs rsmbsap rsmbsc rsmbscm rsmbt rtcfg sacfg scb scim slcm slg slu ssmbb ssmbcc ssmbccm ssmbp ssmbs ssmbsap ssmbsc ssmbscm stz tcfg tid tnc udsmbmc ulsmba ulsmbclas upcfg upmo'.split(' '))
 
+/** Nouns of Windows PowerShell 5.1's `Get-<Noun>` commands (its own modules and the ones Windows loads on first use).
+ * 5.1 runs `Get-<word>` when no command of that name is found, so a no-dash word such as `clipboard`, `content` or
+ * `childitem` is that cmdlet, not a program (re-audit 12-03b P3-B): never offered as a rule. Pester 3 (shipped with
+ * Windows) exports no-dash functions too. A module function this list misses is still never zero-click. */
+const PS_GET_NOUNS = new Set(('acl alias authenticodesignature childitem cimassociatedinstance cimclass ciminstance cimsession clipboard cmsmessage command computerinfo '
+  + 'computerrestorepoint content controlpanelitem counter credential culture date event eventlog eventsubscriber executionpolicy filehash formatdata help history host '
+  + 'hotfix item itemproperty itempropertyvalue job location member module pfxcertificate process psbreakpoint pscallstack psdrive pshostprocessinfo psprovider psreadlinekeyhandler '
+  + 'psreadlineoption psrepository pssession pssessioncapability pssessionconfiguration pssnapin random runspace runspacedebug service tracesource transaction typedata uiculture unique '
+  + 'variable verb winevent wmiobject wsmancredssp wsmaninstance timezone package packageprovider packagesource installedmodule installedscript appxpackage disk volume partition '
+  + 'physicaldisk netadapter netipaddress netipconfiguration nettcpconnection netroute netfirewallrule dnsclientserveraddress dnsclientcache smbshare smbmapping smbconnection '
+  + 'printer printjob scheduledtask scheduledtaskinfo localuser localgroup localgroupmember windowsoptionalfeature windowscapability bitlockervolume mppreference mpcomputerstatus '
+  + 'mpthreat tpm storagepool virtualdisk certificate filesystemhealth').split(' '))
+const PESTER_FUNCTIONS = new Set(['describe', 'context', 'it', 'should', 'mock', 'beforeeach', 'aftereach', 'beforeall', 'afterall', 'inmodulescope', 'setup'])
+
 /** 5.1's built-in functions without a dash (`cd..`, `cd\` and the drive functions `C:` are not plain names anyway) */
 const PS_FUNCTIONS = new Set(['help', 'importsystemmodules', 'mkdir', 'more', 'oss', 'pause', 'prompt', 'tabexpansion2'])
 
@@ -126,7 +140,7 @@ export function psCommand(word: string): PsCommand {
   if (PS_KEYWORDS.has(lower)) return { kind: 'keyword', name: lower }
   const alias = PS_ALIASES[lower]
   if (alias) return /^[A-Za-z]+-[A-Za-z]+$/.test(alias) ? { kind: 'cmdlet', name: canonicalCmdlet(alias) } : { kind: 'never', name: alias }
-  if (MODULE_ALIASES.has(lower) || PS_FUNCTIONS.has(lower)) return { kind: 'never', name: lower }
+  if (MODULE_ALIASES.has(lower) || PS_FUNCTIONS.has(lower) || PS_GET_NOUNS.has(lower) || PESTER_FUNCTIONS.has(lower)) return { kind: 'never', name: lower }
   if (lower.includes('-')) return { kind: 'cmdlet', name: canonicalCmdlet(word) }
   return WIN_NEVER.has(lower) ? { kind: 'never', name: lower } : { kind: 'program', name: lower }
 }

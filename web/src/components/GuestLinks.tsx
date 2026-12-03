@@ -9,7 +9,7 @@ import { Copy, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { PendingGuestLink } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
-import { formatShortDate } from '../lib/format'
+import { formatUntil } from '../lib/format'
 import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import { absoluteUrl } from './handover/LeadInvite'
@@ -42,7 +42,7 @@ function GuestLinkRow({ link: l, onChanged }: { link: PendingGuestLink; onChange
   const copy = useCopyLink()
   const [busy, setBusy] = useState<'renew' | 'cancel' | null>(null)
   const name = l.guestName || t('guest.links.noName')
-  const date = formatShortDate(l.expiresAt, locale)
+  const date = formatUntil(l.expiresAt, locale)
   const renew = async () => {
     if (busy) return
     setBusy('renew')

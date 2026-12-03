@@ -48,7 +48,8 @@ describe('every conflict copy is announced and kept in the history', () => {
     const r2 = await tool('alice', 'make_file', { content: '# Deck\nalice\n', format: 'docx', output: 'groups/marketing/deck.docx' })
     expect(r2.isError).toBe(false)
     const copy = /saved as '([^']+)'/.exec(r2.text)?.[1]
-    expect(copy).toMatch(/^groups\/marketing\/deck \(edited at the same time - Alice Kim .*\)\.docx$/)
+    // a name taken by a file the AI never read: "name (2)", as a computer names a second file (#1043, QA 12-04 NEW-A-6)
+    expect(copy).toBe('groups/marketing/deck (2).docx')
     expect(notices().map((e) => e.to).sort()).toEqual(['alice', 'erin'])
     for (const e of notices()) expect(e.data.copyPath).toBe(copy!)
     expect((await history('alice', 'groups/marketing/deck.docx')).filter((v) => v.kind === 'conflict_copy').map((v) => v.conflictPath)).toEqual([copy!])

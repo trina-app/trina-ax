@@ -8,7 +8,7 @@ import { useState } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import type { TeamLinkResponse } from '@mycel/shared/api'
 import { DICTS, LOCALES, translate, useLocaleStore, type MessageKey } from '../../src/i18n'
-import { formatDateTime } from '../../src/lib/format'
+import { formatUntil } from '../../src/lib/format'
 import { readJoinToken, teamLinkMessage, withInviteLink } from '../../src/lib/team-link'
 import { namedProduct } from '../../src/lib/tabs'
 import { JoinForm, TeamJoin } from '../../src/pages/Auth'
@@ -20,7 +20,7 @@ import { installDom, mount, removeDom, type FakeElement as FakeEl, type Mounted 
 
 const TOKEN = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde'
 const URL_ = `https://acme.example/join#t=${TOKEN}`
-/** a link's end as the message writes it (formatDateTime in the message's language) */
+/** a link's end as the message writes it (formatUntil in the message's language) */
 const UNTIL = 'Dec 2, 2026, 2:30 PM'
 const loc = (href: string) => { const u = new URL(href, 'https://acme.example'); return { pathname: u.pathname, search: u.search, hash: u.hash } }
 const noop = () => {}
@@ -131,11 +131,11 @@ describe('one skill, and the own-AI clause (docs/DECISIONS.md "W5")', () => {
     const message = (html: string) => /data-testid="team-link-message">([^<]*)</.exec(html)?.[1] ?? ''
     let html = render(data)
     // the shared-link line with the link's real end, written as the Expires row writes it
-    const sharedLine = translate('en', 'teamLink.msg.shared', { date: formatDateTime(data.link!.expiresAt, 'en') })
+    const sharedLine = translate('en', 'teamLink.msg.shared', { date: formatUntil(data.link!.expiresAt, 'en') })
     expect(message(html)).toContain(`I set up &#x27;Weekly report&#x27; for us.\n${sharedLine}\nJoin with this link:\n${URL_.replace(/&/g, '&amp;')}`)
     // a team that writes in Korean: the date in Korean too
     const koMessage = message(renderToStaticMarkup(<TeamLinkView data={data} inviter="Olga" team="Acme" messageLocale="ko" groups={[]} skills={null} shared={shared} busy={false} folded onCreate={noop} onRevoke={noop} />))
-    expect(koMessage).toContain(`이 링크 하나로 팀원 여러 명이 들어올 수 있어요. ${formatDateTime(data.link!.expiresAt, 'ko')}까지 쓸 수 있어요.\n아래 링크로 바로 들어오면 돼요.`)
+    expect(koMessage).toContain(`이 링크 하나로 팀원 여러 명이 들어올 수 있어요. ${formatUntil(data.link!.expiresAt, 'ko')}까지 쓸 수 있어요.\n아래 링크로 바로 들어오면 돼요.`)
     expect(message(html)).not.toContain('Quote draft')
     expect(html).toContain('data-testid="team-link-landing"')
     expect(message(html)).not.toContain('own AI account')

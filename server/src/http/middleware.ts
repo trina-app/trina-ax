@@ -7,6 +7,7 @@ import { teamDefaultLocale } from '../admin/settings'
 import type { AppEnv } from './env'
 import { fail } from './errors'
 import type { AppContext } from '../context'
+import type { AuthInfo } from '../services'
 import { touchActivity } from '../system/activity'
 import { noteAppReturn } from '../integrations/google-drive/app-return'
 import { panelMayRequest } from '../auth/panel-endpoints'
@@ -52,6 +53,17 @@ export function anonymousLocale(ctx: AppContext, header: string | undefined): Lo
   const picked = header && header.length <= 16 ? asLocale(header) : null
   if (picked) return picked
   try { return teamDefaultLocale(ctx.db) } catch { return DEFAULT_LOCALE }
+}
+
+/** The language of a signed-in request's messages: the account's, except on the sign-in steps a session goes through
+ * before the app opens (the code step or adding an authenticator, a forced password change). There the screen still
+ * shows the language picked on the sign-in page (web store/session.ts applyMe keeps it until the step is done), so its
+ * errors follow the screen's language header, as before sign-in (QA 12-04 NEW-C-5: a wrong code on the English code
+ * screen answered in the account's Korean). */
+export function signedInLocale(auth: AuthInfo, header: string | undefined): Locale {
+  const atSignInStep = !!auth.session.mfaPending || auth.user.mustChangePassword
+  const picked = atSignInStep && header && header.length <= 16 ? asLocale(header) : null
+  return picked ?? auth.user.locale
 }
 
 /** request id, transport info, logger, default locale. Client-sent X-Forwarded-For / CF-Connecting-IP / X-Real-IP
@@ -253,7 +265,7 @@ export function session(ctx: AppContext): MiddlewareHandler<AppEnv> {
         c.set('auth', auth)
         // the desktop app's computer report (every 30 s while it is open) is not use of the team (system/activity.ts: an
         // app left open is not), so it never keeps a trial team's server awake
-        if (auth) { c.set('locale', auth.user.locale); if (c.req.path !== COMPUTER_REPORT_API) touchActivity() }
+        if (auth) { c.set('locale', signedInLocale(auth, c.req.header(LOCALE_HEADER))); if (c.req.path !== COMPUTER_REPORT_API) touchActivity() }
         // the desktop app's return address for sign-in codes (google-drive/app-return.ts heldLink): its session only
         if (auth) noteAppReturn(auth.session, c.req.header(APP_RETURN_HEADER), c.req.header(APP_RETURN_KEY_HEADER))
       } catch (e) {

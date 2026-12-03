@@ -1,0 +1,238 @@
+{
+ "cols": 80,
+ "rows": 24,
+ "shell": "zsh (macOS), a prompt with colours and a right prompt",
+ "steps": [
+  {
+   "name": "ls",
+   "send": "ls\r"
+  },
+  {
+   "name": "git status",
+   "send": "git status\r"
+  },
+  {
+   "name": "progress",
+   "send": "for i in 1 2 3 4 5; do printf '\\r%d%%' $((i*20)); sleep 0.2; done; echo\r"
+  },
+  {
+   "name": "long line",
+   "send": "printf 'x%.0s' $(seq 1 150); echo\r"
+  },
+  {
+   "name": "git log",
+   "send": "git log --color=always --oneline\r"
+  },
+  {
+   "name": "less",
+   "send": "less long.txt\r"
+  },
+  {
+   "name": "less quit",
+   "send": "q"
+  },
+  {
+   "name": "clear",
+   "send": "clear\r"
+  },
+  {
+   "name": "after clear",
+   "send": "echo after-clear\r"
+  }
+ ],
+ "marks": [
+  {
+   "name": "start",
+   "at": 2
+  },
+  {
+   "name": "ls",
+   "at": 8
+  },
+  {
+   "name": "git status",
+   "at": 21
+  },
+  {
+   "name": "progress",
+   "at": 71
+  },
+  {
+   "name": "long line",
+   "at": 96
+  },
+  {
+   "name": "git log",
+   "at": 119
+  },
+  {
+   "name": "less",
+   "at": 131
+  },
+  {
+   "name": "less quit",
+   "at": 136
+  },
+  {
+   "name": "clear",
+   "at": 142
+  },
+  {
+   "name": "after clear",
+   "at": 151
+  }
+ ],
+ "chunks": [
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIBtbSxtbNjdDG1szM21bMF0bWzM5bRtbNzBEG1s/MjAwNGg=",
+  "bAhscw==",
+  "G1s/MjAwNGwNDQo=",
+  "bG9uZy50eHQJbmV3LnR4dAkJbm90ZXMudHh0CXN1Yg0K",
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIBtbSxtbNjdDG1szM21bMF0bWzM5bRtbNzBE",
+  "G1s/MjAwNGg=",
+  "Zw==",
+  "CGdpdCBzdGF0dXM=",
+  "G1s/MjAwNGwNDQo=",
+  "T24gYnJhbmNoIG1haW4NCg==",
+  "VW50cmFja2VkIGZpbGVzOg0KICAodXNlICJnaXQgYWRkIDxmaWxlPi4uLiIgdG8gaW5jbHVkZSBpbiB3aGF0IHdpbGwgYmUgY29tbWl0dGVkKQ0K",
+  "CRtbMzFtbG9uZy50eHQbW20NCg==",
+  "CRtbMzFtbmV3LnR4dBtbbQ0KCRtbMzFtc3ViLxtbbQ0K",
+  "DQo=",
+  "bm90aGluZyBhZGRlZCB0byBjb21taXQgYnV0IHVudHJhY2tlZCBmaWxlcyBwcmVzZW50ICh1c2UgImdpdCBhZGQiIHRvIHRyYWNrKQ0K",
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIA==",
+  "G1tLG1s2N0MbWzMzbVswXRtbMzltG1s3MEQ=",
+  "G1s/MjAwNGg=",
+  "Zg==",
+  "CGZvciBp",
+  "IA==",
+  "aQ==",
+  "biA=",
+  "MSA=",
+  "MiA=",
+  "Mw==",
+  "IDQ=",
+  "IA==",
+  "NQ==",
+  "OyA=",
+  "ZG8=",
+  "IA==",
+  "cA==",
+  "cg==",
+  "aW50ZiAnXHIlZCUl",
+  "JyAkKChpKg==",
+  "Mg==",
+  "MCk=",
+  "KTsg",
+  "cw==",
+  "bA==",
+  "ZQ==",
+  "ZQ==",
+  "cA==",
+  "IDAu",
+  "Mg==",
+  "Ow==",
+  "IA==",
+  "ZA==",
+  "bw==",
+  "bg==",
+  "ZQ==",
+  "Ow==",
+  "G1tLG1sxQw==",
+  "ZWM=",
+  "aA==",
+  "byANG1tL",
+  "G1tLG1s/MjAwNGwNDQo=",
+  "DTIwJQ==",
+  "DTQwJQ==",
+  "DTYwJQ==",
+  "DTgwJQ==",
+  "DTEwMCU=",
+  "DQo=",
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIA==",
+  "G1tLG1s2N0MbWzMzbVswXRtbMzltG1s3MEQ=",
+  "G1s/MjAwNGg=",
+  "cA==",
+  "CHByaW50ZiAn",
+  "eA==",
+  "JS4w",
+  "cw==",
+  "Jw==",
+  "IA==",
+  "JA==",
+  "KHM=",
+  "ZXE=",
+  "IDE=",
+  "IA==",
+  "MQ==",
+  "NTA=",
+  "KQ==",
+  "Ow==",
+  "IA==",
+  "ZWM=",
+  "aA==",
+  "bw==",
+  "G1s/MjAwNGwNDQo=",
+  "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4DQo=",
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIBtbSxtbNjdDG1szM21bMF0bWzM5bRtbNzBE",
+  "G1s/MjAwNGg=",
+  "Zw==",
+  "CGdpdCBsb2cgLS1jb2w=",
+  "bw==",
+  "cg==",
+  "PQ==",
+  "YQ==",
+  "bA==",
+  "dw==",
+  "YQ==",
+  "eXMgLQ==",
+  "LQ==",
+  "bw==",
+  "bg==",
+  "ZQ==",
+  "bA==",
+  "aW5l",
+  "G1s/MjAwNGwNDQo=",
+  "G1szM21jZTY3YTVhG1ttG1szM20gKBtbbRtbMTszNm1IRUFEG1ttG1szM20gLT4gG1ttG1sxOzMybW1haW4bW20bWzMzbSkbW20gc2Vjb25kIGNvbW1pdA0K",
+  "G1szM21kNjU2Y2NkG1ttIGZpcnN0IGNvbW1pdA0K",
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIA==",
+  "G1tLG1s2N0MbWzMzbVswXRtbMzltG1s3MEQ=",
+  "G1s/MjAwNGg=",
+  "bA==",
+  "CGxl",
+  "cw==",
+  "cw==",
+  "IA==",
+  "bA==",
+  "bw==",
+  "bmc=",
+  "LnQ=",
+  "eHQ=",
+  "G1s/MjAwNGwNDQo=",
+  "G1s/MTA0OWgbWzI0OzFIG1s/MWgbPQ1saW5lIDENCmxpbmUgMg0KbGluZSAzDQpsaW5lIDQNCmxpbmUgNQ0KbGluZSA2DQpsaW5lIDcNCmxpbmUgOA0KbGluZSA5DQpsaW5lIDEwDQpsaW5lIDExDQpsaW5lIDEyDQpsaW5lIDEzDQpsaW5lIDE0DQpsaW5lIDE1DQpsaW5lIDE2DQpsaW5lIDE3DQpsaW5lIDE4DQpsaW5lIDE5DQpsaW5lIDIwDQpsaW5lIDIxDQpsaW5lIDIyDQpsaW5lIDIzDQobWzdtbG9uZy50eHQbWzI3bRtbSw==",
+  "DRtbSxtbPzFsGz4bWz8xMDQ5bA==",
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIA==",
+  "G1tLG1s2N0MbWzMzbVswXRtbMzltG1s3MEQ=",
+  "G1s/MjAwNGg=",
+  "YwhjbGVhchtbPzIwMDRsDQ0K",
+  "G1szShtbSBtbMko=",
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIA==",
+  "G1tLG1s2N0MbWzMzbVswXRtbMzltG1s3MEQ=",
+  "G1s/MjAwNGg=",
+  "ZQhlYw==",
+  "aG8gYWZ0ZQ==",
+  "cg==",
+  "LWNsZQ==",
+  "YXIbWz8yMDA0bA==",
+  "DQ0K",
+  "YWZ0ZXItY2xlYXINCg==",
+  "G1sxbRtbN20lG1syN20bWzFtG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICANIA0=",
+  "DRtbMG0bWzI3bRtbMjRtG1tKG1szMm3inpwbWzM5bSAbWzM2bXJlcG8bWzM5bSAlIBtbSxtbNjdDG1szM21bMF0bWzM5bRtbNzBEG1s/MjAwNGg="
+ ]
+}

@@ -28,7 +28,7 @@ import { PDF_OUTPUT_MAX } from '../files/pdf-pages'
 import { assertGuestOutput, PDF_GATE, pdfInputMax, tooLargeText } from '../files/big-inputs'
 import { decodeStampResult, encodeStampRequest, imageKind, PDF_STAMP_MODE, STAMP_DEFAULT_MARGIN_MM, STAMP_DEFAULT_WIDTH_MM, STAMP_IMAGE_MAX, STAMP_PDF_MAX, type StampReport } from '../files/pdf-stamp'
 import type { ToolCtx } from '../files/service'
-import { readRegular, sha256 } from '../files/store'
+import { KEPT_BOTH_SAY, readRegular, sha256 } from '../files/store'
 import { authorize } from '../policy/authorize'
 import { stampOutputOf } from './make-file-path'
 import { ToolError } from '../policy/errors'
@@ -157,7 +157,7 @@ async function stamp(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: Input, sr
 export function stampPdfText(r: StampedPdf, link: string): string {
   const x = r.report
   const where = r.conflictCopyOf
-    ? `'${r.conflictCopyOf}' already exists and was not read in this chat (or changed after the read), so the stamped PDF was saved as '${r.path}'. Tell the user about both.`
+    ? `'${r.conflictCopyOf}' already exists and was not read in this chat (or changed after the read), so the stamped PDF was saved as '${r.path}'. ${KEPT_BOTH_SAY}`
     : r.path === r.source ? `Saved a new version of ${r.path} with the image on it; the previous version is in its file history. Link for the user: ${link}`
     : `Saved ${r.path}; ${r.source} is unchanged. Link for the user: ${link}`
   const at = `The image is on page ${x.page} of ${x.pages}: ${x.rectMm.width} x ${x.rectMm.height} mm, ${x.rectMm.x} mm from the left and ${x.rectMm.y} mm from the top (the page is ${x.pageMm.width} x ${x.pageMm.height} mm).`

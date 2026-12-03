@@ -709,7 +709,9 @@ export const ko = {
   "chat.projectInTrash": "이 채팅의 '{name}' 프로젝트가 휴지통에 있어요.",
   "chat.notFoundManage": "내가 멤버가 아닌 프로젝트의 채팅이면 {projects}에서 열고 나를 멤버로 추가할 수 있어요.",
   "chat.queued": "대기 중 · 현재 예상 순서 {n}",
-  "chat.queueHint": "진행 상황에 따라 순서가 바뀔 수 있어요.",
+  'chat.queuedBusy': "다른 답을 쓰고 있어요. 하나가 끝나면 바로 시작해요.",
+  'chat.queuedMemory': "지금 서버 메모리가 부족해요(답을 기다리는 카드도 AI를 켜 두고 있어요). 자리가 나면 바로 시작해요.",
+  'chat.queuedCards': "카드에 답을 기다리는 대화들이 AI를 켜 두고 있어요. 그 카드 중 하나에 답하거나 닫으면 시작해요.",
   "chat.providerBusy": "AI 서비스가 혼잡해요. 계속 시도하고 있어요…",
   'chat.thinking': '생각 중…',
   'chat.answering': '답변을 만드는 중',
@@ -1570,7 +1572,7 @@ export const ko = {
   'files.trashMine': "내가 지운 것",
   "files.purgeTitle": "“{name}”을(를) 완전히 삭제할까요?",
   "files.purgeBody": "되돌릴 수 없어요.",
-  "files.trashEveryone": "전체",
+  "files.trashEveryone": "모든 사람이 지운 것",
   'files.trashMineEmpty': "내가 지운 항목이 휴지통에 없어요",
   'files.trashCopies': "사본 {n}개",
   'files.trashRestoreCopy': "{date}에 지운 사본 되돌리기",
@@ -5003,6 +5005,7 @@ export const ko = {
   "audit.act.sync.receive": "동기화 폴더의 파일을 컴퓨터로 받음",
   "audit.act.sync.refused": "파일 규칙 때문에 폴더 동기화를 멈춤",
   "audit.act.sync.recover": "다시 시작한 뒤 폴더 동기화를 마치거나 되돌림",
+  "audit.act.sync.reroot": "동기화 폴더의 기록을 새로 시작함(가득 참)",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "시작 설정",
   "welcome.progress.label": "시작 설정 단계",
@@ -8315,6 +8318,14 @@ export const ko = {
   "rooms.sendWhenOnline": "연결이 끊겼어요. 다시 연결되면 저절로 보내요.",
   "rooms.guestOnly": "게스트는 초대받은 곳만 볼 수 있어요.",
   "rooms.info.managerHint": "이 대화에서 사람을 내보낼 수 있어요",
+  "files.purgeNamed": "{name} 완전히 삭제",
+  "list.section.show": "{name} 펼치기",
+  "list.section.hide": "{name} 접기",
+  "guest.picker.inPlace": "{name}님은 게스트이고 이미 '{place}'에 있어요.",
+  "guest.picker.inGroup": "{name}님은 게스트이고 이미 다른 그룹 대화에 있어요.",
+  "guest.picker.rule": "게스트는 비공개 채널이나 그룹 대화 하나에만 들어갈 수 있어요.",
+  "guest.picker.doMember": "여기서는 빼거나, 관리자에게 팀 멤버로 바꿔 달라고 요청해 주세요.",
+  "guest.picker.doAdmin": "여기서는 빼거나, 팀 멤버로 바꿔 주세요.",
 } as const
 
 export type MessageKey = keyof typeof ko

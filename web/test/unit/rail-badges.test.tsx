@@ -234,7 +234,7 @@ describe('Rail', () => {
   })
 
   // QA 12-02 #76: the "?" says what it means, and a card already seen (Chat.askSeen) no longer marks the rail; its row
-  // keeps the "?" (the question still waits), and a card of a running answer always marks it
+  // keeps the "?" (the question still waits)
   test('트리나\'s "?" says it waits for my answer; a card I already saw does not keep it', async () => {
     const chatsBefore = useChats.getState()
     const c = (id: string, o: object = {}) => ({ id, title: id, projectId: null, runState: 'idle', updatedAt: '2026-11-13T00:00:00.000Z', ...o })
@@ -248,7 +248,12 @@ describe('Rail', () => {
       useChats.setState({ chats: [c('asks', { waiting: true, askSeen: true })], chatsLoaded: true } as never)
       m = await draw('owner', '/rooms')
       try { expect(m.find('rail-ai-mark')).toBeNull() } finally { await m.unmount() }
+      // QA 12-04 #76: a card waiting inside a running answer that I saw (the server says askSeen) does not keep it either;
+      // one I have not seen (a new one) does
       useChats.setState({ chats: [c('asks', { waiting: true, askSeen: true, runState: 'running' })], chatsLoaded: true } as never)
+      m = await draw('owner', '/rooms')
+      try { expect(m.find('rail-ai-mark')).toBeNull() } finally { await m.unmount() }
+      useChats.setState({ chats: [c('asks', { waiting: true, runState: 'running' })], chatsLoaded: true } as never)
       m = await draw('owner', '/rooms')
       try { expect(m.get('rail-ai-mark').getAttribute('data-mark')).toBe('ask') } finally { await m.unmount() }
     } finally {

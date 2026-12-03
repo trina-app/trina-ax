@@ -2058,6 +2058,26 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
       {!phone && <ArchiveRestore size={14} aria-hidden />} {t('common.restore')}
     </Button>
   )
+  // Delete for good, then Restore: the same two on a phone and a computer (QA 12-04 NEW-B-8: a phone had Restore
+  // only), a phone's "Delete for good" an icon so a name keeps its room beside Restore
+  const forGoodButton = (run: () => void, name: string, testId: string) =>
+    phone ? (
+      <IconButton danger label={t('files.purgeNamed', { name })} onClick={run} data-testid={testId}>
+        <Trash2 size={18} aria-hidden />
+      </IconButton>
+    ) : (
+      <Button size="sm" variant="ghost-danger" onClick={run} data-testid={testId}>
+        {t('projects.deleteForGood')}
+      </Button>
+    )
+  /** my own personal item (TrashItem.canPurge): I may delete it for good before its purge date */
+  const ownPurge = (it: TrashItem) => it.canPurge && it.originalPath.startsWith(`users/${meNow.user.id}/`)
+  const withForGood = (button: React.ReactNode, it: TrashItem, label: string | undefined, testId: string) => (
+    <span className="flex items-center gap-1">
+      {button}
+      {restoreButton(it, label, testId)}
+    </span>
+  )
   const list = (
     // a page's main list (ListRow scale="page", docs/DECISIONS.md "Page lists: page density"): 48px rows, the icons
     // flush with the line above, the fill reaching out past them
@@ -2095,21 +2115,11 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
               // owner and admins delete it for good here too
               to={p.kind === 'project' && latest.project && !many ? `/projects/${latest.project.id}` : undefined}
               actions={
-                p.kind === 'project' && latest.project && isAdmin(meNow) && !phone ? (
-                  <span className="flex items-center gap-1">
-                    <Button size="sm" variant="ghost-danger" onClick={() => void forGood(latest)} data-testid="trash-project-delete">
-                      {t('projects.deleteForGood')}
-                    </Button>
-                    {restoreButton(latest, undefined, 'trash-restore')}
-                  </span>
-                ) : latest.canPurge && latest.originalPath.startsWith(`users/${meNow.user.id}/`) && !many && !phone ? (
-                  <span className="flex items-center gap-1">
-                    <Button size="sm" variant="ghost-danger" onClick={() => void purge(latest, p.name)} data-testid="trash-purge-now">
-                      {t('projects.deleteForGood')}
-                    </Button>
-                    {restoreButton(latest, undefined, 'trash-restore')}
-                  </span>
-                ) : restoreButton(latest, undefined, 'trash-restore')
+                p.kind === 'project' && latest.project && isAdmin(meNow)
+                  ? withForGood(forGoodButton(() => void forGood(latest), p.name, 'trash-project-delete'), latest, undefined, 'trash-restore')
+                  : ownPurge(latest) && !many
+                    ? withForGood(forGoodButton(() => void purge(latest, p.name), p.name, 'trash-purge-now'), latest, undefined, 'trash-restore')
+                    : restoreButton(latest, undefined, 'trash-restore')
               }
               li={{ 'data-testid': 'trash-item', 'data-path': latest.originalPath, ...(p.kind === 'project' ? { 'data-kind': 'project' } : {}) }}
             />
@@ -2121,7 +2131,10 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
                   icon={<History />}
                   name={deleted(it)}
                   meta={<>{formatSize(it.size, locale)} · {goes(it)}</>}
-                  actions={restoreButton(it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')}
+                  // each copy of my own file can go for good too, as a single one can
+                  actions={ownPurge(it)
+                    ? withForGood(forGoodButton(() => void purge(it, p.name), `${p.name} (${formatShortDateTime(it.deletedAt, locale)})`, 'trash-copy-purge'), it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')
+                    : restoreButton(it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')}
                   li={{ className: 'pl-row-indent', 'data-testid': 'trash-copy', 'data-id': it.id }}
                 />
               ))}
