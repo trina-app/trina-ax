@@ -1621,7 +1621,10 @@ body.term[data-place='window'] .term-bar {
 .term-ask-why[hidden],
 .term-ask-shared[hidden],
 .term-rules[hidden],
-.term-rules-btn[hidden] {
+.term-rules-btn[hidden],
+.term-ask-line[hidden],
+.term-ask-where[hidden],
+.term-sync[hidden] {
   display: none;
 }
 /* "Always allow": the plain sentence, a quieter note, the exact rules behind Details */
@@ -1669,6 +1672,20 @@ body.term[data-place='window'] .term-bar {
   font-size: 10px;
 }
 /* the person's rules on this computer */
+/* the folder sync's line under the bar (main/terminal.ts syncView) */
+.term-sync {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--field-border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.term-sync-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
 .term-rules {
   padding: 8px 12px;
   border-bottom: 1px solid var(--field-border);

@@ -22,8 +22,8 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
   const app = await launch(newUserData(), { MYCEL_DESKTOP_TEST_SHELL: '/bin/sh' })
   try {
     const page = await signIn(await addTeam(app, 'acme.localhost:19151', ACME))
-    // the app tells the page it has the terminal, shared chats and terminal_files included (pane version 3)
-    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(3)
+    // the app tells the page it has the terminal, shared chats, terminal_files and the folder sync (pane version 4)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(4)
     const chat = uuid7()
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
     await toggle(app)

@@ -101,5 +101,6 @@ contextBridge.exposeInMainWorld('mycelUi', {
      * showed under Always allow, exactly */
     answer: (id: string, yes: boolean, shown: string, always?: string[]) => ipcRenderer.send('ui:term-answer', String(id), yes === true, String(shown), ...(Array.isArray(always) ? [always.map(String)] : [])),
     removeRule: (id: string) => ipcRenderer.send('ui:term-remove-rule', String(id)),
+    syncMedia: () => ipcRenderer.send('ui:term-sync-media'),
   },
 })

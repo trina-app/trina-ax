@@ -139,6 +139,10 @@ export const TERMINAL_BRIDGE_VERSION = 2
  * terminal tools in a shared chat, and terminal_files anywhere, only to such a window; a private chat still needs
  * TERMINAL_BRIDGE_VERSION. */
 export const TERMINAL_BRIDGE_VERSION_SHARED = 3
+/** The pane version of a desktop app that keeps a project chat's folder in step with the team folder (folder sync,
+ * docs/decisions/20261202-folder-sync.md): it takes the turn-start call (BrowserCall tool FOLDER_SYNC_CALL) and syncs
+ * around each terminal_run. The server sends the turn-start call only to such a window. */
+export const TERMINAL_BRIDGE_VERSION_SYNC = 4
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */

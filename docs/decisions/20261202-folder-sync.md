@@ -81,6 +81,46 @@
   - PR 3 (web): the folder's Version history, restore the folder to a point, start the history again; the "project
     history" line in Admin › System.
   - Later: GitHub mode, solo chats and chats shared by name.
+- **Desktop app (PR 2, branch feat/folder-sync-desktop, 2026-12-03):** `desktop/src/main/sync/`, hooks in
+  `desktop/src/main/terminal.ts`, the turn-start call in `server/src/chat/folder-sync-turn.ts`.
+  - **Moments, never a timer:** at turn start (the server sends BrowserCall tool `folder_sync` to an app of pane
+    version 4, `TERMINAL_BRIDGE_VERSION_SYNC`, when the chat's project has a synced folder; it waits 10 s, then the AI
+    is told "not synced"); before each terminal_run, before the Run question and the rule match (send, then receive;
+    `needsCombine`: receive, then send again once; text conflicts: nothing is typed, the result says "combine first"
+    and points at `chat:sync/`); after the run returns; when that tab is back at its prompt (no child process of its
+    shell). Not on terminal_read or terminal_stop. A waking server is waited for up to 60 s (8 s at turn start).
+  - **Only a folder the person chose** (`folder().chosen`), never the home fallback. Refused: a drive root, the home
+    folder, the apps' data, the app's own user data, or a folder that holds one of those.
+  - **Asks** (`docs/ASKS.md`): `desktop.sync.first` (Send / Not now; both sides hold files: Combine / Use the team's
+    files, the computer's files move to "<name> (before linking)"), `desktop.sync.deletes` (more than 50 files or 20 %),
+    `desktop.sync.pulled-code`. The turn-start sync never asks.
+  - **Reading:** the walk never follows a link, skips hard links, walks a folder only when its real path is the path
+    walked; the exclusion table both ways; each file from one handle (`O_NOFOLLOW`, then the handle's device and inode
+    must be the walk's). Windows: Node has no `O_NOFOLLOW` or `FILE_FLAG_OPEN_REPARSE_POINT`; the walk's lstat refuses
+    reparse points and the handle's device and file id must be the walk's.
+  - **Safe writes (H3):** lstat of every parent from the root (a real folder, the root's device), a temp file made
+    with O_EXCL in the parent, the parents checked again by device and inode, then the rename; a link or folder at the
+    target is never replaced. A failed check writes nothing and lists the path on the pane. Deletes go to the system
+    trash after the same checks, else to the app's own folder (30 days); never a hard delete.
+  - **Never over a local edit:** a received file whose local hash differs from the manifest goes beside it as
+    "name (Team version <date>).ext". A received delete of a locally changed file keeps it as "name (Your version
+    <date>).ext", so a restore's delete is never undone by the next send.
+  - **Received code (C1, decision 12):** any received byte change to a non-media file (magic bytes: SVG, HTML, XML and
+    unknown content are code) that is not an exact echo of the last hash this computer sent for that path sets the
+    flag; also a received delete, the first link's receive, "Combine", "Use the team's files", a conflict copy, and any
+    entry in `SyncChangesList.restores` (PR 3). Written to disk before the files, with a receive journal. While set:
+    the next run a rule would allow asks, no Always is offered on any Run question, and every Run question shows "The
+    team changed … since your last run." Cleared only by a run the person answered by a click, never while code is held.
+  - **Hold (C2):** while a terminal tab that started in the folder has a child process of its shell (prompt helpers
+    such as gitstatusd do not count; the process table cannot be read: counted as running), received code waits in the
+    app's own folder and the pane says so; media are written at once. Held code is written at the next moment with
+    nothing running, and the flag is set again then. Editors are not covered: the first-link question says an editor
+    may run a received config file.
+  - **Media:** media over 1 MB, files over 5 MB and the pictures of a folder with more than 200 go as upload sessions
+    with their base hash; on other computers they are listed on the pane ("Get them"), never downloaded by themselves.
+  - **What people see:** the pane's line (last synced, not sent yet, waiting, offline, read only, media, left-out
+    folders, paths not written); the run's step "Got 3 changes from the team · sent 5" for everyone in the chat
+    (counts only). Never git words.
 - **Left out on purpose:** `systemd-run --scope` for the memory limit. A server that runs as a system service cannot
   start a scope without privileges, so the runner watches the resident memory instead.
 - **Tests:** `tests/unit/b-sync-git.test.ts` (the runner's environment, hooks, network, attributes on git below 2.43,

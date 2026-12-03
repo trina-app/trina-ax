@@ -1,0 +1,114 @@
+// The folder sync's state on this computer, one file per synced folder in the app's user data (never in the synced
+// folder). Written whole to a temp file and renamed (mode 0600), so a crash leaves the old or the new state.
+//
+// - `files`: the manifest, what this computer last synced (path -> size, times, inode, sha256). A file whose sha256
+//   differs from its entry is a local edit not sent yet: a receive never writes over it (it writes a copy beside it).
+// - `sent`: the last sha256 this computer sent for each path. A received file with exactly that hash is this computer's
+//   own echo; any other received byte change sets the received-code flag (C1).
+// - `flag`: the received-code flag (plan "Received code and Always allow"). Written before the received files.
+// - `held`: received code kept in the app's folder while a process runs in the synced folder (C2).
+// - `receiving`: the receive journal: the files a receive is writing now. After a crash, a file listed here whose hash
+//   is the journal's goes into the manifest as received, not sent back as a local edit.
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+export interface FileMark {
+  size: number; mtimeMs: number; ctimeMs: number; ino: number; sha256: string
+  /** the executable bit the team has (received): a Windows computer sends it back as it came */
+  x?: boolean
+}
+
+export interface SyncFlag {
+  /** when it was set */
+  at: string
+  /** the files (at most 20 names kept) */
+  files: string[]
+}
+
+export interface HeldFile { path: string; sha256: string; exec: boolean }
+
+export interface SyncState {
+  v: 1
+  /** the synced folder on the team server (POST /api/sync/link) */
+  syncId: string | null
+  /** the team folder, for the lines on the pane ("Projects/Promo") */
+  folder: string
+  /** the folder on this computer (its real path when it was linked) */
+  root: string
+  /** the point this computer's files are based on (null: nothing received yet) */
+  head: string | null
+  /** false: read only on the team; this computer only receives */
+  canSend: boolean
+  /** the first send or the both-sides question was answered (plan "First send asks once") */
+  linked: boolean
+  files: Record<string, FileMark>
+  sent: Record<string, string>
+  flag: SyncFlag | null
+  held: HeldFile[]
+  receiving: { path: string; sha256: string }[]
+  /** subfolders with their own access, left out */
+  leftOut: string[]
+  /** media and large files on the team (never downloaded by themselves): listed on the pane */
+  media: { path: string; size: number; sha256: string }[]
+  lastSync: number | null
+}
+
+export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, flag: null, held: [], receiving: [], leftOut: [], media: [], lastSync: null })
+
+/** The store of one person's synced folders in one team (`dir`: <user data>/folder-sync). */
+export class SyncStore {
+  constructor(readonly dir: string) {}
+
+  /** the file of one synced folder: by team, person, project and folder (a hash: no names on disk) */
+  private file(key: string): string {
+    return path.join(this.dir, `${crypto.createHash('sha256').update(key).digest('hex').slice(0, 32)}.json`)
+  }
+  /** where held files wait (by their sha256) */
+  heldDir(key: string): string {
+    return path.join(this.dir, 'held', crypto.createHash('sha256').update(key).digest('hex').slice(0, 32))
+  }
+  /** the app's own trash, when the system trash does not work */
+  get fallbackTrash(): string {
+    return path.join(this.dir, 'trash')
+  }
+
+  read(key: string, root: string): SyncState {
+    try {
+      const v = JSON.parse(fs.readFileSync(this.file(key), 'utf8')) as SyncState
+      if (v && v.v === 1 && v.root === root && v.files && typeof v.files === 'object') return { ...emptyState(root), ...v }
+    } catch {}
+    return emptyState(root)
+  }
+
+  write(key: string, s: SyncState) {
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    const f = this.file(key)
+    const tmp = `${f}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 })
+    fs.renameSync(tmp, f)
+  }
+
+  forget(key: string) {
+    fs.rmSync(this.file(key), { force: true })
+    fs.rmSync(this.heldDir(key), { recursive: true, force: true })
+  }
+
+  /** keep a held file's bytes (by hash) */
+  hold(key: string, sha256: string, bytes: Uint8Array) {
+    const d = this.heldDir(key)
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(path.join(d, sha256), bytes, { mode: 0o600 })
+  }
+  held(key: string, sha256: string): Buffer | null {
+    try {
+      const b = fs.readFileSync(path.join(this.heldDir(key), sha256))
+      return crypto.createHash('sha256').update(b).digest('hex') === sha256 ? b : null
+    } catch {
+      return null
+    }
+  }
+  dropHeld(key: string) {
+    fs.rmSync(this.heldDir(key), { recursive: true, force: true })
+  }
+}

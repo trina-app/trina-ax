@@ -24,8 +24,12 @@ export type TerminalToolName = z.infer<typeof TerminalToolName>
  * (terminal_files: the person approved, and the files went in or out); error. */
 export const TerminalOutcome = z.enum(['read', 'ran', 'declined', 'timeout', 'guard', 'interrupted', 'closed', 'refused', 'cancelled', 'copied', 'error'])
 export type TerminalOutcome = z.infer<typeof TerminalOutcome>
-/** what a browser.call may name: a browser tool, or a terminal tool for the desktop app */
-export const BrowserCallTool = z.union([BrowserToolName, TerminalToolName])
+/** The folder sync at the start of a turn (docs/decisions/20261202-folder-sync.md): the server asks the desktop app that
+ * sent the turn to keep the chat's folder in step before the AI starts. Never a tool the AI sees or calls; sent only to
+ * an app of TERMINAL_BRIDGE_VERSION_SYNC or more. */
+export const FOLDER_SYNC_CALL = 'folder_sync'
+/** what a browser.call may name: a browser tool, a terminal tool for the desktop app, or the turn's folder sync */
+export const BrowserCallTool = z.union([BrowserToolName, TerminalToolName, z.literal(FOLDER_SYNC_CALL)])
 export type BrowserCallTool = z.infer<typeof BrowserCallTool>
 
 /** A site or host as the desktop app's site permissions key it: host[:port] in lower case, without "www." (also a
@@ -117,6 +121,10 @@ export const BrowserResult = z.object({
     added: z.array(z.object({ pattern: z.string().max(1000), folder: z.string().max(1000) })).max(10).optional(),
     /** rules the person removed on this computer since their last terminal result (the pane or Settings), sent once */
     removed: z.array(z.object({ pattern: z.string().max(1000), folder: z.string().max(1000) })).max(50).optional(),
+    /** the folder sync before the run (docs/decisions/20261202-folder-sync.md): how many files came from the team and
+     * how many went; offline: the team server could not be reached. Counts only, never names (the step shows it to
+     * everyone in the chat). An older app leaves it out. */
+    sync: z.object({ got: z.number().int().nonnegative(), sent: z.number().int().nonnegative(), offline: z.literal(true).optional() }).optional(),
   }).optional(),
 })
 export type BrowserResult = z.infer<typeof BrowserResult>

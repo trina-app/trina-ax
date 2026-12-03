@@ -24,6 +24,31 @@ export const TERM_PLACES: readonly TermPlace[] = ['bottom', 'right', 'window']
 export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includes(v as TermPlace) ? (v as TermPlace) : null)
 
 /** what the dock draws */
+/** The pane's folder sync line (main/terminal.ts syncView). Never git words. */
+export interface TermSyncView {
+  /** synced; offline (the team server could not be reached); off (see `off`); waiting (linked at the next run) */
+  state: 'synced' | 'offline' | 'off' | 'waiting'
+  off?: 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'other'
+  /** the team folder ("Projects/Promo") */
+  folder: string
+  /** when it last synced (epoch ms) */
+  at: number | null
+  /** local changes not sent yet */
+  unsent: number
+  /** team changes that wait until the process in the folder stops */
+  held: number
+  /** videos, pictures and large files only on the team (the pane's Get button) */
+  media: number
+  /** paths not written or not sent (at most 5 shown) */
+  problems: string[]
+  /** read only on the team: changes here stay on this computer */
+  readOnly: boolean
+  /** subfolders with their own access, not synced */
+  leftOut: string[]
+  /** received deletes moved to the trash at the last sync */
+  trashed: number
+}
+
 export interface TermState {
   /** the dock is open */
   open: boolean
@@ -47,8 +72,15 @@ export interface TermState {
    * the one shown */
   ask: {
     id: string
-    /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths) */
-    kind: 'run' | 'in' | 'out'
+    /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths); the
+     * folder sync's questions (sync-first: send the folder's files the first time; sync-both: the folder and the team
+     * both hold files; sync-deletes: a large delete; docs/decisions/20261202-folder-sync.md) */
+    kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes'
+    /** a sync question's numbers and names: how many files, how many bytes, the team folder, the folder's own name */
+    sync?: { count?: number; bytes?: number; folder: string; name?: string }
+    /** the received-code line (decision 12 of the folder sync): code from the team changed since the person's last run
+     * (these files; '*': the whole folder). Shown on every Run question while it is so; no Always then */
+    pulled?: string[]
     /** the call is for this shared chat (its name): the bar says so */
     shared?: string
     command: string
@@ -60,8 +92,10 @@ export interface TermState {
     offer: string[]
     /** why there is no Always button: the platform or shell, a form that is asked every time, a path or flag outside
      * the folder, too many parts, or the team's switch is off */
-    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person'
+    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person' | 'pulled'
   } | null
+  /** the folder sync of the shown chat's folder (absent: not synced; docs/decisions/20261202-folder-sync.md) */
+  sync?: TermSyncView
   /** the signed-in person's rules on this computer (the pane's Allowed commands) */
   rules: { id: string; pattern: string; folder: string; name: string }[]
 }
