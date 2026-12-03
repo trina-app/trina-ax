@@ -6232,7 +6232,7 @@ export const es: Record<MessageKey, string> = {
   "homeCards.hiddenMySetup": "Su configuración se ocultó. Puede volver a mostrarla en Configuración › Perfil.",
   "homeCards.showGoal": "Volver a mostrar el objetivo del equipo en Inicio",
   "homeCards.showPrepared": "Volver a mostrar «Preparado en su equipo» en Inicio",
-  "homeCards.showMySetup": "Volver a mostrar mi configuración en Inicio",
+  "homeCards.welcomeAgain": "Ver de nuevo la guía de bienvenida",
   "homeCards.back": "Vuelve a estar en Inicio",
   "welcome.progress.invite": "Invitar",
   "welcome.profile.save": "Guardar y seguir",

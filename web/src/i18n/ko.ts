@@ -6277,7 +6277,7 @@ export const ko = {
   "homeCards.hiddenMySetup": "내 설정을 숨겼어요. 설정 › 프로필에서 다시 볼 수 있어요.",
   "homeCards.showGoal": "홈에 팀 목표 다시 보기",
   "homeCards.showPrepared": "홈에 '팀에 준비된 것' 다시 보기",
-  "homeCards.showMySetup": "홈에 내 설정 다시 보기",
+  "homeCards.welcomeAgain": "환영 안내 다시 보기",
   "homeCards.back": "홈에 다시 보여 드려요",
   "welcome.progress.invite": "팀원 초대",
   "welcome.profile.save": "저장하고 계속",

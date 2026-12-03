@@ -6232,7 +6232,7 @@ export const ja: Record<MessageKey, string> = {
   "homeCards.hiddenMySetup": "自分の設定を非表示にしました。設定 › プロフィールでまた表示できます。",
   "homeCards.showGoal": "ホームにチーム目標をまた表示",
   "homeCards.showPrepared": "ホームに「チームで用意したもの」をまた表示",
-  "homeCards.showMySetup": "ホームに自分の設定をまた表示",
+  "homeCards.welcomeAgain": "ようこそガイドをもう一度見る",
   "homeCards.back": "ホームにまた表示します",
   "welcome.progress.invite": "チームメンバー招待",
   "welcome.profile.save": "保存して続ける",

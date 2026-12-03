@@ -6276,7 +6276,7 @@ export const id: Record<MessageKey, string> = {
   "homeCards.hiddenMySetup": "Pengaturan saya disembunyikan. Tampilkan lagi di Pengaturan › Profil.",
   "homeCards.showGoal": "Tampilkan lagi target tim di Beranda",
   "homeCards.showPrepared": "Tampilkan lagi 'Sudah disiapkan tim' di Beranda",
-  "homeCards.showMySetup": "Tampilkan lagi pengaturan saya di Beranda",
+  "homeCards.welcomeAgain": "Lihat lagi panduan selamat datang",
   "homeCards.back": "Sudah tampil lagi di Beranda",
   "welcome.progress.invite": "Undang tim",
   "welcome.profile.save": "Simpan dan lanjut",

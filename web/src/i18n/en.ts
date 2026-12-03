@@ -6278,7 +6278,7 @@ export const en: Record<MessageKey, string> = {
   "homeCards.hiddenMySetup": "My setup hidden. Show it again in Settings › Profile.",
   "homeCards.showGoal": "Show the team goal on Home again",
   "homeCards.showPrepared": "Show 'Ready in your team' on Home again",
-  "homeCards.showMySetup": "Show my setup on Home again",
+  "homeCards.welcomeAgain": "Show the welcome tour again",
   "homeCards.back": "It's back on Home",
   "welcome.progress.invite": "Invite",
   "welcome.profile.save": "Save and continue",

@@ -6208,7 +6208,7 @@ export const zh: Record<MessageKey, string> = {
   "homeCards.hiddenMySetup": "已隐藏我的设置。可在 设置 › 个人资料 中重新显示。",
   "homeCards.showGoal": "在首页重新显示团队目标",
   "homeCards.showPrepared": "在首页重新显示“团队中已准备好”",
-  "homeCards.showMySetup": "在首页重新显示我的设置",
+  "homeCards.welcomeAgain": "再次查看欢迎指南",
   "homeCards.back": "已重新显示在首页",
   "welcome.progress.invite": "邀请团队成员",
   "welcome.profile.save": "保存并继续",
