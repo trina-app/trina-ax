@@ -49,48 +49,58 @@ WER (en), turbo 6.7 / 5.0, Apple 6.1 / 3.7. Turbo is 15x too slow for an office 
 Korean. **Choice: `ggml-small-q8_0.bin` (264 464 607 bytes, multilingual: ko, en, ja, zh, es, id and the rest of
 whisper's languages, one file for all).** Pinned by Hugging Face commit `5359861c` and LFS sha256 `49c8fb02…779f`.
 
-## Design
+## Design (after the review of 2026-12-03: a worker built from source, not the prebuilt zip)
 
-1. **The same protocol, in the app.** `desktop/src/main/whisper-dictation.ts`: a helper process stand-in
-   (`WhisperHelper`, stdin/stdout streams, `kill`, `exitCode`, `close`/`error` events) that answers `probe`, `install`
-   and `listen` with the Swift helper's lines. `DictationHost` gets one new dep, `spawn` (default `child_process.spawn`),
-   and on Windows main.ts passes the whisper one. Everything above it (IPC, preload, bridge, page) is unchanged.
-2. **probe:** available when `whisper-cli.exe` is beside the app (`<app>/whisper/`); supported for whisper's languages
-   (the app's six included); installed when the model file has the pinned size and its sha256 matched once in this app
-   run (checked in the background at the first probe; a bad file is removed).
-3. **install:** one pinned URL (`huggingface.co/ggerganov/whisper.cpp/resolve/<commit>/ggml-small-q8_0.bin`) through
-   Electron's `net.fetch` (system proxy), to `<model dir>/ggml-small-q8_0.bin.part`, sha256 and size checked while it
-   streams, then renamed. Progress lines every whole percent. One download at a time; a second language joins it. No
-   other network use: probe and listen never fetch.
-4. **Model dir:** `%LOCALAPPDATA%\<desktop data dir>\models\whisper` (per user, not Roaming, not the install folder);
-   under `MYCEL_DESKTOP_USER_DATA` when that is set (tests and QA).
-5. **listen:** `ready` once the model is verified. PCM is kept in memory only. A 100 ms level meter cuts the speech into
-   utterances: a cut after 0.7 s quiet following speech, or at the quietest point once an utterance passes 15 s.
-   While an utterance runs, a guess (`final: false`) at most every ~1.5 s when whisper is idle; at a cut, the final
-   text (`final: true`). After stdin ends: the last utterance's final text, then `done`. One whisper-cli at a time,
-   finals before guesses. whisper-cli per pass: `-m <file> -l <lang> -f - -of <unused> -nt -np -bs 1 -sns -t <n>
-   -ac <utterance length>` with `cwd` = model dir (ASCII file name: a user name outside the ANSI code page never reaches
-   whisper's narrow `argv`). Audio goes over the pipe as an in-memory WAV, never to disk.
-6. **Non-speech:** silent utterances go to no model (`soundOf`/`silent`), whisper's sound tags and learned subtitle
-   lines on weak sound and letter loops are dropped, with the server's own rules: `server/src/jobs/no-speech.ts` moves
-   to `shared/src/speech/no-speech.ts` (the server file re-exports it; no behaviour change).
-7. **Process lifetime:** each whisper-cli is a child of this recording; cancel/stop-all/app quit kill it by its own PID
-   (`taskkill /T /F /PID` on Windows), never by name. A whisper-cli that fails a final ends the recording with an
-   error; the page keeps the words so far and uses the team server for the rest of the page's life (as on the Mac).
-8. **Shipping:** `scripts/system/packages.json` gets artifact `whisper-cpp` (version 1.9.5 build b5454), platform
-   `windows-amd64` (new platform name; the Linux copy drops it, so no root update). A build step
-   `desktop/scripts/fetch-whisper.ts win` downloads it, checks sha256 and size, and extracts only `whisper-cli.exe`,
-   `whisper.dll`, `ggml.dll`, `ggml-base.dll`, `ggml-cpu-*.dll` into `desktop/native-build/whisper/windows-x64/`;
-   `dist:win` runs it and `win.extraFiles` copies it to `<app>/whisper/`. electron-builder signs the `.exe` with the
-   app (one more signature per Windows release); the DLLs stay as published (like Electron's own `ffmpeg.dll`).
-   `scripts/release/windows-inputs.ts` lists the new inputs, so a whisper change ships a Windows release.
-   **Release owner:** this adds one signed exe per Windows release (eSigner quota) and a download in `build-windows`.
-9. **Words:** the page says "this Mac" today. New keys `voice.pcPreparing`, `voice.pcGettingReady`, `voice.pcStopped`
-   ("this computer") in all six languages, picked when the desktop app is not a Mac.
+1. **A worker built from the server's whisper.cpp source.** `desktop/native/whisper/main.cpp` (~200 lines) links
+   whisper.cpp v1.9.5 statically (the tarball and sha256 the server already pins in `scripts/linux/downloads.ts`),
+   CPU only, `GGML_BACKEND_DL=OFF`, AVX2/FMA/F16C, MinGW-w64 `-static`: one `mycel-whisper.exe`, no DLLs, no VC++
+   runtime, nothing loaded from the current folder. It keeps the model loaded for a recording and takes requests on
+   stdin ("<samples> <guess>" + s16le PCM) and answers one JSON line each (text, first-word probability, time). It opens
+   the model by its wide path (a user folder outside the ANSI code page). `probe` says whether the CPU has AVX2 (older
+   ones get "unavailable"). `build.sh win` cross-builds it on a Mac/Linux or with MinGW gcc in Git Bash on Windows;
+   without a toolchain the app ships without it (a warning, the server as today), like `native/dictation/build.sh`.
+2. **The same protocol, in the app.** `desktop/src/main/whisper-dictation.ts` is a helper-process stand-in that
+   answers `probe` / `install` / `listen` with the Swift helper's lines. `DictationHost` gets a `spawn` dep and its four
+   time limits as deps; main.ts passes the whisper ones on Windows. IPC, preload and page logic stay one path.
+3. **Scope: only where the team server may not hear the sound.** The bridge gets `scope: 'blocked'` on Windows: the
+   page uses the computer only in a confidential chat / Safe operations 1A on a team whose voice goes outside; the team
+   server everywhere else, as before (its OpenRouter model is more accurate than small, and nobody downloads 264 MB who
+   never needs it). The Mac keeps `all`.
+4. **probe:** the worker runs and the CPU can (once per app run), the language is one of whisper's, the model has the
+   pinned size and its sha256 matched once in this run (a bad file is removed). Longer limits for this path (60 s) for
+   the first sha256 read on a slow disk.
+5. **install:** the pinned Hugging Face URL through Electron's `net.fetch` (system proxy) into `<file>.part`, sha256 and
+   size checked, renamed. Progress every whole percent. No total time limit: a download that sends nothing for 120 s
+   stops, and the next tap resumes with `Range` (the part is hashed again first; a server that ignores Range starts
+   over). Free disk checked first (the rest + 64 MB). One model for every language: after it, every language is ready.
+6. **Model dir:** `%LOCALAPPDATA%\<app data dir>\models\whisper` (per user, not roaming), under
+   `MYCEL_DESKTOP_USER_DATA` when set.
+7. **listen:** the worker loads the model, then `ready`. Sound stays in memory. A 100 ms level meter cuts utterances
+   (0.7 s pause after speech, or the quietest point once past 15 s). A guess (`final: false`) about every 1.2 s while
+   the worker is idle, the final words at each cut, the last utterance after Stop, then `done`. Silent utterances never
+   reach the worker; whisper's sound tags, learned subtitle lines and letter loops are dropped by the server's own rules
+   (`no-speech.ts` moves to `shared/`, the server re-exports it) with the worker's first-word probability. When finals
+   take longer than 0.8x their sound, guesses stop for that recording (a slow CPU keeps up after Stop). A worker that
+   fails is started again once and redoes the sound; a second failure ends the recording with an error (the page keeps
+   the words, as on the Mac). After Stop the limit is 120 s.
+8. **Process lifetime:** one worker per recording, ended with stdin at Stop and killed by its own handle on
+   cancel / a new recording / app quit. Its environment is only SystemRoot, windir and PATH (no app secrets, no proxy).
+   `windowsHide`.
+9. **Shipping:** `dist:win` runs `native/whisper/build.sh win`; `win.extraFiles` copies `mycel-whisper.exe` beside the
+   app's program; electron-builder signs it with the app (one more eSigner signature per Windows release).
+   `scripts/release/windows-inputs.ts` fingerprints the worker's files and the whisper source pin (only that entry of
+   downloads.ts), and `DICTATION_BRIDGE_VERSION` now counts for Windows. **Release owner:** the windows-2025 runner
+   needs MinGW-w64 gcc and CMake on PATH for `dist:win` (the image lists both; if not, the installer ships without
+   on-device voice input and the log has a warning).
+   packages.json: no new entry. The only downloaded program is the whisper.cpp source, already pinned in
+   `scripts/linux/downloads.ts` (shared with the server); the model is data pinned in code like the server's models.
+10. **Words:** "this computer" notes (`voice.pcPreparing`, `voice.pcGettingReady` with the 264 MB size,
+    `voice.pcStopped`) and a blocked microphone in Windows' words (`voice.deniedWindows`) with Open Settings
+    (`ms-settings:privacy-microphone`), in all six languages. Chinese gets a Mandarin prompt (simplified characters).
 
 ## Scope
 
-In: Windows x64 desktop app; packages.json entry; no-speech move to shared; words; unit tests; a real run on the QA PC.
+In: Windows x64 desktop app; the worker; no-speech move to shared; words; unit tests; a real run on the QA PC.
 Out: GPU (CUDA/Vulkan builds are 300-700 MB; later), Windows on Arm (the app is x64 only), the Linux app (whisper.cpp
 publishes `whisper-bin-ubuntu-*` builds needing glibc 2.34; same code would work, but the .deb/AppImage packaging and a
 real Linux desktop test are a follow-up), a setting to choose computer or server, a second "better" model.
@@ -103,21 +113,35 @@ docs/decisions/20261119-mac-dictation.md (stays accepted for the Mac).
 ## Risks
 
 - CPU: a pass takes ~2 s on a 4-core laptop; guesses are throttled and dropped while a final runs.
-- Supply chain: a third-party exe and DLLs from GitHub, pinned by sha256 at build time and signed by us; the model by
-  sha256. A DLL planted beside the exe needs write access to the install folder (per-user install: the user's own).
+- Supply chain: our own build of the pinned source (no third-party binary), one static exe signed with the app; the
+  model by sha256. No plugin DLLs, so nothing is loaded from the model folder or the current folder.
 - Hallucination on silence or noise: the server's filters; silent audio never runs whisper.
 - Privacy: audio in memory and over a pipe only; no temp files; whisper-cli writes no output file; no network but the
   one model download.
 - No migration, no server change, no new permission prompt (the page records as before).
 
+## Review (2026-12-03, one independent reviewer) and what changed
+
+- Build our own static worker instead of the prebuilt zip (unsigned DLLs blocked by Smart App Control, plugin DLLs
+  loaded from the current folder, model reloaded per pass, VC++ runtime): done (Design 1).
+- Slow lines: no 10-minute cap, a 120 s stall limit, resume with Range, a disk check: done (5).
+- Slow CPUs and Stop: guesses stop when finals lag, 120 s after Stop: done (7).
+- Normal chats: the computer only where the server may not hear (scope 'blocked'): done (3).
+- One failed pass turned it off: one restart and retry: done (7).
+- Words: "this computer" in six languages with the size; Windows' blocked-mic words and Open Settings: done (10).
+- zh traditional characters: a Mandarin prompt: done. First sha256 read vs the 10 s probe limit: 60 s limits: done.
+- Kill by handle, not taskkill: done. Release fingerprint: worker files and only the whisper pin: done.
+- Left: a model mirror on our feed (Hugging Face blocked networks), uninstall leaving 264 MB, a proxy that asks for a
+  login (net.fetch fails, the tap tries again).
+
 ## Tests
 
 `tests/unit/e-desktop-dictation.test.ts` (spawn dep), new `tests/unit/e-desktop-whisper-dictation.test.ts` (probe,
-install with progress and a bad hash, listen with a fake whisper-cli: guesses, finals, done, cancel kills, silence
-skipped, no file left), `tests/unit/system-packages.test.ts` (the new platform and artifact),
+install with progress, a bad hash, resume, a server without Range; listen with a fake worker: guesses, finals, done,
+silence never sent, a worker that fails once or always, a slow computer, cancel ends the worker, no file written), `tests/unit/system-packages.test.ts` (the new platform and artifact),
 `web/test/unit/macDictation.test.ts` / i18n for the new words; `bun run typecheck`, `bun run check:i18n`,
-`bun run check:docs`, `bun run check:prepush`. Real run on the Windows QA PC: the built helper with the pinned whisper
-build and model, generated Korean and English WAV fed through the protocol.
+`bun run check:docs`, `bun run check:prepush`. Real run on the Windows QA PC: the cross-built worker with the pinned model, generated
+Korean and English WAV fed through the same protocol, and the folder checked for files afterwards.
 
 ## Result
 
