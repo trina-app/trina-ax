@@ -7,7 +7,7 @@
 //   so nothing that reacts to new things (the room sound, lib/roomSound.ts) takes them for new.
 // - Reconnect: 0–1 s random, then 1, 2, 4 … s up to 10 s. After 30 s without a connection the state becomes
 //   'offline' (the banner then says "can't reach the team server"); a dropped link alone is 'reconnecting'.
-// - Close 4401 = signed out (no reconnect), 4409 = the same window id connected elsewhere (duplicated tab): take a
+// - Close 4401 = signed out, 4428 = signed in with a step left (the code: no reconnect either), 4409 = the same window id connected elsewhere (duplicated tab): take a
 //   new window id and reconnect. App-level ping every 20 s; no pong within 10 s → treat the link as dead.
 // - `presence` (who is online or away, docs/DECISIONS.md "접속 상태") is a state, not an event: the whole list after
 //   each hello, then changes, never replayed (onPresence). Read person by person (readPresence): an entry this page
@@ -346,7 +346,8 @@ export class RealtimeClient {
     this.ws = null
     this.clearPing()
     if (this.stopped) return
-    if (code === WsClose.unauthorized) return this.signedOut()
+    // 4428: signed in with a step left (the second factor): stop like at 4401; the app asks /api/me and shows the step
+    if (code === WsClose.unauthorized || code === WsClose.signInStep) return this.signedOut()
     if (code === WsClose.replaced) {
       // duplicated tab (same sessionStorage): this one takes a new id
       this.o.renewWindowId()

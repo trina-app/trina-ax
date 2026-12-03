@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 23:55
 - Branch: `fix/mfa-pending-bounce`
-- Status: in progress
+- Status: done
 - Where: web/src (session, live link, api client), server/src/realtime/hub.ts, shared/src/api/ws.ts. Why: the client
   and live-link side of the admin second factor (docs/decisions/20261202-casa-admin-mfa-uploads.md)
 - Version impact: patch: a fix of how windows react to a sign-in that still needs its code; no new feature
@@ -55,4 +55,8 @@ guarded per server version in sessionStorage.
 
 ## Result
 
-(at the end)
+Built as planned (steps 1-4). Evidence: potenlab.trina.app on 0.34.0, the admin's desktop window signed in twice in 6 s
+(23:42Z) and never reached the code step (no `auth.mfa_enrol_started` from it): a page of 0.33.1 signs out "expired" at
+4401 with no /api/me read. Reproduced the current page on a local server: a fresh sign-in and an open window across a
+restart both show the code step; with this branch the open window gets 4428 and shows it too. Tests:
+web/test/unit/mfa-pending-bounce.test.ts, web/test/unit/realtime.test.ts (4428), tests/unit/b-realtime.test.ts (hub).

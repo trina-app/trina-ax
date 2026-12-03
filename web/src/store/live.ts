@@ -11,6 +11,7 @@ import { openTeamFile } from '../lib/sidePanel'
 import { conflictText, toldHere } from '../lib/conflictNotice'
 import { FILES_TRASH, navigateTo } from '../lib/nav'
 import { keepUnsentAsDrafts } from '../lib/reload-guard'
+import { pageServerChanged, reloadForServer } from '../lib/pageVersion'
 import { Emitter } from '../lib/emitter'
 import { defaultWsBase, RealtimeClient, type ConnState } from '../lib/realtime'
 import { startActivity } from '../lib/presence'
@@ -362,6 +363,22 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
   }
 }
 
+/** The live link refused this sign-in (4401, or 4428: a step left): ask the server who this is first, never "session
+ * expired" on a guess. A sign-in that really ended answers 401 and load() shows the sign-in page. One that has a step
+ * left (an owner's or admin's code, server/src/auth/mfa.ts; a forced password change) answers /api/me and the app shows
+ * that step. A server that now runs another version than this page started with may have a step this page does not
+ * know: the page loads again (lib/pageVersion.ts). Only a sign-in the server still takes as complete, on the same
+ * version, is signed out here as "expired". */
+export async function afterLinkSignedOut(): Promise<void> {
+  await useSession.getState().load().catch(() => {})
+  const now = useSession.getState().status
+  if (now.kind !== 'signed-in') return
+  const version = now.me.server?.version
+  if (pageServerChanged(version) && reloadForServer(version!)) return
+  if (now.me.user.mustChangePassword || (now.me.session.mfa && !now.me.session.mfa.verified)) return
+  useSession.getState().signedOut('expired')
+}
+
 export function startLive() {
   if (client) return
   client = new RealtimeClient({
@@ -392,15 +409,7 @@ export function startLive() {
       // a "stopped" may have been missed while the link was down: nobody stays "typing" on a guess
       if (s !== 'open') useTyping.getState().clear()
       // session.ended (handled above) comes before the close and already says why
-      // the socket closed for sign-in: ask the server who this is first. An owner's or admin's sign-in that now needs its
-      // code (made admin meanwhile: server/src/auth/mfa.ts) answers /api/me and the app shows the code step, not
-      // "session expired"; a sign-in that really ended answers 401 and the app signs out as before
-      if (s === 'signed-out' && useSession.getState().status.kind === 'signed-in') {
-        void useSession.getState().load().catch(() => {}).then(() => {
-          const now = useSession.getState().status
-          if (now.kind === 'signed-in' && !(now.me.session.mfa && !now.me.session.mfa.verified)) useSession.getState().signedOut('expired')
-        })
-      }
+      if (s === 'signed-out' && useSession.getState().status.kind === 'signed-in') void afterLinkSignedOut()
     },
     onHello: ({ serverVersion }) => {
       // the server takes a window that has just connected as in use: say how this one is

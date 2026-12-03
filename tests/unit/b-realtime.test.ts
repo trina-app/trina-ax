@@ -39,7 +39,10 @@ function fakeCtx(): AppContext {
           const b = /^Bearer (\w+)$/.exec(req.headers.get('authorization') ?? '')?.[1]
           if (b) return auth(b, 'bearer')
           const u = req.headers.get('x-user')
-          return u ? auth(u, 'cookie', req.headers.get('x-session') ?? 's1') : null
+          const a = u ? auth(u, 'cookie', req.headers.get('x-session') ?? 's1') : null
+          // an owner's or admin's sign-in before its code (auth/mfa.ts)
+          if (a && req.headers.get('x-mfa-pending')) a.session.mfaPending = true
+          return a
         },
         async verifyPassword() { return false },
       },
@@ -67,6 +70,15 @@ describe('hub', () => {
     hub.publish('alice', notice(1)); hub.publish('alice', notice(2)); hub.publish('bob', notice(3))
     expect(a.events().map((e) => e.seq)).toEqual([1, 2])
     expect(b.events().map((e) => e.seq)).toEqual([1])
+    hub.close()
+  })
+
+  test('a sign-in that still needs its code: 4428 (a step left), never 4401 (an older page signed out as "expired" at it)', async () => {
+    const hub = new Hub(fakeCtx())
+    const c = await connect(hub, 'olga', 'windowId=win-olga-1', { 'x-mfa-pending': '1' })
+    expect(c.closed?.code).toBe(WsClose.signInStep)
+    expect(c.closed?.code).not.toBe(WsClose.unauthorized)
+    expect(c.sent.filter((f) => f.type === 'hello')).toHaveLength(0)
     hub.close()
   })
 
