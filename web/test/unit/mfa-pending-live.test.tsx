@@ -1,10 +1,11 @@
 // The live link of an owner's or admin's window when the server closes it with 4428 (a sign-in with its code left,
 // docs/AGENTS/plan/20261202-2355-mfa-pending-bounce.md), through the real session lifecycle (App.tsx) and /api/me: the
 // window shows the code step and its link opens again once the code is entered; a sign-in the server ended signs out.
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { WsClose, type Me } from '@mycel/shared/api'
 import { useLocaleStore } from '../../src/i18n'
 import { mfaPending, useSessionLifecycle } from '../../src/App'
+import { pageReload, resetPageServerForTests } from '../../src/lib/pageVersion'
 import { resetLiveRestartForTests, stopLive } from '../../src/store/live'
 import { useSession } from '../../src/store/session'
 import { installDom, mount, removeDom } from './dom-host'
@@ -40,6 +41,9 @@ const realFetch = globalThis.fetch
 const g = globalThis as Record<string, unknown>
 const realSocket = g.WebSocket
 const localeBefore = useLocaleStore.getState().locale
+const realReload = pageReload.reload
+/** page loads the app asked for: none here (one server version throughout) */
+let reloads = 0
 beforeAll(() => {
   installDom()
   const root = document.documentElement as unknown as Record<string, unknown>
@@ -48,6 +52,7 @@ beforeAll(() => {
   g.WebSocket = FakeSocket
   g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   g.location = { protocol: 'http:', host: 'acme.test', hostname: 'acme.test', origin: 'http://acme.test', pathname: '/', search: '', hash: '', href: 'http://acme.test/' }
+  pageReload.reload = () => { reloads++ }
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input).split('?')[0]}`
     return routes[key]?.() ?? json(404, { error: { code: 'not_found', message: `no route ${key}` } })
@@ -55,6 +60,7 @@ beforeAll(() => {
 })
 afterAll(() => {
   stopLive()
+  pageReload.reload = realReload
   globalThis.fetch = realFetch
   g.WebSocket = realSocket
   removeDom()
@@ -64,9 +70,13 @@ afterAll(() => {
 beforeEach(() => {
   stopLive()
   resetLiveRestartForTests()
+  // the page starts here (lib/pageVersion.ts): whatever version an earlier test signed in on is not this page's
+  resetPageServerForTests()
+  reloads = 0
   FakeSocket.made = []
   routes = {}
 })
+afterEach(() => { expect(reloads).toBe(0) })
 
 function Session() { useSessionLifecycle(); return null }
 
