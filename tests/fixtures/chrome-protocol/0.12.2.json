@@ -1,9 +1,5 @@
 {
-<<<<<<<< HEAD:tests/fixtures/chrome-protocol/0.12.2.json
   "version": "0.12.2",
-========
-  "version": "0.11.2",
->>>>>>>> fbda231b72992decb9d10418b8cda7bf10315726:tests/fixtures/chrome-protocol/0.11.2.json
   "protocol": "mycel.chrome.v1",
   "paths": {
     "ws": "/api/chrome/ws",
