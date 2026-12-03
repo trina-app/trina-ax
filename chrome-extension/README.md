@@ -8,7 +8,7 @@
 Ask from Trina, Claude Code, Codex or Chrome's side panel. It works in its own background windows,<br>
 so your mouse, your keyboard and the tab you are reading stay yours.
 
-[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.3, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
+[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.7, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
 
 </div>
 
@@ -150,7 +150,7 @@ Every task, judge's reason, script and result file: [docs/benchmarks/chrome-onli
 ## Install
 
 1. **Chrome Web Store:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc)
-   (version 0.10.3, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
+   (version 0.10.7, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
 2. **As a developer, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
    turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
 
