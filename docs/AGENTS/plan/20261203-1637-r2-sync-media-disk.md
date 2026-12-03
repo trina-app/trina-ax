@@ -56,4 +56,8 @@ Built as planned. Review round (12-04): deletes re-stat the file in the same ste
 that comes back from the trash past the cap is refused at use (oldest first win); a purged subfolder's row, repo and
 state cache are removed at the next link; linking a subfolder needs write access; a new file written by sync never
 replaces a file made while it was staged (both kept); the >20 MB write re-stats after its hash; a receive reads the
-storage state only. repo_full stays until an admin resets the repo (no history clean-up yet: follow-up).
+storage state only. repo_full stays until an admin resets the repo (no history clean-up yet: follow-up). Third review (12-04): one clean-up (sync/cleanup.ts dropSyncFiles; service dropRoot/dropDead under the project's
+lock) removes the row, repo and state cache of a linked subfolder purged, moved out of the project or gone from disk;
+a project delete and start-up sweep repos and caches with no row. A repo over the cap starts its history again by
+itself (main's tree as the only point, old main mapped in sync_idmap, gc), only while it has history; the repo size is
+cached in sync_roots.bytes. A linked subfolder moved into another is refused at use (nested_root).

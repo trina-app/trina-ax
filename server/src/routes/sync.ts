@@ -10,6 +10,7 @@ import { syncOf } from '../sync/service'
 import { recoverJournals } from '../sync/journal'
 import { zipOut, type ZipOutEntry } from '../system/zip-out'
 import type { RouteModule } from './module'
+import { sweepSyncOrphans } from '../sync/cleanup'
 
 async function* one(b: Uint8Array): AsyncIterable<Uint8Array> { yield b }
 
@@ -19,6 +20,8 @@ export const syncRoutes: RouteModule = {
   register(kit, ctx) {
     const sync = syncOf(ctx)
     void recoverJournals(ctx).catch((e) => ctx.log.warn('folder sync: start-up recovery failed', { err: e }))
+    // repos and state caches left with no row (a project deleted by an older build): removed
+    try { sweepSyncOrphans(ctx) } catch (e) { ctx.log.warn('folder sync: clean-up of old repos failed', { err: e }) }
     // TeamFiles' own refusals (a managed folder, a path that changed while writing) become their HTTP answers
     kit.handle(API.syncLink, ({ c, auth, body }) => mapErrors(c.get('locale'), () => sync.link(auth.user.id, body.chatId, body.subfolder)))
     kit.handle(API.syncChanges, async ({ c, auth, params, query }) => {

@@ -16,12 +16,13 @@ import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folde
 import { configureSyncGit } from '../../server/src/sync/git'
 import { syncHooks, syncOf, syncLimits } from '../../server/src/sync/service'
 import { readSendZip } from '../../server/src/sync/zip'
+import { sweepSyncOrphans } from '../../server/src/sync/cleanup'
 import { configureStorageGuard } from '../../server/src/system/storage'
 import { __setRaceHook } from '../../server/src/policy/pinned'
 import { SYNC_REPO_MAX, SYNC_ROOTS_MAX } from '@mycel/shared/api'
 
 let h: Harness
-let alice: Client, bob: Client
+let alice: Client, bob: Client, owner: Client
 let ids: Record<'alice' | 'bob', string>
 let projectId: string, folder: string
 let aliceChat: string, bobChat: string
@@ -73,7 +74,7 @@ async function upload(rel: string, bytes: Buffer): Promise<string> {
 beforeAll(async () => {
   configureSyncGit(undefined)
   h = await harness('b-sync-guards')
-  const owner = await withOwner(h)
+  owner = await withOwner(h)
   const a = await addMember(h, owner, { username: 'alice' })
   const b = await addMember(h, owner, { username: 'bob' })
   alice = a.client; bob = b.client
@@ -303,24 +304,64 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
     expect((await link(alice, aliceChat, 'outer')).body.error?.params?.reason).toBe('nested_root')
   })
 
-  test('over the repo cap the team-side commit is not recorded: a receive answers main with full, a send is refused', async () => {
+  test('over the repo cap the history starts again by itself; a folder larger than the cap: a receive answers with full, a send is refused', async () => {
     const before = await now()
-    syncLimits.repoMax = syncOf(h.ctx).repo(syncId).bytes() + 1000
+    const treeOf = async (c: string) => (await syncOf(h.ctx).repo(syncId).run(['rev-parse', `${c}^{tree}`])).stdout.toString().trim()
+    const beforeTree = await treeOf(before)
+    syncLimits.repoMax = 1000 // smaller than the folder itself
     files().save(ids.alice, `${folder}/grow.txt`, 'g'.repeat(50_000), null)
-    // receiving keeps working (main as it is, and why); a send is refused
+    // receiving keeps working: the history started again (one point, the same files as before), the new file waits
     const r = await changes(bob, syncId, bobChat)
     expect(r.status).toBe(200)
-    expect(r.list).toMatchObject({ head: before, full: 'repo_full' })
-    expect(await head(syncId)).toBe(before)
-    const s = await send(alice, syncId, { chatId: aliceChat, base: before }, zipOf({ 'a.txt': 'a\n' }))
-    expect(s.status).toBe(413)
-    expect(s.body.error.params.reason).toBe('repo_full')
+    expect(r.list.full).toBe('repo_full')
+    expect(await treeOf(r.list.head)).toBe(beforeTree)
+    expect((await syncOf(h.ctx).repo(syncId).run(['rev-list', '--count', 'main'])).stdout.toString().trim()).toBe('1')
+    // the old point maps to the new one: a computer that was up to date is not sent into a combine
+    for (const base of [before, r.list.head]) {
+      const s = await send(alice, syncId, { chatId: aliceChat, base }, zipOf({ 'a.txt': 'a\n' }))
+      expect(s.status).toBe(413)
+      expect(s.body.error.params.reason).toBe('repo_full')
+    }
     expect(fs.existsSync(teamFile('a.txt'))).toBe(false)
+    // no start again per call once the history is one point
+    const reroots = () => (h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'sync.reroot' AND target = ?").get(syncId) as { n: number }).n
+    const n = reroots()
+    await changes(bob, syncId, bobChat)
+    expect(reroots()).toBe(n)
     syncLimits.repoMax = SYNC_REPO_MAX
     const ok = await changes(bob, syncId, bobChat)
     expect(ok.list.full).toBeUndefined()
-    expect(ok.list.head).not.toBe(before)
+    expect(ok.list.head).not.toBe(r.list.head)
   })
+
+  test('history churn never fills the repo for good: it starts again, a computer up to date gets only the change, an older one combines', async () => {
+    const id = (await link(alice, aliceChat)).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const old = await now()
+    const churn = (i: number) => put('churn.txt', Buffer.from(crypto.randomBytes(100_000).toString('hex') + i))
+    churn(0)
+    let last = (await changes(alice, id, aliceChat)).list.head as string
+    syncLimits.repoMax = repo.bytes() + 600_000
+    let started = 0
+    for (let i = 1; i <= 12; i++) {
+      clearLimits()
+      churn(i)
+      const c = await changes(alice, id, aliceChat, last)
+      expect(c.status).toBe(200)
+      expect(c.list.full).toBeUndefined()
+      // only the changed file, also across a start again (the old point maps to the new one)
+      expect(c.list.files.map((f: { path: string }) => f.path)).toEqual(['churn.txt'])
+      if (c.list.since !== last) started++
+      last = c.list.head
+    }
+    expect(started).toBeGreaterThan(0)
+    expect(repo.bytes()).toBeLessThan(syncLimits.repoMax + 400_000)
+    // a computer on a point from before the start again: nothing written, it combines
+    const r = await send(alice, id, { chatId: aliceChat, base: old }, zipOf({ 'churn.txt': 'mine\n' }))
+    expect(r.body.needsCombine).toBeTruthy()
+    expect(fs.readFileSync(teamFile('churn.txt'), 'utf8')).not.toBe('mine\n')
+    fs.rmSync(teamFile('churn.txt'))
+  }, 120_000)
 
   test('while the team\'s storage is full (plan guard; free-disk floor): a receive answers main with full, a send and a new synced folder are refused', async () => {
     syncLimits.rootsMax = 100 // the test before used them all
@@ -343,5 +384,72 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
     // nothing new on the team: a receive still works on a full disk
     configureStorageGuard({ root: '/', statfs: () => full, enforce: () => true })
     expect((await changes(bob, syncId, bobChat)).status).toBe(200)
+  })
+})
+
+describe('repos never outlive their synced folder', () => {
+  const repoDir = (id: string) => path.join(files().root, '.system', 'git', `${id}.git`)
+  const stateFile = (id: string) => path.join(h.ctx.config.dataDir, 'sync', 'state', `${id}.json`)
+  const row = (id: string) => h.ctx.db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(id)
+
+  test('a deleted project takes its repos and state caches with it (personal and team, with and without files)', async () => {
+    for (const scope of ['personal', 'team'] as const) {
+      const p = await alice.call('POST', '/api/projects', { name: `Gone ${scope}`, scope, instructions: '', ...(scope === 'team' ? { participants: [] } : {}) })
+      const f = (h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(p.id) as { folder_path: string }).folder_path
+      files().save(ids.alice, `${f}/a.txt`, 'a\n', null)
+      files().save(ids.alice, `${f}/sub/b.txt`, 'b\n', null)
+      const chat = (await alice.call('POST', '/api/chats', { projectId: p.id })).id
+      const made = [(await link(alice, chat)).body.syncId, (await link(alice, chat, 'sub')).body.syncId]
+      for (const id of made) { expect(fs.existsSync(repoDir(id))).toBe(true); expect(fs.existsSync(stateFile(id))).toBe(true) }
+      const d = await alice.raw('DELETE', `/api/projects/${p.id}`)
+      expect(d.status).toBeLessThan(300)
+      // a team project goes to the trash first: deleted for good from there by the owner
+      if (scope === 'team') {
+        const t = h.ctx.db.query('SELECT id FROM trash_items WHERE original_path = ? AND restored_at IS NULL').get(f) as { id: string }
+        expect((await owner.raw('DELETE', `/api/files/trash/${t.id}`)).status).toBe(204)
+      }
+      for (const id of made) expect({ scope, row: row(id), repo: fs.existsSync(repoDir(id)), state: fs.existsSync(stateFile(id)) }).toEqual({ scope, row: null, repo: false, state: false })
+    }
+  })
+
+  test('the start-up sweep removes repos and caches with no row, never a live one', () => {
+    const fake = '0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000'
+    fs.mkdirSync(path.join(repoDir(fake), 'objects'), { recursive: true })
+    fs.mkdirSync(path.dirname(stateFile(fake)), { recursive: true })
+    fs.writeFileSync(stateFile(fake), '{}')
+    expect(sweepSyncOrphans(h.ctx)).toBe(1)
+    expect(fs.existsSync(repoDir(fake))).toBe(false)
+    expect(fs.existsSync(stateFile(fake))).toBe(false)
+    expect(fs.existsSync(repoDir(syncId))).toBe(true)
+  })
+
+  test('a linked subfolder moved out of the project or removed from the disk is dropped (row, repo, cache) and frees its place', async () => {
+    syncLimits.rootsMax = 2
+    const live = () => (h.ctx.db.query("SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ? AND kind = 'folder'").get(projectId) as { n: number }).n
+    // make room: earlier tests linked several; drop them by removing their folders from the disk
+    for (const r of h.ctx.db.query("SELECT f.path FROM sync_roots s JOIN folders f ON f.id = s.folder_id WHERE s.project_id = ? AND s.kind = 'folder'").all(projectId) as { path: string }[]) fs.rmSync(path.join(files().root, r.path), { recursive: true, force: true })
+    for (const d of ['m1', 'm2', 'm3', 'm4']) files().save(ids.alice, `${folder}/${d}/x.txt`, 'x\n', null)
+    const m1 = (await link(alice, aliceChat, 'm1')).body.syncId
+    expect(live()).toBe(1)
+    const m2 = (await link(alice, aliceChat, 'm2')).body.syncId
+    expect((await link(alice, aliceChat, 'm3')).body.error?.params?.reason).toBe('too_many_roots')
+    // moved out (into alice's own files): gone from this project's sync for good
+    files().move(ids.alice, `${folder}/m1`, `users/${ids.alice}/m1-out`, 'fail', { confirm: true })
+    // removed from the disk (an AI shell's rm -rf): the same
+    fs.rmSync(teamFile('m2'), { recursive: true })
+    expect((await link(alice, aliceChat, 'm3')).status).toBe(200)
+    for (const id of [m1, m2]) expect({ row: row(id), repo: fs.existsSync(repoDir(id)), state: fs.existsSync(stateFile(id)) }).toEqual({ row: null, repo: false, state: false })
+    expect((await link(alice, aliceChat, 'm4')).status).toBe(200)
+    expect(live()).toBe(2)
+  })
+
+  test('a linked subfolder moved into another linked subfolder is refused at use; the outer one goes on', async () => {
+    syncLimits.rootsMax = 100
+    for (const d of ['outer2', 'inner2']) files().save(ids.alice, `${folder}/${d}/x.txt`, 'x\n', null)
+    const o = (await link(alice, aliceChat, 'outer2')).body.syncId
+    const i = (await link(alice, aliceChat, 'inner2')).body.syncId
+    files().move(ids.alice, `${folder}/inner2`, `${folder}/outer2/inner2`, 'fail')
+    expect((await changes(alice, o, aliceChat)).status).toBe(200)
+    expect((await changes(alice, i, aliceChat)).body?.error?.params?.reason).toBe('nested_root')
   })
 })
