@@ -16,6 +16,7 @@
 //
 // Needs native/bin/linux-<arch>/ (bash native/build.sh) and the Linux bundle's downloads (scripts/linux/downloads.ts,
 // cached in dist/cache/). Prints a report and exits 1 if any check failed.
+import { dlopen, FFIType, ptr } from 'bun:ffi'
 import fs from 'node:fs'
 import path from 'node:path'
 import { TenantStatus } from '@mycel/shared/cloud-protocol'
@@ -58,6 +59,23 @@ function sh(cmd: string[], o: { input?: string; env?: Record<string, string>; us
 }
 const tail = (r: { out: string; err: string }, n = 3) => (r.out + r.err).trim().split('\n').slice(-n).join(' | ')
 const statOf = (p: string) => { const r = sh(['stat', '-c', '%U:%G %a', p]); return r.code === 0 ? r.out.trim() : 'missing' }
+/** the access ACL of a path as getfacl would print it, one entry per item ('user::rwx', 'user:1001:r-x', 'mask::r-x'),
+ *  [] when it has none. Read through libc (getxattr system.posix_acl_access): the test machine need not have the acl
+ *  package. */
+function aclOf(p: string): string[] {
+  const L = dlopen('libc.so.6', { getxattr: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i64 } }).symbols
+  const buf = Buffer.alloc(4096), P = Buffer.from(p + '\0'), N = Buffer.from('system.posix_acl_access\0')
+  const n = Number(L.getxattr(ptr(P), ptr(N), ptr(buf), buf.length))
+  if (n < 4) return []
+  const tags: Record<number, string> = { 1: 'user:', 2: 'user:', 4: 'group:', 8: 'group:', 16: 'mask:', 32: 'other:' }
+  const out: string[] = []
+  for (let o = 4; o + 8 <= n; o += 8) {
+    const tag = buf.readUInt16LE(o), perm = buf.readUInt16LE(o + 2), id = buf.readUInt32LE(o + 4)
+    const rwx = `${perm & 4 ? 'r' : '-'}${perm & 2 ? 'w' : '-'}${perm & 1 ? 'x' : '-'}`
+    out.push(`${tags[tag] ?? `tag${tag}:`}${tag === 2 || tag === 8 ? id : ''}:${rwx}`)
+  }
+  return out
+}
 async function until<T>(fn: () => T | Promise<T>, ok: (v: T) => boolean, ms: number): Promise<T> {
   const end = Date.now() + ms
   for (;;) { const v = await fn(); if (ok(v) || Date.now() > end) return v; await Bun.sleep(500) }
@@ -185,8 +203,16 @@ async function main() {
     ['/agent/codex-auth', `${AGT}:${AGT} 700`], ['/run', 'root:root 755'], ['/run/tools', `${SRV}:${AGT} 2750`], ['/run-launcher', `${AGT}:${SRV} 2750`],
     ['/root', 'root:root 755'], ['/root/sandbox-etc', 'root:root 755'], ['/root/systemd', 'root:root 755'], ['/root/safe-ops', 'root:root 755'],
   ]
-  const bad = tree.filter(([p, want]) => statOf(BASE + p) !== want).map(([p, want]) => `${p || '/'}: ${statOf(BASE + p)} (want ${want})`)
-  check('folders: owners and modes (spec 3.1.1)', bad.length === 0, bad.join('; '))
+  // team/ with the dev environment's run account (axrun, docs/decisions/20261202-devenv-run-account.md): root gives it
+  // r-x on the team folder through a POSIX ACL, and the group bits stat shows are then the ACL's mask (750). The owning
+  // group's own entry and others stay ---, and axrun is the only named entry: it is still the server's folder alone.
+  const runUid = sh(['id', '-u', 'axrun']).code === 0 ? uidOf('axrun') : 0
+  const teamAcl = aclOf(`${BASE}/team`)
+  const teamAclWant = ['user::rwx', `user:${runUid}:r-x`, 'group::---', 'mask::r-x', 'other::---']
+  const teamOk = (got: string) => got === `${SRV}:${SRV} 700` || (got === `${SRV}:${SRV} 750` && runUid > 0 && teamAcl.join(',') === teamAclWant.join(','))
+  const bad = tree.filter(([p, want]) => (p === '/team' ? !teamOk(statOf(BASE + p)) : statOf(BASE + p) !== want))
+    .map(([p, want]) => `${p || '/'}: ${statOf(BASE + p)}${p === '/team' ? ` acl ${teamAcl.join(',') || 'none'}` : ''} (want ${want}${p === '/team' ? `, or 750 with acl ${teamAclWant.join(',')}` : ''})`)
+  check('folders: owners and modes (spec 3.1.1; team/ may carry the run account\'s r-x ACL entry)', bad.length === 0, bad.join('; '))
   const rootFiles = ['mycel-bootstrap', 'mycel-launcher', 'mycel-sandbox', 'mycel-ctl', 'mycel-account', 'set-claude-token'].map((f) => [f, statOf(`${BASE}/root/${f}`)])
   check('root programs: root:root 755', rootFiles.every(([, s]) => s === 'root:root 755'), JSON.stringify(rootFiles))
   // safe operations 1A run only root-owned programs (QA 2026-10-30 B1): root's own copies of the app's mycel-safeops and pandoc

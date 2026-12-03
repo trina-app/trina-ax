@@ -856,6 +856,16 @@ describe('the argv of a run', () => {
     const un = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/uninstall-srt.sh'), 'utf8')
     expect(un).toContain("'trina-dev@*.service' 'trina-dev-*.scope'")
     expect(un).toContain('grep -qsx "# install=$ID" "$TEMPLATE"')
+    // T2 2026-12-03: the server (firewall apply, restart) only while its unit is installed; an uninstall runs this with
+    // the units gone, gives the server account, and deletes the firewall table only after it (apply loaded it again)
+    const act = un.slice(un.indexOf('if [ "$SERVER_UNIT" = 1 ]; then'))
+    expect(act.indexOf('firewall apply')).toBeGreaterThan(0)
+    expect(act.indexOf('systemctl restart')).toBeLessThan(act.indexOf('\nfi\n'))
+    expect(un.match(/firewall apply|systemctl restart/g)?.length).toBe(2)
+    const inst = fs.readFileSync(path.join(REPO, 'scripts/install-linux.sh'), 'utf8')
+    const uninst = inst.slice(inst.indexOf('if [ "$CMD" = uninstall ]; then'))
+    expect(uninst).toContain('UARGS=(--id "$ID" --server-user "$SRV_USER")')
+    expect(uninst.indexOf('nft delete table')).toBeGreaterThan(uninst.indexOf('bash "$U" "${UARGS[@]}"'))
   })
   // run-wrap --unit needs bash 4.4 or later (mapfile -d); macOS has 3.2
   const bash44 = (() => { const r = Bun.spawnSync(['bash', '-c', 'mapfile -d "" -t A < /dev/null && echo ok']); return r.stdout.toString().trim() === 'ok' })()
