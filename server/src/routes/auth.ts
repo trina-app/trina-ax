@@ -38,7 +38,7 @@ import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
-import { codeNet, mfaDayKey, mfaIpKey, mfaKey, mfaKnownNetKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
+import { codeNet, mfaDayKey, mfaIpKey, mfaKey, mfaKnownNetKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -153,8 +153,10 @@ export const authRoutes: RouteModule = {
      *   under attack, a network's first code is always checked), 50 from one address, and at most 100 a day across all
      *   such networks (mfaUnknownDayKey);
      * - a recovery code (about 50 bits): on a network the person never passed on, 20 wrong a day for it
-     *   (mfaRecoveryNetKey), on a known one 50 a day from one address (mfaRecoveryIpKey); its slow hash runs off the
-     *   event loop, two at a time server-wide, one per sign-in and two per person (auth/mfa.ts checkCode);
+     *   (mfaRecoveryNetKey) and 100 a day from all such networks together (mfaRecoveryUnknownDayKey); on a known one 50
+     *   a day from one address (mfaRecoveryIpKey). Its slow hash runs off the event loop, two at a time server-wide,
+     *   known networks' checks first, one per sign-in and per address at once (auth/mfa.ts checkCode; a second one at
+     *   once is refused and still counted);
      * - a sign-in ended while its code was checked (its slow hash) gets 401 and its code is not spent;
      * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person and the owners
      *   are told (at most once an hour);
@@ -162,7 +164,7 @@ export const authRoutes: RouteModule = {
      *   ceilings) leaves the real person their recovery codes, their known networks and their trusted devices;
      * - all counters are cleared by a new password and an authenticator reset (rate-limit.ts clearMfaCounters).
      */
-    const withCodeLimit = async <T>(c: Context<AppEnv>, auth: AuthInfo, code: string, check: () => T | null | Promise<T | null>, o: { daily?: boolean } = {}): Promise<T | null> => {
+    const withCodeLimit = async <T>(c: Context<AppEnv>, auth: AuthInfo, code: string, check: (k: { known: boolean }) => T | null | Promise<T | null>, o: { daily?: boolean } = {}): Promise<T | null> => {
       const userId = auth.user.id
       const limiter = a().limiter
       const totp = /^\d{6}$/.test(code.trim())
@@ -176,7 +178,7 @@ export const authRoutes: RouteModule = {
       const underAttack = daily && totp && !known && limiter.count(day) >= limiter.limits.perMfaDay
       const keys = [session]
       if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [mfaKnownNetKey(userId, net)] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
-      if (daily && !totp) keys.push(known ? mfaRecoveryIpKey(userId, info.ip) : mfaRecoveryNetKey(userId, net))
+      if (daily && !totp) keys.push(...(known ? [mfaRecoveryIpKey(userId, info.ip)] : [mfaRecoveryNetKey(userId, net), mfaRecoveryUnknownDayKey(userId)]))
       // this sign-in's tries in all (no window): counted before the check, given back when the code is right
       const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
       if (!tried) {
@@ -191,7 +193,12 @@ export const authRoutes: RouteModule = {
         fail('rate_limited', undefined, { retryAfter: hold.wait })
       }
       let out: T | null
-      try { out = await check() } catch (e) { hold.release(); ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id); throw e }
+      try { out = await check({ known }) } catch (e) {
+        // a refusal marked `counted` (a second recovery check at once from the same sign-in or address) stays on the
+        // limits: no free retries (fourth review of #1040); anything else gives the try back
+        if (!(e as { counted?: boolean }).counted) { hold.release(); ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id) }
+        throw e
+      }
       if (out !== null) {
         hold.release()
         ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
@@ -297,8 +304,8 @@ export const authRoutes: RouteModule = {
       // the key no longer opens the secret: no code can be right; it must be reset (auth/mfa.ts)
       if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
       // the code is spent and this sign-in verified together, only while the sign-in still exists (auth/mfa.ts checkCode)
-      const how = await withCodeLimit(c, auth, body.code, async () => {
-        const r = await checkCode(ctx, auth.user.id, body.code, a().now(), auth.session.id)
+      const how = await withCodeLimit(c, auth, body.code, async ({ known }) => {
+        const r = await checkCode(ctx, auth.user.id, body.code, a().now(), { sessionId: auth.session.id, ip: c.get('info').ip, known })
         if (r === 'gone') return fail('unauthorized')
         return r
       })

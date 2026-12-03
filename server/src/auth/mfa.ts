@@ -64,8 +64,8 @@ import { Vault } from '../credentials/vault'
 import { getSetting } from '../admin/settings'
 import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
-import { clearMfaCounters } from './rate-limit'
-import { fail } from '../http/errors'
+import { clearMfaCounters, limitIp } from './rate-limit'
+import { HttpError } from '../http/errors'
 import { findRecoveryAsync, newRecoverySalt, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
 
 export const TOTP_STEP_SEC = 30
@@ -329,21 +329,24 @@ export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | 
   return done ? codes : null
 }
 
-/** recovery-code checks in flight: one per sign-in, RECOVERY_PER_PERSON per person (third review of #1040: one account
- * with free sign-ins must not fill the server's shared queue, recovery-hash.ts, and refuse everyone else's) */
-const RECOVERY_PER_PERSON = 2
+/** recovery-code checks in flight: one per sign-in and one per person and address (limitIp: an IPv4 address, an IPv6
+ * /64). Fourth review of #1040: a per-person limit let checks from anywhere refuse the real person; now only someone on
+ * their very address shares their place in line, and a check from a known network goes first (recovery-hash.ts). */
 const recoveryBySession = new Set<string>()
-const recoveryByUser = new Map<string, number>()
+const recoveryByAddress = new Set<string>()
 
 /**
  * A code at sign-in: the authenticator's, or one recovery code (spent). Which way, for the audit; null = wrong. A
- * recovery code's slow hash runs off the event loop, a few at a time (recovery-hash.ts findRecoveryAsync), at most one
- * per sign-in and RECOVERY_PER_PERSON per person at once (more: 429 for that person only).
+ * recovery code's slow hash runs off the event loop, a few at a time (recovery-hash.ts findRecoveryAsync), one per
+ * sign-in and per person and address at once; another at once is refused with 429 marked `counted` (routes/auth.ts
+ * keeps it on the limits: no free retries). `known`: the request comes from a network the person passed the code step
+ * on (its check goes first).
  * `sessionId`: the sign-in the code is for. The code is spent and that sign-in marked verified in ONE transaction, and
  * only while the sign-in still exists: one ended meanwhile (during the slow hash) gets 'gone', and its code (or TOTP
  * step) is not used up.
  */
-export async function checkCode(ctx: AppContext, userId: string, code: string, now: number, sessionId?: string): Promise<'totp' | 'recovery' | 'gone' | null> {
+export async function checkCode(ctx: AppContext, userId: string, code: string, now: number, o: { sessionId?: string; ip?: string | null; known?: boolean } = {}): Promise<'totp' | 'recovery' | 'gone' | null> {
+  const sessionId = o.sessionId
   const r = rowOf(ctx.db, userId)
   if (!r?.enabled_at) return null
   const c = code.trim()
@@ -359,19 +362,19 @@ export async function checkCode(ctx: AppContext, userId: string, code: string, n
   // a recovery code has 10 characters of RECOVERY_ALPHABET: anything else is no code (and costs no scrypt)
   const n = normalRecoveryCode(c)
   if (n.length !== 10 || [...n].some((ch) => !RECOVERY_ALPHABET.includes(ch))) return null
-  const busy = () => fail('rate_limited', undefined, { retryAfter: 2 })
-  if ((sessionId && recoveryBySession.has(sessionId)) || (recoveryByUser.get(userId) ?? 0) >= RECOVERY_PER_PERSON) busy()
+  const busy = (): never => { throw Object.assign(new HttpError('rate_limited', undefined, { retryAfter: 2 }), { counted: true }) }
+  const address = `${userId}|${o.ip ? limitIp(o.ip) : 'unknown'}`
+  if ((sessionId && recoveryBySession.has(sessionId)) || recoveryByAddress.has(address)) busy()
   if (sessionId) recoveryBySession.add(sessionId)
-  recoveryByUser.set(userId, (recoveryByUser.get(userId) ?? 0) + 1)
+  recoveryByAddress.add(address)
   let hit: string | null
   try {
     const digest = recoveryDigest(c)
     const rows = ctx.db.query('SELECT code_hash FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').all(userId) as { code_hash: string }[]
-    hit = await findRecoveryAsync(rows.map((x) => x.code_hash), digest, busy)
+    hit = await findRecoveryAsync(rows.map((x) => x.code_hash), digest, { known: !!o.known, full: busy })
   } finally {
     if (sessionId) recoveryBySession.delete(sessionId)
-    const left = (recoveryByUser.get(userId) ?? 1) - 1
-    if (left > 0) recoveryByUser.set(userId, left); else recoveryByUser.delete(userId)
+    recoveryByAddress.delete(address)
   }
   if (hit === null) return null
   return finish('recovery', () => ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(at, userId, hit).changes === 1)

@@ -48,20 +48,24 @@ export function findRecovery(stored: readonly string[], digest: string): string 
 // ---------------- the check at sign-in: off the event loop, a few at a time ----------------
 /** recovery-code checks hashing at once; more wait (each is ~16 MiB and tens of ms of scrypt) */
 const CHECK_SLOTS = 2
-/** waiting checks past which a new one is refused at once (429): wrong codes cannot queue up without end */
-const CHECK_QUEUE = 32
+/** waiting checks past which a new one is refused (429): only a memory bound. auth/mfa.ts lets each person have one
+ * check in flight per address, so one address never holds more than one place here */
+const CHECK_QUEUE = 512
 let checking = 0
-const queued: (() => void)[] = []
+/** a check from a network the person passed the code step on goes before any other (fourth review of #1040: a flood of
+ * guesses from unknown networks never delays the real person on their own network) */
+const queuedKnown: (() => void)[] = []
+const queuedOther: (() => void)[] = []
 const slowAsync = (digest: string, salt: Buffer): Promise<string> =>
   new Promise((resolve, reject) => crypto.scrypt(digest, salt, 32, PARAMS, (err, key) => (err ? reject(err) : resolve(key.toString('base64url')))))
 
 /** findRecovery for a sign-in (round 2 of the re-audit 2026-12-03): the scrypt runs in the thread pool, never on the
- * event loop, at most CHECK_SLOTS at once; `full` is thrown when CHECK_QUEUE are already waiting. */
-export async function findRecoveryAsync(stored: readonly string[], digest: string, full: () => never): Promise<string | null> {
+ * event loop, at most CHECK_SLOTS at once; `known` checks are served first; `full` is thrown past CHECK_QUEUE waiting. */
+export async function findRecoveryAsync(stored: readonly string[], digest: string, o: { known: boolean; full: () => never }): Promise<string | null> {
   if (checking < CHECK_SLOTS) checking++
   else {
-    if (queued.length >= CHECK_QUEUE) full()
-    await new Promise<void>((r) => queued.push(r))
+    if (queuedKnown.length + queuedOther.length >= CHECK_QUEUE) o.full()
+    await new Promise<void>((r) => (o.known ? queuedKnown : queuedOther).push(r))
   }
   try {
     const bySalt = new Map<string, string>()
@@ -76,7 +80,7 @@ export async function findRecoveryAsync(stored: readonly string[], digest: strin
     }
     return hit
   } finally {
-    const next = queued.shift()
+    const next = queuedKnown.shift() ?? queuedOther.shift()
     if (next) next()
     else checking--
   }
