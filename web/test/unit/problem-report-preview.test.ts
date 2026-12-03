@@ -23,8 +23,10 @@ test('anything else stays as written', () => {
 test('"Sent with it": the product and server version, the app kind (with its own version for an app) and the OS', () => {
   const ko = (k: Parameters<typeof translate>[1]) => translate('ko', k)
   const en = (k: Parameters<typeof translate>[1]) => translate('en', k)
-  expect(sentWithLine({ kind: 'web', version: null, os: 'macos' }, '0.34.1', en)).toBe(`${PRODUCT.displayName} 0.34.1 · web · macOS`)
-  expect(sentWithLine({ kind: 'desktop', version: '0.33.0', os: 'windows' }, '0.34.1', ko)).toBe(`${PRODUCT.displayName} 0.34.1 · 데스크톱 앱 0.33.0 · Windows`)
-  expect(sentWithLine({ kind: 'phone', version: '1.0.9', os: 'other' }, '0.34.1', en)).toBe(`${PRODUCT.displayName} 0.34.1 · phone app 1.0.9`)
-  expect(translate('ko', 'problemReport.sentWith', { line: 'X' })).toBe('X, 앱 언어와 화면 종류도 함께 보내요.')
+  expect(sentWithLine({ kind: 'web', version: null, os: 'macos' }, '0.34.1', 'hosted', en)).toBe(`${PRODUCT.displayName} 0.34.1 · hosted · web · macOS`)
+  expect(sentWithLine({ kind: 'desktop', version: '0.33.0', os: 'windows' }, '0.34.1', 'self', ko)).toBe(`${PRODUCT.displayName} 0.34.1 · 팀이 직접 설치 · 데스크톱 앱 0.33.0 · Windows`)
+  expect(sentWithLine({ kind: 'phone', version: '1.0.9', os: 'other' }, '0.34.1', undefined, en)).toBe(`${PRODUCT.displayName} 0.34.1 · phone app 1.0.9`)
+  // a version the server would send as 0.0.0 (its VERSION_RE) is not shown as if it went
+  expect(sentWithLine({ kind: 'web', version: null, os: 'linux' }, '', 'hosted', en)).toBe(`${PRODUCT.displayName} version unknown · hosted · web · Linux`)
+  expect(translate('ko', 'problemReport.sentWith', { line: 'X' })).toBe('함께 보내요: X, 앱 언어, 화면 종류')
 })

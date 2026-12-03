@@ -17,13 +17,14 @@ const meOf = (role: string) => ({
   session: { id: '01900000-0000-7000-8000-00000000000a', client: 'web', expiresAt: '2026-12-04T00:00:00.000Z' }, server: { version: '0', dev: true },
 })
 let access: Record<string, unknown> = { usable: true, action: 'ask_owner', requested: false }
+let allowed = true
 const realFetch = globalThis.fetch
 beforeAll(() => {
   installDom()
   useLocaleStore.setState({ locale: 'en' })
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input).split('?')[0]}`
-    if (key === 'GET /api/me/credentials') return json(200, { allowed: true, allowedKinds: ['anthropic-oauth', 'chatgpt'], items: [], anthropicGateway: null })
+    if (key === 'GET /api/me/credentials') return json(200, { allowed, allowedKinds: ['anthropic-oauth', 'chatgpt'], items: [], anthropicGateway: null })
     if (key === 'GET /api/me/ai-access') return json(200, access)
     return json(404, { error: { code: 'not_found', message: key } })
   }) as unknown as typeof fetch
@@ -53,6 +54,14 @@ describe('Settings › AI providers', () => {
       expect(m.find('my-provider-claude')).not.toBeNull()
       expect(m.find('my-provider-codex')).not.toBeNull()
     } finally { await m.unmount() }
+  })
+
+  test('the team lets nobody add their own: the team line has no "yet"', async () => {
+    allowed = false
+    const m = await draw('member')
+    try {
+      await m.until(() => m.get('my-providers-none').textContent === en('providers.teamUsed'), 'the team line')
+    } finally { await m.unmount(); allowed = true }
   })
 
   test('no team account answers me: only "No account yet."; a guest never hears of the team\'s', async () => {

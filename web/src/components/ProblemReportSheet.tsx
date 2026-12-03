@@ -33,7 +33,7 @@ export default function ProblemReportSheet({ answer, onClose }: { answer?: Repor
   const conv = answer?.conversation ?? null
   // what goes with the words, shown as it is sent (QA 12-02 #79)
   const client = problemReportClient()
-  const sentWith = t(answer ? 'problemReport.sentWithAnswer' : 'problemReport.sentWith', { line: sentWithLine(client, me?.server.version ?? '', t) })
+  const sentWith = t(answer ? 'problemReport.sentWithAnswer' : 'problemReport.sentWith', { line: sentWithLine(client, me?.server.version ?? '', me?.server.problemReports, t) })
   const send = async () => {
     setBusy(true)
     setError(null)
