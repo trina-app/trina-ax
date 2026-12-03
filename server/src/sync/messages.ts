@@ -1,5 +1,6 @@
-// The folder sync's line in Admin › System › Diagnostics (system/ops.ts): shown when the server has no usable git
-// (sync off) or a git below 2.43 (sync on; its version is stated).
+// The folder sync's words for people: the line in Admin › System › Diagnostics (system/ops.ts), shown when the server
+// has no usable git (sync off) or a git below 2.43 (sync on; its version is stated), and the step line of a text
+// conflict no one combined in 24 h (pending.ts).
 type T = Record<'ko' | 'en' | 'id' | 'ja' | 'es' | 'zh', string>
 
 export const SYNC_TEXT = {
@@ -28,4 +29,34 @@ export const SYNC_TEXT = {
     es: `La sincronización de proyectos está activada (git ${v}). Git 2.43 o posterior añade una protección más.`,
     zh: `项目同步已开启（git ${v}）。git 2.43 或更新版本会多一层保护。`,
   }),
+}
+
+export type SyncLocale = 'ko' | 'en' | 'id' | 'ja' | 'es' | 'zh'
+/** The step line in the six languages (the turn person's language, as the server's other step notices) */
+export const SYNC_LINE: Record<'kept' | 'back' | 'plain' | 'former', Record<SyncLocale, string>> = {
+  kept: {
+    en: "{person}'s changes to {file} are kept as {copy}.",
+    ko: '{person}님이 {file}에서 바꾼 내용은 {copy}에 따로 남겼어요.',
+    id: 'Perubahan {person} pada {file} disimpan sebagai {copy}.',
+    ja: '{person}さんによる{file}の変更は{copy}として残しました。',
+    es: 'Los cambios de {person} en {file} se guardan como {copy}.',
+    zh: '{person}对{file}的修改已另存为{copy}。',
+  },
+  back: {
+    en: "{person}'s version of {file} is back in the folder.",
+    ko: '{file}: {person}님이 바꾼 내용을 폴더에 다시 넣었어요.',
+    id: 'Versi {person} dari {file} dikembalikan ke folder.',
+    ja: '{file}は{person}さんの版をフォルダーに戻しました。',
+    es: 'La versión de {person} de {file} está de nuevo en la carpeta.',
+    zh: '{file}已按{person}的版本放回文件夹。',
+  },
+  plain: {
+    en: 'Changes from a computer are kept as a conflict copy.',
+    ko: '컴퓨터에서 바꾼 내용을 충돌 사본으로 남겼어요.',
+    id: 'Perubahan dari komputer disimpan sebagai salinan konflik.',
+    ja: 'コンピューターでの変更を競合コピーとして残しました。',
+    es: 'Los cambios de un equipo se guardan como copia en conflicto.',
+    zh: '来自电脑的修改已另存为冲突副本。',
+  },
+  former: { en: 'Former member', ko: '이전 멤버', id: 'Mantan anggota', ja: '以前のメンバー', es: 'Antiguo miembro', zh: '前成员' },
 }
