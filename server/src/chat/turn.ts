@@ -89,7 +89,7 @@ import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
 import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -7218,8 +7218,9 @@ export class TurnExec {
     const asked = status === 'done' && this.questionsLeft > 0
     const long = !asked && status !== 'stopped' && this.stopReason !== 'shutdown' && this.tells && performance.now() - this.startedAt >= this.rt.longAnswerMs
     // a question asked from Slack got its answer there: the chat is not left unseen (no dot, nothing in the count for
-    // every Slack thread); a card it raised still shows its "?" (Chat.waiting) until it is answered in the app
-    if (this.spec.clientKind === 'slack') { try { this.rt.store.markSeen(this.spec.chatId) } catch (e) { this.rt.log.warn('marking a Slack chat seen failed', { err: e, turn: this.id }) } }
+    // every Slack thread); a card it raised still shows its "?" (Chat.waiting) until it is answered in the app, and stays
+    // news (Chat.askSeen false: the seen time does not move past it) until the person opens the chat in the app
+    if (this.spec.clientKind === 'slack' && !hasOpenQuestion(this.rt.db, this.spec.chatId, this.spec.userId)) { try { this.rt.store.markSeen(this.spec.chatId) } catch (e) { this.rt.log.warn('marking a Slack chat seen failed', { err: e, turn: this.id }) } }
     // a push for the person who asked (notifications/chat-answers.ts), before the chat's update: a window that has the
     // chat on screen then marks the answer seen after the notice, and nothing is pushed. Not an answer they stopped or
     // a server stop cut off, a scheduled run or a question from Slack (this.tells), or a turn the server started by

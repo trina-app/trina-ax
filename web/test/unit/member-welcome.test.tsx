@@ -6,7 +6,9 @@
 // out. Also the join pages' title (Auth.tsx joinTitle) and the room's one-time ✦ line (components/rooms/RoomAskHint.tsx).
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import WelcomePage from '../../src/pages/Welcome'
 import type { MemberWelcome, WelcomeProgress } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import Home from '../../src/pages/Home'
@@ -593,6 +595,22 @@ describe('when the card goes', () => {
     const gst = await mount(<MemoryRouter><MySetupShowAgain /></MemoryRouter>)
     try { expect(gst.find('profile-my-setup')).toBeNull() } finally { await gst.unmount() }
   }, 20_000)
+
+  test('/welcome for a member: a direct visit brings the card back; one of the app\'s own redirects only goes Home', async () => {
+    signIn()
+    const m = await mount(<MemoryRouter initialEntries={['/welcome']}><Routes><Route path="/welcome" element={<WelcomePage />} /><Route path="*" element={<Where />} /></Routes></MemoryRouter>)
+    try {
+      await m.until(() => m.find('where'), 'Home')
+      expect(called('PATCH /api/me/welcome').map((c) => c.body)).toEqual([{ again: true }])
+    } finally { await m.unmount() }
+    calls = []
+    function GoWelcome() { const n = useNavigate(); useEffect(() => { n('/welcome', { replace: true }) }, [n]); return null }
+    const r = await mount(<MemoryRouter initialEntries={['/open-app']}><Routes><Route path="/open-app" element={<GoWelcome />} /><Route path="/welcome" element={<WelcomePage />} /><Route path="*" element={<Where />} /></Routes></MemoryRouter>)
+    try {
+      await r.until(() => r.find('where'), 'Home')
+      expect(called('PATCH /api/me/welcome')).toEqual([])
+    } finally { await r.unmount() }
+  })
 
   test('an admin\'s "Sort the team\'s files" is on Admin › Home, only while the server says so', async () => {
     signIn()

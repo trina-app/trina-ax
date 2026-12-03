@@ -66,14 +66,22 @@ export default function Welcome() {
   return <WelcomeSteps />
 }
 
-/** /welcome for anyone but the owner: their My setup card back on Home (store/memberWelcome.ts again), then Home. */
+/** The address was opened by the person (typed, a bookmark, a link from outside: the page's first entry), not reached
+ * by one of the app's own redirects or links (OpenApp, a resume link, a skill share's way to the setup): only then is
+ * /welcome read as "show me the welcome again", which restarts the card's days and brings back one they hid. */
+export const directVisit = (key: string) => key === 'default'
+
+/** /welcome for anyone but the owner: on a direct visit their My setup card back on Home (store/memberWelcome.ts
+ * again), then Home; reached from inside the app, just Home. */
 function WelcomeAgain() {
   const navigate = useNavigate()
+  const { key } = useLocation()
   useEffect(() => {
     let live = true
+    if (!directVisit(key)) { navigate('/', { replace: true }); return }
     void useMemberWelcome.getState().again().finally(() => { if (live) navigate('/', { replace: true }) })
     return () => { live = false }
-  }, [navigate])
+  }, [navigate, key])
   return null
 }
 
@@ -243,10 +251,11 @@ function WelcomeSteps() {
       // gone elsewhere meanwhile: nothing to open
       if (where.current.pathname !== '/welcome') return
       // nothing left here (finished, or what is left waits for a computer): Home, whatever step the address names (a
-      // reload of the end screen after finishing goes Home, as a computer does), where the owner's own welcome card opens
-      // again rather than nothing being said (QA 12-02 #75)
+      // reload of the end screen after finishing goes Home, as a computer does). An owner who finished the setup and
+      // opened /welcome themselves gets their own welcome card again rather than nothing being said (QA 12-02 #75);
+      // never on a redirect or while steps wait for a computer
       if (!s) {
-        void useMemberWelcome.getState().again()
+        if (p.finishedAt && directVisit(where.current.key)) void useMemberWelcome.getState().again()
         return void navigate('/', { replace: true })
       }
       if (named && !here) return setStep(named)

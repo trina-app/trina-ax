@@ -974,7 +974,7 @@ export function MyCredentials() {
           <h2 id="my-providers-title" className="mb-1 text-title-sm font-semibold max-md:sr-only">{t('settings.providers')}</h2>
           <p className="mb-3 text-sm text-muted">{t(guest ? 'settings.credentials.descGuest' : 'settings.credentials.desc')}</p>
           {!d.items.length && (
-            <p className="mb-4 text-sm text-faint" data-testid="my-providers-none">{t(!guest && ai.answered && ai.usable ? 'providers.noOwnTeamUsed' : 'providers.noAccounts')}</p>
+            <p className="mb-4 text-sm text-faint" data-testid="my-providers-none">{t(!guest && ai.answered && ai.usable ? (d.allowed ? 'providers.noOwnTeamUsed' : 'providers.teamUsed') : 'providers.noAccounts')}</p>
           )}
           <div className="space-y-5" data-testid="my-providers">
             {(['claude', 'codex'] as const).map((fam) => {
