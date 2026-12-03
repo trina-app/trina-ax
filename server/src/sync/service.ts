@@ -401,6 +401,8 @@ export class SyncService {
       const mine = [...sent.map((f) => f.path), ...meta.deletes, ...media.map((m) => m.path)]
       return { head: main, applied: [], conflicts: [], keptBoth: [], needsCombine: { head: main, paths: mine.filter((p) => onTeam.has(p)) } }
     }
+    // nothing to send: no point is made
+    if (!sent.length && !meta.deletes.length && !media.length) return { head: main, applied: [], conflicts: [], keptBoth: [] }
     // 2. the computer's commit on main: the folder as it will be (the state with the send in it), the repo's filters
     const next = new Map<string, { size: number; kind: MediaKind | null; oid: string | null; exec: boolean | null; sha256: string }>()
     for (const [p, f] of team.state.files) next.set(p, { size: f.size, kind: f.kind, oid: f.oid, exec: null, sha256: f.sha256 })

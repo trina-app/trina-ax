@@ -81,7 +81,7 @@ export const SyncChangesQuery = z.object({
 /** One file of a send's zip, or of the media list. */
 export const SyncMediaUpload = z.strictObject({
   path: RelPath,
-  /** an upload session (POST /api/uploads/sessions, target path = the synced folder plus `path`, onExists replace)
+  /** an upload session (POST /api/upload-sessions, target path = the synced folder plus `path`, onExists replace)
    * with every chunk sent and not completed: the send places it */
   uploadId: Uuid7,
   /** sha256 of the team file the computer last had (null: a new file) */
