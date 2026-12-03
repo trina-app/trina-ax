@@ -735,8 +735,22 @@ export class TerminalHost {
     tab.proc?.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
     // "started" only when the shell read the line (it shows it back); else say what is known (client review D2)
-    const all = tab.tail.text()
-    const seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
+    let all = tab.tail.text()
+    let seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
+    // a shell that starts slowly (Windows PowerShell's first start after the app opens takes 10 s and more): the line
+    // waits in the terminal until the shell reads it, so wait for it to show, then for its first output
+    if (!seen) {
+      const until = Date.now() + ECHO_WAIT_MS
+      while (!seen && tab.exited === null && tab.proc && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 250))
+        all = tab.tail.text()
+        seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
+      }
+      if (seen) {
+        await settle(tab, 800, 5000)
+        all = tab.tail.text()
+      }
+    }
     const where = `new tab ${tab.id} (in ${shortFolder(folder, homedir())})`
     const by = rule ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`) : ''
     const lead = seen
@@ -903,6 +917,9 @@ export function aiTabEnv(env: Record<string, string>, o: { noClick?: boolean; pl
   out.GIT_CONFIG_COUNT = String(n)
   return out
 }
+
+/** how much longer a run waits for a slow shell to show the typed line (the server waits 4 minutes for the call) */
+export const ECHO_WAIT_MS = 20_000
 
 /** how long a run waits for the person's answer (the server waits 4 minutes for the call) */
 const ASK_WAIT_MS = 3 * 60_000
