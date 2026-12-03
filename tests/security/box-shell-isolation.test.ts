@@ -135,9 +135,21 @@ describe('the account a box_shell command runs as', () => {
     for (const p of closed) for (const need of ['@BASE@/team', '@BASE@/devenv', '/opt/trina']) expect(isUnder(need, p)).toBe(false)
     // the server's environment (and its secrets) never comes into a run unit
     for (const k of ['Environment', 'EnvironmentFile', 'PassEnvironment', 'LoadCredential', 'SetCredential']) expect(t.has(k)).toBe(false)
-    // install-srt.sh renders the same placeholders (an unrendered @ID@ would leave the server's file open)
+    // install-srt.sh renders every placeholder in both of its modes (an unrendered @ID@ would leave the server's file
+    // open): the run account (docs/decisions/20261202-devenv-run-account.md) or, when the switch does not happen, the
+    // server account; never the engine account or root (install-srt.sh refuses those for the run account)
     const sh = read('scripts/dev-env/srt/install-srt.sh')
-    expect(sh).toContain('sed -e "s#@ID@#$ID#g" -e "s#@SRV@#$SRV_USER#g" -e "s#@BASE@#$BASE#g" "$HERE/devenv-run.service.in"')
+    const tpl = read('scripts/dev-env/srt/devenv-run.service.in')
+    const render = sh.slice(sh.indexOf('render_template() {'), sh.indexOf('switch_back() {'))
+    const [runMode, serverMode] = render.split('else')
+    for (const ph of new Set(tpl.match(/@[A-Z_]+@/g) ?? [])) {
+      expect(runMode).toContain(`s#${ph}#`)
+      expect(serverMode).toMatch(new RegExp(`s# ?${ph}`))
+    }
+    expect(runMode).toContain('-e "s#@RUN@#$RUN_USER#g"')
+    expect(serverMode).toContain('-e "s#@RUN@#$SRV_USER#g"')
+    expect(sh).toContain('[ "$RUN_USER" != "$SRV_USER" ] && [ "$RUN_USER" != "${AGT_USER:-}" ]')
+    expect(sh).toMatch(/RUN_USER[^\n]*root|root[^\n]*RUN_USER|uid[^\n]*-ge 100/)
   })
 
   test('Linux: the engine\'s folder (its Codex login, its home) belongs to the engine account alone', () => {

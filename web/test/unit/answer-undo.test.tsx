@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import type { Step } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
+import { useUi } from '../../src/store/ui'
 import Steps from '../../src/components/chat/Steps'
 import { AnswerUndo, AnswerUndoContext, undoableSteps, useStepUndos } from '../../src/components/chat/stepUndo'
 import { installDom, mount, removeDom } from './dom-host'
@@ -27,11 +28,14 @@ beforeAll(() => {
     calls.push(`${init?.method ?? 'GET'} ${url.pathname}`)
     const json = (b: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } })
     if (url.pathname === '/api/memories' && (init?.method ?? 'GET') === 'GET') return json({ items: [{ id: '01900000-0000-7000-8000-000000000001', text: 'short answers', sourceChatId: null, createdAt: '2026-12-02T01:00:00.000Z' }], nextCursor: null })
+    // tg*: purged from the trash (404); tb*: already put back (409 already_restored)
+    if (url.pathname.startsWith('/api/files/trash/tg')) return json({ error: { code: 'not_found', message: 'Not found.' } }, 404)
+    if (url.pathname.startsWith('/api/files/trash/tb')) return json({ error: { code: 'conflict', message: 'It is already back in its place.', params: { reason: 'already_restored' } } }, 409)
     if (url.pathname.endsWith('/restore')) return json({ entry: { name: 'a-v2.txt', path: 'users/u/Documents/a-v2.txt', type: 'file', size: 10, mtime: '2026-12-02T01:00:00.000Z', mime: 'text/plain', access: 'write' } })
     return json(null, 204)
   }) as unknown as typeof fetch
 })
-afterEach(() => { calls.length = 0; useStepUndos.setState({ s: {} }) })
+afterEach(() => { calls.length = 0; useStepUndos.setState({ s: {} }); useUi.setState({ toasts: [] }) })
 afterAll(() => { globalThis.fetch = realFetch; removeDom(); useLocaleStore.setState({ locale }) })
 
 /** the answer's steps (folded list, opened) and its Undo, as AssistantMessage puts them */
@@ -101,6 +105,28 @@ describe('the answer\'s Undo', () => {
       await m.click('answer-undo')
       await m.until(() => m.find('answer-undone'), 'the answer says Undone')
       expect(calls).toEqual(['POST /api/files/trash/t2/restore', 'POST /api/chats/c1/messages/m1/undone'])
+    } finally { await m.unmount() }
+  })
+
+  test('nothing came back (the trash was emptied): no "Undone", the Undo stays, a notice says why (gap QA 2026-12-02)', async () => {
+    const m = await mount(<Answer steps={[save, step({ id: 'g', tool: 'delete_files', label: 'Move to trash · x', trashed: { ids: ['tg1', 'tg2'] } })]} />)
+    try {
+      await m.click('answer-undo')
+      await m.until(() => useUi.getState().toasts.length > 0, 'a notice')
+      expect(useUi.getState().toasts.map((x) => [x.level, x.text])).toEqual([['error', translate('en', 'steps.trashUndoGone')]])
+      expect(m.find('answer-undone')).toBeNull()
+      expect(m.find('answer-undo')).not.toBeNull()
+      // not recorded as undone
+      expect(calls.some((c) => c.endsWith('/undone'))).toBe(false)
+    } finally { await m.unmount() }
+  })
+
+  test('some came back, some already back, some gone: "Undone", and the notice counts what came back', async () => {
+    const m = await mount(<Answer steps={[save, step({ id: 'p', tool: 'delete_files', label: 'Move to trash · y', trashed: { ids: ['t1', 'tb1', 'tg1'] } })]} />)
+    try {
+      await m.click('answer-undo')
+      await m.until(() => m.find('answer-undone'), 'the answer says Undone')
+      expect(useUi.getState().toasts.map((x) => [x.level, x.text])).toEqual([['warn', translate('en', 'steps.trashUndoSome', { n: 2, total: 3 })]])
     } finally { await m.unmount() }
   })
 

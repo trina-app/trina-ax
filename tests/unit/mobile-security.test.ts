@@ -114,7 +114,7 @@ test('the phone has no "create a team" link (App Review 3.1.1, Google Play payme
   expect(app).toMatch(/onChangeTeam=\{\(\) => setAdding\(true\)\}/)
 })
 
-test('links open the app only through screen ④ (phase 2): the hosted domain\'s links, the scheme, nothing loads before the yes', () => {
+test('links open the app only through screen ④ (phase 2), a page link only on the team the phone is in: the hosted domain\'s links, the scheme, nothing loads before the yes', () => {
   const fs = require('node:fs') as typeof import('node:fs'), path = require('node:path') as typeof import('node:path')
   const root = path.join(import.meta.dir, '../../mobile')
   // the Trina edition declares its team domain's invite and team links; the neutral app declares none
@@ -124,15 +124,23 @@ test('links open the app only through screen ④ (phase 2): the hosted domain\'s
     const c = appConfig({ config: {}, projectRoot: root })
     expect(c.scheme).toBe('trina-ax')
     expect(c.ios?.associatedDomains).toEqual(['applinks:*.trina.app'])
-    expect(c.android?.intentFilters).toEqual([{ action: 'VIEW', autoVerify: true, category: ['BROWSABLE', 'DEFAULT'], data: [{ scheme: 'https', host: '*.trina.app', pathPrefix: '/invite/' }, { scheme: 'https', host: '*.trina.app', path: '/join' }] }])
+    expect(c.android?.intentFilters).toEqual([{ action: 'VIEW', autoVerify: true, category: ['BROWSABLE', 'DEFAULT'], data: [
+      { scheme: 'https', host: '*.trina.app', pathPrefix: '/invite/' }, { scheme: 'https', host: '*.trina.app', path: '/join' },
+      // a link to one of the team's pages (shared/src/team-link.ts APP_PAGE_LINKS, #982): opens in the team the phone is in
+      ...['/c/', '/rooms/', '/f/', '/projects/'].map((pathPrefix) => ({ scheme: 'https', host: '*.trina.app', pathPrefix })),
+      ...['/files', '/files/view'].map((path) => ({ scheme: 'https', host: '*.trina.app', path })),
+    ] }])
     expect(c.extra?.teamAxService).toEqual({ teamDomain: 'trina.app', repository: 'https://github.com/trina-app/trina-ax' })
   } finally { delete process.env.MYCEL_MOBILE_EDITION }
   const neutral = appConfig({ config: {}, projectRoot: root })
   expect(neutral.ios?.associatedDomains).toBeUndefined()
   expect(neutral.android?.intentFilters).toBeUndefined()
-  // every link the OS hands over is read, then only offered to ④; LinkAsk connects only with the gate's answer
+  // every link the OS hands over is read, then only offered to ④; LinkAsk connects only with the gate's answer. A link
+  // to a page (#982) opens without ④ only on the team the phone is in; another team's page goes to the browser, and with
+  // no team yet it is offered to ④ like any other link (nothing connects or loads before the yes)
   const app = fs.readFileSync(path.join(root, 'App.tsx'), 'utf8') as string
-  expect(app).toMatch(/const p = readAppLink\(url, LINKS\)\n\s*if \(!p\) return\n\s*if \(!p\.ok\) \{ Alert\.alert\(product\.name, words\.current\.linkBad\); return \}\n\s*setLink\(gate\.current\.put\(p\)\)/)
+  expect(app).toMatch(/const p = readAppLink\(url, LINKS\)\n(\s*\/\/.*\n)*\s*if \(!p\) \{ if \(\/\^https:\\\/\\\/\/i\.test\(url\)\) inBrowser\(url\); return \}\n\s*if \(!p\.ok\) \{ Alert\.alert\(product\.name, words\.current\.linkBad\); return \}\n\s*if \(isPageEntry\(p\.entryPath\)\) \{\n\s*if \(teamNow\.current === undefined\) \{ pagePending\.current = p; return \}\n\s*pageLink\(p\)\n\s*return\n\s*\}\n(\s*\/\/.*\n)*\s*pagePending\.current = null\n\s*setLink\(gate\.current\.put\(p\)\)/)
+  expect(app).toMatch(/const pageLink = \(p: TeamInputOk\) => \{\n\s*if \(teamNow\.current === p\.origin\) \{ setOpened\([^\n]*\); return \}\n\s*if \(teamNow\.current\) \{ inBrowser\(p\.origin \+ p\.entryPath\); return \}\n\s*setLink\(gate\.current\.put\(p\)\)\n\s*\}/)
   // ④ reports itself on screen (the yes counts only a while after), keeps its state per link, and asks again for a rename
   expect(app).toContain('gate.shown(offer.id, Date.now())')
   expect(app).toContain('<LinkAsk key={link.id}')

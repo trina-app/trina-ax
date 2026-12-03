@@ -4,9 +4,10 @@ import path from 'node:path'
 import type { ConfigContext, ExpoConfig } from 'expo/config'
 import { labelSetup, mobileProduct, mobileService } from './src/product.ts'
 import { IOS_USAGE } from './src/strings.ts'
+import { APP_PAGE_LINKS } from './src/team-link.ts'
 
 /** Store version (CFBundleShortVersionString / versionName). The build number must grow with every upload. */
-const VERSION = '1.0.16'
+const VERSION = '1.0.17'
 
 /** `MYCEL_MOBILE_EDITION=<name>` reads editions/<name>/branding/mobile.json (only the fields src/product.ts accepts) and
  * the fixed asset names in editions/<name>/branding/mobile/. Without it the neutral Team AX defaults apply. */
@@ -84,8 +85,9 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
       permissions: ['android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'],
       blockedPermissions: ['android.permission.SYSTEM_ALERT_WINDOW'],
       // app links: verified against https://<team domain>/.well-known/assetlinks.json (a wildcard host is checked at its
-      // root); until then Android offers the app in its chooser
-      ...(linkHost ? { intentFilters: [{ action: 'VIEW', autoVerify: true, category: ['BROWSABLE', 'DEFAULT'], data: [{ scheme: 'https', host: linkHost, pathPrefix: '/invite/' }, { scheme: 'https', host: linkHost, path: '/join' }] }] } : {}),
+      // root); until then Android offers the app in its chooser. Besides an invite and the team link, the team's pages
+      // people send each other open in the app (src/team-link.ts APP_PAGE_LINKS, the same list as the iOS file)
+      ...(linkHost ? { intentFilters: [{ action: 'VIEW', autoVerify: true, category: ['BROWSABLE', 'DEFAULT'], data: [{ scheme: 'https', host: linkHost, pathPrefix: '/invite/' }, { scheme: 'https', host: linkHost, path: '/join' }, ...APP_PAGE_LINKS.map((l) => ({ scheme: 'https', host: linkHost, ...('prefix' in l ? { pathPrefix: l.prefix } : { path: l.path }) }))] }] } : {}),
     },
     locales: { en: { ios: { CFBundleDisplayName: product.name, ...IOS_USAGE.en } }, ko: { ios: { CFBundleDisplayName: product.name, ...IOS_USAGE.ko } }, 'zh-Hans': { ios: { CFBundleDisplayName: product.name, ...IOS_USAGE.zh } }, id: { ios: { CFBundleDisplayName: product.name, ...IOS_USAGE.id } }, ja: { ios: { CFBundleDisplayName: product.name, ...IOS_USAGE.ja } }, es: { ios: { CFBundleDisplayName: product.name, ...IOS_USAGE.es } } },
     plugins: [

@@ -54,7 +54,7 @@ describe('install', () => {
     expect(calls).toContainEqual(['codex', 'mcp', 'add', 'trina-chrome', '--', d.paths.program, 'mcp'])
     const cfg = JSON.parse(fs.readFileSync(path.join(desk, 'claude_desktop_config.json'), 'utf8'))
     expect(cfg).toEqual({ mcpServers: { other: { command: 'x', env: { API_KEY: 'k' } }, 'trina-chrome': { command: d.paths.program, args: ['mcp'] } }, theme: 'dark' })
-    expect(fs.statSync(path.join(desk, 'claude_desktop_config.json.bak')).mode & 0o777).toBe(0o600)
+    expect(fs.statSync(path.join(desk, 'claude_desktop_config.json.trina-chrome.bak')).mode & 0o777).toBe(0o600)
     expect(lines.some((l) => l.startsWith('✓ Added to Claude Code'))).toBe(true)
     expect(fs.existsSync(d.paths.devFlag)).toBe(false)
   })
@@ -72,9 +72,9 @@ describe('install', () => {
     const desk = path.join(home, 'Library', 'Application Support', 'Claude')
     fs.mkdirSync(desk, { recursive: true })
     fs.writeFileSync(path.join(desk, 'claude_desktop_config.json'), '{ not json')
-    expect(addToClaudeDesktop(home, '/p')).toBe('unreadable')
+    expect(addToClaudeDesktop(home, '/p', 'darwin')).toBe('unreadable')
     expect(fs.readFileSync(path.join(desk, 'claude_desktop_config.json'), 'utf8')).toBe('{ not json')
-    expect(addToClaudeDesktop(path.join(home, 'nobody'), '/p')).toBe('absent')
+    expect(addToClaudeDesktop(path.join(home, 'nobody'), '/p', 'darwin')).toBe('absent')
   })
   test('each step names the file it changed; CODEX_HOME and CLAUDE_CONFIG_DIR are the files named', async () => {
     const desk = path.join(home, 'Library', 'Application Support', 'Claude')
@@ -83,7 +83,7 @@ describe('install', () => {
     expect(await install(d, { profiles: 'none' })).toBe(true)
     expect(lines).toContain(`✓ Added to Codex (${path.join(home, '.codex', 'config.toml')})`)
     expect(lines).toContain(`✓ Added to Claude Code (${path.join(home, '.claude.json')})`)
-    expect(lines.some((l) => l.startsWith('✓ Added to the Claude desktop app (') && l.includes(path.join(desk, 'claude_desktop_config.json')))).toBe(true)
+    expect(lines.some((l) => l.startsWith('✓ Added to the Claude app (') && l.includes(path.join(desk, 'claude_desktop_config.json')))).toBe(true)
     expect(lines.some((l) => l.includes(path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_local.json')))).toBe(true)
     lines = []
     const other = path.join(home, 'other-codex')
@@ -132,7 +132,7 @@ describe('uninstall', () => {
     const d = deps()
     await install(d, { profiles: 'none' })
     // someone else's trina-chrome entry is not ours to remove
-    expect(removeFromClaudeDesktop(home, '/some/other/program')).toBe(false)
+    expect(removeFromClaudeDesktop(home, '/some/other/program', 'darwin')).toBe(false)
     calls = []
     uninstall(d)
     expect(fs.existsSync(path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_local.json'))).toBe(false)
@@ -145,21 +145,21 @@ describe('uninstall', () => {
 
 describe('the setup script', () => {
   test('pinned version, both checksums, one function called on the last line, no sudo', () => {
-    const s = installScript('0.10.0', { arm64: 'a'.repeat(64), x64: 'b'.repeat(64) })
+    const s = installScript('0.10.0', { 'darwin-arm64': 'a'.repeat(64), 'darwin-x64': 'b'.repeat(64), 'linux-x64': 'c'.repeat(64), 'linux-arm64': 'd'.repeat(64) })
     expect(s).toContain('base="https://trina.app/chrome/$version"')
     expect(s).toContain('version="0.10.0"')
-    expect(s).toContain(`sum_arm64="${'a'.repeat(64)}"`)
-    expect(s).toContain(`sum_x64="${'b'.repeat(64)}"`)
+    expect(s).toContain(`sum_darwin_arm64="${'a'.repeat(64)}"`)
+    expect(s).toContain(`sum_darwin_x64="${'b'.repeat(64)}"`)
     expect(s.trim().split('\n').at(-1)).toBe('trina_chrome_setup "$@"')
     expect(s).toContain('[ "$got" != "$want" ]')
     expect(s).not.toContain('sudo ')
   })
-  // the script itself stops on any system but macOS (it says so), so it runs only there
-  test.skipIf(process.platform !== 'darwin')('a program that does not match its checksum is not installed', () => {
+  // the script runs on a Mac and on Linux (it says so elsewhere)
+  test.skipIf(process.platform === 'win32')('a program that does not match its checksum is not installed', () => {
     const from = fs.mkdtempSync(path.join(os.tmpdir(), 'tci-from-'))
-    for (const a of ['arm64', 'x64']) fs.writeFileSync(path.join(from, `trina-chrome-darwin-${a}`), '#!/bin/sh\necho ran > "$HOME/ran"\n', { mode: 0o755 })
+    for (const a of ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64']) fs.writeFileSync(path.join(from, `trina-chrome-${a}`), '#!/bin/sh\necho ran > "$HOME/ran"\n', { mode: 0o755 })
     const script = path.join(from, 'install.sh')
-    fs.writeFileSync(script, installScript('0.10.0', { arm64: '0'.repeat(64), x64: '0'.repeat(64) }))
+    fs.writeFileSync(script, installScript('0.10.0', { 'darwin-arm64': '0'.repeat(64), 'darwin-x64': '0'.repeat(64), 'linux-x64': '0'.repeat(64), 'linux-arm64': '0'.repeat(64) }))
     const r = Bun.spawnSync(['/bin/sh', script], { env: { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TRINA_CHROME_FROM: from } })
     expect(r.exitCode).toBe(1)
     expect(r.stdout.toString()).toContain('did not match its checksum')

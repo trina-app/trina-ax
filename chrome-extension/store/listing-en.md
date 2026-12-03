@@ -19,13 +19,12 @@ Let the AI you already use work in your own Chrome: the pages you are signed in 
 Ask it to open a site, read a page, fill in a form, compare prices or collect a table. Nothing is sent to Trina. If
 your company uses Trina AX, you can also link a team (see "With a Trina AX team" below).
 
-How to start with Claude Code, Codex or Claude (Mac)
+How to start with Claude Code, Codex or Claude (Mac, Windows, Linux)
 1. Add the extension to Chrome and click its icon.
-2. Choose "Use with Claude Code or Codex". Copy the one command it shows and paste it in Terminal once. It installs a
-   small helper on your Mac (no Node, no admin password) and adds Trina AX to Claude Code, Codex and the Claude desktop
-   app, whichever you have. The command looks like this:
-   curl -fsSL https://trina.app/chrome/0.10.3/install.sh | sh
-3. Quit your AI app and open it again, then press "Done, check" in the extension.
+2. Press "Download the installer" and open the file you get: on a Mac the Trina AX Setup app, on Windows the setup
+   program, on Linux the package in your Software app. No terminal and no admin password on a Mac or Windows. It adds
+   Trina AX to Claude Code, Codex and the Claude app, whichever you have; the page that opens tells you when it is done.
+3. Quit your AI app completely and open it again.
 4. Ask your AI: "Open example.com in my Chrome and summarise it."
 5. Using several Chrome profiles (work, personal)? Press "Connect all profiles". Every profile that has the extension
    is connected at once, and the profiles that do not have it yet are opened on this page, one click each.

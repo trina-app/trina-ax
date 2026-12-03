@@ -326,6 +326,10 @@ pinned 0.0.81) on the server, and the engine and model token never enter the run
   [`shared/src/dev-env-domains.ts:6-13`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/shared/src/dev-env-domains.ts#L6-L13), plus team and person additions. Private, link-local, loopback and metadata
   ranges are always denied, also with a person's "Full internet" switch [`server/src/devenv/srt/config.ts:213-217`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/devenv/srt/config.ts#L213-L217),
   [`server/src/devenv/srt/config.ts:311-320`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/devenv/srt/config.ts#L311-L320).
+- Each run runs as its own system account `axrun`, not the server account: outside srt it still cannot read the
+  database, secrets, config, the Codex login or `team/.system`. Root gives it the team folder through POSIX ACLs and
+  never follows a link while doing so ([decision](decisions/20261202-devenv-run-account.md); attack suite
+  `tests/linux/srt-axrun.ts`).
 - Each run is a systemd unit with memory, CPU, task and runtime limits, `NoNewPrivileges` and an empty capability set
   [`scripts/dev-env/srt/devenv-run.service.in:23-45`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/scripts/dev-env/srt/devenv-run.service.in#L23-L45).
 

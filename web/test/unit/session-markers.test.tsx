@@ -463,6 +463,26 @@ describe('this window: /seen, notifications and toasts', () => {
     expect(went).toEqual([`/c/${c.id}`])
   })
 
+  test('several chats wait on a phone: one notice at a time, the newest chat\'s (they covered the page: gap QA 2026-12-02)', async () => {
+    narrow = true
+    const a = chat({ runState: 'running', title: '팀 점심 계획' })
+    const b = chat({ runState: 'running', title: '주간 보고 알림' })
+    useChats.setState({ chats: [a, b] })
+    dispatch(card(a))
+    dispatch(updated({ ...a, waiting: true }, 'card'))
+    await wait(80)
+    dispatch(card(b))
+    dispatch(updated({ ...b, waiting: true }, 'card'))
+    await wait(80)
+    const toasts = useUi.getState().toasts
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]).toMatchObject({ text: '주간 보고 알림', action: { label: '열기' } })
+    toasts[0]!.action!.run()
+    expect(went).toEqual([`/c/${b.id}`])
+    // the desktop app still tells each chat on its own
+    expect(notified.map((n) => n.title)).toEqual(['팀 점심 계획', '주간 보고 알림'])
+  })
+
   test('a confidential chat: neither its title nor the AI\'s question leaves the page (review 10)', async () => {
     narrow = true
     const c = chat({ runState: 'running', title: '인수 협상 조건', confidential: true })

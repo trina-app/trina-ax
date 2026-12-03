@@ -69,9 +69,27 @@ async function currentMemories(): Promise<Memory[]> {
   return out
 }
 
-/** Restore trash items; one already back (404: restored on the Files screen, or a second press) is done. */
-const restore = async (ids: readonly string[]) => {
-  for (const id of ids) await api.call(API.restoreTrash, { params: { id } }).catch((e: unknown) => { if (!(e instanceof ApiError && e.status === 404)) throw e })
+/** Restore trash items. One already back (409 already_restored: a second press, the Files screen, another window) is
+ * done; one that is gone (404: the trash was emptied, or it is out of reach now) is not, and is counted: an Undo that
+ * brought nothing back never says "Undone" (gap QA 2026-12-02). */
+const restore = async (ids: readonly string[]): Promise<number> => {
+  let gone = 0
+  for (const id of ids) {
+    await api.call(API.restoreTrash, { params: { id } }).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 409 && e.body.params?.reason === 'already_restored') return
+      if (e instanceof ApiError && e.status === 404) { gone++; return }
+      throw e
+    })
+  }
+  return gone
+}
+
+/** After a restore: true when something is back (the rest said in a notice), false when nothing could come back. */
+function restored(gone: number, total: number, t: TFunction): boolean {
+  if (!gone) return true
+  if (gone >= total) { toast({ level: 'error', text: t('steps.trashUndoGone') }); return false }
+  toast({ level: 'warn', text: t('steps.trashUndoSome', { n: total - gone, total }) })
+  return true
 }
 
 /** Take one step back. true: it is back (or there was nothing left to take back, said in a notice); false: it stays
@@ -104,8 +122,8 @@ async function undoOne(step: Step, t: TFunction, locale: Locale): Promise<boolea
         const left = await api.call(API.tree, { query: { path: folder, limit: 1 } }).then((r) => r.entries.length, () => 1)
         if (!left) await api.call(API.remove, { query: { path: folder } }).catch(() => undefined)
       } else if (skill.change === 'fixed') await api.call(API.restoreVersion, { body: { path: skill.path, versionId: skill.versionId! } })
-      else await restore(skill.trashIds ?? [])
-    } else if (kind === 'trash') await restore(step.trashed!.ids)
+      else if (!restored(await restore(skill.trashIds ?? []), skill.trashIds?.length ?? 0, t)) return false
+    } else if (kind === 'trash') { if (!restored(await restore(step.trashed!.ids), step.trashed!.ids.length, t)) return false }
     else return true
     return true
   } catch (e) {

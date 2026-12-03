@@ -367,9 +367,15 @@ export function readAppLink(raw: string, o: TeamInputOptions & { scheme: string;
   }
   if (o.universal && /^https:\/\//i.test(raw)) {
     const p = parseTeamInput(raw, o)
-    // only a hosted team's invite or team link opens the app this way (the domains the app declares); one that was cut
-    // off on the way says so instead of doing nothing
-    if (p.ok) return p.hosted && p.entryPath !== '/' ? p : null
+    // only a hosted team's invite or team link, or a link to one of its pages the app opens (APP_PAGE_LINKS: a chat, a
+    // room, a file), opens the app this way (the domains the app declares); one that was cut off on the way says so
+    // instead of doing nothing
+    if (p.ok) {
+      if (!p.hosted) return null
+      if (p.entryPath !== '/') return p
+      const page = appPagePath(raw)
+      return page ? { ...p, entryPath: page } : null
+    }
     if (p.error !== 'link') return null
     try {
       return hostedName(new URL(raw).hostname, o.teamDomain) ? p : null
@@ -379,6 +385,37 @@ export function readAppLink(raw: string, o: TeamInputOptions & { scheme: string;
   }
   return null
 }
+
+/**
+ * The team's pages a link from outside opens in the phone app, besides an invite and the team link: a chat (`/c/…`), a
+ * room or a message in it (`/rooms/…`), a file link (`/f/…`), a project (`/projects/…`), a folder or a file in Files
+ * (`/files?path=…`, `/files/view?path=…`): what people send each other (gap QA 2026-12-02: a room link opened Chrome's
+ * sign-in page on a phone signed in to the team). One list: the Android intent filters (mobile/app.config.ts) and
+ * the iOS applinks components (shared/src/app-links.ts) are made from it, so the app never claims a link it does not
+ * open. `prefix`: the path starts with it; `path`: the whole path.
+ */
+export const APP_PAGE_LINKS: readonly ({ prefix: string } | { path: string })[] = [
+  { prefix: '/c/' }, { prefix: '/rooms/' }, { prefix: '/f/' }, { prefix: '/projects/' }, { path: '/files' }, { path: '/files/view' },
+]
+
+/** The page an https link opens in the app (its path, query and fragment, on the link's team), or null: not one of
+ * APP_PAGE_LINKS. Letter case counts, as in the app's own routes and Android's filters. */
+export function appPagePath(raw: string): string | null {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return null
+  }
+  const p = u.pathname
+  // "https://<team>//other.example/…" reads as another site to a router: never a page
+  if (p.startsWith('//')) return null
+  const hit = APP_PAGE_LINKS.some((l) => ('prefix' in l ? p.startsWith(l.prefix) : p === l.path))
+  return hit ? p + u.search + u.hash : null
+}
+
+/** A link's first page is one of the team's own pages (appPagePath), not an invite, the team link or its start. */
+export const isPageEntry = (entryPath: string): boolean => entryPath !== '/' && !/^\/(invite\/|join(#|$)|app-signin|app-setup)/.test(entryPath)
 
 /** What screen ④ shows for a link: the host the app would connect to (punycode, with its port) and whether the hosted
  * service runs it. `id` tells one offer from the next (a screen keeps its state per offer). */
@@ -395,7 +432,10 @@ export class LinkGate {
   /** the offer the last yes confirmed: a connect that could not reach the team may go again with it (`retry`) */
   private confirmed: LinkOffer | null = null
   private next = 1
-  constructor(private minMs = 600) {}
+  private minMs: number
+  // a plain field, not a parameter property: mobile/app.config.ts imports this file, and Node loads it with type
+  // stripping only (expo config), which refuses parameter properties
+  constructor(minMs = 600) { this.minMs = minMs }
   /** a new link replaces the one waiting */
   put(link: TeamInputOk, _now?: number): LinkOffer {
     const offer = { id: this.next++, origin: link.origin, host: link.host, entryPath: link.entryPath, hosted: link.hosted, name: link.name }
