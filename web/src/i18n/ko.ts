@@ -4948,6 +4948,11 @@ export const ko = {
   "audit.act.team_link.revoke": "팀 초대 링크 끔",
   "audit.act.team_link.join": "팀 초대 링크로 가입",
   "audit.act.team_link.rate_limited": "팀 초대 링크 가입 시도 제한",
+  "audit.act.sync.link": "데스크톱 앱 동기화로 프로젝트 폴더 연결",
+  "audit.act.sync.send": "컴퓨터에서 동기화 폴더로 파일 올림",
+  "audit.act.sync.receive": "동기화 폴더의 파일을 컴퓨터로 받음",
+  "audit.act.sync.refused": "파일 규칙 때문에 폴더 동기화를 멈춤",
+  "audit.act.sync.recover": "다시 시작한 뒤 폴더 동기화를 마치거나 되돌림",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "시작 설정",
   "welcome.progress.label": "시작 설정 단계",

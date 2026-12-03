@@ -4948,6 +4948,11 @@ export const id: Record<MessageKey, string> = {
   "audit.act.team_link.revoke": "Mematikan tautan undangan tim",
   "audit.act.team_link.join": "Bergabung lewat tautan undangan tim",
   "audit.act.team_link.rate_limited": "Terlalu banyak percobaan bergabung lewat tautan undangan tim",
+  "audit.act.sync.link": "Menautkan folder proyek untuk sinkronisasi dari aplikasi desktop",
+  "audit.act.sync.send": "Mengirim file dari komputer ke folder yang disinkronkan",
+  "audit.act.sync.receive": "Menerima file folder yang disinkronkan di komputer",
+  "audit.act.sync.refused": "Sinkronisasi folder dihentikan oleh aturan file",
+  "audit.act.sync.recover": "Menyelesaikan atau membatalkan sinkronisasi folder setelah server dimulai ulang",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Persiapan awal",
   "welcome.progress.label": "Langkah persiapan awal",

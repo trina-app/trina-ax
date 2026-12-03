@@ -4950,6 +4950,11 @@ export const en: Record<MessageKey, string> = {
   "audit.act.team_link.revoke": "Turned off the team invite link",
   "audit.act.team_link.join": "Joined through the team invite link",
   "audit.act.team_link.rate_limited": "Too many joins through the team invite link",
+  "audit.act.sync.link": "Linked a project folder for sync from the desktop app",
+  "audit.act.sync.send": "Sent files from a computer to a synced folder",
+  "audit.act.sync.receive": "Got a synced folder's files on a computer",
+  "audit.act.sync.refused": "A folder sync was stopped by the file rules",
+  "audit.act.sync.recover": "Finished or rolled back a folder sync after a restart",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Getting started",
   "welcome.progress.label": "Getting started steps",

@@ -4904,6 +4904,11 @@ export const ja: Record<MessageKey, string> = {
   "audit.act.team_link.revoke": "チーム招待リンクを無効化",
   "audit.act.team_link.join": "チーム招待リンクで参加",
   "audit.act.team_link.rate_limited": "チーム招待リンクでの参加試行が多すぎます",
+  "audit.act.sync.link": "デスクトップアプリの同期でプロジェクトフォルダーを連携",
+  "audit.act.sync.send": "パソコンから同期フォルダーにファイルを送信",
+  "audit.act.sync.receive": "同期フォルダーのファイルをパソコンで受信",
+  "audit.act.sync.refused": "ファイルのルールによりフォルダー同期を停止",
+  "audit.act.sync.recover": "再起動後にフォルダー同期を完了または取り消し",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "はじめの設定",
   "welcome.progress.label": "はじめの設定のステップ",
