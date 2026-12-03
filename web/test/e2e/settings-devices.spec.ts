@@ -49,7 +49,9 @@ test('signing out a device that is already gone removes its row without an error
   await page.goto('/settings/security')
   await expect(page.getByTestId('device-name')).toHaveCount(2)
   s.endOthers() // ended on another device meanwhile; this page still shows them
+  // the row holds two sign-ins (one name): asked first
   await page.getByTestId('device-sign-out').first().click()
+  await page.getByRole('dialog').getByRole('button', { name: t['settings.signOutDevice'] }).click()
   await expect(page.getByTestId('device-name')).toHaveCount(1)
   await expect(page.getByText('Not found or no access.')).toHaveCount(0)
 })

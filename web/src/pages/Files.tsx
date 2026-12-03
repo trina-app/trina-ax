@@ -459,7 +459,8 @@ function Files() {
   /** the rows as listed: at the team root 전사 공유, 부서, 프로젝트 폴더, 팀 스킬, 내 파일 first (display only). The root's
    * users/ row is my own folder, "내 파일", as 파일's places name it (QA 12-03 #29: "개인" here, "내 파일" there, and
    * users/ holds nothing else for anyone: access.ts other-personal) */
-  const rows = useMemo(() => (tree ? topFoldersFirst(tree.entries, path).map((e) => (path === '' && e.path === 'users' && e.type === 'folder' ? { ...e, path: `users/${me.user.id}`, name: me.user.id } : e)) : []), [tree, path, me.user.id])
+  // (as the server lists my own folder: mine to write in, never moved, renamed or trashed; access.ts own-personal)
+  const rows = useMemo(() => (tree ? topFoldersFirst(tree.entries, path).map((e) => (path === '' && e.path === 'users' && e.type === 'folder' ? { ...e, path: `users/${me.user.id}`, name: me.user.id, access: 'write' as const, fixed: 'always' as const } : e)) : []), [tree, path, me.user.id])
   /** the rows that can be selected, as listed */
   const order = useMemo(() => rows.filter(selectable).map((e) => e.path), [rows])
   // the listing changed (moved away, deleted by someone else): only rows still listed stay selected

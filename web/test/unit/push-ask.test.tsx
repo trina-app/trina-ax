@@ -45,6 +45,7 @@ describe('when the line may show', () => {
       ['first seen here an hour ago', { firstSeen: String(NOW - 3_600_000) }],
       ['first seen here a day ago less a minute', { firstSeen: String(NOW - FIRST_DAY_MS + 60_000) }],
       ['never seen here yet', { firstSeen: null }],
+      ['a first-seen value that is not a time', { firstSeen: 'garbage' }],
     ]
     for (const [why, change] of off) expect([why, webPushAskShows({ ...all, ...change })]).toEqual([why, false])
   })

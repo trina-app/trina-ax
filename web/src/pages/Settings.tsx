@@ -836,7 +836,8 @@ function Security({ all = false }: { all?: boolean }) {
                 {here ? (
                   <Badge tone="accent">{t('settings.thisDevice')}</Badge>
                 ) : (
-                  <Button size="sm" variant="ghost" onKeyDown={noKeyRepeat} onClick={() => void signOut(g.sessions)} data-testid="device-sign-out">
+                  // a row of several sign-ins (one name may be two computers) asks first; one device goes at once, as before
+                  <Button size="sm" variant="ghost" onKeyDown={noKeyRepeat} onClick={() => void (g.sessions.length > 1 ? askSignOut(g) : signOut(g.sessions))} data-testid="device-sign-out">
                     {t('settings.signOutDevice')}
                   </Button>
                 )}

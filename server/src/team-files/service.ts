@@ -136,9 +136,10 @@ export const AI_TRASH_FOLDER_REFUSAL = {
 }
 
 /** Names the system keeps in a folder (QA 12-03 #28): the file list the AI reads there (`_FILES.md`, file-list/) and
- * the folder of a person's chat attachments (`.attachments`, uploads/attachments.ts). Nobody makes, renames to,
- * uploads, copies or moves something under one of them on the Files screen or through these methods (any case, any
- * width: foldKey); the server's own writes do not go through them. */
+ * the folder of a person's chat attachments (`.attachments`, uploads/attachments.ts). Nobody makes a new folder or
+ * file with one of these names, renames or moves to one, uploads or copies as one, on the Files screen or through
+ * these methods (any case, any width: foldKey). Only the new name is checked: what is inside such a folder keeps its
+ * own rules, and the server's own writes do not go through these checks. */
 const KEPT_NAMES = new Set([FILE_LIST_NAME, ATTACHMENTS_DIR].map((n) => foldKey(n)))
 export const keptName = (name: string): boolean => KEPT_NAMES.has(foldKey(name))
 function refuseKept(name: string | undefined, field: string) {
@@ -347,6 +348,8 @@ export class TeamFiles {
     const user = this.principal(userId)
     const rules = this.rules()
     const r = authorize(this.fx, rules, user, composedPath(rel), 'write', { createDirs: true })
+    // a new file only (an existing one keeps its name); after the access check, so a refusal never tells whether a file
+    // of that name is in a folder the person cannot see
     if (!r.exists) refuseKept(r.segs.at(-1), 'path')
     if (BINARY_EXT.has(ext(r.rel)) || isOffice(r.rel)) fileError('validation', 'notText', { path: r.rel })
     const data = Buffer.from(content, 'utf8')

@@ -67,7 +67,9 @@ export function webPushAskShows(c: AskConditions): boolean {
 /** What this device knows without the server. */
 const local = (now: number, userId: string): Omit<AskConditions, 'settings'> => ({
   supported: pushSupported() && !pushNeedsInstall(), permission: notificationPermission(), signedIn: true,
-  later: read(ASK_LATER_KEY), blocked: read(ASK_BLOCKED_KEY) === '1', now, firstSeen: read(`${FIRST_SEEN_KEY}.${userId}`),
+  later: read(ASK_LATER_KEY), blocked: read(ASK_BLOCKED_KEY) === '1', now,
+  // storage this browser refuses (noteFirstSeen could not keep the time): no first-day wait, or the line never shows
+  firstSeen: read(`${FIRST_SEEN_KEY}.${userId}`) ?? undefined,
 })
 
 /** The account's first time on this device, noted once (the first-day wait counts from it). */

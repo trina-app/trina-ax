@@ -450,6 +450,8 @@ describe('encoded data is no line', () => {
     expect(inEncodedBlob('Please send the quote by Friday.', 'quote')).toBe(false)
     expect(inEncodedBlob('https://example.com/sales/2026/quote-request-form-for-new-customers-in-the-seoul-office-and-busan-office', 'quote')).toBe(false)
     expect(inEncodedBlob('x'.repeat(BLOB_RUN) + 'quote', 'quote')).toBe(false)
+    // a long path of mixed case and digits is words between separators (review: not data)
+    expect(inEncodedBlob('/Users/Dion/Documents/Project2024/Quarterly-Report-Q3-final_v2/Appendix2B/Tables/Sheet12/Summary_2024Q3.xlsx', 'Quarterly')).toBe(false)
     expect(inEncodedBlob('Ref A1b2C3quote9', 'quote')).toBe(false)
     // a query with a space or punctuation is never inside such a run
     expect(inEncodedBlob(b64('QuOte'), 'quo te')).toBe(false)

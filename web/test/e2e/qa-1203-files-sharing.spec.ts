@@ -63,6 +63,8 @@ for (const locale of ['en', 'ko'] as const) {
     await expect(page.getByTestId('file-row').filter({ hasText: locale === 'ko' ? '개인' : 'Personal' })).toHaveCount(0)
     const own = fileRow(page, locale === 'ko' ? '내 파일' : 'My files')
     await expect(own).toBeVisible()
+    // mine to write in: no read-only lock on it (review: the users/ row's read access must not come along)
+    await expect(own.getByLabel(translate(locale, 'files.readOnly'))).toHaveCount(0)
     await shots(page, `files-root-${locale}`)
     await own.getByText(locale === 'ko' ? '내 파일' : 'My files').click()
     await expect(page).toHaveURL(/path=users%2Folga/)

@@ -170,8 +170,8 @@ const B64 = /[A-Za-z0-9+/=_-]/
 /**
  * Whether the match of `q` in `line` (any case; the first one) sits inside encoded data rather than text a person
  * wrote (QA 12-03 #27: "quote" matched inside an HTML file's base64 picture): after "base64," in the same word, or in
- * a run of base64 or hex characters at least BLOB_RUN / HEX_RUN long that mixes upper case, lower case and digits (a
- * long URL or a long word of one case is text). Any text file, not only HTML: JSON, CSS, Markdown and e-mails carry
+ * a run of base64 or hex characters at least BLOB_RUN / HEX_RUN long that mixes upper case, lower case and digits with
+ * few "/", "-", "_" (a long path or URL, a long word of one case is text). Any text file, not only HTML: JSON, CSS, Markdown and e-mails carry
  * pictures the same way. One pass around the match, no regular expression over the whole line.
  */
 export function inEncodedBlob(line: string, q: string): boolean {
@@ -193,7 +193,9 @@ export function inEncodedBlob(line: string, q: string): boolean {
   while (e < text.length && B64.test(text[e]!)) e++
   const run = text.slice(s, e)
   if (run.length >= HEX_RUN && /^[0-9a-fA-F]+$/.test(run)) return true
-  return run.length >= BLOB_RUN && /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run)
+  // a long path or URL is words between "/", "-" or "_" (one in ten letters or more); in base64 they are rare (~1 in 50)
+  const separators = run.length - run.replace(/[/_-]/g, '').length
+  return run.length >= BLOB_RUN && /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run) && separators * 20 < run.length
 }
 
 export async function searchFileContents(files: TeamFiles, userId: string, q: string, base: string, limit: number, clientSignal?: AbortSignal): Promise<FileContentHits> {
