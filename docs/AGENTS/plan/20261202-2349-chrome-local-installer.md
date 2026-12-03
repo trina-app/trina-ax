@@ -216,4 +216,4 @@ Test matrix as run (2026-12-03):
 | Windows 11 (QA PC, Chrome for Testing 158, throwaway folders) | npm `claude.cmd` stand-in got `mcp add`; an MCP session as Claude Code starts it read a local page over the named pipe (no Claude Code sign-in on that PC) | not installed there | settings entry (throwaway `APPDATA`) | not run (code unchanged; phase 2 PR) |
 | Linux (Debian container, Chromium 1248) | stand-in `claude` got `mcp add` from the connector; MCP session read a local page | same path as Claude Code | n/a (no Linux Claude app) | not run (code unchanged; phase 2 PR) |
 
-PR: (link added when opened).
+PR: https://github.com/trina-app/trina-ax/pull/989
