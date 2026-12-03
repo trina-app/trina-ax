@@ -10,7 +10,7 @@
 //      start's URL (no process singleton).
 // Linux, or the Windows/Linux helper on a Mac (docs/decisions/20261203-desktop-chrome-pair-winlinux.md):
 //      bash desktop/native/term/build.sh host, then CHROME_HOST_HELPER=desktop/native-build/term/<os>-<arch>/mycel-term
-//      (under Xvfb on Linux: xvfb-run -a bun test …).
+//      (under Xvfb on Linux, as a normal user: xvfb-run -a bun test …).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
@@ -81,10 +81,10 @@ beforeAll(async () => {
   const files = host.register()
   expect(files).toEqual([path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_host.json')])
 
-  browser = spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Default', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), `--load-extension=${DIST}`, `--disable-extensions-except=${DIST}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--window-position=-3000,-3000', '--window-size=500,400', 'about:blank'], { stdio: 'ignore' })
+  browser = spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Default', `--load-extension=${DIST}`, `--disable-extensions-except=${DIST}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--window-position=-3000,-3000', '--window-size=500,400', 'about:blank'], { stdio: 'ignore' })
   await until(() => fs.existsSync(path.join(ud, 'DevToolsActivePort')), 'browser up')
   // the second profile, opened in the running browser the way a person would; both load the extension
-  await new Promise((r) => spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Profile 2', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' }).on('exit', r))
+  await new Promise((r) => spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Profile 2', 'about:blank'], { stdio: 'ignore' }).on('exit', r))
   await until(() => host.list().filter((p) => p.installed).length === 2, 'the extension listed in both profiles\' Preferences')
 })
 
@@ -109,8 +109,8 @@ test('both profiles link with no click, named from Local State', async () => {
   expect(links.map((l) => l.label).sort()).toEqual(['Home', 'Work'])
   await until(() => linkedNotices.length === 2, 'the notices with Undo')
   expect(linkedNotices).toEqual(expect.arrayContaining([
-    { linkId: expect.any(String), label: 'Work', browser: 'Chrome on Mac' },
-    { linkId: expect.any(String), label: 'Home', browser: 'Chrome on Mac' },
+    { linkId: expect.any(String), label: 'Work', browser: `Chrome on ${process.platform === 'darwin' ? 'Mac' : 'Linux'}` },
+    { linkId: expect.any(String), label: 'Home', browser: `Chrome on ${process.platform === 'darwin' ? 'Mac' : 'Linux'}` },
   ]))
   expect(asked.length).toBe(2)
   // each profile's extension went online on its own link
