@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 16:53
 - Branch: `fix/terminal-slow-shell-echo`
-- Status: in progress
+- Status: done
 - Where: desktop (`desktop/src/main/terminal.ts`). Why: the desktop app owns the terminal (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (a run that worked is now reported as started instead of "may not have run")
 
@@ -42,4 +42,7 @@ result goes back; the server waits 4 minutes for a call, so nothing times out.
 
 ## Result
 
-(filled in at the end)
+Built as planned: `ECHO_WAIT_MS` (20 s) in `desktop/src/main/terminal.ts`. The new unit test fails without it (a
+helper that shows the line after 12 s gets "may not have run") and passes with it. On the Windows QA PC, the same
+signed-in run after an app restart now answers "Started in new tab t2 ..." for the first AI tab (before: "Typed into
+new tab t2, but the shell did not show the line back").
