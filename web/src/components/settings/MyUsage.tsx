@@ -14,7 +14,7 @@ import { limitResetText } from '@mycel/shared'
 import { formatDateTime, formatNumber, formatRelative } from '../../lib/format'
 import { usageShares } from '../../lib/usage-share'
 import { costTile } from '../../lib/usage-cost'
-import { zoneLabel } from '../../lib/time-zones'
+import { zoneLabelInline } from '../../lib/time-zones'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { isAdmin, useMeStrict } from '../../store/session'
 import { ENGINE_LABEL, engineModelLabel } from '../chat/EngineMenu'
@@ -64,7 +64,7 @@ export default function MyUsage() {
             {t('myUsage.title')}
           </h2>
           <p className="mt-1 text-xs text-muted max-md:mt-0" data-testid="my-usage-desc">
-            {t('myUsage.console.desc', { tz: zoneLabel(tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, locale), at: state.at ? formatDateTime(new Date(state.at).toISOString(), locale, tz) : '…' })}
+            {t('myUsage.console.desc', { tz: zoneLabelInline(tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, locale), at: state.at ? formatDateTime(new Date(state.at).toISOString(), locale, tz) : '…' })}
           </p>
         </div>
         <div className="flex items-center gap-1">

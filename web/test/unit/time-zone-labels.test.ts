@@ -1,6 +1,6 @@
 // The team time zone picker's words (lib/time-zones.ts): city and offset, common zones first, a search, the IANA value kept.
 import { expect, test } from 'bun:test'
-import { COMMON_ZONES, zoneGroups, zoneLabel } from '../../src/lib/time-zones'
+import { COMMON_ZONES, zoneGroups, zoneLabel, zoneLabelInline } from '../../src/lib/time-zones'
 
 const at = new Date('2026-11-14T00:00:00Z')
 
@@ -71,4 +71,10 @@ test('old zone names (Asmera, Godthab, Kiev, Calcutta) and the Etc/GMT offsets a
 test('the other zones run west to east by UTC offset', () => {
   const offs = zoneGroups('Asia/Seoul', 'en', '', null).other.map((c) => /\(UTC([+-]\d+)(?::(\d+))?\)/.exec(c.label)).map((m) => (m ? Number(m[1]) * 60 + Math.sign(Number(m[1]) || 1) * Number(m[2] ?? 0) : 0))
   expect(offs).toEqual([...offs].sort((a, b) => a - b))
+})
+
+test('inside a sentence that brackets the zone, the label has no second bracket ("팀 시간대(서울, UTC+9)")', () => {
+  expect(zoneLabelInline('Asia/Seoul', 'ko', at)).toBe('서울, UTC+9')
+  expect(zoneLabelInline('Europe/Paris', 'ko', at)).toBe('중부유럽 시간 · Paris, UTC+1')
+  expect(zoneLabelInline('UTC', 'en', at)).toBe('UTC')
 })

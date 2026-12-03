@@ -37,6 +37,10 @@ export function zoneLabel(z: string, locale = 'en', at = new Date()): string {
   return name && !/^(GMT|UTC)/.test(name) ? `${name} · ${city} ${offset}` : `${city} ${offset}`
 }
 
+/** The label inside a sentence that already puts the zone in brackets ("팀 시간대({tz}) 기준"): "서울, UTC+9", not
+ *  "서울 (UTC+9)" in brackets again. */
+export const zoneLabelInline = (z: string, locale = 'en', at = new Date()): string => zoneLabel(z, locale, at).replace(/ \((UTC[^)]*)\)$/, ', $1')
+
 /** ICU's list still has the old names of some zones (Asia/Saigon, Asia/Calcutta, Africa/Asmera, America/Godthab,
  *  Europe/Kiev): the picker shows the current IANA name, when this browser knows it. A saved old name stays selectable
  *  (zoneGroups puts the current zone on top). */
