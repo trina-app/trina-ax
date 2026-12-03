@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 07:52
 - Branch: `feat/on-device-dictation-windows`
-- Status: in progress
+- Status: done
 - Where: `desktop/` (main process), `web/src/lib` + i18n (words), `scripts/system/packages.json`. Why: the desktop app
   owns the computer's programs and the bridge; the page path stays one (docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new on-device voice path in the Windows app and new page words; no server change)
@@ -145,4 +145,11 @@ Korean and English WAV fed through the same protocol, and the folder checked for
 
 ## Result
 
-(at the end)
+Built as in Design (after the review): the static worker `desktop/native/whisper` (cross-built here with llvm-mingw;
+only Windows system DLLs imported), `desktop/src/main/whisper-dictation.ts`, `DictationHost`'s spawn and limits, the
+bridge `scope`, the page's "this computer" notes and Windows' blocked-mic words, `no-speech.ts` in `shared/`, the
+release fingerprint. Decision: [20261203-on-device-dictation-windows.md](../../decisions/20261203-on-device-dictation-windows.md).
+Real run on the Windows QA PC (numbers in the decision): Korean and English word for word, 1.2-1.4 s per 9 s
+utterance, every word final 0.5-1.4 s after Stop, silence sent nothing, the model opened from a Korean-named folder,
+no file written. Differs from the first plan: our own worker instead of the prebuilt zip, the computer only where the
+server may not hear, no packages.json entry (the source pin already exists in scripts/linux/downloads.ts).

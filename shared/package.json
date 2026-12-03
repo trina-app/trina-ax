@@ -22,6 +22,7 @@
     "./install": "./src/install.ts",
     "./service-hosts": "./src/service-hosts.ts",
     "./text-encoding": "./src/text-encoding.ts",
+    "./no-speech": "./src/no-speech.ts",
     "./cloud-protocol": "./src/cloud-protocol/index.ts",
     "./cloud-protocol/relay-ops": "./src/cloud-protocol/relay-ops.ts",
     "./cloud-protocol/drive-broker": "./src/cloud-protocol/drive-broker.ts",

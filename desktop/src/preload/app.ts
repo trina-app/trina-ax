@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -147,12 +147,13 @@ const bridge: DesktopBridge = {
         },
       }
     : {}),
-  ...(info?.platform === 'darwin' ? { openMicSettings: () => ipcRenderer.send('bridge:mic-settings') } : {}),
-  // voice input on this Mac (main/dictation.ts): the page hands over samples and gets words; never a file or a path
+  ...(info?.platform === 'darwin' || info?.platform === 'win32' ? { openMicSettings: () => ipcRenderer.send('bridge:mic-settings') } : {}),
+  // voice input on this computer (main/dictation.ts): the page hands over samples and gets words; never a file or a path
   ...(info?.dictation
     ? {
         dictation: {
           version: info.dictation,
+          scope: info.dictationScope === 'blocked' ? ('blocked' as const) : ('all' as const),
           check: (language: string) => ipcRenderer.invoke('bridge:dictation-check', String(language)),
           install: (language: string, onProgress?: (percent: number) => void) => {
             const lang = String(language)

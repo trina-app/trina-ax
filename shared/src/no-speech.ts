@@ -11,7 +11,7 @@
 // Measured 2026-11-17 with whisper.cpp 1.9 and the small model on generated sound and macOS `say` speech: digital
 // silence -> " you" (its first word 0.14 sure), a 1 kHz beep -> " (beep)", brown noise at -50 dBFS -> a loop of one
 // letter (0.06), white noise at -35 dBFS -> a loop of one Georgian letter (0.08); "Yes" 0.81, "Thank you." 0.93.
-import type { TranscribeResult } from '@mycel/shared/api'
+import type { TranscribeResult } from './api'
 
 /** the loudest 20 ms frame (RMS, dBFS) under this: silence, nothing is sent to a model (speech from a quiet room
  * microphone peaks around -45 dBFS, its frames at -50; a 2 s pink noise at -60 made whisper write nothing anyway) */

@@ -123,7 +123,8 @@ export const APP_RETURN_KEY_HEADER = 'x-mycel-app-return-key'
 export const APP_RETURN_PROOF_HEADER = 'x-mycel-app-return-proof'
 /** a key the header may name: a sha256 in lowercase hex */
 export const appReturnKeyOf = (v: unknown): string | null => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : null)
-/** DesktopBridge.dictation: voice input transcribed on this Mac (0: not offered) */
+/** DesktopBridge.dictation: voice input transcribed on this computer (0: not offered; the Mac app and, since
+ * docs/decisions/20261203-on-device-dictation-windows.md, the Windows app) */
 export const DICTATION_BRIDGE_VERSION = 1
 /** The in-app browser's own version (DesktopBridge.browser.version), for tools the browser.call contract adds after
  * DESKTOP_BRIDGE_VERSION 1. The page sends it as `pane=` on /api/ws (and the long-poll), and the server offers a tool
@@ -501,14 +502,20 @@ export interface DesktopBridge {
    * check(language): the app language's state here. install(language): Apple's model for it, once (`onProgress`
    * 0-100); 'failed' when it could not be fetched. start(language): a recording's id, null when it cannot start (the
    * page then uses the team server). stop(id): the sound ended; the last words and `done` follow. cancel(id): nothing
-   * more comes. One recording at a time: a new start() cancels the one before. Optional: Windows, the Mac App Store
-   * build, an Intel Mac and desktop apps before this addition do not have it (the team server transcribes).
+   * more comes. One recording at a time: a new start() cancels the one before. Optional: the Mac App Store build, an
+   * Intel Mac, Linux and desktop apps before this addition do not have it (the team server transcribes).
+   * The Windows app offers the same calls through whisper.cpp (docs/decisions/20261203-on-device-dictation-windows.md)
+   * with `scope` 'blocked': the page uses it only where the team server may not hear the sound (a confidential chat or
+   * Safe operations 1A on a team whose voice input goes outside) and keeps the team server everywhere else. 'all' or
+   * missing (the Mac): everywhere the mic shows.
    */
   /** The Mac app: System Settings › Privacy & Security › Microphone, where a refused microphone is turned on again
-   * (the page's "Open Settings" under its blocked-mic note). Optional: Windows and older desktop apps lack it. */
+   * (the page's "Open Settings" under its blocked-mic note); the Windows app: Settings › Privacy & security ›
+   * Microphone. Optional: Linux and older desktop apps lack it. */
   openMicSettings?(): void
   dictation?: {
     version: number
+    scope?: 'all' | 'blocked'
     check(language: string): Promise<DesktopDictationCheck>
     install(language: string, onProgress?: (percent: number) => void): Promise<'installed' | 'failed' | 'unsupported'>
     start(language: string): Promise<number | null>
