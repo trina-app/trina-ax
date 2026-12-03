@@ -850,6 +850,7 @@ export const ko = {
   'voice.deniedIos': "마이크 사용이 막혀 있어요. iPhone의 설정 › {product}에서 마이크를 켜 주세요.",
   'voice.deniedAndroid': "마이크 사용이 막혀 있어요. 휴대폰의 설정 › 앱 › {product} › 권한에서 마이크를 허용해 주세요.",
   'voice.deniedMac': "마이크 사용이 막혀 있어요. Mac의 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 {product} 스위치를 켜 주세요.",
+  'voice.deniedWindows': "마이크 사용이 막혀 있어요. Windows의 설정 › 개인 정보 및 보안 › 마이크에서 '마이크 액세스'와 '데스크톱 앱이 마이크에 액세스하도록 허용'을 켜 주세요.",
   'voice.macPreparing': "이 Mac에서 음성 입력을 준비하는 중: {percent}%",
   'voice.macGettingReady': "이 Mac에서 음성 입력을 준비하고 있어요({percent}%). 이 대화에서는 목소리가 이 Mac 밖으로 나가지 않아요. 준비되면 마이크를 다시 눌러 주세요.",
   'voice.macStopped': "이 Mac의 음성 입력이 멈췄어요. 지금까지 받아쓴 말은 그대로 있어요.",
