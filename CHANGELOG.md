@@ -5,6 +5,22 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.35.0 — 2026-12-03
+
+- Admin notes: 0.35.0 is a hotfix for 0.34.0, where every owner and admin had to set up an authenticator app before anything else opened. Two-step sign-in for owners and admins is optional again and off by default; a team owner can turn it on for every owner and admin in Admin › Sign-in methods › Security (or `MYCEL_ADMIN_MFA=required` on the server); people who set up an authenticator are still asked for their code. It is a root release (`mycel-ctl`, `mycel-sandbox` and the dev environment's install files changed for the `axrun` account), so a Linux server takes it through the root update timer in the team's update window, or run `sudo mycel-ctl update`; rootSince becomes 0.35.0. No migrations; the reader level stays 9, so going back to 0.34.0 needs no backup. If the desktop app shows "reconnecting" after the update, reload the window once.
+- Owners and admins sign in without an authenticator code again: two-step sign-in is now optional. People who set up an authenticator are still asked for it. A team owner can require it of every owner and admin in Admin › Sign-in methods › Security.
+- Linux servers: commands the AI runs in the dev environment (`box_shell`) now run as a separate system account, `axrun`, with no access to the database, secrets or settings, even if a command got out of its sandbox. Installs and updates set this up on their own; nothing to do.
+- Answering a card with what its button says (for example "Create" instead of `create`) now counts as that button, from the app, an AI app or a script. An answer that is none of a check card's buttons is refused with the buttons named, instead of leaving the answer waiting.
+- On a phone, a room or an AI chat that could not load (no connection) now shows the top bar with its back button and the tab bar, so it is no longer a dead end.
+- On a phone, notices about AI chats that wait for you no longer stack over the page: one shows at a time, the newest.
+- Searching your browsing history with several browser profiles no longer waits on a profile that does not answer once another one has answered; when a browser has to ask first, it asks in the profile you are using.
+- Admin › Usage shows its "as of" time and Members shows invite expiry in your own time zone, like the rest of the app. Usage says its days are counted in the team's time zone, and the activity log names your time zone when it differs.
+- The AI picker with one AI now has a "Default model" row, so a picked model can be taken back.
+- Undo under an answer no longer says "Undone" when nothing came back because the items were no longer in the trash: it says so, and counts what did come back. Restoring an item that is already back says that, instead of "not found".
+- Owners and admins: a window that was open while the team server updated no longer sends you back to the sign-in page with "session expired" after you sign in. It loads again and asks for your sign-in code (or to set up the authenticator app) instead. A request that needs the code now opens the code step instead of showing an error.
+- If the app still shows "reconnecting" right after you sign in, reload the window once.
+- On a phone with the app, a link to a room, a message, an AI chat, a file link, a file or folder, or a project of your team now opens in the app instead of the browser's sign-in page. A link to another team still opens in the browser. Needs the next phone app update.
+
 ## 0.34.0 — 2026-12-03
 
 - Admin notes: 0.34.0 is a root release (the dev environment's run unit `devenv-run.service.in` changed: a run now writes only the team folder and the dev environment's folders), so a Linux server takes it through the root update timer in the team's update window, or run `sudo mycel-ctl update`; rootSince becomes 0.34.0. Migrations 136_a, 137_a, 476_b, 477_b and 478_b only add tables and columns (reader level 1); the reader level stays 9, so going back to 0.33.1 needs no backup. After the update every owner and admin sets up an authenticator app at their next sign-in (a QR code and ten recovery codes) before anything else opens; tell them first. A Chrome profile linked before the update is linked once more, and MCP connectors approved before are approved again for group tools.
