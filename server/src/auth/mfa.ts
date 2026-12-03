@@ -62,8 +62,17 @@ export function devNoMfa(cfg: AppContext['config'], env: Record<string, string |
 export const ADMIN_MFA_SETTING = 'auth.adminMfa'
 
 /** MYCEL_ADMIN_MFA=required: the server requires it of every owner and admin whatever the team setting says (the
- * CASA-assessed hosted servers). Read from the environment so it can be flipped without a code change. */
-export const adminMfaForced = (env: Record<string, string | undefined> = process.env): boolean => env.MYCEL_ADMIN_MFA === 'required'
+ * CASA-assessed hosted servers). Read from the environment so it can be flipped without a code change; spaces and
+ * case do not matter. */
+const adminMfaEnv = (env: Record<string, string | undefined>): string => (env.MYCEL_ADMIN_MFA ?? '').trim().toLowerCase()
+export const adminMfaForced = (env: Record<string, string | undefined> = process.env): boolean => adminMfaEnv(env) === 'required'
+
+/** The start-up warning for a MYCEL_ADMIN_MFA value other than "required" (it is ignored: the team setting decides);
+ * null when it is empty or "required". The server starts either way. */
+export function adminMfaEnvWarning(env: Record<string, string | undefined> = process.env): string | null {
+  const v = adminMfaEnv(env)
+  return v && v !== 'required' ? `MYCEL_ADMIN_MFA="${env.MYCEL_ADMIN_MFA}" is not "required" and is ignored: two-step sign-in for owners and admins follows the team setting` : null
+}
 
 /**
  * Who must enter a second factor here: 'off' nobody (a demo server, a developer's own, unit-test harnesses);

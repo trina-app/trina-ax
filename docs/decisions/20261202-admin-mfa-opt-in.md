@@ -17,9 +17,11 @@
   - `team`: the owner turned on "Require two-step sign-in for owners and admins" (Admin › Sign-in methods ›
     Security, setting `auth.adminMfa`). Turning it on needs the password again; turning it off needs the password and a
     sign-in that entered its code. Audited `auth.admin_mfa_set`. Only that endpoint writes it; a restore keeps the
-    current value (`system/backup.ts` SERVER_OWN_SETTINGS);
-  - `server`: `MYCEL_ADMIN_MFA=required` in the server's environment asks every owner and admin, whatever the
-    setting. Only the environment sets it; nothing at runtime lowers it;
+    current value (`system/backup.ts` SERVER_OWN_SETTINGS), except a restore onto a server with no live database
+    (a new install), which resets it to off;
+  - `server`: `MYCEL_ADMIN_MFA=required` (spaces and case ignored) in the server's environment asks every owner and
+    admin, whatever the setting. Only the environment sets it; nothing at runtime lowers it. Any other non-empty value
+    is ignored with a warning at start-up;
   - demo servers, a developer's own server and unit-test harnesses: nobody (unchanged).
   Pending is worked out per request, so a sign-in left pending by the old rule is usable at once after the update.
 - **CASA impact:** 3.3.1 is met only where the policy is `team` or `server`. For a CASA scan or revalidation, set
