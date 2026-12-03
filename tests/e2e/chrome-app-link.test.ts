@@ -8,6 +8,9 @@
 //      bun test ./tests/e2e/chrome-app-link.test.ts (macOS; needs Playwright's Chromium: `bunx playwright install
 //      chromium` in tests/). Chromium runs with a window, moved off screen: a headless one does not take a second
 //      start's URL (no process singleton).
+// Linux, or the Windows/Linux helper on a Mac (docs/decisions/20261203-desktop-chrome-pair-winlinux.md):
+//      bash desktop/native/term/build.sh host, then CHROME_HOST_HELPER=desktop/native-build/term/<os>-<arch>/mycel-term
+//      (under Xvfb on Linux: xvfb-run -a bun test …).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
@@ -21,7 +24,7 @@ import { ChromeProfilesHost, type PageLike } from '../../desktop/src/main/chrome
 
 setDefaultTimeout(180_000)
 const DIST = path.join(import.meta.dir, '..', '..', 'chrome-extension', 'dist')
-const HELPER = path.join(import.meta.dir, '..', '..', 'desktop', 'native-build', 'chrome-host')
+const HELPER = process.env.CHROME_HOST_HELPER ? path.resolve(process.env.CHROME_HOST_HELPER) : path.join(import.meta.dir, '..', '..', 'desktop', 'native-build', 'chrome-host')
 const DEV = CHROME_EXTENSION_IDS.dev
 
 let h: Harness
@@ -43,7 +46,7 @@ const until = async <T>(f: () => T | Promise<T>, what: string, ms = 30_000): Pro
 }
 
 beforeAll(async () => {
-  if (process.platform !== 'darwin') throw new Error('macOS only (the helper is a Mac program)')
+  if (process.platform !== 'darwin' && process.platform !== 'linux') throw new Error('macOS or Linux (Windows: tests/e2e/chrome-app-link-windows.ts)')
   if (!fs.existsSync(path.join(DIST, 'manifest.json'))) throw new Error('build the extension first: bun chrome-extension/build.ts')
   if (!fs.existsSync(HELPER)) throw new Error('build the helper first: bash desktop/native/chrome-host/build.sh')
   const manifest = JSON.parse(fs.readFileSync(path.join(DIST, 'manifest.json'), 'utf8'))
@@ -60,7 +63,7 @@ beforeAll(async () => {
   const bin = chromium.executablePath()
   host = new ChromeProfilesHost({
     userData, dataDirName: 'Team AX', dev: true, execPath: '/nowhere/Electron',
-    env: { platform: 'darwin', home: os.homedir(), overrides: true, env: { MYCEL_CHROME_DATA_DIRS: `chrome=${ud}`, MYCEL_CHROME_BINARIES: `chrome=${bin}`, MYCEL_CHROME_HOST_HELPER: HELPER } },
+    env: { platform: process.platform, home: os.homedir(), overrides: true, env: { MYCEL_CHROME_DATA_DIRS: `chrome=${ud}`, MYCEL_CHROME_BINARIES: `chrome=${bin}`, MYCEL_CHROME_HOST_HELPER: HELPER } },
     team: () => ({ origin: h.url, name: 'Acme', page }),
   })
   // the team page on screen: answers a pair request with POST /api/chrome/pair as alice (as the web's handler does)
@@ -78,10 +81,10 @@ beforeAll(async () => {
   const files = host.register()
   expect(files).toEqual([path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_host.json')])
 
-  browser = spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Default', `--load-extension=${DIST}`, `--disable-extensions-except=${DIST}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--window-position=-3000,-3000', '--window-size=500,400', 'about:blank'], { stdio: 'ignore' })
+  browser = spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Default', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), `--load-extension=${DIST}`, `--disable-extensions-except=${DIST}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--window-position=-3000,-3000', '--window-size=500,400', 'about:blank'], { stdio: 'ignore' })
   await until(() => fs.existsSync(path.join(ud, 'DevToolsActivePort')), 'browser up')
   // the second profile, opened in the running browser the way a person would; both load the extension
-  await new Promise((r) => spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Profile 2', 'about:blank'], { stdio: 'ignore' }).on('exit', r))
+  await new Promise((r) => spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Profile 2', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' }).on('exit', r))
   await until(() => host.list().filter((p) => p.installed).length === 2, 'the extension listed in both profiles\' Preferences')
 })
 
