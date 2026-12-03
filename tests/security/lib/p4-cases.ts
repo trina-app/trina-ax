@@ -12,6 +12,14 @@ export const P4_SPECS: Record<string, Spec> = {
   syncLink: { build: (c, w) => c.post('/api/sync/link', { chatId: w.ids.teamChat }), scope: 'team-chat' },
   syncChanges: { build: (c, w) => c.get(`/api/sync/00000000-0000-7000-8000-000000000000/changes?chatId=${w.ids.teamChat}`), scope: 'nobody' },
   syncSend: { build: (c, w) => c.post('/api/sync/00000000-0000-7000-8000-000000000000/send', { meta: JSON.stringify({ chatId: w.ids.teamChat, base: null }) }), scope: 'nobody' },
+  // a synced folder's Version history (server/src/sync/history.ts, restore.ts): the list of synced folders is the caller's
+  // own (only folders they can open); the history, a point, restore and restart of a folder nobody linked: refused for
+  // everyone (tests/unit/b-sync-history.test.ts)
+  syncFolders: { build: c => c.get('/api/sync/folders'), scope: 'self' },
+  syncHistory: { build: c => c.get('/api/sync/00000000-0000-7000-8000-000000000000/history'), scope: 'nobody' },
+  syncPoint: { build: c => c.get(`/api/sync/00000000-0000-7000-8000-000000000000/history/${'a'.repeat(40)}`), scope: 'nobody' },
+  syncRestore: { build: c => c.post('/api/sync/00000000-0000-7000-8000-000000000000/restore', { commit: 'a'.repeat(40) }), scope: 'nobody' },
+  syncRestart: { build: c => c.post('/api/sync/00000000-0000-7000-8000-000000000000/restart', {}), scope: 'nobody' },
   popularSkills: { build: c => c.get('/api/skills/popular'), scope: 'self' },
   listScheduleTemplates: { build: c => c.get('/api/schedule-templates'), scope: 'self' },
   createScheduleFromTemplate: {

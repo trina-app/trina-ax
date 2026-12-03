@@ -1,0 +1,179 @@
+// The whole-folder Version history of a synced folder (Files › a folder's menu › Version history; plan "Whole-project
+// history and restore (web)", PR 3; docs/decisions/20261203-folder-history.md). The same words and dialog style as a
+// file's history (pages/Files.tsx HistoryModal). Server: shared/src/api/sync-history.ts.
+//
+// - One row per point, newest first: who (names as they are now; "Former member" for a deleted account; "The team"
+//   when no person is known), how many files, when. A row opens to its file names.
+// - A person who can change the folder gets one action per row, "Restore the folder to this point", confirmed first, and
+//   "Start the history again" (the way out when the history is full), confirmed first and saying what it removes.
+//   A person who can only read sees the list only.
+// - Media are not in the history: the dialog says "Videos and pictures stay as they are."
+import { ArchiveRestore, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { type Locale, type SyncFolder, type SyncHistory, type SyncPerson, type SyncPoint, type SyncPointFiles } from '@mycel/shared/api'
+import { api, API, errorText } from '../lib/api'
+import { formatDateTime, formatSize, intlTag } from '../lib/format'
+import { baseName } from '../lib/paths'
+import { useLocale, useT } from '../i18n'
+import { toast } from '../store/ui'
+import { Badge, Button, ErrorNote, Modal, Skeleton, confirmDialog } from './ui'
+
+type T = ReturnType<typeof useT>
+
+/** Only a folder the server keeps the history of (mode 'trina') shows Version history; GitHub mode (later) does not. */
+export function folderHistoryOf(folders: readonly SyncFolder[] | null, path: string): SyncFolder | null {
+  const nfc = path.normalize('NFC')
+  return folders?.find((f) => f.mode === 'trina' && f.folder.normalize('NFC') === nfc) ?? null
+}
+
+/** The synced folders the person can open (read again when the Files screen opens). */
+export function useSyncFolders(): SyncFolder[] | null {
+  const [folders, setFolders] = useState<SyncFolder[] | null>(null)
+  useEffect(() => {
+    let live = true
+    // an older server (404) or a guest (403): no synced folders, no menu item
+    api.call(API.syncFolders, {}).then((r) => live && setFolders(r.folders), () => live && setFolders([]))
+    return () => { live = false }
+  }, [])
+  return folders
+}
+
+const personName = (p: SyncPerson, t: T) => p.name ?? t('folderHistory.former')
+function names(people: readonly SyncPerson[], locale: Locale, t: T): string {
+  if (!people.length) return t('folderHistory.team')
+  const list = people.map((p) => personName(p, t))
+  try { return new Intl.ListFormat(intlTag(locale) ?? locale, { type: 'conjunction' }).format(list) } catch { return list.join(', ') }
+}
+
+/** The plain sentence of a point ("Dion · 5 files", "Dion restored the folder to today 14:02", ...). */
+export function pointText(p: SyncPoint, locale: Locale, t: T): string {
+  const who = names(p.people, locale, t)
+  if (p.kind === 'merge') return t('folderHistory.merge', { names: who })
+  if (p.kind === 'restore') return t('folderHistory.restore', { name: who, time: formatDateTime(p.restoredTo ?? p.at, locale) })
+  if (p.kind === 'restart') return t('folderHistory.restart', { name: who })
+  return who
+}
+
+export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { syncId: string; path: string; onClose: () => void; onRestored: () => void }) {
+  const t = useT()
+  const locale = useLocale()
+  const [data, setData] = useState<SyncHistory | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+  const [opened, setOpened] = useState<Record<string, SyncPointFiles['files'] | 'error'>>({})
+  const load = (offset = 0) =>
+    api.call(API.syncHistory, { params: { id: syncId }, query: { offset, limit: 30 } }).then(
+      (r) => setData((d) => (offset && d ? { ...r, points: [...d.points, ...r.points] } : r)),
+      (e) => setError(errorText(e, locale, t('error.network'))),
+    )
+  useEffect(() => {
+    void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncId])
+  const toggle = (p: SyncPoint) => {
+    setOpen((o) => (o === p.commit ? null : p.commit))
+    if (opened[p.commit]) return
+    api.call(API.syncPoint, { params: { id: syncId, commit: p.commit } }).then(
+      (r) => setOpened((o) => ({ ...o, [p.commit]: r.files })),
+      () => setOpened((o) => ({ ...o, [p.commit]: 'error' })),
+    )
+  }
+  const restore = async (p: SyncPoint) => {
+    const time = formatDateTime(p.at, locale)
+    if (!(await confirmDialog({ title: t('folderHistory.restoreTitle', { time }), body: t('folderHistory.restoreBody'), confirm: t('folderHistory.restoreConfirm') }))) return
+    setBusy(p.commit)
+    try {
+      await api.call(API.syncRestore, { params: { id: syncId }, body: { commit: p.commit } })
+      toast({ level: 'success', text: t('folderHistory.restored', { time }) })
+      onRestored()
+      setOpened({})
+      await load()
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setBusy(null)
+    }
+  }
+  const restart = async () => {
+    if (!(await confirmDialog({ title: t('folderHistory.restartTitle'), body: t('folderHistory.restartBody'), confirm: t('folderHistory.restartConfirm'), danger: true }))) return
+    setBusy('restart')
+    try {
+      await api.call(API.syncRestart, { params: { id: syncId } })
+      toast({ level: 'success', text: t('folderHistory.restarted') })
+      setOpened({})
+      await load()
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setBusy(null)
+    }
+  }
+  const full = !!data && data.bytes >= data.maxBytes
+  const last = data?.points.at(-1)
+  return (
+    <Modal open onClose={onClose} title={t('files.historyOf', { name: baseName(path) })} width={600}>
+      {error && <ErrorNote>{error}</ErrorNote>}
+      {!data && !error && <Skeleton lines={4} />}
+      {data && (
+        <>
+          <p className="mb-2 text-sm text-muted" data-testid="folder-history-media">{t('folderHistory.media')}</p>
+          {!data.points.length && <p className="text-sm text-muted">{t('files.noHistory')}</p>}
+          <ul className="divide-y divide-line" data-testid="folder-history-list">
+            {data.points.map((p, i) => {
+              const files = opened[p.commit]
+              return (
+                <li key={p.commit} className="py-2.5 text-sm" data-kind={p.kind} data-testid="folder-history-point">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" className="flex min-w-0 flex-1 items-start gap-1 text-left" aria-expanded={open === p.commit} onClick={() => toggle(p)} data-testid="folder-history-open">
+                      {open === p.commit ? <ChevronDown size={14} className="mt-0.5 shrink-0" aria-hidden /> : <ChevronRight size={14} className="mt-0.5 shrink-0" aria-hidden />}
+                      <span className="min-w-0">
+                        <span className="block" data-testid="folder-history-who">{pointText(p, locale, t)}</span>
+                        <span className="block text-xs text-faint">
+                          {t(p.files === 1 ? 'folderHistory.oneFile' : 'folderHistory.files', { n: p.files })} · {formatDateTime(p.at, locale)}
+                        </span>
+                      </span>
+                    </button>
+                    {i === 0 ? (
+                      <Badge tone="neutral">{t('files.currentVersion')}</Badge>
+                    ) : (
+                      data.canRestore && (
+                        <Button size="sm" busy={busy === p.commit} disabled={!!busy} onClick={() => void restore(p)} data-testid="folder-history-restore">
+                          <ArchiveRestore size={14} aria-hidden /> {t('folderHistory.restoreAction')}
+                        </Button>
+                      )
+                    )}
+                  </div>
+                  {open === p.commit && (
+                    <div className="mt-1 pl-5 text-xs text-muted" data-testid="folder-history-files">
+                      {files === 'error' ? t('error.network') : !files ? <Skeleton lines={1} /> : !files.length ? t('folderHistory.noFiles') : (
+                        <ul>
+                          {files.map((f) => (
+                            <li key={f.path} className="break-all" data-change={f.change}>{t(`folderHistory.change.${f.change}`)} · {f.path}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          {data.more && (
+            <Button size="sm" variant="ghost" className="mt-2" onClick={() => void load(data.points.length)} data-testid="folder-history-more">{t('common.loadMore')}</Button>
+          )}
+          {!data.more && last?.kind === 'restart' && <p className="mt-2 text-xs text-faint" data-testid="folder-history-earlier-gone">{t('folderHistory.earlierGone')}</p>}
+          <section className="mt-4 border-t border-line pt-3">
+            <p className="text-xs text-muted" data-testid="folder-history-size">{t('folderHistory.size', { size: formatSize(data.bytes, locale), max: formatSize(data.maxBytes, locale) })}</p>
+            {full && <p className="mt-1 text-xs text-warn" data-testid="folder-history-full">{t('folderHistory.full')}</p>}
+            {data.canRestore && (
+              <Button size="sm" variant="ghost" className="mt-2" busy={busy === 'restart'} disabled={!!busy} onClick={() => void restart()} data-testid="folder-history-restart">
+                <RotateCcw size={14} aria-hidden /> {t('folderHistory.restartAction')}
+              </Button>
+            )}
+          </section>
+        </>
+      )}
+    </Modal>
+  )
+}
