@@ -9,7 +9,7 @@ import { browserDataDirs, browserRunning, chromeStoreUrl, listProfiles, type Bro
 import { historyRange, historyText } from '../../../server/src/chrome/history'
 import type { BrowserResult, ChromeHistoryResult } from '../../../shared/src/api'
 import { checklistText, ConnectAll, opener, profileKey } from './connect-all'
-import { connectPeer, liveProfiles, socketFiles, type Peer } from './peers'
+import { connectPeer, endpoints, liveProfiles, type Peer } from './peers'
 import { randomHex, type Paths } from './paths'
 import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
 import { VERSION } from './host'
@@ -123,9 +123,10 @@ export class LocalMcp {
   async refresh(): Promise<Map<string, Peer>> {
     const known = new Set([...this.peers.values()].map((p) => p.path))
     for (const [k, p] of this.peers) if (p.closed) this.peers.delete(k)
-    for (const file of socketFiles(this.d.paths.run)) {
+    for (const ep of endpoints(this.d.paths.run)) {
+      const file = ep.id
       if (known.has(file) || this.refused.has(file)) continue
-      const p = await connectPeer(file)
+      const p = await connectPeer(ep)
       if (!p) continue
       if (!protocolsMeet(p.hello, { protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL })) { p.close(); continue }
       const key = p.hello.profile?.key ?? `unknown/${file}`

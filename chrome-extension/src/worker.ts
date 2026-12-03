@@ -13,7 +13,7 @@ import { installTabListeners, setUserStopHandler } from './tabs'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
 import { installPanelPorts } from './panel-targets'
-import { answerAsk as answerLocalAsk, askView, checkLocal, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, skipProfile, startLocal, turnOffLocal, type LocalStatus } from './local'
+import { answerAsk as answerLocalAsk, askView, checkLocal, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, markSetupStarted, setupApps, skipProfile, startLocal, turnOffLocal, uninstallLocal, watchSetup, type LocalStatus } from './local'
 import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
 
 export interface PopupStatus {
@@ -66,6 +66,7 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== 'reconnect') return
   void connect()
   void startLocal()
+  void watchSetup()
   // a task's window closes after ten minutes without a call
   void sweepRuns(new Set(runningCalls().map((c) => c.run.id)))
 })
@@ -139,6 +140,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         break
       case 'localDisconnect':
         disconnectClient(String(msg.client ?? ''))
+        break
+      case 'localSetupStarted':
+        await markSetupStarted()
+        break
+      case 'localSetupApps':
+        setupApps(msg.force === true)
+        break
+      case 'localUninstall':
+        await uninstallLocal()
         break
       case 'pair': {
         const origin = teamOrigin(String(msg.origin ?? ''))

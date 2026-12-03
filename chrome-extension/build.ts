@@ -11,15 +11,15 @@ import { PANEL_COMMAND, PANEL_SHORTCUT } from './src/platform'
 /** The extension's own version (semver; the Web Store wants plain numbers). Never edit it by hand: `bun run chrome:bump
  * patch|minor|major` sets it and records chrome-extension/shipped.json (the store never gets one version twice;
  * docs/RELEASE-CI.md "Chrome extension releases"). */
-export const EXTENSION_VERSION = '0.10.7'
+export const EXTENSION_VERSION = '0.11.0'
 
 const HERE = import.meta.dir
 const ROOT = join(HERE, '..')
 const DIST = join(HERE, 'dist')
 // What the zip is built from, besides the code the entry points import (chrome-extension/inputs.ts fingerprints the same
 // lists, repository-relative)
-export const ENTRYPOINTS = ['chrome-extension/src/worker.ts', 'chrome-extension/src/popup.ts', 'chrome-extension/src/pair.ts', 'chrome-extension/src/panel.ts', 'chrome-extension/src/history-page.ts', 'chrome-extension/src/ask-page.ts', 'chrome-extension/src/profiles-page.ts'] as const
-export const PAGES = ['popup.html', 'popup.css', 'theme.css', 'pair.html', 'panel.html', 'panel.css', 'history.html', 'ask.html', 'profiles.html'] as const
+export const ENTRYPOINTS = ['chrome-extension/src/worker.ts', 'chrome-extension/src/popup.ts', 'chrome-extension/src/pair.ts', 'chrome-extension/src/panel.ts', 'chrome-extension/src/history-page.ts', 'chrome-extension/src/ask-page.ts', 'chrome-extension/src/profiles-page.ts', 'chrome-extension/src/setup-page.ts'] as const
+export const PAGES = ['popup.html', 'popup.css', 'theme.css', 'pair.html', 'panel.html', 'panel.css', 'history.html', 'ask.html', 'profiles.html', 'setup.html'] as const
 export const ICON_SIZES = [16, 32, 48, 128] as const
 export const ICONS_DIR = 'editions/trina/branding/chrome'
 export const PAGE_SCRIPT_FILE = 'desktop/src/main/pane/page-script.js'
