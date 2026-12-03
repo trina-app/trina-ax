@@ -5,8 +5,9 @@
 // Code, Codex and the Claude app (each only when found, through the app's own command where it has one) and turns every
 // profile that has the extension on with no click. `uninstall` removes exactly what it added. One plain line per step;
 // nothing needs an administrator.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { CHROME_LOCAL_HOST, CHROME_LOCAL_MCP_NAME, type LocalAppResult } from '../../../shared/src/chrome-local'
 import { browserDataDirs, listProfiles, nativeHostDirs, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
@@ -143,12 +144,13 @@ export const WINDOWS_HOST_KEYS = {
   chrome: 'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts',
   edge: 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts',
   brave: 'HKCU\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts',
-  // Chromium builds (and Chrome for Testing in a development run)
+  // Chromium builds and Chrome for Testing: development runs only (tests)
   chromium: 'HKCU\\Software\\Chromium\\NativeMessagingHosts',
+  cft: 'HKCU\\Software\\Google\\Chrome for Testing\\NativeMessagingHosts',
 } as const
 export const UNINSTALL_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TrinaAXChrome'
 
-const hostKeys = (dev: boolean) => Object.entries(WINDOWS_HOST_KEYS).filter(([b]) => b !== 'chromium' || dev).map(([, k]) => `${k}\\${CHROME_LOCAL_HOST}`)
+const hostKeys = (dev: boolean) => Object.entries(WINDOWS_HOST_KEYS).filter(([b]) => (b !== 'chromium' && b !== 'cft') || dev).map(([, k]) => `${k}\\${CHROME_LOCAL_HOST}`)
 const sameFile = (a: string | null, b: string) => !!a && path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase()
 
 /** The helper's manifest where each browser finds it; the files (and, on Windows, registry keys) written */
@@ -367,6 +369,7 @@ export function placeProgram(self: string, program: string, sys: Sys = sysOf()):
 
 /** the `.old` copies a Windows update left behind (removed when nothing runs them any more) */
 export function removeOldCopies(bin: string): void {
+  sweepRemoved()
   try { for (const n of fs.readdirSync(bin)) if (/\.old$/.test(n)) try { fs.unlinkSync(path.join(bin, n)) } catch { /* still running */ } } catch { /* no folder */ }
 }
 
@@ -478,19 +481,58 @@ export function uninstall(d: InstallDeps): void {
   d.log(d.paths.packaged ? 'Done. Remove the package "trina-chrome" in your Software app to remove the program too.' : 'Done. You can remove the extension in chrome://extensions.')
 }
 
-/** our own folder, by its absolute path and name only, never through a link. On Windows the running program (this
- * one, or Chrome's helper) cannot be deleted: it is moved to the temporary folder first. */
+/** a moved-aside copy of the program on Windows (a running one cannot be deleted, only renamed) */
+export const REMOVED_PREFIX = 'trina-chrome-removed-'
+
+/** Windows: delete a file once the program running from it has ended: a small hidden cmd.exe that tries every 10 s for
+ * 15 minutes (only a path of plain characters; nothing else goes into its command line). A copy Chrome keeps running
+ * longer is swept by the program's next start (sweepRemoved), or by Windows' clean-up of the temporary folder. */
+export function deleteAfterExit(file: string): void {
+  if (process.platform !== 'win32' || !cmdSafe([file]) || !path.win32.basename(file).startsWith(REMOVED_PREFIX)) return
+  laterWindows(`del /f /q "${file}"`, file)
+}
+
+/** Windows: remove our folder once nothing works in it any more (Chrome starts the helper through cmd.exe, whose
+ * working folder is bin until the helper ends) */
+export function removeFolderLater(base: string): void {
+  if (process.platform !== 'win32' || !cmdSafe([base]) || path.win32.basename(base).toLowerCase() !== 'trina-chrome') return
+  laterWindows(`rd /s /q "${base}"`, base)
+}
+
+/** a hidden cmd.exe, outside our folder, that runs one command every 10 s until its target is gone (15 minutes at most) */
+function laterWindows(command: string, target: string) {
+  const line = `for /l %i in (1,1,90) do (ping -n 11 127.0.0.1 >nul & ${command} 2>nul & if not exist "${target}" exit /b 0)`
+  try {
+    spawn(systemProgram('cmd.exe'), ['/d', '/c', line], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true, cwd: os.tmpdir() }).unref()
+  } catch { /* left: removed by hand or a later setup */ }
+}
+
+/** the moved-aside copies an earlier uninstall left in the temporary folder (the ones no program runs from any more) */
+export function sweepRemoved(env: NodeJS.ProcessEnv = process.env): void {
+  if (process.platform !== 'win32') return
+  const tmp = env.TEMP && path.win32.isAbsolute(env.TEMP) ? env.TEMP : os.tmpdir()
+  try { for (const n of fs.readdirSync(tmp)) if (n.startsWith(REMOVED_PREFIX)) try { fs.unlinkSync(path.join(tmp, n)) } catch { /* still running */ } } catch { /* no folder */ }
+}
+
+/** our own folder, by its absolute path and name only, never through a link. On Windows a running program (this one,
+ * or Chrome's helper, whose working folder is bin) cannot be deleted: it is moved to the temporary folder, deleted once
+ * it ends (deleteAfterExit, here and when a helper ends), and the folder goes then. */
 function removeOwnFolder(d: InstallDeps, sys: Sys) {
   const base = d.paths.base
   const p = sys === 'win32' ? path.win32 : path.posix
   const ours = p.isAbsolute(base) && (sys === 'win32' ? p.basename(base).toLowerCase() === 'trina-chrome' : p.basename(base) === '.trina-chrome')
   if (!ours || !fs.existsSync(base) || fs.lstatSync(base).isSymbolicLink()) return
+  // never from inside the folder being removed
+  try { process.chdir(os.tmpdir()) } catch { /* stays */ }
   if (sys === 'win32') {
-    const tmp = d.env.env.TEMP && p.isAbsolute(d.env.env.TEMP) ? d.env.env.TEMP : null
+    const tmp = d.env.env.TEMP && p.isAbsolute(d.env.env.TEMP) ? d.env.env.TEMP : os.tmpdir()
     try {
       for (const n of fs.readdirSync(d.paths.bin)) {
-        const f = p.join(d.paths.bin, n)
-        try { fs.unlinkSync(f) } catch { if (tmp) try { fs.renameSync(f, p.join(tmp, `trina-chrome-removed-${Date.now()}-${n}`)) } catch { /* left: removed after a restart */ } }
+        const f = path.join(d.paths.bin, n)
+        try { fs.unlinkSync(f) } catch {
+          const moved = path.join(tmp, `${REMOVED_PREFIX}${Date.now()}-${n}`)
+          try { fs.renameSync(f, moved); deleteAfterExit(moved) } catch { /* left */ }
+        }
       }
     } catch { /* no bin */ }
   }
@@ -498,8 +540,17 @@ function removeOwnFolder(d: InstallDeps, sys: Sys) {
     fs.rmSync(base, { recursive: true, force: true })
     d.log(`✓ Removed ${base}`)
   } catch {
-    d.log(`! ${base} is still in use; it goes when you restart the computer, or remove it then.`)
+    if (sys === 'win32') removeFolderLater(base)
+    d.log(`✓ Removed what is not in use; ${base} goes as soon as Chrome lets go of it.`)
   }
+}
+
+/** A helper or session ending on Windows after an uninstall: its own moved-aside file and what is left of the folder go */
+export function cleanUpAfterUninstall(p: Paths): void {
+  if (process.platform !== 'win32') return
+  if (path.win32.basename(process.execPath).startsWith(REMOVED_PREFIX)) deleteAfterExit(process.execPath)
+  if (fs.existsSync(p.program) || path.win32.basename(p.base).toLowerCase() !== 'trina-chrome') return
+  try { process.chdir(os.tmpdir()); fs.rmSync(p.base, { recursive: true, force: true }) } catch { removeFolderLater(p.base) }
 }
 
 export function status(d: InstallDeps): void {

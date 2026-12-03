@@ -15,7 +15,7 @@ import { ConnectAll } from './connect-all'
 import { FrameReader, frame, LineReader } from './native-io'
 import { AUTH_MAX, AUTH_MS, connectPeer, endpoints, liveProfiles } from './peers'
 import { browserEnv, extensionIds, privateDir, randomHex, sysOf, type Paths, type Sys } from './paths'
-import { appsSetUp, lastApps, setupApps, uninstall, type InstallDeps } from './install'
+import { appsSetUp, cleanUpAfterUninstall, lastApps, setupApps, uninstall, type InstallDeps } from './install'
 
 export const VERSION = typeof __LOCAL_VERSION__ === 'string' ? __LOCAL_VERSION__ : '0.0.0-dev'
 declare const __LOCAL_VERSION__: string | undefined
@@ -114,6 +114,8 @@ export function runHost(d: HostDeps): void {
     try { server?.close() } catch { /* closed */ }
     if (sockPath) try { fs.unlinkSync(sockPath) } catch { /* gone */ }
     if (d.token && !pipe && sockPath) try { fs.unlinkSync(`${sockPath}.token`) } catch { /* gone */ }
+    // uninstalled while it ran (Windows): its moved-aside file and the folder go now
+    cleanUpAfterUninstall(d.paths)
     d.exit(0)
   }
 
