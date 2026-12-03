@@ -27,7 +27,9 @@ describe('two-step sign-in: the way in when it is optional', () => {
       expect((await admin.client.call('GET', '/api/admin/users')).mfaOn).toBeUndefined()
 
       // set up from Settings: the sign-in that did it counts as verified, the offer is gone
-      const e = await admin.client.call('POST', '/api/me/mfa/enrol')
+      // the password again (round 2 of the re-audit: a stolen cookie alone cannot add an authenticator)
+      expect((await admin.client.try('POST', '/api/me/mfa/enrol')).body.error.params).toEqual({ reason: 'reauth_required' })
+      const e = await admin.client.call('POST', '/api/me/mfa/enrol', { password: admin.password })
       // a started but unconfirmed one still offers it (no code asked yet)
       expect((await admin.client.call('GET', '/api/me')).session.mfa).toBeUndefined()
       const r = await admin.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
