@@ -344,7 +344,7 @@ export class TerminalHost {
 
   /** A new tab in the shown chat (`key`: in another chat of the open team; its tabs open in the home folder unless it is
    * the shown chat, whose project is known). */
-  newTab(by: TermOwner, cols = 80, rows = 24, key = this.key, at?: string): string | null {
+  newTab(by: TermOwner, cols = 80, rows = 24, key = this.key, at?: string, o: { noClick?: boolean } = {}): string | null {
     if (!this.available || !this.o.helper) return null
     const id = `t${++this.seq}`
     const cwd = at ?? (key === this.key ? this.folder().path : homedir())
@@ -356,7 +356,7 @@ export class TerminalHost {
     try {
       const proc = spawn(this.o.helper, ['-cols', String(cols), '-rows', String(rows), '-cwd', cwd, '--', ...argv], {
         cwd,
-        env: by === 'ai' ? aiTabEnv(shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version })) : shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }),
+        env: by === 'ai' ? aiTabEnv(shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }), { noClick: o.noClick === true }) : shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         // macOS and Linux: the helper in a session of its own, so a signal to the app's process group (a launcher or a
@@ -674,7 +674,10 @@ export class TerminalHost {
       if (said !== 'ran') return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false, 'declined')
       if (ask.always) added = this.addRules(team, me, offer, folder)
     }
-    const id = this.newTab('ai', 80, 24, key, folder)
+    // a run the read-only set let through with no click: the repository's hooks and signature programs stay off (a
+    // clicked or Always-allowed run keeps the person's hooks, as in Claude Code; re-audit 2026-12-03 P2-2)
+    const noClick = decision.kind === 'allow' && decision.rules.length === 0
+    const id = this.newTab('ai', 80, 24, key, folder, { noClick })
     const tab = id ? this.tabs.get(id) : undefined
     if (!tab?.proc) return result('The terminal tab could not start.', false, 'error', { rule, added })
     if (rule) tab.rule = rule
@@ -833,13 +836,16 @@ function cleanRules(v: unknown): Record<string, TermRule[]> {
 }
 
 /** The environment of the AI's own tabs, on top of the shell's: git reads never run a program the repository names
- * (its fsmonitor, its pager, an external diff) and nothing waits in a pager. Command-line-level git config
- * (GIT_CONFIG_COUNT) wins over the repository's own. */
-export function aiTabEnv(env: Record<string, string>): Record<string, string> {
+ * (its fsmonitor, its pager, an external diff) and nothing waits in a pager. A run that needed no click (the read-only
+ * set) also runs no hook (`git status` runs post-index-change) and checks no signature (gpg.program). Command-line-level
+ * git config (GIT_CONFIG_COUNT) wins over the repository's own. */
+export function aiTabEnv(env: Record<string, string>, o: { noClick?: boolean; platform?: NodeJS.Platform } = {}): Record<string, string> {
   const out: Record<string, string> = { ...env, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
   const at = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10)
   let n = Number.isFinite(at) && at > 0 ? at : 0
-  for (const [key, value] of [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', '']] as const) {
+  const set: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', '']]
+  if (o.noClick) set.push(['core.hooksPath', (o.platform ?? process.platform) === 'win32' ? 'NUL' : '/dev/null'], ['log.showSignature', 'false'])
+  for (const [key, value] of set) {
     out[`GIT_CONFIG_KEY_${n}`] = key
     out[`GIT_CONFIG_VALUE_${n}`] = value
     n++

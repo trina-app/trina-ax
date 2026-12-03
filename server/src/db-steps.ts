@@ -9,6 +9,7 @@
 import type { Database } from 'bun:sqlite'
 import { FOLDER_ACCESS_MODEL_KEY } from './policy/access'
 import { runFolderAccessConversion } from './policy/convert-additive'
+import { newRecoverySalt, sealDigest } from './auth/recovery-hash'
 
 export interface PostMigrationStep {
   name: string
@@ -93,6 +94,23 @@ export const POST_MIGRATION_STEPS: readonly PostMigrationStep[] = [
       return u !== null && !/\bguest\b/.test(u)
     },
     run: (db) => { db.exec('DROP TRIGGER safe_ops_users_update'); db.exec(safeOpsUsersSql()) },
+  },
+  {
+    // two-step sign-in recovery codes kept as a bare SHA-256 (the first form, migration 136_a, or written by an older
+    // build after a rollback): each becomes scrypt with its own salt of that same SHA-256 (auth/recovery-hash.ts)
+    name: 'mfaRecoveryScrypt',
+    gate: (db) => columnExists(db, 'user_mfa_recovery', 'code_hash') && !!db.query("SELECT 1 FROM user_mfa_recovery WHERE code_hash NOT LIKE 's1$%' LIMIT 1").get(),
+    run: (db) => {
+      const rows = db.query("SELECT rowid AS id, user_id, code_hash FROM user_mfa_recovery WHERE code_hash NOT LIKE 's1$%'").all() as { id: number; user_id: string; code_hash: string }[]
+      const set = db.query('UPDATE user_mfa_recovery SET code_hash = ? WHERE rowid = ?')
+      // one salt per person (auth/recovery-hash.ts findRecovery: one scrypt per check)
+      const salts = new Map<string, Buffer>()
+      for (const r of rows) {
+        let salt = salts.get(r.user_id)
+        if (!salt) { salt = newRecoverySalt(); salts.set(r.user_id, salt) }
+        set.run(sealDigest(r.code_hash, salt), r.id)
+      }
+    },
   },
 ]
 

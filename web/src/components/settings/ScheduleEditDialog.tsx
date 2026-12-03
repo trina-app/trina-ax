@@ -140,7 +140,7 @@ function TaskEdit({ s, tz, onClose, onSaved }: { s: Schedule; tz: string | null;
     <Modal open onClose={onClose} title={t('schedules.editTitle')} width={600} footer={footer}>
       {card ? (
         <div data-testid="schedule-edit-card">
-          <AskCard key={card.card.request.requestId} req={card.card} onAnswer={(requestId, body) => answer(requestId, body.kind === 'ask_user' ? (Array.isArray(body.answer) ? body.answer[0] ?? null : body.answer) : null)} />
+          <AskCard key={card.card.request.requestId} req={card.card} onAnswer={(requestId, body) => answer(requestId, body.kind === 'ask_user' ? (Array.isArray(body.answer) ? body.answer[0] ?? null : typeof body.answer === 'string' ? body.answer : null) : null)} />
         </div>
       ) : (
         <form className="space-y-4" data-testid="schedule-edit-form" onSubmit={(e) => { e.preventDefault(); void check() }}>

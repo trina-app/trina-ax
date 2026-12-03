@@ -5,11 +5,12 @@
 // One copy at a time. Opened again on a Mac when it is set up: Set up again · Remove. The windows are the system's own
 // (osascript on a Mac, PowerShell's Windows Forms on Windows); their words go in as arguments or environment values,
 // never into the script. TRINA_CHROME_NO_DIALOG=1 (tests) prints instead.
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { LocalAppResult } from '../../../shared/src/chrome-local'
 import { installDetailed, systemProgram, uninstall, type InstallDeps, type InstallResult } from './install'
+import { execSafe as execFileSync, spawnSafe as spawn, windowsRoot } from './child'
 import { privateDir, type Sys } from './paths'
 import { setupLocale, setupText, type SetupLocale } from './setup-text'
 
@@ -51,7 +52,7 @@ export function macDialogs(): Dialogs {
     },
     ask(title, text, buttons) {
       try {
-        const out = execFileSync(OSASCRIPT, [...script(buttons.length), title, text, ...buttons], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+        const out = String(execFileSync(OSASCRIPT, [...script(buttons.length), title, text, ...buttons], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim()
         return buttons.indexOf(out)
       } catch { return -1 }
     },
@@ -99,7 +100,7 @@ export function windowsDialogs(env: NodeJS.ProcessEnv = process.env): Dialogs {
         return typeof code === 'number' && code >= 0 && code < buttons.length ? code : -1
       }
     },
-    show(file) { try { spawn(path.win32.join(env.SystemRoot || 'C:\\Windows', 'notepad.exe'), [file], { detached: true, stdio: 'ignore' }).unref() } catch { /* no viewer */ } },
+    show(file) { try { spawn(path.win32.join(windowsRoot(env), 'notepad.exe'), [file], { detached: true, stdio: 'ignore' }).unref() } catch { /* no viewer */ } },
   }
 }
 
@@ -115,8 +116,8 @@ export function printDialogs(out: (l: string) => void, answers: number[] = []): 
 /** the system's language for the windows (Mac: the first of AppleLanguages; Windows: the user's LocaleName) */
 export function systemLocale(sys: Sys, env: NodeJS.ProcessEnv = process.env): SetupLocale {
   try {
-    if (sys === 'darwin') return setupLocale(execFileSync('/usr/bin/defaults', ['read', '-g', 'AppleLanguages'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/"?([A-Za-z]{2}[-_A-Za-z0-9]*)"?/)?.[1])
-    if (sys === 'win32') return setupLocale(execFileSync(systemProgram('reg.exe', env), ['query', 'HKCU\\Control Panel\\International', '/v', 'LocaleName'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).match(/REG_SZ\s+(\S+)/)?.[1])
+    if (sys === 'darwin') return setupLocale(String(execFileSync('/usr/bin/defaults', ['read', '-g', 'AppleLanguages'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).match(/"?([A-Za-z]{2}[-_A-Za-z0-9]*)"?/)?.[1])
+    if (sys === 'win32') return setupLocale(String(execFileSync(systemProgram('reg.exe', env), ['query', 'HKCU\\Control Panel\\International', '/v', 'LocaleName'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })).match(/REG_SZ\s+(\S+)/)?.[1])
   } catch { /* English */ }
   return setupLocale(env.LANG)
 }
@@ -164,7 +165,7 @@ export function resultText(l: SetupLocale, r: InstallResult): { text: string; ok
 /** the program set up here already, and its version (null: not set up) */
 function installedVersion(program: string): string | null {
   if (!fs.existsSync(program)) return null
-  try { return execFileSync(program, ['version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000, windowsHide: true }).trim() } catch { return '' }
+  try { return String(execFileSync(program, ['version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000, windowsHide: true })).trim() } catch { return '' }
 }
 
 export async function runSetup(d: SetupDeps): Promise<number> {

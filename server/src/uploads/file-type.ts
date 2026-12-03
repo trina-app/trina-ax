@@ -42,6 +42,10 @@ export const BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set([
   'bat', 'cmd', 'vbs', 'vbe', 'jse', 'wsf', 'wsh', 'wsc', 'hta', 'ps1', 'psm1', 'psd1', 'ps1xml', 'msc', 'scf', 'reg', 'lnk', 'inf', 'url',
   // Java programs
   'jar', 'jnlp',
+  // re-audit 2026-12-03: compiled help, Windows script and shell hosts, ClickOnce and settings/library shortcuts, Excel
+  // add-ins, the macOS Terminal script, and disk images that carry files past the downloaded-file mark (MOTW)
+  'chm', 'vb', 'ws', 'msh', 'msh1', 'msh2', 'mshxml', 'msh1xml', 'msh2xml', 'appref-ms', 'settingcontent-ms', 'library-ms', 'xll', 'command',
+  'iso', 'img', 'vhd', 'vhdx',
 ])
 
 export type UploadKind = 'any' | 'audio'

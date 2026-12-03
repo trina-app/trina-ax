@@ -75,6 +75,9 @@ export interface RealtimeHub {
   /** session.ended + close for the sockets of one session only (logout on one device, "sign out this device", the other sessions after
    * a password change). Optional: without it the session's sockets stay open until they reconnect. Added by A. */
   disconnectSession?(sessionId: string, reason: 'logout' | 'password_changed' | 'disabled' | 'expired' | 'revoked'): void
+  /** Close the sockets of one session that now needs its sign-in code (auth/mfa.ts closePendingSockets) with the code
+   * step's close (4428), no session.ended: the page asks /api/me and shows the code step, it is not signed out. */
+  closeForSignInStep?(sessionId: string): void
   /**
    * Drop the person's replay buffer, keeping their seq: a later resume from before this point gets `resync` and the
    * window reloads over REST. Called whenever the person's access changes (rules, groups, role, disabled, deleted),
@@ -283,6 +286,6 @@ export const noSessions: SessionService = {
   async verifyReauth() { return false },
 }
 export const nullRealtime: RealtimeHub = {
-  publish() {}, publishEach() {}, disconnectUser() {}, disconnectSession() {}, forgetReplay() {},
+  publish() {}, publishEach() {}, disconnectUser() {}, disconnectSession() {}, closeForSignInStep() {}, forgetReplay() {},
   async attach(conn) { conn.close(1012, 'realtime not available') },
 }

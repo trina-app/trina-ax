@@ -1303,6 +1303,8 @@ export function notifyResetLink(ctx: AppContext, userId: string, resetId: string
 export type SignInChangeAction = 'signin_google_connected' | 'signin_google_replaced' | 'signin_google_disconnected' | 'signin_password_set'
   /** two-step sign-in (auth/mfa.ts): an authenticator was added, new recovery codes made, or the authenticator removed */
   | 'signin_mfa_enrolled' | 'signin_mfa_codes_renewed' | 'signin_mfa_reset'
+  /** many wrong sign-in codes (routes/auth.ts withCodeLimit): someone may hold the password */
+  | 'signin_mfa_failures'
 /**
  * A way to sign in as `targetId` changed (docs/decisions/20261124-google-signin-security.md): a Google account was
  * connected, replaced or disconnected, or a first password set. Every active owner and admin is told in Activity, who

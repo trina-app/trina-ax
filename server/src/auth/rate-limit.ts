@@ -22,11 +22,18 @@ export interface Limits {
   perAppCode: number
   /** Google sign-ins started per client IP, right or wrong (auth/google-login.ts): each one is a row and a page at Google */
   perGoogleStart: number
+  /** wrong sign-in codes (two-step sign-in, routes/auth.ts) per sign-in session, in `windowMs` */
+  perMfa: number
+  /** wrong authenticator codes per person in `mfaDayMs`, across sign-ins: past it only a recovery code is taken */
+  perMfaDay: number
+  /** recovery codes tried per person in `mfaDayMs`, across sign-ins (each try costs a slow hash: auth/recovery-hash.ts) */
+  perMfaRecoveryDay: number
+  mfaDayMs: number
 }
 
-export const DEFAULT_LIMITS: Limits = { windowMs: 15 * 60_000, perAccount: 10, perIp: 30, perNetIp: 300, perReauth: 5, perTokenIp: 30, perLink: 30, perAppCode: 10, perGoogleStart: 30 }
+export const DEFAULT_LIMITS: Limits = { windowMs: 15 * 60_000, perAccount: 10, perIp: 30, perNetIp: 300, perReauth: 5, perTokenIp: 30, perLink: 30, perAppCode: 10, perGoogleStart: 30, perMfa: 5, perMfaDay: 20, perMfaRecoveryDay: 50, mfaDayMs: 24 * 3600_000 }
 
-export type LimitKind = 'account' | 'ip' | 'net-ip' | 'reauth' | 'token-ip' | 'link' | 'app-code' | 'google-start'
+export type LimitKind = 'account' | 'ip' | 'net-ip' | 'reauth' | 'token-ip' | 'link' | 'app-code' | 'google-start' | 'mfa' | 'mfa-day' | 'mfa-recovery-day'
 export interface LimitKey { kind: LimitKind; id: string }
 
 /**
@@ -73,6 +80,13 @@ export const reauthKey = (userId: string): LimitKey => ({ kind: 'reauth', id: us
 export const tokenIpKeys = (ip: string | null): LimitKey[] => (ip ? [{ kind: 'token-ip', id: limitIp(ip) }] : [])
 export const linkKey = (linkId: string): LimitKey => ({ kind: 'link', id: linkId })
 export const appCodeKey = (userId: string): LimitKey => ({ kind: 'app-code', id: userId })
+/** wrong sign-in codes of one sign-in session (re-audit 2026-12-03 P2: no longer the person's re-check counter, so a
+ * password holder guessing codes in their own sign-in neither locks the real person's code step nor their re-checks) */
+export const mfaKey = (sessionId: string): LimitKey => ({ kind: 'mfa', id: sessionId })
+/** wrong authenticator codes of one person, across sign-ins, per day (Limits.perMfaDay) */
+export const mfaDayKey = (userId: string): LimitKey => ({ kind: 'mfa-day', id: userId })
+/** recovery codes tried by one person, across sign-ins, per day (Limits.perMfaRecoveryDay) */
+export const mfaRecoveryDayKey = (userId: string): LimitKey => ({ kind: 'mfa-recovery-day', id: userId })
 export const googleStartKeys = (ip: string | null): LimitKey[] => (ip ? [{ kind: 'google-start', id: limitIp(ip) }] : [])
 
 const keyStr = (k: LimitKey) => `${k.kind}:${k.id}`
@@ -90,7 +104,13 @@ export class RateLimiter {
       case 'link': return this.limits.perLink
       case 'app-code': return this.limits.perAppCode
       case 'google-start': return this.limits.perGoogleStart
+      case 'mfa': return this.limits.perMfa
+      case 'mfa-day': return this.limits.perMfaDay
+      case 'mfa-recovery-day': return this.limits.perMfaRecoveryDay
     }
+  }
+  private windowOf(k: LimitKey): number {
+    return k.kind === 'mfa-day' || k.kind === 'mfa-recovery-day' ? this.limits.mfaDayMs : this.limits.windowMs
   }
 
   /** Seconds to wait when any key is over its limit, else 0. */
@@ -98,13 +118,13 @@ export class RateLimiter {
     const now = this.now()
     let wait = 0
     for (const k of keys) {
-      const limit = this.limitOf(k)
+      const limit = this.limitOf(k), windowMs = this.windowOf(k)
       const rows = this.db.query('SELECT at FROM login_attempts WHERE key = ? AND at > ? ORDER BY at DESC LIMIT ?')
-        .all(keyStr(k), now - this.limits.windowMs, limit) as { at: number }[]
+        .all(keyStr(k), now - windowMs, limit) as { at: number }[]
       if (rows.length >= limit) {
         // the limit-th newest attempt must leave the window before another try is allowed
         const oldest = rows[rows.length - 1]!.at
-        wait = Math.max(wait, Math.ceil((oldest + this.limits.windowMs - now) / 1000))
+        wait = Math.max(wait, Math.ceil((oldest + windowMs - now) / 1000))
       }
     }
     return Math.max(wait, 0)
@@ -154,6 +174,14 @@ export class RateLimiter {
   clearAccount(username: string): void {
     const k = keyStr(accountKey(username))
     this.db.query('DELETE FROM login_attempts WHERE key = ? OR substr(key, 1, ?) = ?').run(k, k.length + 1, `${k}|`)
+    // and the person's daily code counters: a new password ends whoever filled them (re-audit 2026-12-03)
+    const u = this.db.query('SELECT id FROM users WHERE lower(username) = ?').get(username.toLowerCase()) as { id: string } | null
+    if (u) this.clearMfaDay(u.id)
+  }
+
+  /** Clear a person's daily code counters (a new password, an authenticator reset: auth/mfa.ts resetMfa). */
+  clearMfaDay(userId: string): void {
+    this.db.query('DELETE FROM login_attempts WHERE key IN (?, ?)').run(keyStr(mfaDayKey(userId)), keyStr(mfaRecoveryDayKey(userId)))
   }
 
   /** Did this person sign in from this network (limitIp) within KNOWN_NET_MS? */
@@ -172,6 +200,8 @@ export class RateLimiter {
   }
 
   sweep(): number {
-    return this.db.query('DELETE FROM login_attempts WHERE at <= ?').run(this.now() - this.limits.windowMs).changes
+    // the daily code counters keep their rows for their own day
+    return this.db.query("DELETE FROM login_attempts WHERE at <= ? AND ((key NOT LIKE 'mfa-day:%' AND key NOT LIKE 'mfa-recovery-day:%') OR at <= ?)")
+      .run(this.now() - this.limits.windowMs, this.now() - Math.max(this.limits.mfaDayMs, this.limits.windowMs)).changes
   }
 }

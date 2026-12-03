@@ -50,6 +50,7 @@ import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
 import { askShownAnswer } from './ask-record'
+import { formBlank, formQuestions, formShown, formText } from './ask-form'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
@@ -1935,8 +1936,11 @@ function bTools(exec: TurnExec): Tool[] {
           return { ...text(JSON.stringify({ skipped: true })), summary: 'ask_user -> skipped' }
         }
         // the step shows and keeps a picked option's label, never text the person typed (a password, a code: chat/ask-record.ts);
-        // the AI gets the real answer as this call's result
-        exec.patchToolStep('ask_user', () => ({ detail: askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L).slice(0, 4000) }))
+        // the AI gets the real answer as this call's result. A card that asks several: one text with each question and its
+        // answer, written here from the answers per question (chat/ask-form.ts)
+        const form = formQuestions(request)
+        exec.patchToolStep('ask_user', () => ({ detail: (form ? formShown(form, answer, L) : askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L)).slice(0, 4000) }))
+        if (form) answer = formText(form, answer, formBlank(L))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },
     },

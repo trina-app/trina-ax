@@ -23,6 +23,7 @@ import { BROWSER_TOOL_NAMES } from '../realtime/browser-tools'
 import { TEXT, tr } from './i18n'
 import type { Locale } from '@mycel/shared/api'
 import { answerRecord } from './shared-answers'
+import { formBlank, formOwn, formQuestions, formShown, formText } from './ask-form'
 
 type AskRequest = Extract<TurnRequest, { kind: 'ask_user' }>
 interface Row { request_id: string; chat_id: string; message_id: string; turn_id: string; user_id: string; request: string; answer: string | null; created_at: string; call_tool: string | null; call_args: string | null; window_id: string | null; call_meta?: string | null }
@@ -398,12 +399,22 @@ export function closedQuestionNote(closed: readonly { name: string }[]): string 
 /** Each answer in words: the picked options by their labels (`picked`: as these words instead), a site card's choice in
  * the person's words (`decisions`), `skipped` for Skip, typed text as typed (`typed` true: some answer was the person's
  * own text, not a card's choice). */
-function answerLabels(answers: AnsweredQuestion[], requests: readonly TurnRequest[], skipped: string, decisions: Partial<Record<string, string>>, picked?: string): { labels: string[]; skips: boolean[]; typed: boolean; own: string[][] } {
+function answerLabels(answers: AnsweredQuestion[], requests: readonly TurnRequest[], skipped: string, decisions: Partial<Record<string, string>>, picked?: string, blank = '(no answer)'): { labels: string[]; skips: boolean[]; typed: boolean; own: string[][] } {
   let typed = false
   const own: string[][] = answers.map(() => [])
   const label = (i: number, v: unknown): string => {
     if (v === null || v === undefined) return skipped
     const r = requests[i]
+    // a card that asks several (chat/ask-form.ts): the text is written here from the answers per question; only the words
+    // typed into its text boxes and the message box are the person's. With the labels hidden, the questions are hidden
+    // too (they are the AI's words as much as the labels): "answered", then the person's own words.
+    const form = formQuestions(r)
+    if (form) {
+      const mine = formOwn(form, v)
+      own[i]!.push(...mine)
+      if (mine.length) typed = true
+      return picked !== undefined ? [picked, ...mine].join('\n') : formText(form, v, blank)
+    }
     // a browser or dev-environment site card answers once / always / deny: in the person's words
     if (r && r.kind !== 'ask_user' && typeof v === 'string' && decisions[v]) return decisions[v]!
     const opts = r?.kind === 'ask_user' ? r.options ?? [] : []
@@ -426,8 +437,8 @@ function answerLabels(answers: AnsweredQuestion[], requests: readonly TurnReques
  * one line each after its question. This is also what the AI reads of the answer in later turns (a history rebuilt for
  * a new session or another engine), so the questions stay; the apps show a message of the cards' choices alone as one
  * quiet line (Message.cardAnswer), never this text. */
-export function answerText(answers: AnsweredQuestion[], requests: readonly TurnRequest[], skipped: string, decisions: Partial<Record<string, string>> = {}, picked?: string): string {
-  const { labels } = answerLabels(answers, requests, skipped, decisions, picked)
+export function answerText(answers: AnsweredQuestion[], requests: readonly TurnRequest[], skipped: string, decisions: Partial<Record<string, string>> = {}, picked?: string, blank?: string): string {
+  const { labels } = answerLabels(answers, requests, skipped, decisions, picked, blank)
   if (answers.length === 1) return labels[0]!
   // the questions are the AI's words too: with the labels hidden (`picked`), so are they (one line per answer)
   if (picked !== undefined) return labels.join('\n')
@@ -441,15 +452,22 @@ export const decisionWords = (L: Locale): Record<'once' | 'always' | 'all' | 'al
 
 /** The visible message of an answer (answerText) in the person's words: Skip, and a site card's choices */
 export const answerWords = (answers: AnsweredQuestion[], requests: readonly TurnRequest[], L: Locale, hideLabels = false): string =>
-  answerText(answers, requests, tr('questionSkipped', L), decisionWords(L), hideLabels ? tr('questionAnswered', L) : undefined)
+  answerText(answers, requests, tr('questionSkipped', L), decisionWords(L), hideLabels ? tr('questionAnswered', L) : undefined, formBlank(L))
 
 /** The answers as they are saved with the message (saveAnswered), each marked: typed (some answer was the person's own
  * text: their message), or the words its card shows (`shown`, null for Skip), with `hidden` when the labels are hidden
  * in a shared chat. cardAnswerOf reads these marks; only rows saved before them go by the older rules. */
 export function answersToSave(answers: AnsweredQuestion[], requests: readonly TurnRequest[], L: Locale, hideLabels = false): AnsweredQuestion[] {
-  const { labels, skips, typed, own } = answerLabels(answers, requests, tr('questionSkipped', L), decisionWords(L))
-  if (typed) return answers.map((a, i) => ({ ...a, typed: true as const, own: own[i]! }))
-  return answers.map((a, i) => ({ ...a, shown: skips[i] ? null : labels[i]!, ...(hideLabels && !skips[i] ? { hidden: true as const } : {}), own: [] }))
+  const { labels, skips, typed, own } = answerLabels(answers, requests, tr('questionSkipped', L), decisionWords(L), undefined, formBlank(L))
+  // a card that asks several keeps, as its answer, the one text the AI reads (answeredNote), written from its answers
+  const text = (a: AnsweredQuestion, i: number): AnsweredQuestion => {
+    const form = formQuestions(requests[i])
+    return form && a.answer !== null && a.answer !== undefined ? { ...a, answer: formText(form, a.answer, formBlank(L)) } : a
+  }
+  if (typed) return answers.map((a, i) => ({ ...text(a, i), typed: true as const, own: own[i]! }))
+  // the one quiet line of a card that asks several: the picked labels, never every question again
+  const shownOf = (i: number) => { const form = formQuestions(requests[i]); return form ? formShown(form, answers[i]!.answer, L) : labels[i]! }
+  return answers.map((a, i) => ({ ...text(a, i), shown: skips[i] ? null : shownOf(i), ...(hideLabels && !skips[i] ? { hidden: true as const } : {}), own: [] }))
 }
 
 /**

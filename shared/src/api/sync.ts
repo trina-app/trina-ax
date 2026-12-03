@@ -1,0 +1,146 @@
+// Folder sync, the server part (docs/decisions/20261202-folder-sync.md; plan docs/AGENTS/plan/20261202-0756-terminal-
+// project-git.md on the branch plan/terminal-project-git, PR 1a). Owner: C (server/src/sync/, registered by
+// server/src/routes/sync.ts). The desktop app keeps a project chat's folder in step with the project's team folder. A
+// hidden git repo per synced folder on the team server records whole-project points; the computer runs no git.
+//
+// Every call checks the chat again (the person must still see it), and the folder access: read for link and changes,
+// write for send. A refusal has `params.reason` (one fixed word); the app shows its own words for it.
+import { z } from 'zod'
+import { Uuid7 } from '../ids'
+import { RelPath } from './common'
+import { endpoint, multipart, stream } from './endpoint'
+
+/** A git commit id (40 hex characters, SHA-1 repos only). */
+export const SyncCommit = z.string().regex(/^[0-9a-f]{40}$/)
+
+/** Limits of one send (plan "Zip caps on real bytes"): the zip itself, each entry's real bytes, all entries. */
+export const SYNC_ZIP_MAX = 45 * 1024 * 1024
+export const SYNC_ENTRY_MAX = 5 * 1024 * 1024
+export const SYNC_ENTRIES_MAX = 5000
+/** Repo rules (plan decision 5): media over 1 MB and any file over 5 MB stay plain team files, never in the repo. */
+export const SYNC_MEDIA_REPO_MAX = 1024 * 1024
+export const SYNC_FILE_REPO_MAX = SYNC_ENTRY_MAX
+/** A file over this size that a send writes keeps no earlier version. */
+export const SYNC_NO_HISTORY_FROM = 20 * 1024 * 1024
+/** A folder with more pictures than this keeps its pictures out of the repo (rendered frames). */
+export const SYNC_FRAMES_MAX = 200
+/** The repo of one synced folder at most (code and text only). */
+export const SYNC_REPO_MAX = 1024 * 1024 * 1024
+
+/** Why a call was refused (HttpError params.reason). */
+export const SYNC_REFUSALS = [
+  // git is not on the server (or too old): sync is off; Settings › System says so to admins
+  'git_missing',
+  // the chat has no project (solo chats and chats shared by name are not synced in this version)
+  'no_project',
+  // a guest
+  'guest',
+  // the person cannot open the folder (or it is in the trash)
+  'no_access',
+  // the person can read but not change the folder (send only)
+  'read_only',
+  // the subfolder is not a folder in the project
+  'bad_subfolder',
+  // the repo is over SYNC_REPO_MAX
+  'repo_full',
+  // the folder holds more files than one sync reads (20,000)
+  'too_many_files',
+  // a path in the send is refused by the exclusion table's rules (a name with ':', a control or format character, a
+  // device name, an 8.3 name, '..', an absolute path), or two paths fold to one name
+  'bad_path',
+  // a zip over the caps, damaged, with two entries of one name, or names that differ between its two directories
+  'bad_zip',
+  // a media upload that is missing, not finished, or for another path
+  'bad_upload',
+] as const
+export type SyncRefusal = (typeof SYNC_REFUSALS)[number]
+
+export const SyncLinkBody = z.strictObject({
+  chatId: Uuid7,
+  /** a folder inside the project's folder, relative to it; absent: the whole project folder */
+  subfolder: RelPath.refine((p) => p !== '', { message: 'required' }).optional(),
+})
+export const SyncLinked = z.object({
+  syncId: Uuid7,
+  mode: z.literal('trina'),
+  /** the synced folder's path in the team folder, as it is now */
+  folder: z.string(),
+  /** the folder's latest point (null: nothing synced yet, an empty folder) */
+  head: SyncCommit.nullable(),
+  /** false: read only, the computer only receives */
+  canSend: z.boolean(),
+  /** subfolders inside with their own access ("Limit access"): never synced. Only those the person can see. */
+  leftOut: z.array(z.string()),
+})
+export type SyncLinked = z.infer<typeof SyncLinked>
+
+export const SyncChangesQuery = z.object({
+  chatId: Uuid7,
+  /** the point the computer has; absent: everything */
+  since: SyncCommit.optional(),
+})
+
+/** One file of a send's zip, or of the media list. */
+export const SyncMediaUpload = z.strictObject({
+  path: RelPath,
+  /** an upload session (POST /api/upload-sessions, target path = the synced folder plus `path`, onExists replace)
+   * with every chunk sent and not completed: the send places it */
+  uploadId: Uuid7,
+  /** sha256 of the team file the computer last had (null: a new file) */
+  baseSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+})
+
+/** The send's description (multipart field `meta`, JSON). The zip (part `file`) holds the changed files by path. */
+export const SyncSendMeta = z.strictObject({
+  chatId: Uuid7,
+  /** the turn this send belongs to (the person's own turn in that chat), for the file events and the audit row */
+  turnId: Uuid7.optional(),
+  /** the point the computer's files are based on (null: the computer has nothing from the team yet) */
+  base: SyncCommit.nullable(),
+  /** paths deleted on the computer since `base` */
+  deletes: z.array(RelPath.refine((p) => p !== '')).max(SYNC_ENTRIES_MAX).default([]),
+  /** large media and files over SYNC_FILE_REPO_MAX, sent as chunked uploads */
+  media: z.array(SyncMediaUpload).max(500).default([]),
+})
+export type SyncSendMeta = z.infer<typeof SyncSendMeta>
+export const SyncSendFields = z.object({ meta: z.string().min(2).max(2 * 1024 * 1024) })
+
+export const SyncSent = z.object({
+  /** the folder's latest point after this send */
+  head: SyncCommit.nullable(),
+  /** paths written or deleted as sent */
+  applied: z.array(z.string()),
+  /** text conflicts the AI combines (merge, a later version; always empty here) */
+  conflicts: z.array(z.string()),
+  /** a file changed on the team since `base`: the team file stays, the computer's version is a conflict copy */
+  keptBoth: z.array(z.object({ path: z.string(), copy: z.string() })),
+  /** files of the send left out, each with its reason: a type the team files do not keep (a program or script name, a
+   * native program, a page named as a picture: uploads/file-type.ts). The team side leaves the same files out. */
+  refused: z.array(z.object({ path: z.string(), reason: z.string() })),
+  /** `base` is not the folder's latest point: nothing was written. The computer receives first (changes since `base`)
+   * and sends again on the new point. `paths`: the sent paths that the team changed too. */
+  needsCombine: z.object({ head: SyncCommit.nullable(), paths: z.array(z.string()) }).optional(),
+})
+export type SyncSent = z.infer<typeof SyncSent>
+
+/** The zip of GET /api/sync/:id/changes: `changes.json` (this shape) first, then `files/<path>` for each file. */
+export const SyncChangesList = z.object({
+  head: SyncCommit.nullable(),
+  /** the `since` the list is counted from (null: everything) */
+  since: SyncCommit.nullable(),
+  files: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), exec: z.boolean() })),
+  deletes: z.array(z.string()),
+  /** every media file and large file of the folder now (never in the repo): fetched with the download route on request */
+  media: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), version: z.number().int().nonnegative() })),
+  leftOut: z.array(z.string()),
+})
+export type SyncChangesList = z.infer<typeof SyncChangesList>
+
+export const SYNC = {
+  syncLink: endpoint({ method: 'POST', path: '/api/sync/link', auth: 'user', owner: 'C', body: SyncLinkBody, response: SyncLinked,
+    summary: 'Link a project chat\'s folder (or a subfolder of it) for folder sync from the desktop app. Needs read access; a guest, a chat without a project and a folder in the trash are refused (params.reason). Makes the hidden repo and its first point from the team folder. 503 git_missing while the server has no git. 429 past 10 a minute.' }),
+  syncChanges: endpoint({ method: 'GET', path: '/api/sync/:id/changes', auth: 'user', owner: 'C', query: SyncChangesQuery, response: stream(false),
+    summary: 'The files changed since a point, as one zip: changes.json (SyncChangesList) then files/<path>. Commits the team folder\'s own changes first. Needs read access and the chat. 429 past 60 a minute.' }),
+  syncSend: endpoint({ method: 'POST', path: '/api/sync/:id/send', auth: 'user', owner: 'C', body: multipart(SyncSendFields, SYNC_ZIP_MAX), response: SyncSent,
+    summary: 'Send the computer\'s changes: a zip of changed files (each at most 5 MB, 45 MB and 5,000 entries in all) and `meta` (SyncSendMeta). One send = one point authored by the person. Each file is written only if the team file did not change since `base`, else both are kept. A `base` that is not the latest point writes nothing and answers needsCombine. Needs write access. 429 past 30 a minute.' }),
+} as const

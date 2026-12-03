@@ -127,7 +127,7 @@ describe('owners and admins need the second factor', () => {
     expect((await again.try('GET', '/api/admin/users')).status).toBe(403)
   })
 
-  test('wrong codes count on the person\'s re-check limit', async () => {
+  test('wrong codes count on the sign-in\'s code limit', async () => {
     const c = h.client({ ip: '10.0.0.20' })
     await c.login('olga', OWNER_PW)
     let limited = false

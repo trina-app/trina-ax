@@ -511,6 +511,21 @@ export class Hub implements RealtimeHub {
     }
   }
 
+  /** The sockets of a session that now needs its sign-in code (the owner turned the requirement on, the person set up an
+   * authenticator in another sign-in): closed with the code step's close, as at the upgrade (re-audit 2026-12-03 P3). */
+  closeForSignInStep(sessionId: string) {
+    for (const u of this.users.values()) {
+      for (const [w, s] of [...u.sockets]) {
+        if (s.sessionId !== sessionId) continue
+        u.sockets.delete(w)
+        s.closed = true
+        try { s.conn.close(WsClose.signInStep, 'sign-in code required') } catch {}
+        for (const l of this.windowListeners) try { l(s.userId, s.windowId, 'closed') } catch {}
+      }
+      this.releaseSession(u, sessionId)
+    }
+  }
+
   /**
    * session.ended to this socket only, then close 4401 (contract ws.ts). The event takes the person's next seq but is
    * not kept in the replay buffer: the person's other sessions may still be signed in, and a window that signs in

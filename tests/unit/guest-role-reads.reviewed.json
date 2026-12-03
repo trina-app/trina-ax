@@ -313,5 +313,20 @@
   "file": "rooms/reader.ts",
   "sql": "SELECT id, username, name, role FROM users WHERE status = 'active' AND deleted_at IS NULL AND id <> ? ORDER BY name, id",
   "reason": "reachablePeople: an owner title resolves to the owner, a generic lead word to the one owner or admin (resolvedByTitle); a guest is role 'member' and resolvedByTitle drops guests by users.guest first, so a title never names a guest (docs/decisions/20261123-do-then-undo.md)"
+ },
+ {
+  "file": "auth/mfa.ts",
+  "sql": "SELECT role FROM users WHERE id = ?",
+  "reason": "closePendingSockets passes the role to mfaRequired, which asks only owners/admins (or an enrolled person); a guest read as 'member' cannot enrol, so it never needs a code"
+ },
+ {
+  "file": "connectors/remote-mcp/oauth.ts",
+  "sql": "SELECT role FROM users WHERE id=?",
+  "reason": "adminScopeVerified passes the role to mfaRequired for mcp:admin; a guest has no connector grant (guests never sign in to consent) and read as 'member' is never asked as an admin"
+ },
+ {
+  "file": "routes/admin.ts",
+  "sql": "SELECT id FROM users WHERE role IN ('owner', 'admin') AND deleted_at IS NULL",
+  "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
  }
 ]

@@ -50,6 +50,8 @@ import { egressSettled, egressStatus, EXIT_ADDRESS_URL, exitAddressCheckOff } fr
 import { diskStat, unknownChanged } from './disk-stat'
 import { notifyStorageFilling } from '../notifications/service'
 import { PUSH_SECRETS_TEXT, pushSecretsProblem } from '../notifications/push-secrets'
+import { syncGit } from '../sync/git'
+import { SYNC_TEXT } from '../sync/messages'
 
 /** the bootstrap's history detail of a version kept although the AI engine could not start on this server
  * (native/cmd/mycel-bootstrap/enginecheck.go engineHostDetail; the same words) */
@@ -545,6 +547,11 @@ export class OpsService {
     if (pushDir) add('push_secrets', 'server', t(PUSH_SECRETS_TEXT.label), 'warn', t(PUSH_SECRETS_TEXT.problem(pushDir, host === 'hosted')))
     // team-file writes on a fallback (policy/pinned.ts: no held-folder calls on this system): shown only then
     try { const df = teamWritesMode(); if (df.kind !== 'ffi') add('file_writes', 'server', t(TEAM_WRITES_TEXT.label), 'warn', t(TEAM_WRITES_TEXT.fallback(df.kind))) } catch (e) { add('file_writes', 'server', t(TEAM_WRITES_TEXT.label), 'fail', t(TEAM_WRITES_TEXT.fallback(String((e as Error)?.message ?? e).slice(0, 160)))) }
+    // the folder sync (server/src/sync/git.ts): no usable git turns it off; a git below 2.43 is said with its version
+    const sg = syncGit()
+    if (sg.state === 'missing') add('folder_sync', 'server', t(SYNC_TEXT.label), 'warn', t(SYNC_TEXT.missing))
+    else if (sg.state === 'old') add('folder_sync', 'server', t(SYNC_TEXT.label), 'warn', t(SYNC_TEXT.old(sg.version)))
+    else if (!sg.attrTree) add('folder_sync', 'server', t(SYNC_TEXT.label), 'ok', t(SYNC_TEXT.version(sg.version)))
 
     // connection. Without the relay the line says what the server knows: a public address set up (tunnel.host, the
     // server's own domain; never the relay's team address) or the office network only (QA: a Linux server behind a
