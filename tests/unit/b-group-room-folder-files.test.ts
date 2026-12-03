@@ -290,7 +290,7 @@ test('a group folder moved inside projects/<name>/ keeps the room\'s uploads in 
   // an admin moves the department's folder into the project's folder (the group follows its folder_id)
   const ownerId = (h.ctx.db.query("SELECT id FROM users WHERE role = 'owner'").get() as { id: string }).id
   const moved = `${projectFolder}/leads`
-  team().move(ownerId, folder.path, moved, 'fail')
+  team().move(ownerId, folder.path, moved, 'fail', { confirm: true })
   expect((h.ctx.db.query('SELECT f.path FROM folders f WHERE f.id = ?').get(folder.id) as { path: string }).path).toBe(moved)
   // two layers: the projects zone alone sends it to room storage (teamPlaceFor), and the guest's own person rule on the
   // project folder counts as a reader outside the room as well (widerThanRoom counts a named guest)
@@ -305,7 +305,7 @@ test('a group folder moved inside projects/<name>/ keeps the room\'s uploads in 
   expect(await canRead(gus.id, `${moved}/${chatName}/leads-only.txt`)).toBe(false)
   expect(h.ctx.db.query('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, gus.id)).toBeNull()
   // moved back out of the zone: uploads go to the folder again
-  team().move(ownerId, moved, folder.path, 'fail')
+  team().move(ownerId, moved, folder.path, 'fail', { confirm: true })
   expect((await up(mia.id, roomId, 'back.txt')).teamFile).toBe(true)
 })
 

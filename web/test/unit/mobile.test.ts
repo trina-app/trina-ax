@@ -778,7 +778,7 @@ test('the invite to the phone\'s share sheet (QA TC-271): the app\'s own (share-
     // a computer keeps its copy button
     w.matchMedia = () => ({ matches: false })
     expect(canShareText()).toBe(false)
-    // Settings › Apps' send-to-computer row (QA TC-089) knows it is on a phone or tablet: any width (a phone held
+    // Settings › Get the apps' send-to-computer row (QA TC-089) knows it is on a phone or tablet: any width (a phone held
     // sideways, a tablet), and the browser's sheet gets the link as a link (AirDrop opens it on a Mac)
     expect(canShareText({ anyWidth: true })).toBe(true)
     win.mycelMobile = { ...config, capabilities: [...MOBILE_CAPABILITIES] }

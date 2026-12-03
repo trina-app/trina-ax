@@ -1,4 +1,4 @@
-// The install guide (Settings > Apps): platform detection, "already installed" detection, the step order and when
+// The install guide (Settings > Get the apps): platform detection, "already installed" detection, the step order and when
 // push needs the Home Screen app.
 import { describe, expect, test } from 'bun:test'
 import { DESKTOP_BRIDGE_GLOBAL } from '@mycel/shared'

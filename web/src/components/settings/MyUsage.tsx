@@ -13,10 +13,11 @@ import { api, API, errorText } from '../../lib/api'
 import { limitResetText } from '@mycel/shared'
 import { formatDateTime, formatNumber, formatRelative } from '../../lib/format'
 import { usageShares } from '../../lib/usage-share'
-import { costText } from '../../lib/usage-cost'
+import { costTile } from '../../lib/usage-cost'
+import { zoneLabelInline } from '../../lib/time-zones'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { isAdmin, useMeStrict } from '../../store/session'
-import { ENGINE_LABEL } from '../chat/EngineMenu'
+import { ENGINE_LABEL, engineModelLabel } from '../chat/EngineMenu'
 import { ErrorNote, IconButton, Skeleton } from '../ui'
 import { UsageBar } from '../UsageBar'
 import { FilterPill } from '../usage/FilterPill'
@@ -63,7 +64,7 @@ export default function MyUsage() {
             {t('myUsage.title')}
           </h2>
           <p className="mt-1 text-xs text-muted max-md:mt-0" data-testid="my-usage-desc">
-            {t('myUsage.console.desc', { tz: tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, at: state.at ? formatDateTime(new Date(state.at).toISOString(), locale, tz) : '…' })}
+            {t('myUsage.console.desc', { tz: zoneLabelInline(tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone, locale), at: state.at ? formatDateTime(new Date(state.at).toISOString(), locale, tz) : '…' })}
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -116,7 +117,7 @@ export default function MyUsage() {
               testId="my-usage-totals"
               items={[
                 { label: t('usage.turns'), value: formatNumber(d.totals.turns, locale) },
-                { label: t('usage.cost'), value: costText(d.totals, locale, t('usage.noPrice')) },
+                { label: t('usage.cost'), ...costTile(d.totals, locale, t) },
               ]}
             />
           </div>
@@ -133,8 +134,13 @@ export default function MyUsage() {
                 {d.byModel.map((r, i) => (
                   <li key={r.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1.5 py-3 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]">
                     <span className="truncate text-sm">
-                      {ENGINE_LABEL[r.engine as keyof typeof ENGINE_LABEL] ?? r.engine}
-                      <span className="text-muted"> · {r.model ? modelDisplayName(r.model) : t('composer.defaultModel')}</span>
+                      {/* "Claude Sonnet", not "Claude · Claude Sonnet" (engineModelLabel, QA 12-03) */}
+                      {(() => {
+                        const engine = ENGINE_LABEL[r.engine as keyof typeof ENGINE_LABEL] ?? r.engine
+                        const model = r.model ? modelDisplayName(r.model) : t('composer.defaultModel')
+                        return r.engine in ENGINE_LABEL && engineModelLabel(r.engine as keyof typeof ENGINE_LABEL, model) === model
+                          ? model : <>{engine}<span className="text-muted"> · {model}</span></>
+                      })()}
                     </span>
                     <UsageBar pct={shares[i] ?? 0} className="order-3 col-span-2 sm:order-none sm:col-span-1" />
                     <span className="text-sm text-muted tabular-nums">{formatNumber((shares[i] ?? 0) / 100, locale, { style: 'percent', maximumFractionDigits: 0 })}</span>

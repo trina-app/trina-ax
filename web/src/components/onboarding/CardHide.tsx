@@ -3,14 +3,16 @@
 // it is a full 44px target. The goal and "Ready in your team" keep their hide in the person's preferences on the server
 // (prefs.goalCard, prefs.preparedCard: the same on every device, the app and the browser alike), with an undo toast and
 // a way back (HomeCardsShowAgain: Settings › Profile, and Admin › Home for the goal). The My setup card keeps its own
-// record (store/memberWelcome.ts) and its own way back in Settings › Profile while its days last (MySetupShowAgain).
+// record (store/memberWelcome.ts) and its own way back in Settings › Profile, any time (MySetupShowAgain: "Show the welcome tour again").
 import clsx from 'clsx'
 import { RotateCcw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useT, type MessageKey } from '../../i18n'
 import { useMe, useSession } from '../../store/session'
 import { useMemberWelcome } from '../../store/memberWelcome'
 import { toast } from '../../store/ui'
+import { isGuestMe } from '../../lib/guests'
 
 export function CardHide({ onClick, label, testId, className, disabled }: { onClick: () => void; label: string; testId: string; className?: string; disabled?: boolean }) {
   const t = useT()
@@ -80,23 +82,27 @@ export function HomeCardsShowAgain({ cards, testId = 'home-cards-show', classNam
   )
 }
 
-/** Settings › Profile: "Show my setup on Home again" while the My setup card is hidden and its days last (the server
- * says: GET /api/me/welcome `hidden`); nothing otherwise. The same quiet row as HomeCardsShowAgain's. */
+/** Settings › Profile: "Show the welcome tour again", any time (not for a guest, who has no card): the My setup card
+ * comes back on Home with its rows as they are (PATCH /api/me/welcome { again }; a hidden one, a finished one, one whose
+ * days are over), and Home opens. The same quiet row as HomeCardsShowAgain's. */
 export function MySetupShowAgain({ className }: { className?: string }) {
   const t = useT()
-  const hidden = useMemberWelcome((s) => s.hidden)
+  const me = useMe()
+  const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
-  useEffect(() => { void useMemberWelcome.getState().load() }, [])
-  if (!hidden) return null
-  const show = () => {
+  if (!me || isGuestMe(me)) return null
+  const again = () => {
     setBusy(true)
-    void useMemberWelcome.getState().show().then((ok) => toast(ok ? { level: 'success', text: t('homeCards.back') } : { level: 'error', text: t('error.network') })).finally(() => setBusy(false))
+    void useMemberWelcome.getState().again().then((ok) => {
+      if (ok) navigate('/')
+      else toast({ level: 'error', text: t('error.network') })
+    }).finally(() => setBusy(false))
   }
   return (
     <section className={clsx('space-y-2', className)} data-testid="profile-my-setup">
-      <button type="button" disabled={busy} onClick={show} className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-left text-sm hover:bg-hover disabled:opacity-60" data-testid="profile-my-setup-show">
+      <button type="button" disabled={busy} onClick={again} className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-left text-sm hover:bg-hover disabled:opacity-60" data-testid="profile-my-setup-show">
         <RotateCcw size={15} className="shrink-0 text-faint" aria-hidden />
-        <span className="min-w-0 flex-1 truncate">{t('homeCards.showMySetup')}</span>
+        <span className="min-w-0 flex-1 truncate">{t('homeCards.welcomeAgain')}</span>
       </button>
     </section>
   )

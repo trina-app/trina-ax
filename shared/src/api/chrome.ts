@@ -69,7 +69,7 @@ export const ChromeLink = z.object({
   /** the team lets people turn allSites on (Admin › Team AI settings: Always allow and Allow all websites) */
   allSitesOffered: z.boolean().optional(),
   /** the AI may search this profile's browsing history (search_browser_history; Chrome still asks the person once).
-   * The person turns it off in Settings › Browser. An older server leaves it out. */
+   * The person turns it off in Settings › AI browser. An older server leaves it out. */
   history: z.boolean().optional(),
 })
 export type ChromeLink = z.infer<typeof ChromeLink>
@@ -169,20 +169,20 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
     /** this server handles run.stopped for every run (a chat's too: its answer stops and the AI asks what next); without
      * it the extension reports only `mcp:` runs (an older server closes the socket on a frame it does not know) */
     runStops: z.boolean().optional(),
-    /** the person turned history search off for this profile (Settings › Browser): the extension drops Chrome's
+    /** the person turned history search off for this profile (Settings › AI browser): the extension drops Chrome's
      * history permission. An older server leaves it out. */
     historyOff: z.boolean().optional() }),
   z.object({ type: z.literal('browser.call'), call: BrowserCall }),
   z.object({ type: z.literal('browser.cancel'), callId: z.string() }),
   z.object({ type: z.literal('pong'), t: z.number() }),
-  /** the person renamed this profile in Settings › Browser */
+  /** the person renamed this profile in Settings › AI browser */
   z.object({ type: z.literal('label'), label: z.string() }),
   /** a run's work ended: `close` its MCP session ended (no call for a minute, or the app said so), so its window closes;
    * else a chat answer finished, so it no longer holds one of the profile's runs. An older extension ignores it. */
   z.object({ type: z.literal('run.end'), runId: z.string().min(1).max(100), close: z.boolean() }),
   /** search this profile's browsing history (only to an extension whose auth said `features: ['history']`) */
   ChromeHistorySearch,
-  /** the person turned history search on or off for this profile in Settings › Browser (off: drop Chrome's permission) */
+  /** the person turned history search on or off for this profile in Settings › AI browser (off: drop Chrome's permission) */
   z.object({ type: z.literal('history.access'), on: z.boolean() }),
   /** the person's language changed while linked (their own choice, or the team default they follow): the popup and the
    * side panel speak it from now on (QA TC-9608). An older extension ignores it. */

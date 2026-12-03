@@ -154,7 +154,7 @@ export const LOCALE_CHANGED = { type: 'notice', data: { level: 'info', code: 'lo
 
 /**
  * Realtime notice: the team changed whether people may turn on "Allow all websites" (browserAllowAll). Open windows
- * ask GET /api/me again; inside the desktop app the page also reads Settings > Browser again, which makes the app
+ * ask GET /api/me again; inside the desktop app the page also reads Settings > AI browser again, which makes the app
  * re-read the policy from the team server itself (the app never takes the value from the page; it also re-reads it
  * every minute). The message carries nothing.
  */
@@ -163,7 +163,7 @@ export const BROWSER_POLICY_CHANGED = { type: 'notice', data: { level: 'info', c
 /**
  * Realtime notice to one person: their "Allow all websites" for the AI's web reads changed (Settings, an address card,
  * the team turning it off). Their open windows ask GET /api/me again; inside the desktop app the page also reads
- * Settings > Browser again, which makes the app re-read GET /api/me itself (it follows an off, never an on). The
+ * Settings > AI browser again, which makes the app re-read GET /api/me itself (it follows an off, never an on). The
  * message carries nothing.
  */
 /**

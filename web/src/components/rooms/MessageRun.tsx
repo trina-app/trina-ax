@@ -7,7 +7,8 @@ import clsx from 'clsx'
 import { NATIVE_CALLOUT } from '../messages/MessageActions'
 import type { ReactNode } from 'react'
 import type { Locale, RoomMessage, UserRef } from '@mycel/shared/api'
-import { formatDateTime, intlTag } from '../../lib/format'
+import { intlTag, timeTitle } from '../../lib/format'
+import { useMe } from '../../store/session'
 import type { MessageRun, RunItem } from '../../lib/rooms'
 import { useLocale, useT } from '../../i18n'
 import { useAvatarOf, useNameOf } from '../../store/people'
@@ -60,6 +61,7 @@ export function DayLine({ at }: { at: string }) {
 /** A run: its face, then its name and the first message's time, then its messages (`children`). `repeat`: the time
  * reads as the one above (hidden on phones). */
 export function RunShell({ face, name, at, repeat = false, children }: { face: ReactNode; name: ReactNode; at: string; repeat?: boolean; children: ReactNode }) {
+  const team = useMe()?.server?.timeZone
   const locale = useLocale()
   return (
     <div className="flex gap-3 pt-2 max-md:pt-3" data-testid="room-run">
@@ -70,7 +72,7 @@ export function RunShell({ face, name, at, repeat = false, children }: { face: R
             is 12 px (it never reaches the message above) and the emoji and a quote's jump sit above it */}
         <div className="flex items-baseline gap-2" data-testid="room-run-head">
           {name}
-          <time dateTime={at} title={formatDateTime(at, locale)} className={clsx('shrink-0 text-xs text-faint', repeat && 'max-md:hidden')} data-repeat={repeat ? '' : undefined}>
+          <time dateTime={at} title={timeTitle(at, locale, team)} className={clsx('shrink-0 text-xs text-faint', repeat && 'max-md:hidden')} data-repeat={repeat ? '' : undefined}>
             {timeOf(at, locale)}
           </time>
         </div>

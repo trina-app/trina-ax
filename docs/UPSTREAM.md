@@ -209,13 +209,13 @@ G4/G5는 기존 코어 manifest 대비 변경/추가 22개(신규 7개, 삭제 0
   - requestEmail은 아직 `support@treesoop.com`
 - 이제 앱의 소스 링크와 web_fetch User-Agent가 코어 비공개 레포 대신 이 레포를 가리킨다.
 
-## 2026-10-28 코어 PR #13 반입 (설정 › 브라우저)
+## 2026-10-28 코어 PR #13 반입 (설정 › AI 브라우저)
 
 - 받은 것
   - 코어 `5a21a83`(docs/TODO) → 같은 커밋
   - 코어 `445d897`(PR #13 병합, 기준 `5a21a83`과의 차이 35파일)를 한 커밋으로 넣었다. 충돌 없음.
 - 내용
-  - 데스크톱 앱 안 브라우저의 "모든 웹사이트 허용"을 설정 › 브라우저 탭에서 바꾼다.
+  - 데스크톱 앱 안 브라우저의 "모든 웹사이트 허용"을 설정 › AI 브라우저 탭에서 바꾼다.
   - 관리자 › 팀 설정 `browserAllowAll`(기본 켬, 대표 결정 2026-10-28). 끄면 팀원은 "매번 묻기"로 돌아간다.
   - 확인 창이 3번 연달아 뜨면 힌트를 보여 준다.
 - 맥 검증
@@ -356,7 +356,7 @@ Source change from potenlab/team-ax branch `feat/activity-log` (on top of `feat/
 The same change as potenlab/team-ax branch `feat/usage-personal-team` (not yet on core main), written here by hand. No core history was imported.
 
 - Taken as they are: `server/src/admin/my-usage.ts` and `GET /api/me/usage` in `shared/src/api/auth.ts` and `server/src/routes/auth.ts`, `web/src/components/settings/MyUsage.tsx`, `web/src/components/UsageBar.tsx`, `tests/unit/a-my-usage.test.ts`, `web/test/e2e/my-usage.spec.ts`, the Settings tab and the account menu's Usage item.
-- Only here: turns that have an unpriced part (`usage_source = 'engine_unpriced'`) count in `unpricedTurns` and show "+?" by the cost; Admin › Usage keeps its share column with percents and puts its long notes on one line with "More" (`OneLine`); strings in Japanese and Spanish too.
+- Only here: turns that have an unpriced part (`usage_source = 'engine_unpriced'`) count in `unpricedTurns` and show "+ some unpriced" by the cost (was "+?" until 12-03); Admin › Usage keeps its share column with percents and puts its long notes on one line with "More" (`OneLine`); strings in Japanese and Spanish too.
 
 ## 2026-11-04 Search like Claude's
 

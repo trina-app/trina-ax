@@ -31,7 +31,7 @@ describe('a personal folder shared by moving it: what its owner deleted stays th
     expect((await save('alice', 'users/alice/sub/keep.md', 'shared on purpose\n')).status).toBe(200)
     expect((await save('alice', 'users/alice/sub/secret.md', 'ALICE-PRIVATE-TRASHED\n')).status).toBe(200)
     const id = await del('alice', 'users/alice/sub/secret.md')
-    expect((await move('alice', 'users/alice/sub', 'shared/sub')).status).toBe(200)
+    expect((await move('alice', 'users/alice/sub', 'shared/sub', true)).status).toBe(200)
     expect((await read('bob', 'shared/sub/keep.md')).status).toBe(200) // the folder itself is shared
     for (const who of ['bob', 'carol', 'dana', 'erin'] as const) {
       expect(await item(who, id)).toBeUndefined()
@@ -48,7 +48,7 @@ describe('a personal folder shared by moving it: what its owner deleted stays th
   test('an item an older build already moved into the team folder: only its owner sees it', async () => {
     expect((await save('alice', 'users/alice/old/diary.md', 'ALICE-DIARY\n')).status).toBe(200)
     const id = await del('alice', 'users/alice/old/diary.md')
-    expect((await move('alice', 'users/alice/old', 'shared/old')).status).toBe(200)
+    expect((await move('alice', 'users/alice/old', 'shared/old', true)).status).toBe(200)
     // what move() did before this fix
     A.ctx.db.query("UPDATE trash_items SET original_path = 'shared/old/diary.md' WHERE id = ?").run(id)
     expect(await item('bob', id)).toBeUndefined()
@@ -67,7 +67,7 @@ describe('a personal folder shared by moving it: what its owner deleted stays th
     expect((await save('alice', 'users/alice/memo.md', 'OLD-PRIVATE-MEMO\n')).status).toBe(200)
     const mine = await del('alice', 'users/alice/memo.md')
     expect((await save('alice', 'users/alice/memo.md', 'new memo to share\n')).status).toBe(200)
-    expect((await move('alice', 'users/alice/memo.md', 'shared/memo.md')).status).toBe(200)
+    expect((await move('alice', 'users/alice/memo.md', 'shared/memo.md', true)).status).toBe(200)
     expect(await item('bob', mine)).toBeUndefined()
     expect((await item('alice', mine))?.originalPath).toBe('users/alice/memo.md')
     expect((await save('erin', 'groups/marketing/brief.md', 'old brief\n')).status).toBe(200)
@@ -92,7 +92,7 @@ describe('an ordinary subfolder moved out of a group folder: its trash stays the
   test('the group still sees and restores it at the new place; nobody outside the group sees it', async () => {
     expect((await save('erin', 'groups/marketing/sub2/plan.md', 'MKT-PLAN\n')).status).toBe(200)
     const id = await del('erin', 'groups/marketing/sub2/plan.md')
-    expect((await move('alice', 'groups/marketing/sub2', 'shared/sub2')).status).toBe(200)
+    expect((await move('alice', 'groups/marketing/sub2', 'shared/sub2', true)).status).toBe(200)
     for (const who of ['alice', 'erin'] as const) expect((await item(who, id))?.originalPath).toBe('shared/sub2/plan.md')
     expect(await item('bob', id)).toBeUndefined()
     expect((await restore('bob', id)).status).toBe(404)

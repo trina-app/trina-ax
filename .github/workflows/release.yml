@@ -431,6 +431,11 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: false
       - run: bun install --frozen-lockfile
+      # voice input's worker (desktop/native/whisper/build.sh win, run by dist:win, which fails without it): CMake and
+      # llvm-mingw pinned to exact versions, each zip's sha256 checked (scripts/ci/windows-toolchain.ps1)
+      - name: C/C++ toolchain for the voice input worker (pinned, sha256 checked)
+        shell: pwsh
+        run: ./scripts/ci/windows-toolchain.ps1
       - name: Java for CodeSignTool (pinned)
         if: env.MYCEL_WIN_SIGN_PROVIDER != ''
         uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v5.0.0

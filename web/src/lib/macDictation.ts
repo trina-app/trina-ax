@@ -7,6 +7,8 @@
 // Readiness per language (one store for every box): unknown until checked; ready; preparing while Apple's model for
 // it comes down (first use, with how far it is); server where this Mac cannot (Intel, macOS before 26, a language it
 // lacks, the helper failed).
+// The Windows app offers the same bridge through whisper.cpp (docs/decisions/20261203-on-device-dictation-windows.md),
+// scope 'blocked': only where the team server may not hear the sound (onlyWhereBlocked); its notes say "this computer".
 // The iPhone app (1.0.10, dictation-v1) offers the same bridge (lib/mobile.ts phoneDictation): the same states, the
 // phone's words for "this Mac" (onPhone). The Android app's (1.0.10) holds the microphone itself (ownMic) and is used
 // only with a recognizer on the phone.
@@ -24,6 +26,20 @@ export const macDictationBridge = (b: DesktopBridge | null = desktop()): MacDict
 
 /** voice input is written on the phone (the iPhone app), not on a Mac: the notes say "this phone" */
 export const onPhone = (b: DesktopBridge | null = desktop()): boolean => !b && !!phoneDictation()
+
+/** this computer transcribes only where the team server may not hear the sound (the Windows app): a confidential chat,
+ * Safe operations 1A on a team whose voice input goes outside; the team server everywhere else, as before */
+export const onlyWhereBlocked = (b: MacDictationBridge): boolean => 'scope' in b && b.scope === 'blocked'
+
+/** the speech model the Windows app fetches on first use, in MB (desktop/src/main/whisper-dictation.ts WHISPER_MODEL_MB) */
+export const PC_MODEL_MB = 264
+
+/** where voice input is written, for the notes: this phone, this Mac, this computer (the Windows app) */
+export function deviceNotes(b: DesktopBridge | null = desktop()): { preparing: 'voice.phonePreparing' | 'voice.macPreparing' | 'voice.pcPreparing'; gettingReady: 'voice.phoneGettingReady' | 'voice.macGettingReady' | 'voice.pcGettingReady'; stopped: 'voice.phoneStopped' | 'voice.macStopped' | 'voice.pcStopped' } {
+  if (onPhone(b)) return { preparing: 'voice.phonePreparing', gettingReady: 'voice.phoneGettingReady', stopped: 'voice.phoneStopped' }
+  if (b && b.platform !== 'darwin') return { preparing: 'voice.pcPreparing', gettingReady: 'voice.pcGettingReady', stopped: 'voice.pcStopped' }
+  return { preparing: 'voice.macPreparing', gettingReady: 'voice.macGettingReady', stopped: 'voice.macStopped' }
+}
 
 /** unknown: not asked yet; ready: this Mac transcribes it; model: it can once Apple's model is fetched (the next tap
  * starts that); preparing: the model comes down now, `percent` of it; server: the team server transcribes */
