@@ -24,8 +24,10 @@ there was no console flash.
 
 In: WIN_FORM shows and hides the form once, transparent, before `ShowDialog()`. This covers the progress dialog,
 every question and the Done dialog, in setup and in uninstall. A unit test keeps that order.
-Out: the empty console window that stays open (`hideConsole`'s FreeConsole did not close it on the PC). It is
-reported for a separate look.
+Also in (added 2026-12-04 after the first push): no console window. The exe becomes a GUI-subsystem program on its
+bytes (build.ts), attaches to a terminal it was typed in, and the uninstall's after-exit delete runs in a hidden
+console. setup.log and the uninstall name each Claude app settings file really written. Decision
+[20261204-win-installer-gui-subsystem](../../decisions/20261204-win-installer-gui-subsystem.md).
 
 ## Steps
 
@@ -36,7 +38,7 @@ reported for a separate look.
 
 ## Decisions
 
-none.
+[20261204-win-installer-gui-subsystem](../../decisions/20261204-win-installer-gui-subsystem.md).
 
 ## Risks
 
@@ -50,4 +52,6 @@ Windows-only script text; Mac and Linux untouched.
 ## Result
 
 Built as planned. The Done and progress dialogs, every question, and the uninstall's dialog all go through WIN_FORM.
-The empty console window is left open and reported. Extension 0.12.6. PR: the branch's pull request into dev.
+Then the console window (root: Bun 1.3.12 keeps it open after FreeConsole), the after-exit delete's ping windows,
+and the Claude app path in the log. The CI smoke step reads the GUI program's output through a pipeline. Checked on
+the QA PC end to end. Extension 0.12.6. PR #1069.

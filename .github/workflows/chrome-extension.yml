@@ -237,13 +237,14 @@ jobs:
           # which fails across drives (the runner's TEMP is on C:, RUNNER_TEMP on D:) and leaves the folder for later
           $env:TEMP = "$root\tmp"; $env:TMP = "$root\tmp"
           $exe = 'chrome-extension\local\dist\trina-chrome-windows-x64.exe'
-          if ((& $exe version) -ne $env:VERSION) { throw 'version' }
-          & $exe
+          # a GUI program (build.ts windowsGuiSubsystem): PowerShell waits for it and reads its output only in a pipeline
+          if ((& $exe version | Out-String).Trim() -ne $env:VERSION) { throw 'version' }
+          & $exe | Out-Host
           $key = 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.mycel.chrome_local'
           $manifest = (Get-ItemProperty $key).'(default)'
           if ($manifest -ne "$root\home\AppData\Local\trina-chrome\host\com.mycel.chrome_local.json") { throw "manifest key $manifest" }
           if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TrinaAXChrome')) { throw 'no Settings > Apps entry' }
-          & "$root\home\AppData\Local\trina-chrome\bin\trina-chrome.exe" uninstall
+          & "$root\home\AppData\Local\trina-chrome\bin\trina-chrome.exe" uninstall | Out-Host
           if (Test-Path $key) { throw 'key left' }
           if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TrinaAXChrome') { throw 'entry left' }
           if (Test-Path "$root\home\AppData\Local\trina-chrome") { throw 'folder left' }
