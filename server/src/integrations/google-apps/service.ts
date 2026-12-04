@@ -573,8 +573,9 @@ export class GoogleApps {
     if (this.otherSignIns(user) || googleAccountInUse(this.db, googleEmailOf(row?.account), { integration: row?.id })) return { disconnected: true, revocation: 'not_needed' }
     return { disconnected: true, revocation: await this.revoke(secret!, token) }
   }
-  /** An owner or admin reset this person's password or made them a reset link (account-cleanup.ts dropPersonalGoogle,
-   * docs/decisions/20261204-admin-mfa-team-google-only.md): every one of their own app sign-ins loses its tokens at once
+  /** An owner or admin reset this person's password, made them a reset link or that link is used (account-cleanup.ts
+   * takePersonalGoogle, inside the caller's write; docs/decisions/20261204-admin-mfa-team-google-only.md): every one of
+   * their own app sign-ins loses its tokens at once
    * and shows "Reconnect" (the row, its tool switches and rules stay); their open personal sign-ins end. No active-account
    * check (a disabled person's tokens go too). `revoke` asks Google afterwards by the rule of a disconnect; call it once
    * their Drive is gone too, so the last of their sign-ins is revoked. The team's rows are never touched. */

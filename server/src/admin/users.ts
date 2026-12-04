@@ -48,7 +48,7 @@ import { pruneMemberAllows } from '../integrations/connections/store'
 import { GUEST_ONE_PLACE_MSG, GUEST_ROLE_MSG, assertGuestFree, emailUsedByOther, isGuest, placeOut, seenBy } from '../auth/guests'
 import { forgetLoginIdentities } from '../auth/login-identities'
 import { forgetTrustedDevices } from '../auth/mfa'
-import { dropPersonalGoogle } from '../integrations/account-cleanup'
+import { takePersonalGoogle } from '../integrations/account-cleanup'
 
 type In<T extends z.ZodType> = z.output<T>
 
@@ -567,10 +567,14 @@ export async function resetPassword(c: Context<AppEnv>, ctx: AppContext, id: str
   const nowMs = authOf(ctx).now()
   const now = new Date(nowMs).toISOString()
   const expiresAt = tempPasswordExpiry(nowMs)
-  const googleGone = ctx.db.transaction(() => {
+  const { google: googleGone, revokeGoogle } = ctx.db.transaction(() => {
     // read again after the (slow) hash: a target who became the owner or an admin meanwhile (a transfer committing now),
     // or a caller who is no longer allowed, is refused, so a temporary password never lands on the new owner
     guard(c, liveUser(ctx, id), { actor: actorNow(ctx, auth.user.id) })
+    // whoever holds the temporary password can sign in as the person: their own Google data connections go first, in
+    // this write (docs/decisions/20261204-admin-mfa-team-google-only.md), so a failure never leaves the temporary
+    // password live with the tokens intact and an admin without a second factor never reaches them
+    const revokeGoogle = takePersonalGoogle(ctx, id, auth.user.id, 'reset_password')
     ctx.db.query('UPDATE users SET password_hash = ?, must_change_password = 1, temp_password_expires_at = ?, temp_password_failures = 0, password_reset_by = ?, password_reset_at = ? WHERE id = ?').run(hash, expiresAt, auth.user.id, now, id)
     // a reset link sent earlier (maybe to the wrong place) stops working: the admin chose a temporary password instead.
     // A connected Google account too: a reset after a suspected break-in locks every old way in out
@@ -578,12 +582,10 @@ export async function resetPassword(c: Context<AppEnv>, ctx: AppContext, id: str
     revokeResetLinksFor(ctx.db, id, nowMs)
     const google = forgetLoginIdentities(ctx.db, id) > 0
     audit(ctx.db, { actor: auth.user.id, action: 'user.reset_password', target: id, ...(google ? { detail: { googleDisconnected: true } } : {}) })
-    return google
+    return { google, revokeGoogle }
   }).immediate()
+  revokeGoogle()
   authOf(ctx).endUserSessions(id, 'password_changed')
-  // whoever holds the temporary password can sign in as the person: their own Google data connections go
-  // (docs/decisions/20261204-admin-mfa-team-google-only.md), so an admin without a second factor never reaches them
-  dropPersonalGoogle(ctx, id, auth.user.id, 'reset_password')
   // every change to how someone signs in with Google is told to the owners and admins
   if (googleGone) notifySignInChange(ctx, id, auth.user.id, 'signin_google_disconnected')
   authOf(ctx).limiter.clearAccount(target.username)

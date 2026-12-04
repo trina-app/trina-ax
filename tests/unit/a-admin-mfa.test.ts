@@ -422,9 +422,26 @@ describe('two-step sign-in is required while Google is connected for the whole t
       await owner.call('POST', `/api/admin/users/${max.id}/reset-link`)
       expect(personal(max.id)).toEqual([{ google_app: 'gmail', tokens: 0, status: 'needs_auth' }])
       expect(dropped()[1]).toEqual({ actor_id: ownerId, target: max.id, detail: { via: 'reset_link', drive: false, apps: ['gmail'] } })
+      // Max connects his own Gmail again (and starts a Drive sign-in) before the admin uses the link: using it drops them again
+      h.ctx.db.query("UPDATE integrations SET secret_enc = 'sealed', status = 'connected' WHERE scope = 'personal' AND owner_user_id = ?").run(max.id)
+      addDrive(h, max.id)
+      const link = (await owner.call('POST', `/api/admin/users/${max.id}/reset-link`)) as { token: string }
+      h.ctx.db.query("UPDATE integrations SET secret_enc = 'sealed', status = 'connected' WHERE scope = 'personal' AND owner_user_id = ?").run(max.id)
+      addDrive(h, max.id)
+      h.ctx.db.query(`INSERT INTO drive_oauth_flows (id, user_id, session_id, state_hash, config_key, state, secret_enc, key_version, expires_at, created_at)
+        SELECT 'flow-max', ?, id, 'state-max', 'direct', 'pending', NULL, 1, ?, ? FROM sessions WHERE user_id = ? LIMIT 1`).run(max.id, isoAt(h), isoAt(h), max.id)
+      expect(h.ctx.db.query('SELECT 1 FROM drive_oauth_flows WHERE user_id = ?').get(max.id)).not.toBeNull()
+      expect(personal(max.id)).toEqual([{ google_app: 'gmail', tokens: 1, status: 'connected' }])
+      const holder = h.client({ ip: '10.0.0.50' })
+      await holder.call('POST', `/api/password-resets/${link.token}`, { newPassword: 'fresh meadow lamp 9' })
+      expect(personal(max.id)).toEqual([{ google_app: 'gmail', tokens: 0, status: 'needs_auth' }])
+      expect(drive(max.id)).toBe(false)
+      expect(h.ctx.db.query('SELECT 1 FROM drive_oauth_flows WHERE user_id = ?').get(max.id)).toBeNull()
+      expect(dropped().at(-1)).toEqual({ actor_id: ownerId, target: max.id, detail: { via: 'reset_link_used', drive: true, apps: ['gmail'] } })
+      const n = dropped().length
       // nothing left of their own: a second reset audits nothing more
       await owner.call('POST', `/api/admin/users/${mia.id}/reset-password`, {})
-      expect(dropped()).toHaveLength(2)
+      expect(dropped()).toHaveLength(n)
       expect(JSON.stringify(dropped())).not.toContain('sealed')
     } finally { await h.close() }
   })

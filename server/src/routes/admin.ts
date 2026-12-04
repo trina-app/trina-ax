@@ -4,7 +4,7 @@
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
 import { ADMIN_MFA_SETTING, adminMfaForced, closePendingSockets, teamGoogleConnected, mfaMissing, mfaOff, resetMfa } from '../auth/mfa'
-import { dropPersonalGoogle } from '../integrations/account-cleanup'
+import { takePersonalGoogle } from '../integrations/account-cleanup'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { notifySignInChange } from '../notifications/service'
 import { mailInOf } from '../rooms/apps/mail/service'
@@ -146,11 +146,11 @@ export const adminRoutes: RouteModule = {
     })
     kit.handle(API.createResetLink, ({ c, params, auth }) => {
       guardResetLink(c, ctx, params.id)
-      const link = createResetLink(ctx, params.id, auth.user.id, linkBase(c, ctx))
-      // the link signs its holder in as the person: their own Google data connections go, as with a temporary password
-      // (docs/decisions/20261204-admin-mfa-team-google-only.md)
-      dropPersonalGoogle(ctx, params.id, auth.user.id, 'reset_link')
-      return link
+      // the link signs its holder in as the person: their own Google data connections go first, as with a temporary
+      // password, and again when the link is used (auth/accounts.ts completeReset;
+      // docs/decisions/20261204-admin-mfa-team-google-only.md)
+      ctx.db.transaction(() => takePersonalGoogle(ctx, params.id, auth.user.id, 'reset_link')).immediate()()
+      return createResetLink(ctx, params.id, auth.user.id, linkBase(c, ctx))
     })
     // Sign in with Google (admin/users.ts disconnectUserGoogle): the people rules of the other actions here
     kit.handle(API.disconnectUserGoogle, ({ c, params }) => disconnectUserGoogle(c, ctx, params.id))

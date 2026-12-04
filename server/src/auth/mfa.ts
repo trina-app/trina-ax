@@ -15,8 +15,8 @@
 //   was connected (it is held at its code step on its next request; no grace period, so no admin function of a server
 //   whose team uses Google answers without the factor). One that entered a code stays verified. When the last team
 //   Google connection goes, the team setting decides again. A person's own Google tokens are dropped when an owner or
-//   admin resets their password or makes them a reset link (integrations/account-cleanup.ts dropPersonalGoogle), so an
-//   admin cannot reach them by signing in as the person;
+//   admin resets their password, makes them a reset link or that link is used (integrations/account-cleanup.ts
+//   takePersonalGoogle), so an admin cannot reach them by signing in as the person;
 // - 'server': MYCEL_ADMIN_MFA=required in the server's environment forces it on (an operator may set it),
 //   whatever the setting says.
 // A person who set up an authenticator is always asked for it (except where the policy is 'off'). There is no way to

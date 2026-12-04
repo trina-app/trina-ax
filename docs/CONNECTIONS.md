@@ -77,8 +77,8 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
   tokens whatever its status) every owner and admin must use two-step sign-in. A person's own Drive or Google app, Sign
   in with Google and generic team MCP connections do not count. An owner or admin without an authenticator sees one
   line about it before Google opens in the team Drive and team Google app dialogs (`GoogleMfaNote.tsx`); members and
-  the personal rows show nothing. An owner's or admin's password reset or reset link for a person drops that person's
-  own Google tokens (Drive removed, Google apps "Reconnect").
+  the personal rows show nothing. An owner's or admin's password reset or reset link for a person (when made and when
+  used) drops that person's own Google tokens (Drive removed, Google apps "Reconnect").
 - The desktop terminal (`terminal_*` tools; not a connection, the person's own computer): desktop app only, never the
   web or a phone. It works in shared and project chats behind the person's once-per-person notice, as their own
   connections do (docs/decisions/20261201-terminal-shared-heavy-jobs.md). Its "Always allow" rules are kept by the

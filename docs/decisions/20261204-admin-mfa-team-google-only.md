@@ -2,9 +2,11 @@
 
 - Date: 2026-12-04
 - Status: accepted
-- Supersedes: in [20261203-admin-mfa-google](20261203-admin-mfa-google.md), only the definition of "Google data" and
-  the sentence "A member's connection counts as much as the team's". The `google` level, no grace period, lockout
-  safety, MCP connectors, screens and the whole trusted-device part stay as written there.
+- Supersedes: in [20261203-admin-mfa-google](20261203-admin-mfa-google.md), only the definition of "Google data", the
+  sentence "A member's connection counts as much as the team's", and the sentence "The hosted servers keep
+  `MYCEL_ADMIN_MFA=required` where TAC wants every admin asked regardless" (nothing sets it; see the Rule below). The
+  `google` level, no grace period, lockout safety, MCP connectors, screens and the whole trusted-device part stay as
+  written there.
 - Branch: fix/admin-mfa-team-google-only (the owner, 2026-12-04)
 
 - **Ask (owner, 2026-12-04):** two-step sign-in is mandatory only when the TEAM uses Google, meaning a connection set
@@ -26,12 +28,15 @@
   keeps the requirement on: otherwise an admin's password alone could sign it in again with another Google account and
   re-point the team's Google use without a code. To go back to optional, remove the team connection.
 - **An admin's reset drops the person's own Google tokens.** An owner or admin who resets a person's password
-  (temporary password) or makes them a reset link could then sign in as that person. So both actions drop the
-  person's own Google data connections at once (`integrations/account-cleanup.ts` `dropPersonalGoogle`): their Google
-  Drive is removed as account cleanup removes it; their Gmail, Calendar, Docs and Sheets connections lose their tokens
-  and show "Reconnect" (the rows, tool switches and rules stay); their open personal Google sign-ins end; Google is
-  asked to revoke by the rule of a Disconnect (not while the same Google account backs a team connection; the hosting
-  service's shared app only forgets the token). Audited `user.google_data_dropped` (the admin, which apps, whether
+  (temporary password) or makes them a reset link could then sign in as that person. So the temporary password, the
+  making of a link and the use of an admin-made link each drop the person's own Google data connections
+  (`integrations/account-cleanup.ts` `takePersonalGoogle`), in the same write as the password or before the link
+  exists, so a failure never leaves the new way in live with the tokens intact; using the link drops them again, since
+  the person may have connected again in between. Their Google Drive and every open Drive sign-in flow go as account
+  cleanup removes them; their Gmail, Calendar, Docs and Sheets connections lose their tokens and show "Reconnect" (the
+  rows, tool switches and rules stay); their open personal Google app sign-ins end; after the commit Google is asked to
+  revoke by the rule of a Disconnect (not while the same Google account backs a team connection; the hosting service's
+  shared app only forgets the token). Audited `user.google_data_dropped` (the admin, which apps, whether
   Drive; never an account or a token). The person sees it in Settings › Connectors; there is no Activity notice of its
   own. A reset link made by the server's CLI (no admin) does not drop them: whoever runs the server holds the database.
 - **Why this is enough:** a team-level Google connection is the Google data an owner or admin can reach, share with

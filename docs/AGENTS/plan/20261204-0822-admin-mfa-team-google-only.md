@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-04 08:22
 - Branch: `fix/admin-mfa-team-google-only`
-- Status: in progress (revised after review: status filters dropped, admin resets drop personal Google tokens)
+- Status: done
 - Where: `server/src/auth/mfa.ts`, `server/src/routes/admin.ts`, `shared/src/api` (doc comments only), `web/src`
   (GoogleMfaNote placement, wording in every app language), tests, docs. Why: the policy lives in the auth core; only the
   "what counts as Google" query changes (see docs/REPOSITORY-RULES.md).
@@ -77,8 +77,10 @@ In:
    - the member sees it in Settings › Connectors (Drive "Connect", apps "Reconnect"); there is no existing Activity
      notice for data connections, so no new UI. They already get the reset notice.
    - A reset link made by the server CLI (no admin) is not changed: whoever runs the server has the database anyway.
-   - Helper in `integrations/account-cleanup.ts` (`dropPersonalGoogle`), called from `admin/users.ts resetPassword` and
-     the `createResetLink` route.
+   - Helper in `integrations/account-cleanup.ts` (`takePersonalGoogle`, synchronous, inside the caller's write; returns
+     the revocation step for after the commit), called from `admin/users.ts resetPassword` (same write as the
+     password), the `createResetLink` route (before the link exists) and `auth/accounts.ts completeReset` for an
+     admin-made link (same write; the person may have connected again in between). Open Drive sign-in flows go too.
 7. **Decision** `docs/decisions/20261204-admin-mfa-team-google-only.md`: supersedes, in
    [20261203-admin-mfa-google](../../decisions/20261203-admin-mfa-google.md), only the "Google data" definition and the
    sentence "A member's connection counts as much as the team's: an admin can change where the team's data goes either
@@ -99,7 +101,7 @@ non-Google personal connections on a reset.
 1. This plan (first commit).
 2. `mfa.ts`: `teamGoogleConnected` + header comment; `mfaPolicy`, `mfaRequired` call it.
 3. `routes/admin.ts` `adminMfaOf`; shared doc comments.
-4. `GoogleApps.dropPersonal`, `dropPersonalGoogle`, calls from both resets, audit label.
+4. `GoogleApps.dropPersonal`, `GoogleDrive.dropForReset`, `takePersonalGoogle`, calls from the resets and the link's use, audit label.
 5. Web: GoogleMfaNote placement; i18n wording in every language; unit test.
 6. Tests (below), docs, decision, changes note.
 7. `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, `bun run check:prepush`,
@@ -166,4 +168,16 @@ Google data by signing in as them. No server sets `MYCEL_ADMIN_MFA` today, hoste
 
 ## Result
 
-(filled in at the end)
+PR [#1068](https://github.com/trina-app/trina-ax/pull/1068). Built as planned, with the review's changes:
+
+- `teamGoogleConnected` counts a team share or a team-scope Google app with stored tokens, any status; personal Google
+  no longer counts. Generic team MCP connections to Google are out.
+- An owner's or admin's temporary password, reset link (when made) and the use of an admin-made link drop the
+  person's own Google tokens and open Drive sign-in flows inside the same write (`takePersonalGoogle`), revoke after
+  the commit by the Disconnect rule, audited `user.google_data_dropped`. CLI-made links do not.
+- `GoogleMfaNote` only in the team dialogs; wording in every app language; decision
+  `20261204-admin-mfa-team-google-only` (also supersedes the old "hosted servers keep `MYCEL_ADMIN_MFA=required`"
+  sentence: nothing sets it).
+- Tests: `a-admin-mfa` (policy cases, reset / link / link use), `a-r2-auth` (team share instead of a personal Drive),
+  `c-google-apps-team` (real sealed tokens: no revoke while the same account backs the team's Gmail), web
+  `google-mfa-note`.

@@ -1,2 +1,2 @@
 - Two-step sign-in is required of owners and admins only when Google is connected for the whole team (a Drive shared with the team, or a team Gmail, Calendar, Docs or Sheets). A person's own Google connection no longer turns it on; otherwise it stays optional.
-- An admin's password reset now disconnects the person's own Google connections.
+- An admin's password reset now disconnects the person's own Google connections. So does a reset link an admin makes, when it is made and again when it is used.
