@@ -52,6 +52,16 @@
     `HEAD` and refs are validated ref names; `commondir`, `.git` and alternates are checked above.
   - `git branch --sort`/`--format` (ref-filter atoms such as `%(signature)` run gpg or gpgsm) and any word with
     `signature` or `%G` are never zero-click. `diff.external=` is no longer set (it broke every git diff).
+  - Fourth review of #1035: **the seal is proven, not assumed.** The tab's seal script prints a random per-tab marker
+    (an invisible OSC sequence) as its very last step; the app types a no-click line only after it has seen that
+    marker, else the tab ends and the person is asked. So an `exec tmux`/`exec zsh` in a startup file, a ZDOTDIR set in
+    /etc/zshenv or `setopt no_rcs` (which skip our last step) never get a no-click line. A wrapper that cannot be
+    written gives no AI tab at all (never the person's plain shell in the project folder); the wrapper folder is made
+    again when it is gone; seal files are deleted when seen or when the tab ends. The seal also turns the line editor
+    off (zsh `unsetopt zle`; bash `set +o emacs +o vi`, ble.sh detached), clears every trap and zsh's sched list,
+    unsets CDPATH, gives output back to the terminal (powerlevel10k's instant prompt), and, in a no-click tab, removes
+    every alias and every function named like a command of the read-only set (`cd`, `git`, `ls`, ...). Startup files
+    run under GIT_CEILING_DIRECTORIES of our empty folder (the person's value is put back).
 - **Known limits:** the check and the run are separate moments (a file swapped between them is not seen; the run
   is sealed by config either way); the walk of the git dir is synchronous on the app's main process (a few
   milliseconds for a packed repository, up to the 100,000-entry bound otherwise); the check runs git from an

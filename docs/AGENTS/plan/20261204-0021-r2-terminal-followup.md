@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-04 00:21
 - Branch: `fix/r2-terminal-followup` (on #1035's head 05d5cb6d; PR after #1035 merges)
-- Status: in progress
+- Status: done
 - Where: desktop/src/common/terminal-ai-shell.ts, desktop/src/main/terminal.ts. Why: the fourth independent review of
   #1035 found ways the AI tab's plain-prompt wrapper is skipped or undone.
 - Version impact: patch. Security hardening of the AI terminal tab; no new feature.
@@ -52,4 +52,8 @@ every line.
 
 ## Result
 
-(at the end)
+Built as planned. The app-side wait is in main/terminal.ts aiCall (a loop: a no-click run whose tab shows no marker in
+5 s is asked and started again). Regression set: tests/unit/e-terminal-git-sealed.test.ts "fourth review", real zsh and
+bash through a pty for each fixture of the review (exec, no_rcs, cd function, ZERR/ERR/RETURN traps, sched,
+accept-line widget, bind -x, aliases, CDPATH, a p10k-style instant prompt), with a control run where the hook fires.
+PR after #1035 merges.

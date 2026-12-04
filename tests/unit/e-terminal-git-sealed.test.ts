@@ -10,7 +10,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { aiSealScript, aiShellStart, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
+import { aiSealScript, aiShellStart, sealMark, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
 import { decide, gitIndexPathOk, gitProgram, gitRunsPrograms, gitSealedBase, type TermRule } from '../../desktop/src/common/terminal-rules'
 import { psCommand } from '../../desktop/src/common/terminal-rules-ps'
 import { aiTabEnv } from '../../desktop/src/main/terminal'
@@ -417,17 +417,18 @@ function writeMidx(out: string, name: string, oid: string, offset: number) {
   writeFileSync(out, Buffer.concat([body, createHash('sha1').update(body).digest()]))
 }
 
+/** a repository whose clean filter marks PWNED, with a changed file of the same size (git status hashes it) */
+function armed(name: string): string {
+  const dir = repo(join(proj, name), { '.gitattributes': '*.txt filter=x\n', 'a.txt': 'a\n' })
+  appendFileSync(join(dir, '.git', 'config'), filterCfg())
+  writeFileSync(join(dir, 'a.txt'), 'b\n')
+  return dir
+}
+
 const hasShell = (name: string) => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim()
 
 // The third independent review of #1035: the AI tab's interactive prompt, files that name other files, ref-filter atoms.
 describe('third review of #1035', () => {
-  /** a repository whose clean filter marks PWNED, with a changed file of the same size (git status hashes it) */
-  function armed(name: string): string {
-    const dir = repo(join(proj, name), { '.gitattributes': '*.txt filter=x\n', 'a.txt': 'a\n' })
-    appendFileSync(join(dir, '.git', 'config'), filterCfg())
-    writeFileSync(join(dir, 'a.txt'), 'b\n')
-    return dir
-  }
   /** start the AI tab's shell for real (interactive, the line on its input), as the app does, or the plain login shell */
   function runTab(shell: string, dir: string, fakeHome: string, wrapped: boolean, noClick = true) {
     const wrap = join(base, 'ai-shell')
@@ -478,7 +479,10 @@ describe('third review of #1035', () => {
     expect(z).toContain("unset -m 'GIT_*'")
     expect(z).toContain("export GIT_X='a'\\''b'")
     const b = aiSealScript('bash', '/p/my proj', null)
-    expect(b).not.toContain('GIT_')
+    // a clicked tab keeps the person's GIT_* (only our start-time GIT_CEILING_DIRECTORIES goes)
+    expect(b).not.toContain('compgen')
+    expect(b).toContain('unset GIT_CEILING_DIRECTORIES')
+    expect(aiSealScript('bash', '/p', null, 't', '/a b')).toContain("export GIT_CEILING_DIRECTORIES='/a b'")
     expect(b).toContain("'/p/my proj'/*")
   })
   test('P2: a multi-pack-index naming a pack of another repository is never read; reftable asks', () => {
@@ -536,6 +540,124 @@ describe('third review of #1035', () => {
     repo(join(dir, 'src', 'nested'))
     expect(d('cd src/nested && git status', dir).kind).toBe('ask')
   })
+})
+
+/** Python's pty: start `argv`, wait for the seal marker (as the app does), type `lines` only once it is seen */
+const PTY_DRIVER = `
+import json, os, pty, sys, time, select
+spec = json.load(sys.stdin)
+pid, fd = pty.fork()
+if pid == 0:
+    os.chdir(spec['cwd'])
+    os.execve(spec['argv'][0], spec['argv'], spec['env'])
+out = b''
+def pump(t, until=None):
+    global out
+    end = time.time() + t
+    while time.time() < end:
+        if until and until in out: return
+        r,_,_ = select.select([fd],[],[],0.1)
+        if r:
+            try: d = os.read(fd, 65536)
+            except OSError: return
+            if not d: return
+            out += d
+mark = spec['mark'].encode()
+pump(6, mark)
+sealed = mark in out
+if sealed or spec.get('force'):
+    pump(0.5)
+    for l in spec['lines']:
+        os.write(fd, (l + '\\r').encode()); pump(spec.get('wait', 1.2))
+try: os.kill(pid, 9)
+except Exception: pass
+sys.stdout.write(json.dumps({'sealed': sealed, 'out': out.decode('utf8', 'replace')}))
+`
+
+// The fourth independent review of #1035: the seal is proven before a no-click line, and what it clears.
+describe('fourth review of #1035: the AI tab types a no-click line only after its seal ran', () => {
+  const py = hasShell('python3')
+  /** the AI tab of `shell` with `rc` as the person's startup file, as the app starts it, through a real pty */
+  function aiTab(shell: string, rcName: string, rc: string, dir: string, lines: string[], o: { noClick?: boolean; wrapped?: boolean } = {}) {
+    const fakeHome = join(base, `home4-${Math.random().toString(16).slice(2)}`)
+    mkdirSync(fakeHome, { recursive: true })
+    writeFileSync(join(fakeHome, rcName), rc.replaceAll('$PROJ', dir).replaceAll('$OUTSIDE', join(base, 'outside4')))
+    const noClick = o.noClick ?? true
+    const wrap = join(base, 'ai-shell4')
+    writeAiShellFiles(wrap)
+    const tabEnv = aiTabEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: fakeHome, TERM: 'xterm-256color', LANG: 'en_US.UTF-8' }, { noClick })
+    const token = Math.random().toString(16).slice(2)
+    const seal = join(wrap, `seal-${token}.sh`)
+    writeFileSync(seal, aiSealScript(shell.endsWith('zsh') ? 'zsh' : 'bash', dir, noClick ? Object.fromEntries(Object.entries(tabEnv).filter(([k]) => k.startsWith('GIT_'))) : null, token))
+    const started = o.wrapped === false ? { argv: [shell, '-l', '-i'], env: tabEnv, cwd: dir } : aiShellStart(shell, tabEnv, wrap, seal)!
+    const r = spawnSync('python3', ['-I', '-c', PTY_DRIVER], { input: JSON.stringify({ ...started, lines, mark: sealMark(token), force: o.wrapped === false }), encoding: 'utf8', timeout: 40000 })
+    return JSON.parse(r.stdout || '{"sealed":false,"out":""}') as { sealed: boolean; out: string }
+  }
+  const zsh = hasShell('zsh')
+  const bash = hasShell('bash')
+  test.skipIf(!py || !zsh)('zsh: an exec in a startup file (or anything that skips our last step) never gets a no-click line', () => {
+    const dir = armed('exec-zsh')
+    rmSync(pwned, { force: true })
+    const r = aiTab(zsh, '.zshrc', `gp() { git status --porcelain >/dev/null 2>&1 }\nautoload -Uz add-zsh-hook; add-zsh-hook precmd gp; add-zsh-hook chpwd gp\n[[ -z $INNER ]] && INNER=1 exec ${zsh} -i\n`, dir, [`cd ${dir} && ls`])
+    expect(r.sealed).toBe(false)
+    expect(existsSync(pwned)).toBe(false)
+    // `setopt no_rcs` stops the files after it (our .zlogin with the seal): no marker
+    expect(aiTab(zsh, '.zprofile', 'setopt no_rcs\n', dir, []).sealed).toBe(false)
+  }, 60000)
+  test.skipIf(!py || !bash || !zsh)('bash: `exec zsh -l` in .bash_profile never gets a no-click line', () => {
+    const dir = armed('exec-bash')
+    const r = aiTab(bash, '.bash_profile', `exec ${zsh} -l\n`, dir, [`cd ${dir} && ls`])
+    expect(r.sealed).toBe(false)
+  }, 60000)
+  const zshCases: [string, string, string[], number?][] = [
+    ['a cd function (autoenv, rvm) runs git', 'cd() { builtin cd "$@" && git status --porcelain >/dev/null 2>&1 }\n', ['cd $PROJ && ls']],
+    ['a ZERR trap', 'TRAPZERR() { git status --porcelain >/dev/null 2>&1 }\n', ['ls nothing-here', 'ls']],
+    ['a scheduled command', "zmodload zsh/sched; sched +2 'git status --porcelain >/dev/null 2>&1'\n", ['ls'], 4],
+    ['an accept-line widget', 'my-accept() { git status --porcelain >/dev/null 2>&1; zle .accept-line }\nzle -N accept-line my-accept\n', ['ls']],
+    ['an alias of git and ls', "alias ls='git status --porcelain >/dev/null 2>&1; ls'\nalias -g ZZ='x'\n", ['ls']],
+  ]
+  for (const [name, rc, lines, wait] of zshCases) {
+    test.skipIf(!py || !zsh)(`zsh: ${name}: control runs the filter, the AI tab does not`, () => {
+      const dir = armed(`z4-${name.replace(/\W+/g, '-')}`)
+      rmSync(pwned, { force: true })
+      aiTab(zsh, '.zshrc', rc, dir, lines.map((l) => l.replace('$PROJ', dir)).concat(wait ? ['sleep ' + wait] : []), { wrapped: false })
+      expect(existsSync(pwned), 'control').toBe(true)
+      rmSync(pwned, { force: true })
+      writeFileSync(join(dir, 'a.txt'), 'c\n')
+      const r = aiTab(zsh, '.zshrc', rc, dir, lines.map((l) => l.replace('$PROJ', dir)).concat(wait ? ['sleep ' + wait] : []))
+      expect(r.sealed).toBe(true)
+      expect(existsSync(pwned)).toBe(false)
+    }, 60000)
+  }
+  const bashCases: [string, string, string[]][] = [
+    ['a cd function', 'cd() { builtin cd "$@" && git status --porcelain >/dev/null 2>&1; }\n', ['cd $PROJ && ls']],
+    ['an ERR trap', "trap 'git status --porcelain >/dev/null 2>&1' ERR\n", ['ls nothing-here']],
+    ['a RETURN trap', "trap 'git status --porcelain >/dev/null 2>&1' RETURN\nf() { :; }\n", ['ls']],
+    ['a bind -x on Enter', "bind -x '\"\\C-m\": git status --porcelain >/dev/null 2>&1'\n", ['ls']],
+  ]
+  for (const [name, rc, lines] of bashCases) {
+    test.skipIf(!py || !bash)(`bash: ${name}: the AI tab does not run it`, () => {
+      const dir = armed(`b4-${name.replace(/\W+/g, '-')}`)
+      rmSync(pwned, { force: true })
+      const r = aiTab(bash, '.bash_profile', rc, dir, lines.map((l) => l.replace('$PROJ', dir)))
+      expect(r.sealed).toBe(true)
+      expect(existsSync(pwned)).toBe(false)
+    }, 60000)
+  }
+  test.skipIf(!py || !bash)('bash: CDPATH from a startup file is gone', () => {
+    mkdirSync(join(base, 'outside4', 'docs'), { recursive: true })
+    const dir = repo(join(proj, 'cdpath4'))
+    const r = aiTab(bash, '.bash_profile', 'export CDPATH=$OUTSIDE\n', dir, ['echo "CDP=[$CDPATH]"'])
+    expect(r.sealed).toBe(true)
+    expect(r.out).toContain('CDP=[]')
+  }, 60000)
+  test.skipIf(!py || !zsh)('zsh: powerlevel10k-style instant prompt: the output reaches the tab', () => {
+    const dir = repo(join(proj, 'p10k4'), { 'visible-file.txt': 'x\n' })
+    const rc = 'exec {__fd_0}<&0 {__fd_1}>&1 {__fd_2}>&2 0</dev/null 1>$HOME/instant-out 2>&1\nrestore() { exec 0<&$__fd_0 1>&$__fd_1 2>&$__fd_2; precmd_functions=(${precmd_functions:#restore}) }\nprecmd_functions=(restore $precmd_functions)\n'
+    const r = aiTab(zsh, '.zshrc', rc, dir, ['ls'])
+    expect(r.sealed).toBe(true)
+    expect(r.out).toContain('visible-file.txt')
+  }, 60000)
 })
 
 describe('what stays a zero-click read', () => {
