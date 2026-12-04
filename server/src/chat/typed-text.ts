@@ -1,36 +1,40 @@
 // What the person typed themselves in a user message (deep server review 2026-12-02, P1-1; re-audit 2026-12-03b P2-5).
 //
-// A user message counts as typed only when the person wrote it in their own app (the message box, an Edit, a Slack
-// message of theirs). Provenance decides, never the text:
-//   - since the re-audit of 2026-12-03b every user row the server writes says so when it is written (runtime.ts
-//     createTurn `typed`): all of it typed (a send, Slack), only a part (an Edit of a message that was not all typed, an
-//     onboarding form's own text), or nothing (a scheduled run's task, a skill draft or share request, a files ranking
-//     ask: the default). The part is kept in answered_questions as one `typedOnly` entry (saveTypedOnly);
+// Most user messages are the person's own words; a message the server starts a turn with (a scheduled run's task, a
+// skill draft's or a files ranking's ask) counts as before (re-audit 2026-12-03b keeps that: a scheduled run's task is
+// its owner's text, and schedules the AI made are held by tools/schedules.ts madeWithoutCard). What does not count:
 //   - an answer to the AI's cards (chat/open-questions.ts answerWords): with several questions it holds each question the
 //     AI wrote and the option labels the AI wrote; only text the person typed into the card (an answer that is not one of
 //     its options, a question's text box, the message box: chat/ask-form.ts) is theirs (`own`; a row saved before it
-//     carries none: nothing counts);
-//   - a row written before these marks: nothing counts when it was sent by the server (auto_sent: a scheduled run) or
-//     carries a client id the server gives its own messages (SERVER_CID); the rest are the person's sends.
-//   - a message written from one that was not all typed (an Edit of it: routes/chats.ts editMessage; its copy in a fork:
-//     chat/fork.ts; rows made before this by either: db-steps typedProvenanceBackfill): only the words that are not taken
-//     from the earlier message's other words count (typedAfterEdit).
+//     carries none: nothing counts). An answer from the message box that held the app's text keeps only the person's
+//     words (recordAnswer keeps where they came from per question);
+//   - a rewrite request in a skill draft chat (its list is the AI's draft) and a skill share's merge request (other
+//     people's skill titles): NOT_TYPED_CID;
+//   - text the app wrote into a send (web lib/provenance.ts: SendMessageBody prefill / notTyped, sentTyped): only what
+//     the person changed or added; it is kept in answered_questions as one `typedOnly` entry (saveTypedOnly);
+//   - a NEW message made from an existing one (an Edit: routes/chats.ts editMessage; a fork's copy: chat/fork.ts; rows
+//     made before this by either: db-steps typedProvenanceBackfill): only the words the person changed or added count
+//     (typedAfterEdit). Here the earlier message is read as its source (sourceTyped): a scheduled run's task, a server
+//     ask (SERVER_CID) and another person's message are words the person did not write in this message.
 // Every check that trusts "the person typed it" (the web address gate's typed links and sites, an explicit ask that
 // skips a card, the person's own words for a paste or a name) reads a message through typedText, never its content.
 import type { Database } from 'bun:sqlite'
 import { siteOfHost } from '@mycel/shared/web-site'
 import { extractUrls, typedHosts } from '../tools/url-extract'
 
+/** client ids of user messages whose text the server put together from the AI's or other people's words: not typed */
+const NOT_TYPED_CID = /^(answer|skd-rewrite|ssm)-/
 /** client ids the server gives the user messages it writes itself (an answer to cards, a scheduled run "s-"/"n-",
- * onboarding and skill drafts, skill shares, a files ranking): a row of one without its typed mark is not typed. A
- * client-chosen id can only lower what counts. */
+ * onboarding and skill drafts, skill shares, a files ranking): as the SOURCE of a new message (an Edit, a fork's copy:
+ * sourceTyped) none of it is the words the person writes there. A client-chosen id can only lower what counts. */
 export const SERVER_CID = /^(answer|skd|skd-rewrite|skf|ssj|ssm|tfr|onb|s|n)-/
 
 /** The columns typedText reads, for a messages row aliased `m` (content, its client id, its card answers). */
 export const TYPED_COLS = (m: string) =>
   `${m}.content AS content, ${m}.client_message_id AS cid, ${m}.auto_sent AS auto, (SELECT aq.questions FROM answered_questions aq WHERE aq.message_id = ${m}.id) AS answered`
 
-/** `auto`: messages.auto_sent (the server sent it: a scheduled run); absent in rows built by hand counts as 0 */
+/** `auto`: messages.auto_sent (the server sent it: a scheduled run): read only as the source of a new message
+ * (sourceTyped); absent in rows built by hand counts as 0 */
 export interface TypedRow { content: string | null; cid: string | null; answered: string | null; auto?: number | null }
 
 /**
@@ -48,7 +52,7 @@ function composedOwn(question: unknown, s: string): boolean {
 
 /** The text of a user message the person typed themselves ('' when none of it is). */
 export function typedText(r: TypedRow): string {
-  if (r.answered === null) return r.auto || SERVER_CID.test(r.cid ?? '') ? '' : r.content ?? ''
+  if (r.answered === null) return NOT_TYPED_CID.test(r.cid ?? '') ? '' : r.content ?? ''
   let list: unknown
   try { list = JSON.parse(r.answered) } catch { return '' }
   if (!Array.isArray(list)) return ''
@@ -59,6 +63,14 @@ export function typedText(r: TypedRow): string {
     if (Array.isArray(own)) for (const s of own) if (typeof s === 'string' && s && !composedOwn(question, s)) out.push(s)
   }
   return out.join('\n')
+}
+
+/** What of a message counts as the person's own when a NEW message is made from it (an Edit, a fork's copy): as typedText,
+ * but a scheduled run's task (auto_sent), a message the server wrote (SERVER_CID) and a row marked so (`auto`: another
+ * person's message, text the app wrote) count as none of it. */
+export function sourceTyped(r: TypedRow): string {
+  if (r.answered !== null) return typedText(r)
+  return r.auto || SERVER_CID.test(r.cid ?? '') ? '' : r.content ?? ''
 }
 
 /** typedText of one message by id ('' for a missing one). */
@@ -112,7 +124,7 @@ function withoutSites(piece: string, sites: Set<string>): string {
 /** The pieces of a user message that are not the person's own (its content less its typed pieces, each once). */
 export function notTypedWords(r: TypedRow): string[] {
   const content = r.content ?? ''
-  const typed = typedText(r)
+  const typed = sourceTyped(r)
   if (typed === content) return []
   const left = new Map<string, number>()
   for (const w of chunks(typed)) left.set(w, (left.get(w) ?? 0) + 1)
@@ -139,7 +151,7 @@ export function notTypedWords(r: TypedRow): string[] {
  * link of their own to a site the AI's words name. Lines are kept.
  */
 export function typedAfterEdit(before: TypedRow, content: string): string | null {
-  if (typedText(before) === (before.content ?? '')) return null
+  if (sourceTyped(before) === (before.content ?? '')) return null
   const ai = notTypedWords(before).map(clean)
   const sites = sitesIn(ai.join(' '))
   const left = new Map<string, number>()
@@ -200,7 +212,7 @@ export const TYPED_BACKFILL_KEY = 'chat.typedProvenanceBackfill'
  * nothing changes, so an Edit of an Edit and a fork of a fork follow. The count of rows marked.
  */
 export function backfillTypedProvenance(db: Database): number {
-  const allTyped = (r: TypedRow) => typedText(r) === (r.content ?? '')
+  const allTyped = (r: TypedRow) => sourceTyped(r) === (r.content ?? '')
   const noMark = 'NOT EXISTS (SELECT 1 FROM answered_questions aq WHERE aq.message_id = m.id)'
   const edits = db.query(`SELECT m.id, m.chat_id, m.parent_id, m.created_at, m.author_id, ${TYPED_COLS('m')} FROM messages m WHERE m.role = 'user' AND m.auto_sent = 0 AND ${noMark}
     AND EXISTS (SELECT 1 FROM messages s WHERE s.chat_id = m.chat_id AND s.role = 'user' AND s.id <> m.id AND s.parent_id IS m.parent_id AND s.created_at <= m.created_at)`)
@@ -224,7 +236,7 @@ export function backfillTypedProvenance(db: Database): number {
     for (const m of forks.all() as (TypedRow & { id: string; orig: string | null })[]) {
       const o = m.orig ? typedRowOf(db, m.orig) : null
       if (!o || allTyped(o)) continue
-      saveTypedOnly(db, m.id, typedText(o)); n++
+      saveTypedOnly(db, m.id, sourceTyped(o)); n++
     }
     total += n
     if (!n) break

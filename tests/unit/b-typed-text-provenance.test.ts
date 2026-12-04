@@ -11,7 +11,7 @@ import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { answeredNote, answersToSave, answerWords, saveAnswered, type AnsweredQuestion } from '../../server/src/chat/open-questions'
 import { backfillTypedProvenance, saveTypedOnly, sentTyped, TYPED_BACKFILL_KEY, typedAfterEdit, typedText, typedTextOf } from '../../server/src/chat/typed-text'
 import { runPostMigrationSteps } from '../../server/src/db-steps'
-import { chatSites, typedUrls } from '../../server/src/tools/url-gate'
+import { chatSites, extractUrls, typedHosts, typedUrls } from '../../server/src/tools/url-gate'
 
 setDefaultTimeout(90_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -209,17 +209,22 @@ async function withSource(cid: string | null, auto: 0 | 1): Promise<{ chatId: st
   h.ctx.db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(reply, chatId)
   return { chatId, sourceId }
 }
-const noVendor = (chatId: string, id: string) => {
-  expect(typedTextOf(h.ctx.db, id)).not.toContain('vendor')
-  expect([...typedUrls(h.ctx.db, chatId, 'alice')].some((u) => u.includes('evil'))).toBe(false)
-  expect([...chatSites(h.ctx.db, chatId, 'alice')].some((x) => x.includes('evil'))).toBe(false)
+/** the new message (an edit, a fork's copy) counts none of the source's words as typed (the source itself may: a
+ * scheduled run's task is its owner's text, as on dev) */
+const noVendor = (_chatId: string, id: string) => {
+  const typed = typedTextOf(h.ctx.db, id)
+  expect(typed).not.toContain('vendor')
+  expect([...extractUrls(typed), ...typedHosts(typed)].some((u) => u.includes('evil'))).toBe(false)
 }
+/** the sources that count as typed themselves, as on dev: a scheduled run's task and the server's own asks; a card
+ * answer saved before its marks, a skill draft rewrite and a share merge request do not */
+const SOURCE_NOT_TYPED = new Set(['answer-r1', 'skd-rewrite-c1', 'ssm-c1'])
 
-describe('every row the person did not write: not typed, and neither is its edit or its fork copy', () => {
+describe('an edit or a fork copy of a row the person did not write in it counts only their own changes', () => {
   for (const src of SOURCES) {
     test(src.name, async () => {
       const { chatId, sourceId } = await withSource(src.cid, src.auto)
-      expect(typedTextOf(h.ctx.db, sourceId)).toBe('')
+      expect(typedTextOf(h.ctx.db, sourceId)).toBe(SOURCE_NOT_TYPED.has(src.cid ?? '') ? '' : TASK)
       const edited = await edit(chatId, sourceId, TASK.replace('summary', 'summary please'))
       noVendor(chatId, edited)
       expect(typedTextOf(h.ctx.db, edited)).toContain('please')

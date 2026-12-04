@@ -50,7 +50,7 @@ import { answerHiddenFrom } from './shared-answers'
 import { othersNotesFor, parseNotes } from './step-record'
 import { TEXT, tr } from './i18n'
 import { canSeeProject } from './projects'
-import { saveTypedOnly, typedAfterEdit, typedRowOf, typedText } from './typed-text'
+import { saveTypedOnly, sourceTyped, typedAfterEdit, typedRowOf } from './typed-text'
 
 /** Why this chat cannot be forked by this person (a 409 or 403 with its reason), or null. */
 function refusal(rt: ChatRuntime, userId: string, r: ChatRow, projectId: string | null): { code: 'conflict' | 'forbidden'; reason: string } | null {
@@ -221,9 +221,9 @@ export function forkChat(rt: ChatRuntime, userId: string, chatId: string, o: For
       // 2026-12-03b P2-5), never all of it as typed
       if (m.role === 'user') {
         const before = typedRowOf(db, m.id)
-        if (before && typedText(before) !== (before.content ?? '')) {
+        if (before && sourceTyped(before) !== (before.content ?? '')) {
           const copied = withheld ? '' : shown.content
-          saveTypedOnly(db, id, copied === before.content ? typedText(before) : typedAfterEdit(before, copied) ?? '')
+          saveTypedOnly(db, id, copied === before.content ? sourceTyped(before) : typedAfterEdit(before, copied) ?? '')
         }
       }
       if (m.role === 'assistant') {
