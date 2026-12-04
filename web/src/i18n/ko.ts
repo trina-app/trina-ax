@@ -5142,6 +5142,8 @@ export const ko = {
   "demo.free.out": "질문을 다 썼어요. 둘러보기는 계속할 수 있어요.",
   "demo.free.rest": "라이브 데모가 쉬는 중이에요. 나중에 다시 해 보세요.",
   "demo.free.busy": "데모가 붐비고 있어요. 조금 뒤에 다시 해 보세요.",
+  "demo.free.restUntil": "AI가 쉬는 중이에요. {time}쯤 다시 해 보세요. 그동안 팀은 그대로 둘러볼 수 있어요.",
+  "demo.free.resting": "AI는 {time}쯤까지 쉬어요",
   "demo.free.fenced": "데모에서는 쓸 수 없어요",
   "demo.free.backHome": "홈으로 돌아가기",
   "demo.free.devEnv": "데모에서는 개발 환경을 쓸 수 없어요.",

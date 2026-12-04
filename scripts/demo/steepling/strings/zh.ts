@@ -56,6 +56,7 @@ export const zh: FreeRoamStrings = {
   },
 
   memory: 'Mina 在柚子姜上市这周加入市场部，从 Leo 手里接过横幅和社媒的工作。',
+  minaTitle: '市场部 · 新员工',
 
   profile: {
     oneLine: 'Steepling 做冷泡茶包：丢进冷水里，几个小时后就能喝。',

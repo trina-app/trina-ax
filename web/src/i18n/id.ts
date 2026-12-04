@@ -5142,6 +5142,8 @@ export const id: Record<MessageKey, string> = {
   "demo.free.out": "Semua pertanyaan Anda sudah terpakai. Anda tetap bisa melihat-lihat semua yang ada di sini.",
   "demo.free.rest": "Demo langsung sedang istirahat, coba lagi nanti.",
   "demo.free.busy": "Demo sedang sibuk, coba lagi sebentar lagi.",
+  "demo.free.restUntil": "AI sedang istirahat. Coba lagi sekitar pukul {time}. Sementara itu, Anda tetap bisa melihat-lihat tim.",
+  "demo.free.resting": "AI istirahat sampai sekitar pukul {time}",
   "demo.free.fenced": "Tidak tersedia di demo",
   "demo.free.backHome": "Kembali ke Beranda",
   "demo.free.devEnv": "Lingkungan pengembangan tidak tersedia di demo.",

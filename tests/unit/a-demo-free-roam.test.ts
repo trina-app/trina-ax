@@ -548,6 +548,10 @@ describe('what a visitor reads when a free-roam answer fails', () => {
     const limit = { code: 'budget_exceeded' as const, message: "You've used this demo's AI.", params: { reason: 'demo_limit', used: 1, cap: 1 } }
     expect(freeRoamTurnError(limit, 'en')).toBe(limit)
     expect(freeRoamTurnError(demoRestError('ko'), 'ko').params?.reason).toBe('demo_rest')
+    // the AI account resting until a time the gate knows: the time goes to the web (said in the visitor's own clock)
+    const rest = demoRestError('en', '2026-12-04T14:30:00.000Z')
+    expect(rest.params).toEqual({ reason: 'demo_rest', until: '2026-12-04T14:30:00.000Z' })
+    expect(freeRoamTurnError(rest, 'en')).toBe(rest)
     expect(freeRoamTurnError({ code: 'rate_limited', message: 'Your Claude subscription is limited until 3:00', params: { retryAt: 'x' } }, 'en'))
       .toEqual({ code: 'rate_limited', message: 'The demo is busy, try again in a bit.', params: { reason: 'demo_busy' } })
     // a team budget is not the demo's words either
@@ -623,6 +627,17 @@ describe('the model proxy on a free-roam demo', () => {
     answer = { status: 403, body: err('budget_exceeded', 'budget_exceeded') }
     const r = await call()
     expect(r.status).toBe(403)
+    expect(events.map((e) => e.ev)).toContainEqual({ type: 'budget', demoRest: true })
+    expect(getRow(env.db, cred)!.status).toBe('ok')
+    // the account resting at its limit: the same stop, with the time the gate expects the AI back
+    events.length = 0
+    answer = { status: 403, body: { type: 'error', error: { type: 'permission_error', message: 'budget_exceeded', resume_at: '2026-12-04T14:30:00.000Z' } } }
+    expect((await call()).status).toBe(403)
+    expect(events.map((e) => e.ev)).toContainEqual({ type: 'budget', demoRest: true, until: '2026-12-04T14:30:00.000Z' })
+    // a time that is not one is dropped, the stop stays
+    events.length = 0
+    answer = { status: 403, body: { type: 'error', error: { type: 'permission_error', message: 'budget_exceeded', resume_at: 'soon' } } }
+    expect((await call()).status).toBe(403)
     expect(events.map((e) => e.ev)).toContainEqual({ type: 'budget', demoRest: true })
     expect(getRow(env.db, cred)!.status).toBe('ok')
     // the gate's busy answer passes on as it came, and is no budget stop

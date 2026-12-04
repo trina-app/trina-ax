@@ -39,7 +39,8 @@ import { useMessageBuild } from '../../store/deckBuilds'
 import { readsForDeck } from '../../lib/deckProgress'
 import { useAiAccess } from '../../store/aiAccess'
 import { canChooseEngine, useMe } from '../../store/session'
-import { demoAnswerKey } from '../../lib/freeRoam'
+import { demoAnswerText } from '../../lib/freeRoam'
+import { useFreeRoam } from '../../store/demo'
 import { meGuest } from '../../lib/guests'
 import { useEngines } from '../../store/engines'
 import { toast } from '../../store/ui'
@@ -751,10 +752,14 @@ export function AssistantMessage({
   const usage = m.error ? usageLimitOf(m.error) : null
   const usageUntil = usage?.cause === 'provider' ? usage.until : null
   const said = guestKey ? { key: guestKey, where: null } : usage?.cause === 'provider' ? usageLimitText(usage, guest ? 'guest' : role) : reason ? chatErrorText(reason, role, noAi) : null
-  // a free-roam demo's stop or failure (lib/freeRoam.ts): its own plain line, never an AI account's words
-  const demoKey = m.error ? demoAnswerKey(m.error) : null
+  // a free-roam demo's stop or failure (lib/freeRoam.ts): its own plain line, never an AI account's words; a rest with
+  // a known time says when to try again, in this person's clock
+  const demoText = m.error ? demoAnswerText(m.error, t, locale) : null
+  // a free-roam demo: a failed answer whose reason has not arrived yet (the live end before the chat is read again)
+  // reads as the demo's "busy" line, never the app's generic "AI could not finish" next to it (12-04 review)
+  const freeRoam = useFreeRoam()
   const errText = m.error
-    ? demoKey ? t(demoKey) : guestKey === 'guest.aiLimitUntil' ? (guestTokens
+    ? demoText !== null ? demoText : guestKey === 'guest.aiLimitUntil' ? (guestTokens
       // a token limit says its amount ("this month's AI limit (5M tokens)"); an older US dollar one reads as before
       ? t('guest.aiLimitTokens', { amount: formatNumber(guestTokens, locale, { notation: 'compact', maximumFractionDigits: 1 }), date: formatResetDay(resetsAt!, locale, meNow?.server.timeZone) })
       : t(guestKey, { date: formatResetDay(resetsAt!, locale, meNow?.server.timeZone) }))
@@ -925,7 +930,7 @@ export function AssistantMessage({
             <AlertTriangle size={16} className="mt-2 shrink-0" aria-hidden />
             {/* at least ~12rem for the text: on a phone the buttons go to their own line instead of squeezing it; one
                 line of text is as tall as the buttons, so text, icon and buttons share a centre line */}
-            <span className="min-w-0 flex-[1_1_12rem] py-1 leading-6">{errText ?? t('chat.answerFailed')}</span>
+            <span className="min-w-0 flex-[1_1_12rem] py-1 leading-6">{errText ?? t(freeRoam ? 'demo.free.busy' : 'chat.answerFailed')}</span>
             {isLast && canRegenerate && !(reason === 'engine_start_failed' && adminWords) && (
               <span className="ml-auto flex flex-wrap justify-end gap-2">
                 {isNoAiReason(reason) && (!guest || guestOwn) && <AiAccessButton />}

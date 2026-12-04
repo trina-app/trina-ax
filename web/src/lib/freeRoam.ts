@@ -2,8 +2,9 @@
 // docs/decisions/20261119-demo-free-roam-a.md). One visitor's own server behind demo-gate, signed in as the demo's one
 // person, with the real AI until the demo limit. These are the plain rules the screens share; nothing here talks to the
 // server (store/demo.ts reads GET /api/demo, components/demo/FreeRoam.tsx draws it).
-import { DEMO_BUSY_REASON, DEMO_LIMIT_REASON, DEMO_QUESTION_TOKENS, DEMO_REST_REASON, type ApiErrorBody, type DemoInfo, type Locale, type Me } from '@mycel/shared/api'
+import { DEMO_BUSY_REASON, DEMO_LIMIT_REASON, DEMO_QUESTION_TOKENS, DEMO_REST_REASON, type ApiErrorBody, type Chat, type DemoInfo, type Locale, type Me, type Message } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
+import { intlTag } from './format'
 
 /**
  * Whether this server may be a demo server, so GET /api/demo is worth asking: signed out every server is asked once (the
@@ -121,6 +122,50 @@ export function demoReason(err: Pick<ApiErrorBody, 'params'> | null | undefined)
 export function demoAnswerKey(err: Pick<ApiErrorBody, 'params'> | null | undefined): MessageKey | null {
   const r = demoReason(err)
   return r === DEMO_LIMIT_REASON ? 'demo.free.limit.title' : r === DEMO_REST_REASON ? 'demo.free.rest' : r === DEMO_BUSY_REASON ? 'demo.free.busy' : null
+}
+
+/** When the gate expects the AI back after a rest stop (params.until, an ISO time: demo-gate's account at its limit or
+ * its daily cap), or null (not a rest stop, or no time known: the pause has none). */
+export function demoRestUntil(err: Pick<ApiErrorBody, 'params'> | null | undefined): string | null {
+  if (demoReason(err) !== DEMO_REST_REASON) return null
+  const u = err?.params?.until
+  return typeof u === 'string' && Number.isFinite(Date.parse(u)) ? u : null
+}
+
+/** "14:30" (in the visitor's own clock), with the day when it is not today: "Dec 5, 14:30" */
+export function formatRestTime(iso: string, locale: Locale, now = new Date()): string {
+  const d = new Date(iso)
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  return new Intl.DateTimeFormat(intlTag(locale), sameDay ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d)
+}
+
+/**
+ * The words of a free-roam answer's stop or failure, or null when it is none of the demo's: the demo limit, "the AI is
+ * resting, try again around 14:30, look around meanwhile" (a rest with a known time: 12-04 review, the visitor read
+ * "busy" on every try while the bar still counted questions), the rest without a time, or "busy".
+ */
+export function demoAnswerText(err: Pick<ApiErrorBody, 'params'> | null | undefined, t: (key: MessageKey, params?: Record<string, string | number>) => string, locale: Locale, now = new Date()): string | null {
+  const until = demoRestUntil(err)
+  if (until && Date.parse(until) > now.getTime()) return t('demo.free.restUntil', { time: formatRestTime(until, locale, now) })
+  const key = demoAnswerKey(err)
+  return key ? t(key) : null
+}
+
+/**
+ * Home's suggestion sent again after it failed (12-04 review: a chip pressed again made a second chat with the same
+ * question, side by side in the history): the visitor's own chat that asked exactly this and whose last answer failed,
+ * to try again there. Null: none, so a new chat as before.
+ */
+export function failedChatFor(chats: readonly Pick<Chat, 'id' | 'title' | 'projectId' | 'lastOutcome' | 'deletedAt' | 'sideRoomId'>[], prompt: string): string | null {
+  const want = prompt.trim()
+  if (!want) return null
+  return chats.find((c) => c.lastOutcome === 'error' && !c.projectId && !c.deletedAt && !c.sideRoomId && c.title.trim() === want)?.id ?? null
+}
+
+/** that chat's answer to try again: its last message, an answer that failed; else null (something came after it) */
+export function failedAnswerOf(messages: readonly Pick<Message, 'id' | 'role' | 'status'>[]): string | null {
+  const last = messages.at(-1)
+  return last && last.role === 'assistant' && last.status === 'error' ? last.id : null
 }
 
 /** Settings sections a free-roam visitor never sees: which AI account answers and how much it used (usage, AI

@@ -8,6 +8,7 @@ import { desktop, noPurchaseLinks } from './desktop'
 import { downloadToApp, mobileApp, reportMobileError, sendFileToApp } from './mobile'
 import { xhrFetch } from './xhr'
 import { noteAnswer } from './serverUpdating'
+import { demoAnswerText } from './freeRoam'
 
 const WINDOW_KEY = 'mycel.windowId'
 
@@ -212,7 +213,7 @@ export function errorText(e: unknown, locale: Locale, networkText: string): stri
     // a free-roam demo's fence (server/src/demo/guard.ts): one short line, the same everywhere, not an error to fix
     if (e.body.params?.reason === 'demo_fenced') return t('demo.free.fenced')
     if (e.body.params?.reason === 'demo_busy') return t('demo.free.busy')
-    if (e.body.params?.reason === 'demo_rest') return t('demo.free.rest')
+    if (e.body.params?.reason === 'demo_rest') return demoAnswerText(e.body, t, locale) ?? t('demo.free.rest')
     const known = ERROR_MESSAGES[e.code]
     // handler-specific messages (e.g. "Someone else saved first.") are kept; default ones, older wordings included
     // (a Korean default saved with an answer before 0.2.16), follow the UI language
