@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-04 05:38
 - Branch: `fix/chrome-release-runners`
-- Status: in progress
+- Status: done
 - Where: `.github/workflows/chrome-extension.yml`, `tests/unit/`. Why: the chrome-v0.12.4 run could not build (see docs/REPOSITORY-RULES.md)
 - Version impact: none for the app; the extension goes 0.12.4 → 0.12.5 (patch: the tag must name a new version, the
   release pipeline was fixed, the zip is the same code)
@@ -46,4 +46,4 @@ Only the release workflow and a test. No migration, no app code.
 
 ## Result
 
-(at the end)
+Built as planned. The batch PR carries this branch and #1057.
