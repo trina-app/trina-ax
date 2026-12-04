@@ -282,7 +282,8 @@ jobs:
     # mode full only: skipped on a pull request to dev (the merge queue runs it) and on the queue's push to dev
     if: needs.scope.outputs.docs_only != 'true' && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # 40, not 25: v0.38.0's release run lost shard 5 twice at 25 min while its tests were still passing (2026-12-04)
+    timeout-minutes: 40
     strategy:
       # every shard runs to the end: one failing shard does not hide another's failures
       fail-fast: false
