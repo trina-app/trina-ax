@@ -1,5 +1,8 @@
-// Before an owner or admin without an authenticator connects Google data, one line says owners and admins will need
-// two-step sign-in (web/src/components/integrations/GoogleMfaNote.tsx; docs/decisions/20261203-admin-mfa-google.md).
+// Before an owner or admin without an authenticator connects Google for the whole team, one line says owners and admins
+// will need two-step sign-in (web/src/components/integrations/GoogleMfaNote.tsx;
+// docs/decisions/20261204-admin-mfa-team-google-only.md). A person's own Drive or Google app row does not show it.
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, test } from 'bun:test'
 import type { Me } from '@mycel/shared/api'
 import { googleMfaNoticeFor } from '../../src/components/integrations/GoogleMfaNote'
@@ -25,5 +28,13 @@ describe('the Google two-step notice', () => {
     expect(googleMfaNoticeFor(me('member', { policy: 'personal' }))).toBe(false)
     expect(googleMfaNoticeFor(me('owner'))).toBe(false)
     expect(googleMfaNoticeFor(null)).toBe(false)
+  })
+  test('only the team dialogs show it: a person\'s own Drive or Google app does not turn two-step sign-in on', () => {
+    const dir = path.join(import.meta.dir, '../../src/components/integrations')
+    const uses = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8').includes('<GoogleMfaNote')
+    expect(uses('DriveShares.tsx')).toBe(true)
+    expect(uses('GoogleAppTeam.tsx')).toBe(true)
+    expect(uses('DriveConnector.tsx')).toBe(false)
+    expect(uses('GoogleAppConnector.tsx')).toBe(false)
   })
 })

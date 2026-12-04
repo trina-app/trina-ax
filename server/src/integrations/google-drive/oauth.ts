@@ -701,6 +701,19 @@ export class GoogleDrive {
   }
   private async end(user: string) {
     this.busy(user); this.revoking.add(user)
+    let revoke: () => Promise<Revocation>
+    try { revoke = this.take(user) } catch (e) { this.revoking.delete(user); throw e }
+    try { return { disconnected: true as const, revocation: await revoke() } } finally { this.revoking.delete(user) }
+  }
+  /** An owner or admin reset the person's password, made them a reset link, or that link is used
+   * (integrations/account-cleanup.ts takePersonalGoogle): the Drive sign-in and every open Drive sign-in flow of theirs
+   * go now, synchronously, inside the caller's write; the returned step asks Google to revoke (after the commit). */
+  dropForReset(user: string): () => Promise<Revocation> {
+    return this.take(user, false)
+  }
+  /** The synchronous part of a disconnect: rows gone, operations stopped, audited (a reset's drop: only when a
+   * connection went); returns the revocation step. */
+  private take(user: string, alwaysAudit = true): () => Promise<Revocation> {
     let token: string | null = null
     const row = this.store.connection(user)
     try { if (row) token = this.store.open<Tokens>(row).refreshToken } catch {}
@@ -709,7 +722,7 @@ export class GoogleDrive {
       this.ctx.db.query('DELETE FROM drive_oauth_flows WHERE user_id=?').run(user)
     })()
     for (const c of this.operations.get(user) ?? []) c.abort()
-    audit(this.ctx.db, { actor: user, action: 'drive.disconnected', target: row?.id })
+    if (row || alwaysAudit) audit(this.ctx.db, { actor: user, action: 'drive.disconnected', target: row?.id })
     // Google revokes a whole grant: while the person keeps a Gmail, Calendar, Docs or Sheets sign-in here (often the
     // same Google app), Google is not asked (docs/GOOGLE-APPS.md "Disconnecting", owner decision 9)
     // a team Drive share the person signed in for is often the same grant too: it would stop for the whole team
@@ -719,11 +732,9 @@ export class GoogleDrive {
       || signsTeamGoogleApp(this.ctx.db, user)
       // anyone's sign-in here with the same Google account (their own app, a shared one, a Drive share)
       || googleAccountInUse(this.ctx.db, googleEmailOf(row?.account), { driveUser: user })
-    let revocation: Revocation
     // the hosting service's shared app: kept at Google whatever this server holds (revoke says so first)
     // (each sign-in has its own sealed token: forgetting this one never touches another's)
-    try { revocation = token && isBrokerToken(token) ? await this.revoke(token) : others ? 'not_needed' : await this.revoke(token) } finally { this.revoking.delete(user) }
-    return { disconnected: true as const, revocation }
+    return async () => token && isBrokerToken(token) ? await this.revoke(token) : others ? 'not_needed' : await this.revoke(token)
   }
 }
 /** The person's Google sign-in backs a team Drive share that is still live (its tokens kept): revoking their grant at
