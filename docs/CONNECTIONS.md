@@ -71,11 +71,14 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
 - My setup card, "Connect your tools" (`MyToolsRow.tsx`, `myTools.ts`): every member, phone too.
 - Admin: `/admin/connectors/<id>` (label "Connected apps"). Personal: `/settings/connectors/<id>` (label "Connectors").
 - Mobile apps are a wrapper around the web app (`mobile/README.md`): no connection screen of their own.
-- Google data and two-step sign-in (decision [20261203-admin-mfa-google](decisions/20261203-admin-mfa-google.md)):
-  while any Google data connection exists (a person's own Drive, a Drive shared with the team, Gmail, Calendar, Docs or
-  Sheets, personal or team; Sign in with Google does not count) every owner and admin must use two-step sign-in. An
-  owner or admin without an authenticator sees one line about it before Google opens (`GoogleMfaNote.tsx`, in the
-  Drive and Google app rows and the team Drive and team Google app dialogs); members see nothing.
+- Google and two-step sign-in (decisions [20261203-admin-mfa-google](decisions/20261203-admin-mfa-google.md),
+  [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)): while the team has Google
+  connected for the whole team (a Drive shared with the team, or a team Gmail, Calendar, Docs or Sheets, with stored
+  tokens whatever its status) every owner and admin must use two-step sign-in. A person's own Drive or Google app, Sign
+  in with Google and generic team MCP connections do not count. An owner or admin without an authenticator sees one
+  line about it before Google opens in the team Drive and team Google app dialogs (`GoogleMfaNote.tsx`); members and
+  the personal rows show nothing. An owner's or admin's password reset or reset link for a person drops that person's
+  own Google tokens (Drive removed, Google apps "Reconnect").
 - The desktop terminal (`terminal_*` tools; not a connection, the person's own computer): desktop app only, never the
   web or a phone. It works in shared and project chats behind the person's once-per-person notice, as their own
   connections do (docs/decisions/20261201-terminal-shared-heavy-jobs.md). Its "Always allow" rules are kept by the

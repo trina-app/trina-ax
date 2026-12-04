@@ -136,7 +136,8 @@ non-Google personal connections on a reset.
 ## Risks
 
 - **Security**: lowers the requirement for servers whose Google use is personal only. Owners can still require MFA
-  with the switch; CASA-assessed hosted servers keep `MYCEL_ADMIN_MFA=required` (unchanged). A team connection made
+  with the switch, and an operator may set `MYCEL_ADMIN_MFA=required` (unchanged; nothing sets it today, hosted
+  servers included). A team connection made
   later turns the level on at once (no grace period, unchanged).
 - A dead team row keeps MFA on until an admin removes it (intended: see the rule).
 - A legitimate password reset now also costs the person their own Google sign-ins (they connect again); said in the
@@ -147,16 +148,16 @@ non-Google personal connections on a reset.
 
 ## CASA 3.3.1 (draft note)
 
-For the 3.3.1 answer: owners and admins must use a second factor (TOTP, with recovery codes and a 30-day trusted
-device) whenever the team has connected Google for the whole team, a Drive shared with the team or a team-scope Gmail,
-Calendar, Docs or Sheets connection, stored tokens counting whether or not the connection works now, because that is
-the Google data an owner or admin can reach, share with members or sign in again through admin functions. A person's
+For the 3.3.1 answer: an owner or admin is asked for a second factor (TOTP, with recovery codes and a 30-day trusted
+device) at sign-in when any of these is true: the team has a team-level Google connection (a Drive shared with the
+team, or a team-scope Gmail, Calendar, Docs or Sheets connection) with stored tokens, whatever its status; the person
+set up an authenticator themselves; the owner turned on "Require two-step sign-in for owners and admins"; or the
+server's operator set `MYCEL_ADMIN_MFA=required`. A team-level Google connection is the Google data an owner or admin
+can reach, share with members or sign in again through admin functions, so it always requires the factor. A person's
 own Google connection is used only by that person through their own Google consent and is offered to no one else; the
-only admin path to act as that person, a password reset or a reset link, removes the person's own Google tokens (and
-asks Google to revoke them) before anyone can sign in with it, so admin access without a second factor never reaches
-personal Google data. On servers without a team Google connection the second factor stays available to every owner and
-admin and the owner can require it for all of them. The hosted servers in the CASA assessment scope run with
-`MYCEL_ADMIN_MFA=required`, so every owner and admin there is asked regardless of what is connected.
+only admin paths to act as that person, a password reset or a reset link made by an owner or admin, drop the person's
+own Google tokens (and ask Google to revoke them) at once, so an admin without a second factor cannot reach personal
+Google data by signing in as them. No server sets `MYCEL_ADMIN_MFA` today, hosted ones included.
 
 ## Decisions
 

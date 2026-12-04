@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { Database } from 'bun:sqlite'
 import path from 'node:path'
-import { ADMIN_MFA_SETTING, base32Decode, base32Encode, devNoMfa, googleDataConnected, matchTotp, mfaPolicy, mfaRequired, stepOf, totpAt, TRUSTED_DEVICE_MS } from '../../server/src/auth/mfa'
+import { ADMIN_MFA_SETTING, base32Decode, base32Encode, devNoMfa, teamGoogleConnected, matchTotp, mfaPolicy, mfaRequired, stepOf, totpAt, TRUSTED_DEVICE_MS } from '../../server/src/auth/mfa'
 import { getSetting, setSetting } from '../../server/src/admin/settings'
 import { googleDriveOf } from '../../server/src/integrations/google-drive/oauth'
 import { runCli } from '../../server/src/auth/cli'
@@ -267,7 +267,7 @@ describe('a demo server asks for none', () => {
   })
 })
 
-// ---------------- required with Google data (docs/decisions/20261203-admin-mfa-google.md) ----------------
+// ---------------- required with Google connected for the whole team (docs/decisions/20261204-admin-mfa-team-google-only.md) ----------------
 const isoAt = (h: Harness) => new Date(h.auth.now()).toISOString()
 /** a member's own Google Drive (google-drive/oauth.ts complete); only the row matters to the policy */
 function addDrive(h: Harness, userId: string): string {
@@ -276,19 +276,21 @@ function addDrive(h: Harness, userId: string): string {
     .run(id, userId, 'direct', '{}', '[]', 'sealed', 1, at, at, at)
   return id
 }
-/** a Drive an admin shared with the team (google-drive/shares.ts); `secret` null = signed out (no tokens) */
-function addTeamShare(h: Harness, ownerId: string, secret: string | null = 'sealed'): string {
+/** a Drive an admin shared with the team (google-drive/shares.ts); `secret` null = signed out (no tokens); `status`
+ * needs_reconnect with tokens = a dead share Google refused */
+function addTeamShare(h: Harness, ownerId: string, secret: string | null = 'sealed', status?: 'connected' | 'needs_reconnect'): string {
   const id = crypto.randomUUID(), at = isoAt(h)
   h.ctx.db.query(`INSERT INTO drive_team_shares(id,name,owner_user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, `share ${id.slice(0, 6)}`, ownerId, 'direct', '{}', '[]', secret, 1, secret ? 'connected' : 'needs_reconnect', at, at, at)
+    .run(id, `share ${id.slice(0, 6)}`, ownerId, 'direct', '{}', '[]', secret, 1, status ?? (secret ? 'connected' : 'needs_reconnect'), at, at, at)
   return id
 }
-/** a Gmail / Calendar / Docs / Sheets connection (google-apps/service.ts), personal or team */
-function addGoogleApp(h: Harness, o: { owner: string | null; app?: string; secret?: string | null }): string {
+/** a Gmail / Calendar / Docs / Sheets connection (google-apps/service.ts), personal or team; `status` needs_auth with
+ * tokens = a dead one Google refused */
+function addGoogleApp(h: Harness, o: { owner: string | null; app?: string; secret?: string | null; status?: 'connected' | 'needs_auth' }): string {
   const id = crypto.randomUUID(), at = isoAt(h), app = o.app ?? 'gmail'
   h.ctx.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, secret_enc, key_version, status, google_app, created_at, updated_at)
     VALUES (?, ?, ?, ?, 'mcp', ?, ?, 'https://google.invalid/mcp', 'oauth', ?, 1, ?, ?, ?, ?)`)
-    .run(id, o.owner ? 'personal' : 'team', o.owner, o.owner ?? 'olga', app, `${app}-${id.slice(0, 6)}`, o.secret === undefined ? 'sealed' : o.secret, o.secret === null ? 'needs_auth' : 'connected', app, at, at)
+    .run(id, o.owner ? 'personal' : 'team', o.owner, o.owner ?? 'olga', app, `${app}-${id.slice(0, 6)}`, o.secret === undefined ? 'sealed' : o.secret, o.status ?? (o.secret === null ? 'needs_auth' : 'connected'), app, at, at)
   return id
 }
 const allGoogleGone = (h: Harness) => {
@@ -298,53 +300,76 @@ const allGoogleGone = (h: Harness) => {
 }
 const ADAM_PW = 'river stone lamp 7'
 
-describe('two-step sign-in is required while the team has Google data', () => {
+describe('two-step sign-in is required while Google is connected for the whole team', () => {
   const envBefore = process.env.MYCEL_ADMIN_MFA
   afterAll(() => { if (envBefore === undefined) delete process.env.MYCEL_ADMIN_MFA; else process.env.MYCEL_ADMIN_MFA = envBefore })
 
-  test('policy per case: none, a member\'s own Drive, a team Drive, a Google app (personal and team), Sign in with Google only, removed, env, demo', async () => {
+  test('policy per case: none, personal Google only (not counted), a team Drive, a team Google app (dead ones too), Sign in with Google only, removed, env, demo', async () => {
     delete process.env.MYCEL_ADMIN_MFA
     const h = await harness('admin-mfa-google-policy', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
       const member = await addMember(h, owner, { username: 'mia' })
+      const admin = await addMember(h, owner, { username: 'adam', role: 'admin', password: ADAM_PW })
       // no Google: the default (opt-in)
       expect(mfaPolicy(h.ctx)).toBe('personal')
-      expect(googleDataConnected(h.ctx.db)).toBe(false)
+      expect(teamGoogleConnected(h.ctx.db)).toBe(false)
       expect((await owner.call('GET', '/api/me')).session.mfaPolicy).toBe('personal')
       // a member never sees the policy
       expect((await member.client.call('GET', '/api/me')).session.mfaPolicy).toBeUndefined()
       // Sign in with Google is a way in, not Google data
       h.ctx.db.query("INSERT INTO login_identities (user_id, provider, subject, email, linked_at) VALUES (?, 'google', '1001', 'mia@acme.test', ?)").run(member.id, isoAt(h))
       expect(mfaPolicy(h.ctx)).toBe('personal')
-      // a member's own Drive
-      const drive = addDrive(h, member.id)
-      expect(mfaPolicy(h.ctx)).toBe('google')
-      expect(mfaRequired(h.ctx, 'owner', 'olga')).toBe(true)
-      expect(mfaRequired(h.ctx, 'member', member.id)).toBe(false)
-      h.ctx.db.query('DELETE FROM drive_connections WHERE id = ?').run(drive)
+      // personal Google only: a member's and an admin's own Drive, Gmail, Calendar, Docs and Sheets, all connected: not required
+      addDrive(h, member.id)
+      addDrive(h, admin.id)
+      addGoogleApp(h, { owner: member.id, app: 'gmail' })
+      for (const app of ['calendar', 'docs', 'sheets']) addGoogleApp(h, { owner: admin.id, app })
       expect(mfaPolicy(h.ctx)).toBe('personal')
-      // a Drive shared with the team; one signed out (no tokens) is no Google data
+      expect(teamGoogleConnected(h.ctx.db)).toBe(false)
+      expect(mfaRequired(h.ctx, 'owner', 'olga')).toBe(false)
+      expect(mfaRequired(h.ctx, 'admin', admin.id)).toBe(false)
+      expect((await owner.call('GET', '/api/me')).session.mfaPolicy).toBe('personal')
+      expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false, google: false })
+      expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toBeUndefined()
+      // a Drive shared with the team: required; one signed out (no tokens) is not; a dead one with tokens still is
       const signedOut = addTeamShare(h, 'olga', null)
       expect(mfaPolicy(h.ctx)).toBe('personal')
       const share = addTeamShare(h, 'olga')
       expect(mfaPolicy(h.ctx)).toBe('google')
-      h.ctx.db.query('DELETE FROM drive_team_shares WHERE id IN (?, ?)').run(share, signedOut)
-      // a member's own Gmail; a team Calendar; a Google app row without tokens does not count
-      addGoogleApp(h, { owner: member.id, app: 'sheets', secret: null })
+      expect(mfaRequired(h.ctx, 'owner', 'olga')).toBe(true)
+      expect(mfaRequired(h.ctx, 'member', member.id)).toBe(false)
+      h.ctx.db.query('DELETE FROM drive_team_shares WHERE id = ?').run(share)
       expect(mfaPolicy(h.ctx)).toBe('personal')
-      const gmail = addGoogleApp(h, { owner: member.id, app: 'gmail' })
+      const deadShare = addTeamShare(h, 'olga', 'sealed', 'needs_reconnect')
       expect(mfaPolicy(h.ctx)).toBe('google')
-      h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(gmail)
+      h.ctx.db.query('DELETE FROM drive_team_shares WHERE id IN (?, ?)').run(deadShare, signedOut)
       expect(mfaPolicy(h.ctx)).toBe('personal')
-      addGoogleApp(h, { owner: null, app: 'calendar' })
+      // a Google app connected for the team, each app: required; one without tokens does not count
+      for (const app of ['gmail', 'calendar', 'docs', 'sheets']) {
+        const id = addGoogleApp(h, { owner: null, app })
+        expect(mfaPolicy(h.ctx)).toBe('google')
+        h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(id)
+        expect(mfaPolicy(h.ctx)).toBe('personal')
+      }
+      const empty = addGoogleApp(h, { owner: null, app: 'calendar', secret: null })
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(empty)
+      // a member's connected Gmail and a dead team Gmail (tokens kept, needs_auth): the team row decides
+      const deadTeam = addGoogleApp(h, { owner: null, app: 'gmail', status: 'needs_auth' })
       expect(mfaPolicy(h.ctx)).toBe('google')
       expect((await owner.call('GET', '/api/me')).session.mfaPolicy).toBe('google')
+      expect((await owner.try('GET', '/api/admin/admin-mfa')).status).toBe(403)
+      // removing the team connection drops back, personal ones still there
+      h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(deadTeam)
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      expect((await owner.call('GET', '/api/admin/admin-mfa')).google).toBe(false)
+      addGoogleApp(h, { owner: null, app: 'calendar' })
       // the server's own requirement is stronger
       process.env.MYCEL_ADMIN_MFA = 'required'
       expect(mfaPolicy(h.ctx)).toBe('server')
       delete process.env.MYCEL_ADMIN_MFA
-      // Google removed: back to the team setting (on here), then to the default
+      // the team's Google removed: back to the team setting (on here), then to the default
       setSetting(h.ctx.db, ADMIN_MFA_SETTING, true)
       expect(mfaPolicy(h.ctx)).toBe('google')
       allGoogleGone(h)
@@ -352,10 +377,55 @@ describe('two-step sign-in is required while the team has Google data', () => {
       setSetting(h.ctx.db, ADMIN_MFA_SETTING, false)
       expect(mfaPolicy(h.ctx)).toBe('personal')
       // a demo server asks nobody, Google or not
-      addDrive(h, member.id)
+      addTeamShare(h, 'olga')
       h.ctx.config.demo = true as never
       expect(mfaPolicy(h.ctx)).toBe('off')
       expect(mfaRequired(h.ctx, 'owner', 'olga')).toBe(false)
+    } finally { await h.close() }
+  })
+
+  test('an owner\'s or admin\'s password reset and reset link drop the person\'s own Google, never the team\'s; audited', async () => {
+    delete process.env.MYCEL_ADMIN_MFA
+    const h = await harness('admin-mfa-google-reset-drops', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      // the owner enrols first, so the team's Google below does not hold their sign-in
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      const mia = await addMember(h, owner, { username: 'mia' })
+      const max = await addMember(h, owner, { username: 'max', ip: '10.0.0.8' })
+      const personal = (u: string) => h.ctx.db.query("SELECT google_app, secret_enc IS NOT NULL AS tokens, status FROM integrations WHERE scope = 'personal' AND owner_user_id = ? ORDER BY google_app").all(u)
+      const drive = (u: string) => !!h.ctx.db.query('SELECT 1 FROM drive_connections WHERE user_id = ?').get(u)
+      const dropped = () => (h.ctx.db.query("SELECT actor_id, target, detail FROM audit_log WHERE action = 'user.google_data_dropped' ORDER BY rowid").all() as { actor_id: string; target: string; detail: string }[])
+        .map((r) => ({ ...r, detail: JSON.parse(r.detail) }))
+      const ownerId = (await owner.call('GET', '/api/me')).user.id
+      // Mia's own Drive and Gmail and Calendar; the team's shared Drive and Docs; Max's own Gmail
+      addDrive(h, mia.id)
+      addGoogleApp(h, { owner: mia.id, app: 'gmail' })
+      addGoogleApp(h, { owner: mia.id, app: 'calendar' })
+      const share = addTeamShare(h, ownerId)
+      const teamDocs = addGoogleApp(h, { owner: null, app: 'docs' })
+      addGoogleApp(h, { owner: max.id, app: 'gmail' })
+      // a temporary password for Mia: her own Drive goes, her apps keep their rows without tokens ("Reconnect")
+      await owner.call('POST', `/api/admin/users/${mia.id}/reset-password`, {})
+      expect(drive(mia.id)).toBe(false)
+      expect(personal(mia.id)).toEqual([
+        { google_app: 'calendar', tokens: 0, status: 'needs_auth' },
+        { google_app: 'gmail', tokens: 0, status: 'needs_auth' },
+      ])
+      // the team's connections and someone else's are untouched
+      expect(h.ctx.db.query('SELECT secret_enc FROM drive_team_shares WHERE id = ?').get(share)).toEqual({ secret_enc: 'sealed' })
+      expect(h.ctx.db.query('SELECT secret_enc, status FROM integrations WHERE id = ?').get(teamDocs)).toEqual({ secret_enc: 'sealed', status: 'connected' })
+      expect(personal(max.id)).toEqual([{ google_app: 'gmail', tokens: 1, status: 'connected' }])
+      expect(dropped()).toEqual([{ actor_id: ownerId, target: mia.id, detail: { via: 'reset_password', drive: true, apps: ['calendar', 'gmail'] } }])
+      // a reset link for Max: his own Gmail loses its tokens; audited with the link
+      await owner.call('POST', `/api/admin/users/${max.id}/reset-link`)
+      expect(personal(max.id)).toEqual([{ google_app: 'gmail', tokens: 0, status: 'needs_auth' }])
+      expect(dropped()[1]).toEqual({ actor_id: ownerId, target: max.id, detail: { via: 'reset_link', drive: false, apps: ['gmail'] } })
+      // nothing left of their own: a second reset audits nothing more
+      await owner.call('POST', `/api/admin/users/${mia.id}/reset-password`, {})
+      expect(dropped()).toHaveLength(2)
+      expect(JSON.stringify(dropped())).not.toContain('sealed')
     } finally { await h.close() }
   })
 
@@ -371,7 +441,10 @@ describe('two-step sign-in is required while the team has Google data', () => {
       expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false, google: false })
       expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toBeUndefined()
       h.advance(1000)
+      // an admin's own Drive does not count; a Drive shared with the team does
       addDrive(h, admin.id)
+      expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false, google: false })
+      addTeamShare(h, admin.id)
       expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false, google: true })
       expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toEqual([admin.id])
       // the owner can still set the team's own rule for when Google goes
@@ -387,7 +460,7 @@ describe('two-step sign-in is required while the team has Google data', () => {
       const member = await addMember(h, owner, { username: 'mia' })
       expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
       h.advance(1000)
-      addDrive(h, member.id)
+      addTeamShare(h, 'olga')
       // the open sign-in (made before Google) is held at its code step on its next request (no grace period)
       expect((await owner.call('GET', '/api/me')).session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
       expect((await owner.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'mfa_required' })
@@ -398,7 +471,7 @@ describe('two-step sign-in is required while the team has Google data', () => {
       allGoogleGone(h)
       expect((await attacker.try('GET', '/api/admin/users')).status).toBe(200)
       h.advance(60_000)
-      addDrive(h, member.id)
+      addTeamShare(h, 'olga')
       expect((await attacker.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'mfa_required' })
       // the owner enrols in the held sign-in and reaches admin work
       const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
@@ -433,8 +506,8 @@ describe('an MCP connector approved without the second factor', () => {
       expect(oauth.authenticate(plain).scopes).toContain('mcp:admin')
       expect(groupTools(plain).length).toBeGreaterThan(0)
       expect((await tools.call(plain, 'groups_list', {}) as { isError?: boolean }).isError).toBeFalsy()
-      // Google connected: that grant had no second factor, so the group tools go and mcp:admin is taken off
-      addDrive(h, member.id)
+      // Google connected for the team: that grant had no second factor, so the group tools go and mcp:admin is taken off
+      addTeamShare(h, 'olga')
       expect(groupTools(plain)).toEqual([])
       const r = await tools.call(plain, 'group_create', { name: 'Sneaky' }) as { isError?: boolean; content: { text: string }[] }
       expect(r.isError).toBe(true)
@@ -449,7 +522,7 @@ describe('an MCP connector approved without the second factor', () => {
   })
 })
 
-describe('lockout safety: an owner whose team becomes Google-connected reaches the app on every way in', () => {
+describe('lockout safety: an owner whose team connects Google for the whole team reaches the app on every way in', () => {
   const envBefore = process.env.MYCEL_ADMIN_MFA
   beforeAll(() => { delete process.env.MYCEL_ADMIN_MFA })
   afterAll(() => { if (envBefore === undefined) delete process.env.MYCEL_ADMIN_MFA; else process.env.MYCEL_ADMIN_MFA = envBefore })
@@ -475,9 +548,9 @@ describe('lockout safety: an owner whose team becomes Google-connected reaches t
     const h = await harness('admin-mfa-google-lockout', {}, { mfa: 'default' })
     try {
       const setupSession = await withOwner(h)
-      const member = await addMember(h, setupSession, { username: 'mia' })
+      await addMember(h, setupSession, { username: 'mia' })
       h.advance(1000)
-      addDrive(h, member.id)
+      addTeamShare(h, 'olga')
       // password
       const pw = h.client({ ip: '10.0.0.41' })
       await pw.login('olga', OWNER_PW)
@@ -540,10 +613,10 @@ describe('lockout safety: an owner whose team becomes Google-connected reaches t
       const cres = await owner.raw('POST', '/api/me/google/connect', { password: OWNER_PW })
       const con = started(cres, ((await cres.json()) as { url: string }).url)
       expect((await back(con.state, `${owner.cookie}; ${con.gsi}`)).headers.get('location')).toBe('/settings/security?google=connected')
-      // a member connects their Drive: the team now has Google data
-      const member = await addMember(h, owner, { username: 'mia' })
+      // an admin shares a Drive with the team: the team now uses Google
+      await addMember(h, owner, { username: 'mia' })
       h.advance(1000)
-      addDrive(h, member.id)
+      addTeamShare(h, 'olga')
       // a fresh browser signs in with Google
       const browser = h.client({ ip: '10.0.0.45' })
       const sres = await browser.raw('POST', '/api/auth/google/start', {})

@@ -48,6 +48,7 @@ import { pruneMemberAllows } from '../integrations/connections/store'
 import { GUEST_ONE_PLACE_MSG, GUEST_ROLE_MSG, assertGuestFree, emailUsedByOther, isGuest, placeOut, seenBy } from '../auth/guests'
 import { forgetLoginIdentities } from '../auth/login-identities'
 import { forgetTrustedDevices } from '../auth/mfa'
+import { dropPersonalGoogle } from '../integrations/account-cleanup'
 
 type In<T extends z.ZodType> = z.output<T>
 
@@ -580,6 +581,9 @@ export async function resetPassword(c: Context<AppEnv>, ctx: AppContext, id: str
     return google
   }).immediate()
   authOf(ctx).endUserSessions(id, 'password_changed')
+  // whoever holds the temporary password can sign in as the person: their own Google data connections go
+  // (docs/decisions/20261204-admin-mfa-team-google-only.md), so an admin without a second factor never reaches them
+  dropPersonalGoogle(ctx, id, auth.user.id, 'reset_password')
   // every change to how someone signs in with Google is told to the owners and admins
   if (googleGone) notifySignInChange(ctx, id, auth.user.id, 'signin_google_disconnected')
   authOf(ctx).limiter.clearAccount(target.username)

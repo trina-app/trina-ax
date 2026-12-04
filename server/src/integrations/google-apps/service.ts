@@ -573,6 +573,34 @@ export class GoogleApps {
     if (this.otherSignIns(user) || googleAccountInUse(this.db, googleEmailOf(row?.account), { integration: row?.id })) return { disconnected: true, revocation: 'not_needed' }
     return { disconnected: true, revocation: await this.revoke(secret!, token) }
   }
+  /** An owner or admin reset this person's password or made them a reset link (account-cleanup.ts dropPersonalGoogle,
+   * docs/decisions/20261204-admin-mfa-team-google-only.md): every one of their own app sign-ins loses its tokens at once
+   * and shows "Reconnect" (the row, its tool switches and rules stay); their open personal sign-ins end. No active-account
+   * check (a disabled person's tokens go too). `revoke` asks Google afterwards by the rule of a disconnect; call it once
+   * their Drive is gone too, so the last of their sign-ins is revoked. The team's rows are never touched. */
+  dropPersonal(user: string): { apps: GoogleAppId[]; revoke: () => Promise<void> } {
+    const rows = this.db.query(`${selectRows(this.db)} WHERE scope = 'personal' AND owner_user_id = ? AND google_app IS NOT NULL AND secret_enc IS NOT NULL`).all(user) as Row[]
+    const held = rows.map((row) => ({ row, secret: this.secretOf(row) }))
+    const now = new Date(this.now()).toISOString()
+    this.db.transaction(() => {
+      for (const r of rows) this.db.query("UPDATE integrations SET secret_enc=NULL, status='needs_auth', last_error='sign_in', version=version+1, updated_at=? WHERE id=?").run(now, r.id)
+      this.db.query("UPDATE google_app_flows SET state='failed', reason='cancelled', secret_enc=NULL, account=NULL WHERE user_id=? AND scope='personal' AND state NOT IN ('completed','failed','expired')").run(user)
+    })()
+    for (const r of rows) integrationsOf(this.ctx).forget(r.id)
+    return {
+      apps: rows.map((r) => r.google_app as GoogleAppId),
+      revoke: async () => {
+        for (const { row, secret } of held) {
+          const token = secret?.tokens.refreshToken
+          if (!secret || !token) continue
+          // the hosting service's shared app: only forgotten there; otherwise not while another sign-in of the person or
+          // anyone's sign-in here with the same Google account is left (Google revokes a whole grant)
+          if (!viaBroker(secret, token) && (this.otherSignIns(user) || googleAccountInUse(this.db, googleEmailOf(row.account), { integration: row.id }))) continue
+          await this.revoke(secret, token).catch(() => 'unavailable')
+        }
+      },
+    }
+  }
   /** Best effort: revoke at Google the tokens of sign-ins that will never be used (a held or answered result that runs
    * out, is replaced, cancelled or refused), by the same rule as a disconnect: only when no other Google sign-in of the
    * person and no sign-in here with the same Google account is left (Google revokes a whole grant). Called before the
