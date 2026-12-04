@@ -79,6 +79,7 @@ import SuggestSkillDialog from '../components/SuggestSkillDialog'
 import { SkillIssues } from '../components/SkillIssues'
 import { isSkillsPath } from '../lib/skillIssues'
 import { nameList, restoreDropouts } from '../lib/restoreDropouts'
+import { FolderHistoryModal, folderHistoryOf, useSyncFolders } from '../components/FolderHistory'
 import { chatItemKey } from '../lib/appWording'
 import { isAdmin, useMeStrict } from '../store/session'
 import { Badge, Button, buttonClass, EmptyState, ErrorNote, IconButton, Modal, Skeleton, TabPanel, Tabs, choiceDialog, confirmDialog, promptDialog, useMediaQuery } from '../components/ui'
@@ -231,6 +232,9 @@ function Files() {
   const anyFine = useMediaQuery('(any-pointer: fine)')
   const menuFolder = canPickFolder && !(coarse && !anyFine)
   const [history, setHistory] = useState<string | null>(params.get('history'))
+  // a synced folder's whole-folder Version history (components/FolderHistory.tsx): only folders the folder sync keeps
+  const syncFolders = useSyncFolders()
+  const [folderHistory, setFolderHistory] = useState<{ syncId: string; path: string } | null>(null)
   const [suggesting, setSuggesting] = useState<string | null>(null)
   // "Who can see it" (components/FolderAccess.tsx): the folder whose panel is open, from the chip or a row's ⋯
   const [accessFor, setAccessFor] = useState<{ path: string; access: Access } | null>(null)
@@ -1357,6 +1361,7 @@ function Files() {
                           onShare={() => setSharing(e)}
                           onDelete={() => void remove(e)}
                           onHistory={() => setHistory(e.path)}
+                          onFolderHistory={e.type === 'folder' && folderHistoryOf(syncFolders, e.path) ? () => setFolderHistory({ syncId: folderHistoryOf(syncFolders, e.path)!.syncId, path: e.path }) : null}
                           project={folderProjectAction(e, byFolder)}
                           // a team project's folder the owner or an admin is not a member of: a click opens its page
                           // (toProjectPage), so it says "Members only", as Folder permissions does, not "pass-through"
@@ -1423,6 +1428,7 @@ function Files() {
         onPick={(folder) => void (bulkPick === 'share' ? bulkShare(folder) : bulkMove(folder))}
         onClose={() => setBulkPick(null)}
       />
+      {folderHistory && <FolderHistoryModal syncId={folderHistory.syncId} path={folderHistory.path} onClose={() => setFolderHistory(null)} onRestored={() => void load()} />}
       {history && (
         <HistoryModal
           path={history}
@@ -1521,7 +1527,7 @@ function TwoLines({ phone, meta, children }: { phone: boolean; meta: string; chi
   )
 }
 
-function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, draggable, onDragStart, onDragEnd, dragged, dropTarget, drop, onOpen, onChat, onAddToChat, chatTitle, onRename, onMove, onShare, onDelete, onHistory, project, membersOnly = false, onProject, onSuggest, onAccess, sharedThrough = null }: { e: FileEntry; selected: boolean; open: boolean; checked: boolean; onCheck: (shift: boolean) => void; pressSelect: boolean; selecting: boolean; draggable: boolean; onDragStart: (ev: React.DragEvent) => void; onDragEnd: () => void; dragged: boolean; dropTarget: DropHandlers | null; drop: DropOver | null; onOpen: () => void; onChat: () => void; onAddToChat: (() => void) | null; chatTitle: string | null; onRename: () => void; onMove: () => void; onShare: () => void; onDelete: () => void; onHistory: () => void; project: FolderProjectAction; membersOnly?: boolean; onProject: (a: NonNullable<FolderProjectAction>) => void; onSuggest: (() => void) | null; onAccess: (() => void) | null; sharedThrough?: string | null }) {
+function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, draggable, onDragStart, onDragEnd, dragged, dropTarget, drop, onOpen, onChat, onAddToChat, chatTitle, onRename, onMove, onShare, onDelete, onHistory, onFolderHistory = null, project, membersOnly = false, onProject, onSuggest, onAccess, sharedThrough = null }: { e: FileEntry; selected: boolean; open: boolean; checked: boolean; onCheck: (shift: boolean) => void; pressSelect: boolean; selecting: boolean; draggable: boolean; onDragStart: (ev: React.DragEvent) => void; onDragEnd: () => void; dragged: boolean; dropTarget: DropHandlers | null; drop: DropOver | null; onOpen: () => void; onChat: () => void; onAddToChat: (() => void) | null; chatTitle: string | null; onRename: () => void; onMove: () => void; onShare: () => void; onDelete: () => void; onHistory: () => void; onFolderHistory?: (() => void) | null; project: FolderProjectAction; membersOnly?: boolean; onProject: (a: NonNullable<FolderProjectAction>) => void; onSuggest: (() => void) | null; onAccess: (() => void) | null; sharedThrough?: string | null }) {
   const t = useT()
   const locale = useLocale()
   const words = useFolderWords()
@@ -1588,6 +1594,8 @@ function FileRow({ e, selected, open, checked, onCheck, pressSelect, selecting, 
     // a file shared with chosen people (QA TC-3093): the dialog says who may change it
     ...(!folder ? [{ label: t('folderAccess.menu'), icon: icon(UserPlus), onSelect: run(() => openFileShare(e.path)), testId: 'file-share' }] : []),
     ...(!folder ? [{ label: t('files.history'), icon: icon(History), onSelect: run(onHistory), testId: 'file-history' }] : []),
+    // a synced folder: its whole-folder Version history, the same words as a file's
+    ...(folder && onFolderHistory ? [{ label: t('files.history'), icon: icon(History), onSelect: run(onFolderHistory), testId: 'folder-history' }] : []),
     ...(onSuggest ? [{ label: t('suggest.button'), icon: icon(BookmarkPlus), onSelect: run(onSuggest), testId: 'suggest-skill-file' }] : []),
     ...(!folder ? [{ label: t('files.share'), icon: icon(Copy), onSelect: run(onShare), testId: 'share-file' }] : []),
     // rename, move and trash: off on a fixed folder, with the reason under the items (QA TC-224)

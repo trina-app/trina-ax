@@ -148,6 +148,10 @@ export const SyncChangesList = z.object({
   /** every media file and large file of the folder now (never in the repo): fetched with the download route on request */
   media: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), version: z.number().int().nonnegative() })),
   leftOut: z.array(z.string()),
+  /** restores of the whole folder between `since` and `head` (Files › Version history; server/src/sync/restore.ts),
+   * oldest first. Each one brings back other people's bytes, so the app counts it as received code for this computer,
+   * also for the person who pressed it (plan decision 12 / C1). Absent from an older server. */
+  restores: z.array(z.object({ commit: SyncCommit, by: z.string().nullable(), at: z.string(), to: z.string() })).optional(),
   /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX (stays so until an admin
    * resets it: no history clean-up in this version) or the team's storage is full (until space is freed). The list is
    * as of `head`; sends are refused (repo_full, storage_full) meanwhile. */

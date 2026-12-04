@@ -67,10 +67,10 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | Rooms (대화방) | 5 | 4 | 1 | 0 | 0 |
 | AI questions (AI의 질문) | 2 | 0 | 2 | 0 | 0 |
 | When guests are there (게스트가 있을 때) | 4 | 0 | 4 | 0 | 0 |
-| Screen confirm dialogs (화면 확인창) | 104 | 4 | 100 | 0 | 0 |
+| Screen confirm dialogs (화면 확인창) | 106 | 4 | 102 | 0 | 0 |
 | Sign-in, setup and updates (로그인·설정·업데이트) | 17 | 8 | 9 | 0 | 0 |
 | System permissions (시스템 권한) | 22 | 19 | 3 | 0 | 0 |
-| **all** | 218 | 74 | 144 | 0 | 0 |
+| **all** | 220 | 74 | 146 | 0 | 0 |
 
 ## Registry
 
@@ -239,6 +239,8 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.files.trashUndo.widen` | `web/src/pages/Files.tsx:834` | Undo of a trash into a folder that is shared now. | Show it to more people? (`files.restoreWidenBody`) | Restore / Cancel | none | n/a | n/a | hidden for guests | shows-private-to-others | OK |
 | `ui.files.restoreVersion` | `web/src/pages/Files.tsx:1744` | Version history › Restore; names people whose later edits drop out. Skipped when nobody else's later edits drop out (the restore can be undone). | Restore v{version}? / v{version}(으)로 되돌릴까요? (`files.restoreTitle`) | Restore / Cancel | none | n/a | n/a | hidden for guests | other:overwrite | OK (decision 11; decision 20261123-ask-registry-findings) |
 | `ui.files.restoreVersion.widen` | `web/src/pages/Files.tsx:1747` | A version restore that widens who can see. | Show it to more people? (`files.restoreWidenBody`) | Restore / Cancel | none | n/a | n/a | hidden for guests | shows-private-to-others | OK |
+| `ui.files.folderRestore` | `web/src/components/FolderHistory.tsx` (through `web/src/lib/destructive.ts`) | Files › a synced folder's Version history › Restore the folder to this point (editors only; docs/decisions/20261203-folder-history.md). Every time: it changes many people's files at once and every synced computer receives it (the restore itself can be restored back; its toast also offers Undo). | Restore the folder to {time}? / 폴더를 {time}(으)로 되돌릴까요? (`folderHistory.restoreTitle`) | Restore / Cancel | none | n/a | n/a | hidden for guests | other:overwrite | OK |
+| `ui.files.folderRestart` | `web/src/components/FolderHistory.tsx` (through `web/src/lib/destructive.ts`) | Files › a synced folder's Version history › Start the history again (editors only; the way out when the history is full). Says that every earlier point is removed for good. | Start the history again? / 기록을 새로 시작할까요? (`folderHistory.restartTitle`) | Start again / Cancel | none | n/a | n/a | hidden for guests | irreversible | OK |
 | `ui.files.trash.restore.widen` | `web/src/pages/Files.tsx:1928` | Trash › Restore into a folder that is shared now. | Show it to more people? (`files.restoreWidenBody`) | Restore / Cancel | none | n/a | n/a | hidden for guests | shows-private-to-others | OK |
 | `ui.project.members` | `web/src/components/ProjectMembersDialog.tsx:75` | Saving project members when people are added or removed. | Let more people see it? / 볼 수 있는 사람을 늘릴까요? · Change the members? / 멤버를 바꿀까요? (`projects.widenTitle`, `projects.changeTitle`) | Cancel / Let them see it · Save | none | n/a | n/a | the body counts guests that go | shows-private-to-others | OK |
 | `ui.project.addMe` | `web/src/components/ProjectMembersDialog.tsx:113` | An owner or admin adds themselves to a project, only when the save also removes someone, adds a rule or restores the creator; adding only themselves goes with a notice. | Add yourself to '{name}'? / '{name}'에 나를 추가할까요? | Cancel / Add me | none | n/a | n/a | admin only | other:admin | OK |
