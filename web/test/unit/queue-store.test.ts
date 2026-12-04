@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { TYPED } from '../../src/lib/provenance'
 import { uuidv7, type ChatQueueSnapshot } from '@mycel/shared/api'
 import { useChats } from '../../src/store/chats'
 import { CHAT, msg } from './fixtures'
@@ -100,7 +101,7 @@ test('a POST computed before completion cannot restore a streaming answer or a q
   const userMessage = msg({ role: 'user', content: 'question' })
   globalThis.fetch = (async () => new Promise<Response>(r => { resolve = r })) as unknown as typeof fetch
   useChats.setState({ threads: { [CHAT]: { messages: [assistant], nextCursor: null, stale: false } } })
-  await useChats.getState().send({ chatId: CHAT, content: 'question', attachments: [], author: { id: 'u', name: 'U' } })
+  await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'question', attachments: [], author: { id: 'u', name: 'U' } })
   done()
   resolve(json({ userMessage, assistantMessage: assistant, turnId: assistant.turnId, queuePosition: 3, queueEpoch: 'server-one', queueRevision: 1 }))
   await Bun.sleep(0)
@@ -112,7 +113,7 @@ test('a late POST cannot overwrite a newer socket rank', async () => {
   let resolve!: (r: Response) => void
   const userMessage = msg({ role: 'user', content: 'question' })
   globalThis.fetch = (async () => new Promise<Response>(r => { resolve = r })) as unknown as typeof fetch
-  await useChats.getState().send({ chatId: CHAT, content: 'question', attachments: [], author: { id: 'u', name: 'U' } })
+  await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'question', attachments: [], author: { id: 'u', name: 'U' } })
   event(snapshot(4, 1))
   resolve(json({ userMessage, assistantMessage: assistant, turnId: assistant.turnId, queuePosition: 3, queueEpoch: 'server-one', queueRevision: 2 }))
   await Bun.sleep(0)
@@ -124,7 +125,7 @@ test('a POST cannot erase text and steps already delivered to a known streaming 
   globalThis.fetch = (async () => new Promise<Response>(r => { resolve = r })) as unknown as typeof fetch
   const userMessage = msg({ role: 'user', content: 'question' })
   useChats.setState({ threads: { [CHAT]: { messages: [assistant], nextCursor: null, stale: false } } })
-  await useChats.getState().send({ chatId: CHAT, content: 'question', attachments: [], author: { id: 'u', name: 'U' } })
+  await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'question', attachments: [], author: { id: 'u', name: 'U' } })
   useChats.getState().handleEvent({ type: 'message.delta', seq: 1, at: 0,
     data: { chatId: CHAT, messageId: assistant.id, offset: 0, text: 'already visible' } })
   const step = { id: 's1', kind: 'tool' as const, label: 'Checking', status: 'ok' as const, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }

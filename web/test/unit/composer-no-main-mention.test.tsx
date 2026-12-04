@@ -24,7 +24,7 @@ test('a shared or project chat\'s main box: "@" lists nobody, the send carries t
   for (const kind of ['people', 'project'] as const) {
     const sent: unknown[][] = []
     const m = await mount(
-      <Composer draftId={CHAT} ensureChat={async () => CHAT} running={false} onSend={async (...args: [string, Attachment[]]) => void sent.push(args)} onStop={async () => {}}
+      <Composer draftId={CHAT} ensureChat={async () => CHAT} running={false} onSend={async (...args: [string, Attachment[], unknown]) => void sent.push(args)} onStop={async () => {}}
         engine={{ engine: undefined, model: undefined }} sharedUploads={{ audience: 3, allowed: true, kind }} projectId={kind === 'project' ? 'p1' : null} />,
     )
     try {
@@ -34,7 +34,7 @@ test('a shared or project chat\'s main box: "@" lists nobody, the send carries t
       await m.type(box, '@dion hi')
       expect(m.find('mention-menu')).toBeNull()
       await m.click('send')
-      expect(sent).toEqual([['@dion hi', []]])
+      expect(sent).toEqual([['@dion hi', [], { kind: 'typed' }]])
     } finally { await m.unmount() }
   }
 })

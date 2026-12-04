@@ -2,7 +2,7 @@
 // 20261201-chrome-standalone-local-mcp.md). One program, several modes:
 //   trina-chrome mcp                      the MCP server an AI app starts (stdio)
 //   trina-chrome chrome-extension://…/    the helper (Chrome starts it so, for our extension ids only)
-//   trina-chrome install [--profiles=installed|all|none] [--only=claude,codex,claude-desktop] [--dry-run]
+//   trina-chrome install [--profiles=installed|all|check|none] [--only=claude,codex,claude-desktop] [--dry-run]
 //   trina-chrome connect --all            turn on every profile (store pages where the extension is missing)
 //   trina-chrome uninstall [--gui] | status | version
 //   trina-chrome setup                    the installer people double-click (the Mac app's launcher runs this; the
@@ -85,7 +85,7 @@ async function main() {
       const p = value('profiles')
       const only = parseOnly(value('only'))
       if (typeof only === 'string') { log(`! ${only}`); process.exit(2) }
-      const ok = await install(deps, { profiles: p === 'all' || p === 'none' ? p : 'installed', dryRun: !!flag('dry-run'), dev: !!flag('dev'), ...(only ? { only } : {}) })
+      const ok = await install(deps, { profiles: p === 'all' || p === 'none' || p === 'check' ? p : 'installed', dryRun: !!flag('dry-run'), dev: !!flag('dev'), ...(only ? { only } : {}) })
       process.exit(ok ? 0 : 1)
     }
     case 'connect': {

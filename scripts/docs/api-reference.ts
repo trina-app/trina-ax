@@ -61,6 +61,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   PROBLEM_REPORTS: 'Problem reports to the Trina AX team (Settings › About, 👎 under an answer)',
   CHROME: 'The AI\'s browser in the person\'s own Chrome (the extension linked to the team)',
   SYNC: 'Folder sync from the desktop app (a project folder kept in step with the team folder)',
+  SYNC_HISTORY: 'A synced folder\'s whole-folder history and restore (Files › Version history)',
 }
 
 const WHO: Record<Endpoint['auth'], string> = {

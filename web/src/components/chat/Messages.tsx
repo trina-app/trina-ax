@@ -434,8 +434,11 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
     setDraft(fromWire(shown).text)
     setEditing(true)
   }
+  // Copy takes only the person's own words: an answer to the AI's cards holds the AI's questions and labels too, and
+  // pasted into a new message they would count as typed (server/src/chat/typed-text.ts, Message.ownText)
+  const copied = m.ownText !== undefined ? m.ownText : shown
   const actions: MessageAction[] = !m.local && !editing ? [
-    ...(shown ? [{ id: 'copy' as const, label: t('common.copy'), copy: { text: () => shown }, menuTestId: 'side-message-copy' }] : []),
+    ...(copied ? [{ id: 'copy' as const, label: t('common.copy'), copy: { text: () => copied }, testId: 'user-message-copy', menuTestId: 'side-message-copy' }] : []),
     ...(canEdit ? [{ id: 'edit' as const, label: t('chat.edit'), run: startEdit, testId: 'edit-message', menuTestId: 'side-message-edit' }] : []),
   ] : []
   const branched = m.branch.count > 1

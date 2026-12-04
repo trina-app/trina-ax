@@ -85,6 +85,7 @@ export const FEATURES: Feature[] = [
   { id: 'projects.update-notice', name: 'Projects become members-only (0.5 update notice)', area: 'Projects', endpoints: ['*ProjectsUpdateNotice'] },
   { id: 'projects.dev-env', name: 'Dev environment of a project', area: 'Projects', endpoints: ['devEnv', 'devEnvStop', 'devEnvRunStop', 'devEnvActivity', 'myDevEnvRuns', 'stopMyDevEnvRun', 'previewMyDevEnvRun'] },
   { id: 'projects.folder-sync', name: 'A project folder on a computer kept in step with the team folder (desktop app), with a hidden whole-project history on the team server', area: 'Projects', endpoints: ['syncLink', 'syncChanges', 'syncSend'] },
+  { id: 'projects.folder-history', name: 'A synced folder\'s whole-folder Version history on the Files screen: restore the folder to a point, start the history again', area: 'Projects', endpoints: ['syncFolders', 'syncHistory', 'syncPoint', 'syncRestore', 'syncRestart'] },
   { id: 'projects.dev-env-sites', name: 'Dev environment sites and full internet', area: 'Projects', endpoints: ['myDevEnvSites', 'removeMyDevEnvSite', 'setMyDevEnvFullInternet'], screens: ['/settings/dev-env-sites'] },
 
   // ---------------- Files ----------------

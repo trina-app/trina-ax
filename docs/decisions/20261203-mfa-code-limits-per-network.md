@@ -28,11 +28,16 @@
   - from a **known address**: 50 wrong authenticator codes and 50 wrong recovery codes a day from it;
   - from **any other address**: also 50 and 50 a day per address; authenticator codes 10 a day per network (`codeNet`
     /24 or /48; 1 while the person is under attack; a network's first code is always checked) and **100 a day across
-    all unknown addresses**; recovery codes 20 a day per network and **100 a day across all unknown addresses**;
+    all unknown addresses**; wrong recovery codes **20 a day per network** (/24 or /48) and 50 a day per address. The
+    per-person count of wrong recovery codes from unknown addresses only triggers the notice and never refuses a code
+    (#1040 review): checks run at most about 74 a second (2 running per person, 2 scrypt slots), so the worst case
+    against a ~50-bit recovery code is about **8e-8 a day**, and the person is told at 20 wrong a day;
   - recovery checks (scrypt, off the event loop, two at a time server-wide): one at a time per sign-in and per
     (person, address); a second at once is refused and counted. From unknown addresses at most two per person are
     queued or running (more: refused at once, not counted). Waiting checks are served **one person at a time in turn**,
-    and a check from the person's known address goes first. So no account delays another by more than one check, and
+    and a check from the person's known address goes first (the line's memory bound applies only to checks from unknown
+    addresses, and a refusal for a full line is decided before anything is counted). So no account delays another by
+    more than one check, and
     guesses from elsewhere never take the person's place on their own address;
   - per person, a count of every wrong code that never refuses: at 20 a day the person and the owners are told
     (Activity, at most once an hour);
@@ -48,8 +53,10 @@
 - **Residuals (accepted, stated).** The only ways left to delay the real person:
   - an attacker with the password on **their exact address** (an IPv4 address, often a shared NAT, or their IPv6 /64)
     shares that address's 50 wrong codes of each kind a day and its one recovery check at a time;
-  - on addresses the person never passed on, the attacker can spend the day's unknown budgets (100 authenticator and
-    100 recovery codes for that person): a right code from a brand-new address then waits a day;
+  - on addresses the person never passed on, the attacker can spend the day's 100 unknown-address authenticator codes:
+    a right authenticator code from a brand-new address then waits a day. Recovery codes have no such day budget, but
+    an attacker who keeps the person's two unknown-address checks running can make the person's recovery check from a
+    brand-new address get 429 for as long as the attack lasts;
   - a trusted device is never affected, nor are the person's other known addresses;
   - the office tunnel's client address comes from a header (`CF-Connecting-IP`) that a program on the server could
     also send, and the server cannot tell the real connector from it, so a request through the tunnel never makes or

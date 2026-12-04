@@ -2,6 +2,7 @@
 // queue position, ask_user / browser site / connect_service cards, artifacts being written. REST gives the state,
 // events keep it current, and after a reconnect that the server could not resume (reset/resync) everything is
 // reloaded from REST.
+import { provenanceBody, storedProvenance, type Provenance } from '../lib/provenance'
 import { create } from 'zustand'
 import { CARD_NEWS_ARTIFACT_KEY, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type Attachment, type Chat, type ChatQueueSnapshot, type QueueHeld, type Effort, type EngineId, type Message, type ServerEvent, type ServerEventData, type TurnConnectBody, type TurnConnectResult, type TurnRequest, type TurnStarted } from '@mycel/shared/api'
 import type { AskFormValue } from '@mycel/shared'
@@ -89,7 +90,9 @@ interface ChatsState {
   regenerate: (chatId: string, assistantId: string, engine?: { engine?: EngineId; model?: string | null }) => Promise<void>
   edit: (chatId: string, userMessageId: string, content: string, attachments: Attachment[]) => Promise<void>
   selectBranch: (chatId: string, messageId: string) => Promise<void>
-  answer: (requestId: string, body: { kind: 'ask_user'; answer: string | string[] | AskFormValue | null } | { kind: 'browser_site' | 'dev_env_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'deny' }) => Promise<void>
+  /** an ask_user answer says where its words came from (lib/provenance.ts): required, so no caller sends the app's text
+   * as typed (the card's own buttons and text boxes: typed) */
+  answer: (requestId: string, body: { kind: 'ask_user'; answer: string | string[] | AskFormValue | null; provenance: Provenance } | { kind: 'browser_site' | 'dev_env_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'deny' }) => Promise<void>
   /** a connect_service card's button: the server's outcome (null: the card is no longer open here). A connected or
    * skipped card closes right away (the server also closes it with turn.request.closed). */
   connect: (requestId: string, body: ConnectAction) => Promise<TurnConnectResult | null>
@@ -103,6 +106,8 @@ export interface SendInput {
   /** 'search': typed in ⌘K and sent with "Ask Trina" (SendMessageBody.origin) */
   origin?: 'search'
   content: string
+  /** what of `content` the person typed (lib/provenance.ts): required, so no caller sends the app's words as typed */
+  provenance: Provenance
   attachments: Attachment[]
   author: { id: string; name: string }
   projectId?: string | null
@@ -127,8 +132,14 @@ export interface SendInput {
 
 /** Sends waiting for the network to come back: localId -> body. Kept on this device per chat as they change (keepUnsent,
  * lib/unsentChats.ts): a reload does not lose them. */
-type OutboxJob = { chatId: string; origin?: 'search'; clientMessageId: string; content: string; attachments: Attachment[]; attachmentIds: string[]; parentId: string | undefined; after?: string; engine?: EngineId; model?: string | null; firstTry: number; onConflict?: (e: ApiError) => void; author: { id: string; name: string }; createdAt: string; failed?: { error?: string } }
+type OutboxJob = { chatId: string; origin?: 'search'; clientMessageId: string; content: string; provenance?: Provenance; attachments: Attachment[]; attachmentIds: string[]; parentId: string | undefined; after?: string; engine?: EngineId; model?: string | null; firstTry: number; onConflict?: (e: ApiError) => void; author: { id: string; name: string }; createdAt: string; failed?: { error?: string } }
 const outbox = new Map<string, OutboxJob>()
+/** What of a message still on its way the app wrote (lib/provenance.ts), by its client id; null when this page holds no
+ * such send (lib/reload-guard.ts: fails closed then) */
+export function unsentProvenance(clientMessageId: string): Provenance | null {
+  for (const j of outbox.values()) if (j.clientMessageId === clientMessageId) return j.provenance ?? null
+  return null
+}
 /** clientMessageIds of sends this page saw end (sent, let go): never put back from the device, whatever another tab of
  * mine still keeps */
 const goneHere = new Set<string>()
@@ -146,7 +157,7 @@ function keepUnsent(chatId: string) {
   const me = myId()
   if (!me) return
   const mine: KeptChatSend[] = [...outbox.entries()].filter(([, j]) => j.chatId === chatId && j.author.id === me).map(([localId, j]) => ({
-    localId, clientMessageId: j.clientMessageId, content: j.content, attachments: j.attachments.filter((a) => j.attachmentIds.includes(a.id)),
+    localId, clientMessageId: j.clientMessageId, content: j.content, ...(j.provenance && j.provenance.kind !== 'typed' ? { provenance: j.provenance } : {}), attachments: j.attachments.filter((a) => j.attachmentIds.includes(a.id)),
     ...(j.parentId ? { parentId: j.parentId } : {}), ...(j.after ? { after: j.after } : {}), ...(j.engine ? { engine: j.engine } : {}), ...(j.model !== undefined ? { model: j.model } : {}),
     author: j.author, createdAt: j.createdAt, ...(j.failed ? { failed: true as const, ...(j.failed.error ? { error: j.failed.error } : {}) } : {}),
   }))
@@ -622,7 +633,7 @@ export const useChats = create<ChatsState>((set, get) => {
         const epoch = queueEpoch
         const started = await api.call(API.sendMessage, {
           params: { id: job.chatId },
-          body: { content: job.content, attachmentIds: job.attachmentIds, parentId: job.parentId, ...(job.after ? { after: job.after } : {}), engine: job.engine, model: job.model, clientMessageId: job.clientMessageId, timeZone: turnTimeZone(), ...(job.origin ? { origin: job.origin } : {}) },
+          body: { content: job.content, attachmentIds: job.attachmentIds, parentId: job.parentId, ...(job.after ? { after: job.after } : {}), engine: job.engine, model: job.model, clientMessageId: job.clientMessageId, timeZone: turnTimeZone(), ...(job.origin ? { origin: job.origin } : {}), ...provenanceBody(job.provenance) },
         })
         if (session !== generation) return
         endSend(localId)
@@ -717,7 +728,7 @@ export const useChats = create<ChatsState>((set, get) => {
     const back: string[] = []
     for (const p of kept) {
       if (have.has(p.clientMessageId) || goneHere.has(p.clientMessageId) || shown.some((m) => m.id === p.localId)) continue
-      const job: OutboxJob = { chatId, clientMessageId: p.clientMessageId, content: p.content, attachments: p.attachments, attachmentIds: p.attachments.map((a) => a.id), parentId: p.parentId, after: p.after, engine: p.engine, model: p.model, firstTry: Date.now(), author: p.author, createdAt: p.createdAt, ...(p.failed ? { failed: { error: p.error } } : {}) }
+      const job: OutboxJob = { chatId, clientMessageId: p.clientMessageId, content: p.content, provenance: storedProvenance(p.provenance), attachments: p.attachments, attachmentIds: p.attachments.map((a) => a.id), parentId: p.parentId, after: p.after, engine: p.engine, model: p.model, firstTry: Date.now(), author: p.author, createdAt: p.createdAt, ...(p.failed ? { failed: { error: p.error } } : {}) }
       goesAtEnd(job)
       outbox.set(p.localId, job)
       const msg = optimisticUserMessage({ id: p.localId, chatId, parentId: null, content: p.content, author: p.author, attachments: p.attachments, clientMessageId: p.clientMessageId, now: p.createdAt })
@@ -871,7 +882,7 @@ export const useChats = create<ChatsState>((set, get) => {
       const clientMessageId = o.clientMessageId ?? uuidv7()
       const msg = optimisticUserMessage({ id: localId, chatId, parentId: last?.id ?? null, content: o.content, author: o.author, attachments: o.attachments, clientMessageId, now: new Date().toISOString() })
       setThread(chatId, (th) => ({ ...th, messages: [...th.messages, msg] }))
-      outbox.set(localId, { chatId, ...(o.origin ? { origin: o.origin } : {}), clientMessageId, content: o.content, attachments: o.attachments, attachmentIds: o.attachments.map((a) => a.id), parentId: o.atEnd ? undefined : last?.id, ...(o.atEnd && last ? { after: last.id } : {}), engine: o.engine, model: o.model, firstTry: Date.now(), onConflict: o.onConflict, author: o.author, createdAt: msg.createdAt })
+      outbox.set(localId, { chatId, ...(o.origin ? { origin: o.origin } : {}), clientMessageId, content: o.content, provenance: o.provenance, attachments: o.attachments, attachmentIds: o.attachments.map((a) => a.id), parentId: o.atEnd ? undefined : last?.id, ...(o.atEnd && last ? { after: last.id } : {}), engine: o.engine, model: o.model, firstTry: Date.now(), onConflict: o.onConflict, author: o.author, createdAt: msg.createdAt })
       keepUnsent(chatId)
       // the message shows as "sending" right away; a failure turns it into "not sent [send again]"
       const sent = deliverTracked(localId)
@@ -937,7 +948,8 @@ export const useChats = create<ChatsState>((set, get) => {
       const session = generation
       const r = get().requests[requestId]
       if (!r) return
-      await api.call(API.answerTurn, { params: { id: r.turnId }, body: { ...body, requestId } as never })
+      const sent = body.kind === 'ask_user' ? (({ provenance, ...b }) => ({ ...b, ...provenanceBody(provenance) }))(body) : body
+      await api.call(API.answerTurn, { params: { id: r.turnId }, body: { ...sent, requestId } as never })
       if (session !== generation) return
       closeRequest(requestId)
     },
