@@ -2,13 +2,13 @@
 // person the server asks for a code (Me.session.mfa) it says the authenticator is on, how many recovery codes are left,
 // and makes ten new ones after the password again or a Google check (POST /api/me/mfa/recovery-codes, admin-reauth);
 // the old ones stop working, the new ones are shown once (components/RecoveryCodes.tsx). For an owner or admin who is
-// not asked (Me.session.mfaPolicy 'personal', no authenticator yet) it offers "Set up": the QR code, a code from the
-// app, the recovery codes. Once set up, it stays: removing it is a reset by the owner (Admin › Members) or `mfa-reset`
+// not asked (Me.session.mfaPolicy 'personal', no authenticator yet) it offers "Set up": the password again (or a Google
+// check), then the QR code, a code from the app, the recovery codes. Once set up, it stays: removing it is a reset by the owner (Admin › Members) or `mfa-reset`
 // on the server. Trusted devices: the devices where "Trust this device for 30 days" was ticked at the code step (GET
 // /api/me/mfa/trusted-devices), and "Forget trusted devices", after which every one of them asks for the code again.
 import { KeyRound, MonitorSmartphone, ShieldCheck, ShieldOff } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import type { MfaTrustedDevice } from '@mycel/shared/api'
+import type { MfaEnrolment, MfaTrustedDevice } from '@mycel/shared/api'
 import { deviceLabel } from '../../lib/userAgent'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
@@ -32,6 +32,10 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   const load = useSession((s) => s.load)
   const [asking, setAsking] = useState(false)
   const [settingUp, setSettingUp] = useState(false)
+  // Set up asks for the password again (or a Google check) first, and starts the enrolment with it: a stolen session
+  // cookie alone cannot put someone else's authenticator on the account (server/src/routes/auth.ts startMfaEnrolment)
+  const [askingSetup, setAskingSetup] = useState(false)
+  const [started, setStarted] = useState<MfaEnrolment | null>(null)
   const [codes, setCodes] = useState<string[] | null>(null)
   // the codes just made stay on screen while the account is read again (it is set up now): the dialogs come first
   const keep = useRecoveryKeep()
@@ -57,11 +61,33 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       <RecoveryCodes codes={codes} keep={keep} onDone={close} />
     </Modal>
   )
-  const setupDialog = settingUp && !codes && (
-    <Modal open onClose={() => setSettingUp(false)} title={t('mfa.enrolTitle')}>
-      <p className="mb-4 text-sm text-muted">{t('settings.twoStep.enrolSub')}</p>
-      <MfaCodeForm enrol testId="two-step-setup-form" onDone={(made) => { keep.setKept(null); setCodes(made) }} />
-    </Modal>
+  const startSetup = async (proof: ReauthProof): Promise<string | null> => {
+    try {
+      const e = await api.call(API.startMfaEnrolment, { body: { ...proof } })
+      setAskingSetup(false)
+      setStarted(e)
+      setSettingUp(true)
+      return null
+    } catch (e) {
+      const refused = passwordRefusal(e, locale)
+      if (refused) return refused
+      setAskingSetup(false)
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      return null
+    }
+  }
+  const setupDialog = (
+    <>
+      {askingSetup && (
+        <ReauthDialog title={t('mfa.enrolTitle')} body={t('settings.twoStep.setUpBody')} confirm={t('settings.twoStep.setUp')} onClose={() => setAskingSetup(false)} onConfirm={startSetup} />
+      )}
+      {settingUp && started && !codes && (
+        <Modal open onClose={() => { setSettingUp(false); setStarted(null) }} title={t('mfa.enrolTitle')}>
+          <p className="mb-4 text-sm text-muted">{t('settings.twoStep.enrolSub')}</p>
+          <MfaCodeForm enrol started={started} testId="two-step-setup-form" onDone={(made) => { keep.setKept(null); setCodes(made) }} />
+        </Modal>
+      )}
+    </>
   )
   if (!mfa?.enrolled) {
     // (where everyone of them is asked, an owner or admin without one is at the code step, never here)
@@ -71,12 +97,12 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       <>
         {phone ? (
           <PhoneListGroup title={t('settings.twoStep.title')} labelId="security-two-step-title" footer={t('settings.twoStep.descOff')} testId="security-two-step">
-            <PhoneListRow icon={<ShieldOff size={16} />} title={t('settings.twoStep.app')} value={t('settings.twoStep.off')} onClick={() => setSettingUp(true)} testId="two-step-setup" />
+            <PhoneListRow icon={<ShieldOff size={16} />} title={t('settings.twoStep.app')} value={t('settings.twoStep.off')} onClick={() => setAskingSetup(true)} testId="two-step-setup" />
           </PhoneListGroup>
         ) : (
           (frame ?? ((c: ReactNode) => c))(
             <div className="divide-y divide-line" data-testid="security-two-step">
-              <SettingRow inline testId="two-step-status" title={t('settings.twoStep.app')} desc={t('settings.twoStep.appDescOff')} control={<Button size="sm" onClick={() => setSettingUp(true)} data-testid="two-step-setup">{t('settings.twoStep.setUp')}</Button>} />
+              <SettingRow inline testId="two-step-status" title={t('settings.twoStep.app')} desc={t('settings.twoStep.appDescOff')} control={<Button size="sm" onClick={() => setAskingSetup(true)} data-testid="two-step-setup">{t('settings.twoStep.setUp')}</Button>} />
             </div>,
             t('settings.twoStep.descOff'),
           )

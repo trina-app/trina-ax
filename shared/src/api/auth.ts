@@ -459,6 +459,11 @@ export const MfaRecoveryCodes = z.object({ recoveryCodes: z.array(z.string()) })
 export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>
 /** new recovery codes (Settings › Security › Two-step sign-in): the caller's password again, or a Google check */
 export const RenewMfaRecoveryBody = z.object({ ...ReauthFields })
+/** Starting to add an authenticator (round 2 of the re-audit 2026-12-03): the password again or a Google check
+ * (ReauthFields), except in a sign-in still at its code step made in the last 10 minutes (server/src/routes/auth.ts
+ * MFA_FRESH_SIGNIN_MS), so a stolen session cookie alone cannot put the thief's authenticator on the account. Without
+ * either, an older sign-in is refused 403 with `params.reason` 'reauth_required'. */
+export const StartMfaEnrolmentBody = z.object({ ...ReauthFields })
 
 export const MyUsageQuery = z.object({ period: MyUsagePeriod.default('month') })
 const MyUsageAmount = z.object({ turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
@@ -530,12 +535,12 @@ export const AUTH = {
   googleReauthState: endpoint({ method: 'GET', path: '/api/me/google/reauth/:id', auth: 'user', owner: 'A', response: GoogleReauthState, summary: 'Whether my Google check came back confirmed (only the session that started it; no-store).' }),
   // the second factor of owners and admins (server/src/auth/mfa.ts): 'user' level, so a sign-in that still has to enter
   // its code reaches them; every admin and owner endpoint refuses it until then
-  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). Refused (409) when one is set up already.' }),
+  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', body: StartMfaEnrolmentBody, response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). Needs the password again or a Google check, except in a sign-in at its code step made in the last 10 minutes (403 reauth_required). Refused (409) when one is set up already.' }),
   confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in counts as verified, and ten one-time recovery codes are shown once. Rate-limited.' }),
   // new recovery codes: admin-reauth (an owner or admin, this sign-in past its code, the password again or a Google
   // check), so an open browser alone cannot mint codes that sign in as them
   renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin-reauth', owner: 'A', body: RenewMfaRecoveryBody, response: MfaRecoveryCodes, summary: 'Owner or admin: make ten new recovery codes (shown once); the old ones stop working. Needs the authenticator set up and this sign-in verified, and the password again (or a Google check). Audited, never the codes.' }),
-  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in; with trustDevice and an authenticator code, this device skips the code for 30 days. Rate-limited per person.' }),
+  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in; with trustDevice and an authenticator code, this device skips the code for 30 days. Rate-limited per sign-in and per network (another sign-in\'s failures never refuse this one).' }),
   myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My devices trusted to skip the authenticator code (30 days from the code each).' }),
   forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: the next sign-in on each asks for the code again. Audited.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),

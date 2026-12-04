@@ -65,7 +65,7 @@ describe('owners and admins need the second factor', () => {
   })
 
   test('enrolment: a sealed secret, a wrong code refused, the right code turns it on with ten recovery codes', async () => {
-    const e = await owner.call('POST', '/api/me/mfa/enrol')
+    const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
     expect(e.secret).toMatch(/^[A-Z2-7]{32}$/)
     expect(e.otpauthUrl).toContain(`secret=${e.secret}`)
     secret = e.secret
@@ -162,7 +162,7 @@ describe('the Chrome side panel of an owner', () => {
       const verifier = crypto.randomBytes(32).toString('base64url')
       // pending: no pairing code
       expect((await owner.try('POST', '/api/chrome/pair', { challenge: challengeOf(verifier) })).status).toBe(403)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const { code } = await owner.call('POST', '/api/chrome/pair', { challenge: challengeOf(verifier) })
       const r = await h.fetch('/api/chrome/redeem', { method: 'POST', headers: { 'content-type': 'application/json', origin: EXT }, body: JSON.stringify({ code, verifier, label: 'Chrome', version: '0.6.0' }) })
@@ -203,7 +203,7 @@ describe('recovery', () => {
     const h = await harness('admin-mfa-broken', {}, { mfa: true })
     try {
       const owner = await withOwner(h)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
       const ae = await admin.client.call('POST', '/api/me/mfa/enrol')
@@ -229,7 +229,7 @@ describe('recovery', () => {
     const h = await harness('admin-mfa-ctl', {}, { mfa: true })
     try {
       const owner = await withOwner(h)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const cfgFile = path.join(h.ctx.config.dataDir, '..', 'server.json')
       fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'dev', dataDir: h.ctx.config.dataDir, teamRoot: h.ctx.config.teamRoot }))
@@ -365,7 +365,7 @@ describe('two-step sign-in is required while the team has Google data', () => {
     try {
       const owner = await withOwner(h)
       // the owner enrols first (their own choice), so their sign-in stays usable when Google comes
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
       expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false, google: false })
@@ -401,7 +401,7 @@ describe('two-step sign-in is required while the team has Google data', () => {
       addDrive(h, member.id)
       expect((await attacker.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'mfa_required' })
       // the owner enrols in the held sign-in and reaches admin work
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
       expect((await attacker.try('GET', '/api/admin/users')).status).toBe(403)
@@ -440,7 +440,7 @@ describe('an MCP connector approved without the second factor', () => {
       expect(r.isError).toBe(true)
       expect(JSON.parse(oauth.authenticate(plain).scopes)).not.toContain('mcp:admin')
       // the owner enrols (the code step of their sign-in) and approves again: that grant keeps mcp:admin
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const verified = await connect(owner)
       expect(groupTools(verified).length).toBeGreaterThan(0)
@@ -583,7 +583,7 @@ describe('trusted devices', () => {
   beforeAll(async () => {
     h = await harness('admin-mfa-trusted', {}, { mfa: true })
     owner = await withOwner(h)
-    const e = await owner.call('POST', '/api/me/mfa/enrol')
+    const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
     secret = e.secret
     recovery = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(secret, now()) })).recoveryCodes
   })
