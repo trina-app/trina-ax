@@ -57,7 +57,7 @@ on:
         required: false
         default: tag
         type: choice
-        options: [tag, yes, no]
+        options: [tag, 'yes', 'no']
       office_only:
         description: "Only the desktop downloads (office zip + Windows installer) of a release whose Linux server release is already out: no tests, no Linux build, the server feed is not touched. For a tag whose build-office got no runner and whose run can no longer be re-run (docs/RELEASE-CI.md 6)."
         required: false
