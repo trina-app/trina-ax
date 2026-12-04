@@ -123,7 +123,8 @@ jobs:
   local-program:
     name: local program (Mac and Linux programs, the Mac app unsigned)
     needs: build
-    runs-on: macos-14
+    # macos-14 images are retired (chrome-v0.12.4: "macos-14-arm64-us-default is not supported")
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -230,8 +231,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'tc'
-          New-Item -ItemType Directory -Force "$root\home\AppData\Local\Google\Chrome\User Data", "$root\home\AppData\Roaming" | Out-Null
+          New-Item -ItemType Directory -Force "$root\home\AppData\Local\Google\Chrome\User Data", "$root\home\AppData\Roaming", "$root\tmp" | Out-Null
           $env:USERPROFILE = "$root\home"; $env:LOCALAPPDATA = "$root\home\AppData\Local"; $env:APPDATA = "$root\home\AppData\Roaming"; $env:TRINA_CHROME_NO_DIALOG = '1'
+          # TEMP on the same drive as the program folder, as on a real PC: the uninstall moves its own running exe to TEMP,
+          # which fails across drives (the runner's TEMP is on C:, RUNNER_TEMP on D:) and leaves the folder for later
+          $env:TEMP = "$root\tmp"; $env:TMP = "$root\tmp"
           $exe = 'chrome-extension\local\dist\trina-chrome-windows-x64.exe'
           if ((& $exe version) -ne $env:VERSION) { throw 'version' }
           & $exe
@@ -278,7 +282,8 @@ jobs:
     name: sign the Mac installer
     needs: [build, local-program, release-assets]
     if: needs.release-assets.outputs.dmg != 'true'
-    runs-on: macos-14
+    # macos-14 images are retired (chrome-v0.12.4: "macos-14-arm64-us-default is not supported")
+    runs-on: macos-15
     timeout-minutes: 90
     environment: chrome-sign-mac
     permissions:
