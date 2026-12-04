@@ -22,7 +22,13 @@ export function windowsAppUserModelId(p: { platform: string; windowsStore?: bool
   return p.copy ? `${DESKTOP_APP_ID}.copy` : DESKTOP_APP_ID
 }
 
-/** a copy's toast activator: never the installed app's (PRODUCT.desktopToastActivatorClsid) */
+/** Windows: the installed app's toast activator (the COM class Windows starts for a press on a notification's button;
+ * the Start menu shortcut carries it as System.AppUserModel.ToastActivatorCLSID). The one Electron gave the installed
+ * app until 0.37 (seen on installed machines), set explicitly since. An installation id: keep it. (Here, not in
+ * shared/src/product.ts: only the desktop app uses it, and product.ts is part of the Chrome extension's inputs.) */
+export const INSTALLED_TOAST_ACTIVATOR_CLSID = '{BADDA63E-D2A8-485D-91BA-295C9FB5AA95}'
+
+/** a copy's toast activator: never the installed app's */
 export const COPY_TOAST_ACTIVATOR_CLSID = '{6E2A51C7-0F3B-4D8E-9A64-2C5B7E19D3F0}'
 
 /** Windows: the app's name (Electron names the Start menu shortcut it keeps for notifications after it) and its toast

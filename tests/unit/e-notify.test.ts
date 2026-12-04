@@ -392,7 +392,7 @@ describe('Windows AppUserModelID', () => {
     const main = fs.readFileSync(path.join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
     const set = main.indexOf('app.setAppUserModelId(')
     expect(set).toBeGreaterThan(-1)
-    expect(main).toContain('windowsIdentity({ platform: process.platform, windowsStore: process.windowsStore, copy: otherCopy, displayName: PRODUCT.displayName, installedClsid: PRODUCT.desktopToastActivatorClsid })')
+    expect(main).toContain('windowsIdentity({ platform: process.platform, windowsStore: process.windowsStore, copy: otherCopy, displayName: PRODUCT.displayName, installedClsid: INSTALLED_TOAST_ACTIVATOR_CLSID })')
     expect(main).toContain('app.setToastActivatorCLSID(winId.clsid)')
     // a development run or a test copy with its own data folder is another copy
     expect(main).toContain('const otherCopy = !app.isPackaged || !!process.env.MYCEL_DESKTOP_USER_DATA')
@@ -411,18 +411,18 @@ describe('Mark as read on every desktop system', () => {
 
 describe('Windows identity: the installed app, and a copy that keeps off its shortcut and activator', () => {
   test('the installed app keeps its id and name and gets the fixed activator; a copy has its own of each', async () => {
-    const { DESKTOP_APP_ID, COPY_TOAST_ACTIVATOR_CLSID, windowsIdentity } = await import('../../desktop/src/common/app-id')
+    const { DESKTOP_APP_ID, COPY_TOAST_ACTIVATOR_CLSID, INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } = await import('../../desktop/src/common/app-id')
     const { PRODUCT } = await import('../../shared/src/product')
-    const base = { platform: 'win32', displayName: PRODUCT.displayName, installedClsid: PRODUCT.desktopToastActivatorClsid }
-    expect(windowsIdentity({ ...base, copy: false })).toEqual({ aumid: DESKTOP_APP_ID, name: PRODUCT.displayName, clsid: PRODUCT.desktopToastActivatorClsid })
+    const base = { platform: 'win32', displayName: PRODUCT.displayName, installedClsid: INSTALLED_TOAST_ACTIVATOR_CLSID }
+    expect(windowsIdentity({ ...base, copy: false })).toEqual({ aumid: DESKTOP_APP_ID, name: PRODUCT.displayName, clsid: INSTALLED_TOAST_ACTIVATOR_CLSID })
     const copy = windowsIdentity({ ...base, copy: true })!
     expect(copy.aumid).not.toBe(DESKTOP_APP_ID)
     expect(copy.name).not.toBe(PRODUCT.displayName)
     expect(copy.clsid).toBe(COPY_TOAST_ACTIVATOR_CLSID)
-    expect(copy.clsid.toUpperCase()).not.toBe(PRODUCT.desktopToastActivatorClsid.toUpperCase())
-    for (const c of [copy.clsid, PRODUCT.desktopToastActivatorClsid]) expect(c).toMatch(/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/)
+    expect(copy.clsid.toUpperCase()).not.toBe(INSTALLED_TOAST_ACTIVATOR_CLSID.toUpperCase())
+    for (const c of [copy.clsid, INSTALLED_TOAST_ACTIVATOR_CLSID]) expect(c).toMatch(/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/)
     // the activator installed machines already carry in their Start menu shortcut (seen on the QA PC, 0.37.1)
-    expect(PRODUCT.desktopToastActivatorClsid).toBe('{BADDA63E-D2A8-485D-91BA-295C9FB5AA95}')
+    expect(INSTALLED_TOAST_ACTIVATOR_CLSID).toBe('{BADDA63E-D2A8-485D-91BA-295C9FB5AA95}')
     for (const p of ['darwin', 'linux']) expect(windowsIdentity({ ...base, platform: p, copy: false })).toBeNull()
     expect(windowsIdentity({ ...base, windowsStore: true, copy: false })).toBeNull()
   })

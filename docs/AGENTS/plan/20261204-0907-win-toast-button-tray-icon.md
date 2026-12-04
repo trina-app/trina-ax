@@ -30,7 +30,7 @@ In:
 - **Tray icon:** the Trina icon (16, 24, 32 px from `build-resources/linux-icons`, made by the branding script) is
   copied into dist and loaded with `nativeImage`. Linux keeps the hicolor lookup first. The balloon says the icon may
   sit under ^.
-- **Identity:** a fixed product toast activator CLSID (`shared/src/product.ts`), set early with
+- **Identity:** a fixed toast activator CLSID for the installed app (`desktop/src/common/app-id.ts`; not product.ts, which is a Chrome extension input), set early with
   `app.setToastActivatorCLSID`. A test copy (`MYCEL_DESKTOP_USER_DATA` set) or a development run uses its own
   AppUserModelID, app name and CLSID, so it never takes the installed app's Start menu shortcut or activator.
 - **Activation:** `Notification.handleActivation` on Windows marks read for a "Mark as read" press that reaches no

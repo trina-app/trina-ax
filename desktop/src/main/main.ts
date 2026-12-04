@@ -47,7 +47,7 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { overlayPng } from '../common/taskbar-badge'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
-import { windowsIdentity } from '../common/app-id'
+import { INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } from '../common/app-id'
 import { macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { macRegistersBundle } from '../common/link-handler'
@@ -105,7 +105,7 @@ const kit: Kit = (() => {
 // or a test copy with its own data folder) takes its own id, name and activator: Electron points the Start menu
 // shortcut and the activator at whatever runs with them (Windows QA 2026-12-04).
 const otherCopy = !app.isPackaged || !!process.env.MYCEL_DESKTOP_USER_DATA
-const winId = windowsIdentity({ platform: process.platform, windowsStore: process.windowsStore, copy: otherCopy, displayName: PRODUCT.displayName, installedClsid: PRODUCT.desktopToastActivatorClsid })
+const winId = windowsIdentity({ platform: process.platform, windowsStore: process.windowsStore, copy: otherCopy, displayName: PRODUCT.displayName, installedClsid: INSTALLED_TOAST_ACTIVATOR_CLSID })
 app.setName(winId?.name ?? PRODUCT.displayName)
 if (winId) {
   app.setAppUserModelId(winId.aumid)

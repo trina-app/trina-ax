@@ -23,7 +23,7 @@
   - The balloon's words say the icon may be under ^ on the taskbar, where Windows 11 puts new icons.
 - **Rule, the identity:**
   - The installed app keeps the AppUserModelID `com.treesoop.mycel` and gets a fixed toast activator,
-    `PRODUCT.desktopToastActivatorClsid` = `{BADDA63E-D2A8-485D-91BA-295C9FB5AA95}`, set at start with
+    `INSTALLED_TOAST_ACTIVATOR_CLSID` (`desktop/src/common/app-id.ts`) = `{BADDA63E-D2A8-485D-91BA-295C9FB5AA95}`, set at start with
     `app.setToastActivatorCLSID`. It is the one installed machines already carry in their Start menu shortcut (0.37.1).
   - A copy that is not the installed app (a development run, or any run with `MYCEL_DESKTOP_USER_DATA`) takes its own
     id `com.treesoop.mycel.copy`, the name "<app> (copy)" and its own activator. It can never point the installed app's
