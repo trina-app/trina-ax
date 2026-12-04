@@ -74,7 +74,7 @@ const GUEST_AI_OFF_HIDDEN = new Set(['usage', 'providers'])
 export const browserTabShown = (desktopBridge: boolean, teamWebAllowAll: boolean | undefined, ownWebAllowAll?: boolean, chromeHere = false) =>
   desktopBridge || chromeHere || (teamWebAllowAll === true && ownWebAllowAll === true)
 
-/** "Your Chrome" in Settings › Browser: on a computer (a desktop browser or the desktop app), never a phone (the phone
+/** "Your Chrome" in Settings › AI browser: on a computer (a desktop browser or the desktop app), never a phone (the phone
  * app or a phone-wide window) and never a free-roam demo (lib/freeRoam.ts). A guest has no Browser section at all. */
 export const chromeLinkHere = (o: { phone: boolean; phoneApp: boolean; freeRoam: boolean }) => !o.phone && !o.phoneApp && !o.freeRoam
 

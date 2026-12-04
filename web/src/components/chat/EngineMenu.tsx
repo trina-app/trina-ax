@@ -9,6 +9,14 @@ import { useT, type MessageKey } from '../../i18n'
 // accounts groups one's own accounts the same way (docs/DECISIONS.md "Plain words for members")
 export const ENGINE_LABEL: Record<EngineId, string> = { 'claude-code': 'Claude', codex: 'ChatGPT', api: 'API' }
 
+/** The picker button's name of an engine and its model: "Claude Sonnet", not "Claude · Claude Sonnet" (QA 12-03
+ * gap-picker), when the model's name already starts with the engine's; "ChatGPT · GPT-5.5" when it does not. */
+export function engineModelLabel(engine: EngineId, model?: string | null): string {
+  const name = ENGINE_LABEL[engine]
+  if (!model) return name
+  return model.toLowerCase().startsWith(`${name.toLowerCase()} `) || model.toLowerCase() === name.toLowerCase() ? model : `${name} · ${model}`
+}
+
 export interface EnginePick { engine: EngineId; model: string | null }
 
 /** 빠르게 · 보통 · 꼼꼼하게 (docs/decisions/20261126-model-effort-choice.md): the server sends Claude Code --effort low /

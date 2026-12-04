@@ -340,26 +340,26 @@ export function systemFollowUps() {
     for (const id of ['claude-code', 'codex']) await expect(list.getByTestId(`ai-app-${id}`)).toContainText(t['admin.onComputer'])
   })
 
-  test('every item\'s page and group names the page ‹ returns to, whole: an engine\'s page under "‹ Team AI providers" (TC-381)', async ({ page }) => {
+  test('every item\'s page and group names the page ‹ returns to, whole: an engine\'s page under "‹ AI providers" (TC-381)', async ({ page }) => {
     await signIn(page)
-    // the row's steps: Team AI providers › Claude Code
+    // the row's steps: AI providers › Claude Code
     await openTab(page, 'me')
     await page.getByTestId('settings-admin').click()
     await page.getByTestId('admin-row-providers').click()
     await page.locator('[data-testid="engine-row"][data-engine="claude-code"]').click()
     await expect(page).toHaveURL(/\/admin\/providers\/claude-code$/)
     await expect(bar(page)).toHaveText('Claude Code')
-    await expectBackNamed(page, t['admin.team.providers'], 'claude-code, tapped')
+    await expectBackNamed(page, t['admin.providers'], 'claude-code, tapped')
     await page.getByTestId('admin-back').click()
     await expect(page).toHaveURL(/\/admin\/providers$/)
     // each kind of item's page, opened from outside (the pages above it put under it)
     const pages: [string, string][] = [
-      ['/admin/providers/claude-code', t['admin.team.providers']],
-      ['/admin/providers/codex', t['admin.team.providers']],
-      ['/admin/connectors/google-drive', t['admin.team.integrations']],
-      ['/admin/connectors/calendar', t['admin.team.integrations']],
+      ['/admin/providers/claude-code', t['admin.providers']],
+      ['/admin/providers/codex', t['admin.providers']],
+      ['/admin/connectors/google-drive', t['admin.integrations']],
+      ['/admin/connectors/calendar', t['admin.integrations']],
       // Slack, one of the connected apps (the owner's), not a row of Admin's own
-      ['/admin/connectors/slack', t['admin.team.integrations']],
+      ['/admin/connectors/slack', t['admin.integrations']],
       [`/admin/plugins/${HWP_PLUGIN_ID}`, t['admin.plugins']],
       ['/admin/members/bob', t['admin.members']],
       // every group of Team settings ("Members and AI" and "Company profile" showed ‹ alone: QA TC-381) and of System

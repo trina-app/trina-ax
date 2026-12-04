@@ -26,7 +26,7 @@ import { addTeam, findTeam, partitionFor, removeTeam, sortedTeams, touchTeam, up
 import { isTrustedAppSender, UI_ORIGIN } from '../common/trust'
 import { askConsent, consentMemoryFile } from './work-consent-window'
 import { openDialogChoice } from '../common/file-chooser'
-import { makeNotifier, platformNotifyDeps, type NotifyInput } from '../common/notify'
+import { makeNotifier, markReadShown, platformNotifyDeps, type NotifyInput } from '../common/notify'
 import { directFromConnectInfo, fetchConnectInfo, lanFailureCode, lanFailureToReport, mirrorSessionCookie, pinCertificates, probeDirect, reportLanFailure, type ProbeResult } from './direct'
 import { BrowserPane, type PaneActivity, type PanePrompt } from './pane/pane'
 import { HostClassifier, sessionResolver } from './pane/classify'
@@ -85,7 +85,7 @@ export type AddTeamResult =
   | { ok: false; error: AddressError | 'unreachable' | 'certUntrusted' | 'certInvalid' | 'notTeamServer' | 'teamUnknown' | 'suspended' | 'wakeTimeout' | 'confirmOutside' | 'renamed' | 'cancelled'; message: string; host?: string; next?: string }
 
 /**
- * How a request from the team page's Settings > Browser to turn on "Allow all websites" ended (bridge
+ * How a request from the team page's Settings > AI browser to turn on "Allow all websites" ended (bridge
  * browserSettings.setAccess('all')): changed only after the person confirmed the app's own dialog.
  */
 export type AllowAllOutcome = 'changed' | 'unchanged' | 'cancelled' | 'not-allowed' | 'busy' | 'unavailable'
@@ -100,6 +100,9 @@ export interface AppWindowOptions {
   pageScript: string
   /** the app restarted by itself to install an update: the window as it was then, without taking the focus */
   quietStart?: ResumeWindow
+  /** the team page went away: its unread count leaves the taskbar button (Windows) and the launcher (Linux) too, as
+   * it leaves the Dock on a Mac (main.ts bridge:badge) */
+  badgeCleared?: () => void
   appVersion: string
   classifier: HostClassifier
   /** a kit build's team address (common/kit.ts), or null */
@@ -207,8 +210,8 @@ export class AppWindow {
       if (this.keysWanted && this.keysReady()) this.keysBack()
     },
     open: (path) => this.send(this.app, 'bridge:open', path),
-    // "Mark as read" on a room notification: macOS only (Electron's buttons); the page calls the read API
-    markReadLabel: () => process.platform === 'darwin' ? t(this.o.locale(), 'notify.markRead') : null,
+    // "Mark as read" on a room notification (Electron's buttons: macOS, Windows, Linux); the page calls the read API
+    markReadLabel: () => markReadShown(process.platform) ? t(this.o.locale(), 'notify.markRead') : null,
     read: (token) => this.send(this.app, 'bridge:read', token),
     // macOS asks about notifications once, when Electron first touches them: touching them is the question, while the
     // window is in front (common/notify.ts ask); and it takes a notification it will not show (off, or not answered yet)
@@ -986,7 +989,7 @@ export class AppWindow {
         onActivity: (a) => this.send(this.chrome, 'ui:pane-activity', a),
         onSavePermissions: (p) => {
           this.o.store.savePermissions(id, p)
-          // the pane's ⚙ panel and the team page's Settings > Browser show the same value: both hear every change
+          // the pane's ⚙ panel and the team page's Settings > AI browser show the same value: both hear every change
           if (this.pane) this.sendSiteSettings(this.pane.siteSettings())
         },
         teamHosts: () => teamHostnames(this.teams.teams),
@@ -1146,6 +1149,7 @@ export class AppWindow {
     // and the dock's count was this team's (the next team page sets its own)
     this.notifier.closeAll()
     if (process.platform === 'darwin') electronApp.setBadgeCount(0)
+    else this.o.badgeCleared?.()
     this.pane?.dispose()
     this.pane = undefined
     // this computer leaves the team: its server hears it at once, not after the last report goes stale (phone rule)
@@ -1242,7 +1246,7 @@ export class AppWindow {
    * GET /api/me with the team page's own session (the authenticated path this app already reads the team name from):
    * the team's name, and its browser policy (Admin > Team settings "members can turn on 'Allow all websites'"), which
    * the pane enforces here in the main process: off refuses "all" and turns a saved "all" back to "ask". Read when the
-   * team page loads, every RECHECK_MS, when the team page reads Settings > Browser, and right before the "Allow all
+   * team page loads, every RECHECK_MS, when the team page reads Settings > AI browser, and right before the "Allow all
    * websites" dialog. One request at a time. Signed out, offline or an older server (no field): the last policy stays.
    */
   refreshTeamInfo(): Promise<boolean> {
@@ -1440,9 +1444,9 @@ export class AppWindow {
     }, RECHECK_MS)
   }
 
-  // ------------------------------------------------- Settings > Browser (team page)
+  // ------------------------------------------------- Settings > AI browser (team page)
 
-  /** What Settings > Browser shows; also re-reads the team's policy now and then (a change arrives as an event). */
+  /** What Settings > AI browser shows; also re-reads the team's policy now and then (a change arrives as an event). */
   browserSettings(): SiteSettings | null {
     if (!this.pane) return null
     if (Date.now() - this.teamInfoAt > POLICY_READ_MS) void this.refreshTeamInfo()

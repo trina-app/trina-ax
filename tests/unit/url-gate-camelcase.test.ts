@@ -142,7 +142,8 @@ describe('the gate with the owner\'s two addresses', () => {
     const asked: Asked[] = []
     expect(await gate(chat, HN_LONG, person('site', asked))).toBe('confirmed')
     expect(values(asked[0])).toEqual(['allow', 'site', ALL_SITES_ANSWER, 'deny'])
-    expect(asked[0]!.extra).toBeUndefined()
+    // nothing highlighted: no address detail, only the buttons and their line
+    expect(asked[0]!.extra?.details).toBeUndefined()
     expect(asked[0]!.question).not.toContain('알아보기 어려운 긴 글자가 있어요')
     expect(await gate(chat, HN_SHORT, person(null, asked))).toBe('site')
     expect(await gate(chat, HN_LONGER, person(null, asked))).toBe('site')

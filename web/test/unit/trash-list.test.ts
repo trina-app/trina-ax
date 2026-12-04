@@ -51,7 +51,7 @@ describe('names and places', () => {
   })
   test('a project folder by its project name, my own folder as My files, the top as the team folder', () => {
     expect(place('projects/acme/docs/brief.md').where).toBe('Acme launch › docs')
-    expect(place('projects/acme', 'folder')).toEqual({ name: 'Acme launch', where: 'Projects', kind: 'project' })
+    expect(place('projects/acme', 'folder')).toEqual({ name: 'Acme launch', where: 'Project folders', kind: 'project' })
     expect(place('users/dana/projects/Hello/brief.md').where).toBe('Hello')
     expect(place('users/dana/projects/Old/a.md').where).toBe('My projects › Old')
     expect(place('users/dana/notes/todo.md').where).toBe('My files › notes')
@@ -94,8 +94,8 @@ describe('repeats of one path are one row', () => {
     expect(groupTrash([proj, folder])).toHaveLength(2)
     // named by the project, under Projects, also when the person's own projects list has no such project
     const w: PlaceWords = { words: folderWords('en', 'dana'), me: 'dana', projects: [], root: 'Team folder', myProjects: 'My projects', personal: 'Personal' }
-    expect(trashPlace(proj, w)).toEqual({ name: 'Spring Launch', where: 'Projects', kind: 'project' })
-    expect(trashPlace(folder, w)).toEqual({ name: 'spring', where: 'Projects', kind: 'folder' })
+    expect(trashPlace(proj, w)).toEqual({ name: 'Spring Launch', where: 'Project folders', kind: 'project' })
+    expect(trashPlace(folder, w)).toEqual({ name: 'spring', where: 'Project folders', kind: 'folder' })
   })
   test('across pages: a copy on page 2 joins the row of page 1; an item on both pages counts once', () => {
     const p1 = [item('a.txt', { ago: 1 }), item('b.txt', { ago: 2 })]

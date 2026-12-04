@@ -27,7 +27,7 @@ export function connectProfileOff(exec: Pick<TurnExec, 'rt' | 'spec' | 'shared' 
   if (exec.spec.clientKind === 'mobile' || (exec.spec.windowId && exec.rt.hub.isMobileWindow(exec.spec.userId, exec.spec.windowId))) return PHONE
   if (exec.spec.clientKind !== 'web' && exec.spec.clientKind !== 'desktop') return 'not from the app'
   if (!exec.spec.windowId || !exec.rt.hub.isWindowOpen(exec.spec.userId, exec.spec.windowId)) return 'no window'
-  // only while the person's desktop app is open somewhere (it does the linking; else Settings › Browser is the way)
+  // only while the person's desktop app is open somewhere (it does the linking; else Settings › AI browser is the way)
   if (!exec.rt.computers.desktopWindows(exec.spec.userId).length) return 'no desktop app'
   return null
 }
@@ -54,7 +54,7 @@ export function connectProfileTool(exec: TurnExec): Tool {
     async call(args, files) {
       const off = connectProfileOff(exec)
       if (off === PHONE) return { ...text(`Not available here: this message was sent from a phone or tablet, and the user's browser profiles are only connected and used from their computer. Tell the user that in one sentence; do not say their browser is not connected.`, true), summary: `${CONNECT_PROFILE_TOOL} -> refused: ${off}` }
-      if (off) return { ...text(`Not available here (${off}). The user can connect a browser profile in ${APP} › Settings › Browser.`, true), summary: `${CONNECT_PROFILE_TOOL} -> refused: ${off}` }
+      if (off) return { ...text(`Not available here (${off}). The user can connect a browser profile in ${APP} › Settings › AI browser.`, true), summary: `${CONNECT_PROFILE_TOOL} -> refused: ${off}` }
       const main = mainOnly(exec, files)
       if (main === 'sub-agent') return { ...text('Not available to a sub-agent.', true), summary: `${CONNECT_PROFILE_TOOL} -> refused: sub-agent` }
       if (main === 'disabled') return { ...text('Access denied: this account is disabled.', true), summary: `${CONNECT_PROFILE_TOOL} -> denied` }

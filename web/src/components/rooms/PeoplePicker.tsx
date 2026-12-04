@@ -32,7 +32,7 @@ import { Button, ErrorNote, inputCls, Modal, Skeleton } from '../ui'
 import { elsewhereText, GuestInviteDialog, guestElsewhere, InviteGuestRow, MakeMemberButton, OnePlaceNote, onePlaceOf } from '../GuestInvite'
 import { GuestInviteFlow } from '../GuestInviteChoice'
 import { GuestTagFor } from '../GuestTag'
-import { isGuestMe, personIsGuest } from '../../lib/guests'
+import { isGuestMe, personIsGuest, type GuestPlaceView } from '../../lib/guests'
 import { isAdmin } from '../../store/session'
 import { useFreeRoam } from '../../store/demo'
 import { useRoomTitle } from './RoomIcon'
@@ -170,9 +170,15 @@ function PeopleDialog({ onClose, mode }: { onClose: () => void; mode: PickerMode
   // a guest starts 1:1 chats only (a group chat would be a second place: the server refuses it)
   const max = inviting ? ROOM_GROUP_MAX - (room?.memberCount ?? 1) : isGuestMe(me) ? 1 : ROOM_GROUP_MAX - 1
   const over = picked.length > max
-  // a new group with a guest in it (ticked first, then someone else): the guest's one place is elsewhere already (a
-  // project instead: a guest whose project place is free may be picked; one in another project is greyed out below)
-  const groupWithGuest = !inviting && !project && (channel || picked.length >= 2) && picked.some((id) => personIsGuest(people?.find((p) => p.id === id)))
+  // a new group with a guest in it (ticked first, then someone else) whose one chat place is taken already: a guest
+  // holds one private channel or group chat and one project (server auth/guests.ts claimGuestRoom), so a guest in a
+  // project only may join (QA 12-04 NEW-B-10: every guest was refused, with the rule and not the reason). The words
+  // say who, where, and what to do. (A project instead: one in another project is greyed out below.)
+  const takenGuest = !inviting && !project && (channel || picked.length >= 2)
+    ? picked.map((id) => people?.find((p) => p.id === id)).find((p) => !!p && !!guestElsewhere(p, { kind: 'room' }))
+    : undefined
+  const groupWithGuest = !!takenGuest
+  const takenText = takenGuest ? roomTakenText(t, takenGuest.name, guestElsewhere(takenGuest, { kind: 'room' })!, isAdmin(me)) : ''
   // ticked "Make it a project" with a guest picked who is in another project: not picked any more (the row greys out)
   useEffect(() => {
     if (!project || !people) return
@@ -227,7 +233,7 @@ function PeopleDialog({ onClose, mode }: { onClose: () => void; mode: PickerMode
   const footer = (
     <>
       <p className={clsx('mr-auto text-sm', over || groupWithGuest ? 'text-danger' : 'text-muted')} role={over || groupWithGuest ? 'alert' : undefined} data-testid="picker-count">
-        {over ? t('rooms.picker.tooMany', { max: ROOM_GROUP_MAX }) : groupWithGuest ? t('guest.onePlaceShort') : picked.length > 0 ? t('rooms.picker.selected', { n: picked.length }) : ''}
+        {over ? t('rooms.picker.tooMany', { max: ROOM_GROUP_MAX }) : groupWithGuest ? takenText : picked.length > 0 ? t('rooms.picker.selected', { n: picked.length }) : ''}
       </p>
       <Button variant="primary" disabled={blocked} busy={busy} onClick={() => void go()} data-testid="picker-go">
         {action}
@@ -367,4 +373,14 @@ function Tick({ checked, disabled, onChange }: { checked: boolean; disabled?: bo
       </span>
     </span>
   )
+}
+
+/** Why a guest can't be in this new chat, and what to do: "Mina is a guest and is already in 'Quote prep'. A guest can
+ * be in only one private channel or group chat. Leave them out here, or make them a team member." */
+export function roomTakenText(t: ReturnType<typeof useT>, name: string, place: GuestPlaceView, admin: boolean): string {
+  return [
+    place.name ? t('guest.picker.inPlace', { name, place: place.name }) : t('guest.picker.inGroup', { name }),
+    t('guest.picker.rule'),
+    t(admin ? 'guest.picker.doAdmin' : 'guest.picker.doMember'),
+  ].join(' ')
 }

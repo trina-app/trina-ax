@@ -242,6 +242,11 @@ export function fileEvent(db: Database, e: FileEventInput) {
 /** Words of the conflict copy name per language (the web's file list recognises all five: web/src/lib/paths.ts). */
 // plain words (QA TC-r2u-30: "conflict copy" is a developer's word); copies made before keep their names, and the web
 // app still knows the old words (web/src/lib/paths.ts CONFLICT_RE)
+/** What the AI is told to say after a save that kept the existing file and put the new one next to it (a name taken, or
+ * a file changed since it was read): one short sentence with the new file's link, nothing more unless asked (QA 12-04
+ * NEW-A-6: a one-sentence PDF got a four-paragraph answer about the copy). Every tool's result uses it. */
+export const KEPT_BOTH_SAY = 'Tell the user in one short sentence where the new file is, with its link, and that the original is unchanged; say nothing more about it unless they ask.'
+
 export const CONFLICT_COPY: Record<Locale, string> = { ko: '동시에 고친 사본', en: 'edited at the same time', id: 'diubah bersamaan', ja: "同時に編集したコピー", es: "editado a la vez", zh: '同时修改的副本' }
 
 /** "name (conflict copy - person date time).ext" next to the original (design tab 2 "동시 수정"), in the team's

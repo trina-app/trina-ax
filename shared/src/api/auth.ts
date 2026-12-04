@@ -45,7 +45,7 @@ export const Me = z.object({
     avatarVersion: z.number().int().positive().optional(),
     /** my status message (docs/DECISIONS.md "상태 메시지"), also one whose first day is still to come; absent: none */
     statusMessage: MyStatus.optional(),
-    /** my "Allow all websites" is on for the AI's web reads (Settings › Browser; PUT /api/me/web-access), as it works
+    /** my "Allow all websites" is on for the AI's web reads (Settings › AI browser; PUT /api/me/web-access), as it works
      * now: the team allows it and the warning I accepted is the current one. Absent: off (or an older server). */
     webAllowAll: z.literal(true).optional(),
     /** my auto mode is on now (docs/decisions/20261125-auto-mode.md; PUT /api/ai-allowances/auto-mode). Absent: off, not
@@ -119,6 +119,11 @@ export const Me = z.object({
       /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
        * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server); no code is asked */
       broken: z.literal(true).optional() }).optional(),
+    /** an owner or admin (server/src/auth/mfa.ts mfaPolicy): who this server asks for a code. 'personal' only people
+     * who set up an authenticator; 'team' the owner requires it of owners and admins; 'google' every owner and admin,
+     * because the team has Google data connected (Drive, Gmail, Calendar, ...); 'server' the server requires it.
+     * Absent for everyone else, where nobody is asked (a demo server), and from older servers. */
+    mfaPolicy: z.enum(['personal', 'team', 'google', 'server']).optional(),
   }),
   server: z.object({
     version: z.string(), dev: z.boolean(),
@@ -146,7 +151,7 @@ export const Me = z.object({
      * a room opens in the preview panel (GET /api/rooms/:id/files/:fileId/hwp-preview). Absent = off: it downloads. A
      * team file's preview asks the server either way and says when it is off. */
     hwpPreview: z.literal(true).optional(),
-    /** a Linux server's Windows desktop app in Settings > Apps (server/src/system/windows-app.ts): 'feed' = the server
+    /** a Linux server's Windows desktop app in Settings > Get the apps (server/src/system/windows-app.ts): 'feed' = the server
      * (self-installed or a hosted tenant) takes it from the signed release feed by itself after it starts or updates,
      * 'folder' = a self-installed server without a feed (the owner copies the release's files in). Absent: an office Mac
      * (teamax desktop add), dev, a hosted tenant without a feed, or an older server. */
@@ -431,6 +436,10 @@ export type MyWebAccess = z.infer<typeof MyWebAccess>
  * Monday, this month), never anyone else's, and the usage limits (Admin budgets) that apply to them. A group's or the
  * team's limit shows only how full it is, not who used it. */
 const MyUsagePeriod = z.enum(['day', 'week', 'month'])
+/** A device trusted to skip the owner's or admin's authenticator code for 30 days (server/src/auth/mfa.ts; here, not in common.ts, which the Chrome extension bundles): HttpOnly,
+ * Secure, SameSite=Lax, Path=/; the plain-HTTP dev name next to it. */
+export const MFA_DEVICE_COOKIE = '__Host-mfa_device'
+export const DEV_MFA_DEVICE_COOKIE = 'mycel-dev-mfa_device'
 /** The second factor of an owner or admin (server/src/auth/mfa.ts). */
 export const MfaEnrolment = z.object({
   /** base32, for typing into the authenticator app by hand */
@@ -439,12 +448,22 @@ export const MfaEnrolment = z.object({
   otpauthUrl: z.string().max(500),
 })
 export type MfaEnrolment = z.infer<typeof MfaEnrolment>
-/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx" */
-export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20) })
+/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx". `trustDevice`: "Trust this device
+ * for 30 days" (server/src/auth/mfa.ts): with an authenticator code (never a recovery code) the answer sets the
+ * device's __Host-mfa_device cookie, and a new sign-in of the same person on it within 30 days needs no code. */
+export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20), trustDevice: z.boolean().optional() })
+/** a device trusted to skip the code (Settings › Security); `current`: this browser or app */
+export const MfaTrustedDevice = z.object({ id: z.string(), client: ClientKind, userAgent: z.string().nullable(), createdAt: IsoTime, expiresAt: IsoTime, lastUsedAt: IsoTime.nullable(), current: z.boolean() })
+export type MfaTrustedDevice = z.infer<typeof MfaTrustedDevice>
 export const MfaRecoveryCodes = z.object({ recoveryCodes: z.array(z.string()) })
 export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>
 /** new recovery codes (Settings › Security › Two-step sign-in): the caller's password again, or a Google check */
 export const RenewMfaRecoveryBody = z.object({ ...ReauthFields })
+/** Starting to add an authenticator (round 2 of the re-audit 2026-12-03): the password again or a Google check
+ * (ReauthFields), except in a sign-in still at its code step made in the last 10 minutes (server/src/routes/auth.ts
+ * MFA_FRESH_SIGNIN_MS), so a stolen session cookie alone cannot put the thief's authenticator on the account. Without
+ * either, an older sign-in is refused 403 with `params.reason` 'reauth_required'. */
+export const StartMfaEnrolmentBody = z.object({ ...ReauthFields })
 
 export const MyUsageQuery = z.object({ period: MyUsagePeriod.default('month') })
 const MyUsageAmount = z.object({ turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
@@ -516,12 +535,14 @@ export const AUTH = {
   googleReauthState: endpoint({ method: 'GET', path: '/api/me/google/reauth/:id', auth: 'user', owner: 'A', response: GoogleReauthState, summary: 'Whether my Google check came back confirmed (only the session that started it; no-store).' }),
   // the second factor of owners and admins (server/src/auth/mfa.ts): 'user' level, so a sign-in that still has to enter
   // its code reaches them; every admin and owner endpoint refuses it until then
-  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). Refused (409) when one is set up already.' }),
+  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', body: StartMfaEnrolmentBody, response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). Needs the password again or a Google check, except in a sign-in at its code step made in the last 10 minutes (403 reauth_required). Refused (409) when one is set up already.' }),
   confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in counts as verified, and ten one-time recovery codes are shown once. Rate-limited.' }),
   // new recovery codes: admin-reauth (an owner or admin, this sign-in past its code, the password again or a Google
   // check), so an open browser alone cannot mint codes that sign in as them
   renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin-reauth', owner: 'A', body: RenewMfaRecoveryBody, response: MfaRecoveryCodes, summary: 'Owner or admin: make ten new recovery codes (shown once); the old ones stop working. Needs the authenticator set up and this sign-in verified, and the password again (or a Google check). Audited, never the codes.' }),
-  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in. Rate-limited per person.' }),
+  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in; with trustDevice and an authenticator code, this device skips the code for 30 days. Rate-limited per sign-in and per network (another sign-in\'s failures never refuse this one).' }),
+  myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My devices trusted to skip the authenticator code (30 days from the code each).' }),
+  forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: the next sign-in on each asks for the code again. Audited.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),
 } as const
 

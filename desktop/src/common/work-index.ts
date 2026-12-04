@@ -276,3 +276,25 @@ export const isRecent = (f: Pick<IndexedFile, 'used' | 'modified'>, now = Date.n
   const t = lastTouched(f)
   return t !== null && now - t <= days * 86_400_000
 }
+
+/** Linux: the desktop's list of recently used files (GTK's recently-used.xbel, which GNOME, KDE's GTK apps, LibreOffice
+ * and most file pickers write): each bookmark's local file and when it was last opened (visited, else modified, else
+ * added). At most `max`, newest first; anything that is not a plain absolute `file://` path is skipped. */
+export function parseRecentXbel(xml: string, max = 500): { path: string; used: number | null }[] {
+  const out: { path: string; used: number | null }[] = []
+  const attr = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1] ?? null
+  const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+  for (const m of xml.slice(0, 8 * 1024 * 1024).matchAll(/<bookmark\b[^>]*>/g)) {
+    const tag = m[0]
+    const href = attr(tag, 'href')
+    if (!href) continue
+    const h = unescape(href)
+    if (!h.startsWith('file:///')) continue
+    let path: string
+    try { path = decodeURIComponent(h.slice('file://'.length)) } catch { continue }
+    if (!path.startsWith('/') || /[\0\n\r]/.test(path) || path.split('/').some((x) => x === '..')) continue
+    const time = (n: string) => { const v = attr(tag, n); const t = v ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null }
+    out.push({ path, used: time('visited') ?? time('modified') ?? time('added') })
+  }
+  return out.sort((a, b) => (b.used ?? 0) - (a.used ?? 0)).slice(0, max)
+}

@@ -29,7 +29,7 @@ describe('the time line', () => {
     const a = apiTimeContext(new Date('2026-11-20T21:15:07.581Z'), 'UTC')
     const b = apiTimeContext(new Date('2026-11-20T21:15:59.999Z'), 'UTC')
     expect(a).toBe(b)
-    expect(a).toMatch(/^<turn_context>\nNow: Friday, November 20, 2026 at 9:15 PM \(UTC\); 2026-11-20T21:15Z UTC\./)
+    expect(a).toMatch(/^<turn_context>\nNow: Friday, November 20, 2026 at 9:15 PM \(UTC\)\. /)
     expect(a).not.toMatch(/\.\d{3}Z/)
     expect(a.endsWith('\n</turn_context>')).toBe(true)
     // the same words as the instructions' line, only the clock is rounded
@@ -211,7 +211,7 @@ describe('a chat turn on the API engine (fake provider)', () => {
     const names = a.tools.map((t: any) => t.function.name)
     expect(names).toContain(LOAD_TOOLS)
     for (const n of names) expect(API_DEFERRED_TOOLS.has(n)).toBe(false)
-    expect(a.messages[1].content).toMatch(/^<turn_context>\nNow: .*; \d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z UTC\.[\s\S]*\n<\/turn_context>\n\nfirst\?$/)
+    expect(a.messages[1].content).toMatch(/^<turn_context>\nNow: [^\n]*\(UTC\)\.[\s\S]*\n<\/turn_context>\n\nfirst\?$/)
     // smaller than the whole list it replaces
     expect(JSON.stringify(a.tools).length).toBeLessThan(90_000)
   })

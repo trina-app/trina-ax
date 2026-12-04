@@ -53,7 +53,7 @@ and status links. The official relay must be under `teamDomain`. Not changed: La
 
 ## Where people get the apps (2026-11-10)
 
-Settings › Apps lists the phone and desktop apps with one way to get each. An edition sets the addresses in
+Settings › Get the apps lists the phone and desktop apps with one way to get each. An edition sets the addresses in
 `editions/<name>/branding/apps.json`:
 
 ```json

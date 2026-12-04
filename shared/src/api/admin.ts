@@ -77,6 +77,9 @@ export const UsersResponse = z.object({
    * their next sign-in. Admin › Members shows them with a reminder to send. Absent where no second factor is asked (a
    * demo server) and from older servers. */
   mfaMissing: z.array(UserId).optional(),
+  /** The owner only: the people who have an authenticator app set up (server/src/auth/mfa.ts), for "Reset two-step
+   * sign-in" beside them (resetUserMfa). Absent for admins and from older servers. */
+  mfaOn: z.array(UserId).optional(),
 })
 export type UsersResponse = z.infer<typeof UsersResponse>
 /** Sign in with Google for Admin › Sign-in methods (server/src/auth/google-login-admin.ts). `client`: this server has a
@@ -104,7 +107,10 @@ export const ResetUserMfaBody = z.object({ ...ReauthFields })
 /** Two-step sign-in for owners and admins (server/src/auth/mfa.ts mfaPolicy): `on` the owner requires it of every owner
  * and admin (off by default: then only people who set up an authenticator themselves are asked); `forced` the server
  * requires it whatever the setting (MYCEL_ADMIN_MFA=required). */
-export const AdminMfaSetting = z.object({ on: z.boolean(), forced: z.boolean() })
+export const AdminMfaSetting = z.object({ on: z.boolean(), forced: z.boolean(),
+  /** required of every owner and admin because the team has Google data connected (Drive, Gmail, Calendar, ...);
+   * `on` is what applies again when the last Google connection goes. Absent from older servers. */
+  google: z.boolean().optional() })
 export type AdminMfaSetting = z.infer<typeof AdminMfaSetting>
 export const SetAdminMfaBody = z.object({ ...ReauthFields, on: z.boolean() })
 export const TransferOwnershipBody = z.object({ userId: UserId, ...ReauthFields, end: z.array(HandoverConnectionRef).max(100).default([]) })

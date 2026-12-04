@@ -18,7 +18,7 @@ import { ApiErrorBody, ErrorCode, RelPath } from './common'
 import { BrowserCall, BrowserResult } from './browser'
 import { LocalCall, LocalResult } from './local-apps'
 import { ChromeComputerAnswer, ChromeComputerAsk } from './chrome-computer'
-import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, Step, UserRef } from './entities'
+import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
 import { CredentialLogin } from './credentials'
 import { IntegrationAuth, IntegrationScope, RemoteIntegrationKind } from './integrations'
 import { GoogleAppId } from './google-apps'
@@ -385,7 +385,7 @@ export const ServerEvent = z.discriminatedUnion('type', [
   /** the AI provider is busy (a short 429 or a 529) and the engine is trying again: busy true; false when the provider
    * answers again. The web app also clears it when text or a step of that answer arrives, or the answer ends. */
   ev('turn.busy', z.object({ chatId: Uuid7, messageId: Uuid7, turnId: Uuid7, busy: z.boolean() })),
-  ev('queue.position', z.object({ chatId: Uuid7, messageId: Uuid7, turnId: Uuid7, position: z.number().int().nonnegative(), epoch: z.string().optional(), revision: z.number().int().nonnegative().optional() })),
+  ev('queue.position', z.object({ chatId: Uuid7, messageId: Uuid7, turnId: Uuid7, position: z.number().int().nonnegative(), epoch: z.string().optional(), revision: z.number().int().nonnegative().optional(), held: QueueHeld.optional() })),
   /** artifact being written (status writing, content so far, throttled) or saved (status done, summary) */
   ev('artifact.updated', z.object({
     chatId: Uuid7, messageId: Uuid7.nullable(), key: z.string(), type: ArtifactType, title: z.string().nullable(),

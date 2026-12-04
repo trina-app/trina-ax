@@ -15,7 +15,7 @@
 // release, office/update.ts offerMac). The zip must be the one the signed release names before it is handed to
 // Squirrel.Mac, which also takes only an app signed by the same Developer ID team. A team server that offers no
 // latest-mac.yml yet (older than 0.5.5) keeps the old notice: /downloads/index.json read with the team page's own
-// cookies, a newer Mac item announced once per version, with a link to Settings > Apps.
+// cookies, a newer Mac item announced once per version, with a link to Settings > Get the apps.
 // Linux (docs/decisions/20261119-linux-desktop-app.md): the AppImage (APPIMAGE set) like Windows, electron-updater's
 // AppImage updater on <team address>/downloads/latest-linux.yml (latest-linux-arm64.yml) and the AppImage it names,
 // checked against the signed release before it replaces the AppImage on quit. The .deb updates through no updater (a
@@ -23,7 +23,7 @@
 // version that a newer one is out, with the download page (./update-verify.ts linuxNotice).
 // Store build (Mac App Store: process.mas; Microsoft Store: process.windowsStore, true inside an MSIX package): nothing;
 // the store updates it, and a store does not allow pointing to another download (editions/trina/mac-app-store,
-// editions/trina/microsoft-store). Settings > Apps of such a build lists no installer either, for the Mac or Windows
+// editions/trina/microsoft-store). Settings > Get the apps of such a build lists no installer either, for the Mac or Windows
 // (the bridge's store flag, web/src/lib/downloads.ts offeredDownloads).
 export const FIRST_CHECK_MS = 20_000
 export const CHECK_EVERY_MS = 4 * 3600_000

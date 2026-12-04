@@ -61,7 +61,7 @@ describe('words', () => {
     for (const l of LOCALES) {
       expect(MESSAGES[l].panelEngineButton).toContain('$1')
       expect(MESSAGES[l].panelStepsMany).toContain('$1')
-      for (const k of ['localDescClaude', 'localDescCodex', 'localNeedsMacApp'] as const) expect((LOCAL_MESSAGES[l][k] ?? '').length).toBeGreaterThan(0)
+      for (const k of ['localDescClaude', 'localDescCodex', 'localNeedsApp'] as const) expect((LOCAL_MESSAGES[l][k] ?? '').length).toBeGreaterThan(0)
     }
     expect(MESSAGES.ko.panelEngineButton).toBe('답하는 AI: $1')
     expect(MESSAGES.en.panelEngineTrina).toBe('{app}')
@@ -89,13 +89,13 @@ describe('the AI picker\'s lines for the local engines', () => {
     await e.start()
     expect(e.availability()).toEqual({})
   })
-  test('no desktop app, or not a Mac: greyed with the reason', async () => {
+  test('no desktop app, or an app that runs no engines here: greyed with the reason', async () => {
     const none = new mod.LocalEngine('codex', deps(new Error('Specified native messaging host not found.')))
     await none.start()
-    expect(none.availability()).toEqual({ disabled: 'Needs the Trina AX desktop app on a Mac' })
+    expect(none.availability()).toEqual({ disabled: 'Needs the Trina AX desktop app' })
     const win = new mod.LocalEngine('codex', deps({ type: 'engine.status', engine: 'codex', ready: false, block: 'unsupported' }))
     await win.start()
-    expect(win.availability().disabled).toBe('Needs the Trina AX desktop app on a Mac')
+    expect(win.availability().disabled).toBe('Needs the Trina AX desktop app')
   })
   test('an older app, no CLI, signed out: can be picked, with what it needs first', async () => {
     const so = new mod.LocalEngine('claude-code', deps({ type: 'engine.status', engine: 'claude-code', ready: false, block: 'signed_out' }))

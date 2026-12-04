@@ -14,7 +14,7 @@
 //    - "CONFLICT (contents)" and "CONFLICT (add/add)": a text conflict. The team version stays for now; the blob with
 //      markers waits for the AI (server/src/sync/pending.ts).
 //    - "CONFLICT (modify/delete)": the edit wins (git left the edited version in the tree). Except a team delete that a
-//      folder restore made (`deletedByRestore`, the seam for the restore of PR 3): the restore is authoritative for
+//      folder restore made (`deletedByRestore`: service.ts restoreDeletes, from history.ts restoresBetween): the restore is authoritative for
 //      deletes, so the computer's edit is kept as a conflict copy and the file does not come back.
 //    - "CONFLICT (binary)": keep both.
 //    - every other conflict (file/directory, rename/rename, rename/delete, directory renames ...) and every path that is

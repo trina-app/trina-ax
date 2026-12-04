@@ -221,7 +221,7 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         return
       }
       if (ev.data.code === 'browser_policy_changed') {
-        // an admin changed whether people may turn on "Allow all websites": Settings > Browser follows, and the desktop
+        // an admin changed whether people may turn on "Allow all websites": Settings > AI browser follows, and the desktop
         // app re-reads the policy from the team server itself when the setting is read (it never takes it from here)
         void useSession.getState().refreshMe()
         void browserSettingsBridge()?.get().catch(() => null)
@@ -234,7 +234,7 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
       }
       if (ev.data.code === 'web_access_changed') {
         // my "Allow all websites" for the AI's web reads changed (Settings in another window, an address card, the team
-        // turning it off): Settings > Browser follows, and the desktop app re-reads GET /api/me itself when the setting is
+        // turning it off): Settings > AI browser follows, and the desktop app re-reads GET /api/me itself when the setting is
         // read (it follows an off, never an on)
         void useSession.getState().refreshMe()
         void browserSettingsBridge()?.get().catch(() => null)

@@ -240,7 +240,7 @@ export function noEntrance(url: string, browser: { any: boolean; app: boolean; c
   const site = (() => { try { return new URL(url).host } catch { return url } })()
   const head = `No AI connection answered at ${url}, so no card was shown.`
   const ask = 'ask the person, in plain words and without the words MCP, API, endpoint or login type, for the address the service gives for connecting AI tools (in its settings, or from its team); if they have none, say this service cannot be connected to Trina yet. Do not ask anything else technical.'
-  if (!browser.any) return `${head} There is no browser in this chat, so ${ask} Add one line that linking their Chrome (Settings › Browser) lets you look for it yourself next time.`
+  if (!browser.any) return `${head} There is no browser in this chat, so ${ask} Add one line that linking their Chrome (Settings › AI browser) lets you look for it yourself next time.`
   const signIn = [
     browser.app ? `in this app's own browser (profile app) ask them to sign in right there` : '',
     browser.chrome ? `in their linked Chrome ask them in one line to open ${site} in their own Chrome window and sign in (it shares the sign-in with the tabs you use)` : '',

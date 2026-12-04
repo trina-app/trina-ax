@@ -1,6 +1,6 @@
 // "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): one choice for every browser
 // profile of the person, linked now or later. "모든 프로필에 적용" on the site card, the address card and an MCP app's ask
-// page turns it on; Settings › Browser turns it on and off; a profile limited to its list stays limited; banking sites
+// page turns it on; Settings › AI browser turns it on and off; a profile limited to its list stays limited; banking sites
 // still ask; the team's switches and a confidential chat decide where it holds.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'

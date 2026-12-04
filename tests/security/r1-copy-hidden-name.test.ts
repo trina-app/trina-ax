@@ -36,7 +36,7 @@ describe('a copy whose name is taken never steps around a hidden sibling', () =>
   })
 
   test('POST /api/files/copy onExists rename: no "plan (3).md", answered like a hidden path', async () => {
-    const r = await A.json('/api/files/copy', { as: 'alice', ...jsonBody({ from: 'users/alice/todo.md', to: 'shared/plan.md', onExists: 'rename' }) })
+    const r = await A.json('/api/files/copy', { as: 'alice', ...jsonBody({ from: 'users/alice/todo.md', to: 'shared/plan.md', onExists: 'rename', confirm: true }) })
     expect(r.status).toBe(404)
     expect(JSON.stringify(r.body)).not.toMatch(/\(2\)|\(3\)/)
     expect(names()).toEqual(before)

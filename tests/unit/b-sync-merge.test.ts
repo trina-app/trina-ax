@@ -207,6 +207,33 @@ describe('merge', () => {
     expect(t).toContain('e2.txt')
   })
 
+  test('a delete a folder restore made: the computer\'s edit on an older point is a conflict copy, the file does not come back', async () => {
+    const before = await sync()
+    put('rs/x.txt', 'x\n')
+    const base = await sync()
+    // Files › Version history: back to the point before x.txt (the restore removes it)
+    const res = await alice.raw('POST', `/api/sync/${syncId}/restore`, { commit: before })
+    expect(res.status).toBe(200)
+    expect(fs.existsSync(teamFile('rs/x.txt'))).toBe(false)
+    const r = await send({ base }, zipOf({ 'rs/x.txt': 'x computer\n' }))
+    expect(r.status).toBe(200)
+    expect(fs.existsSync(teamFile('rs/x.txt'))).toBe(false)
+    expect(await tree()).not.toContain('rs/x.txt')
+    const k = (r.body.keptBoth as { path: string; copy: string }[]).find((x) => x.path === 'rs/x.txt')
+    expect(k).toBeDefined()
+    expect(k!.copy).not.toBe('rs/x.txt')
+    expect(read(k!.copy)).toBe('x computer\n')
+  })
+
+  test('a new name that is the team\'s name on a Mac or Windows: nothing written, needsCombine names it', async () => {
+    const base = await onOlder(() => put('case/logo.txt', 'team\n'))
+    const r = await send({ base }, zipOf({ 'case/Logo.txt': 'computer\n' }))
+    expect(r.status).toBe(200)
+    expect(r.body.needsCombine.paths).toEqual(['case/Logo.txt'])
+    expect(read('case/logo.txt')).toBe('team\n')
+    expect(await tree()).not.toContain('case/Logo.txt')
+  })
+
   test('moves: a delete and a new file with the same bytes are one Files move (fast path and merge)', async () => {
     put('m/a.txt', 'move me\n')
     let base = await sync()

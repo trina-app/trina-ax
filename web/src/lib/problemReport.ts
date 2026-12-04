@@ -2,6 +2,7 @@
 // word from the route, never an id, a path or a file name; and the app, its version and the OS family, never the user
 // agent. The server takes the client kind from the session and checks the rest against the contract.
 import type { ProblemReportOs, ProblemReportScreen } from '@mycel/shared/cloud-protocol/problem-report'
+import { PRODUCT } from '@mycel/shared'
 import { clientKind, desktop } from './desktop'
 import { mobileApp } from './mobile'
 import { platform } from './pwa'
@@ -26,6 +27,22 @@ export function problemReportClient(): { kind: 'web' | 'desktop' | 'phone'; vers
   const os: ProblemReportOs = p === 'mac' ? 'macos' : p === 'windows' ? 'windows' : p === 'linux' ? 'linux' : p === 'ios' ? 'ios' : p === 'android' ? 'android' : 'other'
   const version = kind === 'mobile' ? phone?.appVersion ?? null : kind === 'desktop' ? d?.appVersion ?? null : null
   return { kind: kind === 'mobile' ? 'phone' : kind, version: version && /^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/.test(version) ? version : null, os }
+}
+
+const OS_NAME: Record<ProblemReportOs, string | null> = { macos: 'macOS', windows: 'Windows', linux: 'Linux', ios: 'iOS', android: 'Android', other: null }
+
+type SentWithKey = 'problemReport.kind.web' | 'problemReport.kind.desktop' | 'problemReport.kind.phone' | 'problemReport.run.hosted' | 'problemReport.run.self' | 'problemReport.versionUnknown'
+/** the server's version rule (server/src/system/problem-reports.ts VERSION_RE): any other value is sent as 0.0.0 */
+const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/
+
+/** The sheet's "Sent with it" line (QA 12-02 #79): exactly the versions and platform that go with a report, as
+ * buildProblemReport sends them: the product and this server's version (one the server would send as 0.0.0 reads
+ * "version unknown"), how the server runs (hosted, or installed by the team: Me.server.problemReports), the app kind
+ * (with its own version for the desktop and phone apps) and the OS family, e.g. "<app> 0.34.1 · hosted · web · macOS". */
+export function sentWithLine(client: ReturnType<typeof problemReportClient>, serverVersion: string, run: 'hosted' | 'self' | null | undefined, t: (key: SentWithKey) => string): string {
+  const app = t(`problemReport.kind.${client.kind}`)
+  const version = VERSION.test(serverVersion) ? serverVersion : t('problemReport.versionUnknown')
+  return [`${PRODUCT.displayName} ${version}`, run ? t(`problemReport.run.${run}`) : null, client.version ? `${app} ${client.version}` : app, OS_NAME[client.os]].filter(Boolean).join(' · ')
 }
 
 /** The file a team-file address names ("/files/view?path=users%2Fa%2F보고서.md&page=2" → "보고서.md"), or null. */

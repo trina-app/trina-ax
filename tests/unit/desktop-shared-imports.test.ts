@@ -52,7 +52,11 @@ describe('desktop imports of shared code', () => {
         const r = await Bun.build({ entrypoints: [join(${JSON.stringify(DESKTOP)}, entry)], target, format: target === 'node' ? 'cjs' : 'esm', external: ['electron'], sourcemap: 'external', minify: true, throw: false })
         if (!r.success) { out.failed.push(entry + ': ' + r.logs.map(String).join(' | ').slice(0, 300)); continue }
         const map = r.outputs.find((o) => o.path.endsWith('.map'))
-        if (map) out.sources.push(...JSON.parse(await map.text()).sources)
+        // only the file list: Bun writes a \\x escape into sourcesContent for some packages (@xterm/headless), which
+        // is not JSON; the sources are file paths
+        const list = map ? /"sources"\\s*:\\s*(\\[[^\\]]*\\])/.exec(await map.text())?.[1] : undefined
+        if (map && !list) out.failed.push(entry + ': no sources in its source map')
+        if (list) out.sources.push(...JSON.parse(list))
       }
       console.log(JSON.stringify(out))`
     const run = Bun.spawnSync([process.execPath, '-e', script], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' })

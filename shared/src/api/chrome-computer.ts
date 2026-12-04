@@ -51,7 +51,7 @@ export const CHROME_BROWSER_NAMES = { chrome: 'Chrome', edge: 'Edge', brave: 'Br
 /** The link a profile of this computer already has. A link the desktop app made knows its profile (`appProfile`): it is
  * that profile's and no other's, whatever the names (QA run 2). Only a link made from the extension's own icon (no
  * `appProfile`: the browser never says which profile it is) is matched as before: the same browser and account, else
- * the same browser and name (what the app named it). Settings › Browser, the MCP list and connect_browser_profile use
+ * the same browser and name (what the app named it). Settings › AI browser, the MCP list and connect_browser_profile use
  * it alike. */
 export function linkOfProfile<L extends { label: string; email: string | null; browser: string | null; appProfile?: string | null }>(p: { browser: 'chrome' | 'edge' | 'brave'; name: string; email?: string; key?: string }, links: readonly L[]): L | undefined {
   if (p.key) { const own = links.find((l) => l.appProfile === p.key); if (own) return own }

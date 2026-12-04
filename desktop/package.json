@@ -1,6 +1,6 @@
 {
   "name": "@mycel/desktop",
-  "version": "0.34.1",
+  "version": "0.37.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -18,13 +18,14 @@
     "dist:mac:arm64": "NODE_ENV=production bun build.ts && bash native/dictation/build.sh && bash native/chrome-host/build.sh && bash native/term/build.sh mac && electron-builder --config electron-builder.config.ts --mac dmg --arm64 --publish never",
     "dist:mac:x64": "NODE_ENV=production bun build.ts && bash native/dictation/build.sh && bash native/chrome-host/build.sh && bash native/term/build.sh mac && electron-builder --config electron-builder.config.ts --mac dmg --x64 --publish never",
     "dist:linux": "NODE_ENV=production bun build.ts && bash native/term/build.sh linux && electron-builder --config electron-builder.config.ts --linux deb AppImage --x64 --arm64 --publish never",
-    "dist:win": "NODE_ENV=production bun build.ts && bash native/term/build.sh win && electron-builder --config electron-builder.config.ts --win nsis --x64 --publish never"
+    "dist:win": "NODE_ENV=production bun build.ts && bash native/term/build.sh win && bash native/whisper/build.sh win && electron-builder --config electron-builder.config.ts --win nsis --x64 --publish never"
   },
   "devDependencies": {
     "@mycel/shared": "workspace:*",
     "@playwright/test": "1.64.1",
     "@types/node": "24.13.3",
     "@xterm/addon-fit": "0.11.0",
+    "@xterm/headless": "6.0.0",
     "@xterm/xterm": "6.0.0",
     "electron": "44.11.6",
     "electron-builder": "26.15.3",

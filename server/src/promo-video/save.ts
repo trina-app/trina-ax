@@ -15,6 +15,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import type { AppContext } from '../context'
 import type { ToolCtx } from '../files/service'
+import { KEPT_BOTH_SAY } from '../files/store'
 import { HttpError } from '../http/errors'
 import { badSegment } from '../policy/names'
 import { Denied, ToolError } from '../policy/errors'
@@ -106,7 +107,7 @@ export async function savePromoVideo(ctx: AppContext, a: z.output<typeof SavePro
     const mb = (made.size / 1048576).toFixed(1)
     return {
       text: (made.conflictCopyOf
-        ? `'${made.conflictCopyOf}' already exists and was not read in this turn, so the video was saved as '${made.path}' (${mb} MB, ${DURATION} s). Tell the user about both.`
+        ? `'${made.conflictCopyOf}' already exists and was not read in this turn, so the video was saved as '${made.path}' (${mb} MB, ${DURATION} s). ${KEPT_BOTH_SAY}`
         : `Saved the video as ${made.path} (${mb} MB, ${DURATION} s with music).`) +
         ' To send it to someone or post it in a room, use share_with_person or post_to_room with this path.',
       summary: `${SAVE_PROMO_TOOL} -> ${made.path} ${made.size}B${made.conflictCopyOf ? ' (conflict copy)' : ''}`,

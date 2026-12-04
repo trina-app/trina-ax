@@ -1,1 +1,0 @@
-- Admin › System shows a "Project sync" line when the server has no usable git: project folder sync from the desktop app needs it. The server part of folder sync is in place; the desktop app turns it on in a later version.

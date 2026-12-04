@@ -12,9 +12,9 @@ import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harne
 setDefaultTimeout(90_000)
 const DIR = path.join(import.meta.dir, '..', 'fixtures', 'engine-prompt-pin')
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
-/** the clock (the time line's local and ISO time) is the only part that differs from run to run */
+/** the clock (the time line's local time) is the only part that differs from run to run */
 const stable = (s: string) => s
-  .replace(/Now: [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M \(([^)]+)\); \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z UTC\./g, 'Now: <local time> ($1); <iso time> UTC.')
+  .replace(/Now: [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M \(([^)]+)\)\./g, 'Now: <local time> ($1).')
 /** what this computer can do changes two parts, the same on dev and on this branch: whether a headless browser prints
  * HTML and decks to PDF (make_file's words, the instructions' make_file line) and whether a promo video can be saved as
  * an MP4 (save_promo_video, only on a development Mac). Both are held the same on every computer: no browser, and

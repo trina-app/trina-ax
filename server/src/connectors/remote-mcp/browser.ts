@@ -162,7 +162,7 @@ export class RemoteBrowser {
   private inFlight = new Map<string, number>()
   /** `${userId}\0${linkId}` -> until when a history search there does not ask again (the person said no) */
   private historyDenied = new Map<string, number>()
-  /** The person turned history search on for a profile in Settings › Browser: an earlier no or an unanswered window there
+  /** The person turned history search on for a profile in Settings › AI browser: an earlier no or an unanswered window there
    * no longer holds (QA run 3: off and on again, Chrome's window went unanswered and the next call waited 2 minutes) */
   historyAllowed(userId: string, linkId: string) { this.historyDenied.delete(`${userId}\0${linkId}`) }
   /** grant -> session key -> its client opens URL elicitations (said at initialize); SESSIONS_PER_GRANT per grant */
@@ -507,7 +507,7 @@ export class RemoteBrowser {
       if (!u.host || !u.href) continue
       if (coversTeam(this.ctx, u.host)) return done(text(`Not opened: ${u.host} is this team's own address or the hosting service's, which is never used in the user's browser. Use the team's own tools instead.`, true), false, { reason: 'team host', host: u.host })
       // "Only these sites": refused before any ask (an office-network address still gets its own ask below)
-      const notListed = staticPrivateHost(u.host) !== true ? ownListRefusal(profile, u.host, `${APP}, Settings › Browser`) : null
+      const notListed = staticPrivateHost(u.host) !== true ? ownListRefusal(profile, u.host, `${APP}, Settings › AI browser`) : null
       if (notListed) return done(text(notListed, true), false, { reason: 'own list', host: u.host })
       // the address first, from its text alone: a name is looked up in DNS only after that (the name itself can carry
       // data to the attacker's DNS server)
@@ -557,7 +557,7 @@ export class RemoteBrowser {
         if (coversTeam(this.ctx, host)) return out({ ...r, error: `Not opened: ${host} is this team's own address or the hosting service's, which is never used in the user's browser.` })
         // "Allow all sites in this profile": no ask (an older extension that does not read anySite asks for each site)
         const byAll = profile.allSites && !r.needSite.office && coveredByAll(host) && !sites.has(host)
-        const notListed = !byAll && !r.needSite.office ? ownListRefusal(profile, host, `${APP}, Settings › Browser`) : null
+        const notListed = !byAll && !r.needSite.office ? ownListRefusal(profile, host, `${APP}, Settings › AI browser`) : null
         if (notListed) return out({ ...r, error: notListed })
         // an office address the person already allowed for good (their office grant, as the in-app card keeps it)
         const known = r.needSite.office && ((keep && rt.siteGranted(userId, host)) || this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', host, '')))
