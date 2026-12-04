@@ -7,16 +7,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { LocalAppSpec, LocalCall } from '@mycel/shared/api'
+import { electronMock } from '../fixtures/electron-mock'
 
 setDefaultTimeout(30_000)
 const asked: string[] = []
 let answer = 0
-// every name another test file's electron mock exports is here too (bun keeps one module for the run): only the
-// dialog and the keychain are used
-mock.module('electron', () => ({
-  app: {}, shell: {}, powerMonitor: {}, BaseWindow: {}, session: {}, autoUpdater: {},
+// the shared mock (bun keeps one module for the run): only the dialog and the keychain are used
+mock.module('electron', () => electronMock({
   dialog: { showMessageBox: async (_w: unknown, o: { detail: string }) => { asked.push(o.detail); return { response: answer } } },
-  safeStorage: { isEncryptionAvailable: () => false, getSelectedStorageBackend: () => 'unknown', encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
 }))
 const { LocalAppsHost } = await import('../../desktop/src/main/local-apps')
 const { commandHash } = await import('../../desktop/src/common/local-apps')
