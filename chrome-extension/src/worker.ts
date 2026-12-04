@@ -13,7 +13,7 @@ import { installTabListeners, setUserStopHandler } from './tabs'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
 import { installPanelPorts } from './panel-targets'
-import { answerAsk as answerLocalAsk, askView, autoLocal, checkLocal, enableLocal, probeHelper, renameLocal, setAllProfiles, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, markSetupStarted, setupApps, skipProfile, turnOffLocal, uninstallLocal, watchSetup, type LocalStatus } from './local'
+import { answerAsk as answerLocalAsk, askProfiles, askView, autoLocal, noticeOff, checkLocal, enableLocal, probeHelper, renameLocal, setAllProfiles, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, markSetupStarted, setupApps, skipProfile, turnOffLocal, uninstallLocal, watchSetup, type LocalStatus } from './local'
 import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
 
 export interface PopupStatus {
@@ -137,6 +137,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         break
       case 'localEnable':
         await enableLocal()
+        break
+      case 'localOffNotice':
+        // pair.html#local in a profile its person turned off: the AI app hears so at once
+        await noticeOff()
+        break
+      case 'localProfiles':
+        askProfiles()
         break
       case 'localRename':
         await renameLocal(String(msg.label ?? ''))

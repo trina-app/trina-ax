@@ -2341,6 +2341,7 @@ export const en: Record<MessageKey, string> = {
   "settings.chrome.install": "Add to {browser}",
   "settings.chrome.noExtension": "No extension yet, so not connected",
   "settings.chrome.waitingExtension": "Connects by itself once you add it in {browser}",
+  "settings.chrome.linkingHere": "Linking in {browser}: it finishes in the window that opened",
   "settings.chrome.storesOpened": "Opened the store page in {n, plural, one {# profile} other {# profiles}} without the extension. Press “Add” there: each connects by itself.",
   "settings.chrome.connect": "Connect",
   "settings.chrome.connected": "Connected",

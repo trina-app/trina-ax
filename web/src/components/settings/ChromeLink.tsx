@@ -72,6 +72,8 @@ export interface ChromeLinkViewProps {
   connecting?: string | null
   /** profiles whose store page was opened: each connects by itself once the extension is in ("<browser>/<dir>") */
   waiting?: ReadonlySet<string>
+  /** profiles just opened to link (Connect, Connect all): the row says so until the link shows or 30 s pass */
+  linking?: ReadonlySet<string>
   onConnectProfile?(p: DesktopBrowserProfile): void
   onConnectAll?(ps: DesktopBrowserProfile[]): void
   /** "Don't ask for sites in any profile" switched */
@@ -80,6 +82,8 @@ export interface ChromeLinkViewProps {
 
 /** how often this computer's profiles are read while a store page is open (an added extension connects within it) */
 export const WAIT_POLL_MS = 3000
+/** how long a row says "linking in that profile" after it was opened */
+export const LINKING_MS = 30_000
 
 const BROWSER_NAMES: Record<DesktopBrowserProfile['browser'], string> = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave' }
 export const profileKey = (p: DesktopBrowserProfile) => `${p.browser}/${p.dir}`
@@ -91,7 +95,7 @@ export function linkOfProfile(p: DesktopBrowserProfile, links: ChromeLink[]): Ch
 
 const NONE: ReadonlySet<string> = new Set()
 
-export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, waiting = NONE, onConnectProfile, onConnectAll, onAllProfiles }: ChromeLinkViewProps) {
+export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, waiting = NONE, linking = NONE, onConnectProfile, onConnectAll, onAllProfiles }: ChromeLinkViewProps) {
   const t = useT()
   const product = PRODUCT.displayName
   const appLinks = profiles !== undefined
@@ -106,7 +110,7 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
     <section className="mb-8" data-testid="chrome-link" aria-labelledby="chrome-link-title">
       <h2 id="chrome-link-title" className="mb-1 text-title-sm font-semibold">{t('settings.chrome.title')}</h2>
       <p className="mb-3 text-sm text-muted">{t('settings.chrome.intro')}</p>
-      {appLinks && data && <ThisComputer profiles={profiles} links={data.links} connecting={connecting} waiting={waiting} onConnect={(p) => onConnectProfile?.(p)} onConnectAll={(ps) => onConnectAll?.(ps)} />}
+      {appLinks && data && <ThisComputer profiles={profiles} links={data.links} connecting={connecting} waiting={waiting} linking={linking} onConnect={(p) => onConnectProfile?.(p)} onConnectAll={(ps) => onConnectAll?.(ps)} />}
       {!data ? (
         <Skeleton lines={2} />
       ) : data.links.length === 0 ? (
@@ -152,7 +156,7 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
 }
 
 /** The desktop app's list of this computer's browser profiles: Connect on each one not linked yet, Connect all. */
-function ThisComputer({ profiles, links, connecting, waiting, onConnect, onConnectAll }: { profiles: DesktopBrowserProfile[] | null; links: ChromeLink[]; connecting: string | null; waiting: ReadonlySet<string>; onConnect(p: DesktopBrowserProfile): void; onConnectAll(ps: DesktopBrowserProfile[]): void }) {
+function ThisComputer({ profiles, links, connecting, waiting, linking, onConnect, onConnectAll }: { profiles: DesktopBrowserProfile[] | null; links: ChromeLink[]; connecting: string | null; waiting: ReadonlySet<string>; linking: ReadonlySet<string>; onConnect(p: DesktopBrowserProfile): void; onConnectAll(ps: DesktopBrowserProfile[]): void }) {
   const t = useT()
   if (!profiles) return <div className="mb-4"><Skeleton lines={2} /></div>
   if (!profiles.length) return <p className="mb-4 text-sm text-muted" data-testid="chrome-profiles-none">{t('settings.chrome.noProfiles')}</p>
@@ -191,8 +195,9 @@ function ThisComputer({ profiles, links, connecting, waiting, onConnect, onConne
                 <div className="truncate text-xs text-muted">{[name, p.email && !shown.includes(p.email) ? p.email : null].filter(Boolean).join(' · ')}</div>
                 {/* why it is not connected, and that it connects by itself once the extension is in */}
                 {!p.installed && <div className="text-xs text-muted" data-testid="chrome-profile-why">{waiting.has(profileKey(p)) ? t('settings.chrome.waitingExtension', { browser: name }) : t('settings.chrome.noExtension')}</div>}
+                {p.installed && linking.has(profileKey(p)) && <div className="text-xs text-muted" data-testid="chrome-profile-why">{t('settings.chrome.linkingHere', { browser: name })}</div>}
               </div>
-              <Button size="sm" variant="secondary" className="shrink-0" busy={connecting === profileKey(p)} disabled={!!connecting} onClick={() => onConnect(p)} aria-label={`${p.installed ? t('settings.chrome.connect') : t('settings.chrome.install', { browser: name })} ${shown} (${name})`} data-testid="chrome-profile-connect">
+              <Button size="sm" variant="secondary" className="shrink-0" busy={connecting === profileKey(p) || (p.installed && linking.has(profileKey(p)))} disabled={!!connecting} onClick={() => onConnect(p)} aria-label={`${p.installed ? t('settings.chrome.connect') : t('settings.chrome.install', { browser: name })} ${shown} (${name})`} data-testid="chrome-profile-connect">
                 {p.installed ? t('settings.chrome.connect') : t('settings.chrome.install', { browser: name })}
               </Button>
             </li>
@@ -391,6 +396,9 @@ export function ChromeLinkSettings() {
   /** profiles whose store page this page opened: connected by themselves as soon as the extension is in */
   const [waiting, setWaiting] = useState<ReadonlySet<string>>(() => new Set())
   const busyConnect = useRef(false)
+  /** opened to link just now: "<browser>/<dir>" → when (dropped once linked or after LINKING_MS) */
+  const [linking, setLinking] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const opened = (k: string) => setLinking((m) => new Map(m).set(k, Date.now()))
   const read = useCallback(async () => {
     // this computer's profiles (new ones show up by themselves): read with the links
     if (cp) void cp.list().then((ps) => { if (live.current) setProfiles(ps) }, () => { if (live.current) setProfiles([]) })
@@ -428,6 +436,15 @@ export function ChromeLinkSettings() {
   // while a store page is open: this computer's profiles every few seconds (no time limit: the person may come back
   // later; focus reads too), and each one whose extension arrived connects by itself (docs/decisions/
   // 20261204-chrome-profile-auto-on.md)
+  // a profile opened to link: the list read every few seconds until its link shows (or 30 s pass)
+  useEffect(() => {
+    if (!linking.size) return
+    const timer = window.setInterval(() => {
+      setLinking((m) => new Map([...m].filter(([, at]) => Date.now() - at < LINKING_MS)))
+      if (document.visibilityState === 'visible') void read()
+    }, WAIT_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [linking, read])
   useEffect(() => {
     if (!cp || !waiting.size) return
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void cp.list().then((ps) => { if (live.current) setProfiles(ps) }, () => {}) }, WAIT_POLL_MS)
@@ -441,7 +458,7 @@ export function ChromeLinkSettings() {
     busyConnect.current = true
     setWaiting((w) => { const n = new Set(w); n.delete(profileKey(arrived)); return n })
     setConnecting(profileKey(arrived))
-    void cp.connect({ browser: arrived.browser, dir: arrived.dir }).catch(() => 'failed' as const).finally(() => {
+    void cp.connect({ browser: arrived.browser, dir: arrived.dir }).then((r) => { if (r === 'pair') opened(profileKey(arrived)) }, () => {}).finally(() => {
       busyConnect.current = false
       setConnecting(null)
       window.setTimeout(() => void read(), 3000)
@@ -491,6 +508,7 @@ export function ChromeLinkSettings() {
     setConnecting(profileKey(p))
     try {
       const r = await cp!.connect({ browser: p.browser, dir: p.dir })
+      if (r === 'pair') opened(profileKey(p))
       if (r === 'failed') toast({ level: 'error', text: t('settings.chrome.openFailed') })
       else if (r === 'unavailable') toast({ level: 'error', text: t('settings.chrome.appCannotLink', { product: PRODUCT.displayName }), ms: 12_000 })
       else if (r === 'store') {
@@ -512,6 +530,7 @@ export function ChromeLinkSettings() {
       for (const p of ps) {
         const r = await cp!.connect({ browser: p.browser, dir: p.dir }).catch(() => 'failed' as const)
         if (r === 'store') stores.push(profileKey(p))
+        if (r === 'pair') opened(profileKey(p))
         await new Promise((r) => window.setTimeout(r, 1200))
       }
       if (stores.length) {
@@ -524,5 +543,5 @@ export function ChromeLinkSettings() {
     }
   }
   return <ChromeLinkView data={data} inApp={isDesktop()} host={window.location.host} busy={busy} now={now} onDisconnect={(l) => void onDisconnect(l)} onPatch={onPatch} onAllProfiles={(on) => void onAllProfiles(on)}
-    {...(cp ? { profiles, connecting, waiting, onConnectProfile: (p: DesktopBrowserProfile) => void onConnectProfile(p), onConnectAll: (ps: DesktopBrowserProfile[]) => void onConnectAll(ps) } : {})} />
+    {...(cp ? { profiles, connecting, waiting, linking: new Set(linking.keys()), onConnectProfile: (p: DesktopBrowserProfile) => void onConnectProfile(p), onConnectAll: (ps: DesktopBrowserProfile[]) => void onConnectAll(ps) } : {})} />
 }

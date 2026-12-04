@@ -41,6 +41,8 @@ export const LocalProfile = z.object({
   email: z.string().max(254).optional(),
   /** the browser's own name for it, when the person named the profile in the extension (`name` is then theirs) */
   chromeName: z.string().max(200).optional(),
+  /** its person turned standalone off there: the program only says so (no call reaches that profile) */
+  off: z.boolean().optional(),
 })
 export type LocalProfile = z.infer<typeof LocalProfile>
 
@@ -93,8 +95,11 @@ export const LocalExtFrame = z.discriminatedUnion('type', [
   /** the person renamed this profile in the extension (empty: the browser's own name again) */
   z.object({ type: z.literal('local.label'), label: z.string().max(60) }),
   /** "Allow all sites in all my profiles" in this profile: the program tells the others, whose ask window then offers
-   * "all sites here too" first (each profile still decides with its own person's click) */
+   * "all sites here too" (each profile still decides with its own person's click) */
   z.object({ type: z.literal('local.allProfiles'), on: z.boolean() }),
+  /** how many profiles this computer has, and how many are connected now (the popup offers Connect all only when one
+   * is left) */
+  z.object({ type: z.literal('local.profiles') }),
 ])
 export type LocalExtFrame = z.infer<typeof LocalExtFrame>
 
@@ -118,7 +123,10 @@ export const LocalHostFrame = z.discriminatedUnion('type', [
     /** the person skipped this profile in "Connect all": a profile that turned itself on goes off again */
     skipped: z.boolean().optional(),
     /** another profile of this person allows all sites in all their profiles (a hint for the ask window only) */
-    allProfiles: z.boolean().optional() }),
+    allProfiles: z.boolean().optional(),
+    /** this installation of the program (made at install, gone with Remove): a profile that kept its grants from an
+     * earlier installation drops them */
+    installId: z.string().regex(/^[0-9a-f]{32}$/).optional() }),
   /** the two sides cannot talk: which one is older */
   z.object({ type: z.literal('local.mismatch'), protocol: z.number().int(), minProtocol: z.number().int(), version: z.string().max(40) }),
   z.object({ type: z.literal('local.clients'), clients: z.array(LocalClient).max(64) }),
@@ -133,6 +141,9 @@ export const LocalHostFrame = z.discriminatedUnion('type', [
   z.object({ type: z.literal('local.allProfiles'), on: z.boolean() }),
   /** this profile's name changed (the person renamed it): the profile as the program names it now */
   z.object({ type: z.literal('local.profile'), profile: LocalProfile }),
+  /** the answer to local.profiles: browser profiles on this computer (with or without the extension) and the
+   * connected ones */
+  z.object({ type: z.literal('local.profiles'), total: z.number().int().min(0), live: z.number().int().min(0) }),
 ])
 export type LocalHostFrame = z.infer<typeof LocalHostFrame>
 

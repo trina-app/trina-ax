@@ -2312,6 +2312,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.chrome.install": "{browser} に拡張機能を追加",
   "settings.chrome.noExtension": "拡張機能がまだないため、接続されていません",
   "settings.chrome.waitingExtension": "{browser} に追加すると自動で接続されます",
+  "settings.chrome.linkingHere": "{browser} で接続しています。開いたウィンドウで完了します",
   "settings.chrome.storesOpened": "拡張機能のない {n, plural, one {# 個のプロファイル} other {# 個のプロファイル}}でストアのページを開きました。そこで「追加」を押すと、それぞれ自動で接続されます。",
   "settings.chrome.connect": "接続",
   "settings.chrome.connected": "接続済み",

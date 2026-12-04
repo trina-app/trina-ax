@@ -167,6 +167,48 @@ describe('a profile added later, the extension\'s side', () => {
     expect(s.allSites).toBe(false)
   })
 
+  test('a new installation of the program (Remove, then install again): grants of the earlier one go, the name stays', async () => {
+    const p = ports.at(-1)!
+    ready(p, { installId: 'a'.repeat(32) })
+    await tick(20)
+    await local.setAllProfiles(true)
+    expect(settings()).toMatchObject({ allSites: true, allProfiles: true, installId: 'a'.repeat(32) })
+    // the same installation (an update over it): kept
+    ready(p, { installId: 'a'.repeat(32) })
+    await tick(20)
+    expect(settings()!.allSites).toBe(true)
+    ready(p, { installId: 'b'.repeat(32) })
+    await tick(20)
+    expect(settings()).toMatchObject({ on: true, allSites: false, sites: [], installId: 'b'.repeat(32) })
+    expect(settings()!.allProfiles).toBeUndefined()
+  })
+
+  test('Remove from this computer: this profile starts fresh (nothing kept, turns itself on after an install)', async () => {
+    ports.at(-1)!.emit({ type: 'local.removed', ok: true })
+    await tick(30)
+    expect(settings()).toBeUndefined()
+    // back on for the tests after it
+    helper = 'present'
+    await local.autoLocal()
+    ready(ports.at(-1)!)
+    await tick(20)
+  })
+
+  test('a turned-off profile asked for by an AI app: the program hears "off" for a while; nothing turns on', async () => {
+    await local.turnOffLocal()
+    const n = ports.length
+    await local.noticeOff()
+    expect(ports.length).toBe(n + 1)
+    expect(ports.at(-1)!.sent[0]).toMatchObject({ type: 'local.hello', off: true })
+    expect(settings()!.on).toBe(false)
+    // Turn on ends it
+    const out = local.enableLocal()
+    for (let i = 0; i < 50 && ports.length === n + 1; i++) await tick()
+    expect(ports[n]!.closed).toBe(true)
+    ready(ports.at(-1)!)
+    await out
+  })
+
   test('Stop using: off and stored; the name stays; the alarm never turns it on again', async () => {
     await local.renameLocal('Work')
     await local.turnOffLocal()
@@ -243,6 +285,40 @@ describe('the program: skip list, hint, names', () => {
     await Bun.sleep(50)
     expect(allProfilesOn(p)).toBe(false)
     ext.stdin.end()
+  })
+
+  test('the AI hears a turned-off profile is off (no call goes there) and why, never "connected"', async () => {
+    const { LocalMcp } = await import('../../chrome-extension/local/src/mcp')
+    const { OFF_TEXT } = await import('../../chrome-extension/local/src/host')
+    const p = pathsFor(home)
+    writeSkip(p, [])
+    const ext = { stdin: new PassThrough(), stdout: new PassThrough() }
+    const got: Record<string, any>[] = []
+    const reader = new FrameReader((m) => got.push(m as Record<string, any>), () => {})
+    ext.stdout.on('data', (c: Buffer) => reader.push(c))
+    runHost({ paths: p, origin: `chrome-extension://${DEV}/`, stdin: ext.stdin, stdout: ext.stdout, exit: () => {} })
+    ext.stdin.write(frame({ type: 'local.hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: 1, version: '0.12.4', mark: 'K'.repeat(43), off: true }))
+    for (let i = 0; i < 100 && !got.some((m) => m.type === 'local.ready' && m.profile); i++) await Bun.sleep(20)
+    expect(got.find((m) => m.type === 'local.ready' && m.profile)!.profile.off).toBe(true)
+    const mcp = new LocalMcp({ paths: p, env: { platform: 'darwin', home, env: { MYCEL_CHROME_DATA_DIRS: `chrome=${ud}` }, overrides: true }, ids: [DEV], callMs: 5000 })
+    await mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'claude-code' } } })
+    const list = ((await mcp.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_browser_profiles', arguments: {} } })) as any).result.content[0].text
+    expect(list).toContain('turned off by the user')
+    expect(list).not.toContain('· connected')
+    const nav = ((await mcp.handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'navigate', arguments: { url: 'https://example.com', profile: 'kim@acme.example' } } })) as any).result
+    expect(nav.isError).toBe(true)
+    expect(nav.content[0].text).toContain(OFF_TEXT)
+    expect(got.some((m) => m.type === 'browser.call')).toBe(false)
+    mcp.close()
+    ext.stdin.end()
+  }, 30_000)
+
+  test('a profile turned off by its person: Connect all says so at once, never waits', async () => {
+    const { ConnectAll, TURNED_OFF } = await import('../../chrome-extension/local/src/connect-all')
+    const env = { platform: 'darwin' as const, home, env: { MYCEL_CHROME_DATA_DIRS: `chrome=${ud}` }, overrides: true }
+    const job = new ConnectAll({ env, ids: [DEV], live: async () => new Map([['chrome/Default', { key: 'chrome/Default', browser: 'chrome' as const, dir: 'Default', name: 'Work', off: true }]]), open: async () => true, sleep: async () => {} }, { stores: false, skip: ['chrome/Profile 1'] })
+    const rows = await job.run()
+    expect(rows.find((r) => r.key === 'chrome/Default')).toMatchObject({ state: 'failed', reason: TURNED_OFF })
   })
 
   test('the AI matches a person\'s words against the name, the browser\'s name and the account', () => {

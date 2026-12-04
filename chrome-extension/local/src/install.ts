@@ -14,7 +14,7 @@ import { execSafe, spawnSafe, spawnSyncSafe, windowsRoot, type ChildApi } from '
 import { browserDataDirs, listProfiles, nativeHostDirs, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
 import { checklistText, ConnectAll } from './connect-all'
 import { liveProfiles } from './peers'
-import { privateDir, sysOf, type Paths, type Sys } from './paths'
+import { installId, privateDir, sysOf, type Paths, type Sys } from './paths'
 
 export interface InstallDeps {
   paths: Paths
@@ -520,6 +520,8 @@ export async function installDetailed(d: InstallDeps, o: InstallOptions): Promis
     return { ok: true, noBrowser: false, noExtension: false, apps: [] }
   }
   privateDir(d.paths.base)
+  // this installation's id (kept over an update; a new one after Remove): profiles drop grants of an earlier one
+  installId(d.paths)
   if (!d.paths.packaged) {
     privateDir(d.paths.bin)
     if (d.self) placeProgram(d.self, program, sys)

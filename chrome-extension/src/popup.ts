@@ -44,7 +44,6 @@ let teamOpen = false
 let localOpen = false
 /** Stop using was pressed: only here, or remove from this computer too */
 let stopAsking = false
-let offered = false
 /** the quiet look for the program on this computer is still going (the first screen says "Checking…", never the
  * installer it may not need) */
 let probing = true
@@ -228,6 +227,8 @@ function localBlock(s: PopupStatus): Node[] {
   const l = s.local
   const out: Node[] = []
   out.push(...localNameRow(l))
+  // Stop using: only its question (no restart line, no lists above it)
+  if (stopAsking) return [...out, ...stopBlock(s)]
   if (l.state !== 'ready') out.push(el('div', { cls: 'status' }, el('span', { cls: 'dot' }), el('span', { textContent: t('localOffline') })))
   for (const c of l.clients) {
     out.push(el('div', { cls: 'run' },
@@ -244,31 +245,37 @@ function localBlock(s: PopupStatus): Node[] {
     else if (l.readyAt && Date.now() - l.readyAt > JOIN_MS) out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
     else out.push(el('p', { cls: 'note', textContent: t('localJoining') }))
   }
-  if (stopAsking) return [...out, ...stopBlock(s)]
   if (!s.linked) out.push(...runRows(s))
-  // a link, not a big button: it adds the extension in the other profiles (most turn themselves on already)
-  const all = el('button', { cls: 'link', textContent: t('localConnectAll'), onclick: () => void chrome.tabs.create({ url: chrome.runtime.getURL('profiles.html#start') }) })
-  all.dataset.testid = 'local-connect-all'
-  out.push(all)
-  // the sites the AI may use here without asking, each with ×; "all sites"; copy them to my other profiles
-  out.push(el('p', { cls: 'label', textContent: t('localSitesTitle') }))
-  if (!l.sites.length && !l.allSites) out.push(el('p', { cls: 'note', textContent: t('localNoSites') }))
-  for (const site of l.sites) {
-    out.push(el('div', { cls: 'site' }, el('span', { textContent: site }),
-      el('button', { cls: 'x', textContent: '×', ariaLabel: t('localRemoveSite', [site]), title: t('localRemoveSite', [site]), onclick: async () => render(await ask({ type: 'localRemoveSite', host: site })) })))
+  // Connect all only while a profile of this computer is not connected (it adds the extension there; the others turn
+  // themselves on): never a page with nothing to do
+  if (l.profiles && l.profiles.total > l.profiles.live) {
+    const all = el('button', { cls: 'link', textContent: t('localConnectAll'), onclick: () => void chrome.tabs.create({ url: chrome.runtime.getURL('profiles.html#start') }) })
+    all.dataset.testid = 'local-connect-all'
+    out.push(all)
   }
-  const box = el('input', { type: 'checkbox', checked: l.allSites, onchange: async () => render(await ask({ type: 'localAllSites', on: box.checked })) })
-  box.id = 'all-sites'
-  // (all my profiles on: this profile's box says nothing more)
-  if (!(l.allProfiles && l.allSites)) out.push(el('label', { cls: 'check', htmlFor: 'all-sites' }, box, el('span', { textContent: t('localAllSites') })))
-  // the same in every profile of this person (team mode's "Don't ask for sites in any profile"): each other profile's
-  // first question then offers "all sites here too" first
-  const every = el('input', { type: 'checkbox', checked: l.allProfiles && l.allSites, onchange: async () => render(await ask({ type: 'localAllProfiles', on: every.checked })) })
-  every.id = 'all-profiles'
-  out.push(el('label', { cls: 'check', htmlFor: 'all-profiles' }, every, el('span', { textContent: t('localAllProfiles') })), el('p', { cls: 'note', textContent: t('localBankNote') }))
-  if (l.sites.length) {
-    out.push(offered ? el('p', { cls: 'note', textContent: t('localOffered') })
-      : el('button', { cls: 'link', textContent: t('localOffer'), onclick: async () => { offered = true; render(await ask({ type: 'localOffer' })) } }))
+  // the sites: one choice (ask for each new site, all sites here, all sites in all my profiles), then the ones allowed
+  out.push(el('p', { cls: 'label', textContent: t('localSitesTitle') }))
+  const mode = l.allSites ? (l.allProfiles ? 'every' : 'all') : 'ask'
+  const pick = async (m: 'ask' | 'all' | 'every') => {
+    if (m === mode) return
+    if (m === 'every') return render(await ask({ type: 'localAllProfiles', on: true }))
+    if (mode === 'every') await ask({ type: 'localAllProfiles', on: false })
+    render(await ask({ type: 'localAllSites', on: m === 'all' }))
+  }
+  for (const [m, key] of [['ask', 'localModeAsk'], ['all', 'localAllSites'], ['every', 'localAllProfiles']] as const) {
+    const r = el('input', { type: 'radio', name: 'site-mode', checked: mode === m, onchange: () => void pick(m) })
+    r.id = `site-mode-${m}`
+    out.push(el('label', { cls: 'check', htmlFor: r.id }, r, el('span', { textContent: t(key) })))
+  }
+  out.push(el('p', { cls: 'note', textContent: t('localBankNote') }))
+  // another profile chose "all my profiles": said here, so this profile's "ask" is not a surprise
+  if (l.othersAllSites && mode !== 'every') out.push(el('p', { cls: 'note', textContent: t('localOthersAll') }))
+  if (mode !== 'all' && mode !== 'every') {
+    if (!l.sites.length) out.push(el('p', { cls: 'note', textContent: t('localNoSites') }))
+    for (const site of l.sites) {
+      out.push(el('div', { cls: 'site' }, el('span', { textContent: site }),
+        el('button', { cls: 'x', textContent: '×', ariaLabel: t('localRemoveSite', [site]), title: t('localRemoveSite', [site]), onclick: async () => render(await ask({ type: 'localRemoveSite', host: site })) })))
+    }
   }
   out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: () => { stopAsking = true; render(s) } }))
   if (l.helperVersion) out.push(el('p', { cls: 'note small', textContent: t('localHelperVersion', [l.helperVersion]) }))
@@ -280,10 +287,13 @@ function localBlock(s: PopupStatus): Node[] {
 function stopBlock(s: PopupStatus): Node[] {
   const l = s.local
   const remove = helperCanSetUp(l.helperVersion)
-  return [el('p', { textContent: t('localStopAsk') }),
-    el('button', { textContent: t('localStopHere'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localOff' })) } }),
-    ...(remove ? [el('button', { cls: 'stop', textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } }), el('p', { cls: 'note', textContent: t('localRemoveNote') })] : []),
-    el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { stopAsking = false; render(s) } })]
+  const name = l.profile ? profileText(l.profile) : 'Chrome'
+  const stop = el('button', { cls: 'primary', textContent: t('localStopHere'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localOff' })) } })
+  stop.dataset.testid = 'local-stop-here'
+  return [el('p', { textContent: t('localStopAsk', [name]) }), stop,
+    el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { stopAsking = false; render(s) } }),
+    // the bigger step, quieter: a red link with what it does
+    ...(remove ? [el('hr'), el('button', { cls: 'link danger', textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } }), el('p', { cls: 'note', textContent: t('localRemoveNote') })] : [])]
 }
 
 /** "This profile: Work (ann@acme.com)" with Rename: the name the person's AI apps know this profile by */
@@ -297,13 +307,14 @@ function localNameRow(l: LocalStatus): Node[] {
     const form = el('form', {
       cls: 'rename',
       onsubmit: async (e: Event) => { e.preventDefault(); const v = input.value; localRenaming = null; render(await ask({ type: 'localRename', label: v })) },
-    }, input, el('button', { type: 'submit', textContent: t('save') }))
-    queueMicrotask(() => input.focus())
-    return [form, el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { localRenaming = null; void refresh() } })]
+    }, input, el('button', { type: 'submit', textContent: t('save') }), el('button', { type: 'button', cls: 'link', textContent: t('cancel'), onclick: () => { localRenaming = null; void refresh() } }))
+    // the name as it is, selected: typing replaces it
+    queueMicrotask(() => { input.focus(); input.select() })
+    return [form]
   }
   if (!l.profile) return []
   const row = el('p', { cls: 'note' }, t('localProfile', [profileText(l.profile)]) + ' ')
-  const b = el('button', { cls: 'link', textContent: t('rename'), onclick: () => { localRenaming = l.label || ''; void refresh() } })
+  const b = el('button', { cls: 'link', textContent: t('rename'), onclick: () => { localRenaming = l.label || l.profile?.name || ''; void refresh() } })
   b.dataset.testid = 'local-rename'
   row.append(b)
   return [row]
@@ -444,6 +455,8 @@ async function start() {
   })
   // is the program on this computer (a profile never set turns itself on): the first screen waits for it a moment
   const probe = ask({ type: 'localProbe' }).catch(() => null).finally(() => { probing = false })
+  // how many profiles are left to connect (Connect all shows only then)
+  void probe.then(() => ask({ type: 'localProfiles' }).catch(() => null))
   await Promise.race([Promise.all([teamReady, probe]), new Promise((r) => setTimeout(r, 1800))])
   await refresh()
   // the state changes while the popup is open (online, working, pairing finished)

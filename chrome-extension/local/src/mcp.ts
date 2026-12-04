@@ -12,7 +12,7 @@ import { checklistText, ConnectAll, opener, profileKey } from './connect-all'
 import { connectPeer, endpoints, liveProfiles, type Peer } from './peers'
 import { randomHex, type Paths } from './paths'
 import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
-import { VERSION } from './host'
+import { OFF_TEXT, VERSION } from './host'
 
 type Json = Record<string, unknown>
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
@@ -203,26 +203,36 @@ export class LocalMcp {
     this.watcher.unref?.()
   }
 
+  /** the profiles behind these helpers, by name: one not named yet (the helper is still finding which profile it is, a
+   * few seconds) is left out rather than shown as a file path */
   private profilesOf(peers: Map<string, Peer>): LocalProfile[] {
-    return [...peers.values()].map((p) => p.hello.profile ?? { key: p.path, browser: 'chrome', dir: '', name: 'Chrome profile' })
+    return [...peers.values()].map((p) => p.hello.profile).filter((p): p is LocalProfile => !!p)
+  }
+  /** the helpers a call may go to: named, and not turned off by their person */
+  private usable(peers: Map<string, Peer>): Map<string, Peer> {
+    return new Map([...peers.entries()].filter(([, p]) => p.hello.profile && !p.hello.profile.off))
   }
 
   /** The profile a call goes to: the one named, else this session's last, else the only one. No profile at all: wait a
    * little (an extension restarting), then open Chrome when it is not running. */
   async pick(want: string): Promise<{ peer: Peer } | { error: string }> {
-    let peers = await this.refresh()
-    if (!peers.size) {
+    const all = await this.refresh()
+    let peers = this.usable(all)
+    // none yet, or one still being named: a little while
+    if (!peers.size || [...all.values()].some((p) => !p.hello.profile)) {
       const end = this.now() + 10_000
-      while (!peers.size && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = await this.refresh() }
+      while ((!peers.size || [...all.values()].some((p) => !p.hello.profile)) && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = this.usable(await this.refresh()) }
     }
-    if (!peers.size) {
+    if (!peers.size && !all.size) {
       const opened = await this.openChromeIfClosed()
       if (opened) {
         const end = this.now() + (this.d.chromeWaitMs ?? 20_000)
-        while (!peers.size && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = await this.refresh() }
+        while (!peers.size && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = this.usable(await this.refresh()) }
       }
     }
-    if (!peers.size) return { error: this.noProfileText() }
+    const offList = this.profilesOf(all).filter((p) => p.off)
+    if (want) { const o = matchProfile(offList, want); if (o) return { error: `${described(o)}: ${OFF_TEXT}` } }
+    if (!peers.size) return { error: offList.length ? `${offList.map(described).join(', ')}: ${OFF_TEXT}` : this.noProfileText() }
     const list = this.profilesOf(peers)
     const byKey = (k: string) => [...peers.entries()].find(([key]) => key === k)?.[1]
     if (want) {
@@ -262,14 +272,14 @@ export class LocalMcp {
     const peers = await this.refresh()
     const live = new Map(this.profilesOf(peers).map((p) => [p.key, p]))
     const lines: string[] = []
-    for (const p of live.values()) lines.push(`- ${described(p)} · ${p.browser} · id ${p.key} · connected`)
+    for (const p of live.values()) lines.push(`- ${described(p)} · ${p.browser} · id ${p.key} · ${p.off ? 'turned off by the user (ask them to click the Trina AX extension icon in that profile and press "Turn on in this profile")' : 'connected'}`)
     for (const p of listProfiles(this.d.env, this.d.ids)) {
       const key = profileKey(p.browser, p.dir)
       if (live.has(key)) continue
-      lines.push(`- ${described({ name: p.name || p.email || p.dir, email: p.email })} · ${p.browser} · id ${key} · not connected (${p.installed ? `extension installed: it connects by itself while this profile is open; call ${CONNECT_PROFILE} to open it` : `extension not installed: call ${CONNECT_PROFILE} to open its store page`})`)
+      lines.push(`- ${described({ name: p.name || p.email || p.dir, email: p.email })} · ${p.browser} · id ${key} · not connected (${p.installed ? `extension installed: it connects when this profile is open; call ${CONNECT_PROFILE} to open it` : `extension not installed: call ${CONNECT_PROFILE} to open its store page`})`)
     }
     if (!lines.length) return text(this.noProfileText())
-    return text(`The user's browser profiles on this computer:\n${lines.join('\n')}${[...live.keys()].length ? '' : `\nNone is connected: call ${CONNECT_ALL}.`}`)
+    return text(`The user's browser profiles on this computer:\n${lines.join('\n')}${[...live.values()].some((p) => !p.off) ? '' : `\nNone is connected: call ${CONNECT_ALL}.`}`)
   }
 
   private connectDeps() {
@@ -332,7 +342,7 @@ export class LocalMcp {
     const now = this.now()
     const range = historyRange({ when: args.when as never, from: args.from as string | undefined, to: args.to as string | undefined }, tz, now)
     if ('error' in range) return text(range.error, true)
-    const peers = await this.refresh()
+    const peers = this.usable(await this.refresh())
     if (!peers.size) return text(this.noProfileText(), true)
     let targets = [...peers.entries()]
     if (typeof args.profile === 'string' && args.profile) {

@@ -69,6 +69,9 @@ describe('Settings › AI browser › On this computer (desktop app links profil
     const html = renderToStaticMarkup(<ChromeLinkView data={{ links: [] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={missing} waiting={new Set(['chrome/Default'])} onConnectProfile={noop} onConnectAll={noop} />)
     expect(html).toContain(translate('en', 'settings.chrome.waitingExtension', { browser: 'Chrome' }))
     expect(html).toContain(translate('en', 'settings.chrome.noExtension'))
+    // a profile opened to link just now says so (it does not look as if nothing happened)
+    const opening = renderToStaticMarkup(<ChromeLinkView data={{ links: [] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[prof(), prof({ dir: 'Profile 1', name: 'Home', email: undefined })]} linking={new Set(['chrome/Default'])} onConnectProfile={noop} onConnectAll={noop} />)
+    expect(opening).toContain(translate('en', 'settings.chrome.linkingHere', { browser: 'Chrome' }))
   })
   test('a profile already linked (same account, else the same name) is only in the connected list; one left: no Connect all', () => {
     const html = withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example', browser: 'Chrome on Mac' })] }, [prof(), prof({ dir: 'Profile 2', name: 'Home', email: 'mina@home.example' })])

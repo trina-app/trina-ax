@@ -56,6 +56,8 @@ export interface LocalStatus {
   othersAllSites: boolean
   /** its person turned standalone off in this profile (stored off): only their click turns it on again */
   turnedOff: boolean
+  /** this computer's browser profiles and how many are connected (null: not asked yet) */
+  profiles: { total: number; live: number } | null
 }
 
 const st = {
@@ -74,6 +76,7 @@ const st = {
   skipped: false,
   readyAt: 0,
   othersAllSites: false,
+  profiles: null as { total: number; live: number } | null,
 }
 /** after Download, how long the worker keeps looking for the helper (the guide page asks every 2 s while it is open) */
 export const SETUP_WATCH_MS = 30 * 60_000
@@ -184,7 +187,13 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
         st.appsSetUp = f.appsSetUp ?? true
         if (f.apps && !st.apps) st.apps = f.apps
         backoff = 1000
-        void loadSettings().then((s) => {
+        void loadSettings().then(async (s) => {
+          // a new installation of the program (removed, then installed again): what this profile allowed under the
+          // earlier one goes (a Remove means no permission is left behind); the name stays
+          if (f.installId && s.installId && s.installId !== f.installId) {
+            s = { ...EMPTY, on: s.on, skip: s.skip, ...(s.label ? { label: s.label } : {}), ...(s.auto ? { auto: true } : {}), installId: f.installId }
+            await saveSettings(s)
+          } else if (f.installId && !s.installId) { s = { ...s, installId: f.installId }; await saveSettings(s) }
           // skipped in "Connect all" (by this person, in any profile): a profile that turned itself on goes off again
           if (f.skipped && s.auto) { st.skipped = true; return void turnOffLocal(true) }
           st.skipped = false
@@ -212,7 +221,11 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
         return
       case 'local.removed':
         st.removed = f.ok
-        void turnOffLocal()
+        // removed from this computer: this profile starts fresh (no grant kept; after an install it turns itself on)
+        void turnOffLocal().then(() => chrome.storage.local.remove(LOCAL_SETTINGS_KEY)).catch(() => {})
+        return
+      case 'local.profiles':
+        st.profiles = { total: f.total, live: f.live }
         return
       case 'local.allProfiles':
         st.othersAllSites = f.on
@@ -460,8 +473,36 @@ export async function autoLocal(): Promise<void> {
   await startLocal(true)
 }
 
+/** A profile its person turned off, asked for by an AI app (pair.html#local): the program is told so for a minute,
+ * so the app hears "turned off by the user" at once instead of waiting; no call reaches this profile (the program
+ * refuses them) and nothing here turns on */
+let offPort: chrome.runtime.Port | null = null
+let offTimer: ReturnType<typeof setTimeout> | undefined
+export async function noticeOff(): Promise<void> {
+  if (port || offPort) return
+  const s = await loadSettings()
+  if (s.on) return
+  const mark = await writeMark()
+  let p: chrome.runtime.Port
+  try { p = chrome.runtime.connectNative(CHROME_LOCAL_HOST) } catch { return }
+  offPort = p
+  p.onDisconnect.addListener(() => { void chrome.runtime.lastError; if (offPort === p) offPort = null })
+  try { p.postMessage({ type: 'local.hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL, version: chrome.runtime.getManifest().version, off: true, ...(mark ? { mark } : {}), ...(s.label ? { label: s.label } : {}) }) } catch { /* gone */ }
+  clearTimeout(offTimer)
+  offTimer = setTimeout(endOffNotice, 60_000)
+}
+function endOffNotice() {
+  clearTimeout(offTimer)
+  const p = offPort
+  offPort = null
+  try { p?.disconnect() } catch { /* gone */ }
+}
+/** how many profiles this computer has and how many are connected (the popup's Connect all shows only when one is left) */
+export function askProfiles(): void { post({ type: 'local.profiles' }) }
+
 /** "Turn on in this profile" (the program is on this computer already): on, by this person (a skip is lifted) */
 export async function enableLocal(): Promise<LocalStatus> {
+  endOffNotice()
   const s = await loadSettings()
   await saveSettings({ ...s, on: true, auto: false })
   st.skipped = false
@@ -500,6 +541,7 @@ export async function localStatus(): Promise<LocalStatus> {
     allProfiles: s.allProfiles === true,
     othersAllSites: st.othersAllSites,
     turnedOff: !s.on && !(await neverSet()),
+    profiles: st.profiles,
     state: s.on || port ? st.state : st.state === 'missing' || st.state === 'blocked' || st.state === 'mismatch' ? st.state : 'off',
     ...(st.older ? { older: st.older } : {}),
     profile: st.profile,

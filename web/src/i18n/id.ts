@@ -2340,6 +2340,7 @@ export const id: Record<MessageKey, string> = {
   "settings.chrome.install": "Tambahkan ke {browser}",
   "settings.chrome.noExtension": "Belum ada ekstensi, jadi belum terhubung",
   "settings.chrome.waitingExtension": "Terhubung sendiri setelah Anda menambahkannya di {browser}",
+  "settings.chrome.linkingHere": "Menghubungkan di {browser}: selesai di jendela yang terbuka",
   "settings.chrome.storesOpened": "Halaman toko dibuka di {n} profil tanpa ekstensi. Tekan “Tambahkan” di sana: masing-masing terhubung sendiri.",
   "settings.chrome.connect": "Hubungkan",
   "settings.chrome.connected": "Terhubung",

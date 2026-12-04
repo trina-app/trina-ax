@@ -2309,6 +2309,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.chrome.install": "添加到 {browser}",
   "settings.chrome.noExtension": "还没有扩展程序，所以尚未连接",
   "settings.chrome.waitingExtension": "在 {browser} 中添加后会自动连接",
+  "settings.chrome.linkingHere": "正在 {browser} 中连接，会在打开的窗口中完成",
   "settings.chrome.storesOpened": "已在 {n, plural, one {# 个没有} other {# 个没有}}扩展程序的个人资料中打开商店页面。在那里点“添加”，每个都会自动连接。",
   "settings.chrome.connect": "连接",
   "settings.chrome.connected": "已连接",

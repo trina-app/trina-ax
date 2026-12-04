@@ -2340,6 +2340,7 @@ export const ko = {
   "settings.chrome.install": "{browser}에 확장 추가하기",
   "settings.chrome.noExtension": "확장이 없어서 아직 연결 못 했어요",
   "settings.chrome.waitingExtension": "{browser}에 추가하면 바로 연결돼요",
+  "settings.chrome.linkingHere": "{browser}에서 연결하는 중이에요. 열린 창에서 끝나요",
   "settings.chrome.storesOpened": "확장이 없는 프로필 {n}개에 스토어 페이지를 열었어요. 거기서 '추가'를 누르면 하나씩 바로 연결돼요.",
   "settings.chrome.connect": "연결",
   "settings.chrome.connected": "연결됨",

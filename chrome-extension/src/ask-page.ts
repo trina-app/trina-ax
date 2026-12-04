@@ -63,16 +63,15 @@ async function start() {
   const parts: Node[] = [el('h1', document.title), el('p', body)]
   // which profile, on every kind of card (a site's body names it already)
   if (v.profile && v.kind !== 'site') parts.push(el('p', t('askProfile', [v.profile]), 'note'))
-  if (v.all && v.allFirst) {
-    // the person allows all sites in their other profiles: the same here is the first choice
-    // (the hint can come from any program of this user: nothing is pushed, the person reads and picks)
-    actions.append(no, button(t('askOnce'), 'once', id), button(t('askAllToo'), 'all', id))
-    parts.push(actions)
-  } else {
-    // a program on this computer: nothing is pushed (the person may not know what runs there)
-    actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id, v.kind === 'loopback' ? undefined : 'primary'))
-    parts.push(actions)
-    if (v.all) parts.push(button(t('askAll'), 'all', id, 'link'))
+  // the same three buttons on every site card; a program on this computer gets no pushed button (the person may not know
+  // what runs there)
+  actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id, v.kind === 'loopback' ? undefined : 'primary'))
+  parts.push(actions)
+  if (v.all) {
+    // all sites here: a quiet link with its reason (another profile allows all sites: said so; the hint can come from
+    // any program of this user, so it adds words, never weight) and the banking exception
+    if (v.allFirst) parts.push(el('p', t('askAllHint'), 'note'))
+    parts.push(button(v.allFirst ? t('askAllToo') : t('askAll'), 'all', id, 'link'), el('p', t('localBankNote'), 'note'))
   }
   app.replaceChildren(...parts)
   // not Allow: someone typing in the browser when the window appears must not press it by Enter

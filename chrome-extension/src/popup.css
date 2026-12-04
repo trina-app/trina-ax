@@ -47,3 +47,6 @@ label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px;
 label.check input { flex: none; margin-top: 3px; }
 .small { font-size: 11px; }
 .rows { display: flex; flex-direction: column; gap: 8px; }
+button.link.danger { color: var(--stop); }
+form.rename { display: flex; gap: 8px; align-items: center; }
+form.rename input { flex: 1; min-width: 0; }

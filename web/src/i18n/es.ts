@@ -2312,6 +2312,7 @@ export const es: Record<MessageKey, string> = {
   "settings.chrome.install": "Añadir a {browser}",
   "settings.chrome.noExtension": "Aún sin la extensión, así que no está conectado",
   "settings.chrome.waitingExtension": "Se conecta solo cuando la añada en {browser}",
+  "settings.chrome.linkingHere": "Conectando en {browser}: termina en la ventana que se abrió",
   "settings.chrome.storesOpened": "Se abrió la página de la tienda en {n, plural, one {# perfil} other {# perfiles}} sin la extensión. Pulse “Añadir” allí: cada uno se conecta solo.",
   "settings.chrome.connect": "Conectar",
   "settings.chrome.connected": "Conectado",

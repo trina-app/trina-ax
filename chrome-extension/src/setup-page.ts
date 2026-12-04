@@ -95,7 +95,7 @@ function render(l: LocalStatus | null) {
         // at once, with the way out right there
         const again = el('button', { cls: 'primary', textContent: t('setupDownloadAgain'), onclick: () => void download() })
         again.dataset.testid = 'setup-download-again'
-        parts.push(stateBox('error', t(dlOffline ? 'setupDlOffline' : os === 'win' ? 'setupDlFailedWin' : 'setupDlFailed'), again))
+        parts.push(stateBox('error', t(dlOffline ? 'setupDlOffline' : 'setupDlFailed'), again))
         break
       }
       parts.push(stateBox('wait', dl === 'checking' ? t('setupDlChecking') : t('setupWaiting')))

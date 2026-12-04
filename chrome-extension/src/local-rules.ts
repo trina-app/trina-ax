@@ -25,6 +25,8 @@ export interface LocalSettings {
   label?: string
   /** "Allow all sites in all my profiles" was turned on here */
   allProfiles?: boolean
+  /** the installation of the program these settings were made under (local.ready installId) */
+  installId?: string
 }
 
 export const LOCAL_SETTINGS_KEY = 'standalone'
@@ -38,7 +40,7 @@ export function parseSettings(v: unknown): LocalSettings {
   const label = typeof o.label === 'string' ? o.label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) : ''
   return {
     on: o.on === true, sites: strings(o.sites), office: strings(o.office), loopback: strings(o.loopback, 200), allSites: o.allSites === true, skip: strings(o.skip, 200),
-    ...(o.history === true ? { history: true } : {}), ...(o.auto === true ? { auto: true } : {}), ...(label ? { label } : {}), ...(o.allProfiles === true ? { allProfiles: true } : {}),
+    ...(o.history === true ? { history: true } : {}), ...(o.auto === true ? { auto: true } : {}), ...(label ? { label } : {}), ...(o.allProfiles === true ? { allProfiles: true } : {}), ...(typeof o.installId === 'string' && /^[0-9a-f]{32}$/.test(o.installId) ? { installId: o.installId } : {}),
   }
 }
 
