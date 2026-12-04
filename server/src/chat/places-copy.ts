@@ -387,6 +387,7 @@ function sourceRefusal(exec: TurnExec, from: string, to: string): string | null 
   if (!src) return null
   if (src.kind === 'reserved') return `${src.why}.`
   const dest = parsePlace(to)
+  if (src.kind === 'sync') return PLACE_WORDS.syncRead
   if (src.kind === 'work') return dest?.kind === 'work' ? 'it is in the work folder already: copy it there with a box_shell command (cp).' : null
   if (dest?.kind === 'chatFiles') return 'it is a file of this chat already.'
   const f = chatFileFor(exec, src)

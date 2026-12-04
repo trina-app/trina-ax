@@ -1,5 +1,6 @@
 // A second factor (TOTP) at sign-in (CASA 3.3.1, docs/decisions/20261202-casa-admin-mfa-uploads.md, made opt-in by
-// docs/decisions/20261202-admin-mfa-opt-in.md, required with Google data by docs/decisions/20261203-admin-mfa-google.md).
+// docs/decisions/20261202-admin-mfa-opt-in.md, required with Google data by docs/decisions/20261203-admin-mfa-google.md,
+// narrowed to Google connected for the whole team by docs/decisions/20261204-admin-mfa-team-google-only.md).
 // Who must enter a code is one policy (mfaPolicy, mfaRequired), read by every place that decides "pending"
 // (auth/service.ts session.mfaPending and Me.session.mfa, which http/route.ts enforceAuth, realtime/hub.ts,
 // routes/downloads.ts, connectors/remote-mcp/oauth.ts and the Chrome side panel follow). Levels, weakest first:
@@ -7,13 +8,16 @@
 // - 'personal', the default: nobody is asked, except a person who set up an authenticator (their own choice);
 // - 'team': the owner turned on "Require two-step sign-in for owners and admins" (Admin › Sign-in methods, setting
 //   auth.adminMfa, the owner re-enters the password): every owner and admin is asked, and enrols at the next sign-in;
-// - 'google': the server holds Google data (googleDataConnected: a member's own Drive, a Drive shared with the team, a
-//   Gmail, Calendar, Docs or Sheets connection, personal or team, direct or through the service's Google app; "Sign in
-//   with Google" alone does not count): every owner and admin is asked, whatever the setting, in every sign-in that has
-//   not entered a code, also one made before Google was connected (it is held at its code step on its next request; no
-//   grace period, so no admin function of a server with Google data answers without the factor). One that entered a
-//   code stays verified. When the last Google connection goes, the team setting decides again;
-// - 'server': MYCEL_ADMIN_MFA=required in the server's environment forces it on (the CASA-assessed hosted servers),
+// - 'google': the team connected Google for the whole team (teamGoogleConnected: a Drive shared with the team, or a
+//   Gmail, Calendar, Docs or Sheets connection at team scope, with stored tokens whether it works now or not; a
+//   person's own Drive or Google app, "Sign in with Google" and generic team MCP connections do not count): every owner
+//   and admin is asked, whatever the setting, in every sign-in that has not entered a code, also one made before Google
+//   was connected (it is held at its code step on its next request; no grace period, so no admin function of a server
+//   whose team uses Google answers without the factor). One that entered a code stays verified. When the last team
+//   Google connection goes, the team setting decides again. A person's own Google tokens are dropped when an owner or
+//   admin resets their password, makes them a reset link or that link is used (integrations/account-cleanup.ts
+//   takePersonalGoogle), so an admin cannot reach them by signing in as the person;
+// - 'server': MYCEL_ADMIN_MFA=required in the server's environment forces it on (an operator may set it),
 //   whatever the setting says.
 // A person who set up an authenticator is always asked for it (except where the policy is 'off'). There is no way to
 // remove one's own authenticator (an owner's reset or the server CLI only), so 'google' needs no refusal of its own.
@@ -90,8 +94,8 @@ export function devNoMfa(cfg: AppContext['config'], env: Record<string, string |
 /** The team setting (admin/settings.ts): the owner requires two-step sign-in of every owner and admin. */
 export const ADMIN_MFA_SETTING = 'auth.adminMfa'
 
-/** MYCEL_ADMIN_MFA=required: the server requires it of every owner and admin whatever the team setting says (the
- * CASA-assessed hosted servers). Read from the environment so it can be flipped without a code change; spaces and
+/** MYCEL_ADMIN_MFA=required: the server requires it of every owner and admin whatever the team setting says (an
+ * operator may set it). Read from the environment so it can be flipped without a code change; spaces and
  * case do not matter. */
 const adminMfaEnv = (env: Record<string, string | undefined>): string => (env.MYCEL_ADMIN_MFA ?? '').trim().toLowerCase()
 export const adminMfaForced = (env: Record<string, string | undefined> = process.env): boolean => adminMfaEnv(env) === 'required'
@@ -106,7 +110,7 @@ export function adminMfaEnvWarning(env: Record<string, string | undefined> = pro
 /**
  * Who must enter a second factor here, weakest first: 'off' nobody (a demo server, a developer's own, unit-test
  * harnesses); 'personal' only people who set up an authenticator themselves (the default); 'team' the owner turned the
- * setting on; 'google' the server holds Google data; 'server' the server's environment forces it. 'team', 'google' and
+ * setting on; 'google' the team connected Google for the whole team; 'server' the server's environment forces it. 'team', 'google' and
  * 'server' ask every owner and admin.
  */
 export type MfaPolicy = 'off' | 'personal' | 'team' | 'google' | 'server'
@@ -114,33 +118,35 @@ export const mfaOff = (ctx: AppContext): boolean => !!ctx.config.demo || mfaOffF
 export function mfaPolicy(ctx: AppContext): MfaPolicy {
   if (mfaOff(ctx)) return 'off'
   if (adminMfaForced()) return 'server'
-  if (googleDataConnected(ctx.db)) return 'google'
+  if (teamGoogleConnected(ctx.db)) return 'google'
   return getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true ? 'team' : 'personal'
 }
 /** every owner and admin is asked at this level */
 export const asksAllAdmins = (p: MfaPolicy): boolean => p === 'team' || p === 'google' || p === 'server'
 
-/** The server holds Google data: any stored Google connection with its tokens (a member's own Drive, a Drive shared with
- * the team, a Google app connection, personal or team). "Sign in with Google" (login_identities) is not Google data.
- * Three EXISTS on small tables (drive_connections has one row per person; the google_app rows are under a partial
- * index), so it is cheap per request; it is read only for owners and admins. */
-export function googleDataConnected(db: Database): boolean {
-  return !!(db.query(`SELECT EXISTS (SELECT 1 FROM drive_connections)
-    OR EXISTS (SELECT 1 FROM drive_team_shares WHERE secret_enc IS NOT NULL)
-    OR EXISTS (SELECT 1 FROM integrations WHERE google_app IS NOT NULL AND secret_enc IS NOT NULL) AS on_`).get() as { on_: number }).on_
+/** The team connected Google for the whole team (docs/decisions/20261204-admin-mfa-team-google-only.md): a Drive shared
+ * with the team (drive_team_shares) or a Gmail, Calendar, Docs or Sheets connection at team scope (integrations,
+ * scope 'team', google_app set), with its tokens stored, whatever its status: a dead one could be signed in again with
+ * another Google account by an admin's password alone. A person's own Drive (drive_connections) or Google app
+ * (scope 'personal'), "Sign in with Google" (login_identities) and generic team MCP connections to Google do not count.
+ * Two EXISTS on tiny tables (the team google_app rows are under a partial index), so it is cheap per request; it is
+ * read only for owners and admins. */
+export function teamGoogleConnected(db: Database): boolean {
+  return !!(db.query(`SELECT EXISTS (SELECT 1 FROM drive_team_shares WHERE secret_enc IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM integrations WHERE scope = 'team' AND google_app IS NOT NULL AND secret_enc IS NOT NULL) AS on_`).get() as { on_: number }).on_
 }
 
 const isAdminRole = (role: Role) => role === 'owner' || role === 'admin'
 
 /** This person must enter a code in each sign-in: an owner or admin where the policy asks them all, or anyone who set
  * up an authenticator (never where the policy is 'off'). Every sign-in without a code is asked, whenever it was made (no
- * grace period: a time-based one let a held sign-in through after Google was removed and added again). The Google check
- * runs only for owners and admins. */
+ * grace period: a time-based one let a held sign-in through after Google was removed and added again). The team Google
+ * check (teamGoogleConnected) runs only for owners and admins. */
 export function mfaRequired(ctx: AppContext, role: Role, userId: string): boolean {
   if (mfaOff(ctx)) return false
   if (isAdminRole(role)) {
     if (adminMfaForced() || getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true) return true
-    if (googleDataConnected(ctx.db)) return true
+    if (teamGoogleConnected(ctx.db)) return true
   }
   return mfaEnrolled(ctx.db, userId)
 }

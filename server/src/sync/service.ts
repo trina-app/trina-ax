@@ -14,8 +14,15 @@
 //   the person (`<userId> <userId@users.invalid>`, a plain message). Journal first (sync_journal), then each file is one
 //   conditional write through TeamFiles as the person (text: save() with the sha256 from main; bytes:
 //   writeIfUnchanged()): written only if the team file still has that content, else both are kept (conflictCopyName).
-//   Then main moves (compare-and-swap). `base` != main: nothing is written, the answer is needsCombine (the computer
-//   receives and sends again; merging comes in a later version).
+//   Then main moves (compare-and-swap). A delete and a new file with the same sha256 in one send are one Files move.
+// - Send, `base` a commit of the repo that is not main: a merge (mergeApply; server/src/sync/merge.ts): clean files
+//   are written as above and main gets a merge commit (parents: main and the computer's commit). Text conflicts wait for
+//   the AI (server/src/sync/pending.ts); the next sync records the combined files as the merge. `base` unknown (not in
+//   the repo; the id map of a history rewrite comes in a later version) or null on a folder with files: nothing is
+//   written, the answer is needsCombine (the computer receives and sends again).
+// - The answer's `own` is the computer's own commit (its files exactly). After a merge `head` holds bytes the computer
+//   did not send: the computer receives changes since `own` before it uses `head` as its base, so every byte that came
+//   from someone else (a teammate, a merge, the AI's combine) arrives as a received change.
 // - Audit rows: counts, sizes, chat, turn. Never a file name or content.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -46,10 +53,16 @@ import { frameFolders, inRepo, loadStateCache, readFolderState, readForRepo, sav
 import { blobOid, GitRepo, isUnderAny, type Mode, type TreeEntry } from './tree'
 import { BadZip, readSendZip, type SentFile } from './zip'
 import { openJournal, closeJournal, recoverJournals, type JournalWrite } from './journal'
+import { mergeSend, sorted, type Entries } from './merge'
+import { closeRow, combinedRows, expirePending, openPending, openPendingRows } from './pending'
+import { conflictCopyName } from '../files/store'
+import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { restoresBetween, TRAILER } from './history'
 import { deadSyncRoots, dropDeadSyncRoots, markMissing } from './cleanup'
 
 export const SYNC_RATE = { linkPerMinute: 10, sendPerMinute: 30, receivePerMinute: 60 }
+/** The clock of the 24 h fallback (tests move it). */
+export const syncClock = { now: () => Date.now() }
 /** The repo cap and the synced folders of one project at most (tests lower them). */
 export const syncLimits = { repoMax: SYNC_REPO_MAX, rootsMax: SYNC_ROOTS_MAX, compactEveryMs: 10 * 60_000 }
 
@@ -149,6 +162,29 @@ export class SyncService {
     try { return this.where(row) } catch { return null }
   }
 
+  /** The root of `rootId` when `userId` may read its folder now (chat:sync/: server/src/sync/place.ts), else null. */
+  readableRoot(userId: string, rootId: string): Root | null {
+    try {
+      const user = this.person(userId)
+      const root = this.rootById(rootId)
+      if (!root) return null
+      this.access(user, root.folder, 'read')
+      return root
+    } catch { return null }
+  }
+
+  /** Close the waiting conflicts older than 24 h of every synced folder (the hourly timer of routes/sync.ts; each call
+   * under a folder's lock does it for that folder too). */
+  async expireAll(now = Date.now()): Promise<void> {
+    if (this.git().state !== 'ok') return
+    const ids = this.ctx.db.query('SELECT DISTINCT root_id FROM sync_pending WHERE done_at IS NULL AND created_at < ?').all(new Date(now - 24 * 3600_000).toISOString()) as { root_id: string }[]
+    for (const { root_id } of ids) {
+      const root = this.rootById(root_id)
+      if (!root) continue
+      try { await this.locked(root, async () => { await expirePending(this, root, this.repo(root_id), now) }) } catch (e) { this.ctx.log.warn('folder sync: closing old conflicts failed', { err: e, root: root_id }) }
+    }
+  }
+
   /** The person may read (or write) the folder now; it is a folder. */
   access(user: Principal, folder: string, op: 'read' | 'write') {
     let r
@@ -214,7 +250,12 @@ export class SyncService {
   /** One writer per repo: the project's queue (devenv/track.ts). */
   locked<T>(root: Root, fn: () => Promise<T>): Promise<T> {
     // a send that stopped half way (an error, not only a crash) is finished or rolled back before the next call
-    return inProjectQueue(this.ctx, { id: root.projectId, folderPath: root.projectFolder }, async () => { await recoverJournals(this.ctx, root.row.id); return fn() })
+    // and the text conflicts no one combined in 24 h are kept as conflict copies (pending.ts)
+    return inProjectQueue(this.ctx, { id: root.projectId, folderPath: root.projectFolder }, async () => {
+      await recoverJournals(this.ctx, root.row.id)
+      if (this.git().state === 'ok' && openPendingRows(this.ctx, root.row.id).length) await expirePending(this, root, this.repo(root.row.id), syncClock.now())
+      return fn()
+    })
   }
 
   // ---------------- link ----------------
@@ -319,8 +360,13 @@ export class SyncService {
       want.set(p, { path: p, mode: mainEntries.get(p)?.mode ?? '100644', oid: f.oid })
     }
     for (const [p, e] of mainEntries) if (isUnderAny(p, root.limited)) want.set(p, e)
+    // text conflicts the AI combined in the team folder since (pending.ts): this commit is their merge
+    const waiting = before ? openPendingRows(this.ctx, root.row.id) : []
+    const combined = waiting.length ? await combinedRows(repo, waiting, (p) => { const f = state.files.get(p); return f ? (f.oid ?? 'not-in-repo') : null }, (p) => readForRepo(this.teamRoot, root.folder, p)) : []
+    const merging = combined.flatMap((c) => (c.commit ? [c.commit] : []))
+    for (const c of combined) if (!c.commit) await closeRow(this.ctx, repo, c.row)
     const same = want.size === mainEntries.size && [...want].every(([p, e]) => { const m = mainEntries.get(p); return !!m && m.oid === e.oid && m.mode === e.mode })
-    if (same && before) return { head: before, state, entries: mainEntries }
+    if (same && before && !merging.length) return { head: before, state, entries: mainEntries }
     // an empty folder and no point yet: nothing to record
     if (!before && !want.size) return { head: null, state, entries: mainEntries }
     // the blobs the repo does not have yet (their size from the state, before any is read), read again from the team folder
@@ -404,13 +450,15 @@ export class SyncService {
       audit(this.ctx.db, { actor: actorId, action: 'sync.refused', target: root.row.id, detail: { step: 'team', reason: v.reason } })
       throw new HttpError('validation', undefined, { params: { reason: 'bad_path' } })
     }
-    if (before && tree === await repo.treeOf(before)) return { head: before, state, entries: mainEntries }
+    if (before && !merging.length && tree === await repo.treeOf(before)) return { head: before, state, entries: mainEntries }
     const changed = entries.filter((e) => mainEntries.get(e.path)?.oid !== e.oid).length + [...mainEntries.keys()].filter((p) => !want.has(p)).length
     const since = before ? new Date(Number((await repo.run(['log', '-1', '--format=%ct', before])).stdout.toString().trim()) * 1000).toISOString() : ''
     const by = this.teamAuthors(root, since, [...new Set([...want.keys(), ...mainEntries.keys()])].filter((p) => mainEntries.get(p)?.oid !== want.get(p)?.oid))
-    const msg = `${plural(changed, 'file', 'files')} changed on the team${by.length > 1 ? `\n\nChanged-by: ${by.join(', ')}` : ''}`
-    const commit = await repo.commit(tree, before ? [before] : [], by.length ? who(by[0]!) : { name: 'team', email: 'team@users.invalid' }, msg)
+    const what = merging.length ? `Changes from a computer combined (${plural(changed, 'file', 'files')})` : `${plural(changed, 'file', 'files')} changed on the team`
+    const msg = `${what}${by.length > 1 ? `\n\nChanged-by: ${by.join(', ')}` : ''}`
+    const commit = await repo.commit(tree, before ? [before, ...merging] : [], by.length ? who(by[0]!) : { name: 'team', email: 'team@users.invalid' }, msg)
     if (!(await repo.casRef('refs/heads/main', commit, before))) throw new HttpError('conflict')
+    for (const c of combined) if (c.commit) await closeRow(this.ctx, repo, c.row)
     await this.main(root, repo)
     return { head: commit, state, entries: new Map(entries.map((e) => [e.path, e])) }
   }
@@ -645,6 +693,9 @@ export class SyncService {
     const base = await this.baseOf(root, repo, meta.base)
     // a computer with nothing yet sends onto an empty folder only
     const fast = base === main || (base === null && team.entries.size === 0)
+    // a known base that is not main: the merge (merge.ts). An unknown base keeps the answer below until the id map
+    // translation of a history rewrite (a later version)
+    if (!fast && base !== null && base !== 'unknown' && main) return this.mergeApply(userId, root, repo, meta, turnId, sent, media, team, base, main)
     if (!fast) {
       const d = main && base !== 'unknown' ? await repo.diff(base, main) : null
       const onTeam = new Set(d ? [...d.changed, ...d.deleted] : team.entries.keys())
@@ -728,7 +779,15 @@ export class SyncService {
     const tmp = path.join(this.dataDir, 'tmp')
     fs.mkdirSync(tmp, { recursive: true, mode: 0o700 })
     let n = 0
+    // a delete and a new file with the same bytes: one Files move (plan "Applying a send" step 6). A move removes the old
+    // path, so it has the delete's checks: a known base, and the file moved is the file hashed (else a write and a
+    // delete, which the loops below check)
+    const moved = new Set<string>()
+    for (const [to, from] of pairMoves(meta.deletes.flatMap((p) => { const b = team.state.files.has(p) ? baseOfPath(p) : null; return b ? [{ path: p, sha256: b }] : [] }), sent.filter((f) => !team.state.files.has(f.path)).map((f) => ({ path: f.path, sha256: next.get(f.path)!.sha256 })))) {
+      if (await whenUnchanged(path.join(this.teamRoot, root.folder, from), baseOfPath(from)!, from, () => this.moveFile(userId, root, from, to, by)) === true) { moved.add(from); moved.add(to); applied.push(to, from); await syncHooks.afterWrite?.(++n) }
+    }
     for (const f of sent) {
+      if (moved.has(f.path)) continue
       const baseSha = baseOfPath(f.path)
       const text = savableAsText(f.path) ? utf8(f.bytes) : null
       let res
@@ -749,6 +808,7 @@ export class SyncService {
       await syncHooks.afterWrite?.(++n)
     }
     for (const p of meta.deletes) {
+      if (moved.has(p)) continue
       const was = team.state.files.get(p)
       if (!was) { applied.push(p); continue }
       // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); a delete with no known base
@@ -776,8 +836,175 @@ export class SyncService {
     await this.main(root, repo)
     this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
     audit(this.ctx.db, { actor: userId, action: 'sync.send', target: root.row.id, detail: { chatId: meta.chatId, turnId, files: sent.length, media: media.length, deletes: meta.deletes.length, bytes: sent.reduce((s, f) => s + f.bytes.length, 0) + media.reduce((s, m) => s + m.size, 0), keptBoth: keptBoth.length } })
-    return { head: commit, applied, conflicts: [], keptBoth, ...(notDeleted.length ? { notDeleted } : {}) }
+    return { head: commit, own: commit, applied, conflicts: [], keptBoth, ...(notDeleted.length ? { notDeleted } : {}) }
   }
+
+  /** Move a team file as the person (one Files move; synchronous, so it runs in the same step as the caller's last
+   * check). false: refused (a skill folder, a narrower audience ...): the caller writes and deletes instead. */
+  private moveFile(userId: string, root: Root, from: string, to: string, by: { turnId: string | null; tool: string }): boolean {
+    let made: string[] = []
+    try {
+      // the new path's folders first (a move does not make them)
+      if (to.includes('/')) made = this.files.ensureFolder(userId, `${root.folder}/${to.slice(0, to.lastIndexOf('/'))}`).created
+      this.files.move(userId, `${root.folder}/${from}`, `${root.folder}/${to}`, 'fail', by)
+      this.files.recordFolders(userId, made, by)
+      return true
+    } catch (e) {
+      this.files.dropFolders(made)
+      if (e instanceof Denied || e instanceof ToolError || e instanceof HttpError) return false
+      throw e
+    }
+  }
+
+  /** One file written as the person, only if the team file still has `baseSha` (null: no file there), else kept both. */
+  private async writeOne(userId: string, root: Root, rel: string, bytes: Uint8Array, baseSha: string | null, by: { turnId: string | null; tool: string }) {
+    const text = savableAsText(rel) ? utf8(bytes) : null
+    if (text !== null) return this.files.save(userId, `${root.folder}/${rel}`, text, baseSha, by)
+    const tmp = path.join(this.dataDir, 'tmp')
+    fs.mkdirSync(tmp, { recursive: true, mode: 0o700 })
+    const file = path.join(tmp, crypto.randomUUID())
+    fs.writeFileSync(file, bytes, { mode: 0o600 })
+    try { return await this.files.writeIfUnchanged(userId, `${root.folder}/${rel}`, { file, sha256: sha256(bytes) }, baseSha, by) } finally { fs.rmSync(file, { force: true }) }
+  }
+
+  /**
+   * A send on a base that is not main (plan "Applying a send" steps 5-7; see the header): the computer's commit on its
+   * base, the merge (merge.ts), the folder written to the merge result as the person, a merge commit (or, with text
+   * conflicts, a commit on main and a pending row).
+   */
+  private async mergeApply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[], team: { head: string | null; state: FolderState; entries: Map<string, TreeEntry> }, base: string, main: string): Promise<Omit<SyncSent, 'refused'>> {
+    const O: Entries = team.entries
+    const B = await this.entriesOf(repo, base)
+    // the computer's commit: base with the send in it (its files exactly). A file the repo does not keep (large, frames)
+    // is written directly and kept both if the team has another version.
+    const T: Entries = new Map(B)
+    for (const p of meta.deletes) T.delete(p)
+    const frames = frameFolders(team.state.files)
+    const direct: SentFile[] = []
+    for (const f of sent) {
+      const kind = mediaKind(f.path, f.bytes.subarray(0, 64))
+      if (!inRepo(f.path, { size: f.bytes.length, kind }, frames)) { direct.push(f); T.delete(f.path); continue }
+      T.set(f.path, { path: f.path, mode: f.exec ? '100755' : '100644', oid: blobOid(f.bytes) })
+    }
+    if (foldCollisions(T.keys()).length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    // a name of the computer's that is another name of the team's on a Mac or Windows (Logo.txt and logo.txt): nothing
+    // is written; the computer receives the team's name and reports the clash there (the merge never makes both)
+    const folded = new Set(foldCollisions([...O.keys(), ...T.keys()]).flat())
+    const clash = [...T.keys()].filter((p) => { const parts = p.split('/'); return parts.some((_, i) => folded.has(parts.slice(0, i + 1).join('/'))) })
+    if (clash.length) return { head: main, applied: [], conflicts: [], keptBoth: [], needsCombine: { head: main, paths: clash } }
+    const bySent = new Map(sent.map((f) => [blobOid(f.bytes), f.bytes]))
+    const missing = await repo.missing([...T.values()].map((e) => e.oid))
+    const blobs = [...missing].flatMap((oid) => (bySent.has(oid) ? [bySent.get(oid)!] : []))
+    if (blobs.length !== missing.size) throw new HttpError('conflict')
+    // the repo's cap before anything is written (as apply). A clean-up starts the history again: the computer's base is
+    // gone with it, so the computer is on an unknown base (nothing written, needsCombine; see startAgain)
+    const adding = blobs.reduce((n, b) => n + b.length, 0)
+    const r = await this.makeRoom(root, repo, main, adding)
+    if (r.compacted) {
+      const mine = [...sent.map((f) => f.path), ...meta.deletes, ...media.map((m) => m.path)]
+      const onTeam = new Set((await this.entriesOf(repo, r.head)).keys())
+      return { head: r.head, applied: [], conflicts: [], keptBoth: [], needsCombine: { head: r.head, paths: mine.filter((p) => onTeam.has(p)) } }
+    }
+    if (this.repoSize(root, repo) + adding > syncLimits.repoMax) refuse('payload_too_large', 'repo_full')
+    // the plan's storage: the repo's new objects and the team files the send writes
+    assertSyncRoom(adding + sent.reduce((n, f) => n + f.bytes.length, 0) + media.reduce((n, m) => n + m.size, 0))
+    await repo.writeBlobs(blobs)
+    const refused = async (step: string, reason: string) => {
+      audit(this.ctx.db, { actor: userId, action: 'sync.refused', target: root.row.id, detail: { step, reason, chatId: meta.chatId, turnId } })
+      refuse('validation', 'bad_path')
+    }
+    const treeT = await repo.buildTree(sorted(T))
+    const vt = await repo.validTree(treeT, [])
+    if (!vt.ok) await refused('send', vt.reason)
+    const changedCount = sent.length + meta.deletes.length + media.length
+    const msg = `${plural(changedCount, 'file', 'files')} changed on a computer`
+    const theirs = await repo.commit(treeT, [base], who(userId), msg)
+    // the merge; the names of copies are the sender's conflict-copy names
+    const person = loadPrincipal(this.ctx.db, userId)?.name ?? userId
+    const at = new Date(), locale = teamDefaultLocale(this.ctx.db), tz = teamTimeZone(this.ctx.db)
+    // a file a folder restore deleted between base and main comes back only as a conflict copy (plan "The restore is
+    // authoritative for deletes"); every other edit against a delete wins (plan "Edit against delete")
+    const byRestore = await restoreDeletes(repo, base, main)
+    const m = await mergeSend(repo, { main, base, theirs, B, O, T, who: who(userId), name: (seg) => conflictCopyName(seg, person, at, locale, tz), deletedByRestore: (p) => byRestore.has(p) })
+    const finalTree = await repo.buildTree(sorted(m.final))
+    const vf = await repo.validTree(finalTree, [])
+    if (!vf.ok) await refused('merge', vf.reason)
+    const commit = await repo.commit(finalTree, m.conflicts.length ? [main] : [main, theirs], who(userId), msg)
+    // the writes: the merge result against main (the team folder now), the moves among them
+    const changed = sorted(m.final).filter((e) => O.get(e.path)?.oid !== e.oid)
+    const removed = [...O.keys()].filter((p) => !m.final.has(p) && !isUnderAny(p, root.limited))
+    const shaOf = new Map<string, string>()
+    const bytesOf = new Map<string, Buffer>()
+    for (const e of [...changed, ...m.keepBoth.map((k) => k.entry)]) if (!bytesOf.has(e.oid)) { const b = await repo.blob(e.oid); bytesOf.set(e.oid, b); shaOf.set(e.oid, sha256(b)) }
+    const moves = pairMoves(removed.map((p) => ({ path: p, sha256: team.state.files.get(p)?.sha256 ?? null })), changed.filter((e) => !team.state.files.has(e.path)).map((e) => ({ path: e.path, sha256: shaOf.get(e.oid)! })))
+    const writes: JournalWrite[] = [
+      ...changed.map((e) => ({ path: e.path, sha256: shaOf.get(e.oid)! })),
+      ...media.map((mm) => ({ path: mm.path, sha256: mm.sha256 })),
+      ...removed.map((p) => ({ path: p, sha256: null })),
+    ]
+    const journalId = openJournal(this.ctx.db, { rootId: root.row.id, kind: 'merge', from: main, intended: commit, writes })
+    await syncHooks.afterJournal?.()
+    const applied: string[] = []
+    const keptBoth: SyncSent['keptBoth'] = []
+    const by = { turnId, tool: 'sync' }
+    const relOf = (p: string) => p.slice(root.folder.length + 1)
+    let n = 0
+    const moved = new Set<string>()
+    const notDeleted: string[] = []
+    // a move removes the old path: the file moved is the file hashed (else a write and a delete, checked below)
+    for (const [to, from] of moves) if (await whenUnchanged(path.join(this.teamRoot, root.folder, from), team.state.files.get(from)!.sha256, from, () => this.moveFile(userId, root, from, to, by)) === true) { moved.add(from); moved.add(to); applied.push(to, from); await syncHooks.afterWrite?.(++n) }
+    for (const e of changed) {
+      if (moved.has(e.path)) continue
+      const res = await this.writeOne(userId, root, e.path, bytesOf.get(e.oid)!, team.state.files.get(e.path)?.sha256 ?? null, by)
+      if (res.conflict) keptBoth.push({ path: e.path, copy: relOf(res.path) })
+      else applied.push(e.path)
+      await syncHooks.afterWrite?.(++n)
+    }
+    for (const p of removed) {
+      if (moved.has(p)) continue
+      const was = team.state.files.get(p)
+      if (!was) { applied.push(p); continue }
+      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); the file hashed is the file
+      // removed (apply's checks): gone = done; a change, a folder, a link or a read error = not done
+      const r = await whenUnchanged(path.join(this.teamRoot, root.folder, p), was.sha256, p, () => {
+        try { this.files.remove(userId, `${root.folder}/${p}`, null); return true } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; return false }
+      })
+      if (r === false) { notDeleted.push(p); continue }
+      applied.push(p)
+      if (r === true) await syncHooks.afterWrite?.(++n)
+    }
+    // kept both: the team file stays; the computer's version next to it (TeamFiles names it), or at its copy path
+    for (const k of m.keepBoth) {
+      const res = await this.writeOne(userId, root, k.copyAt ?? k.at, bytesOf.get(k.entry.oid)!, null, by)
+      keptBoth.push({ path: k.at, copy: relOf(res.path) })
+    }
+    for (const f of direct) {
+      const res = await this.writeOne(userId, root, f.path, f.bytes, null, by)
+      if (res.conflict) keptBoth.push({ path: f.path, copy: relOf(res.path) }); else applied.push(f.path)
+    }
+    for (const mm of media) {
+      const res = await this.files.writeIfUnchanged(userId, `${root.folder}/${mm.path}`, { file: mm.file, sha256: mm.sha256 }, mm.baseSha256, { ...by, noVersion: mm.size > SYNC_NO_HISTORY_FROM })
+      if (res.conflict) keptBoth.push({ path: mm.path, copy: relOf(res.path) }); else applied.push(mm.path)
+    }
+    if (!(await repo.casRef('refs/heads/main', commit, main))) throw new HttpError('conflict')
+    closeJournal(this.ctx.db, journalId, 'done')
+    await this.main(root, repo)
+    const pendingId = m.conflicts.length && m.markersTree
+      ? await openPending(this.ctx, repo, { rootId: root.row.id, userId, chatId: meta.chatId, turnId, theirs, markersTree: m.markersTree, conflicts: m.conflicts })
+      : undefined
+    this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
+    audit(this.ctx.db, { actor: userId, action: 'sync.send', target: root.row.id, detail: { chatId: meta.chatId, turnId, files: sent.length, media: media.length, deletes: meta.deletes.length, bytes: sent.reduce((s, f) => s + f.bytes.length, 0) + media.reduce((s, x) => s + x.size, 0), keptBoth: keptBoth.length, merged: true, conflicts: m.conflicts.length, timedOut: m.timedOut } })
+    return { head: commit, own: theirs, applied, conflicts: m.conflicts.map((c) => c.path), keptBoth, ...(pendingId ? { pendingId } : {}), ...(notDeleted.length ? { notDeleted } : {}) }
+  }
+}
+
+/** Pairs of a delete and a new file with the same sha256 (each used once): new path -> deleted path. */
+export function pairMoves(deletes: readonly { path: string; sha256: string | null }[], added: readonly { path: string; sha256: string }[]): Map<string, string> {
+  const free = new Map<string, string[]>()
+  for (const d of deletes) if (d.sha256) free.set(d.sha256, [...(free.get(d.sha256) ?? []), d.path])
+  const out = new Map<string, string>()
+  for (const a of added) { const list = free.get(a.sha256); if (list?.length) out.set(a.path, list.shift()!) }
+  return out
 }
 
 /** Room for `bytes` more on the team's disk: the plan's guard (assertStorageRoom); where it does not run (a Mac without
@@ -797,6 +1024,34 @@ function syncRoomNow(bytes: number): boolean {
 }
 
 const isDir = (abs: string) => { try { return fs.statSync(abs).isDirectory() } catch { return false } }
+
+/**
+ * Run `act` (a synchronous remove or move of the team file at `abs`) only when that file is the one with sha256 `based`:
+ * a stat before the (yielding) read and again, in the same synchronous step as `act`, after it (apply's delete checks).
+ * 'gone': nothing there (act not run); false: a change meanwhile, a folder, a link or a read error (act not run) or act
+ * refused; true: done.
+ */
+async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
+  const before = lstatOrNull(abs)
+  if (before === 'gone') return 'gone'
+  if (!before?.isFile()) return false
+  const now = await hashFile(abs).catch(() => null)
+  syncHooks.afterHash?.(rel)
+  const after = lstatOrNull(abs)
+  if (after === 'gone') return 'gone'
+  if (now !== based || !after?.isFile() || !sameFile(before, after) || before.ctimeMs !== after.ctimeMs) return false
+  return act()
+}
+
+/** The paths the folder restores between `base` and `main` deleted (Files › Version history; history.ts). */
+async function restoreDeletes(repo: GitRepo, base: string, main: string): Promise<Set<string>> {
+  const out = new Set<string>()
+  for (const r of await restoresBetween(repo, base, main)) {
+    const parent = (await repo.run(['rev-parse', '--verify', '--end-of-options', `${r.commit}^1`])).stdout.toString().trim()
+    for (const p of (await repo.diff(parent, r.commit)).deleted) out.add(p)
+  }
+  return out
+}
 
 /** lstat, 'gone' when nothing is there, null when it cannot be read. */
 function lstatOrNull(abs: string): fs.Stats | 'gone' | null {

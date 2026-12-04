@@ -166,7 +166,10 @@ describe('restore', () => {
     const entries = (await r.lsTree(await r.treeOf(main))).map((e) => (e.path === 'src/scene1.js' ? { ...e, oid: blob! } : e)) as never
     const pending = await r.commit(await r.buildTree(entries), [main], { name: ids.bob, email: `${ids.bob}@users.invalid` }, '1 file changed on a computer')
     await r.run(['update-ref', 'refs/pending/p1', pending])
-    h.ctx.db.query('INSERT INTO sync_pending (id, root_id, user_id, chat_id, ref, conflicts_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('p1', syncId, ids.bob, null, 'refs/pending/p1', '["src/scene1.js"]', new Date().toISOString())
+    // the row as the merge writes it (pending.ts): each path with the team's, the computer's and the markers' blob
+    const ours = (await r.lsTree(await r.treeOf(main))).find((e) => e.path === 'src/scene1.js')!.oid
+    await r.run(['update-ref', 'refs/pending-markers/p1', pending])
+    h.ctx.db.query('INSERT INTO sync_pending (id, root_id, user_id, chat_id, ref, conflicts_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('p1', syncId, ids.bob, null, 'refs/pending/p1', JSON.stringify([{ path: 'src/scene1.js', ours, theirs: blob, merged: blob }]), new Date().toISOString())
     // the lock: a box command holds the project's queue; the restore waits for it
     let release!: () => void
     const held = inProjectQueue(h.ctx, { id: projectId, folderPath: folder }, () => new Promise<void>((res) => { release = res }))
@@ -190,6 +193,7 @@ describe('restore', () => {
     // the pending row: closed, its ref deleted, bob's version kept as a conflict copy
     expect(h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get('p1')).not.toEqual({ done_at: null })
     expect(await r.ref('refs/pending/p1')).toBeNull()
+    expect(await r.ref('refs/pending-markers/p1')).toBeNull()
     const copy = fs.readdirSync(teamFile('src')).find((n) => n.startsWith('scene1 (') && n.includes(nm(ids.bob)))
     expect(copy).toBeTruthy()
     expect(read(`src/${copy}`)).toBe('export const a = 99\n')
@@ -205,10 +209,14 @@ describe('restore', () => {
     // the desktop app learns of it as received code (PR 2)
     const got = await receive(main)
     expect(got.restores).toEqual([{ commit: res.body.head, by: ids.alice, at: top.at, to: first.at }])
-    // a computer still on the old point does not bring a removed file back
+    // a computer still on the old point does not bring a removed file back: the merge (PR 1b) keeps its edit as a
+    // conflict copy (the restore seam)
     const old = await send({ chatId: aliceChat, base: main }, zipOf({ 'src/scene2.js': 'b edited\n' }))
-    expect(old.body.needsCombine).toBeTruthy()
+    expect(old.status).toBe(200)
+    expect(old.body.needsCombine).toBeUndefined()
     expect(fs.existsSync(teamFile('src/scene2.js'))).toBe(false)
+    const kept = (old.body.keptBoth as { path: string; copy: string }[]).find((k) => k.path === 'src/scene2.js')
+    expect(kept && read(kept.copy)).toBe('b edited\n')
     // nothing is lost: restoring the point before the restore gives the folder back (the conflict copy, written after
     // that point, goes to the trash with it)
     const undo = await restore(alice, main)

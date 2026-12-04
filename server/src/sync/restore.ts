@@ -5,7 +5,7 @@
 //   1. the team folder's own changes first become a point (so nothing unrecorded is lost, and the restore can be
 //      restored back);
 //   2. every open sync_pending row of the folder is closed: each waiting file of that computer's commit is kept as a
-//      conflict copy next to the file, the ref is deleted (closePending; the 24 h expiry of the merge uses it too);
+//      conflict copy next to the file, the refs are deleted (closePending; the rows and refs of the merge, pending.ts);
 //   3. the point's tree, without the paths that wait to be removed for good; the limited subfolders and those paths
 //      stay as main has them; validTree;
 //   4. only files the repo keeps change: a file the point has is written back, a file main has and the point has not
@@ -26,6 +26,7 @@ import type { SyncRestarted, SyncRestored } from '@mycel/shared/api'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { audit } from '../admin/audit'
 import { conflictCopyName } from '../files/store'
+import { closeRow, openPendingRows } from './pending'
 import { HttpError } from '../http/errors'
 import { Denied, ToolError } from '../policy/errors'
 import { assertStorageRoom } from '../system/storage'
@@ -70,7 +71,7 @@ const fileRefusal = (e: unknown) => e instanceof Denied || e instanceof ToolErro
  * the row gets done_at. Call under the folder's lock. Returns the number of rows closed.
  */
 export async function closePending(sync: SyncService, root: Root, repo: GitRepo, actorId: string, hide: (p: string) => boolean): Promise<number> {
-  const rows = sync.ctx.db.query('SELECT id, user_id, ref, conflicts_json FROM sync_pending WHERE root_id = ? AND done_at IS NULL ORDER BY created_at').all(root.row.id) as { id: string; user_id: string | null; ref: string; conflicts_json: string }[]
+  const rows = openPendingRows(sync.ctx, root.row.id)
   const locale = teamDefaultLocale(sync.ctx.db), tz = teamTimeZone(sync.ctx.db)
   for (const r of rows) {
     const commit = r.ref.startsWith('refs/pending/') ? await repo.ref(r.ref) : null
@@ -87,16 +88,16 @@ export async function closePending(sync: SyncService, root: Root, repo: GitRepo,
         const copy = dir + conflictCopyName(p.slice(dir.length), person, new Date(), locale, tz)
         try { await writeTeamFile(sync, actorId, `${root.folder}/${copy}`, await repo.blob(e.oid), null) } catch (err) { if (!fileRefusal(err)) throw err }
       }
-      await repo.run(['update-ref', '-d', r.ref])
     }
-    sync.ctx.db.query('UPDATE sync_pending SET done_at = ? WHERE id = ?').run(new Date().toISOString(), r.id)
+    // the refs (refs/pending/<id> and the merge's refs/pending-markers/<id>) are deleted, then done_at is set
+    await closeRow(sync.ctx, repo, r)
   }
   return rows.length
 }
 
-/** Delete every refs/pending/* ref (none of them is waiting after closePending). */
+/** Delete every refs/pending/* and refs/pending-markers/* ref (none of them is waiting after closePending). */
 async function dropPendingRefs(repo: GitRepo): Promise<void> {
-  const refs = (await repo.run(['for-each-ref', '--format=%(refname)', 'refs/pending/'])).stdout.toString('utf8').split('\n').filter(Boolean)
+  const refs = (await repo.run(['for-each-ref', '--format=%(refname)', 'refs/pending/', 'refs/pending-markers/'])).stdout.toString('utf8').split('\n').filter(Boolean)
   for (const r of refs) await repo.run(['update-ref', '-d', r])
 }
 
