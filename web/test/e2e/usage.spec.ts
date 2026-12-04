@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs/promises'
+import { DICTS } from '../../src/i18n'
 import { reset, signIn } from './helpers'
 
 const groups = ['user', 'group', 'engine', 'model', 'day', 'credential', 'skill'] as const
@@ -33,7 +34,7 @@ test('all groupings show shares of displayed row tokens and preserve report tota
     // row 0 has only unpriced answers: "No price" (TC-3467); the total is partly priced: "+ some unpriced" (QA 12-03)
     await expect(page.getByTestId('usage-no-price')).toHaveCount(1)
     await expect(page.getByTestId('usage-unpriced')).toHaveCount(0)
-    await expect(table.locator('tfoot td').nth(4)).toContainText('+ some unpriced')
+    await expect(table.locator('tfoot td').nth(4)).toContainText(DICTS.ko['usage.unpricedShort'])
     await expect(page.getByTestId('usage-unpriced-note')).toBeVisible()
     const widths = await barWidths(page)
     expect(widths).toHaveLength(3)
