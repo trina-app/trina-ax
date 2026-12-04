@@ -399,7 +399,7 @@ export class TerminalHost {
       proc.on('error', (e) => this.output(tab, `\r\n[${e.message}]\r\n`))
       proc.on('exit', () => {
         tab.proc = null
-        if (tab.sealFile) try { unlinkSync(tab.sealFile) } catch { /* gone already */ }
+        if (tab.sealFile) for (const f of [tab.sealFile, `${tab.sealFile}.t`]) try { unlinkSync(f) } catch { /* gone already */ }
         if (tab.exited === null) {
           tab.exited = -1
           if (this.tabs.has(tab.id)) this.tell()
@@ -467,7 +467,7 @@ export class TerminalHost {
       s = got.out
       if (got.sealed) {
         tab.sealed = true
-        if (tab.sealFile) try { unlinkSync(tab.sealFile) } catch { /* gone already */ }
+        if (tab.sealFile) for (const f of [tab.sealFile, `${tab.sealFile}.t`]) try { unlinkSync(f) } catch { /* gone already */ }
       }
       if (!s) return
     }

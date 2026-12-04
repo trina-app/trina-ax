@@ -849,6 +849,72 @@ describe('final review of #1049: the seal checks itself before the marker', () =
   }, 60000)
 })
 
+// Increment review of #1049: the zsh seal checks only names it calls (oh-my-zsh defines `compgen` by bashcompinit), the
+// physical folder, nounset, and a startup file that disables builtins or makes the seal's own variables readonly.
+describe('increment review of #1049', () => {
+  const py = hasShell('python3')
+  const zsh = hasShell('zsh')
+  const bash = hasShell('bash')
+  function tab(shell: string, rcName: string, rc: string, dir: string, lines: string[]) {
+    const fakeHome = join(base, `home7-${Math.random().toString(16).slice(2)}`)
+    mkdirSync(fakeHome, { recursive: true })
+    writeFileSync(join(fakeHome, rcName), rc)
+    const wrap = join(base, 'ai-shell7')
+    writeAiShellFiles(wrap)
+    const tabEnv = aiTabEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: fakeHome, TERM: 'xterm-256color', LANG: 'en_US.UTF-8' }, { noClick: true })
+    const token = Math.random().toString(16).slice(2)
+    const seal = join(wrap, `seal-${token}.sh`)
+    writeFileSync(seal, aiSealScript(shell.endsWith('zsh') ? 'zsh' : 'bash', dir, Object.fromEntries(Object.entries(tabEnv).filter(([k]) => k.startsWith('GIT_'))), token, undefined, wrap))
+    const started = aiShellStart(shell, tabEnv, wrap, seal)!
+    const r = spawnSync('python3', ['-I', '-c', PTY_DRIVER], { input: JSON.stringify({ ...started, lines, mark: sealMark(token) }), encoding: 'utf8', timeout: 40000 })
+    return JSON.parse(r.stdout || '{"sealed":false,"out":""}') as { sealed: boolean; out: string }
+  }
+  const G = 'git status --porcelain >/dev/null 2>&1'
+  const OMZ = `autoload -Uz compinit && compinit -u -d $HOME/.zcompdump\nautoload -U +X bashcompinit && bashcompinit\nautoload -Uz add-zsh-hook vcs_info\nsetopt prompt_subst auto_cd\ngit_prompt_info() { ${G}; }\n_omz_precmd() { vcs_info; ${G} }\nadd-zsh-hook precmd _omz_precmd\nadd-zsh-hook chpwd _omz_precmd\nPROMPT='%~ $(git_prompt_info) %# '\nalias gst='git status'\nalias ll='ls -l'\nzle -N edit-command-line 2>/dev/null\n`
+  // [shell, name, rc, the marker expected]
+  const cases: ['zsh' | 'bash', string, string, boolean][] = [
+    ['zsh', 'bashcompinit (defines compgen)', 'autoload -U +X bashcompinit && bashcompinit\n', true],
+    ['zsh', 'an oh-my-zsh-like startup file', OMZ, true],
+    ['zsh', 'chase_links', 'setopt chase_links\n', true],
+    ['zsh', 'nounset', 'setopt nounset\n', true],
+    ['zsh', 'a disabled builtin', `disable printf; precmd() { ${G} }\n`, true],
+    ['zsh', 'an attempt to replace the functions table', `typeset -A functions; functions=(); precmd_functions=(_g); _g() { ${G} }\n`, true],
+    ['bash', 'set -o physical', 'set -o physical\n', true],
+    ['bash', 'set -u, failglob, nullglob, extglob', 'set -u; shopt -s failglob nullglob extglob\n', true],
+    ['bash', 'a function named [ with a readonly PROMPT_COMMAND', `[() { return 0; }; readonly PROMPT_COMMAND='${G}'\n`, false],
+    ['bash', 'readonly -f [ with a readonly PROMPT_COMMAND', `[() { return 0; }; readonly -f [; readonly PROMPT_COMMAND='${G}'\n`, false],
+    ['bash', 'enable -n builtin with a DEBUG trap', `trap '${G}' DEBUG; enable -n builtin\n`, true],
+    ['bash', 'enable -n trap with a DEBUG trap', `trap '${G}' DEBUG; enable -n trap\n`, true],
+    ['bash', 'enable -n declare with readonly -f ls', `ls() { ${G}; command ls "$@"; }; readonly -f ls; enable -n declare\n`, false],
+    ['bash', 'a readonly _mycel_ok', `readonly _mycel_ok=1; readonly PROMPT_COMMAND='${G}'\n`, false],
+    ['bash', 'a readonly _mycel_n', `readonly _mycel_n=x; readonly PROMPT_COMMAND='${G}'\n`, false],
+    ['bash', 'a readonly _mycel_p with a relative PATH entry', 'readonly _mycel_p=".:/usr/bin:/bin"\n', false],
+    ['bash', 'a readonly empty IFS', 'readonly IFS=""\n', true],
+    ['bash', 'a readonly PROMPT_COMMAND array', `PROMPT_COMMAND=('' '${G}'); readonly PROMPT_COMMAND\n`, false],
+    // (extdebug: a DEBUG trap that fails skips each next command, the seal's too: no marker, the person is asked)
+    ['bash', 'extdebug with a DEBUG trap', `shopt -s extdebug; trap '${G}' DEBUG\n`, false],
+  ]
+  for (const [kind, name, rc, marker] of cases) {
+    const sh = kind === 'zsh' ? zsh : bash
+    test.skipIf(!py || !sh)(`${kind}: ${name}: ${marker ? 'the marker, ' : 'no marker, '}nothing of the repository runs`, () => {
+      const dir = armed(`r7-${kind}-${name.replace(/\W+/g, '-')}`)
+      rmSync(pwned, { force: true })
+      const r = tab(sh, kind === 'zsh' ? '.zshrc' : '.bash_profile', rc, dir, ['ls', 'pwd'])
+      expect(existsSync(pwned), 'PWNED').toBe(false)
+      // (a readonly empty IFS may or may not let the PATH filter work: either way nothing of the repository runs)
+      if (name !== 'a readonly empty IFS') expect(r.sealed, `marker; output: ${r.out.slice(-400)}`).toBe(marker)
+    }, 60000)
+  }
+  test.skipIf(!py || !zsh)('a folder reached through a symlink: compared by its physical path', () => {
+    const dir = repo(join(proj, 'r7-phys'), { 'visible-file.txt': 'x\n' })
+    const link = join(base, 'r7-link')
+    symlinkSync(dir, link)
+    const r = tab(zsh, '.zshrc', 'setopt chase_links\n', link, ['ls'])
+    expect(r.sealed).toBe(true)
+    expect(r.out).toContain('visible-file.txt')
+  }, 60000)
+})
+
 describe('what stays a zero-click read', () => {
   test('a plain repository, one with a hooks path (husky), and its own worktree inside the folder', () => {
     const plain = repo(join(proj, 'plain'))

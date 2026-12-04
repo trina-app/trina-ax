@@ -80,6 +80,15 @@
     shell stays in our empty folder and the person is asked. Functions named `builtin`/`command` are removed before
     anything else; zsh runs with `rcs` off at the end, so neither .zlogout nor /etc/zlogout runs when the tab closes;
     the command hash table is reset; history expansion goes off by `builtin set +H` / `builtin setopt no_bang_hist`.
+  - Increment review of #1049: each shell checks only the names its own seal calls (zsh: builtin, command, exec,
+    unfunction, enable; bash: those it runs plus `[`, `.`, source, test, eval, ...), so oh-my-zsh's bashcompinit
+    (`compgen` in zsh) no longer makes every line ask; they are removed first and every builtin is enabled again. The
+    checks use `[[ ]]` (a keyword: a function named `[` cannot answer), variables named by the tab's token (a
+    readonly `_mycel_ok` cannot fake a pass), trap listings through a file (a subshell does not list trap commands),
+    and also require zsh's own tables to be the special ones, no disabled builtin or reserved word, and a PATH of
+    absolute entries outside the folder. The folder is compared by its physical path (`cd -P`; chase_links,
+    `set -o physical`), and nounset is off. A bash `extdebug` with a failing DEBUG trap skips the seal's commands:
+    no marker, asked.
 - **Known limits:**
   - The marker proves "our seal ran, or the person's own startup files chose to print it": a startup file can read
     the seal file and print the marker itself. That is the person's own code, which could run git anyway; the folder's

@@ -41,6 +41,8 @@ gone, the seal path off the environment, the person's GIT_CEILING_DIRECTORIES ke
 Known limits: a marker printed by the person's own startup files; background jobs of startup files.
 Final review of #1049: the seal verifies its own result (hook arrays, traps, shadowing functions, options, prompts,
 readonly leftovers) before it goes into the folder and prints the marker; zsh `rcs` off (no .zlogout).
+Increment review: per-shell name lists (oh-my-zsh no longer asked every time), `[[ ]]`, token-named variables, builtins
+enabled again, physical folder path, nounset off, PATH checked at the end.
 
 ## Decisions
 
@@ -67,3 +69,5 @@ gone, the seal path off the environment, the person's GIT_CEILING_DIRECTORIES ke
 Known limits: a marker printed by the person's own startup files; background jobs of startup files.
 Final review of #1049: the seal verifies its own result (hook arrays, traps, shadowing functions, options, prompts,
 readonly leftovers) before it goes into the folder and prints the marker; zsh `rcs` off (no .zlogout).
+Increment review: per-shell name lists (oh-my-zsh no longer asked every time), `[[ ]]`, token-named variables, builtins
+enabled again, physical folder path, nounset off, PATH checked at the end.

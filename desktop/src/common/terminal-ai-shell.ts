@@ -13,7 +13,7 @@
 // gitSeal), and keeps only absolute PATH entries outside the folder. Other shells cannot be wrapped this way: a line
 // there is never run with no click (main/terminal.ts).
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export type AiShell = 'zsh' | 'bash' | null
@@ -32,9 +32,10 @@ const ZSH_PLAIN = `# Cleared by category where zsh allows it (review of the foll
 # for every line below), then the output back on the terminal (powerlevel10k's instant prompt sends it to a file until
 # its first precmd hook)
 # functions that shadow the commands used below go first
-unfunction builtin command 2>/dev/null
-builtin unfunction unfunction unsetopt setopt unset trap exec 2>/dev/null
-builtin unsetopt xtrace verbose
+unfunction builtin command exec unfunction enable 2>/dev/null
+# every builtin and reserved word enabled again (a startup file can disable one)
+enable builtin 2>/dev/null; builtin enable -m '*' 2>/dev/null; builtin enable -r -m '*' 2>/dev/null
+builtin unsetopt xtrace verbose nounset
 PS4='+ '
 [[ -n "$TTY" && -w "$TTY" ]] && exec <"$TTY" >"$TTY" 2>&1
 # every trap: trap commands and TRAP* functions
@@ -79,8 +80,10 @@ elif [ -r "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
 elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"; fi
 # functions that shadow the commands used below go first; then tracing (a PS4 with $(...) runs for every traced
 # line), then every trap of every signal
-unset -f builtin command unset set trap compgen declare printf shopt 2>/dev/null
-builtin set +xv; PS4='+ '
+unset -f builtin command unset set trap compgen declare printf shopt source . [ test eval exec hash enable alias unalias cd export 2>/dev/null
+# every builtin the seal uses enabled again (a startup file can disable one with enable -n)
+enable builtin unset set trap compgen declare printf shopt source . [ test eval exec hash enable alias unalias cd export 2>/dev/null
+builtin set +xvu; PS4='+ '
 for _mycel_s in $(builtin compgen -A signal) DEBUG ERR RETURN EXIT; do builtin trap - "$_mycel_s" 2>/dev/null; done; builtin unset _mycel_s
 builtin unset PROMPT_COMMAND CDPATH MAILPATH MAIL MAILCHECK TMOUT BASH_ENV ENV
 builtin unset -f command_not_found_handle 2>/dev/null
@@ -89,7 +92,7 @@ builtin hash -r
 if [ -n "\${BLE_VERSION-}" ]; then ble-detach 2>/dev/null; fi
 builtin set +o emacs +o vi
 PS1='\\w \\$ '; PS0=''; PS2='> '
-if [ -n "$_mycel_seal" ] && [ -r "$_mycel_seal" ]; then . "$_mycel_seal"; fi
+if [ -n "$_mycel_seal" ] && [ -r "$_mycel_seal" ]; then builtin source "$_mycel_seal"; fi
 builtin unset _mycel_seal
 `
 
@@ -140,47 +143,66 @@ export function aiSealScript(shell: 'zsh' | 'bash', folder: string, git: Record<
   // the seal checks its own result: anything it could not clear (a readonly PROMPT_COMMAND or PS1, a readonly hook
   // array, `readonly -f ls`, a function named like a builtin it uses) means no marker, and the person is asked
   // (final review of #1049: every class it can detect fails closed)
-  lines.push(...(shell === 'zsh' ? zshVerify(!!git) : bashVerify(!!git)))
-  // only then into the folder (a prompt hook left behind runs in our empty folder, never in the project), and only
-  // there the marker
-  const ok = shell === 'zsh' ? '[[ -n "$_mycel_ok" ]]' : '[ -n "$_mycel_ok" ]'
-  lines.push(`${ok} && builtin cd -- ${f} && [ "$PWD" = ${f} ]${token ? ` && builtin printf '\\033]777;mycel-sealed;%s\\007' ${q(token)}` : ''}`)
-  lines.push('builtin unset _mycel_ok _mycel_n')
+  // its variables are named by the tab's token: a startup file cannot make them readonly beforehand
+  const v = `_mycel_ok_${(token || 'x').replace(/[^A-Za-z0-9]/g, '').slice(0, 16)}`
+  const real = (() => { try { return realpathSync(folder) } catch { return folder } })()
+  lines.push(...(shell === 'zsh' ? zshVerify(v, real, !!git) : bashVerify(v, real, !!git)))
+  // only then into the folder, by its physical path (a prompt hook left behind runs in our empty folder, never in the
+  // project), and only there the marker
+  // ([[ ]] is a keyword in both shells: a function named [ cannot answer for it)
+  const ok = `[[ -n "\${${v}-}" ]]`
+  lines.push(`${ok} && builtin cd -P -- ${q(real)} && [[ "$PWD" == ${q(real)} ]]${token ? ` && builtin printf '\\033]777;mycel-sealed;%s\\007' ${q(token)}` : ''}`)
+  lines.push(`builtin unset ${v} _mycel_n`)
   return `${lines.join('\n')}\n`
 }
 
-/** commands the seal itself uses, and the shells' builtins it relies on: never a function when the marker is printed */
-const SEAL_NAMES = ['builtin', 'command', 'unset', 'set', 'trap', 'printf', 'print', 'declare', 'typeset', 'shopt', 'setopt', 'unsetopt', 'alias', 'unalias', 'unfunction', 'compgen', 'source', 'export', 'exec', 'eval', 'hash', 'test']
+/** the names each shell's seal calls without a `builtin` in front, or relies on: removed first, and never a function
+ * when the marker is printed (only these: oh-my-zsh's bashcompinit defines `compgen` in zsh, which the zsh seal never
+ * calls; increment review of #1049) */
+const ZSH_SEAL_NAMES = ['builtin', 'command', 'exec', 'unfunction', 'enable']
+const BASH_SEAL_NAMES = ['builtin', 'command', 'unset', 'set', 'trap', 'compgen', 'declare', 'printf', 'shopt', 'source', '.', '[', 'test', 'eval', 'exec', 'hash', 'enable', 'alias', 'unalias', 'cd', 'export']
 
-/** zsh: what must hold after the seal (every hook array empty, no TRAP* or special function, no shadowing function, the
- * options and prompt ours, no mail or cd path, nothing scheduled, the folder) */
-function zshVerify(noClick: boolean): string[] {
-  const fns = [...SEAL_NAMES, 'precmd', 'preexec', 'chpwd', 'periodic', 'zshexit', 'zshaddhistory', 'zsh_directory_name', 'command_not_found_handler', ...(noClick ? RO_NAMES : [])]
+/** zsh: what must hold after the seal (every hook array empty, no TRAP* or special function, no trap, no shadowing
+ * function, every builtin enabled, zsh's own tables not replaced, the options and prompt ours, no mail or cd path,
+ * nothing scheduled, PATH absolute and outside the folder) */
+function zshVerify(v: string, folder: string, noClick: boolean): string[] {
+  const fns = [...ZSH_SEAL_NAMES, 'precmd', 'preexec', 'chpwd', 'periodic', 'zshexit', 'zshaddhistory', 'zsh_directory_name', 'command_not_found_handler', ...(noClick ? RO_NAMES : [])]
+  const pat = folder.replace(/[^A-Za-z0-9_/.-]/gu, (c) => `\\${c}`)
   return [
-    '_mycel_ok=1',
-    'for _mycel_n in ${(k)parameters[(I)*_functions]}; do [[ ${(tP)_mycel_n} == array* ]] && (( ${#${(P)_mycel_n}} )) && _mycel_ok=; done',
-    '(( ${#${(k)functions[(I)TRAP*]}} )) && _mycel_ok=',
-    `for _mycel_n in ${fns.join(' ')}; do (( \${+functions[\$_mycel_n]} )) && _mycel_ok=; done`,
-    '[[ -o zle || -o xtrace || -o verbose || -o prompt_subst || -o rcs || -o correct || -o correct_all ]] && _mycel_ok=',
-    `[[ "$PROMPT" == '%/ %# ' && -z "$RPROMPT" && "$PS4" == '+ ' && "$PS2" == '> ' ]] || _mycel_ok=`,
-    '[[ -n "$MAILPATH$MAIL$CDPATH$TMOUT$REPORTTIME" ]] && _mycel_ok=',
-    '(( ${+zsh_scheduled_events} )) && (( ${#zsh_scheduled_events} )) && _mycel_ok=',
-    ...(noClick ? ['(( ${#aliases} + ${#galiases} + ${#saliases} )) && _mycel_ok='] : []),
+    `${v}=1`,
+    `[[ \${(t)parameters} == *special* && \${(t)functions} == *special* && \${(t)aliases} == *special* ]] || ${v}=`,
+    `(( \${#dis_builtins} + \${#dis_reswords} )) && ${v}=`,
+    `for _mycel_n in \${(k)parameters[(I)*_functions]}; do [[ \${(tP)_mycel_n} == array* ]] && (( \${#\${(P)_mycel_n}} )) && ${v}=; done`,
+    `(( \${#\${(k)functions[(I)TRAP*]}} )) && ${v}=`,
+    // (trap commands are not listed in a subshell: through a file of ours)
+    `if [[ -n "\${_mycel_seal-}" ]]; then builtin trap >| "\${_mycel_seal}.t"; [[ -s "\${_mycel_seal}.t" ]] && ${v}=; else ${v}=; fi`,
+    `for _mycel_n in ${fns.join(' ')}; do (( \${+functions[\$_mycel_n]} )) && ${v}=; done`,
+    `[[ -o zle || -o xtrace || -o verbose || -o prompt_subst || -o rcs || -o correct || -o correct_all ]] && ${v}=`,
+    `[[ "\${PROMPT-}" == '%/ %# ' && -z "\${RPROMPT-}" && "\${PS4-}" == '+ ' && "\${PS2-}" == '> ' ]] || ${v}=`,
+    `[[ -n "\${MAILPATH-}\${MAIL-}\${CDPATH-}\${TMOUT-}\${REPORTTIME-}" ]] && ${v}=`,
+    `(( \${+zsh_scheduled_events} )) && (( \${#zsh_scheduled_events} )) && ${v}=`,
+    `(( \${#\${path:#/*}} || \${path[(I)${pat}]} || \${path[(I)${pat}/*]} )) && ${v}=`,
+    ...(noClick ? [`(( \${#aliases} + \${#galiases} + \${#saliases} )) && ${v}=`] : []),
   ]
 }
 
-/** bash: the same (no PROMPT_COMMAND, the prompts ours, no trap left, no readline or tracing, no shadowing function) */
-function bashVerify(noClick: boolean): string[] {
-  const fns = [...SEAL_NAMES, 'command_not_found_handle', ...(noClick ? RO_NAMES : [])]
+/** bash: the same (no PROMPT_COMMAND, the prompts ours, no trap left, no readline or tracing, no shadowing or disabled
+ * builtin, PATH absolute and outside the folder) */
+function bashVerify(v: string, folder: string, noClick: boolean): string[] {
+  const fns = [...BASH_SEAL_NAMES, 'command_not_found_handle', ...(noClick ? RO_NAMES : [])]
+  const f = q(folder)
   return [
-    '_mycel_ok=1',
-    '[ -z "${PROMPT_COMMAND[*]-}" ] || _mycel_ok=',
-    `[ "$PS1" = '\\w \\$ ' ] && [ "$PS2" = '> ' ] && [ "$PS4" = '+ ' ] && [ -z "\${PS0-}" ] || _mycel_ok=`,
-    '[ -z "${MAILPATH-}${MAIL-}${CDPATH-}${TMOUT-}${BASH_ENV-}" ] || _mycel_ok=',
-    '[ -z "$(builtin trap -p)" ] || _mycel_ok=',
-    `for _mycel_n in ${fns.join(' ')}; do builtin declare -F "$_mycel_n" >/dev/null 2>&1 && _mycel_ok=; done`,
-    'for _mycel_n in emacs vi xtrace verbose; do builtin shopt -qo "$_mycel_n" && _mycel_ok=; done',
-    ...(noClick ? ['[ -z "$(builtin alias)" ] || _mycel_ok='] : []),
+    `${v}=1`,
+    `[[ -z "\${PROMPT_COMMAND[*]-}" ]] || ${v}=`,
+    `[[ "$PS1" == '\\w \\$ ' && "$PS2" == '> ' && "$PS4" == '+ ' && -z "\${PS0-}" ]] || ${v}=`,
+    `[[ -z "\${MAILPATH-}\${MAIL-}\${CDPATH-}\${TMOUT-}\${BASH_ENV-}" ]] || ${v}=`,
+    // (trap -p is not reliable in a subshell on bash 3.2: through a file of ours)
+    `if [[ -n "\${_mycel_seal-}" ]]; then builtin trap -p > "\${_mycel_seal}.t"; [[ -s "\${_mycel_seal}.t" ]] && ${v}=; else ${v}=; fi`,
+    `[[ -z "$(builtin enable -n)" ]] || ${v}=`,
+    `for _mycel_n in ${fns.join(' ')}; do builtin declare -F "$_mycel_n" >/dev/null 2>&1 && ${v}=; done`,
+    `for _mycel_n in emacs vi xtrace verbose; do builtin shopt -qo "$_mycel_n" && ${v}=; done`,
+    `case ":$PATH:" in *::*|*:[!/]*|*:${f}:*|*:${f}/*) ${v}= ;; esac`,
+    ...(noClick ? [`[[ -z "$(builtin alias)" ]] || ${v}=`] : []),
   ]
 }
 
