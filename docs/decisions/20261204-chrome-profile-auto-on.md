@@ -48,6 +48,18 @@
     one notice says why); the page reads the profiles every 3 s while a store page is open, with no time limit, and
     connects each profile as soon as its extension is in. The button reads "Add to Chrome" (Edge, Brave), and the row
     says why it is not connected.
+  - *Second UX walk (same day).* The popup has one site choice: ask for each new site / all sites in this profile /
+    all sites in all my profiles (the copy-sites link is gone). The all-sites-too card keeps Always allow as its main
+    button and offers "all sites in this profile too" as a link with its reason and the banking exception.
+  - *Remove leaves nothing.* The program keeps an installation id (made at install, kept over an update, gone with
+    Remove); a profile whose grants were made under another id drops them at its next ready (its name stays), and
+    the removing profile starts fresh.
+  - *A turned-off profile tells the truth.* Asked for by an AI app (`pair.html#local`), it lets the program know for a
+    minute (`local.hello` with `off`); the AI app hears "turned off by the user, ask them to press Turn on in this
+    profile" at once, every call there is refused with that text, and the tab says "This profile is turned off" with
+    the Turn on button and closes once it is on. The AI's list leaves out a profile still being named.
+  - Connect all profiles shows only while a profile of this computer is not connected; its page has Close. Stop is the
+    main button of the Stop screen, Remove a red link with what it does.
 - **Why:** each extra screen was a place where a person stopped. Auto-on is what Connect all did with a window per
   profile; doing it in the background removes the windows without changing what is allowed (sites still ask).
 - **Left out:** turning other profiles' "all sites" on without their click (see above); the trina.app redirect is the
