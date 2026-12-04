@@ -123,8 +123,9 @@ jobs:
   local-program:
     name: local program (Mac and Linux programs, the Mac app unsigned)
     needs: build
-    # macos-14 images are retired (chrome-v0.12.4: "macos-14-arm64-us-default is not supported")
-    runs-on: macos-15
+    # macos-26: macos-14 is retired (chrome-v0.12.4) and macos-15's codesign refuses to re-sign the Bun-compiled helper
+    # ("invalid or unsupported format for signature", chrome-v0.12.5); macOS 26 signs and notarizes it
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -282,8 +283,9 @@ jobs:
     name: sign the Mac installer
     needs: [build, local-program, release-assets]
     if: needs.release-assets.outputs.dmg != 'true'
-    # macos-14 images are retired (chrome-v0.12.4: "macos-14-arm64-us-default is not supported")
-    runs-on: macos-15
+    # macos-26: macos-14 is retired (chrome-v0.12.4) and macos-15's codesign refuses to re-sign the Bun-compiled helper
+    # ("invalid or unsupported format for signature", chrome-v0.12.5); macOS 26 signs and notarizes it
+    runs-on: macos-26
     timeout-minutes: 90
     environment: chrome-sign-mac
     permissions:
