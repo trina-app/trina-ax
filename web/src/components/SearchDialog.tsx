@@ -45,6 +45,7 @@
 // kept with the words it answered and used only while they are the words in the box, so nothing from an older text is
 // shown or opened: a fast Enter opens the top row shown at that moment. The highlighted row is kept by its key, so
 // results arriving above it do not move it.
+import { TYPED } from '../lib/provenance'
 import clsx from 'clsx'
 import { Bell, BookMarked, Paperclip, Cable, CalendarClock, CalendarPlus, Check, ChevronDown, CornerDownLeft, File as FileIcon, FileSearch, Folder, FolderKanban, FolderOpen, FolderPlus, Gauge, Image as ImageIcon, MessageSquare, MoreHorizontal, Plus, Shield, UserPlus, X } from 'lucide-react'
 import { menuItem, orderMenu } from './menus/entityMenu'
@@ -842,7 +843,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
     if (!who) return
     try {
       const pick = canChooseEngine(who) ? { engine: who.user.prefs.engine, model: who.user.prefs.model ?? null, ...(who.user.prefs.effort ? { effort: who.user.prefs.effort } : {}) } : {}
-      const r = await useChats.getState().send({ chatId: null, content: text, attachments: [], author: { id: who.user.id, name: who.user.name }, projectId: null, origin: 'search', ...pick })
+      const r = await useChats.getState().send({ chatId: null, content: text, provenance: TYPED, attachments: [], author: { id: who.user.id, name: who.user.name }, projectId: null, origin: 'search', ...pick })
       navigate(`/c/${r.chatId}`)
     } catch {
       // refused (a used-up limit, no AI): the new-chat box with the text, which says why when it is sent

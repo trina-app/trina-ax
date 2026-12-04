@@ -12,16 +12,40 @@ import {
   isPromptTooLong, modelAllowed, neutralError, pinModel, visitorWeighted, weighted,
 } from '../src/model.ts'
 import { WORDMARK_DARK, WORDMARK_LIGHT } from '../src/brand.ts'
-import { WORDS, localeOf, renderPage } from '../src/pages.ts'
+import { LANGUAGE_NAMES, RESTART_PATH, WORDS, localeOf, renderPage, restDuration } from '../src/pages.ts'
 import { LINUX_BUN, LINUX_COMMAND, LINUX_COMMAND_V1, LINUX_INSTANCES_DIR, LINUX_TDSCOPE, linuxCommandProblems, migrateLinuxCommand } from '../src/linux-command.ts'
 import { Pool, asInstanceUser, groupsBelow, ownsGroup, runMode, sudoStartArgv } from '../src/pool.ts'
-import { cookiesForInstance, pathVerdict, secureCookie, visitorAddress, withNoTransform } from '../src/public.ts'
+import { cookiesForInstance, isBotAgent, pathVerdict, secureCookie, visitorAddress, withNoTransform } from '../src/public.ts'
 import { GateState } from '../src/state.ts'
-import { GateStats, KEEP_DAYS, durationBucket } from '../src/stats.ts'
+import { GateStats, KEEP_DAYS, SEEN_KEYS, durationBucket, isSeenKey } from '../src/stats.ts'
 import { parseUnifiedLimits } from '../src/upstream.ts'
 // the instance's own reading of upstream answers: the gate's answers must never mark its AI connection
 import { accountRefusal } from '../../server/src/proxy/anthropic-refusal.ts'
 import { classifyError } from '../../server/src/engine/claude-parse.ts'
+
+describe('bot GETs and the beacon keys', () => {
+  test('bots, crawlers, link previews, tools and an empty User-Agent are bots; browsers are not', () => {
+    for (const ua of [
+      '', '   ', undefined, 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', 'Mozilla/5.0 (compatible; bingbot/2.0)',
+      'facebookexternalhit/1.1', 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)', 'Mozilla/5.0 (compatible; Discordbot/2.0)',
+      'Twitterbot/1.0', 'TelegramBot (like TwitterBot)', 'facebookexternalhit/1.1; kakaotalk-scrap/1.0', 'WhatsApp/2.23.20.0',
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36',
+      'curl/8.4.0', 'Wget/1.21', 'python-requests/2.31.0', 'Go-http-client/2.0', 'AhrefsSiteAudit crawler', 'Baiduspider', 'Some link preview',
+    ]) expect(isBotAgent(ua), String(ua)).toBe(true)
+    for (const ua of [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0',
+      'Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36',
+    ]) expect(isBotAgent(ua), ua).toBe(false)
+  })
+
+  test('the beacon takes only its fixed list', () => {
+    expect([...SEEN_KEYS]).toEqual(['pageShown', 'turnstileShown', 'turnstileError'])
+    for (const k of SEEN_KEYS) expect(isSeenKey(k)).toBe(true)
+    for (const k of ['landing', 'starts', 'tokens', '', null, 'pageshown', '__proto__']) expect(isSeenKey(k)).toBe(false)
+  })
+})
 
 describe('response headers', () => {
   test('only the allowlist goes back; the account and edge headers stay', () => {
@@ -381,14 +405,54 @@ describe('pages', () => {
   })
   test('the landing says up front how much they can ask, in questions, and for how long, in the facts row', () => {
     const links = { scriptedDemo: 'https://ax.trina.app/demo', pricing: 'https://ax.trina.app/pricing' }
-    expect(WORDS.en.factQ).toBe('About 8 questions')
-    expect(WORDS.ko.factQ).toBe('질문 8번쯤')
+    // a range, not a promise (12-04 review): 300k in the instance's weight is about 8 to 12 questions
+    expect(WORDS.en.factQ).toBe('About 8–12 questions')
+    expect(WORDS.ko.factQ).toBe('질문 약 8~12번')
     expect(WORDS.en.factHours).toBe('24 hours')
     for (const l of LOCALES) {
       expect(WORDS[l].factQ, l).toContain('8')
+      expect(WORDS[l].factQ, l).toContain('12')
       expect(WORDS[l].factHours, l).toContain('24')
       expect(renderPage('landing', l, { siteKey: 'k', links }), l).not.toMatch(/token|토큰|トークン|令牌/i)
     }
+  })
+  test('the rest note: only on the landing, only while resting, in minutes then hours, and Start stays', () => {
+    const links = { scriptedDemo: 'https://ax.trina.app/demo', pricing: 'https://ax.trina.app/pricing' }
+    expect(restDuration(5_000, 'en')).toBe('2 minutes')
+    expect(restDuration(40 * 60_000, 'ko')).toBe('40분')
+    expect(restDuration(90 * 60_000, 'en')).toBe('90 minutes')
+    expect(restDuration(2.2 * 3600_000, 'ko')).toBe('3시간')
+    expect(restDuration(48 * 3600_000, 'en')).toBe('48 hours')
+    expect(restDuration(49 * 3600_000, 'en')).toBe('3 days')
+    expect(restDuration(4.5 * 86400_000, 'ko')).toBe('5일')
+    for (const l of LOCALES) expect(WORDS[l].restDays, l).toContain('{n}')
+    expect(renderPage('landing', 'en', { siteKey: 'k', links })).not.toContain('class="rest"')
+    for (const l of LOCALES) {
+      expect(WORDS[l].restP, l).toContain('{t}')
+      const html = renderPage('landing', l, { siteKey: 'k', links, restMs: 40 * 60_000 })
+      expect(html, l).toContain(WORDS[l].restP.replace('{t}', restDuration(40 * 60_000, l)))
+      expect(html, l).toContain('action="/__demo/start"')
+      expect(html, l).not.toMatch(/Claude|Anthropic|subscription|구독/)
+      for (const k of ['busy', 'ended', 'limit', 'check', 'error'] as const) expect(renderPage(k, l, { siteKey: 'k', links, restMs: 40 * 60_000 }), `${l} ${k}`).not.toContain('class="rest"')
+    }
+    expect(WORDS.ko.restP.replace('{t}', '40분')).toBe('AI가 쉬는 중이에요. 약 40분 뒤에 다시 답해요. 그동안에도 시작해서 팀을 둘러볼 수 있어요.')
+  })
+  test('the switch page: both languages by their own names, a restart form and a way back, no Turnstile', () => {
+    const links = { scriptedDemo: 'https://ax.trina.app/demo', pricing: 'https://ax.trina.app/pricing' }
+    for (const l of LOCALES) {
+      for (const k of ['switchH', 'switchP', 'switchRestart', 'switchKeep'] as const) if (l !== 'en') expect(WORDS[l][k], `${l} ${k}`).not.toBe(WORDS.en[k])
+      const live = l === 'ko' ? 'en' : 'ko'
+      const html = renderPage('switch', l, { siteKey: 'k', links, liveLocale: live })
+      expect(html).toContain(`<html lang="${l}">`)
+      expect(html).toContain(`action="${RESTART_PATH}"`)
+      expect(html).toContain(`name="lang" value="${l}"`)
+      expect(html).toContain(LANGUAGE_NAMES[live])
+      expect(html).not.toContain('cf-turnstile')
+      expect(html).not.toContain('{lang}')
+      expect(html).not.toContain('{other}')
+    }
+    expect(renderPage('switch', 'en', { siteKey: 'k', links, liveLocale: 'ko' })).toContain('<h1>Your demo is open in 한국어</h1>')
+    expect(renderPage('switch', 'ko', { siteKey: 'k', links, liveLocale: 'en' })).toContain('<h1>English 데모가 이미 열려 있어요</h1>')
   })
 })
 

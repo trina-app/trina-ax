@@ -393,14 +393,18 @@ export function startProfileDraft(ctx: AppContext, rt: ChatRuntime, auth: AuthIn
   if (hasSite === hasText) throw new HttpError('validation', TEXT.oneOf[locale], { fields: { body: 'website_or_text' } })
   let scope: Omit<DraftScope, 'chatId' | 'web'>
   let content: string
+  // what the person typed into the form (chat/typed-text.ts): the website or the text, never the server's ask above it
+  let own: string
   if (hasSite) {
     const w = draftWebsite(body.website!)
     if (!w) throw new HttpError('validation', TEXT.badWebsite[locale], { fields: { 'body.website': 'invalid' } })
     scope = { source: 'website', website: w.website, site: w.site }
     content = `${TEXT.askWebsite[locale]}\n${w.website}`
+    own = w.website
   } else {
     scope = { source: 'text', website: '', site: null }
     content = `${TEXT.askText[locale]}\n\n${body.text!.trim()}`
+    own = body.text!.trim()
   }
   const b = budgetBlock(ctx.db, auth.user.id, locale)
   if (b) throw new HttpError('budget_exceeded', b.message)
@@ -418,7 +422,7 @@ export function startProfileDraft(ctx: AppContext, rt: ChatRuntime, auth: AuthIn
   try {
     rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
       ...(te.substitutedFrom ? { substitutedFrom: te.substitutedFrom } : {}),
-      user: { parentId: null, content, attachments: [], clientMessageId: `onb-${id}` } })
+      user: { parentId: null, content, attachments: [], clientMessageId: `onb-${id}` }, typed: own })
   } catch (e) {
     // queue full, server draining: no empty chat stays behind
     ctx.db.query('DELETE FROM chats WHERE id = ?').run(id)

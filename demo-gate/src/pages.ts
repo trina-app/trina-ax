@@ -5,13 +5,17 @@ import { LOCALES, isLocale, type Locale } from './config.ts'
 import { WORDMARK_DARK, WORDMARK_LIGHT } from './brand.ts'
 import { LANGUAGE_MENU_SCRIPT, LANGUAGE_MENU_SCRIPT_HASH, START_SCRIPT, START_SCRIPT_HASH } from './start-script.ts'
 
-export type PageKind = 'landing' | 'busy' | 'ended' | 'limit' | 'check' | 'error'
+export type PageKind = 'landing' | 'busy' | 'ended' | 'limit' | 'check' | 'error' | 'switch'
 
 interface Words {
   title: string; landingH: string; sub: string; factQ: string; factHours: string; factPractice: string; practice: string; start: string
   busyH: string; busyP: string; guided: string; plans: string; retry: string
   endedH: string; endedP: string; again: string
   limitH: string; limitP: string; limitLaterP: string; checkH: string; checkP: string; checking: string; language: string; errorH: string; errorP: string
+  /** the AI account resting at its limit (the landing's note): `{t}` is restMinutes or restHours */
+  restP: string; restMinutes: string; restHours: string; restDays: string
+  /** a returning visitor whose live copy is in another language than ?lang= asks: `{lang}` the copy's, `{other}` the asked */
+  switchH: string; switchP: string; switchRestart: string; switchKeep: string
 }
 
 /** Why a start was refused for this address: `hour` = the starts per hour (clears in about an hour); `day` = the starts
@@ -19,15 +23,18 @@ interface Words {
 export type LimitReason = 'hour' | 'day' | 'ip_live'
 
 /** Screen text (the only place with words other than English in this service). The landing is kept short on purpose (the
- * owner, 11-22: too much text): a heading, one line, three facts of a few words each. `factQ`'s "about 8 questions" is the
- * demo limit (300k) over shared/src/api/demo.ts DEMO_QUESTION_TOKENS (35k): change both together. Questions, never
- * tokens. `practice` is the full sentence behind the third fact's info toggle. */
+ * owner, 11-22: too much text): a heading, one line, three facts of a few words each. `factQ` is the demo limit in questions,
+ * never tokens: change it with the limit (300k) or shared/src/api/demo.ts DEMO_QUESTION_TOKENS. `practice` is the full sentence behind the third fact's info toggle.
+ * The count is a range (12-04 review: "about 8" read as a promise): the visitor's limit is 300k in the instance's weight
+ * (cache reads and writes at 0.1); a typical question costs about 20k-25k there and a tool-heavy one (a Drive search,
+ * a document) about 35k (docs/decisions/20261121-demo-meter-cache-writes.md), so 300k is about 8 to 12 questions. The
+ * bar's own count (shared DEMO_QUESTION_TOKENS, 35k) starts at the low end. */
 export const WORDS: Record<Locale, Words> = {
   en: {
     title: 'Try it yourself',
     landingH: 'Try Trina AX',
     sub: "You're Mina at a made-up company. Ask, open, look around.",
-    factQ: 'About 8 questions',
+    factQ: "About 8–12 questions",
     factHours: '24 hours',
     factPractice: 'Practice Gmail · Drive',
     practice: 'Gmail, Google Drive and Higgsfield here are practice copies: mail is never really sent, and new pictures come from a prepared set.',
@@ -49,12 +56,20 @@ export const WORDS: Record<Locale, Words> = {
     language: 'Language',
     errorH: "The demo couldn't start",
     errorP: 'Try again in a bit.',
+    restP: "The AI is resting and answers again in about {t}. You can still start and look around the team.",
+    restMinutes: "{n} minutes",
+    restHours: "{n} hours",
+    restDays: "{n} days",
+    switchH: "Your demo is open in {lang}",
+    switchP: "The demo team is written in one language. Starting again ends your current demo and its chats.",
+    switchRestart: "Start again in {other}",
+    switchKeep: "Keep going in {lang}",
   },
   ko: {
     title: '직접 써 보기',
     landingH: '트리나 AX 써 보기',
     sub: '가상 회사의 신입 미나가 되어 묻고, 열고, 둘러보세요.',
-    factQ: '질문 8번쯤',
+    factQ: "질문 약 8~12번",
     factHours: '24시간',
     factPractice: '연습용 Gmail·Drive',
     practice: '여기 Gmail·Google Drive·Higgsfield는 연습용이에요. 메일은 실제로 보내지 않고, 새 사진은 준비된 사진 중에서 골라요.',
@@ -76,12 +91,20 @@ export const WORDS: Record<Locale, Words> = {
     language: '언어',
     errorH: '데모를 시작하지 못했어요',
     errorP: '잠시 뒤 다시 해 주세요.',
+    restP: "AI가 쉬는 중이에요. 약 {t} 뒤에 다시 답해요. 그동안에도 시작해서 팀을 둘러볼 수 있어요.",
+    restMinutes: "{n}분",
+    restHours: "{n}시간",
+    restDays: "{n}일",
+    switchH: "{lang} 데모가 이미 열려 있어요",
+    switchP: "데모 팀의 내용은 한 언어로만 되어 있어요. 새로 시작하면 지금 쓰던 데모와 대화가 사라져요.",
+    switchRestart: "{other} 데모로 새로 시작하기",
+    switchKeep: "{lang} 데모 계속 쓰기",
   },
   ja: {
     title: '実際に使ってみる',
     landingH: 'トリナ AXを使ってみる',
     sub: '架空の会社の新人ミナとして、聞いて、開いて、見て回りましょう。',
-    factQ: '質問は8回ほど',
+    factQ: "質問は8〜12回ほど",
     factHours: '24時間',
     factPractice: '練習用Gmail・ドライブ',
     practice: 'ここのGmail・Googleドライブ・Higgsfieldは練習用です。メールは実際には送信されず、新しい画像は用意された画像の中から選ばれます。',
@@ -103,12 +126,20 @@ export const WORDS: Record<Locale, Words> = {
     language: '言語',
     errorH: 'デモを開始できませんでした',
     errorP: '少し時間をおいてから、もう一度お試しください。',
+    restP: "AIは休憩中です。あと{t}ほどで、また答えられるようになります。その間も、始めてチームを見て回れます。",
+    restMinutes: "{n}分",
+    restHours: "{n}時間",
+    restDays: "{n}日",
+    switchH: "{lang}のデモがすでに開いています",
+    switchP: "デモのチームは1つの言語だけで書かれています。新しく始めると、今のデモと会話は消えます。",
+    switchRestart: "{other}のデモで始め直す",
+    switchKeep: "{lang}のデモを続ける",
   },
   zh: {
     title: '亲自试试',
     landingH: '试用 Trina AX',
     sub: '你是一家虚构公司的新人 Mina：随便问、随便打开、随便看看。',
-    factQ: '约 8 个问题',
+    factQ: "约 8–12 个问题",
     factHours: '24 小时',
     factPractice: '练习用 Gmail · 云端硬盘',
     practice: '这里的 Gmail、Google 云端硬盘和 Higgsfield 是练习用的：邮件不会真的发出，新图片从准备好的一组图片中挑选。',
@@ -130,12 +161,20 @@ export const WORDS: Record<Locale, Words> = {
     language: '语言',
     errorH: '演示没能启动',
     errorP: '请稍后再试。',
+    restP: "AI 正在休息，大约 {t}后恢复回答。现在也可以开始，先看看团队。",
+    restMinutes: "{n} 分钟",
+    restHours: "{n} 小时",
+    restDays: "{n} 天",
+    switchH: "你已经打开了{lang}演示",
+    switchP: "演示团队的内容只有一种语言。重新开始后，当前的演示和其中的对话都会消失。",
+    switchRestart: "用{other}重新开始",
+    switchKeep: "继续使用{lang}演示",
   },
   es: {
     title: 'Pruébelo usted mismo',
     landingH: 'Pruebe Trina AX',
     sub: 'Usted es Mina, de una empresa ficticia. Pregunte, abra y explore.',
-    factQ: 'Unas 8 preguntas',
+    factQ: "Unas 8 a 12 preguntas",
     factHours: '24 horas',
     factPractice: 'Gmail y Drive de práctica',
     practice: 'Gmail, Google Drive y Higgsfield aquí son de práctica: el correo nunca se envía de verdad y las imágenes nuevas salen de un conjunto preparado.',
@@ -157,12 +196,20 @@ export const WORDS: Record<Locale, Words> = {
     language: 'Idioma',
     errorH: 'No se pudo iniciar la demostración',
     errorP: 'Vuelva a intentarlo dentro de un rato.',
+    restP: "La IA está descansando y volverá a responder en unos {t}. Puede empezar igualmente y explorar el equipo.",
+    restMinutes: "{n} minutos",
+    restHours: "{n} horas",
+    restDays: "{n} días",
+    switchH: "Ya tiene abierta la demostración en {lang}",
+    switchP: "El equipo de la demostración está escrito en un solo idioma. Si empieza de nuevo, su demostración actual y sus chats se borran.",
+    switchRestart: "Empezar de nuevo en {other}",
+    switchKeep: "Seguir en {lang}",
   },
   id: {
     title: 'Coba sendiri',
     landingH: 'Coba Trina AX',
     sub: 'Anda Mina di perusahaan fiktif. Bertanya, buka, dan lihat-lihat.',
-    factQ: 'Sekitar 8 pertanyaan',
+    factQ: "Sekitar 8–12 pertanyaan",
     factHours: '24 jam',
     factPractice: 'Gmail · Drive latihan',
     practice: 'Gmail, Google Drive, dan Higgsfield di sini hanya untuk latihan: email tidak pernah benar-benar terkirim, dan gambar baru diambil dari kumpulan yang sudah disiapkan.',
@@ -184,6 +231,14 @@ export const WORDS: Record<Locale, Words> = {
     language: 'Bahasa',
     errorH: 'Demo tidak bisa dimulai',
     errorP: 'Coba lagi sebentar lagi.',
+    restP: "AI sedang istirahat dan akan menjawab lagi dalam sekitar {t}. Anda tetap bisa mulai dan melihat-lihat tim.",
+    restMinutes: "{n} menit",
+    restHours: "{n} jam",
+    restDays: "{n} hari",
+    switchH: "Demo dalam {lang} sudah terbuka",
+    switchP: "Tim demo hanya ditulis dalam satu bahasa. Jika mulai lagi, demo dan obrolan Anda sekarang akan hilang.",
+    switchRestart: "Mulai lagi dalam {other}",
+    switchKeep: "Lanjutkan dalam {lang}",
   },
 }
 
@@ -206,7 +261,7 @@ export function localeOf(query: string | null, acceptLanguage: string | undefine
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
 export const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js'
-export const PAGE_CSP = `default-src 'none'; script-src '${START_SCRIPT_HASH}' '${LANGUAGE_MENU_SCRIPT_HASH}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`
+export const PAGE_CSP = `default-src 'none'; script-src '${START_SCRIPT_HASH}' '${LANGUAGE_MENU_SCRIPT_HASH}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`
 
 export interface PageLinks { scriptedDemo: string; pricing: string }
 
@@ -225,7 +280,28 @@ const wordmark = (label: string) => `<div class="brand" role="img" aria-label="$
 /** Each language in its own name, for the landing's picker. No flags: a flag is a country, not a language. */
 export const LANGUAGE_NAMES: Record<Locale, string> = { en: 'English', ko: '한국어', ja: '日本語', zh: '中文', es: 'Español', id: 'Bahasa Indonesia' }
 
-export function renderPage(kind: PageKind, locale: Locale, o: { siteKey: string; links: PageLinks; limit?: LimitReason; locales?: readonly Locale[] }): string {
+/** "about 40 minutes" / "about 3 hours" / "about 4 days" in the page's language: minutes up to 90 (at least 2: a few
+ * seconds reads as a couple of minutes), then whole hours rounded up to 48, then whole days rounded up (a 7-day window) */
+export function restDuration(ms: number, locale: Locale): string {
+  const w = WORDS[locale]
+  const min = Math.max(2, Math.ceil(ms / 60_000))
+  if (min <= 90) return w.restMinutes.replace('{n}', String(min))
+  const hours = Math.ceil(min / 60)
+  return hours <= 48 ? w.restHours.replace('{n}', String(hours)) : w.restDays.replace('{n}', String(Math.ceil(hours / 24)))
+}
+
+/** the restart form's path: ends the visitor's live copy, then the landing in the chosen language (public.ts restart) */
+export const RESTART_PATH = '/__demo/restart'
+
+export interface PageOptions {
+  siteKey: string; links: PageLinks; limit?: LimitReason; locales?: readonly Locale[]
+  /** landing: the AI account rests this long (ms); the page says so above the facts, and Start stays */
+  restMs?: number
+  /** switch: the live copy's language; the page itself is in the asked one (`locale`) */
+  liveLocale?: Locale
+}
+
+export function renderPage(kind: PageKind, locale: Locale, o: PageOptions): string {
   const w = WORDS[locale]
   // only languages this gate runs: any other would silently open in English. Links are built from the fixed list, never from the request
   const pickable = LOCALES.filter((l) => (o.locales ?? LOCALES).includes(l))
@@ -235,7 +311,7 @@ export function renderPage(kind: PageKind, locale: Locale, o: { siteKey: string;
     <ul>${pickable.map((l) => `<li><a data-lang-link href="/?lang=${l}" lang="${l}" hreflang="${l}"${l === locale ? ' aria-current="true"' : ''}>${esc(LANGUAGE_NAMES[l])}</a></li>`).join('')}</ul>
   </details>`
   const startForm = (label: string, turnstile: boolean) => `
-    <form method="post" action="/__demo/start" data-start data-label="${esc(label)}" data-checking="${esc(w.checking)}" data-retry="${esc(w.retry)}" data-failed="${esc(w.checkH)}" data-stalled="${esc(w.errorH)}" data-home="/?lang=${locale}">
+    <form method="post" action="/__demo/start" data-start data-label="${esc(label)}" data-checking="${esc(w.checking)}" data-retry="${esc(w.retry)}" data-failed="${esc(w.checkH)}" data-stalled="${esc(w.errorH)}" data-home="/?lang=${locale}" data-page="${kind}" data-lang="${locale}">
       <input type="hidden" name="lang" value="${locale}">
       ${turnstile ? `<div class="cf-turnstile" data-sitekey="${esc(o.siteKey)}" data-language="${locale}" data-callback="demoCheckDone" data-error-callback="demoCheckFailed" data-expired-callback="demoCheckExpired" data-timeout-callback="demoCheckStopped" data-unsupported-callback="demoCheckStopped" data-before-interactive-callback="demoCheckInteractive" data-refresh-expired="manual" data-refresh-timeout="manual"></div>` : ''}
       <button type="submit" class="primary">${esc(label)}</button>
@@ -262,9 +338,22 @@ export function renderPage(kind: PageKind, locale: Locale, o: { siteKey: string;
       <li class="fact">${ICON_CLOCK}<span>${esc(w.factHours)}</span></li>
       <li class="fact"><details class="practice"><summary title="${esc(w.practice)}">${ICON_MAIL}<span>${esc(w.factPractice)}</span>${ICON_INFO}</summary><p>${esc(w.practice)}</p></details></li>
     </ul>`
+  // the AI account at its limit: one honest line before the visitor starts (the team can still be looked around)
+  const restNote = kind === 'landing' && o.restMs && o.restMs > 0
+    ? `\n    <p class="rest" role="status" data-testid="rest">${esc(w.restP.replace('{t}', restDuration(o.restMs, locale)))}</p>` : ''
+  // switch: the copy's language and the asked one, each in its own name (fixed list, never from the request)
+  const live = o.liveLocale ?? locale
+  const named = (t: string) => t.replace('{lang}', LANGUAGE_NAMES[live]).replace('{other}', LANGUAGE_NAMES[locale])
+  const switchBody = `
+    <form method="post" action="${RESTART_PATH}" class="row">
+      <input type="hidden" name="lang" value="${locale}">
+      <button type="submit" class="primary">${esc(named(w.switchRestart))}</button>
+      <a class="secondary" href="/">${esc(named(w.switchKeep))}</a>
+    </form>`
   let h = '', p = '', body = '', turnstile = false
   switch (kind) {
-    case 'landing': h = w.landingH; p = w.sub; body = facts + startForm(w.start, true); turnstile = true; break
+    case 'landing': h = w.landingH; p = w.sub; body = restNote + facts + startForm(w.start, true); turnstile = true; break
+    case 'switch': h = named(w.switchH); p = w.switchP; body = switchBody; break
     case 'check': h = w.checkH; p = w.checkP; body = startForm(w.start, true); turnstile = true; break
     case 'ended': h = w.endedH; p = w.endedP; body = startForm(w.again, true); turnstile = true; break
     case 'busy': h = w.busyH; p = w.busyP; body = awayOrRetry; break
@@ -302,6 +391,8 @@ ${picker ? `<script data-lang-menu>${LANGUAGE_MENU_SCRIPT}</script>\n` : ''}${tu
   .landing h1 { font-size:clamp(34px, 9vw, 44px); line-height:1.08; letter-spacing:-.03em; }
   main > p { margin:0 0 28px; color:var(--dim); text-wrap:balance; }
   .landing main > p { font-size:17px; }
+  main > p.rest { color:var(--text); margin:0 0 20px; padding:12px 14px; border-radius:12px; background:var(--raised); box-shadow:var(--shadow); font-size:14px; text-wrap:pretty; }
+  html[lang="ko"] .rest { word-break:keep-all; }
   /* keep-all only for Korean: Japanese and Chinese have no spaces and would break only at punctuation */
   html[lang="ko"] h1, html[lang="ko"] main > p, html[lang="ko"] .practice p { word-break:keep-all; }
   .facts { list-style:none; margin:0 0 32px; padding:16px 0; display:flex; flex-wrap:wrap; justify-content:center; gap:10px 22px;
@@ -353,6 +444,7 @@ ${picker ? `<script data-lang-menu>${LANGUAGE_MENU_SCRIPT}</script>\n` : ''}${tu
   body:not(.landing) main { max-width:400px; }
   body:not(.landing) main > p { text-wrap:pretty; }
   .row { display:flex; flex-direction:column; gap:12px; width:100%; }
+  form.row { align-items:stretch; }
   .primary, .secondary { display:inline-flex; justify-content:center; align-items:center; min-height:48px; padding:0 20px; border-radius:12px;
     font:inherit; font-weight:600; text-decoration:none; cursor:pointer; transition:transform .15s cubic-bezier(.2,.8,.2,1), opacity .15s; }
   .primary { background:var(--accent); color:var(--on-accent); border:0; }

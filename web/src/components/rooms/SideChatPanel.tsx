@@ -41,6 +41,9 @@
 // drops them, and an opening keeps the chat they wait in. The column around it is components/rooms/RoomSideColumn.tsx: drawn
 // here (`frame`), or by the room page around this (frame={false}). `closeX`: the ✕ at every width, never the phone's ‹
 // (the file viewer's sheet on a phone, which closes back to the file).
+import { APP, prefilled, TYPED } from '../../lib/provenance'
+
+const BOX = { box: true as const }
 import { GuestNoAi, useGuestNoAi } from '../GuestView'
 import { isGuestMe, meGuest } from '../../lib/guests'
 import { textOverLimit } from '../../lib/longPaste'
@@ -573,7 +576,10 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
   // what is typed here goes to the AI: as under the full chat's box, a service's key is held for "Send anyway" (every
   // send from the box; never a password or a code)
   const secret = useSecretHold(draft)
-  const send = async (asked?: string, anyway = false) => {
+  /** what is sent: the box's own text, or a starter or quick question of the app's (never the person's typing:
+   * lib/provenance.ts), named by type so no caller sends the app's words as typed */
+  const send = async (from: { box: true } | { app: string }, anyway = false) => {
+    const asked = 'app' in from ? from.app : undefined
     const text = (asked ?? draft).trim()
     // the box's files go with what is typed in it; a starter or quick question goes alone (and leaves them, as it leaves
     // the text)
@@ -592,11 +598,12 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
       const max = answerTooLong(question.request, text)
       if (max) return setSendError(t('composer.answerTooLong', { n: max.toLocaleString(locale) }))
       stick.current = true
-      setDraft('')
+      // a quick question of the app answers without touching the person's draft, and never comes back into it
+      if (asked === undefined) setDraft('')
       try {
-        await useChats.getState().answer(question.request.requestId, { kind: 'ask_user', answer: composerAnswer(question.request, picksOf(question.request.requestId), text) })
+        await useChats.getState().answer(question.request.requestId, { kind: 'ask_user', answer: composerAnswer(question.request, picksOf(question.request.requestId), text), provenance: asked !== undefined ? APP : TYPED })
       } catch (e) {
-        setDraft((d) => d || text)
+        if (asked === undefined) setDraft((d) => d || text)
         failed(e)
       }
       return
@@ -615,7 +622,8 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
       const content = q ? withQuote(q, text, time) : looking ? withThread(looking, text, time) : text
       // the room's first question makes its side chat the way a first file does (one path: never two chats)
       const into = chatId ?? (await chatToWrite(roomId))
-      const r = await useChats.getState().send({ chatId: into, content, attachments: atts, author: { id: me.user.id, name: me.user.name }, sideRoomId: roomId })
+      // the quoted message or thread line on top is the room's words, not the person's (lib/provenance.ts)
+      const r = await useChats.getState().send({ chatId: into, content, provenance: asked !== undefined ? APP : content === text ? TYPED : prefilled(content.slice(0, Math.max(0, content.length - text.length))), attachments: atts, author: { id: me.user.id, name: me.user.name }, sideRoomId: roomId })
       if (r.chatId !== chatId) setChatId(r.chatId)
       // the files are in the message now (a send that fails keeps them there, with "send again")
       if (atts.length) {
@@ -641,7 +649,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
   useEffect(() => {
     if (unsent !== 'updating') return
     let live = true
-    void waitForUpdate().then(() => { if (live) void sendRef.current() })
+    void waitForUpdate().then(() => { if (live) void sendRef.current(BOX) })
     return () => { live = false }
   }, [unsent])
   /** The box's message while an answer runs (or earlier ones wait): it waits under the conversation and goes when the
@@ -651,7 +659,8 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
     if (!chatId || files.uploading) return
     const time = (iso: string) => formatDateTime(iso, locale)
     const lead = quoted ? quoteLead(quoted, time) : looking ? threadLead(looking, time) : undefined
-    const m = { content: text, attachments: atts, author: { id: me.user.id, name: me.user.name }, ...(lead ? { lead } : {}) }
+    // the quoted message or thread line on top is the room's words, not the person's (lib/provenance.ts)
+    const m = { content: text, attachments: atts, author: { id: me.user.id, name: me.user.name }, ...(lead ? { lead } : {}), provenance: lead ? prefilled(lead) : TYPED }
     const sq = useSendQueue.getState()
     stick.current = true
     setLimit(null)
@@ -689,7 +698,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
     const a = autoAsk.current
     if (!a || quoted?.key !== a.key || chatId === undefined || busy) return
     autoAsk.current = null
-    void send(a.ask)
+    void send({ app: a.ask })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quoted?.key, chatId, busy])
   const toggleHistory = async () => {
@@ -769,13 +778,13 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
             {!question && !guestWaits && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {quoted.app && quoted.thread && (
-                  <button type="button" disabled={busy || chatId === undefined} onClick={() => void send(t('roomApps.askThread'))}
+                  <button type="button" disabled={busy || chatId === undefined} onClick={() => void send({ app: t('roomApps.askThread') })}
                     className="rounded-full border border-line px-2.5 py-0.5 text-xs text-muted hover:bg-hover hover:text-ink disabled:opacity-40" data-testid="side-chat-quick-app-thread">
                     {t('roomApps.chipThread')}
                   </button>
                 )}
                 {(quoted.file ? (roomUnread ? [] : guest ? QUICK_FILE.filter((k) => k !== 'fileSave') : QUICK_FILE) : QUICK_MESSAGE).map((k) => (
-                  <button key={k} type="button" disabled={busy || chatId === undefined} onClick={() => void send(SIDE_CHAT_QUICK[k].ask[locale])}
+                  <button key={k} type="button" disabled={busy || chatId === undefined} onClick={() => void send({ app: SIDE_CHAT_QUICK[k].ask[locale] })}
                     className="rounded-full border border-line px-2.5 py-0.5 text-xs text-muted hover:bg-hover hover:text-ink disabled:opacity-40" data-testid={`side-chat-quick-${k}`}>
                     {SIDE_CHAT_QUICK[k].label[locale]}
                   </button>
@@ -868,19 +877,19 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
                 <div className="flex flex-wrap justify-center gap-1.5" data-testid="side-chat-starters">
                   {/* the thread's chip is on: one starter, about the thread (the words an app's thread uses) */}
                   {chipOn && (
-                    <button type="button" disabled={busy || chatId === undefined} onClick={() => void send(t('roomApps.askThread'))}
+                    <button type="button" disabled={busy || chatId === undefined} onClick={() => void send({ app: t('roomApps.askThread') })}
                       className="rounded-full border border-line px-3 py-1 text-xs text-ink hover:bg-hover disabled:opacity-40 max-md:min-h-11" data-testid="side-chat-starter-thread">
                       {t('roomApps.chipThread')}
                     </button>
                   )}
                   {!chipOn && chip && (
-                    <button type="button" disabled={busy || chatId === undefined} onClick={() => void send(t(chip === 'forms' ? 'roomApps.askForms' : 'roomApps.askToday'))}
+                    <button type="button" disabled={busy || chatId === undefined} onClick={() => void send({ app: t(chip === 'forms' ? 'roomApps.askForms' : 'roomApps.askToday') })}
                       className="rounded-full border border-line px-3 py-1 text-xs text-ink hover:bg-hover disabled:opacity-40 max-md:min-h-11" data-testid="side-chat-app-chip">
                       {t(chip === 'forms' ? 'roomApps.chipForms' : 'roomApps.chipToday')}
                     </button>
                   )}
                   {!chipOn && STARTERS.map((k) => (
-                    <button key={k} type="button" disabled={busy || chatId === undefined} onClick={() => void send(t(`sideChat.starter.${k}`))}
+                    <button key={k} type="button" disabled={busy || chatId === undefined} onClick={() => void send({ app: t(`sideChat.starter.${k}`) })}
                       className="rounded-full border border-line px-3 py-1 text-xs text-ink hover:bg-hover disabled:opacity-40 max-md:min-h-11" data-testid={`side-chat-starter-${k}`}>
                       {t(`sideChat.starterLabel.${k}`)}
                     </button>
@@ -921,7 +930,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
           above={quotedCard}
           secret={{
             held: secret.held,
-            onSendAnyway: () => void send(undefined, true),
+            onSendAnyway: () => void send(BOX, true),
             onEdit: () => {
               secret.release()
               box.current?.focus()
@@ -954,7 +963,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
               value={draft}
               onText={(v) => { setDraft(v); setLimit(null) }}
               voice={voice}
-              onSend={() => void send()}
+              onSend={() => void send(BOX)}
               onPaste={files.onPaste}
               placeholder={hint}
               // not disabled: the focus stays in the box while the words are on their way
@@ -979,13 +988,13 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
               onPicked={() => box.current?.focus()}
             />
           }
-          send={{ kind: question ? 'answer' : busy && queueing ? 'later' : 'send', can: canSend, onSend: () => void send(), label: sendLabel, testId: 'side-chat-send' }}
+          send={{ kind: question ? 'answer' : busy && queueing ? 'later' : 'send', can: canSend, onSend: () => void send(BOX), label: sendLabel, testId: 'side-chat-send' }}
           // while my answer is on its way (running, queued or still sending), as in the full chat's box
           stop={busy && chatId ? { onStop: () => stopAndSendQueued(chatId), onError: fail, testId: 'side-chat-stop' } : null}
           footer={t('chat.footerAi')}
           footerTestId="side-chat-disclaimer"
           below={fileError && <p role="alert" className="pt-1.5 text-xs text-danger" data-testid="side-chat-file-error">{fileError}</p>}
-          notices={{ prefix: 'side-chat', demoOut, limit: demoOut ? null : limit, error: sendError, unsent, onRetry: () => void send(), canRetry: canSend, voiceError }}
+          notices={{ prefix: 'side-chat', demoOut, limit: demoOut ? null : limit, error: sendError, unsent, onRetry: () => void send(BOX), canRetry: canSend, voiceError }}
         />
         </>)}
       </div>

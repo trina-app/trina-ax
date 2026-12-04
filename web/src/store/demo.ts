@@ -9,7 +9,7 @@
 import { create } from 'zustand'
 import { DEMO_LIMIT_REASON, type ApiErrorBody, type DemoInfo, type DemoPersonaKey } from '@mycel/shared/api'
 import { api, API, isApiError, onDemoLimit } from '../lib/api'
-import { demoMeter, demoReason, isFreeRoam, takeFreshStart } from '../lib/freeRoam'
+import { demoMeter, demoReason, demoRestUntil, isFreeRoam, takeFreshStart } from '../lib/freeRoam'
 import { clearLocalData } from '../lib/localData'
 import { forgetStepsSeen } from '../lib/welcome'
 import { forgetPersonInTab } from './session'
@@ -28,6 +28,9 @@ interface State {
   out: boolean
   /** free roam: the limit dialog is open */
   limitOpen: boolean
+  /** free roam: the AI rests until about this time (an answer's rest stop said so, params.until): the bar says it in
+   * place of the questions left, which did not change. null: not known to rest */
+  restUntil: string | null
   /** free roam: read the demo's use again (after an answer) */
   refresh: () => Promise<void>
   /** free roam: the demo limit is used up. `live` (the default): it was reached while this page was open (an answer
@@ -47,6 +50,7 @@ export const useDemo = create<State>((set, get) => ({
   info: null,
   out: false,
   limitOpen: false,
+  restUntil: null,
   load() {
     if (get().loaded) return Promise.resolve(get().info)
     inflight ??= api.call(API.demoInfo).then(
@@ -131,6 +135,9 @@ export function demoAnswerEnded(error: Pick<ApiErrorBody, 'params'> | null | und
   const s = useDemo.getState()
   if (!isFreeRoam(s.info)) return
   if (demoReason(error) === DEMO_LIMIT_REASON) return s.hitLimit()
+  // a rest stop with its time: the bar says so until then; any other end (an answer came) clears it
+  const until = demoRestUntil(error)
+  if (until || !error) useDemo.setState({ restUntil: until })
   if (refreshTimer) clearTimeout(refreshTimer)
   refreshTimer = setTimeout(() => { refreshTimer = null; void useDemo.getState().refresh() }, 800)
 }

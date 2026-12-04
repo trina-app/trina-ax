@@ -1489,6 +1489,8 @@ export class SlackConnector {
       started = rt.createTurn({
         chat, userId: who.id, locale, windowId: null, clientKind: 'slack', engine: te.engine, model: te.model, ...(te.substitutedFrom ? { substitutedFrom: te.substitutedFrom } : {}),
         user: { parentId: existing?.active_leaf_id ?? null, content: text, attachments: [], clientMessageId: `slack-${sha(`${q.team}:${q.channel}:${q.ts}`).slice(0, 40)}` },
+        // the person's own Slack message (chat/typed-text.ts)
+        typed: true,
       })
       if (!existing) rt.publishChat(who.id, chatId, 'created')
     } catch (e) {

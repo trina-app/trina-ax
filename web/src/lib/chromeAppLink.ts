@@ -86,6 +86,9 @@ export function useChromeAppLinking(userId: string | null) {
 export async function nudgeOtherProfiles(cp: NonNullable<DesktopBridge['chromeProfiles']>, links: ChromeLink[], t: ReturnType<typeof useT>, navigate: (to: string) => void): Promise<void> {
   const st = useSession.getState().status
   if (st.kind !== 'signed-in' || st.me.user.prefs?.chromeProfilesNudge === 'seen') return
+  // already on Settings › AI browser (its list shows them, Connect all may be running): no third notice over the rows
+  // (real-app walk 2026-12-04); the nudge waits for a link made elsewhere
+  if (typeof location !== 'undefined' && location.pathname.startsWith('/settings/browser')) return
   let open: DesktopBrowserProfile[]
   try { open = (await cp.list()).filter((p) => !linkOfProfile(p, links)) } catch { return }
   if (!open.length) return

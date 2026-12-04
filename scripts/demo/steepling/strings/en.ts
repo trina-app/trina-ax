@@ -60,6 +60,8 @@ export const en = {
   },
 
   memory: 'Mina joined Marketing on her first day of the Yuzu Ginger launch week; she takes over banners and social posts from Leo.',
+  /** Mina's profile title in the free-roam team: no "today" or "first day" (a snapshot is used for days; 12-04 review) */
+  minaTitle: 'Marketing · new hire',
 
   profile: {
     oneLine: 'Steepling makes cold-brew tea bags: drop one in cold water and it is ready in a few hours.',

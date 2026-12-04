@@ -9,7 +9,9 @@ import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { printDialogs, resultText, runSetup, takeLock, type SetupDeps } from '../../chrome-extension/local/src/setup'
 import { SETUP_LOCALES, SETUP_TEXT, setupLocale } from '../../chrome-extension/local/src/setup-text'
 import { pathsFor } from '../../chrome-extension/local/src/paths'
-import { appList, guideOs, guideState, helperCanSetUp, setupDownload, shouldSetUpApps } from '../../chrome-extension/src/setup-guide'
+import { appList, guideOs, guideState, helperCanSetUp, releaseAsset, setupDownload, shouldSetUpApps } from '../../chrome-extension/src/setup-guide'
+import { missingSetupFiles } from '../../chrome-extension/setup-files'
+import { LOCAL_SETUP_FILES } from '../../shared/src/chrome-local'
 
 describe('setup texts', () => {
   test('every language has every text; the system locale picks one', () => {
@@ -88,7 +90,8 @@ describe('the guide page', () => {
   test('the installer for this computer', () => {
     expect(guideOs('mac')).toBe('mac')
     expect(guideOs('cros')).toBe('other')
-    expect(setupDownload('0.11.0', 'mac', 'arm64')!.url).toBe('https://trina.app/chrome/0.11.0/Trina-AX-Chrome-Setup-0.11.0.dmg')
+    // straight from the release (the trina.app redirect is the Terminal command's only)
+    expect(setupDownload('0.11.0', 'mac', 'arm64')!.url).toBe('https://github.com/trina-app/trina-ax/releases/download/chrome-v0.11.0/Trina-AX-Chrome-Setup-0.11.0.dmg')
     expect(setupDownload('0.11.0', 'win', 'x86-64')!.file).toBe('Trina-AX-Chrome-Setup-0.11.0.exe')
     expect(setupDownload('0.11.0', 'linux', 'arm64')!.file).toBe('trina-chrome_0.11.0_arm64.deb')
     expect(setupDownload('0.11.0', 'linux', 'x86-64', true)!.file).toBe('trina-chrome-0.11.0-1.x86_64.rpm')
@@ -109,5 +112,39 @@ describe('the guide page', () => {
     expect(appList([{ app: 'claude', state: 'added' }, { app: 'codex', state: 'added' }, { app: 'claude-desktop', state: 'added' }], words)).toBe('Claude Code, Codex and the Claude app')
     expect(appList([{ app: 'codex', state: 'added' }, { app: 'claude', state: 'absent' }], words)).toBe('Codex')
     expect(appList(null, words)).toBe('')
+  })
+})
+
+describe('the installer download (walk of 2026-12-04: a missing file left the guide waiting)', () => {
+  const v = '0.13.0'
+  const file = 'Trina-AX-Chrome-Setup-0.13.0.dmg'
+  test('the file named in GitHub\'s answer about the release; none: null (the guide says so at once)', () => {
+    expect(releaseAsset({ assets: [{ name: file, browser_download_url: `https://github.com/trina-app/trina-ax/releases/download/chrome-v${v}/${file}` }] }, v, file))
+      .toBe(`https://github.com/trina-app/trina-ax/releases/download/chrome-v${v}/${file}`)
+    expect(releaseAsset({ assets: [{ name: 'other.zip', browser_download_url: 'https://github.com/x' }] }, v, file)).toBeNull()
+    expect(releaseAsset({ message: 'Not Found' }, v, file)).toBeNull()
+    expect(releaseAsset(null, v, file)).toBeNull()
+    // never another host from the answer
+    expect(releaseAsset({ assets: [{ name: file, browser_download_url: 'https://evil.example/x.dmg' }] }, v, file)).toBe(`https://github.com/trina-app/trina-ax/releases/download/chrome-v${v}/${file}`)
+  })
+  test('the release check: every file the popup can offer, on every system', () => {
+    const all = LOCAL_SETUP_FILES(v)
+    for (const [os, arch, rpm] of [['mac', 'arm64', false], ['win', 'x86-64', false], ['linux', 'x86-64', false], ['linux', 'arm64', false], ['linux', 'x86-64', true], ['linux', 'arm64', true]] as const) {
+      expect(all).toContain(setupDownload(v, os, arch, rpm)!.file)
+    }
+    expect(missingSetupFiles(v, all)).toEqual([])
+    expect(missingSetupFiles(v, all.filter((f) => !f.endsWith('.exe')))).toEqual(['Trina-AX-Chrome-Setup-0.13.0.exe'])
+    expect(missingSetupFiles(v, [])).toEqual(all)
+  })
+  test('the store job runs the check before it uploads', () => {
+    const wf = fs.readFileSync(path.join(import.meta.dir, '..', '..', '.github', 'workflows', 'chrome-extension.yml'), 'utf8')
+    const store = wf.slice(wf.indexOf('  chrome-store:'), wf.indexOf('  edge-store:'))
+    expect(store.indexOf('bun chrome-extension/setup-files.ts')).toBeGreaterThan(0)
+    expect(store.indexOf('bun chrome-extension/setup-files.ts')).toBeLessThan(store.indexOf('scripts/chrome-store/stores.ts'))
+  })
+  test('the double-click installer opens no profile window (each profile turns itself on)', () => {
+    const src = fs.readFileSync(path.join(import.meta.dir, '..', '..', 'chrome-extension', 'local', 'src', 'setup.ts'), 'utf8')
+    expect(src).toContain("profiles: 'check'")
+    expect(src).not.toContain("profiles: 'installed'")
   })
 })

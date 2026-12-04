@@ -5,7 +5,8 @@
 import { isBusy } from './busy'
 import { mergeDraft } from './composerDraft'
 import { readDraft, writeDraft } from './localData'
-import { useChats } from '../store/chats'
+import { unsentProvenance, useChats } from '../store/chats'
+import { draftBaseKey, writtenOf } from './provenance'
 import { keepRoomDrafts, roomDrafts } from '../store/rooms'
 import { holdsRoomUploads } from '../store/roomUploads'
 import { useSession } from '../store/session'
@@ -49,6 +50,11 @@ export function keepUnsentAsDrafts(s?: Parameters<typeof writeDraft>[3]) {
     for (const m of th.messages) {
       if (!m.local || !m.content.trim()) continue
       writeDraft(userId, chatId, mergeDraft(readDraft(userId, chatId, s), m.content), s)
+      // what of it the app wrote goes with it (lib/provenance.ts): the box sends it again as prefilled, never as typed. A
+      // send this page does not know counts as all the app's (fails closed)
+      const p = unsentProvenance(m.local.clientMessageId)
+      const written = p ? writtenOf(p, m.content) : m.content
+      if (written.trim()) writeDraft(userId, draftBaseKey(chatId), mergeDraft(readDraft(userId, draftBaseKey(chatId), s), written), s)
     }
   }
   keepRoomDrafts(s)

@@ -14,7 +14,7 @@ import { execSafe, spawnSafe, spawnSyncSafe, windowsRoot, type ChildApi } from '
 import { browserDataDirs, listProfiles, nativeHostDirs, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
 import { checklistText, ConnectAll } from './connect-all'
 import { liveProfiles } from './peers'
-import { privateDir, sysOf, type Paths, type Sys } from './paths'
+import { installId, privateDir, sysOf, type Paths, type Sys } from './paths'
 
 export interface InstallDeps {
   paths: Paths
@@ -483,7 +483,10 @@ export function removeOldCopies(bin: string): void {
 
 // ---------------------------------------------------------------- install, uninstall, status
 
-export interface InstallOptions { profiles: 'installed' | 'all' | 'none'; dryRun?: boolean; dev?: boolean; connectWaitMs?: number; only?: AiApp[]; version?: string; appName?: string }
+/** profiles: `installed` opens each profile that has the extension so it turns on (the setup command), `all` also opens
+ * the store page where it is missing, `check` opens nothing (the double-click installer: each profile turns itself on,
+ * docs/decisions/20261204-chrome-profile-auto-on.md) and only looks whether one has the extension, `none` neither */
+export interface InstallOptions { profiles: 'installed' | 'all' | 'check' | 'none'; dryRun?: boolean; dev?: boolean; connectWaitMs?: number; only?: AiApp[]; version?: string; appName?: string }
 
 export interface InstallResult {
   ok: boolean
@@ -517,6 +520,8 @@ export async function installDetailed(d: InstallDeps, o: InstallOptions): Promis
     return { ok: true, noBrowser: false, noExtension: false, apps: [] }
   }
   privateDir(d.paths.base)
+  // this installation's id (kept over an update; a new one after Remove): profiles drop grants of an earlier one
+  installId(d.paths)
   if (!d.paths.packaged) {
     privateDir(d.paths.bin)
     if (d.self) placeProgram(d.self, program, sys)
@@ -540,7 +545,12 @@ export async function installDetailed(d: InstallDeps, o: InstallOptions): Promis
       : '! Claude Code, Codex or the Claude app was not found. Install one, then press Set up again in the extension (or run this again).')
   }
   let noExtension = false
-  if (!noBrowser && o.profiles !== 'none') {
+  if (!noBrowser && o.profiles === 'check') {
+    // no window comes to the front: each profile with the extension turns itself on (at once in the one whose guide page
+    // started this, within a minute in the others, or when they open)
+    const found = listProfiles(d.env, d.ids)
+    noExtension = found.length > 0 && !found.some((p) => p.installed)
+  } else if (!noBrowser && o.profiles !== 'none') {
     const job = new ConnectAll({ env: d.env, ids: d.ids, live: () => liveProfiles(d.paths.run) }, { stores: o.profiles === 'all' })
     const rows = await job.run(o.connectWaitMs ?? 40_000)
     if (rows.length) d.log(`Browser profiles:\n${checklistText(rows)}`)

@@ -90,7 +90,7 @@ import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
 import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -2447,7 +2447,7 @@ export class TurnExec {
     const L = this.spec.locale
     if (ev.type === 'lockdown') return this.stopAtLockdown(ev.reason, 'proxy')
     if (ev.type === 'auth') this.proxyError = engineError('auth', L)
-    else if (ev.type === 'budget' && ev.demoRest) this.proxyError = demoRestError(L)
+    else if (ev.type === 'budget' && ev.demoRest) this.proxyError = demoRestError(L, ev.until)
     else if (ev.type === 'budget') this.proxyError = ((b) => ({ code: 'budget_exceeded' as const, message: b?.message ?? tr('errBudget', L), ...(b ? { params: b.params } : {}) }))(budgetBlock(this.rt.db, this.spec.userId, L))
     else if (ev.type === 'credential') {
       this.proxyError = ev.reason === 'over_limit' ? { code: 'budget_exceeded', message: tr('errCredentialLimit', L) } : engineError('credential_unusable', L)
@@ -3090,7 +3090,9 @@ export class TurnExec {
     for (let i = 0; cur && i < 12; i++) {
       const r = this.rt.store.messageRow(cur)
       if (!r) return null
-      if (r.role === 'user' && this.typedText(r)) return r.content
+      if (r.role !== 'user') { cur = r.parent_id; continue }
+      const typed = this.typedText(r)
+      if (typed) return typed
       cur = r.parent_id
     }
     return null
@@ -3115,11 +3117,11 @@ export class TurnExec {
       return { sections: Object.fromEntries(Object.entries(v.sections as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string')) }
     } catch { return null }
   }
-  /** The words the person typed in a user message: '' for a message that is only a press on a card (its choices,
-   * chat/open-questions.ts cardAnswerOf), whose text is the card's button label in the app's language. */
-  private typedText(m: Pick<MessageRow, 'id' | 'content'>): string {
-    try { if (cardAnswerOf(this.rt.db, m.id, () => this.spec.locale)) return '' } catch { /* the message as it is */ }
-    return m.content
+  /** The words the person typed in a user message (chat/typed-text.ts, as every check reads it): '' for a message that is
+   * only a press on a card, whose text is the card's button label in the app's language; an answer with typed words, only
+   * those, never the AI's questions and labels. */
+  private typedText(m: Pick<MessageRow, 'id'>): string {
+    return typedTextOf(this.rt.db, m.id)
   }
 
   /** Discard the answer text from `at` on (streamed and saved), the part still held back included. */

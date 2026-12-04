@@ -44,6 +44,8 @@ const ACCEPTED: Record<string, string> = {
   [`0.11.1: server frame [browser.call].call.tool: "folder_sync" not read`]: 'never sent to an extension',
   [`0.11.2: server frame [browser.call].call.tool: "folder_sync" not read`]: 'never sent to an extension',
   [`0.12.3: server frame [browser.call].call.tool: "folder_sync" not read`]: 'never sent to an extension',
+  [`0.12.4: server frame [browser.call].call.tool: "folder_sync" not read`]: 'never sent to an extension',
+  [`0.12.5: server frame [browser.call].call.tool: "folder_sync" not read`]: 'never sent to an extension',
 }
 
 describe('older extension versions still work with this server', () => {

@@ -33,6 +33,9 @@ import { leaverNoticeLink, leaverNoticeText, pausedNoticeLink, pausedNoticeText 
  * a server from before it leaves it out: no row); fileShares: a push when someone shares a file with me by name or asks to
  * open a file I answer for (docs/decisions/20261116-file-share-push-gaps.md; an older server leaves it out: no row) */
 const workKeys = ['chatAnswers', 'chatShares', 'fileShares', 'scheduleSuccess', 'scheduleFailure', 'connectionReconnect', 'skillSuggestions'] as const
+/** a free-roam demo has no scheduled tasks (server/src/demo/guard.ts): their two switches would promise notices that
+ * never come */
+export const FREE_ROAM_HIDDEN_WORK_KEYS: ReadonlySet<string> = new Set(['scheduleSuccess', 'scheduleFailure'])
 
 /** A conversation notice from a server that does not say where and why (RoomNoticeRow does), or one whose message I may
  * no longer read: who wrote it when the server still names them, no text. */
@@ -455,7 +458,7 @@ export function Notifications() {
     {preferences && <RoomNotifySettings prefs={preferences} onChange={(patch) => void update(patch)} />}
     {preferences && <PrefSection title={t('notifications.section.work')} desc={t('notifications.preferenceHint')} testId="notifications-work">
       {/* a server from before a preference existed leaves it out: no row for it */}
-      {workKeys.filter(key => typeof preferences[key] === 'boolean').map(key => <PrefRow key={key} id={`np-${key}`} title={t(`notifications.${key}`)} desc={t(`notifications.${key}Desc`)}
+      {workKeys.filter(key => typeof preferences[key] === 'boolean' && !(freeRoam && FREE_ROAM_HIDDEN_WORK_KEYS.has(key))).map(key => <PrefRow key={key} id={`np-${key}`} title={t(`notifications.${key}`)} desc={t(`notifications.${key}Desc`)}
         control={<Switch id={`np-${key}`} external describedBy={`np-${key}-desc`} checked={preferences[key] === true} onChange={v => void update({ [key]: v })} label={t(`notifications.${key}`)} testId={`notification-pref-${key}`} />} />)}
     </PrefSection>}
     {/* "Phone notifications" (docs/DECISIONS.md "Phone notifications when I'm away"): the person's own choice, for every

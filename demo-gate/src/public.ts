@@ -8,10 +8,10 @@ import net from 'node:net'
 import { isLocale, type GateConfig, type Locale } from './config.ts'
 import { readSecretFile } from './config.ts'
 import { ipTag, type GateLog } from './log.ts'
-import { PAGE_CSP, localeOf, renderPage, type LimitReason, type PageKind } from './pages.ts'
+import { PAGE_CSP, RESTART_PATH, localeOf, renderPage, type LimitReason, type PageKind, type PageOptions } from './pages.ts'
 import type { Instance, Pool } from './pool.ts'
 import type { GateState } from './state.ts'
-import type { GateStats } from './stats.ts'
+import { isSeenKey, type GateStats } from './stats.ts'
 import type { UpstreamStatus } from './upstream.ts'
 
 export const VISITOR_COOKIE = '__Host-tdg'
@@ -27,6 +27,18 @@ export const FRESH_START_PATH = '/?fresh=1'
 const MAX_FORM = 16 * 1024
 /** a question the visitor asks in the demo (a chat message), counted when the instance answers 2xx */
 const QUESTION_RE = /^\/api\/chats\/[^/]+\/messages$/
+
+/** A start-page GET from a bot, crawler or link preview (they never run the page's script): counted as `landingBot`,
+ * not `landing`. A small fixed list on purpose, plus an empty User-Agent; real browsers that slip through are fine, the
+ * page's own beacon (`pageShown`) is the count of real views. */
+export const BOT_UA = /bot|crawler|spider|preview|facebookexternalhit|slackbot|discordbot|twitterbot|telegrambot|kakaotalk-scrap|whatsapp|headless|curl|wget|python-requests|go-http-client/i
+export function isBotAgent(ua: string | string[] | undefined): boolean {
+  const s = (Array.isArray(ua) ? ua[0] : ua)?.trim() ?? ''
+  return !s || BOT_UA.test(s)
+}
+/** the start page's beacon reports (POST /__demo/seen) per address per hour: a page load sends at most three */
+export const SEEN_PER_HOUR = 60
+const HOUR = 3600_000
 
 /** Paths a visitor never reaches (lower-cased path). The instance fences these too (PR A); this is the outer wall. */
 export const DENY_PATHS: RegExp[] = [
@@ -181,7 +193,7 @@ export function createPublic(d: PublicDeps) {
   const localeCookie = (locale: Locale) => `${LOCALE_COOKIE}=${locale}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
   const cookieLocale = (req: http.IncomingMessage) => parseCookies(req.headers.cookie).get(LOCALE_COOKIE) ?? null
 
-  const page = (res: http.ServerResponse, status: number, kind: PageKind, locale: Locale, extra: Record<string, string | string[]> = {}, limit?: LimitReason) => {
+  const page = (res: http.ServerResponse, status: number, kind: PageKind, locale: Locale, extra: Record<string, string | string[]> = {}, limit?: LimitReason, more: Partial<PageOptions> = {}) => {
     res.writeHead(status, {
       'content-type': 'text/html; charset=utf-8', 'cache-control': withNoTransform('no-store'), 'content-security-policy': PAGE_CSP,
       'x-content-type-options': 'nosniff',
@@ -189,7 +201,7 @@ export function createPublic(d: PublicDeps) {
       // and start()/resume() refuse that (403). Other sites still get no referrer.
       'referrer-policy': 'same-origin', 'x-robots-tag': 'noindex', ...extra,
     })
-    res.end(renderPage(kind, locale, { siteKey: cfg.turnstile.siteKey, links: cfg.links, limit, locales: cfg.pool.locales }))
+    res.end(renderPage(kind, locale, { siteKey: cfg.turnstile.siteKey, links: cfg.links, limit, locales: cfg.pool.locales, ...more }))
   }
   const json = (res: http.ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra })
@@ -295,6 +307,53 @@ export function createPublic(d: PublicDeps) {
     res.end()
   }
 
+  /** "Start again in English" (the switch page): a visitor with a live copy in another language ends that copy and
+   * lands on the start page in the chosen one (Turnstile and the start limits there as for anyone). Our Origin only. */
+  async function restart(req: http.IncomingMessage, res: http.ServerResponse) {
+    const origin = req.headers.origin
+    if ((origin && origin !== cfg.publicOrigin) || req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: { code: 'forbidden' } })
+    const form = await readForm(req)
+    const locale = localeOf(form?.get('lang') ?? null, req.headers['accept-language'], cfg.pool.locales, cookieLocale(req))
+    const { token, inst } = visitorOf(req)
+    if (token) visitors.delete(token)
+    if (inst) { log.info('visitor restarts in another language', { instance: inst.id, from: inst.locale, to: locale }); await pool.end(inst, 'restart') }
+    res.writeHead(303, { location: `/?lang=${locale}`, 'cache-control': 'no-store', 'set-cookie': [visitorCookie('', 0), localeCookie(locale)] })
+    res.end()
+  }
+
+  /** the beacon's limit per address: memory only, under the start limits' keyed hash (never the address itself) */
+  const seenTimes = new Map<string, number[]>()
+  const seenAllowed = (ip: string, now = Date.now()): boolean => {
+    const k = state.hash(ip)
+    const list = (seenTimes.get(k) ?? []).filter((t) => now - t < HOUR)
+    if (list.length >= SEEN_PER_HOUR) { seenTimes.set(k, list); return false }
+    list.push(now)
+    seenTimes.set(k, list)
+    return true
+  }
+
+  /** The start page's beacon (start-script.ts): the page rendered in a browser, Turnstile's widget rendered, or its error
+   * callback fired. Counters only: no cookie read or set, nothing kept about the visitor but the limit above. */
+  async function seen(req: http.IncomingMessage, res: http.ServerResponse) {
+    const origin = req.headers.origin
+    if ((origin && origin !== cfg.publicOrigin) || req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: { code: 'forbidden' } })
+    const form = await readForm(req)
+    if (!form) return json(res, 413, { error: { code: 'too_large' } })
+    const what = form.get('what')
+    if (!isSeenKey(what)) return json(res, 400, { error: { code: 'bad_request' } })
+    if (!seenAllowed(ipOf(req))) return json(res, 429, { error: { code: 'rate_limited' } })
+    const l = form.get('lang')
+    stats.bump(isLocale(l) && cfg.pool.locales.includes(l) ? l : null, what)
+    res.writeHead(204, { 'cache-control': 'no-store' })
+    res.end()
+  }
+
+  /** the landing's rest note: how long the AI account still rests at its limit (upstream.ts restUntil), or nothing */
+  const restMs = (): number | undefined => {
+    const at = Date.parse(d.upstreamStatus().restUntil ?? '')
+    return Number.isFinite(at) && at > Date.now() ? at - Date.now() : undefined
+  }
+
   function health(res: http.ServerResponse) {
     const now = Date.now()
     const snapshotAgeMs: Record<string, number | null> = {}
@@ -358,6 +417,14 @@ export function createPublic(d: PublicDeps) {
       if (req.method !== 'POST') { res.writeHead(303, { location: '/' }); return res.end() }
       return start(req, res)
     }
+    if (url.pathname === RESTART_PATH) {
+      if (req.method !== 'POST') { res.writeHead(303, { location: '/' }); return res.end() }
+      return restart(req, res)
+    }
+    if (url.pathname === '/__demo/seen') {
+      if (req.method !== 'POST') return json(res, 405, { error: { code: 'method_not_allowed' } })
+      return seen(req, res)
+    }
     if (url.pathname === '/__demo/resume') {
       if (req.method !== 'POST') { res.writeHead(303, { location: '/' }); return res.end() }
       return resume(req, res)
@@ -367,6 +434,12 @@ export function createPublic(d: PublicDeps) {
     if (verdict === 'deny') return notInDemo(res)
     const { token, inst } = visitorOf(req)
     if (inst) {
+      // a returning visitor whose copy is in another language than the address asks (?lang=en on a Korean copy): the
+      // copy cannot change language (its team is written in one), so offer to start again in that one, or keep going
+      const asked = url.searchParams.get('lang')
+      if (req.method === 'GET' && url.pathname === '/' && isLocale(asked) && cfg.pool.locales.includes(asked) && asked !== inst.locale) {
+        return page(res, 200, 'switch', asked, {}, undefined, { liveLocale: inst.locale })
+      }
       const question = req.method === 'POST' && QUESTION_RE.test(url.pathname)
       return proxyHttp(req, res, inst, question ? (s) => { if (s >= 200 && s < 300) stats.bump(inst.locale, 'questions') } : undefined)
     }
@@ -378,8 +451,8 @@ export function createPublic(d: PublicDeps) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: { code: 'method_not_allowed' } })
     if (token) return page(res, 200, 'ended', locale, { 'set-cookie': visitorCookie('', 0) })
     if (!pool.available(locale)) { if (req.method === 'GET') stats.bump(locale, 'busyShown'); return page(res, 200, 'busy', locale) }
-    if (req.method === 'GET') stats.bump(locale, 'landing')
-    return page(res, 200, 'landing', locale)
+    if (req.method === 'GET') stats.bump(locale, isBotAgent(req.headers['user-agent']) ? 'landingBot' : 'landing')
+    return page(res, 200, 'landing', locale, {}, undefined, { restMs: restMs() })
   }
 
   const server = http.createServer((req, res) => {
@@ -418,7 +491,11 @@ export function createPublic(d: PublicDeps) {
   server.requestTimeout = 0
 
   /** drop cookies of instances that are gone (a returning visitor then sees "session ended" all the same) */
-  const prune = setInterval(() => { for (const [t, id] of visitors) if (pool.instances.get(id)?.state !== 'live') visitors.delete(t) }, 60_000)
+  const prune = setInterval(() => {
+    for (const [t, id] of visitors) if (pool.instances.get(id)?.state !== 'live') visitors.delete(t)
+    const now = Date.now()
+    for (const [k, list] of seenTimes) if (!list.some((t) => now - t < HOUR)) seenTimes.delete(k)
+  }, 60_000)
   prune.unref?.()
   return { server, visitors, close() { clearInterval(prune) } }
 }

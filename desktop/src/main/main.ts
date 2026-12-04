@@ -426,7 +426,7 @@ let localApps: LocalAppsHost | undefined
 // The Windows app: whisper.cpp's worker beside the program and its model in the user's local app data
 // (main/whisper-dictation.ts), used only where the team server may not hear the sound (the bridge's scope)
 let dictationPage: WebContents | null = null
-const whisperWorker = process.mas ? null : whisperWorkerPath()
+const whisperWorker = process.mas ? null : whisperWorkerPath(process.env, process.execPath, process.platform, dev)
 const dictation = new DictationHost({
   send: (ev) => { if (dictationPage && !dictationPage.isDestroyed()) dictationPage.send('bridge:dictation-event', ev) },
   ...(whisperWorker

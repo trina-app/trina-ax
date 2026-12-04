@@ -149,10 +149,6 @@
                         "terminal_stop",
                         "terminal_files"
                       ]
-                    },
-                    {
-                      "type": "string",
-                      "const": "folder_sync"
                     }
                   ]
                 },
@@ -740,29 +736,6 @@
                           "folder"
                         ]
                       }
-                    },
-                    "sync": {
-                      "type": "object",
-                      "properties": {
-                        "got": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "sent": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "offline": {
-                          "type": "boolean",
-                          "const": true
-                        }
-                      },
-                      "required": [
-                        "got",
-                        "sent"
-                      ]
                     }
                   },
                   "required": [

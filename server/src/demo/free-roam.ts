@@ -96,9 +96,9 @@ export function addUploadedBytes(ctx: AppContext, n: number): void {
 }
 
 // ---------------- what a visitor reads when an answer fails ----------------
-// demo-gate answers the instance's model calls (docs/decisions/20261119-demo-free-roam-a.md): its daily cap or its pause
-// is a 403 budget_exceeded (proxy/model-proxy.ts turns it into a budget stop: demoRestError), every other failure a 503
-// "busy". Whatever the engine then says, the visitor reads one neutral line: nothing about an AI account, a plan or a
+// demo-gate answers the instance's model calls (docs/decisions/20261119-demo-free-roam-a.md): its daily cap, its pause
+// and its AI account resting at a limit (with the time it comes back, error.resume_at) are a 403 budget_exceeded
+// (proxy/model-proxy.ts turns it into a budget stop: demoRestError), every other failure a 503 "busy". Whatever the engine then says, the visitor reads one neutral line: nothing about an AI account, a plan or a
 // limit of the subscription behind the gate.
 const REST_TEXT: Record<Locale, string> = {
   ko: '라이브 데모가 쉬는 중이에요. 나중에 다시 해 보세요.',
@@ -116,9 +116,11 @@ const BUSY_TEXT: Record<Locale, string> = {
   es: 'La demostración está ocupada; vuelva a intentarlo en un momento.',
   zh: '演示繁忙，请稍后再试。',
 }
-/** the gate stopped the answer (its daily cap or pause): a budget stop, like the demo limit, in its own words */
-export function demoRestError(locale: Locale): ApiErrorBody {
-  return { code: 'budget_exceeded', message: REST_TEXT[locale] ?? REST_TEXT.en, params: { reason: DEMO_REST_REASON } }
+/** the gate stopped the answer (its daily cap, its pause, or the AI account resting until a time): a budget stop, like
+ * the demo limit, in its own words. `until` (ISO): when the gate expects the AI back; the web says it in the visitor's
+ * own time (params.until), and nothing of the answer counts against the demo limit (the gate sent nothing upstream). */
+export function demoRestError(locale: Locale, until?: string): ApiErrorBody {
+  return { code: 'budget_exceeded', message: REST_TEXT[locale] ?? REST_TEXT.en, params: { reason: DEMO_REST_REASON, ...(until ? { until } : {}) } }
 }
 /** a free-roam answer's error as the visitor reads it: a budget stop (the demo limit, the gate's rest) as it is, any
  * other failure "The demo is busy, try again in a bit." (code kept, params dropped: they can name a limit's time) */

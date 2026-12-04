@@ -9,6 +9,7 @@ import path from 'node:path'
 import {
   DUMMY_CREDENTIAL, FAKE_CREDENTIAL, NODE, SSE, fakeTurnstile, fakeUpstream, get, startGate, startVisit, until, visitor, warm, wsEcho,
   type Gate, writeSnapshot } from './harness.ts'
+import { SEEN_PER_HOUR } from '../src/public.ts'
 
 // each test starts real gate and instance processes (clone, config, health and fence checks): 5 s is too short on a
 // loaded machine
@@ -161,6 +162,42 @@ describe.skipIf(skip)('gate: pages, start, routing', () => {
     expect((await get(g, v, '/api/demo/persona', { method: 'POST', headers: { origin: 'https://demo.trina.app', 'content-type': 'application/json' }, body: '{"key":"newHire"}' })).status).toBe(404)
   })
 
+  test('a returning visitor whose copy is in another language than ?lang=: start again in that one, or keep going', async () => {
+    const v = visitor()
+    await warm(g, 1, 'ko')
+    expect((await startVisit(g, v, { lang: 'ko' })).status).toBe(303)
+    // the same language, or no ?lang=: their own copy as before
+    const dir = ((await (await get(g, v, '/echo?lang=ko')).json()) as { dir: string }).dir
+    const live = { id: path.basename(dir) }
+    expect(await (await get(g, v, '/?lang=ko')).text()).not.toContain('/__demo/restart')
+    // ?lang=en on a Korean copy: the gate's page, in English, with both ways (no Turnstile: nothing starts here)
+    const sw = await get(g, v, '/?lang=en')
+    expect(sw.status).toBe(200)
+    const html = await sw.text()
+    expect(html).toContain('<html lang="en">')
+    expect(html).toContain('Your demo is open in 한국어')
+    expect(html).toContain('<form method="post" action="/__demo/restart" class="row">')
+    expect(html).toContain('<input type="hidden" name="lang" value="en">')
+    expect(html).toContain('Start again in English')
+    expect(html).toContain('<a class="secondary" href="/">Keep going in 한국어</a>')
+    expect(html).not.toContain('cf-turnstile')
+    // a language the gate does not run is no reason to offer it
+    expect(await (await get(g, v, '/?lang=ja')).text()).not.toContain('/__demo/restart')
+    // another site cannot end the visitor's copy; a GET does nothing
+    expect((await get(g, v, '/__demo/restart', { method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'application/x-www-form-urlencoded' }, body: 'lang=en' })).status).toBe(403)
+    expect((await get(g, v, '/__demo/restart')).status).toBe(303)
+    expect((await g.health()).instances.some((i: { id: string; state: string }) => i.id === live.id && i.state === 'live')).toBe(true)
+    // the restart: the copy ends, the gate cookie goes, the landing in English (Turnstile and the limits as for anyone)
+    const r = await get(g, v, '/__demo/restart', { method: 'POST', headers: { origin: 'https://demo.trina.app', 'content-type': 'application/x-www-form-urlencoded' }, body: 'lang=en' })
+    expect(r.status).toBe(303)
+    expect(r.headers.get('location')).toBe('/?lang=en')
+    expect(r.headers.getSetCookie()).toContain('mycel_locale=en; Path=/; Max-Age=31536000; SameSite=Lax; Secure')
+    expect(v.cookies.has('__Host-tdg')).toBe(false)
+    await until(async () => !(await g.health()).instances.some((i: { id: string; state: string }) => i.id === live.id && i.state === 'live'), 10_000, 'copy ended')
+    const landing = await (await get(g, v, '/?lang=en')).text()
+    expect(landing).toContain('action="/__demo/start"')
+  })
+
   test('the instance config and an environment built from scratch', async () => {
     const v = visitor()
     await warm(g)
@@ -297,7 +334,7 @@ describe.skipIf(skip)('gate: the six languages', () => {
     }
     const ja = await (await get(g, visitor(), '/', { headers: { 'accept-language': 'ja-JP,ja;q=0.9' } })).text()
     expect(ja).toContain('<html lang="ja">')
-    expect(ja).toContain('質問は8回ほど')
+    expect(ja).toContain('質問は8〜12回ほど')
     expect(ja).toContain('name="lang" value="ja"')
     const id = await (await get(g, visitor(), '/?lang=xx', { headers: { 'accept-language': 'id-ID' } })).text()
     expect(id).toContain('<html lang="id">')
@@ -446,16 +483,54 @@ describe.skipIf(skip)('gate: model upstream', () => {
     expect(g.log()).toContain('"model request: model pinned","instance"')
   })
 
-  test('429 (and a rejected unified window) answer neutrally and pause calls for a while', async () => {
+  test('429 (and a rejected unified window): the rest stop with the time the AI is back, calls paused, the landing says so', async () => {
     upstream.set(() => new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'limit' } }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '5' } }))
+    const t0 = Date.now()
     const r = await msg(a)
-    expect(r.status).toBe(503)
-    expect(await r.json()).toEqual({ type: 'error', error: { type: 'api_error', message: BUSY } })
+    // the instance's budget stop (its turn ends at once, nothing retried, nothing counted), with when to try again
+    expect(r.status).toBe(403)
+    expect(r.headers.get('request-id')).toBeNull()
+    expect(r.headers.get('retry-after')).toBeNull()
+    const body = await r.json() as { type: string; error: { type: string; message: string; resume_at: string } }
+    expect(body.error.type).toBe('permission_error')
+    expect(body.error.message).toBe('budget_exceeded')
+    expect(Object.keys(body.error).sort()).toEqual(['message', 'resume_at', 'type'])
+    const back = Date.parse(body.error.resume_at)
+    expect(back).toBeGreaterThanOrEqual(t0 + 4000)
+    expect(back).toBeLessThanOrEqual(Date.now() + 6000)
     upstream.seen.length = 0
     upstream.set(() => Response.json({ type: 'message', usage: {} }))
-    expect((await msg(a)).status).toBe(503)
+    const again = await msg(a)
+    expect(again.status).toBe(403)
+    expect((await again.json() as { error: { resume_at: string } }).error.resume_at).toBe(body.error.resume_at)
+    // nothing went upstream, nothing counted for the visitor
     expect(upstream.seen.length).toBe(0)
-    expect((await g.health()).upstream.cooldownUntil).not.toBeNull()
+    const h = await g.health()
+    expect(h.upstream.cooldownUntil).not.toBeNull()
+    expect(h.upstream.restUntil).toBe(body.error.resume_at)
+    // a new visitor reads it before they start, and can still start
+    const landing = await (await get(g, visitor(), '/')).text()
+    expect(landing).toContain('The AI is resting and answers again in about 2 minutes. You can still start and look around the team.')
+    expect(landing).toContain('action="/__demo/start"')
+  })
+
+  test('a rejected 5-hour window: the time is the window\'s own reset, past the one-hour pause', async () => {
+    const g2 = await startGate({ upstream: upstream.url, turnstile: turnstile.url, locales: ['en'] })
+    try {
+      await warm(g2)
+      const u = instanceUpstream(g2, fs.readdirSync(g2.instancesDir)[0]!)
+      const reset = Math.floor(Date.now() / 1000) + 3 * 3600
+      upstream.set(() => new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'limit' } }), {
+        status: 429, headers: { 'content-type': 'application/json', 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': String(reset) },
+      }))
+      const r = await msg(u)
+      expect(r.status).toBe(403)
+      expect((await r.json() as { error: { resume_at: string } }).error.resume_at).toBe(new Date(reset * 1000).toISOString())
+      const h = await g2.health()
+      // the calls themselves wait at most an hour, then try again
+      expect(Date.parse(h.upstream.cooldownUntil)).toBeLessThanOrEqual(Date.now() + 3600_000)
+      expect(await (await get(g2, visitor(), '/')).text()).toContain('answers again in about 3 hours')
+    } finally { await g2.stop() }
   })
 })
 
@@ -668,7 +743,10 @@ describe.skipIf(skip)('gate: daily cap, PAUSE and the stream limit', () => {
     const r = await msg(u)
     expect(r.status).toBe(403)
     expect(r.headers.get('request-id')).toBeNull()
-    expect(await r.json()).toEqual({ type: 'error', error: { type: 'permission_error', message: 'budget_exceeded' } })
+    // the day starts again at the next UTC midnight: the visitor is told when
+    const d = new Date()
+    const midnight = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString()
+    expect(await r.json()).toEqual({ type: 'error', error: { type: 'permission_error', message: 'budget_exceeded', resume_at: midnight } })
   })
 
   test('PAUSE: no start, busy page, model requests stopped', async () => {
@@ -990,6 +1068,47 @@ describe.skipIf(skip)('gate: daily stats', () => {
       const hashes = Object.keys(JSON.parse(fs.readFileSync(path.join(g.root, 'state', 'state.json'), 'utf8')).starts)
       expect(hashes.length).toBe(1)
       for (const h of hashes) expect(saved).not.toContain(h)
+    } finally { await g.stop() }
+  })
+
+  test('bot GETs count apart; the page beacon counts real views, our origin only, rate-limited, no cookie', async () => {
+    const g = await startGate({ upstream: upstream.url, turnstile: turnstile.url, locales: ['en', 'ko'] })
+    try {
+      await warm(g, 1, 'en')
+      await warm(g, 1, 'ko')
+      const v = visitor('203.0.113.60')
+      expect((await get(g, v, '/?lang=en', { headers: { 'user-agent': 'Slackbot-LinkExpanding 1.0' } })).status).toBe(200)
+      expect((await get(g, v, '/?lang=en', { headers: { 'user-agent': 'facebookexternalhit/1.1' } })).status).toBe(200)
+      expect((await get(g, v, '/?lang=en', { headers: { 'user-agent': 'Mozilla/5.0 (Macintosh) Chrome/131.0 Safari/537.36' } })).status).toBe(200)
+
+      const seen = (body: Record<string, string>, headers: Record<string, string> = {}, w = v) => get(g, w, '/__demo/seen', {
+        method: 'POST', body: new URLSearchParams(body).toString(),
+        headers: { 'content-type': 'text/plain;charset=UTF-8', origin: 'https://demo.trina.app', 'sec-fetch-site': 'same-origin', ...headers },
+      })
+      const ok = await seen({ what: 'pageShown', lang: 'en' })
+      expect(ok.status).toBe(204)
+      expect(ok.headers.getSetCookie()).toEqual([])
+      expect((await seen({ what: 'turnstileShown', lang: 'en' })).status).toBe(204)
+      expect((await seen({ what: 'turnstileError', lang: 'ko' })).status).toBe(204)
+      expect((await seen({ what: 'pageShown', lang: 'xx' })).status).toBe(204) // counted as '-'
+      // only the fixed list, only our origin, only POST
+      expect((await seen({ what: 'starts', lang: 'en' })).status).toBe(400)
+      expect((await seen({ lang: 'en' })).status).toBe(400)
+      expect((await seen({ what: 'pageShown', lang: 'en' }, { origin: 'https://evil.example' })).status).toBe(403)
+      expect((await seen({ what: 'pageShown', lang: 'en' }, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+      expect((await get(g, v, '/__demo/seen')).status).toBe(405)
+
+      const day = (await stats(g)).days[today()]!
+      expect(day.en).toEqual({ landing: 1, landingBot: 2, pageShown: 1, turnstileShown: 1 })
+      expect(day.ko).toEqual({ turnstileError: 1 })
+      expect(day['-']).toEqual({ pageShown: 1 })
+
+      // the limit per address (4 counted above): the next ones are refused and not counted; another address is not held
+      let refused = 0
+      for (let i = 0; i < SEEN_PER_HOUR; i++) if ((await seen({ what: 'pageShown', lang: 'ko' })).status === 429) refused++
+      expect(refused).toBe(4)
+      expect((await stats(g)).days[today()]!.ko!.pageShown).toBe(SEEN_PER_HOUR - 4)
+      expect((await seen({ what: 'pageShown', lang: 'ko' }, {}, visitor('203.0.113.61'))).status).toBe(204)
     } finally { await g.stop() }
   })
 

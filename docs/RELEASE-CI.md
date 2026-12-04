@@ -871,10 +871,10 @@ Apple 도구나 CodeSignTool만 돌린다(저장소 코드와 `bun install`이 �
 
 | job | 러너 | 만드는 것 |
 |---|---|---|
-| `local-program` | macos-14 | `trina-chrome-darwin-arm64/x64`(ad hoc), `trina-chrome-linux-x64/arm64`, `install.sh`(맥·리눅스, sha256 내장), 서명 전 `Trina AX Setup.app` |
+| `local-program` | macos-15 | `trina-chrome-darwin-arm64/x64`(ad hoc), `trina-chrome-linux-x64/arm64`, `install.sh`(맥·리눅스, sha256 내장), 서명 전 `Trina AX Setup.app` |
 | `local-linux` | ubuntu | `trina-chrome_<버전>_amd64/arm64.deb`, `trina-chrome-<버전>-1.x86_64/aarch64.rpm`, amd64 deb를 실제로 설치·확인·제거 |
 | `local-windows` | windows-2025 | `trina-chrome-windows-x64.exe`(아이콘·파일 정보는 윈도우에서만 빌드된다), 버려도 되는 폴더에 실제 설치·레지스트리 확인·제거 |
-| `sign-mac` | macos-14, 환경 `chrome-sign-mac` | 헬퍼 둘에 Developer ID + hardened runtime + 권한 정확히 둘(`allow-jit`, `allow-unsigned-executable-memory`; 다르면 실패), 앱 서명, `Trina-AX-Chrome-Setup-<버전>.dmg` 공증·staple·`spctl` |
+| `sign-mac` | macos-15, 환경 `chrome-sign-mac` | 헬퍼 둘에 Developer ID + hardened runtime + 권한 정확히 둘(`allow-jit`, `allow-unsigned-executable-memory`; 다르면 실패), 앱 서명, `Trina-AX-Chrome-Setup-<버전>.dmg` 공증·staple·`spctl` |
 | `sign-windows` | windows-2025, 환경 `chrome-sign-windows` | `Trina-AX-Chrome-Setup-<버전>.exe`를 SSL.com eSigner로 서명, `signtool verify /pa` |
 
 `github-release`는 다섯 job이 모두 성공해야 돈다. **서명 안 된 설치 파일은 절대 나가지 않는다**: 서명 환경이 없거나 비밀값이 빠지면
@@ -1324,7 +1324,7 @@ bun run chrome:bump patch     # 또는 minor, major
 ### 팀 없이 쓰기의 설치 파일 (standalone setup files)
 
 같은 태그가 확장 zip 옆에 **로컬 프로그램**도 낸다([결정](decisions/20261201-chrome-standalone-local-mcp.md)): job
-`local program (Mac)`(macos-14, 몇 분)이 `bun chrome-extension/local/build.ts`로 `trina-chrome-darwin-arm64`,
+`local program (Mac)`(macos-15, 몇 분)이 `bun chrome-extension/local/build.ts`로 `trina-chrome-darwin-arm64`,
 `trina-chrome-darwin-x64`(ad hoc 서명)와 두 파일의 sha256이 박힌 `install.sh`를 만들고, GitHub Release `chrome-v<버전>`에
 붙인다. 이 파일들은 **바꾸지 않는다**(다시 돌려도 없는 파일만 올린다): 그 버전의 팝업이 보여 주는 명령이 바로 이 바이트를 검사한다.
 

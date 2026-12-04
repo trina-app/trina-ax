@@ -8,7 +8,7 @@
 Ask from Trina, Claude Code, Codex or Chrome's side panel. It works in its own background windows,<br>
 so your mouse, your keyboard and the tab you are reading stay yours.
 
-[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.7, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
+[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.12.5, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
 
 </div>
 
@@ -45,8 +45,11 @@ had open never lost focus. ([evidence](../docs/benchmarks/chrome-online-mind2web
 **Works when the AI runs on a server.** The extension connects to your team's own Trina address, so it works for a hosted team
 and for your own scheduled task at 7 am too, not only for an app on your desk.
 
-**Connect every profile with zero clicks.** With the Trina AX desktop app open, Settings › AI browser lists every Chrome,
-Edge and Brave profile on your computer. **Connect all** links them: no sign-in per profile, no code, no names to type.
+**Every profile, with almost no clicks.** With your own Claude Code or Codex, a profile you add the extension to later
+turns itself on: nothing to download again, nothing to press. With a team and the Trina AX desktop app open, Settings ›
+AI browser lists every Chrome, Edge and Brave profile on your computer; **Connect all** opens each one and links it (no
+team sign-in, no code, no names to type). A profile without the extension gets its store page: press **Add to Chrome**
+there and it connects by itself.
 
 **A side panel for every AI you use.** Click the icon (or Alt+Shift+T on a Mac, Ctrl+Shift+Y on Windows and Linux) and chat next to the page with Trina, or (on a Mac
 with the desktop app) with your own Claude Code or Codex. Ask about the page you are on, add a screenshot, and let the AI work in that very tab.
@@ -88,7 +91,7 @@ not that it can't. Products change: check the linked pages.
 | Finds pages from your browsing history | ✓ after you allow it [T2] | ✓ with memory on [A6] | Partly: memory "coming soon" [E1] | ? |
 | ***Team and cost*** | | | | |
 | Team approvals and audit log | ✓ per-profile site approvals, audit log [T1] | Partly: Enterprise controls who runs agents; credential use is logged [A2] | ? | Partly: admins turn it on or off and set site lists [C1] |
-| Price | Free with your own Claude Code, Codex or Claude (Mac); team features need a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
+| Price | Free with your own Claude Code, Codex or Claude (Mac, Windows, Linux); team features need a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
 | AI model | Your team's: Claude Code, Codex or an API key | Your ChatGPT or Claude plan, or an API key [A2] | Any agent you bring [E1] | Claude [C1] |
 | ***Measured*** | | | | |
 | Our 40-task test (same AI for all) | 30/40, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
@@ -150,7 +153,7 @@ Every task, judge's reason, script and result file: [docs/benchmarks/chrome-onli
 ## Install
 
 1. **Chrome Web Store:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc)
-   (version 0.10.7, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
+   (version 0.12.5, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
 2. **As a developer, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
    turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
 
@@ -167,10 +170,13 @@ own server. The extension itself is free.
   administrator rights needed; it shows up in Settings › Apps.
 - **Linux:** open the downloaded `.deb` (or `.rpm` on Fedora and openSUSE) in your Software app and press **Install**.
 
-The page notices by itself when it is done. Quit your AI app completely and open it again, then ask: *"Open example.com
-in my Chrome and summarize it."* The first time the AI needs a site, a small window in that profile asks you.
-**Connect all profiles** turns on every Chrome, Edge and Brave profile that has the extension with no click, and opens
-the store page in the others. Nothing goes to Trina: page text and screenshots go only to the AI app that asked.
+The page notices by itself when it is done. If your AI app was open, quit it completely and open it again, then ask:
+*"Open example.com in my Chrome and summarize it."* The first time the AI needs a site, a small window in that profile
+asks you. Your other profiles that have the extension turn themselves on (within a minute, or when you open them); a
+profile you add the extension to later does the same, with nothing to download again. **Connect all profiles** in the
+popup opens the store page in the profiles that do not have the extension yet. To stop asking about sites everywhere,
+tick **Allow all sites in all my profiles** (banking and payment sites still ask). Nothing goes to Trina: page text and
+screenshots go only to the AI app that asked.
 
 What the installer changes, and only that (each file is listed in its **Details**): one program in your own folder
 (`~/.trina-chrome`, or `%LOCALAPPDATA%\trina-chrome` on Windows; `/opt/trina-chrome` from the Linux package), its
@@ -187,8 +193,9 @@ curl -fsSL https://trina.app/chrome/<version>/install.sh | sh
 To set up only one app, add `-s -- --only claude` (or `codex`, `claude-desktop`) after `sh`; `--dry-run` says what it
 would change.
 
-**In Trina.** With the desktop app (Mac, Windows, Linux): Settings › AI browser › **Connect all**. Without it: open your team in
-the profile, click the extension's icon, **Connect**. Then just ask in any chat: *"In my Work profile, open our CRM
+**In Trina.** With the desktop app (Mac, Windows, Linux): Settings › AI browser › **Connect all** (a profile without the
+extension opens its store page and connects by itself once you add it there). Without the app: open your team in the
+profile, click the extension's icon, **Connect**. Then just ask in any chat: *"In my Work profile, open our CRM
 and list today's new leads."*
 
 **In Claude Code.** Copy your address from Settings › Trina AX MCP (it ends in `/mcp`):

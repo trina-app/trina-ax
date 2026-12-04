@@ -191,7 +191,7 @@ export async function runSetup(d: SetupDeps): Promise<number> {
     const close = d.dialogs.progress(title, setupText(l, 'working'))
     let r: InstallResult
     try {
-      r = await installDetailed({ ...d, log }, { profiles: 'installed', connectWaitMs: 15_000, version: d.version, appName: d.appName })
+      r = await installDetailed({ ...d, log }, { profiles: 'check', version: d.version, appName: d.appName })
     } catch (e) {
       log(`! ${String((e as Error)?.message ?? e)}`)
       r = { ok: false, noBrowser: false, noExtension: false, apps: [] }

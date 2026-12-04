@@ -2,14 +2,14 @@
 // (desktop/native/term), tabs grouped by AI chat. Only the dock's own page reaches this (main.ts fromTerm); nothing
 // here is sent to the team server.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermSyncView, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
-import { aiSealScript, aiShellKind, aiShellStart, writeAiShellFiles } from '../common/terminal-ai-shell'
+import { aiSealScript, aiShellKind, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH, TerminalFileReceived, type BrowserResult, type TerminalOutcome } from '@mycel/shared/api/browser'
 import { asTerminalData, checkCommand } from '../common/terminal-guard'
@@ -51,6 +51,12 @@ interface Tab {
   /** after an AI run in a synced folder: send once the tab is back at its prompt (or ends) */
   sendWhenIdle?: { sync: FolderSync; chatId: string; turnId?: string }
   idleCheck?: ReturnType<typeof setTimeout>
+  /** an AI tab of zsh or bash: the marker its seal script prints last (terminal-ai-shell.ts), whether it was seen, the
+   * end of the output before (a marker split over two reads), and the seal script's file (deleted at the end) */
+  sealToken?: string
+  sealed?: boolean
+  sealTail?: string
+  sealFile?: string
 }
 
 /** a question on the pane's bar: the AI asks to run one line */
@@ -502,11 +508,15 @@ export class TerminalHost {
     const base = shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version })
     let env = by === 'ai' ? aiTabEnv(base, { noClick: o.noClick === true }) : base
     // the AI's tab: the person's startup files, never their prompt or its hooks (common/terminal-ai-shell.ts)
-    if (by === 'ai' && !this.o.testShell && process.platform !== 'win32') {
+    let seal: { token: string; file: string } | undefined
+    if (by === 'ai' && !this.o.testShell && process.platform !== 'win32' && aiShellKind(argv[0] ?? '')) {
       const started = this.aiShell(argv[0] ?? '', env, cwd, id, o.noClick === true)
-      if (started) { argv = started.argv; env = started.env; startIn = started.cwd }
+      // never the person's plain shell, with its prompt, in the project folder instead (fourth review of #1035)
+      if (!started) return null
+      argv = started.argv; env = started.env; startIn = started.cwd
+      seal = { token: started.token, file: started.seal }
     }
-    const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), screen: new TermScreen(cols, rows), cols, rows, cwd }
+    const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), screen: new TermScreen(cols, rows), cols, rows, cwd, ...(seal ? { sealToken: seal.token, sealFile: seal.file, sealed: false, sealTail: '' } : {}) }
     this.tabs.set(id, tab)
     // a tab the AI opens is not put in front of the person's own tab
     if (by === 'person' || !this.active.has(key)) this.active.set(key, id)
@@ -533,6 +543,7 @@ export class TerminalHost {
       proc.on('error', (e) => this.output(tab, `\r\n[${e.message}]\r\n`))
       proc.on('exit', () => {
         tab.proc = null
+        if (tab.sealFile) for (const f of [tab.sealFile, `${tab.sealFile}.t`]) try { unlinkSync(f) } catch { /* gone already */ }
         if (tab.exited === null) {
           tab.exited = -1
           if (this.tabs.has(tab.id)) this.tell()
@@ -552,19 +563,19 @@ export class TerminalHost {
   private aiShellDir: string | null = null
 
   /** zsh or bash for an AI tab with a plain prompt and the tab's seal script (null: this shell cannot be) */
-  private aiShell(argv0: string, env: Record<string, string>, folder: string, id: string, noClick: boolean): { argv: string[]; env: Record<string, string>; cwd: string } | null {
+  private aiShell(argv0: string, env: Record<string, string>, folder: string, id: string, noClick: boolean): { argv: string[]; env: Record<string, string>; cwd: string; token: string; seal: string } | null {
     const kind = aiShellKind(argv0)
     if (!kind) return null
     try {
-      if (!this.aiShellDir) {
-        const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mycel-ai-shell-')))
-        writeAiShellFiles(dir)
-        this.aiShellDir = dir
-      }
+      // our folder, made again when it went missing (a temp-folder cleaner), its files written fresh each time
+      if (!this.aiShellDir || !existsSync(this.aiShellDir)) this.aiShellDir = realpathSync(mkdtempSync(join(tmpdir(), 'mycel-ai-shell-')))
+      writeAiShellFiles(this.aiShellDir)
       const git = noClick ? Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith('GIT_'))) : null
+      const token = randomBytes(16).toString('hex')
       const seal = join(this.aiShellDir, `seal-${process.pid}-${id}-${randomBytes(4).toString('hex')}.sh`)
-      writeFileSync(seal, aiSealScript(kind, folder, git), { mode: 0o600, flag: 'wx' })
-      return aiShellStart(argv0, env, this.aiShellDir, seal)
+      writeFileSync(seal, aiSealScript(kind, folder, git, token, env.GIT_CEILING_DIRECTORIES, this.aiShellDir), { mode: 0o600, flag: 'wx' })
+      const started = aiShellStart(argv0, env, this.aiShellDir, seal)
+      return started ? { ...started, token, seal } : null
     } catch {
       return null
     }
@@ -594,6 +605,18 @@ export class TerminalHost {
 
   private output(tab: Tab, s: string) {
     if (!s) return
+    if (tab.sealToken && !tab.sealed) {
+      // the end of the output that could be the start of the marker is held back until the next read, so a marker
+      // split over two reads is found and never reaches the tail or the screen
+      const got = takeSealMark(tab.sealTail ?? '', s, sealMark(tab.sealToken))
+      tab.sealTail = got.held
+      s = got.out
+      if (got.sealed) {
+        tab.sealed = true
+        if (tab.sealFile) for (const f of [tab.sealFile, `${tab.sealFile}.t`]) try { unlinkSync(f) } catch { /* gone already */ }
+      }
+      if (!s) return
+    }
     tab.tail.push(s)
     tab.screen.write(s)
     tab.outputAt = Date.now()
@@ -874,34 +897,54 @@ export class TerminalHost {
     let added: TermRule[] | undefined
     /** the person's click on the bar: Run, or Always allow (with the rules it kept) */
     let approved: { always: string[] } | undefined
-    if (decision.kind === 'allow' && !pulled) {
-      rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
-    } else {
-      // while received code waits for a click: no Always on any question (a rule made now would let the next pulled
-      // change run with no click)
-      const offer = call.alwaysOff || pulled || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
-      const why: NoAlways | 'off' | 'pulled' | undefined = pulled ? 'pulled' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
-      const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled } : {}), answer: () => {} }
-      const said = await this.ask(ask)
-      if (said === 'timeout') return result('The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.', false, 'timeout', { sync: synced })
-      if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled', { sync: synced })
-      if (said !== 'ran') return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false, 'declined', { sync: synced })
-      if (ask.always) added = this.addRules(team, me, offer, folder)
-      // a run the person answered by a click: the received code was seen (the flag stays while code is held)
-      sync?.answered()
-      approved = { always: ask.always ? offer : [] }
+    let tab!: Tab
+    // (twice at most: a no-click run whose tab cannot prove its seal is asked, then started again)
+    for (;;) {
+      if (decision.kind === 'allow' && !pulled) {
+        rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
+      } else {
+        rule = undefined
+        // while received code waits for a click: no Always on any question (a rule made now would let the next pulled
+        // change run with no click)
+        const offer = call.alwaysOff || pulled || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
+        const why: NoAlways | 'off' | 'pulled' | undefined = pulled ? 'pulled' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
+        const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled } : {}), answer: () => {} }
+        const said = await this.ask(ask)
+        if (said === 'timeout') return result('The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.', false, 'timeout', { sync: synced })
+        if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled', { sync: synced })
+        if (said !== 'ran') return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false, 'declined', { sync: synced })
+        if (ask.always) added = this.addRules(team, me, offer, folder)
+        // a run the person answered by a click: the received code was seen (the flag stays while code is held)
+        sync?.answered()
+        approved = { always: ask.always ? offer : [] }
+      }
+      // a run the read-only set let through with no click: the repository's hooks and signature programs stay off (a
+      // clicked or Always-allowed run keeps the person's hooks, as in Claude Code; re-audit 2026-12-03 P2-2)
+      const noClick = decision.kind === 'allow' && decision.rules.length === 0
+      const id = this.newTab('ai', 80, 24, key, folder, { noClick })
+      const started = id ? this.tabs.get(id) : undefined
+      if (!started?.proc) return result('The terminal tab could not start.', false, 'error', { rule, added, sync: synced })
+      tab = started
+      if (rule) tab.rule = rule
+      this.tell()
+      // the shell first prints its prompt (its startup files ran); history expansion goes off (common/terminal.ts
+      // historyOffLine), then the line goes in, exactly as approved
+      await settle(tab, 300, 4000)
+      // a no-click line only into a tab whose seal script provably ran last (it prints the tab's marker): an `exec` in
+      // a startup file, a ZDOTDIR of /etc/zshenv or `setopt no_rcs` skip it, and the person's prompt would then run the
+      // folder's git (fourth review of #1035). Without it the tab ends and the person is asked.
+      if (noClick && tab.sealToken) {
+        const until = Date.now() + 5000
+        while (!tab.sealed && tab.exited === null && Date.now() < until) await new Promise((r) => setTimeout(r, 50))
+        if (!tab.sealed) {
+          this.output(tab, '\r\n[This shell did not start in the plain mode a run without a question needs, so nothing was typed here.]\r\n')
+          this.end(tab)
+          decision = { kind: 'ask', offer: [], why: 'platform' }
+          continue
+        }
+      }
+      break
     }
-    // a run the read-only set let through with no click: the repository's hooks and signature programs stay off (a
-    // clicked or Always-allowed run keeps the person's hooks, as in Claude Code; re-audit 2026-12-03 P2-2)
-    const noClick = decision.kind === 'allow' && decision.rules.length === 0
-    const id = this.newTab('ai', 80, 24, key, folder, { noClick })
-    const tab = id ? this.tabs.get(id) : undefined
-    if (!tab?.proc) return result('The terminal tab could not start.', false, 'error', { rule, added, sync: synced })
-    if (rule) tab.rule = rule
-    this.tell()
-    // the shell first prints its prompt (its startup files ran); history expansion goes off (common/terminal.ts
-    // historyOffLine), then the line goes in, exactly as approved
-    await settle(tab, 300, 4000)
     const off = process.platform === 'win32' && !this.o.testShell ? null : historyOffLine(tab.argv0)
     if (off) {
       tab.proc?.stdin.write(encodeFrame('d', Buffer.from(off + '\r', 'utf8')))

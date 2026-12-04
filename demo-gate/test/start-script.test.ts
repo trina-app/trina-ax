@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import crypto from 'node:crypto'
 import { LANGUAGE_NAMES, PAGE_CSP, WORDS, renderPage } from '../src/pages.ts'
 import {
-  CHECK_MAX_ERRORS, CHECK_RETRYABLE_110, CHECK_WAIT_MS, LANGUAGE_MENU_SCRIPT, LANGUAGE_MENU_SCRIPT_HASH, START_SCRIPT, START_SCRIPT_HASH, START_WAIT_MS, WANTED_MS,
+  CHECK_MAX_ERRORS, CHECK_RETRYABLE_110, CHECK_WAIT_MS, LANGUAGE_MENU_SCRIPT, LANGUAGE_MENU_SCRIPT_HASH, SEEN_PATH, START_SCRIPT, START_SCRIPT_HASH, START_WAIT_MS, WANTED_MS,
 } from '../src/start-script.ts'
 import { LOCALES } from '../src/config.ts'
 
@@ -21,10 +21,10 @@ function fakePage(words: Record<string, string> = {}) {
   const button = { ...attrs(), textContent: 'Start' }
   const error = { textContent: '' }, wait = { textContent: '' }
   const input: { value: string; type?: string; name?: string } = { value: '' }
-  const sends: string[] = [], replaced: string[] = [], assigned: string[] = []
+  const sends: string[] = [], replaced: string[] = [], assigned: string[] = [], beacons: string[] = []
   let hasInput = false
   const form = {
-    ...attrs({ 'data-label': 'Start', 'data-checking': 'Checking…', 'data-retry': 'Try again', 'data-failed': CHECK_ERROR, 'data-stalled': START_ERROR, 'data-home': '/?lang=en', ...words }),
+    ...attrs({ 'data-label': 'Start', 'data-checking': 'Checking…', 'data-retry': 'Try again', 'data-failed': CHECK_ERROR, 'data-stalled': START_ERROR, 'data-home': '/?lang=en', 'data-page': 'landing', 'data-lang': 'en', ...words }),
     querySelector: (s: string) => s.includes('button') ? button : s === '.check-error' ? error : s === '.check-wait' ? wait : hasInput ? input : null,
     appendChild: () => { hasInput = true },
     submit: () => { sends.push(input.value) },
@@ -35,6 +35,7 @@ function fakePage(words: Record<string, string> = {}) {
   const win: Record<string, any> = {
     addEventListener: (t: string, f: (e: unknown) => void) => { listeners[`win:${t}`] = f },
     turnstile: { reset: () => { if (!widget) throw new Error('no widget'); resets++ } },
+    navigator: { sendBeacon: (url: string, body: string) => { beacons.push(`${url} ${body}`); return true } },
   }
   const doc = {
     querySelector: () => form,
@@ -48,7 +49,7 @@ function fakePage(words: Record<string, string> = {}) {
     { now: () => now },
   )
   return {
-    win, button, error, wait, sends, replaced, assigned,
+    win, button, error, wait, sends, replaced, assigned, beacons,
     press: () => { let prevented = false; listeners.submit!({ target: form, preventDefault: () => { prevented = true } }); return prevented },
     runTimers: () => { const due = [...timers.values()]; timers.clear(); for (const t of due) t.f() },
     timerMs: () => [...timers.values()].map((t) => t.ms),
@@ -337,7 +338,7 @@ describe('Start edge cases (review of #461)', () => {
     expect(p.timerMs()).toEqual([])
   })
 
-  test('an error after an interactive challenge puts the 45 s limit back on a waiting press', () => {
+  test('an error after an interactive challenge puts the 10 s limit back on a waiting press', () => {
     const p = fakePage()
     p.press()
     p.win.demoCheckInteractive()
@@ -350,11 +351,27 @@ describe('Start edge cases (review of #461)', () => {
     expect(p.button.textContent).toBe('Try again')
   })
 
-  test('a brief error with no challenge leaves the running 45 s limit alone', () => {
+  test('a brief error with no challenge leaves the running 10 s limit alone', () => {
     const p = fakePage()
     p.press()
     p.win.demoCheckFailed('600010')
     expect(p.timerMs()).toEqual([CHECK_WAIT_MS])
+  })
+
+  test('a check that failed before the press (Turnstile shows "failed"): the press starts it again, and the error and Try again show within the limit', () => {
+    const p = fakePage()
+    p.win.demoCheckFailed('600010') // the widget's own "failed", nobody pressed yet
+    expect(p.error.textContent).toBe('')
+    p.press()
+    expect(p.resets).toBe(1)
+    expect(p.button.textContent).toBe('Checking…')
+    expect(p.timerMs()).toEqual([CHECK_WAIT_MS])
+    p.runTimers() // nothing came back
+    expect(p.error.textContent).toBe(CHECK_ERROR)
+    expect(p.button.textContent).toBe('Try again')
+    expect(p.button.getAttribute('aria-busy')).toBeNull()
+    p.win.demoCheckDone('late') // a token after all: the demo still starts, once
+    expect(p.sends).toEqual(['late'])
   })
 
   test('an error after a challenge with no press arms nothing, and a later press has its limit', () => {
@@ -530,6 +547,50 @@ describe('the language picker', () => {
   })
 })
 
+describe('the beacon (real views, not bot GETs)', () => {
+  const b = (what: string, lang = 'en') => `${SEEN_PATH} what=${what}&lang=${lang}`
+  test('the landing page reports pageShown once when it runs; a check page or a back-forward return does not', () => {
+    const p = fakePage()
+    expect(p.beacons).toEqual([b('pageShown')])
+    p.pageshow(true)
+    expect(p.beacons).toEqual([b('pageShown')])
+    expect(fakePage({ 'data-page': 'ended' }).beacons).toEqual([])
+    expect(fakePage({ 'data-lang': 'ko' }).beacons).toEqual([b('pageShown', 'ko')])
+  })
+
+  test('the widget: shown on its first callback, an error once, never again in the same page load; the start goes on', () => {
+    const p = fakePage({ 'data-page': 'check' })
+    p.win.demoCheckInteractive()
+    expect(p.beacons).toEqual([b('turnstileShown')])
+    p.press()
+    for (let i = 0; i < CHECK_MAX_ERRORS + 2; i++) p.win.demoCheckFailed('600010')
+    p.win.demoCheckExpired()
+    expect(p.beacons).toEqual([b('turnstileShown'), b('turnstileError')])
+    p.press()
+    p.win.demoCheckDone('tok-1')
+    expect(p.sends).toEqual(['tok-1'])
+    expect(p.beacons.length).toBe(2)
+    const q = fakePage()
+    q.win.demoCheckDone('tok-1')
+    expect(q.beacons).toEqual([b('pageShown'), b('turnstileShown')])
+  })
+
+  test('no beacon API in the page: nothing breaks', () => {
+    const p = fakePage()
+    delete p.win.navigator
+    p.win.demoCheckFailed('600010')
+    p.press()
+    p.win.demoCheckDone('tok-1')
+    expect(p.sends).toEqual(['tok-1'])
+  })
+
+  test('each Start page carries its kind and language for the beacon; the CSP lets it reach this origin only', () => {
+    for (const k of ['landing', 'check', 'ended'] as const) expect(renderPage(k, 'ko', { siteKey: 'k', links })).toContain(`data-page="${k}" data-lang="ko"`)
+    const connect = PAGE_CSP.split(';').find((d) => d.trim().startsWith('connect-src'))!
+    expect(connect.trim()).toBe(`connect-src 'self' https://challenges.cloudflare.com`)
+  })
+})
+
 describe('the page around it', () => {
   test('the CSP allows exactly these two scripts, by hash, and no inline script in general', () => {
     const hash = (s: string) => `sha256-${crypto.createHash('sha256').update(s, 'utf8').digest('base64')}`
@@ -541,7 +602,10 @@ describe('the page around it', () => {
     expect(scriptSrc).not.toContain('unsafe-inline')
     expect(START_SCRIPT).not.toContain('</script')
     expect(LANGUAGE_MENU_SCRIPT).not.toContain('</script')
-    expect(CHECK_WAIT_MS).toBeGreaterThan(15_000) // longer than a slow, normal check
+    // about ten seconds (12-04 review), and a late token still starts the demo by itself long after
+    expect(CHECK_WAIT_MS).toBeGreaterThanOrEqual(8_000)
+    expect(CHECK_WAIT_MS).toBeLessThanOrEqual(12_000)
+    expect(WANTED_MS).toBeGreaterThan(CHECK_WAIT_MS * 10)
   })
 
   test('every language has the waiting word, and each Start page wires the widget to the script', () => {

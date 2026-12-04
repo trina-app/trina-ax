@@ -120,8 +120,8 @@ export const DEMO_LIMIT_DEFAULT = 300_000
  * the cache (about 90k true tokens on demo.trina.app, 11-20), and that cold start is not the visitor's question. In
  * those weights a typical question is about 20k-25k, the first one about the same, a banner edit about two; 35k keeps
  * DEMO_LIMIT_DEFAULT reading as "about 8" from the start (floor(300k / 35k)) and the first question leaves "about 7".
- * demo-gate's landing says "about 8" in its own words (demo-gate/src/pages.ts, no shared imports there): change both
- * together. docs/decisions/20261121-demo-meter-cache-writes.md
+ * demo-gate's landing says "about 8–12" in its own words (demo-gate/src/pages.ts factQ, no shared imports there): the
+ * bar starts at its low end. Change both together. docs/decisions/20261121-demo-meter-cache-writes.md
  */
 export const DEMO_QUESTION_TOKENS = 35_000
 /** freeRoam: the weight of a cache read in the demo limit */

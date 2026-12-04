@@ -10,6 +10,7 @@ import type { Database } from 'bun:sqlite'
 import { FOLDER_ACCESS_MODEL_KEY } from './policy/access'
 import { runFolderAccessConversion } from './policy/convert-additive'
 import { newRecoverySalt, sealDigest } from './auth/recovery-hash'
+import { backfillTypedProvenance, TYPED_BACKFILL_KEY } from './chat/typed-text'
 
 export interface PostMigrationStep {
   name: string
@@ -110,6 +111,16 @@ export const POST_MIGRATION_STEPS: readonly PostMigrationStep[] = [
         if (!salt) { salt = newRecoverySalt(); salts.set(r.user_id, salt) }
         set.run(sealDigest(r.code_hash, salt), r.id)
       }
+    },
+  },
+  {
+    // user rows an Edit or a fork wrote before the typed marks (re-audit 2026-12-03b P2-5): once, they keep only what the
+    // person typed (chat/typed-text.ts backfillTypedProvenance), then the marker
+    name: 'typedProvenanceBackfill',
+    gate: (db) => columnExists(db, 'messages', 'fork_copy') && columnExists(db, 'answered_questions', 'questions') && columnExists(db, 'settings', 'value') && settingOf(db, TYPED_BACKFILL_KEY) === null,
+    run: (db) => {
+      backfillTypedProvenance(db)
+      db.query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(TYPED_BACKFILL_KEY, JSON.stringify(1))
     },
   },
 ]

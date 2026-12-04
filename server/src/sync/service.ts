@@ -58,7 +58,7 @@ import { closeRow, combinedRows, expirePending, openPending, openPendingRows } f
 import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { restoresBetween, TRAILER } from './history'
-import { deadSyncRoots, dropDeadSyncRoots } from './cleanup'
+import { deadSyncRoots, dropDeadSyncRoots, markMissing } from './cleanup'
 
 export const SYNC_RATE = { linkPerMinute: 10, sendPerMinute: 30, receivePerMinute: 60 }
 /** The clock of the 24 h fallback (tests move it). */
@@ -214,7 +214,13 @@ export class SyncService {
   private liveFolderRoots(projectId: string): Root[] {
     const rows = this.ctx.db.query("SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ? AND kind = 'folder' ORDER BY created_at, id").all(projectId) as RootRow[]
     return rows.flatMap((r) => {
-      try { const root = this.where(r); return isDir(path.join(this.teamRoot, root.folder)) ? [root] : [] } catch { return [] }
+      let root: Root
+      try { root = this.where(r) } catch { return [] }
+      // missing from the disk: not live; marked, and dropped once missing longer than the grace (cleanup.ts)
+      const here = isDir(path.join(this.teamRoot, root.folder))
+      // missing only while its project folder is there (a whole mount away is not a missing subfolder)
+      if (here || isDir(path.join(this.teamRoot, root.projectFolder))) markMissing(this.ctx, r.id, !here)
+      return here ? [root] : []
     })
   }
 
@@ -275,6 +281,8 @@ export class SyncService {
     this.access(user, folder, subfolder ? 'write' : 'read')
     // after the checks, per person and project: another subfolder name is not another allowance
     this.limit(`link:${userId}:${cp.projectId}`, SYNC_RATE.linkPerMinute)
+    // the missing marks brought up to date first (liveFolderRoots), then what is gone for good is dropped
+    this.liveFolderRoots(cp.projectId)
     await this.dropDead(cp.projectId, cp.folder)
     const folderId = subfolder ? ensureFolderRow(this.ctx.db, folder).id : null
     let row = this.ctx.db.query("SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ? AND COALESCE(folder_id, '') = ?").get(cp.projectId, folderId ?? '') as RootRow | null
@@ -284,7 +292,14 @@ export class SyncService {
       // files again), and room on the team's disk before it is made. The project folder's own root is always allowed.
       if (folderId) {
         const live = this.liveFolderRoots(cp.projectId)
+        // every row counts against twice the cap (missing or in the trash), so a rename-and-link loop stops early
+        const all = (this.ctx.db.query("SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ? AND kind = 'folder'").get(cp.projectId) as { n: number }).n
         if (live.length >= syncLimits.rootsMax) refuse('validation', 'too_many_roots')
+        if (all >= 2 * syncLimits.rootsMax) {
+          // says how many of them wait in the trash (emptying it frees them)
+          const trashed = (this.ctx.db.query("SELECT COUNT(*) AS n FROM sync_roots s JOIN folders f ON f.id = s.folder_id WHERE s.project_id = ? AND s.kind = 'folder' AND f.path LIKE ?").get(cp.projectId, `${PRODUCT.systemDir}/%`) as { n: number }).n
+          throw new HttpError('validation', undefined, { params: { reason: 'too_many_roots', ...(trashed ? { trashed } : {}) } })
+        }
         for (const r of live) if (isUnderAny(folder, [r.folder]) || isUnderAny(r.folder, [folder])) refuse('validation', 'nested_root')
       }
       assertSyncRoom(0)
@@ -354,7 +369,13 @@ export class SyncService {
     if (same && before && !merging.length) return { head: before, state, entries: mainEntries }
     // an empty folder and no point yet: nothing to record
     if (!before && !want.size) return { head: null, state, entries: mainEntries }
-    // the blobs the repo does not have yet, read again from the team folder
+    // the blobs the repo does not have yet (their size from the state, before any is read), read again from the team folder
+    const estimate = async () => {
+      const missing = await repo.missing([...want.values()].map((e) => e.oid))
+      let n = 0
+      for (const e of want.values()) if (missing.has(e.oid)) n += state.files.get(e.path)?.size ?? 0
+      return n
+    }
     const collect = async () => {
       const missing = await repo.missing([...want.values()].map((e) => e.oid))
       const out: Uint8Array[] = []
@@ -368,27 +389,57 @@ export class SyncService {
       }
       return out
     }
-    let blobs = await collect()
-    // the same caps as a send (any reader's receive runs this): the repo's size and the team's storage
-    // `stale` (a receive, a link): the team's changes are not recorded, the answer is main as it is and says why, so
-    // receiving keeps working; a send is refused
-    let adding = blobs.reduce((n, b) => n + b.length, 0)
+    // the same caps as a send (any reader's receive runs this): the repo's size and the team's storage, decided from
+    // the sizes before anything is read. `stale` (a receive, a link): the team's changes are not recorded, the answer
+    // is main as it is and says why, so receiving keeps working; a send is refused
+    // the caps on `n` bytes more: undefined = room, else the answer (a receive) or a refusal (a send)
+    const capped = (n: number): 'repo_full' | 'storage_full' | undefined => {
+      if (this.repoSize(root, repo) + n > syncLimits.repoMax) { if (o.stale) return 'repo_full'; refuse('payload_too_large', 'repo_full') }
+      // a receive only reads the storage state (no grace period starts from a read)
+      if (o.stale) return syncRoomNow(n) ? undefined : 'storage_full'
+      assertSyncRoom(n)
+      return undefined
+    }
+    let adding = await estimate()
     if (adding) {
       const r = await this.makeRoom(root, repo, before, adding)
-      if (r.compacted) {
-        // the earlier points left the disk: what is missing is counted again
-        before = r.head
-        blobs = await collect()
-        adding = blobs.reduce((n, b) => n + b.length, 0)
+      // the earlier points left the disk: what is missing is counted again
+      if (r.compacted) { before = r.head; adding = await estimate() }
+      // still over after starting again on main's files, which may hold files the team has deleted or rewritten since:
+      // when the team's own files fit, the history starts again from them (the old points map to nothing: a computer on
+      // one is on an unknown base, needsCombine)
+      // (independent of makeRoom's shortcuts; spaced out by the same interval unless makeRoom just ran)
+      if (before && this.repoSize(root, repo) + adding > syncLimits.repoMax && [...mainEntries].some(([p, e]) => want.get(p)?.oid !== e.oid) && (r.compacted || this.mayCompact(root.row.id))) {
+        // the team's files: from the state, the limited subfolders' entries (kept as main has them) by their blob sizes
+        let teamBytes = 0
+        for (const p of want.keys()) teamBytes += state.files.get(p)?.size ?? 0
+        teamBytes += await this.blobSizes(repo, [...want.values()].filter((e) => isUnderAny(e.path, root.limited)).map((e) => e.oid))
+        // room on the team's disk first (from the sizes, before anything is read), then the real bytes. A start that is
+        // considered but not done (no room, too large) is noted like a clean-up, so it is not tried again on every call
+        const room = (n: number) => {
+          if (o.stale) return syncRoomNow(n)
+          try { assertSyncRoom(n); return true } catch (e) { this.noteTried(root, repo); throw e }
+        }
+        if (teamBytes > syncLimits.repoMax) this.noteTried(root, repo)
+        else if (!room(adding)) { this.noteTried(root, repo); return { head: before, state, entries: mainEntries, full: 'storage_full' } }
+        else {
+          const blobs = await collect()
+          // a file that grew since the state was read: counted on the real bytes
+          const real = blobs.reduce((n, b) => n + b.length, 0)
+          if (teamBytes - adding + real > syncLimits.repoMax) this.noteTried(root, repo)
+          else if (real > adding && !room(real)) { this.noteTried(root, repo); return { head: before, state, entries: mainEntries, full: 'storage_full' } }
+          else return this.startAgainFromTeam(root, repo, before, state, want, blobs)
+        }
       }
       // still over: the folder itself is larger than the cap (or the last clean-up was a moment ago)
-      if (this.repoSize(root, repo) + adding > syncLimits.repoMax) {
-        if (o.stale) return { head: before, state, entries: mainEntries, full: 'repo_full' }
-        refuse('payload_too_large', 'repo_full')
-      }
-      // a receive only reads the storage state (no grace period starts from a read)
-      if (o.stale) { if (!syncRoomNow(adding)) return { head: before, state, entries: mainEntries, full: 'storage_full' } } else assertSyncRoom(adding)
+      const full = capped(adding)
+      if (full) return { head: before, state, entries: mainEntries, full }
     }
+    const blobs = await collect()
+    // a file that grew since the state was read: the caps again on the real bytes, before anything is written
+    const real = blobs.reduce((n, b) => n + b.length, 0)
+    if (real > adding) { const full = capped(real); if (full) return { head: before, state, entries: mainEntries, full } }
+    adding = real
     await repo.writeBlobs(blobs)
     // the size cached: no walk of the repo on every receive (a send measures it again)
     if (adding) this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(this.repoSize(root, repo) + adding, root.row.id)
@@ -425,7 +476,7 @@ export class SyncService {
   }
 
   /** When each repo was last cleaned up (at most once per syncLimits.compactEveryMs: a gc can take minutes). */
-  private compacted = new Map<string, number>()
+  private compacted = new Map<string, { at: number; after: number; freed: number }>()
 
   /**
    * Room in the repo for `adding` more bytes (the caller holds the lock). Over the cap by the cached size: measured;
@@ -437,14 +488,41 @@ export class SyncService {
   private async makeRoom(root: Root, repo: GitRepo, head: string | null, adding: number): Promise<{ head: string | null; compacted: boolean }> {
     const max = syncLimits.repoMax
     if (this.repoSize(root, repo) + adding <= max || this.measure(root, repo) + adding <= max) return { head, compacted: false }
-    const last = this.compacted.get(root.row.id)
-    if (last !== undefined && Date.now() - last < syncLimits.compactEveryMs) return { head, compacted: false }
-    this.compacted.set(root.row.id, Date.now())
+    const id = root.row.id
+    const last = this.compacted.get(id)
+    // the last clean-up freed little (under a fifth of the cap): wait six times as long before the next
+    if (!this.mayCompact(id)) return { head, compacted: false }
+    const history = !!head && await this.hasHistory(repo, head)
+    // one point and nothing written since the last clean-up: a gc would free nothing
+    if (!history && last && this.measure(root, repo) <= last.after) return { head, compacted: false }
+    const size = this.measure(root, repo)
+    if (history) head = await this.startAgain(root, repo, head!)
+    try { await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 }) } catch (e) { this.ctx.log.warn('folder sync: clean-up of a full history failed', { err: e, root: id }) }
+    const after = this.measure(root, repo)
+    this.compacted.delete(id)
+    this.compacted.set(id, { at: Date.now(), after, freed: size - after })
     if (this.compacted.size > 10_000) for (const k of this.compacted.keys()) { this.compacted.delete(k); if (this.compacted.size <= 10_000) break }
-    if (head && await this.hasHistory(repo, head)) head = await this.startAgain(root, repo, head)
-    try { await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 }) } catch (e) { this.ctx.log.warn('folder sync: clean-up of a full history failed', { err: e, root: root.row.id }) }
-    this.measure(root, repo)
     return { head, compacted: true }
+  }
+
+  /** A clean-up considered and not done: noted as one (nothing freed, the normal interval), so it waits for the interval. */
+  private noteTried(root: Root, repo: GitRepo) {
+    this.compacted.delete(root.row.id)
+    this.compacted.set(root.row.id, { at: Date.now(), after: this.repoSize(root, repo), freed: syncLimits.repoMax })
+  }
+
+  /** May the repo be cleaned up now (the interval since the last clean-up; six times as long after a low-yield one)? */
+  private mayCompact(id: string): boolean {
+    const last = this.compacted.get(id)
+    const wait = syncLimits.compactEveryMs * (last && last.freed < syncLimits.repoMax / 5 ? 6 : 1)
+    return !last || Date.now() - last.at >= wait
+  }
+
+  /** The total size of these blobs (git cat-file --batch-check). */
+  private async blobSizes(repo: GitRepo, oids: string[]): Promise<number> {
+    if (!oids.length) return 0
+    const out = (await repo.run(['cat-file', '--batch-check=%(objectsize)'], { input: oids.join('\n') + '\n' })).stdout.toString()
+    return out.split('\n').reduce((n, l) => n + (Number(l) || 0), 0)
   }
 
   /** Has main earlier points (starting again can free something)? */
@@ -466,6 +544,27 @@ export class SyncService {
     await this.main(root, repo)
     audit(this.ctx.db, { actor: null, action: 'sync.reroot', target: root.row.id, detail: { reason: 'full' } })
     return head
+  }
+
+  /** Start the history again from the team folder's own files (main's tree is over the cap, the team's is not): one
+   * point with no parents, no id map (its files are not main's), the rest pruned. The caller holds the lock. */
+  private async startAgainFromTeam(root: Root, repo: GitRepo, main: string, state: FolderState, want: Map<string, TreeEntry>, blobs: Uint8Array[]): Promise<{ head: string; state: FolderState; entries: Map<string, TreeEntry> }> {
+    await repo.writeBlobs(blobs)
+    const entries = [...want.values()].sort((a, b) => (a.path < b.path ? -1 : 1))
+    const tree = await repo.buildTree(entries)
+    const v = await repo.validTree(tree, [])
+    if (!v.ok) throw new HttpError('validation', undefined, { params: { reason: 'bad_path' } })
+    const head = await repo.commit(tree, [], { name: 'team', email: 'team@users.invalid' }, 'History started again from the team folder (it was full)')
+    if (!(await repo.casRef('refs/heads/main', head, main))) throw new HttpError('conflict')
+    this.ctx.db.query('DELETE FROM sync_idmap WHERE root_id = ?').run(root.row.id)
+    const size = this.measure(root, repo)
+    try { await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 }) } catch (e) { this.ctx.log.warn('folder sync: clean-up of a full history failed', { err: e, root: root.row.id }) }
+    const after = this.measure(root, repo)
+    this.compacted.delete(root.row.id)
+    this.compacted.set(root.row.id, { at: Date.now(), after, freed: size - after })
+    await this.main(root, repo)
+    audit(this.ctx.db, { actor: null, action: 'sync.reroot', target: root.row.id, detail: { reason: 'full', from: 'team' } })
+    return { head, state, entries: new Map(entries.map((e) => [e.path, e])) }
   }
 
   /** Who changed these team paths since `since` (main's time; file events, newest first; at most 20 people). */
