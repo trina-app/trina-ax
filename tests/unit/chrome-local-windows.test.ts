@@ -396,3 +396,14 @@ describe('the installer files', () => {
     expect(s).not.toContain('sudo ')
   })
 })
+
+describe('the installer\'s windows on Windows (QA 2026-12-04, chrome-v0.12.5)', () => {
+  test('the dialog script spends the first ShowWindow (SW_HIDE from windowsHide) before ShowDialog, so the dialog shows', async () => {
+    const { WIN_FORM } = await import('../../chrome-extension/local/src/setup')
+    const prime = WIN_FORM.indexOf('$f.Opacity = 0; $f.Show(); $f.Hide(); $f.Opacity = 1')
+    expect(prime).toBeGreaterThan(0)
+    expect(prime).toBeLessThan(WIN_FORM.indexOf('$f.ShowDialog()'))
+    // nothing shows the form before the prime (that call would be the hidden one)
+    expect(WIN_FORM.slice(0, prime)).not.toMatch(/\.Show(Dialog)?\(\)/)
+  })
+})

@@ -2,11 +2,11 @@
 
 - Date (UTC): 2026-12-04 09:09
 - Branch: `fix/win-installer-dialogs`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/local (the trina-chrome program). Why: found in the Windows end-to-end run of the released
   chrome-v0.12.5 on the QA PC
-- Version impact: patch, the installer's windows show again; Chrome extension version bumped only if `chrome:check`
-  asks for it (the program ships with the extension's release)
+- Version impact: patch, the installer's windows show again. Chrome extension 0.12.5 → 0.12.6: the program ships
+  with the extension's release, and a published version is never replaced
 
 ## Goal
 
@@ -49,4 +49,5 @@ Windows-only script text; Mac and Linux untouched.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The Done and progress dialogs, every question, and the uninstall's dialog all go through WIN_FORM.
+The empty console window is left open and reported. Extension 0.12.6. PR: the branch's pull request into dev.
