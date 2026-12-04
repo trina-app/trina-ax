@@ -861,6 +861,10 @@ export const Message = z.object({
    * `hidden`: a shared chat where the cards' words are hidden (their answer used what not everyone may read): the line
    * says only that they answered, and `choices` is empty. Absent: the person's own words */
   cardAnswer: z.object({ choices: z.array(z.string().nullable()), hidden: z.literal(true).optional() }).optional(),
+  /** questions only, when not all of `content` is the person's own typing (an answer to the AI's cards with words typed
+   * into them, an Edit of one: server/src/chat/typed-text.ts): only the words they typed ('' for none). Copy takes these,
+   * never the AI's questions and labels. Absent: all of `content` is theirs */
+  ownText: z.string().optional(),
 })
 export type Message = z.infer<typeof Message>
 

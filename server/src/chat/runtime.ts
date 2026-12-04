@@ -54,6 +54,7 @@ import { newAnswerRecord } from './shared-answers'
 import { OutsideText } from './auto-memory'
 import { SharedWaiting } from './shared-waiting'
 import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, questionsSeen, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
+import { saveTypedOnly } from './typed-text'
 
 export const DEFAULT_CONCURRENCY = 3
 export const DEFAULT_ASK_USER_TIMEOUT_MS = 10 * 60_000
@@ -1143,6 +1144,11 @@ export class ChatRuntime {
     scheduled?: { id: string; dueAt: string; commit(chatId: string): void }
     /** the user message answers the AI's open questions (chat/open-questions.ts): the engine message names them */
     answered?: AnsweredQuestion[]
+    /** what of the user message the person typed in their own app (chat/typed-text.ts): `true` all of it (a send, Slack),
+     * a string only that part (an Edit of a message that was not all typed: typedAfterEdit; a form's own text), absent
+     * nothing (the server wrote it: a scheduled run, a draft or share request; fails closed for a new caller). Not with
+     * `answered` (a card answer keeps its own words there) */
+    typed?: true | string
     /** started by start-up recovery (TurnSpec.recovered) */
     recovered?: true
   }): TurnStarted {
@@ -1188,6 +1194,7 @@ export class ChatRuntime {
         userMessageId = this.store.insertMessage({ chatId: chat.id, parentId: typeof o.user.parentId === 'function' ? o.user.parentId(chat) : o.user.parentId, role: 'user', authorId: o.userId, content: o.user.content,
           attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled })
         if (o.answered?.length) saveAnswered(this.db, userMessageId, o.answered)
+        else if (o.typed !== true) saveTypedOnly(this.db, userMessageId, o.typed ?? '')
       }
       // the AI's questions still open here go: answered ones with this turn, the rest because the chat went on. The
       // person's own new message, typed in an app they watch, also closes their waiting approval cards as not done, as

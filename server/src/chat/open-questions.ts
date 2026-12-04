@@ -24,6 +24,7 @@ import { TEXT, tr } from './i18n'
 import type { Locale } from '@mycel/shared/api'
 import { answerRecord } from './shared-answers'
 import { formBlank, formOwn, formQuestions, formShown, formText } from './ask-form'
+import { ownFrom } from './typed-text'
 
 type AskRequest = Extract<TurnRequest, { kind: 'ask_user' }>
 interface Row { request_id: string; chat_id: string; message_id: string; turn_id: string; user_id: string; request: string; answer: string | null; created_at: string; call_tool: string | null; call_args: string | null; window_id: string | null; call_meta?: string | null }
@@ -56,6 +57,25 @@ export interface AnsweredQuestion {
   /** saved since 2026-12-02: the text the person typed into this card themselves (never an option's value or label, never
    * the question): the only part of the message that counts as their typing (chat/typed-text.ts) */
   own?: string[]
+  /** since the re-audit of 2026-12-03b: not an answer, only the provenance of a message written from an earlier one that
+   * was not all typed (an Edit of an answer, its copy in a fork: chat/typed-text.ts saveTypedOnly); answeredNote leaves it
+   * out */
+  typedOnly?: true
+  /** read from the card's row, never saved (answersToSave applies it): the answer came from the message box while it
+   * held text the app put there (TurnAnswerBody prefill / notTyped), kept when that answer arrived (recordAnswer) */
+  from?: AnswerFrom
+}
+/** what of a card answer typed into the message box the app wrote (web lib/provenance.ts) */
+export interface AnswerFrom { prefill?: string; notTyped?: true }
+/** the answer's provenance kept on its row (open_questions.call_meta, key `typedFrom`: metaOf never reads it, so a
+ * waiting call's meta is unchanged) */
+const fromOf = (s: string | null | undefined): AnswerFrom | undefined => {
+  if (!s) return undefined
+  try {
+    const f = (JSON.parse(s) as { typedFrom?: AnswerFrom })?.typedFrom
+    if (!f || typeof f !== 'object') return undefined
+    return { ...(typeof f.prefill === 'string' ? { prefill: f.prefill } : {}), ...(f.notTyped === true ? { notTyped: true as const } : {}) }
+  } catch { return undefined }
 }
 
 /** Tools whose safety cards (delete, share, a website, a browser site) can wait after the answer ends: the call raises
@@ -212,7 +232,8 @@ export function readyAnswers(db: Database, messageId: string, userId: string): {
   const answers = all.map((x, i) => {
     const call = callOf(x, requests[i]!)
     if (call && !call.asked) { const asked = askedOf(x); if (asked) call.asked = asked }
-    return { question: cardWords(requests[i]!), answer: JSON.parse(x.answer!) as unknown, ...(call ? { call } : {}) }
+    const from = fromOf(x.call_meta)
+    return { question: cardWords(requests[i]!), answer: JSON.parse(x.answer!) as unknown, ...(call ? { call } : {}), ...(from ? { from } : {}) }
   })
   return { requests, answers, window: all.find((x) => x.window_id)?.window_id ?? null }
 }
@@ -229,12 +250,19 @@ export function reopenAnswers(db: Database, messageId: string, userId: string): 
  * with the last one); 'ready': all of them are answered now, in the order they were asked; 'closed': not open any more.
  * undo() takes the answer back (the next turn could not start: the card stays open).
  */
-export function recordAnswer(db: Database, requestId: string, value: unknown): { state: 'closed' } | { state: 'waiting'; also: string[] } | { state: 'ready'; answers: AnsweredQuestion[]; requests: TurnRequest[]; window: string | null; also: string[]; undo(): void } {
+export function recordAnswer(db: Database, requestId: string, value: unknown, from: AnswerFrom = {}): { state: 'closed' } | { state: 'waiting'; also: string[] } | { state: 'ready'; answers: AnsweredQuestion[]; requests: TurnRequest[]; window: string | null; also: string[]; undo(): void } {
   return db.transaction(() => {
     const r = db.query('SELECT * FROM open_questions WHERE request_id = ? AND answer IS NULL').get(requestId) as Row | null
     if (!r) return { state: 'closed' as const }
     const set = db.query('UPDATE open_questions SET answer = ? WHERE request_id = ?')
     set.run(JSON.stringify(value ?? null), requestId)
+    // where this answer's words came from, kept with it now (a late turn, a restart and the other questions' answers all
+    // read it from here): only what the person typed counts (answersToSave, chat/typed-text.ts sentTyped)
+    let meta: Record<string, unknown> = {}
+    try { const m = r.call_meta ? JSON.parse(r.call_meta) as unknown : {}; if (m && typeof m === 'object') meta = m as Record<string, unknown> } catch {}
+    delete meta.typedFrom
+    if (from.notTyped || (from.prefill !== undefined && from.prefill.trim())) meta.typedFrom = { ...(from.prefill !== undefined ? { prefill: from.prefill } : {}), ...(from.notTyped ? { notTyped: true } : {}) }
+    db.query('UPDATE open_questions SET call_meta = ? WHERE request_id = ?').run(Object.keys(meta).length ? JSON.stringify(meta) : null, requestId)
     // "Always allow" on one waiting card answers every other waiting card of the same kind of this answer with it (the
     // owner, 2026-11-23: "항상 허용하면 뒤에것들은 안해도 되어야지"): their calls run with it, no further card
     const also = alwaysAlso(db, r, value)
@@ -466,9 +494,11 @@ export const answerWords = (answers: AnsweredQuestion[], requests: readonly Turn
  * text: their message), or the words its card shows (`shown`, null for Skip), with `hidden` when the labels are hidden
  * in a shared chat. cardAnswerOf reads these marks; only rows saved before them go by the older rules. */
 export function answersToSave(answers: AnsweredQuestion[], requests: readonly TurnRequest[], L: Locale, hideLabels = false): AnsweredQuestion[] {
-  const { labels, skips, typed, own } = answerLabels(answers, requests, tr('questionSkipped', L), decisionWords(L), undefined, formBlank(L))
+  const { labels, skips, typed, own: raw } = answerLabels(answers, requests, tr('questionSkipped', L), decisionWords(L), undefined, formBlank(L))
+  // an answer from the message box that held the app's text: only what the person typed (chat/typed-text.ts)
+  const own = raw.map((o, i) => ownFrom(o, answers[i]!.from))
   // a card that asks several keeps, as its answer, the one text the AI reads (answeredNote), written from its answers
-  const text = (a: AnsweredQuestion, i: number): AnsweredQuestion => {
+  const text = ({ from: _f, ...a }: AnsweredQuestion, i: number): AnsweredQuestion => {
     const form = formQuestions(requests[i])
     return form && a.answer !== null && a.answer !== undefined ? { ...a, answer: formText(form, a.answer, formBlank(L)) } : a
   }
@@ -502,10 +532,11 @@ export function answeredNote(db: Database, messageId: string): string {
   let list: AnsweredQuestion[]
   try { list = JSON.parse(r.questions) } catch { return '' }
   if (!Array.isArray(list)) return ''
-  // the safety cards' calls run again at the turn's start (chat/turn.ts replayCalls): they say what happened themselves
-  list = list.filter((a) => !a.call)
+  // the safety cards' calls run again at the turn's start (chat/turn.ts replayCalls): they say what happened themselves;
+  // a typed-only entry answers nothing (chat/typed-text.ts saveTypedOnly)
+  list = list.filter((a) => !a.call && !(a && typeof a === 'object' && a.typedOnly))
   // the apps' marks (answersToSave) are not the AI's business
-  list = list.map(({ shown: _s, typed: _t, hidden: _h, own: _o, ...a }) => a)
+  list = list.map(({ shown: _s, typed: _t, hidden: _h, own: _o, typedOnly: _y, ...a }) => a)
   if (!list.length) return ''
   // a skipped question reads as it did when the card closed without an answer ({"skipped": true})
   list = list.map((a) => (a.answer === null || a.answer === undefined ? { question: a.question, skipped: true } as unknown as AnsweredQuestion : a))

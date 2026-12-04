@@ -1,6 +1,7 @@
 // QA TC-3521: an answer whose end never reached the page stayed on "Thinking…", and Stop did nothing (the server had
 // nothing left to stop). Stop that finds nothing running reads the chat again; so does an answer nothing was heard
 // about for QUIET_CHECK_MS.
+import { TYPED } from '../../src/lib/provenance'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { uuidv7, type TurnStarted } from '@mycel/shared/api'
 import { QUIET_CHECK_MAX_MS, QUIET_CHECK_MS, useChats } from '../../src/store/chats'
@@ -65,7 +66,7 @@ describe('an answer whose end never reached the page (QA TC-3521)', () => {
     let ended = false
     route = (m, p) => m === 'POST' ? json(s, 202) : p.endsWith('/messages') ? json({ items: [q, ended ? failed(a.id, q.id) : a], nextCursor: null }) : json({ items: [] })
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'add a seal', attachments: [], author: { id: 'olga', name: 'Olga' } })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'add a seal', attachments: [], author: { id: 'olga', name: 'Olga' } })
     await tick(1)
     expect(waits).toEqual([QUIET_CHECK_MS])
     // still running on the server at each read: each next wait is twice as long, up to the most
@@ -88,7 +89,7 @@ describe('an answer whose end never reached the page (QA TC-3521)', () => {
     const s: TurnStarted = { userMessage: q, assistantMessage: a, turnId: a.turnId!, queuePosition: 0 }
     route = (m) => m === 'POST' ? json(s, 202) : json({ items: [] })
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'hi', attachments: [], author: { id: 'olga', name: 'Olga' } })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hi', attachments: [], author: { id: 'olga', name: 'Olga' } })
     await tick(1)
     useChats.getState().handleEvent({ type: 'message.done', seq: 1, at: 0, data: { chatId: CHAT, messageId: a.id, status: 'done', message: { ...a, status: 'done', content: 'hello' } } })
     await tick(40)

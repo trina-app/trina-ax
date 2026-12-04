@@ -1,5 +1,6 @@
 // A message sent while offline (QA TC-r2d-06): it stays "sending", is kept on this device over a reload, and goes by
 // itself once the connection is back, in a chat and in a room. Never silently lost.
+import { TYPED } from '../../src/lib/provenance'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { uuidv7, type Me, type TurnStarted } from '@mycel/shared/api'
 import { connectionDown, whenConnected } from '../../src/lib/connectionWait'
@@ -86,7 +87,7 @@ describe('chat', () => {
     let online = false
     const s = started(answer.id, '확인할게요')
     route = () => { if (!online) throw new TypeError('Failed to fetch'); return json(s, 202) }
-    await useChats.getState().send({ chatId: CHAT, content: '확인할게요', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: '확인할게요', attachments: [], author: me })
     await tick(10)
     const local = useChats.getState().threads[CHAT]!.messages.find((m) => m.local)!
     expect(local.local?.state).toBe('sending')
@@ -112,7 +113,7 @@ describe('chat', () => {
     useChats.setState({ threads: { [CHAT]: { messages: [answer], nextCursor: null, stale: false } } })
     useUi.setState({ conn: 'offline' })
     route = () => { throw new TypeError('Failed to fetch') }
-    await useChats.getState().send({ chatId: CHAT, content: '취소할 메시지', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: '취소할 메시지', attachments: [], author: me })
     await tick(10)
     const local = useChats.getState().threads[CHAT]!.messages.find((m) => m.local)!
     expect(local.local).toMatchObject({ state: 'sending', offline: true })
@@ -130,7 +131,7 @@ describe('chat', () => {
     useChats.setState({ threads: { [CHAT]: { messages: [answer], nextCursor: null, stale: false } } })
     useUi.setState({ conn: 'offline' })
     route = () => { throw new TypeError('Failed to fetch') }
-    await useChats.getState().send({ chatId: CHAT, content: 'kept', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'kept', attachments: [], author: me })
     await tick(10)
     const cid = calls[0]!.body.clientMessageId
     // the page goes (the store starts empty), the device keeps the send
@@ -157,7 +158,7 @@ describe('chat', () => {
     useChats.setState({ threads: { [CHAT]: { messages: [answer], nextCursor: null, stale: false } } })
     useUi.setState({ conn: 'offline' })
     route = () => { throw new TypeError('Failed to fetch') }
-    await useChats.getState().send({ chatId: CHAT, content: 'landed', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'landed', attachments: [], author: me })
     await tick(10)
     useChats.getState().reset()
     useUi.setState({ conn: 'open' })
@@ -180,7 +181,7 @@ describe('chat', () => {
   test('a send that did not go comes back after a reload as "not sent", and "send again" sends it', async () => {
     route = () => json({ error: { code: 'budget_exceeded', message: 'limit' } }, 429)
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'over', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'over', attachments: [], author: me })
     await tick(10)
     useChats.getState().reset()
     route = (m) => (m === 'GET' ? json({ items: [], nextCursor: null }) : json({ error: { code: 'budget_exceeded', message: 'limit' } }, 429))

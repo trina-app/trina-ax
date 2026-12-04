@@ -21,6 +21,8 @@
 //     sees what, steps, the step records) read the copies as they read the original;
 //   - each answer's record (shared_answer_reads, ids mapped in left_out), the read scope and the marks (session_tainted,
 //     others_words, room_outside), never cleared: remember protection and a later share of the fork work as there;
+//   - which words of a user message the person typed, when not all of it (an answer to the AI's cards: chat/typed-text.ts
+//     saveTypedOnly), never the card answer itself (a saved yes never runs again);
 //   - another person's step notes only as the shared chat gives them to the person's fresh session today
 //     (step-record.ts othersNotesFor: the file tools, paths everyone there may list; none for an answer some there may
 //     not see or from before the share);
@@ -48,6 +50,7 @@ import { answerHiddenFrom } from './shared-answers'
 import { othersNotesFor, parseNotes } from './step-record'
 import { TEXT, tr } from './i18n'
 import { canSeeProject } from './projects'
+import { saveTypedOnly, typedAfterEdit, typedRowOf, typedText } from './typed-text'
 
 /** Why this chat cannot be forked by this person (a 409 or 403 with its reason), or null. */
 function refusal(rt: ChatRuntime, userId: string, r: ChatRow, projectId: string | null): { code: 'conflict' | 'forbidden'; reason: string } | null {
@@ -213,6 +216,16 @@ export function forkChat(rt: ChatRuntime, userId: string, chatId: string, o: For
       if (t && turnId && m.role === 'assistant') insTurn.run(turnId, forkId, t.user_id, t.engine, t.model, t.status, t.started_at, t.ended_at, id, parent, t.shared_checked, t.stop_reason)
       insMsg.run(id, forkId, parent, m.role, m.author_id, withheld ? '' : shown.content, JSON.stringify(atts), steps, notes, m.status, error, m.role === 'assistant' && t ? turnId : null,
         m.engine, m.model, files, m.created_at, m.updated_at, m.stop_reason, m.history_trimmed, m.history_small_model, m.stopped_for ?? null, withheld ? 1 : 0)
+      // a message of the person that was not all typed (an answer to the AI's cards, a request the server wrote): the copy
+      // has no card answer and no client id, so it keeps only which words were typed (chat/typed-text.ts; re-audit
+      // 2026-12-03b P2-5), never all of it as typed
+      if (m.role === 'user') {
+        const before = typedRowOf(db, m.id)
+        if (before && typedText(before) !== (before.content ?? '')) {
+          const copied = withheld ? '' : shown.content
+          saveTypedOnly(db, id, copied === before.content ? typedText(before) : typedAfterEdit(before, copied) ?? '')
+        }
+      }
       if (m.role === 'assistant') {
         const rec = db.query('SELECT reads, left_out FROM shared_answer_reads WHERE message_id = ?').get(m.id) as { reads: string; left_out: string } | null
         if (rec) {

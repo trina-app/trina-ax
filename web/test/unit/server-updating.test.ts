@@ -1,6 +1,7 @@
 // QA TC-2260: while an update migrates the database the server answers 503 "updating" (server/src/system/
 // migrate-start.ts). One place in the window knows it (lib/serverUpdating.ts) and asks /api/health until it answers;
 // a message sent meanwhile waits with a note and goes once when the server is back, with the same clientMessageId.
+import { TYPED } from '../../src/lib/provenance'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { ApiError, uuidv7, type TurnStarted } from '@mycel/shared/api'
 import { api, API, isConnectionError, isServerUpdating } from '../../src/lib/api'
@@ -98,7 +99,7 @@ describe('a message sent while Trina is updating', () => {
       return json({}, 404)
     }
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'hello', attachments: [], author: { id: 'olga', name: 'Olga' } })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hello', attachments: [], author: { id: 'olga', name: 'Olga' } })
     await tick(20)
     const local = useChats.getState().threads[CHAT]!.messages[0]!
     // still on its way (never "not sent"), with the note
@@ -120,7 +121,7 @@ describe('a message sent while Trina is updating', () => {
   test('a message let go while it waits is not sent when the server is back', async () => {
     route = () => updating()
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'never mind', attachments: [], author: { id: 'olga', name: 'Olga' } })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'never mind', attachments: [], author: { id: 'olga', name: 'Olga' } })
     await tick(20)
     const local = useChats.getState().threads[CHAT]!.messages[0]!
     useChats.getState().discardLocal(CHAT, local.id)

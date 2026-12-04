@@ -18,6 +18,7 @@
 //   (POST /__demo/resume; its start page when that fails).
 // - FreeRoamUnavailable: a page a visitor cannot use here (the admin pages, the dev environment): one line and Back to
 //   Home.
+import { APP } from '../../lib/provenance'
 import clsx from 'clsx'
 import { CirclePause, ExternalLink, Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -139,7 +140,8 @@ function useAskAsNewChat() {
     if (sending || !me) return
     setSending(text)
     try {
-      const r = await send({ chatId: null, content: text, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
+      // a demo's own question, sent as it is: not typed (lib/provenance.ts)
+      const r = await send({ chatId: null, content: text, provenance: APP, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
       navigate(`/c/${r.chatId}`)
     } catch {
       // the chat's own error line says why (a refusal at the limit opens the limit dialog: store/demo.ts)
