@@ -1,6 +1,6 @@
 # Trina AX
 
-Run the real Claude Code and Codex CLIs on one server for your whole team. Every tool call runs as the person who asked, so a prompt injection in one person's PDF can't use anyone else's access.
+For teams that share one Claude Code or Codex bot: run the real CLIs on one server. Every tool call runs as the person who asked, so a prompt injection in one person's PDF can't use anyone else's access.
 
 **[Live demo, AI on, no sign-up](https://demo.trina.app)** · [Video (80 s)](https://youtu.be/-Nd5EiLh6z8) · [Install](#install) · [Threat model](#threat-model) · [Design write-up](docs/how-permissions-work.md) · AGPL-3.0, no CLA, self-hosting free, no seat limit
 
