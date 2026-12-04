@@ -35,7 +35,7 @@ export const APP_MAP_LABELS: Readonly<Record<string, Readonly<Record<Locale, str
   "rooms.react": { ko: "반응 추가", en: "Add reaction", id: "Tambah reaksi", ja: "リアクションを追加", es: "Añadir reacción", zh: "添加表情回应" },
   "notifications.title": { ko: "알림", en: "Notifications", id: "Notifikasi", ja: "通知", es: "Notificaciones", zh: "通知" },
   "notifications.quiet": { ko: "방해 금지 시간", en: "Do not disturb", id: "Jangan ganggu", ja: "おやすみモード", es: "No molestar", zh: "免打扰" },
-  "settings.apps": { ko: "앱", en: "Apps", id: "Aplikasi", ja: "アプリ", es: "Aplicaciones", zh: "应用" },
+  "settings.apps": { ko: "앱 받기", en: "Get the apps", id: "Dapatkan aplikasi", ja: "アプリを入手", es: "Obtener las aplicaciones", zh: "获取应用" },
   "settings.about": { ko: "정보", en: "About", id: "Tentang", ja: "このアプリについて", es: "Acerca de", zh: "关于" },
   "aiApps.title": { ko: "{product} MCP", en: "{product} MCP", id: "{product} MCP", ja: "{product} MCP", es: "{product} MCP", zh: "{product} MCP" },
   "settings.profile": { ko: "프로필", en: "Profile", id: "Profil", ja: "プロフィール", es: "Perfil", zh: "个人资料" },

@@ -10,6 +10,8 @@ import {
 } from '@mycel/shared/api'
 import type { AuthInfo, RealtimeConn, RealtimeHub, RequestInfo } from '../services'
 import type { AppContext } from '../context'
+import type { Role } from '@mycel/shared/api'
+import { mfaRequired } from '../auth/mfa'
 import { originAllowed, originsFor } from '../http/middleware'
 import { atLeast, loadPrincipal, RuleSet } from '../policy/access'
 import { visibleChanges } from '../team-files/changes'
@@ -675,8 +677,37 @@ export class Hub implements RealtimeHub {
     return this.runNo
   }
 
-  /** Forget people with no sockets whose buffer has aged out (the buffer must outlive WS_REPLAY_MIN_MS). */
+  /**
+   * Close the open sockets of sign-ins that need their code now and have not entered it (auth/mfa.ts), whatever made
+   * them pending: Google data connected by any writer (a member's Drive, a team share, a Gmail/Calendar/Docs/Sheets
+   * connection), the owner's setting, an enrolment in another sign-in, a promotion to admin, a restore. The upgrade checks
+   * pending only when a socket opens and the writers that know they change it call auth/mfa.ts closePendingSockets at
+   * once; this sweep closes the rest of the class within a minute (round 2 of the re-audit 2026-12-03, P3). Only
+   * sessions without a code are read, and the policy only for their owners and admins.
+   */
+  closePendingSignIns(): number {
+    const ids = new Set<string>()
+    for (const u of this.users.values()) for (const s of u.sockets.values()) if (!s.closed) ids.add(s.sessionId)
+    if (!ids.size) return 0
+    let closed = 0
+    try {
+      const rows = this.ctx.db.query(`SELECT s.id, s.user_id, CASE WHEN u.guest = 1 THEN 'guest' ELSE u.role END AS role FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.mfa_at IS NULL AND s.connector = 0 AND s.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])) as { id: string; user_id: string; role: Role }[]
+      for (const r of rows) {
+        if (!mfaRequired(this.ctx, r.role, r.user_id)) continue
+        this.closeForSignInStep(r.id)
+        closed++
+      }
+    } catch (err) {
+      this.ctx.log.warn('checking open sockets for the sign-in code step failed', { err })
+    }
+    return closed
+  }
+
+  /** Forget people with no sockets whose buffer has aged out (the buffer must outlive WS_REPLAY_MIN_MS); close sockets
+   * whose sign-in became pending (closePendingSignIns). */
   sweep() {
+    this.closePendingSignIns()
     const now = this.o.now()
     for (const u of this.users.values()) {
       this.expire(u, now)

@@ -18,6 +18,7 @@ import { AtSign, Bell, BellRing, Check, CheckCheck, CircleUserRound, Folder, Has
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { activityTabHas, type ActivityTab, type InboxNotification } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
+import { koreanKeep } from '../lib/koreanWords'
 import { intlTag, localDay } from '../lib/format'
 import { badgeText, isPrivateChannel, isProjectRoom } from '../lib/rooms'
 import { aiName, TAB_ROOT } from '../lib/tabs'
@@ -35,7 +36,7 @@ import { useUnreadsOnly } from '../lib/unreadsOnly'
 import { Button, EmptyState, ErrorNote, IconButton, Skeleton, inputCls, pageColumn, stickyCls, useMediaQuery } from '../components/ui'
 import { PhoneBarAction } from '../components/phone/PhoneBarAction'
 import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, type RoomNotice } from '../components/settings/RoomNoticeRow'
-import { chatThreadRowLine, noticeLink, noticeText } from '../components/settings/Notifications'
+import { chatThreadRowLine, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
 import { HandoverNoticeExtras } from '../components/handover/HandoverNotice'
 import { FileRequestExtras } from '../components/FileRequestNotice'
 import { AccessRequestExtras } from '../components/AccessRequestNotice'
@@ -143,6 +144,8 @@ function ActivityOpened({ id }: { id: string | null }) {
   if (!id)
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center" data-testid="activity-pick">
+        {/* the page's heading also before a notice is picked (QA audit 12-02 #66: /activity on a computer had no h1) */}
+        <h1 className="sr-only">{t('inbox.title')}</h1>
         <Bell size={28} className="text-faint" aria-hidden />
         {unread > 0 ? <p className="text-sm font-semibold text-ink">{t('notifications.unread', { count: unread })}</p> : empty && <p className="text-sm font-semibold text-ink">{t('notifications.empty')}</p>}
         {!empty && <p className="max-w-sm text-sm text-muted" data-testid="activity-pick-hint">{t('activity.pick')}</p>}
@@ -375,7 +378,9 @@ function ActivityPage() {
               </Link>
             </Tooltip>
           </div>
-          <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-0 max-md:overflow-visible" data-testid="activity-tabs">
+          {/* a phone: the tabs share the width with a small gap and keep clear of the screen's edges (QA audit 12-02 #71:
+              "Threads" and its underline ran to the right edge) */}
+          <div role="tablist" aria-label={title} className="scroll-thin -mb-px mt-2 flex gap-1 overflow-x-auto max-md:mt-0 max-md:grid max-md:auto-cols-[minmax(0,1fr)] max-md:grid-flow-col max-md:gap-1 max-md:overflow-visible max-md:px-1" data-testid="activity-tabs">
             {filters.map(({ id, label, short, icon: Icon }) => {
               const on = filter === id
               const word = phone && short ? t(short) : t(label)
@@ -452,7 +457,7 @@ function ActivityPage() {
             <h2 id={`activity-day-${g.day}`} className={clsx('-mx-4 border-line px-4 pt-4 pb-1 text-sm font-semibold text-ink sm:-mx-6 sm:px-6', i > 0 && 'mt-1 border-t')}>{g.label}</h2>
             <ul data-testid="notifications-inbox">
               {/* the same words on one day are one row (lib/activityKinds.ts foldSame); opening it reads them all */}
-              {foldSame(g.items, (x) => { if (isRoomRow(x) || !foldable(x)) return null; const w = noticeText(x, t, locale); return typeof w === 'string' ? `${w}|${noticeLink(x)?.to ?? ''}|${x.chatId ?? ''}` : null }).map(({ item, more }) => isRoomRow(item)
+              {foldSame(g.items, (x) => (isRoomRow(x) || !foldable(x) ? null : noticeFoldKey(x, t, locale))).map(({ item, more }) => isRoomRow(item)
                 ? <RoomRow key={item.id} item={item} onOpen={() => void read(item)} />
                 : isChatThreadRow(item)
                   ? <ChatThreadRow key={item.id} item={item} onOpen={() => void read(item)} />
@@ -548,7 +553,7 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
           who={<bdi data-testid="notification-room-who">{who}</bdi>}
           iso={item.room.at ?? item.createdAt}
           unread={unread}
-          line={<><span className="line-clamp-2" data-testid="notification-room-line">
+          line={<><span className={clsx('line-clamp-2', koreanKeep(line))} data-testid="notification-room-line">
             {mark && <><span aria-hidden className="mr-1 font-semibold text-accent-text">@</span><span className="sr-only">{mark}: </span></>}
             <bdi>{line}</bdi>
           </span>{file && <RoomRowFile name={file} />}</>}

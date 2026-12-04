@@ -42,6 +42,8 @@
 // sheet; the big name for screen readers only); its
 // files line is one row that opens the project's files on a screen of the 프로젝트 tab (ProjectFiles below,
 // /projects/:id/files, with no folder path line), so Back returns to the project.
+import { byRecentActivity } from '../lib/projectOrder'
+import { useGroupsRead } from '../components/panels/TrinaList'
 import { ArchiveRestore, ChevronLeft, ChevronRight, FileText, FolderKanban, Folder, FolderOpen, Import, Lock, Pin, Plus, ScrollText, UserPlus, X } from 'lucide-react'
 import { forkRows, type TreeRow } from '../lib/forkTree'
 import { foldRuns, runsUnread, TaskRunsIcon, TaskRunsMark, taskRunsAttrs, taskRunsPath, type Run } from '../components/nav/TaskRunsRow'
@@ -256,7 +258,13 @@ export function ProjectList() {
   // a team project in the trash: no card (the owner, 2026-11-21: "지운 게 저렇게 보여야해?"); the Projects list beside
   // the page has it under its Trash row (panels/ProjectsTrash.tsx, docs/decisions/20261121-projects-trash-out-of-list.md),
   // and a link to it still opens its in-the-trash note
-  const shown = useMemo(() => items?.filter((p) => !p.inTrash) ?? null, [items])
+  // in the order of 프로젝트's list beside the rail: the newest activity first (lib/projectOrder.ts; QA audit 12-02 #64)
+  const { groups: chatGroups } = useGroupsRead()
+  const shown = useMemo(() => {
+    if (!items) return null
+    const last = new Map((chatGroups?.projectActivity ?? []).map((a) => [a.projectId, a.lastActivityAt]))
+    return byRecentActivity(items.filter((p) => !p.inTrash), (id) => last.get(id))
+  }, [items, chatGroups])
   const renamed = (r: Project) => setItems((xs) => xs.map((x) => (x.id === r.id ? { ...x, ...r } : x)))
   const onDeleted = (p: Project, i: number) => (d: Exclude<Deleted, null>) => {
     // in the trash: the card stays, saying so

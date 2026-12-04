@@ -10,6 +10,7 @@ import type { Chat, ChatAudience, ShareCheck } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 import { api, API, ApiError, errorText, isConnectionError } from '../../lib/api'
 import { keepFaces } from '../../lib/sharedChat'
+import { isPrivateChannel } from '../../lib/rooms'
 import { useChats } from '../../store/chats'
 import { useRooms } from '../../store/rooms'
 import { toast } from '../../store/ui'
@@ -21,7 +22,9 @@ import { GreyLine, ShareWarning, shareAtStake, shareGreyLine } from '../ShareWar
 export function useSideRoomLabel(roomId: string | null | undefined, fallback?: string): string | null {
   const room = useRooms((s) => (roomId ? s.rooms.find((r) => r.id === roomId) : undefined))
   const title = useRoomTitle()
-  if (room) return room.kind === 'dm' ? title(room) : `#${title(room)}`
+  // "#" only for a channel: a DM is its person, an unnamed group chat its people ("QA Member, QA Owner": QA 12-03 NEW-B-4
+  // read "#QA Member, …" as a channel)
+  if (room) return room.kind === 'dm' || (room.kind === 'group' && !isPrivateChannel(room)) ? title(room) : `#${title(room)}`
   return fallback ? `#${fallback}` : null
 }
 
@@ -109,6 +112,8 @@ export function SideChatShareDialog({ chat, onClose, returnTo }: { chat: Pick<Ch
         {audience && room && sharedNow && (
           <p data-testid="side-share-shared">{editable ? t('chat.roomShare.bodyShared', { room: label, n }) : t('chat.roomShare.bodyMember', { room: label, n, name: audience.by.name })}</p>
         )}
+        {/* the room's guests are in its name but not in the number (they never see the chat): said once */}
+        {audience && room && room.guests ? <p className="text-muted" data-testid="side-share-guests">{t('chat.roomShare.guestsNote', { n: room.guests })}</p> : null}
         {editable && !sharedNow && check?.again && <p className="text-muted" data-testid="side-share-again">{t('chat.roomShare.changed')}</p>}
         {editable && !sharedNow && check && stake && <ShareWarning check={check.check} names={label} grey={false} compact testId="side-share-warning" />}
         {editable && !sharedNow && grey && <GreyLine text={grey} testId="side-share-grey" />}

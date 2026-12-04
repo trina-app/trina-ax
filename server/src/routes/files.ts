@@ -18,6 +18,7 @@ import { shareFixesOf } from '../files/share-fixes'
 import { contentDisposition, streamFile } from '../team-files/download'
 import { embedNarrower } from '../team-files/embed'
 import { htmlPdfDownload, saveHtmlPdf } from '../team-files/html-pdf-save'
+import { isStaff } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { searchFileContents } from '../team-files/content-search'
 import { findFiles, recentFiles } from '../team-files/find'
@@ -267,7 +268,9 @@ export const filesRoutes: RouteModule = {
       // their creators' trash and its row gone, never only its folder (docs/DECISIONS.md "A team project in the trash")
       const project = svc.trashedProjectOf(params.id)
       if (project) {
-        if (!svc.mayRestoreTrash(auth.user.id, params.id)) throw new HttpError('not_found')
+        // (the route takes members too since QA audit 12-02 #62, for their own personal items only: a project stays the
+        // owner's and admins' to delete for good)
+        if (!isStaff(svc.principal(auth.user.id)) || !svc.mayRestoreTrash(auth.user.id, params.id)) throw new HttpError('not_found')
         const rt = getChatRuntime(ctx)
         const r = rt.store.projectRow(project.id)
         if (r) return deleteProjectForGood(ctx, rt, r, auth.user.id, c.get('locale'))

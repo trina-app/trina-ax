@@ -35,7 +35,7 @@ import { PeoplePicker } from '../components/rooms/PeoplePicker'
 import { RoomIcon, RoomName, useRoomTitle } from '../components/rooms/RoomIcon'
 import { ROW_MENU_BUTTON, ROW_MENU_SHOWN, RoomPinIcon, RoomSectionAction, RoomUploadMark, SECTION_WORD, ThreadDot, GroupCount, UnreadBadge } from '../components/nav/RoomsList'
 import { SectionEmpty, SectionMenu, useSections } from '../components/nav/SidebarSections'
-import { foldedLook, roomsByKind, withKinds } from '../components/panels/RoomsByKind'
+import { foldedLook, GuestOnlyLine, roomsByKind, withKinds } from '../components/panels/RoomsByKind'
 import { RoomMenu, useRowMenu } from '../components/rooms/RoomMenu'
 import { Button, Skeleton, useMediaQuery } from '../components/ui'
 import { LoadError } from '../components/LoadError'
@@ -101,11 +101,12 @@ export default function Rooms() {
   return (
     <div className="flex h-full flex-col overflow-y-auto" data-testid="rooms-page">
       <div className="mx-auto w-full max-w-2xl">
+        <GuestOnlyLine className="px-4 pt-3" />
         {(() => {
           const sections = roomsByKind(everyRoom.filter((r) => !r.hidden && listedRoom(r)), titleOf, locale, folders)
           // with any conversation, Channels and Direct messages stay (their "+" makes a section or a channel), and my
           // sections stay empty or not (an empty one says how to fill it)
-          return everyRoom.length ? withKinds(sections) : sections
+          return everyRoom.length ? withKinds(sections, { guest: !!meGuest(me) }) : sections
         })()
           .map((s) => {
             const key = s.folder ? `folder-${s.folder.id}` : s.key

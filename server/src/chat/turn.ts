@@ -89,7 +89,7 @@ import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
 import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -162,7 +162,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
-import { askRecordOutput } from './ask-record'
+import { askRecordOutput, cardAnswerLine } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
@@ -309,7 +309,13 @@ export function sharedNote(L: Locale, service: string): string {
 }
 /** openedAt: when the tool call asked (performance.now()), for the engine's tool timeout (ChatRuntime.slotWaitMaxMs) */
 /** `full`: the whole texts of the card's details it carries only the start of (chat/card-fold.ts), by detail index */
-interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null; later?: () => void }
+interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null; later?: () => void
+  /** the tool whose call showed the card, and that call's step as it ran when the card opened (it gets the answer:
+   * Step.answer, written straight onto that step, never through patchToolStep's one patch per call) */
+  tool?: string | null
+  stepId?: string | null
+  /** when it showed (wall clock): a card shown before the person last had the chat on screen is seen (Chat.askSeen) */
+  shownAt?: number }
 /** A card's answer and, with none, why there was none (policy/refusal.ts CardEnd): a refusal then says the real reason. */
 export interface CardAnswer { value: unknown; missing: Exclude<CardEnd, 'declined'> | null }
 
@@ -6683,7 +6689,7 @@ export class TurnExec {
     return new Promise((resolve) => {
       // still open after the wait: a card that can wait after the answer is kept (cardLater), any other closes
       const timer = setTimeout(() => (later ? this.keepLater(request.requestId) : this.closeRequest(request.requestId, null, 'timeout')), o.timeoutMs)
-      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer, ...(later ? { later } : {}) })
+      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer, ...(later ? { later } : {}), ...(() => { const tool = TOOL_NOW.getStore() ?? null; return { tool, stepId: tool ? this.runningStepId(tool) : null } })(), shownAt: Date.now() })
       // a card of a call of the engine: kept until the call's result reaches it (chat/earlier-cards.ts)
       const call = CARDS_NOW.getStore()
       if (call && this.raisedCards) { call.add(request.requestId); this.raisedCards.set(request.requestId, { request, tool: TOOL_NOW.getStore() ?? null, delivered: false, closed: null, answer: undefined }) }
@@ -6753,7 +6759,7 @@ export class TurnExec {
     // (closed as unanswered like a timeout, so a turn that gave its slot away while it waited takes one again first)
     for (const [id, r] of this.requests) { if (r.later) this.keepLater(id); else this.closeRequest(id, null, 'timeout') }
   }
-  openRequests(): { request: TurnRequest; window: string | null }[] { return [...this.requests.values()].map((r) => ({ request: r.request, window: r.window })) }
+  openRequests(): { request: TurnRequest; window: string | null; shownAt?: number }[] { return [...this.requests.values()].map((r) => ({ request: r.request, window: r.window, ...(r.shownAt !== undefined ? { shownAt: r.shownAt } : {}) })) }
   /** The open cards one window of the person shows: all but a card for another desktop window alone. What GET
    * /api/chats/:id/requests and GET /api/rooms/:id/ai/requests answer: the events that opened them are not replayed
    * after a reload, in another browser or after a reconnect the server could not resume. */
@@ -6794,6 +6800,15 @@ export class TurnExec {
       this.cardsChanged(r.window, false)
     }
     if (reason !== 'answered') this.cardMissing.set(requestId, reason === 'timeout' ? 'timeout' : 'ended')
+    // what was chosen stays in view on the step of the call that asked (QA 12-04 NEW-A-1); the ask_user tool writes its
+    // own (several questions at once)
+    else if (r.tool && r.tool !== 'ask_user' && r.stepId) {
+      try {
+        const line = cardAnswerLine(r.request, value, this.spec.locale)
+        const st = line ? this.steps.find((x) => x.id === r.stepId) : undefined
+        if (line && st) this.updateStep(st.id, { answer: (st.answer ? `${st.answer}\n${line}` : line).slice(0, 4000) })
+      } catch (e) { this.rt.log.warn('the answer line of a card failed', { err: e, turn: this.id }) }
+    }
     // A card of a turn that holds no slot closed (answered or timed out): its answer reaches the engine only once the
     // turn has a slot again. Another card still open: the answer waits with the turn. The last one: the turn takes the
     // next free slot, first in line (ChatRuntime.turnResuming). A card the turn's end closed needs none.
@@ -7218,8 +7233,9 @@ export class TurnExec {
     const asked = status === 'done' && this.questionsLeft > 0
     const long = !asked && status !== 'stopped' && this.stopReason !== 'shutdown' && this.tells && performance.now() - this.startedAt >= this.rt.longAnswerMs
     // a question asked from Slack got its answer there: the chat is not left unseen (no dot, nothing in the count for
-    // every Slack thread); a card it raised still shows its "?" (Chat.waiting) until it is answered in the app
-    if (this.spec.clientKind === 'slack') { try { this.rt.store.markSeen(this.spec.chatId) } catch (e) { this.rt.log.warn('marking a Slack chat seen failed', { err: e, turn: this.id }) } }
+    // every Slack thread); a card it raised still shows its "?" (Chat.waiting) until it is answered in the app, and stays
+    // news (Chat.askSeen false: the seen time does not move past it) until the person opens the chat in the app
+    if (this.spec.clientKind === 'slack' && !hasOpenQuestion(this.rt.db, this.spec.chatId, this.spec.userId)) { try { this.rt.store.markSeen(this.spec.chatId) } catch (e) { this.rt.log.warn('marking a Slack chat seen failed', { err: e, turn: this.id }) } }
     // a push for the person who asked (notifications/chat-answers.ts), before the chat's update: a window that has the
     // chat on screen then marks the answer seen after the notice, and nothing is pushed. Not an answer they stopped or
     // a server stop cut off, a scheduled run or a question from Slack (this.tells), or a turn the server started by

@@ -1,0 +1,69 @@
+{
+ "label": "Windows PowerShell 5.1 (-NoProfile) in ConPTY, PSReadLine, Korean Windows 11",
+ "cols": 80,
+ "rows": 24,
+ "cwd": "%LOCALAPPDATA%\\Temp\\TrinaQA-20261204-termscreen\\fx\\repo (written out in full when recorded)",
+ "env": {
+  "LESS": null,
+  "GIT_PAGER": null
+ },
+ "argv": [
+  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+  "-NoLogo",
+  "-NoProfile"
+ ],
+ "startWait": 6000,
+ "steps": [
+  {
+   "name": "Get-ChildItem",
+   "send": "Get-ChildItem\r",
+   "wait": 2500
+  },
+  {
+   "name": "git status",
+   "send": "git status\r",
+   "wait": 2500
+  },
+  {
+   "name": "progress",
+   "send": "1..5 | ForEach-Object { Write-Host -NoNewline (\"`r{0}%\" -f ($_*20)); Start-Sleep -Milliseconds 200 }; Write-Host ''\r",
+   "wait": 3500
+  },
+  {
+   "name": "long line",
+   "send": "'x' * 150\r",
+   "wait": 2000
+  },
+  {
+   "name": "git log",
+   "send": "git --no-pager log --color=always --oneline\r",
+   "wait": 2500
+  },
+  {
+   "name": "less",
+   "send": "& 'C:\\Program Files\\Git\\usr\\bin\\less.exe' long.txt\r",
+   "wait": 3000
+  },
+  {
+   "name": "less quit",
+   "send": "q",
+   "wait": 2000
+  },
+  {
+   "name": "clear",
+   "send": "Clear-Host\r",
+   "wait": 2000
+  },
+  {
+   "name": "after clear",
+   "send": "echo after-clear\r",
+   "wait": 2000
+  }
+ ],
+ "replace": [
+  [
+   "\\Users\\<the user's name>\\",
+   "\\Users\\usr\\"
+  ]
+ ]
+}

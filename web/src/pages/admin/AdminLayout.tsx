@@ -100,12 +100,6 @@ const MENU: { label: MessageKey | null; items: Section[] }[] = [
   },
 ]
 
-/** A phone's names of the pages that the 나 list has for the person too (AI providers, Connected apps, AI apps): the team's are
- * "Team …" there, so the two lists never show the same name for different things. Computers keep the Admin list's
- * names (its title says whose they are). */
-const PHONE_LABEL: Partial<Record<string, MessageKey>> = { providers: 'admin.team.providers', connectors: 'admin.team.integrations', 'ai-apps': 'admin.team.aiApps' }
-const phoneLabel = (s: Section): MessageKey => PHONE_LABEL[s.id] ?? s.label
-
 /** The name of an address for the phone's ‹ label: Admin's list and pages (a group of Team settings or System by its
  * own name), and Settings' (lib/backStack.ts). Every page pushed under Admin (an item's page, a group) has the page
  * above it named here (test/unit/admin-back-names.test.ts); the bar shows it whole (phone/PhonePageBar.tsx). */
@@ -124,7 +118,7 @@ export function pageName(to: string, t: (key: MessageKey) => string, devEnv: boo
     const group = id === 'settings' ? teamSettingsGroup(sub, devEnv) : id === 'system' ? systemGroup(sub, who) : undefined
     if (group) return t(group.label)
     const s = MENU.flatMap((g) => g.items).find((x) => x.id === id)
-    return s ? t(phoneLabel(s)) : null
+    return s ? t(s.label) : null
   }
   return settingsPageName(path, t)
 }
@@ -291,12 +285,12 @@ export default function AdminLayout() {
     return (
       <div className="flex h-full min-h-0 flex-col" data-testid="admin-phone">
         {/* the list's bar: ‹ back to where it came from (the 나 list: "‹ Settings"); its big title is in the list */}
-        <PhonePageBar onBack={setupBack ? undefined : back} backLabel={label} title={bar?.title ?? (group ? t(group.label) : isAdminDetail(here) && section !== 'folders' ? '' : current && section ? t(phoneLabel(current)) : '')} titleHidden={!!section} backTestId="admin-back" titleTestId="admin-bar-title"
+        <PhonePageBar onBack={setupBack ? undefined : back} backLabel={label} title={bar?.title ?? (group ? t(group.label) : isAdminDetail(here) && section !== 'folders' ? '' : current && section ? t(current.label) : '')} titleHidden={!!section} backTestId="admin-back" titleTestId="admin-bar-title"
           action={<span ref={setBarSlot} className="contents" />} />
         <div ref={content} className="min-h-0 flex-1 overflow-y-auto" data-testid="admin-content">
           {section === '' ? (
             <Suspense fallback={<Spinner />}>
-              <PhoneRoot groups={menu.filter((g): g is typeof g & { label: MessageKey } => g.label !== null).map((g) => ({ ...g, items: g.items.map((s) => ({ ...s, label: phoneLabel(s) })) }))} />
+              <PhoneRoot groups={menu.filter((g): g is typeof g & { label: MessageKey } => g.label !== null)} />
             </Suspense>
           ) : (
             <div className="mx-auto w-full max-w-6xl p-4">

@@ -71,6 +71,8 @@ interface Node {
   identifier?: string
   title?: string | null
   spread?: boolean | null
+  ordered?: boolean | null
+  checked?: boolean | null
   children?: Node[]
   position?: { start: { offset?: number }; end: { offset?: number } }
   data?: { hName?: string; hProperties?: Record<string, unknown>; hChildren?: unknown[] }
@@ -622,9 +624,26 @@ function pictureWords(n: Node): Node {
 
 /** The remark step for a person's words (after remark-gfm); `found`: what protectMentions took out; `origin`: this
  * server's. */
+/** A list item with nothing in it ("-" or "*" alone on a line, the end of a typed list) drawn nothing but its bullet: a
+ * stray dot under the message (QA audit 12-02 #73). Such items go, and a list left with none goes too; the words around
+ * them stay. No recursion. */
+export function dropEmptyListItems(tree: Node) {
+  const work: Node[] = [tree]
+  while (work.length) {
+    const node = work.pop()!
+    if (!node.children) continue
+    node.children = node.children
+      // (a bulleted list only: a numbered one would renumber, and an empty "- [ ]" is a task box someone made)
+      .map((c) => (c.type === 'list' && !c.ordered && c.children ? { ...c, children: c.children.filter((li) => li.type !== 'listItem' || !!li.children?.length || (li.checked !== null && li.checked !== undefined)) } : c))
+      .filter((c) => c.type !== 'list' || !!c.children?.length)
+    for (const c of node.children) work.push(c)
+  }
+}
+
 export function personWords({ found, origin }: { found: Found[]; origin: string }) {
   return (tree: Node, file: { value?: unknown }) => {
     capDepth(tree)
+    dropEmptyListItems(tree)
     const src = typeof file.value === 'string' ? file.value : ''
     // (before footnotesAsText: the notes it makes have no offsets)
     keepBlankLines(tree, src)

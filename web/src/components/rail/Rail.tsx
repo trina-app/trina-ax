@@ -75,7 +75,9 @@ export function Rail({ showList }: { showList: boolean }) {
           const to = item === 'ai' && firstWaiting ? `/c/${firstWaiting.id}` : railTarget(item, current, last, meId)
           return (
             <li key={item}>
-              <Tooltip label={label[item]}>
+              {/* 트리나's "?" says what it means on hover (QA 12-02 #76: an amber "?" with no words); the other places' names
+                  are on screen already, so their tip stays away */}
+              <Tooltip label={item === 'ai' && marks.ai?.kind === 'ask' ? t('rail.aiWaiting', { ai: label.ai }) : label[item]}>
                 <Link
                   to={to}
                   state={railLinkState(item)}
@@ -88,8 +90,11 @@ export function Rail({ showList }: { showList: boolean }) {
                     {icon(item, lit)}
                     <Mark mark={marks[item]} item={item} />
                   </span>
-                  {/* up to two lines, never an ellipsis: ja "プロジェクト", "アクティビティ" were cut (QA 2026-11-22 F15) */}
-                  <span className="line-clamp-2 w-full text-center leading-tight [overflow-wrap:anywhere]" data-testid="rail-label">{label[item]}</span>
+                  {/* up to two lines, never an ellipsis: ja "プロジェクト", "アクティビティ" were cut (QA 2026-11-22 F15). It
+                      takes the item's side padding too (the lit block is behind it: 8 px more, so the lit item's
+                      bolder "Projects", "Activity" fit on one line, QA 12-03 NEW-B-1/2); a word too wide even then is
+                      hyphenated where the page's language allows before it is broken (break-words) */}
+                  <span className="-mx-1 line-clamp-2 self-stretch text-center leading-tight break-words hyphens-auto" data-testid="rail-label">{label[item]}</span>
                   <MarkWords mark={marks[item]} item={item} />
                 </Link>
               </Tooltip>
@@ -136,7 +141,7 @@ function MarkWords({ mark, item }: { mark: RailMark; item: RailItem }) {
   const t = useT()
   if (!mark) return null
   const words =
-    mark.kind === 'ask' ? t('marker.card')
+    mark.kind === 'ask' ? (item === 'ai' ? t('rail.aiWaiting', { ai: aiName(t) }) : t('marker.card'))
     : mark.kind === 'dot' ? t('marker.new')
     : item === 'chats' ? t('rail.unreadRooms', { n: mark.n }) : item === 'projects' ? t('rail.unreadProjects', { n: mark.n }) : t('notifications.unread', { count: mark.n })
   return <span className="sr-only" data-testid={`rail-${item}-mark-words`}>, {words}</span>

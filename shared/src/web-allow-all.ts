@@ -1,5 +1,5 @@
 // "Allow all websites" for the AI's web reads (docs/DECISIONS.md "Allow all websites covers the AI's web reads"): the
-// one risk sentence every place that turns it on shows (the server's address card, Settings › Browser, the desktop
+// one risk sentence every place that turns it on shows (the server's address card, Settings › AI browser, the desktop
 // app's own window), versioned as one text. The version is stored with the person's switch: a new sentence is a new
 // version, and everyone's switch reads as off until they accept the new one.
 

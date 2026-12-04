@@ -58,7 +58,8 @@ test.describe('computer', () => {
     }
     await open()
     const until = new Date(Date.now() + 7 * 86_400_000)
-    const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Seoul' }).format(until)
+    // the device's zone, as the pending-links list says it (lib/format.ts formatUntil; QA 12-04 NEW-B-9)
+    const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(until)
     await expect(page.getByTestId('guest-invite-expiry')).toContainText('The link works once, for 7 days (until ')
     await expect(page.getByTestId('guest-invite-expiry')).toContainText(day)
     await shoot(page, 'invite-dialog', open)

@@ -9,7 +9,8 @@
 // function, ...). Bidirectional text controls are refused too: the line on the approval bar must read as it runs.
 // In a POSIX shell, history expansion is refused too (`!!`, `!scp`, `!-2`, `"a!b"`, a leading `^a^b`): the shell would
 // run another line than the one shown (client review D2). The AI's tab also turns it off (common/terminal.ts
-// historyOffLine); the refusal holds where it could not.
+// historyOffLine); the refusal holds where it could not. In Windows PowerShell, typographic dashes and quotes (read as
+// `-`, `'` and `"`) and Unicode spaces are refused (docs/decisions/20261203-terminal-rules-powershell.md).
 
 export const TERMINAL_COMMAND_MAX = 4000
 
@@ -23,6 +24,10 @@ const HOOKS = [
   'HISTFILE', 'HISTCONTROL', 'HISTIGNORE', 'BASH_ENV', 'ENV', 'ZDOTDIR', 'PSReadLine', 'Set-PSReadLineOption', 'Set-PSReadLineKeyHandler',
 ] as const
 const HOOK_RE = new RegExp(`(^|[^A-Za-z0-9_-])(${HOOKS.map((h) => h.replace(/[-]/g, '\\-')).join('|')})(?![A-Za-z0-9_-])`)
+/** en dash, em dash, horizontal bar (PowerShell's dashes) and the curly single and double quotes (its quotes) */
+const PS_TYPOGRAPHIC = /[\u2013-\u2015\u2018-\u201e]/
+/** any space but the plain one (no-break, en, em, thin, ideographic, ...) */
+const PS_ODD_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u180e]/
 /** PowerShell's prompt is a function named prompt; `function prompt`, `Set-Item function:prompt`, `$function:prompt` */
 const PS_PROMPT_RE = /function\s*:?\s*(global:)?prompt\b|\$function:(global:)?prompt\b/i
 
@@ -73,6 +78,12 @@ export function checkCommand(command: string, o: { shell?: 'posix' | 'powershell
   const hook = HOOK_RE.exec(command)
   if (hook) return { ok: false, reason: `changes to the prompt or shell hooks (${hook[2]})` }
   if (PS_PROMPT_RE.test(command)) return { ok: false, reason: 'changes to the prompt or shell hooks (prompt)' }
+  // Windows PowerShell reads the typographic dashes as `-` and the curly quotes as `'` and `"`, and every Unicode space
+  // as a space: the line on the approval bar would not read as it runs (docs/decisions/20261203-terminal-rules-powershell.md)
+  if (o.shell === 'powershell') {
+    if (PS_TYPOGRAPHIC.test(command)) return { ok: false, reason: 'a typographic dash or quote (PowerShell reads it as - \' or "); type the plain character' }
+    if (PS_ODD_SPACE.test(command)) return { ok: false, reason: 'a no-break or other Unicode space; type a plain space' }
+  }
   if ((o.shell ?? 'posix') === 'posix') {
     const bang = historyExpansion(command)
     if (bang) return { ok: false, reason: `shell history expansion (${bang}) would run another line than the one shown; put a literal ! in single quotes` }
@@ -82,41 +93,8 @@ export function checkCommand(command: string, o: { shell?: 'posix' | 'powershell
 
 // --------------------------------------------------------------- reading back
 
-const CSI = /\u001b\[[0-?]*[ -/]*[@-~]/g
-const OSC = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g
-const OTHER_ESC = /\u001b[@-Z\\-_]|\u001b[()#][0-9A-Za-z]/g
-
-/** The text of a tab's output as lines: escape sequences out, a carriage return overwrites from the start of its
- * line, a backspace takes the character before it. An approximation of the screen, good for reading back. */
-export function plainLines(raw: string): string[] {
-  const s = raw.replace(OSC, '').replace(CSI, '').replace(OTHER_ESC, '').replace(/\u001b/g, '')
-  const out: string[] = []
-  for (const line of s.split('\n')) {
-    let cur: string[] = []
-    let at = 0
-    for (const ch of line) {
-      if (ch === '\r') at = 0
-      else if (ch === '\b') at = Math.max(0, at - 1)
-      else if (ch === '\u0007' || ch < ' ') continue
-      else {
-        cur[at++] = ch
-      }
-    }
-    // a carriage return before the line break (CRLF) leaves the line as it was
-    cur = cur.slice(0, Math.max(at, cur.length))
-    out.push(cur.join('').replace(/\s+$/, ''))
-  }
-  return out
-}
-
-/** The last `n` lines of a tab (without trailing empty lines), at most `maxChars` characters. */
-export function lastLines(raw: string, n: number, maxChars = 100_000): string {
-  const lines = plainLines(raw)
-  while (lines.length && !lines[lines.length - 1]) lines.pop()
-  let text = lines.slice(-n).join('\n')
-  if (text.length > maxChars) text = text.slice(text.length - maxChars)
-  return text
-}
+// The text the AI reads is the tab's screen as the person sees it (main/term-screen.ts), since 2026-12-04; it replaced
+// an escape-stripping reader here that showed line editor redraws and cursor moves as doubled or joined text.
 
 /** How the output goes back to the AI: marked as data from the terminal, never instructions. */
 export function asTerminalData(tab: { id: string; title: string; by: 'person' | 'ai'; running: boolean }, text: string): string {

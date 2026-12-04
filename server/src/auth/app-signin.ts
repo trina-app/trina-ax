@@ -85,12 +85,15 @@ export function redeemAppSignIn(c: Context<AppEnv>, ctx: AppContext, b: z.output
   if (c.req.header('authorization')) fail('bad_request')
   // whoever this app (or browser) is signed in as now, if anyone: a code never replaces another person's sign-in
   const current = c.get('auth')
+  // the new sign-in proved no secret of its own: it keeps the browser sign-in's (sessions.proved_at), never now
+  let provedAt: string | null = null
   const userId = ctx.db.transaction(() => {
     const now = new Date(a.now()).toISOString()
     // unspent, in its time, and the browser sign-in that made it still there
-    const found = ctx.db.query(`SELECT c.id, c.user_id FROM app_signin_codes c JOIN sessions s ON s.id = c.session_id
-      WHERE c.token_hash = ? AND c.used_at IS NULL AND c.expires_at > ? AND s.expires_at > ?`).get(hashToken(b.code), now, now) as { id: string; user_id: string } | null
+    const found = ctx.db.query(`SELECT c.id, c.user_id, s.proved_at FROM app_signin_codes c JOIN sessions s ON s.id = c.session_id
+      WHERE c.token_hash = ? AND c.used_at IS NULL AND c.expires_at > ? AND s.expires_at > ?`).get(hashToken(b.code), now, now) as { id: string; user_id: string; proved_at: string | null } | null
     if (!found) return null
+    provedAt = found.proved_at
     if (current && current.user.id !== found.user_id) fail('conflict', msg('appSignInOtherPerson', locale), { params: { reason: 'signed_in_as_other' } })
     // spent here or not at all: two redeems at once cannot both pass (used_at IS NULL), nor one after its time
     const row = ctx.db.query('UPDATE app_signin_codes SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id')
@@ -103,5 +106,5 @@ export function redeemAppSignIn(c: Context<AppEnv>, ctx: AppContext, b: z.output
     return u.id
   }).immediate()
   if (!userId) return gone()
-  return a.signIn(c, userId, b.client, 'cookie')
+  return a.signIn(c, userId, b.client, 'cookie', { provedAt })
 }

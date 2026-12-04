@@ -304,6 +304,85 @@ export function claudeCodeConfig(d: Pick<InstallDeps, 'home' | 'env' | 'sys'>): 
 }
 const shown = (c: { file: string; fromEnv: boolean }, env: string) => `${c.file}${c.fromEnv ? `, from ${env}` : ''}`
 
+// ---------------------------------------------------------------- what an AI app has under our name
+
+/** The server an AI app has under our name: its command and arguments; null: none; 'unknown': its settings file could
+ * not be read (the installer then never removes anything there). Read from the file the app's own command writes
+ * (claudeCodeConfig, codexConfig), so setup and uninstall change only an entry that is ours (re-audit 12-04 C-P3-1: a
+ * server of the same name another tool added was removed, and a failed add left none). */
+export type McpEntry = { command: string; args: string[] } | null | 'unknown'
+
+/** Claude Code's user-scope server of that name in its .claude.json */
+export function claudeCodeEntry(file: string, name = CHROME_LOCAL_MCP_NAME): McpEntry {
+  let raw: string
+  try { raw = fs.readFileSync(file, 'utf8') } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unknown' }
+  try {
+    const cfg = raw.trim() ? JSON.parse(raw) as { mcpServers?: Record<string, { command?: unknown; args?: unknown }> } : {}
+    const e = cfg?.mcpServers?.[name]
+    if (!e) return null
+    return typeof e.command === 'string' ? { command: e.command, args: Array.isArray(e.args) ? e.args.filter((a): a is string => typeof a === 'string') : [] } : 'unknown'
+  } catch { return 'unknown' }
+}
+
+/** One TOML string value: "basic" (with its escapes) or 'literal'; null for anything else */
+function tomlString(v: string): string | null {
+  const t = v.trim()
+  if (t.startsWith('"')) { try { const m = /^"(?:[^"\\]|\\.)*"/.exec(t); return m ? JSON.parse(m[0]) as string : null } catch { return null } }
+  if (t.startsWith("'")) { const m = /^'([^']*)'/.exec(t); return m ? m[1]! : null }
+  return null
+}
+
+/** Codex's server of that name in its config.toml ([mcp_servers.<name>] or [mcp_servers."<name>"]) */
+export function codexEntry(file: string, name = CHROME_LOCAL_MCP_NAME): McpEntry {
+  let raw: string
+  try { raw = fs.readFileSync(file, 'utf8') } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unknown' }
+  const heads = new Set([`[mcp_servers.${name}]`, `[mcp_servers."${name}"]`, `[mcp_servers.'${name}']`])
+  const lines = raw.split(/\r?\n/)
+  const at = lines.findIndex((l) => heads.has(l.replace(/#.*$/, '').trim()))
+  // the name in another TOML form (an inline table under [mcp_servers], dotted keys, a header with spaces): there, but
+  // not read; `codex mcp add` would overwrite it (batch 20261204a review of #1043)
+  if (at < 0) {
+    const n = name.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')
+    return new RegExp(`(^|[\\s."'])${n}["']?\\s*[=.\\]]`, 'm').test(raw) ? 'unknown' : null
+  }
+  let command: string | null = null
+  let args: string[] = []
+  for (const l of lines.slice(at + 1)) {
+    const t = l.trim()
+    if (t.startsWith('[')) break
+    const m = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(t)
+    if (!m) continue
+    if (m[1] === 'command') command = tomlString(m[2]!)
+    else if (m[1] === 'args') {
+      // a list over several lines is not read: the entry is 'unknown' (never removed, never put back half)
+      if (!/^\[.*\]/.test(m[2]!.trim())) return 'unknown'
+      const list = /^\[(.*)\]/.exec(m[2]!.trim())?.[1] ?? ''
+      args = (list.match(/"(?:[^"\\]|\\.)*"|'[^']*'/g) ?? []).map((x) => tomlString(x) ?? '').filter(Boolean)
+    }
+  }
+  return command === null ? 'unknown' : { command, args }
+}
+
+/** An entry this installer added: our program (this one, or an earlier one in our own folder) */
+export function ourEntry(e: McpEntry, paths: Pick<Paths, 'program' | 'base'>, sys: Sys): boolean {
+  if (!e || e === 'unknown') return false
+  const p = sys === 'win32' ? path.win32 : path.posix
+  if (sameCommand(e.command, paths.program, sys)) return true
+  if (!p.isAbsolute(e.command)) return false
+  // our program wherever an earlier install put it (a package's folder, an older own folder): its name and our one
+  // argument
+  const base = p.basename(e.command).toLowerCase()
+  if ((base === 'trina-chrome' || base === 'trina-chrome.exe') && e.args.length === 1 && e.args[0] === 'mcp') return true
+  const rel = p.relative(p.resolve(paths.base), p.resolve(e.command))
+  return !!rel && !rel.startsWith('..') && !p.isAbsolute(rel)
+}
+
+const entryOf = (app: 'claude' | 'codex', d: Pick<InstallDeps, 'home' | 'env' | 'sys'>): McpEntry =>
+  app === 'claude' ? claudeCodeEntry(claudeCodeConfig(d).file) : codexEntry(codexConfig(d).file)
+const addArgs = (app: 'claude' | 'codex', command: string, args: string[]) =>
+  app === 'claude' ? ['mcp', 'add', '--scope', 'user', CHROME_LOCAL_MCP_NAME, '--', command, ...args] : ['mcp', 'add', CHROME_LOCAL_MCP_NAME, '--', command, ...args]
+const removeArgs = (app: 'claude' | 'codex') => (app === 'claude' ? ['mcp', 'remove', '--scope', 'user', CHROME_LOCAL_MCP_NAME] : ['mcp', 'remove', CHROME_LOCAL_MCP_NAME])
+
 /** the line to type when an app's own command did not work */
 const typeLine = (app: 'claude' | 'codex', program: string) => (app === 'claude' ? `claude mcp add --scope user ${CHROME_LOCAL_MCP_NAME} -- "${program}" mcp` : `codex mcp add ${CHROME_LOCAL_MCP_NAME} -- "${program}" mcp`)
 
@@ -334,12 +413,33 @@ export async function setupApps(d: InstallDeps, only?: AiApp[]): Promise<LocalAp
     const bin = findProgram(app, d)
     if (!bin) { out.push({ app, state: 'absent' }); continue }
     const file = app === 'claude' ? claudeCodeConfig(d) : codexConfig(d)
-    if (app === 'claude') run(bin, ['mcp', 'remove', '--scope', 'user', CHROME_LOCAL_MCP_NAME])
-    else run(bin, ['mcp', 'remove', CHROME_LOCAL_MCP_NAME])
-    const ok = app === 'claude' ? run(bin, ['mcp', 'add', '--scope', 'user', CHROME_LOCAL_MCP_NAME, '--', program, 'mcp']) : run(bin, ['mcp', 'add', CHROME_LOCAL_MCP_NAME, '--', program, 'mcp'])
     const name = app === 'claude' ? 'Claude Code' : 'Codex'
+    // only an entry of ours is replaced; another tool's server under the same name is left as it is (re-audit 12-04
+    // C-P3-1), and ours comes back when the new one could not be added
+    const before = entryOf(app, d)
+    if (before && before !== 'unknown' && !ourEntry(before, d.paths, sys)) {
+      out.push({ app, state: 'failed', file: file.file })
+      d.log(`! ${name} already has another server named "${CHROME_LOCAL_MCP_NAME}" (${before.command}); it was left as it is. To use this one instead, remove that one first, then type: ${typeLine(app, program)}`)
+      continue
+    }
+    // Codex's add overwrites a server of the same name (Claude Code's refuses): one it could not read stays as it is
+    if (before === 'unknown' && app === 'codex') {
+      out.push({ app, state: 'failed', file: file.file })
+      d.log(`! Could not add it to ${name}: its settings (${file.file}) could not be read, so a "${CHROME_LOCAL_MCP_NAME}" entry there was left as it is. Check it, then type: ${typeLine(app, program)}`)
+      continue
+    }
+    const prev = before && before !== 'unknown' ? before : null
+    if (prev) run(bin, removeArgs(app))
+    const ok = run(bin, addArgs(app, program, ['mcp']))
     if (ok) { out.push({ app, state: 'added', file: file.file }); d.log(`✓ Added to ${name} (${shown(file, app === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME')})`) }
-    else { out.push({ app, state: 'failed' }); d.log(`! Could not add it to ${name}. Type: ${typeLine(app, program)}`) }
+    else {
+      // the one we removed goes back as it was
+      const back = !!prev && entryOf(app, d) === null && run(bin, addArgs(app, prev.command, prev.args))
+      out.push({ app, state: 'failed' })
+      d.log(before === 'unknown'
+        ? `! Could not add it to ${name}: its settings (${file.file}) could not be read, so a "${CHROME_LOCAL_MCP_NAME}" entry there was left as it is. Check it, then type: ${typeLine(app, program)}`
+        : `! Could not add it to ${name}${back ? ' (the earlier setup was put back)' : ''}. Type: ${typeLine(app, program)}`)
+    }
   }
   if (want('claude-desktop')) {
     const r = addToClaudeDesktop(d.home, program, sys, d.env.env)
@@ -484,10 +584,11 @@ export function uninstall(d: InstallDeps): void {
       } catch { /* not there, or not ours */ }
     }
   }
+  // only our own entry: another tool's server of the same name stays (re-audit 12-04 C-P3-1)
   const claude = findProgram('claude', d)
-  if (claude && run(claude, ['mcp', 'remove', '--scope', 'user', CHROME_LOCAL_MCP_NAME])) d.log(`✓ Removed from Claude Code (${shown(claudeCodeConfig(d), 'CLAUDE_CONFIG_DIR')})`)
+  if (claude && ourEntry(entryOf('claude', d), d.paths, sys) && run(claude, removeArgs('claude'))) d.log(`✓ Removed from Claude Code (${shown(claudeCodeConfig(d), 'CLAUDE_CONFIG_DIR')})`)
   const codex = findProgram('codex', d)
-  if (codex && run(codex, ['mcp', 'remove', CHROME_LOCAL_MCP_NAME])) d.log(`✓ Removed from Codex (${shown(codexConfig(d), 'CODEX_HOME')})`)
+  if (codex && ourEntry(entryOf('codex', d), d.paths, sys) && run(codex, removeArgs('codex'))) d.log(`✓ Removed from Codex (${shown(codexConfig(d), 'CODEX_HOME')})`)
   if (removeFromClaudeDesktop(d.home, d.paths.program, sys, d.env.env)) d.log(`✓ Removed from the Claude app (${claudeDesktopConfig(d.home, sys, d.env.env)})`)
   removeOwnFolder(d, sys)
   d.log(d.paths.packaged ? 'Done. Remove the package "trina-chrome" in your Software app to remove the program too.' : 'Done. You can remove the extension in chrome://extensions.')

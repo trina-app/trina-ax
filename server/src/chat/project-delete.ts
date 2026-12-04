@@ -18,6 +18,7 @@ import { dropChatFolderItems } from './nav-folders'
 import { dropLinksInTx } from '../rooms/project-link'
 import { archiveRoomsOf } from '../rooms/project-room'
 import { roomsOf } from '../rooms/service'
+import { sweepSyncOrphans } from '../sync/cleanup'
 
 const isPersonalPath = (folder: string) => folder === 'users' || folder.startsWith('users/')
 
@@ -71,6 +72,8 @@ export function deleteProjectForGood(ctx: AppContext, rt: ChatRuntime, r: Projec
     if (r.trashed_with === null && !trashFolder) dropProjectMarker(ctx.db, r.folder_path)
     audit(ctx.db, { actor: actorId, action: 'project.delete', target: r.id, detail: isPersonalPath(r.folder_path) ? null : { name: r.name, folderPath: r.folder_path, ...(trashFolder ? { folderTrashed: true } : {}), ...(shared.length ? { sharedChats: shared.length } : {}), ...(purged.length ? { sharedChatsPurged: purged.length } : {}) } })
   })()
+  // its synced folders' rows went by cascade: their hidden repos and state caches go too
+  sweepSyncOrphans(ctx)
   const gone = (id: string, uid: string) => rt.hub.publish(uid, { type: 'chat.updated', data: { chatId: id, change: 'purged', chat: null } })
   for (const x of kept) {
     // its creator: now in their trash (a chat of theirs); one already there was out of their lists

@@ -1,1 +1,0 @@
-- Phone app 1.0.17 for iPhone and Android: a link to your team's chat, room, file or project opens in the app.

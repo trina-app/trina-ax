@@ -122,6 +122,8 @@ export class SyncHistoryService {
     if (!row) throw new HttpError('not_found', undefined, { params: { reason: 'no_access' } })
     const root = this.sync.where(row)
     this.sync.access(user, root.folder, op)
+    // a linked subfolder past the cap or inside another one is refused at use (as every sync call)
+    this.sync.withinCap(root.row)
     return { root, user }
   }
 
@@ -133,7 +135,7 @@ export class SyncHistoryService {
     const out: SyncFolder[] = []
     for (const row of rows) {
       let root: Root
-      try { root = this.sync.where(row); this.sync.access(user, root.folder, 'read') } catch (e) {
+      try { root = this.sync.where(row); this.sync.access(user, root.folder, 'read'); this.sync.withinCap(root.row) } catch (e) {
         if (e instanceof HttpError || e instanceof Denied || e instanceof ToolError) continue
         throw e
       }

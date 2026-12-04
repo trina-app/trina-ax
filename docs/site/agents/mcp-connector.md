@@ -65,7 +65,7 @@ The sign-in page lets you choose, whatever the app asked for:
 | **Write files** | `mcp:write` | ticked only if the app asked for it |
 | **Read conversations** | `mcp:rooms` | ticked |
 | **Write in conversations** (only with reading) | `mcp:rooms.write` | unticked |
-| **Use my browser profiles** (Chrome, Edge, Brave you linked in Settings › Browser) | `mcp:browser` | unticked |
+| **Use my browser profiles** (Chrome, Edge, Brave you linked in Settings › AI browser) | `mcp:browser` | unticked |
 | Managing the team's groups (owners and admins) | `mcp:admin` | always granted, no box |
 
 Claude and Claude Code ask for reading only, so tick **Write files** if Claude should create, edit or upload files. The app is told exactly what you allowed. To change it later, disconnect in **Settings › Trina AX MCP** and connect again.
@@ -80,7 +80,7 @@ your own account such as **Google Drive**, is **Settings › Connectors** ([Goog
 ## Your browser profiles
 
 With **Use my browser profiles** ticked, the app can work in the Chrome, Edge and Brave profiles you linked to Trina
-(Settings › Browser), signed in as you: open pages, read them, click, type, fill forms, take screenshots and attach
+(Settings › AI browser), signed in as you: open pages, read them, click, type, fill forms, take screenshots and attach
 team files. It is the same browser Trina's own AI uses, with the same rules.
 
 - **A profile for each step.** The app lists your profiles (`list_browser_profiles`) and names one in each call

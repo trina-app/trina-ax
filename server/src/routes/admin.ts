@@ -3,14 +3,14 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
-import { ADMIN_MFA_SETTING, adminMfaForced, closePendingSockets, mfaMissing, resetMfa } from '../auth/mfa'
+import { ADMIN_MFA_SETTING, adminMfaForced, closePendingSockets, googleDataConnected, mfaMissing, mfaOff, resetMfa } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { notifySignInChange } from '../notifications/service'
 import { mailInOf } from '../rooms/apps/mail/service'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
 import { linkPeopleIn } from '../files/shares'
 import { editableRow as editableRowOf, onlyGrants as onlyGrantsOf, saveFolderAccess } from '../admin/folder-save'
-import { API, EngineId, OWNER_ONLY_SETTINGS, type EngineId as EngineIdT } from '@mycel/shared/api'
+import { API, EngineId, OWNER_ONLY_SETTINGS, type EngineId as EngineIdT, type Role } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { fail } from '../http/errors'
@@ -91,6 +91,8 @@ export const adminRoutes: RouteModule = {
     // ---------------- users ----------------
     // owners and admins without two-step sign-in yet (auth/mfa.ts): Admin › Members reminds them
     const mfaMissingOf = () => { const ids = mfaMissing(ctx); return ids ? { mfaMissing: ids } : {} }
+    // who has an authenticator set up: the owner's "Reset two-step sign-in" in Admin › Members (resetUserMfa below)
+    const mfaOnOf = (role: Role) => role !== 'owner' ? {} : { mfaOn: (ctx.db.query('SELECT user_id FROM user_mfa WHERE enabled_at IS NOT NULL ORDER BY user_id').all() as { user_id: string }[]).map((r) => r.user_id) }
     kit.handle(API.listUsers, ({ query, auth }) => {
       // "No AI" only for the screens that show it (Admin › Members, the owner's checklist)
       let problems = {}
@@ -101,7 +103,7 @@ export const adminRoutes: RouteModule = {
       const open = openDeletionRequests(ctx, auth.user.role === 'owner' ? undefined : 'member')
       const deletionDue = Object.fromEntries(open.flatMap((r) => (r.dueAt ? [[r.userId, r.dueAt]] : [])))
       // who connected a Google account to sign in with: "Google" beside them (ids only, never the account)
-      return { items: listUsers(ctx), ...(noAi ? { noAi: noAi.ids, noAiUntil: noAi.until } : {}), deletionRequested: open.map((r) => r.userId), deletionDue, google: googleConnectedUsers(ctx.db), ...mfaMissingOf() }
+      return { items: listUsers(ctx), ...(noAi ? { noAi: noAi.ids, noAiUntil: noAi.until } : {}), deletionRequested: open.map((r) => r.userId), deletionDue, google: googleConnectedUsers(ctx.db), ...mfaMissingOf(), ...mfaOnOf(auth.user.role) }
     })
     kit.handle(API.createUser, ({ c, body }) => createUser(c, ctx, body))
     kit.handle(API.updateUser, ({ c, params, body }) => updateUser(c, ctx, params.id, body))
@@ -121,7 +123,9 @@ export const adminRoutes: RouteModule = {
     // can force it (MYCEL_ADMIN_MFA=required). The route checked the owner's password; turning it off also needs a
     // sign-in that entered its code, so a leaked password alone cannot lower it. Only this endpoint writes the setting
     // (a restore keeps the current one: system/backup.ts SERVER_OWN_SETTINGS).
-    const adminMfaOf = () => ({ on: getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true, forced: adminMfaForced() })
+    // `google`: required anyway while the team has Google data connected (auth/mfa.ts googleDataConnected); the setting is kept for
+    // when the last Google connection goes
+    const adminMfaOf = () => ({ on: getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true, forced: adminMfaForced(), google: !mfaOff(ctx) && googleDataConnected(ctx.db) })
     kit.handle(API.adminMfa, () => adminMfaOf())
     kit.handle(API.setAdminMfa, ({ auth, body }) => {
       if (!body.on && getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true) {

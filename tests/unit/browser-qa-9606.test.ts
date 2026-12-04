@@ -56,7 +56,7 @@ describe('a profile the person disconnected (TC-9606)', () => {
     const said = (r as { refused: string }).refused
     expect(said).toContain('"Personal" is linked now')
     expect(said).toContain('does not bring it back')
-    expect(said).toContain('Settings › Browser')
+    expect(said).toContain('Settings › AI browser')
     expect(said).not.toMatch(/connects (by itself|automatically)/i)
   })
   test('the prompt\'s browser rules say the same next to "open that browser"', () => {

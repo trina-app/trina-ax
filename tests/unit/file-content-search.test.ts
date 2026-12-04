@@ -9,7 +9,7 @@ import path from 'node:path'
 import type { FileContentHits, FileList } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { OFFICE_QUEUE_PER_OWNER } from '../../server/src/files/search'
-import { admitContentSearch, CONTENT_SEARCH_PARALLEL_MAX, CONTENT_SEARCH_PER_FILE, CONTENT_SEARCH_RATE_MAX, htmlLineText, resetContentSearchLimits, SNIPPET_CHARS, snippetOf } from '../../server/src/team-files/content-search'
+import { admitContentSearch, BLOB_RUN, CONTENT_SEARCH_PARALLEL_MAX, CONTENT_SEARCH_PER_FILE, CONTENT_SEARCH_RATE_MAX, htmlLineText, inEncodedBlob, resetContentSearchLimits, SNIPPET_CHARS, snippetOf } from '../../server/src/team-files/content-search'
 
 setDefaultTimeout(60_000)
 
@@ -434,5 +434,33 @@ describe('snippetOf', () => {
     const s = snippetOf('\u{1F600}'.repeat(200) + 'MARK' + 'z'.repeat(300), 'mark')
     expect(s).toContain('MARK')
     expect(s.isWellFormed()).toBe(true)
+  })
+})
+
+// QA 12-03 #27: "quote" matched inside an HTML file's base64 picture and showed a line of random letters
+describe('encoded data is no line', () => {
+  // random-looking base64 with the query inside it, as a picture in a page carries it
+  const b64 = (q: string) => 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk' + q + 'Pz8DwAEhQGAhKmMIQAAAABJRU5ErkJggg9xY7zQ3rT'.repeat(3)
+  test('inEncodedBlob: after "base64," or inside a long mixed run of the base64 alphabet or of hex digits', () => {
+    expect(inEncodedBlob(`<img src="data:image/png;base64,${b64('QuOte')}">`, 'quote')).toBe(true)
+    // a line inside a picture that started on the line before (no "base64," on it): the long mixed run tells
+    expect(inEncodedBlob(b64('QuOte'), 'quote')).toBe(true)
+    expect(inEncodedBlob(`sha ${'0a1b2c3d4e5f'.repeat(8)}quote${'9f'.repeat(10)}`.replace('quote', 'beef'), 'beef')).toBe(true)
+    // text a person wrote: a sentence, a long URL, a long word of one case, a short code
+    expect(inEncodedBlob('Please send the quote by Friday.', 'quote')).toBe(false)
+    expect(inEncodedBlob('https://example.com/sales/2026/quote-request-form-for-new-customers-in-the-seoul-office-and-busan-office', 'quote')).toBe(false)
+    expect(inEncodedBlob('x'.repeat(BLOB_RUN) + 'quote', 'quote')).toBe(false)
+    // a long path of mixed case and digits is words between separators (review: not data)
+    expect(inEncodedBlob('/Users/Dion/Documents/Project2024/Quarterly-Report-Q3-final_v2/Appendix2B/Tables/Sheet12/Summary_2024Q3.xlsx', 'Quarterly')).toBe(false)
+    expect(inEncodedBlob('Ref A1b2C3quote9', 'quote')).toBe(false)
+    // a query with a space or punctuation is never inside such a run
+    expect(inEncodedBlob(b64('QuOte'), 'quo te')).toBe(false)
+  })
+  test('the content search leaves such hits out, in HTML and in any other text file, and keeps the real lines', async () => {
+    write('shared/qa1203-blob/page.html', [`<p>Our QUOTE7731 for May</p>`, `<img src="data:image/png;base64,${b64('QUOTE7731')}`, `${b64('QUOTE7731')}">`].join('\n'))
+    write('shared/qa1203-blob/data.json', `{"note": "QUOTE7731 sent", "logo": "data:image/png;base64,${b64('QUOTE7731')}"}\n${b64('QUOTE7731')}\n`)
+    const r = await search('alice', 'QUOTE7731', '&path=shared%2Fqa1203-blob')
+    expect(r.items.map((i) => [i.name, i.line])).toEqual([['data.json', 1], ['page.html', 1]])
+    expect(r.items.find((i) => i.name === 'page.html')!.snippet).toBe('Our QUOTE7731 for May')
   })
 })

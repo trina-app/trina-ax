@@ -23,7 +23,7 @@
 // invite "이 사람이 팀장이에요" (components/handover/LeadInvite.tsx, docs/DECISIONS.md "W6"); a flagged one is listed as
 // "팀장 링크 · 받는 사람: …". Under the list, one quiet line (a phone: in the bar's ⋯) "Ask everyone to set up <app> in
 // Chrome": the Everyone room opens with a short how-to in its box, a draft the admin sends themselves (lib/chromeAsk.ts).
-import { Crown, FolderLock, Gauge, Globe, KeyRound, Link2, LogOut, Pencil, Plus, QrCode as QrIcon, RefreshCw, Trash2, UserPlus, UserRoundKey, UserRoundX, UserRoundCheck } from 'lucide-react'
+import { Crown, FolderLock, Gauge, Globe, KeyRound, Link2, LogOut, Pencil, Plus, QrCode as QrIcon, RefreshCw, ShieldOff, Trash2, UserPlus, UserRoundKey, UserRoundX, UserRoundCheck } from 'lucide-react'
 import clsx from 'clsx'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -31,7 +31,7 @@ import type { z } from 'zod'
 import { cleanLeadFor, type Budget, type CreatedInvite as CreatedInviteSchema, type Group, type Invite, type Locale, type Me, type TeamLink, type User } from '@mycel/shared/api'
 import { PRODUCT, TEMP_PASSWORD_TTL_HOURS, tempPasswordCharsOk } from '@mycel/shared'
 import { api, API, errorText, isApiError } from '../../lib/api'
-import { formatDate, formatDateTime, formatMonthDay, formatShortDateTime } from '../../lib/format'
+import { formatDate, formatDateTime, formatMonthDay, formatShortDateTime, formatUntil } from '../../lib/format'
 import { chatTrashDays } from '../../lib/chat-trash'
 import { newTemporaryPassword } from '../../lib/temp-password'
 import { PASSWORD_MIN } from '../Auth'
@@ -44,7 +44,7 @@ import { LanguageSelect } from '../../components/LanguageSelect'
 import { PageActions } from '../../components/PageActions'
 import { PhoneFilters } from '../../components/PhoneFilters'
 import { CompactRow } from '../../components/CompactRow'
-import { AdminPageHeader, Card, CountBadge, Loadable, OneLine, ReauthDialog, SearchBox, SecretBox, matches, useAction, useActionOk, useFocusAfterRemove, useLoad, useOneAtATime } from './common'
+import { AdminPageHeader, Card, CountBadge, Loadable, OneLine, passwordRefusal, ReauthDialog, SearchBox, SecretBox, matches, useAction, useActionOk, useFocusAfterRemove, useLoad, useOneAtATime } from './common'
 import { FilterPill } from '../../components/usage/FilterPill'
 import { MemberMenu, type MemberMenuItem } from './RowMenu'
 import { GroupChecks, RoleSelect, type MemberRole } from './people-choices'
@@ -127,6 +127,8 @@ export default function Members() {
   /** a temporary password to hand over, shown once with the sign-in address and the username */
   const [secret, setSecret] = useState<HandoverInfo | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
+  /** the owner removes someone's authenticator app (a lost phone): their next sign-in is password only, or adds a new one */
+  const [mfaResetting, setMfaResetting] = useState<User | null>(null)
   /** an admin removing a member: asked for their password first (`off`: the AI connections the delete switches off) */
   const [removing, setRemoving] = useState<{ user: User; off: string[]; sharedChats: number } | null>(null)
   const [resetLink, setResetLink] = useState<{ name: string; url: string; expiresAt: string } | null>(null)
@@ -233,6 +235,7 @@ export default function Members() {
    * the others, on a wide screen in the row's "…" menu next to Edit and Reset password, so the row keeps one line. */
   const moreActions = (u: User): MemberMenuItem[] => [
     { label: t('members.resetLinkButton'), icon: <UserRoundKey size={14} aria-hidden />, onSelect: () => void createResetLink(u), testId: `reset-link-${u.username}` },
+    ...(isOwner(me) && users.data?.mfaOn?.includes(u.id) ? [{ label: t('members.mfaReset'), icon: <ShieldOff size={14} aria-hidden />, onSelect: () => setMfaResetting(u), testId: `mfa-reset-${u.username}` }] : []),
     ...(google(u) ? [{ label: t('members.googleDisconnect'), icon: <LogOut size={14} aria-hidden />, onSelect: () => void disconnectGoogle(u), testId: `google-disconnect-${u.username}` }] : []),
     u.status === 'active'
       ? { label: t('members.disable'), icon: <UserRoundX size={14} aria-hidden />, onSelect: () => void toggleDisabled(u), testId: `disable-member-${u.username}` }
@@ -375,7 +378,7 @@ export default function Members() {
     <>
       {/* which groups everyone who joins is put in, in words (QA TC-458) */}
       {joinsText(t, link.groupIds, groups.data ?? [])} · {t('teamLink.uses', { used: link.uses, max: link.maxUses })} ·{' '}
-      {t('teamLink.until', { date: formatDateTime(link.expiresAt, locale) })}
+      {t('teamLink.until', { date: formatUntil(link.expiresAt, locale) })}
     </>
   )
   const linkCopy = link?.url && <CopyButton text={link.url} label={t('rooms.menu.copyLink')} showLabel className="border border-line" />
@@ -586,7 +589,7 @@ export default function Members() {
                   <li key={i.id} className="flex flex-wrap items-center gap-2 py-2.5">
                     <Badge>{t(`role.${i.role}`)}</Badge>
                     <span className="min-w-0 flex-1 text-xs text-muted" data-testid={i.leadFor ? 'invite-lead' : undefined}>
-                      {i.leadFor ? t('handover.inviteRow', { leadFor: i.leadFor }) : i.guestPlace ? [inviteGuestName(i), guestWhere(i.guestPlace)].filter(Boolean).join(' · ') : joinsText(t, i.groupIds, groups.data ?? [])} · {t('members.expires', { date: formatDateTime(i.expiresAt, locale) })}
+                      {i.leadFor ? t('handover.inviteRow', { leadFor: i.leadFor }) : i.guestPlace ? [inviteGuestName(i), guestWhere(i.guestPlace)].filter(Boolean).join(' · ') : joinsText(t, i.groupIds, groups.data ?? [])} · {t('members.expires', { date: formatUntil(i.expiresAt, locale) })}
                     </span>
                     {/* a lead link is the owner's to revoke (the server refuses anyone else) */}
                     {(!i.leadFor || isOwner(me)) && (
@@ -645,7 +648,7 @@ export default function Members() {
       )}
       {resetLink && (
         <Modal open onClose={() => setResetLink(null)} title={t('members.resetLinkFor', { name: resetLink.name })} footer={<Button variant="primary" onClick={() => setResetLink(null)}>{t('common.done')}</Button>}>
-          <SecretBox label={t('members.resetLink')} value={resetLink.url} note={t('members.resetLinkNote', { date: formatDateTime(resetLink.expiresAt, locale) })} />
+          <SecretBox label={t('members.resetLink')} value={resetLink.url} note={t('members.resetLinkNote', { date: formatUntil(resetLink.expiresAt, locale) })} />
           <LocalLinkNote url={resetLink.url} className="mt-2" />
           <div className="mt-3">
             <CopyButton text={resetLink.url} label={t('rooms.menu.copyLink')} showLabel className="border border-line" />
@@ -660,6 +663,30 @@ export default function Members() {
             setSecret({ name: resetting.name, username: resetting.username, ...r })
             setResetting(null)
             void users.reload()
+          }}
+        />
+      )}
+      {mfaResetting && (
+        <ReauthDialog
+          danger
+          title={t('members.mfaResetTitle', { name: mfaResetting.name })}
+          body={t('members.mfaResetBody')}
+          confirm={t('members.mfaResetConfirm')}
+          onClose={() => setMfaResetting(null)}
+          onConfirm={async (proof) => {
+            try {
+              await api.call(API.resetUserMfa, { params: { id: mfaResetting.id }, body: { ...proof } })
+            } catch (e) {
+              const refused = passwordRefusal(e, locale)
+              if (refused) return refused
+              setMfaResetting(null)
+              toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+              return null
+            }
+            toast({ level: 'success', text: t('members.mfaResetDone', { name: mfaResetting.name }) })
+            setMfaResetting(null)
+            await users.reload()
+            return null
           }}
         />
       )}
@@ -936,7 +963,7 @@ function TempPasswordBadge({ user }: { user: User }) {
     ? (['danger', t('members.tempVoided'), t('members.tempVoidedHelp'), 'temp-voided'] as const)
     : tp && Date.parse(tp.expiresAt) <= Date.now()
       ? (['danger', t('members.tempExpired'), t('members.tempExpiredHelp'), 'temp-expired'] as const)
-      : (['warn', t('members.mustChange'), tp ? t('members.tempUntil', { date: formatDateTime(tp.expiresAt, locale) }) : undefined, 'must-change'] as const)
+      : (['warn', t('members.mustChange'), tp ? t('members.tempUntil', { date: formatUntil(tp.expiresAt, locale) }) : undefined, 'must-change'] as const)
   return (
     <span className="inline-flex" title={help} data-testid={testId}>
       <Badge tone={tone}>{text}</Badge>
@@ -1039,7 +1066,7 @@ export interface HandoverInfo { name: string; username: string; password: string
 function Handover({ name, username, password, expiresAt, signInUrl, onClose }: HandoverInfo & { onClose: () => void }) {
   const t = useT()
   const locale = useLocale()
-  const date = formatDateTime(expiresAt, locale)
+  const date = formatUntil(expiresAt, locale)
   const text = t('members.handoverText', { url: signInUrl, username, password, date })
   return (
     <Modal open onClose={onClose} title={t('members.handoverFor', { name })} footer={<Button variant="primary" onClick={onClose}>{t('common.done')}</Button>}>

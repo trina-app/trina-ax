@@ -30,7 +30,7 @@ let asking = false
 /** the language of the team page in front (read once it answered as a team): before any team told this profile the
  * person's language, the Connect screen speaks it (a Korean team page, an English Chrome: Korean), else Chrome's */
 let pageLocale: Locale | null = null
-/** the desktop app can link this profile from its Settings › Browser here: on a Mac and on Linux, where it registers its
+/** the desktop app can link this profile from its Settings › AI browser here: on a Mac and on Linux, where it registers its
  * native helper; the Windows app registers none (desktop chrome-profiles.ts nativeHostDirs), so Windows gets no such
  * hint (QA TC-9639) */
 let appLinks = false

@@ -97,7 +97,7 @@ describe('the three steps', () => {
     expect(s.text).toContain(en('chromeGuide.profiles'))
     expect(s.settings).toBe(0)
   })
-  test('the desktop app that links profiles itself: back to the app, then Settings › Browser', async () => {
+  test('the desktop app that links profiles itself: back to the app, then Settings › AI browser', async () => {
     ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: { list: async () => [], connect: async () => 'pair', onPairRequest: () => () => {}, onLinked: () => () => {} } }
     const s = await sheet()
     expect(s.text).toContain(en('chromeGuide.step2App', { product: 'Trina AX' }))
@@ -106,7 +106,7 @@ describe('the three steps', () => {
   })
 })
 
-describe('Settings › Browser: the profiles still to connect', () => {
+describe('Settings › AI browser: the profiles still to connect', () => {
   const prof = (o: Partial<DesktopBrowserProfile> = {}): DesktopBrowserProfile => ({ browser: 'chrome', dir: 'Default', name: 'Work', email: 'mina@work.example', installed: true, ...o })
   const link = (o: Partial<ChromeLink> = {}): ChromeLink => ({ id: 'l1', label: 'Work', email: 'mina@work.example', browser: 'Chrome on Mac', createdAt: '2026-11-28T00:00:00.000Z', lastSeenAt: null, online: true, version: '0.1.0', sites: [], onlyListed: false, ...o })
   const view = (links: ChromeLink[], profiles: DesktopBrowserProfile[]) =>
@@ -156,7 +156,7 @@ describe('after the first profile linked through the app: once, the others here'
     for (let i = 0; i < 50 && connected.length < 2; i++) await new Promise((r) => setTimeout(r, 100))
     expect(connected).toEqual(['Profile 1', 'Profile 2'])
   })
-  test('one without the extension: "Show" opens Settings › Browser', async () => {
+  test('one without the extension: "Show" opens Settings › AI browser', async () => {
     useSession.setState({ status: { kind: 'signed-in', me: me({}) } } as never)
     const went: string[] = []
     await nudgeOtherProfiles(cp([work, { ...work, dir: 'Profile 1', name: 'Home', email: 'mina@home.example', installed: false }]), links, t as never, (to) => went.push(to))

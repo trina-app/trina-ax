@@ -12,6 +12,8 @@ type Current = Pick<NonNullable<HistoryResponse['current']>, 'author'>
 export function restoreDropouts(items: readonly FileVersion[], current: Current | null | undefined, restored: number, meId: string): UserRef[] {
   const made: { v: number; who: UserRef | null | undefined }[] = []
   for (const it of items) {
+    // a save conflict's row is no version of the file (its text went to its own copy: QA audit 12-02 #26)
+    if (it.kind === 'conflict_copy') continue
     if (it.version > restored) made.push({ v: it.version, who: it.savedBy })
     if (it.version >= restored) made.push({ v: it.version + 1, who: it.author })
   }

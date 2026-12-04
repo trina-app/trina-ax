@@ -158,6 +158,14 @@ export function hasOpenQuestion(db: Database, chatId: string, userId?: string): 
     : db.query('SELECT 1 FROM open_questions WHERE chat_id = ? AND user_id = ? AND answer IS NULL AND window_id IS NULL LIMIT 1').get(chatId, userId))
 }
 
+/** Every question that waits for `userId` here (not one for a single desktop window) was asked before `seenAt` (when
+ * the chat was last on their screen): they saw it (Chat.askSeen, QA 12-02 #76). False when none waits or never seen. */
+export function questionsSeen(db: Database, chatId: string, userId: string, seenAt: string | null): boolean {
+  if (!seenAt) return false
+  const r = db.query('SELECT MAX(created_at) AS last FROM open_questions WHERE chat_id = ? AND user_id = ? AND answer IS NULL AND window_id IS NULL').get(chatId, userId) as { last: string | null } | null
+  return !!r?.last && Date.parse(r.last) <= Date.parse(seenAt)
+}
+
 /** The cards still open in this chat, the longest waiting first: whose, of which turn, for which desktop window (null:
  * every window). Never what they say: that stays with their person. */
 export function openCardsIn(db: Database, chatId: string): { userId: string; turnId: string; window: string | null }[] {

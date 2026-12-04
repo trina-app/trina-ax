@@ -34,7 +34,7 @@ import { openMessageFile } from '../../lib/messageFiles'
 import { TEAM_FILE_DRAG_TYPE } from '../../lib/teamAttach'
 import { useChatArtifacts } from '../../lib/useArtifacts'
 import { useLocale, useT } from '../../i18n'
-import { useChats, useProviderBusy, useQueuePosition } from '../../store/chats'
+import { useChats, useProviderBusy, useQueueHeld, useQueuePosition } from '../../store/chats'
 import { useMessageBuild } from '../../store/deckBuilds'
 import { readsForDeck } from '../../lib/deckProgress'
 import { useAiAccess } from '../../store/aiAccess'
@@ -505,7 +505,16 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
           </div>
         )
       )}
-      {m.local?.state === 'sending' && (
+      {m.local?.state === 'sending' && m.local.offline && !m.local.updating ? (
+        // no connection (QA 12-03 #38; the rooms' bubble since #971): it goes by itself once the connection is back
+        // (store/chats.ts deliver), and Cancel lets it go instead
+        <span className="flex flex-wrap items-center justify-end gap-2 text-xs" role="status" data-testid="send-waiting-connection">
+          <span className="text-muted">{t('rooms.sendWhenOnline')}</span>
+          <Button size="sm" variant="ghost" onClick={() => discard(chatId, m.id)} data-testid="send-cancel">
+            {t('common.cancel')}
+          </Button>
+        </span>
+      ) : m.local?.state === 'sending' && (
         // while Trina is updating it waits and goes by itself when the server is back (store/chats.ts deliver)
         <span className="flex items-center gap-1 text-xs text-faint" role="status" data-testid={m.local.updating ? 'send-waiting-update' : undefined}>
           <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden /> {m.local.updating ? t('conn.updatingUnsent') : t('chat.sending')}
@@ -695,6 +704,7 @@ export function AssistantMessage({
   // a chat file the AI attached (never a blank tile for one this person may not open: the server leaves it out)
   const answerAttachments = uniqueTiles((m.attachments ?? []).filter((a) => a.source === 'chat' && !a.unavailable))
   const queuePos = useQueuePosition(streaming ? m.id : undefined)
+  const queueHeld = useQueueHeld(streaming ? m.id : undefined)
   const providerBusy = useProviderBusy(streaming ? m.id : undefined)
   const requests = useChats(useShallow((s) => Object.values(s.requests).filter((r) => r.messageId === m.id)))
   // while a card asks the person (a question or a connection), the AI is not thinking: it waits for them (the card says
@@ -849,7 +859,8 @@ export function AssistantMessage({
         )}
         {streaming && queuePos !== undefined && queuePos > 0 && (
           <p className="mb-2 text-sm text-muted" role="status" data-testid="queue-position">
-            {t('chat.queued', { n: queuePos })} <span className="text-faint">{t('chat.queueHint')}</span>
+            {/* why it waits, always (QA 12-04 NEW-A-4): other answers working, or memory / chats waiting on cards */}
+            {t('chat.queued', { n: queuePos })} <span className="text-faint" data-testid="queue-reason">{t(queueHeld === 'memory' ? 'chat.queuedMemory' : queueHeld === 'cards' ? 'chat.queuedCards' : 'chat.queuedBusy')}</span>
           </p>
         )}
         {deck ? <DeckProgress build={build} steps={m.steps} streaming={streaming} start={Date.parse(m.createdAt)} chatId={chatId} /> : (

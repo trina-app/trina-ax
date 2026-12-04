@@ -350,7 +350,7 @@ export function peopleShareRefusal(ctx: AppContext, r: ChatRow, room = false): {
 /** The room a side chat was opened beside, as the people in it see it: its id, its name (a channel's own, a team room's
  * group's; a DM: the other person's) and how many see the chat once it is shared with the room (sideRoomPeople, its
  * creator included). Null: not a side chat, or its room is gone for its creator. */
-export function sideRoomCard(ctx: AppContext, r: Pick<ChatRow, 'id' | 'user_id' | 'side_room_id'>, viewer: string): { id: string; name: string; members: number } | null {
+export function sideRoomCard(ctx: AppContext, r: Pick<ChatRow, 'id' | 'user_id' | 'side_room_id'>, viewer: string): { id: string; name: string; members: number; guests?: number } | null {
   if (!r.side_room_id) return null
   const people = sideRoomPeople(ctx.db, r)
   if (!people || !people.includes(viewer)) return null
@@ -359,7 +359,10 @@ export function sideRoomCard(ctx: AppContext, r: Pick<ChatRow, 'id' | 'user_id' 
   const name = room.kind === 'dm'
     ? (ctx.db.query('SELECT u.name FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id <> ? ORDER BY u.name LIMIT 1').get(room.id, viewer) as { name: string } | null)?.name ?? ''
     : room.name || groupName(ctx.db, room as Parameters<typeof groupName>[1]) || ''
-  return { id: room.id, name, members: people.length }
+  // the room's active guests (never in `people`, never shown the chat), so the dialog can say they are not counted
+  const { n: guests } = ctx.db.query(`SELECT COUNT(*) n FROM room_members m JOIN users u ON u.id = m.user_id
+    WHERE m.room_id = ? AND u.guest = 1 AND u.status = 'active' AND u.deleted_at IS NULL AND u.id <> ?`).get(room.id, r.user_id) as { n: number }
+  return { id: room.id, name, members: people.length, ...(guests > 0 ? { guests } : {}) }
 }
 
 /**

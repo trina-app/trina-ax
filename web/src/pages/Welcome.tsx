@@ -23,7 +23,7 @@
 import clsx from 'clsx'
 import { ArrowLeft, Check, CircleAlert, ExternalLink, Loader2, Paperclip } from 'lucide-react'
 import { useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
-import { Navigate, parsePath, useLocation, useNavigate } from 'react-router-dom'
+import { parsePath, useLocation, useNavigate } from 'react-router-dom'
 import { WELCOME_BRAND_FILES_MAX, SLACK, teamHome, WELCOME_COUNTED, skillLabel, uuidv7, type CompanyProfile, type WelcomeProgress, type WelcomeStep, type WelcomeStepState } from '@mycel/shared/api'
 import { api, API, ApiError, errorText } from '../lib/api'
 import { useGoBack } from '../lib/back'
@@ -42,6 +42,7 @@ import { countedSteps, inviteSkill, markStepsSeen, needsAi, nextStep, offeredHer
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { useAiAccess } from '../store/aiAccess'
 import { isOwner, useMeStrict, useSession } from '../store/session'
+import { useMemberWelcome } from '../store/memberWelcome'
 import { toast } from '../store/ui'
 import { useWelcome } from '../store/welcome'
 import { watchSiteRun } from '../lib/teamIconSiteRun'
@@ -59,9 +60,29 @@ import { StoragePlansLink, storagePlansUrl } from '../components/StoragePlansLin
 
 export default function Welcome() {
   const me = useMeStrict()
-  // the owner made the team and walks through these; anyone else goes Home
-  if (!isOwner(me)) return <Navigate to="/" replace />
+  // the owner made the team and walks through these; anyone else goes Home, where their own welcome card opens again
+  // (the address read as "show me the welcome": QA 12-02 #75, it used to drop them on Home without a word)
+  if (!isOwner(me)) return <WelcomeAgain />
   return <WelcomeSteps />
+}
+
+/** The address was opened by the person (typed, a bookmark, a link from outside: the page's first entry), not reached
+ * by one of the app's own redirects or links (OpenApp, a resume link, a skill share's way to the setup): only then is
+ * /welcome read as "show me the welcome again", which restarts the card's days and brings back one they hid. */
+export const directVisit = (key: string) => key === 'default'
+
+/** /welcome for anyone but the owner: on a direct visit their My setup card back on Home (store/memberWelcome.ts
+ * again), then Home; reached from inside the app, just Home. */
+function WelcomeAgain() {
+  const navigate = useNavigate()
+  const { key } = useLocation()
+  useEffect(() => {
+    let live = true
+    if (!directVisit(key)) { navigate('/', { replace: true }); return }
+    void useMemberWelcome.getState().again().finally(() => { if (live) navigate('/', { replace: true }) })
+    return () => { live = false }
+  }, [navigate, key])
+  return null
 }
 
 /** What the page shows: a step, or the end screen ("준비 끝났어요", once). */
@@ -230,8 +251,13 @@ function WelcomeSteps() {
       // gone elsewhere meanwhile: nothing to open
       if (where.current.pathname !== '/welcome') return
       // nothing left here (finished, or what is left waits for a computer): Home, whatever step the address names (a
-      // reload of the end screen after finishing goes Home, as a computer does)
-      if (!s) return void navigate('/', { replace: true })
+      // reload of the end screen after finishing goes Home, as a computer does). An owner who finished the setup and
+      // opened /welcome themselves gets their own welcome card again rather than nothing being said (QA 12-02 #75);
+      // never on a redirect or while steps wait for a computer
+      if (!s) {
+        if (p.finishedAt && directVisit(where.current.key)) void useMemberWelcome.getState().again()
+        return void navigate('/', { replace: true })
+      }
       if (named && !here) return setStep(named)
       setStep(s)
       // the way back's ask is used: a reload of this entry later resumes as usual

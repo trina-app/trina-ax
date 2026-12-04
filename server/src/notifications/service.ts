@@ -1163,10 +1163,15 @@ export class Notifications {
     // saw): it is read and dropped at once (docs/decisions/20261202-activity-quiet-cleanup.md); stopped or moved still
     // says so once, unread (docs/decisions/20261120-file-share-gone-notice.md)
     const deleted = outs.filter((x) => x.eventType === 'file.shared' && x.fileShare?.gone && x.fileShare.why === 'deleted' && !x.readAt)
-    if (deleted.length) {
+    // the same for a reply in a thread I can no longer see (the chat deleted, unshared, or I left): the row could only
+    // say "You can't see this anymore" (QA 12-03 #37), so it is read and dropped, read or not
+    const threadGone = outs.filter((x) => x.eventType === 'chat.thread_reply' && (!x.chatThread || x.chatThread.gone))
+    if (deleted.length || threadGone.some((x) => !x.readAt)) {
       const now = new Date().toISOString()
       const mark = db.query('UPDATE file_share_notices SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL')
       for (const x of deleted) mark.run(now, x.id, userId)
+      const markThread = db.query('UPDATE chat_thread_notices SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL')
+      for (const x of threadGone) if (!x.readAt) markThread.run(now, x.id, userId)
     }
     const { n } = db.query(`SELECT COUNT(*) n FROM ${LISTED} WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=?`).get(userId, cutoff) as { n: number }
     // the conversation rows' part on its own (older windows; Activity counts unreadCount, every counted row).
@@ -1177,7 +1182,7 @@ export class Notifications {
     const roomUnreadCount = counted.filter((r) => !r.muted).length + t
     // a "shared with you" notice whose file no longer opens drops out once it is read (docs/decisions/20261120-file-share-gone-notice.md):
     // an unread one stays to say so once; the cursor is the rows', so the next page starts after it either way
-    const dropped = new Set(deleted.map((x) => x.id))
+    const dropped = new Set([...deleted, ...threadGone].map((x) => x.id))
     const items = outs.filter((x) => !dropped.has(x.id) && !(x.eventType === 'file.shared' && x.fileShare?.gone && x.readAt))
     return { items, nextCursor: merged.length > limit && last ? encodeCursor({ t: last.sort_at, id: last.id }) : null, unreadCount: n + counted.length, roomUnreadCount, noticeUnreadCount: n - t }
   }

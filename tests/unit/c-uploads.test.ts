@@ -47,6 +47,12 @@ describe('the size the sender read (WebKit bug 319985: a file can go out with no
     expect(fs.statSync(inFolder('keep.pdf')).size).toBe(100)
   })
 
+  test('a name the system keeps (_FILES.md) is refused for an upload, and nothing is stored (QA 12-03 #28)', async () => {
+    const r = await send('/api/files/upload', form({ folder: 'shared', name: '_FILES.md', onExists: 'rename', size: '10' }, 10, '_FILES.md'))
+    expect(r.status).toBe(400)
+    expect(fs.existsSync(inFolder('_FILES.md'))).toBe(false)
+  })
+
   test('a chat attachment: refused, and nothing is stored', async () => {
     const chatId = A.chat('alice')
     const r = await send('/api/uploads', form({ chatId, name: 'lost.pdf', size: '1000' }, 10))

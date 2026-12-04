@@ -189,7 +189,8 @@ export class SyncRestoreService {
     const repo = this.sync.repo(syncId)
     return this.sync.locked(root, async () => {
       await repo.init()
-      const team = await this.sync.teamCommit(root, repo, userId)
+      // the way out of a full history: a team change that cannot be recorded now (full) is recorded at the next call
+      const team = await this.sync.teamCommit(root, repo, userId, { stale: true })
       const main = team.head
       const closed = await closePending(this.sync, root, repo, userId, this.history.hidden(root))
       await dropPendingRefs(repo)

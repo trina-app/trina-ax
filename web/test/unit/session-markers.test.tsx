@@ -365,6 +365,8 @@ describe('this window: /seen, notifications and toasts', () => {
     const put = (c: Chat, notify?: 'card' | 'answer') => { state.set(c.id, c); dispatch(updated(c, notify)) }
     onSeen = (id) => {
       const c = state.get(id)!
+      // a card waiting on me, seen now (Chat.askSeen, QA 12-04 #76)
+      if (c.waiting && !c.askSeen) return put({ ...c, askSeen: true })
       if (!c.unseen) return
       const next = { ...c }
       delete next.unseen
@@ -376,24 +378,26 @@ describe('this window: /seen, notifications and toasts', () => {
     useSessionMarkers.getState().setOnScreen(c.id)
     await wait(5)
     seenCalls = []
-    // a card every window shows opens (Chat.waiting, notify 'card'): no /seen for a card, nothing told on screen
+    // a card every window shows opens (Chat.waiting, notify 'card') on screen: one /seen marks it seen (Chat.askSeen:
+    // 트리나's mark stops counting it, QA 12-04 #76), the server's reply ends it; nothing told on screen
     dispatch(card(c))
     put({ ...c, waiting: true }, 'card')
-    await wait(20)
-    expect(seenCalls).toEqual([])
+    await wait(40)
+    expect(seenCalls).toEqual([c.id])
+    expect(useChats.getState().chats[0]!.askSeen).toBe(true)
     // a card this window shows alone (browser_site): the list says nothing, this window hears 'card'
     put({ ...c }, 'card')
     await wait(20)
-    expect(seenCalls).toEqual([])
+    expect(seenCalls).toEqual([c.id])
     // the card answered, the answer ends while the chat is on screen: one /seen, and the server's reply ends it
     put({ ...c, runState: 'idle', unseen: true, updatedAt: iso(30) }, 'answer')
     await wait(60)
-    expect(seenCalls).toEqual([c.id])
+    expect(seenCalls).toEqual([c.id, c.id])
     expect(useChats.getState().chats[0]!.unseen).toBeUndefined()
     // the next answer: one more
     put({ ...c, runState: 'idle', unseen: true, lastOutcome: 'error', updatedAt: iso(40) })
     await wait(60)
-    expect(seenCalls).toEqual([c.id, c.id])
+    expect(seenCalls).toEqual([c.id, c.id, c.id])
     expect(notified).toEqual([])
     expect(useUi.getState().toasts).toEqual([])
   })

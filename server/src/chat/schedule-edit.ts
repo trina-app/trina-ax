@@ -128,10 +128,11 @@ export function saveTask(ctx: AppContext, rt: ChatRuntime, userId: string, id: s
   const rearm = isOnce(after) && changed.includes('schedule')
   const on = !!s.enabled
   ctx.db.transaction(() => {
-    ctx.db.query(`UPDATE schedules SET title=?, prompt=?, repeat=?, time=?, weekday=?, day=?, date=?, rule=?, project_id=?, allowed_urls=?, write_connections=?, confirmed_at=?,
+    // (an instruction changed by hand: the AI's one-line summary of the old one goes, the instruction shows instead)
+    ctx.db.query(`UPDATE schedules SET summary=CASE WHEN prompt IS ? THEN summary ELSE NULL END, title=?, prompt=?, repeat=?, time=?, weekday=?, day=?, date=?, rule=?, project_id=?, allowed_urls=?, write_connections=?, confirmed_at=?,
       review_since=NULL, enabled=?, next_run_at=?, pending_due_at=NULL, retry_at=NULL, last_run_at=CASE WHEN ? THEN NULL ELSE last_run_at END,
       save_folder=?, save_folder_id=?, save_rule=?, save_readers=?, save_sources=?, personal_sends=?, save_lapsed_at=NULL, save_lapse_reason=NULL WHERE id=? AND user_id=?`)
-      .run(after.title, after.prompt, after.repeat, after.time, after.weekday, after.day, after.date, after.rule, project?.id ?? null,
+      .run(after.prompt, after.title, after.prompt, after.repeat, after.time, after.weekday, after.day, after.date, after.rule, project?.id ?? null,
         card.urls.length ? JSON.stringify(card.urls) : null, connections.length ? JSON.stringify(connections) : null, now.toISOString(),
         on ? 1 : 0, on ? next!.toISOString() : null, rearm ? 1 : 0,
         cols.save_folder, cols.save_folder_id, cols.save_rule, cols.save_readers, cols.save_sources, cols.personal_sends, s.id, userId)

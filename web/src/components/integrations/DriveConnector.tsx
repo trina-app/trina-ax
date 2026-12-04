@@ -30,6 +30,7 @@ import { GoogleAccountBlock } from './GoogleAccount'
 import { BrowserWait } from './BrowserWait'
 import { googleLink } from './googleLink'
 import { GoogleUnverifiedNote } from './GoogleUnverifiedNote'
+import { GoogleMfaNote } from './GoogleMfaNote'
 import { showUnverifiedHint, signInFailedKey } from '../../lib/googleApps'
 import { mobileApp } from '../../lib/mobile'
 import { Tooltip } from '../Tooltip'
@@ -115,6 +116,8 @@ export function useDriveParts(s: DriveConnectionState) {
       )}
       {/* before Google opens: Google may call Trina's shared app unverified (QA TC-2957) */}
       {unverified && <GoogleUnverifiedNote />}
+      {/* an owner or admin without an authenticator: Google data makes two-step sign-in required (auth/mfa.ts) */}
+      {!!c?.configured && !flow && !linked && <GoogleMfaNote />}
       {d.error && !flow && <p className="text-sm text-danger" role="alert" data-testid="drive-error">{t(d.reason === 'timeout' ? 'connect.wait.timedOut' : signInFailedKey(d.reason))}</p>}
       {s.revokeWarning === 'unavailable' && <p className="text-xs text-muted" role="status" data-testid="drive-revoke-warning">{t('drive.revokeWarning')}</p>}
       {s.revokeWarning === 'kept' && <p className="text-xs text-muted" role="status" data-testid="drive-revoke-kept">{t('drive.keptAtGoogle')}{' '}

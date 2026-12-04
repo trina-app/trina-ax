@@ -20,7 +20,7 @@ import { ApiError, SMALL_UPLOAD_MAX, type TranscribeResult } from '@mycel/shared
 import type { PieceAnswer } from '@mycel/shared/speech-pieces'
 import { api, API, errorText } from './api'
 import { LiveDictation } from './liveDictation'
-import { checkMac, macDictationBridge, macFailed, macLanguage, macReadiness, OnDeviceRun, onPhone, ownMic, prepareMac, watchMacReadiness, type MacDictationBridge } from './macDictation'
+import { checkMac, deviceNotes, macDictationBridge, macFailed, macLanguage, macReadiness, onlyWhereBlocked, OnDeviceRun, ownMic, PC_MODEL_MB, prepareMac, watchMacReadiness, type MacDictationBridge } from './macDictation'
 import { desktop } from './desktop'
 import { markBusy } from './busy'
 import { RecorderError, useRecorder } from './recorder'
@@ -188,7 +188,7 @@ export function useVoiceInput(o: VoiceInputOptions) {
   // a refusal's words: the browser's answer read right after it (else the last one seen); a second refusal in a row in
   // this box is "blocked" even while the browser says it would ask
   const refusals = useRef(0)
-  const micKey = (e: RecorderError) => micErrorKey(e.code, { app: mobileApp(), mac: desktop()?.platform === 'darwin', permission: e.permission ?? permission.current, refusedBefore: refusals.current > 1 })
+  const micKey = (e: RecorderError) => micErrorKey(e.code, { app: mobileApp(), desktop: desktop()?.platform ?? null, permission: e.permission ?? permission.current, refusedBefore: refusals.current > 1 })
   /** the Mac's voice input for the app language, or null (a browser, Windows, a language that is not a code) */
   const macHere = (): { bridge: MacDictationBridge; language: string } | null => {
     const bridge = macDictationBridge()
@@ -207,7 +207,7 @@ export function useVoiceInput(o: VoiceInputOptions) {
         prepareMac(m.language, m.bridge)
         preparingNote.current = true
         const now = macReadiness(m.language)
-        return t(onPhone() ? 'voice.phoneGettingReady' : 'voice.macGettingReady', { percent: now.kind === 'preparing' ? now.percent : 0 })
+        return t(deviceNotes().gettingReady, { percent: now.kind === 'preparing' ? now.percent : 0, mb: PC_MODEL_MB })
       }
       return t(opts.current.room ? 'voice.confidentialRoom' : 'voice.confidential')
     }
@@ -344,7 +344,8 @@ export function useVoiceInput(o: VoiceInputOptions) {
           dropLive(false)
           dropMac(false)
           const m = macHere()
-          if (m) {
+          // the Windows app takes only what the team server may not hear; the server keeps the rest, as before
+          if (m && (!onlyWhereBlocked(m.bridge) || opts.current.blocked)) {
             const r = await checkMac(m.language, m.bridge)
             if (r.kind === 'ready' && (await startOnMac(m.bridge, m.language))) return
             // the first tap: Apple's model comes down now, and this recording goes the server's way
@@ -410,7 +411,7 @@ export function useVoiceInput(o: VoiceInputOptions) {
                 const before = m.before ?? opts.current.text
                 if (text) putInBox(m, before.trim() ? `${before.trimEnd()} ${text}` : text)
                 // stopped on the way: what came stays, and the note says so
-                if (!ok) reject(new Error(words.current.t(onPhone() ? 'voice.phoneStopped' : 'voice.macStopped')))
+                if (!ok) reject(new Error(words.current.t(deviceNotes().stopped)))
                 else resolve(!!text)
               })
             })
@@ -582,7 +583,7 @@ export function useVoiceInput(o: VoiceInputOptions) {
   // the "getting ready" note follows the download, and goes once the Mac can take the recording
   useEffect(() => {
     if (!preparingNote.current) return
-    if (macNow?.kind === 'preparing') opts.current.onError(t(onPhone() ? 'voice.phoneGettingReady' : 'voice.macGettingReady', { percent: macNow.percent }))
+    if (macNow?.kind === 'preparing') opts.current.onError(t(deviceNotes().gettingReady, { percent: macNow.percent, mb: PC_MODEL_MB }))
     else {
       preparingNote.current = false
       opts.current.onError(macNow?.kind === 'ready' ? null : t(opts.current.room ? 'voice.confidentialRoom' : 'voice.confidential'))
@@ -644,7 +645,7 @@ export function useVoiceInput(o: VoiceInputOptions) {
         : voice.mode === 'hold'
           ? t(voice.via === 'touch' ? 'voice.holdTouch' : 'voice.holdSpace')
           : macNow?.kind === 'preparing'
-            ? t(onPhone() ? 'voice.phonePreparing' : 'voice.macPreparing', { percent: macNow.percent })
+            ? t(deviceNotes().preparing, { percent: macNow.percent })
             : voice.via === 'click' && holdCapable && !holdUsed
               ? t('voice.tryHold')
               : null
@@ -671,7 +672,8 @@ export function useVoiceInput(o: VoiceInputOptions) {
     blockedFor,
     /** the note text that gets "Open Settings" (inside the phone app, a blocked mic), else null */
     settingsFor,
-    // the Mac app opens System Settings › Privacy & Security › Microphone; the phone app its own page in Settings
+    // the Mac app opens System Settings › Privacy & Security › Microphone, the Windows app Settings › Privacy &
+    // security › Microphone; the phone app its own page in Settings
     openSettings: () => {
       const d = desktop()
       if (d?.openMicSettings) d.openMicSettings()

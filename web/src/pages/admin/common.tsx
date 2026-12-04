@@ -40,9 +40,9 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 
 /** A read that failed: the connection gets the calm notice that reads again by itself, anything else the red note with
  * the server's words (components/LoadError.tsx). */
-export function Loadable<T>({ state, children, lines = 4 }: { state: { data: T | null; error: string | null; cause?: unknown; reload: () => Promise<void> }; children: (d: T) => ReactNode; lines?: number }) {
+export function Loadable<T>({ state, children, lines = 4, skeleton }: { state: { data: T | null; error: string | null; cause?: unknown; reload: () => Promise<void> }; children: (d: T) => ReactNode; lines?: number; skeleton?: ReactNode }) {
   if (state.error) return <LoadError error={state.cause} text={state.error} onRetry={state.reload} />
-  if (state.data === null) return <Skeleton lines={lines} />
+  if (state.data === null) return skeleton ?? <Skeleton lines={lines} />
   return <>{children(state.data)}</>
 }
 

@@ -353,7 +353,7 @@ describe('no AI entrance: look in the person\'s browser, else ask (the words for
   test('no browser: ask for the address in plain words, and say that linking Chrome lets Trina look next time', () => {
     const t = noEntrance(url, { any: false, app: false, chrome: false })
     expect(t).toContain('There is no browser in this chat')
-    expect(t).toContain('linking their Chrome (Settings › Browser)')
+    expect(t).toContain('linking their Chrome (Settings › AI browser)')
     expect(t).not.toContain('browser tools')
   })
 })
