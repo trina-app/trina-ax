@@ -46,13 +46,14 @@ import { frameFolders, inRepo, loadStateCache, readFolderState, readForRepo, sav
 import { blobOid, GitRepo, isUnderAny, type Mode, type TreeEntry } from './tree'
 import { BadZip, readSendZip, type SentFile } from './zip'
 import { openJournal, closeJournal, recoverJournals, type JournalWrite } from './journal'
+import { restoresBetween, TRAILER } from './history'
 import { deadSyncRoots, dropDeadSyncRoots, markMissing } from './cleanup'
 
 export const SYNC_RATE = { linkPerMinute: 10, sendPerMinute: 30, receivePerMinute: 60 }
 /** The repo cap and the synced folders of one project at most (tests lower them). */
 export const syncLimits = { repoMax: SYNC_REPO_MAX, rootsMax: SYNC_ROOTS_MAX, compactEveryMs: 10 * 60_000 }
 
-interface RootRow { id: string; kind: 'project' | 'folder'; project_id: string; folder_id: string | null; head: string | null }
+export interface RootRow { id: string; kind: 'project' | 'folder'; project_id: string; folder_id: string | null; head: string | null }
 
 /** A synced folder as it is now: its path read from the project (and folders row) at this call. */
 export interface Root { row: RootRow; projectId: string; projectFolder: string; folder: string; limited: string[] }
@@ -86,11 +87,11 @@ export class SyncService {
 
   /** Is git there (and new enough)? */
   git(): GitState { return syncGit() }
-  private needGit() { if (this.git().state !== 'ok') refuse('unavailable', 'git_missing') }
+  needGit() { if (this.git().state !== 'ok') refuse('unavailable', 'git_missing') }
 
   // ---------------- limits ----------------
   /** At most `max` calls a minute per key (429 with retryAfter). */
-  private limit(key: string, max: number, at = Date.now()) {
+  limit(key: string, max: number, at = Date.now()) {
     const list = (this.recent.get(key) ?? []).filter((x) => at - x < 60_000)
     if (list.length >= max) { this.recent.set(key, list); throw new HttpError('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((60_000 - (at - list[0]!)) / 1000)) }) }
     list.push(at)
@@ -103,7 +104,7 @@ export class SyncService {
   }
 
   // ---------------- who and where ----------------
-  private person(userId: string): Principal {
+  person(userId: string): Principal {
     const p = loadPrincipal(this.ctx.db, userId)
     if (!p) refuse('forbidden', 'no_access')
     if (p!.role === 'guest') refuse('forbidden', 'guest')
@@ -127,7 +128,7 @@ export class SyncService {
   }
 
   /** The root row's folder now; refused when it is gone, in the trash, or out of its project. */
-  private where(row: RootRow): Root {
+  where(row: RootRow): Root {
     const p = getChatRuntime(this.ctx).store.projectRow(row.project_id)
     if (!p || p.trashed_with !== null) refuse('not_found', 'no_access')
     let folder = p!.folder_path
@@ -149,7 +150,7 @@ export class SyncService {
   }
 
   /** The person may read (or write) the folder now; it is a folder. */
-  private access(user: Principal, folder: string, op: 'read' | 'write') {
+  access(user: Principal, folder: string, op: 'read' | 'write') {
     let r
     try { r = authorize(this.files.fx, this.files.rules(), user, folder, 'read', { mustExist: true }) } catch (e) {
       if (e instanceof Denied || e instanceof ToolError) refuse('not_found', 'no_access')
@@ -188,8 +189,8 @@ export class SyncService {
   }
 
   /** At use: a linked subfolder past the first `rootsMax` live ones (one came back from the trash, say), or one that
-   * was moved into another linked subfolder (its files would be copied twice), is refused. */
-  private withinCap(row: RootRow) {
+   * was moved into another linked subfolder (its files would be copied twice), is refused (also for Files › Version history). */
+  withinCap(row: RootRow) {
     if (row.kind !== 'folder') return
     const allowed = this.liveFolderRoots(row.project_id).slice(0, syncLimits.rootsMax)
     const me = allowed.find((r) => r.row.id === row.id)
@@ -211,7 +212,7 @@ export class SyncService {
   }
 
   /** One writer per repo: the project's queue (devenv/track.ts). */
-  private locked<T>(root: Root, fn: () => Promise<T>): Promise<T> {
+  locked<T>(root: Root, fn: () => Promise<T>): Promise<T> {
     // a send that stopped half way (an error, not only a crash) is finished or rolled back before the next call
     return inProjectQueue(this.ctx, { id: root.projectId, folderPath: root.projectFolder }, async () => { await recoverJournals(this.ctx, root.row.id); return fn() })
   }
@@ -278,7 +279,7 @@ export class SyncService {
 
   // ---------------- the repo's main and the team-side commit ----------------
   /** main from the ref (the truth), and the head cache set from it. */
-  private async main(root: Root, repo: GitRepo): Promise<string | null> {
+  async main(root: Root, repo: GitRepo): Promise<string | null> {
     const head = await repo.ref('refs/heads/main')
     if (head !== root.row.head) {
       this.ctx.db.query('UPDATE sync_roots SET head = ? WHERE id = ?').run(head, root.row.id)
@@ -288,7 +289,7 @@ export class SyncService {
   }
 
   /** main's entries by path (empty when there is no main). */
-  private async entriesOf(repo: GitRepo, commit: string | null): Promise<Map<string, TreeEntry>> {
+  async entriesOf(repo: GitRepo, commit: string | null): Promise<Map<string, TreeEntry>> {
     const m = new Map<string, TreeEntry>()
     if (!commit) return m
     for (const e of await repo.lsTree(await repo.treeOf(commit))) m.set(e.path, { path: e.path, mode: e.mode as Mode, oid: e.oid })
@@ -488,7 +489,7 @@ export class SyncService {
    * is written (needsCombine) and it receives everything. The same as Files › Version history › Start again (#1012).
    */
   private async startAgain(root: Root, repo: GitRepo, main: string): Promise<string> {
-    const head = await repo.commit(await repo.treeOf(main), [], { name: 'team', email: 'team@users.invalid' }, 'History started again (it was full)')
+    const head = await repo.commit(await repo.treeOf(main), [], { name: 'team', email: 'team@users.invalid' }, `History started again (it was full)\n\n${TRAILER.kind}: restart`)
     if (!(await repo.casRef('refs/heads/main', head, main))) throw new HttpError('conflict')
     this.ctx.db.query('DELETE FROM sync_idmap WHERE root_id = ?').run(root.row.id)
     this.ctx.db.query('INSERT INTO sync_idmap (root_id, old_commit, new_commit) VALUES (?, ?, ?)').run(root.row.id, main, head)
@@ -570,7 +571,7 @@ export class SyncService {
       const v = this.ctx.db.query('SELECT COALESCE(MAX(version), 0) AS v FROM file_versions WHERE path = ?').get(`${root.folder}/${p}`) as { v: number }
       media.push({ path: p, size: f.size, sha256: f.sha256, version: v.v })
     }
-    const list: SyncChangesList = { head: r.head, since: r.since, files, deletes: r.d.deleted.filter(keep), media, leftOut: this.leftOutFor(user, root), ...(r.t.full ? { full: r.t.full } : {}) }
+    const list: SyncChangesList = { head: r.head, since: r.since, files, deletes: r.d.deleted.filter(keep), media, leftOut: this.leftOutFor(user, root), restores: r.head ? await restoresBetween(repo, r.since, r.head) : [], ...(r.t.full ? { full: r.t.full } : {}) }
     audit(this.ctx.db, { actor: userId, action: 'sync.receive', target: syncId, detail: { chatId, files: files.length, deletes: list.deletes.length, media: media.length, bytes: files.reduce((n, f) => n + f.size, 0) } })
     return { list, read: (oid) => repo.blob(oid), oids }
   }
