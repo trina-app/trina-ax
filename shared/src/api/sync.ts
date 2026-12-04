@@ -148,9 +148,9 @@ export const SyncChangesList = z.object({
   /** every media file and large file of the folder now (never in the repo): fetched with the download route on request */
   media: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), version: z.number().int().nonnegative() })),
   leftOut: z.array(z.string()),
-  /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX (stays so until an admin
-   * resets it: no history clean-up in this version) or the team's storage is full (until space is freed). The list is
-   * as of `head`; sends are refused (repo_full, storage_full) meanwhile. */
+  /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX even after its history started
+   * again (the folder's own files are more than the cap), or the team's storage is full (until space is freed). The
+   * list is as of `head`; sends are refused (repo_full, storage_full) meanwhile. */
   full: z.enum(['repo_full', 'storage_full']).optional(),
 })
 export type SyncChangesList = z.infer<typeof SyncChangesList>

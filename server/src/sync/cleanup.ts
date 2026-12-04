@@ -10,13 +10,33 @@ import type { AppContext } from '../context'
 export function dropSyncFiles(ctx: AppContext, id: string) {
   fs.rmSync(path.join(ctx.files.fx.root, PRODUCT.systemDir, 'git', `${id}.git`), { recursive: true, force: true })
   fs.rmSync(path.join(ctx.config.dataDir, 'sync', 'state', `${id}.json`), { force: true })
+  markMissing(ctx, id, false)
+}
+
+/** How long a linked subfolder may be missing from the disk before it is dropped (tests shorten it). */
+export const cleanupLimits = { missingGraceMs: 7 * 24 * 3600_000 }
+
+// ---------------- missing from the disk: first seen (data/sync/missing.json, id -> ISO time) ----------------
+const missingFile = (ctx: AppContext) => path.join(ctx.config.dataDir, 'sync', 'missing.json')
+function readMissing(ctx: AppContext): Record<string, string> {
+  try { const v = JSON.parse(fs.readFileSync(missingFile(ctx), 'utf8')); return v && typeof v === 'object' ? v as Record<string, string> : {} } catch { return {} }
+}
+/** Mark (first time seen missing) or clear a linked subfolder's missing mark. */
+export function markMissing(ctx: AppContext, id: string, missing: boolean): void {
+  const m = readMissing(ctx)
+  if (missing ? id in m : !(id in m)) return
+  if (missing) m[id] = new Date().toISOString(); else delete m[id]
+  // a mark that cannot be written only delays a clean-up: never a failed sync call
+  try {
+    fs.mkdirSync(path.dirname(missingFile(ctx)), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(missingFile(ctx) + '.tmp', JSON.stringify(m), { mode: 0o600 })
+    fs.renameSync(missingFile(ctx) + '.tmp', missingFile(ctx))
+  } catch (e) { ctx.log.warn('folder sync: the missing-folder marks could not be saved', { err: e }) }
 }
 
 /** Repos and state caches with no sync_roots row (a deleted project's: the rows go by cascade; or from an older build).
  * At start-up and after a project is deleted. */
 export function sweepSyncOrphans(ctx: AppContext): number {
-  // (only purged ones: a folder moved out of its project is dropped under that project's lock, sync/service.ts dropDead)
-  dropDeadSyncRoots(ctx, undefined, { purgedOnly: true })
   const known = new Set((ctx.db.query('SELECT id FROM sync_roots').all() as { id: string }[]).map((r) => r.id))
   const ids = new Set<string>()
   const list = (dir: string, re: RegExp) => { try { for (const n of fs.readdirSync(dir)) { const m = re.exec(n); if (m && !known.has(m[1]!)) ids.add(m[1]!) } } catch { /* none yet */ } }
@@ -26,19 +46,42 @@ export function sweepSyncOrphans(ctx: AppContext): number {
   return ids.size
 }
 
-/** Linked subfolders gone for good: purged (no folders row) or moved out of their project (not into the trash: a
- * restore brings that back). One missing from the disk is not: it may come back (a rename outside the app, a mount). */
+/** Linked subfolders gone for good: purged (no folders row), moved out of their project (not into the trash: a
+ * restore brings that back), or missing from the disk longer than cleanupLimits.missingGraceMs (a rename outside the
+ * app or a mount that is not there comes back within it). `purgedOnly`: only the purged ones (the lock-free callers). */
 export function deadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOnly?: boolean } = {}): string[] {
   const rows = ctx.db.query(`SELECT s.id, f.path, p.folder_path FROM sync_roots s LEFT JOIN folders f ON f.id = s.folder_id JOIN projects p ON p.id = s.project_id WHERE s.kind = 'folder'${projectId ? ' AND s.project_id = ?' : ''}`).all(...(projectId ? [projectId] : [])) as { id: string; path: string | null; folder_path: string }[]
-  return rows.filter((r) => r.path === null || (!o.purgedOnly && !r.path.startsWith(r.folder_path + '/') && r.path.split('/')[0] !== PRODUCT.systemDir)).map((r) => r.id)
+  const missing = readMissing(ctx)
+  // expired only while it is still missing: a folder in its project and not on the disk now (one in the trash, or back
+  // on the disk, is not; a stale mark is cleared)
+  const expired = (r: { id: string; path: string | null; folder_path: string }) => {
+    if (!missing[r.id]) return false
+    const away = !!r.path && r.path.startsWith(r.folder_path + '/') && !isDir(path.join(ctx.files.fx.root, r.path))
+    if (!away) { markMissing(ctx, r.id, false); return false }
+    return Date.now() - Date.parse(missing[r.id]!) >= cleanupLimits.missingGraceMs
+  }
+  return rows.filter((r) => r.path === null || (!o.purgedOnly && ((!r.path.startsWith(r.folder_path + '/') && r.path.split('/')[0] !== PRODUCT.systemDir) || expired(r)))).map((r) => r.id)
 }
 
-/** Drop them: the row (the cascade takes its journal, pending and id map rows), the repo and the state cache. Callers
- * hold the project's lock, or drop only purged ones (`purgedOnly`: start-up, a trash purge, a project delete; the folder
- * is gone, so every call on it is refused). A folder moved out of its project, without the lock, is not dropped there:
- * a send may be running on it (batch 20261204a review of #1036). */
-export function dropDeadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOnly?: boolean } = {}): number {
-  const ids = deadSyncRoots(ctx, projectId, o)
+/** Drop them (`only`: just these ids): the row (the cascade takes its journal, pending and id map rows), the repo and
+ * the state cache. Callers hold the project's lock, or drop only purged ones (`purgedOnly`: start-up, a project delete;
+ * the folder is gone, so every call on it is refused). A folder moved out of its project, or missing past its grace,
+ * is not dropped without the lock: a send may be running on it (batch 20261204a review of #1036). */
+export function dropDeadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOnly?: boolean; only?: readonly string[] } = {}): number {
+  const ids = deadSyncRoots(ctx, projectId, o).filter((id) => !o.only || o.only.includes(id))
   for (const id of ids) { ctx.db.query('DELETE FROM sync_roots WHERE id = ?').run(id); dropSyncFiles(ctx, id) }
   return ids.length
 }
+
+/** After a purge removed folders rows: the linked subfolders among them are dropped, each under its project's lock
+ * (the project's queue, devenv/track.ts; imported when needed, as it imports the team files). */
+export function dropPurgedSyncRoots(ctx: AppContext, folderIds: readonly string[]): void {
+  if (!folderIds.length) return
+  const rows = ctx.db.query(`SELECT s.id, s.project_id, p.folder_path FROM sync_roots s JOIN projects p ON p.id = s.project_id WHERE s.folder_id IN (${folderIds.map(() => '?').join(',')})`).all(...folderIds) as { id: string; project_id: string; folder_path: string }[]
+  if (!rows.length) return
+  void import('../devenv/track').then(({ inProjectQueue }) => Promise.all(rows.map((r) =>
+    inProjectQueue(ctx, { id: r.project_id, folderPath: r.folder_path }, async () => { dropDeadSyncRoots(ctx, r.project_id, { purgedOnly: true, only: [r.id] }) }),
+  ))).catch((e) => ctx.log.warn('folder sync: clean-up after a purge failed', { err: e }))
+}
+
+const isDir = (abs: string) => { try { return fs.statSync(abs).isDirectory() } catch { return false } }
