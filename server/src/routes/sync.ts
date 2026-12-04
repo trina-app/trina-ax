@@ -10,7 +10,7 @@ import { syncOf } from '../sync/service'
 import { recoverJournals } from '../sync/journal'
 import { zipOut, type ZipOutEntry } from '../system/zip-out'
 import type { RouteModule } from './module'
-import { dropDeadSyncRoots, sweepSyncOrphans } from '../sync/cleanup'
+import { dropDeadSyncRoots, dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
 
 async function* one(b: Uint8Array): AsyncIterable<Uint8Array> { yield b }
 
@@ -23,6 +23,9 @@ export const syncRoutes: RouteModule = {
     // purged linked subfolders, and repos and state caches with no row (a project deleted by an older build): removed
     // (without the lock: only purged ones; moved-out and long-missing ones are dropped at a link, under the lock)
     try { dropDeadSyncRoots(ctx, undefined, { purgedOnly: true }); sweepSyncOrphans(ctx) } catch (e) { ctx.log.warn('folder sync: clean-up of old repos failed', { err: e }) }
+    // the full rule (moved out, missing past the grace) under each project's lock: now and once a day
+    void dropDeadSyncRootsLocked(ctx)
+    setInterval(() => { void dropDeadSyncRootsLocked(ctx) }, 24 * 3600_000).unref?.()
     // TeamFiles' own refusals (a managed folder, a path that changed while writing) become their HTTP answers
     kit.handle(API.syncLink, ({ c, auth, body }) => mapErrors(c.get('locale'), () => sync.link(auth.user.id, body.chatId, body.subfolder)))
     kit.handle(API.syncChanges, async ({ c, auth, params, query }) => {

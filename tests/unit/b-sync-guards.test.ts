@@ -16,7 +16,7 @@ import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folde
 import { configureSyncGit } from '../../server/src/sync/git'
 import { syncHooks, syncOf, syncLimits } from '../../server/src/sync/service'
 import { readSendZip } from '../../server/src/sync/zip'
-import { cleanupLimits, dropDeadSyncRoots, markMissing, sweepSyncOrphans } from '../../server/src/sync/cleanup'
+import { cleanupLimits, dropDeadSyncRoots, dropDeadSyncRootsLocked, markMissing, sweepSyncOrphans } from '../../server/src/sync/cleanup'
 import { blobOid, GitRepo } from '../../server/src/sync/tree'
 import { configureStorageGuard } from '../../server/src/system/storage'
 import { __setRaceHook } from '../../server/src/policy/pinned'
@@ -622,5 +622,69 @@ describe('the repo cap never leaves sync stuck', () => {
       expect(repo.bytes()).toBeLessThanOrEqual(syncLimits.repoMax)
     } finally { GitRepo.prototype.missing = orig }
     fs.rmSync(teamFile(`${sub}/grow-late.txt`))
+  })
+})
+
+describe('clean-up without a link; trash in the ceiling; a stuck one-point repo (review of #1048)', () => {
+  const repoDir = (id: string) => path.join(files().root, '.system', 'git', `${id}.git`)
+  const row = (id: string) => !!h.ctx.db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(id)
+  async function proj(name: string) {
+    const p = await alice.call('POST', '/api/projects', { name, scope: 'team', instructions: '', participants: [] })
+    const f = (h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(p.id) as { folder_path: string }).folder_path
+    const chat = (await alice.call('POST', '/api/chats', { projectId: p.id })).id
+    return { id: p.id as string, f, chat: chat as string }
+  }
+
+  test('a long-missing subfolder is dropped by the start-up (and daily) clean-up, with no further link', async () => {
+    syncLimits.rootsMax = 100
+    const P = await proj('Zombie')
+    files().save(ids.alice, `${P.f}/z/x.txt`, 'x\n', null)
+    files().save(ids.alice, `${P.f}/live/x.txt`, 'x\n', null)
+    const z = (await link(alice, P.chat, 'z')).body.syncId
+    const live = (await link(alice, P.chat, 'live')).body.syncId
+    fs.rmSync(path.join(files().root, P.f, 'z'), { recursive: true })
+    // first seen missing by a clean-up (no sync call needed)
+    await dropDeadSyncRootsLocked(h.ctx)
+    expect(row(z)).toBe(true)
+    cleanupLimits.missingGraceMs = 0
+    dropDeadSyncRoots(h.ctx, undefined, { purgedOnly: true }); sweepSyncOrphans(h.ctx)
+    expect(row(z)).toBe(true)
+    await dropDeadSyncRootsLocked(h.ctx)
+    expect({ row: row(z), repo: fs.existsSync(repoDir(z)), live: row(live) }).toEqual({ row: false, repo: false, live: true })
+  })
+
+  test('the ceiling reached by subfolders in the trash: the refusal says how many are there', async () => {
+    syncLimits.rootsMax = 2
+    const P = await proj('TrashBlock')
+    let last: any = null
+    for (const n of ['a', 'b', 'c', 'd', 'e']) {
+      files().save(ids.alice, `${P.f}/${n}/x.txt`, 'x\n', null)
+      clearLimits()
+      const r = await link(alice, P.chat, n)
+      if (r.status === 200) files().remove(ids.alice, `${P.f}/${n}`); else last = r
+    }
+    expect(last?.body.error.params).toEqual({ reason: 'too_many_roots', trashed: 4 })
+  })
+
+  test('a one-point repo holding a file the team deleted starts again from the team folder when that fits', async () => {
+    syncLimits.rootsMax = 100
+    syncLimits.compactEveryMs = 0
+    const P = await proj('Stuck')
+    files().save(ids.alice, `${P.f}/s/keep.txt`, 'k\n', null)
+    const id = (await link(alice, P.chat, 's')).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const abs = (r: string) => path.join(files().root, P.f, 's', r)
+    fs.writeFileSync(abs('B.bin'), crypto.randomBytes(300_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    syncLimits.repoMax = repo.bytes() + 100_000
+    fs.rmSync(abs('B.bin'))
+    fs.writeFileSync(abs('C.bin'), crypto.randomBytes(200_000))
+    const res: string[] = []
+    for (let i = 0; i < 3; i++) { clearLimits(); const c = await changes(alice, id, P.chat); res.push(c.list.full ?? 'ok') }
+    expect(res).toEqual(['ok', 'ok', 'ok'])
+    expect(repo.bytes()).toBeLessThanOrEqual(syncLimits.repoMax)
+    const tree = (await repo.run(['ls-tree', '-r', '--name-only', 'main'])).stdout.toString().trim().split('\n').sort()
+    expect(tree).toEqual(['C.bin', 'keep.txt'])
   })
 })

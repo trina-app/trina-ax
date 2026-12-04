@@ -251,7 +251,12 @@ export class SyncService {
         const live = this.liveFolderRoots(cp.projectId)
         // every row counts against twice the cap (missing or in the trash), so a rename-and-link loop stops early
         const all = (this.ctx.db.query("SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ? AND kind = 'folder'").get(cp.projectId) as { n: number }).n
-        if (live.length >= syncLimits.rootsMax || all >= 2 * syncLimits.rootsMax) refuse('validation', 'too_many_roots')
+        if (live.length >= syncLimits.rootsMax) refuse('validation', 'too_many_roots')
+        if (all >= 2 * syncLimits.rootsMax) {
+          // says how many of them wait in the trash (emptying it frees them)
+          const trashed = (this.ctx.db.query("SELECT COUNT(*) AS n FROM sync_roots s JOIN folders f ON f.id = s.folder_id WHERE s.project_id = ? AND s.kind = 'folder' AND f.path LIKE ?").get(cp.projectId, `${PRODUCT.systemDir}/%`) as { n: number }).n
+          throw new HttpError('validation', undefined, { params: { reason: 'too_many_roots', ...(trashed ? { trashed } : {}) } })
+        }
         for (const r of live) if (isUnderAny(folder, [r.folder]) || isUnderAny(r.folder, [folder])) refuse('validation', 'nested_root')
       }
       assertSyncRoom(0)
@@ -352,6 +357,18 @@ export class SyncService {
       const r = await this.makeRoom(root, repo, before, adding)
       // the earlier points left the disk: what is missing is counted again
       if (r.compacted) { before = r.head; adding = await estimate() }
+      // still over after starting again on main's files, which may hold files the team has deleted since: when the
+      // team's own files fit, the history starts again from them (the old points map to nothing: a computer on one is
+      // on an unknown base, needsCombine)
+      if (r.compacted && before && this.repoSize(root, repo) + adding > syncLimits.repoMax) {
+        let teamBytes = 0
+        for (const p of want.keys()) teamBytes += state.files.get(p)?.size ?? 0
+        if (teamBytes <= syncLimits.repoMax) {
+          const room = o.stale ? syncRoomNow(adding) : (assertSyncRoom(adding), true)
+          if (!room) return { head: before, state, entries: mainEntries, full: 'storage_full' }
+          return this.startAgainFromTeam(root, repo, before, state, want, await collect())
+        }
+      }
       // still over: the folder itself is larger than the cap (or the last clean-up was a moment ago)
       const full = capped(adding)
       if (full) return { head: before, state, entries: mainEntries, full }
@@ -444,6 +461,24 @@ export class SyncService {
     await this.main(root, repo)
     audit(this.ctx.db, { actor: null, action: 'sync.reroot', target: root.row.id, detail: { reason: 'full' } })
     return head
+  }
+
+  /** Start the history again from the team folder's own files (main's tree is over the cap, the team's is not): one
+   * point with no parents, no id map (its files are not main's), the rest pruned. The caller holds the lock. */
+  private async startAgainFromTeam(root: Root, repo: GitRepo, main: string, state: FolderState, want: Map<string, TreeEntry>, blobs: Uint8Array[]): Promise<{ head: string; state: FolderState; entries: Map<string, TreeEntry> }> {
+    await repo.writeBlobs(blobs)
+    const entries = [...want.values()].sort((a, b) => (a.path < b.path ? -1 : 1))
+    const tree = await repo.buildTree(entries)
+    const v = await repo.validTree(tree, [])
+    if (!v.ok) throw new HttpError('validation', undefined, { params: { reason: 'bad_path' } })
+    const head = await repo.commit(tree, [], { name: 'team', email: 'team@users.invalid' }, 'History started again from the team folder (it was full)')
+    if (!(await repo.casRef('refs/heads/main', head, main))) throw new HttpError('conflict')
+    this.ctx.db.query('DELETE FROM sync_idmap WHERE root_id = ?').run(root.row.id)
+    try { await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 }) } catch (e) { this.ctx.log.warn('folder sync: clean-up of a full history failed', { err: e, root: root.row.id }) }
+    this.measure(root, repo)
+    await this.main(root, repo)
+    audit(this.ctx.db, { actor: null, action: 'sync.reroot', target: root.row.id, detail: { reason: 'full', from: 'team' } })
+    return { head, state, entries: new Map(entries.map((e) => [e.path, e])) }
   }
 
   /** Who changed these team paths since `since` (main's time; file events, newest first; at most 20 people). */

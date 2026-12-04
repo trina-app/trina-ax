@@ -18,8 +18,16 @@ export const cleanupLimits = { missingGraceMs: 7 * 24 * 3600_000 }
 
 // ---------------- missing from the disk: first seen (data/sync/missing.json, id -> ISO time) ----------------
 const missingFile = (ctx: AppContext) => path.join(ctx.config.dataDir, 'sync', 'missing.json')
+// read once per file, then kept in memory and written through
+const missingCache = new Map<string, Record<string, string>>()
 function readMissing(ctx: AppContext): Record<string, string> {
-  try { const v = JSON.parse(fs.readFileSync(missingFile(ctx), 'utf8')); return v && typeof v === 'object' ? v as Record<string, string> : {} } catch { return {} }
+  const f = missingFile(ctx)
+  let m = missingCache.get(f)
+  if (!m) {
+    try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); m = v && typeof v === 'object' ? v as Record<string, string> : {} } catch { m = {} }
+    missingCache.set(f, m)
+  }
+  return m
 }
 /** Mark (first time seen missing) or clear a linked subfolder's missing mark. */
 export function markMissing(ctx: AppContext, id: string, missing: boolean): void {
@@ -55,8 +63,9 @@ export function deadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOn
   // expired only while it is still missing: a folder in its project and not on the disk now (one in the trash, or back
   // on the disk, is not; a stale mark is cleared)
   const expired = (r: { id: string; path: string | null; folder_path: string }) => {
-    if (!missing[r.id]) return false
     const away = !!r.path && r.path.startsWith(r.folder_path + '/') && !isDir(path.join(ctx.files.fx.root, r.path))
+    // first seen missing here: marked now (the grace starts)
+    if (!missing[r.id]) { if (away) markMissing(ctx, r.id, true); return false }
     if (!away) { markMissing(ctx, r.id, false); return false }
     return Date.now() - Date.parse(missing[r.id]!) >= cleanupLimits.missingGraceMs
   }
@@ -85,3 +94,15 @@ export function dropPurgedSyncRoots(ctx: AppContext, folderIds: readonly string[
 }
 
 const isDir = (abs: string) => { try { return fs.statSync(abs).isDirectory() } catch { return false } }
+
+/** The full rule (moved out, missing past the grace, purged) for every project with linked subfolders (or the given
+ * ones), each under its project's lock: at start-up, once a day (routes/sync.ts) and after a project delete, so a
+ * project with no further link does not keep dead repos. */
+export function dropDeadSyncRootsLocked(ctx: AppContext, projectIds?: readonly string[]): Promise<void> {
+  const rows = ctx.db.query("SELECT DISTINCT p.id, p.folder_path FROM sync_roots s JOIN projects p ON p.id = s.project_id WHERE s.kind = 'folder'").all() as { id: string; folder_path: string }[]
+  const todo = rows.filter((r) => !projectIds || projectIds.includes(r.id))
+  if (!todo.length) return Promise.resolve()
+  return import('../devenv/track').then(({ inProjectQueue }) => Promise.all(todo.map((r) =>
+    inProjectQueue(ctx, { id: r.id, folderPath: r.folder_path }, async () => { dropDeadSyncRoots(ctx, r.id) }),
+  ))).then(() => undefined).catch((e) => ctx.log.warn('folder sync: clean-up of dead synced folders failed', { err: e }))
+}
