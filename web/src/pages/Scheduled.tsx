@@ -5,6 +5,7 @@
 // one-time task keeps its switch, disabled, with the reason linked to it; a free-text task nobody confirmed has "Check
 // again" instead, which opens its schedule card here; edits go through ScheduleEditDialog. New tasks are made by the AI
 // in a chat (its card) or from a template. Only presentation moved: the API is the same (shared/src/api/schedules.ts).
+import { writeAppDraft } from '../lib/provenance'
 import clsx from 'clsx'
 import { CalendarClock, ChevronDown, LayoutTemplate, MessageSquarePlus, Pencil, Play, Plus, Search, ShieldAlert, Trash2, X } from 'lucide-react'
 import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
@@ -14,7 +15,6 @@ import { useTeamPlace } from '../lib/teamPlace'
 import type { Project, Schedule, ScheduleReviewCard, ScheduleRun } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
 import { formatDateTime, formatElapsed } from '../lib/format'
-import { readDraft, writeDraft } from '../lib/localData'
 import { newChatPath } from '../lib/newChat'
 import { optimistic } from '../lib/optimistic'
 import { cardLine, lastRunOf, nextDueRead, outcomeLabel, outcomeReason, outcomeTone, runLabel, runReason, runTone, saveLine, scheduleName, schedulePreview, scheduleState, sourceName, stateLabel, zonedRepeat, type Tone } from '../lib/scheduleText'
@@ -96,7 +96,8 @@ function useStartInChat() {
   const t = useT(), me = useMeStrict(), navigate = useNavigate()
   return () => {
     // a start for the sentence in the new-chat box, unless something is already typed there
-    if (!readDraft(me.user.id, 'new')) writeDraft(me.user.id, 'new', t('scheduled.chatStarter'))
+    // the app's words: kept as the box's base, so only what the person adds counts as typed (lib/provenance.ts)
+    writeAppDraft(me.user.id, 'new', t('scheduled.chatStarter'))
     navigate(newChatPath())
   }
 }

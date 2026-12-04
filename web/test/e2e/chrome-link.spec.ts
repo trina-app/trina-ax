@@ -174,8 +174,9 @@ test('desktop app: the profiles of this computer, Connect / Connect all, the pai
   await expect.poll(async () => (await (await page.request.get('/api/chrome/links')).json()).links.length).toBe(0)
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(list.getByTestId('chrome-profile-row')).toHaveCount(3)
-  // Connect all: every profile with the extension, one after the other (the Edge one needs installing first)
+  // Connect all: every profile still to connect, one after the other, the Edge one without the extension too (its store
+  // page; walk of 2026-12-04)
   await list.getByTestId('chrome-profiles-all').click()
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __chromeCalls: unknown[] }).__chromeCalls.length), { timeout: 15_000 }).toBe(3)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __chromeCalls: unknown[] }).__chromeCalls.length), { timeout: 15_000 }).toBe(4)
   expect(realErrors(errors)).toEqual([])
 })

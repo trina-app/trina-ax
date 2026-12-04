@@ -1,11 +1,16 @@
 // The gate's own two scripts, both allowed by hash in PAGE_CSP. START_SCRIPT: Start waits for Turnstile, so a visitor who
 // presses early never sees a refusal. It only decides WHEN the form is sent; the server still checks every token.
+// It also sends the gate's beacon (SEEN_PATH): the landing page rendered in a browser, Turnstile's widget rendered, its
+// error callback fired; each at most once per page load, counters only (bots that never run JS are never counted there).
 // LANGUAGE_MENU_SCRIPT: how the language menu closes. The menu itself is details/summary and works without it.
 import crypto from 'node:crypto'
 
-/** How long a press waits for a Turnstile that says nothing (its script blocked or never loaded). An interactive
- * challenge turns this off: the visitor is answering it, and Turnstile reports its own timeout. */
-export const CHECK_WAIT_MS = 45_000
+/** How long a press waits for a Turnstile that says nothing (its script blocked or never loaded, or a failed check that
+ * stopped retrying) before the error and Try again show. An interactive challenge turns this off: the visitor is answering
+ * it, and Turnstile reports its own timeout. About ten seconds (12-04 review: at 45 s the button span on "Checking…"
+ * next to Turnstile's own "failed" and read as stuck). Short is safe: the check started when the page loaded, and a
+ * token that comes later still starts the demo by itself (WANTED_MS). */
+export const CHECK_WAIT_MS = 10_000
 
 /** How long a sent form may take before Start offers Try again (a stopped or hung load fires no event in the page). The
  * server's slowest normal start is Turnstile's check (10 s limit) plus the demo sign-in (15 s limit). */
@@ -21,11 +26,32 @@ export const CHECK_RETRYABLE_110 = ['110600', '110620']
  * left on Try again must not open a demo (and use a copy) long after anyone asked for it. */
 export const WANTED_MS = 180_000
 
+/** the beacon's address (public.ts); `what` is one of stats.ts SEEN_KEYS */
+export const SEEN_PATH = '/__demo/seen'
+
 export const START_SCRIPT = `(function () {
   var proof = '', pending = false, sent = false, stalled = false, failed = false, recovering = false, interactive = false;
   var errors = 0, leavingTo = '', timer = 0, wantedUntil = 0;
   function wanted() { return Date.now() < wantedUntil; }
   function form() { return document.querySelector('form[data-start]'); }
+  var reported = {};
+  function report(what) {
+    if (reported[what]) return; reported[what] = true;
+    try {
+      var f = form(), body = 'what=' + what + '&lang=' + encodeURIComponent((f && f.getAttribute('data-lang')) || ''), n = window.navigator;
+      if (n && n.sendBeacon) n.sendBeacon('${SEEN_PATH}', body);
+      else if (window.fetch) window.fetch('${SEEN_PATH}', { method: 'POST', body: body, credentials: 'omit', keepalive: true }).catch(function () {});
+    } catch (e) {}
+  }
+  function rendered() {
+    var f = form(); if (!f) return;
+    if (f.getAttribute('data-page') === 'landing') report('pageShown');
+    var box = f.querySelector('.cf-turnstile'), MO = window.MutationObserver;
+    if (!box || !MO) return;
+    if (box.firstElementChild) return report('turnstileShown');
+    var mo = new MO(function () { if (box.firstElementChild) { mo.disconnect(); report('turnstileShown'); } });
+    mo.observe(box, { childList: true });
+  }
   function stopTimer() { if (timer) clearTimeout(timer); timer = 0; }
   function armTimer() { stopTimer(); if (!interactive) timer = setTimeout(fail, ${CHECK_WAIT_MS}); }
   function paint() {
@@ -54,11 +80,13 @@ export const START_SCRIPT = `(function () {
     return true;
   }
   window.demoCheckDone = function (t) {
+    report('turnstileShown');
     if (sent || stalled) return;
     proof = t; failed = false; recovering = false; interactive = false; errors = 0; stopTimer();
     if ((pending || wanted()) && !leavingTo) send(); else paint();
   };
   window.demoCheckFailed = function (code) {
+    report('turnstileShown'); report('turnstileError');
     if (sent || stalled) return true;
     proof = ''; errors++;
     var c = String(code || '');
@@ -68,11 +96,12 @@ export const START_SCRIPT = `(function () {
   };
   window.demoCheckStopped = fail;
   window.demoCheckExpired = function () {
+    report('turnstileShown');
     if (sent || stalled) return;
     proof = ''; errors = 0;
     if (resetWidget()) { recovering = true; paint(); } else fail();
   };
-  window.demoCheckInteractive = function () { if (sent || stalled) return; interactive = true; stopTimer(); };
+  window.demoCheckInteractive = function () { report('turnstileShown'); if (sent || stalled) return; interactive = true; stopTimer(); };
   document.addEventListener('submit', function (e) {
     if (e.target !== form()) return;
     e.preventDefault();
@@ -80,7 +109,9 @@ export const START_SCRIPT = `(function () {
     if (leavingTo) { location.assign(leavingTo); return; }
     if (stalled) { freshPage(); return; }
     if (proof) return send();
-    var retry = failed;
+    // a check that already failed before this press (Turnstile shows its own "failed" and may not try again): the press
+    // starts it again, like Try again
+    var retry = failed || errors > 0;
     if (retry) errors = 0;
     failed = false; pending = true; wantedUntil = Date.now() + ${WANTED_MS}; paint(); armTimer();
     if (retry && !recovering) { if (resetWidget()) recovering = true; else freshPage(); }
@@ -96,6 +127,7 @@ export const START_SCRIPT = `(function () {
     stopTimer(); proof = ''; pending = false; wantedUntil = 0; sent = false; stalled = false; failed = false; interactive = false; errors = 0; leavingTo = '';
     recovering = resetWidget(); paint();
   });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', rendered); else rendered();
 })();`
 
 export const LANGUAGE_MENU_SCRIPT = `(function () {

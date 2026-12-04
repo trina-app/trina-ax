@@ -7,6 +7,7 @@
 // - DemoIntro / DemoQuestions: Home for a demo person: their one line (the demo content's intro) above the message box
 //   and their suggested questions under it; a tap sends one. Nothing else (no cards).
 // - DemoStart: the sign-in page's one action, "Alex Kim 님으로 시작하기"; the usual form is one quiet link away.
+import { APP } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Check } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -145,7 +146,8 @@ export function DemoQuestions({ info, persona }: { info: DemoInfo; persona: Demo
     if (sending) return
     setSending(text)
     try {
-      const r = await send({ chatId: null, content: text, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
+      // a demo's own question, sent as it is: not typed (lib/provenance.ts)
+      const r = await send({ chatId: null, content: text, provenance: APP, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
       navigate(`/c/${r.chatId}`)
     } catch {
       setSending(null)

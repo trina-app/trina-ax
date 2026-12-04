@@ -56,6 +56,7 @@ export const ko: FreeRoamStrings = {
   },
 
   memory: '미나는 유자 진저 런칭 주간에 마케팅팀에 입사했고, 레오한테서 배너와 SNS 업무를 넘겨받는다.',
+  minaTitle: '마케팅 · 신입',
 
   profile: {
     oneLine: '스티플링은 콜드브루 티백을 만들어요. 찬물에 넣어 두면 몇 시간 뒤에 완성돼요.',
@@ -67,7 +68,7 @@ export const ko: FreeRoamStrings = {
 
   everyoneBefore: [
     { from: 'tom', minutesAgo: 7 * 1440 + 120, text: '공지: 이제 **오후 2시**까지 들어온 주문은 당일 발송해요. 자세한 건 운영팀 폴더에 있어요.' },
-    { from: 'omar', minutesAgo: 5 * 1440 + 300, text: '내일 아침 7시에 몰 업데이트로 10분 정도 멈춰요.' },
+    { from: 'omar', minutesAgo: 5 * 1440 + 300, text: '내일 아침 7시에 업데이트로 몰이 10분 정도 멈춰요.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: '10월 온라인 매출 역대 최고였어요. 다들 고마워요 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: '하버 빈즈가 다음 주문을 두 배로 늘렸어요 ☕' },
   ],
@@ -77,13 +78,13 @@ export const ko: FreeRoamStrings = {
   ],
   shareNote: '월요일 런칭 배너, 정사각, 스토리 새로 만들었어요 👇',
   leoDm: '미나님 환영해요! 예전 배너 파일은 런칭 프로젝트에 있어요. 모르는 거 있으면 편하게 물어보세요 🙂',
-  bannerThread: '@이미나 성에 낀 창문 느낌 좋네요. 정사각 버전은 오마르님한테도 보내서 쇼핑몰 페이지에 쓰게 해 주세요.',
+  bannerThread: '@이미나 성에 낀 창문 느낌 좋네요. 정사각 버전은 오마르님한테도 보내서 몰 페이지에 쓰게 해 주세요.',
   launchDay: {
     name: '런칭 당일',
     messages: [
       { from: 'omar', text: '월요일 아침 7시에 새 배너 몰에 올릴게요.' },
       { from: 'sara', text: '좋아요. 미나님 최종 파일은 프로젝트에 있어요.' },
-      { from: 'tom', text: '운영팀 주문 받을 준비 끝났어요 📦' },
+      { from: 'tom', text: '운영팀도 주문 받을 준비 끝났어요 📦' },
     ],
   },
 

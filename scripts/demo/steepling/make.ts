@@ -197,7 +197,7 @@ export function steepling(locale: SteeplingLocale): Steepling {
     locale,
     owner: { username: 'daniel', name: pp.daniel.name, group: MKT, title: pp.daniel.title, email: email('daniel') },
     people: [
-      { username: 'mina', name: pp.mina.name, group: MKT, note: 'the visitor: new marketing hire, first day', title: pp.mina.title, email: email('mina') },
+      { username: 'mina', name: pp.mina.name, group: MKT, note: 'the visitor: new marketing hire', title: x.minaTitle, email: email('mina') },
       { username: 'sara', name: pp.sara.name, group: MKT, note: 'Marketing lead, invited Mina', title: pp.sara.title, email: email('sara') },
       { username: 'leo', name: pp.leo.name, group: MKT, note: 'made the first banner, moving to Sales', title: pp.leo.title, email: email('leo') },
       { username: 'tom', name: pp.tom.name, group: x.groups.operations.name, note: 'Operations lead', title: pp.tom.title, email: email('tom') },

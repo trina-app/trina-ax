@@ -43,6 +43,21 @@ export function valueText(i: SkillInput, values: Record<string, string>): string
   return v.replace(/\r\n?/g, '\n').trim()
 }
 
+/**
+ * The app's words of a form's message (lib/provenance.ts `base`): the command, every field's label, every choice's label,
+ * and each field as the form started it (its default, the company profile's value) or the example the free box started
+ * with. Only what the person changes or adds to these counts as their typing (the server compares, as for an Edit), so
+ * one keystroke in a filled-in value does not make all of it theirs.
+ */
+export function formBase(name: string, inputs: readonly SkillInput[] | undefined, start: Record<string, string>, example = ''): string {
+  const lines = [composeSkillMessage(name, inputs, start, example)]
+  for (const i of inputs ?? []) {
+    lines.push(i.label)
+    if (isChoice(i)) for (const o of i.options) lines.push(o.label)
+  }
+  return lines.join('\n')
+}
+
 /** The required fields left empty. */
 export const missingRequired = (inputs: readonly SkillInput[], values: Record<string, string>) =>
   inputs.filter((i) => i.required && !valueText(i, values)).map((i) => i.name)

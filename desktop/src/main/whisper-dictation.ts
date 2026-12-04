@@ -84,10 +84,11 @@ export interface WhisperDeps {
   testEnv?: Record<string, string>
 }
 
-/** Where the worker is: MYCEL_WHISPER_WORKER (tests, a dev run with desktop/native-build/whisper), else beside the
- * Windows app's program. Null elsewhere (the Mac has Apple's recognizer; Linux is not built yet). */
-export function whisperWorkerPath(env: NodeJS.ProcessEnv = process.env, execPath = process.execPath, platform = process.platform): string | null {
-  if (env.MYCEL_WHISPER_WORKER) return env.MYCEL_WHISPER_WORKER
+/** Where the worker is: MYCEL_WHISPER_WORKER (tests, a dev run with desktop/native-build/whisper; only when `dev`, an
+ * unpackaged app: a packaged app never starts a program the environment names and feeds it the microphone), else beside
+ * the Windows app's program. Null elsewhere (the Mac has Apple's recognizer; Linux is not built yet). */
+export function whisperWorkerPath(env: NodeJS.ProcessEnv = process.env, execPath = process.execPath, platform = process.platform, dev = false): string | null {
+  if (dev && env.MYCEL_WHISPER_WORKER) return env.MYCEL_WHISPER_WORKER
   return platform === 'win32' ? path.win32.join(path.win32.dirname(execPath), 'mycel-whisper.exe') : null
 }
 

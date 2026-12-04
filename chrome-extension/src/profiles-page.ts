@@ -34,7 +34,9 @@ function render(s: LocalStatus) {
   const parts: Node[] = [el('h1', t('profilesTitle'))]
   if (s.state !== 'ready') {
     parts.push(el('p', t('profilesNotReady'), 'error'))
-    return app.replaceChildren(...parts)
+    const close = el('button', t('setupClose'), 'link')
+    close.onclick = () => window.close()
+    return app.replaceChildren(...parts, close)
   }
   parts.push(el('p', t('profilesBody')))
   const rows = s.progress?.rows ?? []
@@ -63,6 +65,10 @@ function render(s: LocalStatus) {
     parts.push(list)
     if (s.progress?.done) parts.push(el('p', t('profilesDone'), 'note'))
   }
+  // never a page without a way out
+  const close = el('button', t('setupClose'), s.progress?.done ? 'primary' : 'link')
+  close.onclick = () => window.close()
+  parts.push(close)
   app.replaceChildren(...parts)
 }
 

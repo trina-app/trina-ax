@@ -39,6 +39,7 @@
 // An admin's "팀 파일 정리하기" is on Admin › Home now (OrganizeTeamFiles.tsx).
 // Phones (below 768px): the same card without a frame, under the box like Home's other "one thing"; every control is a
 // 44 px target and a row's button wraps under its words when they need the width.
+import { APP } from '../../lib/provenance'
 import clsx from 'clsx'
 import { ArrowRight, Check, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
@@ -435,7 +436,8 @@ function AskRow({ welcome }: { welcome: Welcome }) {
     if (busy) return
     setBusy(true)
     try {
-      const r = await send({ chatId: null, content: t('memberWelcome.askQuestion'), attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
+      // the welcome steps' own question: not typed (lib/provenance.ts)
+      const r = await send({ chatId: null, content: t('memberWelcome.askQuestion'), provenance: APP, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
       void asked()
       navigate(`/c/${r.chatId}`)
     } catch (e) {

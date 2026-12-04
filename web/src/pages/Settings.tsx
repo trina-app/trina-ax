@@ -208,7 +208,7 @@ function Profile() {
   const deletion = useMyDeletionRequest()
   const setDeletion = deletion.setValue
   // a free-roam demo (store/demo.ts): the name, title and email are the demo person's and stay as they are, and the
-  // demo's account is never deleted (server/src/demo/guard.ts refuses all three); the photo, language and theme change
+  // demo's account is never deleted (server/src/demo/guard.ts refuses all three); the photo and theme change, the language is the demo's own (no choice: the seed has one)
   const freeRoam = useFreeRoam()
   useEffect(() => { if (!freeRoam) api.call(API.myDeletionRequest).then(setDeletion, () => {}) }, [setDeletion, freeRoam])
   const deletionRow = deletionRowText(t, deletion.value, locale)
@@ -400,7 +400,9 @@ function Profile() {
       {/* a Home card the person hid (My setup, the team goal, "Ready in your team"): one quiet row each that brings it back */}
       <MySetupShowAgain className="mb-8 max-md:mb-12" />
       <HomeCardsShowAgain cards={['goalCard', 'preparedCard']} testId="profile-home-cards" className="mb-8 max-md:mb-12" />
-      {phone ? (
+      {/* a free-roam demo: no language choice. Its team (the seed) is written in one language, and another one gave a
+          screen of two languages; the gate's start page picks the demo's language (demo-gate, ?lang=) */}
+      {freeRoam ? null : phone ? (
         // a phone: one row "Language   한국어 ›" whose sheet holds the languages (owner 2026-11-16: no list of every language
         // on the page), as the AI row below and Team settings' default language
         <PhoneSection className="-mt-6" testId="profile-language-part">

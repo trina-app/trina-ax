@@ -12,6 +12,7 @@
 // tells the server how many wait (never what), so the person who queued first sends first (409 shared_chat_next: they
 // wait again); the send goes under the chat's end as the server has it (someone else's turn may not be read here yet);
 // someone else's answer that stopped or failed does not pause them, and someone else's running turn is waited for.
+import type { Provenance } from '../lib/provenance'
 import { create } from 'zustand'
 import { uuidv7, type Attachment, type Chat } from '@mycel/shared/api'
 import { api, API } from '../lib/api'
@@ -38,7 +39,7 @@ export class QueueFull extends Error {
   }
 }
 
-export interface NewQueued { content: string; attachments: Attachment[]; author: { id: string; name: string }; lead?: string }
+export interface NewQueued { content: string; attachments: Attachment[]; author: { id: string; name: string }; lead?: string; provenance: Provenance }
 
 interface SendQueueState {
   userId: string | null
@@ -171,7 +172,7 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
   function flush(chatId: string) {
     const q = current(chatId)
     if (!q.items.length || flushing.has(chatId)) return
-    const { take, content, attachments } = combine(q.items)
+    const { take, content, attachments, provenance } = combine(q.items)
     const shared = sharedChat(chatId)
     flushing.add(chatId)
     try {
@@ -179,7 +180,7 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
       put(chatId, { items: q.items.slice(take.length), paused: null, after: null })
       // send() puts the message on screen as "sending" before it returns: from then on the chat is busy and the runner
       // waits (a failure shows "not sent [send again]" on that message, so nothing disappears)
-      void useChats.getState().send({ chatId, content, attachments, author: take[0]!.author, clientMessageId: combinedClientId(take), atEnd: shared, onConflict: (e) => takeBack(chatId, take, e.body.params?.reason === 'earlier_answer_ending', e.body.params?.reason === 'shared_chat_next') })
+      void useChats.getState().send({ chatId, content, provenance, attachments, author: take[0]!.author, clientMessageId: combinedClientId(take), atEnd: shared, onConflict: (e) => takeBack(chatId, take, e.body.params?.reason === 'earlier_answer_ending', e.body.params?.reason === 'shared_chat_next') })
         .then((r) => r.sent)
         .catch(() => {})
         .finally(() => { if (inFlight.delete(chatId)) schedule() })
@@ -223,7 +224,7 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
       const q = current(chatId)
       if (q.items.length >= QUEUE_ITEMS_MAX) throw new QueueFull()
       const thread = useChats.getState().threads[chatId]
-      const item: QueuedMessage = { id: uuidv7(), content: m.content, attachments: m.attachments, author: m.author, createdAt: new Date().toISOString(), ...(m.lead ? { lead: m.lead } : {}) }
+      const item: QueuedMessage = { id: uuidv7(), content: m.content, attachments: m.attachments, author: m.author, createdAt: new Date().toISOString(), ...(m.lead ? { lead: m.lead } : {}), ...(m.provenance.kind !== 'typed' ? { provenance: m.provenance } : {}) }
       // a message added while an answer runs means "send when it is done" for everything waiting (a pause ends)
       put(chatId, { items: [...q.items, item], paused: null, after: (thread ? awaitedAnswer(thread.messages) : null) ?? q.after })
     },
