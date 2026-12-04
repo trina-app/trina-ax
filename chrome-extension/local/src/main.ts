@@ -13,7 +13,7 @@ import { browserEnv, extensionIds, pathsFor, pathsOfProgram, sysOf } from './pat
 import { runHost, VERSION } from './host'
 import { runMcp } from './mcp'
 import { install, parseOnly, registerHost, removeOldCopies, status, uninstall } from './install'
-import { hideConsole } from './console'
+import { terminalOutput } from './console'
 import { hardenProcess } from './child'
 import { macDialogs, printDialogs, runSetup, runUninstallGui, systemLocale, windowsDialogs, type SetupDeps } from './setup'
 import { checklistText, ConnectAll } from './connect-all'
@@ -34,7 +34,10 @@ const value = (name: string) => {
   if (i < 0) return undefined
   return args[i]!.includes('=') ? args[i]!.slice(args[i]!.indexOf('=') + 1) : args[i + 1] && !args[i + 1]!.startsWith('--') ? args[i + 1] : ''
 }
-const log = (l: string) => process.stdout.write(`${l}\n`)
+// Windows: typed in a terminal, the (GUI) program writes to that terminal's console (console.ts); Chrome's helper and
+// the MCP server talk over their pipes and never attach
+const term = mode0 === 'mcp' || mode0.startsWith('chrome-extension://') ? null : terminalOutput()
+const log = (l: string) => { if (term) term(`${l}\n`); else process.stdout.write(`${l}\n`) }
 /** this program's own file (a compiled program is its own executable) */
 const self = path.basename(process.execPath).startsWith('bun') || path.basename(process.execPath).startsWith('node') ? undefined : process.execPath
 
@@ -61,10 +64,9 @@ async function main() {
   }
   if (mode === 'setup') {
     if (sys === 'linux') { log('On Linux, install the trina-chrome package (or use the setup command).'); process.exit(2) }
-    if (!args.length && process.env.TRINA_CHROME_NO_DIALOG !== '1') hideConsole()
     process.exit(await runSetup(setupDeps()))
   }
-  if (mode === 'uninstall' && flag('gui')) { hideConsole(); process.exit(runUninstallGui(setupDeps())) }
+  if (mode === 'uninstall' && flag('gui')) process.exit(runUninstallGui(setupDeps()))
   // `install --dev` (tests, development): the dev id and the browser overrides from here on
   if (mode === 'install' && flag('dev')) {
     fs.mkdirSync(paths.base, { recursive: true, mode: 0o700 })
@@ -110,6 +112,7 @@ async function main() {
 }
 
 void main().catch((e) => {
-  process.stderr.write(`trina-chrome: ${String((e as Error)?.message ?? e)}\n`)
+  const line = `trina-chrome: ${String((e as Error)?.message ?? e)}\n`
+  if (term) term(line); else process.stderr.write(line)
   process.exit(1)
 })
