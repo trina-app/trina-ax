@@ -12,7 +12,7 @@ import { checklistText, ConnectAll, opener, profileKey } from './connect-all'
 import { connectPeer, endpoints, liveProfiles, type Peer } from './peers'
 import { randomHex, type Paths } from './paths'
 import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
-import { VERSION } from './host'
+import { OFF_TEXT, VERSION } from './host'
 
 type Json = Record<string, unknown>
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
@@ -33,6 +33,8 @@ export interface McpDeps {
 }
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05']
+/** how often a running session looks for profiles turned on since (a new one's helper sees this app within it) */
+export const WATCH_MS = 5000
 export const STOPPED_TEXT = 'The user stopped the AI in their browser. Do not retry; ask the user what to do next.'
 /** a session's run is finished after a minute without a call (its window may go to another task) and closed after two */
 export const RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
@@ -50,15 +52,28 @@ export function clientName(info: unknown): string {
   return raw.slice(0, 40) || 'AI app'
 }
 
-/** a profile the person named: its name, account or key, without case */
-export function matchProfile<T extends { key: string; name: string; email?: string }>(list: T[], want: string): T | null {
+/** the words a profile is known by: the person's name for it, the browser's, the account */
+const namesOf = (p: { name: string; email?: string; chromeName?: string }) => [p.name, p.chromeName, p.email].filter((x): x is string => !!x).map((x) => x.toLowerCase())
+/** words of a request that say nothing about which profile ("업무 프로필" is "업무"; "my work Chrome" is "work") */
+const FILLER = /^(the|my|a|in|on|profile|profiles|browser|chrome|edge|brave|프로필|크롬|브라우저|내|제|의|에서|으로|로)$/
+const words = (s: string) => s.toLowerCase().split(/[\s()[\]{},.;:'"`!?/@_-]+/).filter((x) => x && !FILLER.test(x))
+
+/** a profile the person named: its key, name, the browser's own name or account exactly; else the one profile whose
+ * names hold every telling word the person used (the name "Work", the account "ann@acme.com": "work profile",
+ * "acme", "업무 프로필" for "업무") */
+export function matchProfile<T extends { key: string; name: string; email?: string; chromeName?: string }>(list: T[], want: string): T | null {
   const w = want.trim().toLowerCase()
   if (!w) return null
-  return list.find((p) => p.key.toLowerCase() === w) ?? list.find((p) => p.name.toLowerCase() === w) ?? list.find((p) => p.email?.toLowerCase() === w)
-    ?? (list.filter((p) => p.name.toLowerCase().includes(w)).length === 1 ? list.find((p) => p.name.toLowerCase().includes(w))! : null)
+  const exact = list.find((p) => p.key.toLowerCase() === w) ?? list.find((p) => namesOf(p).includes(w))
+  if (exact) return exact
+  const has = (p: T, x: string) => namesOf(p).some((n) => n.includes(x))
+  const one = (f: (p: T) => boolean) => { const m = list.filter(f); return m.length === 1 ? m[0]! : null }
+  const ws = words(w)
+  return one((p) => has(p, w)) ?? (ws.length ? one((p) => ws.every((x) => has(p, x))) : null)
 }
 
-const described = (p: { name: string; email?: string }) => (p.email && p.email !== p.name ? `"${p.name}" (${p.email})` : `"${p.name}"`)
+const described = (p: { name: string; email?: string; chromeName?: string }) =>
+  `"${p.name}"${p.email && p.email !== p.name ? ` (${p.email})` : ''}${p.chromeName && p.chromeName !== p.name ? ` [browser name "${p.chromeName}"]` : ''}`
 
 export class LocalMcp {
   private peers = new Map<string, Peer>()
@@ -88,6 +103,8 @@ export class LocalMcp {
       case 'initialize': {
         const p = (msg.params ?? {}) as Json
         this.name = clientName(p.clientInfo)
+        // from now on, profiles turned on later join this app by themselves
+        this.watch()
         const asked = String(p.protocolVersion ?? '')
         return reply({ protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0], capabilities: { tools: {} }, serverInfo: { name: 'trina-chrome', version: VERSION }, instructions: INSTRUCTIONS })
       }
@@ -120,7 +137,14 @@ export class LocalMcp {
   // ---------------------------------------------------------------- profiles
 
   /** The helpers answering now, by profile key (new ones joined, closed ones dropped) */
-  async refresh(): Promise<Map<string, Peer>> {
+  private refreshing: Promise<Map<string, Peer>> | null = null
+  /** one look at a time (the watcher and a call may ask together: never two lines to one helper) */
+  refresh(): Promise<Map<string, Peer>> {
+    if (!this.refreshing) this.refreshing = this.refreshNow().finally(() => { this.refreshing = null })
+    return this.refreshing
+  }
+
+  private async refreshNow(): Promise<Map<string, Peer>> {
     const known = new Set([...this.peers.values()].map((p) => p.path))
     for (const [k, p] of this.peers) if (p.closed) this.peers.delete(k)
     for (const ep of endpoints(this.d.paths.run)) {
@@ -152,28 +176,63 @@ export class LocalMcp {
       if (f) { this.histories.delete(String(m.id)); f(m as unknown as ChromeHistoryResult) }
     } else if (m.type === 'run.stopped' && m.runId === this.runId && m.closed !== true) this.stopped = true
     else if (m.type === 'disconnected') this.refused.add(p.path)
+    // the person renamed that profile in the extension
+    // the person renamed that profile, or the helper found which profile it is only after this app joined
+    else if (m.type === 'profile' && m.profile && typeof m.profile === 'object' && typeof (m.profile as LocalProfile).key === 'string' && typeof (m.profile as LocalProfile).name === 'string') {
+      p.hello.profile = { ...(p.hello.profile ?? {}), ...(m.profile as LocalProfile) }
+      // kept under its profile's key (a call names it by that)
+      const key = p.hello.profile.key
+      const was = [...this.peers.entries()].find(([, x]) => x === p)?.[0]
+      if (was && was !== key) {
+        this.peers.delete(was)
+        // a second line to the same profile (two refreshes at once): one is enough
+        if (this.peers.has(key)) { p.close(); return }
+        this.peers.set(key, p)
+        if (this.last === was) this.last = key
+        if (this.used.delete(was)) this.used.add(key)
+      }
+    }
   }
 
+  private watcher: ReturnType<typeof setInterval> | null = null
+  /** A profile turned on while this AI app runs joins it by itself (no restart; the popup then shows the app as
+   * connected): the run folder is looked at every WATCH_MS */
+  watch(ms = WATCH_MS) {
+    if (this.watcher) return
+    this.watcher = setInterval(() => { void this.refresh().catch(() => {}) }, ms)
+    this.watcher.unref?.()
+  }
+
+  /** the profiles behind these helpers, by name: one not named yet (the helper is still finding which profile it is, a
+   * few seconds) is left out rather than shown as a file path */
   private profilesOf(peers: Map<string, Peer>): LocalProfile[] {
-    return [...peers.values()].map((p) => p.hello.profile ?? { key: p.path, browser: 'chrome', dir: '', name: 'Chrome profile' })
+    return [...peers.values()].map((p) => p.hello.profile).filter((p): p is LocalProfile => !!p)
+  }
+  /** the helpers a call may go to: named, and not turned off by their person */
+  private usable(peers: Map<string, Peer>): Map<string, Peer> {
+    return new Map([...peers.entries()].filter(([, p]) => p.hello.profile && !p.hello.profile.off))
   }
 
   /** The profile a call goes to: the one named, else this session's last, else the only one. No profile at all: wait a
    * little (an extension restarting), then open Chrome when it is not running. */
   async pick(want: string): Promise<{ peer: Peer } | { error: string }> {
-    let peers = await this.refresh()
-    if (!peers.size) {
+    const all = await this.refresh()
+    let peers = this.usable(all)
+    // none yet, or one still being named: a little while
+    if (!peers.size || [...all.values()].some((p) => !p.hello.profile)) {
       const end = this.now() + 10_000
-      while (!peers.size && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = await this.refresh() }
+      while ((!peers.size || [...all.values()].some((p) => !p.hello.profile)) && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = this.usable(await this.refresh()) }
     }
-    if (!peers.size) {
+    if (!peers.size && !all.size) {
       const opened = await this.openChromeIfClosed()
       if (opened) {
         const end = this.now() + (this.d.chromeWaitMs ?? 20_000)
-        while (!peers.size && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = await this.refresh() }
+        while (!peers.size && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = this.usable(await this.refresh()) }
       }
     }
-    if (!peers.size) return { error: this.noProfileText() }
+    const offList = this.profilesOf(all).filter((p) => p.off)
+    if (want) { const o = matchProfile(offList, want); if (o) return { error: `${described(o)}: ${OFF_TEXT}` } }
+    if (!peers.size) return { error: offList.length ? `${offList.map(described).join(', ')}: ${OFF_TEXT}` : this.noProfileText() }
     const list = this.profilesOf(peers)
     const byKey = (k: string) => [...peers.entries()].find(([key]) => key === k)?.[1]
     if (want) {
@@ -213,14 +272,14 @@ export class LocalMcp {
     const peers = await this.refresh()
     const live = new Map(this.profilesOf(peers).map((p) => [p.key, p]))
     const lines: string[] = []
-    for (const p of live.values()) lines.push(`- ${described(p)} · ${p.browser} · id ${p.key} · connected`)
+    for (const p of live.values()) lines.push(`- ${described(p)} · ${p.browser} · id ${p.key} · ${p.off ? 'turned off by the user (ask them to click the Trina AX extension icon in that profile and press "Turn on in this profile")' : 'connected'}`)
     for (const p of listProfiles(this.d.env, this.d.ids)) {
       const key = profileKey(p.browser, p.dir)
       if (live.has(key)) continue
-      lines.push(`- ${described({ name: p.name || p.email || p.dir, email: p.email })} · ${p.browser} · id ${key} · not connected (${p.installed ? 'extension installed' : 'extension not installed'})`)
+      lines.push(`- ${described({ name: p.name || p.email || p.dir, email: p.email })} · ${p.browser} · id ${key} · not connected (${p.installed ? `extension installed: it connects when this profile is open; call ${CONNECT_PROFILE} to open it` : `extension not installed: call ${CONNECT_PROFILE} to open its store page`})`)
     }
     if (!lines.length) return text(this.noProfileText())
-    return text(`The user's browser profiles on this computer:\n${lines.join('\n')}${[...live.keys()].length ? '' : `\nNone is connected: call ${CONNECT_ALL}.`}`)
+    return text(`The user's browser profiles on this computer:\n${lines.join('\n')}${[...live.values()].some((p) => !p.off) ? '' : `\nNone is connected: call ${CONNECT_ALL}.`}`)
   }
 
   private connectDeps() {
@@ -283,7 +342,7 @@ export class LocalMcp {
     const now = this.now()
     const range = historyRange({ when: args.when as never, from: args.from as string | undefined, to: args.to as string | undefined }, tz, now)
     if ('error' in range) return text(range.error, true)
-    const peers = await this.refresh()
+    const peers = this.usable(await this.refresh())
     if (!peers.size) return text(this.noProfileText(), true)
     let targets = [...peers.entries()]
     if (typeof args.profile === 'string' && args.profile) {
@@ -315,6 +374,7 @@ export class LocalMcp {
 
   /** stdin closed: this session's windows close */
   close() {
+    if (this.watcher) clearInterval(this.watcher)
     this.endRun(true)
     for (const p of this.peers.values()) p.close()
   }

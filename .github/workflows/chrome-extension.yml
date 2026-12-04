@@ -525,6 +525,12 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/chromewebstore
           create_credentials_file: false
           export_environment_variables: false
+      # the popup of this version downloads its installer from this release: never a store version without them
+      - name: Installer files are on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bun chrome-extension/setup-files.ts "$VERSION"
       - name: Upload and submit
         env:
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
