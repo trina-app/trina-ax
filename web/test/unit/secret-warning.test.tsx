@@ -184,7 +184,7 @@ describe('each box holds a key until "Send anyway"', () => {
     const req = { request: { kind: 'ask_user' as const, requestId: 'q1', question: 'Which account?', allowText: true } }
     const m = await mount(<AskCard req={req} onAnswer={async (_id, body) => void answers.push(body)} />)
     await heldThenSent(m, () => m.click('ask-send'), () => answers, 'ask-text')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: KEY_TEXT + '!' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: KEY_TEXT + '!' }])
     await m.unmount()
   })
 

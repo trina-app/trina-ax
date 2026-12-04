@@ -137,6 +137,7 @@ const REVIEWED: Record<string, { n: Counts; why: string }> = {
   "server/src/rooms/save-to-team.ts": { n: {"readerCheck": 1, "activePeople": 1, "access": 1, "import:activePeople": 1, "import:readerCheck": 1}, why: "outsideRoom counts with readerCheck (share readers included); access: the viewer's own read of a saved place" },
   "server/src/rooms/ai-grants.ts": { n: {"activePeople": 3, "folderAudience": 4, "shareReaders": 1, "readersOf": 1, "readersAt": 1, "access": 1, "import:readersAt": 1, "import:shareReaders": 1}, why: "readersOf = readersAt; folderAudience adds share readers" },
   "server/src/rooms/history.ts": { n: {"viewersOf": 1, "import:viewersOf": 1}, why: "viewersOf" },
+  "server/src/sync/history.ts": { n: {"access": 2}, why: "folder history: the person's own read or write of the synced folder (SyncService.access), never a reader count" },
   "server/src/sync/service.ts": { n: {"access": 3}, why: "folder sync: the person's own read or write of the synced folder (authorize, canWrite), and their own read of a limited subfolder so leftOut names only those they can see; never a reader count" },
   "server/src/routes/chats.ts": { n: {"users/": 6}, why: "a personal project's folder: path tests" },
   "server/src/routes/files.ts": { n: {"embedNarrower": 1, "import:embedNarrower": 1}, why: "embedNarrower (readerCheck)" },

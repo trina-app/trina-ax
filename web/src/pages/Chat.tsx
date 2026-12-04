@@ -21,6 +21,7 @@
 // this view only (the chat's active branch is not changed for anyone), scrolled to it and lit for a moment; an answer
 // no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
+import { APP, type Provenance } from '../lib/provenance'
 import clsx from 'clsx'
 import { sharedNote } from '../lib/sharedNote'
 import { composerInset } from '../components/chat/composerBox'
@@ -541,7 +542,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   }
   const onSelectBranch = (id: string) => void selectBranch(chatId, id).catch(fail)
 
-  const onSend = async (text: string, attachments: Attachment[]) => {
+  const onSend = async (text: string, attachments: Attachment[], provenance: Provenance) => {
     stick.current = true
     setBranchNote(false)
     const author = { id: me.user.id, name: me.user.name }
@@ -551,16 +552,16 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     // chat: also while someone else's question is answered, or someone else's messages wait (theirs go first)
     if (busy || waiting?.items.length || (shared && (othersTurn || shared.waiting))) {
       // nothing runs, but earlier messages were paused (stopped / failed answer): sending now takes them along, in order
-      if (!busy && waiting?.paused) return queue.sendNow(chatId, { content: text, attachments, author })
+      if (!busy && waiting?.paused) return queue.sendNow(chatId, { content: text, attachments, author, provenance })
       // my answer waits on a card of its own (a check only its buttons answer): typing instead is a "no", as in Claude
       // Code. The send reaches the server, which ends that wait (409, ChatRuntime.askerTyped); the message then waits
       // under the answer like any other and goes as soon as it ended
       if (busy && !othersTurn && !waiting?.items.length && choiceWaiting(useChats.getState().requests, chatId)) {
-        await send({ chatId, content: text, attachments, author, onConflict: () => waitBehind(text, attachments, author) })
+        await send({ chatId, content: text, provenance, attachments, author, onConflict: () => waitBehind(text, attachments, author, provenance) })
         return
       }
       try {
-        queue.enqueue(me.user.id, chatId, { content: text, attachments, author })
+        queue.enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
       } catch (e) {
         if (e instanceof QueueFull) throw new Error(t('outbox.full'))
         throw e
@@ -568,20 +569,21 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       announce(t('outbox.waitingOne'))
       return
     }
-    if (shared) return sendShared(text, attachments, author)
+    if (shared) return sendShared(text, attachments, author, provenance)
     // an answer began a moment ago that this window has not heard of yet (a card pressed in another window or on the
     // phone: docs/decisions/20261128-stale-approval-cards.md "The race"): the server turns the message away (409) and it
     // waits under that answer like any message sent during one, never "not sent"
-    await send({ chatId, content: text, attachments, author, onConflict: () => waitBehind(text, attachments, author) })
+    await send({ chatId, content: text, provenance, attachments, author, onConflict: () => waitBehind(text, attachments, author, provenance) })
   }
   /** a message the server turned away because an answer runs: it waits and goes when that answer is done */
-  const waitBehind = (text: string, attachments: Attachment[], author: { id: string; name: string }) => {
+  const waitBehind = (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance) => {
     try {
-      useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author })
+      useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
       announce(t('outbox.waitingOne'))
     } catch {
       // too many waiting already: the text goes back into the box, with the reason
-      composer.current?.prepareDraft(text)
+      // the text back in the box, with what of it the app wrote
+      composer.current?.prepareDraft(text, provenance.kind === 'app' ? text : provenance.kind === 'prefilled' ? provenance.base : '')
       toast({ level: 'warn', text: t('outbox.full') })
     }
     void loadThread(chatId).catch(() => {})
@@ -591,9 +593,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
    * (409 shared_chat_busy / shared_chat_next): the message waits under the conversation like any sent during an answer.
    * Another refusal (safe operations, a computer file) takes the message back and keeps the text in the box with the
    * reason; the chat is read again, so the box says whose turn it is. */
-  const sendShared = async (text: string, attachments: Attachment[], author: { id: string; name: string }) => {
+  const sendShared = async (text: string, attachments: Attachment[], author: { id: string; name: string }, provenance: Provenance) => {
     const clientMessageId = uuidv7()
-    const r = await send({ chatId, content: text, attachments, author, clientMessageId })
+    const r = await send({ chatId, content: text, provenance, attachments, author, clientMessageId })
     const refused = (e: unknown): Error | null => {
       if (!refusalReason(e) && !isApiError(e, 'conflict')) return null // shown on the message ("not sent", send again)
       const local = useChats.getState().threads[chatId]?.messages.find((m) => m.local?.clientMessageId === clientMessageId)
@@ -602,7 +604,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       // (no reason: my own answer began a moment ago in another window, a card pressed there; it waits the same way)
       if (reason === 'shared_chat_busy' || reason === 'shared_chat_next' || !reason) {
         try {
-          useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author })
+          useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author, provenance })
           announce(t('outbox.waitingOne'))
           void api.call(API.getChat, { params: { id: chatId } }).then((c) => { setChat(c); upsertChat(c) }, () => {})
           return null
@@ -625,22 +627,22 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
 
   /** Sent from the message box while the AI waits for the answer to its question: the text answers it, like the card's
    * own box ("Other" in Claude Code). On a question with several answers the options ticked on the card go along. */
-  const onAnswer = async (requestId: string, text: string) => {
+  const onAnswer = async (requestId: string, text: string, provenance: Provenance) => {
     // the question the box named, never another one that opened meanwhile
     const q = useChats.getState().requests[requestId]
     // the card closed in the moment before (answered in another window, timed out): the text goes like any message
-    if (q?.request.kind !== 'ask_user' || q.request.origin === 'server') return onSend(text, [])
+    if (q?.request.kind !== 'ask_user' || q.request.origin === 'server') return onSend(text, [], provenance)
     const max = answerTooLong(q.request, text)
     if (max) throw new Error(t('composer.answerTooLong', { n: max.toLocaleString(locale) }))
     stick.current = true
-    await useChats.getState().answer(requestId, { kind: 'ask_user', answer: composerAnswer(q.request, picksOf(requestId), text) })
+    await useChats.getState().answer(requestId, { kind: 'ask_user', answer: composerAnswer(q.request, picksOf(requestId), text), provenance })
   }
 
   /** "이어서 하기" under an answer that paused at the per-answer limit: a plain message in this chat; the server tells
    * the AI where it stopped (server/src/chat/prompt.ts continuationBlock) and usage counts as for any message */
   const onContinue = () => {
     composer.current?.focus()
-    onSend(t('chat.limit.message'), []).catch(fail)
+    onSend(t('chat.limit.message'), [], APP).catch(fail)
   }
 
   /** the picker shows the new engine / model at once; a refusal puts it back with one toast (lib/optimistic.ts) */
@@ -956,7 +958,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
           {branchNote && <p className="pb-2 text-sm text-muted" role="status" data-testid="branch-files-note">{t('chat.branchNotice')}</p>}
           {/* one suggestion under the newest answer: the welcome invite on the first result, else schedule or PPT */}
           {/* (not for a guest: no team skills, schedules or welcome invite are theirs, and the server refuses it) */}
-          {!guestHere && <ResultSuggestion chatId={chatId} messages={messages} busy={busy} onSend={(text) => void onSend(text, []).catch(fail)} />}
+          {!guestHere && <ResultSuggestion chatId={chatId} messages={messages} busy={busy} onSend={(text) => void onSend(text, [], APP).catch(fail)} />}
           <Composer
             ref={composer}
             // "no usable AI" above the box, unless the newest answer failed for want of AI: its own line has the button
@@ -965,7 +967,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             ensureChat={async () => chatId}
             running={runningMine}
             onSend={onSend}
-            answering={question ? { question: question.request.question, onAnswer: (text) => onAnswer(question.request.requestId, text) } : undefined}
+            answering={question ? { question: question.request.question, onAnswer: ({ text, provenance }) => onAnswer(question.request.requestId, text, provenance) } : undefined}
             choiceWaiting={choosing}
             onStop={() => stopAndSendQueued(chatId)}
             engine={{ engine: chat?.engine, model: chat?.model, effort: chat?.effort ?? null }}

@@ -355,6 +355,13 @@ export const SendMessageBody = z.object({
   /** 'search': typed in ⌘K and sent with "Ask Trina" (docs/decisions/20261130-past-chat-search.md): the AI reads short
    * words as "find where this is". An older server ignores it */
   origin: z.enum(['search']).optional(),
+  /** what of `content` the app wrote (web lib/provenance.ts): `prefill` the text the app put in the box (a skill form's
+   * message, a suggestion, a link's prompt) that the person may have changed: only what they changed or added counts as
+   * their typing (server/src/chat/typed-text.ts typedAfterEdit, as an Edit); `notTyped` the app wrote all of it (a
+   * suggestion chip, "Ask the AI to fix", a demo question). Neither: all of it is the person's typing. They can only make
+   * less of the message count. An older server ignores them */
+  prefill: z.string().max(MESSAGE_TEXT_MAX).optional(),
+  notTyped: z.literal(true).optional(),
 }).refine((b) => b.content.trim().length > 0 || b.attachmentIds.length > 0, { message: 'empty message', path: ['content'] })
 
 /** Response of send / edit / regenerate: the turn is queued; text arrives over the WebSocket. */
@@ -422,6 +429,10 @@ export const TurnAnswerBody = z.discriminatedUnion('kind', [
     requestId: z.string().min(1).max(100),
     /** null = skipped */
     answer: z.union([z.string().max(ASK_ANSWER_MAX), z.array(z.string().max(ASK_ANSWER_ITEM_MAX)).max(20), AskFormBody]).nullable(),
+    /** answered from the message box while it held text the app put there (web lib/provenance.ts, as SendMessageBody):
+     * only what the person changed or added counts as their typing; `notTyped`: none of it. They only lower what counts */
+    prefill: z.string().max(MESSAGE_TEXT_MAX).optional(),
+    notTyped: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal('browser_site'),

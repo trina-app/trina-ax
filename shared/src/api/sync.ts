@@ -141,16 +141,22 @@ export type SyncSent = z.infer<typeof SyncSent>
 /** The zip of GET /api/sync/:id/changes: `changes.json` (this shape) first, then `files/<path>` for each file. */
 export const SyncChangesList = z.object({
   head: SyncCommit.nullable(),
-  /** the `since` the list is counted from (null: everything) */
+  /** the `since` the list is counted from (null: everything). Null for a `since` the server no longer has (its history
+   * started again: docs/decisions/20261204-r2-sync-followup.md): the app treats it as a fresh start (a file that differs
+   * is kept both, a file the team no longer has is never sent back as new). */
   since: SyncCommit.nullable(),
   files: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), exec: z.boolean() })),
   deletes: z.array(z.string()),
   /** every media file and large file of the folder now (never in the repo): fetched with the download route on request */
   media: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), version: z.number().int().nonnegative() })),
   leftOut: z.array(z.string()),
-  /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX (stays so until an admin
-   * resets it: no history clean-up in this version) or the team's storage is full (until space is freed). The list is
-   * as of `head`; sends are refused (repo_full, storage_full) meanwhile. */
+  /** restores of the whole folder between `since` and `head` (Files › Version history; server/src/sync/restore.ts),
+   * oldest first. Each one brings back other people's bytes, so the app counts it as received code for this computer,
+   * also for the person who pressed it (plan decision 12 / C1). Absent from an older server. */
+  restores: z.array(z.object({ commit: SyncCommit, by: z.string().nullable(), at: z.string(), to: z.string() })).optional(),
+  /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX even after its history started
+   * again (the folder's own files are more than the cap), or the team's storage is full (until space is freed). The
+   * list is as of `head`; sends are refused (repo_full, storage_full) meanwhile. */
   full: z.enum(['repo_full', 'storage_full']).optional(),
 })
 export type SyncChangesList = z.infer<typeof SyncChangesList>

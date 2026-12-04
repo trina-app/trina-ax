@@ -34,6 +34,7 @@
 // caret at its end, so what they type or paste next follows it (a caret left at the start put a pasted text before
 // "/humanizer …" and broke the command). A request that needs the person's own text after it (`waitsFor`) is not sent
 // alone: send waits and a quiet line under the box says what to add.
+import { draftBaseKey, prefilled, type Provenance } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Hourglass, ChevronDown } from 'lucide-react'
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
@@ -73,7 +74,9 @@ import { useDemoOut } from '../../store/demo'
 
 /** effort: the depth (빠르게 · 보통 · 꼼꼼하게); undefined / null = not chosen (the person's or the team's default) */
 export interface EngineChoice { engine: EngineId | undefined; model: string | null | undefined; effort?: Effort | null }
-export interface ComposerHandle { prepareDraft: (request: string) => void; focus: () => void }
+/** `prepareDraft`: text the app puts in the box (lib/provenance.ts: `base`, the app's own words, by default all of
+ * `request`; the person's own message taken back: '') */
+export interface ComposerHandle { prepareDraft: (request: string, base?: string) => void; focus: () => void }
 
 
 export default function Composer({
@@ -115,9 +118,11 @@ export default function Composer({
   running: boolean
   /** the box of an AI chat has no "@" people, also when it is shared or a project's: a person is mentioned in a
    * thread under an AI answer (docs/decisions/20261122-ai-session-no-main-mention.md) */
-  onSend: (text: string, attachments: Attachment[]) => Promise<void>
+  /** `provenance`: what of `text` the app put in the box (lib/provenance.ts) */
+  onSend: (text: string, attachments: Attachment[], provenance: Provenance) => Promise<void>
   /** the AI waits for the answer to its question in this chat: sending answers it with the text */
-  answering?: { question: string; onAnswer: (text: string) => Promise<void> }
+  /** `onAnswer`: the box's text answers the AI's question, with what of it the app put there (lib/provenance.ts) */
+  answering?: { question: string; onAnswer: (a: { text: string; provenance: Provenance }) => Promise<void> }
   /** a card in this chat waits for a choice only its own buttons make (a server safety check, a browser site,
    * connecting a service) */
   choiceWaiting?: boolean
@@ -183,9 +188,15 @@ export default function Composer({
   // the draft is kept as it is sent: "#" tokens with their rooms' ids, shown in the box as "#<title>" (lib/roomRefs.ts)
   const [initial] = useState(() => fromWire(initialText ?? readDraft(userId, draftId)))
   const [text, setText] = useState(initial.text)
+  // what the app put in the box (lib/provenance.ts): a suggestion or a link's prompt it opened with, a skill form's
+  // message, a recovered draft. Kept with the draft; only what the person changes or adds to it counts as typed (the
+  // server works it out, as for an Edit). Gone once the box is sent or emptied
+  const baseKey = draftBaseKey(draftId)
+  const [base, setBase] = useState(() => (initialText !== undefined ? initial.text : readDraft(userId, baseKey)))
+  const addBase = (more: string) => { if (more.trim()) setBase((b) => (b.trim() ? `${b}\n${more}` : more)) }
   // the chosen skill's chip (taken out with its X: the question then goes without the skill)
   const [chosen, setChosen] = useState(skill ?? null)
-  const skillMenu = useSkillMenu(text, setText, projectId)
+  const skillMenu = useSkillMenu(text, setText, projectId, (message, written) => { setText(message); addBase(written) })
   const taRef = useRef<HTMLTextAreaElement>(null)
   // a confidential chat keeps to its local tools: no room is read there, so "#" lists none (closed while not known);
   // nor while the box answers the AI's question (that answer is plain text, it carries no room)
@@ -248,11 +259,12 @@ export default function Composer({
   const answeringId = useId()
 
   useImperativeHandle(ref, () => ({
-    prepareDraft(request) {
+    prepareDraft(request, written = request) {
       // Recovery is a draft edit, never a send. Keep text and all attachment states intact.
       // Do not race a send or voice transcription that will replace the current text.
       if (running || sending || voice.busy) return
       setText((current) => mergeDraft(current, request))
+      addBase(written)
       // once the merged text is in the box: the caret after it
       requestAnimationFrame(() => focusAtEnd(taRef.current))
     },
@@ -262,6 +274,9 @@ export default function Composer({
   }), [running, sending, voice.busy])
 
   useEffect(() => writeDraft(userId, draftId, wired), [userId, wired, draftId])
+  useEffect(() => writeDraft(userId, baseKey, base), [userId, base, baseKey])
+  // an emptied box holds nothing of the app's any more
+  useEffect(() => { if (!text.trim() && base) setBase('') }, [text, base])
   // "the message is still here" no longer holds once the box is emptied
   useEffect(() => { if (!text.trim()) setUnsent(false) }, [text])
   // a non-empty draft (or an upload: useComposerFiles) means "don't reload the page by yourself" after an update
@@ -337,8 +352,9 @@ export default function Composer({
     if (answering) {
       // a failure (the question was answered in another window or closed meanwhile) keeps the text and says why
       try {
-        await answering.onAnswer(text)
+        await answering.onAnswer({ text, provenance: prefilled(base) })
         setText('')
+        setBase('')
         roomMenu.reset()
         writeDraft(userId, draftId, '')
       } catch (e) {
@@ -359,8 +375,9 @@ export default function Composer({
     }
     const atts = attachments()
     try {
-      await onSend(body, atts)
+      await onSend(body, atts, prefilled(base))
       setText('')
+      setBase('')
       roomMenu.reset()
       setChosen(null)
       writeDraft(userId, draftId, '')

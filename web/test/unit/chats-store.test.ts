@@ -1,4 +1,5 @@
 // The chat store against a fake REST server (global fetch) and hand-made WebSocket events.
+import { APP, prefilled, TYPED } from '../../src/lib/provenance'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { CARD_NEWS_ARTIFACT_KEY, Chat, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type TurnStarted } from '@mycel/shared/api'
 import { typingOnPhone } from '../../src/lib/sidePanel'
@@ -39,7 +40,7 @@ describe('sending', () => {
   test('a new chat: create, optimistic message, then the saved messages and queue position', async () => {
     const s = started(null, 'hello')
     route = (m, p) => (m === 'POST' && p === '/api/chats' ? json(chat, 201) : json(s, 202))
-    const { chatId } = await useChats.getState().send({ chatId: null, content: 'hello', attachments: [], author: me })
+    const { chatId } = await useChats.getState().send({ provenance: TYPED, chatId: null, content: 'hello', attachments: [], author: me })
     expect(chatId).toBe(CHAT)
     // optimistic first
     expect(useChats.getState().threads[CHAT]!.messages[0]!.local?.state).toBe('sending')
@@ -63,7 +64,7 @@ describe('sending', () => {
       return json(s, 202)
     }
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'two files', attachments: [team(gone, 'a.txt'), team(kept, 'b.txt')], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'two files', attachments: [team(gone, 'a.txt'), team(kept, 'b.txt')], author: me })
     await tick()
     const local = useChats.getState().threads[CHAT]!.messages[0]!
     expect(local.local?.state).toBe('failed')
@@ -81,7 +82,7 @@ describe('sending', () => {
       return json(s, 202)
     }
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'hi', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hi', attachments: [], author: me })
     await tick(3500)
     expect(calls).toHaveLength(3)
     expect(new Set(calls.map((c) => c.body.clientMessageId)).size).toBe(1)
@@ -91,7 +92,7 @@ describe('sending', () => {
   test('a server refusal marks the message "not sent"; resend keeps the same id', async () => {
     route = () => json({ error: { code: 'budget_exceeded', message: 'limit' } }, 429)
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'hi', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hi', attachments: [], author: me })
     await tick()
     const local = useChats.getState().threads[CHAT]!.messages[0]!
     expect(local.local).toMatchObject({ state: 'failed', error: 'limit' })
@@ -111,7 +112,7 @@ describe('sending', () => {
       if (p.endsWith('/stop')) return json({ stopped: true, turnId: s.turnId })
       return new Promise<Response>((r) => { answer = r })
     }
-    await useChats.getState().send({ chatId: null, content: 'hello', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: null, content: 'hello', attachments: [], author: me })
     let stopped = false
     const stop = useChats.getState().stop(CHAT).then(() => { stopped = true })
     await tick(5)
@@ -128,7 +129,7 @@ describe('sending', () => {
   test('Stop while a send fails: the stop still goes (nothing waits forever) and nothing else is sent', async () => {
     route = (_m, p) => (p.endsWith('/stop') ? json({ stopped: false, turnId: null }) : json({ error: { code: 'limit', message: 'limit' } }, 429))
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    const { sent } = await useChats.getState().send({ chatId: CHAT, content: 'hi', attachments: [], author: me })
+    const { sent } = await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hi', attachments: [], author: me })
     await useChats.getState().stop(CHAT)
     await sent.catch(() => {})
     expect(calls.map((c) => c.path)).toEqual([`/api/chats/${CHAT}/messages`, `/api/chats/${CHAT}/stop`])
@@ -138,7 +139,7 @@ describe('sending', () => {
     let answer!: (r: Response) => void
     route = (_m, p) => (p.endsWith('/stop') ? json({ stopped: true, turnId: null }) : new Promise<Response>((r) => { answer = r }))
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'hi', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hi', attachments: [], author: me })
     const stop = useChats.getState().stop(CHAT)
     await tick(5)
     useChats.getState().reset()
@@ -160,7 +161,7 @@ describe('events', () => {
     let release!: () => void
     route = () => new Promise<Response>((r) => (release = () => r(json(s, 202))))
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'q', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'q', attachments: [], author: me })
     const h = useChats.getState().handleEvent
     h({ type: 'message.delta', seq: 1, at: 0, data: { chatId: CHAT, messageId: s.assistantMessage.id, offset: 0, text: 'Hel' } })
     h({ type: 'message.delta', seq: 2, at: 0, data: { chatId: CHAT, messageId: s.assistantMessage.id, offset: 3, text: 'lo' } })
@@ -189,12 +190,19 @@ describe('events', () => {
     h({ type: 'turn.request', seq: 1, at: 0, data: { turnId, chatId: CHAT, messageId, request: { kind: 'ask_user', requestId: 'r1', question: 'Q?' } } })
     expect(Object.keys(useChats.getState().requests)).toEqual(['r1'])
     route = () => new Response(null, { status: 204 })
-    await useChats.getState().answer('r1', { kind: 'ask_user', answer: 'yes' })
+    await useChats.getState().answer('r1', { kind: 'ask_user', provenance: TYPED, answer: 'yes' })
     expect(calls[0]).toEqual({ method: 'POST', path: `/api/turns/${turnId}/answer`, body: { kind: 'ask_user', answer: 'yes', requestId: 'r1' } })
     expect(useChats.getState().requests).toEqual({})
     h({ type: 'turn.request', seq: 2, at: 0, data: { turnId, chatId: CHAT, messageId, request: { kind: 'ask_user', requestId: 'r2', question: 'Q?' } } })
     h({ type: 'turn.request.closed', seq: 3, at: 0, data: { turnId, requestId: 'r2', reason: 'timeout' } })
     expect(useChats.getState().requests).toEqual({})
+    // an answer from a box that held the app's text: its base goes as prefill; the app's own words as notTyped
+    h({ type: 'turn.request', seq: 4, at: 0, data: { turnId, chatId: CHAT, messageId, request: { kind: 'ask_user', requestId: 'r3', question: 'Q?' } } })
+    await useChats.getState().answer('r3', { kind: 'ask_user', provenance: prefilled('Fix it'), answer: 'Fix it now' })
+    expect(calls.at(-1)!.body).toEqual({ kind: 'ask_user', answer: 'Fix it now', prefill: 'Fix it', requestId: 'r3' })
+    h({ type: 'turn.request', seq: 5, at: 0, data: { turnId, chatId: CHAT, messageId, request: { kind: 'ask_user', requestId: 'r4', question: 'Q?' } } })
+    await useChats.getState().answer('r4', { kind: 'ask_user', provenance: APP, answer: 'Summarise' })
+    expect(calls.at(-1)!.body).toEqual({ kind: 'ask_user', answer: 'Summarise', notTyped: true, requestId: 'r4' })
   })
 
   test('loading a thread brings back the open cards of its running turn (page reload, resync)', async () => {
@@ -247,7 +255,7 @@ describe('events', () => {
     const loading = useChats.getState().loadThread(CHAT)
     await tick()
     // answered before the list arrives; the server's closed event is late (not here yet)
-    await useChats.getState().answer('r-ans', { kind: 'ask_user', answer: 'yes' })
+    await useChats.getState().answer('r-ans', { kind: 'ask_user', provenance: TYPED, answer: 'yes' })
     expect(useChats.getState().requests).toEqual({})
     release()
     await loading
@@ -354,7 +362,7 @@ describe('robustness', () => {
   test('sending in a chat whose messages are not loaded yet answers under the server\'s active leaf, not a new root', async () => {
     const s = started(uuidv7(), 'hi')
     route = () => json(s, 202)
-    await useChats.getState().send({ chatId: CHAT, content: 'hi', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hi', attachments: [], author: me })
     await tick()
     const post = calls.find((c) => c.method === 'POST')!
     expect('parentId' in post.body).toBe(false)
@@ -364,7 +372,7 @@ describe('robustness', () => {
     const last = msg({ role: 'assistant', status: 'done' })
     useChats.setState({ threads: { [CHAT]: { messages: [last], nextCursor: null, stale: false } } })
     route = () => json(started(last.id, 'next'), 202)
-    await useChats.getState().send({ chatId: CHAT, content: 'next', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'next', attachments: [], author: me })
     await tick()
     expect(calls.find((c) => c.method === 'POST')!.body.parentId).toBe(last.id)
   })
@@ -447,7 +455,7 @@ describe('reloads while an answer streams', () => {
       return new Promise<Response>((r) => waiting.push(() => r(json({ items, nextCursor: null }))))
     }
     const loading = useChats.getState().loadThread(CHAT) // slow: read before the send
-    await useChats.getState().send({ chatId: CHAT, content: 'second', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'second', attachments: [], author: me })
     await tick()
     afterSend = true
     for (const w of waiting.splice(0)) w() // the old read answers late
@@ -492,7 +500,7 @@ describe('reloads while an answer streams', () => {
     const user = { ...s.userMessage!, author: { id: me.id, name: me.name } }
     let release!: () => void
     route = () => new Promise<Response>((r) => (release = () => r(json({ ...s, userMessage: user }, 202))))
-    await useChats.getState().send({ chatId: CHAT, content: 'two', attachments: [], author: me })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'two', attachments: [], author: me })
     const h = useChats.getState().handleEvent
     // the server's events come before the POST's answer
     h({ type: 'message.created', seq: 1, at: 0, data: { chatId: CHAT, message: user } })
@@ -561,7 +569,7 @@ describe('reloads while an answer streams', () => {
     const a = msg({ role: 'assistant', content: 'one' })
     useChats.setState({ threads: { [CHAT]: { messages: [a], nextCursor: null, stale: false } } })
     route = () => new Promise<Response>(() => {})
-    void useChats.getState().send({ chatId: CHAT, content: 'mine', attachments: [], author: me })
+    void useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'mine', attachments: [], author: me })
     const there = msg({ role: 'user', parentId: a.id, content: 'from the phone', author: { id: me.id, name: me.name } })
     useChats.getState().handleEvent({ type: 'message.created', seq: 1, at: 0, data: { chatId: CHAT, message: there } })
     const t = useChats.getState().threads[CHAT]!

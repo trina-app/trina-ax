@@ -7,6 +7,7 @@
 // where the server can make the MP4, instead of copying or downloading the page's code. An intro deck (key
 // "intro-deck", "D2") pages through its slides in the frame; its header offers one [받기 ▾] (PowerPoint, and PDF where
 // the server can make it) and no "save to the team folder": the deck never becomes team material by accident.
+import { APP } from '../lib/provenance'
 import clsx from 'clsx'
 import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, FolderInput, History, Info, Loader2, Presentation, RotateCcw, Shapes, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -152,6 +153,8 @@ export default function ArtifactPanel({ chatId, artifactKey, versionId, onClose 
       await send({
         chatId,
         content: t(failure.kind === 'build' ? 'artifact.fixPromptBuild' : 'artifact.fixPrompt', { title: fixPromptWords(title, 200), key: fixPromptWords(artifact.key, 100), version: artifact.version, error: fixPromptError(failure.error) }),
+        // the app's words (the artifact's title and error), sent as they are: nothing of them is typed (lib/provenance.ts)
+        provenance: APP,
         attachments: [],
         author: { id: me.user.id, name: me.user.name },
       })

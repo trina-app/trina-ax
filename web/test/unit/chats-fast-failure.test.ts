@@ -3,6 +3,7 @@
 // were being read when the events came: the answer's "created" copy (still running) waited for the read and was
 // applied after its end, which had already come; the end was taken back and, since the page knew the answer had
 // ended, nothing read it again. An older running copy never replaces a finished answer.
+import { TYPED } from '../../src/lib/provenance'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { uuidv7, type Message, type TurnStarted } from '@mycel/shared/api'
 import { QUIET_CHECK_MAX_MS, QUIET_CHECK_MS, useChats } from '../../src/store/chats'
@@ -61,7 +62,7 @@ describe('an answer that ends at once while the page is open', () => {
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
     // the page opens the chat (a read starts) and sends at once
     const reading = useChats.getState().loadThread(CHAT)
-    await useChats.getState().send({ chatId: CHAT, content: 'hi', attachments: [], author: { id: 'olga', name: 'Olga' } })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hi', attachments: [], author: { id: 'olga', name: 'Olga' } })
     await tick(1)
     // the server's events: the question and the running answer (held for the read), then the end (100 ms later)
     useChats.getState().handleEvent(created(q, 1))
@@ -85,7 +86,7 @@ describe('an answer that ends at once while the page is open', () => {
     const postGate = new Promise<void>((r) => { answerPost = r })
     route = async (m) => { if (m === 'POST') { await postGate; return json(s, 202) } return json({ items: [] }) }
     useChats.setState({ threads: { [CHAT]: { messages: [], nextCursor: null, stale: false } } })
-    await useChats.getState().send({ chatId: CHAT, content: 'hi', attachments: [], author: { id: 'olga', name: 'Olga' } })
+    await useChats.getState().send({ provenance: TYPED, chatId: CHAT, content: 'hi', attachments: [], author: { id: 'olga', name: 'Olga' } })
     useChats.getState().handleEvent(done(usedUp(a), 1))
     // the running copy of the answer comes after its end (events of two publishes can cross)
     useChats.getState().handleEvent(created(a, 2))

@@ -24,7 +24,7 @@ test('one choice: a press on an option answers with its value at once', async ()
     expect(q3!.getAttribute('type')).toBe('button')
     expect(q4!.textContent).toBe('Q4')
     await m.click(q4!)
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'q4' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'q4' }])
   } finally {
     await m.unmount()
   }
@@ -40,7 +40,7 @@ test('text typed in the card turns the options off; [답하기] sends the text; 
     await m.click(options(m)[0]!)
     expect(answers).toEqual([])
     await m.click('ask-send')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'Both, please' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'Both, please' }])
     expect(m.html()).toContain('>Skip</button>')
   } finally {
     await m.unmount()
@@ -61,7 +61,7 @@ test('several choices: checkboxes, nothing sent on a tick, [답하기] sends the
     }
     expect(answers).toEqual([])
     await m.click('ask-send')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: ['q3', 'q4'] }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: ['q3', 'q4'] }])
   } finally {
     await m.unmount()
   }
@@ -81,7 +81,7 @@ test('a server card with more choices keeps its radios and [답하기]: a pick a
     await m.click(radio)
     expect(answers).toEqual([])
     await m.click('ask-send')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'c' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'c' }])
   } finally {
     await m.unmount()
   }
@@ -95,7 +95,7 @@ test('a server notice with one button (a connection first used in a shared chat)
     expect(m.html()).not.toContain('type="radio"')
     expect(m.find('ask-send')).toBeFalsy()
     await m.click('ask-yes')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'once' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'once' }])
   } finally {
     await m.unmount()
   }

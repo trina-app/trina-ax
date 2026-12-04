@@ -97,3 +97,15 @@ export const browserEnv = (p: Paths): ChromeEnv => chromeEnv(devAllowed(p))
 
 /** a short random name */
 export const randomHex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
+
+/** This installation of the program (docs/decisions/20261204-chrome-profile-auto-on.md): made once by install (kept
+ * over an update), gone with Remove (the folder goes). A profile that kept "allow all sites" from an earlier installation
+ * drops its grants when the id differs. null: the folder cannot be written. */
+export function installId(p: Paths, make = true): string | null {
+  const f = path.join(p.base, 'install-id')
+  try { const v = fs.readFileSync(f, 'utf8').trim(); if (/^[0-9a-f]{32}$/.test(v)) return v } catch { /* not made yet */ }
+  if (!make) return null
+  try { privateDir(p.base); const v = randomHex(16); fs.writeFileSync(f, `${v}\n`, { mode: 0o600, flag: 'wx' }); return v } catch {
+    try { const v = fs.readFileSync(f, 'utf8').trim(); return /^[0-9a-f]{32}$/.test(v) ? v : null } catch { return null }
+  }
+}
