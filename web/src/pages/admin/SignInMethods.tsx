@@ -8,7 +8,8 @@
 // (server/src/auth/google-login.ts startGoogleTry). It replaces the Google row of Team settings.
 // The owner's "Require two-step sign-in for owners and admins" row (server/src/auth/mfa.ts mfaPolicy, off by default,
 // docs/decisions/20261202-admin-mfa-opt-in.md): flipped with the password again; shown on and read-only while the server
-// forces it, or while the team has Google data connected (docs/decisions/20261203-admin-mfa-google.md), with the reason.
+// forces it, or while the team has Google connected for the whole team (a shared Drive or a team Google app, any status;
+// docs/decisions/20261204-admin-mfa-team-google-only.md), with the reason.
 import { useEffect, useState } from 'react'
 import { GOOGLE_SIGN_IN_DOMAINS_MAX, GoogleDomain, type GoogleSignInAdminStatus } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'

@@ -1,6 +1,8 @@
-// Before an owner or admin connects Google data (their own Drive or Google app, a Drive or Google app for the team):
-// owners and admins of a team with Google data must use two-step sign-in (server/src/auth/mfa.ts, policy 'google',
-// docs/decisions/20261203-admin-mfa-google.md). Shown only to an owner or admin who has no authenticator yet, so the
+// Before an owner or admin connects Google for the whole team (a Drive shared with the team, a team Gmail, Calendar,
+// Docs or Sheets; DriveShares.tsx and GoogleAppTeam.tsx only): owners and admins of a team that connected Google for
+// the whole team must use two-step sign-in (server/src/auth/mfa.ts teamGoogleConnected, policy 'google',
+// docs/decisions/20261204-admin-mfa-team-google-only.md). A person's own Drive or Google app does not turn it on, so
+// their own connection rows do not show it. Shown only to an owner or admin who has no authenticator yet, so the
 // code step right after connecting is no surprise. Members never see it (they are not asked).
 import type { Me } from '@mycel/shared/api'
 import { useT } from '../../i18n'
