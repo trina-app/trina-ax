@@ -1,0 +1,52 @@
+# Windows Chrome installer: its windows show (the Done and progress dialogs were invisible)
+
+- Date (UTC): 2026-12-04 09:09
+- Branch: `fix/win-installer-dialogs`
+- Status: in progress
+- Where: chrome-extension/local (the trina-chrome program). Why: found in the Windows end-to-end run of the released
+  chrome-v0.12.5 on the QA PC
+- Version impact: patch, the installer's windows show again; Chrome extension version bumped only if `chrome:check`
+  asks for it (the program ships with the extension's release)
+
+## Goal
+
+On Windows, the signed `Trina-AX-Chrome-Setup-0.12.5.exe` installed everything, but its "Done" dialog never appeared.
+The person saw an empty console window and nothing else, and the setup process waited forever. The uninstall from
+Settings › Apps (`uninstall --gui`) did the same.
+
+Root cause, checked on the PC: `windowsDialogs()` starts PowerShell with Node's `windowsHide: true`. That sets
+STARTF_USESHOWWINDOW with SW_HIDE, and Windows applies it to the process's first ShowWindow call, which is the
+WinForms dialog. Its window exists, but its visibility is false. The same form started with `windowsHide: false` was
+visible. With `windowsHide: true` and the form shown and hidden once before `ShowDialog()`, it was also visible, and
+there was no console flash.
+
+## Scope
+
+In: WIN_FORM shows and hides the form once, transparent, before `ShowDialog()`. This covers the progress dialog,
+every question and the Done dialog, in setup and in uninstall. A unit test keeps that order.
+Out: the empty console window that stays open (`hideConsole`'s FreeConsole did not close it on the PC). It is
+reported for a separate look.
+
+## Steps
+
+1. Plan (this file).
+2. setup.ts WIN_FORM: prime the first ShowWindow.
+3. Unit test; `chrome:check` (bump if it asks); typecheck; check:prepush.
+4. PR into dev, not enqueued.
+
+## Decisions
+
+none.
+
+## Risks
+
+Windows-only script text; Mac and Linux untouched.
+
+## Tests
+
+`bun test tests/unit/chrome-local*.test.ts`, `bun run typecheck`, `bun run check:prepush`. On the QA PC, the
+`windowsHide: true` spawn showed the form with this change and hid it without the change.
+
+## Result
+
+(filled in at the end)
