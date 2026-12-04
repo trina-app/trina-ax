@@ -8,7 +8,7 @@
 Ask from Trina, Claude Code, Codex or Chrome's side panel. It works in its own background windows,<br>
 so your mouse, your keyboard and the tab you are reading stay yours.
 
-[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.7, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
+[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.12.5, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
 
 </div>
 
@@ -91,7 +91,7 @@ not that it can't. Products change: check the linked pages.
 | Finds pages from your browsing history | ✓ after you allow it [T2] | ✓ with memory on [A6] | Partly: memory "coming soon" [E1] | ? |
 | ***Team and cost*** | | | | |
 | Team approvals and audit log | ✓ per-profile site approvals, audit log [T1] | Partly: Enterprise controls who runs agents; credential use is logged [A2] | ? | Partly: admins turn it on or off and set site lists [C1] |
-| Price | Free with your own Claude Code, Codex or Claude (Mac); team features need a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
+| Price | Free with your own Claude Code, Codex or Claude (Mac, Windows, Linux); team features need a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
 | AI model | Your team's: Claude Code, Codex or an API key | Your ChatGPT or Claude plan, or an API key [A2] | Any agent you bring [E1] | Claude [C1] |
 | ***Measured*** | | | | |
 | Our 40-task test (same AI for all) | 30/40, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
@@ -153,7 +153,7 @@ Every task, judge's reason, script and result file: [docs/benchmarks/chrome-onli
 ## Install
 
 1. **Chrome Web Store:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc)
-   (version 0.10.7, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
+   (version 0.12.5, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
 2. **As a developer, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
    turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
 
