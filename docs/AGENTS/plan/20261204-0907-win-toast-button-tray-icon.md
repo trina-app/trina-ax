@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-04 09:07
 - Branch: `fix/win-toast-button-tray-icon`
-- Status: in progress
+- Status: done
 - Where: desktop (`desktop/src/main`, `desktop/src/common`). Why: the desktop app owns the tray, its notifications
   and its Windows identity (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (the tray icon and balloon words, and fixes; no new feature)
@@ -51,7 +51,7 @@ Out: persisting tokens across app runs (a press after a restart opens the app on
 
 ## Decisions
 
-`docs/decisions/<date>-win-app-identity-tray-icon.md`
+`docs/decisions/20261204-win-app-identity-tray-icon.md`
 
 ## Risks
 
@@ -65,4 +65,12 @@ run on the QA PC.
 
 ## Result
 
-(filled in at the end)
+Built as planned, plus one finding: a balloon with a custom icon is dropped by Windows 11, so the balloon takes the
+tray's icon. On the QA PC (dev bundle on Electron 44.11.6 as a copy with a TEST Start menu shortcut for its own id):
+- the toast showed "Mark as read", and a real click reached the fake server's read endpoint;
+- the tray icon and the balloon are the Trina icon, with the new words;
+- the installed app's Start menu shortcut, activator and trina-ax:// handler were unchanged before and after.
+
+The test shortcut, the copy's activator key, its notification-settings key and the work folder were removed afterwards.
+A press from Action Center after the object is gone is covered by unit tests (Windows gives no way to force the object
+away on demand).

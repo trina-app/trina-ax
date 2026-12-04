@@ -64,7 +64,7 @@ export interface NoteLike {
 }
 export interface NotifierDeps {
   /** a system notification (Electron's Notification); `actions`: its buttons (macOS) */
-  create(n: { title: string; body: string; actions?: { type: 'button'; text: string }[] }): NoteLike
+  create(n: { title: string; body: string; actions?: { type: 'button'; text: string }[]; id?: string }): NoteLike
   supported(): boolean
   /** is the window focused now (BaseWindow.isFocused): then nothing shows */
   focused(): boolean
@@ -84,7 +84,16 @@ export interface NotifierDeps {
   markReadLabel?: () => string | null
   /** the button was pressed: the team page marks it read (bridge:read) */
   read?(token: string): void
+  /** a fresh id for a notification with "Mark as read" (activated() finds it again); tests pass their own */
+  newId?: () => string
 }
+
+/** Windows' word for a press that reached the app (Electron's Notification.handleActivation: also after the object is
+ * gone, from Action Center) */
+export interface Activation { type: string; actionIndex?: number; arguments: string }
+
+/** an id this app gives a notification with "Mark as read": only these are looked for in an activation */
+export const READ_ID = /mycel-read-[0-9a-f]{32}/
 export interface NotifyInput { title: string; body: string; tag?: unknown; open?: unknown; read?: unknown }
 export type TestOutcome = 'shown' | 'off' | 'unsupported' | 'limited' | 'unknown'
 export interface Notifier {
@@ -100,6 +109,9 @@ export interface Notifier {
   /** a team page is open and may be in front: the system's question about notifications, while the person looks.
    * Once per app run, and only while the window is focused (else at a later call). */
   ask(): void
+  /** Windows: a press that reached the app with no live notification object (Action Center, a collected object):
+   * "Mark as read" of a notification this run made, once, while the team is the same. Anything else: nothing. */
+  activated(a: Activation): void
 }
 
 /** Where a room notification carries "Mark as read": Electron's button actions work on macOS, Windows (toast
@@ -124,6 +136,15 @@ export function makeNotifier(d: NotifierDeps): Notifier {
   const live = new Set<NoteLike>()
   /** a team switch moves it on: a click on an older one opens nothing */
   let generation = 0
+  /** the notifications with "Mark as read" this run made, by their id: the token and the team's generation (at most
+   * READ_IDS_MAX, the oldest go first). A press reads once, by whichever way comes first. */
+  const readIds = new Map<string, { token: string; born: number }>()
+  const readOnce = (id: string) => {
+    const r = readIds.get(id)
+    if (!r) return
+    readIds.delete(id)
+    if (r.born === generation) d.read!(r.token)
+  }
   /** the system was asked about notifications in this run (ask) */
   let asked = false
   const close = (note: NoteLike) => {
@@ -145,7 +166,12 @@ export function makeNotifier(d: NotifierDeps): Notifier {
   const post = (n: { title: unknown; body: unknown }, tag: string | null, open: string | null, events?: (note: NoteLike) => void, read: string | null = null) => {
     const born = generation
     const label = read && d.read ? d.markReadLabel?.() ?? null : null
-    const note = d.create({ title: String(n.title ?? '').slice(0, 200), body: String(n.body ?? '').slice(0, 1000), ...(label ? { actions: [{ type: 'button' as const, text: label }] } : {}) })
+    const readId = label ? (d.newId ?? randomReadId)() : null
+    if (readId) {
+      readIds.set(readId, { token: read!, born })
+      if (readIds.size > READ_IDS_MAX) readIds.delete(readIds.keys().next().value!)
+    }
+    const note = d.create({ title: String(n.title ?? '').slice(0, 200), body: String(n.body ?? '').slice(0, 1000), ...(label ? { actions: [{ type: 'button' as const, text: label }] } : {}), ...(readId ? { id: readId } : {}) })
     if (tag) {
       const before = byTag.get(tag)
       byTag.delete(tag)
@@ -166,7 +192,7 @@ export function makeNotifier(d: NotifierDeps): Notifier {
     if (label) note.on('action', () => {
       live.delete(note)
       if (tag && byTag.get(tag) === note) byTag.delete(tag)
-      if (born === generation) d.read!(read!)
+      readOnce(readId!)
     })
     events?.(note)
     note.show()
@@ -210,5 +236,18 @@ export function makeNotifier(d: NotifierDeps): Notifier {
       asked = true
       try { d.ask() } catch { /* no notifications on this system */ }
     },
+    activated(a) {
+      if (!a || a.type !== 'action' || a.actionIndex !== 0 || typeof a.arguments !== 'string' || a.arguments.length > 2000) return
+      const m = READ_ID.exec(a.arguments)
+      if (m) readOnce(m[0])
+    },
   }
+}
+
+/** at most this many "Mark as read" ids are kept for presses from Action Center */
+export const READ_IDS_MAX = 100
+function randomReadId(): string {
+  const b = new Uint8Array(16)
+  crypto.getRandomValues(b)
+  return 'mycel-read-' + [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
 }

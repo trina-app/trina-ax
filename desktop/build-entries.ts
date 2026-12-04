@@ -23,4 +23,9 @@ export const UI_PAGES = ['welcome.html', 'pane.html', 'hostbar.html', 'findbar.h
 export const COPIED: readonly (readonly [from: string, to: string])[] = [
   ['src/ui/ui.css', 'ui/ui.css'],
   ['src/main/pane/page-script.js', 'page-script.js'],
+  // the notification area's icon (main/tray.ts), from the app icon at each size Windows draws it (100, 150, 200 %; made by
+  // editions/trina/branding/logo/make.py); Electron picks the size by the @<scale>x names
+  ['build-resources/linux-icons/16x16.png', 'tray/tray.png'],
+  ['build-resources/linux-icons/24x24.png', 'tray/tray@1.5x.png'],
+  ['build-resources/linux-icons/32x32.png', 'tray/tray@2x.png'],
 ]

@@ -26,6 +26,10 @@ export const PRODUCT = {
   /** the desktop app's own settings folder (Electron userData: remembered teams, window size, language). This is a
    *  path on the desks, not a name: it stays when the product is renamed, or every desk would forget its teams. */
   desktopDataDir: 'Team AX',
+  /** Windows: the installed desktop app's toast activator (the COM class Windows starts for a press on a notification's
+   *  button; the Start menu shortcut carries it as System.AppUserModel.ToastActivatorCLSID). The one Electron gave the
+   *  installed app until 0.37 (seen on installed machines), set explicitly since. An installation id: keep it. */
+  desktopToastActivatorClsid: '{BADDA63E-D2A8-485D-91BA-295C9FB5AA95}',
   /** prefix of environment variables the server reads (MYCEL_PORT, MYCEL_CONFIG, ...) */
   envPrefix: 'MYCEL_',
   /** MCP server name the engine sees: tools appear as mcp__team__<tool> */
