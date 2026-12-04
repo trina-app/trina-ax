@@ -668,10 +668,15 @@ describe('office-install.sh / office-uninstall.sh dry paths', () => {
     fs.writeFileSync(path.join(B, 'app', 'server', 'src', 'office.js'), `const { main } = await import(${JSON.stringify(path.join(REPO, 'server', 'src', 'office', 'cli.ts'))}); process.exit(await main(process.argv.slice(2)))\n`)
     for (const f of ['office-install.sh', 'office-uninstall.sh']) fs.copyFileSync(path.join(REPO, 'scripts', 'office', f), path.join(B, f))
   })
+  // a launchctl that knows no agent: the scripts must not see (or boot out) this Mac's own LaunchAgents, such as a real
+  // office installation's app.team-ax.office, which made check-only print "in use by this installation's running agent"
+  const noLaunchd = path.join(BASE, 'no-launchd')
   const run = (script: string, args: string[], env: Record<string, string> = {}) => {
+    fs.mkdirSync(noLaunchd, { recursive: true })
+    fs.writeFileSync(path.join(noLaunchd, 'launchctl'), '#!/bin/sh\nexit 113\n', { mode: 0o755 })
     const p = Bun.spawnSync(['bash', path.join(B, script), ...args], {
       stdout: 'pipe', stderr: 'pipe',
-      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: path.join(BASE, 'fakehome'), TEAMAX_TEST_UNAME: 'Darwin', TEAMAX_TEST_OSVERSION: '15.1', TEAMAX_TEST_ARCH: 'arm64', ...env },
+      env: { HOME: path.join(BASE, 'fakehome'), TEAMAX_TEST_UNAME: 'Darwin', TEAMAX_TEST_OSVERSION: '15.1', TEAMAX_TEST_ARCH: 'arm64', ...env, PATH: `${noLaunchd}:${env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin'}` },
     })
     return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() }
   }
@@ -737,6 +742,20 @@ describe('office-install.sh / office-uninstall.sh dry paths', () => {
     const stub = cltGit('clt-git-69', 'exit 69')
     const line = "Project sync needs Apple's Command Line Tools: run xcode-select --install"
     const env = (git: string) => ({ TEAMAX_CLAUDE_BIN: fakeClaude(true), TEAMAX_TEST_CLT_GIT: git, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` })
+    // Every case runs the installer's own git block (the lines under its "# ---- git for project sync" header), not
+    // the whole --check-only run: that one starts the bundled bun 3-4 times (configure, claude-mcp, check-ports,
+    // desktop), about 1.5 s each run on a CI runner, so four runs went past the 5 s test limit. One whole run below
+    // shows that missing tools never stop the installer.
+    const full = fs.readFileSync(path.join(B, 'office-install.sh'), 'utf8').split('\n')
+    const start = full.findIndex((l) => l.startsWith('# ---- git for project sync'))
+    const end = full.findIndex((l, i) => i > start && l.startsWith('# ----'))
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const block = ['say() { echo "office-install: $*"; }', ...full.slice(start, end)].join('\n')
+    const detect = (git: string) => {
+      const p = Bun.spawnSync(['bash', '-c', block], { stdout: 'pipe', stderr: 'pipe', env: { HOME: path.join(BASE, 'fakehome'), ...env(git) } })
+      return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() }
+    }
     const cases: [number, string, boolean][] = [
       [0, good, true], // the tools are there
       [0, path.join(BASE, 'no-clt-git'), false], // no tools
@@ -745,11 +764,17 @@ describe('office-install.sh / office-uninstall.sh dry paths', () => {
     ]
     for (const [xs, git, has] of cases) {
       xcodeSelect(xs)
-      const r = run('office-install.sh', ['--prefix', prefix, '--lan-port', '18443', '--app-port', '18430', '--check-only'], env(git))
-      expect(r.code, `${xs} ${git}`).toBe(0) // never a stop
+      const r = detect(git)
+      expect(r.code, `${xs} ${git}`).toBe(0)
       expect(r.out.includes(line), `${xs} ${git}`).toBe(!has)
       if (has) expect(r.out).toContain('project sync: git version 2.39.5')
     }
+    // the whole installer with no git at all (the stub that exits 69): it says so and goes on, never a stop
+    xcodeSelect(0)
+    const r = run('office-install.sh', ['--prefix', prefix, '--lan-port', '18443', '--app-port', '18430', '--check-only', '--no-desktop'], env(stub))
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain(line)
+    expect(r.out).toContain('check only: nothing changed')
     expect(fs.existsSync(marks)).toBe(false)
     // and in the source: no softwareupdate, no /usr/bin/git outside comments
     const src = fs.readFileSync(path.join(REPO, 'scripts', 'office', 'office-install.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
