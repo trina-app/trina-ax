@@ -8,7 +8,7 @@
 트리나, Claude Code, Codex, 크롬 옆 패널 어디서든 시키면 돼요.<br>
 AI는 뒤에 따로 띄운 창에서 일해요. 마우스도, 키보드도, 보던 탭도 그대로예요.
 
-[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.7, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
+[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.12.5, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
 
 </div>
 
@@ -44,7 +44,7 @@ AI가 단계마다 맞는 프로필을 골라요. "회사 프로필에서 주문
 **AI가 서버에서 돌아도 돼요.** 확장 프로그램이 우리 팀 트리나 주소로 연결돼요.
 그래서 호스팅 팀이어도, 아침 7시에 도는 내 예약 작업이어도 내 브라우저를 써요. 내 컴퓨터 앱에서만 되는 게 아니에요.
 
-**프로필 연결은 클릭 한 번으로 끝.** 맥에서 트리나 AX 데스크톱 앱을 열면 설정 › AI 브라우저에 내 컴퓨터의 크롬, 엣지, 브레이브 프로필이 다 보여요.
+**프로필 연결은 클릭 한 번으로 끝.** 트리나 AX 데스크톱 앱을 열면 설정 › AI 브라우저에 내 컴퓨터의 크롬, 엣지, 브레이브 프로필이 다 보여요.
 **모두 연결**을 누르면 끝나요. 팀 로그인이나 코드, 이름이 필요 없어요. 확장이 없는 프로필은 스토어 페이지가 열리고, 거기서 **Chrome에 추가**를 누르면 알아서 연결돼요. 내 Claude Code·Codex와 쓸 때는 나중에 확장을 추가한 프로필이 알아서 켜져요.
 
 **옆 패널에서 쓰던 AI 그대로.** 아이콘을 누르거나 Alt+Shift+T(Mac), Ctrl+Shift+Y(Windows·Linux)를 누르면 페이지 옆에서 트리나와 대화해요.
@@ -86,7 +86,7 @@ AI에게 브라우저를 맡기는 방법 네 가지를 나란히 놓았어요. 
 | 방문 기록에서 페이지 찾기 | ✓ 허용한 뒤에 [T2] | ✓ 메모리를 켜면 [A6] | 일부: 메모리는 "곧 나와요" [E1] | ? |
 | ***팀과 비용*** | | | | |
 | 팀 허용 관리와 감사 기록 | ✓ 프로필별 사이트 허용, 감사 기록 [T1] | 일부: 엔터프라이즈에서 누가 AI를 돌릴지 관리, 계정 정보 사용 기록 [A2] | ? | 일부: 관리자가 켜고 끄고 사이트 목록을 정해요 [C1] |
-| 가격 | 확장 프로그램은 무료. 내 Claude Code·Codex·Claude로 쓰면 계정이 필요 없어요(맥). 팀 기능은 트리나 AX 팀이 필요해요(직접 설치하면 무료, [호스팅 요금](https://ax.trina.app/pricing)) | 무료, 월 $20, $200, 엔터프라이즈 [A2] | 무료 [E1] | Claude Pro, Max, Team, Enterprise 요금제 [C1] |
+| 가격 | 확장 프로그램은 무료. 내 Claude Code·Codex·Claude로 쓰면 계정이 필요 없어요(맥, 윈도우, 리눅스). 팀 기능은 트리나 AX 팀이 필요해요(직접 설치하면 무료, [호스팅 요금](https://ax.trina.app/pricing)) | 무료, 월 $20, $200, 엔터프라이즈 [A2] | 무료 [E1] | Claude Pro, Max, Team, Enterprise 요금제 [C1] |
 | AI 모델 | 팀이 쓰는 AI: Claude Code, Codex, API 키 | 쓰고 있는 ChatGPT·Claude 요금제나 API 키 [A2] | 가져온 AI 무엇이든 [E1] | Claude [C1] |
 | ***측정*** | | | | |
 | 저희 40개 시험 (모두 같은 AI) | 30/40, 42.9초 | 30/40, 58.7초 | 15/40\*, 257.1초 | 측정 안 함 |
@@ -143,7 +143,7 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 
 ## 설치
 
-1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.7, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
+1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.12.5, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
 2. **개발자라면 직접 설치:** 빌드하고([DEVELOPING.md](DEVELOPING.md#build)), `chrome://extensions`를 열어 **개발자 모드**를 켠 다음 **압축해제된 확장 프로그램을 로드합니다**에서 `chrome-extension/dist`를 고르면 돼요.
 
 내 Claude Code, Codex, Claude 앱으로 쓰면 팀도 계정도 필요 없어요. 트리나 AX 팀과 쓸 수도 있어요(호스팅이든 우리 서버든 괜찮아요). 확장 프로그램은 무료예요.
