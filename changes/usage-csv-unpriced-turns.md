@@ -1,0 +1,1 @@
+- Admin usage CSV exports now include `unpriced_turns`, the number of turns in each row whose cost is partly or wholly unknown. A positive count means `cost_usd` includes only the known amount.

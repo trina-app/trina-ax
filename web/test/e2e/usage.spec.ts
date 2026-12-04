@@ -48,8 +48,8 @@ test('all groupings show shares of displayed row tokens and preserve report tota
     const csv = await fs.readFile((await download.path())!, 'utf8')
     // the CSV carries exactly the range that was asked for (the default "Last 30 days")
     const range = [asked.from, asked.to]
-    expect(csv).toBe('\uFEFFgroup_by,from,to,key,label,turns,input_tokens,output_tokens,cost_usd,attribution\r\n' +
-      tokens.map((n, i) => `${group},${range[0]},${range[1]},${group}-${i},${i === 0 ? "'=1+1" : `${group} ${i}`},1,${n - 100},100,${i * 0.125},${group === 'skill' ? 'whole turn; skill rows may overlap' : 'turn totals'}\r\n`).join(''))
+    expect(csv).toBe('\uFEFFgroup_by,from,to,key,label,turns,input_tokens,output_tokens,cost_usd,attribution,unpriced_turns\r\n' +
+      tokens.map((n, i) => `${group},${range[0]},${range[1]},${group}-${i},${i === 0 ? "'=1+1" : `${group} ${i}`},1,${n - 100},100,${i * 0.125},${group === 'skill' ? 'whole turn; skill rows may overlap' : 'turn totals'},${i === 0 ? 1 : 0}\r\n`).join(''))
   }
 })
 
@@ -69,7 +69,7 @@ test('zero usage produces finite zero-width bars and an empty range remains expo
   await expect(page.getByTestId('usage-table')).toHaveCount(0)
   await expect(page.getByTestId('usage-csv')).toBeEnabled()
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('usage-csv').click()])
-  expect(await fs.readFile((await download.path())!, 'utf8')).toBe('\uFEFFgroup_by,from,to,key,label,turns,input_tokens,output_tokens,cost_usd,attribution\r\n')
+  expect(await fs.readFile((await download.path())!, 'utf8')).toBe('\uFEFFgroup_by,from,to,key,label,turns,input_tokens,output_tokens,cost_usd,attribution,unpriced_turns\r\n')
 })
 
 for (const [locale, phrases] of [
@@ -101,9 +101,9 @@ for (const [locale, phrases] of [
     }
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('usage-csv').click()])
     const csv = await fs.readFile((await download.path())!, 'utf8')
-    expect(csv).toContain(',managed,Managed subscription,1,100,20,0,turn totals\r\n')
-    expect(csv).toContain(',api,API key,1,200,30,0.125,turn totals\r\n')
-    expect(csv).toContain(',dev,Development local-login,1,300,40,0.5142,turn totals\r\n')
+    expect(csv).toContain(',managed,Managed subscription,1,100,20,0,turn totals,0\r\n')
+    expect(csv).toContain(',api,API key,1,200,30,0.125,turn totals,0\r\n')
+    expect(csv).toContain(',dev,Development local-login,1,300,40,0.5142,turn totals,0\r\n')
     await page.getByTestId('usage-groupby').selectOption('skill')
     await expect(page.getByTestId('usage-skill-note')).toContainText(phrases[4])
     await expect(page.getByTestId('usage-table')).toBeVisible()
