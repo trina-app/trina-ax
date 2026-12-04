@@ -78,7 +78,7 @@ test('the confirmation card: the folder row with what it holds, the later-files 
     expect(m.get('share-ask-folder-later').textContent).toBe(t('fileShare.folderLater'))
     expect(m.html()).not.toContain('users/')
     await m.click('ask-yes')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'yes' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'yes' }])
   } finally { await m.unmount() }
 })
 

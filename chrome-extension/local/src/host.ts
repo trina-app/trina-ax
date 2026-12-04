@@ -14,8 +14,11 @@ import { findMark, listProfiles } from '../../../desktop/src/common/chrome-profi
 import { ConnectAll } from './connect-all'
 import { FrameReader, frame, LineReader } from './native-io'
 import { AUTH_MAX, AUTH_MS, authProof, connectPeer, endpoints, liveProfiles, NONCE, proofMatches, sweepStale } from './peers'
-import { browserEnv, extensionIds, privateDir, randomHex, sysOf, type Paths, type Sys } from './paths'
+import { browserEnv, extensionIds, installId, privateDir, randomHex, sysOf, type Paths, type Sys } from './paths'
 import { appsSetUp, cleanUpAfterUninstall, lastApps, setupApps, uninstall, type InstallDeps } from './install'
+
+/** what an AI app hears about a profile its person turned off */
+export const OFF_TEXT = 'The user turned this browser profile off for AI apps. Nothing was done there. Ask them to click the Trina AX extension icon in that profile and press "Turn on in this profile", or use another profile.'
 
 export const VERSION = typeof __LOCAL_VERSION__ === 'string' ? __LOCAL_VERSION__ : '0.0.0-dev'
 declare const __LOCAL_VERSION__: string | undefined
@@ -79,6 +82,29 @@ export function tokenMatches(line: string, token: string): boolean {
   return timingSafeEqual(Buffer.from(got.token), Buffer.from(token))
 }
 
+/** The profiles the person skipped in "Connect all" (any profile's list; docs/decisions/20261204-chrome-profile-auto-on.md):
+ * a profile that turned itself on goes off again when its key is here. In the program's own folder (0700). */
+export const skipFile = (p: Paths) => path.join(p.base, 'skip.json')
+export function readSkip(p: Paths): string[] {
+  try { const v = JSON.parse(fs.readFileSync(skipFile(p), 'utf8')) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length <= 200).slice(-200) : [] } catch { return [] }
+}
+export function writeSkip(p: Paths, keys: string[]): void {
+  try { privateDir(p.base); fs.writeFileSync(skipFile(p), JSON.stringify([...new Set(keys)].slice(-200)), { mode: 0o600 }) } catch { /* not kept: the extension's own list still skips */ }
+}
+/** "Allow all sites in all my profiles" was turned on in a profile (a hint: each profile's ask window offers all sites
+ * first; nothing is allowed by it) */
+export const allProfilesFile = (p: Paths) => path.join(p.base, 'all-profiles')
+export const allProfilesOn = (p: Paths) => fs.existsSync(allProfilesFile(p))
+function setAllProfilesHint(p: Paths, on: boolean) {
+  try { if (on) { privateDir(p.base); fs.writeFileSync(allProfilesFile(p), 'on\n', { mode: 0o600 }) } else fs.rmSync(allProfilesFile(p), { force: true }) } catch { /* a hint only */ }
+}
+/** the person's own name over the browser's (the browser's kept as chromeName) */
+export const withLabel = (profile: LocalProfile, label: string): LocalProfile => {
+  const { chromeName, ...rest } = profile
+  const base = { ...rest, name: chromeName ?? rest.name }
+  return label && label !== base.name ? { ...base, name: label, chromeName: base.name } : base
+}
+
 /** the ready frame's word on the AI apps (state.json) */
 function appsStateOf(p: Paths) { const apps = lastApps(p); return { appsSetUp: appsSetUp(p), ...(apps ? { apps } : {}) } }
 
@@ -97,7 +123,13 @@ export function runHost(d: HostDeps): void {
   const callOwner = new Map<string, Session>()
   const historyOwner = new Map<string, Session>()
   let profile: LocalProfile | null = null
+  /** the person's own name for this profile (the extension's hello, then local.label) */
+  let label = ''
+  /** its person turned it off there: the extension only lets the AI apps know (no call goes through) */
+  let off = false
   let extVersion = ''
+  /** the ready frame: the AI apps' state, this profile's skip, the all-profiles hint */
+  const readyExtra = () => { const id = installId(d.paths); return { ...appsState(), ...(profile && readSkip(d.paths).includes(profile.key) ? { skipped: true } : {}), ...(allProfilesOn(d.paths) ? { allProfiles: true } : {}), ...(id ? { installId: id } : {}) } }
   let server: net.Server | null = null
   let sockPath = ''
   let connectAll: ConnectAll | null = null
@@ -154,12 +186,35 @@ export function runHost(d: HostDeps): void {
     const x = f.data
     switch (x.type) {
       case 'local.connectAll':
+        // kept for the profiles that turn themselves on later: this run covers every profile, so its list is the list
+        // (a profile un-skipped since is not left in it)
+        writeSkip(d.paths, x.skip)
         connectAll?.stop()
         connectAll = new ConnectAll({ env, ids, live: () => liveProfiles(d.paths.run) }, { skip: x.skip, stores: x.stores, onChange: (rows, done) => toExt({ type: 'local.progress', rows, done }) })
         void connectAll.run().catch(() => {})
         return
       case 'local.skip':
+        writeSkip(d.paths, x.skip ? [...readSkip(d.paths), x.key] : readSkip(d.paths).filter((k) => k !== x.key))
         connectAll?.setSkip(x.key, x.skip)
+        return
+      case 'local.label': {
+        label = x.label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60)
+        if (!profile) return
+        profile = withLabel(profile, label)
+        toExt({ type: 'local.profile', profile })
+        // the AI apps connected now see the new name at once
+        for (const s of sessions.values()) s.sock.write(`${JSON.stringify({ type: 'profile', profile })}\n`)
+        return
+      }
+      case 'local.allProfiles':
+        setAllProfilesHint(d.paths, x.on)
+        void tellPeers({ type: 'local.allProfiles', on: x.on })
+        return
+      case 'local.profiles':
+        void liveProfiles(d.paths.run, sockPath).then((live) => {
+          const on = [...live.values()].filter((p) => !p.off).length + (profile && !off ? 1 : 0)
+          toExt({ type: 'local.profiles', total: listProfiles(env, ids).length, live: on })
+        }, () => {})
         return
       case 'local.offer':
         void offer(x.from, x.settings)
@@ -191,11 +246,16 @@ export function runHost(d: HostDeps): void {
 
   /** this profile's site settings to every other connected profile, each of which asks its own person */
   async function offer(from: string, settings: LocalSiteSettings) {
+    await tellPeers({ type: 'local.offer', from, settings })
+  }
+
+  /** one line to every other connected profile's helper (as a session: it passes on only what fromSession lets by) */
+  async function tellPeers(m: Record<string, unknown>) {
     for (const ep of endpoints(d.paths.run, sys)) {
       if (ep.id === sockPath) continue
       const p = await connectPeer(ep, 1500)
       if (!p) continue
-      p.send({ type: 'local.offer', from, settings })
+      p.send(m)
       setTimeout(() => p.close(), 300)
     }
   }
@@ -208,20 +268,27 @@ export function runHost(d: HostDeps): void {
       return
     }
     extVersion = String(o.version ?? '').slice(0, 40)
+    if (typeof o.label === 'string') label = o.label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60)
+    off = o.off === true
     if (!server) await listen()
     // which profile this is: the folder holding the extension's fresh mark, named from Local State. The browser writes
     // the extension's storage to disk a moment after the extension set it: looked for again for a few seconds, and the
     // extension told again once found
     const mark = typeof o.mark === 'string' ? o.mark : null
     if (mark && !profile) profile = await findProfile(mark)
-    toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...appsState() })
+    toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...readyExtra() })
     tellClients()
     if (mark && !profile) {
       for (let i = 0; i < 40 && !profile && !ended; i++) {
         await new Promise((r) => setTimeout(r, 250))
         profile = await findProfile(mark)
       }
-      if (profile) toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...appsState() })
+      if (profile) {
+        toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...readyExtra() })
+        // an AI app that joined before the profile was found (its hello had none) learns its name now (re-walk
+        // 2026-12-04: a running app listed the new profile as "Chrome profile")
+        for (const s of sessions.values()) s.sock.write(`${JSON.stringify({ type: 'profile', profile })}\n`)
+      }
     }
   }
 
@@ -229,7 +296,7 @@ export function runHost(d: HostDeps): void {
     const at = await findMark(env, ids, mark).catch(() => null)
     if (!at) return null
     const p = listProfiles(env, ids).find((x) => x.browser === at.browser && x.dir === at.dir)
-    return { key: `${at.browser}/${at.dir}`, browser: at.browser, dir: at.dir, name: (p?.name || p?.email || at.dir).slice(0, 200), ...(p?.email ? { email: p.email } : {}) }
+    return { ...withLabel({ key: `${at.browser}/${at.dir}`, browser: at.browser, dir: at.dir, name: (p?.name || p?.email || at.dir).slice(0, 200), ...(p?.email ? { email: p.email } : {}) }, label), ...(off ? { off: true } : {}) }
   }
 
   async function listen() {
@@ -328,6 +395,8 @@ export function runHost(d: HostDeps): void {
       if (first) tellClients()
       return
     }
+    // another profile turned "all sites in all my profiles" on or off: a hint for this profile's ask window only
+    if (o?.type === 'local.allProfiles' && typeof o.on === 'boolean') { toExt({ type: 'local.allProfiles', on: o.on }); return }
     if (o?.type === 'local.offer') {
       const f = LocalExtFrame.safeParse(o)
       if (f.success && f.data.type === 'local.offer') toExt({ type: 'local.offer', from: f.data.from, settings: f.data.settings })
@@ -335,6 +404,11 @@ export function runHost(d: HostDeps): void {
     }
     const out = admitFromSession(m, s, { calls: callOwner, histories: historyOwner })
     if (!out) return
+    // turned off by its person: nothing reaches this profile; the app is told why
+    if (off) {
+      if (out.type === 'browser.call') sock.write(`${JSON.stringify({ type: 'browser.result', result: { callId: (out.call as { callId: string }).callId, ok: false, content: [{ type: 'text', text: OFF_TEXT }], error: 'turned off' } })}\n`)
+      return
+    }
     // past what Chrome takes from a helper (1 MB): answered at once, never left waiting
     if (!frame(out)) {
       if (out.type === 'browser.call') {

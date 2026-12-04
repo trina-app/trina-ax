@@ -52,7 +52,48 @@
     `HEAD` and refs are validated ref names; `commondir`, `.git` and alternates are checked above.
   - `git branch --sort`/`--format` (ref-filter atoms such as `%(signature)` run gpg or gpgsm) and any word with
     `signature` or `%G` are never zero-click. `diff.external=` is no longer set (it broke every git diff).
-- **Known limits:** the check and the run are separate moments (a file swapped between them is not seen; the run
+  - Fourth review of #1035: **the seal is proven, not assumed.** The tab's seal script prints a random per-tab marker
+    (an invisible OSC sequence) as its very last step; the app types a no-click line only after it has seen that
+    marker, else the tab ends and the person is asked. So an `exec tmux`/`exec zsh` in a startup file, a ZDOTDIR set in
+    /etc/zshenv or `setopt no_rcs` (which skip our last step) never get a no-click line. A wrapper that cannot be
+    written gives no AI tab at all (never the person's plain shell in the project folder); the wrapper folder is made
+    again when it is gone; seal files are deleted when seen or when the tab ends. The seal also turns the line editor
+    off (zsh `unsetopt zle`; bash `set +o emacs +o vi`, ble.sh detached), clears every trap and zsh's sched list,
+    unsets CDPATH, gives output back to the terminal (powerlevel10k's instant prompt), and, in a no-click tab, removes
+    every alias and every function named like a command of the read-only set (`cd`, `git`, `ls`, ...). Startup files
+    run under GIT_CEILING_DIRECTORIES of our empty folder (the person's value is put back).
+  - Review of the follow-up: hooks are cleared by **category** where the shell allows it. zsh: tracing off first,
+    `trap -` (every trap) and every `TRAP*` function, every `*_functions` hook array (zsh_directory_name_functions
+    included) and every special function (precmd, preexec, chpwd, periodic, zshexit, zshaddhistory,
+    zsh_directory_name, command_not_found_handler), a prompt without named directories (`%/`), no mail checks. bash:
+    `set +xv` and a plain PS4 first, then a reset of every signal `compgen -A signal` lists plus DEBUG, ERR, RETURN and
+    EXIT, `command_not_found_handle` removed, MAILPATH/MAIL/MAILCHECK unset. The seal file's path is taken off the
+    environment before the startup files run; a clicked tab keeps a GIT_CEILING_DIRECTORIES the startup files set.
+    The wrapper files have names of their content and are written once (a new temp file and a rename).
+  - Final review of #1049: **the seal checks its own result before the marker.** zsh: every hook array empty, no
+    TRAP* or special function, no function shadowing a builtin the seal uses (builtin, command, unset, set, trap,
+    printf, ...) or, in a no-click tab, a read-only command; zle, xtrace, verbose, prompt_subst, rcs and correct off;
+    the prompt ours; no MAILPATH, CDPATH, TMOUT or REPORTTIME; nothing scheduled; no alias in a no-click tab. bash:
+    no PROMPT_COMMAND, PS0/PS1/PS2/PS4 ours, no MAILPATH, CDPATH, TMOUT or BASH_ENV, `trap -p` empty, the same
+    functions absent (`declare -F`), no readline or tracing, no alias in a no-click tab. Any check that fails (a
+    readonly PROMPT_COMMAND, PS1 or hook array, `readonly -f ls`) means no `cd` into the folder and no marker: the
+    shell stays in our empty folder and the person is asked. Functions named `builtin`/`command` are removed before
+    anything else; zsh runs with `rcs` off at the end, so neither .zlogout nor /etc/zlogout runs when the tab closes;
+    the command hash table is reset; history expansion goes off by `builtin set +H` / `builtin setopt no_bang_hist`.
+  - Increment review of #1049: each shell checks only the names its own seal calls (zsh: builtin, command, exec,
+    unfunction, enable; bash: those it runs plus `[`, `.`, source, test, eval, ...), so oh-my-zsh's bashcompinit
+    (`compgen` in zsh) no longer makes every line ask; they are removed first and every builtin is enabled again. The
+    checks use `[[ ]]` (a keyword: a function named `[` cannot answer), variables named by the tab's token (a
+    readonly `_mycel_ok` cannot fake a pass), trap listings through a file (a subshell does not list trap commands),
+    and also require zsh's own tables to be the special ones, no disabled builtin or reserved word, and a PATH of
+    absolute entries outside the folder. The folder is compared by its physical path (`cd -P`; chase_links,
+    `set -o physical`), and nounset is off. A bash `extdebug` with a failing DEBUG trap skips the seal's commands:
+    no marker, asked.
+- **Known limits:**
+  - The marker proves "our seal ran, or the person's own startup files chose to print it": a startup file can read
+    the seal file and print the marker itself. That is the person's own code, which could run git anyway; the folder's
+    repository cannot, since nothing of it runs before the marker (the shell starts in our empty folder).
+  - Background jobs a startup file starts keep running after the seal (in our empty start folder unless they cd). the check and the run are separate moments (a file swapped between them is not seen; the run
   is sealed by config either way); the walk of the git dir is synchronous on the app's main process (a few
   milliseconds for a packed repository, up to the 100,000-entry bound otherwise); the check runs git from an
   absolute PATH entry outside the folder while the run's shell finds git on its own PATH (absolute entries outside

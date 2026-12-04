@@ -154,10 +154,13 @@ test('the popup offers one button: the installer for this computer; it opens the
   await evalIn(popup, 'document.querySelector("[data-testid=local-download]").click()')
   const tab = await until(async () => (await targets()).find((p) => p.url.startsWith(`chrome-extension://${DEV}/setup.html`)), 'the guide page')
   guide = tab.webSocketDebuggerUrl
-  await until(async () => (await textOf(guide)).includes('Waiting for the installer to finish'), 'the guide waits')
-  const t = await textOf(guide)
-  expect(t).toContain('Trina-AX-Chrome-Setup-')
-  expect(t).toContain('double-click "Trina AX Setup"')
+  // this build's release is not on GitHub yet (or is): the guide says at once that the file could not be had, or waits
+  // with the steps (docs/decisions/20261204-chrome-profile-auto-on.md)
+  const t = await until(async () => { const x = await textOf(guide); return /Waiting for the installer to finish|could not be downloaded/.test(x) ? x : null }, 'the guide waits or says the file is not there')
+  if (t.includes('Waiting')) {
+    expect(t).toContain('Trina-AX-Chrome-Setup-')
+    expect(t).toContain('double-click "Trina AX Setup"')
+  } else expect(t).toContain('Download again')
 })
 
 test('the installer (setup mode) sets it up; the guide notices by itself, with no Check', async () => {

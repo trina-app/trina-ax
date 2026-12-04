@@ -17,6 +17,7 @@ const app = document.getElementById('app')!
 function show(title: string, body?: string, error = false) {
   const h = document.createElement('h1')
   h.textContent = title
+  document.title = title
   app.replaceChildren(h)
   if (body) {
     const p = document.createElement('p')
@@ -114,12 +115,43 @@ async function start() {
 async function localPage() {
   history.replaceState(null, '', location.pathname)
   show(t('pairLocalWorking'))
-  const s = await chrome.runtime.sendMessage<PopupStatus>({ type: 'localCheck' }).catch(() => null)
+  // a profile never set turns itself on, one that is on connects; one its person turned off stays off (anything can
+  // open this page, the AI's connect tool too: only the person's own click turns it on again)
+  let s = await chrome.runtime.sendMessage<PopupStatus>({ type: 'localProbe' }).catch(() => null)
+  for (let i = 0; i < 20 && s && (s.local.state === 'connecting' || (s.local.state === 'off' && s.local.found === 'present' && !s.local.skipped && !s.local.turnedOff)); i++) {
+    await new Promise((r) => setTimeout(r, 300))
+    s = await chrome.runtime.sendMessage<PopupStatus>({ type: 'status' }).catch(() => null)
+  }
+  if (s?.local.turnedOff || s?.local.skipped) return offPage()
   if (s?.local.state === 'ready') {
     show(t('pairLocalDone'), s.local.profile ? t('localProfile', [s.local.profile.name]) : undefined)
     return closeSoon()
   }
   show(t('pairLocalFailed'), t(s?.local.state === 'blocked' ? 'localBlocked' : s?.local.state === 'mismatch' ? (s.local.older === 'helper' ? 'localHelperOld' : 'localExtensionOld') : 'localMissing'), true)
+}
+
+/** A profile its person turned off, opened by an AI app or Connect all: says so plainly, with the one button that turns
+ * it on; turned on from the popup meanwhile, it says done and closes */
+async function offPage() {
+  void chrome.runtime.sendMessage({ type: 'localOffNotice' }).catch(() => {})
+  const on = document.createElement('button')
+  on.className = 'primary'
+  on.textContent = t('localEnable')
+  on.dataset.testid = 'local-enable'
+  const done = async () => { show(t('pairLocalDone')); await closeSoon() }
+  on.onclick = async () => {
+    on.disabled = true
+    const r = await chrome.runtime.sendMessage<PopupStatus>({ type: 'localEnable' }).catch(() => null)
+    for (let i = 0; i < 20 && r && (await chrome.runtime.sendMessage<PopupStatus>({ type: 'status' }).catch(() => null))?.local.state !== 'ready'; i++) await new Promise((x) => setTimeout(x, 300))
+    await done()
+  }
+  show(t('pairLocalOffTitle'), t('pairLocalOff'))
+  document.getElementById('app')?.append(on)
+  // turned on elsewhere (the popup) while this page is open
+  const timer = setInterval(async () => {
+    const s = await chrome.runtime.sendMessage<PopupStatus>({ type: 'status' }).catch(() => null)
+    if (s?.local.state === 'ready') { clearInterval(timer); await done() }
+  }, 2000)
 }
 
 void start()

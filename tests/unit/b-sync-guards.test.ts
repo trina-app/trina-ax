@@ -16,8 +16,8 @@ import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folde
 import { configureSyncGit } from '../../server/src/sync/git'
 import { syncHooks, syncOf, syncLimits } from '../../server/src/sync/service'
 import { readSendZip } from '../../server/src/sync/zip'
-import { sweepSyncOrphans } from '../../server/src/sync/cleanup'
-import { blobOid } from '../../server/src/sync/tree'
+import { cleanupLimits, dropDeadSyncRoots, dropDeadSyncRootsLocked, markMissing, sweepSyncOrphans } from '../../server/src/sync/cleanup'
+import { blobOid, GitRepo } from '../../server/src/sync/tree'
 import { configureStorageGuard } from '../../server/src/system/storage'
 import { __setRaceHook } from '../../server/src/policy/pinned'
 import { SYNC_REPO_MAX, SYNC_ROOTS_MAX } from '@mycel/shared/api'
@@ -94,7 +94,7 @@ beforeAll(async () => {
   syncId = (await link(alice, aliceChat)).body.syncId
 }, 60_000)
 afterAll(() => h.close())
-afterEach(() => { __setRaceHook(null); for (const k of Object.keys(syncHooks)) delete (syncHooks as Record<string, unknown>)[k]; configureStorageGuard(null); syncLimits.repoMax = SYNC_REPO_MAX; syncLimits.rootsMax = SYNC_ROOTS_MAX; syncLimits.compactEveryMs = 10 * 60_000; (syncOf(h.ctx) as unknown as { compacted: Map<string, number> }).compacted.clear(); clearLimits() })
+afterEach(() => { __setRaceHook(null); for (const k of Object.keys(syncHooks)) delete (syncHooks as Record<string, unknown>)[k]; configureStorageGuard(null); syncLimits.repoMax = SYNC_REPO_MAX; syncLimits.rootsMax = SYNC_ROOTS_MAX; syncLimits.compactEveryMs = 10 * 60_000; (syncOf(h.ctx) as unknown as { compacted: Map<string, number> }).compacted.clear(); cleanupLimits.missingGraceMs = 7 * 24 * 3600_000; clearLimits() })
 
 describe('P2-6: files the repo does not keep are checked against the computer\'s base', () => {
   test('zip entry: a teammate\'s newer media is kept, the computer\'s version next to it (stale base; no base at all)', async () => {
@@ -292,7 +292,8 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
       const l = await link(alice, aliceChat, 'c')
       expect({ i, status: l.status }).toEqual({ i, status: 200 })
       files().purgeTrash(files().remove(ids.alice, `${folder}/c`).trashId, ids.alice, { manager: true })
-      // the purge drops it at once
+      // the purge drops it right after (under the project's lock)
+      for (let k = 0; k < 50 && h.ctx.db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(l.body.syncId); k++) await new Promise((r) => setTimeout(r, 20))
       expect(h.ctx.db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(l.body.syncId)).toBeNull()
       expect(fs.existsSync(path.join(files().root, '.system', 'git', `${l.body.syncId}.git`))).toBe(false)
     }
@@ -427,10 +428,15 @@ describe('repos never outlive their synced folder', () => {
   test('a linked subfolder moved out of the project is dropped (row, repo, cache); one missing from the disk only frees its place', async () => {
     syncLimits.rootsMax = 2
     const live = () => (h.ctx.db.query("SELECT f.path FROM sync_roots s JOIN folders f ON f.id = s.folder_id WHERE s.project_id = ? AND s.kind = 'folder'").all(projectId) as { path: string }[]).filter((r) => r.path.startsWith(folder + '/') && fs.existsSync(path.join(files().root, r.path))).length
-    // make room: earlier tests linked several; drop them by removing their folders from the disk
-    for (const r of h.ctx.db.query("SELECT f.path FROM sync_roots s JOIN folders f ON f.id = s.folder_id WHERE s.project_id = ? AND s.kind = 'folder'").all(projectId) as { path: string }[]) fs.rmSync(path.join(files().root, r.path), { recursive: true, force: true })
+    // make room: earlier tests linked several; their folders leave the disk and their grace is over (dropped at the link)
+    for (const r of h.ctx.db.query("SELECT s.id, f.path FROM sync_roots s JOIN folders f ON f.id = s.folder_id WHERE s.project_id = ? AND s.kind = 'folder'").all(projectId) as { id: string; path: string }[]) {
+      fs.rmSync(path.join(files().root, r.path), { recursive: true, force: true })
+      markMissing(h.ctx, r.id, true)
+    }
+    cleanupLimits.missingGraceMs = 0
     for (const d of ['m1', 'm2', 'm3', 'm4']) files().save(ids.alice, `${folder}/${d}/x.txt`, 'x\n', null)
     const m1 = (await link(alice, aliceChat, 'm1')).body.syncId
+    cleanupLimits.missingGraceMs = 7 * 24 * 3600_000
     expect(live()).toBe(1)
     const m2 = (await link(alice, aliceChat, 'm2')).body.syncId
     expect((await link(alice, aliceChat, 'm3')).body.error?.params?.reason).toBe('too_many_roots')
@@ -458,6 +464,53 @@ describe('repos never outlive their synced folder', () => {
     expect((await changes(alice, i, aliceChat)).body?.error?.params?.reason).toBe('nested_root')
   })
 
+  test('missing from the disk: dropped after the grace, kept (and live again) if it comes back; every row counts against twice the cap', async () => {
+    syncLimits.rootsMax = 2
+    // a clean slate for this project's subfolders
+    cleanupLimits.missingGraceMs = 0
+    for (const r of h.ctx.db.query("SELECT s.id, f.path FROM sync_roots s JOIN folders f ON f.id = s.folder_id WHERE s.project_id = ? AND s.kind = 'folder'").all(projectId) as { id: string; path: string }[]) {
+      fs.rmSync(path.join(files().root, r.path), { recursive: true, force: true }); markMissing(h.ctx, r.id, true)
+    }
+    files().save(ids.alice, `${folder}/q0/x.txt`, 'x\n', null)
+    const q0 = (await link(alice, aliceChat, 'q0')).body.syncId
+    cleanupLimits.missingGraceMs = 7 * 24 * 3600_000
+    // renamed outside the app and linked again under the new name, over and over: stops at twice the cap
+    let refused: any = null
+    for (let i = 1; i <= 6 && !refused; i++) {
+      fs.renameSync(teamFile(`q${i - 1}`), teamFile(`q${i}`))
+      clearLimits()
+      const r = await link(alice, aliceChat, `q${i}`)
+      if (r.status !== 200) refused = r
+    }
+    expect(refused?.body.error.params.reason).toBe('too_many_roots')
+    expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ? AND kind = 'folder'").get(projectId) as { n: number }).n).toBe(2 * syncLimits.rootsMax)
+    // the first one comes back within the grace: kept, its mark cleared
+    fs.mkdirSync(teamFile('q0'))
+    expect((await changes(alice, q0, aliceChat)).status).not.toBe(404)
+    expect(row(q0)).toBeTruthy()
+    // past the grace: dropped (row, repo) at the next link
+    fs.rmSync(teamFile('q0'), { recursive: true })
+    await link(alice, aliceChat) // marks
+    cleanupLimits.missingGraceMs = 0
+    await link(alice, aliceChat)
+    expect({ row: row(q0), repo: fs.existsSync(repoDir(q0)) }).toEqual({ row: null, repo: false })
+  })
+
+  test('a missing mark expires only while the folder is still missing: back on disk or in the trash, the start-up clean-up keeps it', async () => {
+    syncLimits.rootsMax = 100
+    for (const d of ['back', 'binned']) files().save(ids.alice, `${folder}/${d}/a.txt`, 'a\n', null)
+    const back = (await link(alice, aliceChat, 'back')).body.syncId
+    const binned = (await link(alice, aliceChat, 'binned')).body.syncId
+    markMissing(h.ctx, back, true)
+    markMissing(h.ctx, binned, true)
+    files().remove(ids.alice, `${folder}/binned`)
+    cleanupLimits.missingGraceMs = 0
+    // a clean-up with every rule (the one a link runs under the lock) while 'back' is on the disk and 'binned' in the trash
+    dropDeadSyncRoots(h.ctx)
+    expect({ back: !!row(back), binned: !!row(binned), repo: fs.existsSync(repoDir(back)) }).toEqual({ back: true, binned: true, repo: true })
+    expect((await changes(alice, back, aliceChat)).status).toBe(200)
+  })
+
   test('a purge of a trashed linked subfolder drops its repo at once', async () => {
     syncLimits.rootsMax = 100
     files().save(ids.alice, `${folder}/p1/x.txt`, 'x\n', null)
@@ -465,6 +518,8 @@ describe('repos never outlive their synced folder', () => {
     const { trashId } = files().remove(ids.alice, `${folder}/p1`)
     expect(fs.existsSync(repoDir(id))).toBe(true)
     files().purgeTrash(trashId, ids.alice, { manager: true })
+    // under the project's lock, right after
+    for (let i = 0; i < 50 && row(id); i++) await new Promise((r) => setTimeout(r, 20))
     expect({ row: row(id), repo: fs.existsSync(repoDir(id)) }).toEqual({ row: null, repo: false })
   })
 })
@@ -527,4 +582,203 @@ describe('the repo cap never leaves sync stuck', () => {
     expect(refused).toBe(1)
     expect(reroots(id)).toBeLessThanOrEqual(n + 1)
   }, 120_000)
+
+  test('a folder larger than the cap: receives answer full, with no clean-up each time once there is nothing to free', async () => {
+    const repo = syncOf(h.ctx).repo(id)
+    await base()
+    const compacted = () => (syncOf(h.ctx) as unknown as { compacted: Map<string, { at: number }> }).compacted.get(id)?.at
+    syncLimits.compactEveryMs = 0
+    syncLimits.repoMax = repo.bytes() + 1000
+    files().save(ids.alice, `${folder}/${sub}/huge.txt`, 'h'.repeat(300_000), null)
+    const c1 = await changes(alice, id, aliceChat)
+    expect(c1.list.full).toBe('repo_full')
+    const at = compacted()
+    expect(at).toBeDefined()
+    for (let i = 0; i < 3; i++) {
+      clearLimits()
+      expect((await changes(alice, id, aliceChat)).list.full).toBe('repo_full')
+    }
+    expect(compacted()).toBe(at)
+    fs.rmSync(teamFile(`${sub}/huge.txt`))
+  })
+
+  test('a file that grew after the state was read: the caps are checked again on the real bytes before writing', async () => {
+    put(`${sub}/grow-late.txt`, Buffer.from('tiny\n'))
+    const repo = syncOf(h.ctx).repo(id)
+    await base()
+    syncLimits.repoMax = repo.bytes() + 200_000
+    syncLimits.compactEveryMs = 60 * 60_000
+    put(`${sub}/grow-late.txt`, Buffer.from('tiny2\n'))
+    const orig = GitRepo.prototype.missing
+    let fired = false
+    GitRepo.prototype.missing = async function (this: GitRepo, o: Iterable<string>) {
+      const r = await orig.call(this, o)
+      if (!fired) { fired = true; fs.writeFileSync(teamFile(`${sub}/grow-late.txt`), crypto.randomBytes(1024 * 1024).toString('base64')) }
+      return r
+    } as typeof orig
+    try {
+      const c = await changes(alice, id, aliceChat)
+      expect(c.list.full).toBe('repo_full')
+      expect(repo.bytes()).toBeLessThanOrEqual(syncLimits.repoMax)
+    } finally { GitRepo.prototype.missing = orig }
+    fs.rmSync(teamFile(`${sub}/grow-late.txt`))
+  })
+})
+
+describe('clean-up without a link; trash in the ceiling; a stuck one-point repo (review of #1048)', () => {
+  const repoDir = (id: string) => path.join(files().root, '.system', 'git', `${id}.git`)
+  const row = (id: string) => !!h.ctx.db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(id)
+  async function proj(name: string) {
+    const p = await alice.call('POST', '/api/projects', { name, scope: 'team', instructions: '', participants: [] })
+    const f = (h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(p.id) as { folder_path: string }).folder_path
+    const chat = (await alice.call('POST', '/api/chats', { projectId: p.id })).id
+    return { id: p.id as string, f, chat: chat as string }
+  }
+
+  test('a long-missing subfolder is dropped by the start-up (and daily) clean-up, with no further link', async () => {
+    syncLimits.rootsMax = 100
+    const P = await proj('Zombie')
+    files().save(ids.alice, `${P.f}/z/x.txt`, 'x\n', null)
+    files().save(ids.alice, `${P.f}/live/x.txt`, 'x\n', null)
+    const z = (await link(alice, P.chat, 'z')).body.syncId
+    const live = (await link(alice, P.chat, 'live')).body.syncId
+    fs.rmSync(path.join(files().root, P.f, 'z'), { recursive: true })
+    // first seen missing by a clean-up (no sync call needed)
+    await dropDeadSyncRootsLocked(h.ctx)
+    expect(row(z)).toBe(true)
+    cleanupLimits.missingGraceMs = 0
+    dropDeadSyncRoots(h.ctx, undefined, { purgedOnly: true }); sweepSyncOrphans(h.ctx)
+    expect(row(z)).toBe(true)
+    await dropDeadSyncRootsLocked(h.ctx)
+    expect({ row: row(z), repo: fs.existsSync(repoDir(z)), live: row(live) }).toEqual({ row: false, repo: false, live: true })
+  })
+
+  test('the ceiling reached by subfolders in the trash: the refusal says how many are there', async () => {
+    syncLimits.rootsMax = 2
+    const P = await proj('TrashBlock')
+    let last: any = null
+    for (const n of ['a', 'b', 'c', 'd', 'e']) {
+      files().save(ids.alice, `${P.f}/${n}/x.txt`, 'x\n', null)
+      clearLimits()
+      const r = await link(alice, P.chat, n)
+      if (r.status === 200) files().remove(ids.alice, `${P.f}/${n}`); else last = r
+    }
+    expect(last?.body.error.params).toEqual({ reason: 'too_many_roots', trashed: 4 })
+  })
+
+  test('a one-point repo holding a file the team deleted starts again from the team folder when that fits', async () => {
+    syncLimits.rootsMax = 100
+    syncLimits.compactEveryMs = 0
+    const P = await proj('Stuck')
+    files().save(ids.alice, `${P.f}/s/keep.txt`, 'k\n', null)
+    const id = (await link(alice, P.chat, 's')).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const abs = (r: string) => path.join(files().root, P.f, 's', r)
+    fs.writeFileSync(abs('B.bin'), crypto.randomBytes(300_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    syncLimits.repoMax = repo.bytes() + 100_000
+    fs.rmSync(abs('B.bin'))
+    fs.writeFileSync(abs('C.bin'), crypto.randomBytes(200_000))
+    const res: string[] = []
+    for (let i = 0; i < 3; i++) { clearLimits(); const c = await changes(alice, id, P.chat); res.push(c.list.full ?? 'ok') }
+    expect(res).toEqual(['ok', 'ok', 'ok'])
+    expect(repo.bytes()).toBeLessThanOrEqual(syncLimits.repoMax)
+    const tree = (await repo.run(['ls-tree', '-r', '--name-only', 'main'])).stdout.toString().trim().split('\n').sort()
+    expect(tree).toEqual(['C.bin', 'keep.txt'])
+  })
+
+  test('after one start from the team folder, a later one-point repo whose main holds deleted files starts again too', async () => {
+    syncLimits.rootsMax = 100
+    syncLimits.compactEveryMs = 0
+    const P = await proj('Stuck2')
+    files().save(ids.alice, `${P.f}/s/keep.txt`, 'k\n', null)
+    const id = (await link(alice, P.chat, 's')).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const abs = (r: string) => path.join(files().root, P.f, 's', r)
+    const tree = async () => (await repo.run(['ls-tree', '-r', '--name-only', 'main'])).stdout.toString().trim().split('\n').sort()
+    fs.writeFileSync(abs('B.bin'), crypto.randomBytes(300_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    syncLimits.repoMax = repo.bytes() + 100_000
+    fs.rmSync(abs('B.bin'))
+    fs.writeFileSync(abs('C.bin'), crypto.randomBytes(200_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    expect(await tree()).toEqual(['C.bin', 'keep.txt'])
+    // the team deletes C and adds D: the team's files fit, main (keep + C) + D does not
+    fs.rmSync(abs('C.bin'))
+    fs.writeFileSync(abs('D.bin'), crypto.randomBytes(250_000))
+    const res: string[] = []
+    for (let i = 0; i < 3; i++) { clearLimits(); const c = await changes(alice, id, P.chat); res.push(c.list.full ?? 'ok') }
+    expect(res).toEqual(['ok', 'ok', 'ok'])
+    expect(await tree()).toEqual(['D.bin', 'keep.txt'])
+  })
+
+  test('a subfolder counts as missing only while its project folder is on the disk', async () => {
+    syncLimits.rootsMax = 100
+    const P = await proj('Mount')
+    files().save(ids.alice, `${P.f}/m/x.txt`, 'x\n', null)
+    const m = (await link(alice, P.chat, 'm')).body.syncId
+    // the whole project folder away (a mount not there): no mark, nothing dropped
+    const away = path.join(files().root, P.f) + '.away'
+    fs.renameSync(path.join(files().root, P.f), away)
+    cleanupLimits.missingGraceMs = 0
+    await dropDeadSyncRootsLocked(h.ctx)
+    await dropDeadSyncRootsLocked(h.ctx)
+    expect(row(m)).toBe(true)
+    fs.renameSync(away, path.join(files().root, P.f))
+  })
+
+  test('a start from the team folder that cannot happen now (storage full) reads nothing, and waits for the interval', async () => {
+    syncLimits.rootsMax = 100
+    const P = await proj('Stuck3')
+    files().save(ids.alice, `${P.f}/s/keep.txt`, 'k\n', null)
+    const id = (await link(alice, P.chat, 's')).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const abs = (r: string) => path.join(files().root, P.f, 's', r)
+    fs.writeFileSync(abs('C.bin'), crypto.randomBytes(200_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    syncLimits.repoMax = repo.bytes() + 100_000
+    fs.rmSync(abs('C.bin'))
+    fs.writeFileSync(abs('D.bin'), crypto.randomBytes(250_000))
+    configureStorageGuard({ root: '/', statfs: () => ({ bsize: 4096, blocks: 20 * GiB / 4096, bfree: 0.1 * GiB / 4096, bavail: 0.1 * GiB / 4096 }), enforce: () => true })
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeTruthy()
+    // with no interval at all (a start is considered on every receive), D.bin is still never read: the room is checked
+    // from the sizes before anything is read
+    syncLimits.compactEveryMs = 0
+    // (the team's missing files are read by collect(), which looks up the missing objects once more: one look-up per
+    // receive means nothing was read)
+    const orig = GitRepo.prototype.missing
+    let lookups = 0
+    GitRepo.prototype.missing = async function (this: GitRepo, o: Iterable<string>) { lookups++; return orig.call(this, o) } as typeof orig
+    try {
+      for (let i = 0; i < 4; i++) { clearLimits(); expect((await changes(alice, id, P.chat)).list.full).toBeTruthy() }
+      expect(lookups).toBe(4)
+    } finally { GitRepo.prototype.missing = orig }
+    // and with the interval, a start that could not happen is not considered again before it
+    syncLimits.compactEveryMs = 60 * 60_000
+    const before = (syncOf(h.ctx) as unknown as { compacted: Map<string, { at: number }> }).compacted.get(id)!.at
+    clearLimits(); await changes(alice, id, P.chat)
+    expect((syncOf(h.ctx) as unknown as { compacted: Map<string, { at: number }> }).compacted.get(id)!.at).toBe(before)
+  })
+  test('a one-point repo whose file the team rewrote (old and new over the cap, the team\'s files fit) starts again from the team folder', async () => {
+    syncLimits.rootsMax = 100
+    syncLimits.compactEveryMs = 0
+    const P = await proj('StuckMod')
+    files().save(ids.alice, `${P.f}/s/keep.txt`, 'k\n', null)
+    const id = (await link(alice, P.chat, 's')).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const abs = (r: string) => path.join(files().root, P.f, 's', r)
+    fs.writeFileSync(abs('B.bin'), crypto.randomBytes(300_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    syncLimits.repoMax = repo.bytes() + 100_000
+    fs.writeFileSync(abs('B.bin'), crypto.randomBytes(300_000))
+    const res: string[] = []
+    for (let i = 0; i < 3; i++) { clearLimits(); const c = await changes(alice, id, P.chat); res.push(c.list.full ?? 'ok') }
+    expect(res).toEqual(['ok', 'ok', 'ok'])
+  })
 })

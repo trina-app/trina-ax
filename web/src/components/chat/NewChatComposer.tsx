@@ -7,6 +7,7 @@
 // is theirs alone, with their memories and apps, until they share it; the next new chat starts shared again. While safe
 // operations are on, the chip says new chats are only theirs for now, with no switch. Any other project's box says who
 // will see the new chat as before (components/chat/WhoSees.tsx, docs/DECISIONS.md "Who sees it, always").
+import type { Provenance } from '../../lib/provenance'
 import { GuestNoAi, useGuestNoAi } from '../GuestView'
 import { Lock, Users } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -130,12 +131,12 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
   }
 
   const fromProjects = useRailHere() === 'projects'
-  const onSend = async (text: string, attachments: Attachment[]) => {
+  const onSend = async (text: string, attachments: Attachment[], provenance: Provenance) => {
     const pending = draftChatIfAny(me.user.id, draftId)
     const chatId = pending ? await pending : null
     // never a private question into a shared draft chat: the switch shows the draft's state, and this checks it again
     if (chatId && team && onlyMe && draftChatShared(me.user.id, draftId) !== false) throw new Error('draft chat is shared')
-    const r = await send({ chatId, content: text, attachments, author: { id: me.user.id, name: me.user.name }, projectId, engine: engine.engine, model: engine.model, ...(engine.effort ? { effort: engine.effort } : {}), ...(privateNow ? { private: true } : {}) })
+    const r = await send({ chatId, content: text, provenance, attachments, author: { id: me.user.id, name: me.user.name }, projectId, engine: engine.engine, model: engine.model, ...(engine.effort ? { effort: engine.effort } : {}), ...(privateNow ? { private: true } : {}) })
     forgetDraftChat(me.user.id, draftId)
     // the next new chat here starts shared again
     setOnlyMe(false)

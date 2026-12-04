@@ -135,7 +135,7 @@ test('the confirmation card shows the record\'s rows (file, place, person, Can v
     expect(m.find('ask-detail-text')).toBeNull()
     expect(m.html()).not.toContain('Share 1 file with Jun?')
     await m.click('ask-yes')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'share' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'share' }])
   } finally { await m.unmount() }
 })
 

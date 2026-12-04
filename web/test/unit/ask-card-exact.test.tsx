@@ -46,7 +46,7 @@ for (const [which, testId, value] of [['no', 'ask-no', 'deny'], ['yes', 'ask-yes
       expect(m.get('ask-detail-text').textContent).toBe(json)
       expect(m.get('ask-detail-text').querySelectorAll('[data-testid="ask-detail-mark"]').map((x) => x.textContent)).toEqual([MARK])
       await m.click(testId)
-      expect(answers).toEqual([{ kind: 'ask_user', answer: value }])
+      expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: value }])
     } finally {
       await m.unmount()
       removeDom()
