@@ -4,7 +4,7 @@
 - Branch: `fix/admin-mfa-team-google-only`
 - Status: draft
 - Where: `server/src/auth/mfa.ts`, `server/src/routes/admin.ts`, `shared/src/api` (doc comments only), `web/src`
-  (GoogleMfaNote placement, five-language wording), tests, docs. Why: the policy lives in the auth core; only the
+  (GoogleMfaNote placement, wording in every app language), tests, docs. Why: the policy lives in the auth core; only the
   "what counts as Google" query changes (see docs/REPOSITORY-RULES.md).
 - Version impact: **patch**. The `google` level, its API fields and screens stay; only the set of connections that
   turn it on gets smaller (a bug fix of the owner's intent). No migration, no endpoint, no setting.
