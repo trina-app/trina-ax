@@ -123,8 +123,7 @@ jobs:
   local-program:
     name: local program (Mac and Linux programs, the Mac app unsigned)
     needs: build
-    # macos-26: macos-14 is retired (chrome-v0.12.4) and macos-15's codesign refuses to re-sign the Bun-compiled helper
-    # ("invalid or unsupported format for signature", chrome-v0.12.5); macOS 26 signs and notarizes it
+    # macos-26: macos-14 is retired (chrome-v0.12.4); 0.12.5's Mac files were built, signed and notarized on macOS 26
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -134,7 +133,10 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          # not env.BUN_VERSION: a program `bun build --compile` makes with Bun 1.3.12 cannot be signed at all (codesign:
+          # "invalid or unsupported format for signature", on macOS 15 and 26 alike; chrome-v0.12.5). 1.4.4's output signs,
+          # notarizes and runs. The Mac and Linux programs of 0.12.5 were built with it
+          bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - name: Tests of the local program
         run: bun test tests/unit/chrome-local-*.test.ts tests/unit/chrome-ext-local-rules.test.ts
@@ -283,8 +285,7 @@ jobs:
     name: sign the Mac installer
     needs: [build, local-program, release-assets]
     if: needs.release-assets.outputs.dmg != 'true'
-    # macos-26: macos-14 is retired (chrome-v0.12.4) and macos-15's codesign refuses to re-sign the Bun-compiled helper
-    # ("invalid or unsupported format for signature", chrome-v0.12.5); macOS 26 signs and notarizes it
+    # macos-26, as local-program: macos-14 is retired (chrome-v0.12.4)
     runs-on: macos-26
     timeout-minutes: 90
     environment: chrome-sign-mac

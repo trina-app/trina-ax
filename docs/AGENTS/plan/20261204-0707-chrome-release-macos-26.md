@@ -41,3 +41,12 @@ macos-26 is a different hosted pool: if it has no capacity the Mac jobs wait; th
 ## Result
 
 Both jobs on macos-26. The next chrome-v tag shows it.
+
+## Update (08:0x UTC): the cause is Bun 1.3.12, not macOS 15
+
+Building 0.12.5 by hand showed that a program compiled with Bun 1.3.12 cannot be signed on macOS 26 either ("invalid
+or unsupported format for signature"); Bun 1.4.4's output signs, notarizes and runs (the first hand build used it by
+chance, from PATH). So `local-program` sets up Bun 1.4.4 instead of `env.BUN_VERSION`; macos-26 stays (where it was
+proven). Still open, not in this PR: `local-linux` builds the aarch64 rpm on an x86_64 runner, and rpmbuild refuses a
+`BuildArch` of another processor ("No compatible architectures found for build"); 0.12.5's packages were made per
+processor in matching containers.
