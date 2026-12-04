@@ -48,7 +48,7 @@ export function findRecovery(stored: readonly string[], digest: string): string 
 // ---------------- the check at sign-in: off the event loop, fairly ----------------
 /** recovery-code checks hashing at once; more wait (each is ~16 MiB and tens of ms of scrypt) */
 const CHECK_SLOTS = 2
-/** waiting checks past which a new one is refused (429, not counted): only a memory bound */
+/** waiting checks from unknown addresses past which a new one is refused (429, not counted): only a memory bound */
 const CHECK_QUEUE = 512
 let checking = 0
 /**
@@ -88,7 +88,9 @@ const slowAsync = (digest: string, salt: Buffer): Promise<string> =>
 export async function findRecoveryAsync(stored: readonly string[], digest: string, o: { user: string; known: boolean; full: () => never }): Promise<string | null> {
   if (checking < CHECK_SLOTS) checking++
   else {
-    if (queuedKnown.size + queuedOther.size >= CHECK_QUEUE) o.full()
+    // only checks from unknown addresses are bounded here: known ones are already at most 20 a person (auth/mfa.ts), so
+    // many accounts' unknown guesses can never refuse a person's check from their own address
+    if (!o.known && queuedOther.size >= CHECK_QUEUE) o.full()
     await new Promise<void>((r) => (o.known ? queuedKnown : queuedOther).push(o.user, r))
   }
   try {
@@ -109,3 +111,7 @@ export async function findRecoveryAsync(stored: readonly string[], digest: strin
     else checking--
   }
 }
+
+/** Would a check from an unknown address be refused at once because the line is full? (Asked before anything is
+ * counted or written: routes/auth.ts.) */
+export const recoveryLineFull = (): boolean => checking >= CHECK_SLOTS && queuedOther.size >= CHECK_QUEUE
