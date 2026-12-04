@@ -46,6 +46,25 @@ export const BLOCKED_EXTENSIONS: ReadonlySet<string> = new Set([
   // add-ins, the macOS Terminal script, and disk images that carry files past the downloaded-file mark (MOTW)
   'chm', 'vb', 'ws', 'msh', 'msh1', 'msh2', 'mshxml', 'msh1xml', 'msh2xml', 'appref-ms', 'settingcontent-ms', 'library-ms', 'xll', 'command',
   'iso', 'img', 'vhd', 'vhdx',
+  // round 2 (2026-12-03b): Remote Desktop connection files (open a session to a host of the sender's choosing and share
+  // drives with it), troubleshooting packs, saved searches and search connectors (point Explorer at a remote share),
+  // App Installer files, pinned-site shortcuts, script components, shell scraps, old WinHelp, Internet settings,
+  // Exchange shortcuts, and Access programs, projects, add-ins and their shortcuts (they run macros and VBA when
+  // opened), Windows themes (a remote wallpaper path sends the person's NTLM hash, CVE-2024-21320), Windows Sandbox
+  // configs, update packages, PowerShell consoles and second-version scripts, Outlook profiles, printer exports and
+  // old compiled-help parts. Not .js or .sh (ordinary code files people keep in a project), not .mat (MATLAB data), not
+  // certificates (.cer, .crt, .der) or macOS .dmg / .pkg: normal files to share.
+  'rdp', 'diagcab', 'search-ms', 'searchconnector-ms', 'appinstaller', 'website', 'sct', 'shb', 'shs', 'hlp', 'ins', 'isp', 'xnk', 'mcf',
+  'mde', 'accde', 'ade', 'adp', 'accda', 'accdr', 'accdu', 'mda', 'mdt', 'mdw', 'mdz', 'mam', 'maq', 'mar', 'mas', 'mau', 'mav', 'maw',
+  'theme', 'themepack', 'deskthemepack', 'wsb', 'msu', 'ps2', 'ps2xml', 'psc1', 'psc2', 'prf', 'printerexport', 'its', 'hpj', 'cnt',
+  // second review: content shortcuts, VB modules, FoxPro, HTML components, Access shortcuts, Office profiles, VS
+  // macros, printer installers, shell scripts that run on a double click (ksh, csh, macOS .terminal/.tool, Linux .desktop
+  // launchers), program groups, Excel web queries and symbolic links, Excel/PowerPoint add-ins, data-link files. Not .cab:
+  // a cabinet opens as an archive, nothing runs.
+  'appcontent-ms', 'bas', 'fxp', 'htc', 'mad', 'maf', 'mag', 'ops', 'osd', 'pcd', 'plg', 'prg', 'vsmacros', 'vsw', 'webpnp', 'ksh', 'csh', 'grp', 'iqy', 'slk', 'xla', 'xlam', 'ppam', 'udl', 'terminal', 'tool', 'desktop',
+  // third review: Office (VSTO) add-in manifests, Citrix connection files, OneNote pages and packages (they carry files
+  // that run when clicked inside them)
+  'vsto', 'vstox', 'ica', 'one', 'onepkg',
 ])
 
 export type UploadKind = 'any' | 'audio'

@@ -118,7 +118,7 @@ export const memoriesRoutes: RouteModule = {
       rt.hub.publish(auth.user.id, { type: 'memory.changed', data: { change: 'cleared', memory: null } })
     })
     // the instruction as people read it: their browser profiles by name, never by id (QA A-77; the stored text keeps it)
-    const scheduleOut = (s: ScheduleRow) => ({ id: s.id, title: s.title, prompt: profileIdsAsNames(ctx.db, s.user_id, s.prompt), ...timingOut(s),
+    const scheduleOut = (s: ScheduleRow) => ({ id: s.id, title: s.title, prompt: profileIdsAsNames(ctx.db, s.user_id, s.prompt), ...(s.summary ? { summary: s.summary } : {}), ...timingOut(s),
       projectId: s.project_id, postsIn: postsIn(s), enabled: !!s.enabled, resumeBlockedReason: rt.schedules.resumeBlockedReason(s), nextRunAt: s.next_run_at, lastRunAt: s.last_run_at, lastChatId: s.last_chat_id,
       templateId: s.template_id, templateVersion: s.template_version, sourcePath: s.template_source_path, outputPath: s.template_output_path,
       pendingDueAt: s.pending_due_at, retryAt: s.retry_at, deferredCount: s.deferred_count, ...lastOf(s),

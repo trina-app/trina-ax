@@ -1638,6 +1638,10 @@ export function MfaGate() {
   // device), not in a browser (maybe a shared computer). Only an authenticator code trusts it, never a recovery code.
   const [trust] = useState(() => clientKind() !== 'web')
   const broken = !!me?.session.mfa?.broken
+  // a sign-in at its code step whose password (or Google) check is older than a few minutes cannot add an
+  // authenticator without proving it is the person again (server/src/routes/auth.ts startMfaEnrolment): a new sign-in
+  // is that proof, for accounts with or without a password
+  const [signInAgain, setSignInAgain] = useState(false)
 
   const otherAccount = async () => {
     await api.call(API.logout).catch(() => {})
@@ -1656,10 +1660,20 @@ export function MfaGate() {
       </AuthFrame>
     )
   }
+  if (signInAgain) {
+    return (
+      <AuthFrame title={t('mfa.enrolTitle')} sub={t('mfa.signInAgain')}>
+        <Button variant="primary" className="w-full" onClick={() => void otherAccount()} data-testid="mfa-sign-in-again">
+          {t('mfa.signInAgainButton')}
+        </Button>
+      </AuthFrame>
+    )
+  }
   return (
     <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t(me?.session.mfaPolicy === 'google' ? 'mfa.enrolSubGoogle' : 'mfa.enrolSub')}>
       <MfaCodeForm
         enrol={!enrolled}
+        onReauthNeeded={() => setSignInAgain(true)}
         trustDefault={trust}
         submitBar={(c) => <SubmitBar>{c}</SubmitBar>}
         onDone={async (codes) => {

@@ -203,7 +203,13 @@ test('NEW-C-3: an owner who has not set it up: Settings › Security says it is 
     body.session.mfaPolicy = 'personal'
     await r.fulfill({ response: res, json: body })
   })
-  await page.route(/\/api\/me\/mfa\/enrol$/, (r) => r.fulfill({ json: { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/App:olga?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' } }))
+  // the server asks for the password again before an authenticator is added from Settings (round 2 of the re-audit)
+  let enrolBody: { password?: string } | null = null
+  await page.route(/\/api\/me\/mfa\/enrol$/, (r) => {
+    enrolBody = r.request().postDataJSON() as { password?: string } | null
+    if (enrolBody?.password !== OWNER.password) return r.fulfill({ status: 403, json: { error: { code: 'forbidden', message: 'Wrong password.', params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } } } })
+    return r.fulfill({ json: { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/App:olga?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' } })
+  })
   await page.route(/\/api\/me\/mfa\/enrol\/confirm$/, (r) => { state = { enrolled: true, verified: true, recoveryLeft: 10 }; return r.fulfill({ json: { recoveryCodes: CODES } }) })
   await signIn(page)
   await page.goto('/settings/security')
@@ -212,7 +218,10 @@ test('NEW-C-3: an owner who has not set it up: Settings › Security says it is 
   await expect(page.getByText(t['settings.twoStep.descOff'])).toBeVisible()
   await expect(page.getByText(/can't be turned off/)).toHaveCount(0)
   await page.getByTestId('two-step-setup').click()
+  await page.getByTestId('reauth-password').fill(OWNER.password)
+  await page.getByTestId('reauth-confirm').click()
   await expect(page.getByTestId('mfa-secret')).toBeVisible()
+  expect(enrolBody).toEqual({ password: OWNER.password })
   await page.getByTestId('mfa-code').fill('123456')
   await page.getByTestId('mfa-submit').click()
   await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(10)
@@ -258,4 +267,17 @@ test('#44: the sign-in card says which team address this is', async ({ page }) =
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await page.goto('/login')
   await expect(page.getByTestId('login-team-host')).toContainText('127.0.0.1')
+})
+
+test('the code step: a sign-in whose password check is old gets "Sign in again" instead of the QR code', async ({ page }) => {
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+  await meWithMfa(page, () => ({ enrolled: false, verified: false, recoveryLeft: 0 }))
+  await page.route(/\/api\/me\/mfa\/enrol$/, (r) => r.fulfill({ status: 403, json: { error: { code: 'forbidden', message: 'Sign in again.', params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } } } }))
+  await signIn(page)
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/mfa/)
+  await expect(page.getByText(t['mfa.signInAgain'])).toBeVisible()
+  await expect(page.getByTestId('mfa-secret')).toHaveCount(0)
+  await page.getByTestId('mfa-sign-in-again').click()
+  await expect(page).toHaveURL(/\/login/)
 })

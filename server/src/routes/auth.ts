@@ -13,7 +13,7 @@ import { forgetUserName } from '../chat/runtime'
 import { fail } from '../http/errors'
 import { routeMsg } from '../http/route-messages'
 import { acceptInvite, changePassword, completeReset, inviteInfo, login, resetInfo, setPassword, setup, setupStatusFor } from '../auth/accounts'
-import { authOf, installAuth } from '../auth/service'
+import { authOf, installAuth, MFA_SESSION_TRIES } from '../auth/service'
 import { mintAppSignIn, redeemAppSignIn, voidAppSignInCodes } from '../auth/app-signin'
 import { consoleSetup, previewConsoleSetup } from '../auth/setup-console'
 import { disconnectGoogle, finishGoogleBroker, googleAppLoginAvailable, googleReauthStatus, googleSignInPageAvailable, myGoogle, startGoogleConnect, startGoogleReauth, startGoogleSignIn } from '../auth/google-login'
@@ -29,19 +29,23 @@ import { getUser, setUserLocale } from '../auth/users'
 import { emailUsedByOther, isGuest } from '../auth/guests'
 import { emailTakenByOther } from '../auth/users'
 import { msg } from '../auth/messages'
-import { requireReauth } from '../auth/reauth'
+import { proofOf, requireReauth } from '../auth/reauth'
 import type { RouteModule } from './module'
 import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
+import { checkCode, closePendingSockets, isRecoveryShaped, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
-import { mfaDayKey, mfaKey, mfaRecoveryDayKey, reauthKey } from '../auth/rate-limit'
+import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
+
+/** a sign-in at its code step this young may start adding an authenticator without the password again (it proved a
+ * secret just now); any other needs a re-check (startMfaEnrolment) */
+export const MFA_FRESH_SIGNIN_MS = 10 * 60_000
 
 /** a guest's e-mail changes (an address, not clearing it) per hour, in this process: enough for typos, too few to probe */
 export const GUEST_EMAIL_TRIES = 10
@@ -136,32 +140,81 @@ export const authRoutes: RouteModule = {
       if (!mfaRequired(ctx, auth.user.role, auth.user.id) && !mfaEligible(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
     }
     /**
-     * One code check (re-audit 2026-12-03 P2), held before the check so parallel guesses cannot slip past:
-     * - 5 wrong codes per sign-in session in 15 minutes (rate-limit.ts mfaKey): someone who holds only the password
-     *   locks their own sign-in, never the real person's code step or password re-checks;
-     * - 20 wrong authenticator codes per person a day across sign-ins (mfaDayKey): past it only a recovery code (about
-     *   50 bits, never practical to guess) is taken, so guessing the 6 digits stops at ~0.006% a day instead of ~0.14%;
-     *   recovery codes have their own 50 a day (mfaRecoveryDayKey: each try costs a slow hash). Both are cleared by a
-     *   new password and an authenticator reset (rate-limit.ts clearAccount, auth/mfa.ts resetMfa); an enrolment
-     *   counts on its sign-in only;
-     * - the person and the owners are told (Activity) when a sign-in locks or the day's limit is reached, at most once
-     *   an hour per person.
+     * One code check, held before the check so parallel guesses cannot slip past. What bounds guessing is the supply of
+     * tries, not only windows: sign-ins with the right password are free, so every per-window key alone refills
+     * (round 2 of the re-audit of 2026-12-03, two reviews; docs/decisions/20261203-mfa-code-limits-per-network.md):
+     * - every code: 5 wrong per sign-in in 15 minutes (mfaKey), and MFA_SESSION_TRIES wrong per sign-in in all, then
+     *   that sign-in ends (sessions.mfa_failures). A held sign-in also ends after MFA_CODE_DUE_MS, and a person keeps at
+     *   most MFA_HELD_MAX of them per network (auth/service.ts limitHeldSignIns: never one network's for another's);
+     * - on an address where the person passed the code step (limitIp: an IPv4 address or an IPv6 /64; mfa_code_nets,
+     *   at most 20 a person, recorded only after a right code; never the unknown-address bucket, never through the
+     *   office tunnel, whose client address a program on the server could make up): 50 wrong authenticator codes and
+     *   50 wrong recovery codes a day from it (mfaIpKey, mfaRecoveryIpKey). An address next to it is just unknown;
+     * - from any other address: also 50 and 50 a day per address; authenticator codes 10 a day per network (codeNet
+     *   /24 or /48; 1 while the person is under attack, a network's first code is always checked) and 100 a day across
+     *   all unknown addresses (mfaUnknownDayKey); recovery codes 20 a day per network and 100 a day across all
+     *   (mfaRecoveryUnknownDayKey). A recovery code's slow hash runs off the event loop, fairly between people, a known
+     *   address's check first (auth/mfa.ts checkCode, recovery-hash.ts); a second check at once from the same sign-in
+     *   or address is refused and still counted;
+     * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person and the owners
+     *   are told (at most once an hour);
+     * - a trusted device skips the code step at sign-in. What the attacker can fill (unknown networks, the day's
+     *   ceilings) leaves the real person their recovery codes, their known networks and their trusted devices;
+     * - all counters are cleared by a new password and an authenticator reset (rate-limit.ts clearMfaCounters).
      */
-    const withCodeLimit = <T>(auth: AuthInfo, code: string, locale: Locale, check: () => T | null, o: { daily?: boolean } = {}): T | null => {
+    const withCodeLimit = async <T>(c: Context<AppEnv>, auth: AuthInfo, code: string, check: (k: { known: boolean }) => T | null | Promise<T | null>, o: { daily?: boolean } = {}): Promise<T | null> => {
       const userId = auth.user.id
+      const limiter = a().limiter
       const totp = /^\d{6}$/.test(code.trim())
       const session = mfaKey(auth.session.id)
-      // the daily counters (not for an enrolment: the person who confirms it made the secret in this sign-in)
-      const day = o.daily === false ? null : totp ? mfaDayKey(userId) : mfaRecoveryDayKey(userId)
-      if (day && totp) {
-        const wait = a().limiter.retryAfter([day])
-        if (wait > 0) fail('rate_limited', msg('mfaCodesLimited', locale), { retryAfter: wait, params: { reason: 'mfa_daily' } })
+      const info = c.get('info')
+      const net = codeNet(info.ip)
+      // ONE unit for "known" (fifth review of #1040): the exact address (limitIp: an IPv4 address, an IPv6 /64) where
+      // the person passed the code step; an address next to it is just unknown
+      const address = info.ip ? limitIp(info.ip) : 'unknown'
+      const daily = o.daily !== false
+      const day = mfaDayKey(userId)
+      // the office tunnel's client address comes from a header a program on this server could also send: never known
+      const known = daily && !info.tunnel && limiter.knownCodeNet(userId, address)
+      const underAttack = daily && totp && !known && limiter.count(day) >= limiter.limits.perMfaDay
+      const keys = [session]
+      if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
+      // a recovery code is ~50 bits: no per-person ceiling may refuse it (anyone with the password could fill one); a
+      // string that is no recovery code at all costs nothing and counts on this sign-in only
+      const recoveryShaped = !totp && isRecoveryShaped(code)
+      if (daily && recoveryShaped) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net)]))
+      // this sign-in's tries in all (no window): counted before the check, given back when the code is right
+      const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
+      if (!tried) {
+        a().revokeSession(auth.session.id, 'logout')
+        codeFailuresNotice(userId)
+        return fail('unauthorized', msg('mfaTriesUsed', c.get('locale')), { params: { reason: 'mfa_tries_used' } })
       }
-      const hold = a().limiter.hold([session, ...(day ? [day] : [])])
-      if (hold.wait > 0) fail('rate_limited', undefined, { retryAfter: hold.wait })
-      const out = check()
-      if (out !== null) hold.release()
-      else if (a().limiter.retryAfter([session, ...(day ? [day] : [])]) > 0) codeFailuresNotice(userId)
+      const hold = limiter.hold(keys, daily ? [day, ...(recoveryShaped && !known ? [mfaRecoveryUnknownDayKey(userId)] : [])] : [])
+      if (hold.wait > 0) {
+        ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
+        codeFailuresNotice(userId)
+        fail('rate_limited', undefined, { retryAfter: hold.wait })
+      }
+      let out: T | null
+      try { out = await check({ known }) } catch (e) {
+        // a refusal marked `counted` (a second recovery check at once from the same sign-in or address) stays on the
+        // limits: no free retries (fourth review of #1040); anything else gives the try back
+        if (!(e as { counted?: boolean }).counted) { hold.release(); ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id) }
+        throw e
+      }
+      if (out !== null) {
+        hold.release()
+        ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
+        // a right code: this address is the person's from now on (90 days); never the tunnel's or an unknown address
+        if (!info.tunnel) limiter.rememberCodeNet(userId, address)
+        return out
+      }
+      if (tried.mfa_failures >= MFA_SESSION_TRIES) {
+        // the last wrong code this sign-in had: it ends now (a new sign-in is a new supply only up to MFA_HELD_MAX)
+        a().revokeSession(auth.session.id, 'logout')
+        codeFailuresNotice(userId)
+      } else if (limiter.retryAfter(keys) > 0 || (daily && limiter.count(day) >= limiter.limits.perMfaDay)) codeFailuresNotice(userId)
       return out
     }
     /** "Trust this device for 30 days" (auth/mfa.ts): only after an authenticator code, never a recovery code. The
@@ -178,19 +231,47 @@ export const authRoutes: RouteModule = {
       noticedAt.set(userId, now)
       notifySignInChange(ctx, userId, null, 'signin_mfa_failures', { alsoTarget: true, owners: true })
     }
-    kit.handle(API.startMfaEnrolment, ({ c, auth }) => {
-      mfaFor(auth, c.get('locale'))
+    /**
+     * Setting or replacing a second factor needs a fresh proof that it is the person (round 2 of the re-audit
+     * 2026-12-03, P2: a stolen session cookie of an owner or admin without an authenticator put the thief's on the
+     * account, and the real person's other sign-ins were then held at a code step they could not pass). Every path:
+     * - starting an enrolment (here; starting again replaces an unconfirmed secret): the password again or a Google
+     *   check (auth/reauth.ts), except a sign-in still at its code step whose secret was proved in the last
+     *   MFA_FRESH_SIGNIN_MS (sessions.proved_at, set by AuthService.signIn for password, Google, invite, reset link,
+     *   team link and setup sign-ins; a sign-in made with the desktop app's one-time code inherits the minting
+     *   sign-in's time, a Chrome panel or MCP connector row has none). An older pending sign-in (one made before Google
+     *   was connected, say) signs in again: an account without a password cannot run a Google check from its code step;
+     * - confirming it: needs a code of the secret only the started request saw (no second proof);
+     * - new recovery codes (renewMfaRecoveryCodes): admin-reauth; an owner's reset of someone's authenticator
+     *   (routes/admin.ts resetUserMfa): owner-reauth; the server CLI `mfa-reset`: the server's own operator.
+     */
+    const freshCodeStep = (auth: AuthInfo): boolean => {
+      if (!auth.session.mfaPending || auth.session.panel) return false
+      // when a secret was proved for this sign-in (sessions.proved_at), never when the row was made: a sign-in derived
+      // from another (the desktop app's one-time code) carries that one's time, a panel or connector row none
+      const s = ctx.db.query('SELECT proved_at FROM sessions WHERE id = ?').get(auth.session.id) as { proved_at: string | null } | null
+      return !!s?.proved_at && a().now() - Date.parse(s.proved_at) <= MFA_FRESH_SIGNIN_MS
+    }
+    kit.handle(API.startMfaEnrolment, async ({ c, auth, body }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      if (mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaAlreadyEnrolled', locale))
+      const fresh = freshCodeStep(auth)
+      if (!fresh) {
+        if (proofOf(body) === 'none') fail('forbidden', msg('mfaEnrolReauth', locale), { params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } })
+        await requireReauth(c, ctx, body)
+      }
       const e = startEnrolment(ctx, auth.user.id, auth.user.username, a().now())
       if (!e) fail('conflict', msg('mfaAlreadyEnrolled', c.get('locale')))
-      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrol_started', target: auth.user.id })
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrol_started', target: auth.user.id, detail: { recheck: !fresh } })
       return e!
     })
-    kit.handle(API.confirmMfaEnrolment, ({ c, auth, body }) => {
+    kit.handle(API.confirmMfaEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaAlreadyEnrolled', locale))
       if (!ctx.db.query('SELECT 1 FROM user_mfa WHERE user_id = ?').get(auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
-      const codes = withCodeLimit(auth, body.code, locale, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()), { daily: false })
+      const codes = await withCodeLimit(c, auth, body.code, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()), { daily: false })
       if (!codes) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol' } })
         fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
@@ -203,7 +284,7 @@ export const authRoutes: RouteModule = {
       dropUnverifiedAdminScope(ctx.db, { userIds: [auth.user.id] }, auth.user.id)
       closePendingSockets(ctx, [auth.user.id])
       // the person and the owner see it in Activity: an authenticator someone else added with a leaked password is
-      // noticed (a first enrolment needs only the password)
+      // noticed (a fresh sign-in at its code step enrols without the password again)
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_enrolled', { alsoTarget: true, owners: true })
       return { recoveryCodes: codes! }
     })
@@ -220,18 +301,22 @@ export const authRoutes: RouteModule = {
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_codes_renewed', { alsoTarget: true, owners: true })
       return { recoveryCodes: codes! }
     })
-    kit.handle(API.verifyMfa, ({ c, auth, body }) => {
+    kit.handle(API.verifyMfa, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
       // the key no longer opens the secret: no code can be right; it must be reset (auth/mfa.ts)
       if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
-      const how = withCodeLimit(auth, body.code, locale, () => checkCode(ctx, auth.user.id, body.code, a().now()))
+      // the code is spent and this sign-in verified together, only while the sign-in still exists (auth/mfa.ts checkCode)
+      const how = await withCodeLimit(c, auth, body.code, async ({ known }) => {
+        const r = await checkCode(ctx, auth.user.id, body.code, a().now(), { sessionId: auth.session.id, ip: c.get('info').ip, known })
+        if (r === 'gone') return fail('unauthorized')
+        return r
+      })
       if (!how) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })
         fail('validation', msg(/^\d{6}$/.test(body.code.trim()) ? 'mfaWrongCode' : 'mfaWrongRecovery', locale), { fields: { 'body.code': 'wrong code' } })
       }
-      markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })
       // a recovery code never makes a trusted device: it is the way in after a lost phone, not a device to keep
       if (body.trustDevice && how === 'totp') trustThisDevice(c, auth)
