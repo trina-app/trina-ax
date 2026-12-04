@@ -5,7 +5,7 @@
 - Status: done
 - Where: chrome-extension/local (the trina-chrome program). Why: found in the Windows end-to-end run of the released
   chrome-v0.12.5 on the QA PC
-- Version impact: patch, the installer's windows show again. Chrome extension 0.12.5 → 0.12.6: the program ships
+- Version impact: patch, the installer's windows show again. Chrome extension 0.12.5 → 0.12.6, shipped as 0.12.7 (dev had 0.12.6 from #1019 by the time the batch merged): the program ships
   with the extension's release, and a published version is never replaced
 
 ## Goal

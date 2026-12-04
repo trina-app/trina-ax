@@ -36,4 +36,4 @@
   On the QA PC: double-click → dialog shows, no console in the process tree, taskbar clean, the popup "Ready" with
   connector 0.12.6; Settings › Apps' uninstall → dialog shows, no console or ping window, everything removed
   (the folder within 5 s of Chrome ending the helper); in a terminal `version` and `status` print.
-- **Version impact:** patch (Chrome extension 0.12.6, already bumped in this PR).
+- **Version impact:** patch (Chrome extension 0.12.7: bumped to 0.12.6 in this PR, to 0.12.7 in batch 20261204e because #1019 took 0.12.6 on dev).
