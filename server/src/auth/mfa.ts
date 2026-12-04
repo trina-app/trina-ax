@@ -341,7 +341,9 @@ const recoveryUnknownByUser = new Map<string, number>()
 /** A recovery check from this request would be refused at once without telling anything about the code (this person
  * already has RECOVERY_UNKNOWN_PER_PERSON checks from unknown addresses in flight, or the line is full): routes/auth.ts
  * asks first, before any limit is held or written, so these refusals cost nothing to make (sixth review of #1040). */
-export function recoveryWouldWaitFull(userId: string, known: boolean): boolean {
+export function recoveryWouldWaitFull(userId: string, known: boolean, o: { sessionId: string; ip: string | null }): boolean {
+  // a second check at once from the same sign-in or address is not this case: checkCode refuses it and it stays counted
+  if (recoveryBySession.has(o.sessionId) || recoveryByAddress.has(`${userId}|${o.ip ? limitIp(o.ip) : 'unknown'}`)) return false
   return !known && ((recoveryUnknownByUser.get(userId) ?? 0) >= RECOVERY_UNKNOWN_PER_PERSON || recoveryLineFull())
 }
 

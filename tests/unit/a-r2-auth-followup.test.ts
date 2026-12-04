@@ -62,6 +62,14 @@ describe('refusals for a full line cost nothing', () => {
       expect(writes() - before).toBeLessThanOrEqual(1)
       expect((h.ctx.db.query('SELECT mfa_failures FROM sessions WHERE id = ?').get(third.id) as { mfa_failures: number }).mfa_failures).toBe(0)
       expect((await Promise.all(inFlight)).map((x) => x.status)).toEqual([400, 400])
+      // a second check at once from the SAME sign-in while the person's two slots are full is still refused by the
+      // check itself, and stays counted (no free retries): the early refusal is only for other sign-ins and addresses
+      const A = signIn('203.0.113.1'), B = signIn('203.0.113.2')
+      const both = [A.c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(201) }), B.c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(202) })]
+      await new Promise((r) => setTimeout(r, 1))
+      expect((await A.c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(203) })).status).toBe(429)
+      expect((await Promise.all(both)).map((x) => x.status)).toEqual([400, 400])
+      expect((h.ctx.db.query('SELECT mfa_failures FROM sessions WHERE id = ?').get(A.id) as { mfa_failures: number }).mfa_failures).toBe(2)
       // and a real sign-in's check afterwards goes through as usual
       const real = h.client({ ip: '10.0.0.7' })
       await real.login('olga', OWNER_PW)

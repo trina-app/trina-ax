@@ -181,7 +181,7 @@ export const authRoutes: RouteModule = {
       if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
       if (daily && !totp) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net), mfaRecoveryUnknownDayKey(userId)]))
       // a recovery code that would only be refused for a full line: refused before anything is held or written
-      if (daily && !totp && recoveryWouldWaitFull(userId, known)) fail('rate_limited', undefined, { retryAfter: 2 })
+      if (daily && !totp && recoveryWouldWaitFull(userId, known, { sessionId: auth.session.id, ip: info.ip })) fail('rate_limited', undefined, { retryAfter: 2 })
       // this sign-in's tries in all (no window): counted before the check, given back when the code is right
       const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
       if (!tried) {
