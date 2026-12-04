@@ -152,8 +152,9 @@ export const authRoutes: RouteModule = {
      *   50 wrong recovery codes a day from it (mfaIpKey, mfaRecoveryIpKey). An address next to it is just unknown;
      * - from any other address: also 50 and 50 a day per address; authenticator codes 10 a day per network (codeNet
      *   /24 or /48; 1 while the person is under attack, a network's first code is always checked) and 100 a day across
-     *   all unknown addresses (mfaUnknownDayKey); recovery codes 20 a day per network and 100 a day across all
-     *   (mfaRecoveryUnknownDayKey). A recovery code's slow hash runs off the event loop, fairly between people, a known
+     *   all unknown addresses (mfaUnknownDayKey); recovery codes 20 a day per network. Wrong recovery codes from
+     *   unknown addresses are also counted per person a day (mfaRecoveryUnknownDayKey), for the owners' notice only:
+     *   that count never refuses a code. A recovery code's slow hash runs off the event loop, fairly between people, a known
      *   address's check first (auth/mfa.ts checkCode, recovery-hash.ts); a second check at once from the same sign-in
      *   or address is refused and still counted;
      * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person and the owners
