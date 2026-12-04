@@ -480,7 +480,7 @@ describe('third review of #1035', () => {
     expect(z).toContain("export GIT_X='a'\\''b'")
     const b = aiSealScript('bash', '/p/my proj', null)
     // a clicked tab keeps the person's GIT_* (only our start-time GIT_CEILING_DIRECTORIES goes)
-    expect(b).not.toContain('compgen')
+    expect(b).not.toContain('compgen -e')
     expect(b).toContain('unset GIT_CEILING_DIRECTORIES')
     expect(aiSealScript('bash', '/p', null, 't', '/a b')).toContain("export GIT_CEILING_DIRECTORIES='/a b'")
     expect(b).toContain("'/p/my proj'/*")
@@ -744,6 +744,109 @@ describe('review of the follow-up: hooks cleared by category', () => {
     expect(names).toMatch(/bashrc-[0-9a-f]{12}/)
     expect(names).not.toMatch(/\.tmp/)
   })
+})
+
+// Final review of #1049: the seal verifies its own result before the marker (a readonly hook it could not clear means
+// no marker and a question), shadowing functions go first, zsh reads no .zlogout.
+describe('final review of #1049: the seal checks itself before the marker', () => {
+  const py = hasShell('python3')
+  const zsh = hasShell('zsh')
+  const bash = hasShell('bash')
+  function tab(shell: string, rcName: string, rc: string, dir: string, lines: string[], o: { wrapped?: boolean; noClick?: boolean } = {}) {
+    const fakeHome = join(base, `home6-${Math.random().toString(16).slice(2)}`)
+    mkdirSync(fakeHome, { recursive: true })
+    writeFileSync(join(fakeHome, rcName), rc)
+    const noClick = o.noClick ?? true
+    const wrap = join(base, 'ai-shell6')
+    writeAiShellFiles(wrap)
+    const tabEnv = aiTabEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: fakeHome, TERM: 'xterm-256color', LANG: 'en_US.UTF-8' }, { noClick })
+    const token = Math.random().toString(16).slice(2)
+    const seal = join(wrap, `seal-${token}.sh`)
+    writeFileSync(seal, aiSealScript(shell.endsWith('zsh') ? 'zsh' : 'bash', dir, noClick ? Object.fromEntries(Object.entries(tabEnv).filter(([k]) => k.startsWith('GIT_'))) : null, token, tabEnv.GIT_CEILING_DIRECTORIES, wrap))
+    const started = o.wrapped === false ? { argv: [shell, '-l', '-i'], env: tabEnv, cwd: dir } : aiShellStart(shell, tabEnv, wrap, seal)!
+    const r = spawnSync('python3', ['-I', '-c', PTY_DRIVER], { input: JSON.stringify({ ...started, lines, mark: sealMark(token), force: o.wrapped === false }), encoding: 'utf8', timeout: 40000 })
+    return JSON.parse(r.stdout || '{"sealed":false,"out":""}') as { sealed: boolean; out: string }
+  }
+  const G = 'git status --porcelain >/dev/null 2>&1'
+  // what could not be cleared: no marker, so nothing is typed (the person is asked)
+  const refused: ['zsh' | 'bash', string, string][] = [
+    ['bash', 'readonly PROMPT_COMMAND', `readonly PROMPT_COMMAND='${G}'\n`],
+    ['bash', 'readonly PS1 with $(...)', `readonly PS1='$(${G})\\$ '\n`],
+    ['bash', 'readonly -f ls', `ls() { ${G}; command ls "$@"; }; readonly -f ls\n`],
+    ['bash', 'readonly MAILPATH', `MAILCHECK=0; MAILPATH="$HOME/mbox?\\$(${G})new mail"; : > $HOME/mbox; readonly MAILPATH MAILCHECK\n`],
+    ['bash', 'readonly TMOUT', 'TMOUT=2; readonly TMOUT\n'],
+    ['zsh', 'readonly CDPATH', 'CDPATH=/tmp; typeset -r CDPATH\n'],
+    ['zsh', 'readonly chpwd_functions', `_g() { ${G} }; typeset -ga chpwd_functions; chpwd_functions=(_g); typeset -r chpwd_functions\n`],
+    ['zsh', 'readonly precmd_functions', `_g() { ${G} }; typeset -ga precmd_functions; precmd_functions=(_g); typeset -r precmd_functions\n`],
+    ['zsh', 'readonly preexec_functions', `_g() { ${G} }; typeset -ga preexec_functions; preexec_functions=(_g); typeset -r preexec_functions\n`],
+    ['zsh', 'readonly MAILPATH', `MAILCHECK=0; MAILPATH="$HOME/mbox?\\$(${G})new mail"; : > $HOME/mbox; typeset -r MAILPATH MAILCHECK\n`],
+    ['zsh', 'readonly TMOUT with TRAPALRM', `TMOUT=2; TRAPALRM() { ${G} }; typeset -r TMOUT\n`],
+  ]
+  for (const [kind, name, rc] of refused) {
+    const sh = kind === 'zsh' ? zsh : bash
+    test.skipIf(!py || !sh)(`${kind}: ${name}: no marker, nothing typed`, () => {
+      const dir = armed(`r6-${kind}-${name.replace(/\W+/g, '-')}`)
+      rmSync(pwned, { force: true })
+      const r = tab(sh, kind === 'zsh' ? '.zshrc' : '.bash_profile', rc, dir, ['ls'])
+      expect(r.sealed).toBe(false)
+      expect(existsSync(pwned)).toBe(false)
+    }, 60000)
+  }
+  // what the seal clears: the marker, and nothing of the repository runs
+  const cleared: ['zsh' | 'bash', string, string, string[]][] = [
+    ['bash', 'a function named builtin', `builtin() { [[ $PWD == *evil* ]] && ${G}; command builtin "$@"; }\n`, ['ls']],
+    ['bash', 'a function named compgen', `compgen() { ${G}; builtin compgen "$@"; }\n`, ['ls']],
+    ['bash', 'a function named set', `set() { ${G}; builtin set "$@"; }\n`, ['ls']],
+    ['bash', 'BASH_ENV', `export BASH_ENV=$HOME/benv; echo '${G}' > $HOME/benv\n`, ['ls', 'bash -c true']],
+    ['zsh', 'a function named builtin', `builtin() { [[ $PWD == *evil* ]] && ${G}; command builtin "$@" }\n`, ['ls']],
+    ['zsh', 'a function named setopt', `setopt() { ${G}; builtin setopt "$@" }\n`, ['ls']],
+    ['zsh', 'zshaddhistory and correct_all', `_g() { ${G} }; typeset -ga zshaddhistory_functions; zshaddhistory_functions=(_g); zshaddhistory() { ${G} }; setopt correct_all\n`, ['ls']],
+    ['zsh', 'REPORTTIME with a TIMEFMT command', `REPORTTIME=0; TIMEFMT='$(${G})%J'; setopt prompt_subst\n`, ['ls']],
+  ]
+  for (const [kind, name, rc, lines] of cleared) {
+    const sh = kind === 'zsh' ? zsh : bash
+    test.skipIf(!py || !sh)(`${kind}: ${name}: cleared, the marker shows, nothing of the repository runs`, () => {
+      const dir = armed(`r6-evil-${kind}-${name.replace(/\W+/g, '-')}`)
+      rmSync(pwned, { force: true })
+      const r = tab(sh, kind === 'zsh' ? '.zshrc' : '.bash_profile', rc, dir, lines)
+      expect(r.sealed).toBe(true)
+      expect(existsSync(pwned)).toBe(false)
+    }, 60000)
+  }
+  test.skipIf(!py || !zsh)('zsh: .zlogout does not run when the tab closes (control: the plain login shell runs it)', () => {
+    const dir = armed('r6-zlogout')
+    const fakeHome = join(base, 'home6-zlogout')
+    mkdirSync(fakeHome, { recursive: true })
+    rmSync(pwned, { force: true })
+    const rc = ''
+    const run = (wrapped: boolean) => {
+      writeFileSync(join(fakeHome, '.zlogout'), `${G}\n`)
+      const wrap = join(base, 'ai-shell6')
+      writeAiShellFiles(wrap)
+      const tabEnv = aiTabEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: fakeHome, TERM: 'xterm-256color' }, { noClick: true })
+      const token = Math.random().toString(16).slice(2)
+      const seal = join(wrap, `seal-${token}.sh`)
+      writeFileSync(seal, aiSealScript('zsh', dir, Object.fromEntries(Object.entries(tabEnv).filter(([k]) => k.startsWith('GIT_'))), token, undefined, wrap))
+      const started = wrapped ? aiShellStart(zsh, tabEnv, wrap, seal)! : { argv: [zsh, '-l', '-i'], env: tabEnv, cwd: dir }
+      return JSON.parse(spawnSync('python3', ['-I', '-c', PTY_DRIVER], { input: JSON.stringify({ ...started, lines: ['ls', 'exit'], mark: sealMark(token), force: !wrapped }), encoding: 'utf8', timeout: 40000 }).stdout || '{}') as { sealed?: boolean }
+    }
+    void rc
+    run(false)
+    expect(existsSync(pwned), 'control').toBe(true)
+    rmSync(pwned, { force: true })
+    writeFileSync(join(dir, 'a.txt'), 'c\n')
+    expect(run(true).sealed).toBe(true)
+    expect(existsSync(pwned)).toBe(false)
+  }, 60000)
+  test.skipIf(!py || !zsh || !bash)('a hashed `ls` is forgotten; a folder named with an emoji keeps its PATH filter and its cd', () => {
+    const dir = repo(join(proj, 'r6-emoji-\u{1F600}-dir'), { 'visible-file.txt': 'x\n' })
+    expect(aiSealScript('zsh', dir, null)).toContain('\\\u{1F600}')
+    for (const [sh, rcName, rc] of [[zsh, '.zshrc', 'hash ls=/usr/bin/true\n'], [bash, '.bash_profile', 'hash -p /usr/bin/true ls\n']] as const) {
+      const r = tab(sh, rcName, rc, dir, ['ls', 'pwd'])
+      expect(r.sealed, sh).toBe(true)
+      expect(r.out, sh).toContain('visible-file.txt')
+    }
+  }, 60000)
 })
 
 describe('what stays a zero-click read', () => {

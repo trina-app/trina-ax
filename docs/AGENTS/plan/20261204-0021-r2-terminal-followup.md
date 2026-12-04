@@ -39,6 +39,8 @@ the review (real zsh/bash through a pty, with a control run). 5. Checks, push th
 function; bash every signal from `compgen -A signal`), tracing off first, mail checks and command_not_found_handle
 gone, the seal path off the environment, the person's GIT_CEILING_DIRECTORIES kept, wrapper files named by content.
 Known limits: a marker printed by the person's own startup files; background jobs of startup files.
+Final review of #1049: the seal verifies its own result (hook arrays, traps, shadowing functions, options, prompts,
+readonly leftovers) before it goes into the folder and prints the marker; zsh `rcs` off (no .zlogout).
 
 ## Decisions
 
@@ -63,3 +65,5 @@ Review of the follow-up: hooks cleared by category (zsh `trap -`, every `*_funct
 function; bash every signal from `compgen -A signal`), tracing off first, mail checks and command_not_found_handle
 gone, the seal path off the environment, the person's GIT_CEILING_DIRECTORIES kept, wrapper files named by content.
 Known limits: a marker printed by the person's own startup files; background jobs of startup files.
+Final review of #1049: the seal verifies its own result (hook arrays, traps, shadowing functions, options, prompts,
+readonly leftovers) before it goes into the folder and prints the marker; zsh `rcs` off (no .zlogout).

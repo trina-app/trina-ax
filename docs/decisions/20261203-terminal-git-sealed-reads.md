@@ -70,6 +70,16 @@
     EXIT, `command_not_found_handle` removed, MAILPATH/MAIL/MAILCHECK unset. The seal file's path is taken off the
     environment before the startup files run; a clicked tab keeps a GIT_CEILING_DIRECTORIES the startup files set.
     The wrapper files have names of their content and are written once (a new temp file and a rename).
+  - Final review of #1049: **the seal checks its own result before the marker.** zsh: every hook array empty, no
+    TRAP* or special function, no function shadowing a builtin the seal uses (builtin, command, unset, set, trap,
+    printf, ...) or, in a no-click tab, a read-only command; zle, xtrace, verbose, prompt_subst, rcs and correct off;
+    the prompt ours; no MAILPATH, CDPATH, TMOUT or REPORTTIME; nothing scheduled; no alias in a no-click tab. bash:
+    no PROMPT_COMMAND, PS0/PS1/PS2/PS4 ours, no MAILPATH, CDPATH, TMOUT or BASH_ENV, `trap -p` empty, the same
+    functions absent (`declare -F`), no readline or tracing, no alias in a no-click tab. Any check that fails (a
+    readonly PROMPT_COMMAND, PS1 or hook array, `readonly -f ls`) means no `cd` into the folder and no marker: the
+    shell stays in our empty folder and the person is asked. Functions named `builtin`/`command` are removed before
+    anything else; zsh runs with `rcs` off at the end, so neither .zlogout nor /etc/zlogout runs when the tab closes;
+    the command hash table is reset; history expansion goes off by `builtin set +H` / `builtin setopt no_bang_hist`.
 - **Known limits:**
   - The marker proves "our seal ran, or the person's own startup files chose to print it": a startup file can read
     the seal file and print the marker itself. That is the person's own code, which could run git anyway; the folder's
