@@ -50,4 +50,5 @@
   website's (it answers 404 since the locale redirect; the popup no longer depends on it).
 - **Tests:** `tests/unit/chrome-profile-auto-on.test.ts`, `chrome-local-setup.test.ts`, the popup and guide e2e on
   Chrome for Testing, `web/test/unit/chrome-link.test.tsx`.
-- **Version impact:** extension minor (new screens, new frames both ways; older programs ignore them), app patch.
+- **Version impact:** extension patch, 0.12.4 (the owner's release number; new frames are optional both ways and older
+  programs ignore them, no new permission), app patch.

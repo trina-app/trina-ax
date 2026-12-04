@@ -5,8 +5,8 @@
 - Status: in progress
 - Where: `chrome-extension/` (popup, guide, worker, local program), `web/src/components/settings/ChromeLink.tsx`,
   `.github/workflows/chrome-extension.yml`, docs. Why: the owner's bar for profiles is "dead easy for non-developers".
-- Version impact: extension minor (new screens and a new frame to the local program; no new permission). App patch
-  (Settings › AI browser behaviour and words).
+- Version impact: extension patch, 0.12.4 (the owner's release number for this work, 2026-12-04; new frames are
+  optional both ways and no permission is added). App patch (Settings › AI browser behaviour and words).
 
 ## Goal
 
@@ -62,7 +62,7 @@ Out: the trina.app website redirect (other repo; reported); Chrome Web Store lis
 3. Local program: skip file, label in hello, `matchProfile` on name/account/browser name, MCP refresh timer, setup
    without opening profiles.
 4. Desktop/web: Connect all with store pages + watcher, words in six languages.
-5. Release check script + workflow step; docs; `chrome:bump minor`.
+5. Release check script + workflow step; docs; `chrome:bump patch` (0.12.4).
 6. Tests: unit (popup/guide states, probe/auto-on, skip, offer-all, matchProfile, connect-all watcher), extension e2e on
    Chrome for Testing, web e2e for Settings. Re-walk the three flows in throwaway folders; count clicks; screenshots.
 7. Independent review of the diff; one PR into dev, not enqueued.

@@ -82,7 +82,8 @@ function render(l: LocalStatus | null) {
   const s = l ? guideState(l) : 'waiting'
   const names = appList(l?.apps ?? null, { claudeApp: t('setupClaudeApp'), and: t('setupAnd') }) || 'Claude Code · Codex'
   // the steps while the installer is not done; after that only where the person is
-  if (s === 'waiting' || s === 'update') {
+  // (not while the file could not be had: its steps name a file that is not there)
+  if ((s === 'waiting' && dl !== 'failed') || s === 'update') {
     const steps = os === 'other' ? [] : GUIDE_STEPS[os]
     parts.push(el('ol', { cls: 'steps' }, ...steps.map((k, i) => el('li', { textContent: i === 0 ? t(k, [d.file]) : t(k) }))))
     if (os === 'linux' && !rpm) parts.push(el('button', { cls: 'link', textContent: t('setupRpm'), onclick: () => { rpm = true; void download() } }))

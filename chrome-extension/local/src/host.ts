@@ -270,7 +270,12 @@ export function runHost(d: HostDeps): void {
         await new Promise((r) => setTimeout(r, 250))
         profile = await findProfile(mark)
       }
-      if (profile) toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...readyExtra() })
+      if (profile) {
+        toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...readyExtra() })
+        // an AI app that joined before the profile was found (its hello had none) learns its name now (re-walk
+        // 2026-12-04: a running app listed the new profile as "Chrome profile")
+        for (const s of sessions.values()) s.sock.write(`${JSON.stringify({ type: 'profile', profile })}\n`)
+      }
     }
   }
 

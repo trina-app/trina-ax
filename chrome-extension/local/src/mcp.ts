@@ -170,7 +170,14 @@ export class LocalMcp {
     } else if (m.type === 'run.stopped' && m.runId === this.runId && m.closed !== true) this.stopped = true
     else if (m.type === 'disconnected') this.refused.add(p.path)
     // the person renamed that profile in the extension
-    else if (m.type === 'profile' && m.profile && typeof m.profile === 'object' && typeof (m.profile as LocalProfile).name === 'string') p.hello.profile = { ...(p.hello.profile ?? {}), ...(m.profile as LocalProfile) }
+    // the person renamed that profile, or the helper found which profile it is only after this app joined
+    else if (m.type === 'profile' && m.profile && typeof m.profile === 'object' && typeof (m.profile as LocalProfile).key === 'string' && typeof (m.profile as LocalProfile).name === 'string') {
+      p.hello.profile = { ...(p.hello.profile ?? {}), ...(m.profile as LocalProfile) }
+      // kept under its profile's key (a call names it by that)
+      const key = p.hello.profile.key
+      const was = [...this.peers.entries()].find(([, x]) => x === p)?.[0]
+      if (was && was !== key && !this.peers.has(key)) { this.peers.delete(was); this.peers.set(key, p) }
+    }
   }
 
   private watcher: ReturnType<typeof setInterval> | null = null
