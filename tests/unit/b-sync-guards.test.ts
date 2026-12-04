@@ -764,4 +764,21 @@ describe('clean-up without a link; trash in the ceiling; a stuck one-point repo 
     clearLimits(); await changes(alice, id, P.chat)
     expect((syncOf(h.ctx) as unknown as { compacted: Map<string, { at: number }> }).compacted.get(id)!.at).toBe(before)
   })
+  test('a one-point repo whose file the team rewrote (old and new over the cap, the team\'s files fit) starts again from the team folder', async () => {
+    syncLimits.rootsMax = 100
+    syncLimits.compactEveryMs = 0
+    const P = await proj('StuckMod')
+    files().save(ids.alice, `${P.f}/s/keep.txt`, 'k\n', null)
+    const id = (await link(alice, P.chat, 's')).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const abs = (r: string) => path.join(files().root, P.f, 's', r)
+    fs.writeFileSync(abs('B.bin'), crypto.randomBytes(300_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    syncLimits.repoMax = repo.bytes() + 100_000
+    fs.writeFileSync(abs('B.bin'), crypto.randomBytes(300_000))
+    const res: string[] = []
+    for (let i = 0; i < 3; i++) { clearLimits(); const c = await changes(alice, id, P.chat); res.push(c.list.full ?? 'ok') }
+    expect(res).toEqual(['ok', 'ok', 'ok'])
+  })
 })

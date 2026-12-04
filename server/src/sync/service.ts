@@ -358,11 +358,11 @@ export class SyncService {
       const r = await this.makeRoom(root, repo, before, adding)
       // the earlier points left the disk: what is missing is counted again
       if (r.compacted) { before = r.head; adding = await estimate() }
-      // still over after starting again on main's files, which may hold files the team has deleted since: when the
-      // team's own files fit, the history starts again from them (the old points map to nothing: a computer on one is
-      // on an unknown base, needsCombine)
+      // still over after starting again on main's files, which may hold files the team has deleted or rewritten since:
+      // when the team's own files fit, the history starts again from them (the old points map to nothing: a computer on
+      // one is on an unknown base, needsCombine)
       // (independent of makeRoom's shortcuts; spaced out by the same interval unless makeRoom just ran)
-      if (before && this.repoSize(root, repo) + adding > syncLimits.repoMax && [...mainEntries.keys()].some((p) => !want.has(p)) && (r.compacted || this.mayCompact(root.row.id))) {
+      if (before && this.repoSize(root, repo) + adding > syncLimits.repoMax && [...mainEntries].some(([p, e]) => want.get(p)?.oid !== e.oid) && (r.compacted || this.mayCompact(root.row.id))) {
         // the team's files: from the state, the limited subfolders' entries (kept as main has them) by their blob sizes
         let teamBytes = 0
         for (const p of want.keys()) teamBytes += state.files.get(p)?.size ?? 0
