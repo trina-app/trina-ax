@@ -63,7 +63,7 @@ async function run(steps: (s: ReturnType<typeof useSignIn>) => Promise<void>) {
 const desktopOnlyAnswer = () => json({ error: { code: 'validation', message: WORDS, params: { reason: 'oauth_desktop_only' } } }, 400)
 const ok = (loopback?: boolean) => () => json({ flowId: 'flow-1', authorizationUrl: 'https://mcp.canva.com/authorize?x=1', expiresAt: '2026-11-15T01:00:00.000Z', ...(loopback ? { loopback } : {}) })
 
-test('on the web: no port, and "only from an app on your computer" with Get the desktop app (Settings › Apps) instead of Try again', async () => {
+test('on the web: no port, and "only from an app on your computer" with Get the desktop app (Settings › Get the apps) instead of Try again', async () => {
   answer = desktopOnlyAnswer
   const state = await run(async (s) => { await act(() => s.start(ID, null)) })
   expect(bodies).toEqual([{}])

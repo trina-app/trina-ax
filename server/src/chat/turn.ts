@@ -89,7 +89,7 @@ import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
 import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, hasOpenQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -162,7 +162,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
-import { askRecordOutput } from './ask-record'
+import { askRecordOutput, cardAnswerLine } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
@@ -288,6 +288,11 @@ export interface TurnSpec extends QueueTiming {
   /** a shared chat: other people whose waiting read cards this turn's message closed (ChatRuntime.createTurn;
    * open-questions.ts closedCardNote, docs/decisions/20261130-shared-chat-waiting-card.md). In memory only, as above. */
   closedCards?: { name: string }[]
+  /** started by the server's start-up recovery (a queued turn put back in line, or an answer to a card given before the
+   * restart: runtime.ts recoverState / startAnsweredTurns), not by a message the person sent to this server process:
+   * nobody is known to be at the window, so it gets no desktop terminal (chat/terminal-tools.ts terminalOff). In memory
+   * only. */
+  recovered?: true
 }
 
 /** Why a shared chat's read card refused: the person's no, no answer, nobody to ask, the answer stopped, or a check
@@ -304,7 +309,13 @@ export function sharedNote(L: Locale, service: string): string {
 }
 /** openedAt: when the tool call asked (performance.now()), for the engine's tool timeout (ChatRuntime.slotWaitMaxMs) */
 /** `full`: the whole texts of the card's details it carries only the start of (chat/card-fold.ts), by detail index */
-interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null; later?: () => void }
+interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null; later?: () => void
+  /** the tool whose call showed the card, and that call's step as it ran when the card opened (it gets the answer:
+   * Step.answer, written straight onto that step, never through patchToolStep's one patch per call) */
+  tool?: string | null
+  stepId?: string | null
+  /** when it showed (wall clock): a card shown before the person last had the chat on screen is seen (Chat.askSeen) */
+  shownAt?: number }
 /** A card's answer and, with none, why there was none (policy/refusal.ts CardEnd): a refusal then says the real reason. */
 export interface CardAnswer { value: unknown; missing: Exclude<CardEnd, 'declined'> | null }
 
@@ -5238,7 +5249,7 @@ export class TurnExec {
    * chat later and may not use the connection themselves does not see the answer. Changes at the service keep their
    * own cards (connections/tools.ts gate). null: go on.
    */
-  async confirmSharedConnection(c: { id: string; key: string; name: string; sources: ReadSource[]; bind?: string; browser?: true; notice?: OwnService; fresh?: true }): Promise<string | null> {
+  async confirmSharedConnection(c: { id: string; key: string; name: string; sources: ReadSource[]; bind?: string; browser?: true; notice?: OwnService; fresh?: true; /** false: the call brings nothing into the answer (terminal_files out: bytes go to a file, the AI reads none), so no read is recorded */ record?: false }): Promise<string | null> {
     if (!this.shared) return null
     // this answer saved a version of a chat file (everyone who sees the file opens it), so it never becomes one hidden
     // from people added later (noteSharedReads): said as it is, never "could not check" (QA TC-6962)
@@ -5252,7 +5263,7 @@ export class TurnExec {
     // nobody found to see the chat: fails closed, no silent fetch
     if (!audience.length) return failed()
     // (the read record's yes mark, as before: only where some people here could not see what it returns themselves)
-    const go = () => (this.noteSharedReads(c.sources, audience, someMissing, true) ? null : failed())
+    const go = () => (c.record === false || this.noteSharedReads(c.sources, audience, someMissing, true) ? null : failed())
     const place = this.sharedWarnPlace()
     const before = this.sharedConnRefused.get(c.id)
     if (before) return this.sharedConnText(c.name, before)
@@ -5315,6 +5326,21 @@ export class TurnExec {
   confirmSharedBrowser(): Promise<string | null> {
     if (!this.shared) return Promise.resolve(null)
     return this.confirmSharedConnection({ id: BROWSER_NOTICE, key: BROWSER_NOTICE, name: tr('browserName', this.spec.locale), sources: [{ type: 'user', id: this.spec.userId, via: 'browser' }], browser: true })
+  }
+
+  /**
+   * The desktop terminal in a shared, project-shared or side chat (docs/decisions/20261201-terminal-shared-heavy-jobs.md):
+   * the asker's own computer for their own request, as their own connection, behind the one notice per person ("Other
+   * people in this chat can also see what the AI reads from and runs in your terminal.", Continue; kept in
+   * card_always_allow `seen:terminal:*`, browser-notice.ts). No "fresh" rule and no card after other people's words: the
+   * person's rules on their computer are final there (Rule A). What the terminal tools bring in joins the answer's read
+   * record as the asker's own (via 'terminal'): someone who sees the chat later does not see that answer. null: go on;
+   * else the refusal for the AI. Nothing reaches the desktop before it.
+   */
+  confirmSharedTerminal(o: { record?: false } = {}): Promise<string | null> {
+    if (!this.shared) return Promise.resolve(null)
+    const id = '\u0000terminal'
+    return this.confirmSharedConnection({ id, key: id, name: tr('terminalName', this.spec.locale), sources: [{ type: 'user', id: this.spec.userId, via: 'terminal' }], notice: 'terminal', ...(o.record === false ? { record: false as const } : {}) })
   }
 
   /**
@@ -5382,7 +5408,7 @@ export class TurnExec {
   }
 
   /** The one notice and its audit row (counts, never who): one button, Continue. A guest among the people is said. */
-  private async askSharedConnection(c: { id: string; name: string; bind?: string; browser?: true }, asked: readonly string[]): Promise<SharedDecision> {
+  private async askSharedConnection(c: { id: string; name: string; bind?: string; browser?: true; notice?: OwnService }, asked: readonly string[]): Promise<SharedDecision> {
     const L = this.spec.locale
     const scheduled = this.spec.clientKind === 'schedule'
     const name = c.name.replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -5390,7 +5416,8 @@ export class TurnExec {
     try { guests = asked.filter((id) => isGuestUser(this.rt.db, id)).length } catch { guests = 1 }
     const { value, missing: none } = await this.askPerson({
       kind: 'ask_user', origin: 'server', requestId: crypto.randomUUID(),
-      question: c.browser
+      question: c.notice === 'terminal' ? tr(guests ? 'sharedTerminalWarnGuest' : 'sharedTerminalWarn', L)
+        : c.browser
         ? tr(this.browserVia === 'chrome' ? (guests ? 'sharedBrowserWarnChromeGuest' : 'sharedBrowserWarnChrome') : (guests ? 'sharedBrowserWarnGuest' : 'sharedBrowserWarn'), L)
         : tr(guests ? 'sharedConnectionWarnGuest' : 'sharedConnectionWarn', L, { service: name }),
       options: [{ label: tr('sharedConnectionContinue', L), value: 'once' }],
@@ -6662,7 +6689,7 @@ export class TurnExec {
     return new Promise((resolve) => {
       // still open after the wait: a card that can wait after the answer is kept (cardLater), any other closes
       const timer = setTimeout(() => (later ? this.keepLater(request.requestId) : this.closeRequest(request.requestId, null, 'timeout')), o.timeoutMs)
-      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer, ...(later ? { later } : {}) })
+      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer, ...(later ? { later } : {}), ...(() => { const tool = TOOL_NOW.getStore() ?? null; return { tool, stepId: tool ? this.runningStepId(tool) : null } })(), shownAt: Date.now() })
       // a card of a call of the engine: kept until the call's result reaches it (chat/earlier-cards.ts)
       const call = CARDS_NOW.getStore()
       if (call && this.raisedCards) { call.add(request.requestId); this.raisedCards.set(request.requestId, { request, tool: TOOL_NOW.getStore() ?? null, delivered: false, closed: null, answer: undefined }) }
@@ -6732,7 +6759,7 @@ export class TurnExec {
     // (closed as unanswered like a timeout, so a turn that gave its slot away while it waited takes one again first)
     for (const [id, r] of this.requests) { if (r.later) this.keepLater(id); else this.closeRequest(id, null, 'timeout') }
   }
-  openRequests(): { request: TurnRequest; window: string | null }[] { return [...this.requests.values()].map((r) => ({ request: r.request, window: r.window })) }
+  openRequests(): { request: TurnRequest; window: string | null; shownAt?: number }[] { return [...this.requests.values()].map((r) => ({ request: r.request, window: r.window, ...(r.shownAt !== undefined ? { shownAt: r.shownAt } : {}) })) }
   /** The open cards one window of the person shows: all but a card for another desktop window alone. What GET
    * /api/chats/:id/requests and GET /api/rooms/:id/ai/requests answer: the events that opened them are not replayed
    * after a reload, in another browser or after a reconnect the server could not resume. */
@@ -6773,6 +6800,15 @@ export class TurnExec {
       this.cardsChanged(r.window, false)
     }
     if (reason !== 'answered') this.cardMissing.set(requestId, reason === 'timeout' ? 'timeout' : 'ended')
+    // what was chosen stays in view on the step of the call that asked (QA 12-04 NEW-A-1); the ask_user tool writes its
+    // own (several questions at once)
+    else if (r.tool && r.tool !== 'ask_user' && r.stepId) {
+      try {
+        const line = cardAnswerLine(r.request, value, this.spec.locale)
+        const st = line ? this.steps.find((x) => x.id === r.stepId) : undefined
+        if (line && st) this.updateStep(st.id, { answer: (st.answer ? `${st.answer}\n${line}` : line).slice(0, 4000) })
+      } catch (e) { this.rt.log.warn('the answer line of a card failed', { err: e, turn: this.id }) }
+    }
     // A card of a turn that holds no slot closed (answered or timed out): its answer reaches the engine only once the
     // turn has a slot again. Another card still open: the answer waits with the turn. The last one: the turn takes the
     // next free slot, first in line (ChatRuntime.turnResuming). A card the turn's end closed needs none.
@@ -7197,8 +7233,9 @@ export class TurnExec {
     const asked = status === 'done' && this.questionsLeft > 0
     const long = !asked && status !== 'stopped' && this.stopReason !== 'shutdown' && this.tells && performance.now() - this.startedAt >= this.rt.longAnswerMs
     // a question asked from Slack got its answer there: the chat is not left unseen (no dot, nothing in the count for
-    // every Slack thread); a card it raised still shows its "?" (Chat.waiting) until it is answered in the app
-    if (this.spec.clientKind === 'slack') { try { this.rt.store.markSeen(this.spec.chatId) } catch (e) { this.rt.log.warn('marking a Slack chat seen failed', { err: e, turn: this.id }) } }
+    // every Slack thread); a card it raised still shows its "?" (Chat.waiting) until it is answered in the app, and stays
+    // news (Chat.askSeen false: the seen time does not move past it) until the person opens the chat in the app
+    if (this.spec.clientKind === 'slack' && !hasOpenQuestion(this.rt.db, this.spec.chatId, this.spec.userId)) { try { this.rt.store.markSeen(this.spec.chatId) } catch (e) { this.rt.log.warn('marking a Slack chat seen failed', { err: e, turn: this.id }) } }
     // a push for the person who asked (notifications/chat-answers.ts), before the chat's update: a window that has the
     // chat on screen then marks the answer seen after the notice, and nothing is pushed. Not an answer they stopped or
     // a server stop cut off, a scheduled run or a question from Slack (this.tells), or a turn the server started by

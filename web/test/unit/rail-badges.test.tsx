@@ -233,6 +233,34 @@ describe('Rail', () => {
     }
   })
 
+  // QA 12-02 #76: the "?" says what it means, and a card already seen (Chat.askSeen) no longer marks the rail; its row
+  // keeps the "?" (the question still waits)
+  test('트리나\'s "?" says it waits for my answer; a card I already saw does not keep it', async () => {
+    const chatsBefore = useChats.getState()
+    const c = (id: string, o: object = {}) => ({ id, title: id, projectId: null, runState: 'idle', updatedAt: '2026-11-13T00:00:00.000Z', ...o })
+    try {
+      useChats.setState({ chats: [c('asks', { waiting: true })], chatsLoaded: true } as never)
+      let m = await draw('owner', '/rooms')
+      try {
+        expect(m.get('rail-ai-mark').getAttribute('data-mark')).toBe('ask')
+        expect(m.get('rail-ai-mark-words').textContent).toBe(', 트리나가 답을 기다려요')
+      } finally { await m.unmount() }
+      useChats.setState({ chats: [c('asks', { waiting: true, askSeen: true })], chatsLoaded: true } as never)
+      m = await draw('owner', '/rooms')
+      try { expect(m.find('rail-ai-mark')).toBeNull() } finally { await m.unmount() }
+      // QA 12-04 #76: a card waiting inside a running answer that I saw (the server says askSeen) does not keep it either;
+      // one I have not seen (a new one) does
+      useChats.setState({ chats: [c('asks', { waiting: true, askSeen: true, runState: 'running' })], chatsLoaded: true } as never)
+      m = await draw('owner', '/rooms')
+      try { expect(m.find('rail-ai-mark')).toBeNull() } finally { await m.unmount() }
+      useChats.setState({ chats: [c('asks', { waiting: true, runState: 'running' })], chatsLoaded: true } as never)
+      m = await draw('owner', '/rooms')
+      try { expect(m.get('rail-ai-mark').getAttribute('data-mark')).toBe('ask') } finally { await m.unmount() }
+    } finally {
+      useChats.setState(chatsBefore, true)
+    }
+  })
+
   // the owner 2026-11-18: a member's logo opens the team menu too (다른 팀으로 전환), with no admin item in it
   test("a member's logo is the team menu's button (closed); Admin is nowhere on the rail", async () => {
     const m = await draw('member', '/files')

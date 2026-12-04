@@ -339,6 +339,13 @@ function PendingRow({ chatId, rootId, p, people, meId }: { chatId: string; rootI
   return (
     <div className="py-0.5" data-testid="chat-thread-pending" data-state={p.state}>
       <p className="text-reading leading-reading break-words whitespace-pre-wrap text-muted"><MentionedText text={capBlankLines(p.text)} mentioned={mentioned} meId={meId} /></p>
+      {p.state === 'sending' && p.offline && !p.updating && (
+        // no connection (QA 12-03 #38): it goes by itself once back online, or Cancel lets it go
+        <p className="flex flex-wrap items-center gap-2 text-xs" role="status" data-testid="chat-thread-waiting-connection">
+          <span className="text-muted">{t('rooms.sendWhenOnline')}</span>
+          <button type="button" className="touch-hit font-medium text-muted underline hover:text-ink" onClick={() => useChatThreads.getState().dropPending(chatId, rootId, p.clientId)} data-testid="chat-thread-send-cancel">{t('common.cancel')}</button>
+        </p>
+      )}
       {p.state === 'failed' && (
         <p className="flex flex-wrap items-center gap-2 text-xs text-danger" role="status">
           {t('chat.notSent')}

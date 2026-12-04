@@ -541,7 +541,7 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
       const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
       const words = JSON.stringify(card.data.request)
       expect(words).toContain("It opens in your browser profile 'Work'.")
-      expect(words).toContain("saved for your browser profile 'Work'")
+      expect(words).toContain("saves it for your browser profile 'Work'")
       expect(words).not.toContain('in all your chats from now on. Addresses')
       // "Allow all websites" never reaches a browser profile, so its card does not offer it
       expect(words).not.toContain('Allow all websites')
@@ -731,7 +731,7 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
     expect(pick([p('old', false, ['americanexpress.com']), p('new', true)], { url: 'https://www.americanexpress.com/', profile: 'old' })).toMatchObject({ why: 'offline' })
   })
 
-  test('Settings › Browser has no "Use my Chrome" switch any more (PUT /api/chrome/target is gone)', async () => {
+  test('Settings › AI browser has no "Use my Chrome" switch any more (PUT /api/chrome/target is gone)', async () => {
     const r = await h.req('alice', '/api/chrome/target', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: 'chrome' }) })
     expect(r.status).toBe(404)
     expect('target' in (await h.api('alice').call(API.chromeLinks, {}))).toBe(false)

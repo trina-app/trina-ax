@@ -25,6 +25,7 @@ import { googleLink } from './googleLink'
 import { AppDetail } from './AppDetail'
 import { AskAdminAction, type AskState } from './AskAdmin'
 import { GoogleUnverifiedNote } from './GoogleUnverifiedNote'
+import { GoogleMfaNote } from './GoogleMfaNote'
 import { GoogleAccountBlock } from './GoogleAccount'
 import { googleStartBody, openGoogleConnections } from '../../lib/driveSignIn'
 
@@ -232,6 +233,7 @@ export function GoogleAppDetail({ v, g, ask }: { v: GoogleAppView; g: GoogleApps
           )}
           {/* before Google opens: Google may call Trina's shared app unverified (QA TC-2957) */}
           {showUnverifiedHint(v) && v.available && !flow && !ask && !inApp && v.status !== 'connected' && <GoogleUnverifiedNote />}
+          {v.available && !flow && !ask && v.status !== 'connected' && <GoogleMfaNote />}
           <SignInSteps d={d} testId="gapp" failed={t(signInFailedKey(d.reason))} />
         </>}
         about={t(aboutKey(v.id))}

@@ -4,7 +4,7 @@ import { UserId, Uuid7 } from '../ids'
 import { Access, Effort, EngineId, IsoTime, PageQuery, QueryBool, RelPath, page } from './common'
 import { endpoint, empty, stream } from './endpoint'
 import { SealedSecret } from './credentials'
-import { AudienceSplit, Chat, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, SubjectType, UserRef } from './entities'
+import { AudienceSplit, Chat, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
 import { ANSWER_NOTE_MAX, AnswerShareConfirm, AnswerSharePlace, ROOM_FILES_MAX, ROOM_MENTIONS_MAX, ROOM_MESSAGE_MAX, RoomMessage } from './rooms'
 import { IntegrationStatus } from './integrations'
 import { TurnRequest } from './ws'
@@ -219,7 +219,7 @@ export const CHAT_GROUPS_FOLD_DAYS = 7
 export const CHAT_GROUPS_TOP = 3
 /** A chat of a group that shows a session marker now (docs/DECISIONS.md "Session markers"): what the marker is made of,
  * so a folded header or a group's "N more" shows the strongest mark of rows that are not in `top`. */
-export const ChatMark = Chat.pick({ id: true, runState: true, waiting: true, waitsFor: true, unseen: true, lastOutcome: true, unreadCount: true })
+export const ChatMark = Chat.pick({ id: true, runState: true, waiting: true, askSeen: true, waitsFor: true, unseen: true, lastOutcome: true, unreadCount: true })
 export type ChatMark = z.infer<typeof ChatMark>
 const GroupHead = {
   /** every chat of the group I can open now (never one I cannot), pinned ones left out (they are under `pinned`) */
@@ -368,6 +368,7 @@ export const TurnStarted = z.object({
   queuePosition: z.number().int().nonnegative(),
   queueEpoch: z.string().optional(),
   queueRevision: z.number().int().nonnegative().optional(),
+  queueHeld: QueueHeld.optional(),
 })
 export type TurnStarted = z.infer<typeof TurnStarted>
 
@@ -375,6 +376,7 @@ export const ChatQueueSnapshot = z.object({
   state: z.enum(['queued', 'running', 'idle']),
   turnId: Uuid7.nullable(), messageId: Uuid7.nullable(), position: z.number().int().nonnegative().nullable(),
   epoch: z.string(), revision: z.number().int().nonnegative(),
+  held: QueueHeld.optional(),
 })
 export type ChatQueueSnapshot = z.infer<typeof ChatQueueSnapshot>
 
@@ -529,7 +531,10 @@ export const ChatAudience = z.object({
   /** a room's side chat, to someone in its room: the room it can be shared with (its only people;
    * docs/decisions/20261202-side-chat-share-room.md), how many would see it then (its creator included, never a guest)
    * and whether it is shared with them now. Absent: not a side chat, or its room is gone for its creator. */
-  room: z.object({ id: z.string(), name: z.string(), members: z.number().int().nonnegative(), shared: z.boolean() }).optional(),
+  room: z.object({ id: z.string(), name: z.string(), members: z.number().int().nonnegative(), shared: z.boolean(),
+    /** guests in the room, who are not in `members` and never see the chat (QA 12-03 NEW-B-4: the dialog says they are
+     * not counted). Absent: none, or an older server. */
+    guests: z.number().int().positive().optional() }).optional(),
 })
 export type ChatAudience = z.infer<typeof ChatAudience>
 export const PutChatAudienceBody = z.object({

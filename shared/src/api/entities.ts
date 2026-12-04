@@ -304,6 +304,12 @@ export const Project = z.object({
 })
 export type Project = z.infer<typeof Project>
 
+/** Why a queued answer waits though an answer slot is free (left out: every slot is working on an answer): 'memory' =
+ * the server is short of memory, 'cards' = too many answers are up waiting for someone's answer on a card (their
+ * engines stay up, idle). The app says it with the position (QA 12-04 NEW-A-4). */
+export const QueueHeld = z.enum(['memory', 'cards'])
+export type QueueHeld = z.infer<typeof QueueHeld>
+
 /** Run state of a chat, from the turn queue. */
 export const ChatRunState = z.enum(['idle', 'queued', 'running'])
 export type ChatRunState = z.infer<typeof ChatRunState>
@@ -328,6 +334,11 @@ export const Chat = z.object({
   /** the AI asked me something in this chat and waits (an open ask_user / connect_service card shown in every window;
    * a card for one desktop window only is not counted). Absent = no. */
   waiting: z.literal(true).optional(),
+  /** `waiting`, and every card that waits for me here was asked before I last had the chat on screen (I saw it): the
+   * row keeps its "?", but it no longer counts toward the rail's mark, the tab title and the app icon (attentionCount:
+   * QA 12-02 #76, an old chat's question kept the rail's "?" for days). Only for a chat whose seen time is mine (my own
+   * chat, or a shared chat I made). Absent = no, or an older server. */
+  askSeen: z.literal(true).optional(),
   /** a shared chat: the AI is stopped on a card of this other person (their name, never what the card asks). Every card
    * kind counts, also one kept after the answer ended or shown in one desktop window of theirs. Not for that person
    * (they have `waiting` and the card), and it never counts as needing me. Absent = no, or an older server. */
@@ -575,6 +586,9 @@ export const Step = z.object({
   endedAt: IsoTime.nullable(),
   /** optional longer result summary (e.g. search result titles), shown when expanded */
   detail: z.string().max(4000).optional(),
+  /** what the person answered on a card this step's call showed, as "question → choice" lines (option labels, never
+   * typed text: chat/ask-record.ts): kept in view under the step even while the list is folded (QA 12-04 NEW-A-1) */
+  answer: z.string().max(4000).optional(),
   /** web search cards */
   sources: z.array(z.object({ title: z.string(), url: z.string() })).max(50).optional(),
   /** what a call came back with, in a few words beside its line (docs/decisions/20261124-step-key-input.md): how many
@@ -993,6 +1007,10 @@ export const FileVersion = z.object({
    * (server/src/chat/version-chats.ts). Absent otherwise: someone else's chat, one in the trash or gone, a confidential
    * chat that is not theirs, an answer hidden from them in a shared chat, a room's AI, and older servers. */
   savedChatId: Uuid7.optional(),
+  /** false: this row cannot be restored (QA audit 12-02 #26): a save conflict's other text, which the file never
+   * held and which went to its own copy (`conflictPath`), or a version whose content is no longer kept. Absent (older
+   * server): as `kind` says. */
+  restorable: z.boolean().optional(),
 })
 export type FileVersion = z.infer<typeof FileVersion>
 
@@ -1029,6 +1047,9 @@ export const TrashItem = z.object({
    * shows it as the project (docs/DECISIONS.md "A team project in the trash: its members keep its card"). Absent: any
    * other item, an older server. */
   project: z.object({ id: Uuid7, name: z.string() }).optional(),
+  /** the caller may delete it for good now (DELETE /api/files/trash/:id): the owner and admins, and anyone for an item
+   * of their own personal folder (QA audit 12-02 #62). Absent: not, or an older server. */
+  canPurge: z.literal(true).optional(),
 })
 export type TrashItem = z.infer<typeof TrashItem>
 

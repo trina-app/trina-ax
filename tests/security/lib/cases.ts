@@ -248,6 +248,9 @@ export const SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: an authenticator was confirmed with a made-up code: ${r.text}`) } },
   verifyMfa: { skipPositive: true, build: (c) => c.post('/api/me/mfa/verify', { code: '000000' }), scope: 'self',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up code: ${r.text}`) } },
+  // trusted devices (auth/mfa.ts): only the caller's own, nothing in the request names anyone; forgetting ends only theirs
+  myTrustedDevices: { build: (c) => c.get('/api/me/mfa/trusted-devices'), scope: 'self' },
+  forgetTrustedDevices: { build: (c) => c.del('/api/me/mfa/trusted-devices'), scope: 'self' },
   // new recovery codes: an owner's or admin's own, verified sign-in and the password again; a wrong one never mints codes
   renewMfaRecoveryCodes: { skipPositive: true, build: (c) => c.post('/api/me/mfa/recovery-codes', { password: 'Not-the-password-0000' }), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: made recovery codes with a wrong password: ${r.text}`) } },
@@ -642,7 +645,7 @@ export const SPECS: Record<string, Spec> = {
       if (!(who === 'memberOut' || who === 'owner' || who === 'admin') && r.text.includes(C.finTrashName)) throw new Error(`${who} sees finance trashed file name`) } },
   restoreTrash: { build: (c, w) => c.post(`/api/files/trash/${w.ids.trashAlice}/restore`), scope: 'users-alice' },
   purgeTrash: { build: (c, w) => c.del(`/api/files/trash/${w.ids.trashAlice}`), scope: 'users-alice',
-    // purgeTrash is admin-level, but a trashed users/alice item is out of reach for owner/admin too
+    // purgeTrash takes members for their own personal items (QA audit 12-02 #62); a trashed users/alice item is out of reach for owner/admin too
     check: (r, w, who) => { if (who !== 'memberIn' && r.status < 300) throw new Error(`${who} purged alice's trashed file`) } },
 
   // ---- attachments / uploads (own chat only) ----
@@ -710,6 +713,9 @@ export const SPECS: Record<string, Spec> = {
   // a file_upload ticket: nobody's here (any made-up ticket is the same 404 for every signed-in caller; another person's
   // real ticket too: tests/unit/b-browser-upload.test.ts)
   browserUpload: { build: (c) => c.get(`/api/browser/uploads/${'A'.repeat(43)}`), scope: 'nobody' },
+  // a terminal_files out ticket: nobody's here (a made-up ticket is the same 404 for every signed-in caller; another
+  // person's real ticket too: tests/unit/b-terminal-files.test.ts)
+  terminalFileOut: { build: (c) => c.req('PUT', `/api/terminal/files/${'A'.repeat(43)}`, undefined, { headers: { 'content-type': 'application/octet-stream' }, raw: new Uint8Array([1, 2, 3]) }), scope: 'nobody' },
   postResult: { build: (c) => c.post('/api/browser/results', { callId: 'nope', ok: false, error: 'x' }), scope: 'self',
     check: (r) => { /* unknown call -> 404; never another window's */ } },
   // ---- local relay: apps on the person's computer (own session/window) ----

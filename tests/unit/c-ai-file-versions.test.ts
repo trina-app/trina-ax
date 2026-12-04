@@ -130,7 +130,7 @@ describe('read with versions (TC-4547)', () => {
     const from = 'groups/finance/moved.md', to = 'shared/qa/moved.md'
     await save('bob', from, 'salary 9000\n', null)
     await save('bob', from, 'salary 9500\n', 'salary 9000\n')
-    expect((await A.json('/api/files/move', { ...jsonBody({ from, to }), as: 'bob' })).status).toBe(200)
+    expect((await A.json('/api/files/move', { ...jsonBody({ from, to, confirm: true }), as: 'bob' })).status).toBe(200)
     const b = await read('bob', { file_path: to, versions: true })
     expect(b.text).toContain('-salary 9000')
     expect(b.files.readPaths.has(from)).toBe(true)
@@ -152,7 +152,7 @@ describe('read with versions (TC-4547)', () => {
     const inside = 'groups/marketing/salaries/note.md', out = 'shared/qa/note.md'
     await save('carol', inside, 'pay A\n', null)
     await save('carol', inside, 'pay B\n', 'pay A\n')
-    expect((await A.json('/api/files/move', { ...jsonBody({ from: inside, to: out }), as: 'carol' })).status).toBe(200)
+    expect((await A.json('/api/files/move', { ...jsonBody({ from: inside, to: out, confirm: true }), as: 'carol' })).status).toBe(200)
     expect((await A.json('/api/files?' + new URLSearchParams({ path: 'groups/marketing/salaries' }), { method: 'DELETE', headers: { 'x-mycel-csrf': '1' }, as: 'carol' })).status).toBe(200)
     const r = await read('alice', { file_path: out, versions: true })
     expect(r.isError).toBe(false)

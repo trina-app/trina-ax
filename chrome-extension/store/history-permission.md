@@ -25,7 +25,7 @@ When submitting 0.6.0:
 > to the user's own team server, as the answer to that one request. Banking, payment, crypto, sign-in and
 > account-security pages, the team's own pages and non-web addresses are left out, and secret-looking parts of
 > addresses (tokens, codes, session ids) are removed before anything is sent. The user can turn it off per browser
-> profile in the team's Settings › Browser, which also removes the permission.
+> profile in the team's Settings › AI browser, which also removes the permission.
 
 ## sessions (optional)
 
@@ -39,7 +39,7 @@ When submitting 0.6.0:
   써요. 설치할 때는 묻지 않고, 처음 요청할 때 확장 프로그램 창이 무엇에 쓰는지 알려 준 뒤 허용을 누르면 Chrome이 권한을
   물어봐요. 방문 기록은 읽기만 하고 추가·변경·삭제하지 않아요. 맞는 페이지의 제목, 주소, 마지막 방문 시각, 방문 횟수(최대
   100개)를 그 요청의 답으로 사용자의 팀 서버에만 보내요. 은행·결제·가상자산·로그인·계정 보안 페이지, 팀 페이지,
-  웹이 아닌 주소는 빼고, 주소의 비밀처럼 보이는 부분(토큰, 코드, 세션 ID)은 보내기 전에 지워요. 설정 › 브라우저에서
+  웹이 아닌 주소는 빼고, 주소의 비밀처럼 보이는 부분(토큰, 코드, 세션 ID)은 보내기 전에 지워요. 설정 › AI 브라우저에서
   프로필마다 끌 수 있고, 끄면 권한도 없어져요.
 - **sessions:** history와 같은 창에서 함께 물어봐요(따로 경고가 붙지 않아요). 같은 요청에서 이 컴퓨터에서 최근에 닫은
   탭을 함께 찾을 때만 써요. 다른 기기의 탭은 읽지 않고, 세션을 복원하거나 바꾸지 않아요.

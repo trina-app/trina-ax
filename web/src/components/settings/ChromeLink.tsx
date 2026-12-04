@@ -1,4 +1,4 @@
-// Settings › Browser › "Your browsers" (docs/decisions/20261128-trina-in-chrome.md): the AI's browser in the person's own
+// Settings › AI browser › "Your browsers" (docs/decisions/20261128-trina-in-chrome.md): the AI's browser in the person's own
 // Chrome, Edge or Brave through the <app> extension. On computers only (never a phone: settingsTabs.ts chromeLinkHere).
 // Each browser profile the person linked is one row (a person may link several, one per identity: work mail, personal):
 // its name (the pencil renames it in place), online or when it was last used, and Disconnect (no question: Connect again

@@ -29,6 +29,10 @@ describe('shell', () => {
   })
   test('Windows: Windows PowerShell', () => {
     expect(shellCommand('win32', { SystemRoot: 'D:\\Win' }, null)).toEqual(['D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', '-NoLogo'])
+    // the AI's tabs start with no profile (a profile could put a function in front of a cmdlet the rules read); the
+    // person's own tabs keep theirs, and macOS and Linux are unchanged
+    expect(shellCommand('win32', { SystemRoot: 'D:\\Win' }, null, { ai: true })).toEqual(['D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', '-NoLogo', '-NoProfile'])
+    expect(shellCommand('darwin', {}, '/bin/zsh', { ai: true })).toEqual(['/bin/zsh', '-l'])
   })
   test("the environment: without the app's own variables, with the terminal's", () => {
     const env = shellEnv(

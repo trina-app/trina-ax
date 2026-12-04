@@ -8,7 +8,7 @@
 트리나, Claude Code, Codex, 크롬 옆 패널 어디서든 시키면 돼요.<br>
 AI는 뒤에 따로 띄운 창에서 일해요. 마우스도, 키보드도, 보던 탭도 그대로예요.
 
-[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.3, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
+[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.7, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
 
 </div>
 
@@ -44,7 +44,7 @@ AI가 단계마다 맞는 프로필을 골라요. "회사 프로필에서 주문
 **AI가 서버에서 돌아도 돼요.** 확장 프로그램이 우리 팀 트리나 주소로 연결돼요.
 그래서 호스팅 팀이어도, 아침 7시에 도는 내 예약 작업이어도 내 브라우저를 써요. 내 컴퓨터 앱에서만 되는 게 아니에요.
 
-**프로필 연결은 클릭 한 번으로 끝.** 맥에서 트리나 AX 데스크톱 앱을 열면 설정 › 브라우저에 내 컴퓨터의 크롬, 엣지, 브레이브 프로필이 다 보여요.
+**프로필 연결은 클릭 한 번으로 끝.** 맥에서 트리나 AX 데스크톱 앱을 열면 설정 › AI 브라우저에 내 컴퓨터의 크롬, 엣지, 브레이브 프로필이 다 보여요.
 **모두 연결**을 누르면 끝나요. 프로필마다 로그인하거나, 코드를 넣거나, 이름을 지을 필요가 없어요.
 
 **옆 패널에서 쓰던 AI 그대로.** 아이콘을 누르거나 Alt+Shift+T(Mac), Ctrl+Shift+Y(Windows·Linux)를 누르면 페이지 옆에서 트리나와 대화해요.
@@ -143,7 +143,7 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 
 ## 설치
 
-1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.3, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
+1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.7, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
 2. **개발자라면 직접 설치:** 빌드하고([DEVELOPING.md](DEVELOPING.md#build)), `chrome://extensions`를 열어 **개발자 모드**를 켠 다음 **압축해제된 확장 프로그램을 로드합니다**에서 `chrome-extension/dist`를 고르면 돼요.
 
 내 Claude Code, Codex, Claude 앱으로 쓰면 팀도 계정도 필요 없어요. 트리나 AX 팀과 쓸 수도 있어요(호스팅이든 우리 서버든 괜찮아요). 확장 프로그램은 무료예요.
@@ -166,7 +166,7 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 curl -fsSL https://trina.app/chrome/<버전>/install.sh | sh
 ```
 
-**트리나에서.** 데스크톱 앱(맥, 윈도우, 리눅스)이 있으면 설정 › 브라우저 › **모두 연결**. 없으면 그 프로필에서 우리 팀을 열고 확장 아이콘 › **연결**을 누르면 돼요.
+**트리나에서.** 데스크톱 앱(맥, 윈도우, 리눅스)이 있으면 설정 › AI 브라우저 › **모두 연결**. 없으면 그 프로필에서 우리 팀을 열고 확장 아이콘 › **연결**을 누르면 돼요.
 그다음엔 아무 채팅에서나 말하면 돼요. *"회사 프로필에서 CRM 열고 오늘 들어온 신규 리드 정리해 줘."*
 
 **Claude Code에서.** 설정 › Trina AX MCP에서 주소를 복사해요(`/mcp`로 끝나요).
@@ -199,7 +199,7 @@ default_tools_approval_mode = "approve"
 - 확장 프로그램은 우리 팀 트리나 주소하고만 통신해요. 저희나 다른 곳으로는 아무것도 보내지 않아요.
 - 요청에 필요한 내용(페이지 글, 스크린샷)만 팀 서버를 거쳐 팀이 고른 AI 제공사로 가고, 답을 만드는 데만 쓰여요.
 - 쿠키나 사이트에 저장된 데이터는 읽지 않아요. 비밀번호나 키는 내가 준 것만, 말한 곳에 넣어요.
-- 방문 기록은 내가 허용한 뒤에만 쓰고, 설정 › 브라우저에서 언제든 끌 수 있어요.
+- 방문 기록은 내가 허용한 뒤에만 쓰고, 설정 › AI 브라우저에서 언제든 끌 수 있어요.
 
 전체 내용: [trina.app/privacy](https://trina.app/privacy) ("Trina AX in Chrome" 항목)
 

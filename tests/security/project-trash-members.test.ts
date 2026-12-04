@@ -98,8 +98,9 @@ describe('a team project in the trash, as its members and others try to read it'
       expect((await raw(who, 'POST', `/api/projects/${projectId}/restore`)).status).toBeGreaterThanOrEqual(403)
       expect((await raw(who, 'POST', `/api/files/trash/${trashId}/restore`)).status).toBe(404)
     }
-    // deleting it for good stays the owner's and admins'
-    expect((await raw('alice', 'DELETE', `/api/files/trash/${trashId}`)).status).toBe(403)
+    // deleting it for good stays the owner's and admins' (the route takes members since QA audit 12-02 #62, for their own
+    // personal items only: a project's folder answers them 404)
+    expect((await raw('alice', 'DELETE', `/api/files/trash/${trashId}`)).status).toBe(404)
     expect((await raw('alice', 'DELETE', `/api/projects/${projectId}`)).status).toBe(404)
     const back = await raw('alice', 'POST', `/api/projects/${projectId}/restore`)
     expect([back.status, back.json?.inTrash]).toEqual([200, false])

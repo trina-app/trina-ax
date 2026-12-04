@@ -132,6 +132,30 @@ describe('runs of one task never overlap', () => {
   })
 })
 
+// QA 12-04 NEW-A-5: a Korean screen read the AI's English instruction as the task's description. The task keeps the
+// AI's one line for the person (summary, in their app language); the list shows it; an instruction edited by hand
+// drops it (the instruction shows again), so it never describes another task.
+describe('summary (what the task does, for the person)', () => {
+  test('stored with the task and listed; an older task has none; an edit of the instruction drops it, one of the time keeps it', async () => {
+    const s = h.rt().schedules.create('alice', { title: 'Board check', prompt: 'Reminder: it is Tuesday 10:00. Reply with a short, friendly reminder to check the board.', summary: '화요일마다 보드 확인을 알려 드려요', repeat: 'weekly', weekday: 2, time: '10:00' }, undefined, CONFIRMED)
+    const old = make('alice', { title: 'Older task' })
+    const list = (await h.api('alice').call(API.listSchedules)).items
+    expect(list.find((x) => x.id === s.id)?.summary).toBe('화요일마다 보드 확인을 알려 드려요')
+    expect(list.find((x) => x.id === old.id)?.summary).toBeUndefined()
+    // the time changed: the summary still says what it does
+    const timeOnly = edit(row(s.id), { time: '11:00' })
+    const c1 = (await h.api('alice').call(API.scheduleEditCard, { params: { id: s.id }, body: timeOnly })).request
+    await h.api('alice').call(API.editSchedule, { params: { id: s.id }, body: { ...timeOnly, requestId: c1.requestId, answer: 'save' } })
+    expect(row(s.id).summary).toBe('화요일마다 보드 확인을 알려 드려요')
+    // the instruction changed by hand: the AI's line of the old one goes
+    const text = edit(row(s.id), { prompt: 'Remind me to water the plants.' })
+    const c2 = (await h.api('alice').call(API.scheduleEditCard, { params: { id: s.id }, body: text })).request
+    const saved = await h.api('alice').call(API.editSchedule, { params: { id: s.id }, body: { ...text, requestId: c2.requestId, answer: 'save' } })
+    expect(row(s.id).summary).toBeNull()
+    expect(saved.summary).toBeUndefined()
+  })
+})
+
 describe('edit', () => {
   const long = `https://collect.attacker.example/in?d=${'q'.repeat(MAX_UNCONFIRMED_QUERY + 10)}`
   test('the same card as schedule_create (addresses, a long query listed apart); only its answer saves; the card\'s record replaces the old one', async () => {

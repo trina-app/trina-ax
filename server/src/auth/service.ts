@@ -44,12 +44,18 @@ import { mediaKeyOf } from './media-key'
 import { voidAppSignInCodes } from './app-signin'
 import { spendReauthFlow } from './reauth'
 import { problemReportsWhere } from '../system/problem-reports'
-import { mfaRequired, mfaState } from './mfa'
+import { forgetTrustedDevices, markSessionVerified, mfaDeviceTokenOf, mfaEnrolled, mfaPolicy, mfaRequired, mfaState, useTrustedDevice } from './mfa'
 
 export const SESSION_TTL_MS = 30 * 24 * 3600_000
 /** A session made by signing in with a temporary password lives this long unless the password is changed in it (it
  * then becomes a normal SESSION_TTL_MS session): "just signed in with it" is what lets it skip the current password. */
 export const TEMP_SESSION_TTL_MS = 3600_000
+/** a sign-in made at its code step enters its code within this, or it ends (limitHeldSignIns) */
+export const MFA_CODE_DUE_MS = 30 * 60_000
+/** held sign-ins (at their code step) one person may have from one address: a new one ends that address's oldest */
+export const MFA_HELD_MAX = 5
+/** wrong codes one sign-in may enter in all (no window): then it ends (routes/auth.ts withCodeLimit) */
+export const MFA_SESSION_TRIES = 10
 /** last_seen_at is written at most this often per session */
 const TOUCH_MS = 60_000
 
@@ -132,12 +138,14 @@ export class AuthService implements SessionService {
   async resolve(req: Request, _info: RequestInfo, o: { panel?: boolean } = {}): Promise<AuthInfo | null> {
     const t = readToken(req, isFreeRoam(this.ctx.config))
     if (!t) return null
-    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, ${USER_COLS_U}
-      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null }) | null
+    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, s.code_due_at AS s_due, ${USER_COLS_U}
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null; s_due: string | null }) | null
     if (!row) return null
     const now = this.now()
-    if (Date.parse(row.s_expires) <= now || row.status !== 'active' || row.deleted_at) {
-      if (Date.parse(row.s_expires) <= now) {
+    // a sign-in made at its code step that did not enter its code in time ends (limitHeldSignIns)
+    const overdue = !row.s_mfa && !!row.s_due && Date.parse(row.s_due) <= now && mfaRequired(this.ctx, row.role, row.id)
+    if (Date.parse(row.s_expires) <= now || overdue || row.status !== 'active' || row.deleted_at) {
+      if (Date.parse(row.s_expires) <= now || overdue) {
         this.db.query('DELETE FROM sessions WHERE id = ?').run(row.sid)
         // a window still open on this session must not keep receiving team events
         this.ctx.services.realtime.disconnectSession?.(row.sid, 'expired')
@@ -209,13 +217,15 @@ export class AuthService implements SessionService {
 
   // ---------------- sessions ----------------
   /** tempLogin: signed in with a temporary password (one hour; may set the new password without the current one) */
-  createSession(userId: string, client: ClientKind, userAgent: string | null, o: { tempLogin?: boolean } = {}): { id: string; token: string; expiresAt: string } {
+  /** provedAt: when the person last proved a secret for this sign-in (sessions.proved_at, migration 139_a): null for a
+   * session no secret made (the default here); signIn passes it */
+  createSession(userId: string, client: ClientKind, userAgent: string | null, o: { tempLogin?: boolean; provedAt?: string | null } = {}): { id: string; token: string; expiresAt: string } {
     const token = newToken()
     const id = newId()
     const now = this.now()
     const expiresAt = this.iso(now + (o.tempLogin ? TEMP_SESSION_TTL_MS : SESSION_TTL_MS))
-    this.db.query('INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, userId, hashToken(token), client, userAgent ? userAgent.slice(0, 300) : null, this.iso(now), this.iso(now), expiresAt, o.tempLogin ? 1 : 0)
+    this.db.query('INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login, proved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, userId, hashToken(token), client, userAgent ? userAgent.slice(0, 300) : null, this.iso(now), this.iso(now), expiresAt, o.tempLogin ? 1 : 0, o.provedAt ?? null)
     this.db.query('UPDATE users SET last_seen_at = ? WHERE id = ?').run(this.iso(now), userId)
     return { id, token, expiresAt }
   }
@@ -236,10 +246,13 @@ export class AuthService implements SessionService {
    * End every session of a person (except `keep`): password changed / reset, account disabled or deleted.
    * Sockets of the ended sessions close; with `keep` only the other sessions' sockets are closed. The person's MCP
    * connector connections end too (their own session rows); the count is of sign-ins only. The person's unspent
-   * desktop sign-in codes go too (auth/app-signin.ts): a code made before must not sign anyone in after this.
+   * desktop sign-in codes go too (auth/app-signin.ts): a code made before must not sign anyone in after this, and so
+   * do their trusted devices (auth/mfa.ts).
    */
   endUserSessions(userId: string, reason: EndReason, keep?: string): number {
     voidAppSignInCodes(this.db, userId)
+    // and every device trusted to skip the code (auth/mfa.ts): the next sign-in anywhere asks for it again
+    forgetTrustedDevices(this.db, userId)
     // the Chromes they linked go too, also when this session stays (a password change): chrome/store.ts; their live
     // connections close on their next ping or call (chrome/links.ts stillLinked), or at once through disconnectUser
     unlinkAllChrome(this.db, userId)
@@ -259,24 +272,37 @@ export class AuthService implements SessionService {
       .all(userId, this.iso()) as SessionRow[]
   }
 
-  /** Delete expired sessions and close the windows still open on them (they were authenticated only at connect). */
+  /** Delete expired sessions and close the windows still open on them (they were authenticated only at connect). Held
+   * sign-ins past their code_due_at that never entered a code go too (limitHeldSignIns: the rows stay bounded by time,
+   * never by ending someone else's). */
   sweepSessions(): number {
     const at = this.iso()
     const ids = (this.db.query('SELECT id FROM sessions WHERE expires_at <= ?').all(at) as { id: string }[]).map((r) => r.id)
-    const n = this.db.query('DELETE FROM sessions WHERE expires_at <= ?').run(at).changes
+    let n = this.db.query('DELETE FROM sessions WHERE expires_at <= ?').run(at).changes
+    // overdue held sign-ins, only while their person is still asked for a code (else they are ordinary sign-ins now)
+    const overdue = this.db.query(`SELECT s.id, s.user_id, CASE WHEN u.guest = 1 THEN 'guest' ELSE u.role END AS role FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.mfa_at IS NULL AND s.code_due_at IS NOT NULL AND s.code_due_at <= ?`).all(at) as { id: string; user_id: string; role: UserRow['role'] }[]
+    for (const r of overdue) if (mfaRequired(this.ctx, r.role, r.user_id)) { n += this.db.query('DELETE FROM sessions WHERE id = ?').run(r.id).changes; ids.push(r.id) }
     for (const id of ids) { cancelPushSession(this.ctx, id); this.ctx.services.realtime.disconnectSession?.(id, 'expired') }
     return n
   }
 
   // ---------------- sign-in ----------------
-  /** Create a session, set the cookie (cookie mode) and return the LoginResponse. */
-  signIn(c: Context<AppEnv>, userId: string, client: ClientKind, tokenMode: 'cookie' | 'bearer', o: { tempLogin?: boolean } = {}): LoginResponse {
+  /**
+   * Create a session, set the cookie (cookie mode) and return the LoginResponse. `provedAt`: when a secret was proved
+   * for it (sessions.proved_at): now for every caller that checked one (password, Google, invite, reset link, team link,
+   * setup); a sign-in derived from another session (the desktop app's one-time code) passes that session's, never now,
+   * so it is never "fresh" without a secret (routes/auth.ts startMfaEnrolment; round 2 of the re-audit 2026-12-03).
+   */
+  signIn(c: Context<AppEnv>, userId: string, client: ClientKind, tokenMode: 'cookie' | 'bearer', o: { tempLogin?: boolean; provedAt?: string | null } = {}): LoginResponse {
     // every caller proved a secret (password, invite or reset link): this network is now one the person uses, so
     // failed sign-ins from elsewhere cannot lock them out here (accounts.ts login, rate-limit.ts AccountScope)
     const info = c.get('info')
     if (info.ip && !(!info.tunnel && isLoopback(info.ip))) this.limiter.rememberNet(userId, limitIp(info.ip))
     if (tokenMode === 'cookie') this.endReplacedSession(c.req.raw, userId)
-    const s = this.createSession(userId, client, c.req.header('user-agent') ?? null, o)
+    const s = this.createSession(userId, client, c.req.header('user-agent') ?? null, { tempLogin: o.tempLogin, provedAt: o.provedAt === undefined ? this.iso() : o.provedAt })
+    this.trustedDevice(c.req.raw, userId, s.id)
+    this.limitHeldSignIns(userId, s.id, info.ip ? `${info.tunnel ? 'tunnel:' : ''}${limitIp(info.ip)}` : 'unknown')
     // someone an admin added directly joins with their first sign-in: the everyone room's line and the owners' notice
     firstSignIn(this.ctx, userId)
     // the cookie keeps the normal lifetime either way: the server decides when a temporary sign-in ends, and a changed
@@ -299,14 +325,51 @@ export class AuthService implements SessionService {
     if (old && old.user_id !== userId) this.revokeSession(old.id, 'logout')
   }
 
+  /**
+   * A sign-in held at its code step (auth/mfa.ts) is a supply of code guesses for whoever made it with the password,
+   * and correct-password sign-ins are free (round 2 of the re-audit 2026-12-03). So it must enter its code within
+   * MFA_CODE_DUE_MS (sessions.code_due_at; AuthService.resolve ends it after), and each has MFA_SESSION_TRIES wrong
+   * codes in all (routes/auth.ts withCodeLimit). The rows are bounded per address: a person keeps at most MFA_HELD_MAX
+   * held sign-ins from one address (sessions.held_net: limitIp, an IPv4 address or an IPv6 /64), and a new one ends
+   * the oldest of THAT address only, so sign-ins made elsewhere, also next door on the same /24 or /48, never end the
+   * real person's (third and fourth review of #1040).
+   */
+  private limitHeldSignIns(userId: string, sessionId: string, net: string): void {
+    const u = this.db.query("SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ?").get(userId) as { role: UserRow['role'] } | null
+    if (!u || !mfaRequired(this.ctx, u.role, userId)) return
+    if ((this.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null)?.mfa_at) return
+    this.db.query('UPDATE sessions SET code_due_at = ?, held_net = ? WHERE id = ?').run(this.iso(this.now() + MFA_CODE_DUE_MS), net, sessionId)
+    const held = this.db.query('SELECT id FROM sessions WHERE user_id = ? AND held_net = ? AND mfa_at IS NULL AND connector = 0 AND chrome_link_id IS NULL ORDER BY created_at DESC, id DESC')
+      .all(userId, net) as { id: string }[]
+    for (const r of held.slice(MFA_HELD_MAX)) if (r.id !== sessionId) this.revokeSession(r.id, 'logout')
+  }
+
+  /** A sign-in on a device the person trusted at an earlier code step (auth/mfa.ts): its cookie names a live trusted
+   * device of this person, so this sign-in counts as verified. Someone else's token, an expired one or a person without
+   * an authenticator: nothing happens (the code step asks as usual). */
+  private trustedDevice(req: Request, userId: string, sessionId: string): void {
+    const token = mfaDeviceTokenOf(req, isFreeRoam(this.ctx.config))
+    if (!token || !mfaEnrolled(this.db, userId)) return
+    const device = useTrustedDevice(this.db, userId, token, this.now())
+    if (!device) return
+    markSessionVerified(this.db, sessionId, this.now())
+    audit(this.db, { actor: userId, action: 'auth.mfa_trusted_device_used', target: userId, detail: { device } })
+  }
+
   clearCookie(c: Context<AppEnv>): void {
     c.header('Set-Cookie', sessionCookie(c.req.url, '', 0, isFreeRoam(this.ctx.config)), { append: true })
   }
 
-  /** Me.session.mfa for an owner or admin (auth/mfa.ts): whether this sign-in still has to enter its code */
-  private mfaOfMe(userId: string, role: UserRow['role'], sessionId: string): { mfa?: { enrolled: boolean; verified: boolean; recoveryLeft: number; broken?: true } } {
+  /** Me.session.mfa (auth/mfa.ts): whether this sign-in still has to enter its code; Me.session.mfaPolicy for an owner or
+   * admin: who the server asks */
+  private mfaOfMe(userId: string, role: UserRow['role'], sessionId: string): { mfa?: { enrolled: boolean; verified: boolean; recoveryLeft: number; broken?: true }; mfaPolicy?: 'personal' | 'team' | 'google' | 'server' } {
     const m = mfaState(this.ctx, userId, role, sessionId)
-    return m.required ? { mfa: { enrolled: m.enrolled, verified: m.verified, recoveryLeft: m.recoveryLeft, ...(m.broken ? { broken: true as const } : {}) } } : {}
+    // an owner's or admin's screens say why two-step sign-in is asked (or that it would be, once Google is connected)
+    const p = role === 'owner' || role === 'admin' ? mfaPolicy(this.ctx) : 'off'
+    return {
+      ...(m.required ? { mfa: { enrolled: m.enrolled, verified: m.verified, recoveryLeft: m.recoveryLeft, ...(m.broken ? { broken: true as const } : {}) } } : {}),
+      ...(p !== 'off' ? { mfaPolicy: p } : {}),
+    }
   }
 
   /** The HWP Preview plugin is on and usable here (plugins/manager.ts); a plugin store that cannot be read is off. */

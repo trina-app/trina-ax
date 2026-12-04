@@ -92,7 +92,7 @@ describe('files.changed for a restricted folder', () => {
     await owner.call('POST', '/api/admin/folders', { path: 'shared/Board-room', create: true, limited: true, rules: restricted() })
     await hr.client.call('PUT', '/api/files/content', { path: 'shared/Board-room/memo.md', content: 'x', baseSha256: null })
     mal.clear()
-    await hr.client.call('POST', '/api/files/move', { from: 'shared/Board-room/memo.md', to: 'shared/memo.md' })
+    await hr.client.call('POST', '/api/files/move', { from: 'shared/Board-room/memo.md', to: 'shared/memo.md', confirm: true })
     const ch = mal.of('files.changed').flatMap((f) => f.data.changes)
     expect(ch).toEqual([expect.objectContaining({ path: 'shared/memo.md', action: 'create' })])
     expect(mal.text()).not.toContain('Board-room')

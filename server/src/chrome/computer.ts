@@ -30,7 +30,7 @@ export interface ComputerHub {
 export interface ComputerProfile extends ChromeComputerProfile { windowId: string }
 /** `browser/dir`: the id a profile that is not linked has in list_browser_profiles */
 export const profileId = (p: Pick<ChromeComputerProfile, 'browser' | 'dir'>) => `${p.browser}/${p.dir}`
-/** the name it would get when linked (what Settings › Browser and the extension show) */
+/** the name it would get when linked (what Settings › AI browser and the extension show) */
 export const profileName = (p: Pick<ChromeComputerProfile, 'browser' | 'name' | 'email'>) => chromeProfileLabel(p.name, CHROME_BROWSER_NAMES[p.browser], p.email)
 
 export const COMPUTER_LIMITS = {
@@ -184,7 +184,7 @@ export class ChromeComputers {
     const all = this.desktopWindows(userId)
     const wins = o.windowId && all.includes(o.windowId) ? [o.windowId] : all
     if (!wins.length) return { ...none, text: ChromeComputers.byHand(o.origin, `The user's ${APP} desktop app is not open, so no profile can be connected from here.`) }
-    if (!this.allow('connect', userId, COMPUTER_LIMITS.connectsPer15Min, 15 * 60_000)) return { ...none, isError: true, text: `Too many connect requests: at most ${COMPUTER_LIMITS.connectsPer15Min} in 15 minutes. Wait, or ask the user to connect the profile in ${APP} › Settings › Browser.` }
+    if (!this.allow('connect', userId, COMPUTER_LIMITS.connectsPer15Min, 15 * 60_000)) return { ...none, isError: true, text: `Too many connect requests: at most ${COMPUTER_LIMITS.connectsPer15Min} in 15 minutes. Wait, or ask the user to connect the profile in ${APP} › Settings › AI browser.` }
     const listed = await this.list(userId, wins.length === 1 ? { only: wins[0]! } : {})
     if (!listed.answered) return { ...none, text: ChromeComputers.byHand(o.origin, listed.limited ? 'The desktop app was asked too often just now.' : `The user's ${APP} desktop app did not list this computer's browser profiles (an older version of the app, or not signed in to this team there).`) }
     if (!listed.profiles.length) return { ...none, text: `No Chrome, Edge or Brave profile was found on the user's computer. Tell the user to install Chrome (or Edge or Brave) and open it once, then call connect_browser_profile again.` }
@@ -277,7 +277,7 @@ export class ChromeComputers {
 
   private failLine(name: string, outcome: ChromeComputerOutcome | 'no_answer', origin: string | null): string {
     if (outcome === 'unavailable') return `${quote(name)}: ${ChromeComputers.byHand(origin, 'the desktop app cannot connect profiles by itself on this computer yet.', false)}`
-    if (outcome === 'unsupported') return `${quote(name)}: this ${APP} desktop app is too old to connect profiles. Ask the user to update the app, or to connect the profile in Settings › Browser.`
+    if (outcome === 'unsupported') return `${quote(name)}: this ${APP} desktop app is too old to connect profiles. Ask the user to update the app, or to connect the profile in Settings › AI browser.`
     if (outcome === 'no_answer') return `${quote(name)}: the desktop app did not answer. Ask the user to check that the ${APP} desktop app is open and signed in to this team, then call connect_browser_profile again.`
     return `${quote(name)}: the app could not open that profile (is the browser installed in the usual place?). Ask the user to open that profile once, then call connect_browser_profile again.`
   }

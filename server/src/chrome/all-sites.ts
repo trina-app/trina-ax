@@ -1,5 +1,5 @@
 // "Allow all sites in this profile" (docs/decisions/20261129-chrome-profile-allow-all.md): a linked browser profile's
-// own choice (chrome_links.all_sites), Rule A: final until the person changes it in Settings › Browser. It counts while
+// own choice (chrome_links.all_sites), Rule A: final until the person changes it in Settings › AI browser. It counts while
 // the team lets people allow things for good (Admin › Team AI settings: "Always allow" and "Allow all websites"), never
 // in a confidential chat. One rule for the in-app AI (chat/tools.ts, tools/url-gate.ts) and the person's own MCP apps
 // (connectors/remote-mcp/browser.ts).

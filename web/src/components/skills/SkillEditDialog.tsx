@@ -16,7 +16,9 @@ import { Button, ErrorNote, Field, Modal, Skeleton, inputCls } from '../ui'
 /** A skill file's header (name, description, settings: what the AI and the app read, never edited here) and the
  * instructions after it, which people edit. */
 export function splitHeader(text: string): { head: string; body: string } {
-  const m = /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)
+  // the blank lines right after the header go with it, so the box starts at the first line of instructions (QA 12-03
+  // #32); saved back as they were
+  const m = /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*|$)/.exec(text)
   return m ? { head: m[0], body: text.slice(m[0].length) } : { head: '', body: text }
 }
 
@@ -75,6 +77,19 @@ export function SkillEditDialog({ path, name, onClose }: { path: string; name: s
     }
   }
   const title = draft && !save ? t('skillEdit.titleSuggest', { name }) : t('skillEdit.titleEdit', { name })
+  // who reviews it, by name (QA 12-03 #32); an older server, or nobody named: the sentence without names
+  const rv = draft?.reviewers
+  const who = rv?.names.length
+    ? rv.names.length === 1 && !rv.more ? rv.names[0]!
+      : rv.names.length === 1 ? t('fileShare.peopleMore', { a: rv.names[0]!, n: rv.more })
+        : rv.more ? t('skillEdit.reviewersMore', { a: rv.names[0]!, b: rv.names[1]!, n: rv.more })
+          : t('fileShare.peopleTwo', { a: rv.names[0]!, b: rv.names[1]! })
+    : null
+  // a file by its own name; its folder inside the skill only when two files share a name
+  const fileLabel = (p: string) => {
+    const base = p.slice(p.lastIndexOf('/') + 1)
+    return textFiles.filter((f) => f.path.slice(f.path.lastIndexOf('/') + 1) === base).length > 1 ? p : base
+  }
   return (
     <Modal
       open
@@ -96,13 +111,13 @@ export function SkillEditDialog({ path, name, onClose }: { path: string; name: s
       {draft && !save && !suggest && <p className="text-sm text-muted" data-testid="skill-edit-cannot">{t('skillEdit.cannot')}</p>}
       {draft && (save || suggest) && (
         <div className="space-y-3" data-testid="skill-edit" data-mode={save ? 'save' : 'suggest'}>
-          {suggest && <p className="text-sm text-muted">{t('skillEdit.suggestDesc')}</p>}
+          {suggest && <p className="text-sm text-muted" data-testid="skill-edit-reviewers">{who ? t('skillEdit.suggestDescWho', { who }) : t('skillEdit.suggestDesc')}</p>}
           {textFiles.length > 1 && (
             <Field label={t('skillEdit.file')}>
               <select className={inputCls} value={file} onChange={(e) => setFile(e.target.value)} data-testid="skill-edit-file">
                 {textFiles.map((f) => (
                   <option key={f.path} value={f.path}>
-                    {full(f.path) !== f.text ? `${f.path} •` : f.path}
+                    {full(f.path) !== f.text ? `${fileLabel(f.path)} •` : fileLabel(f.path)}
                   </option>
                 ))}
               </select>
@@ -115,7 +130,7 @@ export function SkillEditDialog({ path, name, onClose }: { path: string; name: s
               onChange={(e) => { const v = e.target.value; setTexts((x) => ({ ...x, [file]: v })) }}
               maxLength={SKILL_EDIT_LIMITS.fileChars}
               spellCheck={false}
-              aria-label={file}
+              aria-label={fileLabel(file)}
               data-testid="skill-edit-text"
             />
           </Field>

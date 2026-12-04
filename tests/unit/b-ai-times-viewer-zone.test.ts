@@ -43,7 +43,7 @@ describe("TC-4549: the AI gives times in the person's zone", () => {
   test("the time line: the device's zone for every time said, the team setting still named", async () => {
     const chat = await newChat()
     const r = await send(chat, fake({ echo: 'system' }), 'Asia/Jakarta')
-    expect(r.content).toContain('Asia/Seoul is the team time zone, read from the team settings.')
+    expect(r.content).toContain('Asia/Seoul is the team time zone, read from the team settings;')
     expect(r.content).toContain("The user's device is set to Asia/Jakarta")
     expect(r.content).toContain('give it in Asia/Jakarta')
   })

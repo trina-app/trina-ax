@@ -76,7 +76,11 @@ export const CARD_LATER_TOOLS: ReadonlySet<string> = new Set(['delete_files', 's
  * (StoredStep.sv: shown to a viewer who may list them all); a command's always (20261118-devenv-shared-chats.md). */
 export const PATH_LABEL_TOOLS: ReadonlySet<string> = new Set(['read', 'list', 'glob', 'grep', 'write', 'edit', 'edit_files', 'make_file', 'edit_hwp', 'edit_office', 'comment_docx', 'hwp_render',
   'stamp_pdf', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'resize_images', 'unzip_file', 'make_zip', 'move_files', 'copy_files', 'rename_file', 'rename_files', 'delete_files', 'save_url'])
-export const OPEN_LABEL_TOOLS: ReadonlySet<string> = new Set(['box_shell'])
+export const OPEN_LABEL_TOOLS: ReadonlySet<string> = new Set(['box_shell',
+  // the sender's desktop terminal in a shared chat: "Running on Dion's computer · npm run build" (its line names the
+  // command, as box_shell's; never the output, which is never on the step: chat/terminal-tools.ts,
+  // docs/decisions/20261201-terminal-shared-heavy-jobs.md)
+  'terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files'])
 /** Fails closed: every step but those above shows the generic verb to the others, stored rows too. */
 export const stepRepeatsCard = (step: { kind: string; tool?: string }, pathKept = false): boolean => {
   const tool = step.tool
@@ -152,6 +156,14 @@ export function hasOpenQuestion(db: Database, chatId: string, userId?: string): 
   return !!(userId === undefined
     ? db.query('SELECT 1 FROM open_questions WHERE chat_id = ? AND answer IS NULL AND window_id IS NULL LIMIT 1').get(chatId)
     : db.query('SELECT 1 FROM open_questions WHERE chat_id = ? AND user_id = ? AND answer IS NULL AND window_id IS NULL LIMIT 1').get(chatId, userId))
+}
+
+/** Every question that waits for `userId` here (not one for a single desktop window) was asked before `seenAt` (when
+ * the chat was last on their screen): they saw it (Chat.askSeen, QA 12-02 #76). False when none waits or never seen. */
+export function questionsSeen(db: Database, chatId: string, userId: string, seenAt: string | null): boolean {
+  if (!seenAt) return false
+  const r = db.query('SELECT MAX(created_at) AS last FROM open_questions WHERE chat_id = ? AND user_id = ? AND answer IS NULL AND window_id IS NULL').get(chatId, userId) as { last: string | null } | null
+  return !!r?.last && Date.parse(r.last) <= Date.parse(seenAt)
 }
 
 /** The cards still open in this chat, the longest waiting first: whose, of which turn, for which desktop window (null:

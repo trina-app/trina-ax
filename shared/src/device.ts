@@ -129,7 +129,7 @@ export function versionBelow(v: string | undefined, than: string): boolean {
 export const DESKTOP_ABILITIES = {
   /** its own browser types passwords and codes the person gives (2026-11-30, browser-secrets-like-claude) */
   passwords: '0.30.0',
-  /** Settings › Browser links Chrome, Edge or Brave profiles of this computer from the app (app-led linking) */
+  /** Settings › AI browser links Chrome, Edge or Brave profiles of this computer from the app (app-led linking) */
   chromeLink: '0.22.0',
 } as const
 export type DesktopAbility = keyof typeof DESKTOP_ABILITIES

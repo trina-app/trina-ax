@@ -225,7 +225,8 @@ describe('globLabel', () => {
     expect(globLabel('Find files', '**/*.{png,jpg}', undefined)).toBe('Find files .png, .jpg')
     expect(globLabel('파일 찾기', '*배너*', '')).toBe('파일 찾기 "배너"')
     // QA TC-b4s: alternatives with a comma and a space, the place last
-    expect(globLabel('파일 찾기', '**/*{견적,단가,가격}*', 'shared')).toBe('파일 찾기 "견적, 단가, 가격" · shared')
+    // a list of names: the AI's keyword list is not shown (re-QA 12-03 #24)
+    expect(globLabel('파일 찾기', '**/*{견적,단가,가격}*', 'shared')).toBe('파일 찾기 · shared')
     expect(globLabel('파일 찾기', '보고서.md', 'shared')).toBe('파일 찾기 "보고서.md" · shared')
     for (const p of ['매출/**/*', '**/*', '*.md', 'a/*/b/**/*.csv']) expect(globLabel('x', p, 'shared')).not.toMatch(/[*?{}[\]]/)
     expect(stepLabel('glob', { pattern: '매출/**/*' }, 'ko', none)).toBe('파일 찾기 · 매출')

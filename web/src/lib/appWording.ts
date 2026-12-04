@@ -7,8 +7,9 @@ import type { RecorderErrorCode } from './recorder'
 /** Where the microphone was blocked, and so where it is allowed again: the browser's site settings (app: null), or the
  * phone's Settings for this app (iPhone and iPad: Settings › {product} › Microphone; Android: Apps › {product} ›
  * Permissions). The app's bridge says which phone it is (lib/mobile.ts mobileApp), not the user agent. */
-export function micDeniedKey(app: Pick<MobileConfig, 'platform'> | null, mac = false): 'voice.denied' | 'voice.deniedIos' | 'voice.deniedAndroid' | 'voice.deniedMac' {
-  if (!app) return mac ? 'voice.deniedMac' : 'voice.denied'
+export function micDeniedKey(app: Pick<MobileConfig, 'platform'> | null, desktopOs: string | null = null): 'voice.denied' | 'voice.deniedIos' | 'voice.deniedAndroid' | 'voice.deniedMac' | 'voice.deniedWindows' {
+  // the desktop app: the system's own switch (macOS asked once; Windows has "Let desktop apps access your microphone")
+  if (!app) return desktopOs === 'darwin' ? 'voice.deniedMac' : desktopOs === 'win32' ? 'voice.deniedWindows' : 'voice.denied'
   return app.platform === 'ios' ? 'voice.deniedIos' : 'voice.deniedAndroid'
 }
 
@@ -32,16 +33,17 @@ export function androidAppWithoutMic(app: Pick<MobileConfig, 'platform' | 'appVe
  * - no microphone (a computer without one) or one that did not start: never "blocked". Inside the phone app the phone
  *   always has one, so both are "could not start" there; the Android app 1.0.8 and older is told to update (it lacked a
  *   permission the WebView needs, QA TC-4740), any other app version to try again. */
-export function micErrorKey(code: RecorderErrorCode, o: { app: Pick<MobileConfig, 'platform' | 'appVersion'> | null; mac?: boolean; permission: PermissionState | null; refusedBefore?: boolean }): MicErrorKey {
+export function micErrorKey(code: RecorderErrorCode, o: { app: Pick<MobileConfig, 'platform' | 'appVersion'> | null; desktop?: string | null; permission: PermissionState | null; refusedBefore?: boolean }): MicErrorKey {
   if (code === 'unsupported') return 'voice.unsupported'
-  // the Mac app: macOS asked (once) and the answer is in System Settings, as on a phone
-  if (code === 'denied') return !o.app && !o.mac && o.permission === 'prompt' && !o.refusedBefore ? 'voice.notAllowed' : micDeniedKey(o.app, o.mac === true)
+  // the Mac and Windows apps: the system's answer is in its settings, as on a phone (the app itself never asks)
+  const system = o.desktop === 'darwin' || o.desktop === 'win32'
+  if (code === 'denied') return !o.app && !system && o.permission === 'prompt' && !o.refusedBefore ? 'voice.notAllowed' : micDeniedKey(o.app, o.desktop ?? null)
   if (o.app) return androidAppWithoutMic(o.app) ? 'voice.micFailedApp' : 'voice.micFailedPhone'
   return code === 'missing' ? 'voice.noMic' : 'voice.micFailed'
 }
 
 /** Whether that wording is "blocked", so the phone app shows its Open Settings beside it. */
-export const micBlocked = (key: MicErrorKey) => key === 'voice.denied' || key === 'voice.deniedIos' || key === 'voice.deniedAndroid' || key === 'voice.deniedMac'
+export const micBlocked = (key: MicErrorKey) => key === 'voice.denied' || key === 'voice.deniedIos' || key === 'voice.deniedAndroid' || key === 'voice.deniedMac' || key === 'voice.deniedWindows'
 
 /** Settings › Notifications › "Show message preview": an Android app without push-label-v1 (1.0.10 and older) gets pushes
  * with no text and does not ask its team for the first line, so inside it the words say the setting reaches the computer

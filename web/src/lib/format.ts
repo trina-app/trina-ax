@@ -36,6 +36,16 @@ export function formatShortDateTime(iso: string | null | undefined, locale: Loca
   return new Intl.DateTimeFormat(TAG[locale], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso))
 }
 
+/** When an invite or guest link stops working ("Dec 10, 6:04 PM"; another year adds it): the one wording for a link's
+ * end on every screen that shows it (the invite card and its message, the pending links, Admin › Members, the join
+ * page), in this device's zone as every time in the app (docs/decisions/20261117-ai-times-viewer-zone.md). QA 12-04
+ * NEW-B-9: the invite card read the team's zone (Dec 11, 3:04 AM) and the link list the device's day only (Dec 10). */
+export function formatUntil(iso: string | null | undefined, locale: Locale, now = new Date()): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return new Intl.DateTimeFormat(TAG[locale], { ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}), month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d)
+}
+
 /** A day without its year: "11월 8일", "November 8". */
 /** The day a usage limit starts again ("Dec 1"): `iso` is the start of the next period in the team's time zone
  * (server/src/admin/budgets.ts periodEnd), so the day is read in that zone, never the browser's. */
@@ -174,6 +184,16 @@ export function formatCardTime(value: string, locale: Locale): string | null {
   if (off === 'Z') return `${text} UTC`
   const o = /^([+-])(\d{2}):?(\d{2})$/.exec(off)!
   return `${text} UTC${o[1]}${+o[2]!}${o[3] === '00' ? '' : `:${o[3]}`}`
+}
+
+/** A message time's hover text (QA audit 12-02 #74): the date and time here, and when this device's zone is not the
+ * team's, the team's time too with its place ("Dec 3, 2026, 10:32 AM · Seoul Dec 3, 2026, 7:32 PM"), so "the meeting at
+ * 10" is read right while travelling. `team`: the team's zone (Me.server.timeZone). */
+export function timeTitle(iso: string, locale: Locale, team: string | null | undefined, device?: string): string {
+  const here = formatDateTime(iso, locale)
+  if (!team || !otherZone(team, device)) return here
+  const city = team.slice(team.lastIndexOf('/') + 1).replace(/_/g, ' ')
+  return `${here} · ${city} ${formatDateTime(iso, locale, team)}`
 }
 
 /** The device's time zone when it is not the team's (the app shows times in the device's: admin pages name it then,

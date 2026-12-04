@@ -1,4 +1,4 @@
-// Settings › Apps: which phone and desktop app rows show on each device and in each build, and what each offers
+// Settings › Get the apps: which phone and desktop app rows show on each device and in each build, and what each offers
 // (lib/apps.ts, components/settings/AppList.tsx). Fixture links only: nothing here is fetched.
 import { describe, expect, test } from 'bun:test'
 import { createElement, Fragment } from 'react'

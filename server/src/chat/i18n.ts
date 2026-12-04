@@ -39,7 +39,14 @@ export const TEXT = {
   attachmentsTeamUnavailable: t('추가한 팀 파일 중 더 이상 열 수 없는 파일이 있어요. 그 파일을 빼고 보내려면 다시 보내기를 눌러 주세요.', 'A team file you added is no longer available to you. Send again to send the message without it.', 'Ada berkas tim yang Anda tambahkan yang tidak lagi tersedia untuk Anda. Kirim ulang untuk mengirim pesan tanpa berkas itu.', "追加したチームのファイルが利用できなくなりました。再送信すると、そのファイルなしで送信します。", "Un archivo del equipo que añadió ya no está disponible. Vuelva a enviar para mandar el mensaje sin él.", "你添加的一个团队文件已无法使用。再次发送即可不带这个文件发送消息。"),
   attachmentsUnavailable: t('첨부 파일을 찾을 수 없어요. 다시 올려 주세요.', 'The attachments could not be found. Please upload them again.', 'Lampiran tidak ditemukan. Unggah ulang.', "添付ファイルが見つかりませんでした。再度アップロードしてください。", "No se encontraron los archivos adjuntos. Vuelva a subirlos.", "找不到附件。请重新上传。"),
   /** the user message of a skipped question (Skip on the AI's question card: the AI goes on without that answer) */
+  // what a site card's button decided, on its step (chat/ask-record.ts cardAnswerLine)
+  cardSiteOnce: t('이번만 허용', 'Allowed this time', 'Diizinkan kali ini', '今回だけ許可', 'Permitido esta vez', '仅本次允许'),
+  cardSiteAlways: t('이 사이트 항상 허용', 'Always allowed this site', 'Situs ini selalu diizinkan', 'このサイトを常に許可', 'Este sitio siempre permitido', '始终允许此网站'),
+  cardSiteAll: t('모든 사이트 허용', 'Allowed all websites', 'Semua situs diizinkan', 'すべてのサイトを許可', 'Todos los sitios permitidos', '允许所有网站'),
+  cardSiteDeny: t('열지 않음', "Didn't open", 'Tidak dibuka', '開かない', 'No se abrió', '未打开'),
   questionSkipped: t('(질문 건너뜀)', '(Skipped the question)', '(Pertanyaan dilewati)', "（質問をスキップ）", "(Omitió la pregunta)", "（已跳过问题）"),
+  /** what the card writes for a question of several left blank (web 'ask.formBlank'; chat/ask-record.ts reads it back) */
+  formBlank: t('(답 안 함)', '(no answer)', '(tidak dijawab)', '（未回答）', '(sin respuesta)', '（未回答）'),
   /** a question left blank on a card that asks several (shared/src/ask-questions.ts askFormAnswer; web ask.formBlank) */
   questionLeftBlank: t('(답 안 함)', '(no answer)', '(tidak dijawab)', "（未回答）", "(sin respuesta)", "（未回答）"),
   /** the label of an answer's to-do step (todo_write): apps that know Step.todos show the checklist instead */
@@ -231,6 +238,19 @@ export const TEXT = {
   terminalRead: t('터미널 읽기', 'Read the terminal', 'Membaca terminal', 'ターミナルを読む', 'Leer el terminal', '读取终端'),
   terminalRun: t('터미널에서 실행', 'Run in the terminal', 'Menjalankan di terminal', 'ターミナルで実行', 'Ejecutar en el terminal', '在终端中运行'),
   terminalStop: t('터미널 탭 멈추기', 'Stop a terminal tab', 'Menghentikan tab terminal', 'ターミナルタブを止める', 'Detener una pestaña del terminal', '停止终端标签页'),
+  terminalFiles: t('컴퓨터와 파일 주고받기', 'Copy files with the computer', 'Menyalin file dengan komputer', 'コンピューターとファイルをやり取り', 'Copiar archivos con el ordenador', '与电脑互传文件'),
+  /** the desktop terminal's name where Settings › Allowed for <app> lists its one shared-chat notice */
+  terminalName: t('터미널', 'Terminal', 'Terminal', 'ターミナル', 'Terminal', '终端'),
+  /** a terminal tool's step in a shared chat, as everyone in it sees it (chat/terminal-tools.ts): whose computer, while it
+   * runs and once it is done (docs/decisions/20261201-terminal-shared-heavy-jobs.md) */
+  terminalRunningOn: t('{name}님의 컴퓨터에서 실행 중', "Running on {name}'s computer", 'Berjalan di komputer {name}', '{name}さんのコンピューターで実行中', 'Ejecutando en el ordenador de {name}', '正在{name}的电脑上运行'),
+  terminalRanOn: t('{name}님의 컴퓨터에서 실행함', "Ran on {name}'s computer", 'Dijalankan di komputer {name}', '{name}さんのコンピューターで実行しました', 'Ejecutado en el ordenador de {name}', '已在{name}的电脑上运行'),
+  terminalReadingOn: t('{name}님의 컴퓨터에서 터미널 읽는 중', "Reading the terminal on {name}'s computer", 'Membaca terminal di komputer {name}', '{name}さんのコンピューターのターミナルを読み取り中', 'Leyendo el terminal en el ordenador de {name}', '正在读取{name}电脑上的终端'),
+  terminalReadOn: t('{name}님의 컴퓨터에서 터미널 읽음', "Read the terminal on {name}'s computer", 'Terminal di komputer {name} dibaca', '{name}さんのコンピューターのターミナルを読み取りました', 'Terminal leído en el ordenador de {name}', '已读取{name}电脑上的终端'),
+  terminalStoppingOn: t('{name}님의 컴퓨터에서 터미널 탭 멈추는 중', "Stopping a terminal tab on {name}'s computer", 'Menghentikan tab terminal di komputer {name}', '{name}さんのコンピューターでターミナルタブを停止中', 'Deteniendo una pestaña del terminal en el ordenador de {name}', '正在停止{name}电脑上的终端标签页'),
+  terminalStoppedOn: t('{name}님의 컴퓨터에서 터미널 탭 멈춤', "Stopped a terminal tab on {name}'s computer", 'Tab terminal di komputer {name} dihentikan', '{name}さんのコンピューターでターミナルタブを停止しました', 'Pestaña del terminal detenida en el ordenador de {name}', '已停止{name}电脑上的终端标签页'),
+  terminalCopyingOn: t('{name}님의 컴퓨터와 파일 주고받는 중', "Copying files with {name}'s computer", 'Menyalin file dengan komputer {name}', '{name}さんのコンピューターとファイルをやり取り中', 'Copiando archivos con el ordenador de {name}', '正在与{name}的电脑互传文件'),
+  terminalCopiedOn: t('{name}님의 컴퓨터와 파일 주고받음', "Copied files with {name}'s computer", 'File disalin dengan komputer {name}', '{name}さんのコンピューターとファイルをやり取りしました', 'Archivos copiados con el ordenador de {name}', '已与{name}的电脑互传文件'),
   // ...and a step in the desktop app's own browser, when the person's profiles were choices too ("· 앱 브라우저")
   chromeStepApp: t('앱 브라우저', 'app browser', 'browser aplikasi', 'アプリのブラウザー', 'navegador de la app', '应用内浏览器'),
   /** ...the same office-network address in the person's own Chrome (chat/tools.ts officeSiteCard; QA TC-9642) */
@@ -735,6 +755,22 @@ export const TEXT = {
     "このチャットにはほかの人が書いたメッセージがあるため、AIがあなたのブラウザーで操作する前に確認します。{ai}がこの操作をしようとしています：{what}。許可しますか？",
     "Otras personas escribieron en este chat, así que la IA pregunta antes de actuar en su navegador. {ai} quiere hacer esto: {what}. ¿Lo permite?",
     "这个对话里有其他人写的消息，所以 AI 在你的浏览器里操作前会先问你。{ai}想做这件事：{what}。允许吗？"),
+  /** the one notice before a person's first use of their desktop terminal in a shared, project-shared or side chat
+   * (chat/turn.ts confirmSharedTerminal; docs/decisions/20261201-terminal-shared-heavy-jobs.md): one button, Continue,
+   * shown once per person */
+  sharedTerminalWarn: t('이 채팅의 다른 사람도 AI가 내 터미널에서 읽고 실행한 내용을 볼 수 있어요.',
+    'Other people in this chat can also see what the AI reads from and runs in your terminal.',
+    'Orang lain di obrolan ini juga bisa melihat apa yang AI baca dan jalankan di terminal Anda.',
+    'このチャットの他の人も、AIがあなたのターミナルで読み取り、実行した内容を見られます。',
+    'Las demás personas de este chat también pueden ver lo que la IA lee y ejecuta en su terminal.',
+    '这个对话里的其他人也能看到 AI 在你的终端里读取和运行的内容。'),
+  /** ...when a guest sees the chat (someone outside the team) */
+  sharedTerminalWarnGuest: t('이 채팅의 다른 사람도 AI가 내 터미널에서 읽고 실행한 내용을 볼 수 있어요. 여기에는 게스트(팀 밖의 사람)도 있어요.',
+    'Other people in this chat can also see what the AI reads from and runs in your terminal, including a guest (someone outside the team).',
+    'Orang lain di obrolan ini juga bisa melihat apa yang AI baca dan jalankan di terminal Anda, termasuk tamu (orang di luar tim).',
+    'このチャットの他の人も、AIがあなたのターミナルで読み取り、実行した内容を見られます。ゲスト（チーム外の人）もいます。',
+    'Las demás personas de este chat también pueden ver lo que la IA lee y ejecuta en su terminal, incluido un invitado (alguien de fuera del equipo).',
+    '这个对话里的其他人也能看到 AI 在你的终端里读取和运行的内容，其中包括访客（团队以外的人）。'),
   /** the browser's name where a list names it beside connections (Settings › Allowed for Trina: its one shared notice) */
   browserName: t('브라우저', 'Browser', 'Browser', "ブラウザー", 'Navegador', '浏览器'),
   /** a team file the asker's call would send in a shared chat, after their no on the file read card (chat/turn.ts

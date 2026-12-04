@@ -18,7 +18,7 @@ import { DEFAULT_TOKENS_PER_ANSWER, GUEST_TOKEN_PRESETS, GUEST_TOKENS_DEFAULT, a
 import { api, API, errorText, isApiError } from '../lib/api'
 import { GUEST_LIMIT, GUEST_ONE_PLACE, type GuestPlaceView, type PlaceKind } from '../lib/guests'
 import { noPurchaseLinks } from '../lib/desktop'
-import { formatDateTime, formatNumber, formatUsd } from '../lib/format'
+import { formatNumber, formatUsd, formatUntil } from '../lib/format'
 import { useLocale, useT } from '../i18n'
 import { useNavigate } from 'react-router-dom'
 import { isAdmin, useMe } from '../store/session'
@@ -399,12 +399,10 @@ export function GuestInviteDialog({ place, onClose, onCancel = onClose, onFull }
 /** How long a guest link works: the server's default (CreateGuestInviteBody.expiresInHours), which the dialog keeps. */
 const GUEST_LINK_HOURS = 24 * 7
 
-/** "The link works once, for 7 days (until Nov 22, 2026, 14:30)": the end in the team's time zone (Admin's invite list
- * and the server use it too). */
+/** "The link works once, for 7 days (until Nov 22, 2:30 PM)": lib/format.ts formatUntil, the same words and zone as the
+ * pending links and Admin › Members show (QA 12-04 NEW-B-9). */
 function useUntil(iso: string): string {
-  const locale = useLocale()
-  const tz = useMe()?.server.timeZone
-  return formatDateTime(iso, locale, tz)
+  return formatUntil(iso, useLocale())
 }
 function LinkExpiry({ iso }: { iso: string }) {
   const t = useT()

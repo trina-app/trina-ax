@@ -16,7 +16,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { TEAM_LINK_DAYS, TEAM_LINK_DEFAULT_DAYS, TEAM_LINK_DEFAULT_USES, TEAM_LINK_MAX_USES, skillLabel, skillTitle, type CreateTeamLinkBody, type Locale, type Group, type SkillInfo, type TeamLink, type TeamLinkResponse, type TeamLinkState } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { noPurchaseLinks } from '../../lib/desktop'
-import { formatDateTime } from '../../lib/format'
+import { formatDateTime, formatUntil } from '../../lib/format'
 import { canShareText, shareText, SHARE_PHONE_QUERY } from '../../lib/share'
 import { teamLinkMessage, withInviteLink } from '../../lib/team-link'
 import { useTeamPlace } from '../../lib/teamPlace'
@@ -325,7 +325,7 @@ export function TeamLinkView({ data, inviter, team, about = null, messageLocale 
   // one skill only (the one the link opens), and "본인 AI 계정이 필요해요" when people who join sign in to their own AI
   const mt = messageLocale ? (k: MessageKey, p?: Params) => translate(messageLocale, k, p) : t
   // the link's end as the Expires row writes it, in the message's language
-  const until = formatDateTime(link.expiresAt, messageLocale ?? locale)
+  const until = formatUntil(link.expiresAt, messageLocale ?? locale)
   const message = teamLinkMessage(mt, { name: inviter, team, url, until, about, skill: skillName, ownAi: link.memberAi === 'connect_own' })
   const text = edit && edit.from === message ? edit.text : message
   // an edit that took the link out gets it back on its own last line when copied or sent
@@ -363,7 +363,7 @@ export function TeamLinkView({ data, inviter, team, about = null, messageLocale 
         <dt className="text-muted">{t('teamLink.usesLabel')}</dt>
         <dd className="text-ink tabular-nums" data-testid="team-link-uses">{t('teamLink.uses', { used: link.uses, max: link.maxUses })}</dd>
         <dt className="text-muted">{t('teamLink.expiresLabel')}</dt>
-        <dd className="text-ink" data-testid="team-link-expires">{t('teamLink.until', { date: formatDateTime(link.expiresAt, locale) })}</dd>
+        <dd className="text-ink" data-testid="team-link-expires">{t('teamLink.until', { date: formatUntil(link.expiresAt, locale) })}</dd>
         {link.skill && (
           <>
             <dt className="text-muted">{t('teamLink.skill')}</dt>

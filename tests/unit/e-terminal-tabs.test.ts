@@ -117,11 +117,15 @@ describe('rules: only the pane\'s own answer adds one', () => {
     const r = await run
     expect(r.terminal?.outcome).toBe('ran')
     expect(r.terminal?.added?.map((x) => x.pattern)).toEqual(['make *'])
+    // the result says the user approved it, and kept the rule
+    expect(text(r)).toContain('The user approved it and allowed it for good (make *).')
     expect(t.rules('team', 'A').map((x) => x.pattern)).toEqual(['make *'])
     // the next run of that line is covered by the rule: no question
     const again = await t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))
     expect(again.terminal?.outcome).toBe('ran')
     expect(again.terminal?.rule).toBe('make *')
+    expect(text(again)).toContain('It ran without a question: the user allowed it for good (make *).')
+    expect(text(again)).not.toContain('The user approved it')
     // the rule is A's only
     expect(t.rules('team', 'B')).toEqual([])
   })
@@ -137,7 +141,11 @@ describe('rules: only the pane\'s own answer adds one', () => {
     await sleep(1100)
     t.answer(ask.id, true, ask.command, [])
     t.answer(ask.id, true, ask.command)
-    expect((await run).terminal?.outcome).toBe('ran')
+    const r = await run
+    expect(r.terminal?.outcome).toBe('ran')
+    // Run (once): the result says the user approved it, and nothing about a rule
+    expect(text(r)).toContain('The user approved it (this time only).')
+    expect(text(r)).not.toContain('without a question')
     expect(t.rules('team', 'A')).toEqual([])
   })
 })
@@ -172,4 +180,51 @@ describe('the removal queue', () => {
     const r = await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'A' }))
     expect(r.terminal?.removed).toBeUndefined()
   })
+})
+
+/** a helper whose shell starts slowly (Windows PowerShell's first start after the app opens): it reads the typed line at
+ * once but shows it back, with its output, only `ms` after it started (desktop/native/term frames: type, length, data) */
+function slowHelper(ms: number): string {
+  const d = temp()
+  writeFileSync(join(d, 'slow.ts'), `
+const start = Date.now()
+let buf = Buffer.alloc(0)
+let line = ''
+const frame = (t: string, s: string) => { const b = Buffer.from(s); const h = Buffer.alloc(5); h[0] = t.charCodeAt(0); h.writeUInt32BE(b.length, 1); process.stdout.write(Buffer.concat([h, b])) }
+process.stdin.on('data', (c: Buffer) => {
+  buf = Buffer.concat([buf, c])
+  while (buf.length >= 5) {
+    const n = buf.readUInt32BE(1)
+    if (buf.length < 5 + n) break
+    const type = String.fromCharCode(buf[0]!)
+    const data = buf.subarray(5, 5 + n).toString()
+    buf = buf.subarray(5 + n)
+    if (type === 'c') process.exit(0)
+    if (type === 'd') line += data
+  }
+})
+process.stdin.on('end', () => process.exit(0))
+setTimeout(() => frame('o', 'PS> ' + line.replace(/\\r/g, '') + '\\r\\nbuilt\\r\\nPS> '), Math.max(0, ${ms} - (Date.now() - start)))
+`)
+  const f = join(d, 'helper.sh')
+  writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${join(d, 'slow.ts')}"\n`)
+  chmodSync(f, 0o755)
+  return f
+}
+
+describe('a shell that starts slowly', () => {
+  test('the run waits for the line to show and says it started, with its first output', async () => {
+    const t = host(slowHelper(12_000))
+    t.setContext('team', 'chat1', null)
+    t.setPerson('team', 'A')
+    const run = t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))
+    await sleep(50)
+    const ask = t.state().ask!
+    await sleep(1100)
+    t.answer(ask.id, true, ask.command)
+    const r = await run
+    expect(r.terminal?.outcome).toBe('ran')
+    expect(text(r)).toStartWith('Started in new tab')
+    expect(text(r)).toContain('built')
+  }, 40_000)
 })

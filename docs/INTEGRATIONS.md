@@ -606,7 +606,7 @@ idle minutes; a 404 for it starts a new one.
   exchange sends it (refresh sends none) and the answer says `loopback: true`. From the web or the phone app (no port),
   one probe registration for 127.0.0.1 tells whether the desktop app would get in: then `oauth_desktop_only` ("Canva
   only lets you sign in from an app on your computer. Open the Trina desktop app and connect it there."; Get the desktop
-  app → Settings › Apps on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
+  app → Settings › Get the apps on the web, "Connect Canva on a computer." in the phone app), else `oauth_approved_apps_only`
   (Figma refuses that too). Whether a sign-in server takes 127.0.0.1 (keyed by its issuer and registration address,
   never the team's address) is remembered an hour in memory, and only after a clear answer: it spares the web's probe
   and a desktop try at a server that refused 127.0.0.1. Both reasons count as refused tries. A desktop app from before

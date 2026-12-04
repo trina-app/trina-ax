@@ -269,8 +269,10 @@ describe('Create a channel: Make it a project', () => {
     const { m, tick, rowOf } = await open({ kind: 'channel' }, maker, [GINA, RHEA])
     try {
       await tick('people-row', RHEA.name)
-      // a private channel: no guest
-      expect(m.get('picker-count').textContent).toBe(ko('guest.onePlaceShort'))
+      // a private channel: not Rhea, whose one chat place is '견적' already (the words say who, where and what to do;
+      // a guest in a project only may come: final-qa-b-1204.test.tsx)
+      expect(m.get('picker-count').textContent).toContain(ko('guest.picker.inPlace', { name: 'Rhea', place: '견적' }))
+      expect(m.get('picker-count').textContent).toContain(ko('guest.picker.rule'))
       expect(m.get('picker-go').getAttribute('disabled')).not.toBeNull()
       await check(m, 'picker-as-project-tick')
       // a project: Rhea (a group chat only) can come; Gina (in another project) is greyed out with no tick
@@ -283,6 +285,32 @@ describe('Create a channel: Make it a project', () => {
       expect(gina.textContent).toContain(ko('guest.inProject', { place: 'Launch' }))
     } finally { await m.unmount() }
   })
+})
+
+test('New message (QA 12-04 NEW-B-10): a guest in a project only joins a group chat; one whose chat place is taken is refused with who, where and what to do', async () => {
+  // Gina holds a project only: her chat place is free (server auth/guests.ts claimGuestRoom gives her this one)
+  {
+    const { m, tick } = await open(undefined, me, [GINA, RHEA])
+    try {
+      await tick('people-row', GINA.name)
+      await tick('people-row', 'Ben')
+      expect(m.get('picker-count').textContent).toBe(ko('rooms.picker.selected', { n: 2 }))
+      expect(m.get('picker-go').getAttribute('disabled')).toBeNull()
+      await m.click('picker-go')
+      await m.until(() => sent.find((x) => x.key === 'POST /api/rooms'), 'the group sent')
+      expect(sent.find((x) => x.key === 'POST /api/rooms')!.body).toEqual({ kind: 'group', userIds: [GINA.id, BEN.id] })
+    } finally { await m.unmount() }
+  }
+  sent.length = 0
+  // Rhea is in '견적' already: the button stays off, the words name her, the place, the rule and what a member can do
+  const { m, tick } = await open(undefined, me, [GINA, RHEA])
+  try {
+    await tick('people-row', RHEA.name)
+    await tick('people-row', 'Ben')
+    expect(m.get('picker-go').getAttribute('disabled')).not.toBeNull()
+    expect(m.get('picker-count').textContent).toBe([ko('guest.picker.inPlace', { name: 'Rhea', place: '견적' }), ko('guest.picker.rule'), ko('guest.picker.doMember')].join(' '))
+    expect(m.get('picker-count').getAttribute('role')).toBe('alert')
+  } finally { await m.unmount() }
 })
 
 test('the folder a new team project gets: the name, or "-2", "-3" past the team projects I see (letter case aside)', () => {

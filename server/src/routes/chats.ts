@@ -82,6 +82,7 @@ import { askSkillsOn, recordSkillsOn, skillsUnder } from '../skills/switch-on'
 import { canonicalTimeZone } from '../system/time-zone'
 import { windowOf } from '../http/window-owner'
 import { readdirPinned } from '../policy/pinned'
+import { sweepSyncOrphans } from '../sync/cleanup'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
@@ -607,12 +608,14 @@ export const chatsRoutes: RouteModule = {
       if (a.shared && readChatNotices(ctx, auth.user.id, chat.id)) rt.hub.publish(auth.user.id, { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat: liveChat(auth.user.id, chat, chatOut(rt, auth.user.id, chat)) } })
       if (a.shared && !a.creator) return chatOut(rt, auth.user.id, chat)
       const was = rt.store.unseen(chat)
+      // a card waiting here, now seen on screen: 트리나's mark stops counting it (Chat.askSeen, QA 12-04 #76)
+      const askWas = rt.askSeen(chat, auth.user.id)
       rt.store.markSeen(chat.id)
       const after = rt.store.chatRow(chat.id)!
       // only a change is told (an answer the mark cannot reach, one dated after the server's clock, is no change: the
       // windows would ask again and again); a chat in the trash is not in any list (an 'updated' would put it back
       // there). Session markers: docs/DECISIONS.md.
-      if (was && !rt.store.unseen(after) && !chat.deleted_at) rt.publishChat(auth.user.id, chat.id, 'updated')
+      if (((was && !rt.store.unseen(after)) || (!askWas && rt.askSeen(after, auth.user.id))) && !chat.deleted_at) rt.publishChat(auth.user.id, chat.id, 'updated')
       return chatOut(rt, auth.user.id, after)
     })
     // a shared chat: the place in the queue and the turn are the runner's; the others learn only the state
@@ -620,7 +623,9 @@ export const chatsRoutes: RouteModule = {
       const a = chatOf(rt, c, auth, params.id, 'view', { deleted: true })
       const snap = rt.queueSnapshot(a.row.id)
       const runner = rt.activeTurnUser(a.row.id)
-      return a.shared && runner && runner !== auth.user.id ? { ...snap, turnId: null, messageId: null, position: null } : snap
+      if (!(a.shared && runner && runner !== auth.user.id)) return snap
+      const { held: _held, ...rest } = snap
+      return { ...rest, turnId: null, messageId: null, position: null }
     })
 
     kit.handle(API.updateChat, ({ c, params, body, auth }) => {
@@ -1535,6 +1540,8 @@ export const chatsRoutes: RouteModule = {
           ctx.db.query('DELETE FROM projects WHERE id = ?').run(r.id)
           audit(ctx.db, { actor: auth.user.id, action: 'project.delete', target: r.id, detail: null })
         })()
+        // its synced folders' rows went by cascade: their hidden repos and state caches go too
+        sweepSyncOrphans(ctx)
         return
       }
       // a team project in projects/<name> whose folder is in place goes to the trash with its folder first (default,

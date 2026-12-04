@@ -10,6 +10,7 @@ import type { Hub } from './hub'
 import type { Logger } from '../log'
 import { CallRelay, isChromeWindow, type CallRelayOptions, type WindowTransport } from './call-relay'
 import { BrowserUploads } from './browser-uploads'
+import { TerminalOutTickets } from './terminal-out'
 import type { ChromeLinks } from '../chrome/links'
 
 /** The relay's windows: the hub's desktop windows, and the person's linked Chrome (`chrome:<linkId>`, chrome/links.ts) */
@@ -36,6 +37,8 @@ const fail = (callId: string, error: string): BrowserResult => ({ callId, ok: fa
 export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
   /** file_upload's single-use tickets (browser-uploads.ts) */
   readonly uploads = new BrowserUploads()
+  /** terminal_files out's single-use upload tickets (terminal-out.ts) */
+  readonly terminalOut = new TerminalOutTickets()
 
   private chromeSlowMs: number
   private chromePickUpMs: number
@@ -64,7 +67,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
 
   /** Run one browser tool on the window's pane. Never throws: failures come back as ok:false results. `prepare`: the
    * call's arguments made with its callId and deadline (file_upload's tickets), or a refusal (nothing is sent). */
-  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserCallTool; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; terminal?: { user: string; alwaysOff?: true }; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string; /** a linked Chrome has not picked the call up after a while (the step says it is waking up) */ onSlow?: () => void }): Promise<BrowserResult> {
+  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserCallTool; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; terminal?: { user: string; alwaysOff?: true }; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string; /** a linked Chrome has not picked the call up after a while (the step says it is waking up) */ onSlow?: () => void; /** a terminal tool's call in a shared chat: its title for the desktop's bar (BrowserCall.shared) */ shared?: { chat: string } }): Promise<BrowserResult> {
     const callId = uuidv7()
     // a call to a linked Chrome always names its run: the extension keeps each run's tabs apart by it
     if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
@@ -77,7 +80,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       if (typeof made === 'string') return { callId, ok: false, content: [], error: made }
       args = made
     }
-    try { return await this.send(o, callId, deadline, args) } finally { this.uploads.revokeCall(callId) }
+    try { return await this.send(o, callId, deadline, args) } finally { this.uploads.revokeCall(callId); this.terminalOut.revokeCall(callId) }
   }
 
   private async send(o: Parameters<BrowserRelay['call']>[0], callId: string, deadline: number, args: Record<string, unknown>): Promise<BrowserResult> {
@@ -94,6 +97,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       // a terminal tool: the person it is for (the desktop app refuses it when another person is signed in there) and
       // whether no Always holds (docs/decisions/20261201-terminal-always-allow.md)
       ...(o.terminal && !isChromeWindow(o.windowId) ? { user: o.terminal.user, ...(o.terminal.alwaysOff ? { alwaysOff: true as const } : {}) } : {}),
+      ...(o.shared && TerminalToolName.safeParse(o.tool).success ? { shared: { chat: o.shared.chat.slice(0, 120) } } : {}),
       ...(o.run ? { run: { id: o.run.id.slice(0, 100), title: o.run.title.slice(0, 80), ...(o.run.here ? { here: true as const, ...(o.run.pageSite ? { pageSite: true as const } : {}) } : {}) } } : {}),
     }
     // a linked Chrome acks a call the moment it gets it: one that has not after a while is asleep or gone quiet

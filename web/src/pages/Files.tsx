@@ -63,6 +63,7 @@ import { dropFolders, FOLDER_PAGE, folderKey, keptFolder, readFolder } from '../
 import { DECLINED, fileChangeKey, fileChangePending, fileEdits, later, madeEntry, onListingEdit, placeEntry } from '../store/fileChanges'
 import { optimistic } from '../lib/optimistic'
 import { toast } from '../store/ui'
+import { destructive } from '../lib/destructive'
 import { contentQueryReady, FileContentResults, FileNameResults } from '../components/FileContentSearch'
 import FileUploads from '../components/FileUploads'
 import FolderPicker from '../components/FolderPicker'
@@ -447,6 +448,10 @@ function Files() {
   const canAdd = canWrite && !projectsTop
   // Personal (users/), where a member sees only their own folder
   const personal = tree?.path === 'users'
+  /** why New folder and Upload are off here (QA audit 12-02 #30): said beside the breadcrumbs, by the buttons' tooltip
+   * (its description reaches screen readers), and in a toast on a click (a disabled button gave no reason at all) */
+  const addOff = tree && !canWrite ? t(personal ? 'files.addInMyFolderFiles' : 'files.addHere') : null
+  const sayAddOff = () => { if (addOff) toast({ level: 'info', text: addOff }) }
   const errText = (e: unknown) => errorText(e, locale, t('error.network'))
   const fail = (e: unknown) => toast({ level: 'error', text: errText(e) })
 
@@ -456,8 +461,11 @@ function Files() {
     setChecked((c) => (c.size ? new Set() : c))
     anchor.current = null
   }, [path, view])
-  /** the rows as listed: at the team root 전사 공유, 부서, 프로젝트, 팀 스킬, 개인 first (display only) */
-  const rows = useMemo(() => (tree ? topFoldersFirst(tree.entries, path) : []), [tree, path])
+  /** the rows as listed: at the team root 전사 공유, 부서, 프로젝트 폴더, 팀 스킬, 내 파일 first (display only). The root's
+   * users/ row is my own folder, "내 파일", as 파일's places name it (QA 12-03 #29: "개인" here, "내 파일" there, and
+   * users/ holds nothing else for anyone: access.ts other-personal) */
+  // (as the server lists my own folder: mine to write in, never moved, renamed or trashed; access.ts own-personal)
+  const rows = useMemo(() => (tree ? topFoldersFirst(tree.entries, path).map((e) => (path === '' && e.path === 'users' && e.type === 'folder' ? { ...e, path: `users/${me.user.id}`, name: me.user.id, access: 'write' as const, fixed: 'always' as const } : e)) : []), [tree, path, me.user.id])
   /** the rows that can be selected, as listed */
   const order = useMemo(() => rows.filter(selectable).map((e) => e.path), [rows])
   // the listing changed (moved away, deleted by someone else): only rows still listed stay selected
@@ -1134,8 +1142,8 @@ function Files() {
               <RefreshCw size={16} />
             </IconButton>
             {!projectsTop && (
-            <Tooltip label={t('files.newFolder')}>
-              <Button size="sm" variant="ghost" className={clsx(tree && !canWrite && 'max-md:hidden')} onClick={mkdir} disabled={!canWrite} aria-label={t('files.newFolder')} data-testid="new-folder-button">
+            <Tooltip label={addOff ?? t('files.newFolder')} description={!!addOff}>
+              <Button size="sm" variant="ghost" className={clsx(tree && !canWrite && 'max-md:hidden', addOff && 'cursor-default opacity-50')} onClick={addOff ? sayAddOff : mkdir} disabled={!tree} aria-disabled={addOff ? true : undefined} aria-label={t('files.newFolder')} data-testid="new-folder-button">
                 <FolderPlus size={15} aria-hidden /> <span className="@max-2xl:hidden">{t('files.newFolder')}</span>
               </Button>
             </Tooltip>
@@ -1163,8 +1171,8 @@ function Files() {
                 ]}
               />
             ) : (
-            <Tooltip label={t('files.upload')}>
-              <Button size="sm" variant="primary" className={clsx(tree && !canWrite && 'max-md:hidden')} onClick={() => fileInput.current?.click()} disabled={!canWrite} aria-label={t('files.upload')} data-testid="upload-button">
+            <Tooltip label={addOff ?? t('files.upload')} description={!!addOff}>
+              <Button size="sm" variant="primary" className={clsx(tree && !canWrite && 'max-md:hidden', addOff && 'cursor-default opacity-50')} onClick={addOff ? sayAddOff : () => fileInput.current?.click()} disabled={!tree} aria-disabled={addOff ? true : undefined} aria-label={t('files.upload')} data-testid="upload-button">
                 <Upload size={15} aria-hidden /> <span className="@max-2xl:hidden">{t('files.upload')}</span>
               </Button>
             </Tooltip>
@@ -1242,7 +1250,7 @@ function Files() {
               {folderNotes}
               {/* why New folder and Upload are off here (computers: phones hide them) */}
               {tree && !canWrite && (
-                <span className="ml-2 text-xs text-muted max-md:hidden" data-testid="files-cannot-add">{t(personal ? ('files.addInMyFolderFiles') : 'files.addHere')}</span>
+                <span className="ml-2 text-xs text-muted max-md:hidden" data-testid="files-cannot-add">{addOff}</span>
               )}
             </nav>
           )}
@@ -1252,7 +1260,7 @@ function Files() {
           <TeamFilesEntry here={path} />
           {/* My files in a Mac or Windows browser: where the app's "Find work files on this computer" would be, one quiet
               line that the app does that (components/onboarding/OpenAppLine.tsx; never a guest, a phone or inside the apps) */}
-          {path === `users/${me.user.id}` && <OpenAppLine className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}
+          {path === `users/${me.user.id}` && <OpenAppLine dismissible className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}
           {/* computer files over the list go to this folder; over a folder row, into that folder (the row shows it) */}
           <div className={clsx('scroll-thin relative min-h-0 flex-1 overflow-y-auto px-2 pb-6 sm:px-4', drag && !over && 'bg-accent-soft/40 ring-2 ring-accent ring-inset')}>
             {phone && (
@@ -1784,6 +1792,14 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path])
+  // the numbers people see (QA audit 12-02 #26): the file's own versions counted in order, a save conflict's row (never
+  // this file's text) not counted, so "edited twice" is v1, v2 and the current v3, whatever numbers the rows are stored
+  // under; the current content is the next one
+  const shown = useMemo(() => {
+    const real = (items ?? []).filter((v) => v.kind !== 'conflict_copy').sort((a, b) => a.version - b.version)
+    return { of: new Map(real.map((v, i) => [v.id, i + 1])), current: real.length + 1 }
+  }, [items])
+  const numberOf = (v: FileVersion) => shown.of.get(v.id) ?? v.version
   const restore = async (v: FileVersion) => {
     // the people whose later versions drop out of the latest content are named first (QA TC-7246); when nobody else's
     // edits drop out, the restore goes at once: the current content is kept as a version anyway
@@ -1791,11 +1807,11 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
     // (the history not loaded yet: nothing to restore from, never taken as nobody else's edits)
     if (!items) return
     const dropouts = restoreDropouts(items, now, v.version, me.user.id)
-    if (dropouts.length && !(await confirmDialog({ title: t('files.restoreTitle', { version: v.version }), body: t('files.restoreBodyNames', { names: nameList(locale, dropouts) }), confirm: t('common.restore') }))) return
+    if (dropouts.length && !(await confirmDialog({ title: t('files.restoreTitle', { version: numberOf(v) }), body: t('files.restoreBodyNames', { names: nameList(locale, dropouts) }), confirm: t('common.restore') }))) return
     setBusy(v.id)
     try {
       await sendWidening((confirm) => api.call(API.restoreVersion, { body: { path, versionId: v.id, ...(confirm ? { confirm: true } : {}) } }), (n) => confirmDialog({ title: t('files.widenTitle'), body: t('files.restoreWidenBody', { n }), confirm: t('common.restore') }))
-      toast({ level: 'success', text: t('files.restored', { version: v.version }) })
+      toast({ level: 'success', text: t('files.restored', { version: numberOf(v) }) })
       // the open preview reads the file again at once, without waiting for the server's files.changed (QA TC-f2-d03)
       filesChanged.emit([{ path, action: 'restore', by: null, turnId: null }])
       onRestored()
@@ -1821,7 +1837,7 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
         <ul className="divide-y divide-line" data-testid="history-list">
           {now && (
             <li className="flex flex-wrap items-center gap-2 py-2.5 text-sm" data-current data-version={now.version}>
-              <span className="w-10 font-medium tabular-nums">v{now.version}</span>
+              <span className="w-10 font-medium tabular-nums">v{shown.current}</span>
               <span className="min-w-0 flex-1">
                 <span className="block">{now.author?.name ?? t('files.unknownAuthor')}</span>
                 <span className="block text-xs text-faint">
@@ -1833,13 +1849,19 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
               <Badge tone="neutral">{t('files.currentVersion')}</Badge>
             </li>
           )}
-          {items.map((v) => (
-            <li key={v.id} className="flex flex-wrap items-center gap-2 py-2.5 text-sm" data-version={v.version}>
-              <span className="w-10 font-medium tabular-nums">v{v.version}</span>
+          {items.map((v) => {
+            // a save conflict's other text (QA audit 12-02 #26): it went to its own copy and was never this file's, so it
+            // has no version number and no Restore here, only the way to that copy; a version whose content is no
+            // longer kept says so instead of a Restore that fails
+            const conflict = v.kind === 'conflict_copy'
+            const restorable = v.restorable ?? !conflict
+            return (
+            <li key={v.id} className="flex flex-wrap items-center gap-2 py-2.5 text-sm" data-version={v.version} data-kind={v.kind}>
+              <span className="w-10 font-medium tabular-nums">{conflict ? '' : `v${numberOf(v)}`}</span>
               <span className="min-w-0 flex-1">
                 {/* the person whose save made this content; for versions stored before that was recorded only the
                     person who replaced it is known, and the line says so */}
-                <span className="block">{v.savedBy ? v.savedBy.name : t('files.replacedBy', { name: v.author?.name ?? t('files.byAi') })}</span>
+                <span className="block">{conflict ? t('files.conflictRow', { name: (v.savedBy ?? v.author)?.name ?? t('files.byAi') }) : v.savedBy ? v.savedBy.name : t('files.replacedBy', { name: v.author?.name ?? t('files.byAi') })}</span>
                 <span className="block text-xs text-faint">
                   {formatDateTime(v.createdAt, locale)} · {formatSize(v.size, locale)}
                   {v.savedBy ? v.savedTurnId && ` · ${t('files.byAiTurn')}` : v.turnId && ` · ${t('files.replacedDuringAi')}`}
@@ -1852,10 +1874,14 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
                 )}
                 {v.kind === 'restore' && <span className="block text-xs text-faint">{t('files.restoredVersion')}</span>}
               </span>
-              <IconButton label={t('common.download')} onClick={() => startDownload(versionDownloadUrl(v.id), `${baseName(path)}`)}>
-                <Download size={15} />
-              </IconButton>
-              {current.sha256 === v.sha256 ? (
+              {restorable && (
+                <IconButton label={t('common.download')} onClick={() => startDownload(versionDownloadUrl(v.id), `${baseName(path)}`)}>
+                  <Download size={15} />
+                </IconButton>
+              )}
+              {!restorable ? (
+                !conflict && <span className="text-xs text-faint" data-testid="history-not-kept">{t('files.versionNotKept')}</span>
+              ) : current.sha256 === v.sha256 ? (
                 <Badge tone="neutral">{t('files.sameAsNow')}</Badge>
               ) : (
                 current.canRestore && (
@@ -1865,7 +1891,8 @@ export function HistoryModal({ path, onClose, onRestored }: { path: string; onCl
                 )
               )}
             </li>
-          ))}
+            )
+          })}
         </ul>
       )}
       {events.length > 0 && (
@@ -1986,6 +2013,23 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
       void readManagedList({ fresh: true }).catch(() => {})
     }
   }
+  // one of my own personal items, deleted for good now instead of waiting for the purge date (QA audit 12-02 #62;
+  // TrashItem.canPurge), asked first: nothing brings it back
+  // (an irreversible delete: the one confirm the shared helper keeps, lib/destructive.ts)
+  const purge = (it: TrashItem, name: string) => destructive({
+    confirm: { title: t('files.purgeTitle', { name }), body: t('files.purgeBody'), confirm: t('projects.deleteForGood') },
+    run: async () => {
+      try {
+        await api.call(API.purgeTrash, { params: { id: it.id } })
+        setItems((cur) => cur && cur.filter((x) => x.id !== it.id))
+        return true
+      } catch (e) {
+        toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+        return false
+      }
+    },
+    done: () => null,
+  })
   // a team project in the trash, deleted for good from here (the owner and admins): the project's own delete, with its
   // confirm (pages/Projects.tsx useDeleteProject: its files, and where its shared chats go; QA TC-1061, TC-1063)
   const forGood = async (it: TrashItem) => {
@@ -2013,6 +2057,26 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
     <Button size="sm" onClick={() => void restore(it)} aria-label={label} data-testid={testId}>
       {!phone && <ArchiveRestore size={14} aria-hidden />} {t('common.restore')}
     </Button>
+  )
+  // Delete for good, then Restore: the same two on a phone and a computer (QA 12-04 NEW-B-8: a phone had Restore
+  // only), a phone's "Delete for good" an icon so a name keeps its room beside Restore
+  const forGoodButton = (run: () => void, name: string, testId: string) =>
+    phone ? (
+      <IconButton danger label={t('files.purgeNamed', { name })} onClick={run} data-testid={testId}>
+        <Trash2 size={18} aria-hidden />
+      </IconButton>
+    ) : (
+      <Button size="sm" variant="ghost-danger" onClick={run} data-testid={testId}>
+        {t('projects.deleteForGood')}
+      </Button>
+    )
+  /** my own personal item (TrashItem.canPurge): I may delete it for good before its purge date */
+  const ownPurge = (it: TrashItem) => it.canPurge && it.originalPath.startsWith(`users/${meNow.user.id}/`)
+  const withForGood = (button: React.ReactNode, it: TrashItem, label: string | undefined, testId: string) => (
+    <span className="flex items-center gap-1">
+      {button}
+      {restoreButton(it, label, testId)}
+    </span>
   )
   const list = (
     // a page's main list (ListRow scale="page", docs/DECISIONS.md "Page lists: page density"): 48px rows, the icons
@@ -2051,14 +2115,11 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
               // owner and admins delete it for good here too
               to={p.kind === 'project' && latest.project && !many ? `/projects/${latest.project.id}` : undefined}
               actions={
-                p.kind === 'project' && latest.project && isAdmin(meNow) && !phone ? (
-                  <span className="flex items-center gap-1">
-                    <Button size="sm" variant="ghost-danger" onClick={() => void forGood(latest)} data-testid="trash-project-delete">
-                      {t('projects.deleteForGood')}
-                    </Button>
-                    {restoreButton(latest, undefined, 'trash-restore')}
-                  </span>
-                ) : restoreButton(latest, undefined, 'trash-restore')
+                p.kind === 'project' && latest.project && isAdmin(meNow)
+                  ? withForGood(forGoodButton(() => void forGood(latest), p.name, 'trash-project-delete'), latest, undefined, 'trash-restore')
+                  : ownPurge(latest) && !many
+                    ? withForGood(forGoodButton(() => void purge(latest, p.name), p.name, 'trash-purge-now'), latest, undefined, 'trash-restore')
+                    : restoreButton(latest, undefined, 'trash-restore')
               }
               li={{ 'data-testid': 'trash-item', 'data-path': latest.originalPath, ...(p.kind === 'project' ? { 'data-kind': 'project' } : {}) }}
             />
@@ -2070,7 +2131,10 @@ function TrashView({ projects }: { projects: readonly { name: string; folderPath
                   icon={<History />}
                   name={deleted(it)}
                   meta={<>{formatSize(it.size, locale)} · {goes(it)}</>}
-                  actions={restoreButton(it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')}
+                  // each copy of my own file can go for good too, as a single one can
+                  actions={ownPurge(it)
+                    ? withForGood(forGoodButton(() => void purge(it, p.name), `${p.name} (${formatShortDateTime(it.deletedAt, locale)})`, 'trash-copy-purge'), it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')
+                    : restoreButton(it, t('files.trashRestoreCopy', { date: formatShortDateTime(it.deletedAt, locale) }), 'trash-copy-restore')}
                   li={{ className: 'pl-row-indent', 'data-testid': 'trash-copy', 'data-id': it.id }}
                 />
               ))}

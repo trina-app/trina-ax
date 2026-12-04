@@ -294,3 +294,14 @@ test("a one-time task's day reads in the person's language, never shifted (QA TC
   const en = (key: MessageKey, params?: Params) => translate('en', key, params)
   expect(cardLine({ ...base }, en, 'en')).toBe('Once on Oct 29, 2026 at 04:18')
 })
+
+// QA 12-04 NEW-A-5: the AI's line for the person (Schedule.summary, in their app language) under the task's name; an older
+// task without one keeps its instruction as before
+describe('a task\'s summary', () => {
+  test('shown under the name when there is one; none for an older task', () => {
+    const withLine = decode(render({ ...base, prompt: 'Reminder: it is Tuesday 10:00. Reply with a short, friendly reminder.', summary: '화요일마다 보드 확인을 알려 드려요' }))
+    expect(withLine).toContain('data-testid="schedule-summary"')
+    expect(withLine).toContain('화요일마다 보드 확인을 알려 드려요')
+    expect(decode(render(base))).not.toContain('data-testid="schedule-summary"')
+  })
+})

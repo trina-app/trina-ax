@@ -25,7 +25,7 @@ import { teamDefaultLocale } from '../admin/settings'
 import { ext } from '../files/extract'
 import { heicRefusal, heicToJpeg, isHeic } from '../files/heic-preview'
 import type { ToolCtx } from '../files/service'
-import { readRegular } from '../files/store'
+import { KEPT_BOTH_SAY, readRegular } from '../files/store'
 import { imageSlot, VISION_PARALLEL } from '../files/vision'
 import { ByteGate, helperBudgetMiB, inputMaxFor, PHOTO_MIB_PER_MB, tooLargeText } from '../files/big-inputs'
 import { authorize } from '../policy/authorize'
@@ -291,7 +291,7 @@ function detailsText(r: ResizeResult): string {
 /** The tool result for the AI: each copy with its new size and link, what was not done, and what to tell the user. */
 export function resizeResultText(r: ResizeResult, link: (p: string) => string): string {
   const lines = r.made.map((m) => m.made.conflictCopyOf
-    ? `'${m.made.conflictCopyOf}' already exists and was not read in this chat (or changed after the read), so the copy of ${m.src} was saved as '${m.made.path}' (${m.after}). Link for the user: ${link(m.made.path)}. Tell the user about both.`
+    ? `'${m.made.conflictCopyOf}' already exists and was not read in this chat (or changed after the read), so the copy of ${m.src} was saved as '${m.made.path}' (${m.after}). Link for the user: ${link(m.made.path)}. ${KEPT_BOTH_SAY}`
     : `Saved ${m.made.path} (${m.after}). Link for the user: ${link(m.made.path)}`)
   const replacedAny = r.replaced && r.made.some((m) => m.made.path === m.src && !m.made.conflictCopyOf)
   lines.push(replacedAny
