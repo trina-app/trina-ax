@@ -1,4 +1,4 @@
-// Settings > Apps (pages/Settings.tsx, components/settings/AppList.tsx, InstallGuide.tsx and InstallPictures.tsx): the
+// Settings > Get the apps (pages/Settings.tsx, components/settings/AppList.tsx, InstallGuide.tsx and InstallPictures.tsx): the
 // team address, then every phone and desktop app with one way to get it (the edition's store listings and download page,
 // APP_DOWNLOADS, and the team server's installers: a fixture here; the Mac row offers the App Store listing or the
 // download page, never the server's unsigned installer), then, in a web browser, how to install the page as an

@@ -21,6 +21,8 @@
 //   - desktop/package.json without its `version` (bumped every release; the installer gets the release's version from
 //     CI anyway): Electron's and electron-builder's versions are pinned there
 //   - bun.lock's entries for everything Electron and electron-builder pull in (the packaging tools themselves)
+//   - the whisper.cpp source voice input's worker is built from (its entry in scripts/linux/downloads.ts, not the file:
+//     another Linux download changes nothing here)
 // The Mac-only files (dictation helper, InfoPlist strings, dmg art, entitlements) and the Linux icons are not in it.
 //
 // The page and the app also agree on bridge versions (shared/src/desktop-bridge.ts, shared/src/api/local-apps.ts):
@@ -48,6 +50,13 @@ export const RAW_FILES = [
   'desktop/native/term/go.sum',
   'desktop/native/term/main.go',
   'desktop/native/term/pty_windows.go',
+  // voice input's worker (desktop/native/whisper/build.sh win builds it into the app; its whisper.cpp source pin is a
+  // part of its own below)
+  'desktop/native/whisper/build.sh',
+  'desktop/native/whisper/CMakeLists.txt',
+  'desktop/native/whisper/main.cpp',
+  // the pinned CMake and llvm-mingw it is built with
+  'scripts/ci/windows-toolchain.ps1',
   'scripts/release-notices.ts',
   'LICENSE',
   'NOTICE',
@@ -62,8 +71,16 @@ export const LOCK_ROOTS = ['electron', 'electron-builder'] as const
 
 /** the bridge versions a page checks against the app (export const <NAME> = <n>) */
 export const BRIDGE_FILES = ['shared/src/desktop-bridge.ts', 'shared/src/api/local-apps.ts'] as const
-/** what the Windows app offers no matter its version, or never on Windows (voice input on the Mac only) */
-const NOT_A_WINDOWS_BRIDGE = new Set(['DICTATION_BRIDGE_VERSION'])
+/** what the Windows app offers no matter its version, or never on Windows (none since voice input came to Windows,
+ * docs/decisions/20261203-on-device-dictation-windows.md) */
+const NOT_A_WINDOWS_BRIDGE = new Set<string>()
+
+/** the whisper.cpp source entry of scripts/linux/downloads.ts (url and sha256), as text: read, never imported (the
+ * last release's tree may differ) */
+export function whisperSourcePin(downloadsTs: string): string {
+  const m = /'(whisper\.cpp-[^']+)':\s*\{\s*url:\s*'([^']+)',\s*sha256:\s*'([0-9a-f]{64})'/.exec(downloadsTs)
+  return m ? `${m[1]} ${m[2]} ${m[3]}` : 'missing'
+}
 const BRIDGE_CONST = /^export const ([A-Z][A-Z0-9_]*_(?:BRIDGE_VERSION|WIDE_VERSION)) = (\d+)\b/gm
 
 const sha = (b: string | Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
@@ -129,6 +146,8 @@ export async function windowsFingerprint(root: string): Promise<Fingerprint> {
       parts[k] = sha(fs.readFileSync(path.join(res, f)))
     }
   }
+  const dl = path.join(root, 'scripts/linux/downloads.ts')
+  parts['whisper.cpp source (scripts/linux/downloads.ts)'] = fs.existsSync(dl) ? sha(whisperSourcePin(fs.readFileSync(dl, 'utf8'))) : 'missing'
   // the Bun that bundles the real build (release.yml BUN_VERSION): both trees are bundled here with this run's Bun
   const wf = path.join(root, '.github/workflows/release.yml')
   parts['Bun version (release.yml)'] = (fs.existsSync(wf) && /^\s*BUN_VERSION:\s*(\S+)/m.exec(fs.readFileSync(wf, 'utf8'))?.[1]) || 'missing'

@@ -402,20 +402,24 @@ describe('deletes, media and names', () => {
     const d = computer(dave, 'dave')
     await run(a, aliceChat)
     await run(d, daveChat)
+    const syncId = (h.ctx.db.query("SELECT id FROM sync_roots WHERE project_id = ? AND kind = 'project'").get(projectId) as { id: string }).id
+    const before = (await syncOf(h.ctx).repo(syncId).ref('refs/heads/main'))!
     put(d.root, 'src/gone.js', 'v1\n')
     await run(d, daveChat)
     await run(a, aliceChat)
     // alice edits it here with no send yet (busy server moment: no ask, read-only for this step)
     put(a.root, 'src/gone.js', 'alice edit\n')
-    fs.rmSync(path.join(d.root, 'src/gone.js'))
-    await run(d, daveChat)
-    // her next sync: the send meets needsCombine (the team deleted it), the receive keeps her edit as a copy, the
-    // send again sends the copy as a new file; the file itself does not come back
+    // Files › Version history: dave puts the folder back to the point before gone.js (the restore deletes it)
+    expect((await dave.raw('POST', `/api/sync/${syncId}/restore`, { commit: before })).status).toBe(200)
+    // her next sync: the merge keeps her edit as a conflict copy on the team (the restore is authoritative for
+    // deletes); the file itself does not come back
     const r = await run(a, aliceChat)
     expect(r.outcome).toBe('synced')
     expect(fs.existsSync(path.join(a.root, 'src/gone.js'))).toBe(false)
-    const copy = fs.readdirSync(path.join(a.root, 'src')).find((f) => f.startsWith('gone (Your version '))
+    // the copy the merge made on the team (its name is the team's conflict-copy name) comes back to this computer
+    const copy = fs.readdirSync(path.join(a.root, 'src')).find((f) => f.startsWith('gone (') && f.endsWith('.js'))
     expect(copy && read(a.root, `src/${copy}`)).toBe('alice edit\n')
+    expect(fs.existsSync(teamFile(`src/${copy}`))).toBe(true)
     expect(fs.existsSync(teamFile('src/gone.js'))).toBe(false)
   })
 

@@ -23,7 +23,10 @@ describe('POST /api/files/copy', () => {
     expect(dry.status).toBe(201)
     expect(dry.body).toEqual({ viewersAdded: 4 }) // bob, carol, dana, erin
     expect(fs.existsSync(path.join(A.team, 'shared/todo.md'))).toBe(false)
-    const r = await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md' })
+    // without the person's yes: refused, from any client (QA audit 12-02 #65)
+    expect((await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md' })).status).toBe(409)
+    expect(fs.existsSync(path.join(A.team, 'shared/todo.md'))).toBe(false)
+    const r = await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md', confirm: true })
     expect(r.status).toBe(201)
     expect(r.body.path).toBe('shared/todo.md')
     expect(r.body.sha256).toBe(sha256hex(fs.readFileSync(path.join(A.team, 'users/alice/todo.md'))))
@@ -33,7 +36,7 @@ describe('POST /api/files/copy', () => {
     expect(ev.action).toBe('create')
     expect(JSON.parse(ev.detail)).toMatchObject({ sourcePaths: ['users/alice/todo.md'], widened: true })
     // the name is taken: "todo (2).md", like an upload
-    expect((await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md' })).body.path).toBe('shared/todo (2).md')
+    expect((await copy('alice', { from: 'users/alice/todo.md', to: 'shared/todo.md', confirm: true })).body.path).toBe('shared/todo (2).md')
   })
 
   test('a source the caller cannot read looks exactly like a missing one', async () => {
@@ -62,10 +65,10 @@ describe('POST /api/files/copy', () => {
   test('replace keeps the old content as a version; a stale baseSha256 saves a conflict copy instead', async () => {
     expect((await A.json('/api/files/content', { as: 'erin', ...jsonBody({ path: 'shared/plan.md', content: 'erin v1\n', baseSha256: null }, 'PUT') })).status).toBe(200)
     const base = sha256hex('erin v1\n')
-    const ok = await copy('alice', { from: 'users/alice/todo.md', to: 'shared/plan.md', onExists: 'replace', baseSha256: base })
+    const ok = await copy('alice', { from: 'users/alice/todo.md', to: 'shared/plan.md', onExists: 'replace', baseSha256: base, confirm: true })
     expect(ok.body.path).toBe('shared/plan.md')
     expect((await A.json('/api/files/history' + q({ path: 'shared/plan.md' }), { as: 'erin' })).body.items.length).toBe(1)
-    const stale = await copy('alice', { from: 'users/alice/drafts/newsletter-oct.md', to: 'shared/plan.md', onExists: 'replace', baseSha256: base })
+    const stale = await copy('alice', { from: 'users/alice/drafts/newsletter-oct.md', to: 'shared/plan.md', onExists: 'replace', baseSha256: base, confirm: true })
     expect(stale.status).toBe(201)
     expect(stale.body.path).not.toBe('shared/plan.md')
     expect(stale.body.path).toContain('shared/plan (')

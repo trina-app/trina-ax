@@ -3,7 +3,7 @@
 // events keep it current, and after a reconnect that the server could not resume (reset/resync) everything is
 // reloaded from REST.
 import { create } from 'zustand'
-import { CARD_NEWS_ARTIFACT_KEY, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type Attachment, type Chat, type ChatQueueSnapshot, type Effort, type EngineId, type Message, type ServerEvent, type ServerEventData, type TurnConnectBody, type TurnConnectResult, type TurnRequest, type TurnStarted } from '@mycel/shared/api'
+import { CARD_NEWS_ARTIFACT_KEY, DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, uuidv7, type Attachment, type Chat, type ChatQueueSnapshot, type QueueHeld, type Effort, type EngineId, type Message, type ServerEvent, type ServerEventData, type TurnConnectBody, type TurnConnectResult, type TurnRequest, type TurnStarted } from '@mycel/shared/api'
 import type { AskFormValue } from '@mycel/shared'
 import { api, API, ApiError, isNetworkError } from '../lib/api'
 import { optimisticEdits, optimisticPending } from '../lib/optimistic'
@@ -55,6 +55,9 @@ interface ChatsState {
   threads: Record<string, Thread>
   /** messageId -> estimated dispatch rank (1 = first queued, 0 = running), not turns ahead */
   queue: Record<string, number>
+  /** messageId -> why its queued answer waits though a slot is free (server ChatRuntime.heldReason; QA 12-04 NEW-A-4):
+   * left out while it simply waits for a working answer to end */
+  queueHeld: Record<string, QueueHeld>
   /** messageId -> true while the AI provider is busy and the engine tries again (turn.busy, QA TC-388) */
   busy: Record<string, true>
   /** open ask_user / browser_site / dev_env_site / connect_service cards by requestId */
@@ -323,6 +326,7 @@ const initial = () => ({
   chatsLoaded: false,
   threads: {} as Record<string, Thread>,
   queue: {} as Record<string, number>,
+  queueHeld: {} as Record<string, QueueHeld>,
   busy: {} as Record<string, true>,
   requests: {} as Record<string, OpenRequest>,
   liveArtifacts: {} as Record<string, Record<string, LiveArtifact>>,
@@ -540,9 +544,10 @@ export const useChats = create<ChatsState>((set, get) => {
   const clearQueue = (messageId: string) => {
     if (get().queue[messageId] === undefined) return
     set((s) => {
-      const q = { ...s.queue }
+      const q = { ...s.queue }, held = { ...s.queueHeld }
       delete q[messageId]
-      return { queue: q }
+      delete held[messageId]
+      return { queue: q, queueHeld: held }
     })
   }
 
@@ -556,7 +561,7 @@ export const useChats = create<ChatsState>((set, get) => {
         if (queueEpoch) { remember(retiredEpochs, queueEpoch) }
         queueEpoch = next.epoch
         queueVersions.clear()
-        set({ queue: {} })
+        set({ queue: {}, queueHeld: {} })
       }
     }
     const previous = queueVersions.get(chatId)
@@ -567,15 +572,17 @@ export const useChats = create<ChatsState>((set, get) => {
     const terminal = next.messageId && (finishedMessages.has(next.messageId) || message && message.status !== 'streaming')
     const output = next.messageId && outputMessages.has(next.messageId)
     set(s => {
-      const queue = { ...s.queue }
-      if (previous?.messageId) delete queue[previous.messageId]
+      const queue = { ...s.queue }, queueHeld = { ...s.queueHeld }
+      if (previous?.messageId) { delete queue[previous.messageId]; delete queueHeld[previous.messageId] }
       if (next.messageId) {
         delete queue[next.messageId]
+        delete queueHeld[next.messageId]
         if (!terminal && !output && next.position !== null) queue[next.messageId] = next.position
+        if (!terminal && !output && next.position && next.held) queueHeld[next.messageId] = next.held
       }
       const state = terminal ? 'idle' : output ? 'running' : next.state
       const other = s.others[chatId]
-      return { queue, chats: s.chats.map(c => c.id === chatId ? { ...c, runState: state } : c), ...(other ? { others: { ...s.others, [chatId]: { ...other, runState: state } } } : {}) }
+      return { queue, queueHeld, chats: s.chats.map(c => c.id === chatId ? { ...c, runState: state } : c), ...(other ? { others: { ...s.others, [chatId]: { ...other, runState: state } } } : {}) }
     })
     return true
   }
@@ -601,7 +608,7 @@ export const useChats = create<ChatsState>((set, get) => {
     flushPending(chatId, [started.assistantMessage.id, ...(started.userMessage ? [started.userMessage.id] : [])])
     if (!finishedMessages.has(started.assistantMessage.id)) heard(chatId, started.assistantMessage.id)
     acceptQueue(chatId, { state: started.queuePosition > 0 ? 'queued' : 'running', turnId: started.turnId,
-      messageId: started.assistantMessage.id, position: started.queuePosition, epoch: started.queueEpoch, revision: started.queueRevision }, requestEpoch)
+      messageId: started.assistantMessage.id, position: started.queuePosition, epoch: started.queueEpoch, revision: started.queueRevision, ...(started.queueHeld ? { held: started.queueHeld } : {}) }, requestEpoch)
   }
 
   /** POST the message; on network failure retry with the same clientMessageId until SEND_RETRY_MS has passed. */
@@ -1092,6 +1099,8 @@ export const useChats = create<ChatsState>((set, get) => {
 export const useProviderBusy = (messageId: string | undefined) => useChats((s) => (messageId ? !!s.busy[messageId] : false))
 /** Queue position of a message, or undefined when not queued. */
 export const useQueuePosition = (messageId: string | undefined) => useChats((s) => (messageId ? s.queue[messageId] : undefined))
+/** why that queued answer waits though a slot is free ('memory' / 'cards'), or undefined */
+export const useQueueHeld = (messageId: string | undefined) => useChats((s) => (messageId ? s.queueHeld[messageId] : undefined))
 
 // another tab of mine changed what this device keeps of a chat's sends
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

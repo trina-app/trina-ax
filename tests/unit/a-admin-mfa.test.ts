@@ -5,12 +5,17 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { Database } from 'bun:sqlite'
 import path from 'node:path'
-import { base32Decode, base32Encode, devNoMfa, matchTotp, stepOf, totpAt } from '../../server/src/auth/mfa'
+import { ADMIN_MFA_SETTING, base32Decode, base32Encode, devNoMfa, googleDataConnected, matchTotp, mfaPolicy, mfaRequired, stepOf, totpAt, TRUSTED_DEVICE_MS } from '../../server/src/auth/mfa'
+import { getSetting, setSetting } from '../../server/src/admin/settings'
+import { googleDriveOf } from '../../server/src/integrations/google-drive/oauth'
 import { runCli } from '../../server/src/auth/cli'
 import { resolveLayout } from '../../server/src/system/layout'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { TENANT_COMMANDS, tenantCommandArgv } from '@mycel/shared/cloud-protocol/tenant-commands'
 import { addMember, harness, OWNER_PW, withOwner, type Client, type Harness } from './a-lib'
+import { RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
+import { RemoteTools } from '../../server/src/connectors/remote-mcp/tools'
+import { challenge } from '../../server/src/connectors/remote-mcp/policy'
 
 const codeFor = (secret: string, ms: number) => totpAt(base32Decode(secret), stepOf(ms))
 
@@ -60,7 +65,7 @@ describe('owners and admins need the second factor', () => {
   })
 
   test('enrolment: a sealed secret, a wrong code refused, the right code turns it on with ten recovery codes', async () => {
-    const e = await owner.call('POST', '/api/me/mfa/enrol')
+    const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
     expect(e.secret).toMatch(/^[A-Z2-7]{32}$/)
     expect(e.otpauthUrl).toContain(`secret=${e.secret}`)
     secret = e.secret
@@ -157,7 +162,7 @@ describe('the Chrome side panel of an owner', () => {
       const verifier = crypto.randomBytes(32).toString('base64url')
       // pending: no pairing code
       expect((await owner.try('POST', '/api/chrome/pair', { challenge: challengeOf(verifier) })).status).toBe(403)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const { code } = await owner.call('POST', '/api/chrome/pair', { challenge: challengeOf(verifier) })
       const r = await h.fetch('/api/chrome/redeem', { method: 'POST', headers: { 'content-type': 'application/json', origin: EXT }, body: JSON.stringify({ code, verifier, label: 'Chrome', version: '0.6.0' }) })
@@ -198,7 +203,7 @@ describe('recovery', () => {
     const h = await harness('admin-mfa-broken', {}, { mfa: true })
     try {
       const owner = await withOwner(h)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
       const ae = await admin.client.call('POST', '/api/me/mfa/enrol')
@@ -224,7 +229,7 @@ describe('recovery', () => {
     const h = await harness('admin-mfa-ctl', {}, { mfa: true })
     try {
       const owner = await withOwner(h)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const cfgFile = path.join(h.ctx.config.dataDir, '..', 'server.json')
       fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'dev', dataDir: h.ctx.config.dataDir, teamRoot: h.ctx.config.teamRoot }))
@@ -259,5 +264,444 @@ describe('a demo server asks for none', () => {
       h.ctx.config.demo = true as never
       expect((await owner.call('GET', '/api/me')).session.mfa).toBeUndefined()
     } finally { await h.close() }
+  })
+})
+
+// ---------------- required with Google data (docs/decisions/20261203-admin-mfa-google.md) ----------------
+const isoAt = (h: Harness) => new Date(h.auth.now()).toISOString()
+/** a member's own Google Drive (google-drive/oauth.ts complete); only the row matters to the policy */
+function addDrive(h: Harness, userId: string): string {
+  const id = crypto.randomUUID(), at = isoAt(h)
+  h.ctx.db.query(`INSERT INTO drive_connections(id,user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'connected',?,?,?)`)
+    .run(id, userId, 'direct', '{}', '[]', 'sealed', 1, at, at, at)
+  return id
+}
+/** a Drive an admin shared with the team (google-drive/shares.ts); `secret` null = signed out (no tokens) */
+function addTeamShare(h: Harness, ownerId: string, secret: string | null = 'sealed'): string {
+  const id = crypto.randomUUID(), at = isoAt(h)
+  h.ctx.db.query(`INSERT INTO drive_team_shares(id,name,owner_user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, `share ${id.slice(0, 6)}`, ownerId, 'direct', '{}', '[]', secret, 1, secret ? 'connected' : 'needs_reconnect', at, at, at)
+  return id
+}
+/** a Gmail / Calendar / Docs / Sheets connection (google-apps/service.ts), personal or team */
+function addGoogleApp(h: Harness, o: { owner: string | null; app?: string; secret?: string | null }): string {
+  const id = crypto.randomUUID(), at = isoAt(h), app = o.app ?? 'gmail'
+  h.ctx.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, secret_enc, key_version, status, google_app, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'mcp', ?, ?, 'https://google.invalid/mcp', 'oauth', ?, 1, ?, ?, ?, ?)`)
+    .run(id, o.owner ? 'personal' : 'team', o.owner, o.owner ?? 'olga', app, `${app}-${id.slice(0, 6)}`, o.secret === undefined ? 'sealed' : o.secret, o.secret === null ? 'needs_auth' : 'connected', app, at, at)
+  return id
+}
+const allGoogleGone = (h: Harness) => {
+  h.ctx.db.query('DELETE FROM drive_connections').run()
+  h.ctx.db.query('DELETE FROM drive_team_shares').run()
+  h.ctx.db.query('DELETE FROM integrations WHERE google_app IS NOT NULL').run()
+}
+const ADAM_PW = 'river stone lamp 7'
+
+describe('two-step sign-in is required while the team has Google data', () => {
+  const envBefore = process.env.MYCEL_ADMIN_MFA
+  afterAll(() => { if (envBefore === undefined) delete process.env.MYCEL_ADMIN_MFA; else process.env.MYCEL_ADMIN_MFA = envBefore })
+
+  test('policy per case: none, a member\'s own Drive, a team Drive, a Google app (personal and team), Sign in with Google only, removed, env, demo', async () => {
+    delete process.env.MYCEL_ADMIN_MFA
+    const h = await harness('admin-mfa-google-policy', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      const member = await addMember(h, owner, { username: 'mia' })
+      // no Google: the default (opt-in)
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      expect(googleDataConnected(h.ctx.db)).toBe(false)
+      expect((await owner.call('GET', '/api/me')).session.mfaPolicy).toBe('personal')
+      // a member never sees the policy
+      expect((await member.client.call('GET', '/api/me')).session.mfaPolicy).toBeUndefined()
+      // Sign in with Google is a way in, not Google data
+      h.ctx.db.query("INSERT INTO login_identities (user_id, provider, subject, email, linked_at) VALUES (?, 'google', '1001', 'mia@acme.test', ?)").run(member.id, isoAt(h))
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      // a member's own Drive
+      const drive = addDrive(h, member.id)
+      expect(mfaPolicy(h.ctx)).toBe('google')
+      expect(mfaRequired(h.ctx, 'owner', 'olga')).toBe(true)
+      expect(mfaRequired(h.ctx, 'member', member.id)).toBe(false)
+      h.ctx.db.query('DELETE FROM drive_connections WHERE id = ?').run(drive)
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      // a Drive shared with the team; one signed out (no tokens) is no Google data
+      const signedOut = addTeamShare(h, 'olga', null)
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      const share = addTeamShare(h, 'olga')
+      expect(mfaPolicy(h.ctx)).toBe('google')
+      h.ctx.db.query('DELETE FROM drive_team_shares WHERE id IN (?, ?)').run(share, signedOut)
+      // a member's own Gmail; a team Calendar; a Google app row without tokens does not count
+      addGoogleApp(h, { owner: member.id, app: 'sheets', secret: null })
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      const gmail = addGoogleApp(h, { owner: member.id, app: 'gmail' })
+      expect(mfaPolicy(h.ctx)).toBe('google')
+      h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(gmail)
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      addGoogleApp(h, { owner: null, app: 'calendar' })
+      expect(mfaPolicy(h.ctx)).toBe('google')
+      expect((await owner.call('GET', '/api/me')).session.mfaPolicy).toBe('google')
+      // the server's own requirement is stronger
+      process.env.MYCEL_ADMIN_MFA = 'required'
+      expect(mfaPolicy(h.ctx)).toBe('server')
+      delete process.env.MYCEL_ADMIN_MFA
+      // Google removed: back to the team setting (on here), then to the default
+      setSetting(h.ctx.db, ADMIN_MFA_SETTING, true)
+      expect(mfaPolicy(h.ctx)).toBe('google')
+      allGoogleGone(h)
+      expect(mfaPolicy(h.ctx)).toBe('team')
+      setSetting(h.ctx.db, ADMIN_MFA_SETTING, false)
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      // a demo server asks nobody, Google or not
+      addDrive(h, member.id)
+      h.ctx.config.demo = true as never
+      expect(mfaPolicy(h.ctx)).toBe('off')
+      expect(mfaRequired(h.ctx, 'owner', 'olga')).toBe(false)
+    } finally { await h.close() }
+  })
+
+  test('Admin › Sign-in methods says why; Admin › Members lists who has no authenticator; the setting still saves', async () => {
+    delete process.env.MYCEL_ADMIN_MFA
+    const h = await harness('admin-mfa-google-admin', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      // the owner enrols first (their own choice), so their sign-in stays usable when Google comes
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
+      expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false, google: false })
+      expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toBeUndefined()
+      h.advance(1000)
+      addDrive(h, admin.id)
+      expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false, google: true })
+      expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toEqual([admin.id])
+      // the owner can still set the team's own rule for when Google goes
+      expect(await owner.call('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: true })).toEqual({ on: true, forced: false, google: true })
+    } finally { await h.close() }
+  })
+
+  test('with Google connected every sign-in without a code is held at once, also one made before; remove + re-add lets none through', async () => {
+    delete process.env.MYCEL_ADMIN_MFA
+    const h = await harness('admin-mfa-google-existing', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      const member = await addMember(h, owner, { username: 'mia' })
+      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
+      h.advance(1000)
+      addDrive(h, member.id)
+      // the open sign-in (made before Google) is held at its code step on its next request (no grace period)
+      expect((await owner.call('GET', '/api/me')).session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
+      expect((await owner.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'mfa_required' })
+      // a sign-in with only the password (held), then Google goes, a request is made, Google comes back: still held
+      const attacker = h.client({ ip: '10.0.0.40' })
+      await attacker.login('olga', OWNER_PW)
+      expect((await attacker.try('GET', '/api/admin/users')).status).toBe(403)
+      allGoogleGone(h)
+      expect((await attacker.try('GET', '/api/admin/users')).status).toBe(200)
+      h.advance(60_000)
+      addDrive(h, member.id)
+      expect((await attacker.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'mfa_required' })
+      // the owner enrols in the held sign-in and reaches admin work
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
+      expect((await attacker.try('GET', '/api/admin/users')).status).toBe(403)
+    } finally { await h.close() }
+  })
+})
+
+describe('an MCP connector approved without the second factor', () => {
+  const envBefore = process.env.MYCEL_ADMIN_MFA
+  afterAll(() => { if (envBefore === undefined) delete process.env.MYCEL_ADMIN_MFA; else process.env.MYCEL_ADMIN_MFA = envBefore })
+  test('keeps its group tools without Google; loses them once Google makes the code required; one approved with the code keeps them (oauth.ts adminScopeVerified)', async () => {
+    delete process.env.MYCEL_ADMIN_MFA
+    const h = await harness('admin-mfa-google-mcp', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      const member = await addMember(h, owner, { username: 'mia' })
+      const oauth = new RemoteOAuth(h.ctx.db, { origin: 'https://team.example' }), tools = new RemoteTools(h.ctx, () => oauth)
+      const redirect = 'https://claude.ai/api/mcp/auth_callback', verifier = 'v'.repeat(43)
+      const client = oauth.register({ redirect_uris: [redirect] })
+      const connect = async (c: Client) => {
+        const auth = (await h.auth.resolve(new Request('http://team.localhost', { headers: { cookie: c.cookie! } }), { ip: '10.0.0.7', via: 'test' }))!
+        const id = new URL(oauth.authorize({ client_id: client.client_id, redirect_uri: redirect, resource: oauth.resource(), response_type: 'code', code_challenge_method: 'S256', code_challenge: challenge(verifier), scope: 'mcp:read mcp:admin offline_access' })).searchParams.get('id')!
+        const code = new URL(oauth.decide(id, auth, true, {}).redirectUrl).searchParams.get('code')!
+        return oauth.token({ client_id: client.client_id, code, grant_type: 'authorization_code', code_verifier: verifier, redirect_uri: redirect, resource: oauth.resource() }).access_token
+      }
+      const groupTools = (token: string) => tools.list(oauth.authenticate(token)).map(t => t.name).filter(n => n.startsWith('group'))
+      // no Google, no team rule: the owner's password-only sign-in may approve mcp:admin, and the group tools work
+      const plain = await connect(owner)
+      expect(oauth.authenticate(plain).scopes).toContain('mcp:admin')
+      expect(groupTools(plain).length).toBeGreaterThan(0)
+      expect((await tools.call(plain, 'groups_list', {}) as { isError?: boolean }).isError).toBeFalsy()
+      // Google connected: that grant had no second factor, so the group tools go and mcp:admin is taken off
+      addDrive(h, member.id)
+      expect(groupTools(plain)).toEqual([])
+      const r = await tools.call(plain, 'group_create', { name: 'Sneaky' }) as { isError?: boolean; content: { text: string }[] }
+      expect(r.isError).toBe(true)
+      expect(JSON.parse(oauth.authenticate(plain).scopes)).not.toContain('mcp:admin')
+      // the owner enrols (the code step of their sign-in) and approves again: that grant keeps mcp:admin
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      const verified = await connect(owner)
+      expect(groupTools(verified).length).toBeGreaterThan(0)
+      expect((await tools.call(verified, 'groups_list', {}) as { isError?: boolean }).isError).toBeFalsy()
+    } finally { await h.close() }
+  })
+})
+
+describe('lockout safety: an owner whose team becomes Google-connected reaches the app on every way in', () => {
+  const envBefore = process.env.MYCEL_ADMIN_MFA
+  beforeAll(() => { delete process.env.MYCEL_ADMIN_MFA })
+  afterAll(() => { if (envBefore === undefined) delete process.env.MYCEL_ADMIN_MFA; else process.env.MYCEL_ADMIN_MFA = envBefore })
+
+  /** a pending sign-in: told so, sent to the code step (403 mfa_required, never 401), enrols, then reaches the app */
+  const enrolAndReach = async (h: Harness, c: Client) => {
+    const me = await c.call('GET', '/api/me')
+    expect(me.session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
+    expect(me.session.mfaPolicy).toBe('google')
+    const blocked = await c.try('GET', '/api/chats')
+    expect(blocked.status).toBe(403)
+    expect(blocked.body.error.params).toEqual({ reason: 'mfa_required' })
+    const e = await c.call('POST', '/api/me/mfa/enrol')
+    const codes = await c.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+    expect(codes.recoveryCodes).toHaveLength(10)
+    expect((await c.call('GET', '/api/me')).session.mfa).toMatchObject({ enrolled: true, verified: true })
+    expect((await c.try('GET', '/api/chats')).status).toBe(200)
+    expect((await c.try('GET', '/api/admin/users')).status).toBe(200)
+    return e.secret as string
+  }
+
+  test('password, then a trusted device skips the code; the desktop app\'s one-time code; an invite', async () => {
+    const h = await harness('admin-mfa-google-lockout', {}, { mfa: 'default' })
+    try {
+      const setupSession = await withOwner(h)
+      const member = await addMember(h, setupSession, { username: 'mia' })
+      h.advance(1000)
+      addDrive(h, member.id)
+      // password
+      const pw = h.client({ ip: '10.0.0.41' })
+      await pw.login('olga', OWNER_PW)
+      const secret = await enrolAndReach(h, pw)
+      // the code step again on a new sign-in, this time trusting the device
+      h.advance(30_000)
+      const again = h.client({ ip: '10.0.0.42' })
+      await again.login('olga', OWNER_PW)
+      expect((await again.try('GET', '/api/chats')).status).toBe(403)
+      await again.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()), trustDevice: true })
+      expect(again.device).toMatch(/^mycel-dev-mfa_device=[A-Za-z0-9_-]{43}$/)
+      // a new sign-in on that device needs no code
+      const sameDevice = h.client({ ip: '10.0.0.42' })
+      sameDevice.device = again.device
+      await sameDevice.login('olga', OWNER_PW)
+      expect((await sameDevice.call('GET', '/api/me')).session.mfa).toMatchObject({ enrolled: true, verified: true })
+      expect((await sameDevice.try('GET', '/api/admin/users')).status).toBe(200)
+      // the desktop app's one-time code from that browser: a new sign-in on another device, asked for the code
+      const { code } = await sameDevice.call('POST', '/api/auth/app-signin')
+      const desktop = h.client({ ip: '10.0.0.43' })
+      const r = await desktop.call('POST', '/api/auth/app-signin/redeem', { code })
+      expect(r.me.session.client).toBe('desktop')
+      expect(r.me.session.mfa).toMatchObject({ enrolled: true, verified: false })
+      expect((await desktop.try('GET', '/api/chats')).body.error.params).toEqual({ reason: 'mfa_required' })
+      h.advance(30_000)
+      await desktop.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })
+      expect((await desktop.try('GET', '/api/chats')).status).toBe(200)
+      // an invite to a new admin: the account is made, asked to enrol, enrols, works
+      const inv = await sameDevice.call('POST', '/api/admin/invites', { role: 'admin' })
+      const joiner = h.client({ ip: '10.0.0.44' })
+      const joined = await joiner.call('POST', `/api/invites/${inv.token}/accept`, { username: 'ines', name: 'Ines', password: 'quiet harbor lamp 9' })
+      expect(joined.me.user.role).toBe('admin')
+      await enrolAndReach(h, joiner)
+    } finally { await h.close() }
+  })
+
+  test('Sign in with Google: the owner signs in with Google after the team connects Drive, enrols and reaches the app', async () => {
+    const CLIENT_ID = 'test-client.apps.googleusercontent.com'
+    const CALLBACK = '/api/integrations/google-drive/callback'
+    const GSI = 'mycel-dev-gsi'
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
+    const nonces = new Map<string, string>()
+    const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = new URLSearchParams(String(init?.body ?? ''))
+      const claims = { iss: 'https://accounts.google.com', aud: CLIENT_ID, azp: CLIENT_ID, exp: Math.floor(Date.now() / 1000) + 600, nonce: nonces.get(body.get('code') ?? '') ?? '', sub: '100', email: 'olga@acme.test', email_verified: true }
+      return new Response(JSON.stringify({ access_token: 'at', expires_in: 3600, token_type: 'Bearer', id_token: `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64(claims)}.c2ln` }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const h = await harness('admin-mfa-google-gsi', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+      const started = (res: Response, url: string) => {
+        const u = new URL(url)
+        const state = u.searchParams.get('state')!
+        nonces.set(`code-${state.slice(0, 8)}`, u.searchParams.get('nonce')!)
+        return { state, gsi: res.headers.getSetCookie().find((x) => x.startsWith(`${GSI}=`))!.split(';')[0]! }
+      }
+      const back = (state: string, cookie: string) => h.fetch(`${CALLBACK}?${new URLSearchParams({ state, code: `code-${state.slice(0, 8)}` })}`, { headers: { cookie } })
+      // the owner connects their Google account to sign in with (no Google data yet)
+      const cres = await owner.raw('POST', '/api/me/google/connect', { password: OWNER_PW })
+      const con = started(cres, ((await cres.json()) as { url: string }).url)
+      expect((await back(con.state, `${owner.cookie}; ${con.gsi}`)).headers.get('location')).toBe('/settings/security?google=connected')
+      // a member connects their Drive: the team now has Google data
+      const member = await addMember(h, owner, { username: 'mia' })
+      h.advance(1000)
+      addDrive(h, member.id)
+      // a fresh browser signs in with Google
+      const browser = h.client({ ip: '10.0.0.45' })
+      const sres = await browser.raw('POST', '/api/auth/google/start', {})
+      const s = started(sres, ((await sres.json()) as { url: string }).url)
+      const done = await back(s.state, s.gsi)
+      expect(done.status).toBe(302)
+      const sid = done.headers.getSetCookie().find((x) => x.startsWith('mycel-dev-sid=') && !x.startsWith('mycel-dev-sid=;'))!.split(';')[0]!
+      browser.cookie = sid
+      await enrolAndReach(h, browser)
+    } finally { await h.close() }
+  })
+})
+
+describe('trusted devices', () => {
+  let h: Harness
+  let owner: Client
+  let secret = ''
+  let recovery: string[] = []
+  const now = () => h.auth.now()
+  const devicesOf = (userId: string) => (h.ctx.db.query('SELECT COUNT(*) AS n FROM mfa_trusted_devices WHERE user_id = ?').get(userId) as { n: number }).n
+  /** a fresh sign-in of `username` carrying `device`, and whether it is verified */
+  const signInWith = async (username: string, password: string, device: string | null, ip = '10.0.0.50') => {
+    const c = h.client({ ip })
+    c.device = device
+    await c.login(username, password)
+    return { c, verified: !!(await c.call('GET', '/api/me')).session.mfa?.verified }
+  }
+  /** a code step that trusts the device: its cookie */
+  const trustNew = async (username: string, password: string, s: string, ip = '10.0.0.51') => {
+    h.advance(30_000)
+    const c = h.client({ ip })
+    await c.login(username, password)
+    await c.call('POST', '/api/me/mfa/verify', { code: codeFor(s, now()), trustDevice: true })
+    expect(c.device).toBeTruthy()
+    return c.device!
+  }
+  beforeAll(async () => {
+    h = await harness('admin-mfa-trusted', {}, { mfa: true })
+    owner = await withOwner(h)
+    const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+    secret = e.secret
+    recovery = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(secret, now()) })).recoveryCodes
+  })
+  afterAll(() => h.close())
+
+  test('made only with an authenticator code; the cookie\'s flags; only the hash stored; audited', async () => {
+    // a recovery code verifies the sign-in but never trusts the device
+    const r = h.client({ ip: '10.0.0.52' })
+    await r.login('olga', OWNER_PW)
+    const res = await r.raw('POST', '/api/me/mfa/verify', { code: recovery[0], trustDevice: true }, {})
+    expect(res.status).toBe(200)
+    expect(res.headers.getSetCookie().some((x) => x.includes('mfa_device='))).toBe(false)
+    expect(devicesOf('olga')).toBe(0)
+    // no tick, no device
+    h.advance(30_000)
+    const plain = h.client({ ip: '10.0.0.53' })
+    await plain.login('olga', OWNER_PW)
+    await plain.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, now()) })
+    expect(plain.device).toBeNull()
+    // https: __Host-mfa_device, HttpOnly, Secure, SameSite=Lax, Path=/, 30 days
+    h.advance(30_000)
+    const tls = h.client({ ip: '10.0.0.54', base: 'https://team.localhost' })
+    await tls.login('olga', OWNER_PW)
+    const vres = await tls.raw('POST', '/api/me/mfa/verify', { code: codeFor(secret, now()), trustDevice: true })
+    expect(vres.status).toBe(200)
+    const set = vres.headers.getSetCookie().find((x) => x.startsWith('__Host-mfa_device='))!
+    expect(set).toMatch(/^__Host-mfa_device=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure$/)
+    const token = set.split(';')[0]!.split('=')[1]!
+    const row = h.ctx.db.query('SELECT token_hash, created_at, expires_at FROM mfa_trusted_devices WHERE user_id = ?').get('olga') as { token_hash: string; created_at: string; expires_at: string }
+    expect(row.token_hash).toBe(crypto.createHash('sha256').update(token).digest('hex'))
+    expect(Date.parse(row.expires_at) - Date.parse(row.created_at)).toBe(TRUSTED_DEVICE_MS)
+    // a new https sign-in with it: verified at once, audited
+    const tls2 = h.client({ ip: '10.0.0.54', base: 'https://team.localhost' })
+    tls2.device = `__Host-mfa_device=${token}`
+    await tls2.login('olga', OWNER_PW)
+    expect((await tls2.call('GET', '/api/me')).session.mfa.verified).toBe(true)
+    const actions = (h.ctx.db.query("SELECT action FROM audit_log WHERE action LIKE 'auth.mfa_trusted%' ORDER BY id").all() as { action: string }[]).map((x) => x.action)
+    expect(actions).toEqual(['auth.mfa_trusted_device_added', 'auth.mfa_trusted_device_used'])
+    // the plain-http name is not read on https (and the other way round)
+    const mixed = h.client({ ip: '10.0.0.54' })
+    mixed.device = `__Host-mfa_device=${token}`
+    await mixed.login('olga', OWNER_PW)
+    expect((await mixed.call('GET', '/api/me')).session.mfa.verified).toBe(false)
+    // Settings › Security lists it; this device is marked
+    const list = await tls2.call('GET', '/api/me/mfa/trusted-devices')
+    expect(list.items).toHaveLength(1)
+    expect(list.items[0]).toMatchObject({ client: 'web', current: true })
+  })
+
+  test('another person\'s token is ignored', async () => {
+    const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
+    const ae = await admin.client.call('POST', '/api/me/mfa/enrol')
+    await admin.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae.secret, now()) })
+    const olgaDevice = await trustNew('olga', OWNER_PW, secret)
+    expect((await signInWith('adam', ADAM_PW, olgaDevice)).verified).toBe(false)
+    expect((await signInWith('olga', OWNER_PW, olgaDevice)).verified).toBe(true)
+  })
+
+  test('30 days from the code, absolute: using it does not extend it', async () => {
+    const dev = await trustNew('olga', OWNER_PW, secret, '10.0.0.56')
+    h.advance(20 * 24 * 3600_000)
+    expect((await signInWith('olga', OWNER_PW, dev, '10.0.0.56')).verified).toBe(true)
+    h.advance(10 * 24 * 3600_000 + 60_000)
+    expect((await signInWith('olga', OWNER_PW, dev, '10.0.0.56')).verified).toBe(false)
+  })
+
+  test('each revoke event ends all of the person\'s trusted devices', async () => {
+    // Forget trusted devices (Settings › Security): all of them; this device's cookie is cleared
+    let dev = await trustNew('olga', OWNER_PW, secret)
+    await trustNew('olga', OWNER_PW, secret, '10.0.0.57')
+    expect(devicesOf('olga')).toBe(2)
+    const s = await signInWith('olga', OWNER_PW, dev)
+    const f = await s.c.raw('DELETE', '/api/me/mfa/trusted-devices')
+    expect(await f.json()).toEqual({ forgotten: 2 })
+    expect(f.headers.getSetCookie().some((x) => /^mycel-dev-mfa_device=; Path=\/; HttpOnly; SameSite=Lax; Max-Age=0/.test(x))).toBe(true)
+    expect(devicesOf('olga')).toBe(0)
+    expect((await signInWith('olga', OWNER_PW, dev)).verified).toBe(false)
+
+    // the admin's password change
+    const adamSecret = (h.ctx.db.query('SELECT 1 FROM user_mfa WHERE user_id = ?').get('adam') ? null : null)
+    void adamSecret
+    const adam = (h.ctx.db.query("SELECT id FROM users WHERE username = 'adam'").get() as { id: string }).id
+    h.ctx.db.query('DELETE FROM user_mfa WHERE user_id = ?').run(adam)
+    const a = h.client({ ip: '10.0.0.58' })
+    await a.login('adam', ADAM_PW)
+    const ae = await a.call('POST', '/api/me/mfa/enrol')
+    await a.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae.secret, now()), trustDevice: true })
+    expect(devicesOf(adam)).toBe(1)
+    await a.call('POST', '/api/auth/password', { currentPassword: ADAM_PW, newPassword: 'new river stone 8' })
+    expect(devicesOf(adam)).toBe(0)
+
+    // the owner's reset of the admin's authenticator
+    dev = await trustNew('adam', 'new river stone 8', ae.secret)
+    expect(devicesOf(adam)).toBe(1)
+    const verifiedOwner = await signInWith('olga', OWNER_PW, await trustNew('olga', OWNER_PW, secret))
+    await verifiedOwner.c.call('POST', `/api/admin/users/${adam}/mfa-reset`, { password: OWNER_PW })
+    expect(devicesOf(adam)).toBe(0)
+
+    // a role change to member
+    const a2 = h.client({ ip: '10.0.0.59' })
+    await a2.login('adam', 'new river stone 8')
+    const ae2 = await a2.call('POST', '/api/me/mfa/enrol')
+    await a2.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae2.secret, now()), trustDevice: true })
+    expect(devicesOf(adam)).toBe(1)
+    await verifiedOwner.c.call('PATCH', `/api/admin/users/${adam}`, { role: 'member' })
+    expect(devicesOf(adam)).toBe(0)
+
+    // disabled (made admin again first, trusted again)
+    await verifiedOwner.c.call('PATCH', `/api/admin/users/${adam}`, { role: 'admin' })
+    await trustNew('adam', 'new river stone 8', ae2.secret, '10.0.0.60')
+    expect(devicesOf(adam)).toBe(1)
+    await verifiedOwner.c.call('PATCH', `/api/admin/users/${adam}`, { status: 'disabled' })
+    expect(devicesOf(adam)).toBe(0)
+
+    // the server CLI's reset of the owner's own authenticator
+    await trustNew('olga', OWNER_PW, secret, '10.0.0.61')
+    expect(devicesOf('olga')).toBeGreaterThan(0)
+    await runCli(['mfa-reset', '--username', 'olga'], { config: h.ctx.config })
+    expect(devicesOf('olga')).toBe(0)
   })
 })

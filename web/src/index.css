@@ -213,7 +213,10 @@ html[data-page-zoom='off'] { touch-action: pan-x pan-y; }
 #root { height: var(--app-h, 100dvh); }
 body { background: var(--c-canvas); color: var(--c-ink); -webkit-font-smoothing: antialiased; }
 /* Korean wraps between words, not in the middle of one ("정|한"); a very long unbroken run still wraps instead of
-   overflowing. Elements that set their own word-break (break-all, overflow-wrap:anywhere) keep it. */
+   overflowing. Elements that set their own word-break (break-all, overflow-wrap:anywhere) keep it. On another screen
+   language, people's Korean words (messages, answers, Activity lines) get the same rule where they are drawn
+   (lib/koreanWords.ts koreanKeep: QA audit 12-02 #67, "부탁드|려요" on an English screen); text with Chinese or
+   Japanese in it keeps breaking between characters. */
 :lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }
 /* Chinese takes the Simplified Chinese system face first: Apple SD Gothic Neo and Noto Sans KR draw Han characters in
    their Korean shapes and lack many simplified ones (PingFang SC on Apple devices, Microsoft YaHei on Windows) */
@@ -404,6 +407,10 @@ li:has(+ li.tree-row) { border-bottom-color: transparent; }
 .edge-fade[data-fade-end] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); }
 .edge-fade[data-fade-start] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade)); mask-image: linear-gradient(to right, transparent, #000 var(--fade)); }
 .edge-fade[data-fade-start][data-fade-end] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
+/* A row of chips that runs to the screen's edge (components/SuggestionRow.tsx): the end fades faster, so the chip the
+   edge cuts reads as "more this way", not as a clipped chip (re-QA 12-03 #57: "Sheets 만…" still read as cut off). */
+.edge-fade-steep[data-fade-end] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), rgb(0 0 0 / .2) calc(100% - var(--fade) / 2), transparent calc(100% - .5rem)); mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), rgb(0 0 0 / .2) calc(100% - var(--fade) / 2), transparent calc(100% - .5rem)); }
+.edge-fade-steep[data-fade-start][data-fade-end] { -webkit-mask-image: linear-gradient(to right, transparent .5rem, rgb(0 0 0 / .2) calc(var(--fade) / 2), #000 var(--fade), #000 calc(100% - var(--fade)), rgb(0 0 0 / .2) calc(100% - var(--fade) / 2), transparent calc(100% - .5rem)); mask-image: linear-gradient(to right, transparent .5rem, rgb(0 0 0 / .2) calc(var(--fade) / 2), #000 var(--fade), #000 calc(100% - var(--fade)), rgb(0 0 0 / .2) calc(100% - var(--fade) / 2), transparent calc(100% - .5rem)); }
 
 .sr-only-focusable:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 

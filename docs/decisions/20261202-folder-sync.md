@@ -48,9 +48,46 @@
     rolls back the others (main stays; the files already written are team changes that the next sync records).
   - **One writer per repo:** the project's queue of the dev environment (`devenv/track.ts inProjectQueue`), so a box
     command and a sync never interleave.
-  - **A base that is not `main`** (the team changed something since the computer's last sync, or an unknown point):
-    nothing is written. The answer is `needsCombine` with `main` and the sent paths the team changed too. The computer
-    receives first and sends again on the new point. Merging comes in PR 1b.
+  - **A base that is not `main`** (PR 1b, `server/src/sync/merge.ts`, `pending.ts`, `place.ts`): the computer's
+    commit is made on its base (its files exactly), then merged into `main` with `git merge-tree --write-tree -z`
+    through the one git runner, with a 10 s limit (git is its own process: that is the worker).
+    - Before the merge: a file both sides changed that is over 512 KB or 20,000 lines, not UTF-8 text, or a picture,
+      video or audio file is kept both (the team file stays, the computer's version is a conflict copy).
+    - More than 1,000 added and deleted paths: rename detection off (`-c merge.renames=false`). git 2.38-2.49 do not
+      read it in merge-tree; there `merge.renameLimit=1000` still stops the costly inexact rename detection.
+    - The result is read by each conflict's type. `modify/delete`: the edit wins, except over a delete that a folder
+      restore made (the restore is authoritative for deletes): then the edit is a conflict copy. The merge takes a
+      `deletedByRestore` check for this; the restore PR (PR 3) passes it. `binary`: keep both. Every other
+      conflict (file/folder, rename/rename, rename/delete, folder renames) and every path that is in neither side
+      (git makes up names such as `d~<commit>`) becomes keep-both before `validTree`: the team's shape stays, and the
+      computer's entry stays at its own path when that path is free, else it is a conflict copy (the part of the path
+      that clashes gets the conflict-copy name). The merged tree then passes `validTree`.
+    - Timeout: a merge by path with no content merge (one side changed it: that side; both: keep both; edit against
+      delete: the edit wins).
+    - Clean: the merged files are written as conditional writes as above, and `main` gets a merge commit (parents:
+      `main` and the computer's commit). A delete and a new file with the same sha256 are one Files move (also on the
+      fast path).
+    - Text conflicts: the clean files are written now and the team file stays; `main` gets a commit with one parent.
+      The computer's commit is kept at `refs/pending/<id>`, the merged tree with conflict markers at
+      `refs/pending-markers/<id>`, and a `sync_pending` row lists each path with three blobs. That chat's turn reads
+      the markers at `chat:sync/<id>/<path>` (read only, fenced and marked as data, never for a sub-agent or another
+      chat, and only while the person can read the folder) and writes the combined file into the team file with its
+      usual edit tool. The next sync (any call) sees every path of the row combined (the team blob changed and holds
+      no conflict marker, or the file is gone) and records the team-side commit as the merge (parents: `main` and the
+      pending ref), then deletes the refs. Each send with text conflicts gets its own row.
+    - 24 h with no combine (checked at each call under the lock and by an hourly timer): the team file stays, the
+      computer's version becomes a conflict copy written as the sender, the refs are deleted, and the answer of that
+      turn (or the chat's newest answer) gets one step line: "Raka's changes to index.html are kept as index (Conflict
+      copy - Raka 2026-12-02 14.05).html." In a shared chat the file names reach only people who may see them.
+      `closePendingAsCopy` is the one way to close a row this way (the folder's restore uses it too).
+    - The answer's `own` is the computer's own commit. After a merge `head` holds bytes the computer did not send, so
+      the computer receives changes since `own` before it uses `head` as its base: every byte from someone else (a
+      teammate, the merge, the AI's combine) arrives as a received change, whoever the commit author is (decision 12).
+    - A file the repo does not keep (media over 1 MB, a frames folder's pictures) sent in the zip on an older base
+      has no base in the repo: it is kept both when the team has that file. The app sends such files as media
+      uploads with `baseSha256` (written only when the team file still has that hash).
+    - An unknown base (not in the repo; the id map comes in PR 1c) and a null base on a folder with files: nothing is
+      written; the answer is `needsCombine` with `main` and the sent paths the team changed too.
   - **Media by content, not by name.** A picture, video or audio file only when its first bytes say so and the
     extension agrees; SVG, HTML, XML and unknown content are code. Media over 1 MB and any file over 5 MB never go into
     the repo; they are sent as chunked uploads (one held upload per file, placed by the send) and listed, not sent, to
@@ -71,9 +108,6 @@
   changed which files together. System git, not isomorphic-git, because merges, upkeep, purge and backup need
   `merge-tree`, `gc`, `fsck`, `commit-tree` and `bundle`.
 - **Later PRs of the plan (not in this one):**
-  - PR 1b: the merge (`git merge-tree --write-tree` in a worker with time and size caps), invented names and
-    file/folder conflicts as keep-both, `refs/pending/<id>` with `sync_pending`, the `chat:sync/` place, the 24 h
-    fallback.
   - PR 1c: purge by `(path, hash)` with `sync_idmap`, `purge_due` hidden at once, the crash-safe swap, backup by `git
     bundle` under the lock, nightly repack. Until then the backup copies `.system/git` with its normal file walk.
   - PR 2 (desktop): the sync moments, the asks, the received-code flag (Rule A narrowed for any received code), hold
@@ -126,5 +160,8 @@
 - **Tests:** `tests/unit/b-sync-git.test.ts` (the runner's environment, hooks, network, attributes on git below 2.43,
   git missing, time limit; validTree; media; zip caps), `tests/unit/b-sync-routes.test.ts` (link refusals, limited
   subfolders, one send = one commit, team-side commits, versions, keep both, needsCombine, refusals, deletes, media
-  over 20 MB, head cache, one queue with the dev environment, storage line, journal recovery, keyed by id, rate limits).
+  over 20 MB, head cache, one queue with the dev environment, storage line, journal recovery, keyed by id, rate limits),
+  `tests/unit/b-sync-merge.test.ts` (clean merge, text conflict and its combine, over size, binary, timeout,
+  file/folder, rename/rename, edit against delete, moves, the 24 h fallback, rename detection over 1,000 paths) and
+  `tests/unit/b-sync-place.test.ts` (`chat:sync/`: the chat's own turn only, fenced as data, read only, no sub-agent).
 - **Version impact:** minor: new API and a server capability. Old apps never call the new routes.

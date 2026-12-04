@@ -2,17 +2,19 @@
 // (desktop/native/term), tabs grouped by AI chat. Only the dock's own page reaches this (main.ts fromTerm); nothing
 // here is sent to the team server.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
-import { homedir, userInfo } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermSyncView, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
+import { aiSealScript, aiShellKind, aiShellStart, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH, TerminalFileReceived, type BrowserResult, type TerminalOutcome } from '@mycel/shared/api/browser'
-import { asTerminalData, checkCommand, lastLines } from '../common/terminal-guard'
-import { decide, folderName, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
+import { asTerminalData, checkCommand } from '../common/terminal-guard'
+import { TermScreen } from './term-screen'
+import { decide, folderName, gitSeal, gitSealedBase, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
 import { FolderSync, type SyncAnswer, type SyncAsk, type SyncHttp, type SyncReport } from './sync/engine'
 import { readOneLink } from './sync/read'
 import { runningShells } from './sync/running'
@@ -34,7 +36,10 @@ interface Tab {
   proc: ChildProcessWithoutNullStreams | null
   pid: number | null
   decoder: StringDecoder
+  /** the raw output, for a dock that (re)loads */
   tail: TailText
+  /** the screen as the person sees it: what the AI reads (main/term-screen.ts) */
+  screen: TermScreen
   cols: number
   rows: number
   /** when the tab last printed (the AI's run waits for the prompt and for the output to settle) */
@@ -492,15 +497,23 @@ export class TerminalHost {
     if (!this.available || !this.o.helper) return null
     const id = `t${++this.seq}`
     const cwd = at ?? (key === this.key ? this.folder().path : homedir())
-    const argv = this.shellArgv()
-    const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows, cwd }
+    let argv = this.shellArgv(by)
+    let startIn = cwd
+    const base = shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version })
+    let env = by === 'ai' ? aiTabEnv(base, { noClick: o.noClick === true }) : base
+    // the AI's tab: the person's startup files, never their prompt or its hooks (common/terminal-ai-shell.ts)
+    if (by === 'ai' && !this.o.testShell && process.platform !== 'win32') {
+      const started = this.aiShell(argv[0] ?? '', env, cwd, id, o.noClick === true)
+      if (started) { argv = started.argv; env = started.env; startIn = started.cwd }
+    }
+    const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), screen: new TermScreen(cols, rows), cols, rows, cwd }
     this.tabs.set(id, tab)
     // a tab the AI opens is not put in front of the person's own tab
     if (by === 'person' || !this.active.has(key)) this.active.set(key, id)
     try {
-      const proc = spawn(this.o.helper, ['-cols', String(cols), '-rows', String(rows), '-cwd', cwd, '--', ...argv], {
-        cwd,
-        env: by === 'ai' ? aiTabEnv(shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }), { noClick: o.noClick === true }) : shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }),
+      const proc = spawn(this.o.helper, ['-cols', String(cols), '-rows', String(rows), '-cwd', startIn, '--', ...argv], {
+        cwd: startIn,
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         // macOS and Linux: the helper in a session of its own, so a signal to the app's process group (a launcher or a
@@ -534,9 +547,38 @@ export class TerminalHost {
     return id
   }
 
-  /** the shell a new tab starts (the rules match only the POSIX family) */
-  shellArgv(): string[] {
-    return this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell())
+  /** the shell a new tab starts (the rules read the POSIX family and Windows PowerShell); the AI's tabs on Windows
+   * start it with -NoProfile */
+  private aiShellDir: string | null = null
+
+  /** zsh or bash for an AI tab with a plain prompt and the tab's seal script (null: this shell cannot be) */
+  private aiShell(argv0: string, env: Record<string, string>, folder: string, id: string, noClick: boolean): { argv: string[]; env: Record<string, string>; cwd: string } | null {
+    const kind = aiShellKind(argv0)
+    if (!kind) return null
+    try {
+      if (!this.aiShellDir) {
+        const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mycel-ai-shell-')))
+        writeAiShellFiles(dir)
+        this.aiShellDir = dir
+      }
+      const git = noClick ? Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith('GIT_'))) : null
+      const seal = join(this.aiShellDir, `seal-${process.pid}-${id}-${randomBytes(4).toString('hex')}.sh`)
+      writeFileSync(seal, aiSealScript(kind, folder, git), { mode: 0o600, flag: 'wx' })
+      return aiShellStart(argv0, env, this.aiShellDir, seal)
+    } catch {
+      return null
+    }
+  }
+
+  /** Can an AI tab of this shell run a line with no click (a plain prompt, no hook of the person's startup files)? */
+  aiShellSealed(): boolean {
+    if (this.o.testShell) return true
+    if (process.platform === 'win32') return true
+    return aiShellKind(this.shellArgv('ai')[0] ?? '') !== null
+  }
+
+  shellArgv(by: TermOwner = 'person'): string[] {
+    return this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell(), { ai: by === 'ai' })
   }
 
   private frame(tab: Tab, type: string, data: Uint8Array) {
@@ -553,6 +595,7 @@ export class TerminalHost {
   private output(tab: Tab, s: string) {
     if (!s) return
     tab.tail.push(s)
+    tab.screen.write(s)
     tab.outputAt = Date.now()
     this.o.send('term:data', { id: tab.id, data: s })
     this.idleSoon(tab)
@@ -578,6 +621,7 @@ export class TerminalHost {
     const tab = this.tabs.get(id)
     if (!tab?.proc || (tab.cols === cols && tab.rows === rows)) return
     tab.cols = cols
+    tab.screen.resize(cols, rows)
     tab.rows = rows
     tab.proc.stdin.write(resizeFrame(cols, rows))
   }
@@ -600,6 +644,7 @@ export class TerminalHost {
   }
 
   private end(tab: Tab) {
+    tab.screen.dispose()
     const p = tab.proc
     if (!p) return
     try {
@@ -706,7 +751,7 @@ export class TerminalHost {
     if (c.tool === 'terminal_read') {
       const tab = c.input.tab ? tabs.find((t) => t.id === c.input.tab) : (tabs.find((t) => t.id === this.active.get(key)) ?? tabs.at(-1))
       if (!tab) return c.input.tab ? result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error') : result(list(), true, 'read')
-      return result(`${list()}\n${asTerminalData(view(tab), lastLines(tab.tail.text(), c.input.lines ?? 200))}`, true, 'read', { tab: tab.id, tabBy: tab.by })
+      return result(`${list()}\n${asTerminalData(view(tab), await tab.screen.lines(c.input.lines ?? 200))}`, true, 'read', { tab: tab.id, tabBy: tab.by })
     }
     if (c.tool === 'terminal_stop') {
       const tab = tabs.find((t) => t.id === c.input.tab)
@@ -719,7 +764,7 @@ export class TerminalHost {
       }
       tab.proc?.stdin.write(encodeFrame('d', Buffer.from('\u0003')))
       await settle(tab, 600, 2000)
-      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 20))}`, true, 'interrupted', { tab: tab.id, tabBy: tab.by })
+      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), await tab.screen.lines(20))}`, true, 'interrupted', { tab: tab.id, tabBy: tab.by })
     }
     if (c.tool === 'terminal_files') {
       // copies between the team and the chat's folder: asked every time on the pane's bar, never covered by a rule
@@ -801,7 +846,7 @@ export class TerminalHost {
     // the folder, resolved once: what the rules are matched against, what the bar shows and where the tab starts
     const folder = realFolder(key === this.key ? this.folder().path : homedir())
     const home = realFolder(homedir())
-    const shell = shellKind(this.shellArgv()[0] ?? '')
+    const shell = shellKind(this.shellArgv('ai')[0] ?? '')
     // the folder sync, before the Run question and the rule match: send, then receive (the app's own action, never a
     // run: no rule, no Always). Text conflicts: nothing is typed; the AI combines first.
     const linked = key === this.key && call.user !== undefined ? this.syncFor(team, me, http) : null
@@ -821,9 +866,14 @@ export class TerminalHost {
     // nothing runs without a click, no rule and no read-only set, and no Always is offered (security review of #918)
     const unchecked = call.user === undefined
     const rules = call.alwaysOff || unchecked ? [] : this.rules(team, me)
-    const decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
+    let decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
+    // a shell whose prompt cannot be kept plain (not zsh or bash): its prompt could run the folder's git, so nothing
+    // runs there with no click (third review of #1035)
+    if (decision.kind === 'allow' && !decision.rules.length && !this.aiShellSealed()) decision = { kind: 'ask', offer: [], why: 'platform' }
     let rule: string | undefined
     let added: TermRule[] | undefined
+    /** the person's click on the bar: Run, or Always allow (with the rules it kept) */
+    let approved: { always: string[] } | undefined
     if (decision.kind === 'allow' && !pulled) {
       rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
     } else {
@@ -839,6 +889,7 @@ export class TerminalHost {
       if (ask.always) added = this.addRules(team, me, offer, folder)
       // a run the person answered by a click: the received code was seen (the flag stays while code is held)
       sync?.answered()
+      approved = { always: ask.always ? offer : [] }
     }
     // a run the read-only set let through with no click: the repository's hooks and signature programs stay off (a
     // clicked or Always-allowed run keeps the person's hooks, as in Claude Code; re-audit 2026-12-03 P2-2)
@@ -860,17 +911,35 @@ export class TerminalHost {
     tab.proc?.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
     // "started" only when the shell read the line (it shows it back); else say what is known (client review D2)
-    const all = tab.tail.text()
-    const seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
+    let all = tab.tail.text()
+    // the bytes since the line was typed, or the screen as it looks now (a line editor may redraw the line in pieces;
+    // the tab is new, so its screen holds only this run)
+    const echoed = async () => echoedLine(all.length >= mark ? all.slice(mark) : all, command) || echoedLine(await tab.screen.lines(tab.rows), command)
+    let seen = await echoed()
+    // a shell that starts slowly (Windows PowerShell's first start after the app opens takes 10 s and more): the line
+    // waits in the terminal until the shell reads it, so wait for it to show, then for its first output
+    if (!seen) {
+      const until = Date.now() + ECHO_WAIT_MS
+      while (!seen && tab.exited === null && tab.proc && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 250))
+        all = tab.tail.text()
+        seen = await echoed()
+      }
+      if (seen) await settle(tab, 800, 5000)
+    }
     const where = `new tab ${tab.id} (in ${shortFolder(folder, homedir())})`
-    const by = rule ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`) : ''
+    // how it came to run, said plainly (a clicked run read as "no question" to the AI: Windows run of 2026-12-03)
+    const by = rule
+      ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`)
+      : approved?.always.length ? ` The user approved it and allowed it for good (${approved.always.join(' | ')}).`
+      : approved ? ' The user approved it (this time only).' : ''
     const lead = seen
       ? `Started in ${where}.${by} It keeps running: read it later with terminal_read, stop it with terminal_stop.`
       : `Typed into ${where}, but the shell did not show the line back, so it may not have run.${by} Check with terminal_read before telling the user it ran.`
     // the run returned: send what it changed, and again when the tab is back at its prompt (a render that ran for minutes)
     if (sync) this.sendAfterRun(tab, sync, call.chatId, call.turnId)
     const syncLine = !synced ? '' : synced.outcome === 'offline' ? '\nNot synced: the team server could not be reached; changes are sent at the next run.' : synced.outcome === 'synced' ? `\nThe chat's folder is in step with the team (got ${synced.received} changes, sent ${synced.sent}).${synced.held ? ` ${synced.held} team changes wait until the process in the folder stops.` : ''}` : ''
-    return result(`${lead}${syncLine}\n${asTerminalData(view(tab), lastLines(all, 60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added, sync: synced })
+    return result(`${lead}${syncLine}\n${asTerminalData(view(tab), await tab.screen.lines(60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added, sync: synced })
   }
 
   /** The app quits: every tab ends. The helpers finish ending their processes after the app is gone. */
@@ -991,21 +1060,30 @@ function cleanRules(v: unknown): Record<string, TermRule[]> {
   if (!v || typeof v !== 'object') return out
   for (const [k, list] of Object.entries(v as Record<string, unknown>)) {
     if (!Array.isArray(list)) continue
-    out[k] = list.filter((r): r is TermRule => !!r && typeof r === 'object' && typeof r.id === 'string' && validPattern(r.pattern) && typeof r.folder === 'string' && r.folder.startsWith('/') && typeof r.at === 'string').slice(-RULES_MAX)
+    out[k] = list.filter((r): r is TermRule => !!r && typeof r === 'object' && typeof r.id === 'string' && validPattern(r.pattern) && typeof r.folder === 'string' && (r.folder.startsWith('/') || /^[A-Za-z]:\\/.test(r.folder)) && typeof r.at === 'string').slice(-RULES_MAX)
   }
   return out
 }
 
 /** The environment of the AI's own tabs, on top of the shell's: git reads never run a program the repository names
- * (its fsmonitor, its pager, an external diff) and nothing waits in a pager. A run that needed no click (the read-only
- * set) also runs no hook (`git status` runs post-index-change) and checks no signature (gpg.program). Command-line-level
+ * (its fsmonitor, its pager) and nothing waits in a pager. A run that needed no click (the read-only
+ * set) is sealed further (gitSeal): no hook (`git status` runs post-index-change), no signature check (gpg.program), no
+ * walk into a submodule, no fetch and no credential helper, and none of the person's GIT_* variables or global and
+ * system config (only the repository's own config, which the check allowlisted). Command-line-level
  * git config (GIT_CONFIG_COUNT) wins over the repository's own. */
 export function aiTabEnv(env: Record<string, string>, o: { noClick?: boolean; platform?: NodeJS.Platform } = {}): Record<string, string> {
-  const out: Record<string, string> = { ...env, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
-  const at = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10)
+  const platform = o.platform ?? process.platform
+  // a no-click run: none of the person's GIT_* variables, no system or global config, an absolute PATH (gitSealedBase)
+  const base = o.noClick ? gitSealedBase(env, platform) : env
+  const out: Record<string, string> = { ...base, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
+  const at = Number.parseInt(base.GIT_CONFIG_COUNT ?? '0', 10)
   let n = Number.isFinite(at) && at > 0 ? at : 0
-  const set: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', '']]
-  if (o.noClick) set.push(['core.hooksPath', (o.platform ?? process.platform) === 'win32' ? 'NUL' : '/dev/null'], ['log.showSignature', 'false'])
+  // (no `diff.external=` here: an empty one breaks every git diff, "cannot run"; with no click an external diff can come
+  // from nowhere now, the check allowlists the repository's config and no global config applies; after a click the
+  // person's own diff tool is theirs; third review of #1035)
+  const set: (readonly [string, string])[] = [['core.fsmonitor', 'false'], ['core.pager', 'cat']]
+  // (re-audit 12-03b P2-A: and no walk into a submodule, no transport; terminal-rules.ts gitSeal)
+  if (o.noClick) set.push(...gitSeal(platform))
   for (const [key, value] of set) {
     out[`GIT_CONFIG_KEY_${n}`] = key
     out[`GIT_CONFIG_VALUE_${n}`] = value
@@ -1014,6 +1092,9 @@ export function aiTabEnv(env: Record<string, string>, o: { noClick?: boolean; pl
   out.GIT_CONFIG_COUNT = String(n)
   return out
 }
+
+/** how much longer a run waits for a slow shell to show the typed line (the server waits 4 minutes for the call) */
+export const ECHO_WAIT_MS = 20_000
 
 /** how long a run waits for the person's answer (the server waits 4 minutes for the call) */
 const ASK_WAIT_MS = 3 * 60_000

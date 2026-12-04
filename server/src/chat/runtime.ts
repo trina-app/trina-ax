@@ -9,7 +9,7 @@ import { teamDefault } from '../admin/engine-choice'
 import type { Database } from 'bun:sqlite'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ANSWER_STEP_LIMIT_MAX, ANSWER_STEP_LIMIT_MIN, DEFAULT_ANSWER_STEP_LIMIT, DEFAULT_LOCALE, type Attachment, type ChatRunState, type ChatQueueSnapshot, type Effort, type EngineId, type FileChange, type Locale, type TurnStarted } from '@mycel/shared/api'
+import { ANSWER_STEP_LIMIT_MAX, ANSWER_STEP_LIMIT_MIN, DEFAULT_ANSWER_STEP_LIMIT, DEFAULT_LOCALE, type Attachment, type ChatRunState, type ChatQueueSnapshot, type QueueHeld, type Effort, type EngineId, type FileChange, type Locale, type TurnStarted } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import type { Running } from '../server'
 import { atLeast, type Principal } from '../policy/access'
@@ -53,7 +53,7 @@ import { publishDoneToOthers } from './live-answer'
 import { newAnswerRecord } from './shared-answers'
 import { OutsideText } from './auto-memory'
 import { SharedWaiting } from './shared-waiting'
-import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
+import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, questionsSeen, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
 
 export const DEFAULT_CONCURRENCY = 3
 export const DEFAULT_ASK_USER_TIMEOUT_MS = 10 * 60_000
@@ -348,6 +348,11 @@ export class ChatRuntime {
   private queued: (TurnSpec & QueueTiming)[] = []
   private running = new Map<string, TurnExec>()
   private positions = new Map<string, number>()
+  /** why queued answers wait though a slot is free, as last told with their positions (QA 12-04 NEW-A-4: "Waiting 1/2"
+   * with no reason while another chat waited for a card): 'memory' = the machine is short of memory (answers waiting
+   * for a person keep their engines up, idle), 'cards' = LIVE_ENGINES_PER_SLOT × the limit engines are up, most of them
+   * waiting for a person; null = every slot is working on an answer (the normal line) */
+  private heldReason: QueueHeld | null = null
   private closing = false
   private closeHooked = false
   private purger: ReturnType<typeof setInterval>
@@ -514,6 +519,23 @@ export class ChatRuntime {
     // or a question of the AI that waits after its answer ended (chat/open-questions.ts): `userId`'s own, when given
     return hasOpenQuestion(this.db, chatId, userId)
   }
+  /** Chat.askSeen for `viewer`: the AI waits on a card of theirs here and they saw every one: each was shown before the
+   * chat was last on their screen, a card waiting inside a running answer's call as well as one kept after the answer
+   * (questionsSeen). QA 12-04 #76: the "?" of a card waiting in its call stayed on 트리나 after the person had seen it,
+   * because a running answer's card always counted as news. A card shown after that (a new one) is news again. Only
+   * the chat's own person, whose seen time it keeps (chats.seen_at: /seen marks it for the creator only). */
+  askSeen(r: Pick<ChatRow, 'id' | 'user_id' | 'seen_at'>, viewer: string): boolean {
+    if (r.user_id !== viewer || !r.seen_at) return false
+    const seen = Date.parse(r.seen_at)
+    const id = this.activeTurn(r.id)
+    const exec = id ? this.execFor(id) : undefined
+    // queued, or another person's answer running here: not this person's card
+    if (id && (!exec || exec.spec.userId !== viewer)) return false
+    const live = exec ? exec.openRequests().filter((x) => !x.window) : []
+    if (live.some((x) => x.shownAt === undefined || x.shownAt > seen)) return false
+    if (!hasOpenQuestion(this.db, r.id, viewer)) return live.length > 0
+    return questionsSeen(this.db, r.id, viewer, r.seen_at)
+  }
   /** The person the AI of this shared chat is stopped on now, or null. While a turn runs: only that turn's open cards.
    * Idle: only the cards of the chat's latest turn (an older card stays for its person, but the chat went on without
    * it). A card for one desktop window counts only while that window is connected, and nobody counts who no longer sees
@@ -556,8 +578,9 @@ export class ChatRuntime {
   queueSnapshot(chatId: string): ChatQueueSnapshot {
     const id = this.activeTurn(chatId)
     const spec = id ? this.running.get(id)?.spec ?? this.queued.find(s => s.turnId === id) : null
+    const held = id ? this.queueHeld(id) : null
     return { state: this.runState(chatId), turnId: id, messageId: spec?.assistantId ?? null, position: id ? this.queuePosition(id) : null,
-      epoch: this.queueEpoch, revision: this.queueRevision }
+      epoch: this.queueEpoch, revision: this.queueRevision, ...(held ? { held } : {}) }
   }
   private activeCounts() {
     const counts = new Map<string, number>()
@@ -851,6 +874,9 @@ export class ChatRuntime {
       else this.log.info('memory is back; queued answers run again')
       this.memoryHeld = held
     }
+    // the line's reason, read after the dispatch: a slot is free but memory or the engines up hold the answers back
+    const capNow = this.queued.length > 0 && this.slotsInUse() < limit && this.running.size >= liveCap
+    this.heldReason = !this.queued.length ? null : held ? 'memory' : capNow ? 'cards' : null
     this.publishPositions()
     } catch (err) {
       // Never a latched stop: the queue tries again shortly (capacity watcher). A turn whose own dispatch failed
@@ -932,12 +958,21 @@ export class ChatRuntime {
     this.orderedQueue().forEach((s, i) => now.set(s.turnId, i + 1))
     const all = new Map([...this.running.values()].map((e) => [e.id, e.spec] as const))
     for (const s of this.queued) all.set(s.turnId, s)
+    // a waiting answer is told again when the reason of the wait changed, not only its place
+    const reasonChanged = this.heldReason !== this.toldReason
+    this.toldReason = this.heldReason
     for (const [id, pos] of now) {
-      if (this.positions.get(id) === pos) continue
+      if (this.positions.get(id) === pos && !(pos > 0 && reasonChanged)) continue
       const s = all.get(id)!
-      this.hub.publish(s.userId, { type: 'queue.position', data: { chatId: s.chatId, messageId: s.assistantId, turnId: id, position: pos, epoch: this.queueEpoch, revision: this.queueRevision } })
+      this.hub.publish(s.userId, { type: 'queue.position', data: { chatId: s.chatId, messageId: s.assistantId, turnId: id, position: pos, epoch: this.queueEpoch, revision: this.queueRevision, ...(pos > 0 && this.heldReason ? { held: this.heldReason } : {}) } })
     }
     this.positions = now
+  }
+  private toldReason: QueueHeld | null = null
+  private heldOf(turnId: string): { queueHeld?: QueueHeld } { const h = this.queueHeld(turnId); return h ? { queueHeld: h } : {} }
+  /** why this chat's queued answer waits though a slot is free (heldReason); null: it waits for a working answer to end */
+  queueHeld(turnId: string): QueueHeld | null {
+    return this.heldReason && this.queued.some((s) => s.turnId === turnId) ? this.heldReason : null
   }
 
   /** called by TurnExec.finish */
@@ -1228,7 +1263,7 @@ export class ChatRuntime {
     } finally { this.schedule() }
     this.publishChat(o.userId, chat.id, 'updated', told?.size ? { notices: told } : {})
     return { userMessage, assistantMessage: asSender(assistantId), turnId,
-      queuePosition: this.queuePosition(turnId) ?? 0, queueEpoch: this.queueEpoch, queueRevision: this.queueRevision }
+      queuePosition: this.queuePosition(turnId) ?? 0, queueEpoch: this.queueEpoch, queueRevision: this.queueRevision, ...this.heldOf(turnId) }
   }
 
   /**
@@ -1267,7 +1302,7 @@ export class ChatRuntime {
     if (!t || !user || !answer) return null
     const viewer = userId ?? chat.user_id
     const L = this.userLocale(viewer)
-    return { userMessage: messageFor(this, chat, user, viewer, L), assistantMessage: messageFor(this, chat, answer, viewer, L), turnId: t.id, queuePosition: this.queuePosition(t.id) ?? 0, queueEpoch: this.queueEpoch, queueRevision: this.queueRevision }
+    return { userMessage: messageFor(this, chat, user, viewer, L), assistantMessage: messageFor(this, chat, answer, viewer, L), turnId: t.id, queuePosition: this.queuePosition(t.id) ?? 0, queueEpoch: this.queueEpoch, queueRevision: this.queueRevision, ...this.heldOf(t.id) }
   }
 
   /** A message as the API returns it: a streaming answer carries the live text, not the last 0.3 s save. */

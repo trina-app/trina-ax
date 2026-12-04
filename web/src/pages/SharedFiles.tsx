@@ -10,8 +10,12 @@
 // bounded amount of work): the store reads on by itself, and the empty line shows only once there is nothing more.
 // A shared folder (folder sharing, docs/AGENTS/plan/20261116-1330-folder-share-web.md) is a row with a folder's mark; it
 // opens its link page, which lists what is inside.
-import { Folder } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+// A search box (QA 12-03 #34) keeps the rows whose name or sharer has the words; while it filters, the list reads on to
+// its end by itself (the end of the list is in view), so a file on a later page is found too. Still no folder or path
+// in a row (docs/decisions/20261116-files-shared-with-me.md "No path, ever"): who shared it and when tell two
+// "QA-notes.txt" apart.
+import { Folder, Search, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fileLinkUrl } from '@mycel/shared/api'
 import { useLocale, useT } from '../i18n'
 import { errorText } from '../lib/api'
@@ -25,6 +29,7 @@ import { FileKindIcon } from '../components/chat/TeamFilePicker'
 import { readMoreShared, readSharedWithMe, useFileLists } from '../store/fileLists'
 import { accessChanged, fileSharesChanged, filesChanged, notificationsChanged, reloadAsked } from '../store/live'
 import { Button, EmptyState, ErrorNote, Skeleton, useMediaQuery } from '../components/ui'
+import { Tooltip } from '../components/Tooltip'
 
 /** the window back after this long: read again */
 const STALE_MS = 30_000
@@ -86,7 +91,37 @@ export default function SharedFiles() {
     return () => io.disconnect()
   }, [next, rows, readMore])
 
-  const items = list?.items ?? null
+  const [q, setQ] = useState('')
+  const all = list?.items ?? null
+  const want = q.trim().normalize('NFC').toLocaleLowerCase(locale)
+  const items = useMemo(
+    () => (all && want ? all.filter((f) => f.name.normalize('NFC').toLocaleLowerCase(locale).includes(want) || (f.sharedBy ?? '').normalize('NFC').toLocaleLowerCase(locale).includes(want)) : all),
+    [all, want, locale],
+  )
+  const searchField = all && all.length > 0 && (
+    <label className={phone ? 'mb-1 flex h-11 min-w-0 items-center gap-1.5 rounded-lg border border-field-border bg-surface px-3 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent' : 'ml-auto flex h-8 w-56 min-w-0 items-center gap-1.5 rounded-lg border border-field-border bg-surface px-2 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent'}>
+      <Search size={phone ? 16 : 14} className="shrink-0 text-faint" aria-hidden />
+      <span className="sr-only">{t('filesPanel.sharedSearch')}</span>
+      <input
+        type="search"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.preventDefault(); setQ('') } }}
+        placeholder={t('filesPanel.sharedSearch')}
+        maxLength={200}
+        className={phone ? 'w-full min-w-0 bg-transparent text-base outline-none placeholder:text-faint' : 'w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-faint'}
+        data-testid="shared-files-search"
+        data-own-clear
+      />
+      {q && (
+        <Tooltip label={t('files.search.clear')}>
+          <button type="button" className="touch-hit text-faint hover:text-ink" onClick={() => setQ('')} aria-label={t('files.search.clear')}>
+            <X size={14} aria-hidden />
+          </button>
+        </Tooltip>
+      )}
+    </label>
+  )
   return (
     <div className="flex h-full flex-col" data-testid="shared-files">
       {phone ? (
@@ -94,14 +129,16 @@ export default function SharedFiles() {
       ) : (
         <div className="flex items-center gap-2 border-b border-line px-4 py-3 sm:px-6">
           <h1 className="text-title font-semibold">{t('filesPanel.shared')}</h1>
+          {searchField}
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2 sm:px-6">
+        {phone && searchField}
         {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
         {!items && !error && <Skeleton lines={5} className="py-2" />}
         {items && !items.length && !next && (
           <div data-testid="shared-files-empty">
-            <EmptyState title={t('filesPanel.sharedEmptyFolders')} />
+            <EmptyState title={want ? t('filesPanel.sharedNoMatch', { q: q.trim() }) : t('filesPanel.sharedEmptyFolders')} />
           </div>
         )}
         {items && items.length > 0 && (

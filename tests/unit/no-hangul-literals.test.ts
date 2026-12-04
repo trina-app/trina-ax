@@ -31,6 +31,7 @@ const ALLOWED: Record<string, { n: number; why: string }> = {
   'web/src/lib/teamGoal.ts': { n: 4, why: 'Korean particles stripped from a typed goal' },
   'web/src/i18n/index.ts': { n: 2, why: 'Korean particle marks filled in after a value (ko only)' },
   'web/src/components/skills/SkillExampleViewer.tsx': { n: 1, why: 'Korean particle after a value (ko only)' },
+  'web/src/lib/time-zones.ts': { n: 10, why: 'parts of the world that lead a time-zone label in ko/ja/zh only (zoneLead AREA; en, es, id read the IANA city)' },
 }
 
 function files(rel: string): string[] {

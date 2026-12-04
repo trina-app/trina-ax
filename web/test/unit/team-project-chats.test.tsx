@@ -87,6 +87,22 @@ describe('the box of a team project', () => {
     } finally { await personal.unmount() }
   })
 
+  // QA 12-03 #33: the faces and "Includes 1 guest" counted 3, the chip 2 with no word why
+  test('a project with a guest: the chip says the number leaves guests out, and its sentence says they cannot see it', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: meAs() } } as never)
+    const m = await mount(<MemoryRouter><NewChatComposer projectId={P1} project={project({ audience: 3, chatAudience: 2 })} aiLine={false} /></MemoryRouter>)
+    try {
+      expect(m.get('only-me-toggle').textContent).toContain(en('projects.visibilityPeopleNoGuests', { n: 2 }))
+      expect(m.get('chat-visibility-why').textContent).toBe(`${en('projects.newChatShared', { n: 2 })} ${en('projects.newChatNoGuests', { n: 1 })}`)
+    } finally { await m.unmount() }
+    // no guest: the words as before
+    const plain = await mount(<MemoryRouter><NewChatComposer projectId={P1} project={project({ audience: 3, chatAudience: 3 })} aiLine={false} /></MemoryRouter>)
+    try {
+      expect(plain.get('only-me-toggle').textContent).toContain(en('projects.visibilityPeople', { n: 3 }))
+      expect(plain.get('chat-visibility-why').textContent).toBe(en('projects.newChatShared', { n: 3 }))
+    } finally { await plain.unmount() }
+  })
+
   test('the first message with "Only me" makes a private chat; the next new chat starts shared again', async () => {
     useSession.setState({ status: { kind: 'signed-in', me: meAs() } } as never)
     let sends: unknown[] = []

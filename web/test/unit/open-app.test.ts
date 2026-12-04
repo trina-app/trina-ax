@@ -30,13 +30,13 @@ describe('who is offered the desktop app', () => {
     for (const origin of [HTTPS, 'https://192.168.0.10:8443', 'http://acme.example.com', 'http://127.0.0.1:47820', 'https://localhost', 'https://[::1]:8443', 'null', ''])
       expect({ origin, offered: appComputer({ platform: 'mac', client: 'web', origin }) !== null }).toEqual({ origin, offered: appLinkOpens(origin) })
   })
-  test('the files line at this computer\'s own address says to paste the address in the app instead (Mac, Windows)', () => {
+  test('the files line at this computer\'s own address says to paste the address in the app instead (Mac, Windows, Linux)', () => {
     const LOCAL = 'http://127.0.0.1:47820'
     expect(openAppLinePaste({ platform: 'windows', client: 'web', origin: LOCAL, guest: false })).toBe(true)
     expect(openAppLinePaste({ platform: 'mac', client: 'web', origin: 'http://localhost:5173', guest: false })).toBe(true)
-    // not where the link works, not Linux (no Find work files), never a guest, never inside our apps, not plain http elsewhere
+    expect(openAppLinePaste({ platform: 'linux', client: 'web', origin: LOCAL, guest: false })).toBe(true)
+    // not where the link works, never a guest, never inside our apps, not plain http elsewhere
     expect(openAppLinePaste({ platform: 'windows', client: 'web', origin: HTTPS, guest: false })).toBe(false)
-    expect(openAppLinePaste({ platform: 'linux', client: 'web', origin: LOCAL, guest: false })).toBe(false)
     expect(openAppLinePaste({ platform: 'windows', client: 'web', origin: LOCAL, guest: true })).toBe(false)
     expect(openAppLinePaste({ platform: 'windows', client: 'desktop', origin: LOCAL, guest: false })).toBe(false)
     expect(openAppLinePaste({ platform: 'ios', client: 'web', origin: LOCAL, guest: false })).toBe(false)
@@ -74,11 +74,11 @@ describe('who is offered the desktop app', () => {
     expect(afterSetupPath({ platform: 'android', client: 'web', origin: HTTPS })).toBe('/welcome')
     expect(afterSetupPath({ platform: 'other', client: 'web', origin: HTTPS })).toBe('/welcome')
   })
-  test('the files line: Mac and Windows browsers, never for a guest', () => {
+  test('the files line: Mac, Windows and Linux browsers, never for a guest', () => {
     expect(openAppLineShown({ platform: 'mac', client: 'web', origin: HTTPS, guest: false })).toBe(true)
     expect(openAppLineShown({ platform: 'windows', client: 'web', origin: HTTPS, guest: false })).toBe(true)
-    // not Linux: the Linux app has no Find work files, which is all the line is about
-    expect(openAppLineShown({ platform: 'linux', client: 'web', origin: HTTPS, guest: false })).toBe(false)
+    // Linux too: the Linux app finds work files since 2026-12-03
+    expect(openAppLineShown({ platform: 'linux', client: 'web', origin: HTTPS, guest: false })).toBe(true)
     expect(openAppLineShown({ platform: 'mac', client: 'web', origin: HTTPS, guest: true })).toBe(false)
     expect(openAppLineShown({ platform: 'ios', client: 'web', origin: HTTPS, guest: false })).toBe(false)
     expect(openAppLineShown({ platform: 'windows', client: 'desktop', origin: HTTPS, guest: false })).toBe(false)

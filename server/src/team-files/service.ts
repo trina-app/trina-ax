@@ -7,6 +7,8 @@ import { markTeamShares } from '../chat/team-shares'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FileChange, FileContent, FileEntry, FileHistoryEvent, FileVersion, FileMoved, FolderAudience, NamesTaken, Page, SaveResult, TrashItem, TreeResponse, UserRef } from '@mycel/shared/api'
+import { FILE_LIST_NAME } from '@mycel/shared/api'
+import { ATTACHMENTS_DIR } from '../uploads/attachments-dir'
 import type { AppContext } from '../context'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { forgetLiveViewers, resetEngineSessions } from '../chat/runtime'
@@ -42,6 +44,7 @@ import { folderSharesOf } from '../files/folder-shares'
 import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
+import { dropDeadSyncRoots } from '../sync/cleanup'
 
 /** Files the file screen treats as binary (rendered by the client from /download, never edited as text). */
 const BINARY_EXT = new Set(['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'odt', 'ods', 'odp', 'pdf', 'hwp', 'hwpx', 'zip', 'gz', 'tgz', '7z', 'rar',
@@ -135,6 +138,20 @@ export const AI_TRASH_FOLDER_REFUSAL = {
   managed: (may: boolean) => `a group, project or rule folder, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
 }
 
+/** Names the system keeps in a folder (QA 12-03 #28): the file list the AI reads there (`_FILES.md`, file-list/) and
+ * the folder of a person's chat attachments (`.attachments`, uploads/attachments.ts). Nobody makes a new folder or
+ * file with one of these names, renames or moves to one, uploads or copies as one, on the Files screen or through
+ * these methods (any case, any width: foldKey). Only the new name is checked: what is inside such a folder keeps its
+ * own rules, and the server's own writes do not go through these checks. */
+const KEPT_NAMES = new Set([FILE_LIST_NAME, ATTACHMENTS_DIR].map((n) => foldKey(n)))
+export const keptName = (name: string): boolean => KEPT_NAMES.has(foldKey(name))
+function refuseKept(name: string | undefined, field: string) {
+  if (name && keptName(name)) fileError('validation', 'keptName', { [field]: `'${name}' is a name the system keeps` })
+}
+/** The words of a "more people will see it" 409: into a shared folder of someone's own, out of a personal folder, or
+ * between team folders */
+const widenedKey = (from: readonly string[], to: readonly string[]) => (to[0] === 'users' ? 'sharedFolderWidened' : from[0] === 'users' ? 'audienceWidened' : 'audienceWidenedAny') as 'sharedFolderWidened' | 'audienceWidened' | 'audienceWidenedAny'
+
 export class TeamFiles {
   /** sha256 by (path, inode, size, mtime) so repeated previews of big files don't re-hash */
   private shaCache = new Map<string, string>()
@@ -190,6 +207,9 @@ export class TeamFiles {
     for (const e of statsInPinned(r.abs)) {
       const st = e.st
       if (!st || hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || st.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
+      // the chat attachments folder goes with the chats, not in the Files list (QA 12-03 #28); its files still open by
+      // their own links
+      if (st.isDirectory() && r.segs.length === 2 && r.segs[0] === 'users' && foldKey(e.name) === foldKey(ATTACHMENTS_DIR)) continue
       const c = [...r.segs, e.name]
       if (st.isDirectory()) { if (rules.canList(user, c)) out.push(this.entry(user, rules, c, st)) }
       else if (st.isFile() && st.nlink === 1 && atLeast(rules.access(user, c), 'read')) out.push(this.entry(user, rules, c, st, false))
@@ -336,6 +356,9 @@ export class TeamFiles {
     const user = this.principal(userId)
     const rules = this.rules()
     const r = authorize(this.fx, rules, user, composedPath(rel), 'write', { createDirs: true })
+    // a new file only (an existing one keeps its name); after the access check, so a refusal never tells whether a file
+    // of that name is in a folder the person cannot see
+    if (!r.exists) refuseKept(r.segs.at(-1), 'path')
     if (BINARY_EXT.has(ext(r.rel)) || isOffice(r.rel)) fileError('validation', 'notText', { path: r.rel })
     const data = Buffer.from(content, 'utf8')
     const ndata = sha256(data)
@@ -416,8 +439,10 @@ export class TeamFiles {
       try {
         if (o.noVersion) {
           const s = await stage()
-          // checked again right before the one rename: still the content the send was based on
-          if ((await this.sha(r.abs, checkRegular(r.abs))) !== baseSha) { abortStaged(s); inc = null; return keepBoth() }
+          // checked again right before the one rename: still the content the send was based on, and still that very file
+          // after the (yielding) hash, as replacing() does
+          const st0 = checkRegular(r.abs)
+          if ((await this.sha(r.abs, st0)) !== baseSha || !sameFile(st0, checkRegular(r.abs))) { abortStaged(s); inc = null; return keepBoth() }
           commitStaged(s, r.segs)
         } else {
           const done = await this.replacing(r, { userId, kind: 'edit', incoming: stage, skip: (h) => (h !== baseSha ? 'changed' as const : undefined) })
@@ -428,9 +453,13 @@ export class TeamFiles {
       this.extractText(r.rel)
       this.publish([{ path: r.rel, action: 'update', by: this.by(userId), turnId }])
     } else {
-      // not there: new, or deleted on the team meanwhile (the edit wins: plan "Edit against delete")
+      // not there: new, or deleted on the team meanwhile (the edit wins: plan "Edit against delete"). A file someone made
+      // there while staging (a copy across disks takes seconds) is never replaced: both are kept
       const s = await stageInstall(this.root, r.segs.slice(0, -1), src.file)
-      try { commitStaged(s, r.segs) } finally { abortStaged(s) }
+      let taken = false
+      // (ENOTSUP: a disk that cannot refuse a taken name atomically; both kept there too)
+      try { commitStaged(s, r.segs, { noReplace: true }) } catch (e) { const c = (e as { code?: string }).code; if (c !== 'EEXIST' && c !== 'ENOTSUP') throw e; taken = true } finally { abortStaged(s) }
+      if (taken) return keepBoth()
       fileEvent(this.ctx.db, { turnId, userId, path: r.rel, action: 'create', size, sha256: src.sha256, detail })
       this.extractText(r.rel)
       this.publish([{ path: r.rel, action: 'create', by: this.by(userId), turnId }])
@@ -442,6 +471,7 @@ export class TeamFiles {
   mkdir(userId: string, rel: string): FileEntry {
     const user = this.principal(userId)
     const rules = this.rules()
+    refuseKept(segsOf(composedPath(rel)).at(-1), 'path')
     const r = authorize(this.fx, rules, user, composedPath(rel), 'write', { mustExist: false })
     if (r.exists) fileError('conflict', 'exists', { path: r.rel })
     teamFs.mkdir(this.root, r.abs)
@@ -571,8 +601,9 @@ export class TeamFiles {
     const managed = this.assertMayChangeManaged(user, rules, fr.rel)
     const isDir = fr.st!.isDirectory()
     if (!isDir) checkRegular(fr.abs)
-    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs })
     const typedSegs = segsOf(composedPath(to))
+    refuseKept(typedSegs.at(-1), 'to')
+    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs })
     let target: string[]
     if (tr.exists && tr.rel === fr.rel) {
       // same entry: case-only / Unicode-form rename on a case-insensitive volume
@@ -659,21 +690,17 @@ export class TeamFiles {
       // (the move confirm also says how many people have files here by their link: files/shares.ts)
       if (narrowed > 0 && !o.confirm) { const linked = linkPeopleIn(this.ctx.db, fr.rel); fileError('conflict', 'audienceNarrowed', undefined, { reason: 'audience_narrowed', lostViewers: narrowed, ...(linked ? { linkPeople: linked } : {}) }) }
     }
-    // the other way (QA TC-115): an item moved to where more people can read it must be confirmed too, when the client
-    // asks (askWiden: the Files screen): out of a personal folder, and (QA TC-r2b-02) out of a project or group folder
-    // into a company-wide one. Not within one personal folder. The AI's own moves ask on their cards (tools/file-moves.ts)
+    // the other way (QA TC-115, TC-r2b-02): an item moved to where more people can read it is confirmed first, for
+    // EVERY client (QA audit 12-02 #65: only the Files screen asked, through askWiden; an app or a script over the HTTP
+    // API moved a private file to Company-wide with no question). 409 audience_widened with how many, until the
+    // client sends confirm. Not a rename in its own folder, except into a folder its owner shares (a hidden name made
+    // plain there: files/folder-shares.ts). askWiden is kept for older clients and changes nothing now. The AI's own
+    // moves ask on their cards (tools/file-moves.ts) and pass confirm.
     let widened = 0
     const sameFolder = fr.segs.length === target.length && fr.segs.slice(0, -1).join('/') === target.slice(0, -1).join('/')
-    if (o.askWiden && !sameFolder && !(fr.segs[0] === 'users' && target[0] === 'users' && target[1] === fr.segs[1])) {
+    if (!sameFolder || (target[0] === 'users' && shareAbove(this.ctx.db, target))) {
       widened = this.viewersAdded(rules, user.id, fr.segs, target)
-      if (widened > 0 && !o.confirm) fileError('conflict', target[0] === 'users' ? 'sharedFolderWidened' : fr.segs[0] === 'users' ? 'audienceWidened' : 'audienceWidenedAny', undefined, { reason: 'audience_widened', viewersAdded: widened })
-    }
-    // into a folder the owner shares (files/folder-shares.ts), from where its people could not open it (another of the
-    // owner's folders, a hidden folder inside it, a rename of a hidden name to a plain one): confirmed whatever the
-    // client says (W7: an older or other client sends no askWiden). The AI's move_files passes confirm after its card
-    else if (target[0] === 'users' && shareAbove(this.ctx.db, target)) {
-      widened = this.viewersAdded(rules, user.id, fr.segs, target)
-      if (widened > 0 && !o.confirm) fileError('conflict', 'sharedFolderWidened', undefined, { reason: 'audience_widened', viewersAdded: widened })
+      if (widened > 0 && !o.confirm) fileError('conflict', widenedKey(fr.segs, target), undefined, { reason: 'audience_widened', viewersAdded: widened })
     }
     // a project's folder moved to projects/<name> from elsewhere: the project follows it, and the skills in its skills/
     // folder start to count in its chats (docs/DECISIONS.md "Project skills"). Said first, with their names (409
@@ -1147,6 +1174,7 @@ export class TeamFiles {
     const name = typed[typed.length - 1] ?? ''
     const bad = badSegment(name)
     if (!name || bad) fileError('validation', 'badName', { to: bad || 'empty name' })
+    refuseKept(name, 'to')
     const pr = authorize(this.fx, rules, user, typed.slice(0, -1).join('/'), 'write', { mustExist: true })
     if (!pr.st!.isDirectory()) throw new ToolError('not a folder', 'not_folder')
     let r = authorize(this.fx, rules, user, [...pr.segs, name].join('/'), 'write', { mustExist: false })
@@ -1163,9 +1191,10 @@ export class TeamFiles {
     // the AI's copy is a new file the AI puts into a team folder: the one check (files/office-exit.ts), by its content,
     // with only a replaced file (as this caller last saw it, baseSha256) vouching for what it already held
     if (o.turnId != null) await assertSafeTeamPath(name, fr.abs, (o.onExists === 'replace' && r.exists) ? replacedAsRead(r.abs, o.baseSha256 ?? undefined) : null, undefined, { writeBack: false })
-    // into a folder its owner shares, where more people will see it: the person's yes first (the dry run's count on the
-    // Files screen, the AI's card), whatever the client did before (409 audience_widened without confirm)
-    this.assertSharedConfirmed(r.segs, added0, o.confirm)
+    // where more people will see it: the person's yes first (the dry run's count on the Files screen, the AI's card), for
+    // every client (QA audit 12-02 #65: a copy out of a personal folder into Company-wide went through for anyone who
+    // skipped the dry run; 409 audience_widened without confirm)
+    this.assertWidenConfirmed(fr.segs, r.segs, added0, o.confirm)
     // with a plan, the team disk near full or over the plan's limit (system/storage.ts): a tool gets a tool error, the
     // Files screen a 507. A server with no plan has no check here, as before.
     if (currentPlan()) { if (o.tool) assertStorageRoomForAI(st.size); else assertStorageRoom(st.size) }
@@ -1188,7 +1217,7 @@ export class TeamFiles {
       rules = this.rules()
       r = authorize(this.fx, rules, user, [...pr.segs, name].join('/'), 'write', { mustExist: false })
       added = this.viewersAdded(rules, user.id, fr.segs, r.segs)
-      if (added > added0) this.assertSharedConfirmed(r.segs, added, o.confirm)
+      if (added > added0) this.assertWidenConfirmed(fr.segs, r.segs, added, o.confirm)
       let placed = false
       if (r.exists) {
         if (r.st!.isDirectory() || onExists === 'fail') fileError('conflict', 'exists', { to: r.rel })
@@ -1363,7 +1392,7 @@ export class TeamFiles {
     const tr = authorize(this.fx, rules, user, [...pr.segs, name].join('/'), 'write', { mustExist: false })
     const added = this.viewersAdded(rules, user.id, fr.segs, tr.segs)
     if (o.dryRun) return { viewersAdded: added }
-    this.assertSharedConfirmed(tr.segs, added, o.confirm)
+    this.assertWidenConfirmed(fr.segs, tr.segs, added, o.confirm)
     const { files, bytes } = await this.copyTree(user, rules, fr, pr.abs, (tmp) => {
       // checked before the copies were made (they are awaited, maybe for minutes): looked at again right before the
       // rename, with the rules as they are now: the name still free, the person may still write there, and a folder
@@ -1372,7 +1401,7 @@ export class TeamFiles {
       const nowRules = this.rules(), nowUser = this.principal(userId)
       authorize(this.fx, nowRules, nowUser, tr.rel, 'write', { mustExist: false })
       const nowAdded = this.viewersAdded(nowRules, nowUser.id, fr.segs, tr.segs)
-      if (nowAdded > added) this.assertSharedConfirmed(tr.segs, nowAdded, o.confirm)
+      if (nowAdded > added) this.assertWidenConfirmed(fr.segs, tr.segs, nowAdded, o.confirm)
       teamFs.rename(this.root, tmp, tr.abs, { noReplace: true })
     }, o)
     this.hookSafe(userId, tr.abs)
@@ -2052,6 +2081,7 @@ export class TeamFiles {
         id: v.id, path: v.path, version: v.version, sha256: v.sha256, size: v.size, author: ref(v.author_id),
         turnId: v.turn_id, kind: v.kind, conflictPath: v.conflict_path, createdAt: normIso(v.created_at),
         savedBy: ref(v.saved_by), savedTurnId: v.saved_by ? v.saved_turn_id ?? null : null,
+        restorable: v.kind !== 'conflict_copy' && !!v.storage_path,
       })),
     }
   }
@@ -2116,6 +2146,9 @@ export class TeamFiles {
     const r = authorize(this.fx, rules, user, rel, 'write', { createDirs: true })
     const v = this.versionRow(user, rules, versionId)
     if (v.path !== r.rel) throw new HttpError('not_found')
+    // a save conflict's other text is not a version of this file (it is in its own copy): never put back here, and
+    // never a "more people will see it" question first (QA audit 12-02 #26)
+    if (v.kind === 'conflict_copy' || !v.storage_path) fileError('not_found', 'noBlob')
     // a file inside a folder the owner shares: a version from before someone got the share (or saved somewhere else
     // before the file came into the folder) is something those people never had. Confirmed first (409 audience_widened)
     const newly = this.sharedSince(r.segs, v.path_at_save === r.rel ? v.created_at : null)
@@ -2334,15 +2367,16 @@ export class TeamFiles {
         id: t.id, originalPath: t.original_path, size: t.size, deletedBy: refs.get(t.deleted_by) ?? { id: t.deleted_by, name: t.deleted_by },
         turnId: t.turn_id, deletedAt: normIso(t.deleted_at), purgeAt: normIso(t.purge_at), type: t.kind,
         ...(() => { const project = this.trashProject(t); return project ? { project } : {} })(),
+        ...(this.mayPurge(user, t) ? { canPurge: true as const } : {}),
       })),
       nextCursor: out.length === limit && (more || out[out.length - 1]!.id !== after) ? out[out.length - 1]!.id : null,
     }
   }
 
-  /** A copy into a folder its owner shares (files/share-readers.ts) that `added` more people will see: refused without
-   * the person's yes (409 audience_widened with the count). */
-  private assertSharedConfirmed(segs: readonly string[], added: number, confirm: boolean | undefined): void {
-    if (added > 0 && !confirm && segs[0] === 'users' && shareAbove(this.ctx.db, segs)) fileError('conflict', 'sharedFolderWidened', undefined, { reason: 'audience_widened', viewersAdded: added })
+  /** A copy that lets more people read what it copies (`added`): confirmed by the person (QA audit 12-02 #65), from any
+   * client. 409 audience_widened with how many, worded by where it goes (widenedKey). */
+  private assertWidenConfirmed(from: readonly string[], to: readonly string[], added: number, confirm: boolean | undefined): void {
+    if (added > 0 && !confirm) fileError('conflict', widenedKey(from, to), undefined, { reason: 'audience_widened', viewersAdded: added })
   }
 
   /** How many people a folder share at or above `segs` lets in now that no share there let in at `at` (null: anyone it
@@ -2478,11 +2512,20 @@ export class TeamFiles {
 
   /** Admin or owner (route auth), and like every trash action only for items the caller could restore: an admin has
    * no access to other people's users/<id>/, so their trashed files stay out of reach too. */
+  /** Whoever may delete this trash item for good now: the owner and admins (any item they see), and anyone for an item
+   * of their own personal folder (QA audit 12-02 #62: a member waited 30 days to get rid of their own private file;
+   * nobody else can see it anyway). A team project's own folder: staff only (routes/files.ts purgeTrash). */
+  private mayPurge(user: Principal, t: TrashRow): boolean {
+    if (isStaff(user)) return true
+    const home = this.trashHome(t)
+    return !!home && segsOf(home)[0] === 'users' && segsOf(home)[1] === user.id
+  }
   purgeTrash(id: string, byUserId: string, o: { manager?: true } = {}) {
     const t = this.trashRow(id)
+    const by = this.principal(byUserId)
     // `manager`: a team project's own folder, deleted for good with its project by whoever manages it (routes/chats.ts
     // deleteProject checked mayManageProject and that this is the project's trash item)
-    if (!t || !(o.manager ? t.kind === 'folder' : this.trashVisible(this.principal(byUserId), this.rules(), t))) throw new HttpError('not_found')
+    if (!t || !(o.manager ? t.kind === 'folder' : this.trashVisible(by, this.rules(), t) && this.mayPurge(by, t))) throw new HttpError('not_found')
     this.purgeRow(t)
     this.ctx.db.query('INSERT INTO audit_log (actor_id, action, target, detail) VALUES (?,?,?,?)').run(byUserId, 'trash.purge', t.original_path, JSON.stringify({ trashId: id, size: t.size, kind: t.kind }))
   }
@@ -2503,6 +2546,8 @@ export class TeamFiles {
         }
         db.query('DELETE FROM folders WHERE id = ?').run(fid)
       }
+      // a synced subfolder among them: its hidden repo goes too (server/src/sync/cleanup.ts)
+      if (ids.length) dropDeadSyncRoots(this.ctx, undefined, { purgedOnly: true })
     }
     sharesPurged(db, t.id)
     db.query('DELETE FROM trash_items WHERE id = ?').run(t.id)
@@ -2544,6 +2589,9 @@ export class TeamFiles {
     const rules = this.rules()
     const bad = name.includes('/') ? 'names cannot contain "/"' : badSegment(name.normalize('NFC'))
     if (bad) fileError('validation', 'badName', { name: bad })
+    // a kept name is refused, unless the caller counts it as taken (`taken` with rename: a room's upload into its team
+    // folder gets "_FILES (2).md", rooms/files.ts takenInTeamPlace)
+    if (!(onExists === 'rename' && o.taken?.(name.normalize('NFC')))) refuseKept(name, 'name')
     const fr = authorize(this.fx, rules, user, folder, 'write', { mustExist: true })
     if (!fr.st!.isDirectory()) throw new ToolError('not a folder', 'not_folder')
     let finalName = name.normalize('NFC')

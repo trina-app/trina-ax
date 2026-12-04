@@ -51,6 +51,11 @@ describe('rules on this computer, per team and person', () => {
     writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm run *'), rule('b', 'x\ny'), rule('c', ''), { id: 'd' }, rule('e', 'ls *', 'relative/path'), rule('f', 'npm run *')] } }))
     expect(host(dir).rules('team', 'u1').map((r) => r.id)).toEqual(['a'])
   })
+  test('a rule of a Windows folder (a drive path) is kept; a share or a drive-relative path is dropped', () => {
+    const dir = userData()
+    writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm test *', 'C:\\Users\\me\\Site'), rule('b', 'npm test *', '\\\\server\\share'), rule('c', 'npm test *', 'C:Site')] } }))
+    expect(host(dir).rules('team', 'u1').map((r) => r.id)).toEqual(['a'])
+  })
   test('remove: only that person\'s rule, kept on disk', () => {
     const dir = userData()
     writeFileSync(join(dir, 'terminal.json'), JSON.stringify({ v: 3, projects: {}, rules: { 'team/u1': [rule('a', 'npm run *'), rule('b', 'git commit *')], 'team/u2': [rule('c', 'ffmpeg *')] } }))
@@ -85,16 +90,16 @@ describe("the AI's tabs: git runs no program of the repository", () => {
     const env = aiTabEnv({ PATH: '/usr/bin' })
     expect(env.GIT_PAGER).toBe('cat')
     expect(env.PAGER).toBe('cat')
-    expect(env.GIT_CONFIG_COUNT).toBe('3')
+    // (no `diff.external=`: it broke every git diff; third review of #1035)
+    expect(env.GIT_CONFIG_COUNT).toBe('2')
     expect([env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_VALUE_0]).toEqual(['core.fsmonitor', 'false'])
     expect([env.GIT_CONFIG_KEY_1, env.GIT_CONFIG_VALUE_1]).toEqual(['core.pager', 'cat'])
-    expect([env.GIT_CONFIG_KEY_2, env.GIT_CONFIG_VALUE_2]).toEqual(['diff.external', ''])
   })
   test('config the shell already had is kept, ours goes after it', () => {
     const env = aiTabEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'x' })
     expect(env.GIT_CONFIG_KEY_0).toBe('user.name')
     expect(env.GIT_CONFIG_KEY_1).toBe('core.fsmonitor')
-    expect(env.GIT_CONFIG_COUNT).toBe('4')
+    expect(env.GIT_CONFIG_COUNT).toBe('3')
   })
   // re-audit 2026-12-03 P2-2: `git status` ran a hook from a tracked folder (core.hooksPath) with no click
   test('a run with no click runs no repository hook; a clicked or Always-allowed one keeps the person\'s hooks', () => {
@@ -119,7 +124,7 @@ describe("the AI's tabs: git runs no program of the repository", () => {
     const keys = Object.keys(env).filter((k) => k.startsWith('GIT_CONFIG_KEY_')).map((k) => env[k])
     expect(keys).toContain('core.hooksPath')
     expect(keys).toContain('log.showSignature')
-    expect(aiTabEnv(base, { noClick: true, platform: 'win32' })).toMatchObject({ GIT_CONFIG_VALUE_3: 'NUL' })
+    expect(aiTabEnv(base, { noClick: true, platform: 'win32' })).toMatchObject({ GIT_CONFIG_KEY_2: 'core.hooksPath', GIT_CONFIG_VALUE_2: 'NUL' })
     // the same line after the person's click: their hooks run, as they would in Claude Code
     touch()
     git(aiTabEnv(base), 'status', '--porcelain')

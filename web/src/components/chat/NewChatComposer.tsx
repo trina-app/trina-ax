@@ -214,7 +214,10 @@ function ChatVisibilityChip({ project, shares, safeOps, onlyMe, locked, onToggle
   // shared: how many members (alone, or with only the owner and admins: the box's words as before, WhoSees.tsx), never
   // counting the project's guests (chatCount)
   const who = whoSees(chatCount(project))
-  const sentence = safeOps ? t('projects.newChatSafeOps') : !shares ? t('projects.newChatMe') : onlyMe ? t('projects.onlyMeOn') : who.kind === 'people' ? t('projects.newChatShared', { n: who.n }) : whoSeesText(t, chatCount(project), 'new')
+  // the project's guests (its faces and "Includes 1 guest" count them, the chat does not: QA 12-03 #33): said in the
+  // chip and its sentence, so 3 faces and "2 people" agree
+  const guests = project.audience !== undefined && project.chatAudience !== undefined ? Math.max(0, project.audience - project.chatAudience) : 0
+  const sentence = safeOps ? t('projects.newChatSafeOps') : !shares ? t('projects.newChatMe') : onlyMe ? t('projects.onlyMeOn') : who.kind === 'people' ? t('projects.newChatShared', { n: who.n }) + (guests ? ` ${t('projects.newChatNoGuests', { n: guests })}` : '') : whoSeesText(t, chatCount(project), 'new')
   const Icon = mine || who.kind === 'me' ? Lock : Users
   const label = mine ? (
     t('projects.onlyMe')
@@ -222,7 +225,7 @@ function ChatVisibilityChip({ project, shares, safeOps, onlyMe, locked, onToggle
     // a phone: the icon and the number only, so the row keeps room for the picker, the mic and send
     <>
       <span className="sm:hidden">{who.n}</span>
-      <span className="max-sm:hidden">{t('projects.visibilityPeople', { n: who.n })}</span>
+      <span className="max-sm:hidden">{t(guests ? 'projects.visibilityPeopleNoGuests' : 'projects.visibilityPeople', { n: who.n })}</span>
     </>
   ) : who.kind === 'admins' ? t('chat.whoMeAdmins') : t('chat.whoMe')
   const look = 'touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs whitespace-nowrap'

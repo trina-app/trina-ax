@@ -79,8 +79,8 @@ export interface NotifierDeps {
   ask?: () => void
   /** the system's 'show' means the person sees it (default). false on macOS: it also takes one it will not show */
   showIsSeen?: boolean
-  /** the "Mark as read" button's words in the app's language, or null where the system shows no buttons (Windows,
-   * Linux: Electron's actions are macOS only). Absent: no button. */
+  /** the "Mark as read" button's words in the app's language, or null where the system shows no buttons
+   * (markReadShown). Absent: no button. */
   markReadLabel?: () => string | null
   /** the button was pressed: the team page marks it read (bridge:read) */
   read?(token: string): void
@@ -100,6 +100,13 @@ export interface Notifier {
   /** a team page is open and may be in front: the system's question about notifications, while the person looks.
    * Once per app run, and only while the window is focused (else at a later call). */
   ask(): void
+}
+
+/** Where a room notification carries "Mark as read": Electron's button actions work on macOS, Windows (toast
+ * buttons, since Electron 38) and Linux (where the notification daemon shows actions; one that does not shows no
+ * button). Every desktop system the app ships on. */
+export function markReadShown(platform: string): boolean {
+  return platform === 'darwin' || platform === 'win32' || platform === 'linux'
 }
 
 /** The platform's part of NotifierDeps. macOS: touching notifications is the system's question (Electron's presenter

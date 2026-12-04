@@ -6,10 +6,10 @@ import { siteCovers } from './store'
 
 /**
  * What the AI tells the person about a profile that is not linked (any more): Disconnect in the extension's popup or in
- * Settings › Browser removes the link, so opening that browser does not bring it back (QA TC-9606: the AI said "open
+ * Settings › AI browser removes the link, so opening that browser does not bring it back (QA TC-9606: the AI said "open
  * Chrome and it reconnects automatically"). One sentence for the refusal and the prompt's profile list.
  */
-export const NOT_LINKED = `A profile the user names that is not among their linked profiles is not linked: the user disconnected it (in the ${PRODUCT.displayName} extension or Settings › Browser) or never linked it, and opening its browser does not bring it back. Tell the user to connect it again with the ${PRODUCT.displayName} icon in that browser profile (Connect) or in Settings › Browser, or ask which linked profile to use.`
+export const NOT_LINKED = `A profile the user names that is not among their linked profiles is not linked: the user disconnected it (in the ${PRODUCT.displayName} extension or Settings › AI browser) or never linked it, and opening its browser does not bring it back. Tell the user to connect it again with the ${PRODUCT.displayName} icon in that browser profile (Connect) or in Settings › AI browser, or ask which linked profile to use.`
 
 /** `app`: the desktop app's own browser next to the chat, one more choice in a desktop-app turn (id APP_PROFILE_ID) */
 /** `allSites`: "Allow all sites in this profile" holds (chrome/all-sites.ts linkAllowsAll; the chat's own rule is the
@@ -37,13 +37,13 @@ export function sharedChatLabel(label: string): string {
 }
 
 /**
- * "Only these sites" (Settings › Browser): a profile limited to its own list opens nothing else, on every path (an
+ * "Only these sites" (Settings › AI browser): a profile limited to its own list opens nothing else, on every path (an
  * address the person typed, one the AI chose, a page's link, an MCP app), except an office-network address the person
  * allows on the office card. The refusal for the AI when `host` is outside the list, else null. Checked before any card:
  * no card asks for a site the profile would refuse anyway (QA run 2, A-26: a typed address opened, an AI-chosen one
  * got the normal card).
  */
-export function ownListRefusal(profile: Pick<ChromeProfile, 'label' | 'sites' | 'onlyListed' | 'app'>, host: string, settings = 'Settings › Browser'): string | null {
+export function ownListRefusal(profile: Pick<ChromeProfile, 'label' | 'sites' | 'onlyListed' | 'app'>, host: string, settings = 'Settings › AI browser'): string | null {
   if (!profile.onlyListed || profile.app) return null
   if (siteCovers(profile.sites, host)) return null
   return `Not opened: the user's browser profile "${profile.label}" is limited to its own sites, and ${host.toLowerCase().replace(/^www\./, '')} is not one of them. Do not try it there again; use another profile, or tell the user they can add the site to that profile in ${settings}.`
@@ -115,5 +115,5 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
   const app = ps.find((p) => p.app && ready(p))
   if (app) return { profile: app, args }
   if (away.length) return { refused: `No browser profile is open on the computer the user writes from. ${away.map((p) => `"${p.label}"${p.device ? ` is on ${p.device}` : ''}`).join(', ')}: another computer. Do not use it on your own: ${ask} whether to do it there, naming that computer, and pass \`profile\` once they say yes; or they open a browser profile on this computer.`, why: 'other computer' }
-  return { refused: 'None of the user\'s browser profiles is open now. Tell the user to open that browser (Chrome, Edge or Brave with the extension connects by itself), or to check Settings › Browser.', why: 'none open' }
+  return { refused: 'None of the user\'s browser profiles is open now. Tell the user to open that browser (Chrome, Edge or Brave with the extension connects by itself), or to check Settings › AI browser.', why: 'none open' }
 }

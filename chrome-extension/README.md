@@ -8,7 +8,7 @@
 Ask from Trina, Claude Code, Codex or Chrome's side panel. It works in its own background windows,<br>
 so your mouse, your keyboard and the tab you are reading stay yours.
 
-[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.3, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
+[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.7, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
 
 </div>
 
@@ -45,7 +45,7 @@ had open never lost focus. ([evidence](../docs/benchmarks/chrome-online-mind2web
 **Works when the AI runs on a server.** The extension connects to your team's own Trina address, so it works for a hosted team
 and for your own scheduled task at 7 am too, not only for an app on your desk.
 
-**Connect every profile with zero clicks.** With the Trina AX desktop app open, Settings › Browser lists every Chrome,
+**Connect every profile with zero clicks.** With the Trina AX desktop app open, Settings › AI browser lists every Chrome,
 Edge and Brave profile on your computer. **Connect all** links them: no sign-in per profile, no code, no names to type.
 
 **A side panel for every AI you use.** Click the icon (or Alt+Shift+T on a Mac, Ctrl+Shift+Y on Windows and Linux) and chat next to the page with Trina, or (on a Mac
@@ -150,7 +150,7 @@ Every task, judge's reason, script and result file: [docs/benchmarks/chrome-onli
 ## Install
 
 1. **Chrome Web Store:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc)
-   (version 0.10.3, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
+   (version 0.10.7, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
 2. **As a developer, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
    turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
 
@@ -187,7 +187,7 @@ curl -fsSL https://trina.app/chrome/<version>/install.sh | sh
 To set up only one app, add `-s -- --only claude` (or `codex`, `claude-desktop`) after `sh`; `--dry-run` says what it
 would change.
 
-**In Trina.** With the desktop app (Mac, Windows, Linux): Settings › Browser › **Connect all**. Without it: open your team in
+**In Trina.** With the desktop app (Mac, Windows, Linux): Settings › AI browser › **Connect all**. Without it: open your team in
 the profile, click the extension's icon, **Connect**. Then just ask in any chat: *"In my Work profile, open our CRM
 and list today's new leads."*
 
@@ -223,7 +223,7 @@ More: [Trina AX MCP › Your browser profiles](../docs/site/agents/mcp-connector
 - What the AI needs for your request (a page's text, a screenshot) goes to the AI provider you (or your team) chose, only
   to answer you.
 - It never reads cookies or saved site data; it types a password or key only when you give it one, where you asked.
-- Browser history is used only after you allow it, and you can switch it off in Settings › Browser.
+- Browser history is used only after you allow it, and you can switch it off in Settings › AI browser.
 
 Full policy: [trina.app/privacy](https://trina.app/privacy) (section "Trina AX in Chrome").
 

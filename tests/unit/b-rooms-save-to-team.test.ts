@@ -67,8 +67,9 @@ const saved = async (user: string, roomId: string) => {
   expect(r.status).toBe(200)
   return ((await r.json()) as { items: { fileId: string; path: string }[] }).items
 }
+/** a save the person said yes to (a place more people see answers 409 audience_widened first, from every client) */
 async function saveOk(user: string, roomId: string, fileIds: string[], folder: string): Promise<RoomSaveResult> {
-  const r = await save(user, roomId, fileIds, folder)
+  const r = await h.req(user, `/api/rooms/${roomId}/save-to-team`, json({ fileIds, folder, confirm: true }))
   expect(r.status).toBe(200)
   return (await r.json()) as RoomSaveResult
 }
@@ -381,8 +382,10 @@ describe('askWiden: the save asks when people outside the conversation can see t
     // the everyone room: nobody is outside it, so no question
     const all = await sendFile('alice', rooms.all, 'tc-ask2-6-all.md', 'for all')
     expect((await h.req('alice', `/api/rooms/${rooms.all}/save-to-team`, json({ fileIds: [all.fileId], folder: 'shared', askWiden: true }))).status).toBe(200)
-    // an older client (no askWiden): saves as before
+    // a client that sends no askWiden (an older app, a script) is asked the same (QA audit 12-02 #65)
     const old = await sendFile('alice', rooms.marketing, 'tc-ask2-6-old.md', 'old client')
-    expect((await save('alice', rooms.marketing, [old.fileId], 'shared')).status).toBe(200)
+    const asked = await save('alice', rooms.marketing, [old.fileId], 'shared')
+    expect(asked.status).toBe(409)
+    expect(fs.existsSync(team('shared/tc-ask2-6-old.md'))).toBe(false)
   })
 })

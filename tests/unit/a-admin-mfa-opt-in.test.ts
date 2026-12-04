@@ -30,7 +30,7 @@ describe('two-step sign-in is opt-in', () => {
       const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
       expect((await admin.client.try('GET', '/api/admin/users')).status).toBe(200)
       expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toBeUndefined()
-      expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false })
+      expect(await owner.call('GET', '/api/admin/admin-mfa')).toEqual({ on: false, forced: false, google: false })
       // an admin cannot read or change the team setting
       expect((await admin.client.try('GET', '/api/admin/admin-mfa')).status).toBe(403)
     } finally { await h.close() }
@@ -41,7 +41,7 @@ describe('two-step sign-in is opt-in', () => {
     const h = await harness('mfa-optin-enrolled', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const c = h.client({ ip: '10.0.0.30' })
       await c.login('olga', OWNER_PW)
@@ -65,7 +65,7 @@ describe('two-step sign-in is opt-in', () => {
       const owner = await withOwner(h)
       const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
       expect((await owner.try('PUT', '/api/admin/admin-mfa', { password: 'Not-the-password-0000', on: true })).status).toBe(403)
-      expect(await owner.call('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: true })).toEqual({ on: true, forced: false })
+      expect(await owner.call('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: true })).toEqual({ on: true, forced: false, google: false })
       expect(mfaPolicy(h.ctx)).toBe('team')
       // both are pending now, the owner's own open sign-in included
       expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
@@ -73,10 +73,10 @@ describe('two-step sign-in is opt-in', () => {
       expect((await owner.call('GET', '/api/me')).session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
       // turning it off from a sign-in that has not entered its code: refused even with the password
       expect((await owner.try('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: false })).status).toBe(403)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toEqual([admin.id])
-      expect(await owner.call('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: false })).toEqual({ on: false, forced: false })
+      expect(await owner.call('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: false })).toEqual({ on: false, forced: false, google: false })
       // the admin's sign-in that was pending is usable at once
       expect((await admin.client.try('GET', '/api/admin/users')).status).toBe(200)
       const audit = h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'auth.admin_mfa_set' ORDER BY id").all() as { detail: string }[]
@@ -93,9 +93,9 @@ describe('two-step sign-in is opt-in', () => {
       expect(mfaPolicy(h.ctx)).toBe('server')
       expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
       expect((await owner.call('GET', '/api/me')).session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
-      expect(await owner.call('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: false })).toEqual({ on: false, forced: true })
+      expect(await owner.call('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: false })).toEqual({ on: false, forced: true, google: false })
       expect(mfaPolicy(h.ctx)).toBe('server')
       const c = h.client({ ip: '10.0.0.31' })
       await c.login('olga', OWNER_PW)
@@ -135,7 +135,7 @@ describe('two-step sign-in: edges', () => {
     const h = await harness('mfa-optin-half', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
-      await owner.call('POST', '/api/me/mfa/enrol')
+      await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       const c = h.client({ ip: '10.0.0.40' })
       await c.login('olga', OWNER_PW)
       expect((await c.call('GET', '/api/me')).session.mfa).toBeUndefined()
@@ -148,7 +148,7 @@ describe('two-step sign-in: edges', () => {
     const h = await harness('mfa-optin-ws', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       expect(mfaPolicy(h.ctx)).toBe('personal')
       const c = h.client({ ip: '10.0.0.41' })

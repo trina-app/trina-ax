@@ -1,7 +1,7 @@
 // Preload of the team page (sandboxed, contextIsolation). Exposes window.mycelDesktop (shared/src/desktop-bridge.ts)
 // and nothing else: browser relay functions, pane open/close/state, connection state, notifications (a click opens the
 // address the page named; Settings › Notifications' test notification), downloads (a notice when one ends, Show in folder by its number), what the Mac's share menu brought (take, done), the dock badge, the window's focus, a picture put on the clipboard (이미지 복사), team list and the teams menu, and
-// a connector sign-in's one-time return address (its port only), apps on this computer (calls, Stop, setting values in; never the confirm), Settings > Browser (read the site setting, back to asking, remove / clear always-allowed sites; "all" only asks the
+// a connector sign-in's one-time return address (its port only), apps on this computer (calls, Stop, setting values in; never the confirm), Settings > AI browser (read the site setting, back to asking, remove / clear always-allowed sites; "all" only asks the
 // main process, which shows its own confirmation dialog).
 // The main process re-checks every call: top frame only, team origin only (main/main.ts, common/trust.ts).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -87,7 +87,7 @@ const bridge: DesktopBridge = {
         },
       }
     : {}),
-  // the Mac's share menu (common/share-in.ts): what waits, whole; done by its id; a new one came
+  // the Mac's share menu and Windows' Send to (common/share-in.ts): what waits, whole; done by its id; a new one came
   ...(info?.shareIn
     ? {
         shareIn: {
@@ -147,12 +147,13 @@ const bridge: DesktopBridge = {
         },
       }
     : {}),
-  ...(info?.platform === 'darwin' ? { openMicSettings: () => ipcRenderer.send('bridge:mic-settings') } : {}),
-  // voice input on this Mac (main/dictation.ts): the page hands over samples and gets words; never a file or a path
+  ...(info?.platform === 'darwin' || info?.platform === 'win32' ? { openMicSettings: () => ipcRenderer.send('bridge:mic-settings') } : {}),
+  // voice input on this computer (main/dictation.ts): the page hands over samples and gets words; never a file or a path
   ...(info?.dictation
     ? {
         dictation: {
           version: info.dictation,
+          scope: info.dictationScope === 'blocked' ? ('blocked' as const) : ('all' as const),
           check: (language: string) => ipcRenderer.invoke('bridge:dictation-check', String(language)),
           install: (language: string, onProgress?: (percent: number) => void) => {
             const lang = String(language)

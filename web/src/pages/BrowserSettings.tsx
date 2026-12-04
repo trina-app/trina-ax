@@ -1,4 +1,4 @@
-// Settings > Browser: the sites the AI can open.
+// Settings > AI browser: the sites the AI can open.
 // - The desktop app's in-app browser (only inside the desktop app): its site setting for this team on this computer,
 //   the same value as ⚙ in the browser panel (the clinic pilot: nobody found the setting there). The value lives in the
 //   desktop app; this page reads and changes it through the desktop bridge (shared/src/desktop-bridge.ts

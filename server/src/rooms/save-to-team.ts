@@ -243,9 +243,10 @@ export async function saveToTeam(ctx: AppContext, userId: string, roomId: string
     if (badSegment(f.file.name) !== null || instructionLike(target)) throw new HttpError('validation', routeMsg('saveBadName', locale), { params: { reason: 'instruction_file' } })
   }
   // more people than the conversation's can see the folder (QA TC-ask2-6: a private room's file saved to Company-wide,
-  // 17 people, no question): with askWiden, the person's yes first (409 audience_widened with how many), as a move or a
-  // restore asks (team-files/service.ts). Files already saved there count too: one question for the whole save
-  if (o.askWiden && !o.confirm) {
+  // 17 people, no question): the person's yes first (409 audience_widened with how many), as a move or a copy asks
+  // (team-files/service.ts), from every client (QA audit 12-02 #65; askWiden kept for older clients, it changes
+  // nothing now). Files already saved there count too: one question for the whole save
+  if (!o.confirm) {
     const n = outsideRoom(ctx, files.rules(), roomId, at)
     if (n > 0) throw new HttpError('conflict', undefined, { params: { reason: 'audience_widened', viewersAdded: n } })
   }

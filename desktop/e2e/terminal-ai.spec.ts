@@ -3,7 +3,7 @@
 // terminal_read needs no approval and marks the text as data; terminal_run waits for Run on the pane's own bar and types
 // exactly that one line in a new AI tab of that chat; terminal_stop acts only on the AI's tabs the person did not type in;
 // the injection guard refuses before anything is asked or typed.
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -371,5 +371,38 @@ test('shared chat label; terminal_files in and out, only in a linked folder', as
   } finally {
     await close(app)
     for (const d of [folder, outside]) if (d.startsWith(realpathSync(tmpdir()))) rmSync(d, { recursive: true, force: true })
+  }
+})
+
+// docs/decisions/20261204-terminal-screen-model.md: the AI reads the tab's screen as the person sees it. A zsh with a
+// right prompt redraws its line; a cursor move rewrites a word; a progress bar rewrites its line; a long line wraps.
+test('the AI reads the tab as the person sees it (zsh, a redraw, a progress bar, a long line)', async () => {
+  test.skip(!existsSync('/bin/zsh'), 'no zsh here')
+  const zdot = mkdtempSync(join(tmpdir(), 'teamax-zdot-'))
+  writeFileSync(join(zdot, '.zshrc'), "PROMPT='%F{green}➜%f %# '\nRPROMPT='%F{yellow}[%?]%f'\nunsetopt BEEP\n")
+  const app = await launch(newUserData(), { MYCEL_DESKTOP_TEST_SHELL: '/bin/zsh', ZDOTDIR: zdot })
+  try {
+    const page = await signIn(await addTeam(app, 'acme.localhost:19151', ACME))
+    const chat = uuid7()
+    await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
+    const term = await dock(app)
+    const line = "printf 'abc\\033[2Dxy\\n'; for i in 1 2 3; do printf '\\r%d%%' $((i*33)); sleep 0.1; done; echo; printf 'z%.0s' $(seq 1 120); echo"
+    const c = await call(ACME, 'terminal_run', { command: line }, { chatId: chat })
+    await expect(term.getByTestId('term-ask-line')).toHaveText(line)
+    await settled(term)
+    await term.getByTestId('term-ask-run-confirm').click()
+    const r = await result(ACME, c.callId)
+    const tab = /new tab (t\d+)/.exec(text(r))![1]
+    const read = await run(ACME, 'terminal_read', { tab }, { chatId: chat })
+    const body = /<terminal-output[^>]*>\n([\s\S]*)\n<\/terminal-output>/.exec(text(read))![1]!.split('\n')
+    // the typed line once, behind its prompt (not drawn twice by the line editor)
+    expect(body.filter((l) => l.includes('printf')).length).toBe(1)
+    // a cursor move rewrote "bc" to "xy"; the progress bar shows its last state; the long line is whole
+    expect(body).toContain('axy')
+    expect(body.filter((l) => /^\d+%$/.test(l))).toEqual(['99%'])
+    expect(body).toContain('z'.repeat(120))
+    expect(text(r)).toContain('Started in new tab')
+  } finally {
+    await close(app)
   }
 })

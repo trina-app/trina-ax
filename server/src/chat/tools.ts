@@ -8,6 +8,7 @@ import { isReservedPlace, parsePlace, type Place } from '@mycel/shared/places'
 import { chatKindOf, chatPlaces } from './place-ctx'
 import { chatFilesOf } from './chat-files'
 import { PLACE_WORDS } from '../files/places'
+import { syncPlaceFor } from '../sync/place'
 import { PLACE_PRODUCE_TOOLS } from '../files/place-output'
 import { isFreeRoam } from '../app-config'
 import { freeRoamToolCallRefused, freeRoamToolFenced } from '../demo/guard'
@@ -49,7 +50,7 @@ import { atLeast, isStaff, withMoreHiddenFolders, type Principal } from '../poli
 import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
-import { askShownAnswer } from './ask-record'
+import { askShownAnswer, cardAnswerLine } from './ask-record'
 import { formBlank, formQuestions, formShown, formText } from './ask-form'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
@@ -348,6 +349,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     // only (a sub-agent's view of the turn has no chatPlace)
     exec.files.chatPlace = chatPlaceHooks(exec)
   }
+  // folder sync conflicts that wait to be combined, as the chat place chat:sync/ (server/src/sync/place.ts): the main AI
+  // only (a sub-agent's view has no syncPlace); the hook checks the chat and the folder access again at each call
+  if (!exec.templateRun && exec.files) exec.files.syncPlace = syncPlaceFor(exec)
   // the comments under answers in this chat, read as this person while they see the chat (chat/answer-comments.ts):
   // a shared chat or one that still holds replies; never a scheduled run, Slack, a confidential, template or restricted
   // run, nor a sub-agent (PARENT_ONLY_TOOLS)
@@ -1939,7 +1943,10 @@ function bTools(exec: TurnExec): Tool[] {
         // the AI gets the real answer as this call's result. A card that asks several: one text with each question and its
         // answer, written here from the answers per question (chat/ask-form.ts)
         const form = formQuestions(request)
-        exec.patchToolStep('ask_user', () => ({ detail: (form ? formShown(form, answer, L) : askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L)).slice(0, 4000) }))
+        const shown = (form ? formShown(form, answer, L) : askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L)).slice(0, 4000)
+        // in view under the step, folded or not: each question with what was chosen (QA 12-04 NEW-A-1)
+        const inView = form ? shown : request.kind === 'ask_user' ? cardAnswerLine(request, answer, L) : null
+        exec.patchToolStep('ask_user', () => ({ detail: shown, ...(inView ? { answer: inView.slice(0, 4000) } : {}) }))
         if (form) answer = formText(form, answer, formBlank(L))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },
@@ -2197,7 +2204,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // each run its own window in the profile, named after the chat (the extension never mixes two runs' tabs)
       // a turn from this profile's side panel works on the person's own tab there (run.here; chrome/panel.ts)
       // ...and the page the person asked about there counts as allowed (exactly that host), unless the profile is limited
-      // to its own list (Settings › Browser: the person's own limit holds)
+      // to its own list (Settings › AI browser: the person's own limit holds)
       const run = profile ? { id: spec.chatId, title: runTitle(exec), ...(exec.chromePanel === profile.linkId ? { here: true as const, ...(profile.onlyListed ? {} : { pageSite: true as const }) } : {}) } : null
       const call: BrowserCall = async (tool, a) => {
         // a batch ran its steps before the one that needed the site: once the person allows it, it goes on from that step
@@ -2322,7 +2329,7 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
     return null
   }
   // nobody watches a scheduled run: only what the profile already allows
-  if (spec.clientKind === 'schedule') return `Not opened: ${host} is not allowed in ${where}, and nobody can answer a question during a scheduled run. Tell the user: open it once in a chat and press "Always allow" for that profile (or add it in Settings › Browser), and the task can use it from then on.`
+  if (spec.clientKind === 'schedule') return `Not opened: ${host} is not allowed in ${where}, and nobody can answer a question during a scheduled run. Tell the user: open it once in a chat and press "Always allow" for that profile (or add it in Settings › AI browser), and the task can use it from then on.`
   if (need.office) {
     if (exec.allowedHosts.has(host) || (keep && rt.siteGranted(spec.userId, host))) { office.add(host); sites.add(host); return null }
     const d = await exec.waitForPerson(officeSiteCard(exec, url, host, keep, profile), { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
@@ -2378,7 +2385,7 @@ function mayOfferProfileAll(exec: TurnExec, profile: TurnExec['chromeProfiles'][
 }
 
 /** The person picked "이 프로필에서 모든 사이트 허용" on a card: kept for that profile (Rule A: every chat, scheduled
- * runs and MCP apps, until Settings › Browser), audited; the rest of this answer uses it at once. */
+ * runs and MCP apps, until Settings › AI browser), audited; the rest of this answer uses it at once. */
 function allowAllInProfile(exec: TurnExec, profile: TurnExec['chromeProfiles'][number], via: 'site card' | 'address card') {
   const { rt, spec } = exec
   if (allowAllInLink(rt.db, spec.userId, profile.linkId)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_all_sites', profile: profile.linkId, on: true, via: via === 'site card' ? 'card' : 'address_card', turnId: spec.turnId } })
@@ -2386,7 +2393,7 @@ function allowAllInProfile(exec: TurnExec, profile: TurnExec['chromeProfiles'][n
 }
 
 /** The person picked "모든 프로필에 적용" (docs/decisions/20261130-browser-all-profiles.md): every profile of theirs, now
- * and later, unless one is limited to its list (Rule A, until Settings › Browser); audited; the rest of this answer uses
+ * and later, unless one is limited to its list (Rule A, until Settings › AI browser); audited; the rest of this answer uses
  * it at once in each of them. */
 function allowAllInEveryProfile(exec: TurnExec, via: 'site card' | 'address card') {
   const { rt, spec } = exec
@@ -2460,6 +2467,8 @@ export function placeRefusal(name: string, args: unknown): string | null {
     if (!isReservedPlace(value)) continue
     const place = parsePlace(value)
     if (place?.kind === 'reserved') return `Not done (${name}): ${place.why}.`
+    // folder sync conflicts (chat:sync/): list and read only, in every tool
+    if (place?.kind === 'sync') return `Not done (${name}): ${PLACE_WORDS.syncRead}`
     if ((PLACE_ARGS[name] ?? []).includes(key) && !(name === 'save_work_file' && place?.kind !== 'work')) continue
     // P3 (docs/AGENTS/plan/20261121-0652-places-outputs.md): a produce tool's output (or split_pdf's and resize_images'
     // folder) and make_file's source and template; the tool's own place check decides (files/place-output.ts: who may

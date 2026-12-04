@@ -11,6 +11,9 @@
 //   plugins/<id>/<version>/<file>          official plugin packages (docs/PLUGINS.md)          immutable
 //   apps/android/<version>/<file>          the Android app's APK for people who install it     immutable
 //                                          themselves (the website's download links)
+//   models/whisper/ggml-<name>-<sha8>.bin  the speech model the Windows app fetches on first use  immutable
+//                                          (desktop/src/main/whisper-dictation.ts checks its sha256; the name carries its
+//                                          first 8 hex digits, so a new model is a new path)
 //   ip                                     the caller's own address as Cloudflare saw it       never cached
 // with Range for resumed downloads. Nothing is listed; every other path is 404. `ip` is how a team server learns its
 // public exit address (server/src/tools/egress.ts: web_fetch refuses it, so a page cannot send the AI back through the
@@ -21,7 +24,7 @@ const DIR = 'office'
 const VERSION = '\\d{1,4}\\.\\d{1,4}\\.\\d{1,6}(?:-[0-9A-Za-z]+(?:\\.[0-9A-Za-z]+){0,3})?'
 const FILE = '[A-Za-z0-9][A-Za-z0-9._+-]{0,150}'
 const PLUGIN = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*){2,}'
-const KEY = new RegExp(`^(?:${DIR}\\/(?:(?:stable|beta)\\.json|${VERSION}\\/${FILE})|server\\/(?:(?:stable|beta)\\.json(?:\\.sig)?|${VERSION}\\/${FILE})|plugins\\/${PLUGIN}\\/${VERSION}\\/${FILE}|apps\\/android\\/${VERSION}\\/${FILE}\\.apk)$`)
+const KEY = new RegExp(`^(?:${DIR}\\/(?:(?:stable|beta)\\.json|${VERSION}\\/${FILE})|server\\/(?:(?:stable|beta)\\.json(?:\\.sig)?|${VERSION}\\/${FILE})|plugins\\/${PLUGIN}\\/${VERSION}\\/${FILE}|apps\\/android\\/${VERSION}\\/${FILE}\\.apk|models\\/whisper\\/ggml-[a-z0-9][a-z0-9._-]{0,60}-[0-9a-f]{8}\\.bin)$`)
 const MANIFEST = new RegExp(`^(?:${DIR}\\/(?:stable|beta)\\.json|server\\/.*\\.(?:json|sig))$`)
 
 const text = (status, body, extra = {}) =>

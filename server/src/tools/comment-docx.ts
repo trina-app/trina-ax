@@ -18,7 +18,7 @@ import type { AppContext } from '../context'
 import { ext, officeWorkerText, officeWorkerWrite } from '../files/extract'
 import { COMMENTS_MAX, DOCX_COMMENT_MAX, DOCX_COMMENT_MODE, xmlSafe, type DocxCommentResult } from '../files/docx-comment'
 import type { ToolCtx } from '../files/service'
-import { readRegular, sha256 } from '../files/store'
+import { KEPT_BOTH_SAY, readRegular, sha256 } from '../files/store'
 import { fileShareUrl } from '@mycel/shared/api'
 import { authorize } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
@@ -96,7 +96,7 @@ export async function commentDocx(ctx: AppContext, c: ToolCtx, a: z.output<typeo
 export function commentDocxText(r: CommentedDocx): string {
   const link = `[${r.path.split('/').pop()}](${fileShareUrl(r.path, 'preview')})`
   const where = r.conflictCopyOf
-    ? `'${r.conflictCopyOf}' was changed by someone else in the meantime, so the result was saved as '${r.path}' and the original left as it was. Tell the user about both.`
+    ? `'${r.conflictCopyOf}' was changed by someone else in the meantime, so the result was saved as '${r.path}' and the original left as it was. ${KEPT_BOTH_SAY}`
     : r.inPlace ? `Saved a new version of ${r.path} with the comments; the previous version is in its file history. Link for the user: ${link}`
     : `Saved ${r.path} with the comments; ${r.source} is unchanged. Link for the user: ${link}`
   const list = r.added.map((x, i) => `- comment ${i + 1} next to: "${x.paragraph.slice(0, 120)}"`)

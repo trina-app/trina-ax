@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Attachment, EngineId } from '@mycel/shared/api'
 import { useLocaleStore } from '../../src/i18n'
 import Composer from '../../src/components/chat/Composer'
-import { showsEnginePicker } from '../../src/components/chat/EngineMenu'
+import { engineModelLabel, showsEnginePicker } from '../../src/components/chat/EngineMenu'
 import { CHAT } from './fixtures'
 import { installDom, mount, removeDom } from './dom-host'
 
@@ -85,4 +85,19 @@ describe('the composer (a computer)', () => {
     }
   })
   test('two engines: the picker, Claude default + 3 models + ChatGPT default', async () => expect(await pickerRows(['claude-code', 'codex'], THREE_MODELS)).toBe(5))
+})
+
+describe('the picker button names a model once (QA 12-03 gap-picker: "Claude · Claude Sonnet")', () => {
+  test('a model whose name starts with the engine\'s reads alone; another keeps the engine before it', () => {
+    expect(engineModelLabel('claude-code', 'Claude Sonnet')).toBe('Claude Sonnet')
+    expect(engineModelLabel('claude-code', 'Claude Opus 5.5')).toBe('Claude Opus 5.5')
+    expect(engineModelLabel('claude-code', 'claude')).toBe('claude')
+    expect(engineModelLabel('claude-code', 'Sonnet')).toBe('Claude · Sonnet')
+    expect(engineModelLabel('codex', 'GPT-5.5')).toBe('ChatGPT · GPT-5.5')
+    expect(engineModelLabel('codex', 'ChatGPT 5')).toBe('ChatGPT 5')
+    expect(engineModelLabel('api', 'Qwen 3')).toBe('API · Qwen 3')
+    expect(engineModelLabel('claude-code', null)).toBe('Claude')
+    // "Claudette" is not "Claude …"
+    expect(engineModelLabel('claude-code', 'Claudette')).toBe('Claude · Claudette')
+  })
 })

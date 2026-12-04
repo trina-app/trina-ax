@@ -237,7 +237,7 @@ export class ChatStore {
     // a shared chat: a label names its paths only for a viewer who may see every one of them (else the words alone)
     const steps: Step[] = stored.map((s) => {
       if (earlier) {
-        const { sv: _sv, detail: _d, sources: _s, images: _i, devEnvRun: _r, posted: _p, shared: _sh, fixes: _f, memory: _m, skill: _skl, trashed: _tr, folders: _fo, moreFolders: _mf, scheduled: _sc, outcome: _oc, key: _k, tool, ...rest } = s
+        const { sv: _sv, detail: _d, answer: _an, sources: _s, images: _i, devEnvRun: _r, posted: _p, shared: _sh, fixes: _f, memory: _m, skill: _skl, trashed: _tr, folders: _fo, moreFolders: _mf, scheduled: _sc, outcome: _oc, key: _k, tool, ...rest } = s
         // (an interim step's text stays: it is the answer's own text, below)
         return { ...rest, ...(tool && knownStepTool(tool) ? { tool } : {}), ...(s.interim && s.detail !== undefined ? { detail: s.detail } : {}), label: stepWords(s, view!.locale ?? 'en') }
       }
@@ -245,7 +245,7 @@ export class ChatStore {
       const shows = !!view && s.sv.paths.every((p) => view.canList(p))
       const out = publicStep(s)
       if (shows) return { ...out, label: s.sv.label }
-      const { detail: _d, ...rest } = out
+      const { detail: _d, answer: _an, ...rest } = out
       return rest
     })
     // a shared chat: a step's detail (a card's answer, an error's words) and where a post went (Step.posted: a room's
@@ -256,13 +256,13 @@ export class ChatStore {
       // (share_with_person too: who got which files is the runner's: chat/shared-actions.ts)
       // (the record of a share or a stop, Step.shared, names files, places and people: the runner's card alone)
       // (and a line that repeats what a card asks: only who it waits for reaches the others, Chat.waitsFor)
-      if (stepRepeatsCard(st, !!stored[i]?.sv)) { const { detail: _d, posted: _p, shared: _sh, memory: _m, skill: _sk, trashed: _tr, scheduled: _sc, folders: _fo, moreFolders: _mf, sources: _so, outcome: _oc, key: _k, tool, ...rest } = st; steps[i] = { ...rest, ...(tool && (knownStepTool(tool) || internalStepTool(tool)) ? { tool } : {}), label: stepWords(st, view.locale ?? 'en') }; continue }
+      if (stepRepeatsCard(st, !!stored[i]?.sv)) { const { detail: _d, answer: _an, posted: _p, shared: _sh, memory: _m, skill: _sk, trashed: _tr, scheduled: _sc, folders: _fo, moreFolders: _mf, sources: _so, outcome: _oc, key: _k, tool, ...rest } = st; steps[i] = { ...rest, ...(tool && (knownStepTool(tool) || internalStepTool(tool)) ? { tool } : {}), label: stepWords(st, view.locale ?? 'en') }; continue }
       // (a memory step's record, Step.memory: the person's own memory, never anyone else's to see)
       // (and a scheduled task's card, Step.scheduled: the person's own task, its Pause and Delete theirs alone)
       // (and what a call came back with, Step.outcome: the runner's alone, as its detail)
       // (but an interim step's detail is the AI's text to the people of the chat, shown at its place like the answer's
       // own text: everyone who sees the answer sees it, docs/decisions/20261125-interim-text-inline.md)
-      if (st.detail !== undefined || st.posted !== undefined || st.shared !== undefined || st.memory !== undefined || st.skill !== undefined || st.trashed !== undefined || st.scheduled !== undefined || st.outcome !== undefined || st.key !== undefined) { const { detail: _d, posted: _p, shared: _sh, memory: _m, skill: _sk, trashed: _tr, scheduled: _sc, outcome: _oc, key: _k, ...rest } = st; steps[i] = st.interim && st.detail !== undefined ? { ...rest, detail: st.detail } : rest }
+      if (st.detail !== undefined || st.answer !== undefined || st.posted !== undefined || st.shared !== undefined || st.memory !== undefined || st.skill !== undefined || st.trashed !== undefined || st.scheduled !== undefined || st.outcome !== undefined || st.key !== undefined) { const { detail: _d, answer: _an, posted: _p, shared: _sh, memory: _m, skill: _sk, trashed: _tr, scheduled: _sc, outcome: _oc, key: _k, ...rest } = st; steps[i] = st.interim && st.detail !== undefined ? { ...rest, detail: st.detail } : rest }
       // (the folders a my_folders step listed are the runner's own: chat/my-folders.ts)
       if (steps[i]!.folders !== undefined) { const { folders: _fo, moreFolders: _mf, ...rest } = steps[i]!; steps[i] = rest }
     }
@@ -315,7 +315,7 @@ export class ChatStore {
   /** `answersOf`: whose answers the unseen marker and the last outcome come from (a shared chat: its creator's own
    * turns, for its creator; null for anyone else: no marker); absent: every answer (a chat of one person). `viewer`: whose
    * pin it shows (Chat.pinnedAt, chat/pins.ts). */
-  toChat(r: ChatRow, runState: ChatRunState, waiting = false, o: { answersOf?: string | null; viewer?: string; ending?: boolean; waitingForPlace?: boolean } = {}): Chat {
+  toChat(r: ChatRow, runState: ChatRunState, waiting = false, o: { answersOf?: string | null; viewer?: string; ending?: boolean; waitingForPlace?: boolean; askSeen?: boolean } = {}): Chat {
     const pinned = o.viewer ? this.pinnedAt(o.viewer, r.id) : null
     const folder = o.viewer ? this.folderOf(o.viewer, r) : null
     return {
@@ -324,6 +324,7 @@ export class ChatStore {
       createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), deletedAt: r.deleted_at ? iso(r.deleted_at) : null, runState,
       ...(isConfidentialChat(this.db, r.id) ? { confidential: true as const } : {}),
       ...(waiting ? { waiting: true as const } : {}),
+      ...(waiting && o.askSeen ? { askSeen: true as const } : {}),
       ...(o.ending ? { ending: true as const } : {}),
       ...(o.waitingForPlace ? { waitingForPlace: true as const } : {}),
       ...(o.answersOf === null ? {} : this.answerState(r, o.answersOf)),

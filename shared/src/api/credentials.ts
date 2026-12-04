@@ -16,6 +16,8 @@ export const CREDENTIAL_KINDS = CredentialKind.options
  * a caller-supplied base URL must be listed here, and the routes then ask for the password for it
  * (docs/DECISIONS.md "No password for the team's official AI accounts"). */
 export const CUSTOM_ADDRESS_KINDS: readonly CredentialKind[] = []
+/** the days Credential.usedBy counts back */
+export const CREDENTIAL_USED_DAYS = 30
 /** subscription kinds: no price per request (cost 0), the owner confirms the plan notice when adding one */
 export const SUBSCRIPTION_KINDS: readonly CredentialKind[] = ['anthropic-oauth', 'chatgpt']
 /** which engine a kind serves */
@@ -61,6 +63,9 @@ export const Credential = z.object({
   spendLimit: SpendLimit,
   /** this month (team time zone), counted per request by the model proxy; cost only for API keys (estimate) */
   month: z.object({ usd: z.number(), tokens: z.number().int(), requests: z.number().int() }),
+  /** how many people's answers used it in the last CREDENTIAL_USED_DAYS days (their turns, counted once each): the
+   * admin's list says "used by N people" beside the last use (QA 12-02 #78). Absent from older servers. */
+  usedBy: z.number().int().nonnegative().optional(),
   createdAt: IsoTime,
   /** a refused account: what the provider answered (HTTP status, error type and message, cleaned of tokens, e-mail
    * addresses and ids) and when; null otherwise */

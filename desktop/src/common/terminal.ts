@@ -141,11 +141,13 @@ export function chatOfUrl(url: string): string | null {
   return m ? m[1] : null
 }
 
-/** The shell a new tab starts: macOS and Linux a login shell, Windows Windows PowerShell. */
-export function shellCommand(platform: NodeJS.Platform, env: Record<string, string | undefined>, accountShell: string | null | undefined): string[] {
+/** The shell a new tab starts: macOS and Linux a login shell, Windows Windows PowerShell. `ai`: a tab the AI opens; on
+ * Windows it starts with -NoProfile, so no profile can put a function or an alias in front of a cmdlet the rules read
+ * (docs/decisions/20261203-terminal-rules-powershell.md); the person's own tabs keep their profile. */
+export function shellCommand(platform: NodeJS.Platform, env: Record<string, string | undefined>, accountShell: string | null | undefined, o: { ai?: boolean } = {}): string[] {
   if (platform === 'win32') {
     const root = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows'
-    return [`${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, '-NoLogo']
+    return [`${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, '-NoLogo', ...(o.ai ? ['-NoProfile'] : [])]
   }
   const ok = (s: string | null | undefined): s is string => typeof s === 'string' && s.startsWith('/') && !/[\0\n]/.test(s)
   const shell = ok(env.SHELL) ? env.SHELL : ok(accountShell) ? accountShell : platform === 'darwin' ? '/bin/zsh' : '/bin/bash'

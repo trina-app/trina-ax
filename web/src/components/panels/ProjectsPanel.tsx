@@ -48,6 +48,7 @@ import { whoSeesProject } from '../projectWho'
 import { ListIcon, ListRow } from '../list/List'
 import { PanelFrame, PanelSection, panelRow } from './PanelFrame'
 import { useGroupsRead } from './TrinaList'
+import { byRecentActivity } from '../../lib/projectOrder'
 import { ProjectsTrash } from './ProjectsTrash'
 import { useProjectRoom } from '../rooms/ProjectRoomButton'
 import { IconButton, useMediaQuery } from '../ui'
@@ -112,8 +113,7 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
   const projects = useMemo(() => {
     // (never one in the trash: the plain list has none, but a project read on its page may be in the store)
     const seen = [...Object.values(byId).filter((p) => listed?.has(p.id) && !p.inTrash), ...managed.filter((p) => !listed?.has(p.id))]
-    const at = (p: Project) => activity.get(p.id)?.lastActivityAt ?? ''
-    return seen.sort((a, b) => at(b).localeCompare(at(a)) || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+    return byRecentActivity(seen, (id) => activity.get(id)?.lastActivityAt)
   }, [byId, listed, activity, managed])
 
   // the project on screen: its page (and its files), or the chat of it opened from here (프로젝트 still lit)
@@ -142,11 +142,7 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
   const rows = (list: Project[]) => (
     <ul>
       {list.map((p) => {
-        const a = activity.get(p.id)
-        // "나만" for mine; "멤버 N명" (its page's words) for a team one
-        const who = onlyMine(p) ? t('projects.meta.me') : whoSeesProject(t, p, 'projects.whoMembers')
-        // a guest with no AI has no chats here (no Chats tab): no count of the team's chats either
-        const meta = noAiGuest ? who : [who, ...(a ? [formatRelative(a.lastActivityAt, locale), t('projectsPanel.chats', { n: a.count })] : [t('projectsPanel.noChats')])].filter(Boolean).join(' · ')
+        const { meta, metaKeep } = projectRowMeta(t, locale, p, activity.get(p.id), noAiGuest)
         const on = lit === p.id
         // no chats to open for a guest with no AI
         const foldable = !noAiGuest && p.member !== false
@@ -155,6 +151,7 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
           <ProjectRow
             key={p.id}
             project={p}
+            metaKeep={metaKeep}
             selected={on}
             meta={meta}
             onMembers={() => setMembers(p)}
@@ -199,7 +196,7 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
  * touch screen): the Projects page cards' menu (projectActions.tsx useProjectMenuItems: 이름 바꾸기, 멤버, 링크 복사,
  * 나가기, 삭제 by the same rules), so a project is renamed where people look for it. `onGone`: it left the list (deleted,
  * or I left it) */
-function ProjectRow({ project: p, selected, meta, onMembers, onGone, fold, canStart, mention, unread: news, chats }: { project: Project; selected: boolean; meta?: string; onMembers: () => void; onGone: () => void; fold?: { open: boolean; toggle: () => void }; canStart: boolean; mention?: ChatMention; unread?: boolean; chats?: ReactNode }) {
+function ProjectRow({ project: p, selected, meta, metaKeep, onMembers, onGone, fold, canStart, mention, unread: news, chats }: { project: Project; selected: boolean; meta?: string; metaKeep?: string | string[]; onMembers: () => void; onGone: () => void; fold?: { open: boolean; toggle: () => void }; canStart: boolean; mention?: ChatMention; unread?: boolean; chats?: ReactNode }) {
   const t = useT()
   const navigate = useNavigate()
   const more = useRef<HTMLButtonElement>(null)
@@ -235,6 +232,7 @@ function ProjectRow({ project: p, selected, meta, onMembers, onGone, fold, canSt
       name={p.name}
       nameTitle={p.name}
       meta={meta}
+      metaKeep={metaKeep}
       rowMenu={{ items, label: t('rooms.menu.rowLabel', { name: p.name }), tip: t('rooms.menu.label'), sheetTitle: p.name, buttonRef: more, testId: 'projects-panel-menu' }}
       testId="projects-panel-row"
       nameTestId="projects-panel-name"
@@ -443,6 +441,16 @@ function ProjectChatItem({ chat, mention: m, selected, rowClass, tag, onMove, on
       link={{ 'data-chat-id': c.id }}
     />
   )
+}
+
+/** A project row's second line: who sees it ("나만" for mine, "멤버 N명" as its page says for a team one), when its last
+ * chat moved and how many chats, each a whole part (list/List.tsx MetaParts). In the list's width "3 people · 5 days
+ * ago · 12 chats" lost its end (QA audit 12-02 #64), then its start with a stray dot in front (12-04 NEW-B-7); now a
+ * part that does not fit goes to a second line. A guest with no AI has no chats here (no Chats tab): no count either. */
+export function projectRowMeta(t: ReturnType<typeof useT>, locale: Parameters<typeof formatRelative>[1], p: Project, a: { lastActivityAt: string; count: number } | undefined, noAiGuest: boolean): { meta?: string; metaKeep?: string | string[] } {
+  const meta = onlyMine(p) ? t('projects.meta.me') : whoSeesProject(t, p, 'projects.whoMembers')
+  if (noAiGuest) return { meta }
+  return { meta, metaKeep: a ? [formatRelative(a.lastActivityAt, locale), t('projectsPanel.chats', { n: a.count })] : t('projectsPanel.noChats') }
 }
 
 /** 내 프로젝트: a project only I see: a personal one (in my own folder), or a team project nobody else sees by its rules

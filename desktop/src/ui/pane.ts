@@ -3,7 +3,7 @@
 // "AI가 브라우저를 쓰는 동안"), the person's permission question (once / always / deny; one at a time), the activity log
 // (everything the AI did or the browser refused, opened from the toolbar), at most one line over the page for what needs
 // the person now (common/pane-activity.ts), and the settings panel (site access: ask / allow all websites, and the
-// sites allowed always; the same value as the team page's Settings > Browser, and "allow all" is off when the team
+// sites allowed always; the same value as the team page's Settings > AI browser, and "allow all" is off when the team
 // turned that choice off). The page itself is a separate view placed under this toolbar by the main process; until its
 // first page is drawn this view shows the theme's own surface there (a loading line while a page loads). The edge
 // handle on the left (the strip this view reaches over the team page's edge) resizes the browser like the web app's

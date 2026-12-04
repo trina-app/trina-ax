@@ -288,7 +288,8 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
   const unanswered = mark === 'unanswered'
   // a memory step's detail is the memory's id (the server's record), never words to show; a tool's error text names a
   // chat file by its inner path: in words, never its file id (QA TC-7048)
-  const detail = unanswered || step.memory || step.skill || !words.detail || words.detail.startsWith('memory:') ? undefined : thinking ? words.detail : chatPlaceWords(words.detail, locale)
+  // a card's answer is in view under the row (Step.answer): its detail would say it again
+  const detail = unanswered || step.memory || step.skill || step.answer || !words.detail || words.detail.startsWith('memory:') ? undefined : thinking ? words.detail : chatPlaceWords(words.detail, locale)
   const expandable = !!(detail || step.sources?.length || step.images?.length || (subtask && (kids.length || hidden)))
   const running = mark === 'running'
   // a failure the AI went on past: "안 됐지만 트리나가 다른 방법으로 이어 갔어요" ("…찾고 있어요" while it answers and
@@ -389,6 +390,8 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
       )}
       {/* a narrow screen: the key input on its own dimmer line, under the tool's words, never cut */}
       {split && <p className="ml-11 pr-1 pl-0.5 text-xs text-faint [overflow-wrap:anywhere] sm:hidden" data-testid="step-key">{split.key}</p>}
+      {/* what the person chose on the card this call showed, "question → choice" per line (QA 12-04 NEW-A-1) */}
+      {step.answer && <p className="ml-11 pr-1 pl-0.5 text-xs whitespace-pre-wrap text-muted [overflow-wrap:anywhere]" data-testid="step-answer">{chatPlaceWords(step.answer, locale)}</p>}
       {step.devEnvRun && (step.devEnvRun.kind === 'server' ? <PreviewLine step={step} /> : <QueueLine step={step} />)}
       {step.memory?.first && ownMemory && (
         <p className="ml-6 px-1 text-xs text-muted" data-testid="memory-first-line">
@@ -609,9 +612,10 @@ export default function Steps({ steps: all, streaming, failed = false, receipt, 
           (docs/decisions/20261122-auto-memory.md) */}
       {/* (a personal skill saved, fixed or deleted too: docs/decisions/20261125-auto-personal-skills.md; and a call whose
           card still waits for the person) */}
-      {!open && top.some((s) => s.memory || s.skill || s.waiting) && (
+      {/* (and a card the person answered, with what they chose: Step.answer) */}
+      {!open && top.some((s) => s.memory || s.skill || s.waiting || s.answer) && (
         <ul className="mt-0.5 space-y-0.5" data-testid="steps-memory">
-          {top.filter((s) => s.memory || s.skill || s.waiting).map((s) => <StepRow key={s.id} step={s} live={false} marks={marks} />)}
+          {top.filter((s) => s.memory || s.skill || s.waiting || s.answer).map((s) => <StepRow key={s.id} step={s} live={false} marks={marks} />)}
         </ul>
       )}
       {/* a queued job outlives the answer: its place in line stays in view while the list is folded */}

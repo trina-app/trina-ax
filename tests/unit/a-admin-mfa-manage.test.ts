@@ -24,7 +24,7 @@ describe('two-step sign-in: password change and recovery codes', () => {
   beforeAll(async () => {
     h = await harness('admin-mfa-manage', {}, { mfa: true })
     owner = await withOwner(h)
-    const e = await owner.call('POST', '/api/me/mfa/enrol')
+    const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
     secret = e.secret
     recovery = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(secret, now()) })).recoveryCodes
   })
@@ -118,7 +118,7 @@ describe('two-step changes are told; who has not set it up is listed', () => {
     try {
       const owner = await withOwner(h)
       const notices = (action: string) => (h.ctx.db.query(`SELECT u.username AS who FROM credential_change_notices n JOIN users u ON u.id = n.user_id WHERE n.action = ? ORDER BY u.username`).all(action) as { who: string }[]).map((r) => r.who)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       // the owner's own: the owner (and every admin, none yet)
       expect(notices('signin_mfa_enrolled')).toEqual(['olga'])

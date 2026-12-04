@@ -7,7 +7,8 @@
 // "Try it", which opens Google and comes back to a page that says which account answered, signing nobody in
 // (server/src/auth/google-login.ts startGoogleTry). It replaces the Google row of Team settings.
 // The owner's "Require two-step sign-in for owners and admins" row (server/src/auth/mfa.ts mfaPolicy, off by default,
-// docs/decisions/20261202-admin-mfa-opt-in.md): flipped with the password again; shown on while the server forces it.
+// docs/decisions/20261202-admin-mfa-opt-in.md): flipped with the password again; shown on and read-only while the server
+// forces it, or while the team has Google data connected (docs/decisions/20261203-admin-mfa-google.md), with the reason.
 import { useEffect, useState } from 'react'
 import { GOOGLE_SIGN_IN_DOMAINS_MAX, GoogleDomain, type GoogleSignInAdminStatus } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
@@ -166,7 +167,7 @@ function AdminMfa() {
   const refreshMe = useSession((s) => s.refreshMe)
   const state = useLoad(() => (owner ? api.call(API.adminMfa) : Promise.resolve(null)))
   const [asking, setAsking] = useState<boolean | null>(null)
-  const [cur, setCur] = useState<{ on: boolean; forced: boolean } | null>(null)
+  const [cur, setCur] = useState<{ on: boolean; forced: boolean; google?: boolean } | null>(null)
   useEffect(() => { if (state.data) setCur(state.data) }, [state.data])
   if (!owner || !cur) return null
   const save = async (on: boolean, proof: ReauthProof): Promise<string | null> => {
@@ -186,12 +187,15 @@ function AdminMfa() {
       return null
     }
   }
-  const checked = cur.on || cur.forced
+  // required whatever the setting: the server's environment, or Google data on the team (the switch keeps the owner's
+  // own choice for when the last Google connection goes)
+  const locked = cur.forced || !!cur.google
+  const checked = cur.on || locked
   return (
     <SettingsSection title={t('signIn.security')} id="sign-in-security" testId="sign-in-security">
       <SettingRow id="sign-in-admin-mfa" testId="sign-in-admin-mfa" title={t('signIn.adminMfa')} inline attrs={{ 'data-on': checked ? 'true' : 'false' }}
-        desc={cur.forced ? t('signIn.adminMfaForced') : t('signIn.adminMfaDesc')}
-        control={<Switch id="sign-in-admin-mfa" external describedBy="sign-in-admin-mfa-desc" checked={checked} disabled={cur.forced || asking !== null} onChange={(v) => setAsking(v)} label={t('signIn.adminMfa')} testId="sign-in-admin-mfa-switch" />} />
+        desc={cur.forced ? t('signIn.adminMfaForced') : cur.google ? t('signIn.adminMfaGoogle') : t('signIn.adminMfaDesc')}
+        control={<Switch id="sign-in-admin-mfa" external describedBy="sign-in-admin-mfa-desc" checked={checked} disabled={locked || asking !== null} onChange={(v) => setAsking(v)} label={t('signIn.adminMfa')} testId="sign-in-admin-mfa-switch" />} />
       {asking !== null && (
         <ReauthDialog title={t('signIn.adminMfa')} body={t(asking ? 'signIn.adminMfaOnBody' : 'signIn.adminMfaOffBody')} confirm={t(asking ? 'signIn.adminMfaTurnOn' : 'signIn.adminMfaTurnOff')}
           danger={!asking} onClose={() => setAsking(null)} onConfirm={(proof) => save(asking, proof)} />

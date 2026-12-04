@@ -130,7 +130,7 @@ function FileRowBody({ roomId, hit }: { roomId: string; hit: RoomFileSearchHit }
       nameTitle={f.name}
       // who sent it is shortened first; when and the size stay whole
       meta={hit.author?.name ?? t('rooms.goneUser')}
-      metaKeep={[listTime(hit.createdAt, locale, t('sidebar.yesterday')), formatSize(f.size, locale), f.roomOnly ? t('rooms.file.roomOnly') : ''].filter(Boolean).join(' · ')}
+      metaKeep={[listTime(hit.createdAt, locale, t('sidebar.yesterday')), formatSize(f.size, locale), f.roomOnly ? t('rooms.file.roomOnly') : ''].filter(Boolean)}
       metaTestId="room-files-meta"
       li={{ 'data-testid': 'room-files-row', 'data-file-name': f.name }}
     />

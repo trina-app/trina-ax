@@ -43,7 +43,7 @@ import { acceptLanguage, precheckTarget, webFetch, wrapExternal, type FetchOptio
 import { renderPage } from './page-render'
 import { checkPage, pageCheckSummary, pageCheckText } from './artifact-check'
 import { isSharedChat, severalAuthors } from '../chat/shared'
-import { readRegularAsync } from '../files/store'
+import { KEPT_BOTH_SAY, readRegularAsync } from '../files/store'
 import { safeFile } from '../routes/web-static'
 import { REPO_ROOT } from '../app-config'
 import { PRODUCT } from '@mycel/shared'
@@ -154,7 +154,7 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
       if (writesHangul('make_file', a) && !hwpWritingOn(ctx)) throw new ToolError(hwpWritingOffTextFor(ctx.db, t.user.id), 'hwp_writing_off')
       const r = await c.makeFile.run(t, a)
       const saved = r.conflictCopyOf
-        ? `'${r.conflictCopyOf}' already exists and was not read in this chat, so the new file was saved as '${r.path}' (${human(r.size)}). Tell the user about both. To update a file instead, read it first and save to its name.`
+        ? `'${r.conflictCopyOf}' already exists and was not read in this chat, so the new file was saved as '${r.path}' (${human(r.size)}). ${KEPT_BOTH_SAY} To update a file instead, read it first and save to its name.`
         : `Saved ${r.path} (${human(r.size)}). Link for the user: [${r.path.split('/').pop()}](${fileShareUrl(r.path, 'preview')})`
       const extraLines = (r.conditional ? `\nThe file has ${r.conditional} conditional formatting rule${r.conditional === 1 ? '' : 's'}.` : '') +
         (r.svgPictures ? `\n${r.svgPictures} SVG picture${r.svgPictures === 1 ? ' was' : 's were'} put in as PNG.` : '') +

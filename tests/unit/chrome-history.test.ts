@@ -1,6 +1,6 @@
 // search_browser_history (docs/decisions/20261129-browser-history-search.md): the time range in the person's zone, the
 // server's own filter and words, the frames to the extension (only one that said it can), the profile's switch in
-// Settings › Browser, where the tool is offered, and "remember this page" (no card since 20261201-undo-not-cards).
+// Settings › AI browser, where the tool is offered, and "remember this page" (no card since 20261201-undo-not-cards).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'
 import { API, CHROME_WS_PATH, CHROME_WS_PROTOCOL, type ChromeServerFrame } from '@mycel/shared/api'
@@ -199,7 +199,7 @@ describe('a search in the person\'s own chat', () => {
     expect(e.searches().length).toBe(0)
   })
 
-  test('Settings › Browser off: the extension is told to drop the permission, and the search is refused without asking it', async () => {
+  test('Settings › AI browser off: the extension is told to drop the permission, and the search is refused without asking it', async () => {
     h.ctx.db.query("DELETE FROM chrome_links WHERE user_id = 'alice'").run()
     const { token, linkId } = await link('alice', 'Work')
     const e = await ext(token, ['history'])

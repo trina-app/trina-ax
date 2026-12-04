@@ -2,11 +2,29 @@
 // zones first and a search over all of them. The saved value stays the IANA name. A computer: a search box over a select;
 // a phone: the row of rooms/PhoneChoice with the same search under it (the sheet lists what the search keeps).
 import clsx from 'clsx'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useT } from '../../i18n'
-import { zoneGroups } from '../../lib/time-zones'
+import { browserTimeZone, zoneGroups } from '../../lib/time-zones'
 import { inputCls } from '../ui'
 import { PhoneChoiceRow } from '../phone/PhoneChoice'
+
+/** Whether the ~400 zones outside the common list are built yet: not on the first paint (their labels take about a
+ * tenth of a second with Intl, QA 12-03 gap-skeleton), as soon as the browser is idle after it, at once on a search or
+ * when the list is about to open. */
+function useAllZones(): [boolean, () => void] {
+  const [all, setAll] = useState(false)
+  useEffect(() => {
+    if (all) return
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void }
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(() => setAll(true), { timeout: 1500 })
+      return () => w.cancelIdleCallback?.(id)
+    }
+    const id = setTimeout(() => setAll(true), 50)
+    return () => clearTimeout(id)
+  }, [all])
+  return [all, () => setAll(true)]
+}
 
 function Search({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
   const t = useT()
@@ -17,11 +35,12 @@ export function TimeZoneSelect({ id, describedBy, value, onChange }: { id: strin
   const t = useT()
   const locale = useLocale()
   const [q, setQ] = useState('')
-  const g = useMemo(() => zoneGroups(value, locale, q), [value, locale, q])
+  const [all, loadAll] = useAllZones()
+  const g = useMemo(() => zoneGroups(value, locale, q, browserTimeZone(), all || !!q), [value, locale, q, all])
   return (
     <div className="flex flex-col gap-2 md:w-64">
       <Search id={`${id}-search`} value={q} onChange={setQ} />
-      <select id={id} aria-describedby={describedBy} className={clsx(inputCls, 'w-full')} value={value} onChange={(e) => onChange(e.target.value)} data-testid="team-time-zone">
+      <select id={id} aria-describedby={describedBy} className={clsx(inputCls, 'w-full')} value={value} onChange={(e) => onChange(e.target.value)} onFocus={loadAll} onPointerDown={loadAll} data-testid="team-time-zone">
         {g.common.length > 0 && <optgroup label={t('teamSettings.timeZoneCommon')}>{g.common.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</optgroup>}
         {g.other.length > 0 && <optgroup label={t('teamSettings.timeZoneOther')}>{g.other.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</optgroup>}
       </select>
@@ -34,8 +53,9 @@ export function PhoneTimeZoneRow({ value, onChange }: { value: string; onChange:
   const t = useT()
   const locale = useLocale()
   const [q, setQ] = useState('')
-  const g = useMemo(() => zoneGroups(value, locale, q), [value, locale, q])
-  const all = useMemo(() => zoneGroups(value, locale).common, [value, locale])
+  const [full] = useAllZones()
+  const g = useMemo(() => zoneGroups(value, locale, q, browserTimeZone(), full || !!q), [value, locale, q, full])
+  const all = useMemo(() => zoneGroups(value, locale, '', browserTimeZone(), false).common, [value, locale])
   // the current zone stays among the options, so the row shows its label while the search narrows the sheet
   const options = [...g.common, ...g.other]
   const cur = all.find((c) => c.value === value) ?? options.find((c) => c.value === value) ?? { value, label: value }

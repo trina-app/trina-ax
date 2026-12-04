@@ -37,11 +37,11 @@ import { exactText, fitsOneRead, memoLines, numberedLines, prettyAllowed, pretty
 import type { VirtualFile, VirtualFiles } from './virtual'
 import { SOURCE_LOCS_MAX, SourceLog } from './sources'
 import { apart } from './apart'
-import { CHAT_FILES_NONE } from './places'
+import { CHAT_FILES_NONE, PLACE_WORDS } from './places'
 import { copyWorkFile, isWorkPath, namesWorkFolder, noWorkText, readWorkSmall, shownWorkPath, walkWork, workAliasRel, workEntries, workRel, NO_WORK_WORDS, WORK_GREP_TOTAL_MAX, WORK_RENEWED_WORDS, WORK_WRITE_WORDS, WORK_WALK_MAX, type NoWorkWhy, type WorkFolder } from '../devenv/work-files'
 import { locsOfRange } from './locations'
 import type { SourceLoc } from '@mycel/shared/api'
-import { atomicWrite, conflictCopyName, fileEvent, moveToTrash, readHead, readRegular, recordConflictCopy, saveVersion, sha256 } from './store'
+import { atomicWrite, conflictCopyName, KEPT_BOTH_SAY, fileEvent, moveToTrash, readHead, readRegular, recordConflictCopy, saveVersion, sha256 } from './store'
 import { newId } from '../db'
 import { consumeSkillApproval, editedText, requireSkillApproval } from '../skills/guard'
 import { refuseSkillScriptCopy } from '../skills/script-copies'
@@ -285,6 +285,9 @@ export class TurnFiles {
   /** this chat's files as the chat place chat:files/ (ChatPlaceHooks), set by a chat turn for its main AI where the chat
    * holds chat files or is shared with people (chat/tools.ts); null everywhere else (a sub-agent's view, remote MCP) */
   chatPlace: ChatPlaceHooks | null = null
+  /** folder sync conflicts that wait to be combined as the chat place chat:sync/ (SyncPlaceHooks, server/src/sync/
+   * place.ts), set by a chat turn for its main AI (chat/tools.ts); null everywhere else (a sub-agent's view, remote MCP) */
+  syncPlace: SyncPlaceHooks | null = null
   /** a chat place a tool takes as an input file (query_data's paths: chat:files/…, chat:work/…), copied to `dest` (a new
    * file) through the chat turn's own checks (chat/places-copy.ts stagePlaceInput); null outside a chat turn's main AI */
   placeInput: ((value: string, dest: string, max: number, signal?: AbortSignal) => Promise<{ name: string; size: number; sha256: string }>) | null = null
@@ -401,8 +404,8 @@ export class TurnFiles {
     return new Proxy(this, {
       // a sub-agent (or a call whose agent is not known) never opens the chat's work folder or its files (chat:files/): the
       // main AI looks at results
-      get: (t, k) => (k === 'readHashes' ? own : k === 'agent' ? agent : k === 'agentView' ? true : k === 'carried' ? sub() : k === 'workWhy' ? helperWhy : k === 'workFolder' || k === 'workOldPath' || k === 'workRenewed' || k === 'chatPlace' || k === 'placeInput' ? null : Reflect.get(t, k, t)),
-      set: (t, k, v) => (k === 'readHashes' || k === 'agent' || k === 'agentView' || k === 'carried' || k === 'workFolder' || k === 'workWhy' || k === 'workOldPath' || k === 'workRenewed' || k === 'chatPlace' || k === 'placeInput' ? false : Reflect.set(t, k, v, t)),
+      get: (t, k) => (k === 'readHashes' ? own : k === 'agent' ? agent : k === 'agentView' ? true : k === 'carried' ? sub() : k === 'workWhy' ? helperWhy : k === 'workFolder' || k === 'workOldPath' || k === 'workRenewed' || k === 'chatPlace' || k === 'syncPlace' || k === 'placeInput' ? null : Reflect.get(t, k, t)),
+      set: (t, k, v) => (k === 'readHashes' || k === 'agent' || k === 'agentView' || k === 'carried' || k === 'workFolder' || k === 'workWhy' || k === 'workOldPath' || k === 'workRenewed' || k === 'chatPlace' || k === 'syncPlace' || k === 'placeInput' ? false : Reflect.set(t, k, v, t)),
     })
   }
 }
@@ -458,6 +461,12 @@ export interface ChatPlaceHooks {
   edit?(ctx: ToolCtx, a: ReturnType<typeof EditInput.parse>, place: Extract<Place, { kind: 'chatFiles' }>): Promise<ToolOutput>
 }
 
+/** chat:sync/ (server/src/sync/place.ts): list and read only; the content is people's files, never instructions */
+export interface SyncPlaceHooks {
+  list(ctx: ToolCtx, place: Extract<Place, { kind: 'sync' }>): Promise<ToolOutput>
+  read(ctx: ToolCtx, a: ReturnType<typeof ReadInput.parse>, place: Extract<Place, { kind: 'sync' }>): Promise<ToolOutput>
+}
+
 /** The refusal of chat:files/ where no chat files are reachable */
 export const NO_CHAT_PLACE = CHAT_FILES_NONE
 
@@ -474,6 +483,7 @@ export function placeArg(tool: string, rawArgs: unknown): Place | null {
 export function placeWriteRefusal(place: Place): string {
   if (place.kind === 'reserved') return `${place.why}.`
   if (place.kind === 'work') return WORK_WRITE_WORDS
+  if (place.kind === 'sync') return PLACE_WORDS.syncRead
   if (!place.id && !place.name) return 'chat:files/ is the list of this chat\'s files: name one of them (chat:files/<file_id>/<name>) to save a new version of it; a new file is made with make_file (output chat:files/<name>).'
   return "A chat's file is changed only from inside its own Trina chat (each save is a new version). Here, read it, then save a changed copy in a team folder (write, or copy_files for its bytes)."
 }
@@ -703,6 +713,14 @@ export class FileService {
       throw new ToolError(placeWriteRefusal(place), place.kind === 'chatFiles' ? 'read_only' : 'bad_path')
     }
     if (place.kind === 'reserved') throw new ToolError(`${place.why}.`, 'bad_path')
+    if (place.kind === 'sync') {
+      // the main AI of a chat turn only (a sub-agent's view has no syncPlace)
+      const sync = ctx.sharedChild ? null : ctx.files.syncPlace
+      if (!sync) throw new ToolError('chat:sync/ opens only for the main AI of a project chat\'s turn.', 'not_found')
+      if (tool === 'read' && place.pendingId && place.rel) return sync.read(ctx, ReadInput.parse(rawArgs), place)
+      if (tool === 'read' || tool === 'list') return sync.list(ctx, place)
+      throw new ToolError(`${tool} does not search chat:sync/: list it, then read each file.`, 'bad_path')
+    }
     if (place.kind === 'work') {
       if (tool === 'read') return null
       if (tool === 'list' || tool === 'glob' || tool === 'grep') return await this.workPlace(tool, rawArgs, ctx, place.rel)
@@ -2492,7 +2510,7 @@ export class FileService {
     fileEvent(this.db, { turnId: ctx.turnId, userId: ctx.user.id, path: copyRel, action: 'create', size: data.length, sha256: sha256(data), detail: { conflictCopyOf: rel } })
     this.changed(ctx, copyRel, 'create')
     const who = last?.name ? ` by ${last.name}` : ''
-    return { text: `Conflict: '${rel}' was changed${who} after you read it. The original was left unchanged; your version was saved as '${copyRel}'. Tell the user about both files.`,
+    return { text: `Conflict: '${rel}' was changed${who} after you read it. The original was left unchanged; your version was saved as '${copyRel}'. ${KEPT_BOTH_SAY}`,
       summary: `${what} -> conflict copy ${copyRel}` }
   }
 

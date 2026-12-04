@@ -46,7 +46,7 @@ export const FEATURES: Feature[] = [
   { id: 'auth.reset', name: 'Password reset link', area: 'Sign-in & account', endpoints: ['passwordResetInfo', 'completePasswordReset'], screens: ['/reset-password/:token'] },
   { id: 'auth.invite', name: 'Accept an invite', area: 'Sign-in & account', endpoints: ['inviteInfo', 'acceptInvite'], screens: ['/invite/:token'] },
   { id: 'auth.team-link', name: 'Join with the team link', area: 'Sign-in & account', endpoints: ['teamLinkInfo', 'joinTeamLink', '*TeamLink'], screens: ['/join'] },
-  { id: 'auth.admin-mfa', name: 'Two-step sign-in: an authenticator app (TOTP) at every sign-in, opt-in (the owner can require it of owners and admins), with recovery codes (copy, download, make new ones in Settings › Security)', area: 'Sign-in & account', endpoints: ['startMfaEnrolment', 'confirmMfaEnrolment', 'verifyMfa', 'renewMfaRecoveryCodes', 'resetUserMfa', 'adminMfa', 'setAdminMfa'], screens: ['/mfa'] },
+  { id: 'auth.admin-mfa', name: 'Two-step sign-in: an authenticator app (TOTP) at every sign-in, opt-in (the owner can require it of owners and admins), required of owners and admins while the team has Google data, with recovery codes (copy, download, make new ones in Settings › Security) and devices trusted for 30 days (forget them in Settings › Security)', area: 'Sign-in & account', endpoints: ['startMfaEnrolment', 'confirmMfaEnrolment', 'verifyMfa', 'renewMfaRecoveryCodes', 'resetUserMfa', 'adminMfa', 'setAdminMfa', 'myTrustedDevices', 'forgetTrustedDevices'], screens: ['/mfa'] },
   { id: 'auth.devices', name: 'Signed-in devices', area: 'Sign-in & account', endpoints: ['mySessions', 'revokeMySession'], screens: ['/settings/security', '/settings/security/devices'] },
   { id: 'account.profile', name: 'Profile, photo and language', area: 'Sign-in & account', endpoints: ['updateMe', 'updateMyProfile', 'putMyAvatar', 'deleteMyAvatar', 'personAvatar'], screens: ['/settings/profile'] },
   { id: 'account.status', name: 'Status message and away', area: 'Sign-in & account', endpoints: ['setMyStatus', 'clearMyStatus', 'setMyAway'] },
@@ -85,6 +85,7 @@ export const FEATURES: Feature[] = [
   { id: 'projects.update-notice', name: 'Projects become members-only (0.5 update notice)', area: 'Projects', endpoints: ['*ProjectsUpdateNotice'] },
   { id: 'projects.dev-env', name: 'Dev environment of a project', area: 'Projects', endpoints: ['devEnv', 'devEnvStop', 'devEnvRunStop', 'devEnvActivity', 'myDevEnvRuns', 'stopMyDevEnvRun', 'previewMyDevEnvRun'] },
   { id: 'projects.folder-sync', name: 'A project folder on a computer kept in step with the team folder (desktop app), with a hidden whole-project history on the team server', area: 'Projects', endpoints: ['syncLink', 'syncChanges', 'syncSend'] },
+  { id: 'projects.folder-history', name: 'A synced folder\'s whole-folder Version history on the Files screen: restore the folder to a point, start the history again', area: 'Projects', endpoints: ['syncFolders', 'syncHistory', 'syncPoint', 'syncRestore', 'syncRestart'] },
   { id: 'projects.dev-env-sites', name: 'Dev environment sites and full internet', area: 'Projects', endpoints: ['myDevEnvSites', 'removeMyDevEnvSite', 'setMyDevEnvFullInternet'], screens: ['/settings/dev-env-sites'] },
 
   // ---------------- Files ----------------

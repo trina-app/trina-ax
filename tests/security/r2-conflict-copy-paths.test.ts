@@ -26,12 +26,12 @@ async function tool(who: Who, name: string, args: unknown, tc = A.toolCtx(who, A
 describe('every conflict copy is announced and kept in the history', () => {
   test('POST /api/files/copy replace over a file changed since: both people told, the copy in the history', async () => {
     expect((await save('alice', 'users/alice/report.md', '# Q3\nalice draft\n', null)).status).toBe(200)
-    const c1 = await A.json('/api/files/copy', { as: 'alice', ...jsonBody({ from: 'users/alice/report.md', to: 'groups/marketing/report.md' }) })
+    const c1 = await A.json('/api/files/copy', { as: 'alice', ...jsonBody({ from: 'users/alice/report.md', to: 'groups/marketing/report.md', confirm: true }) })
     expect(c1.status).toBe(201)
     const base = c1.body.sha256 as string
     expect((await save('erin', 'groups/marketing/report.md', '# Q3\nerin edit\n', base)).body.conflict).toBe(false)
     A.hub.clear()
-    const c2 = await A.json('/api/files/copy', { as: 'alice', ...jsonBody({ from: 'users/alice/report.md', to: 'groups/marketing/report.md', onExists: 'replace', baseSha256: base }) })
+    const c2 = await A.json('/api/files/copy', { as: 'alice', ...jsonBody({ from: 'users/alice/report.md', to: 'groups/marketing/report.md', onExists: 'replace', baseSha256: base, confirm: true }) })
     expect(c2.status).toBe(201)
     expect(c2.body.path).toMatch(/^groups\/marketing\/report \(edited at the same time - Alice Kim .*\)\.md$/)
     const n = notices()
@@ -48,7 +48,8 @@ describe('every conflict copy is announced and kept in the history', () => {
     const r2 = await tool('alice', 'make_file', { content: '# Deck\nalice\n', format: 'docx', output: 'groups/marketing/deck.docx' })
     expect(r2.isError).toBe(false)
     const copy = /saved as '([^']+)'/.exec(r2.text)?.[1]
-    expect(copy).toMatch(/^groups\/marketing\/deck \(edited at the same time - Alice Kim .*\)\.docx$/)
+    // a name taken by a file the AI never read: "name (2)", as a computer names a second file (#1043, QA 12-04 NEW-A-6)
+    expect(copy).toBe('groups/marketing/deck (2).docx')
     expect(notices().map((e) => e.to).sort()).toEqual(['alice', 'erin'])
     for (const e of notices()) expect(e.data.copyPath).toBe(copy!)
     expect((await history('alice', 'groups/marketing/deck.docx')).filter((v) => v.kind === 'conflict_copy').map((v) => v.conflictPath)).toEqual([copy!])

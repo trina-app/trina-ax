@@ -26,6 +26,8 @@ export const SYNC_NO_HISTORY_FROM = 20 * 1024 * 1024
 export const SYNC_FRAMES_MAX = 200
 /** The repo of one synced folder at most (code and text only). */
 export const SYNC_REPO_MAX = 1024 * 1024 * 1024
+/** Linked subfolders (each its own repo) of one project at most, besides the project folder itself. */
+export const SYNC_ROOTS_MAX = 5
 
 /** Why a call was refused (HttpError params.reason). */
 export const SYNC_REFUSALS = [
@@ -52,12 +54,17 @@ export const SYNC_REFUSALS = [
   'bad_zip',
   // a media upload that is missing, not finished, or for another path
   'bad_upload',
+  // the project has SYNC_ROOTS_MAX linked subfolders already (link of one more, or use of one past them that came back
+  // from the trash); the project folder itself is always allowed
+  'too_many_roots',
+  // the subfolder is inside or around a subfolder that is linked already
+  'nested_root',
 ] as const
 export type SyncRefusal = (typeof SYNC_REFUSALS)[number]
 
 export const SyncLinkBody = z.strictObject({
   chatId: Uuid7,
-  /** a folder inside the project's folder, relative to it; absent: the whole project folder */
+  /** a folder inside the project's folder, relative to it (needs write access); absent: the whole project folder */
   subfolder: RelPath.refine((p) => p !== '', { message: 'required' }).optional(),
 })
 export const SyncLinked = z.object({
@@ -101,6 +108,11 @@ export const SyncSendMeta = z.strictObject({
   deletes: z.array(RelPath.refine((p) => p !== '')).max(SYNC_ENTRIES_MAX).default([]),
   /** large media and files over SYNC_FILE_REPO_MAX, sent as chunked uploads */
   media: z.array(SyncMediaUpload).max(500).default([]),
+  /** sha256 of the team file the computer last had (null: none) for zip entries and deletes. Needed for every path the
+   * repo does not keep (media over 1 MB, the pictures of a frames folder, files over 5 MB: the `media` list of
+   * changes); the server ignores it for paths the repo keeps. Missing for such a path: an unknown base, so a changed
+   * file is kept both and a delete is not done. */
+  bases: z.array(z.strictObject({ path: RelPath, baseSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable() })).max(SYNC_ENTRIES_MAX).default([]),
 })
 export type SyncSendMeta = z.infer<typeof SyncSendMeta>
 export const SyncSendFields = z.object({ meta: z.string().min(2).max(2 * 1024 * 1024) })
@@ -108,17 +120,29 @@ export const SyncSendFields = z.object({ meta: z.string().min(2).max(2 * 1024 * 
 export const SyncSent = z.object({
   /** the folder's latest point after this send */
   head: SyncCommit.nullable(),
+  /** the point made from this send's files (the computer's own files exactly). After a merge `head` also holds other
+   * people's bytes: the computer receives changes since `own` before it uses `head` as its base, so every byte it did
+   * not send arrives as a received change. Absent with needsCombine. */
+  own: SyncCommit.optional(),
   /** paths written or deleted as sent */
   applied: z.array(z.string()),
-  /** text conflicts the AI combines (merge, a later version; always empty here) */
+  /** text conflicts that wait for the AI to combine them: the team file stays for now; the conflicting versions with
+   * markers are at chat:sync/<pendingId>/<path> for that chat's turn. The next sync records the combined file. Left
+   * 24 h: the team file stays and this version becomes a conflict copy. */
   conflicts: z.array(z.string()),
+  /** the waiting combine of `conflicts` (sync_pending) */
+  pendingId: Uuid7.optional(),
   /** a file changed on the team since `base`: the team file stays, the computer's version is a conflict copy */
   keptBoth: z.array(z.object({ path: z.string(), copy: z.string() })),
+  /** deletes not done: the team file changed since the computer's base, the base is unknown (`bases`), or the path is
+   * now a folder. The team file stays and comes back with the next receive. Absent when every delete was done. */
+  notDeleted: z.array(z.string()).optional(),
   /** files of the send left out, each with its reason: a type the team files do not keep (a program or script name, a
    * native program, a page named as a picture: uploads/file-type.ts). The team side leaves the same files out. */
   refused: z.array(z.object({ path: z.string(), reason: z.string() })),
-  /** `base` is not the folder's latest point: nothing was written. The computer receives first (changes since `base`)
-   * and sends again on the new point. `paths`: the sent paths that the team changed too. */
+  /** `base` is not a point of the folder this server knows (or null on a folder with files): nothing was written. The
+   * computer receives first (changes since `base`) and sends again on the new point. `paths`: the sent paths that the
+   * team changed too. A known `base` that is not the latest point is merged. */
   needsCombine: z.object({ head: SyncCommit.nullable(), paths: z.array(z.string()) }).optional(),
 })
 export type SyncSent = z.infer<typeof SyncSent>
@@ -133,6 +157,14 @@ export const SyncChangesList = z.object({
   /** every media file and large file of the folder now (never in the repo): fetched with the download route on request */
   media: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), version: z.number().int().nonnegative() })),
   leftOut: z.array(z.string()),
+  /** restores of the whole folder between `since` and `head` (Files › Version history; server/src/sync/restore.ts),
+   * oldest first. Each one brings back other people's bytes, so the app counts it as received code for this computer,
+   * also for the person who pressed it (plan decision 12 / C1). Absent from an older server. */
+  restores: z.array(z.object({ commit: SyncCommit, by: z.string().nullable(), at: z.string(), to: z.string() })).optional(),
+  /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX (stays so until an admin
+   * resets it: no history clean-up in this version) or the team's storage is full (until space is freed). The list is
+   * as of `head`; sends are refused (repo_full, storage_full) meanwhile. */
+  full: z.enum(['repo_full', 'storage_full']).optional(),
 })
 export type SyncChangesList = z.infer<typeof SyncChangesList>
 
@@ -142,5 +174,5 @@ export const SYNC = {
   syncChanges: endpoint({ method: 'GET', path: '/api/sync/:id/changes', auth: 'user', owner: 'C', query: SyncChangesQuery, response: stream(false),
     summary: 'The files changed since a point, as one zip: changes.json (SyncChangesList) then files/<path>. Commits the team folder\'s own changes first. Needs read access and the chat. 429 past 60 a minute.' }),
   syncSend: endpoint({ method: 'POST', path: '/api/sync/:id/send', auth: 'user', owner: 'C', body: multipart(SyncSendFields, SYNC_ZIP_MAX), response: SyncSent,
-    summary: 'Send the computer\'s changes: a zip of changed files (each at most 5 MB, 45 MB and 5,000 entries in all) and `meta` (SyncSendMeta). One send = one point authored by the person. Each file is written only if the team file did not change since `base`, else both are kept. A `base` that is not the latest point writes nothing and answers needsCombine. Needs write access. 429 past 30 a minute.' }),
+    summary: 'Send the computer\'s changes: a zip of changed files (each at most 5 MB, 45 MB and 5,000 entries in all) and `meta` (SyncSendMeta). One send = one point authored by the person. Each file is written only if the team file did not change since `base`, else both are kept. A known `base` that is not the latest point is merged: clean changes are written, text conflicts wait for the AI at chat:sync/ (conflicts, pendingId), files that cannot be merged are kept both. An unknown `base` writes nothing and answers needsCombine. Needs write access. 429 past 30 a minute.' }),
 } as const

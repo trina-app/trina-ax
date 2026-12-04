@@ -396,12 +396,20 @@ export function hideValues(text: string, values: string[]): string {
 
 /** The environment a program gets: this app's, without what belongs to Electron or to the AppImage the app runs from
  * (its variables, its mount in LD_LIBRARY_PATH and PATH: ./linux.ts), a PATH that finds the usual places, and the
- * person's setting values. */
-export function envFor(values: Record<string, string>, dirs: string[], base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+ * person's setting values. One PATH: Windows reads variable names without case, and the app's own environment there
+ * holds `Path`; every spelling of it is removed first (a child that got both `Path` and `PATH` used either), and a
+ * setting value named so on Windows replaces it the same way. */
+export function envFor(values: Record<string, string>, dirs: string[], base: NodeJS.ProcessEnv = process.env, platform: string = process.platform): NodeJS.ProcessEnv {
+  const win = platform === 'win32'
+  const isPath = (k: string) => k.toUpperCase() === 'PATH'
   const env: NodeJS.ProcessEnv = {}
-  for (const [k, v] of Object.entries(withoutAppImage(base))) if (!/^(ELECTRON_|MYCEL_DESKTOP_)/.test(k)) env[k] = v
-  env.PATH = dirs.filter((d) => !insideAppDir(d, base.APPDIR)).join(path.delimiter)
-  return { ...env, ...values }
+  for (const [k, v] of Object.entries(withoutAppImage(base))) if (!/^(ELECTRON_|MYCEL_DESKTOP_)/i.test(k) && !isPath(k)) env[k] = v
+  env.PATH = dirs.filter((d) => !insideAppDir(d, base.APPDIR)).join(win ? ';' : ':')
+  for (const [k, v] of Object.entries(values)) {
+    if (win && isPath(k)) env.PATH = v
+    else env[k] = v
+  }
+  return env
 }
 
 interface Running {
@@ -634,7 +642,7 @@ export class LocalApps {
     if ('refused' in l) return { failure: 'start_failed', error: l.error, cause: l.refused }
     let child: ChildProcessWithoutNullStreams
     try {
-      child = this.spawnLaunch(l, { env: envFor(this.d.settings(team, call.connectionId), dirs), group: true })
+      child = this.spawnLaunch(l, { env: envFor(this.d.settings(team, call.connectionId), dirs, process.env, this.platform()), group: true })
     } catch (e) { return { failure: 'start_failed', error: e instanceof Error ? e.message : String(e) } }
     const r: Running = { key, child, waiting: new Map(), init: null, initializing: null, initialized: false, stderr: '', exited: false, onExit: new Set(), account }
     this.running.set(slot, r)
@@ -957,7 +965,7 @@ export class LocalApps {
       const finish = (code: number | null) => { if (done) return; done = true; clearTimeout(timer); resolve(code === 0 ? out : '') }
       let child: ChildProcessWithoutNullStreams
       try {
-        child = this.spawnLaunch(l, { env: envFor(this.d.settings(team, call.connectionId), dirs), group: false })
+        child = this.spawnLaunch(l, { env: envFor(this.d.settings(team, call.connectionId), dirs, process.env, this.platform()), group: false })
       } catch { resolve(''); return }
       const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch {} finish(null) }, 10_000)
       child.stdout.setEncoding('utf8')
@@ -1084,7 +1092,7 @@ export class LocalApps {
     return new Promise((resolve) => {
       let child: ChildProcessWithoutNullStreams
       try {
-        child = this.spawnLaunch(l, { env: envFor(this.d.settings(team, call.connectionId), dirs), group: true })
+        child = this.spawnLaunch(l, { env: envFor(this.d.settings(team, call.connectionId), dirs, process.env, this.platform()), group: true })
       } catch (e) { resolve({ failure: 'start_failed', error: e instanceof Error ? e.message : String(e) }); return }
       const ck = this.k(team, call.connectionId)
       const r: Running = { key: 'cli', child, waiting: new Map(), init: null, initializing: null, initialized: true, stderr: '', exited: false, onExit: new Set() }

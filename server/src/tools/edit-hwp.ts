@@ -31,7 +31,7 @@ import {
   hwpOutputPath, hwpPartsMismatch, hwpxPartsMismatch, hwpxReadLines, encodeVerifyPictures, type HwpChange, type HwpEditReport, type HwpImageChange,
 } from '../files/hwpx-check'
 import type { ToolCtx } from '../files/service'
-import { readRegular, sha256 } from '../files/store'
+import { KEPT_BOTH_SAY, readRegular, sha256 } from '../files/store'
 import { authorize } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
 import { checkRegular } from '../team-files/place'
@@ -178,7 +178,7 @@ type MovePicture = { picture: string } & Record<string, unknown>
 /** The tool result for the AI: where it went, what changed, what is left to fill. */
 export function editHwpFileText(r: EditedHwp, link: string): string {
   const where = r.chatVersion ? versionText(r.chatVersion, 'Changed') : r.conflictCopyOf
-    ? `'${r.conflictCopyOf}' was changed by someone else in the meantime, so the result was saved as '${r.path}' and the original left as it was. Tell the user about both.`
+    ? `'${r.conflictCopyOf}' was changed by someone else in the meantime, so the result was saved as '${r.path}' and the original left as it was. ${KEPT_BOTH_SAY}`
     : r.inPlace ? `Saved a new version of ${r.path}; the previous version is in its file history. Link for the user: ${link}`
     : `Saved ${r.path}; ${r.source} is unchanged. Link for the user: ${link}`
   const notes = r.report.notes.map((n) => `- ${n.also?.length ? 'changes' : 'change'} ${[n.change, ...(n.also ?? [])].map((c) => c + 1).join(', ')}, ${n.where}: ${n.before ? `${JSON.stringify(n.before)} -> ` : n.where.includes('after row') ? '' : 'was empty, now '}${JSON.stringify(n.after)}`)
