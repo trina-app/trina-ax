@@ -329,6 +329,12 @@ export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | 
   return done ? codes : null
 }
 
+/** the shape of a recovery code (10 characters of RECOVERY_ALPHABET); anything else is no code and costs no scrypt */
+export function isRecoveryShaped(code: string): boolean {
+  const n = normalRecoveryCode(code.trim())
+  return n.length === 10 && [...n].every((ch) => RECOVERY_ALPHABET.includes(ch))
+}
+
 /** recovery-code checks in flight: one per sign-in and one per person and address (limitIp: an IPv4 address, an IPv6
  * /64), and at most RECOVERY_UNKNOWN_PER_PERSON per person from addresses where they never passed the code step.
  * Known addresses (at most 20 a person) are not under that per-person cap, so guesses from elsewhere never take the

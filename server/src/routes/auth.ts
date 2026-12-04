@@ -35,7 +35,7 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, closePendingSockets, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
+import { checkCode, closePendingSockets, isRecoveryShaped, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
 import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
@@ -179,9 +179,12 @@ export const authRoutes: RouteModule = {
       const underAttack = daily && totp && !known && limiter.count(day) >= limiter.limits.perMfaDay
       const keys = [session]
       if (daily && totp) keys.push(mfaIpKey(userId, info.ip), ...(known ? [] : [mfaNetKey(userId, net, underAttack ? limiter.limits.perMfaNetDayUnderAttack : undefined), mfaUnknownDayKey(userId)]))
-      if (daily && !totp) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net), mfaRecoveryUnknownDayKey(userId)]))
+      // a recovery code is ~50 bits: no per-person ceiling may refuse it (anyone with the password could fill one); a
+      // string that is no recovery code at all costs nothing and counts on this sign-in only
+      const recoveryShaped = !totp && isRecoveryShaped(code)
+      if (daily && recoveryShaped) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net)]))
       // a recovery code that would only be refused for a full line: refused before anything is held or written
-      if (daily && !totp && recoveryWouldWaitFull(userId, known, { sessionId: auth.session.id, ip: info.ip })) fail('rate_limited', undefined, { retryAfter: 2 })
+      if (daily && recoveryShaped && recoveryWouldWaitFull(userId, known, { sessionId: auth.session.id, ip: info.ip })) fail('rate_limited', undefined, { retryAfter: 2 })
       // this sign-in's tries in all (no window): counted before the check, given back when the code is right
       const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
       if (!tried) {
@@ -189,7 +192,7 @@ export const authRoutes: RouteModule = {
         codeFailuresNotice(userId)
         return fail('unauthorized', msg('mfaTriesUsed', c.get('locale')), { params: { reason: 'mfa_tries_used' } })
       }
-      const hold = limiter.hold(keys, daily ? [day] : [])
+      const hold = limiter.hold(keys, daily ? [day, ...(recoveryShaped && !known ? [mfaRecoveryUnknownDayKey(userId)] : [])] : [])
       if (hold.wait > 0) {
         ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
         codeFailuresNotice(userId)
@@ -314,7 +317,7 @@ export const authRoutes: RouteModule = {
       })
       if (!how) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })
-        fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
+        fail('validation', msg(/^\d{6}$/.test(body.code.trim()) ? 'mfaWrongCode' : 'mfaWrongRecovery', locale), { fields: { 'body.code': 'wrong code' } })
       }
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })
       // a recovery code never makes a trusted device: it is the way in after a lost phone, not a device to keep

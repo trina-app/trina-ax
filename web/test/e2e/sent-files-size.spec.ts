@@ -29,14 +29,15 @@ async function open(page: Page) {
 /** every row's size is drawn whole, inside the row (not cut by an ellipsis or the screen's edge) */
 async function sizesWhole(page: Page) {
   const rows = await page.getByTestId('sent-file').evaluateAll((lis) => lis.map((li) => {
-    const kept = li.querySelector('[data-testid="sent-file-meta"]')?.lastElementChild as HTMLElement | null
+    // the size is the line's last part (list/List.tsx MetaParts), drawn whole
+    const kept = li.querySelector('[data-testid="sent-file-meta"] [data-meta-parts]')?.lastElementChild as HTMLElement | null
     const link = li.querySelector('a') as HTMLElement
     const k = kept?.getBoundingClientRect()
     const l = link.getBoundingClientRect()
     return { text: kept?.textContent ?? '', cut: kept ? kept.scrollWidth > kept.clientWidth : true, inside: !!k && k.right <= l.right + 0.5 && k.width > 0 }
   }))
   for (const r of rows) {
-    expect(r.text).toMatch(/· \d[\d.,]* ?(B|KB|MB)$/)
+    expect(r.text).toMatch(/^\d[\d.,]* ?(B|KB|MB)$/)
     expect(r.cut).toBe(false)
     expect(r.inside).toBe(true)
   }

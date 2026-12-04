@@ -34,7 +34,7 @@ import { openMessageFile } from '../../lib/messageFiles'
 import { TEAM_FILE_DRAG_TYPE } from '../../lib/teamAttach'
 import { useChatArtifacts } from '../../lib/useArtifacts'
 import { useLocale, useT } from '../../i18n'
-import { useChats, useProviderBusy, useQueuePosition } from '../../store/chats'
+import { useChats, useProviderBusy, useQueueHeld, useQueuePosition } from '../../store/chats'
 import { useMessageBuild } from '../../store/deckBuilds'
 import { readsForDeck } from '../../lib/deckProgress'
 import { useAiAccess } from '../../store/aiAccess'
@@ -704,6 +704,7 @@ export function AssistantMessage({
   // a chat file the AI attached (never a blank tile for one this person may not open: the server leaves it out)
   const answerAttachments = uniqueTiles((m.attachments ?? []).filter((a) => a.source === 'chat' && !a.unavailable))
   const queuePos = useQueuePosition(streaming ? m.id : undefined)
+  const queueHeld = useQueueHeld(streaming ? m.id : undefined)
   const providerBusy = useProviderBusy(streaming ? m.id : undefined)
   const requests = useChats(useShallow((s) => Object.values(s.requests).filter((r) => r.messageId === m.id)))
   // while a card asks the person (a question or a connection), the AI is not thinking: it waits for them (the card says
@@ -858,7 +859,8 @@ export function AssistantMessage({
         )}
         {streaming && queuePos !== undefined && queuePos > 0 && (
           <p className="mb-2 text-sm text-muted" role="status" data-testid="queue-position">
-            {t('chat.queued', { n: queuePos })} <span className="text-faint">{t('chat.queueHint')}</span>
+            {/* why it waits, always (QA 12-04 NEW-A-4): other answers working, or memory / chats waiting on cards */}
+            {t('chat.queued', { n: queuePos })} <span className="text-faint" data-testid="queue-reason">{t(queueHeld === 'memory' ? 'chat.queuedMemory' : queueHeld === 'cards' ? 'chat.queuedCards' : 'chat.queuedBusy')}</span>
           </p>
         )}
         {deck ? <DeckProgress build={build} steps={m.steps} streaming={streaming} start={Date.parse(m.createdAt)} chatId={chatId} /> : (

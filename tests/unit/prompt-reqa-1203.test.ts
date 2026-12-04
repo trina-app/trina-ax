@@ -21,7 +21,7 @@ describe('#19 / A-3: a time is said in one zone', () => {
     const l = timeLine(new Date('2026-12-03T04:11:00Z'), 'Asia/Seoul', 'UTC')
     expect(l).toContain('Now: Thursday, December 3, 2026 at 4:11 AM (UTC)')
     expect(l).toContain('Asia/Seoul is the team time zone')
-    expect(l).toContain("give it in UTC, and name a time zone, UTC or another zone's time only when the user asks or the answer depends on it")
+    expect(l).toContain("give it in UTC only, and add a time zone name, UTC or another zone's time or date only when the user asks for it or the answer depends on it")
   })
 })
 

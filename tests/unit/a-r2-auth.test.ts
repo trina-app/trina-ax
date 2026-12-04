@@ -135,10 +135,10 @@ describe('P2-3: an attacker with the password cannot lock the real person out of
     h.advance(31_000)
     const home2 = await signIn('10.0.0.7')
     expect((await home2.try('POST', '/api/me/mfa/verify', { code: recovery[1]! })).status).toBe(200)
-    // a network nobody passed on: the attacker spent the day's 100 unknown-network recovery guesses there, so it waits
-    // for tomorrow (the known network, above, and the trusted device, below, are untouched)
+    // a network nobody passed on: the attacker's 500 recovery guesses elsewhere never refuse a right recovery code (a
+    // per-person ceiling anyone with the password could fill would lock the person out; batch 12-04b review)
     const away = await signIn('192.0.2.77')
-    expect((await away.try('POST', '/api/me/mfa/verify', { code: recovery[2]! })).status).toBe(429)
+    expect((await away.try('POST', '/api/me/mfa/verify', { code: recovery[5]! })).status).toBe(200)
     const device = h.client({ ip: '172.16.9.9' })
     device.device = trusted
     await device.login('olga', OWNER_PW)
@@ -349,7 +349,7 @@ describe('P2-3, second review: held sign-ins are a bounded supply of guesses', (
     expect(ticked).toBe(true)
   })
 
-  test('a flood of recovery guesses from unknown addresses never delays the person on their known address; it stops at 100 a day', async () => {
+  test('a flood of recovery guesses from unknown addresses never delays the person on their known address; no per-person ceiling refuses them', async () => {
     const g = await harness('r2-recovery-flood', {}, { mfa: true })
     try {
       const owner = await withOwner(g)
@@ -371,10 +371,11 @@ describe('P2-3, second review: held sign-ins are a bounded supply of guesses', (
       expect(statuses.filter((x) => x === 400).length).toBeGreaterThan(0)
       expect(statuses.filter((x) => x === 429).length).toBeGreaterThan(90)
       expect(waited).toBeLessThan(700)
-      // one at a time, unknown networks together: 100 wrong a day, then refused before any hash
+      // one at a time, unknown networks together: each is checked (a recovery code is ~50 bits; the per-person count
+      // past 100 a day only notifies the owners, it never refuses, so it cannot lock the real person out)
       let checked = statuses.filter((x) => x === 400).length
       for (let k = 100; k < 260; k++) if ((await attacker(k).try('POST', '/api/me/mfa/verify', { code: wrongRecovery(30000 + k) })).status === 400) checked++
-      expect(checked).toBe(100)
+      expect(checked).toBeGreaterThan(160)
     } finally { await g.close() }
   })
 
@@ -637,5 +638,30 @@ describe('P3: upload block list, round 2', () => {
       'run.ksh', 'run.csh', 'g.grp', 'q.iqy', 's.slk', 'add.xla', 'add.xlam', 'add.ppam', 'db.udl', 'open.terminal', 'go.tool', 'app.desktop'])
       expect(uploadTypeProblem(n, text('x'))).toBe('blocked_extension')
     for (const n of ['script.js', 'build.sh', 'notes.txt', 'data.accdb', 'report.pdf', 'model.mat', 'root.cer', 'ca.crt', 'k.der', 'app.dmg', 'setup.pkg', 'files.cab']) expect(uploadTypeProblem(n, text('x'))).toBeNull()
+  })
+})
+
+describe('P2 (batch 12-04b review): junk strings and recovery guesses never refuse a right recovery code', () => {
+  test('120 non-code strings and 100 wrong recovery codes from many networks: the real recovery code from a new address passes', async () => {
+    const h = await harness('r2-recovery-junk', {}, { mfa: true })
+    try {
+      const owner = await withOwner(h)
+      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const recovery = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })).recoveryCodes as string[]
+      const uid = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
+      const attacker = (ip: string) => { const c = h.client({ ip }); c.cookie = `mycel-dev-sid=${h.auth.createSession(uid, 'web', null).token}`; return c }
+      for (let net = 0; net < 6; net++) for (let s = 0; s < 4; s++) {
+        const c = attacker(`203.0.${net}.${s + 1}`)
+        for (let i = 0; i < 5; i++) expect([400, 429]).toContain((await c.try('POST', '/api/me/mfa/verify', { code: 'zzzzzzz' })).status)
+      }
+      for (let k = 0; k < 20; k++) {
+        const c = attacker(`198.51.${k}.9`)
+        for (let i = 0; i < 5; i++) expect([400, 429]).toContain((await c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(40000 + k * 5 + i) })).status)
+      }
+      h.advance(31_000)
+      const real = h.client({ ip: '198.18.5.5' })
+      await real.login('olga', OWNER_PW)
+      expect((await real.try('POST', '/api/me/mfa/verify', { code: recovery[0]! })).status).toBe(200)
+    } finally { await h.close() }
   })
 })

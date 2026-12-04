@@ -1178,9 +1178,13 @@ export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCt
         action = 'update'
       } else {
         // never overwrite a file the AI has not read in this chat (this answer or, unchanged, an earlier one of the
-        // person's: files/service.ts ReadHashes; changed since then it asks for a new read): keep both
+        // person's: files/service.ts ReadHashes; changed since then it asks for a new read): keep both. A name already
+        // taken by a file the AI never read is no edit at the same time: the new file is "name (2).ext", as a computer
+        // names a second file (QA 12-04 NEW-A-6: "… (edited at the same time - QA Member 2026-12-04 02.57).pdf"); one
+        // that changed after the AI read it is the edit-at-the-same-time copy
         const dir = segs.slice(0, -1)
-        let name = conflictCopyName(segs[segs.length - 1]!, c.user.name, new Date(), teamDefaultLocale(ctx.db), teamTimeZone(ctx.db))
+        const readBefore = (po.thisAnswerOnly ? readThisAnswer(c.files, rel0) : tool === 'make_file' ? readForMakeFile(c.files, rel0) : c.files.readHashes.get(rel0)) !== undefined
+        let name = readBefore ? conflictCopyName(segs[segs.length - 1]!, c.user.name, new Date(), teamDefaultLocale(ctx.db), teamTimeZone(ctx.db)) : segs[segs.length - 1]!
         if (badSegment(name)) name = `copy-${Date.now()}-${segs[segs.length - 1]}`
         name = freeName(path.join(fx.root, ...dir), name)
         target = authorize(fx, rules, c.user, [...dir, name].join('/'), 'write', { mustExist: false }).segs

@@ -53,6 +53,21 @@ describe('the key on the pipe', () => {
     expect(keyMatches(JSON.stringify({ key: a }), b)).toBe(false)
     expect(keyMatches('not json', b)).toBe(false)
   })
+  // re-audit 12-03b P3-3: the temp file had a predictable name and was opened without 'wx', so a link put there first
+  // was followed and the key written through it
+  test('the key is never written through a link at the temp name', () => {
+    const f = path.join(dir, 'chrome', 'pair.key')
+    fs.mkdirSync(path.dirname(f), { recursive: true })
+    const victim = path.join(dir, 'victim.txt')
+    fs.writeFileSync(victim, 'keep')
+    fs.symlinkSync(victim, `${f}.${process.pid}.tmp`)
+    const key = writePairKey(f)
+    expect(fs.readFileSync(victim, 'utf8')).toBe('keep')
+    expect(fs.lstatSync(f).isSymbolicLink()).toBe(false)
+    expect(fs.readFileSync(f, 'utf8')).toBe(key)
+    const src = fs.readFileSync(path.join(import.meta.dir, '../../desktop/src/common/chrome-pair.ts'), 'utf8')
+    expect(src).toContain("flag: 'wx'")
+  })
   test('the server takes a message only after the key line', async () => {
     const socket = path.join(dir, 's', 'p.sock')
     const key = 'k'.repeat(64)

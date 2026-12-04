@@ -429,7 +429,9 @@ describe('git missing', () => {
 })
 
 describe('limits', () => {
-  test('rate limits: link 10 a minute, send 30 a minute per person and folder', async () => {
+  test('rate limits: link 10 a minute per person and project, send 30 a minute per person and folder', async () => {
+    // the links of the tests before count for the same person and project
+    ;(syncOf(h.ctx) as unknown as { recent: Map<string, number[]> }).recent.clear()
     const sub = 'rl'
     files().save(ids.alice, `${folder}/${sub}/x.txt`, 'x\n', null)
     const codes: number[] = []

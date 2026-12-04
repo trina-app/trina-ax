@@ -26,7 +26,7 @@ import {
   frame, OFFICE_EDIT_LIMITS, OFFICE_EDIT_MAX, OFFICE_EDIT_MODE, OFFICE_VERIFY_MODE, unframe, type EditReport, type OfficeKind,
 } from '../files/office-edit-check'
 import type { ToolCtx } from '../files/service'
-import { readRegular, sha256 } from '../files/store'
+import { KEPT_BOTH_SAY, readRegular, sha256 } from '../files/store'
 import { entryData, readCentral, ZipProblem } from '../files/zip-guard'
 import { authorize } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
@@ -427,7 +427,7 @@ export function editOfficeText(r: EditedOffice): string {
   const link = `[${r.path.split('/').pop()}](${fileShareUrl(r.path, 'preview')})`
   const where = r.chatVersion ? versionText(r.chatVersion, 'Changed')
     : r.conflictCopyOf
-    ? `'${r.conflictCopyOf}' was changed by someone else in the meantime, so the result was saved as '${r.path}' and the original left as it was. Tell the user about both.`
+    ? `'${r.conflictCopyOf}' was changed by someone else in the meantime, so the result was saved as '${r.path}' and the original left as it was. ${KEPT_BOTH_SAY}`
     : r.inPlace ? `Saved a new version of ${r.path}; the previous version is in its file history. Link for the user: ${link}`
     : `Saved ${r.path}; ${r.source} is unchanged. Link for the user: ${link}`
   const q = (s: string) => JSON.stringify(s.length > 160 ? s.slice(0, 160) + '…' : s)

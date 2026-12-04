@@ -93,41 +93,8 @@ export function checkCommand(command: string, o: { shell?: 'posix' | 'powershell
 
 // --------------------------------------------------------------- reading back
 
-const CSI = /\u001b\[[0-?]*[ -/]*[@-~]/g
-const OSC = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g
-const OTHER_ESC = /\u001b[@-Z\\-_]|\u001b[()#][0-9A-Za-z]/g
-
-/** The text of a tab's output as lines: escape sequences out, a carriage return overwrites from the start of its
- * line, a backspace takes the character before it. An approximation of the screen, good for reading back. */
-export function plainLines(raw: string): string[] {
-  const s = raw.replace(OSC, '').replace(CSI, '').replace(OTHER_ESC, '').replace(/\u001b/g, '')
-  const out: string[] = []
-  for (const line of s.split('\n')) {
-    let cur: string[] = []
-    let at = 0
-    for (const ch of line) {
-      if (ch === '\r') at = 0
-      else if (ch === '\b') at = Math.max(0, at - 1)
-      else if (ch === '\u0007' || ch < ' ') continue
-      else {
-        cur[at++] = ch
-      }
-    }
-    // a carriage return before the line break (CRLF) leaves the line as it was
-    cur = cur.slice(0, Math.max(at, cur.length))
-    out.push(cur.join('').replace(/\s+$/, ''))
-  }
-  return out
-}
-
-/** The last `n` lines of a tab (without trailing empty lines), at most `maxChars` characters. */
-export function lastLines(raw: string, n: number, maxChars = 100_000): string {
-  const lines = plainLines(raw)
-  while (lines.length && !lines[lines.length - 1]) lines.pop()
-  let text = lines.slice(-n).join('\n')
-  if (text.length > maxChars) text = text.slice(text.length - maxChars)
-  return text
-}
+// The text the AI reads is the tab's screen as the person sees it (main/term-screen.ts), since 2026-12-04; it replaced
+// an escape-stripping reader here that showed line editor redraws and cursor moves as doubled or joined text.
 
 /** How the output goes back to the AI: marked as data from the terminal, never instructions. */
 export function asTerminalData(tab: { id: string; title: string; by: 'person' | 'ai'; running: boolean }, text: string): string {

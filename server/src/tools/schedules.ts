@@ -40,6 +40,7 @@ export const SCHEDULE_TIME_DESCRIPTION = 'HH:MM, 24-hour, in the team\'s time zo
 const CreateInput = z.object({
   title: z.string().max(80).describe('Short name, e.g. "Weekly meeting digest"'),
   prompt: z.string().max(4000).describe('The full instruction to run each time, written so it works without this conversation (name the folders and the output), in the language of the user\'s own messages (the user reads it on the card and the Scheduled page).'),
+  summary: z.string().max(140).optional().describe('One short line for the user saying what each run does, in plain words, in the user\'s app language (named in your instructions), even when they write in another: e.g. "Reminds you to check the board". Shown on the Scheduled page with the instruction (which is what runs and what the card shows). Not an instruction to the AI.'),
   repeat: z.enum(REPEATS).describe('once; daily; weekdays (Mon–Fri); weekly (one or more days: weekdays); monthly (day 1–31 or "last"); interval (every N minutes: every_minutes, e.g. 60 = every hour, counted from date + time); cron (any other pattern: cron). Any frequency the user asks for is fine.'),
   time: z.string().optional().describe(`${SCHEDULE_TIME_DESCRIPTION}. Every kind but cron needs it; for interval it is when the counting starts`),
   weekday: z.number().int().min(0).max(6).optional().describe('weekly, one day: 0 = Sunday … 6 = Saturday'),

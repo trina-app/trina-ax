@@ -33,8 +33,28 @@ export function zoneLabel(z: string, locale = 'en', at = new Date()): string {
   if (zoneCityTranslated(z, lang)) return `${city} ${offset}`
   let name = ''
   try { name = new Intl.DateTimeFormat(locale, { timeZone: z, timeZoneName: 'longGeneric' }).formatToParts(at).find((x) => x.type === 'timeZoneName')?.value ?? '' } catch { /* the city alone */ }
-  // a zone Intl has no name for comes back as "GMT-05:00": the offset already says it
-  return name && !/^(GMT|UTC)/.test(name) ? `${name} · ${city} ${offset}` : `${city} ${offset}`
+  const lead = zoneLead(name, z, lang)
+  return lead ? `${lead} · ${city} ${offset}` : `${city} ${offset}`
+}
+
+/** The part of the world of a zone's IANA area, in the languages that do not write in Latin letters (in the others the
+ *  IANA city already reads as a name) */
+const AREA: Record<string, Record<string, string>> = {
+  ko: { America: '아메리카', Antarctica: '남극', Arctic: '북극', Asia: '아시아', Atlantic: '대서양', Australia: '오스트레일리아', Europe: '유럽', Africa: '아프리카', Indian: '인도양', Pacific: '태평양' },
+  ja: { America: 'アメリカ大陸', Antarctica: '南極', Arctic: '北極', Asia: 'アジア', Atlantic: '大西洋', Australia: 'オーストラリア', Europe: 'ヨーロッパ', Africa: 'アフリカ', Indian: 'インド洋', Pacific: '太平洋' },
+  zh: { America: '美洲', Antarctica: '南极洲', Arctic: '北极', Asia: '亚洲', Atlantic: '大西洋', Australia: '澳大利亚', Europe: '欧洲', Africa: '非洲', Indian: '印度洋', Pacific: '太平洋' },
+}
+
+/** What leads a zone's label before its IANA city: Intl's name of the zone in the page language. When Intl has none
+ *  ("GMT-03:00"), or for Korean, Japanese and Chinese one still in Latin letters (Chrome's "Godthab 시간"), the zone's
+ *  part of the world in that language instead, so no label of the list starts in another script (QA 12-04 gap-tzlist:
+ *  Palmer, Punta Arenas, Godthab, Scoresbysund, Troll, Urumqi, Bougainville). '' : nothing before the city (English,
+ *  Spanish, Indonesian without a name). */
+export function zoneLead(intlName: string, zone: string, lang: string): string {
+  const area = AREA[lang]
+  const ok = !!intlName && !/^(GMT|UTC)/.test(intlName) && !(area && /[A-Za-z]/.test(intlName))
+  if (ok) return intlName
+  return area?.[zone.split('/')[0] ?? ''] ?? ''
 }
 
 /** The label inside a sentence that already puts the zone in brackets ("팀 시간대({tz}) 기준"): "서울, UTC+9", not

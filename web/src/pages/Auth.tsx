@@ -8,7 +8,7 @@ import { APP_DOWNLOADS, PRODUCT } from '@mycel/shared'
 import { GUEST_LIMIT, guestPlacePath, inviteDeadReason, inviteGuest, joinLineKey, type GuestPlaceView } from '../lib/guests'
 import { type InviteInfo, type Locale, type Me, type PasswordResetInfo, type TeamLinkInfo } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
-import { formatDateTime } from '../lib/format'
+import { formatUntil } from '../lib/format'
 import { browserLocale, loadLocale, LOCALES, storedLocale, storeLocale, translate, useLocale, useLocaleStore, useT, type MessageKey } from '../i18n'
 import { removedFrom, removedHow, teamDefaultLocale, useMe, useSession } from '../store/session'
 import { toast } from '../store/ui'
@@ -1286,7 +1286,7 @@ export function AcceptInvite() {
       </AuthFrame>
     )
   return (
-    <AuthFrame title={joinTitle(t, info.teamName, info.inviterName)} sub={guest ? <GuestJoinLine place={guest.place} ai={guest.ai} /> : t(info.lead ? 'invite.subLead' : 'invite.sub', { role: t(`role.${info.role}`), date: formatDateTime(info.expiresAt, locale) })}>
+    <AuthFrame title={joinTitle(t, info.teamName, info.inviterName)} sub={guest ? <GuestJoinLine place={guest.place} ai={guest.ai} /> : t(info.lead ? 'invite.subLead' : 'invite.sub', { role: t(`role.${info.role}`), date: formatUntil(info.expiresAt, locale) })}>
       {/* a guest: one language control (the switcher under the card), the name the inviter typed already in */}
       {!guest && <BrowserLanguageOffer />}
       <JoinChoices path={`/invite/${token}`} lean={!!guest} browser={!!googleBack.result}>
@@ -1416,7 +1416,7 @@ export function TeamJoin() {
       </AuthFrame>
     )
   return (
-    <AuthFrame title={joinTitle(t, info.teamName, info.inviterName)} sub={t('teamLink.joinSub', { date: formatDateTime(info.expiresAt, locale) })}>
+    <AuthFrame title={joinTitle(t, info.teamName, info.inviterName)} sub={t('teamLink.joinSub', { date: formatUntil(info.expiresAt, locale) })}>
       <BrowserLanguageOffer />
       <JoinChoices path={`/join#t=${link.token}`} browser={!!googleBack.result}>
         <JoinForm submitLabel={t('invite.accept')} busy={busy} error={error} onSubmit={submit} onTooShort={() => setError('auth.passwordRule')}
@@ -1478,7 +1478,7 @@ export function ResetPassword() {
       </AuthFrame>
     )
   return (
-    <AuthFrame title={t('reset.title')} sub={t('reset.sub', { name: info.name ?? '', username: info.username ?? '', date: info.expiresAt ? formatDateTime(info.expiresAt, locale) : '' })}>
+    <AuthFrame title={t('reset.title')} sub={t('reset.sub', { name: info.name ?? '', username: info.username ?? '', date: info.expiresAt ? formatUntil(info.expiresAt, locale) : '' })}>
       <form onSubmit={submit} noValidate className="space-y-3">
         <input type="text" name="username" value={info.username ?? ''} autoComplete="username" readOnly hidden />
         <Field label={t('auth.password')} hint={t('auth.passwordRule')} error={errorOf('password')}>

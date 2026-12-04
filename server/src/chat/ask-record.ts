@@ -5,7 +5,7 @@
 // "(answered)" marker. The AI still gets the real answer as the call's result in the live answer (and in its session),
 // so it can type a password it was given; only what the app stores and shows on the step changes.
 import type { AskQuestion } from '@mycel/shared'
-import type { Locale } from '@mycel/shared/api'
+import type { Locale, TurnRequest } from '@mycel/shared/api'
 import { TEXT, tr } from './i18n'
 
 /** The words the card writes for a question left blank (web i18n 'ask.formBlank', shared askFormAnswer's `blank`), in
@@ -72,6 +72,26 @@ export function askShownAnswer(answer: unknown, options: readonly { label: strin
     else if (v !== null && v !== undefined && !typed) { typed = true; out.push(tr('questionAnswered', L)) }
   }
   return out.join(', ')
+}
+
+/** "question → choice" for a card the person answered, on the step of the call that showed it (Step.answer; QA 12-04
+ * NEW-A-1: the answered card left nothing in view of what was chosen). Every kind of card a call waits on: the AI's
+ * question and a server's check (ask_user, by option label, typed text as the marker), a site card (its decision in
+ * words). null: nothing to show (no answer, a kind with its own words on the step). A card of several questions is
+ * written by the ask_user tool itself (formShown). */
+export function cardAnswerLine(request: TurnRequest, value: unknown, L: Locale): string | null {
+  if (value === null || value === undefined) return null
+  const head = (q: string) => { const one = q.replace(/\s+/g, ' ').trim(); return one.length > 200 ? `${one.slice(0, 199)}…` : one }
+  if (request.kind === 'ask_user') {
+    const shown = askShownAnswer(value, request.options ?? [], L)
+    return shown ? `${head(request.question)} → ${shown}` : null
+  }
+  if (request.kind === 'browser_site' || request.kind === 'dev_env_site') {
+    const d = typeof value === 'string' ? value : typeof value === 'object' && value && 'decision' in value ? String((value as { decision: unknown }).decision) : ''
+    const key = d === 'once' ? 'cardSiteOnce' : d === 'always' ? 'cardSiteAlways' : d === 'all' || d === 'all_profiles' ? 'cardSiteAll' : d === 'deny' ? 'cardSiteDeny' : null
+    return key ? `${request.host} → ${tr(key, L)}` : null
+  }
+  return null
 }
 
 /** The call's result as the step record keeps it: {"answer": …} becomes the shown answer (`shown`: the step's detail),

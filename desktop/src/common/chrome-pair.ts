@@ -140,13 +140,15 @@ export function chromePairKeyFile(o: { dataDirName: string; env: NodeJS.ProcessE
   return path.win32.join(e.LOCALAPPDATA, o.dataDirName, 'chrome', `pair-${pairUserHash(e.USERDOMAIN ?? '', e.USERNAME ?? '', e.SESSIONNAME ?? '')}.key`)
 }
 
-/** a fresh random key in the key file (written by a temporary file and a rename; never through a link) */
+/** a fresh random key in the key file (written by a new temporary file of a random name and a rename; never through a
+ * link) */
 export function writePairKey(file: string): string {
   const key = crypto.randomBytes(32).toString('hex')
   fs.mkdirSync(path.dirname(file), { recursive: true })
   if (fs.lstatSync(path.dirname(file)).isSymbolicLink()) throw new Error(`not a folder of its own: ${path.dirname(file)}`)
-  const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, key, { mode: 0o600 })
+  // a fresh random name, created new ('wx'): never an existing file or a link someone put there (re-audit 12-03b P3-3)
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  fs.writeFileSync(tmp, key, { mode: 0o600, flag: 'wx' })
   fs.renameSync(tmp, file)
   return key
 }
