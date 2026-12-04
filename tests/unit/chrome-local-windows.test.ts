@@ -11,7 +11,7 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { CHROME_LOCAL_PROTOCOL, localSetupFile, localSetupUrl } from '@mycel/shared/chrome-local'
-import { appsSetUp, claudeDesktopConfigs, cmdLine, cmdSafe, findProgram, installDetailed, lastApps, placeProgram, registerHost, removeOldCopies, runProgram, systemProgram, uninstall, UNINSTALL_KEY, WINDOWS_HOST_KEYS, type Reg } from '../../chrome-extension/local/src/install'
+import { addToClaudeDesktopFiles, appsSetUp, claudeDesktopConfigs, laterWindowsLine, removeFromClaudeDesktopFiles, cmdLine, cmdSafe, findProgram, installDetailed, lastApps, placeProgram, registerHost, removeOldCopies, runProgram, systemProgram, uninstall, UNINSTALL_KEY, WINDOWS_HOST_KEYS, type Reg } from '../../chrome-extension/local/src/install'
 import { childEnv, hardenProcess, type ChildApi } from '../../chrome-extension/local/src/child'
 import { ownerOf, type Api } from '../../chrome-extension/local/src/pipe-owner'
 import { pathsFor, pathsOfProgram, type Paths } from '../../chrome-extension/local/src/paths'
@@ -394,5 +394,62 @@ describe('the installer files', () => {
     expect(s).toContain(`sum_linux_x64="${'c'.repeat(64)}"`)
     expect(s).toContain('trina-chrome-$os-$arch')
     expect(s).not.toContain('sudo ')
+  })
+})
+
+describe('the installer\'s windows on Windows (QA 2026-12-04, chrome-v0.12.5)', () => {
+  test('the dialog script spends the first ShowWindow (SW_HIDE from windowsHide) before ShowDialog, so the dialog shows', async () => {
+    const { WIN_FORM } = await import('../../chrome-extension/local/src/setup')
+    const prime = WIN_FORM.indexOf('$f.Opacity = 0; $f.Show(); $f.Hide(); $f.Opacity = 1')
+    expect(prime).toBeGreaterThan(0)
+    expect(prime).toBeLessThan(WIN_FORM.indexOf('$f.ShowDialog()'))
+    // nothing shows the form before the prime (that call would be the hidden one)
+    expect(WIN_FORM.slice(0, prime)).not.toMatch(/\.Show(Dialog)?\(\)/)
+  })
+})
+
+describe('no console window on Windows (QA 2026-12-04: a blank console stayed open for the whole setup)', () => {
+  /** a minimal PE header as bun writes it: MZ, e_lfanew, PE\0\0, the file header, a PE32+ optional header */
+  const pe = (subsystem: number, magic = 0x20b) => {
+    const b = Buffer.alloc(0x200)
+    b.write('MZ', 0, 'latin1')
+    b.writeUInt32LE(0x80, 0x3c)
+    b.write('PE\0\0', 0x80, 'latin1')
+    b.writeUInt16LE(magic, 0x80 + 24)
+    b.writeUInt16LE(subsystem, 0x80 + 24 + 68)
+    return b
+  }
+  test('the exe is made a GUI program (Subsystem 2) on its bytes; anything else is refused, not written', async () => {
+    const { windowsGuiSubsystem } = await import('../../chrome-extension/local/build')
+    const out = windowsGuiSubsystem(pe(3))
+    expect(out.readUInt16LE(0x80 + 24 + 68)).toBe(2)
+    expect(windowsGuiSubsystem(pe(2)).readUInt16LE(0x80 + 24 + 68)).toBe(2)
+    expect(windowsGuiSubsystem(pe(3, 0x10b)).readUInt16LE(0x80 + 24 + 68)).toBe(2)
+    // only that field changes
+    const before = pe(3)
+    const diff = [...windowsGuiSubsystem(before)].map((x, i) => (x !== before[i] ? i : -1)).filter((i) => i >= 0)
+    expect(diff).toEqual([0x80 + 24 + 68])
+    expect(() => windowsGuiSubsystem(Buffer.from('#!/bin/sh\n'))).toThrow()
+    expect(() => windowsGuiSubsystem(pe(10))).toThrow()
+  })
+  test('the after-exit delete runs in a hidden console that outlives the program (no ping window), its loop escaped for the outer cmd.exe', () => {
+    const target = 'C:\\Users\\Kim Lee\\AppData\\Local\\trina-chrome'
+    const line = laterWindowsLine(`rd /s /q "${target}"`, target)
+    expect(line.startsWith('start "" /b ')).toBe(true)
+    expect(line).toContain('cmd.exe /d /c for /l %i in ^(1,1,90^) do ^(ping -n 11 127.0.0.1 ^>nul ^& rd /s /q "C:\\Users\\Kim Lee\\AppData\\Local\\trina-chrome" 2^>nul ^& if not exist "C:\\Users\\Kim Lee\\AppData\\Local\\trina-chrome" exit /b 0^)')
+    // nothing outer cmd.exe would act on is left bare
+    expect(line.replace(/\^[&()<>|^]/g, '')).not.toMatch(/[&()<>|]/)
+  })
+  test('the log names each Claude app settings file really written: the Microsoft Store copy\'s, not %APPDATA%\'s', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cl-store-'))
+    try {
+      const store = path.join(root, 'local', 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude')
+      fs.mkdirSync(store, { recursive: true })
+      const env = { APPDATA: path.join(root, 'roaming'), LOCALAPPDATA: path.join(root, 'local') }
+      const rs = addToClaudeDesktopFiles(root, 'C:\\p\\trina-chrome.exe', 'win32', env)
+      expect(rs.filter((r) => r.result === 'added').map((r) => r.file)).toEqual([path.join(store, 'claude_desktop_config.json')])
+      expect(fs.existsSync(path.join(root, 'roaming', 'Claude', 'claude_desktop_config.json'))).toBe(false)
+      expect(removeFromClaudeDesktopFiles(root, 'C:\\p\\trina-chrome.exe', 'win32', env)).toEqual([path.join(store, 'claude_desktop_config.json')])
+    } finally { fs.rmSync(root, { recursive: true, force: true }) }
   })
 })

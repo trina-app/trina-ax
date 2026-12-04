@@ -33,6 +33,28 @@ export type ScriptSums = Record<'darwin-arm64' | 'darwin-x64' | 'linux-x64' | 'l
 
 const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
 
+/** The Windows exe as a GUI program (PE optional header Subsystem = 2, IMAGE_SUBSYSTEM_WINDOWS_GUI) instead of bun's
+ * console program: a double-click (the installer), Settings › Apps' uninstall and Chrome's start of the helper then
+ * open no console window, which a console program cannot get rid of from inside (console.ts says why). Chrome (cmd.exe
+ * /c with pipes), the AI apps (pipes) and a redirected terminal still get its output; typed in a terminal it attaches to
+ * that terminal (console.ts). Done here, on the bytes, for every bun version and build host (bun's own
+ * --windows-hide-console works only when compiling on Windows); signing comes after, in its own job.
+ * docs/decisions/20261204-win-installer-gui-subsystem.md */
+export function windowsGuiSubsystem(exe: Buffer): Buffer {
+  if (exe.length < 0x40 || exe.toString('latin1', 0, 2) !== 'MZ') throw new Error('not a Windows program (no MZ)')
+  const pe = exe.readUInt32LE(0x3c)
+  if (pe + 24 + 70 > exe.length || exe.toString('latin1', pe, pe + 4) !== 'PE\0\0') throw new Error('not a Windows program (no PE header)')
+  const magic = exe.readUInt16LE(pe + 24)
+  if (magic !== 0x20b && magic !== 0x10b) throw new Error('unknown optional header')
+  // Subsystem: offset 68 of the optional header in both PE32 and PE32+
+  const at = pe + 24 + 68
+  const now = exe.readUInt16LE(at)
+  if (now !== 2 && now !== 3) throw new Error(`unexpected subsystem ${now}`)
+  const out = Buffer.from(exe)
+  out.writeUInt16LE(2, at)
+  return out
+}
+
 /** An .ico of the extension's PNG icons (Windows reads PNG entries since Vista): the exe's icon */
 export function icoOf(pngs: { size: number; data: Buffer }[]): Buffer {
   const head = Buffer.alloc(6 + 16 * pngs.length)
@@ -141,6 +163,7 @@ async function build() {
       : []
     await $`bun build --compile --minify --target=${target} ${define} ${win} ${join(HERE, 'src', 'main.ts')} --outfile ${out}`.quiet()
     if (t.startsWith('darwin') && process.platform === 'darwin' && existsSync('/usr/bin/codesign')) await $`/usr/bin/codesign --force --sign - ${out}`.quiet()
+    if (t.startsWith('windows')) writeFileSync(out, windowsGuiSubsystem(readFileSync(out)))
     if (!t.startsWith('windows')) chmodSync(out, 0o755)
     sums[t] = sha256(out)
   }

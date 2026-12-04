@@ -63,7 +63,7 @@ export function macDialogs(): Dialogs {
 const POWERSHELL = (env: NodeJS.ProcessEnv) => path.win32.join(path.win32.dirname(systemProgram('cmd.exe', env)), 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 /** a fixed script: the title, text and button words come in TRINA_* environment values; the pressed button's index is
  * the exit code */
-const WIN_FORM = `
+export const WIN_FORM = `
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $f = New-Object System.Windows.Forms.Form
@@ -77,6 +77,9 @@ $names = @(); if ($env:TRINA_BUTTONS) { $names = $env:TRINA_BUTTONS.Split([char]
 $script:pick = -1
 for ($i = 0; $i -lt $names.Count; $i++) { $x = New-Object System.Windows.Forms.Button; $x.Text = $names[$i]; $x.AutoSize = $true; $x.Tag = $i; $x.Add_Click({ $script:pick = $this.Tag; $f.Close() }); $b.Controls.Add($x); if ($i -eq 0) { $f.AcceptButton = $x } }
 $p.Controls.Add($b); $f.Controls.Add($p)
+# the first ShowWindow of this process takes the SW_HIDE its parent's windowsHide asked for: spend it on a transparent
+# show and hide, so the dialog itself shows (without this the window exists but stays invisible)
+$f.Opacity = 0; $f.Show(); $f.Hide(); $f.Opacity = 1
 [void]$f.ShowDialog()
 exit $script:pick
 `

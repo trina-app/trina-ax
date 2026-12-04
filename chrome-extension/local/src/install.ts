@@ -225,8 +225,6 @@ export function claudeDesktopConfigs(home: string, sys: Sys = sysOf(), env: Node
   } catch { /* no Store apps */ }
   return out
 }
-/** the first of them (what the messages name) */
-const claudeDesktopConfig = (home: string, sys?: Sys, env?: NodeJS.ProcessEnv) => claudeDesktopConfigs(home, sys, env)[0] ?? ''
 /** our backup's name next to the settings file: never another tool's `.bak` */
 export const BACKUP_SUFFIX = '.trina-chrome.bak'
 const sameCommand = (a: unknown, b: string, sys: Sys) => typeof a === 'string' && (sys === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
@@ -252,14 +250,25 @@ export function addToClaudeDesktopFile(file: string, program: string): 'added' |
   return 'added'
 }
 
+/** Each of the Claude app's settings files on this system and what happened to it (the log names the files really
+ * written: on Windows the Microsoft Store copy's file under Packages, not %APPDATA%, when only that one is there) */
+export function addToClaudeDesktopFiles(home: string, program: string, sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): { file: string; result: 'added' | 'absent' | 'unreadable' }[] {
+  return claudeDesktopConfigs(home, sys, env).map((file) => ({ file, result: addToClaudeDesktopFile(file, program) }))
+}
+
 /** The Claude app's settings on this system: 'added' when any of its files took our server */
 export function addToClaudeDesktop(home: string, program: string, sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): 'added' | 'absent' | 'unreadable' {
-  const results = claudeDesktopConfigs(home, sys, env).map((f) => addToClaudeDesktopFile(f, program))
+  const results = addToClaudeDesktopFiles(home, program, sys, env).map((r) => r.result)
   return results.includes('added') ? 'added' : results.includes('unreadable') ? 'unreadable' : 'absent'
 }
 
 export function removeFromClaudeDesktop(home: string, program: string, sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): boolean {
-  let any = false
+  return removeFromClaudeDesktopFiles(home, program, sys, env).length > 0
+}
+
+/** Our server out of every Claude app settings file that has it; the files changed */
+export function removeFromClaudeDesktopFiles(home: string, program: string, sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): string[] {
+  const changed: string[] = []
   for (const file of claudeDesktopConfigs(home, sys, env)) {
     // our backup goes with us (an older version kept one for good)
     try { if (fs.lstatSync(`${file}${BACKUP_SUFFIX}`).isFile()) fs.rmSync(`${file}${BACKUP_SUFFIX}`, { force: true }) } catch { /* none */ }
@@ -269,10 +278,10 @@ export function removeFromClaudeDesktop(home: string, program: string, sys: Sys 
       if (!ours || !sameCommand(ours.command, program, sys)) continue
       delete cfg.mcpServers[CHROME_LOCAL_MCP_NAME]
       writeFileAtomic(file, `${JSON.stringify(cfg, null, 2)}\n`, 0o600)
-      any = true
+      changed.push(file)
     } catch { /* not there, or not ours */ }
   }
-  return any
+  return changed
 }
 
 // ---------------------------------------------------------------- the AI apps
@@ -442,10 +451,14 @@ export async function setupApps(d: InstallDeps, only?: AiApp[]): Promise<LocalAp
     }
   }
   if (want('claude-desktop')) {
-    const r = addToClaudeDesktop(d.home, program, sys, d.env.env)
-    const file = claudeDesktopConfig(d.home, sys, d.env.env)
-    if (r === 'added') { out.push({ app: 'claude-desktop', state: 'added', file }); d.log(`✓ Added to the Claude app (${file})`) }
-    else if (r === 'unreadable') { out.push({ app: 'claude-desktop', state: 'failed', file }); d.log(`! The Claude app's settings file (${file}) could not be read; it was left as it is.`) }
+    const rs = addToClaudeDesktopFiles(d.home, program, sys, d.env.env)
+    const added = rs.filter((r) => r.result === 'added').map((r) => r.file)
+    const unreadable = rs.filter((r) => r.result === 'unreadable').map((r) => r.file)
+    // each file named as it was written (the Store app's own file is not %APPDATA%'s)
+    for (const f of added) d.log(`✓ Added to the Claude app (${f})`)
+    for (const f of unreadable) d.log(`! The Claude app's settings file (${f}) could not be read; it was left as it is.`)
+    if (added.length) out.push({ app: 'claude-desktop', state: 'added', file: added[0]! })
+    else if (unreadable.length) out.push({ app: 'claude-desktop', state: 'failed', file: unreadable[0]! })
     else out.push({ app: 'claude-desktop', state: 'absent' })
   }
   markAppsSetUp(d.paths, out)
@@ -599,7 +612,7 @@ export function uninstall(d: InstallDeps): void {
   if (claude && ourEntry(entryOf('claude', d), d.paths, sys) && run(claude, removeArgs('claude'))) d.log(`✓ Removed from Claude Code (${shown(claudeCodeConfig(d), 'CLAUDE_CONFIG_DIR')})`)
   const codex = findProgram('codex', d)
   if (codex && ourEntry(entryOf('codex', d), d.paths, sys) && run(codex, removeArgs('codex'))) d.log(`✓ Removed from Codex (${shown(codexConfig(d), 'CODEX_HOME')})`)
-  if (removeFromClaudeDesktop(d.home, d.paths.program, sys, d.env.env)) d.log(`✓ Removed from the Claude app (${claudeDesktopConfig(d.home, sys, d.env.env)})`)
+  for (const f of removeFromClaudeDesktopFiles(d.home, d.paths.program, sys, d.env.env)) d.log(`✓ Removed from the Claude app (${f})`)
   removeOwnFolder(d, sys)
   d.log(d.paths.packaged ? 'Done. Remove the package "trina-chrome" in your Software app to remove the program too.' : 'Done. You can remove the extension in chrome://extensions.')
 }
@@ -622,11 +635,20 @@ export function removeFolderLater(base: string): void {
   laterWindows(`rd /s /q "${base}"`, base)
 }
 
+/** The command line for laterWindows: a hidden cmd.exe hands the loop to a second one with `start "" /b`. That one
+ * shares the first one's hidden console and is not in this program's job (it outlives us), and the pings it starts
+ * inherit that console. The old way (one detached cmd.exe) had no console at all, so each ping opened a visible console
+ * window for 11 s during the uninstall. What the outer cmd.exe would read itself is escaped; the paths were checked by
+ * cmdSafe (letters, digits, spaces, `_ . : \\ / -` only). */
+export function laterWindowsLine(command: string, target: string): string {
+  const loop = `for /l %i in (1,1,90) do (ping -n 11 127.0.0.1 >nul & ${command} 2>nul & if not exist "${target}" exit /b 0)`
+  return `start "" /b ${systemProgram('cmd.exe')} /d /c ${loop.replace(/[&()<>|^]/g, (c) => `^${c}`)}`
+}
+
 /** a hidden cmd.exe, outside our folder, that runs one command every 10 s until its target is gone (15 minutes at most) */
 function laterWindows(command: string, target: string) {
-  const line = `for /l %i in (1,1,90) do (ping -n 11 127.0.0.1 >nul & ${command} 2>nul & if not exist "${target}" exit /b 0)`
   try {
-    spawnSafe(systemProgram('cmd.exe'), ['/d', '/c', line], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }, 'win32').unref()
+    spawnSafe(systemProgram('cmd.exe'), ['/d', '/c', laterWindowsLine(command, target)], { stdio: 'ignore', windowsVerbatimArguments: true }, 'win32').unref()
   } catch { /* left: removed by hand or a later setup */ }
 }
 

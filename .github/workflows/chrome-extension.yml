@@ -123,8 +123,8 @@ jobs:
   local-program:
     name: local program (Mac and Linux programs, the Mac app unsigned)
     needs: build
-    # macos-14 images are retired (chrome-v0.12.4: "macos-14-arm64-us-default is not supported")
-    runs-on: macos-15
+    # macos-26: macos-14 is retired (chrome-v0.12.4); 0.12.5's Mac files were built, signed and notarized on macOS 26
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -133,7 +133,10 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          # not env.BUN_VERSION: a program `bun build --compile` makes with Bun 1.3.12 cannot be signed at all (codesign:
+          # "invalid or unsupported format for signature", on macOS 15 and 26 alike; chrome-v0.12.5). 1.4.4's output signs,
+          # notarizes and runs. The Mac and Linux programs of 0.12.5 were built with it
+          bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - name: Tests of the local program
         run: bun test tests/unit/chrome-local-*.test.ts tests/unit/chrome-ext-local-rules.test.ts
@@ -159,11 +162,19 @@ jobs:
             chrome-extension/local/dist/mac-app.zip
           retention-days: 30
 
-  # Linux: the .deb and .rpm (x64, arm64), and the amd64 .deb installed and removed on this runner for real
+  # Linux: the .deb and .rpm of one processor per job, each on a runner of that processor (rpmbuild refuses a BuildArch
+  # of another processor: "No compatible architectures found for build", chrome-v0.12.5), and that .deb installed, run
+  # and removed on it for real. tests/unit/workflow-linux-package-arch.test.ts keeps every arch on its own runner.
   local-linux:
-    name: local program (Linux packages)
+    name: local program (Linux packages, ${{ matrix.arch }})
     needs: [build, local-program]
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, deb: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, deb: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -181,17 +192,17 @@ jobs:
           path: chrome-extension/local/dist
       - name: Packages
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          chmod 755 chrome-extension/local/dist/trina-chrome-linux-*
-          bun chrome-extension/local/package.ts linux --arch x64
-          bun chrome-extension/local/package.ts linux --arch arm64
+          chmod 755 "chrome-extension/local/dist/trina-chrome-linux-$ARCH"
+          bun chrome-extension/local/package.ts linux --arch "$ARCH"
           ls -l chrome-extension/local/dist/*.deb chrome-extension/local/dist/*.rpm
-      - name: Install, check and remove the amd64 package
+      - name: Install, check and remove the package
         env:
           VERSION: ${{ needs.build.outputs.version }}
+          DEB: ${{ matrix.deb }}
         run: |
-          sudo dpkg -i "chrome-extension/local/dist/trina-chrome_${VERSION}_amd64.deb"
+          sudo dpkg -i "chrome-extension/local/dist/trina-chrome_${VERSION}_${DEB}.deb"
           test "$(/opt/trina-chrome/trina-chrome version)" = "$VERSION"
           grep -q '"path": "/opt/trina-chrome/trina-chrome"' /etc/opt/chrome/native-messaging-hosts/com.mycel.chrome_local.json
           test ! -e "$HOME/.trina-chrome"
@@ -200,7 +211,7 @@ jobs:
           test ! -e /etc/opt/chrome/native-messaging-hosts/com.mycel.chrome_local.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: chrome-local-linux
+          name: chrome-local-linux-${{ matrix.arch }}
           path: |
             chrome-extension/local/dist/*.deb
             chrome-extension/local/dist/*.rpm
@@ -237,13 +248,14 @@ jobs:
           # which fails across drives (the runner's TEMP is on C:, RUNNER_TEMP on D:) and leaves the folder for later
           $env:TEMP = "$root\tmp"; $env:TMP = "$root\tmp"
           $exe = 'chrome-extension\local\dist\trina-chrome-windows-x64.exe'
-          if ((& $exe version) -ne $env:VERSION) { throw 'version' }
-          & $exe
+          # a GUI program (build.ts windowsGuiSubsystem): PowerShell waits for it and reads its output only in a pipeline
+          if ((& $exe version | Out-String).Trim() -ne $env:VERSION) { throw 'version' }
+          & $exe | Out-Host
           $key = 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.mycel.chrome_local'
           $manifest = (Get-ItemProperty $key).'(default)'
           if ($manifest -ne "$root\home\AppData\Local\trina-chrome\host\com.mycel.chrome_local.json") { throw "manifest key $manifest" }
           if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TrinaAXChrome')) { throw 'no Settings > Apps entry' }
-          & "$root\home\AppData\Local\trina-chrome\bin\trina-chrome.exe" uninstall
+          & "$root\home\AppData\Local\trina-chrome\bin\trina-chrome.exe" uninstall | Out-Host
           if (Test-Path $key) { throw 'key left' }
           if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TrinaAXChrome') { throw 'entry left' }
           if (Test-Path "$root\home\AppData\Local\trina-chrome") { throw 'folder left' }
@@ -282,8 +294,8 @@ jobs:
     name: sign the Mac installer
     needs: [build, local-program, release-assets]
     if: needs.release-assets.outputs.dmg != 'true'
-    # macos-14 images are retired (chrome-v0.12.4: "macos-14-arm64-us-default is not supported")
-    runs-on: macos-15
+    # macos-26, as local-program: macos-14 is retired (chrome-v0.12.4)
+    runs-on: macos-26
     timeout-minutes: 90
     environment: chrome-sign-mac
     permissions:
@@ -453,7 +465,8 @@ jobs:
           path: out/local
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: chrome-local-linux
+          pattern: chrome-local-linux-*
+          merge-multiple: true
           path: out/local
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: needs.release-assets.outputs.dmg != 'true'

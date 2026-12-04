@@ -5,7 +5,13 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
-## 0.38.0 — 2026-12-04
+## 0.38.1 — 2026-12-04
+
+- 0.38.1 is 0.38.0 as published, plus the two Windows fixes below for the Trina AX in Chrome installer: the v0.38.0 tag was made but never published (its release run stopped when one unit test shard ran past the job's time limit), so the notes of 0.38.0 below are the notes of this release too. It is an app update (no root change since 0.36.0) with no migrations; the reader level stays 9. No Windows installer in this release; the Windows installer stays the one of 0.37.1.
+- Windows: the Trina AX in Chrome installer and its uninstall show their windows again. The "Done" window never appeared before (it stayed hidden), so the setup looked stuck. No empty console window opens any more during setup, uninstall or while Chrome uses the connector.
+- Windows: the setup log names the Claude app settings file it really changed (the Microsoft Store app's own file).
+
+## 0.38.0 — 2026-12-04 (not published; shipped in 0.38.1)
 
 - Admin notes: 0.38.0 is a hotfix for two-step sign-in. Owners and admins must use it only while Google is connected for the whole team (a Drive shared with the team, or a team Gmail, Calendar, Docs or Sheets); a person's own Google connection no longer turns it on. An admin's password reset, and a reset link an admin makes (when made and when used), now disconnect that person's own Google connections. It is an app update (no root change since 0.36.0, rootSince stays 0.36.0) with no migrations; the reader level stays 9. No Windows installer in this release; the Windows installer stays the one of 0.37.1.
 - Two-step sign-in is required of owners and admins only when Google is connected for the whole team (a Drive shared with the team, or a team Gmail, Calendar, Docs or Sheets). A person's own Google connection no longer turns it on; otherwise it stays optional.
