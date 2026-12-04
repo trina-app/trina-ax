@@ -66,8 +66,9 @@ export function revokeProxyTokens(db: Database, turnId: string) {
  * connection, and shows the reason). */
 export type ProxyTurnEvent =
   | { type: 'auth' }
-  /** `demoRest`: a free-roam demo's gate stopped it (its daily cap or pause), not this server's budget */
-  | { type: 'budget'; demoRest?: true }
+  /** `demoRest`: a free-roam demo's gate stopped it (its daily cap, its pause, or the AI account resting), not this
+   * server's budget; `until`: when the gate expects the AI back (ISO time; absent: not known) */
+  | { type: 'budget'; demoRest?: true; until?: string }
   | { type: 'rate_limit'; retryAt: string | null; credentialId?: string }
   /** a short 429 or a 529: the engine tries again by itself (on); the provider answered again (off). Shown to the person
    * while it lasts (QA TC-388); the turn goes on */
@@ -492,9 +493,15 @@ export async function startModelProxy(o: ProxyOpts): Promise<ModelProxy> {
       // the turn on the budget path, like the demo limit
       if (up.status === 403 && broker?.freeRoam) {
         const text = await up.text()
-        let gateStop = false
-        try { const e = (JSON.parse(text) as { error?: { type?: unknown; message?: unknown } }).error; gateStop = e?.type === 'budget_exceeded' || e?.message === 'budget_exceeded' } catch {}
-        if (gateStop) o.onTurnEvent?.(row.turn_id, { type: 'budget', demoRest: true })
+        let gateStop = false, until: string | undefined
+        try {
+          const e = (JSON.parse(text) as { error?: { type?: unknown; message?: unknown; resume_at?: unknown } }).error
+          gateStop = e?.type === 'budget_exceeded' || e?.message === 'budget_exceeded'
+          // the gate's AI account is resting until a time it knows (demo-gate/src/model.ts restError): only a sane ISO time
+          const at = typeof e?.resume_at === 'string' && e.resume_at.length <= 40 ? Date.parse(e.resume_at) : NaN
+          if (Number.isFinite(at)) until = new Date(at).toISOString()
+        } catch {}
+        if (gateStop) o.onTurnEvent?.(row.turn_id, { type: 'budget', demoRest: true, ...(until ? { until } : {}) })
         return new Response(text, { status: up.status, headers: outHeaders })
       }
       // A refusal the free check does not confirm (credentials/confirm.ts): nothing is marked and no account event goes

@@ -5068,6 +5068,8 @@ export const es: Record<MessageKey, string> = {
   "demo.free.out": "Ha usado todas sus preguntas. Puede seguir explorando todo lo que hay aquí.",
   "demo.free.rest": "La demostración en vivo está en pausa; vuelva a intentarlo más tarde.",
   "demo.free.busy": "La demostración está ocupada; vuelva a intentarlo en un momento.",
+  "demo.free.restUntil": "La IA está descansando. Vuelva a intentarlo hacia las {time}. Mientras tanto, puede seguir explorando el equipo.",
+  "demo.free.resting": "IA en pausa hasta las {time} aprox.",
   "demo.free.fenced": "No disponible en la demostración",
   "demo.free.backHome": "Volver al inicio",
   "demo.free.devEnv": "El entorno de desarrollo no está disponible en la demostración.",

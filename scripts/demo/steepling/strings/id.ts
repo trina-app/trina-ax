@@ -57,6 +57,7 @@ export const id: FreeRoamStrings = {
   },
 
   memory: 'Mina bergabung di tim Marketing pada hari pertamanya di minggu peluncuran Yuzu Jahe; ia mengambil alih banner dan postingan media sosial dari Leo.',
+  minaTitle: 'Marketing · karyawan baru',
 
   profile: {
     oneLine: 'Steepling membuat kantong teh cold brew: celupkan satu ke air dingin, dan dalam beberapa jam sudah siap diminum.',

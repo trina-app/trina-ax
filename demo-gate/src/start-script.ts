@@ -3,9 +3,12 @@
 // LANGUAGE_MENU_SCRIPT: how the language menu closes. The menu itself is details/summary and works without it.
 import crypto from 'node:crypto'
 
-/** How long a press waits for a Turnstile that says nothing (its script blocked or never loaded). An interactive
- * challenge turns this off: the visitor is answering it, and Turnstile reports its own timeout. */
-export const CHECK_WAIT_MS = 45_000
+/** How long a press waits for a Turnstile that says nothing (its script blocked or never loaded, or a failed check that
+ * stopped retrying) before the error and Try again show. An interactive challenge turns this off: the visitor is answering
+ * it, and Turnstile reports its own timeout. About ten seconds (12-04 review: at 45 s the button span on "Checking…"
+ * next to Turnstile's own "failed" and read as stuck). Short is safe: the check started when the page loaded, and a
+ * token that comes later still starts the demo by itself (WANTED_MS). */
+export const CHECK_WAIT_MS = 10_000
 
 /** How long a sent form may take before Start offers Try again (a stopped or hung load fires no event in the page). The
  * server's slowest normal start is Turnstile's check (10 s limit) plus the demo sign-in (15 s limit). */
@@ -80,7 +83,9 @@ export const START_SCRIPT = `(function () {
     if (leavingTo) { location.assign(leavingTo); return; }
     if (stalled) { freshPage(); return; }
     if (proof) return send();
-    var retry = failed;
+    // a check that already failed before this press (Turnstile shows its own "failed" and may not try again): the press
+    // starts it again, like Try again
+    var retry = failed || errors > 0;
     if (retry) errors = 0;
     failed = false; pending = true; wantedUntil = Date.now() + ${WANTED_MS}; paint(); armTimer();
     if (retry && !recovering) { if (resetWidget()) recovering = true; else freshPage(); }

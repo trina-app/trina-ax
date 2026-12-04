@@ -5114,6 +5114,8 @@ export const en: Record<MessageKey, string> = {
   "demo.free.out": "You've used all your questions. You can still look around everything here.",
   "demo.free.rest": "The live demo is resting, try again later.",
   "demo.free.busy": "The demo is busy, try again in a bit.",
+  "demo.free.restUntil": "The AI is resting. Try again around {time}. You can still look around the team meanwhile.",
+  "demo.free.resting": "AI resting until about {time}",
   "demo.free.fenced": "Not available in the demo",
   "demo.free.backHome": "Back to Home",
   "demo.free.devEnv": "The dev environment isn't available in the demo.",

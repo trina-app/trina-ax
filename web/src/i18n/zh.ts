@@ -5055,6 +5055,8 @@ export const zh: Record<MessageKey, string> = {
   "demo.free.out": "你的提问次数已用完。这里的一切仍可随意浏览。",
   "demo.free.rest": "在线演示正在休息，请稍后再试。",
   "demo.free.busy": "演示繁忙，请稍后再试。",
+  "demo.free.restUntil": "AI 正在休息，请在 {time} 左右再试。在此期间，你仍然可以看看团队。",
+  "demo.free.resting": "AI 休息到 {time} 左右",
   "demo.free.fenced": "演示中不可用",
   "demo.free.backHome": "返回首页",
   "demo.free.devEnv": "演示中无法使用开发环境。",

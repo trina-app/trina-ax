@@ -23,8 +23,8 @@ import { CirclePause, ExternalLink, Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { DemoInfo } from '@mycel/shared/api'
-import { useT, type MessageKey } from '../../i18n'
-import { demoQuestionsLeft, freeRoamSuggestions, isFreeRoam, resumeFreeRoam } from '../../lib/freeRoam'
+import { useLocale, useT, type MessageKey } from '../../i18n'
+import { demoQuestionsLeft, failedAnswerOf, failedChatFor, formatRestTime, freeRoamSuggestions, isFreeRoam, resumeFreeRoam } from '../../lib/freeRoam'
 import { useChats } from '../../store/chats'
 import { useDemo } from '../../store/demo'
 import { useMe } from '../../store/session'
@@ -36,8 +36,21 @@ const personOf = (info: DemoInfo) => (info.current ? info.personas.find((p) => p
 
 export function FreeRoamBar({ info }: { info: DemoInfo }) {
   const t = useT()
+  const locale = useLocale()
   const out = useDemo((s) => s.out)
   const left = out ? null : demoQuestionsLeft(info.used, info.cap)
+  // the AI resting at the gate (an answer's rest stop said until when): that, not the questions left (12-04 review: the
+  // bar said "about 8 left" while every answer failed). Shown until the time passes or an answer comes
+  const restUntil = useDemo((s) => s.restUntil)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!restUntil) return
+    const ms = Date.parse(restUntil) - Date.now()
+    if (ms <= 0) return
+    const id = setTimeout(() => setNow(Date.now()), Math.min(ms + 500, 2 ** 31 - 1))
+    return () => clearTimeout(id)
+  }, [restUntil])
+  const resting = !out && !!restUntil && Date.parse(restUntil) > now
   const person = personOf(info)
   return (
     // `relative`: the practice sentence opens under the bar on a phone, across its width. A computer: one line (who you
@@ -49,7 +62,11 @@ export function FreeRoamBar({ info }: { info: DemoInfo }) {
       <span className="min-w-0 font-medium max-md:basis-full" data-testid="free-roam-who">
         {t('demo.free.bar', { name: person?.name ?? '', company: info.company })}
       </span>
-      {left !== null && (
+      {resting ? (
+        <span role="status" className="whitespace-nowrap text-muted" data-testid="free-roam-resting">
+          {t('demo.free.resting', { time: formatRestTime(restUntil!, locale) })}
+        </span>
+      ) : left !== null && (
         // how much they can still ask, in questions (never tokens), right to the end: for visitors who skipped the gate's
         // landing too
         <span role="status" className="whitespace-nowrap text-muted" data-testid="free-roam-left">
@@ -139,6 +156,19 @@ function useAskAsNewChat() {
     if (sending || !me) return
     setSending(text)
     try {
+      // the same suggestion again after its answer failed: try again in that chat, never a second one beside it
+      const again = failedChatFor(useChats.getState().chats, text)
+      if (again) {
+        try {
+          await useChats.getState().loadThread(again)
+          const failed = failedAnswerOf(useChats.getState().threads[again]?.messages ?? [])
+          if (failed) {
+            await useChats.getState().regenerate(again, failed)
+            navigate(`/c/${again}`)
+            return
+          }
+        } catch { /* that chat could not be read or retried: a new chat, as before */ }
+      }
       const r = await send({ chatId: null, content: text, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
       navigate(`/c/${r.chatId}`)
     } catch {

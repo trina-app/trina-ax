@@ -10,7 +10,8 @@ import { translate, useLocaleStore } from '../../src/i18n'
 import { DemoBar, useDemoInfo } from '../../src/components/demo/Demo'
 import { DemoLimitDialog, DemoLimitNotice, FreeRoamChips, FreeRoamStart, FreeRoamUnavailable } from '../../src/components/demo/FreeRoam'
 import { api, API, ApiError, errorText } from '../../src/lib/api'
-import { demoAnswerKey, demoMeter, demoQuestionsLeft, demoReason, FREE_ROAM_HIDDEN_PAGES, freeRoamSuggestions, mayBeDemoServer, resumeFreeRoam } from '../../src/lib/freeRoam'
+import { demoAnswerKey, demoAnswerText, demoMeter, demoQuestionsLeft, demoReason, demoRestUntil, failedAnswerOf, failedChatFor, formatRestTime, FREE_ROAM_HIDDEN_PAGES, freeRoamSuggestions, mayBeDemoServer, resumeFreeRoam } from '../../src/lib/freeRoam'
+import { FREE_ROAM_HIDDEN_WORK_KEYS } from '../../src/components/settings/Notifications'
 import { micState } from '../../src/lib/voice'
 import { settingsTabs } from '../../src/pages/settingsTabs'
 import { demoAnswerEnded, freeRoamNow, freshStart, useDemo } from '../../src/store/demo'
@@ -72,7 +73,7 @@ beforeEach(() => {
   requests = []
   demoAnswer = INFO
   sendAnswer = { status: 200, body: { ok: true } }
-  useDemo.setState({ loaded: false, info: null, out: false, limitOpen: false })
+  useDemo.setState({ loaded: false, info: null, out: false, limitOpen: false, restUntil: null })
   sessionStorage.removeItem('mycel.demo.limitSeen')
 })
 
@@ -528,6 +529,73 @@ describe('words and hidden surfaces', () => {
     expect(en(demoAnswerKey({ params: { reason: 'demo_rest' } })!)).toBe('The live demo is resting, try again later.')
     expect(en(demoAnswerKey({ params: { reason: 'demo_busy' } })!)).toBe('The demo is busy, try again in a bit.')
     expect(en(demoAnswerKey({ params: { reason: 'demo_limit' } })!)).toBe("You've used all your questions")
+  })
+
+  test('the AI resting until a known time (12-04 review): when to try again, in the visitor\'s clock, and that the team is still there', () => {
+    const now = new Date(2026, 11, 4, 13, 0)
+    const until = new Date(2026, 11, 4, 14, 30).toISOString()
+    const rest = { params: { reason: 'demo_rest', until } }
+    expect(demoRestUntil(rest)).toBe(until)
+    expect(demoRestUntil({ params: { reason: 'demo_busy', until } })).toBeNull()
+    expect(demoRestUntil({ params: { reason: 'demo_rest', until: 'soon' } })).toBeNull()
+    const time = formatRestTime(until, 'en', now)
+    expect(time).toMatch(/^2:30\sPM$/)
+    expect(demoAnswerText(rest, en, 'en', now)).toBe(`The AI is resting. Try again around ${time}. You can still look around the team meanwhile.`)
+    expect(translate('ko', 'demo.free.restUntil', { time: '오후 2:30' })).toBe('AI가 잠시 쉬는 중이에요. 오후 2:30쯤 다시 해 보세요. 그동안 팀은 그대로 둘러볼 수 있어요.')
+    // another day says the day; a time gone by reads as the plain rest; no time (the pause) too
+    expect(formatRestTime(new Date(2026, 11, 5, 9, 0).toISOString(), 'en', now)).toMatch(/Dec 5/)
+    expect(demoAnswerText(rest, en, 'en', new Date(2026, 11, 4, 15, 0))).toBe('The live demo is resting, try again later.')
+    expect(demoAnswerText({ params: { reason: 'demo_rest' } }, en, 'en', now)).toBe('The live demo is resting, try again later.')
+    expect(demoAnswerText({ params: { reason: 'demo_busy' } }, en, 'en', now)).toBe('The demo is busy, try again in a bit.')
+    expect(demoAnswerText({ params: { reason: 'usage_used_up' } }, en, 'en', now)).toBeNull()
+    // a refused request says it the same way
+    const future = new Date(Date.now() + 3600_000).toISOString()
+    expect(errorText(new ApiError(403, { code: 'budget_exceeded', message: 'x', params: { reason: 'demo_rest', until: future } }), 'en', 'network')).toContain('Try again around')
+  })
+
+  test('an answer that ended at the rest stop: the bar says until when, not the questions left; an answer that came clears it', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: me({ features: FEATURES_OFF }) } } as never)
+    await useDemo.getState().load()
+    const until = new Date(Date.now() + 40 * 60_000).toISOString()
+    demoAnswerEnded({ params: { reason: 'demo_rest', until } })
+    expect(useDemo.getState().restUntil).toBe(until)
+    const m = await mount(<MemoryRouter><DemoBar /></MemoryRouter>)
+    try {
+      await m.until(() => m.find('free-roam-bar'), 'the bar')
+      expect(m.get('free-roam-resting').textContent).toBe(`AI resting until about ${formatRestTime(until, 'en')}`)
+      expect(m.find('free-roam-left')).toBeNull()
+    } finally { await m.unmount() }
+    demoAnswerEnded({ params: { reason: 'demo_busy' } })
+    expect(useDemo.getState().restUntil).toBe(until)
+    demoAnswerEnded(null)
+    expect(useDemo.getState().restUntil).toBeNull()
+    // a time gone by: the questions left again
+    useDemo.setState({ restUntil: new Date(Date.now() - 1000).toISOString() })
+    const m2 = await mount(<MemoryRouter><DemoBar /></MemoryRouter>)
+    try {
+      await m2.until(() => m2.find('free-roam-bar'), 'the bar')
+      expect(m2.find('free-roam-resting')).toBeNull()
+      expect(m2.get('free-roam-left').textContent).toBe('About 8 questions left')
+    } finally { await m2.unmount() }
+  })
+
+  test('a suggestion sent again after its answer failed goes back to that chat, never a second one (12-04 review)', () => {
+    const chat = (id: string, o: Record<string, unknown> = {}) => ({ id, title: 'Summarize customer reviews', projectId: null, lastOutcome: 'error' as const, deletedAt: null, ...o })
+    expect(failedChatFor([chat('a', { lastOutcome: undefined }), chat('b')], ' Summarize customer reviews ')).toBe('b')
+    expect(failedChatFor([chat('a', { lastOutcome: undefined })], 'Summarize customer reviews')).toBeNull()
+    expect(failedChatFor([chat('a', { projectId: '01900000-0000-7000-8000-000000000001' })], 'Summarize customer reviews')).toBeNull()
+    expect(failedChatFor([chat('a', { deletedAt: '2026-12-04T00:00:00.000Z' })], 'Summarize customer reviews')).toBeNull()
+    expect(failedChatFor([chat('a', { sideRoomId: 'r' })], 'Summarize customer reviews')).toBeNull()
+    expect(failedChatFor([chat('a')], 'Something else')).toBeNull()
+    expect(failedChatFor([chat('a')], '  ')).toBeNull()
+    expect(failedAnswerOf([{ id: 'q', role: 'user', status: 'done' }, { id: 'x', role: 'assistant', status: 'error' }])).toBe('x')
+    expect(failedAnswerOf([{ id: 'x', role: 'assistant', status: 'error' }, { id: 'q2', role: 'user', status: 'done' }])).toBeNull()
+    expect(failedAnswerOf([{ id: 'x', role: 'assistant', status: 'done' }])).toBeNull()
+    expect(failedAnswerOf([])).toBeNull()
+  })
+
+  test('Settings › Notifications: no scheduled-task switches in the demo (no scheduled tasks there)', () => {
+    expect([...FREE_ROAM_HIDDEN_WORK_KEYS].sort()).toEqual(['scheduleFailure', 'scheduleSuccess'])
   })
 
   test('a fenced action says "Not available in the demo" instead of the server\'s error', () => {

@@ -11,7 +11,7 @@ import { readSecretFile } from './config.ts'
 import type { GateLog } from './log.ts'
 import {
   BUDGET_STATUS, FORWARD_REQUEST_HEADERS, NEUTRAL_HEADERS, NEUTRAL_STATUS, SseRewriter, allowedResponseHeaders, betaFor,
-  budgetError, isPromptTooLong, mergeUsage, neutralError, pinModel, visitorWeighted, weighted, type Usage,
+  budgetError, isPromptTooLong, mergeUsage, neutralError, nextUtcDay, pinModel, restError, visitorWeighted, weighted, type Usage,
 } from './model.ts'
 import type { Instance } from './pool.ts'
 import type { GateState } from './state.ts'
@@ -20,6 +20,8 @@ import type { GateStats } from './stats.ts'
 const PATH_RE = /^\/i\/([0-9a-f]{8})\.([A-Za-z0-9_-]{43})(\/v1\/messages(?:\/count_tokens)?)$/
 const MAX_BODY = 64 * 1024 * 1024
 const MAX_COOLDOWN_S = 3600
+/** the furthest a "back around" time may be (a 7-day window's reset is at most a week away) */
+const MAX_REST_MS = 8 * 24 * 3600 * 1000
 
 /** A counting semaphore with a wait limit. */
 export class Semaphore {
@@ -52,7 +54,13 @@ export interface UpstreamDeps {
   instance: (id: string, secret: string) => Instance | null
 }
 
-export interface UpstreamStatus { streams: number; waiting: number; cooldownUntil: string | null; lastStatus: number | null; credentialRefusedAt: string | null; limits: UnifiedLimits }
+export interface UpstreamStatus {
+  streams: number; waiting: number; cooldownUntil: string | null
+  /** the AI account is resting at its limit until about this time (the reset of the rejected window, else the cooldown):
+   * the landing page says so and every model call gets the rest stop with this time. null: not resting */
+  restUntil: string | null
+  lastStatus: number | null; credentialRefusedAt: string | null; limits: UnifiedLimits
+}
 
 /** The account's unified rate-limit windows as last seen: only numbers and status words, never another header. */
 export interface UnifiedLimits {
@@ -134,6 +142,8 @@ export function createUpstream(d: UpstreamDeps) {
   }
   const dropIdle = (id: string, s: Semaphore) => { if (s.active === 0 && s.waiting === 0 && perInstance.get(id) === s) perInstance.delete(id) }
   let cooldownUntil = 0
+  /** when the account's rejected window resets (may be later than the capped cooldown); cleared by the next 2xx */
+  let restUntil = 0
   let lastStatus: number | null = null
   let credentialRefusedAt: number | null = null
   let limits = emptyLimits()
@@ -167,7 +177,21 @@ export function createUpstream(d: UpstreamDeps) {
       until = Math.max(until, now + Math.min(Number.isFinite(ra) && ra > 0 ? ra : 30, MAX_COOLDOWN_S) * 1000)
     }
     if (until > cooldownUntil) { cooldownUntil = until; d.log.warn('upstream limited: calls wait', { untilMs: until - now }) }
+    if (until > 0) {
+      // the visitor's "back around" time: the window's own reset when it named one (the cooldown is capped at an hour, and
+      // a 5-hour window may reset later), else the cooldown
+      const reset = Number(h.get('anthropic-ratelimit-unified-reset'))
+      const windowReset = h.get('anthropic-ratelimit-unified-status') === 'rejected' && Number.isFinite(reset) && reset * 1000 > now ? Math.min(reset * 1000, now + MAX_REST_MS) : 0
+      restUntil = Math.max(restUntil, until, windowReset)
+    } else if (status >= 200 && status < 300) restUntil = 0
   }
+  /** resting: the account's limit (a cooldown), or the daily cap; the time the AI is expected back, else 0 */
+  const restingUntil = (now = Date.now()): number => {
+    if (now < cooldownUntil) return Math.max(cooldownUntil, restUntil)
+    return 0
+  }
+  /** the rest stop: a 403 budget stop with the time (model.ts restError), never "busy" on every try */
+  const rest = (res: http.ServerResponse, until: number) => send(res, BUDGET_STATUS, restError(until))
 
   const count = (inst: Instance, u: Usage) => {
     // the day, the stats and the log: the account's true use (cache writes counted fully)
@@ -202,7 +226,8 @@ export function createUpstream(d: UpstreamDeps) {
     const messages = apiPath === '/v1/messages'
     if (overCap()) {
       d.log.info('model request stopped: daily cap or pause', { instance: inst.id })
-      return send(res, BUDGET_STATUS, budgetError())
+      // the daily cap starts again at the next UTC day: the visitor is told when; PAUSE has no time
+      return d.paused() ? send(res, BUDGET_STATUS, budgetError()) : rest(res, nextUtcDay())
     }
     // the gate's own per-visitor cap (the instance's demo limit with a margin): the instance stops itself first; this
     // holds even if its own count went wrong
@@ -210,7 +235,10 @@ export function createUpstream(d: UpstreamDeps) {
       d.log.info('model request stopped: instance cap', { instance: inst.id, tokens: inst.tokens, cap: inst.cap })
       return send(res, BUDGET_STATUS, budgetError())
     }
-    if (Date.now() < cooldownUntil) return neutral(res)
+    // the account is resting at its limit: the rest stop with its time, before anything goes upstream (no tokens, no
+    // question used)
+    const resting = restingUntil()
+    if (resting) return rest(res, resting)
 
     // the request body (the instance's proxy checked it; it is passed on as it came)
     const chunks: Buffer[] = []
@@ -269,6 +297,9 @@ export function createUpstream(d: UpstreamDeps) {
       let type = ''
       try { type = String((JSON.parse(text) as { error?: { type?: unknown } }).error?.type ?? '').slice(0, 40) } catch {}
       if (up.status === 401 || up.status === 403) credentialRefusedAt = Date.now()
+      // a 429 or a rejected window just started a rest: this turn reads the same as the next ones
+      const restNow = restingUntil()
+      if (restNow) { d.log.warn('upstream limited: answered with the rest stop', { instance: inst.id, status: up.status, type, path: apiPath }); return rest(res, restNow) }
       d.log.warn('upstream error answered neutrally', { instance: inst.id, status: up.status, type, path: apiPath })
       return neutral(res)
     }
@@ -328,7 +359,8 @@ export function createUpstream(d: UpstreamDeps) {
   return {
     server,
     status(): UpstreamStatus {
-      return { streams: sem.active, waiting: sem.waiting, cooldownUntil: cooldownUntil > Date.now() ? new Date(cooldownUntil).toISOString() : null, lastStatus, credentialRefusedAt: credentialRefusedAt ? new Date(credentialRefusedAt).toISOString() : null, limits: structuredClone(limits) }
+      const resting = restingUntil()
+      return { streams: sem.active, waiting: sem.waiting, cooldownUntil: cooldownUntil > Date.now() ? new Date(cooldownUntil).toISOString() : null, restUntil: resting ? new Date(resting).toISOString() : null, lastStatus, credentialRefusedAt: credentialRefusedAt ? new Date(credentialRefusedAt).toISOString() : null, limits: structuredClone(limits) }
     },
   }
 }

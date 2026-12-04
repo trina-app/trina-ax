@@ -233,8 +233,9 @@ removed by the sweeper (once they are an hour old).
 
 | path | |
 |---|---|
-| `GET /` | the visitor's instance (by the `__Host-tdg` cookie), else landing, busy (full or paused) or "session ended" |
+| `GET /` | the visitor's instance (by the `__Host-tdg` cookie; with a `?lang=` of another live language than the copy's: the switch page, see restart), else landing, busy (full or paused) or "session ended". While the AI account rests (below), the landing says so ("answers again in about 40 minutes") and keeps Start |
 | `POST /__demo/start` | form `lang`, `cf-turnstile-response`; our Origin only; limits, Turnstile, a warm instance, `POST /api/demo/persona {key:"newHire"}` on it (server to server, `Origin: <publicOrigin>`), its Set-Cookie (`__Host-sid`) with Secure forced, no Domain and, for a `__Host-` cookie, Path=/, plus `mycel_locale=<lang>` and `Clear-Site-Data: "storage"` (exactly that: never `"cookies"`, which in Chrome clears all of trina.app), 303 to `/?fresh=1` (the web app clears the tab's own storage there: Safari ignores Clear-Site-Data on the redirect) |
+| `POST /__demo/restart` | form `lang`; our Origin only. A returning visitor whose live copy is in another language than `GET /?lang=` asks sees a page (the asked language) with "Start again in <lang>" (this form) or "Keep going" (`/`): the copy ends, the gate cookie goes, 303 to `/?lang=<lang>` (the landing: Turnstile and the start limits as for anyone) |
 | `POST /__demo/resume` | our Origin only; a visitor with a live instance (by the gate cookie) is signed in as the new hire again on that instance, the same persona call as start, 303 to `/`. "Continue as Mina" after signing out: sign-in with a password is fenced in the demo, so this is the only way back |
 | `GET /__demo/status` | `{available}` for the scripted demo's button |
 | `GET /__demo/health` | pool, live, streams, daily tokens, snapshot age, upstream state (with `upstream.limits`: the account's unified 5h/7d utilization as fractions, status, reset, seenAt); loopback peers without the tunnel's client IP header only |
@@ -248,13 +249,14 @@ removed by the sweeper (once they are an hour old).
 is checked in constant time; the instance's dummy credential is dropped and the real one put on. Request headers:
 anthropic-version, anthropic-beta, content-type, accept, user-agent, x-app. Response headers: `content-type` and
 `cache-control` only. The `anthropic-ratelimit-unified-*` headers are read here (a `rejected` window or a 429 pauses
-calls until the reset, at most an hour) and never passed on.
+calls until the reset, at most an hour, and the visitor is told when: `upstream.restUntil` in health) and never passed on.
 
 | upstream answer | the instance gets |
 |---|---|
 | 2xx | as it came (headers: allowlist); usage counted from `message_start` / `message_delta` (or the JSON body) |
 | 400 `invalid_request_error` "prompt is too long" | passed through (status and body), so the engine compacts or starts fresh |
-| daily cap reached, the instance's own cap (demo limit × 1.2), or PAUSE | 403 `{"type":"error","error":{"type":"permission_error","message":"budget_exceeded"}}` (the product proxy's budget stop) |
+| the instance's own cap (demo limit × 1.2), or PAUSE | 403 `{"type":"error","error":{"type":"permission_error","message":"budget_exceeded"}}` (the product proxy's budget stop) |
+| the AI account resting: a 429 or a `rejected` window (this request or an earlier one, until its time); the daily cap | the same 403 with `"resume_at":"<ISO time>"` in `error`: the window's reset when the headers named one (at most 8 days), else the pause's end; the daily cap the next UTC midnight. Nothing goes upstream. The instance says "the AI is resting, try again around 14:30" (docs/decisions/20261204-demo-rest-stop.md) |
 | any other non-2xx, an unreachable upstream, no free stream, an `error` event inside a stream | 503 `{"type":"error","error":{"type":"api_error","message":"The demo is busy, try again in a bit."}}` with `x-should-retry: false` (in a stream: the same object as an `error` event) |
 
 Why that neutral shape, from the instance's own code: a 401 would make its model proxy mark the AI connection

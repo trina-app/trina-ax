@@ -5068,6 +5068,8 @@ export const ja: Record<MessageKey, string> = {
   "demo.free.out": "質問をすべて使い切りました。ここにあるものはこのまま見て回れます。",
   "demo.free.rest": "ライブデモは休止中です。しばらくしてからもう一度お試しください。",
   "demo.free.busy": "デモが混み合っています。少ししてからもう一度お試しください。",
+  "demo.free.restUntil": "AIは休憩中です。{time}ごろにもう一度お試しください。その間もチームは見て回れます。",
+  "demo.free.resting": "AIは{time}ごろまで休憩中",
   "demo.free.fenced": "デモでは使えません",
   "demo.free.backHome": "ホームに戻る",
   "demo.free.devEnv": "デモでは開発環境は使えません。",

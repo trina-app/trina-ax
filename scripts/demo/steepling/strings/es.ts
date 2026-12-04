@@ -57,6 +57,7 @@ export const es: FreeRoamStrings = {
   },
 
   memory: 'Mina entró en Marketing en la semana del lanzamiento de Yuzu y Jengibre; se hace cargo de los banners y las publicaciones de Leo.',
+  minaTitle: 'Marketing · nueva incorporación',
 
   profile: {
     oneLine: 'Steepling hace bolsitas de té para preparar en frío: una bolsita en agua fría y a las pocas horas está listo.',

@@ -56,6 +56,7 @@ export const ja: FreeRoamStrings = {
   },
 
   memory: 'ミナはゆずジンジャーのローンチ週に入社し、レオからバナーとSNSの仕事を引き継ぐ。',
+  minaTitle: 'マーケティング · 新入社員',
 
   profile: {
     oneLine: 'スティープリングは水出し用ティーバッグを作っています。冷たい水にひとつ入れておくと、数時間で飲みごろです。',

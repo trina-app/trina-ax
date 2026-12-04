@@ -337,7 +337,7 @@ describe('Start edge cases (review of #461)', () => {
     expect(p.timerMs()).toEqual([])
   })
 
-  test('an error after an interactive challenge puts the 45 s limit back on a waiting press', () => {
+  test('an error after an interactive challenge puts the 10 s limit back on a waiting press', () => {
     const p = fakePage()
     p.press()
     p.win.demoCheckInteractive()
@@ -350,11 +350,27 @@ describe('Start edge cases (review of #461)', () => {
     expect(p.button.textContent).toBe('Try again')
   })
 
-  test('a brief error with no challenge leaves the running 45 s limit alone', () => {
+  test('a brief error with no challenge leaves the running 10 s limit alone', () => {
     const p = fakePage()
     p.press()
     p.win.demoCheckFailed('600010')
     expect(p.timerMs()).toEqual([CHECK_WAIT_MS])
+  })
+
+  test('a check that failed before the press (Turnstile shows "failed"): the press starts it again, and the error and Try again show within the limit', () => {
+    const p = fakePage()
+    p.win.demoCheckFailed('600010') // the widget's own "failed", nobody pressed yet
+    expect(p.error.textContent).toBe('')
+    p.press()
+    expect(p.resets).toBe(1)
+    expect(p.button.textContent).toBe('Checking…')
+    expect(p.timerMs()).toEqual([CHECK_WAIT_MS])
+    p.runTimers() // nothing came back
+    expect(p.error.textContent).toBe(CHECK_ERROR)
+    expect(p.button.textContent).toBe('Try again')
+    expect(p.button.getAttribute('aria-busy')).toBeNull()
+    p.win.demoCheckDone('late') // a token after all: the demo still starts, once
+    expect(p.sends).toEqual(['late'])
   })
 
   test('an error after a challenge with no press arms nothing, and a later press has its limit', () => {
@@ -541,7 +557,10 @@ describe('the page around it', () => {
     expect(scriptSrc).not.toContain('unsafe-inline')
     expect(START_SCRIPT).not.toContain('</script')
     expect(LANGUAGE_MENU_SCRIPT).not.toContain('</script')
-    expect(CHECK_WAIT_MS).toBeGreaterThan(15_000) // longer than a slow, normal check
+    // about ten seconds (12-04 review), and a late token still starts the demo by itself long after
+    expect(CHECK_WAIT_MS).toBeGreaterThanOrEqual(8_000)
+    expect(CHECK_WAIT_MS).toBeLessThanOrEqual(12_000)
+    expect(WANTED_MS).toBeGreaterThan(CHECK_WAIT_MS * 10)
   })
 
   test('every language has the waiting word, and each Start page wires the widget to the script', () => {

@@ -12,7 +12,7 @@ import {
   isPromptTooLong, modelAllowed, neutralError, pinModel, visitorWeighted, weighted,
 } from '../src/model.ts'
 import { WORDMARK_DARK, WORDMARK_LIGHT } from '../src/brand.ts'
-import { WORDS, localeOf, renderPage } from '../src/pages.ts'
+import { LANGUAGE_NAMES, RESTART_PATH, WORDS, localeOf, renderPage, restDuration } from '../src/pages.ts'
 import { LINUX_BUN, LINUX_COMMAND, LINUX_COMMAND_V1, LINUX_INSTANCES_DIR, LINUX_TDSCOPE, linuxCommandProblems, migrateLinuxCommand } from '../src/linux-command.ts'
 import { Pool, asInstanceUser, groupsBelow, ownsGroup, runMode, sudoStartArgv } from '../src/pool.ts'
 import { cookiesForInstance, pathVerdict, secureCookie, visitorAddress, withNoTransform } from '../src/public.ts'
@@ -381,14 +381,50 @@ describe('pages', () => {
   })
   test('the landing says up front how much they can ask, in questions, and for how long, in the facts row', () => {
     const links = { scriptedDemo: 'https://ax.trina.app/demo', pricing: 'https://ax.trina.app/pricing' }
-    expect(WORDS.en.factQ).toBe('About 8 questions')
-    expect(WORDS.ko.factQ).toBe('질문 8번쯤')
+    // a range, not a promise (12-04 review): 300k in the instance's weight is about 8 to 12 questions
+    expect(WORDS.en.factQ).toBe('About 8–12 questions')
+    expect(WORDS.ko.factQ).toBe('질문 약 8~12번')
     expect(WORDS.en.factHours).toBe('24 hours')
     for (const l of LOCALES) {
       expect(WORDS[l].factQ, l).toContain('8')
+      expect(WORDS[l].factQ, l).toContain('12')
       expect(WORDS[l].factHours, l).toContain('24')
       expect(renderPage('landing', l, { siteKey: 'k', links }), l).not.toMatch(/token|토큰|トークン|令牌/i)
     }
+  })
+  test('the rest note: only on the landing, only while resting, in minutes then hours, and Start stays', () => {
+    const links = { scriptedDemo: 'https://ax.trina.app/demo', pricing: 'https://ax.trina.app/pricing' }
+    expect(restDuration(5_000, 'en')).toBe('2 minutes')
+    expect(restDuration(40 * 60_000, 'ko')).toBe('40분')
+    expect(restDuration(90 * 60_000, 'en')).toBe('90 minutes')
+    expect(restDuration(2.2 * 3600_000, 'ko')).toBe('3시간')
+    expect(renderPage('landing', 'en', { siteKey: 'k', links })).not.toContain('class="rest"')
+    for (const l of LOCALES) {
+      expect(WORDS[l].restP, l).toContain('{t}')
+      const html = renderPage('landing', l, { siteKey: 'k', links, restMs: 40 * 60_000 })
+      expect(html, l).toContain(WORDS[l].restP.replace('{t}', restDuration(40 * 60_000, l)))
+      expect(html, l).toContain('action="/__demo/start"')
+      expect(html, l).not.toMatch(/Claude|Anthropic|subscription|구독/)
+      for (const k of ['busy', 'ended', 'limit', 'check', 'error'] as const) expect(renderPage(k, l, { siteKey: 'k', links, restMs: 40 * 60_000 }), `${l} ${k}`).not.toContain('class="rest"')
+    }
+    expect(WORDS.ko.restP.replace('{t}', '40분')).toBe('AI가 잠시 쉬는 중이에요. 약 40분 뒤에 다시 답해요. 그동안에도 시작해서 팀을 둘러볼 수 있어요.')
+  })
+  test('the switch page: both languages by their own names, a restart form and a way back, no Turnstile', () => {
+    const links = { scriptedDemo: 'https://ax.trina.app/demo', pricing: 'https://ax.trina.app/pricing' }
+    for (const l of LOCALES) {
+      for (const k of ['switchH', 'switchP', 'switchRestart', 'switchKeep'] as const) if (l !== 'en') expect(WORDS[l][k], `${l} ${k}`).not.toBe(WORDS.en[k])
+      const live = l === 'ko' ? 'en' : 'ko'
+      const html = renderPage('switch', l, { siteKey: 'k', links, liveLocale: live })
+      expect(html).toContain(`<html lang="${l}">`)
+      expect(html).toContain(`action="${RESTART_PATH}"`)
+      expect(html).toContain(`name="lang" value="${l}"`)
+      expect(html).toContain(LANGUAGE_NAMES[live])
+      expect(html).not.toContain('cf-turnstile')
+      expect(html).not.toContain('{lang}')
+      expect(html).not.toContain('{other}')
+    }
+    expect(renderPage('switch', 'en', { siteKey: 'k', links, liveLocale: 'ko' })).toContain('<h1>Your demo is open in 한국어</h1>')
+    expect(renderPage('switch', 'ko', { siteKey: 'k', links, liveLocale: 'en' })).toContain('<h1>English 데모가 이미 열려 있어요</h1>')
   })
 })
 
