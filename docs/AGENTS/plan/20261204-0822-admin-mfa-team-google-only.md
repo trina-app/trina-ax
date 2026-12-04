@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-04 08:22
 - Branch: `fix/admin-mfa-team-google-only`
-- Status: draft
+- Status: in progress (revised after review: status filters dropped, admin resets drop personal Google tokens)
 - Where: `server/src/auth/mfa.ts`, `server/src/routes/admin.ts`, `shared/src/api` (doc comments only), `web/src`
   (GoogleMfaNote placement, wording in every app language), tests, docs. Why: the policy lives in the auth core; only the
   "what counts as Google" query changes (see docs/REPOSITORY-RULES.md).
@@ -23,23 +23,21 @@ Otherwise MFA stays opt-in (the 0.36.0 `personal` default; the owner's switch `a
 
 In:
 
-1. **The counting rule: "the team uses Google"** = at least one team-level Google connection that can reach Google now:
+1. **The counting rule: "the team uses Google"** = at least one team-level Google connection with stored tokens,
+   whatever its status:
    - `drive_team_shares` (a Drive an admin shared with the team; migration 337; every row is team-level, there is no
-     personal row in this table) with `secret_enc IS NOT NULL AND status = 'connected'`; or
-   - `integrations` with `scope = 'team' AND google_app IS NOT NULL AND secret_enc IS NOT NULL AND status != 'needs_auth'`
-     (Gmail, Calendar, Docs or Sheets connected once for the team; migration 349; `owner_user_id` is NULL for these
-     rows by the table's CHECK; at most one per app, partial index `integrations_google_app_team`).
+     personal row in this table) with `secret_enc IS NOT NULL`; or
+   - `integrations` with `scope = 'team' AND google_app IS NOT NULL AND secret_enc IS NOT NULL` (Gmail, Calendar, Docs
+     or Sheets connected once for the team; migration 349; `owner_user_id` is NULL for these rows by the table's CHECK;
+     at most one per app, partial index `integrations_google_app_team`).
    Not counted any more: `drive_connections` (one row per person, always personal: migration 312) and
    `integrations` rows with `scope = 'personal'` and `google_app` set (migration 341). Still not counted:
    `login_identities` (Sign in with Google) and generic team MCP/HTTP connections without `google_app` (as today).
-   - **Why "can reach Google now"** (the `status` filters): a team row whose tokens Google refused (`needs_auth`,
-     `last_error = 'sign_in'`, set by `connections/service.ts` on a `GrantError` or a missing refresh token) or a share
-     marked `needs_reconnect` reaches no Google data, and the product itself already treats such rows as unusable
-     (`google-apps/service.ts` `stateOf`, the usable count at line ~739, `sweep`). Signing it in again goes through an
-     admin's Google sign-in and flips the status to `connected`; from that request on every owner and admin is held at
-     the code step (no grace period, unchanged), and the admin sees the GoogleMfaNote before Google opens.
-     Alternative if the reviewer prefers the stricter reading: drop the two `status` filters (stored tokens alone
-     count); a dead team row then keeps MFA on until an admin removes it.
+   - **No status filter (review):** a dead team row (`needs_auth`, `needs_reconnect`) still counts. Otherwise an
+     admin password alone could sign that row in again with another Google account and re-point the team's Google use
+     without a code. A dead team connection keeps MFA on; removing it goes back to optional.
+   - **Generic team MCP connections** to a Google endpoint with their own OAuth app (`connections/oauth.ts`,
+     `google_app` NULL) are not counted (named in the decision's "Out").
 2. **`googleDataConnected` → `teamGoogleConnected(db)`** (renamed so no caller keeps the old meaning; the old name is
    not kept as an alias): one query of two `EXISTS`, both on tiny tables (drive_team_shares has a handful of rows; the
    team google_app rows sit under the partial index). `mfaPolicy` and `mfaRequired` call it where they call
@@ -47,7 +45,8 @@ In:
    `AdminMfaSetting.google` are kept for older apps; only their meaning narrows). The header comment of `mfa.ts`
    (levels list, the `'google'` bullet) is rewritten to the new rule. `mfaMissing`, `mfaState`,
    `connectors/remote-mcp/oauth.ts` `adminScopeVerified`, `realtime/hub.ts`, `routes/downloads.ts` and the Chrome
-   panel all go through `mfaPolicy`/`mfaRequired` and follow without change.
+   panel all go through `mfaPolicy`/`mfaRequired` and follow without change. Comment fixes: `mfa.ts` doc comments,
+   `SignInMethods.tsx` header (line 11), `GoogleMfaNote.tsx` header.
 3. **`GET /api/admin/admin-mfa`** (`routes/admin.ts` `adminMfaOf`): `google` = `!mfaOff(ctx) && teamGoogleConnected(db)`;
    the comment says "the team has Google connected for the whole team". `PUT` unchanged. Shared API doc comments
    (`shared/src/api/admin.ts` `AdminMfaSetting.google`, `shared/src/api/auth.ts` `mfaPolicy`) reworded; no schema change.
@@ -63,31 +62,49 @@ In:
 5. **Docs**: `docs/CONNECTIONS.md` "Google data and two-step sign-in" bullet (required by CLAUDE.md for a change to a
    team/personal connection surface); `docs/features.ts` `auth.admin-mfa` line ("while the team has connected Google
    for the whole team").
-6. **Decision** `docs/decisions/20261204-admin-mfa-team-google-only.md`: supersedes, in
+6. **An admin's reset drops the person's own Google tokens (review fix 4).** An owner or admin can reset a member's
+   password (`routes/admin.ts` `resetPassword` → `admin/users.ts resetPassword`) or make a reset link
+   (`createResetLink`), then sign in as that member; today their personal Drive and Google app tokens survive that, so
+   a personal connection would be a path to Google data without MFA. After either action:
+   - personal Google apps (`integrations` `scope='personal'`, `google_app` set): tokens removed at once
+     (`secret_enc=NULL, status='needs_auth'`), the row with its tool switches stays and shows "Reconnect"; open personal
+     Google app sign-ins end (new `GoogleApps.dropPersonal`);
+   - personal Drive: removed exactly as account cleanup does (`googleDriveOf(ctx).forgetAccount`);
+   - then Google is asked to revoke by the rule of a Disconnect (not while the same Google account backs a team share or
+     a team app, broker tokens only forgotten at the hosting service), not waited for;
+   - audited `user.google_data_dropped` (actor: the admin; detail: `via`, `drive`, `apps`; never an account or token);
+     audit label in every app language;
+   - the member sees it in Settings › Connectors (Drive "Connect", apps "Reconnect"); there is no existing Activity
+     notice for data connections, so no new UI. They already get the reset notice.
+   - A reset link made by the server CLI (no admin) is not changed: whoever runs the server has the database anyway.
+   - Helper in `integrations/account-cleanup.ts` (`dropPersonalGoogle`), called from `admin/users.ts resetPassword` and
+     the `createResetLink` route.
+7. **Decision** `docs/decisions/20261204-admin-mfa-team-google-only.md`: supersedes, in
    [20261203-admin-mfa-google](../../decisions/20261203-admin-mfa-google.md), only the "Google data" definition and the
    sentence "A member's connection counts as much as the team's: an admin can change where the team's data goes either
    way". The `google` level, no grace period, lockout safety, MCP connectors, screens and the whole **trusted device**
-   part stay as written. Reason: the owner's intent; a personal connection reaches only its owner's own Google account
-   and is offered to nobody else, so it is not "the team's Google data"; an admin cannot reach it through an admin
-   function. (The build step confirms the last claim in `integrations` and `google-apps` routes: admins may see or
-   remove a person's connection but never use its tokens; if any admin path can use them, the decision says so and
-   the rule is revisited before merge.) Header line in the old decision is not edited (decisions are append-only);
-   the new file's `Supersedes:` names it.
-7. **Changelog** `changes/admin-mfa-team-google-only.md`:
+   part stay as written. Records: a dead team connection still counts (remove it to go back to optional); an admin's
+   reset drops personal Google tokens; Out: generic team MCP connections to Google endpoints. The old file is not
+   edited; the new file's `Supersedes:` names it.
+8. **Changelog** `changes/admin-mfa-team-google-only.md`:
    `- Two-step sign-in is required of owners and admins only when Google is connected for the whole team (a Drive shared with the team, or a team Gmail, Calendar, Docs or Sheets). A person's own Google connection no longer turns it on; otherwise it stays optional.`
+   `- An admin's password reset now disconnects the person's own Google connections.`
 
-Out: a migration (none needed); a separate level for team Google vs the owner's switch; counting generic MCP
-connections that happen to point at Google; any change to the trusted device, code limits or recovery.
+Out: a migration (none needed); a separate level for team Google vs the owner's switch; counting generic team MCP
+connections that point at Google with their own OAuth app; any change to the trusted device, code limits or recovery;
+non-Google personal connections on a reset.
 
 ## Steps
 
 1. This plan (first commit).
 2. `mfa.ts`: `teamGoogleConnected` + header comment; `mfaPolicy`, `mfaRequired` call it.
 3. `routes/admin.ts` `adminMfaOf`; shared doc comments.
-4. Web: GoogleMfaNote placement; i18n wording in every language; unit test.
-5. Tests (below), docs, decision, changes note.
-6. `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, `bun run check:prepush`,
-   `bun test tests/unit/a-admin-mfa*.test.ts tests/unit/a-r2-auth.test.ts`, `tests/security`, web unit tests.
+4. `GoogleApps.dropPersonal`, `dropPersonalGoogle`, calls from both resets, audit label.
+5. Web: GoogleMfaNote placement; i18n wording in every language; unit test.
+6. Tests (below), docs, decision, changes note.
+7. `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, `bun run check:prepush`,
+   `bun test tests/unit/a-admin-mfa*.test.ts tests/unit/a-r2-auth.test.ts` and the auth, admin, google, drive and
+   integrations unit tests, `tests/security`, web unit tests.
 
 ## Tests
 
@@ -98,10 +115,15 @@ connections that happen to point at Google; any change to the trusted device, co
   Calendar/Docs/Sheets (all with tokens, `connected`): `mfaPolicy` = `personal`, `mfaRequired(owner)` false,
   `GET /api/admin/admin-mfa` `.google` false, `Me.session.mfaPolicy` `personal`, `mfaMissing` null, an owner's sign-in
   is not held.
-- **Team share = required**: `addTeamShare` with tokens → `google`; one without tokens (signed out) or
-  `status = 'needs_reconnect'` → not.
+- **Team share = required**: `addTeamShare` with tokens → `google` (also with `status = 'needs_reconnect'`); one
+  without tokens (signed out) → not.
 - **Team-scope app = required**: `addGoogleApp({ owner: null, app })` for each of gmail/calendar/docs/sheets → `google`;
-  the same row with `status = 'needs_auth'` or `secret_enc` NULL → not.
+  with `status = 'needs_auth'` and tokens still → `google`; `secret_enc` NULL → not.
+- **Personal connected + dead team row**: a member's `connected` Gmail and a `needs_auth` team Gmail with tokens →
+  `google` (the team row decides).
+- **Admin reset drops personal Google**: a member with own Drive and Gmail; an admin's temporary password removes the
+  Drive row and empties the Gmail tokens (`needs_auth`), audited `user.google_data_dropped`; the same for a reset link;
+  a team share/team app is untouched.
 - **Removing drops back**: delete the team share / team app (personal ones still present) → `personal`; with
   `auth.adminMfa` on → `team`; `MYCEL_ADMIN_MFA=required` → `server`; demo → `off` (unchanged cases).
 - A held sign-in made before a team connection is held at once and released when the team connection goes (existing
@@ -116,8 +138,9 @@ connections that happen to point at Google; any change to the trusted device, co
 - **Security**: lowers the requirement for servers whose Google use is personal only. Owners can still require MFA
   with the switch; CASA-assessed hosted servers keep `MYCEL_ADMIN_MFA=required` (unchanged). A team connection made
   later turns the level on at once (no grace period, unchanged).
-- The `status` filters: a row could in theory be `needs_auth` for a reason other than a refused grant while its refresh
-  token still works; it is still unusable by the product until signed in again, which flips it to `connected`.
+- A dead team row keeps MFA on until an admin removes it (intended: see the rule).
+- A legitimate password reset now also costs the person their own Google sign-ins (they connect again); said in the
+  changes note.
 - Cost: unchanged order (two EXISTS on tiny/partial-indexed tables, owners' and admins' requests only).
 - No migration (highest on dev unchanged). App languages: wording only. Phone/desktop: no change (they follow
   `mfa_required` and `Me.session.mfaPolicy`).
@@ -126,17 +149,19 @@ connections that happen to point at Google; any change to the trusted device, co
 
 For the 3.3.1 answer: owners and admins must use a second factor (TOTP, with recovery codes and a 30-day trusted
 device) whenever the team has connected Google for the whole team, a Drive shared with the team or a team-scope Gmail,
-Calendar, Docs or Sheets connection, because that is the Google data an owner or admin can reach, share with members or
-re-point through admin functions. A person's own Google connection is used only by that person, through their own
-Google consent, is offered to no one else and is not usable through any admin function, so it does not by itself make
-admin access a path to Google data; on such servers the second factor stays available to every owner and admin and the
-owner can require it for all of them. The hosted servers in the CASA assessment scope run with
+Calendar, Docs or Sheets connection, stored tokens counting whether or not the connection works now, because that is
+the Google data an owner or admin can reach, share with members or sign in again through admin functions. A person's
+own Google connection is used only by that person through their own Google consent and is offered to no one else; the
+only admin path to act as that person, a password reset or a reset link, removes the person's own Google tokens (and
+asks Google to revoke them) before anyone can sign in with it, so admin access without a second factor never reaches
+personal Google data. On servers without a team Google connection the second factor stays available to every owner and
+admin and the owner can require it for all of them. The hosted servers in the CASA assessment scope run with
 `MYCEL_ADMIN_MFA=required`, so every owner and admin there is asked regardless of what is connected.
 
 ## Decisions
 
 - New: `docs/decisions/20261204-admin-mfa-team-google-only.md` (supersedes the "Google data" definition of
-  20261203-admin-mfa-google; trusted device part unchanged).
+  20261203-admin-mfa-google; trusted device part unchanged; dead team rows count; admin resets drop personal Google).
 
 ## Result
 
