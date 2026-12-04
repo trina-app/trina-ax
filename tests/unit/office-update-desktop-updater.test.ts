@@ -10,6 +10,7 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test'
 import crypto from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { electronMock } from '../fixtures/electron-mock'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileUrl, OFFICE_PRODUCT, publicKeyOf, signRelease, type OfficeRelease } from '../../server/src/office/release'
@@ -89,7 +90,7 @@ const ses = {
     return b === undefined ? new Response('nf', { status: 404 }) : new Response(b)
   },
 }
-mock.module('electron', () => ({
+mock.module('electron', () => electronMock({
   app: { isPackaged: true, getVersion: () => '0.2.5', getPath: () => DIR, once: (ev: string, h: (e: unknown, code: number) => void) => { if (ev === 'quit') quitHandlers.push(h) }, isInApplicationsFolder: () => false, moveToApplicationsFolder: () => { moved++; return true } },
   dialog: { showMessageBox: async (o: { message: string; buttons?: string[] }) => { dialogs.push(o.message); return { response: o.buttons?.[0] === 'Move to Applications' || o.buttons?.[0] === 'Open the download page' ? 0 : 1 } } },
   shell: { openExternal: async (u: string) => { opened.push(u) } },
