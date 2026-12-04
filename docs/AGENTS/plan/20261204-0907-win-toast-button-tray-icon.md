@@ -74,3 +74,6 @@ tray's icon. On the QA PC (dev bundle on Electron 44.11.6 as a copy with a TEST 
 The test shortcut, the copy's activator key, its notification-settings key and the work folder were removed afterwards.
 A press from Action Center after the object is gone is covered by unit tests (Windows gives no way to force the object
 away on demand).
+
+Addendum (2026-12-04, coordinator): `SIGNINGS_PER_RELEASE` 6 → 7, because `resources\elevate.exe` is signed too (seen
+on the signed 0.37.1 on the QA PC); docs/RELEASE-CI.md numbers and `tests/unit/windows-cadence.test.ts` follow.

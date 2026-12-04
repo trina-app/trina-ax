@@ -47,3 +47,7 @@
 - **Tests:** `tests/unit/e-notify.test.ts` ("Windows identity", "Mark as read pressed from Action Center"),
   `tests/unit/e-desktop-tray.test.ts`.
 - **Version impact:** patch.
+- **Signing count (2026-12-04):** the signed 0.37.1 also carries a signed `resources\elevate.exe` (electron-builder's
+  helper), so a Windows build signs six files; `SIGNINGS_PER_RELEASE` goes from 6 to 7 (six and one retry), which
+  supersedes the "6" in [20261203-on-device-dictation-windows](20261203-on-device-dictation-windows.md). On the tier-1
+  plan (20 a month) that leaves two signed Windows releases per 30 days; the guard is unchanged.
