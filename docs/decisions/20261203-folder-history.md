@@ -34,9 +34,9 @@
     the person (trailer `Sync-kind: restore`, `Restored-to`, `Restored-to-time`), main moves by compare-and-swap. The
     restore is itself a point, so it can be restored back. A file someone saved on the Files screen during the restore
     keeps that person's version; the point's version becomes a conflict copy.
-  - **Authoritative for deletes:** a computer still on a point before the restore gets `needsCombine` for a file the
-    restore removed; the server never writes that file back. (Keeping the computer's version as a conflict copy is the
-    merge's work, PR 1b, and the desktop app's, PR 2.)
+  - **Authoritative for deletes:** a computer still on a point before the restore never brings back a file the restore
+    removed: the merge (PR 1b) keeps the computer's edit of it as a conflict copy (`deletedByRestore`, from
+    `restoresBetween()`).
   - **Received code (decision 12 / C1):** `GET /api/sync/:id/changes` lists the restores between `since` and `head`
     (`restores: [{ commit, by, at, to }]`). The desktop app (PR 2) sets the folder's received-code flag for each one,
     also on the computer of the person who pressed it.
