@@ -15,13 +15,37 @@ import { WORDMARK_DARK, WORDMARK_LIGHT } from '../src/brand.ts'
 import { LANGUAGE_NAMES, RESTART_PATH, WORDS, localeOf, renderPage, restDuration } from '../src/pages.ts'
 import { LINUX_BUN, LINUX_COMMAND, LINUX_COMMAND_V1, LINUX_INSTANCES_DIR, LINUX_TDSCOPE, linuxCommandProblems, migrateLinuxCommand } from '../src/linux-command.ts'
 import { Pool, asInstanceUser, groupsBelow, ownsGroup, runMode, sudoStartArgv } from '../src/pool.ts'
-import { cookiesForInstance, pathVerdict, secureCookie, visitorAddress, withNoTransform } from '../src/public.ts'
+import { cookiesForInstance, isBotAgent, pathVerdict, secureCookie, visitorAddress, withNoTransform } from '../src/public.ts'
 import { GateState } from '../src/state.ts'
-import { GateStats, KEEP_DAYS, durationBucket } from '../src/stats.ts'
+import { GateStats, KEEP_DAYS, SEEN_KEYS, durationBucket, isSeenKey } from '../src/stats.ts'
 import { parseUnifiedLimits } from '../src/upstream.ts'
 // the instance's own reading of upstream answers: the gate's answers must never mark its AI connection
 import { accountRefusal } from '../../server/src/proxy/anthropic-refusal.ts'
 import { classifyError } from '../../server/src/engine/claude-parse.ts'
+
+describe('bot GETs and the beacon keys', () => {
+  test('bots, crawlers, link previews, tools and an empty User-Agent are bots; browsers are not', () => {
+    for (const ua of [
+      '', '   ', undefined, 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', 'Mozilla/5.0 (compatible; bingbot/2.0)',
+      'facebookexternalhit/1.1', 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)', 'Mozilla/5.0 (compatible; Discordbot/2.0)',
+      'Twitterbot/1.0', 'TelegramBot (like TwitterBot)', 'facebookexternalhit/1.1; kakaotalk-scrap/1.0', 'WhatsApp/2.23.20.0',
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36',
+      'curl/8.4.0', 'Wget/1.21', 'python-requests/2.31.0', 'Go-http-client/2.0', 'AhrefsSiteAudit crawler', 'Baiduspider', 'Some link preview',
+    ]) expect(isBotAgent(ua), String(ua)).toBe(true)
+    for (const ua of [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0',
+      'Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36',
+    ]) expect(isBotAgent(ua), ua).toBe(false)
+  })
+
+  test('the beacon takes only its fixed list', () => {
+    expect([...SEEN_KEYS]).toEqual(['pageShown', 'turnstileShown', 'turnstileError'])
+    for (const k of SEEN_KEYS) expect(isSeenKey(k)).toBe(true)
+    for (const k of ['landing', 'starts', 'tokens', '', null, 'pageshown', '__proto__']) expect(isSeenKey(k)).toBe(false)
+  })
+})
 
 describe('response headers', () => {
   test('only the allowlist goes back; the account and edge headers stay', () => {

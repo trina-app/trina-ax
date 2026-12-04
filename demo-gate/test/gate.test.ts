@@ -9,6 +9,7 @@ import path from 'node:path'
 import {
   DUMMY_CREDENTIAL, FAKE_CREDENTIAL, NODE, SSE, fakeTurnstile, fakeUpstream, get, startGate, startVisit, until, visitor, warm, wsEcho,
   type Gate, writeSnapshot } from './harness.ts'
+import { SEEN_PER_HOUR } from '../src/public.ts'
 
 // each test starts real gate and instance processes (clone, config, health and fence checks): 5 s is too short on a
 // loaded machine
@@ -1067,6 +1068,47 @@ describe.skipIf(skip)('gate: daily stats', () => {
       const hashes = Object.keys(JSON.parse(fs.readFileSync(path.join(g.root, 'state', 'state.json'), 'utf8')).starts)
       expect(hashes.length).toBe(1)
       for (const h of hashes) expect(saved).not.toContain(h)
+    } finally { await g.stop() }
+  })
+
+  test('bot GETs count apart; the page beacon counts real views, our origin only, rate-limited, no cookie', async () => {
+    const g = await startGate({ upstream: upstream.url, turnstile: turnstile.url, locales: ['en', 'ko'] })
+    try {
+      await warm(g, 1, 'en')
+      await warm(g, 1, 'ko')
+      const v = visitor('203.0.113.60')
+      expect((await get(g, v, '/?lang=en', { headers: { 'user-agent': 'Slackbot-LinkExpanding 1.0' } })).status).toBe(200)
+      expect((await get(g, v, '/?lang=en', { headers: { 'user-agent': 'facebookexternalhit/1.1' } })).status).toBe(200)
+      expect((await get(g, v, '/?lang=en', { headers: { 'user-agent': 'Mozilla/5.0 (Macintosh) Chrome/131.0 Safari/537.36' } })).status).toBe(200)
+
+      const seen = (body: Record<string, string>, headers: Record<string, string> = {}, w = v) => get(g, w, '/__demo/seen', {
+        method: 'POST', body: new URLSearchParams(body).toString(),
+        headers: { 'content-type': 'text/plain;charset=UTF-8', origin: 'https://demo.trina.app', 'sec-fetch-site': 'same-origin', ...headers },
+      })
+      const ok = await seen({ what: 'pageShown', lang: 'en' })
+      expect(ok.status).toBe(204)
+      expect(ok.headers.getSetCookie()).toEqual([])
+      expect((await seen({ what: 'turnstileShown', lang: 'en' })).status).toBe(204)
+      expect((await seen({ what: 'turnstileError', lang: 'ko' })).status).toBe(204)
+      expect((await seen({ what: 'pageShown', lang: 'xx' })).status).toBe(204) // counted as '-'
+      // only the fixed list, only our origin, only POST
+      expect((await seen({ what: 'starts', lang: 'en' })).status).toBe(400)
+      expect((await seen({ lang: 'en' })).status).toBe(400)
+      expect((await seen({ what: 'pageShown', lang: 'en' }, { origin: 'https://evil.example' })).status).toBe(403)
+      expect((await seen({ what: 'pageShown', lang: 'en' }, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+      expect((await get(g, v, '/__demo/seen')).status).toBe(405)
+
+      const day = (await stats(g)).days[today()]!
+      expect(day.en).toEqual({ landing: 1, landingBot: 2, pageShown: 1, turnstileShown: 1 })
+      expect(day.ko).toEqual({ turnstileError: 1 })
+      expect(day['-']).toEqual({ pageShown: 1 })
+
+      // the limit per address (4 counted above): the next ones are refused and not counted; another address is not held
+      let refused = 0
+      for (let i = 0; i < SEEN_PER_HOUR; i++) if ((await seen({ what: 'pageShown', lang: 'ko' })).status === 429) refused++
+      expect(refused).toBe(4)
+      expect((await stats(g)).days[today()]!.ko!.pageShown).toBe(SEEN_PER_HOUR - 4)
+      expect((await seen({ what: 'pageShown', lang: 'ko' }, {}, visitor('203.0.113.61'))).status).toBe(204)
     } finally { await g.stop() }
   })
 

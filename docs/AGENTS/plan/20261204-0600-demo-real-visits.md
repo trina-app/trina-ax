@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-04 06:00
 - Branch: `fix/demo-real-visits`
-- Status: in progress
+- Status: done
 - Where: demo-gate/ only (stats, the public listener, the start page's script, README, tests).
 - Version impact: patch: the demo gate's statistics only; nothing a visitor sees changes, no app or server change.
 
