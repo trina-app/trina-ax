@@ -162,11 +162,19 @@ jobs:
             chrome-extension/local/dist/mac-app.zip
           retention-days: 30
 
-  # Linux: the .deb and .rpm (x64, arm64), and the amd64 .deb installed and removed on this runner for real
+  # Linux: the .deb and .rpm of one processor per job, each on a runner of that processor (rpmbuild refuses a BuildArch
+  # of another processor: "No compatible architectures found for build", chrome-v0.12.5), and that .deb installed, run
+  # and removed on it for real. tests/unit/workflow-linux-package-arch.test.ts keeps every arch on its own runner.
   local-linux:
-    name: local program (Linux packages)
+    name: local program (Linux packages, ${{ matrix.arch }})
     needs: [build, local-program]
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, deb: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, deb: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -184,17 +192,17 @@ jobs:
           path: chrome-extension/local/dist
       - name: Packages
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          chmod 755 chrome-extension/local/dist/trina-chrome-linux-*
-          bun chrome-extension/local/package.ts linux --arch x64
-          bun chrome-extension/local/package.ts linux --arch arm64
+          chmod 755 "chrome-extension/local/dist/trina-chrome-linux-$ARCH"
+          bun chrome-extension/local/package.ts linux --arch "$ARCH"
           ls -l chrome-extension/local/dist/*.deb chrome-extension/local/dist/*.rpm
-      - name: Install, check and remove the amd64 package
+      - name: Install, check and remove the package
         env:
           VERSION: ${{ needs.build.outputs.version }}
+          DEB: ${{ matrix.deb }}
         run: |
-          sudo dpkg -i "chrome-extension/local/dist/trina-chrome_${VERSION}_amd64.deb"
+          sudo dpkg -i "chrome-extension/local/dist/trina-chrome_${VERSION}_${DEB}.deb"
           test "$(/opt/trina-chrome/trina-chrome version)" = "$VERSION"
           grep -q '"path": "/opt/trina-chrome/trina-chrome"' /etc/opt/chrome/native-messaging-hosts/com.mycel.chrome_local.json
           test ! -e "$HOME/.trina-chrome"
@@ -203,7 +211,7 @@ jobs:
           test ! -e /etc/opt/chrome/native-messaging-hosts/com.mycel.chrome_local.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: chrome-local-linux
+          name: chrome-local-linux-${{ matrix.arch }}
           path: |
             chrome-extension/local/dist/*.deb
             chrome-extension/local/dist/*.rpm
@@ -456,7 +464,8 @@ jobs:
           path: out/local
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: chrome-local-linux
+          pattern: chrome-local-linux-*
+          merge-multiple: true
           path: out/local
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: needs.release-assets.outputs.dmg != 'true'

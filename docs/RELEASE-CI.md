@@ -872,7 +872,7 @@ Apple 도구나 CodeSignTool만 돌린다(저장소 코드와 `bun install`이 �
 | job | 러너 | 만드는 것 |
 |---|---|---|
 | `local-program` | macos-26 | `trina-chrome-darwin-arm64/x64`(ad hoc), `trina-chrome-linux-x64/arm64`, `install.sh`(맥·리눅스, sha256 내장), 서명 전 `Trina AX Setup.app` |
-| `local-linux` | ubuntu | `trina-chrome_<버전>_amd64/arm64.deb`, `trina-chrome-<버전>-1.x86_64/aarch64.rpm`, amd64 deb를 실제로 설치·확인·제거 |
+| `local-linux` | 프로세서마다: ubuntu-24.04(x64), ubuntu-24.04-arm(arm64) | 그 프로세서의 `trina-chrome_<버전>_<amd64 또는 arm64>.deb`, `trina-chrome-<버전>-1.<x86_64 또는 aarch64>.rpm`(rpmbuild는 다른 프로세서를 만들지 못한다), 그 deb를 실제로 설치·실행·제거 |
 | `local-windows` | windows-2025 | `trina-chrome-windows-x64.exe`(아이콘·파일 정보는 윈도우에서만 빌드된다), 버려도 되는 폴더에 실제 설치·레지스트리 확인·제거 |
 | `sign-mac` | macos-26, 환경 `chrome-sign-mac` | 헬퍼 둘에 Developer ID + hardened runtime + 권한 정확히 둘(`allow-jit`, `allow-unsigned-executable-memory`; 다르면 실패), 앱 서명, `Trina-AX-Chrome-Setup-<버전>.dmg` 공증·staple·`spctl` |
 | `sign-windows` | windows-2025, 환경 `chrome-sign-windows` | `Trina-AX-Chrome-Setup-<버전>.exe`를 SSL.com eSigner로 서명, `signtool verify /pa` |
