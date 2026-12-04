@@ -18,7 +18,7 @@ import { dropChatFolderItems } from './nav-folders'
 import { dropLinksInTx } from '../rooms/project-link'
 import { archiveRoomsOf } from '../rooms/project-room'
 import { roomsOf } from '../rooms/service'
-import { sweepSyncOrphans } from '../sync/cleanup'
+import { dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
 
 const isPersonalPath = (folder: string) => folder === 'users' || folder.startsWith('users/')
 
@@ -74,6 +74,8 @@ export function deleteProjectForGood(ctx: AppContext, rt: ChatRuntime, r: Projec
   })()
   // its synced folders' rows went by cascade: their hidden repos and state caches go too
   sweepSyncOrphans(ctx)
+  // and the other linked folders gone for good (folders rows removed elsewhere), under their projects' locks
+  void dropDeadSyncRootsLocked(ctx)
   const gone = (id: string, uid: string) => rt.hub.publish(uid, { type: 'chat.updated', data: { chatId: id, change: 'purged', chat: null } })
   for (const x of kept) {
     // its creator: now in their trash (a chat of theirs); one already there was out of their lists

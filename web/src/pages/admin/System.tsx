@@ -529,7 +529,8 @@ function RestartDialog({ s, onClose, onStarted }: { s: RestartStatus; onClose: (
 }
 
 // rooms: the files sent in conversations, one number (absent from an older server: no line, never a made-up 0)
-const STORAGE_PARTS = ['team', 'rooms', 'history', 'trash', 'backups', 'models', 'data', 'app', 'other'] as const
+// projectHistory: the folder sync's whole-folder history (server/src/sync/), a line of its own after File history
+const STORAGE_PARTS = ['team', 'rooms', 'history', 'projectHistory', 'trash', 'backups', 'models', 'data', 'app', 'other'] as const
 /** The storage card's lines, in order: a part the server did not send is left out. */
 export function storageLines(b: StorageBreakdown): [(typeof STORAGE_PARTS)[number], number][] {
   return STORAGE_PARTS.flatMap((k) => (b[k] === undefined ? [] : [[k, b[k]] as [(typeof STORAGE_PARTS)[number], number]]))

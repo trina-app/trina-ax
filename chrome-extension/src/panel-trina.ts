@@ -176,6 +176,7 @@ export class TrinaEngine implements PanelEngine {
     await m.beforeSend?.(c.id)
     const started = await this.api<{ userMessage: PanelMessage | null; assistantMessage: PanelMessage }>('POST', `/api/chats/${c.id}/messages`, {
       content: m.text, attachmentIds: ids, clientMessageId: crypto.randomUUID(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(m.notTyped ? { notTyped: true } : {}),
     })
     return { chat: { ...chatOf(c), runState: 'running' as const }, messages: [started.userMessage, started.assistantMessage].filter((x): x is PanelMessage => !!x) }
   }

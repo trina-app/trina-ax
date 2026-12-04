@@ -38,7 +38,7 @@ test('every question shows with its own options; one send gives each question it
     await m.click(chips[3]!)
     await m.type(m.container.querySelectorAll('[data-testid="ask-question-text"]')[0]!, '20 dollars')
     await m.click('ask-send')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: { form: ['fri', ['veg', 'halal'], '20 dollars'] } }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: { form: ['fri', ['veg', 'halal'], '20 dollars'] } }])
   } finally {
     await m.unmount()
   }
@@ -50,7 +50,7 @@ test('a question left blank is null; Skip sends no answer', async () => {
   try {
     await m.click(m.container.querySelectorAll('[data-testid="ask-chip"]')[0]!)
     await m.click('ask-send')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: { form: ['tue', [], null] } }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: { form: ['tue', [], null] } }])
   } finally {
     await m.unmount()
   }
@@ -59,7 +59,7 @@ test('a question left blank is null; Skip sends no answer', async () => {
   try {
     const skip = [...s.container.querySelectorAll('button')].find((b) => b.textContent === 'Skip')!
     await s.click(skip)
-    expect(skipped).toEqual([{ kind: 'ask_user', answer: null }])
+    expect(skipped).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: null }])
   } finally {
     await s.unmount()
   }

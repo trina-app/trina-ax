@@ -8,6 +8,7 @@
 // app-config.ts readDemoFile), only for the owner (the builder signs in with the owner's random password), and answer
 // 404 otherwise, like routes that are not there. The snapshot's own demo file never says `builder`, so no visitor's
 // instance has them. Nothing here opens a socket: the secrets are made up and the demo's fakes answer them.
+import { saveTypedOnly } from '../chat/typed-text'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -149,6 +150,8 @@ export function registerDemoBuilder(kit: RouteKit, ctx: AppContext) {
         const answeredAt = new Date(Date.parse(at) + 20_000).toISOString()
         const askId = newId(), answerId = newId(), turnId = newId()
         msg.run(askId, chat.id, parent, 'user', chat.user_id, t.ask, null, null, null, at, at)
+        // written by the demo builder, not typed by the person (chat/typed-text.ts)
+        saveTypedOnly(db, askId, '')
         turn.run(turnId, chat.id, chat.user_id, chat.engine, chat.model, at, answeredAt, answerId, askId)
         msg.run(answerId, chat.id, askId, 'assistant', null, t.answer, turnId, chat.engine, chat.model, answeredAt, answeredAt)
         parent = answerId

@@ -101,7 +101,13 @@ describe('where things are', () => {
     expect(whisperWorkerPath({}, 'C:\\Users\\a\\AppData\\Local\\Programs\\Trina AX\\Trina AX.exe', 'win32')).toBe('C:\\Users\\a\\AppData\\Local\\Programs\\Trina AX\\mycel-whisper.exe')
     expect(whisperWorkerPath({}, '/Applications/Trina AX.app/Contents/MacOS/Trina AX', 'darwin')).toBeNull()
     expect(whisperWorkerPath({}, '/opt/Trina AX/trina-ax', 'linux')).toBeNull()
-    expect(whisperWorkerPath({ MYCEL_WHISPER_WORKER: '/x/mycel-whisper' }, '/a', 'darwin')).toBe('/x/mycel-whisper')
+    expect(whisperWorkerPath({ MYCEL_WHISPER_WORKER: '/x/mycel-whisper' }, '/a', 'darwin', true)).toBe('/x/mycel-whisper')
+  })
+  test('MYCEL_WHISPER_WORKER works only in a dev (unpackaged) run: a packaged app uses the worker beside its program', () => {
+    expect(whisperWorkerPath({ MYCEL_WHISPER_WORKER: '/x' }, 'C:\\p\\Trina AX.exe', 'win32', false)).toBe('C:\\p\\mycel-whisper.exe')
+    expect(whisperWorkerPath({ MYCEL_WHISPER_WORKER: '/x' }, 'C:\\p\\Trina AX.exe', 'win32')).toBe('C:\\p\\mycel-whisper.exe')
+    expect(whisperWorkerPath({ MYCEL_WHISPER_WORKER: '/x' }, '/Applications/Trina AX.app/Contents/MacOS/Trina AX', 'darwin', false)).toBeNull()
+    expect(whisperWorkerPath({ MYCEL_WHISPER_WORKER: '/x' }, 'C:\\p\\Trina AX.exe', 'win32', true)).toBe('/x')
   })
   test('the model per user in local (not roaming) app data, or under a test run\'s user data folder', () => {
     expect(whisperModelDir({ LOCALAPPDATA: '/L' }, '/R', 'Team AX')).toBe(path.join('/L', 'Team AX', 'models', 'whisper'))

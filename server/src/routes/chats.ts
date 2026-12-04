@@ -82,7 +82,8 @@ import { askSkillsOn, recordSkillsOn, skillsUnder } from '../skills/switch-on'
 import { canonicalTimeZone } from '../system/time-zone'
 import { windowOf } from '../http/window-owner'
 import { readdirPinned } from '../policy/pinned'
-import { sweepSyncOrphans } from '../sync/cleanup'
+import { dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
+import { sentTyped, typedAfterEdit, typedRowOf } from '../chat/typed-text'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
@@ -922,7 +923,10 @@ export const chatsRoutes: RouteModule = {
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
       try {
         const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
-          user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId } })
+          user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId },
+          // the person's own message box: all of it typed; text the app wrote: nothing (`notTyped`), or only what the
+          // person changed or added to what the app put in the box (`prefill`, chat/typed-text.ts typedAfterEdit)
+          typed: sentTyped(body) })
         // sent: their place in line is gone (more of theirs waiting go to the back); the others hear how many still wait
         if (a.shared && rt.sharedWaiting.sent(chat.id, auth.user.id)) rt.publishChat(auth.user.id, chat.id, 'updated')
         return started
@@ -993,9 +997,16 @@ export const chatsRoutes: RouteModule = {
         } catch (e) { discardCopies(ctx, auth.user.id, picked, atts); throw e }
       }
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
+      // an Edit of a message that was not all typed (an answer to the AI's cards: their questions and labels; a request
+      // the server wrote): the edited text starts as those words, so only what the person wrote that is not taken from
+      // them is typed (chat/typed-text.ts; re-audit 2026-12-03b P2-5). An Edit of an ordinary message is all typed
+      // another person's message (a fork or an unshared chat keeps it): none of it is the editor's typing
+      const row = typedRowOf(ctx.db, target.id)
+      const before = row && target.author_id !== auth.user.id ? { content: row.content, cid: null, answered: null, auto: 1 } : row
+      const typed = before ? typedAfterEdit(before, body.content) ?? (true as const) : ''
       try {
         return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
-          user: { parentId: target.parent_id, content: body.content, attachments: atts, clientMessageId: body.clientMessageId } })
+          user: { parentId: target.parent_id, content: body.content, attachments: atts, clientMessageId: body.clientMessageId }, typed })
       } catch (e) {
         discardCopies(ctx, auth.user.id, picked, atts)
         if (isClientIdClash(e)) { const r = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id); if (r) return r }
@@ -1034,7 +1045,7 @@ export const chatsRoutes: RouteModule = {
      * message the answers (Claude resumes its session there). The chat must still take a message from the caller now
      * (access, no other answer running, the budget): else the card stays open and the error says why.
      */
-    const answerLater = (c: Context<AppEnv>, auth: AuthInfo, turnId: string, requestId: string, q: NonNullable<ReturnType<typeof openQuestion>>, raw: unknown) => {
+    const answerLater = (c: Context<AppEnv>, auth: AuthInfo, turnId: string, requestId: string, q: NonNullable<ReturnType<typeof openQuestion>>, raw: unknown, from: { prefill?: string; notTyped?: true } = {}) => {
       const locale = c.get('locale')
       const a = chatOf(rt, c, auth, q.chatId, 'continue')
       messageInChat(rt, a.row.id, q.messageId)
@@ -1048,7 +1059,8 @@ export const chatsRoutes: RouteModule = {
       const matched = cardAnswer(q.request, raw)
       if (!matched.ok) fail('validation', notOption(matched.options, locale))
       const value = matched.ok ? matched.value : null
-      const r = recordAnswer(ctx.db, requestId, value)
+      // where its words came from goes with the answer now, per question (chat/open-questions.ts recordAnswer)
+      const r = recordAnswer(ctx.db, requestId, value, from)
       if (r.state === 'closed') fail('conflict', tr('requestClosed', locale))
       // (the other waiting cards an "Always allow" answered with it close too: chat/open-questions.ts alwaysAlso)
       if (r.state === 'waiting') { for (const id of [requestId, ...r.also]) rt.hub.publish(auth.user.id, { type: 'turn.request.closed', data: { turnId: turnOfQuestion(ctx.db, id) ?? turnId, requestId: id, reason: 'answered' } }); return }
@@ -1093,7 +1105,7 @@ export const chatsRoutes: RouteModule = {
       if (later && later.request.kind !== body.kind) fail('conflict', tr('requestClosed', c.get('locale')))
       // a card for one desktop window (a browser site) is answered from that window only, as when it waited in its call
       if (later?.window && windowOf(c, rt.hub, auth) !== later.window) fail('conflict', tr('requestClosed', c.get('locale')))
-      if (later) return answerLater(c, auth, params.id, body.requestId, later, value)
+      if (later) return answerLater(c, auth, params.id, body.requestId, later, value, body.kind === 'ask_user' ? { ...(body.prefill !== undefined ? { prefill: body.prefill } : {}), ...(body.notTyped ? { notTyped: true as const } : {}) } : {})
       const open = exec?.openRequest(body.requestId)
       const done = exec ? exec.answer(body.requestId, body.kind, value) : 'closed'
       if (done === 'closed') fail('conflict', tr('requestClosed', c.get('locale')))
@@ -1542,6 +1554,8 @@ export const chatsRoutes: RouteModule = {
         })()
         // its synced folders' rows went by cascade: their hidden repos and state caches go too
         sweepSyncOrphans(ctx)
+        // and the other linked folders gone for good (folders rows removed elsewhere), under their projects' locks
+        void dropDeadSyncRootsLocked(ctx)
         return
       }
       // a team project in projects/<name> whose folder is in place goes to the trash with its folder first (default,

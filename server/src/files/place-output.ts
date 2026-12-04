@@ -95,6 +95,7 @@ export function chatOutput(c: ToolCtx, raw: string): { name: string; id?: string
     const r = resolvePlace(raw, p.ctx, 'write')
     throw new ToolError(r.refused ?? (r.writable === true ? PLACE_WORDS.workWrite : r.writable), 'work_write')
   }
+  if (place.kind === 'sync') throw new ToolError(PLACE_WORDS.syncRead, 'bad_place')
   // an existing chat file by its own path (chat:files/<id>/<name>): the result is a new version of it (QA TC-7044,
   // TC-7267: "다시 만들어줘" made a "(2)" copy); who may and the file itself are ChatPlaces.head's, in attachProduced.
   // A name alone is a new file here

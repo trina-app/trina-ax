@@ -123,8 +123,8 @@ describe("the AI's run question (D1, D2)", () => {
     expect(main).toContain('terminal.answer(id, yes === true, shown, always)')
   })
   test('history expansion goes off in the AI tab of zsh, bash and csh', () => {
-    expect(historyOffLine('/bin/zsh')).toBe(' setopt no_bang_hist')
-    expect(historyOffLine('/usr/local/bin/bash')).toBe(' set +H')
+    expect(historyOffLine('/bin/zsh')).toBe(' builtin setopt no_bang_hist')
+    expect(historyOffLine('/usr/local/bin/bash')).toBe(' builtin set +H')
     expect(historyOffLine('/bin/tcsh')).toBe(' unset histchars')
     expect(historyOffLine('/usr/bin/fish')).toBeNull()
     expect(historyOffLine('/bin/sh')).toBeNull()

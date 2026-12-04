@@ -35,7 +35,7 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, closePendingSockets, isRecoveryShaped, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
+import { checkCode, closePendingSockets, isRecoveryShaped, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { isFreeRoam } from '../app-config'
 import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
@@ -152,8 +152,9 @@ export const authRoutes: RouteModule = {
      *   50 wrong recovery codes a day from it (mfaIpKey, mfaRecoveryIpKey). An address next to it is just unknown;
      * - from any other address: also 50 and 50 a day per address; authenticator codes 10 a day per network (codeNet
      *   /24 or /48; 1 while the person is under attack, a network's first code is always checked) and 100 a day across
-     *   all unknown addresses (mfaUnknownDayKey); recovery codes 20 a day per network and 100 a day across all
-     *   (mfaRecoveryUnknownDayKey). A recovery code's slow hash runs off the event loop, fairly between people, a known
+     *   all unknown addresses (mfaUnknownDayKey); recovery codes 20 a day per network. Wrong recovery codes from
+     *   unknown addresses are also counted per person a day (mfaRecoveryUnknownDayKey), for the owners' notice only:
+     *   that count never refuses a code. A recovery code's slow hash runs off the event loop, fairly between people, a known
      *   address's check first (auth/mfa.ts checkCode, recovery-hash.ts); a second check at once from the same sign-in
      *   or address is refused and still counted;
      * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person and the owners
@@ -183,6 +184,8 @@ export const authRoutes: RouteModule = {
       // string that is no recovery code at all costs nothing and counts on this sign-in only
       const recoveryShaped = !totp && isRecoveryShaped(code)
       if (daily && recoveryShaped) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net)]))
+      // a recovery code that would only be refused for a full line: refused before anything is held or written
+      if (daily && recoveryShaped && recoveryWouldWaitFull(userId, known, { sessionId: auth.session.id, ip: info.ip })) fail('rate_limited', undefined, { retryAfter: 2 })
       // this sign-in's tries in all (no window): counted before the check, given back when the code is right
       const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
       if (!tried) {

@@ -3,6 +3,7 @@
 // their way go by themselves with the same clientMessageId (the server keeps the first one, so a send it did get comes
 // back as that message, never a second one), the ones that did not go show "not sent [send again]". Sent or let go:
 // gone from here too. Signing out clears them with the drafts (lib/localData.ts clearLocalData).
+import type { Provenance } from './provenance'
 import type { Attachment, EngineId } from '@mycel/shared/api'
 import { readDraft, writeDraft } from './localData'
 
@@ -13,6 +14,8 @@ export interface KeptChatSend {
   localId: string
   clientMessageId: string
   content: string
+  /** what of `content` the app wrote (lib/provenance.ts); absent: typed */
+  provenance?: Provenance
   attachments: Attachment[]
   /** the message it answered under when it was written (sent again: under the newest end of that branch) */
   parentId?: string

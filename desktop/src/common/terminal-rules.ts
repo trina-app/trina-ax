@@ -634,6 +634,7 @@ const GIT_SAFE_KEYS = new Set([
   // plain settings of maintenance, merge and rebase defaults, Windows' git and the index (none names a program or a file)
   'maintenance.auto', 'maintenance.strategy', 'rerere.enabled', 'merge.conflictstyle', 'rebase.autostash', 'core.longpaths', 'core.fscache',
   'index.version', 'feature.manyfiles', 'status.showuntrackedfiles', 'fetch.writecommitgraph',
+  'diff.colormoved', 'rerere.autoupdate',
 ])
 /** whole sections of plain values: colours */
 const GIT_SAFE_SECTIONS = new Set(['color'])

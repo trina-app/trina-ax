@@ -1,4 +1,5 @@
 // Account flows: first-owner setup, sign-in, password change, invites, one-time reset links.
+import { takePersonalGoogle } from '../integrations/account-cleanup'
 import { settleNewTeamMemberChoice } from '../admin/engine-choice'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
 import fs from 'node:fs'
@@ -861,12 +862,17 @@ export async function completeReset(c: Context<AppEnv>, ctx: AppContext, token: 
   if (!resetUsable(ctx.db, r!, u, a.now())) fail('gone', msg('linkInvalid', locale))
   checkNewPassword(b.newPassword, u!.username, locale, 'body.newPassword')
   const hash = await hashPassword(b.newPassword)
+  let revokeGoogle = () => {}
   const used = ctx.db.transaction(() => {
     const now = new Date(a.now()).toISOString()
     // checked again inside the write: the maker or the person may have changed during the (slow) password hash
     const fresh = ctx.db.query('SELECT id, user_id, created_by, expires_at, used_at FROM password_resets WHERE id = ?').get(r!.id) as ResetRow | null
     if (!fresh || !resetUsable(ctx.db, fresh, getUser(ctx.db, u!.id), a.now())) return false
     if (ctx.db.query('UPDATE password_resets SET used_at = ? WHERE id = ? AND used_at IS NULL').run(now, r!.id).changes !== 1) return false
+    // a link an owner or admin made: the person's own Google data connections go again, in this write (they may have
+    // connected one after the link was made; docs/decisions/20261204-admin-mfa-team-google-only.md). A link made by the
+    // server's CLI (created_by NULL) does not
+    if (fresh.created_by) revokeGoogle = takePersonalGoogle(ctx, u!.id, fresh.created_by, 'reset_link_used')
     ctx.db.query('UPDATE users SET password_hash = ?, must_change_password = 0, temp_password_expires_at = NULL, temp_password_failures = 0, password_reset_by = ?, password_reset_at = ? WHERE id = ?').run(hash, r!.created_by, now, u!.id)
     // any other open link for the account goes with the old password too, and a connected Google account: a reset is
     // how a break-in is locked out (docs/decisions/20261122-google-login-identity.md)
@@ -876,6 +882,7 @@ export async function completeReset(c: Context<AppEnv>, ctx: AppContext, token: 
     return true
   })()
   if (!used) fail('gone', msg('linkInvalid', locale))
+  revokeGoogle()
   a.endUserSessions(u!.id, 'password_changed')
   a.limiter.clearAccount(u!.username)
   return a.signIn(c, u!.id, b.client, b.tokenMode)

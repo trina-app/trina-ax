@@ -243,8 +243,8 @@ export function askAnswerable(head: { id: string; command: string; shownAt?: num
  * unrun). A leading space keeps it out of the history where the shell is set to. Null: a shell without `!` history. */
 export function historyOffLine(shell: string): string | null {
   const name = (shell.split(/[\\/]/).pop() || shell).replace(/\.exe$/i, '').toLowerCase()
-  if (name === 'zsh') return ' setopt no_bang_hist'
-  if (name === 'bash') return ' set +H'
+  if (name === 'zsh') return ' builtin setopt no_bang_hist'
+  if (name === 'bash') return ' builtin set +H'
   if (name === 'tcsh' || name === 'csh') return ' unset histchars'
   return null
 }

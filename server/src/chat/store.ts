@@ -6,6 +6,7 @@ import type { ApiErrorBody, Attachment, Chat, ChatRunState, EngineId, FileChange
 import { internalStepTool, knownStepTool, STEP_TEXT, stepWords } from '@mycel/shared'
 import { newId } from '../db'
 import { cardAnswerOf, stepRepeatsCard } from './open-questions'
+import { typedRowOf, typedText } from './typed-text'
 import { storedRunOutcome } from './schedule-outcome'
 import { isConfidentialChat } from '../safe-ops/confidential'
 import { historyWhere } from './history-list'
@@ -473,6 +474,14 @@ export class ChatStore {
       ...(r.role === 'assistant' && r.status !== 'streaming' && !live && r.turn_id ? this.receiptFor(r, view) : {}),
       // the person's answer on the AI's cards: one quiet line, not their words (chat/open-questions.ts cardAnswerOf)
       ...(() => { const c = r.role === 'user' ? cardAnswerOf(this.db, r.id, () => this.localeOf(r.author_id)) : null; return c ? { cardAnswer: c } : {} })(),
+      // the person's own words when not all of it is (chat/typed-text.ts): what Copy takes
+      ...(() => {
+        if (r.role !== 'user' || hideLive) return {}
+        const t = typedRowOf(this.db, r.id)
+        if (!t) return {}
+        const own = typedText(t)
+        return own === (t.content ?? '') ? {} : { ownText: own }
+      })(),
     }
   }
   /** a person's app language (an older card answer's words, chat/open-questions.ts cardAnswerOf) */

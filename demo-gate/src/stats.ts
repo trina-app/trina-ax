@@ -20,8 +20,13 @@ export function durationBucket(ms: number): (typeof DURATION_BUCKETS)[number] {
   return 'dur.60mPlus'
 }
 
+/** what the start page's beacon (POST /__demo/seen) may report, once each per page load */
+export const SEEN_KEYS = ['pageShown', 'turnstileShown', 'turnstileError'] as const
+export type SeenKey = (typeof SEEN_KEYS)[number]
+export const isSeenKey = (x: unknown): x is SeenKey => typeof x === 'string' && (SEEN_KEYS as readonly string[]).includes(x)
+
 export type StatKey =
-  | 'landing' | 'busyShown' | 'refusedPaused' | 'refusedFull' | 'refusedLimit' | 'turnstilePass' | 'turnstileFail'
+  | 'landing' | 'landingBot' | SeenKey | 'busyShown' | 'refusedPaused' | 'refusedFull' | 'refusedLimit' | 'turnstilePass' | 'turnstileFail'
   | 'starts' | 'startFailed' | 'resumes' | 'questions' | 'hitLimit' | 'startFree' | 'tokens' | (typeof DURATION_BUCKETS)[number]
 
 /** day -> locale (one of LOCALES, or '-') -> counter -> value */

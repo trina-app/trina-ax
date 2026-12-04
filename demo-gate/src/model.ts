@@ -20,6 +20,16 @@ export const neutralError = () => ({ type: 'error', error: { type: 'api_error', 
 /** the daily cap and PAUSE: the product proxy's own budget stop (proxy/model-proxy.ts overBudget) */
 export const BUDGET_STATUS = 403
 export const budgetError = () => ({ type: 'error', error: { type: 'permission_error', message: 'budget_exceeded' } })
+/**
+ * The AI resting until a known time: the same budget stop, with `resume_at` (ISO). The account behind the gate hit its
+ * limit (a rejected unified window or a 429), or the day's cap is used up. The instance's proxy reads the time
+ * (server proxy/model-proxy.ts) and the visitor reads "The AI is resting. Try again around 14:30" in their own time,
+ * instead of "busy" on every try. Nothing was sent upstream: nothing counts against the visitor's questions. Never a
+ * request-id, a retry-after or any word about the account.
+ */
+export const restError = (until: number) => ({ type: 'error', error: { type: 'permission_error', message: 'budget_exceeded', resume_at: new Date(until).toISOString() } })
+/** the next UTC midnight after `now`: when the daily cap (state.ts, per UTC day) starts again */
+export const nextUtcDay = (now = Date.now()): number => { const d = new Date(now); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) }
 export const NEUTRAL_HEADERS: Record<string, string> = { 'content-type': 'application/json', 'x-should-retry': 'false', 'cache-control': 'no-store' }
 
 /** Response headers that go back to an instance; everything else stays here (request-id, organization id, the

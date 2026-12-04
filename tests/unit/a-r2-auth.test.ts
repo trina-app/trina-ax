@@ -474,13 +474,13 @@ describe('P2-4: adding an authenticator needs the password again, except a fresh
       await desktop.call('POST', '/api/auth/app-signin/redeem', { code, client: 'desktop' })
       expect((await desktop.try('POST', '/api/me/mfa/enrol')).status).toBe(403)
       expect(h.ctx.db.query('SELECT 1 FROM user_mfa').get()).toBeNull()
-      // the same code redeemed after Google data gets connected: the new desktop sign-in is pending and young, but it
+      // the same code redeemed after Google gets connected for the team: the new desktop sign-in is pending and young, but it
       // proved no secret (it inherits the browser sign-in's proof, an hour old): still refused (review of #1040, P1)
       h.advance(60 * 60_000)
       const late = await thief.call('POST', '/api/auth/app-signin')
       const me = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
       const at = new Date(h.auth.now()).toISOString()
-      h.ctx.db.query(`INSERT INTO drive_connections(id,user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'connected',?,?,?)`)
+      h.ctx.db.query(`INSERT INTO drive_team_shares(id,name,owner_user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,'Company Drive',?,?,?,?,?,?,'connected',?,?,?)`)
         .run(crypto.randomUUID(), me, 'direct', '{}', '[]', 'sealed', 1, at, at, at)
       const desktop2 = h.client({ ip: '10.9.9.11' })
       await desktop2.call('POST', '/api/auth/app-signin/redeem', { code: late.code, client: 'desktop' })
@@ -489,7 +489,7 @@ describe('P2-4: adding an authenticator needs the password again, except a fresh
       expect(r2.status).toBe(403)
       expect(r2.body.error.params).toEqual({ reason: 'reauth_required' })
       expect(h.ctx.db.query('SELECT 1 FROM user_mfa').get()).toBeNull()
-      h.ctx.db.query('DELETE FROM drive_connections').run()
+      h.ctx.db.query('DELETE FROM drive_team_shares').run()
       // the real person, with the password: enrols
       h.advance(31_000)
       const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
@@ -530,7 +530,7 @@ describe('P2-4: adding an authenticator needs the password again, except a fresh
       const at = new Date(h.auth.now()).toISOString()
       const me = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
       h.advance(20 * 60_000)
-      h.ctx.db.query(`INSERT INTO drive_connections(id,user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'connected',?,?,?)`)
+      h.ctx.db.query(`INSERT INTO drive_team_shares(id,name,owner_user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,'Company Drive',?,?,?,?,?,?,'connected',?,?,?)`)
         .run(crypto.randomUUID(), me, 'direct', '{}', '[]', 'sealed', 1, at, at, at)
       expect((await owner.call('GET', '/api/me')).session.mfa).toMatchObject({ enrolled: false, verified: false })
       expect((await owner.try('POST', '/api/me/mfa/enrol')).status).toBe(403)
@@ -541,7 +541,7 @@ describe('P2-4: adding an authenticator needs the password again, except a fresh
 
 // ---------------- P3: pending sign-ins lose their sockets at the hub's sweep ----------------
 describe('P3: a sign-in that becomes pending by any write loses its open socket', () => {
-  test('Google connected by a member (any writer): the unverified admin socket closes at the next sweep; a verified one stays', async () => {
+  test('Google connected for the team (any writer): the unverified admin socket closes at the next sweep; a verified one stays', async () => {
     const h = await harness('r2-hub-google', {}, { mfa: 'default' })
     const hub = new Hub(h.ctx)
     try {
@@ -556,9 +556,9 @@ describe('P3: a sign-in that becomes pending by any write loses its open socket'
       expect(closed).toBeNull()
       hub.sweep()
       expect(closed).toBeNull()
-      // a member connects their own Drive: a write no closePendingSockets call knows about
+      // a Drive shared with the team (by any writer): a write no closePendingSockets call knows about
       const at = new Date(h.auth.now()).toISOString()
-      h.ctx.db.query(`INSERT INTO drive_connections(id,user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'connected',?,?,?)`)
+      h.ctx.db.query(`INSERT INTO drive_team_shares(id,name,owner_user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,'Company Drive',?,?,?,?,?,?,'connected',?,?,?)`)
         .run(crypto.randomUUID(), member.id, 'direct', '{}', '[]', 'sealed', 1, at, at, at)
       hub.sweep()
       expect(closed).toBe(WsClose.signInStep)

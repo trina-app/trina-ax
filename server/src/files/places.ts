@@ -84,6 +84,8 @@ export const PLACE_WORDS = {
   personalSave: 'In a chat only the person sees, files are not attached to the chat: save it in My files (their own folder) and link it in the answer; a file already there needs nothing more.',
   hiddenTurn: 'This answer used a connection whose results some people who may join this chat cannot see, so it cannot attach files to the chat. The next answer starts without them and can attach it: tell the user to ask again.',
   lockedSave: 'Files are not attached in a confidential chat.',
+  /** chat:sync/ (folder sync conflicts that wait to be combined: server/src/sync/pending.ts) */
+  syncRead: 'chat:sync/ is read only: open it with list and read. Write the combined file to its team path (the list says which) with write or edit.',
   workWrite: 'Files come into the work folder only with copy_files (to_folder "chat:work/…") or your box_shell commands, in a chat whose commands run in a work folder; write and edit do not change it.',
   inPlace: 'This tool does not change a chat file in place: write, edit, edit_office and edit_pdf (without output) save a new version of it; this tool makes a new file (output chat:files/<new name>, or a team folder).',
   projectReadOnly: "In a project chat the chat's files are read-only: save a changed copy in the project folder (its path in projects/), where its people find it.",
@@ -143,6 +145,7 @@ export function resolvePlace(input: string, c: ResolveCtx, use: PlaceUse): Resol
     const viewers: ReadSource[] = c.chatKind === 'people' ? [chat] : [{ type: 'user', id: c.userId }]
     return { place, storage: { kind: 'work', folder, rel: place.rel }, viewers, writable: use === 'write' ? (copyIn ? true : PLACE_WORDS.workWrite) : true }
   }
+  if (place.kind === 'sync') return refuse(PLACE_WORDS.syncRead)
   if (!seesChatFiles(c.db, c.userId, c.chatId)) return refuse(PLACE_WORDS.notSeen)
   if (!place.id && !place.name) return { place, storage: { kind: 'chatFiles', chatId: c.chatId }, viewers: [chat], writable: use === 'write' ? 'chat:files/ is the list of this chat\'s files; name a file in it.' : true }
   return { place, storage: { kind: 'chatFile', chatId: c.chatId, id: place.id, name: place.name }, viewers: [chat], writable: use === 'write' ? chatFileWritable(c, true) : true }

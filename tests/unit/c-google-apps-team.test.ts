@@ -355,3 +355,26 @@ test('a dialog removing what it made leaves another admin\'s sign-in under way a
   expect((await apps.removeTeam('carol', 'gmail', 'not-there')).removed).toBe(false)
   expect((A.ctx.db.query('SELECT state FROM google_app_flows WHERE id=?').get(f.flowId) as { state: string }).state).toBe('pending')
 })
+
+test('an admin\'s reset drops a person\'s own Gmail (real sealed tokens): not revoked while the same account backs the team\'s, revoked otherwise (docs/decisions/20261204-admin-mfa-team-google-only.md)', async () => {
+  const { takePersonalGoogle } = await import('../../server/src/integrations/account-cleanup')
+  const settle = async (want: number) => { for (let i = 0; i < 100 && google.revoked.length < want; i++) await Bun.sleep(10); await Bun.sleep(30) }
+  // alice's own Gmail is the same Google account the team shares
+  const f = await apps.authorize('alice', 'alice-session', 'gmail')
+  expect(await apps.callback(google.authorize(f.authorizationUrl, 'teambox'), browser('alice'))).toBe(true)
+  await apps.complete('alice', 'alice-session', 'gmail', f.flowId)
+  await connectTeam('carol')
+  const after = A.ctx.db.transaction(() => takePersonalGoogle(A.ctx, 'alice', 'carol', 'reset_password')).immediate()
+  after()
+  await settle(1)
+  expect(apps.view('alice', 'gmail').status).toBe('needs_reconnect')
+  expect(google.revoked).toEqual([])
+  expect(apps.teamView('gmail')!.status).toBe('connected')
+  // bob's own Gmail on his own account: dropped and revoked
+  await connectOwn('bob')
+  A.ctx.db.transaction(() => takePersonalGoogle(A.ctx, 'bob', 'carol', 'reset_link')).immediate()()
+  await settle(1)
+  expect(apps.view('bob', 'gmail').status).toBe('needs_reconnect')
+  expect(google.revoked).toHaveLength(1)
+  expect(apps.teamView('gmail')!.status).toBe('connected')
+})

@@ -8,7 +8,7 @@ import { connectFailureKey } from './pair-errors'
 import { appLinksOn, PANEL_COMMAND, shortcutText } from './platform'
 import { plainHost, probeTeam } from './pairing'
 import { guideOs, guideState, helperCanSetUp, setupDownload } from './setup-guide'
-import type { LocalStatus } from './local'
+import { profileText, type LocalStatus } from './local'
 const app = document.getElementById('app')!
 /** the page in front's origin, only once it answered as a team (probeTeam): never just any site (the owner's 0.9.3
  * report: Connect on a non-team tab opened <site>/connect-chrome, a 404) */
@@ -44,7 +44,13 @@ let teamOpen = false
 let localOpen = false
 /** Stop using was pressed: only here, or remove from this computer too */
 let stopAsking = false
-let offered = false
+/** the quiet look for the program on this computer is still going (the first screen says "Checking…", never the
+ * installer it may not need) */
+let probing = true
+/** renaming this profile for the person's own AI apps: the name being typed, or null */
+let localRenaming: string | null = null
+/** how long after the program answers the popup waits for a running AI app to join before it says to restart one */
+const JOIN_MS = 8000
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
@@ -166,6 +172,14 @@ function renderChoice(s: PopupStatus) {
     el('button', { cls: 'link', textContent: t('teamChoice'), onclick: () => ((teamOpen = true), render(s)) }))
 }
 
+/** The program is on this computer already (another profile set it up): one button turns it on here; never the
+ * installer again (docs/decisions/20261204-chrome-profile-auto-on.md) */
+function enableBlock(s: PopupStatus): Node[] {
+  const on = el('button', { cls: 'primary', textContent: t('localEnable'), onclick: async () => { on.disabled = true; render(await ask({ type: 'localEnable' })) } })
+  on.dataset.testid = 'local-enable'
+  return [on, el('p', { cls: 'note', textContent: s.local.skipped ? t('localSkippedNote') : t('localInstalledNote') })]
+}
+
 const openGuide = (download: boolean) => void chrome.tabs.create({ url: chrome.runtime.getURL(`setup.html${download ? '#download' : ''}`) })
 /** after Download, the guide keeps going for half an hour: the popup offers to go back to it */
 const SETUP_RECENT_MS = 30 * 60_000
@@ -175,9 +189,14 @@ const SETUP_RECENT_MS = 30 * 60_000
 function setupBlock(s: PopupStatus): Node[] {
   const d = setupDownload(s.version, guideOs(s.platform), undefined)
   if (!d) return [el('p', { textContent: t('localSoon', [OS_NAMES[s.platform] ?? s.platform]) })]
+  // looking whether the program is here already: nothing to press yet
+  if (probing && s.local.found === null) return [el('p', { cls: 'note', textContent: t('localChecking') })]
+  if (s.local.found === 'present' && s.local.state !== 'mismatch' && !s.local.removed) return enableBlock(s)
   const out: Node[] = []
   const why = checkFailure(s.local)
   if (why) out.push(el('p', { cls: 'error', textContent: why }))
+  // removed on purpose: said plainly, not as an error
+  else if (s.local.removed) out.push(el('p', { cls: 'note', textContent: t('localRemoved') }))
   const recent = s.local.setupAt > 0 && Date.now() - s.local.setupAt < SETUP_RECENT_MS && s.local.state !== 'mismatch'
   const button = el('button', { cls: 'primary', textContent: recent ? t('localContinue') : t('localDownload', [`${d.mb} MB`]), onclick: () => openGuide(!recent) })
   button.dataset.testid = 'local-download'
@@ -191,7 +210,7 @@ function checkFailure(l: LocalStatus): string | null {
   switch (l.state) {
     case 'blocked': return t('localBlocked')
     case 'mismatch': return l.older === 'helper' ? t('localHelperOld') : t('localExtensionOld')
-    default: return l.removed ? t('localRemoved') : null
+    default: return null
   }
 }
 
@@ -207,7 +226,9 @@ const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(uiLanguage(), { hou
 function localBlock(s: PopupStatus): Node[] {
   const l = s.local
   const out: Node[] = []
-  if (l.profile) out.push(el('p', { cls: 'note', textContent: t('localProfile', [l.profile.email && l.profile.email !== l.profile.name ? `${l.profile.name} (${l.profile.email})` : l.profile.name]) }))
+  out.push(...localNameRow(l))
+  // Stop using: only its question (no restart line, no lists above it)
+  if (stopAsking) return [...out, ...stopBlock(s)]
   if (l.state !== 'ready') out.push(el('div', { cls: 'status' }, el('span', { cls: 'dot' }), el('span', { textContent: t('localOffline') })))
   for (const c of l.clients) {
     out.push(el('div', { cls: 'run' },
@@ -219,35 +240,84 @@ function localBlock(s: PopupStatus): Node[] {
     // the AI apps not set up yet, or none found: the guide page finishes it
     const g = guideState(l)
     if (g === 'apps' || g === 'noApp') out.push(el('p', { textContent: t(g === 'apps' ? 'setupApps' : 'setupNoApp') }), el('button', { cls: 'primary', textContent: t('localContinue'), onclick: () => openGuide(false) }))
-    else out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
+    // an AI app that runs now joins this profile within seconds (it looks every 5 s): only after that, and only then,
+    // the line about opening it again
+    else if (l.readyAt && Date.now() - l.readyAt > JOIN_MS) out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
+    else out.push(el('p', { cls: 'note', textContent: t('localJoining') }))
   }
   if (!s.linked) out.push(...runRows(s))
-  const all = el('button', { textContent: t('localConnectAll'), onclick: () => void chrome.tabs.create({ url: chrome.runtime.getURL('profiles.html#start') }) })
-  all.dataset.testid = 'local-connect-all'
-  out.push(all)
-  // the sites the AI may use here without asking, each with ×; "all sites"; copy them to my other profiles
+  // Connect all only while a profile of this computer is not connected (it adds the extension there; the others turn
+  // themselves on): never a page with nothing to do
+  if (l.profiles && l.profiles.total > l.profiles.live) {
+    const all = el('button', { cls: 'link', textContent: t('localConnectAll'), onclick: () => void chrome.tabs.create({ url: chrome.runtime.getURL('profiles.html#start') }) })
+    all.dataset.testid = 'local-connect-all'
+    out.push(all)
+  }
+  // the sites: one choice (ask for each new site, all sites here, all sites in all my profiles), then the ones allowed
   out.push(el('p', { cls: 'label', textContent: t('localSitesTitle') }))
-  if (!l.sites.length && !l.allSites) out.push(el('p', { cls: 'note', textContent: t('localNoSites') }))
-  for (const site of l.sites) {
-    out.push(el('div', { cls: 'site' }, el('span', { textContent: site }),
-      el('button', { cls: 'x', textContent: '×', ariaLabel: t('localRemoveSite', [site]), title: t('localRemoveSite', [site]), onclick: async () => render(await ask({ type: 'localRemoveSite', host: site })) })))
+  const mode = l.allSites ? (l.allProfiles ? 'every' : 'all') : 'ask'
+  const pick = async (m: 'ask' | 'all' | 'every') => {
+    if (m === mode) return
+    if (m === 'every') return render(await ask({ type: 'localAllProfiles', on: true }))
+    if (mode === 'every') await ask({ type: 'localAllProfiles', on: false })
+    render(await ask({ type: 'localAllSites', on: m === 'all' }))
   }
-  const box = el('input', { type: 'checkbox', checked: l.allSites, onchange: async () => render(await ask({ type: 'localAllSites', on: box.checked })) })
-  box.id = 'all-sites'
-  out.push(el('label', { cls: 'check', htmlFor: 'all-sites' }, box, el('span', { textContent: t('localAllSites') })))
-  if (l.sites.length || l.allSites) {
-    out.push(offered ? el('p', { cls: 'note', textContent: t('localOffered') })
-      : el('button', { cls: 'link', textContent: t('localOffer'), onclick: async () => { offered = true; render(await ask({ type: 'localOffer' })) } }))
+  for (const [m, key] of [['ask', 'localModeAsk'], ['all', 'localAllSites'], ['every', 'localAllProfiles']] as const) {
+    const r = el('input', { type: 'radio', name: 'site-mode', checked: mode === m, onchange: () => void pick(m) })
+    r.id = `site-mode-${m}`
+    out.push(el('label', { cls: 'check', htmlFor: r.id }, r, el('span', { textContent: t(key) })))
   }
-  if (stopAsking) {
-    // only here, or this computer too (the uninstall, through the connector)
-    out.push(el('p', { textContent: t('localStopAsk') }),
-      el('button', { textContent: t('localStopHere'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localOff' })) } }),
-      ...(helperCanSetUp(l.helperVersion) ? [el('button', { textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } })] : []),
-      el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { stopAsking = false; render(s) } }))
-  } else out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: () => { stopAsking = true; render(s) } }))
+  out.push(el('p', { cls: 'note', textContent: t('localBankNote') }))
+  // another profile chose "all my profiles": said here, so this profile's "ask" is not a surprise
+  if (l.othersAllSites && mode !== 'every') out.push(el('p', { cls: 'note', textContent: t('localOthersAll') }))
+  if (mode !== 'all' && mode !== 'every') {
+    if (!l.sites.length) out.push(el('p', { cls: 'note', textContent: t('localNoSites') }))
+    for (const site of l.sites) {
+      out.push(el('div', { cls: 'site' }, el('span', { textContent: site }),
+        el('button', { cls: 'x', textContent: '×', ariaLabel: t('localRemoveSite', [site]), title: t('localRemoveSite', [site]), onclick: async () => render(await ask({ type: 'localRemoveSite', host: site })) })))
+    }
+  }
+  out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: () => { stopAsking = true; render(s) } }))
   if (l.helperVersion) out.push(el('p', { cls: 'note small', textContent: t('localHelperVersion', [l.helperVersion]) }))
   return out
+}
+
+/** Stop using: only this question while it is open (only here, or this computer too: the uninstall, through the
+ * connector, which turns it off in every profile) */
+function stopBlock(s: PopupStatus): Node[] {
+  const l = s.local
+  const remove = helperCanSetUp(l.helperVersion)
+  const name = l.profile ? profileText(l.profile) : 'Chrome'
+  const stop = el('button', { cls: 'primary', textContent: t('localStopHere'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localOff' })) } })
+  stop.dataset.testid = 'local-stop-here'
+  return [el('p', { textContent: t('localStopAsk', [name]) }), stop,
+    el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { stopAsking = false; render(s) } }),
+    // the bigger step, quieter: a red link with what it does
+    ...(remove ? [el('hr'), el('button', { cls: 'link danger', textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } }), el('p', { cls: 'note', textContent: t('localRemoveNote') })] : [])]
+}
+
+/** "This profile: Work (ann@acme.com)" with Rename: the name the person's AI apps know this profile by */
+function localNameRow(l: LocalStatus): Node[] {
+  if (localRenaming !== null) {
+    const input = el('input', {
+      type: 'text', value: localRenaming, maxLength: 60, spellcheck: false, placeholder: l.profile?.chromeName ?? l.profile?.name ?? '', oninput: () => (localRenaming = input.value),
+      onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); localRenaming = null; void refresh() } },
+    })
+    input.setAttribute('aria-label', t('localNameLabel'))
+    const form = el('form', {
+      cls: 'rename',
+      onsubmit: async (e: Event) => { e.preventDefault(); const v = input.value; localRenaming = null; render(await ask({ type: 'localRename', label: v })) },
+    }, input, el('button', { type: 'submit', textContent: t('save') }), el('button', { type: 'button', cls: 'link', textContent: t('cancel'), onclick: () => { localRenaming = null; void refresh() } }))
+    // the name as it is, selected: typing replaces it
+    queueMicrotask(() => { input.focus(); input.select() })
+    return [form]
+  }
+  if (!l.profile) return []
+  const row = el('p', { cls: 'note' }, t('localProfile', [profileText(l.profile)]) + ' ')
+  const b = el('button', { cls: 'link', textContent: t('rename'), onclick: () => { localRenaming = l.label || l.profile?.name || ''; void refresh() } })
+  b.dataset.testid = 'local-rename'
+  row.append(b)
+  return [row]
 }
 
 /** the tasks working now, each with Stop (the team screen shows the same rows) */
@@ -383,7 +453,11 @@ async function start() {
     activeOrigin = front
     void refresh()
   })
-  await Promise.race([teamReady, new Promise((r) => setTimeout(r, 1500))])
+  // is the program on this computer (a profile never set turns itself on): the first screen waits for it a moment
+  const probe = ask({ type: 'localProbe' }).catch(() => null).finally(() => { probing = false })
+  // how many profiles are left to connect (Connect all shows only then)
+  void probe.then(() => ask({ type: 'localProfiles' }).catch(() => null))
+  await Promise.race([Promise.all([teamReady, probe]), new Promise((r) => setTimeout(r, 1800))])
   await refresh()
   // the state changes while the popup is open (online, working, pairing finished)
   setInterval(() => {

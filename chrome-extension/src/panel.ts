@@ -182,6 +182,8 @@ async function send(starter?: string) {
     const win = chromeWindow
     const r = await engine.send(chat?.id ?? null, {
       text, page: p, screenshot: shot?.blob ?? null, ...(files.length ? { files } : {}),
+      // a starter is the panel's own words, not typed by the person
+      ...(starter !== undefined ? { notTyped: true as const } : {}),
       // the tab the AI works on for this answer: the one in front now, in this window (panel-targets.ts)
       beforeSend: async (chatId) => { if (win !== null) await ask({ type: 'panel.send', chatId, windowId: win }).catch(() => null) },
     })

@@ -20,6 +20,8 @@ export interface ConnectDeps {
 }
 
 export const profileKey = (browser: string, dir: string) => `${browser}/${dir}`
+/** why a row did not connect when its person turned it off there */
+export const TURNED_OFF = 'the user turned it off in that profile; ask them to click the Trina AX extension icon there and press "Turn on in this profile"'
 /** how long a profile opened on the page has to connect, and how long a store page is watched for the install */
 export const CONNECT_WAIT_MS = 30_000
 export const INSTALL_WAIT_MS = 10 * 60_000
@@ -66,8 +68,9 @@ export class ConnectAll {
     const live = await this.d.live()
     this.rows = profiles.map((p) => {
       const key = profileKey(p.browser, p.dir)
-      const state: ConnectRow['state'] = this.skip.has(key) ? 'skipped' : live.has(key) ? 'connected' : 'connecting'
-      return { key, name: p.name || p.email || p.dir, ...(p.email ? { email: p.email } : {}), browser: p.browser, state }
+      const on = live.get(key)
+      const state: ConnectRow['state'] = this.skip.has(key) ? 'skipped' : on?.off ? 'failed' : on ? 'connected' : 'connecting'
+      return { key, name: p.name || p.email || p.dir, ...(p.email ? { email: p.email } : {}), browser: p.browser, state, ...(on?.off ? { reason: TURNED_OFF } : {}) }
     })
     this.changed()
     const all = Promise.all(this.rows.filter((r) => r.state === 'connecting').map((r) => this.one(r)))
@@ -104,8 +107,11 @@ export class ConnectAll {
     const until = now() + CONNECT_WAIT_MS
     for (;;) {
       if (this.stopped || (r.state as string) === 'skipped') return
-      if ((await this.d.live()).has(r.key)) return set('connected')
-      if (now() > until) return set('failed', 'the profile did not answer; open it and press Done — check in the extension')
+      const got = (await this.d.live()).get(r.key)
+      // its person turned it off there: said at once (the extension tells the program so), never waited on
+      if (got?.off) return set('failed', TURNED_OFF)
+      if (got) return set('connected')
+      if (now() > until) return set('failed', 'the profile did not answer in 30 seconds; ask the user to open that profile and click the Trina AX extension icon there')
       await sleep(POLL_MS)
     }
   }
