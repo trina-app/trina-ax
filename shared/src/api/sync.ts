@@ -141,7 +141,9 @@ export type SyncSent = z.infer<typeof SyncSent>
 /** The zip of GET /api/sync/:id/changes: `changes.json` (this shape) first, then `files/<path>` for each file. */
 export const SyncChangesList = z.object({
   head: SyncCommit.nullable(),
-  /** the `since` the list is counted from (null: everything) */
+  /** the `since` the list is counted from (null: everything). Null for a `since` the server no longer has (its history
+   * started again: docs/decisions/20261204-r2-sync-followup.md): the app treats it as a fresh start (a file that differs
+   * is kept both, a file the team no longer has is never sent back as new). */
   since: SyncCommit.nullable(),
   files: z.array(z.object({ path: z.string(), size: z.number().int().nonnegative(), sha256: z.string(), exec: z.boolean() })),
   deletes: z.array(z.string()),

@@ -687,4 +687,46 @@ describe('clean-up without a link; trash in the ceiling; a stuck one-point repo 
     const tree = (await repo.run(['ls-tree', '-r', '--name-only', 'main'])).stdout.toString().trim().split('\n').sort()
     expect(tree).toEqual(['C.bin', 'keep.txt'])
   })
+
+  test('after one start from the team folder, a later one-point repo whose main holds deleted files starts again too', async () => {
+    syncLimits.rootsMax = 100
+    syncLimits.compactEveryMs = 0
+    const P = await proj('Stuck2')
+    files().save(ids.alice, `${P.f}/s/keep.txt`, 'k\n', null)
+    const id = (await link(alice, P.chat, 's')).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const abs = (r: string) => path.join(files().root, P.f, 's', r)
+    const tree = async () => (await repo.run(['ls-tree', '-r', '--name-only', 'main'])).stdout.toString().trim().split('\n').sort()
+    fs.writeFileSync(abs('B.bin'), crypto.randomBytes(300_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    syncLimits.repoMax = repo.bytes() + 100_000
+    fs.rmSync(abs('B.bin'))
+    fs.writeFileSync(abs('C.bin'), crypto.randomBytes(200_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    expect(await tree()).toEqual(['C.bin', 'keep.txt'])
+    // the team deletes C and adds D: the team's files fit, main (keep + C) + D does not
+    fs.rmSync(abs('C.bin'))
+    fs.writeFileSync(abs('D.bin'), crypto.randomBytes(250_000))
+    const res: string[] = []
+    for (let i = 0; i < 3; i++) { clearLimits(); const c = await changes(alice, id, P.chat); res.push(c.list.full ?? 'ok') }
+    expect(res).toEqual(['ok', 'ok', 'ok'])
+    expect(await tree()).toEqual(['D.bin', 'keep.txt'])
+  })
+
+  test('a subfolder counts as missing only while its project folder is on the disk', async () => {
+    syncLimits.rootsMax = 100
+    const P = await proj('Mount')
+    files().save(ids.alice, `${P.f}/m/x.txt`, 'x\n', null)
+    const m = (await link(alice, P.chat, 'm')).body.syncId
+    // the whole project folder away (a mount not there): no mark, nothing dropped
+    const away = path.join(files().root, P.f) + '.away'
+    fs.renameSync(path.join(files().root, P.f), away)
+    cleanupLimits.missingGraceMs = 0
+    await dropDeadSyncRootsLocked(h.ctx)
+    await dropDeadSyncRootsLocked(h.ctx)
+    expect(row(m)).toBe(true)
+    fs.renameSync(away, path.join(files().root, P.f))
+  })
 })

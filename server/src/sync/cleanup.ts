@@ -63,7 +63,8 @@ export function deadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOn
   // expired only while it is still missing: a folder in its project and not on the disk now (one in the trash, or back
   // on the disk, is not; a stale mark is cleared)
   const expired = (r: { id: string; path: string | null; folder_path: string }) => {
-    const away = !!r.path && r.path.startsWith(r.folder_path + '/') && !isDir(path.join(ctx.files.fx.root, r.path))
+    // missing: in its project, not on the disk, while the project folder itself is (a whole mount away is not)
+    const away = !!r.path && r.path.startsWith(r.folder_path + '/') && !isDir(path.join(ctx.files.fx.root, r.path)) && isDir(path.join(ctx.files.fx.root, r.folder_path))
     // first seen missing here: marked now (the grace starts)
     if (!missing[r.id]) { if (away) markMissing(ctx, r.id, true); return false }
     if (!away) { markMissing(ctx, r.id, false); return false }
@@ -99,7 +100,12 @@ const isDir = (abs: string) => { try { return fs.statSync(abs).isDirectory() } c
  * ones), each under its project's lock: at start-up, once a day (routes/sync.ts) and after a project delete, so a
  * project with no further link does not keep dead repos. */
 export function dropDeadSyncRootsLocked(ctx: AppContext, projectIds?: readonly string[]): Promise<void> {
-  const rows = ctx.db.query("SELECT DISTINCT p.id, p.folder_path FROM sync_roots s JOIN projects p ON p.id = s.project_id WHERE s.kind = 'folder'").all() as { id: string; folder_path: string }[]
+  let rows: { id: string; folder_path: string }[]
+  // never a throw (a timer, or after a project delete that already succeeded)
+  try { rows = ctx.db.query("SELECT DISTINCT p.id, p.folder_path FROM sync_roots s JOIN projects p ON p.id = s.project_id WHERE s.kind = 'folder'").all() as { id: string; folder_path: string }[] } catch (e) {
+    ctx.log.warn('folder sync: clean-up of dead synced folders failed', { err: e })
+    return Promise.resolve()
+  }
   const todo = rows.filter((r) => !projectIds || projectIds.includes(r.id))
   if (!todo.length) return Promise.resolve()
   return import('../devenv/track').then(({ inProjectQueue }) => Promise.all(todo.map((r) =>
