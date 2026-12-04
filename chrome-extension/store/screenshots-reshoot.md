@@ -18,3 +18,10 @@ no personal paths in Terminal (use a throwaway user). The promo tile `promo-smal
 line; refresh it with image 1's message.
 
 Order in the console: 1-hero, 2-setup, 4-profiles, 3-panel, 5-proof.
+
+## 0.12.5 (2026-12-04)
+
+`screenshots/{en,ko}-2-installer.png` (Download the installer, the guide page, connected) and
+`{en,ko}-3-profiles-connected.png` (Connect all profiles with the account emails) are the console's slots 2 and 3 for
+0.12.5. They are the extension's real popup and pages (built from `chrome-extension/dist`, loaded in Chrome for Testing
+with throwaway data, helper answers mocked), laid out in the house style, 1280x800.
