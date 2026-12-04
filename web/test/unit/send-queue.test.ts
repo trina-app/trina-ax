@@ -1,4 +1,5 @@
 // Messages sent while an answer runs (lib/sendQueue.ts rules, store/sendQueue.ts runner) against a fake REST server.
+import { TYPED } from '../../src/lib/provenance'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { MESSAGE_ATTACHMENTS_MAX, uuidv7, type Attachment, type Chat, type TurnStarted } from '@mycel/shared/api'
 import { combine, combinedClientId, declaredCount, nextStep, parseQueue, queueKey, restoredQueue, serializeQueue, QUEUE_CONTENT_MAX, QUEUE_ITEMS_MAX, type QueuedMessage } from '../../src/lib/sendQueue'
@@ -133,8 +134,8 @@ describe('the runner', () => {
   test('messages sent during an answer wait, then go together when it is done', async () => {
     const a = running()
     const files = [att('notes.txt')]
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'also check Q4', attachments: files, author: me })
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'and make it short', attachments: [], author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'also check Q4', attachments: files, author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'and make it short', attachments: [], author: me })
     await tick()
     expect(sends()).toHaveLength(0)
     const q = useSendQueue.getState().queues[CHAT]!
@@ -155,7 +156,7 @@ describe('the runner', () => {
 
   test('Stop keeps them, paused, until "send now"; a failed answer pauses them too', async () => {
     const a = running()
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'next', attachments: [], author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'next', attachments: [], author: me })
     done(a, 'stopped')
     await tick(10)
     expect(sends()).toHaveLength(0)
@@ -163,14 +164,14 @@ describe('the runner', () => {
     expect(parseQueue(stored.get(queueKey(me.id, CHAT))!)?.paused).toBe('stopped')
     route = (_m, _p, body) => json(started(a.id, body.content), 202)
     // a message typed now goes with them, after them
-    useSendQueue.getState().sendNow(CHAT, { content: 'and this', attachments: [], author: me })
+    useSendQueue.getState().sendNow(CHAT, { provenance: TYPED, content: 'and this', attachments: [], author: me })
     await tick(10)
     expect(sends().map((c) => c.body.content)).toEqual(['next\n\nand this'])
 
     useChats.getState().reset()
     calls = []
     const b = running()
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'after error', attachments: [], author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'after error', attachments: [], author: me })
     done(b, 'error')
     await tick(10)
     expect(sends()).toHaveLength(0)
@@ -185,8 +186,8 @@ describe('the runner', () => {
 
     test('the stopped answer stays; everything waiting goes as one message, no "Send now"', async () => {
       const a = running()
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'no, do Q3', attachments: [], author: me })
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'and short', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'no, do Q3', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'and short', attachments: [], author: me })
       route = (_m, _p, body) => json(started(a.id, body.content), 202)
       useSendQueue.getState().stopSends(CHAT)
       await tick(10)
@@ -200,7 +201,7 @@ describe('the runner', () => {
       expect(useChats.getState().threads[CHAT]!.messages.find((m) => m.id === a.id)!.status).toBe('stopped')
       // the next answer stopped by something else (Edit, the server) pauses again as before
       const next = useChats.getState().threads[CHAT]!.messages.at(-1)!
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'later', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'later', attachments: [], author: me })
       useChats.getState().handleEvent({ type: 'message.done', seq: 2, at: 0, data: { chatId: CHAT, messageId: next.id, status: 'stopped', message: { ...next, status: 'stopped', content: '' } } })
       await tick(10)
       expect(sends()).toHaveLength(1)
@@ -212,7 +213,7 @@ describe('the runner', () => {
       useChats.setState({ threads: { [CHAT]: { messages: [msg({ role: 'user' }), before], nextCursor: null, stale: false } } })
       useSendQueue.getState().stopSends(CHAT)
       // the older stopped answer is not the one Stop meant
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'x', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'x', attachments: [], author: me })
       await tick(10)
       expect(sends()).toHaveLength(0)
       const s = started(before.id, 'question')
@@ -229,7 +230,7 @@ describe('the runner', () => {
 
     test('another window wrote the pause first: they still go', async () => {
       const a = running()
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'go', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'go', attachments: [], author: me })
       useSendQueue.getState().stopSends(CHAT)
       route = (_m, _p, body) => json(started(a.id, body.content), 202)
       const t = useChats.getState().threads[CHAT]!
@@ -242,7 +243,7 @@ describe('the runner', () => {
     test('every 409 keeps the mark: a running answer, then an end not confirmed yet (waited for), then it goes', async () => {
       const a = running()
       useChats.setState({ chats: [plainChat()] })
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'redirect', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'redirect', attachments: [], author: me })
       useSendQueue.getState().stopSends(CHAT)
       let posts = 0
       route = (m, p, body) => {
@@ -276,7 +277,7 @@ describe('the runner', () => {
 
     test('an end not confirmed yet that this window never hears about: tried again after 5 s, not every 2 s', async () => {
       const a = running()
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'again', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'again', attachments: [], author: me })
       useSendQueue.getState().stopSends(CHAT)
       let posts = 0
       route = (m, p, body) => m === 'POST' ? (++posts < 3 ? json({ error: { code: 'conflict', message: 'The earlier answer is still ending.', params: { reason: 'earlier_answer_ending' } } }, 409) : json(started(a.id, body.content), 202))
@@ -304,7 +305,7 @@ describe('the runner', () => {
       useSendQueue.getState().stopSends(CHAT)
       expect(stopMarkedForTest(CHAT)).toBe(true)
       useChats.setState({ threads: { [CHAT]: { messages: [msg({ role: 'user' }), before, failed], nextCursor: null, stale: false } } })
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'later', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'later', attachments: [], author: me })
       await tick(10)
       expect(stopMarkedForTest(CHAT)).toBe(false)
     })
@@ -312,7 +313,7 @@ describe('the runner', () => {
     test('the mark lasts a short while only: later, "Send now" as before', async () => {
       const a = running()
       useChats.setState({ chats: [plainChat({ ending: true } as Partial<Chat>)] })
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'late', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'late', attachments: [], author: me })
       useSendQueue.getState().stopSends(CHAT)
       done(a, 'stopped')
       await tick(10)
@@ -327,7 +328,7 @@ describe('the runner', () => {
 
   test('another window sent them meanwhile: a pause here does not write them back', async () => {
     const a = running()
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'sent elsewhere', attachments: [], author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'sent elsewhere', attachments: [], author: me })
     expect(stored.has(queueKey(me.id, CHAT))).toBe(true)
     stored.delete(queueKey(me.id, CHAT))
     done(a, 'stopped')
@@ -340,7 +341,7 @@ describe('the runner', () => {
     for (const end of ['error', 'stopped'] as const) {
       useChats.getState().reset(); useSendQueue.getState().reset(); calls = []
       const a = running()
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'next', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'next', attachments: [], author: me })
       done(a, end)
       await tick(10)
       expect(useSendQueue.getState().queues[CHAT]!.paused).toBe(end)
@@ -360,7 +361,7 @@ describe('the runner', () => {
 
   test('another answer already running (409): the messages wait again, nothing shows as failed', async () => {
     const a = running()
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'next', attachments: [], author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'next', attachments: [], author: me })
     route = (m, p) => (m === 'POST' ? json({ error: { code: 'conflict', message: 'An answer is still in progress in this chat.' } }, 409)
       : p.endsWith('/messages') ? json({ items: useChats.getState().threads[CHAT]!.messages.filter((x) => !x.local), nextCursor: null })
       : p.endsWith('/queue') ? json({ state: 'idle', turnId: null, messageId: null, position: null, epoch: 'e', revision: 1 }) : json({ items: [] }))
@@ -375,8 +376,8 @@ describe('the runner', () => {
   test('nothing is sent while one is being edited; edit and remove change what goes', async () => {
     const a = running()
     const s = useSendQueue.getState()
-    s.enqueue(me.id, CHAT, { content: 'frist', attachments: [], author: me })
-    s.enqueue(me.id, CHAT, { content: 'drop me', attachments: [], author: me })
+    s.enqueue(me.id, CHAT, { provenance: TYPED, content: 'frist', attachments: [], author: me })
+    s.enqueue(me.id, CHAT, { provenance: TYPED, content: 'drop me', attachments: [], author: me })
     const [one, two] = useSendQueue.getState().queues[CHAT]!.items
     s.setEditing(CHAT, one!.id)
     route = (_m, _p, body) => json(started(a.id, body.content), 202)
@@ -393,13 +394,13 @@ describe('the runner', () => {
 
   test('at most ten wait per chat', () => {
     running()
-    for (let i = 0; i < QUEUE_ITEMS_MAX; i++) useSendQueue.getState().enqueue(me.id, CHAT, { content: `m${i}`, attachments: [], author: me })
-    expect(() => useSendQueue.getState().enqueue(me.id, CHAT, { content: 'one more', attachments: [], author: me })).toThrow(QueueFull)
+    for (let i = 0; i < QUEUE_ITEMS_MAX; i++) useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: `m${i}`, attachments: [], author: me })
+    expect(() => useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'one more', attachments: [], author: me })).toThrow(QueueFull)
   })
 
   test('ten paused plus one typed now all go; what the runner stores always reads back', async () => {
     const a = running()
-    for (let i = 0; i < QUEUE_ITEMS_MAX; i++) useSendQueue.getState().enqueue(me.id, CHAT, { content: `m${i}`, attachments: [], author: me })
+    for (let i = 0; i < QUEUE_ITEMS_MAX; i++) useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: `m${i}`, attachments: [], author: me })
     done(a, 'stopped')
     await tick(10)
     expect(useSendQueue.getState().queues[CHAT]!.paused).toBe('stopped')
@@ -407,7 +408,7 @@ describe('the runner', () => {
     const eleven = { items: Array.from({ length: QUEUE_ITEMS_MAX + 1 }, (_, i) => item(`x${i}`)), paused: null, after: null }
     expect(parseQueue(serializeQueue(eleven))?.items).toHaveLength(QUEUE_ITEMS_MAX + 1)
     route = (_m, _p, body) => json(started(a.id, body.content), 202)
-    useSendQueue.getState().sendNow(CHAT, { content: 'and this', attachments: [], author: me })
+    useSendQueue.getState().sendNow(CHAT, { provenance: TYPED, content: 'and this', attachments: [], author: me })
     await tick(10)
     expect(sends().map((c) => c.body.content)).toEqual([[...Array.from({ length: QUEUE_ITEMS_MAX }, (_, i) => `m${i}`), 'and this'].join('\n\n')])
     expect(useSendQueue.getState().queues[CHAT]).toBeUndefined()
@@ -416,7 +417,7 @@ describe('the runner', () => {
   test('a message longer than the send limit stays readable and goes like any message (the server refuses it)', async () => {
     const a = running()
     const long = 'x'.repeat(QUEUE_CONTENT_MAX + 10)
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: long, attachments: [], author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: long, attachments: [], author: me })
     expect(parseQueue(stored.get(queueKey(me.id, CHAT))!)?.items[0]!.content).toHaveLength(long.length)
     route = (m) => (m === 'POST' ? json({ error: { code: 'validation', message: 'Too long.' } }, 400) : json({ items: [] }))
     done(a, 'done')
@@ -428,9 +429,9 @@ describe('the runner', () => {
 
   test('storage full: this window keeps the newest message and the older stored copy is not taken as the truth', async () => {
     const a = running()
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'first', attachments: [], author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'first', attachments: [], author: me })
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { ...localStorage, setItem: () => { throw new Error('QuotaExceededError') } } })
-    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'second', attachments: [], author: me })
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'second', attachments: [], author: me })
     expect(useSendQueue.getState().queues[CHAT]!.items.map((i) => i.content)).toEqual(['first', 'second'])
     // the stored copy without "second" is gone, so neither a reload nor another window brings it back as the truth
     expect(stored.has(queueKey(me.id, CHAT))).toBe(false)
@@ -474,7 +475,7 @@ describe('the runner', () => {
       const before = msg({ role: 'assistant', status: 'done' })
       useChats.setState({ chats: [sharedChat({ answering: { name: 'Bob' } })], threads: { [CHAT]: { messages: [before, { ...theirs, parentId: before.id }], nextCursor: null, stale: false } } })
       route = (m, _p, body) => (m === 'PUT' ? new Response(null, { status: 204 }) : json(started(before.id, body?.content ?? ''), 202))
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'this too', attachments: [att('b.zip')], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'this too', attachments: [att('b.zip')], author: me })
       await tick(10)
       expect(sends()).toHaveLength(0)
       expect(waits()).toEqual([1])
@@ -498,7 +499,7 @@ describe('the runner', () => {
         : m === 'POST' ? json({ error: { code: 'conflict', message: "Bob's message has been waiting longer.", params: { reason: 'shared_chat_next' } } }, 409)
         : p.endsWith('/messages') ? json({ items: useChats.getState().threads[CHAT]!.messages.filter((x) => !x.local), nextCursor: null })
         : p.endsWith('/queue') ? json({ state: 'idle', turnId: null, messageId: null, position: null, epoch: 'e', revision: 1 }) : json({ items: [] }))
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'after Bob', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'after Bob', attachments: [], author: me })
       await tick(30)
       expect(sends()).toHaveLength(1)
       const q = useSendQueue.getState().queues[CHAT]!
@@ -518,7 +519,7 @@ describe('the runner', () => {
         : m === 'GET' && p.endsWith('/messages') ? json({ items: [before, theirs, answer], nextCursor: null })
         : m === 'GET' && p.endsWith('/queue') ? json({ state: 'idle', turnId: null, messageId: null, position: null, epoch: 'e', revision: 1 })
         : json(started(answer.id, body?.content ?? ''), 202))
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'this too', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'this too', attachments: [], author: me })
       await tick(10)
       expect(sends()).toHaveLength(0)
       // his turn ends (chat.updated): no page reads the chat, the queue's runner does
@@ -544,7 +545,7 @@ describe('the runner', () => {
       const ans = msg({ role: 'assistant', parentId: theirs.id, status: 'streaming', turnId: uuidv7() })
       useChats.setState({ chats: [sharedChat()], threads: { [CHAT]: { messages: [theirs, ans], nextCursor: null, stale: false } } })
       route = (m, _p, body) => (m === 'PUT' ? new Response(null, { status: 204 }) : json(started(ans.id, body?.content ?? ''), 202))
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'go anyway', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'go anyway', attachments: [], author: me })
       done(ans, 'stopped')
       await tick(20)
       expect(sends().map((c) => c.body.content)).toEqual(['go anyway'])
@@ -560,7 +561,7 @@ describe('the runner', () => {
         if (m === 'POST') return ++posts === 1 ? json({ error: { code: 'conflict', message: "Bob's message has been waiting longer.", params: { reason: 'shared_chat_next' } } }, 409) : json(started(ans.id, body?.content ?? ''), 202)
         return p.endsWith('/queue') ? json({ state: 'idle', turnId: null, messageId: null, position: null, epoch: 'e', revision: 1 }) : json({ items: [] })
       }
-      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'instead', attachments: [], author: me })
+      useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'instead', attachments: [], author: me })
       useSendQueue.getState().stopSends(CHAT)
       done(ans, 'stopped')
       await tick(20)

@@ -11,6 +11,7 @@
 // one choice: a press on an option answers it (one click per decision, QA TC-ask1-15), the options being buttons; while
 // the card's own box holds typed text they are off (nothing typed is lost) and [답하기] sends the text. A server card
 // with more choices keeps its radios and [답하기]; a question that takes several keeps its checkboxes and [답하기].
+import { TYPED } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Globe, MessageCircleQuestion, ShieldAlert } from 'lucide-react'
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react'
@@ -212,7 +213,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
     const [yes, no] = options as [(typeof options)[number], (typeof options)[number]]
     const pick = (v: string) => {
       setPicked([v])
-      void run({ kind: 'ask_user', answer: v })
+      void run({ kind: 'ask_user', provenance: TYPED, answer: v })
     }
     return (
       <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-labelledby={`${name}-q`} data-testid="ask-card" data-origin="server" data-kind="confirm">
@@ -258,7 +259,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
         {r.details?.length ? <Details items={r.details} plain full={full} /> : null}
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
           {error && <span role="alert" className="mr-auto text-xs text-danger">{error}</span>}
-          <Button size="sm" variant="primary" disabled={busy} busy={busy} onClick={() => { setPicked([only.value]); void run({ kind: 'ask_user', answer: only.value }) }} data-testid="ask-yes">
+          <Button size="sm" variant="primary" disabled={busy} busy={busy} onClick={() => { setPicked([only.value]); void run({ kind: 'ask_user', provenance: TYPED, answer: only.value }) }} data-testid="ask-yes">
             {only.label}
           </Button>
         </div>
@@ -274,7 +275,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
   if (fromServer && !allowText && !r.multiple && r.buttons && (options.length === 3 || (options.length === 4 && r.row))) {
     const pick = (v: string) => {
       setPicked([v])
-      void run({ kind: 'ask_user', answer: v })
+      void run({ kind: 'ask_user', provenance: TYPED, answer: v })
     }
     return (
       <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-labelledby={`${name}-q`} data-testid="ask-card" data-origin="server" data-kind="buttons">
@@ -309,7 +310,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
       data-origin={fromServer ? 'server' : 'ai'}
       onSubmit={(e) => {
         e.preventDefault()
-        if (ready && secret.pass()) void run({ kind: 'ask_user', answer: value })
+        if (ready && secret.pass()) void run({ kind: 'ask_user', provenance: TYPED, answer: value })
       }}
     >
       {fromServer ? (
@@ -339,7 +340,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
                   aria-busy={busy && picked[0] === o.value ? true : undefined}
                   onClick={() => {
                     setPicked([o.value])
-                    void run({ kind: 'ask_user', answer: o.value })
+                    void run({ kind: 'ask_user', provenance: TYPED, answer: o.value })
                   }}
                   className={clsx('flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm [overflow-wrap:anywhere] disabled:cursor-not-allowed disabled:opacity-50', busy && picked[0] === o.value ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover')}
                   data-testid="ask-option"
@@ -387,7 +388,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
               <SecretWarning
                 onSendAnyway={() => {
                   secret.release()
-                  void run({ kind: 'ask_user', answer: value })
+                  void run({ kind: 'ask_user', provenance: TYPED, answer: value })
                 }}
                 onEdit={() => {
                   secret.release()
@@ -400,7 +401,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
       </div>
       <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-2.5">
         {error && <span role="alert" className="mr-auto text-xs text-danger">{error}</span>}
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => run({ kind: 'ask_user', answer: null })}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => run({ kind: 'ask_user', provenance: TYPED, answer: null })}>
           {t('ask.skip')}
         </Button>
         {/* ticks to send, or text typed here; one choice is sent by its own button, and typing in the message box by
@@ -460,7 +461,7 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
       data-kind="form"
       onSubmit={(e) => {
         e.preventDefault()
-        if (answer && secret.pass()) void run({ kind: 'ask_user', answer: form })
+        if (answer && secret.pass()) void run({ kind: 'ask_user', provenance: TYPED, answer: form })
       }}
     >
       <div className="flex items-center gap-2 bg-subtle px-4 py-2.5 text-sm font-semibold">
@@ -513,7 +514,7 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
           <SecretWarning
             onSendAnyway={() => {
               secret.release()
-              if (answer) void run({ kind: 'ask_user', answer: form })
+              if (answer) void run({ kind: 'ask_user', provenance: TYPED, answer: form })
             }}
             onEdit={() => secret.release()}
           />
@@ -521,7 +522,7 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
       </div>
       <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-2.5">
         {error && <span role="alert" className="mr-auto text-xs text-danger">{error}</span>}
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => run({ kind: 'ask_user', answer: null })}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => run({ kind: 'ask_user', provenance: TYPED, answer: null })}>
           {t('ask.skip')}
         </Button>
         <Button size="sm" variant="primary" type="submit" disabled={!answer} busy={busy} data-testid="ask-send">
@@ -623,7 +624,7 @@ export function BatchCard({ cards, answerRunning = false }: { cards: (CardLike &
         // a card another press of the same answer closed (an "Always allow" answers its kind): nothing to send
         if (!useChats.getState().requests[a.requestId]) continue
         // (closed meanwhile: an Always on an earlier item answered it on the server)
-        try { await answer(a.requestId, { kind: 'ask_user', answer: a.answer }) } catch (e) { if (!isApiError(e, 'conflict')) throw e }
+        try { await answer(a.requestId, { kind: 'ask_user', provenance: TYPED, answer: a.answer }) } catch (e) { if (!isApiError(e, 'conflict')) throw e }
       }
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))

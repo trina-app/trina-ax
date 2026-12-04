@@ -7,6 +7,7 @@
 // browser also says how many wait, never what, so the server lets the person who queued first go first
 // (docs/decisions/20261118-shared-chat-queued-sends.md). What to do is
 // decided from the visible branch alone, so a reconnect, a reload or a missed event cannot lose the moment.
+import { combinedProvenance, storedProvenance, type Provenance } from './provenance'
 import { z } from 'zod'
 import { Attachment, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, type Attachment as AttachmentT } from '@mycel/shared/api'
 import type { ViewMessage } from '../store/thread'
@@ -26,6 +27,8 @@ export interface QueuedMessage {
   /** what goes on top of the text when it is sent, kept as it was when it was queued (a room's side chat: the thread line
    * or the quoted message the box showed then); not part of what is edited */
   lead?: string
+  /** what of `content` the app wrote (lib/provenance.ts); absent: typed */
+  provenance?: Provenance
 }
 /** stopped: the person stopped the answer; error: the answer or a send failed; away: the answer ended while this
  * page was not open (or something else happened in the chat since). Each waits for "Send now". */
@@ -84,7 +87,7 @@ export const awaitedAnswer = (messages: readonly ViewMessage[]): string | null =
  * together): like Claude Code, what was typed during an answer reaches the AI together when it is free. Messages
  * that would take it past the attachment or length limit stay for the next answer; the first always goes.
  */
-export function combine(items: readonly QueuedMessage[]): { take: QueuedMessage[]; content: string; attachments: AttachmentT[] } {
+export function combine(items: readonly QueuedMessage[]): { take: QueuedMessage[]; content: string; attachments: AttachmentT[]; provenance: Provenance } {
   const take: QueuedMessage[] = []
   const attachments: AttachmentT[] = []
   // messages about something else (another thread or quote: `lead`) go in the next message, each under its own lead
@@ -101,7 +104,7 @@ export function combine(items: readonly QueuedMessage[]): { take: QueuedMessage[
     length += extra
   }
   const text = take.map((i) => i.content).filter((c) => c.trim()).join('\n\n')
-  return { take, content: lead ? `${lead}\n\n${text}` : text, attachments }
+  return { take, content: lead ? `${lead}\n\n${text}` : text, attachments, provenance: combinedProvenance(take) }
 }
 
 /** The clientMessageId of a combined send: the same messages give the same id, so two windows sending the same
@@ -141,6 +144,7 @@ const Stored = z.object({
     author: z.object({ id: z.string().max(200), name: z.string().max(500) }),
     createdAt: z.string().max(40),
     lead: z.string().optional(),
+    provenance: z.unknown().optional().transform((v) => (v === undefined ? undefined : storedProvenance(v))),
   })).max(QUEUE_STORED_MAX),
   paused: z.enum(['stopped', 'error', 'away']).nullable(),
   after: z.string().max(64).nullable(),

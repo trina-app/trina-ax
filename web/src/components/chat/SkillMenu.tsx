@@ -39,7 +39,8 @@ export function scrollToShow(row: { top: number; height: number }, view: { scrol
 /** `projectId`: the chat's project (its own skills join the list, with their badge); none outside a project. */
 const NO_SKILLS: SkillInfo[] = []
 
-export function useSkillMenu(text: string, setText: (s: string) => void, projectId?: string | null) {
+/** `compose`: a skill form's message goes into the box, `written` the app's words of it (lib/provenance.ts) */
+export function useSkillMenu(text: string, setText: (s: string) => void, projectId: string | null | undefined, compose: (message: string, written: string) => void) {
   const t = useT()
   // the list as this window last read it (store/listCache.ts) shows at once; it is read again each time a message
   // starts with "/" (a skill saved a moment ago shows up without a reload)
@@ -98,7 +99,7 @@ export function useSkillMenu(text: string, setText: (s: string) => void, project
     return false
   }
 
-  const dialog = form ? <SkillFormDialog path={form.path} skill={form} onClose={() => setForm(null)} onCompose={setText} /> : null
+  const dialog = form ? <SkillFormDialog path={form.path} skill={form} onClose={() => setForm(null)} onCompose={compose} /> : null
   const list = open ? (
     <div className="px-3 pt-3" data-testid="skill-menu">
       <div className="mb-1 flex items-center justify-between px-2 text-xs text-faint">

@@ -57,6 +57,9 @@ export type PanelEngineState = { ready: true } | { ready: false; title: string; 
 
 export interface PanelSend {
   text: string
+  /** a starter of the panel's own (its words, sent as they are): none of it is the person's typing (the server's
+   * SendMessageBody.notTyped) */
+  notTyped?: true
   /** "this page" was on: the tab's title, address and selection, sent as material (never as the person's words) */
   page?: PageContext | null
   /** a screenshot of the tab (PNG) */

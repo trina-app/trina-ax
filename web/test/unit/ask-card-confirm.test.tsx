@@ -32,7 +32,7 @@ for (const [which, testId, value] of [['no', 'ask-no', 'skip'], ['yes', 'ask-yes
       expect(m.get('ask-detail-fields').textContent).toContain('shared/a.txt')
       expect(m.get('ask-detail-text').textContent).toBe('hello')
       await m.click(testId)
-      expect(answers).toEqual([{ kind: 'ask_user', answer: value }])
+      expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: value }])
     } finally {
       await m.unmount()
       removeDom()
@@ -56,7 +56,7 @@ test('three options from the server keep the radios and [답하기]: a pick alon
     await m.click(radio)
     expect(answers).toEqual([])
     await m.click('ask-send')
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'site' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'site' }])
   } finally {
     await m.unmount()
     removeDom()
@@ -104,7 +104,7 @@ test('three choices the server marks as buttons: in the page in its order (main,
     expect(m.get('ask-note').textContent).toBe('내가 부를 때, 이 폴더에 새 파일을 만들 때만 적용돼요.')
     expect(m.get('ask-detail-text').textContent).toBe('hello')
     await m.click(buttons[1]!)
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'always' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'always' }])
   } finally {
     await m.unmount()
     removeDom()
@@ -126,7 +126,7 @@ test('a connector card\'s four choices marked as buttons (docs/decisions/2026112
     expect(buttons[2]!.className).toContain('border-field-border')
     expect(buttons[3]!.className).toContain('text-muted')
     await m.click(buttons[2]!)
-    expect(answers).toEqual([{ kind: 'ask_user', answer: 'all' }])
+    expect(answers).toEqual([{ kind: 'ask_user', provenance: { kind: 'typed' }, answer: 'all' }])
   } finally {
     await m.unmount()
     removeDom()
