@@ -367,15 +367,21 @@ export class SyncService {
         let teamBytes = 0
         for (const p of want.keys()) teamBytes += state.files.get(p)?.size ?? 0
         teamBytes += await this.blobSizes(repo, [...want.values()].filter((e) => isUnderAny(e.path, root.limited)).map((e) => e.oid))
-        if (teamBytes <= syncLimits.repoMax) {
+        // room on the team's disk first (from the sizes, before anything is read), then the real bytes. A start that is
+        // considered but not done (no room, too large) is noted like a clean-up, so it is not tried again on every call
+        const room = (n: number) => {
+          if (o.stale) return syncRoomNow(n)
+          try { assertSyncRoom(n); return true } catch (e) { this.noteTried(root, repo); throw e }
+        }
+        if (teamBytes > syncLimits.repoMax) this.noteTried(root, repo)
+        else if (!room(adding)) { this.noteTried(root, repo); return { head: before, state, entries: mainEntries, full: 'storage_full' } }
+        else {
           const blobs = await collect()
           // a file that grew since the state was read: counted on the real bytes
           const real = blobs.reduce((n, b) => n + b.length, 0)
-          if (teamBytes - adding + real <= syncLimits.repoMax) {
-            const room = o.stale ? syncRoomNow(real) : (assertSyncRoom(real), true)
-            if (!room) return { head: before, state, entries: mainEntries, full: 'storage_full' }
-            return this.startAgainFromTeam(root, repo, before, state, want, blobs)
-          }
+          if (teamBytes - adding + real > syncLimits.repoMax) this.noteTried(root, repo)
+          else if (real > adding && !room(real)) { this.noteTried(root, repo); return { head: before, state, entries: mainEntries, full: 'storage_full' } }
+          else return this.startAgainFromTeam(root, repo, before, state, want, blobs)
         }
       }
       // still over: the folder itself is larger than the cap (or the last clean-up was a moment ago)
@@ -448,6 +454,12 @@ export class SyncService {
     this.compacted.set(id, { at: Date.now(), after, freed: size - after })
     if (this.compacted.size > 10_000) for (const k of this.compacted.keys()) { this.compacted.delete(k); if (this.compacted.size <= 10_000) break }
     return { head, compacted: true }
+  }
+
+  /** A clean-up considered and not done: noted as one (nothing freed, the normal interval), so it waits for the interval. */
+  private noteTried(root: Root, repo: GitRepo) {
+    this.compacted.delete(root.row.id)
+    this.compacted.set(root.row.id, { at: Date.now(), after: this.repoSize(root, repo), freed: syncLimits.repoMax })
   }
 
   /** May the repo be cleaned up now (the interval since the last clean-up; six times as long after a low-yield one)? */

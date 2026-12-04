@@ -729,4 +729,39 @@ describe('clean-up without a link; trash in the ceiling; a stuck one-point repo 
     expect(row(m)).toBe(true)
     fs.renameSync(away, path.join(files().root, P.f))
   })
+
+  test('a start from the team folder that cannot happen now (storage full) reads nothing, and waits for the interval', async () => {
+    syncLimits.rootsMax = 100
+    const P = await proj('Stuck3')
+    files().save(ids.alice, `${P.f}/s/keep.txt`, 'k\n', null)
+    const id = (await link(alice, P.chat, 's')).body.syncId
+    const repo = syncOf(h.ctx).repo(id)
+    const abs = (r: string) => path.join(files().root, P.f, 's', r)
+    fs.writeFileSync(abs('C.bin'), crypto.randomBytes(200_000))
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeUndefined()
+    syncLimits.repoMax = repo.bytes() + 100_000
+    fs.rmSync(abs('C.bin'))
+    fs.writeFileSync(abs('D.bin'), crypto.randomBytes(250_000))
+    configureStorageGuard({ root: '/', statfs: () => ({ bsize: 4096, blocks: 20 * GiB / 4096, bfree: 0.1 * GiB / 4096, bavail: 0.1 * GiB / 4096 }), enforce: () => true })
+    clearLimits()
+    expect((await changes(alice, id, P.chat)).list.full).toBeTruthy()
+    // with no interval at all (a start is considered on every receive), D.bin is still never read: the room is checked
+    // from the sizes before anything is read
+    syncLimits.compactEveryMs = 0
+    // (the team's missing files are read by collect(), which looks up the missing objects once more: one look-up per
+    // receive means nothing was read)
+    const orig = GitRepo.prototype.missing
+    let lookups = 0
+    GitRepo.prototype.missing = async function (this: GitRepo, o: Iterable<string>) { lookups++; return orig.call(this, o) } as typeof orig
+    try {
+      for (let i = 0; i < 4; i++) { clearLimits(); expect((await changes(alice, id, P.chat)).list.full).toBeTruthy() }
+      expect(lookups).toBe(4)
+    } finally { GitRepo.prototype.missing = orig }
+    // and with the interval, a start that could not happen is not considered again before it
+    syncLimits.compactEveryMs = 60 * 60_000
+    const before = (syncOf(h.ctx) as unknown as { compacted: Map<string, { at: number }> }).compacted.get(id)!.at
+    clearLimits(); await changes(alice, id, P.chat)
+    expect((syncOf(h.ctx) as unknown as { compacted: Map<string, { at: number }> }).compacted.get(id)!.at).toBe(before)
+  })
 })
