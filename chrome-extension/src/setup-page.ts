@@ -135,7 +135,7 @@ function render(l: LocalStatus | null) {
   // the footer while it is not set up yet: download again, check again, and the command for developers (Mac, Linux)
   if (s === 'almost' || s === 'inUse') return app.replaceChildren(...parts)
   const foot = el('div', { cls: 'foot' }, ...(dl === 'failed' ? [] : [el('button', { cls: 'link', textContent: t('setupDownloadAgain'), onclick: () => void download() })]),
-    ...(dl === 'failed' ? [] : [el('button', { cls: 'link', textContent: t('localCheck'), onclick: () => void tick(true) })]))
+    ...(dl === 'failed' && s === 'waiting' ? [] : [el('button', { cls: 'link', textContent: t('localCheck'), onclick: () => void tick(true) })]))
   if (os !== 'win') foot.append(el('button', { cls: 'link', textContent: t('setupTerminal'), onclick: () => { showCommand = !showCommand; render(l) } }))
   parts.push(el('hr'), foot)
   if (showCommand) {

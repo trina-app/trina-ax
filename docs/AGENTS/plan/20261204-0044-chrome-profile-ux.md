@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-04 00:44
 - Branch: `feat/chrome-profile-ux`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/` (popup, guide, worker, local program), `web/src/components/settings/ChromeLink.tsx`,
   `.github/workflows/chrome-extension.yml`, docs. Why: the owner's bar for profiles is "dead easy for non-developers".
 - Version impact: extension patch, 0.12.4 (the owner's release number for this work, 2026-12-04; new frames are
@@ -89,4 +89,22 @@ extension e2e for popup/guide, the web e2e spec for Settings › AI browser.
 
 ## Result
 
-(at the end)
+Built as planned, with these changes from the reviews and the re-walk:
+
+- Item 10 stays one click per other profile, on that profile's first question ("Allow all sites in this profile too"
+  in place of Always allow, no emphasis): a silent cross-profile switch would let any program of the user grant
+  all sites (decision file).
+- Pages any program can open (`pair.html#local`, the guide) never turn on a profile its person turned off; a profile's
+  own first choice makes it the person's, so a later skip never turns it off.
+- The re-walk found a running AI app listing a new profile as "Chrome profile" (the program found the profile after
+  the app joined): the program now tells joined apps the name, and the app keeps that profile under its key.
+- The popup's Stop question shows alone, Remove in the warning style; "Connect all profiles" is a link; one banking
+  note; Rename has Cancel. The guide's failed download hides its steps and Check again.
+- `https://trina.app/chrome/<version>/<file>` answers 404 today (the website's locale redirect): the popup downloads
+  from the GitHub Release instead; the Terminal command needs the website fixed (warning in the release check).
+- Extension 0.12.4 (the owner's release number).
+
+Re-walk (Chrome for Testing 156, throwaway folders): a first profile 6 clicks (as before, no profile windows from the
+installer now); a profile added later 2+ clicks and a 60 MB download before → 0 clicks, connected within 9 s, a
+running AI app joined it with no restart; a turned-off profile → 2 clicks (icon, Turn on); team Connect all with a
+profile without the extension 5 clicks → 3 (Connect all, Add to Chrome, Add extension).
