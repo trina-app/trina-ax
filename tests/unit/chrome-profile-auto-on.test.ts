@@ -129,6 +129,16 @@ describe('a profile added later, the extension\'s side', () => {
     expect(settings()!.on).toBe(true)
   })
 
+  test('a profile that turned itself on becomes the person\'s with their first choice there: a later skip leaves it on', async () => {
+    store.set('standalone', { ...settings()!, auto: true })
+    await local.setLocalAllSites(true)
+    expect(settings()!.auto).toBeUndefined()
+    ready(ports.at(-1)!, { skipped: true })
+    await tick(20)
+    expect(settings()!.on).toBe(true)
+    await local.setLocalAllSites(false)
+  })
+
   test('Rename: kept here, told to the program; the program\'s new name comes back', async () => {
     const p = ports.at(-1)!
     await local.renameLocal('  Work\n')
@@ -161,6 +171,7 @@ describe('a profile added later, the extension\'s side', () => {
     await local.renameLocal('Work')
     await local.turnOffLocal()
     expect(settings()).toMatchObject({ on: false, label: 'Work' })
+    expect((await local.localStatus()).turnedOff).toBe(true)
     helper = 'present'
     await local.autoLocal()
     expect(settings()!.on).toBe(false)

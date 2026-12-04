@@ -41,7 +41,8 @@ async function fileUrl(version: string, file: string): Promise<string | null> {
     const r = await fetch(localReleaseApi(version), { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' })
     if (r.status === 404) return null
     if (!r.ok) return localReleaseFileUrl(version, file)
-    return releaseAsset(await r.json(), version, file)
+    // an answer that is not the release's JSON: the file cannot be had (not "no internet")
+    return releaseAsset(await r.json().catch(() => null), version, file)
   } catch {
     dlOffline = true
     return null
@@ -134,7 +135,7 @@ function render(l: LocalStatus | null) {
   // the footer while it is not set up yet: download again, check again, and the command for developers (Mac, Linux)
   if (s === 'almost' || s === 'inUse') return app.replaceChildren(...parts)
   const foot = el('div', { cls: 'foot' }, ...(dl === 'failed' ? [] : [el('button', { cls: 'link', textContent: t('setupDownloadAgain'), onclick: () => void download() })]),
-    el('button', { cls: 'link', textContent: t('localCheck'), onclick: () => void tick(true) }))
+    ...(dl === 'failed' ? [] : [el('button', { cls: 'link', textContent: t('localCheck'), onclick: () => void tick(true) })]))
   if (os !== 'win') foot.append(el('button', { cls: 'link', textContent: t('setupTerminal'), onclick: () => { showCommand = !showCommand; render(l) } }))
   parts.push(el('hr'), foot)
   if (showCommand) {
@@ -168,12 +169,11 @@ async function start() {
   const info = await chrome.runtime.getPlatformInfo().catch(() => null)
   os = guideOs(info?.os)
   arch = String(info?.arch ?? '')
+  // the popup's Download starts the setup (`#download`); opened any other way the guide only shows where things are
+  // (a page anything can open never turns a profile on that its person turned off)
   if (location.hash === '#download') {
     history.replaceState(null, '', location.pathname)
     void download()
-  } else {
-    // opening the guide is starting the setup (Stop using in the popup ends it again)
-    await send({ type: 'localSetupStarted' })
   }
   await tick()
 }

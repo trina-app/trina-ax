@@ -181,8 +181,9 @@ export function runHost(d: HostDeps): void {
     const x = f.data
     switch (x.type) {
       case 'local.connectAll':
-        // kept for the profiles that turn themselves on later (each extension keeps its own list too)
-        writeSkip(d.paths, [...readSkip(d.paths), ...x.skip])
+        // kept for the profiles that turn themselves on later: this run covers every profile, so its list is the list
+        // (a profile un-skipped since is not left in it)
+        writeSkip(d.paths, x.skip)
         connectAll?.stop()
         connectAll = new ConnectAll({ env, ids, live: () => liveProfiles(d.paths.run) }, { skip: x.skip, stores: x.stores, onChange: (rows, done) => toExt({ type: 'local.progress', rows, done }) })
         void connectAll.run().catch(() => {})

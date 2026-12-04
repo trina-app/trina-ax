@@ -434,7 +434,8 @@ export function ChromeLinkSettings() {
     return () => window.clearInterval(timer)
   }, [cp, waiting])
   useEffect(() => {
-    if (!cp || !waiting.size || !profiles || busyConnect.current) return
+    // never while another Connect runs (Connect all opens them one after the other): the next read tries again
+    if (!cp || !waiting.size || !profiles || busyConnect.current || connecting) return
     const arrived = profiles.find((p) => p.installed && waiting.has(profileKey(p)))
     if (!arrived) return
     busyConnect.current = true
@@ -445,7 +446,7 @@ export function ChromeLinkSettings() {
       setConnecting(null)
       window.setTimeout(() => void read(), 3000)
     })
-  }, [cp, waiting, profiles, read])
+  }, [cp, waiting, profiles, read, connecting])
   if (absent) return null
   const fail = (e: unknown) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
   const onDisconnect = async (l: ChromeLink) => {

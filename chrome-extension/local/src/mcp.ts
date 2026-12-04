@@ -137,7 +137,14 @@ export class LocalMcp {
   // ---------------------------------------------------------------- profiles
 
   /** The helpers answering now, by profile key (new ones joined, closed ones dropped) */
-  async refresh(): Promise<Map<string, Peer>> {
+  private refreshing: Promise<Map<string, Peer>> | null = null
+  /** one look at a time (the watcher and a call may ask together: never two lines to one helper) */
+  refresh(): Promise<Map<string, Peer>> {
+    if (!this.refreshing) this.refreshing = this.refreshNow().finally(() => { this.refreshing = null })
+    return this.refreshing
+  }
+
+  private async refreshNow(): Promise<Map<string, Peer>> {
     const known = new Set([...this.peers.values()].map((p) => p.path))
     for (const [k, p] of this.peers) if (p.closed) this.peers.delete(k)
     for (const ep of endpoints(this.d.paths.run)) {
@@ -176,7 +183,14 @@ export class LocalMcp {
       // kept under its profile's key (a call names it by that)
       const key = p.hello.profile.key
       const was = [...this.peers.entries()].find(([, x]) => x === p)?.[0]
-      if (was && was !== key && !this.peers.has(key)) { this.peers.delete(was); this.peers.set(key, p) }
+      if (was && was !== key) {
+        this.peers.delete(was)
+        // a second line to the same profile (two refreshes at once): one is enough
+        if (this.peers.has(key)) { p.close(); return }
+        this.peers.set(key, p)
+        if (this.last === was) this.last = key
+        if (this.used.delete(was)) this.used.add(key)
+      }
     }
   }
 

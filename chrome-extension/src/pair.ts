@@ -114,7 +114,14 @@ async function start() {
 async function localPage() {
   history.replaceState(null, '', location.pathname)
   show(t('pairLocalWorking'))
-  const s = await chrome.runtime.sendMessage<PopupStatus>({ type: 'localCheck' }).catch(() => null)
+  // a profile never set turns itself on, one that is on connects; one its person turned off stays off (anything can
+  // open this page, the AI's connect tool too: only the person's own click turns it on again)
+  let s = await chrome.runtime.sendMessage<PopupStatus>({ type: 'localProbe' }).catch(() => null)
+  for (let i = 0; i < 20 && s && (s.local.state === 'connecting' || (s.local.state === 'off' && s.local.found === 'present' && !s.local.skipped && !s.local.turnedOff)); i++) {
+    await new Promise((r) => setTimeout(r, 300))
+    s = await chrome.runtime.sendMessage<PopupStatus>({ type: 'status' }).catch(() => null)
+  }
+  if (s?.local.turnedOff || s?.local.skipped) return show(t('pairLocalFailed'), t('pairLocalOff'), true)
   if (s?.local.state === 'ready') {
     show(t('pairLocalDone'), s.local.profile ? t('localProfile', [s.local.profile.name]) : undefined)
     return closeSoon()

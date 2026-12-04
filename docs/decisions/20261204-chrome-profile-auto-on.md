@@ -18,7 +18,10 @@
     with no click (`auto`). A profile whose person pressed Stop using stays off, and its popup offers one button
     **Turn on in this profile**, never the installer. A profile skipped in "Connect all" stays off: the program keeps the
     skip list in its own folder (`skip.json`, 0600) and says `skipped` in its ready frame, and an `auto` profile goes off
-    again.
+    again. A profile's own first choice (a site answer, Rename, all sites) makes it the person's: a later skip never
+    turns it off. Pages any program can open never turn on a profile its person turned off: `pair.html#local` (the
+    AI's connect tool, Connect all) only does what the worker's own look does and says "turned off here" otherwise,
+    and the guide page starts nothing unless opened by the popup's Download.
   - *The installer opens nothing.* The double-click installer only checks that some profile has the extension; each
     profile turns itself on (the guide's profile at once, the others within a minute or when they open). The setup
     command keeps opening them (developers asked for the checklist).
@@ -32,7 +35,8 @@
     trina.app redirect of the Terminal command does not reach it.
   - *All sites in all profiles.* The popup's **Allow all sites in all my profiles** allows all sites here and tells the
     program, which keeps a hint (`all-profiles`) and passes it to the other profiles. Their first site question then
-    offers **Allow all sites here too** as the first button. It is a hint only: no profile allows anything without its
+    offers **Allow all sites in this profile too** in place of Always allow (three plain buttons, focus on Don't
+    allow: the hint gives no emphasis, since any program can write it). It is a hint only: no profile allows anything without its
     own person's click, because any program of this OS user can write that hint or talk to the program (the AI app
     included), and the extension is the one gate between the AI and the person's signed-in sites. One click per profile,
     only when that profile is first used.

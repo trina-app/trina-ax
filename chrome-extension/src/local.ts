@@ -54,6 +54,8 @@ export interface LocalStatus {
   /** "Allow all sites in all my profiles" is on here, or another profile turned it on (the ask window offers it first) */
   allProfiles: boolean
   othersAllSites: boolean
+  /** its person turned standalone off in this profile (stored off): only their click turns it on again */
+  turnedOff: boolean
 }
 
 const st = {
@@ -88,6 +90,9 @@ const once = new Map<string, { g: OnceGrants; until: number }>()
 export async function loadSettings(): Promise<LocalSettings> {
   try { return parseSettings((await chrome.storage.local.get(LOCAL_SETTINGS_KEY))[LOCAL_SETTINGS_KEY]) } catch { return { ...EMPTY } }
 }
+/** the person chose something here: the profile is theirs now (a later skip from another profile never turns it off
+ * and loses what they chose) */
+const personSet = (s: LocalSettings): LocalSettings => { const { auto: _a, ...rest } = s; return rest }
 async function saveSettings(s: LocalSettings) { await chrome.storage.local.set({ [LOCAL_SETTINGS_KEY]: s }).catch(() => {}) }
 /** standalone was never turned on or off in this profile (nothing stored yet) */
 async function neverSet(): Promise<boolean> {
@@ -307,7 +312,7 @@ export async function runLocalCall(call: BrowserCall, on: chrome.runtime.Port | 
       const prev = once.get(call.run.id)
       once.set(call.run.id, { g: addOnce(prev && prev.until > Date.now() ? prev.g : { sites: [], office: [], loopback: [] }, host), until: Date.now() + ONCE_MS })
       while (once.size > 100) once.delete(once.keys().next().value!)
-    } else await saveSettings(applyDecision(await loadSettings(), host, d))
+    } else await saveSettings(personSet(applyDecision(await loadSettings(), host, d)))
   }
 }
 
@@ -471,7 +476,7 @@ export async function renameLocal(label: string): Promise<void> {
   const clean = label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60)
   const s = await loadSettings()
   const { label: _old, ...rest } = s
-  await saveSettings(clean ? { ...rest, label: clean } : rest)
+  await saveSettings(personSet(clean ? { ...rest, label: clean } : rest))
   post({ type: 'local.label', label: clean })
 }
 
@@ -479,7 +484,7 @@ export async function renameLocal(label: string): Promise<void> {
 export async function setAllProfiles(on: boolean): Promise<void> {
   const s = await loadSettings()
   const { allProfiles: _a, ...rest } = s
-  await saveSettings(on ? { ...rest, allSites: true, allProfiles: true } : { ...rest, allSites: false })
+  await saveSettings(personSet(on ? { ...rest, allSites: true, allProfiles: true } : { ...rest, allSites: false }))
   post({ type: 'local.allProfiles', on })
 }
 
@@ -494,6 +499,7 @@ export async function localStatus(): Promise<LocalStatus> {
     label: s.label ?? '',
     allProfiles: s.allProfiles === true,
     othersAllSites: st.othersAllSites,
+    turnedOff: !s.on && !(await neverSet()),
     state: s.on || port ? st.state : st.state === 'missing' || st.state === 'blocked' || st.state === 'mismatch' ? st.state : 'off',
     ...(st.older ? { older: st.older } : {}),
     profile: st.profile,
@@ -577,7 +583,7 @@ export async function removeLocalSite(host: string) { await saveSettings(removeS
 export async function setLocalAllSites(on: boolean) {
   const { allProfiles, ...rest } = await loadSettings()
   // off here: "all my profiles" is off too (the other profiles keep what their people chose)
-  await saveSettings(on ? { ...rest, allSites: true, ...(allProfiles ? { allProfiles } : {}) } : { ...rest, allSites: false })
+  await saveSettings(personSet(on ? { ...rest, allSites: true, ...(allProfiles ? { allProfiles } : {}) } : { ...rest, allSites: false }))
   if (!on && allProfiles) post({ type: 'local.allProfiles', on: false })
 }
 export function disconnectClient(client: string) { post({ type: 'local.disconnect', client }) }

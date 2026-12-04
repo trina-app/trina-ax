@@ -65,10 +65,12 @@ async function start() {
   if (v.profile && v.kind !== 'site') parts.push(el('p', t('askProfile', [v.profile]), 'note'))
   if (v.all && v.allFirst) {
     // the person allows all sites in their other profiles: the same here is the first choice
-    actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id), button(t('askAllToo'), 'all', id, 'primary'))
+    // (the hint can come from any program of this user: nothing is pushed, the person reads and picks)
+    actions.append(no, button(t('askOnce'), 'once', id), button(t('askAllToo'), 'all', id))
     parts.push(actions)
   } else {
-    actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id, 'primary'))
+    // a program on this computer: nothing is pushed (the person may not know what runs there)
+    actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id, v.kind === 'loopback' ? undefined : 'primary'))
     parts.push(actions)
     if (v.all) parts.push(button(t('askAll'), 'all', id, 'link'))
   }

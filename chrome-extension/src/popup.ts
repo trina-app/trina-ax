@@ -196,6 +196,8 @@ function setupBlock(s: PopupStatus): Node[] {
   const out: Node[] = []
   const why = checkFailure(s.local)
   if (why) out.push(el('p', { cls: 'error', textContent: why }))
+  // removed on purpose: said plainly, not as an error
+  else if (s.local.removed) out.push(el('p', { cls: 'note', textContent: t('localRemoved') }))
   const recent = s.local.setupAt > 0 && Date.now() - s.local.setupAt < SETUP_RECENT_MS && s.local.state !== 'mismatch'
   const button = el('button', { cls: 'primary', textContent: recent ? t('localContinue') : t('localDownload', [`${d.mb} MB`]), onclick: () => openGuide(!recent) })
   button.dataset.testid = 'local-download'
@@ -209,7 +211,7 @@ function checkFailure(l: LocalStatus): string | null {
   switch (l.state) {
     case 'blocked': return t('localBlocked')
     case 'mismatch': return l.older === 'helper' ? t('localHelperOld') : t('localExtensionOld')
-    default: return l.removed ? t('localRemoved') : null
+    default: return null
   }
 }
 
@@ -242,8 +244,10 @@ function localBlock(s: PopupStatus): Node[] {
     else if (l.readyAt && Date.now() - l.readyAt > JOIN_MS) out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
     else out.push(el('p', { cls: 'note', textContent: t('localJoining') }))
   }
+  if (stopAsking) return [...out, ...stopBlock(s)]
   if (!s.linked) out.push(...runRows(s))
-  const all = el('button', { textContent: t('localConnectAll'), onclick: () => void chrome.tabs.create({ url: chrome.runtime.getURL('profiles.html#start') }) })
+  // a link, not a big button: it adds the extension in the other profiles (most turn themselves on already)
+  const all = el('button', { cls: 'link', textContent: t('localConnectAll'), onclick: () => void chrome.tabs.create({ url: chrome.runtime.getURL('profiles.html#start') }) })
   all.dataset.testid = 'local-connect-all'
   out.push(all)
   // the sites the AI may use here without asking, each with ×; "all sites"; copy them to my other profiles
@@ -255,25 +259,31 @@ function localBlock(s: PopupStatus): Node[] {
   }
   const box = el('input', { type: 'checkbox', checked: l.allSites, onchange: async () => render(await ask({ type: 'localAllSites', on: box.checked })) })
   box.id = 'all-sites'
-  out.push(el('label', { cls: 'check', htmlFor: 'all-sites' }, box, el('span', { textContent: t('localAllSites') })))
+  // (all my profiles on: this profile's box says nothing more)
+  if (!(l.allProfiles && l.allSites)) out.push(el('label', { cls: 'check', htmlFor: 'all-sites' }, box, el('span', { textContent: t('localAllSites') })))
   // the same in every profile of this person (team mode's "Don't ask for sites in any profile"): each other profile's
   // first question then offers "all sites here too" first
   const every = el('input', { type: 'checkbox', checked: l.allProfiles && l.allSites, onchange: async () => render(await ask({ type: 'localAllProfiles', on: every.checked })) })
   every.id = 'all-profiles'
-  out.push(el('label', { cls: 'check', htmlFor: 'all-profiles' }, every, el('span', { textContent: t('localAllProfiles') })))
+  out.push(el('label', { cls: 'check', htmlFor: 'all-profiles' }, every, el('span', { textContent: t('localAllProfiles') })), el('p', { cls: 'note', textContent: t('localBankNote') }))
   if (l.sites.length) {
     out.push(offered ? el('p', { cls: 'note', textContent: t('localOffered') })
       : el('button', { cls: 'link', textContent: t('localOffer'), onclick: async () => { offered = true; render(await ask({ type: 'localOffer' })) } }))
   }
-  if (stopAsking) {
-    // only here, or this computer too (the uninstall, through the connector)
-    out.push(el('p', { textContent: t('localStopAsk') }),
-      el('button', { textContent: t('localStopHere'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localOff' })) } }),
-      ...(helperCanSetUp(l.helperVersion) ? [el('button', { textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } })] : []),
-      el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { stopAsking = false; render(s) } }))
-  } else out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: () => { stopAsking = true; render(s) } }))
+  out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: () => { stopAsking = true; render(s) } }))
   if (l.helperVersion) out.push(el('p', { cls: 'note small', textContent: t('localHelperVersion', [l.helperVersion]) }))
   return out
+}
+
+/** Stop using: only this question while it is open (only here, or this computer too: the uninstall, through the
+ * connector, which turns it off in every profile) */
+function stopBlock(s: PopupStatus): Node[] {
+  const l = s.local
+  const remove = helperCanSetUp(l.helperVersion)
+  return [el('p', { textContent: t('localStopAsk') }),
+    el('button', { textContent: t('localStopHere'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localOff' })) } }),
+    ...(remove ? [el('button', { cls: 'stop', textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } }), el('p', { cls: 'note', textContent: t('localRemoveNote') })] : []),
+    el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { stopAsking = false; render(s) } })]
 }
 
 /** "This profile: Work (ann@acme.com)" with Rename: the name the person's AI apps know this profile by */
@@ -289,7 +299,7 @@ function localNameRow(l: LocalStatus): Node[] {
       onsubmit: async (e: Event) => { e.preventDefault(); const v = input.value; localRenaming = null; render(await ask({ type: 'localRename', label: v })) },
     }, input, el('button', { type: 'submit', textContent: t('save') }))
     queueMicrotask(() => input.focus())
-    return [form]
+    return [form, el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { localRenaming = null; void refresh() } })]
   }
   if (!l.profile) return []
   const row = el('p', { cls: 'note' }, t('localProfile', [profileText(l.profile)]) + ' ')
