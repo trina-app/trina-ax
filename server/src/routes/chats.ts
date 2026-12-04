@@ -82,7 +82,7 @@ import { askSkillsOn, recordSkillsOn, skillsUnder } from '../skills/switch-on'
 import { canonicalTimeZone } from '../system/time-zone'
 import { windowOf } from '../http/window-owner'
 import { readdirPinned } from '../policy/pinned'
-import { sweepSyncOrphans } from '../sync/cleanup'
+import { dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
 import { sentTyped, typedAfterEdit, typedRowOf } from '../chat/typed-text'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
@@ -1554,6 +1554,8 @@ export const chatsRoutes: RouteModule = {
         })()
         // its synced folders' rows went by cascade: their hidden repos and state caches go too
         sweepSyncOrphans(ctx)
+        // and the other linked folders gone for good (folders rows removed elsewhere), under their projects' locks
+        void dropDeadSyncRootsLocked(ctx)
         return
       }
       // a team project in projects/<name> whose folder is in place goes to the trash with its folder first (default,
