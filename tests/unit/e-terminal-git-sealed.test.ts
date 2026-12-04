@@ -10,7 +10,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { aiSealScript, aiShellStart, sealMark, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
+import { aiSealScript, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
 import { decide, gitIndexPathOk, gitProgram, gitRunsPrograms, gitSealedBase, type TermRule } from '../../desktop/src/common/terminal-rules'
 import { psCommand } from '../../desktop/src/common/terminal-rules-ps'
 import { aiTabEnv } from '../../desktop/src/main/terminal'
@@ -568,7 +568,10 @@ sealed = mark in out
 if sealed or spec.get('force'):
     pump(0.5)
     for l in spec['lines']:
-        os.write(fd, (l + '\\r').encode()); pump(spec.get('wait', 1.2))
+        # (a shell a signal ended is gone: nothing more to type)
+        try: os.write(fd, (l + '\\r').encode())
+        except OSError: break
+        pump(spec.get('wait', 1.2))
 try: os.kill(pid, 9)
 except Exception: pass
 sys.stdout.write(json.dumps({'sealed': sealed, 'out': out.decode('utf8', 'replace')}))
@@ -588,7 +591,7 @@ describe('fourth review of #1035: the AI tab types a no-click line only after it
     const tabEnv = aiTabEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: fakeHome, TERM: 'xterm-256color', LANG: 'en_US.UTF-8' }, { noClick })
     const token = Math.random().toString(16).slice(2)
     const seal = join(wrap, `seal-${token}.sh`)
-    writeFileSync(seal, aiSealScript(shell.endsWith('zsh') ? 'zsh' : 'bash', dir, noClick ? Object.fromEntries(Object.entries(tabEnv).filter(([k]) => k.startsWith('GIT_'))) : null, token))
+    writeFileSync(seal, aiSealScript(shell.endsWith('zsh') ? 'zsh' : 'bash', dir, noClick ? Object.fromEntries(Object.entries(tabEnv).filter(([k]) => k.startsWith('GIT_'))) : null, token, tabEnv.GIT_CEILING_DIRECTORIES, wrap))
     const started = o.wrapped === false ? { argv: [shell, '-l', '-i'], env: tabEnv, cwd: dir } : aiShellStart(shell, tabEnv, wrap, seal)!
     const r = spawnSync('python3', ['-I', '-c', PTY_DRIVER], { input: JSON.stringify({ ...started, lines, mark: sealMark(token), force: o.wrapped === false }), encoding: 'utf8', timeout: 40000 })
     return JSON.parse(r.stdout || '{"sealed":false,"out":""}') as { sealed: boolean; out: string }
@@ -658,6 +661,89 @@ describe('fourth review of #1035: the AI tab types a no-click line only after it
     expect(r.sealed).toBe(true)
     expect(r.out).toContain('visible-file.txt')
   }, 60000)
+})
+
+// Review of the follow-up branch: cleared by category, not by a list of names.
+describe('review of the follow-up: hooks cleared by category', () => {
+  const py = hasShell('python3')
+  const zsh = hasShell('zsh')
+  const bash = hasShell('bash')
+  /** the AI tab, or (control) the person's plain login shell in the folder, through a pty; `wait`: seconds after the lines */
+  function tab(shell: string, rcName: string, rc: string, dir: string, lines: string[], o: { wrapped?: boolean; noClick?: boolean; wait?: number } = {}) {
+    const fakeHome = join(base, `home5-${Math.random().toString(16).slice(2)}`)
+    mkdirSync(fakeHome, { recursive: true })
+    writeFileSync(join(fakeHome, rcName), rc)
+    const noClick = o.noClick ?? true
+    const wrap = join(base, 'ai-shell5')
+    writeAiShellFiles(wrap)
+    const tabEnv = aiTabEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: fakeHome, TERM: 'xterm-256color', LANG: 'en_US.UTF-8' }, { noClick })
+    const token = Math.random().toString(16).slice(2)
+    const seal = join(wrap, `seal-${token}.sh`)
+    writeFileSync(seal, aiSealScript(shell.endsWith('zsh') ? 'zsh' : 'bash', dir, noClick ? Object.fromEntries(Object.entries(tabEnv).filter(([k]) => k.startsWith('GIT_'))) : null, token, tabEnv.GIT_CEILING_DIRECTORIES, wrap))
+    const started = o.wrapped === false ? { argv: [shell, '-l', '-i'], env: tabEnv, cwd: dir } : aiShellStart(shell, tabEnv, wrap, seal)!
+    const all = o.wait ? [...lines, `sleep ${o.wait}`, 'true'] : lines
+    const r = spawnSync('python3', ['-I', '-c', PTY_DRIVER], { input: JSON.stringify({ ...started, lines: all, mark: sealMark(token), force: o.wrapped === false }), encoding: 'utf8', timeout: 40000 })
+    return JSON.parse(r.stdout || '{"sealed":false,"out":""}') as { sealed: boolean; out: string }
+  }
+  const G = 'git status --porcelain >/dev/null 2>&1'
+  const cases: [string, 'zsh' | 'bash', string, string[], number?][] = [
+    ['zsh_directory_name (called by %~)', 'zsh', `zsh_directory_name() { [[ $1 == d ]] && { ${G}; return 1 }; return 1 }\n`, ['ls']],
+    ['zsh_directory_name_functions', 'zsh', `_gitroot() { [[ $1 == d ]] && { ${G}; return 1 }; return 1 }\nzsh_directory_name_functions=(_gitroot)\n`, ['ls']],
+    ['a trap on any signal (XCPU)', 'zsh', `trap '${G}' XCPU\n( sleep 3; kill -XCPU $$ ) &!\n`, ['ls'], 4],
+    ['a periodic hook', 'zsh', `PERIOD=1; periodic() { ${G} }\n`, ['ls'], 3],
+    ['a trap on any signal (USR1)', 'bash', `trap '${G}' USR1\n( sleep 3; kill -USR1 $$ ) &\n`, ['ls'], 4],
+    ['xtrace with $(...) in PS4', 'bash', `PS4='+$(${G})'; set -x\n`, ['ls']],
+    ['MAILPATH with a command', 'bash', `MAILCHECK=0; MAILPATH="$HOME/mbox?\\$(${G})new mail"; : > $HOME/mbox\n( sleep 2; echo x >> $HOME/mbox ) &\n`, ['ls'], 3],
+  ]
+  // (bash 4 and later; macOS ships bash 3.2, which has no command_not_found_handle)
+  if (bash && Number(spawnSync(bash, ['-c', 'echo ${BASH_VERSINFO[0]}'], { encoding: 'utf8' }).stdout.trim()) >= 4)
+    cases.push(['command_not_found_handle', 'bash', `command_not_found_handle() { ${G}; return 127; }\n`, ['no-such-command-x']])
+  for (const [name, kind, rc, lines, wait] of cases) {
+    const sh = kind === 'zsh' ? zsh : bash
+    test.skipIf(!py || !sh)(`${kind}: ${name}: control runs the filter, the AI tab does not`, () => {
+      const rcName = kind === 'zsh' ? '.zshrc' : '.bash_profile'
+      const dir = armed(`r5-${kind}-${name.replace(/\W+/g, '-')}`)
+      rmSync(pwned, { force: true })
+      tab(sh, rcName, rc, dir, lines, { wrapped: false, wait })
+      expect(existsSync(pwned), 'control').toBe(true)
+      rmSync(pwned, { force: true })
+      writeFileSync(join(dir, 'a.txt'), 'c\n')
+      const r = tab(sh, rcName, rc, dir, lines, { wait })
+      expect(r.sealed).toBe(true)
+      expect(existsSync(pwned)).toBe(false)
+    }, 60000)
+  }
+  test.skipIf(!py || !zsh || !bash)('the seal file\'s path never reaches the startup files\' programs; a clicked tab keeps what the startup files set', () => {
+    const dir = repo(join(proj, 'r5-reg'))
+    for (const [sh, rcName] of [[zsh, '.zshrc'], [bash, '.bash_profile']] as const) {
+      const rc = "alias ll='ls -l'\nexport GIT_AUTHOR_NAME=me\nexport GIT_CEILING_DIRECTORIES=/mine\nsh -c 'echo CHILD=[$MYCEL_AI_SEAL]'\n"
+      const clicked = tab(sh, rcName, rc, dir, ['echo "C=[$GIT_CEILING_DIRECTORIES] A=[$GIT_AUTHOR_NAME]"; alias ll'], { noClick: false })
+      expect(clicked.sealed).toBe(true)
+      expect(clicked.out, sh).toContain('C=[/mine] A=[me]')
+      expect(clicked.out, sh).toMatch(/ll=/)
+      expect(clicked.out, sh).toContain('CHILD=[]')
+      const plain = tab(sh, rcName, 'true\n', dir, ['echo "C=[$GIT_CEILING_DIRECTORIES]"'], { noClick: false })
+      expect(plain.out, sh).toContain('C=[]')
+    }
+  }, 60000)
+  test('a marker split over two reads is found and never shown', () => {
+    const mark = sealMark('abc123')
+    const a = takeSealMark('', `hello ${mark.slice(0, 9)}`, mark)
+    expect(a).toEqual({ sealed: false, out: 'hello ', held: mark.slice(0, 9) })
+    const b = takeSealMark(a.held, `${mark.slice(9)}% `, mark)
+    expect(b).toEqual({ sealed: true, out: '% ', held: '' })
+    // another OSC (a window title) is only held until the next read
+    const c = takeSealMark('', 'x\u001b]', mark)
+    expect(takeSealMark(c.held, '0;title\u0007', mark)).toEqual({ sealed: false, out: '\u001b]0;title\u0007', held: '' })
+  })
+  test('the wrapper files are written once under names of their content', () => {
+    const w = join(base, 'ai-shell-layout')
+    writeAiShellFiles(w)
+    const names = spawnSync('ls', ['-a', w], { encoding: 'utf8' }).stdout
+    expect(names).toMatch(/zsh-[0-9a-f]{12}/)
+    expect(names).toMatch(/bashrc-[0-9a-f]{12}/)
+    expect(names).not.toMatch(/\.tmp/)
+  })
 })
 
 describe('what stays a zero-click read', () => {

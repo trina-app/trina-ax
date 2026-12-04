@@ -35,7 +35,10 @@ Out: commit.template (still asked).
 ## Steps
 
 1. Plan (this file). 2. Token handshake + fail-closed wrapper. 3. Seal additions. 4. Regression tests per fixture of
-the review (real zsh/bash through a pty, with a control run). 5. Checks, push the branch; PR after #1035 merges.
+the review (real zsh/bash through a pty, with a control run). 5. Checks, push the branch; Review of the follow-up: hooks cleared by category (zsh `trap -`, every `*_functions` array, every special
+function; bash every signal from `compgen -A signal`), tracing off first, mail checks and command_not_found_handle
+gone, the seal path off the environment, the person's GIT_CEILING_DIRECTORIES kept, wrapper files named by content.
+Known limits: a marker printed by the person's own startup files; background jobs of startup files.
 
 ## Decisions
 
@@ -56,4 +59,7 @@ Built as planned. The app-side wait is in main/terminal.ts aiCall (a loop: a no-
 5 s is asked and started again). Regression set: tests/unit/e-terminal-git-sealed.test.ts "fourth review", real zsh and
 bash through a pty for each fixture of the review (exec, no_rcs, cd function, ZERR/ERR/RETURN traps, sched,
 accept-line widget, bind -x, aliases, CDPATH, a p10k-style instant prompt), with a control run where the hook fires.
-PR after #1035 merges.
+Review of the follow-up: hooks cleared by category (zsh `trap -`, every `*_functions` array, every special
+function; bash every signal from `compgen -A signal`), tracing off first, mail checks and command_not_found_handle
+gone, the seal path off the environment, the person's GIT_CEILING_DIRECTORIES kept, wrapper files named by content.
+Known limits: a marker printed by the person's own startup files; background jobs of startup files.

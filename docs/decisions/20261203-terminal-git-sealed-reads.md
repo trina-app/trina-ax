@@ -62,7 +62,19 @@
     unsets CDPATH, gives output back to the terminal (powerlevel10k's instant prompt), and, in a no-click tab, removes
     every alias and every function named like a command of the read-only set (`cd`, `git`, `ls`, ...). Startup files
     run under GIT_CEILING_DIRECTORIES of our empty folder (the person's value is put back).
-- **Known limits:** the check and the run are separate moments (a file swapped between them is not seen; the run
+  - Review of the follow-up: hooks are cleared by **category** where the shell allows it. zsh: tracing off first,
+    `trap -` (every trap) and every `TRAP*` function, every `*_functions` hook array (zsh_directory_name_functions
+    included) and every special function (precmd, preexec, chpwd, periodic, zshexit, zshaddhistory,
+    zsh_directory_name, command_not_found_handler), a prompt without named directories (`%/`), no mail checks. bash:
+    `set +xv` and a plain PS4 first, then a reset of every signal `compgen -A signal` lists plus DEBUG, ERR, RETURN and
+    EXIT, `command_not_found_handle` removed, MAILPATH/MAIL/MAILCHECK unset. The seal file's path is taken off the
+    environment before the startup files run; a clicked tab keeps a GIT_CEILING_DIRECTORIES the startup files set.
+    The wrapper files have names of their content and are written once (a new temp file and a rename).
+- **Known limits:**
+  - The marker proves "our seal ran, or the person's own startup files chose to print it": a startup file can read
+    the seal file and print the marker itself. That is the person's own code, which could run git anyway; the folder's
+    repository cannot, since nothing of it runs before the marker (the shell starts in our empty folder).
+  - Background jobs a startup file starts keep running after the seal (in our empty start folder unless they cd). the check and the run are separate moments (a file swapped between them is not seen; the run
   is sealed by config either way); the walk of the git dir is synchronous on the app's main process (a few
   milliseconds for a packed repository, up to the 100,000-entry bound otherwise); the check runs git from an
   absolute PATH entry outside the folder while the run's shell finds git on its own PATH (absolute entries outside

@@ -12,7 +12,8 @@
 // every GIT_* variable the startup files set and puts the sealed git config back (terminal-rules.ts gitSealedBase,
 // gitSeal), and keeps only absolute PATH entries outside the folder. Other shells cannot be wrapped this way: a line
 // there is never run with no click (main/terminal.ts).
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export type AiShell = 'zsh' | 'bash' | null
@@ -27,29 +28,35 @@ export function aiShellKind(argv0: string): AiShell {
 const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`
 
 /** what both shells do last: no hook of any kind, a plain prompt, then the tab's seal script */
-const ZSH_PLAIN = `# the output back on the terminal (powerlevel10k's instant prompt sends it to a file until its first precmd hook,
-# which is cleared below)
+const ZSH_PLAIN = `# Cleared by category where zsh allows it (review of the follow-up): tracing first (a PS4 with $(...) would run
+# for every line below), then the output back on the terminal (powerlevel10k's instant prompt sends it to a file until
+# its first precmd hook)
+builtin unsetopt xtrace verbose
+PS4='+ '
 [[ -n "$TTY" && -w "$TTY" ]] && exec <"$TTY" >"$TTY" 2>&1
-precmd_functions=() preexec_functions=() chpwd_functions=() periodic_functions=() zshaddhistory_functions=() zshexit_functions=()
-builtin unfunction precmd preexec chpwd periodic zshexit 2>/dev/null
-# every trap (TRAPZERR, TRAPINT, ... functions and trap commands), every scheduled command, the line editor (its
-# widgets: accept-line and zle -F handlers)
+# every trap: trap commands and TRAP* functions
+builtin trap -
 builtin unfunction -m 'TRAP*' 2>/dev/null
-builtin trap - EXIT ZERR DEBUG INT QUIT TERM HUP WINCH CHLD ALRM USR1 USR2 PIPE TSTP TTIN TTOU 2>/dev/null
+# every hook array (precmd_functions, chpwd_functions, zsh_directory_name_functions, ...) and every special function
+for _mycel_a in \${(k)parameters[(I)*_functions]}; do [[ \${(tP)_mycel_a} == array* ]] && builtin set -A $_mycel_a; done
+for _mycel_a in precmd preexec chpwd periodic zshexit zshaddhistory zsh_directory_name command_not_found_handler; do builtin unfunction $_mycel_a 2>/dev/null; done
+builtin unset _mycel_a
+# every scheduled command, the line editor (its widgets: accept-line, zle -F handlers)
 if (( \${+zsh_scheduled_events} )); then while (( \${#zsh_scheduled_events} )); do builtin sched -1 2>/dev/null || break; done; fi
 builtin zle -D zle-line-init zle-line-finish zle-line-pre-redraw zle-keymap-select zle-history-line-set zle-isearch-update zle-isearch-exit 2>/dev/null
 builtin unsetopt zle prompt_subst
-builtin unset CDPATH cdpath
-PROMPT='%~ %# ' PS1='%~ %# ' RPROMPT='' RPS1='' PROMPT2='> ' PS2='> '
-builtin unset TMOUT
-[[ -n "$MYCEL_AI_SEAL" && -r "$MYCEL_AI_SEAL" ]] && builtin source "$MYCEL_AI_SEAL"
-builtin unset MYCEL_AI_SEAL _mycel_zd _mycel_wrap
+# paths the shell expands or checks on its own (cd's search path, mail checks before a prompt)
+builtin unset CDPATH cdpath MAILPATH mailpath MAIL MAILCHECK TMOUT
+# a prompt with no named directories (%~ calls zsh_directory_name)
+PROMPT='%/ %# ' PS1='%/ %# ' RPROMPT='' RPS1='' PROMPT2='> ' PS2='> ' PROMPT_EOL_MARK='%B%S%#%s%b' SPROMPT='zsh: correct %R to %r [nyae]? '
+[[ -n "$_mycel_seal" && -r "$_mycel_seal" ]] && builtin source "$_mycel_seal"
+builtin unset _mycel_seal _mycel_zd _mycel_wrap
 `
 
 /** One of zsh's startup files in our ZDOTDIR: the person's own file of that name, read with their ZDOTDIR set. */
 function zshStep(name: string, last: boolean): string {
   const head = name === '.zshenv'
-    ? `_mycel_zd="\${MYCEL_AI_ZDOTDIR:-$HOME}"\nbuiltin unset MYCEL_AI_ZDOTDIR\n_mycel_wrap="$ZDOTDIR"\n`
+    ? `_mycel_zd="\${MYCEL_AI_ZDOTDIR:-$HOME}"\n_mycel_seal="$MYCEL_AI_SEAL"\nbuiltin unset MYCEL_AI_ZDOTDIR MYCEL_AI_SEAL\n_mycel_wrap="$ZDOTDIR"\n`
     : ''
   return `# Team AX: the AI tab's zsh (desktop/src/common/terminal-ai-shell.ts)
 ${head}ZDOTDIR="$_mycel_zd"
@@ -59,19 +66,22 @@ ${last ? `ZDOTDIR="$_mycel_zd"\n${ZSH_PLAIN}` : 'ZDOTDIR="$_mycel_wrap"\n'}`
 }
 
 const BASH_RC = `# Team AX: the AI tab's bash (desktop/src/common/terminal-ai-shell.ts): what a login bash reads, then a plain prompt
+_mycel_seal="$MYCEL_AI_SEAL"; builtin unset MYCEL_AI_SEAL
 if [ -r /etc/profile ]; then . /etc/profile; fi
 if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
 elif [ -r "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
 elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"; fi
-builtin unset PROMPT_COMMAND CDPATH
+# cleared by category: tracing first (a PS4 with $(...) runs for every traced line), then every trap of every signal
+builtin set +xv; PS4='+ '
+for _mycel_s in $(builtin compgen -A signal) DEBUG ERR RETURN EXIT; do builtin trap - "$_mycel_s" 2>/dev/null; done; builtin unset _mycel_s
+builtin unset PROMPT_COMMAND CDPATH MAILPATH MAIL MAILCHECK TMOUT
+builtin unset -f command_not_found_handle 2>/dev/null
 # ble.sh keeps hooks of its own (starship registers there): detached, and no line editor at all (no bind -x)
 if [ -n "\${BLE_VERSION-}" ]; then ble-detach 2>/dev/null; fi
 builtin set +o emacs +o vi
-builtin trap - DEBUG ERR RETURN EXIT INT QUIT TERM HUP WINCH CHLD
 PS1='\\w \\$ '; PS0=''; PS2='> '
-builtin unset TMOUT
-if [ -n "$MYCEL_AI_SEAL" ] && [ -r "$MYCEL_AI_SEAL" ]; then . "$MYCEL_AI_SEAL"; fi
-builtin unset MYCEL_AI_SEAL
+if [ -n "$_mycel_seal" ] && [ -r "$_mycel_seal" ]; then . "$_mycel_seal"; fi
+builtin unset _mycel_seal
 `
 
 /** the static files of the wrapper folder */
@@ -88,7 +98,7 @@ export function aiShellFiles(): Record<string, string> {
 /** The seal script of one tab, in the tab's shell, with builtins only (a program the PATH finds could be the folder's):
  * PATH keeps absolute entries outside `folder`; with `noClick`, every GIT_* variable goes and `git` (the sealed config,
  * the variables of gitSealedBase) is set again. */
-export function aiSealScript(shell: 'zsh' | 'bash', folder: string, git: Record<string, string> | null, token = '', ceiling?: string): string {
+export function aiSealScript(shell: 'zsh' | 'bash', folder: string, git: Record<string, string> | null, token = '', ceiling?: string, ours?: string): string {
   const f = q(folder)
   // the shell started in an empty folder of ours (its startup files ran there, not in the project: a DEBUG trap or a
   // plugin that runs git at startup reads nothing of it); now, with every hook gone, into the folder
@@ -110,8 +120,10 @@ export function aiSealScript(shell: 'zsh' | 'bash', folder: string, git: Record<
     for (const fn of RO_NAMES) lines.push(shell === 'zsh' ? `builtin unfunction ${fn} 2>/dev/null` : `builtin unset -f ${fn} 2>/dev/null`)
     for (const [k, v] of Object.entries(git)) if (/^GIT_[A-Za-z0-9_]+$/.test(k)) lines.push(`builtin export ${k}=${q(v)}`)
   } else {
-    // the startup files ran under GIT_CEILING_DIRECTORIES of ours: the person's own value back
-    lines.push(ceiling === undefined ? 'builtin unset GIT_CEILING_DIRECTORIES' : `builtin export GIT_CEILING_DIRECTORIES=${q(ceiling)}`)
+    // the startup files ran under GIT_CEILING_DIRECTORIES of ours: the person's own value back, unless their startup
+    // files set one of their own
+    const back = ceiling === undefined ? 'builtin unset GIT_CEILING_DIRECTORIES' : `builtin export GIT_CEILING_DIRECTORIES=${q(ceiling)}`
+    lines.push(ours ? `if [ "\${GIT_CEILING_DIRECTORIES-}" = ${q(ours)} ]; then ${back}; fi` : back)
   }
   // last: the proof that all of this ran (the app types a no-click line only after it sees it; an invisible OSC)
   if (token) lines.push(`builtin printf '\\033]777;mycel-sealed;%s\\007' ${q(token)}`)
@@ -124,12 +136,39 @@ const RO_NAMES = ['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'which', 'diff', 's
 /** the marker the seal script prints, as it reaches the tab */
 export const sealMark = (token: string) => `\u001b]777;mycel-sealed;${token}\u0007`
 
-/** Write the wrapper folder's files (the folder is the app's own, 0700). */
+/** The wrapper files' names in our folder, by their content: a newer app writes new names, a tab that is starting never
+ * reads a file half rewritten */
+export function aiShellLayout(): { zsh: string; bashrc: string; files: Record<string, string> } {
+  const files = aiShellFiles()
+  const v = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 12)
+  const out: Record<string, string> = {}
+  for (const [name, text] of Object.entries(files)) out[name.replace(/^zsh\//, `zsh-${v}/`).replace(/^bashrc$/, `bashrc-${v}`)] = text
+  return { zsh: `zsh-${v}`, bashrc: `bashrc-${v}`, files: out }
+}
+
+/** One read of a tab whose marker was not seen yet: `held` (kept back from the read before) + `s`. The marker is cut out
+ * when it is there; else the end that could be its start is held back for the next read, so a marker split over two
+ * reads is found and never reaches the tail or the screen. */
+export function takeSealMark(held: string, s: string, mark: string): { sealed: boolean; out: string; held: string } {
+  const all = held + s
+  if (all.includes(mark)) return { sealed: true, out: all.split(mark).join(''), held: '' }
+  for (let k = Math.min(mark.length - 1, all.length); k > 0; k--) if (all.endsWith(mark.slice(0, k))) return { sealed: false, out: all.slice(0, -k), held: all.slice(-k) }
+  return { sealed: false, out: all, held: '' }
+}
+
+/** Write the wrapper folder's files once (the folder is the app's own, 0700): each by a new temp file and a rename. */
 export function writeAiShellFiles(dir: string) {
-  mkdirSync(join(dir, 'zsh'), { recursive: true, mode: 0o700 })
+  const layout = aiShellLayout()
+  mkdirSync(join(dir, layout.zsh), { recursive: true, mode: 0o700 })
   mkdirSync(join(dir, 'cwd'), { recursive: true, mode: 0o700 })
   chmodSync(dir, 0o700)
-  for (const [name, text] of Object.entries(aiShellFiles())) writeFileSync(join(dir, name), text, { mode: 0o600 })
+  for (const [name, text] of Object.entries(layout.files)) {
+    const file = join(dir, name)
+    if (existsSync(file)) continue
+    const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' })
+    renameSync(tmp, file)
+  }
 }
 
 /** The argv and the extra environment of an AI tab's shell: null when this shell cannot be started with a plain prompt
@@ -139,10 +178,11 @@ export function aiShellStart(argv0: string, env: Record<string, string>, dir: st
   const cwd = join(dir, 'cwd')
   // git run by a startup file in our empty folder looks no further up (the seal script restores the person's value)
   const startEnv = { ...env, GIT_CEILING_DIRECTORIES: dir, MYCEL_AI_SEAL: seal }
+  const layout = aiShellLayout()
   if (kind === 'zsh') {
     const orig = env.ZDOTDIR && env.ZDOTDIR.startsWith('/') ? env.ZDOTDIR : env.HOME ?? ''
-    return { argv: [argv0, '-l'], env: { ...startEnv, ZDOTDIR: join(dir, 'zsh'), MYCEL_AI_ZDOTDIR: orig }, cwd }
+    return { argv: [argv0, '-l'], env: { ...startEnv, ZDOTDIR: join(dir, layout.zsh), MYCEL_AI_ZDOTDIR: orig }, cwd }
   }
-  if (kind === 'bash') return { argv: [argv0, '--noprofile', '--rcfile', join(dir, 'bashrc'), '-i'], env: startEnv, cwd }
+  if (kind === 'bash') return { argv: [argv0, '--noprofile', '--rcfile', join(dir, layout.bashrc), '-i'], env: startEnv, cwd }
   return null
 }

@@ -9,7 +9,7 @@ import { isAbsolute, join, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
-import { aiSealScript, aiShellKind, aiShellStart, sealMark, writeAiShellFiles } from '../common/terminal-ai-shell'
+import { aiSealScript, aiShellKind, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH, TerminalFileReceived, type BrowserResult, type TerminalOutcome } from '@mycel/shared/api/browser'
 import { asTerminalData, checkCommand } from '../common/terminal-guard'
@@ -428,7 +428,7 @@ export class TerminalHost {
       const git = noClick ? Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith('GIT_'))) : null
       const token = randomBytes(16).toString('hex')
       const seal = join(this.aiShellDir, `seal-${process.pid}-${id}-${randomBytes(4).toString('hex')}.sh`)
-      writeFileSync(seal, aiSealScript(kind, folder, git, token, env.GIT_CEILING_DIRECTORIES), { mode: 0o600, flag: 'wx' })
+      writeFileSync(seal, aiSealScript(kind, folder, git, token, env.GIT_CEILING_DIRECTORIES, this.aiShellDir), { mode: 0o600, flag: 'wx' })
       const started = aiShellStart(argv0, env, this.aiShellDir, seal)
       return started ? { ...started, token, seal } : null
     } catch {
@@ -460,15 +460,16 @@ export class TerminalHost {
   private output(tab: Tab, s: string) {
     if (!s) return
     if (tab.sealToken && !tab.sealed) {
-      const mark = sealMark(tab.sealToken)
-      const seen = (tab.sealTail ?? '') + s
-      if (seen.includes(mark)) {
+      // the end of the output that could be the start of the marker is held back until the next read, so a marker
+      // split over two reads is found and never reaches the tail or the screen
+      const got = takeSealMark(tab.sealTail ?? '', s, sealMark(tab.sealToken))
+      tab.sealTail = got.held
+      s = got.out
+      if (got.sealed) {
         tab.sealed = true
-        tab.sealTail = ''
-        s = s.split(mark).join('')
         if (tab.sealFile) try { unlinkSync(tab.sealFile) } catch { /* gone already */ }
-        if (!s) return
-      } else tab.sealTail = seen.slice(-mark.length)
+      }
+      if (!s) return
     }
     tab.tail.push(s)
     tab.screen.write(s)
