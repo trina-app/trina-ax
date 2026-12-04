@@ -1,1 +1,0 @@
-- Windows and Linux: room notifications now have a **Mark as read** button, as on a Mac.
