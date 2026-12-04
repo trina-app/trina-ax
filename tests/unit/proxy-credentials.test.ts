@@ -58,7 +58,8 @@ describe('one turn, one connection', () => {
     }
     expect(seen.length).toBe(1000)
     expect(seen.every((s) => (s.turn === 'tA' ? s.key === KEY_A : s.key === KEY_B))).toBe(true)
-  })
+  }, 30_000) // 1,000 real requests through the proxy: about 1.5 s here, past 5 s in the Linux attack suite's Docker run;
+  // a timeout there also left requests running into S-6, which then saw them in `seen`
   test('the engine cannot choose: a key or account header it sends is dropped, the bound connection is used', async () => {
     seen.length = 0
     const r = await call(tok('tA', CA), 'tA', { authorization: 'Bearer ' + KEY_B, 'anthropic-account': CB })
