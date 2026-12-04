@@ -4,10 +4,10 @@
 // the installer is done: then the AI apps are set up (a Linux package cannot reach the person's home: the connector does
 // it here), "almost done: restart your AI app", and "Claude Code is using this Chrome" once an AI app's session joins.
 // The Terminal command is only in the footer, for developers.
-import { localSetupCommand } from '../../shared/src/chrome-local'
+import { localReleaseApi, localReleaseFileUrl, localSetupCommand } from '../../shared/src/chrome-local'
 import { t, uiLanguage, useLocale } from './i18n'
 import type { LocalStatus } from './local'
-import { appList, CLAUDE_DOWNLOAD_URL, GUIDE_STEPS, guideOs, guideState, IT_HELP_URL, setupDownload, shouldSetUpApps, type GuideOs } from './setup-guide'
+import { appList, CLAUDE_DOWNLOAD_URL, GUIDE_STEPS, guideOs, guideState, IT_HELP_URL, releaseAsset, setupDownload, shouldSetUpApps, type GuideOs } from './setup-guide'
 import { loadLink, rememberedLocale } from './state'
 
 const app = document.getElementById('app')!
@@ -18,6 +18,10 @@ let rpm = false
 let showCommand = false
 let copied = false
 let waitedMs = 0
+/** the download: not asked here, looking for the file, started, or the file could not be had (offline: no answer) */
+let dl: 'idle' | 'checking' | 'started' | 'failed' = 'idle'
+let dlOffline = false
+let last: LocalStatus | null = null
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const { cls, ...rest } = props
@@ -28,16 +32,38 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 }
 const send = <T>(m: Record<string, unknown>) => chrome.runtime.sendMessage<T>(m).catch(() => null)
 
-function download() {
-  const d = setupDownload(chrome.runtime.getManifest().version, os, arch, rpm)
+/** Where to download the installer from: GitHub's answer about this version's release first, so a missing file or no
+ * internet shows at once (the walk of 2026-12-04: the guide kept "waiting" on a file that was not there). GitHub busy
+ * (its limit for this address): the file's own address. */
+async function fileUrl(version: string, file: string): Promise<string | null> {
+  dlOffline = false
+  try {
+    const r = await fetch(localReleaseApi(version), { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' })
+    if (r.status === 404) return null
+    if (!r.ok) return localReleaseFileUrl(version, file)
+    return releaseAsset(await r.json(), version, file)
+  } catch {
+    dlOffline = true
+    return null
+  }
+}
+
+async function download() {
+  const version = chrome.runtime.getManifest().version
+  const d = setupDownload(version, os, arch, rpm)
   if (!d) return
   void send({ type: 'localSetupStarted' })
-  // the release file in a hidden frame: Chrome turns it into a download, and this page stays even when the address
-  // does not answer (offline)
+  dl = 'checking'
+  render(last)
+  const url = await fileUrl(version, d.file)
+  if (!url) { dl = 'failed'; return render(last) }
+  // the release file in a hidden frame: Chrome turns it into a download, and this page stays
   document.getElementById('dl')?.remove()
-  const f = el('iframe', { src: d.url, hidden: true })
+  const f = el('iframe', { src: url, hidden: true })
   f.id = 'dl'
   document.body.append(f)
+  dl = 'started'
+  render(last)
 }
 
 function stateBox(kind: 'wait' | 'ok' | 'error', text: string, ...more: Node[]) {
@@ -45,6 +71,7 @@ function stateBox(kind: 'wait' | 'ok' | 'error', text: string, ...more: Node[]) 
 }
 
 function render(l: LocalStatus | null) {
+  last = l
   const version = chrome.runtime.getManifest().version
   const d = setupDownload(version, os, arch, rpm)
   const parts: Node[] = [el('h1', { textContent: t('setupTitle') })]
@@ -58,11 +85,18 @@ function render(l: LocalStatus | null) {
   if (s === 'waiting' || s === 'update') {
     const steps = os === 'other' ? [] : GUIDE_STEPS[os]
     parts.push(el('ol', { cls: 'steps' }, ...steps.map((k, i) => el('li', { textContent: i === 0 ? t(k, [d.file]) : t(k) }))))
-    if (os === 'linux' && !rpm) parts.push(el('button', { cls: 'link', textContent: t('setupRpm'), onclick: () => { rpm = true; download(); render(l) } }))
+    if (os === 'linux' && !rpm) parts.push(el('button', { cls: 'link', textContent: t('setupRpm'), onclick: () => { rpm = true; void download() } }))
   }
   switch (s) {
     case 'waiting':
-      parts.push(stateBox('wait', t('setupWaiting')))
+      if (dl === 'failed') {
+        // at once, with the way out right there
+        const again = el('button', { cls: 'primary', textContent: t('setupDownloadAgain'), onclick: () => void download() })
+        again.dataset.testid = 'setup-download-again'
+        parts.push(stateBox('error', t(dlOffline ? 'setupDlOffline' : os === 'win' ? 'setupDlFailedWin' : 'setupDlFailed'), again))
+        break
+      }
+      parts.push(stateBox('wait', dl === 'checking' ? t('setupDlChecking') : t('setupWaiting')))
       // a long wait on Linux: the one case the installer cannot fix (a browser from the Snap store)
       if (os === 'linux' && waitedMs > 90_000) parts.push(el('p', { cls: 'note', textContent: t('setupSnap') }))
       if (l?.state === 'missing' && (l.tries ?? 0) >= 30) parts.push(el('p', { cls: 'note', textContent: t('localRestartChrome') }))
@@ -98,7 +132,7 @@ function render(l: LocalStatus | null) {
   }
   // the footer while it is not set up yet: download again, check again, and the command for developers (Mac, Linux)
   if (s === 'almost' || s === 'inUse') return app.replaceChildren(...parts)
-  const foot = el('div', { cls: 'foot' }, el('button', { cls: 'link', textContent: t('setupDownloadAgain'), onclick: download }),
+  const foot = el('div', { cls: 'foot' }, ...(dl === 'failed' ? [] : [el('button', { cls: 'link', textContent: t('setupDownloadAgain'), onclick: () => void download() })]),
     el('button', { cls: 'link', textContent: t('localCheck'), onclick: () => void tick(true) }))
   if (os !== 'win') foot.append(el('button', { cls: 'link', textContent: t('setupTerminal'), onclick: () => { showCommand = !showCommand; render(l) } }))
   parts.push(el('hr'), foot)
@@ -135,7 +169,7 @@ async function start() {
   arch = String(info?.arch ?? '')
   if (location.hash === '#download') {
     history.replaceState(null, '', location.pathname)
-    download()
+    void download()
   } else {
     // opening the guide is starting the setup (Stop using in the popup ends it again)
     await send({ type: 'localSetupStarted' })

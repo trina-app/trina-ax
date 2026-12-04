@@ -1,6 +1,6 @@
 // The guide that replaces the Terminal command (docs/decisions/20261202-chrome-local-installer.md): which installer this
 // computer gets, the steps to show, and where the person is. Pure: tests/unit/chrome-local-setup.test.ts ("the guide page").
-import { localSetupFile, localSetupUrl, type SetupSystem } from '../../shared/src/chrome-local'
+import { localReleaseFileUrl, localSetupFile, type SetupSystem } from '../../shared/src/chrome-local'
 import type { LocalStatus } from './local'
 
 export type GuideOs = 'mac' | 'win' | 'linux' | 'other'
@@ -16,7 +16,7 @@ export function setupDownload(version: string, os: GuideOs, arch: string | undef
   if (os === 'other') return null
   const sys: SetupSystem = os === 'mac' ? 'mac' : os === 'win' ? 'win' : rpm ? 'rpm' : 'deb'
   const file = localSetupFile(version, sys, arch === 'arm64' || arch === 'arm' ? 'arm64' : 'x64')
-  return { sys, file, url: localSetupUrl(version, file), mb: SETUP_SIZE_MB[sys] }
+  return { sys, file, url: localReleaseFileUrl(version, file), mb: SETUP_SIZE_MB[sys] }
 }
 
 /** where the person is: waiting for the installer, the AI apps being set up, none found, almost done (restart the AI
@@ -59,3 +59,15 @@ export function appList(apps: LocalStatus['apps'], words: { claudeApp: string; a
 /** where to get the Claude app, and the extension README's part for IT people */
 export const CLAUDE_DOWNLOAD_URL = 'https://claude.ai/download'
 export const IT_HELP_URL = 'https://github.com/trina-app/trina-ax/blob/main/chrome-extension/README.md#for-it-teams'
+
+/** The address to download `file` from, from GitHub's answer about the release (api.github.com, open to any page):
+ * null when the release or the file is not there (the guide says so at once instead of waiting). Only a github.com
+ * address is taken from the answer. Pure: tests/unit/chrome-local-setup.test.ts. */
+export function releaseAsset(answer: unknown, version: string, file: string): string | null {
+  const assets = (answer as { assets?: unknown } | null)?.assets
+  if (!Array.isArray(assets)) return null
+  const a = assets.find((x) => (x as { name?: unknown })?.name === file) as { browser_download_url?: unknown } | undefined
+  if (!a) return null
+  const url = typeof a.browser_download_url === 'string' ? a.browser_download_url : ''
+  return url.startsWith('https://github.com/') ? url : localReleaseFileUrl(version, file)
+}

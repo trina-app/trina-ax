@@ -50,16 +50,25 @@ describe('Settings › AI browser › On this computer (desktop app links profil
   const prof = (o: Partial<DesktopBrowserProfile> = {}): DesktopBrowserProfile => ({ browser: 'chrome', dir: 'Default', name: 'Work', email: 'mina@work.example', installed: true, ...o })
   const withProfiles = (data: ChromeLinkData, profiles: DesktopBrowserProfile[] | null) =>
     renderToStaticMarkup(<ChromeLinkView data={data} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={profiles} onConnectProfile={noop} onConnectAll={noop} />)
-  test('each profile with Connect (installed) or Add to Chrome (not yet), Connect all for two or more; no "how" text', () => {
+  test('each profile with Connect (installed) or Add to Chrome (not yet) and why, Connect all for two or more; no "how" text', () => {
     const html = withProfiles({ links: [] }, [prof(), prof({ dir: 'Profile 1', name: 'Person 1', email: undefined, installed: false }), prof({ browser: 'edge', dir: 'Default', name: 'Home', email: undefined })])
     expect(html.match(/data-testid="chrome-profile-row"/g)?.length).toBe(3)
-    expect(html).toContain(translate('en', 'settings.chrome.install'))
-    // Connect all: only the profiles that have the extension (two here)
+    // (walk of 2026-12-04: "Install" said nothing about why)
+    expect(html).toContain(translate('en', 'settings.chrome.install', { browser: 'Chrome' }))
+    expect(html).toContain('>Add to Chrome<')
+    expect(html).toContain(translate('en', 'settings.chrome.noExtension'))
     expect(html).toContain('data-testid="chrome-profiles-all"')
     expect(html).toContain('mina@work.example')
     expect(html).toContain('Edge')
     expect(html).toContain(translate('en', 'settings.chrome.appHint'))
     expect(html).not.toContain('data-testid="chrome-link-how"')
+  })
+  test('Connect all also for profiles without the extension; one whose store page is open says it connects by itself', () => {
+    const missing = [prof({ installed: false }), prof({ dir: 'Profile 1', name: 'Home', email: undefined, installed: false })]
+    expect(withProfiles({ links: [] }, missing)).toContain('data-testid="chrome-profiles-all"')
+    const html = renderToStaticMarkup(<ChromeLinkView data={{ links: [] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={missing} waiting={new Set(['chrome/Default'])} onConnectProfile={noop} onConnectAll={noop} />)
+    expect(html).toContain(translate('en', 'settings.chrome.waitingExtension', { browser: 'Chrome' }))
+    expect(html).toContain(translate('en', 'settings.chrome.noExtension'))
   })
   test('a profile already linked (same account, else the same name) is only in the connected list; one left: no Connect all', () => {
     const html = withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example', browser: 'Chrome on Mac' })] }, [prof(), prof({ dir: 'Profile 2', name: 'Home', email: 'mina@home.example' })])
@@ -270,6 +279,33 @@ describe('Settings › AI browser › Your Chrome', () => {
       removeDom()
       useLocaleStore.setState({ locale: before })
     })
+    test('Connect all (desktop app): a profile without the extension gets its store page, then connects by itself once it is added (walk of 2026-12-04)', async () => {
+      links = []
+      const profiles: DesktopBrowserProfile[] = [
+        { browser: 'chrome', dir: 'Default', name: 'Work', email: 'mina@work.example', installed: true },
+        { browser: 'chrome', dir: 'Profile 1', name: 'Home', installed: false },
+      ]
+      const opened: string[] = []
+      ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: {
+        list: async () => profiles.map((p) => ({ ...p })),
+        connect: async (p: { dir: string }) => { opened.push(p.dir); return profiles.find((x) => x.dir === p.dir)!.installed ? 'pair' : 'store' },
+        onPairRequest: () => noop, onLinked: () => noop,
+      } }
+      const m = await mount(<ChromeLinkSettings />)
+      try {
+        await m.until(() => m.find('chrome-profiles-all'), 'Connect all')
+        await m.click('chrome-profiles-all')
+        await m.until(() => opened.length === 2 && m.container.textContent?.includes(translate('en', 'settings.chrome.waitingExtension', { browser: 'Chrome' })), 'the store page opened and the row waiting', 8000)
+        expect(opened).toEqual(['Default', 'Profile 1'])
+        // the person presses Add to Chrome there: the app connects it with no second click
+        profiles[1]!.installed = true
+        await m.until(() => opened.length === 3, 'connected by itself', 8000)
+        expect(opened[2]).toBe('Profile 1')
+      } finally {
+        await m.unmount()
+        delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL]
+      }
+    }, 30_000)
     test('Disconnect: DELETE, then the list again shows how to connect (no question first)', async () => {
       links = [link()]
       const m = await mount(<ChromeLinkSettings />)

@@ -60,11 +60,17 @@ async function start() {
   document.title = t('askTitle', [v.app ?? '', v.host ?? ''])
   const body = v.kind === 'loopback' ? t('askLoopback') : v.kind === 'office' ? t('askOffice') : v.kind === 'sensitive' ? t('askSensitive') : t('askBody', [v.profile ?? ''])
   const no = button(t('askNo'), 'no', id)
-  actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id, 'primary'))
-  const parts: Node[] = [el('h1', document.title), el('p', body), actions]
-  if (v.all) {
-    const all = button(t('askAll'), 'all', id, 'link')
-    parts.push(all)
+  const parts: Node[] = [el('h1', document.title), el('p', body)]
+  // which profile, on every kind of card (a site's body names it already)
+  if (v.profile && v.kind !== 'site') parts.push(el('p', t('askProfile', [v.profile]), 'note'))
+  if (v.all && v.allFirst) {
+    // the person allows all sites in their other profiles: the same here is the first choice
+    actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id), button(t('askAllToo'), 'all', id, 'primary'))
+    parts.push(actions)
+  } else {
+    actions.append(no, button(t('askOnce'), 'once', id), button(t('askAlways'), 'always', id, 'primary'))
+    parts.push(actions)
+    if (v.all) parts.push(button(t('askAll'), 'all', id, 'link'))
   }
   app.replaceChildren(...parts)
   // not Allow: someone typing in the browser when the window appears must not press it by Enter

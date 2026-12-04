@@ -13,7 +13,7 @@ import { installTabListeners, setUserStopHandler } from './tabs'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
 import { installPanelPorts } from './panel-targets'
-import { answerAsk as answerLocalAsk, askView, checkLocal, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, markSetupStarted, setupApps, skipProfile, startLocal, turnOffLocal, uninstallLocal, watchSetup, type LocalStatus } from './local'
+import { answerAsk as answerLocalAsk, askView, autoLocal, checkLocal, enableLocal, probeHelper, renameLocal, setAllProfiles, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, markSetupStarted, setupApps, skipProfile, turnOffLocal, uninstallLocal, watchSetup, type LocalStatus } from './local'
 import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
 
 export interface PopupStatus {
@@ -65,13 +65,14 @@ setBusyRuns(() => new Set(runningCalls().map((c) => c.run.id)))
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== 'reconnect') return
   void connect()
-  void startLocal()
+  // standalone on here, or a profile added later that turns itself on (local.ts autoLocal)
+  void autoLocal()
   void watchSetup()
   // a task's window closes after ten minutes without a call
   void sweepRuns(new Set(runningCalls().map((c) => c.run.id)))
 })
-chrome.runtime.onStartup.addListener(() => { void connect(); void startLocal() })
-chrome.runtime.onInstalled.addListener(() => { void connect(); void startLocal() })
+chrome.runtime.onStartup.addListener(() => { void connect(); void autoLocal() })
+chrome.runtime.onInstalled.addListener(() => { void connect(); void autoLocal() })
 void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
 /** `asking`: the popup that asks is waiting on Chrome's prompt now: no "not allowed" before the prompt was answered */
@@ -128,6 +129,20 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         break
       case 'localOff':
         await turnOffLocal()
+        break
+      case 'localProbe':
+        // the popup opened: is the program on this computer (and a profile never set turns itself on)
+        await probeHelper()
+        await autoLocal()
+        break
+      case 'localEnable':
+        await enableLocal()
+        break
+      case 'localRename':
+        await renameLocal(String(msg.label ?? ''))
+        break
+      case 'localAllProfiles':
+        await setAllProfiles(msg.on === true)
         break
       case 'localRemoveSite':
         await removeLocalSite(String(msg.host ?? ''))
@@ -195,7 +210,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
 refreshBadge()
 void connect()
-void startLocal()
+void autoLocal()
 // removing the extension opens how to remove the helper on this computer too
 try { void chrome.runtime.setUninstallURL(CHROME_LOCAL_UNINSTALL_URL).catch(() => {}) } catch { /* an older browser */ }
 // a worker that starts again holds no debugger: any this extension still has from before goes (the Chrome bar too)

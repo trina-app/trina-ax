@@ -13,6 +13,7 @@ import { allRuns, endRun, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { searchHistory } from './history'
 import { live } from './state'
+import { chromeProfileLabel } from '../../shared/src/chrome-native'
 import { addOnce, applyDecision, askKind, EMPTY, LOCAL_SETTINGS_KEY, mergeOffer, offerOf, offerSites, offersAll, ONCE_MS, parseSettings, removeSite, rulesFor, type AskDecision, type AskKind, type LocalSettings, type OnceGrants } from './local-rules'
 
 /** off: standalone is not on here; connecting; ready; missing: Chrome found no helper (the setup command was not run, or
@@ -42,6 +43,17 @@ export interface LocalStatus {
   setupAt: number
   /** the answer to "remove from this computer" (null: not asked) */
   removed: boolean | null
+  /** the program is on this computer (a quiet look, without turning anything on): null while not looked yet */
+  found: 'present' | 'missing' | 'blocked' | null
+  /** this profile was skipped in "Connect all" (it stays off until its person turns it on here) */
+  skipped: boolean
+  /** since when the program answers (0: not now): the popup waits a few seconds for a running AI app to join */
+  readyAt: number
+  /** the person's own name for this profile (empty: the browser's) */
+  label: string
+  /** "Allow all sites in all my profiles" is on here, or another profile turned it on (the ask window offers it first) */
+  allProfiles: boolean
+  othersAllSites: boolean
 }
 
 const st = {
@@ -56,6 +68,10 @@ const st = {
   apps: null as LocalAppResult[] | null,
   appsBusy: false,
   removed: null as boolean | null,
+  found: null as 'present' | 'missing' | 'blocked' | null,
+  skipped: false,
+  readyAt: 0,
+  othersAllSites: false,
 }
 /** after Download, how long the worker keeps looking for the helper (the guide page asks every 2 s while it is open) */
 export const SETUP_WATCH_MS = 30 * 60_000
@@ -73,6 +89,10 @@ export async function loadSettings(): Promise<LocalSettings> {
   try { return parseSettings((await chrome.storage.local.get(LOCAL_SETTINGS_KEY))[LOCAL_SETTINGS_KEY]) } catch { return { ...EMPTY } }
 }
 async function saveSettings(s: LocalSettings) { await chrome.storage.local.set({ [LOCAL_SETTINGS_KEY]: s }).catch(() => {}) }
+/** standalone was never turned on or off in this profile (nothing stored yet) */
+async function neverSet(): Promise<boolean> {
+  try { return (await chrome.storage.local.get(LOCAL_SETTINGS_KEY))[LOCAL_SETTINGS_KEY] === undefined } catch { return false }
+}
 
 // ------------------------------------------------------------------ the port
 
@@ -118,6 +138,7 @@ async function openPort(force: boolean): Promise<void> {
     const why = String(chrome.runtime.lastError?.message ?? '')
     if (port === p) port = null
     st.clients = []
+    st.readyAt = 0
     if (/not found/i.test(why)) { st.state = 'missing'; st.tries++; return }
     if (/forbidden/i.test(why)) { st.state = 'blocked'; return }
     if (st.state === 'mismatch') return
@@ -128,7 +149,7 @@ async function openPort(force: boolean): Promise<void> {
       backoff = Math.min(MAX_BACKOFF_MS, backoff * 2)
     })
   })
-  post({ type: 'local.hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL, version: chrome.runtime.getManifest().version, ...(mark ? { mark } : {}) })
+  post({ type: 'local.hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL, version: chrome.runtime.getManifest().version, ...(mark ? { mark } : {}), ...(s.label ? { label: s.label } : {}) })
 }
 
 function stopPort() {
@@ -147,15 +168,23 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
     switch (f.type) {
       case 'local.ready':
         if (!protocolsMeet(f, { protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL })) return mismatch(f)
+        if (st.state !== 'ready') st.readyAt = Date.now()
         st.state = 'ready'
+        st.found = 'present'
         st.older = undefined
         st.tries = 0
         st.profile = f.profile
+        st.othersAllSites = f.allProfiles === true
         st.helperVersion = f.version
         st.appsSetUp = f.appsSetUp ?? true
         if (f.apps && !st.apps) st.apps = f.apps
         backoff = 1000
-        void loadSettings().then((s) => { if (!s.on) void saveSettings({ ...s, on: true }) })
+        void loadSettings().then((s) => {
+          // skipped in "Connect all" (by this person, in any profile): a profile that turned itself on goes off again
+          if (f.skipped && s.auto) { st.skipped = true; return void turnOffLocal(true) }
+          st.skipped = false
+          if (!s.on) void saveSettings({ ...s, on: true })
+        })
         // the installer could not reach this person's AI apps (a Linux package): set them up now, once, when this
         // profile's person started the setup
         if (!st.appsSetUp && !st.appsBusy) void setupStartedAt().then((at) => { if (at && Date.now() - at < SETUP_WATCH_MS) setupApps(false) })
@@ -179,6 +208,12 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
       case 'local.removed':
         st.removed = f.ok
         void turnOffLocal()
+        return
+      case 'local.allProfiles':
+        st.othersAllSites = f.on
+        return
+      case 'local.profile':
+        st.profile = f.profile
         return
     }
     return
@@ -288,6 +323,8 @@ export interface AskView {
   profile?: string
   /** "Allow all sites in this profile" is offered */
   all?: boolean
+  /** another profile allows all sites in all the person's profiles: "all sites here too" is the first choice */
+  allFirst?: boolean
   /** an offer: the other profile's name and the sites it would add here (banking, payment, crypto and this computer's
    * addresses are never copied: each is asked in this profile) */
   from?: string
@@ -321,7 +358,8 @@ async function askSite(host: string, app: string, ms: number): Promise<Answer> {
   const open = byHost.get(host)
   if (open) return open
   const kind = askKind(host)
-  const p = openAsk({ kind, host, app: app || 'An AI app', profile: st.profile?.name, all: offersAll(kind) }, ms)
+  const s = await loadSettings()
+  const p = openAsk({ kind, host, app: app || 'An AI app', ...(st.profile ? { profile: profileText(st.profile) } : {}), all: offersAll(kind), ...(offersAll(kind) && st.othersAllSites && !s.allSites ? { allFirst: true } : {}) }, ms)
   byHost.set(host, p)
   void p.finally(() => byHost.delete(host))
   return p
@@ -368,11 +406,94 @@ chrome.windows.onRemoved.addListener((windowId) => {
 export function askView(id: string): AskView | null { return asks.get(id)?.view ?? null }
 export function answerAsk(id: string, d: AskDecision) { asks.get(id)?.resolve(d) }
 
+/** A profile as people know it: its name with its Google account ("Work (ann@acme.com)"); a name the browser made up
+ * ("Your Chrome", "Person 1") gives way to the account */
+export const profileText = (p: Pick<LocalProfile, 'name' | 'email'>) => chromeProfileLabel(p.name, 'Chrome', p.email)
+
+// ------------------------------------------------------------------ a profile added later (docs/decisions/20261204-chrome-profile-auto-on.md)
+
+/** how long a quiet look waits for Chrome to say "not found" before the program counts as there */
+const PROBE_MS = 1500
+let probing: Promise<'present' | 'missing' | 'blocked'> | null = null
+/** Is the program on this computer? Chrome starts it, nothing is said to it (no hello: it opens no socket and ends when
+ * the port closes). Turns nothing on. */
+export function probeHelper(): Promise<'present' | 'missing' | 'blocked'> {
+  if (port) return Promise.resolve(st.state === 'blocked' ? 'blocked' : 'present')
+  if (probing) return probing
+  probing = new Promise<'present' | 'missing' | 'blocked'>((resolve) => {
+    let p: chrome.runtime.Port
+    try { p = chrome.runtime.connectNative(CHROME_LOCAL_HOST) } catch { return resolve('missing') }
+    let done = false
+    const finish = (r: 'present' | 'missing' | 'blocked') => { if (done) return; done = true; clearTimeout(timer); try { p.disconnect() } catch { /* gone */ } resolve(r) }
+    const timer = setTimeout(() => finish('present'), PROBE_MS)
+    p.onDisconnect.addListener(() => {
+      const why = String(chrome.runtime.lastError?.message ?? '')
+      finish(/not found/i.test(why) ? 'missing' : /forbidden/i.test(why) ? 'blocked' : 'present')
+    })
+  }).then((r) => { st.found = r; return r }).finally(() => { probing = null })
+  return probing
+}
+
+/** The worker's start, install, the 1-minute alarm and the popup: standalone on here goes on (a "not found" earlier is
+ * looked at again: the program may be installed since); never set here and the program is on this computer: it turns
+ * itself on (no click). Turned off by its person, or skipped: nothing. */
+export async function autoLocal(): Promise<void> {
+  const s = await loadSettings()
+  if (s.on) {
+    if (port || st.state === 'blocked' || st.state === 'mismatch') return
+    // quietly: Check's "found nothing" count is the person's, not the alarm's
+    const tries = st.tries
+    await startLocal(st.state === 'missing')
+    if (st.state === 'missing') st.tries = tries
+    return
+  }
+  if (!(await neverSet())) return
+  if ((await probeHelper()) !== 'present') return
+  // (looked again: the person may have pressed something meanwhile)
+  if (!(await neverSet())) return
+  await saveSettings({ ...s, on: true, auto: true })
+  await startLocal(true)
+}
+
+/** "Turn on in this profile" (the program is on this computer already): on, by this person (a skip is lifted) */
+export async function enableLocal(): Promise<LocalStatus> {
+  const s = await loadSettings()
+  await saveSettings({ ...s, on: true, auto: false })
+  st.skipped = false
+  st.removed = null
+  const out = await checkLocal()
+  if (st.profile) post({ type: 'local.skip', key: st.profile.key, skip: false })
+  return out
+}
+
+/** The person's own name for this profile (empty: the browser's again): kept here, told to the program and the AI */
+export async function renameLocal(label: string): Promise<void> {
+  const clean = label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60)
+  const s = await loadSettings()
+  const { label: _old, ...rest } = s
+  await saveSettings(clean ? { ...rest, label: clean } : rest)
+  post({ type: 'local.label', label: clean })
+}
+
+/** "Allow all sites in all my profiles": all sites here, and the other profiles' ask window offers the same first */
+export async function setAllProfiles(on: boolean): Promise<void> {
+  const s = await loadSettings()
+  const { allProfiles: _a, ...rest } = s
+  await saveSettings(on ? { ...rest, allSites: true, allProfiles: true } : { ...rest, allSites: false })
+  post({ type: 'local.allProfiles', on })
+}
+
 // ------------------------------------------------------------------ the popup and the profiles page
 
 export async function localStatus(): Promise<LocalStatus> {
   const s = await loadSettings()
   return {
+    found: st.found,
+    skipped: st.skipped,
+    readyAt: st.readyAt,
+    label: s.label ?? '',
+    allProfiles: s.allProfiles === true,
+    othersAllSites: st.othersAllSites,
     state: s.on || port ? st.state : st.state === 'missing' || st.state === 'blocked' || st.state === 'mismatch' ? st.state : 'off',
     ...(st.older ? { older: st.older } : {}),
     profile: st.profile,
@@ -437,11 +558,13 @@ export async function checkLocal(waitMs = 4000): Promise<LocalStatus> {
 }
 
 /** "Stop using with Claude Code": off in this profile; its allowed sites are forgotten and its tasks' windows close */
-export async function turnOffLocal(): Promise<void> {
+export async function turnOffLocal(skipped = false): Promise<void> {
   // the setup is over: nothing looks for the helper again by itself (the alarm, an open guide page)
   await chrome.storage.local.remove(SETUP_KEY).catch(() => {})
   const s = await loadSettings()
-  await saveSettings({ ...EMPTY, skip: s.skip })
+  // (stored, so it never turns itself on again; the person's name for the profile stays)
+  await saveSettings({ ...EMPTY, skip: s.skip, ...(s.label ? { label: s.label } : {}) })
+  st.skipped = skipped
   stopPort()
   st.state = 'off'
   st.clients = []
@@ -451,7 +574,12 @@ export async function turnOffLocal(): Promise<void> {
 }
 
 export async function removeLocalSite(host: string) { await saveSettings(removeSite(await loadSettings(), host)) }
-export async function setLocalAllSites(on: boolean) { await saveSettings({ ...(await loadSettings()), allSites: on }) }
+export async function setLocalAllSites(on: boolean) {
+  const { allProfiles, ...rest } = await loadSettings()
+  // off here: "all my profiles" is off too (the other profiles keep what their people chose)
+  await saveSettings(on ? { ...rest, allSites: true, ...(allProfiles ? { allProfiles } : {}) } : { ...rest, allSites: false })
+  if (!on && allProfiles) post({ type: 'local.allProfiles', on: false })
+}
 export function disconnectClient(client: string) { post({ type: 'local.disconnect', client }) }
 
 /** "Use these site settings in my other profiles": an offer each other profile's person answers there */

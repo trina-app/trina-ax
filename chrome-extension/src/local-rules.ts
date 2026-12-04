@@ -18,6 +18,13 @@ export interface LocalSettings {
   skip: string[]
   /** the person let their AI apps on this computer search this profile's browsing history */
   history?: boolean
+  /** standalone turned itself on here (the program was on this computer; docs/decisions/20261204-chrome-profile-auto-on.md):
+   * a profile the person skipped in "Connect all" goes off again */
+  auto?: boolean
+  /** the person's own name for this profile (empty: the browser's) */
+  label?: string
+  /** "Allow all sites in all my profiles" was turned on here */
+  allProfiles?: boolean
 }
 
 export const LOCAL_SETTINGS_KEY = 'standalone'
@@ -28,7 +35,11 @@ const strings = (v: unknown, max = LIST_MAX): string[] => (Array.isArray(v) ? v.
 
 export function parseSettings(v: unknown): LocalSettings {
   const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
-  return { on: o.on === true, sites: strings(o.sites), office: strings(o.office), loopback: strings(o.loopback, 200), allSites: o.allSites === true, skip: strings(o.skip, 200), ...(o.history === true ? { history: true } : {}) }
+  const label = typeof o.label === 'string' ? o.label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) : ''
+  return {
+    on: o.on === true, sites: strings(o.sites), office: strings(o.office), loopback: strings(o.loopback, 200), allSites: o.allSites === true, skip: strings(o.skip, 200),
+    ...(o.history === true ? { history: true } : {}), ...(o.auto === true ? { auto: true } : {}), ...(label ? { label } : {}), ...(o.allProfiles === true ? { allProfiles: true } : {}),
+  }
 }
 
 /** What one person allowed for a while (Allow once): per run, ten minutes */
