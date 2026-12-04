@@ -336,6 +336,41 @@ describe('Home\'s suggestions', () => {
   })
 })
 
+describe('Home\'s suggestions after a failed answer', () => {
+  beforeEach(() => useSession.setState({ status: { kind: 'signed-in', me: me({ features: FEATURES_OFF }) } } as never))
+
+  test('the chip pressed twice after its answer failed: tried again in that chat both times, never a second chat', async () => {
+    await useDemo.getState().load()
+    const { useChats } = await import('../../src/store/chats')
+    const before = useChats.getState()
+    const prompt = en('demo.free.chip.posts')
+    const chatId = '01900000-0000-7000-8000-0000000000c1'
+    const sends: string[] = [], retries: string[] = []
+    let refuse = false
+    useChats.setState({
+      chats: [{ id: chatId, title: prompt, projectId: null, lastOutcome: 'error', deletedAt: null } as never],
+      loadThread: (async (id: string) => {
+        useChats.setState({ threads: { ...useChats.getState().threads, [id]: { messages: [{ id: 'q1', role: 'user', status: 'done' }, { id: 'a1', role: 'assistant', status: 'error' }], nextCursor: null, stale: false } as never } })
+      }) as never,
+      regenerate: (async (id: string, answer: string) => { retries.push(`${id}:${answer}`); if (refuse) throw new Error('refused') }) as never,
+      send: (async (o: { content: string }) => { sends.push(o.content); return { chatId: 'new', sent: Promise.resolve() } }) as never,
+    })
+    const m = await mount(<MemoryRouter><FreeRoamChips info={INFO} /></MemoryRouter>)
+    try {
+      const chip = () => [...m.get('free-roam-chips').querySelectorAll('button')].find((b) => b.textContent === prompt)!
+      await act(async () => { await m.click(chip() as never); await new Promise((r) => setTimeout(r, 10)) })
+      // a retry that is refused (the AI still resting) still opens that chat, never a new one
+      refuse = true
+      await act(async () => { await m.click(chip() as never); await new Promise((r) => setTimeout(r, 10)) })
+      expect(retries).toEqual([`${chatId}:a1`, `${chatId}:a1`])
+      expect(sends).toEqual([])
+    } finally {
+      await m.unmount()
+      useChats.setState({ chats: before.chats, threads: before.threads, loadThread: before.loadThread, regenerate: before.regenerate, send: before.send })
+    }
+  })
+})
+
 describe('a new visitor (?fresh=1)', () => {
   test('the gate\'s new start: drafts, queued sends and the tab\'s keys go; the parameter leaves the address', () => {
     localStorage.setItem('mycel.draft:mina:new', 'the last visitor\'s words')
@@ -541,7 +576,7 @@ describe('words and hidden surfaces', () => {
     const time = formatRestTime(until, 'en', now)
     expect(time).toMatch(/^2:30\sPM$/)
     expect(demoAnswerText(rest, en, 'en', now)).toBe(`The AI is resting. Try again around ${time}. You can still look around the team meanwhile.`)
-    expect(translate('ko', 'demo.free.restUntil', { time: '오후 2:30' })).toBe('AI가 잠시 쉬는 중이에요. 오후 2:30쯤 다시 해 보세요. 그동안 팀은 그대로 둘러볼 수 있어요.')
+    expect(translate('ko', 'demo.free.restUntil', { time: '오후 2:30' })).toBe('AI가 쉬는 중이에요. 오후 2:30쯤 다시 해 보세요. 그동안 팀은 그대로 둘러볼 수 있어요.')
     // another day says the day; a time gone by reads as the plain rest; no time (the pause) too
     expect(formatRestTime(new Date(2026, 11, 5, 9, 0).toISOString(), 'en', now)).toMatch(/Dec 5/)
     expect(demoAnswerText(rest, en, 'en', new Date(2026, 11, 4, 15, 0))).toBe('The live demo is resting, try again later.')

@@ -185,7 +185,11 @@ export function createUpstream(d: UpstreamDeps) {
       restUntil = Math.max(restUntil, until, windowReset)
     } else if (status >= 200 && status < 300) restUntil = 0
   }
-  /** resting: the account's limit (a cooldown), or the daily cap; the time the AI is expected back, else 0 */
+  /** resting: the account's limit (a cooldown), or the daily cap; the time the AI is expected back, else 0.
+   * Known gap: the cooldown is capped at an hour (MAX_COOLDOWN_S), while a rejected window may reset hours later
+   * (restUntil). Once the hour is over this says 0 until the next model call: that call goes upstream as a probe, is
+   * rejected again and starts a new cooldown (with the same restUntil). In between, the landing shows no rest note and
+   * the first visitor's call is the probe (it still ends in the rest stop with the window's time, never "busy"). */
   const restingUntil = (now = Date.now()): number => {
     if (now < cooldownUntil) return Math.max(cooldownUntil, restUntil)
     return 0

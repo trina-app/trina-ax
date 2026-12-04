@@ -398,6 +398,10 @@ describe('pages', () => {
     expect(restDuration(40 * 60_000, 'ko')).toBe('40분')
     expect(restDuration(90 * 60_000, 'en')).toBe('90 minutes')
     expect(restDuration(2.2 * 3600_000, 'ko')).toBe('3시간')
+    expect(restDuration(48 * 3600_000, 'en')).toBe('48 hours')
+    expect(restDuration(49 * 3600_000, 'en')).toBe('3 days')
+    expect(restDuration(4.5 * 86400_000, 'ko')).toBe('5일')
+    for (const l of LOCALES) expect(WORDS[l].restDays, l).toContain('{n}')
     expect(renderPage('landing', 'en', { siteKey: 'k', links })).not.toContain('class="rest"')
     for (const l of LOCALES) {
       expect(WORDS[l].restP, l).toContain('{t}')
@@ -407,7 +411,7 @@ describe('pages', () => {
       expect(html, l).not.toMatch(/Claude|Anthropic|subscription|구독/)
       for (const k of ['busy', 'ended', 'limit', 'check', 'error'] as const) expect(renderPage(k, l, { siteKey: 'k', links, restMs: 40 * 60_000 }), `${l} ${k}`).not.toContain('class="rest"')
     }
-    expect(WORDS.ko.restP.replace('{t}', '40분')).toBe('AI가 잠시 쉬는 중이에요. 약 40분 뒤에 다시 답해요. 그동안에도 시작해서 팀을 둘러볼 수 있어요.')
+    expect(WORDS.ko.restP.replace('{t}', '40분')).toBe('AI가 쉬는 중이에요. 약 40분 뒤에 다시 답해요. 그동안에도 시작해서 팀을 둘러볼 수 있어요.')
   })
   test('the switch page: both languages by their own names, a restart form and a way back, no Turnstile', () => {
     const links = { scriptedDemo: 'https://ax.trina.app/demo', pricing: 'https://ax.trina.app/pricing' }

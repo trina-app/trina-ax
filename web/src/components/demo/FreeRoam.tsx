@@ -156,18 +156,17 @@ function useAskAsNewChat() {
     if (sending || !me) return
     setSending(text)
     try {
-      // the same suggestion again after its answer failed: try again in that chat, never a second one beside it
+      // the same suggestion again after its answer failed: try again in that chat, never a second one beside it. If it
+      // cannot be read or tried again (a rest stop refuses the retry too), the chat opens as it is, with its own line
       const again = failedChatFor(useChats.getState().chats, text)
       if (again) {
         try {
           await useChats.getState().loadThread(again)
           const failed = failedAnswerOf(useChats.getState().threads[again]?.messages ?? [])
-          if (failed) {
-            await useChats.getState().regenerate(again, failed)
-            navigate(`/c/${again}`)
-            return
-          }
-        } catch { /* that chat could not be read or retried: a new chat, as before */ }
+          if (failed) await useChats.getState().regenerate(again, failed)
+        } catch { /* the chat says why: its failed answer's line */ }
+        navigate(`/c/${again}`)
+        return
       }
       const r = await send({ chatId: null, content: text, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
       navigate(`/c/${r.chatId}`)

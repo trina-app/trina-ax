@@ -13,7 +13,7 @@ interface Words {
   endedH: string; endedP: string; again: string
   limitH: string; limitP: string; limitLaterP: string; checkH: string; checkP: string; checking: string; language: string; errorH: string; errorP: string
   /** the AI account resting at its limit (the landing's note): `{t}` is restMinutes or restHours */
-  restP: string; restMinutes: string; restHours: string
+  restP: string; restMinutes: string; restHours: string; restDays: string
   /** a returning visitor whose live copy is in another language than ?lang= asks: `{lang}` the copy's, `{other}` the asked */
   switchH: string; switchP: string; switchRestart: string; switchKeep: string
 }
@@ -59,8 +59,9 @@ export const WORDS: Record<Locale, Words> = {
     restP: "The AI is resting and answers again in about {t}. You can still start and look around the team.",
     restMinutes: "{n} minutes",
     restHours: "{n} hours",
+    restDays: "{n} days",
     switchH: "Your demo is open in {lang}",
-    switchP: "The demo team is written in one language. Starting again ends your current copy and its chats.",
+    switchP: "The demo team is written in one language. Starting again ends your current demo and its chats.",
     switchRestart: "Start again in {other}",
     switchKeep: "Keep going in {lang}",
   },
@@ -90,11 +91,12 @@ export const WORDS: Record<Locale, Words> = {
     language: '언어',
     errorH: '데모를 시작하지 못했어요',
     errorP: '잠시 뒤 다시 해 주세요.',
-    restP: "AI가 잠시 쉬는 중이에요. 약 {t} 뒤에 다시 답해요. 그동안에도 시작해서 팀을 둘러볼 수 있어요.",
+    restP: "AI가 쉬는 중이에요. 약 {t} 뒤에 다시 답해요. 그동안에도 시작해서 팀을 둘러볼 수 있어요.",
     restMinutes: "{n}분",
     restHours: "{n}시간",
+    restDays: "{n}일",
     switchH: "{lang} 데모가 이미 열려 있어요",
-    switchP: "데모 팀의 내용은 한 언어로만 되어 있어요. 새로 시작하면 지금 쓰던 사본과 대화는 사라져요.",
+    switchP: "데모 팀의 내용은 한 언어로만 되어 있어요. 새로 시작하면 지금 쓰던 데모와 대화가 사라져요.",
     switchRestart: "{other} 데모로 새로 시작하기",
     switchKeep: "{lang} 데모 계속 쓰기",
   },
@@ -127,8 +129,9 @@ export const WORDS: Record<Locale, Words> = {
     restP: "AIは休憩中です。あと{t}ほどで、また答えられるようになります。その間も、始めてチームを見て回れます。",
     restMinutes: "{n}分",
     restHours: "{n}時間",
+    restDays: "{n}日",
     switchH: "{lang}のデモがすでに開いています",
-    switchP: "デモのチームは1つの言語だけで書かれています。新しく始めると、今のコピーと会話は消えます。",
+    switchP: "デモのチームは1つの言語だけで書かれています。新しく始めると、今のデモと会話は消えます。",
     switchRestart: "{other}のデモで始め直す",
     switchKeep: "{lang}のデモを続ける",
   },
@@ -161,8 +164,9 @@ export const WORDS: Record<Locale, Words> = {
     restP: "AI 正在休息，大约 {t}后恢复回答。现在也可以开始，先看看团队。",
     restMinutes: "{n} 分钟",
     restHours: "{n} 小时",
+    restDays: "{n} 天",
     switchH: "你已经打开了{lang}演示",
-    switchP: "演示团队的内容只有一种语言。重新开始后，当前副本和其中的对话都会消失。",
+    switchP: "演示团队的内容只有一种语言。重新开始后，当前的演示和其中的对话都会消失。",
     switchRestart: "用{other}重新开始",
     switchKeep: "继续使用{lang}演示",
   },
@@ -195,8 +199,9 @@ export const WORDS: Record<Locale, Words> = {
     restP: "La IA está descansando y volverá a responder en unos {t}. Puede empezar igualmente y explorar el equipo.",
     restMinutes: "{n} minutos",
     restHours: "{n} horas",
+    restDays: "{n} días",
     switchH: "Ya tiene abierta la demostración en {lang}",
-    switchP: "El equipo de la demostración está escrito en un solo idioma. Si empieza de nuevo, su copia actual y sus chats se borran.",
+    switchP: "El equipo de la demostración está escrito en un solo idioma. Si empieza de nuevo, su demostración actual y sus chats se borran.",
     switchRestart: "Empezar de nuevo en {other}",
     switchKeep: "Seguir en {lang}",
   },
@@ -229,8 +234,9 @@ export const WORDS: Record<Locale, Words> = {
     restP: "AI sedang istirahat dan akan menjawab lagi dalam sekitar {t}. Anda tetap bisa mulai dan melihat-lihat tim.",
     restMinutes: "{n} menit",
     restHours: "{n} jam",
+    restDays: "{n} hari",
     switchH: "Demo dalam {lang} sudah terbuka",
-    switchP: "Tim demo hanya ditulis dalam satu bahasa. Jika mulai lagi, salinan dan obrolan Anda sekarang akan hilang.",
+    switchP: "Tim demo hanya ditulis dalam satu bahasa. Jika mulai lagi, demo dan obrolan Anda sekarang akan hilang.",
     switchRestart: "Mulai lagi dalam {other}",
     switchKeep: "Lanjutkan dalam {lang}",
   },
@@ -274,12 +280,14 @@ const wordmark = (label: string) => `<div class="brand" role="img" aria-label="$
 /** Each language in its own name, for the landing's picker. No flags: a flag is a country, not a language. */
 export const LANGUAGE_NAMES: Record<Locale, string> = { en: 'English', ko: '한국어', ja: '日本語', zh: '中文', es: 'Español', id: 'Bahasa Indonesia' }
 
-/** "about 40 minutes" / "about 3 hours" in the page's language: minutes up to 90 (at least 2: a few seconds reads as a
- * couple of minutes), then whole hours rounded up */
+/** "about 40 minutes" / "about 3 hours" / "about 4 days" in the page's language: minutes up to 90 (at least 2: a few
+ * seconds reads as a couple of minutes), then whole hours rounded up to 48, then whole days rounded up (a 7-day window) */
 export function restDuration(ms: number, locale: Locale): string {
   const w = WORDS[locale]
   const min = Math.max(2, Math.ceil(ms / 60_000))
-  return min <= 90 ? w.restMinutes.replace('{n}', String(min)) : w.restHours.replace('{n}', String(Math.ceil(min / 60)))
+  if (min <= 90) return w.restMinutes.replace('{n}', String(min))
+  const hours = Math.ceil(min / 60)
+  return hours <= 48 ? w.restHours.replace('{n}', String(hours)) : w.restDays.replace('{n}', String(Math.ceil(hours / 24)))
 }
 
 /** the restart form's path: ends the visitor's live copy, then the landing in the chosen language (public.ts restart) */
