@@ -1,8 +1,8 @@
 # Chrome Web Store listing (English)
 
 Paste into the developer console › Store listing. Trina edition; another edition replaces the name. Written for
-extension 0.10.x (use it without a team, with Claude Code, Codex or Claude). Submit together with the `chrome-v0.10.x`
-release, never before its setup files exist (the command in step 2 must work).
+extension 0.12.x (use it without a team, with Claude Code, Codex or Claude). Submit together with the `chrome-v0.12.x`
+release, never before its installer files exist (step 2 must work).
 
 - **Name:** Trina AX in Chrome
 - **Short description (≤ 132 characters, the manifest's description, `extDescription` in the code) from 0.10.1:**
@@ -26,8 +26,11 @@ How to start with Claude Code, Codex or Claude (Mac, Windows, Linux)
    Trina AX to Claude Code, Codex and the Claude app, whichever you have; the page that opens tells you when it is done.
 3. Quit your AI app completely and open it again.
 4. Ask your AI: "Open example.com in my Chrome and summarise it."
-5. Using several Chrome profiles (work, personal)? Press "Connect all profiles". Every profile that has the extension
-   is connected at once, and the profiles that do not have it yet are opened on this page, one click each.
+5. Using several Chrome profiles (work, personal)? The profiles that already have the extension connect on their own
+   within a minute, and a profile you add the extension to later does the same, with nothing more to download.
+   "Connect all profiles" opens the store page in the ones that do not have it yet.
+
+For developers, the same from a terminal (Mac, Linux): curl -fsSL https://trina.app/chrome/0.12.5/install.sh | sh
 
 The first time the AI wants a site, a small window asks you: Allow once, Always allow or Don't allow. Each task works in
 its own window in the background, in a tab group named after the task. Your other windows and tabs are not touched.
@@ -54,5 +57,4 @@ Safety built in
 • With Claude Code, Codex or Claude, the page text and screenshots the AI asked for go only to that app on your
   computer, and from there to the AI provider you chose. They do not go to Trina.
 
-Free to install. Claude Code, Codex and Claude need their own accounts. Setup command: Mac for now; on Windows and Linux
-use it with a Trina AX team.
+Free to install. Claude Code, Codex and Claude need their own accounts.
