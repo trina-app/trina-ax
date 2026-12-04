@@ -87,9 +87,9 @@ export function cutLabel(v: string, max = 60): string {
 }
 
 /** A name the browser made up for a profile nobody named ("Your Chrome", "Your Chromium", "Person 2", Korean
- * "사용자 이름 1"), when Local State does not say so
+ * "사용자 이름 1", written as \u escapes: no Hangul in shared code), when Local State does not say so
  * itself (`is_using_default_name`, read by the desktop app) */
-export const isMadeUpProfileName = (n: string): boolean => /^(your chrom(e|ium)|person \d+|profile \d+|default|사용자(?: 이름)? ?\d+)$/i.test(n.trim())
+export const isMadeUpProfileName = (n: string): boolean => /^(your chrom(e|ium)|person \d+|profile \d+|default|\uC0AC\uC6A9\uC790(?: \uC774\uB984)? ?\d+)$/i.test(n.trim())
 
 /** The name a profile gets, the same on every way of linking (the extension's own Connect, the desktop app's Connect, an
  * MCP app's connect_browser_profile, list_browser_profiles; docs/decisions/20261129-browser-settings.md): the
