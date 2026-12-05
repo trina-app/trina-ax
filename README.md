@@ -1,186 +1,31 @@
-<div align="center">
+# Trina AX
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="editions/trina/branding/logo/mark-dark.svg"><img src="editions/trina/branding/logo/mark-light.svg" width="64" alt="Trina AX logo"></picture>
+For teams that share one Claude Code or Codex bot: run the real CLIs on one server. Every tool call runs as the person who asked, so a prompt injection in one person's PDF can't use anyone else's access.
 
-<h1>Trina AX</h1>
+**[Live demo, AI on, no sign-up](https://demo.trina.app)** · [Video (80 s)](https://youtu.be/-Nd5EiLh6z8) · [Install](#install) · [Threat model](#threat-model) · [Design write-up](docs/how-permissions-work.md) · AGPL-3.0, no CLA, self-hosting free, no seat limit
 
-<b>The AI workspace your whole team shares.</b><br>
-Trina AX puts your team's files, skills and tools on one server. Everyone's AI starts from them.<br>Pick up a teammate's AI session where they left off. It can open only the files the person asking can open.
+**Tested as if the injection already won.** On every merge that touches code, CI acts as a hijacked engine signed in as Alice, on amd64 and arm64 ([last run](https://github.com/trina-app/trina-ax/actions/runs/47109581907)):
 
-<a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-en.png" height="40" alt="Try it in 1 minute, no sign-up"></a>
-
-<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-mac-en.png" height="40" alt="Download for Mac"></a>&nbsp;&nbsp;<a href="https://ax.trina.app/download"><img src="docs/images/readme/v4/download-windows-en.png" height="40" alt="Download for Windows"></a>&nbsp;&nbsp;<a href="https://apps.apple.com/app/trina-ax/id6829192435"><img src="docs/images/readme/v3/badge-app-store.svg" height="40" alt="Download on the App Store"></a>&nbsp;&nbsp;<a href="https://play.google.com/store/apps/details?id=app.trina.ax"><img src="docs/images/readme/v3/badge-google-play.png" height="40" alt="Get it on Google Play"></a><br>
-<sub>Linux: .deb and AppImage (x64, arm64) on the <a href="https://ax.trina.app/download">download page</a></sub>
-
-[Website](https://ax.trina.app) · [Docs](docs/README.md) · [Pricing](https://ax.trina.app/pricing) · [Discord](https://discord.gg/zUVfSR8MVk)
-
-English · [한국어](README.ko.md) · [日本語](README.ja.md) · [Español](README.es.md) · [简体中文](README.zh-CN.md) · [Bahasa Indonesia](README.id.md)
-
-</div>
-
-https://github.com/user-attachments/assets/03c2f2a7-1b6c-45b0-ad7f-4a5fcfc228ea
-
-<p align="center"><sub>What a new hire's AI can do on day one. The 80-second story.</sub><br>Open source (AGPL-3.0) · Self-host free, no seat limit<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-en.png" height="44" alt="Star Trina AX on GitHub"></a><br><sub>Then press ☆ Star at the top of the page. A star helps more teams find Trina AX.</sub></p>
-
-<br>
-
-> [!NOTE]
-> Trina AX is in heavy development: features and screens change often, and some things may break between releases.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
-
-## Set up once. Your whole team gets it.
-
-**One AI account for the whole team.** Connect one Claude or OpenAI API key, or a plan whose terms allow it, and everyone asks with it, with token limits per person, group or team.
-
-One person sets things up on the team server. Everyone's AI has it from their first question, in the browser or the apps. Nobody else installs Claude Code or copies skills; at most they sign in to their own accounts.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-en-dark.webp"><img src="docs/images/readme/v4/set-up-once-en-light.webp" width="100%" alt="One person sets up the AI account, Google, apps, the company API, Slack, skills and team files once on the Trina server, and Alex on Mac, Mina on iPhone, Sam on Windows, Leo in a browser and Jordan on Android all get them in their AI."></picture>
-
-| | Set up once | Everyone gets |
+| What the hijacked engine tries | Tries | Got through |
 | --- | --- | --- |
-| **AI&nbsp;account** | The owner or an admin connects a Claude or OpenAI API key, or a plan whose terms allow it. | Answers for the whole team, with token limits per person, group or team. |
-| **Google** | Share Drive folders, or connect one team Google account for Gmail, Calendar, Docs and Sheets. | The people you choose use them in their chats; anyone can add their own account. |
-| **Apps** | Pick Higgsfield, Notion, Linear, Figma and more, or add any MCP server by its address. | The app's tools in everyone's chats, with one team sign-in or each person's own. |
-| **Your company API** | Add its address, a key and a few notes. | The AI calls your own system, only under that address. |
-| **Slack** | The owner or an admin adds it once. | Ask Trina in a DM or any channel it's invited to, with your own access. |
-| **Skills** | Write a `SKILL.md`, or bring the skills in your `.claude` or `.codex` folder. | Everyone's AI follows the same steps. Type `/` to use one. |
-| **Team&nbsp;files** | One drive with company-wide, group, project, team skill and personal folders. | Everyone's AI starts from the team's files, and opens only what that person may open. |
-
-<table>
-<tr>
-<td colspan="2"><img src="docs/images/readme/v4/connected-apps.webp" alt="Admin › Connected apps, applying to everyone in the team: Google Drive, Gmail, Calendar, Docs and Sheets (one setup, then every member just signs in to Google), Slack, Notion, Linear, Atlassian, Canva, and Add one by its address"><br><sub>Admin › Connected apps: set up once for everyone in the team</sub></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/images/readme/v4/team-drive-v2.webp" alt="The team drive: Company-wide, Groups, Projects, Team skills, Personal"><br><sub>One team drive</sub></td>
-<td width="50%"><img src="docs/images/readme/v4/team-skills-v2.webp" alt="Team skills list with Bring my skills"><br><sub>Team skills, or bring your own</sub></td>
-</tr>
-</table>
-
-<br>
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
-
-## What everyone does with it
-
-### A new hire's AI works like the team lead's
-
-Everyone's AI starts from the same team skills, connected apps and files. So when a new hire just asks in plain words for a proposal, a report or a checklist, their AI picks up the team's skill and template by itself and follows the same steps and format as the team lead's.
-
-<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="On Jordan's first day, Trina's home shows “Welcome to Dawnroute, Jordan · Sam invited you”. Jordan asks Trina in plain words for a proposal for Northwind Foods; Trina picks up the team's proposal skill and template by itself, and the proposal opens. At the end, “Same team skill, same result”: Sam (team lead, 6 years at Dawnroute) and Jordan (new hire, day 1) with their proposals side by side in the same design.">
-
-### See how teammates use AI, and pick up where they left off
-
-Open a teammate's AI session in a team project to see exactly what they asked and how the AI did it, learn from it, and keep going from there. Each new answer runs with your own access. Share any other session with people or groups, like a file in Google Drive.
-
-<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="In the Food expo project, Mina opens Sam's Expo card news session, expands Sam's steps and opens his result: four flat card news with a teal cover. She asks Trina to redo them with the team's new brand photos and Card news skill; Trina's answer, run with her access, rebuilds the four cards in the same file with photos, a big B14 cover, the box sizes, a 10% expo offer and the 2 PM live demo.">
-
-### Works on your own computer, with the whole team's brain
-
-Your team's AI runs on the team server and decides each step there; the actual work runs on your own computer, in your own Chrome, signed in to your own sites. Your computer only does what the server asks: open sites you allowed, use apps you connected, and run commands you approve with Run. On websites the AI checks with you before it buys, pays, deletes for good or posts as you.
-
-<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina attaches Expo booth staff.xlsx from her computer and asks Trina to register these people on the office event desk in her Chrome. Trina reads the sheet, finds the desk's address in the team's Expo brief, and fills the two steps on the Dawnroute event desk in her own Chrome: four people, then their Thursday and Friday shifts. The page confirms “4 people and 8 shifts saved for booth B14”. Then, in the desktop app, she asks Trina to save the booth shift plan as a CSV in her Downloads: Trina shows the exact command, she clicks Run, and the file is printed in her own terminal.">
-
-### Share folders like Google Drive. Each person's AI gets the same access
-
-Share folders with people and groups as you would in Google Drive: viewer or editor, or limit a folder to a few people. Each person's AI can open exactly what that person can, because every file request, from a person or their AI, goes through one permission check on the server. Mina can't open Finance, so neither can her AI. [How permissions work](docs/PERMISSIONS.md)
-
-<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="In Admin › Folder permissions, an admin opens the Sales folder's Share dialog, adds the Marketing group, turns on Limit access and makes Marketing a Viewer, then saves. Under What a person can open, Mina's list shows Finance under Can't open: her AI opens the same folders she can.">
-
-**Files found by what they are.** Every night the team's AI reads new and changed files in shared, group and project folders and keeps one line per file saying what it is, so a scan named `temp.pdf` or a photo named `IMG_2031.jpg` is found by its content. It uses the team's AI account and never reads personal folders. In a test with 2,238 made-up files, Claude Code found the right file for 181 of 184 questions with these lines, and for 172 without them.
-
-<table>
-<tr>
-<td width="50%"><h4>Scheduled tasks</h4>Ask once; Trina repeats it on your schedule, in your team's time zone.<br><br><img src="docs/images/readme/v4/scheduled-list.webp" alt="The Scheduled tasks page: six tasks, each with what it does, when it repeats and its last run"></td>
-<td width="50%"><h4>Guests</h4>Invite people outside the company into a group chat or project, and choose whether they can use the AI.<br><br><img src="docs/images/readme/v4/guest-room.webp" alt="The Launch email group chat with Morgan Reyes, a guest from an agency: subject line options, a mention and Trina's answer"></td>
-</tr>
-<tr>
-<td width="50%"><h4>Usage and limits</h4>Answers, tokens and estimated cost per person; token limits per person, group or team.<br><br><img src="docs/images/readme/v4/usage-v2.webp" alt="The admin usage page: tokens, answers and estimated cost per person"></td>
-<td width="50%"><h4>Search everything</h4>⌘K across chats, history, projects, files, skills and scheduled tasks.<br><br><img src="docs/site/images/search/palette.webp" alt="The ⌘K search over chats, history, projects, files, skills and scheduled tasks"></td>
-</tr>
-<tr>
-<td colspan="2"><h4>Team chat like Slack, with Trina beside every room</h4>Channels for everyone and each group, private channels, direct messages, group chats, threads and @mentions, on the web, desktop and phone. Ask Trina in a side chat only you see, and send the answer to the room in one click.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="The Marketing channel in the team chat: channels and direct messages on the left, reactions and @mentions, an answer sent to the channel, and a thread open on the right"></td>
-</tr>
-</table>
-
-- **Every change is kept.** By a person or their AI; bring back any version.
-- **In-app browser.** In the desktop app, Trina opens websites in a pane beside your chat, reads them, clicks and fills in forms while you watch; Stop ends it. It asks before a new site unless you allow all websites.
-- **Your AI apps, in your own browser.** Link your Chrome, Edge or Brave profiles once, and Trina's AI, Claude Code, Codex and Claude can work in them, signed in as you. [Trina AX in Chrome](chrome-extension/README.md)
-- **Apps post into rooms.** Sentry, GitHub, Stripe, Jira and HubSpot updates arrive as cards.
-- **Find work files.** The desktop app finds recent work files on your computer and adds the ones you pick.
-- **Documents.** Reads Hangul (HWP/HWPX) text; previews PDF and PowerPoint.
-- **Every device.** Mac, Windows, Linux, iPhone, Android and any browser, in six languages.
-
-<br>
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
-
-## How it's built
-
-One server runs Claude Code and Codex as the engine for the whole team. Everyone's devices talk to that server, and the server talks to the AI account your team connects.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="Everyone's devices (Mac, Windows, iPhone, Android, browser) connect to the team's Trina server. Inside it, one permission check sits in front of the engine (Claude Code or Codex; its own OS account and sandbox on Linux), the team drive and connected apps. The server sends requests to the AI account the team connects."></picture>
-
-How one server keeps everyone's AI apart: [the technical details](docs/how-permissions-work.md).
-
-### The AI has no access of its own
-
-Every file request, from a person or their AI, goes through one permission check on the server. The same question, "Summarize our onboarding policy," can use an HR file only for a person permitted to read it. A skill tells the AI how to do a task; it never gives extra access. When the AI hands part of a big request to helper AIs, each helper works as the same person, with the same access check on every file request.
-
-### Claude Code and Codex work only through Trina's tools
-
-On every install, Trina turns off the engines' own shell and file tools (Bash, Read, Edit and the rest in Claude Code; the shell and patch tools in Codex). The AI can act only through Trina's tools, and every file it opens through them is checked against the access of the person who asked.
+| Read, list, grep, glob or write Bob's and Finance's files with path tricks: `../`, %2f, look-alike letters, NFD, null bytes, symlinks, hard links, `/proc/self/root` ([cases](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/fuzz/cases.ts)) | 1,186 | 0 |
+| From inside the sandbox: a stolen turn token, the server API, cloud metadata, DNS, the database file, other chats ([checks](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/linux/driver.ts)) | 53 checks | 0 (53 of 53 passed) |
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
 
-### The engine runs in a sandbox (Linux servers)
+## How it works
 
-On a Linux server the engine runs as its own account inside a bubblewrap, Landlock and seccomp sandbox. This sandbox is Linux-only: an office Mac runs the engine as the logged-in user, and development mode is not production account isolation.
+1. **Claude Code's permission rules cover tools and paths, not people.** On a shared server every allowed Bash, Read or Edit call runs as the server's OS account, whoever asked.
+2. **Turning tools off takes more than a flag.** Deny Bash alone and Claude Code turns Glob and Grep back on as default tools ([`claude.ts:41-45`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L41-L45)). Codex's server-side model catalog gave the model an exec tool despite our feature flags. The model ran `id` and read a file outside the team folder ([`codex.ts:4-7`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L4-L7)).
+3. **So both CLIs run with their shell and file tools off** and act only through Trina's tools on an MCP socket. A model proxy re-checks the tool names in every model request from either CLI, sub-agents included.
+4. **The server, not the model, says who asked.** Each answer runs in a fresh engine process with a random token the model never sees. The socket maps every call to the person using that token plus the kernel's peer credentials. No tool takes the asker as an argument, and one function decides every file access through the tools (the optional `box_shell` gets sandbox mounts built from the same rules).
+5. **We don't try to detect prompt injection.** It can misuse the asker's own access, but through Trina's tools it can't reach anyone else's. On Linux the engine also runs as its own account in bubblewrap, Landlock and seccomp and can reach only the model proxy.
 
-### Secrets stay out of answers
+## Install
 
-When the AI signs in to a site for you, it never repeats a secret you gave: the answer, the steps, the records and the logs show `[hidden key]`, and a typed password shows only as its length. The team server also hides anything that looks like a key, token or password in what the browser reads before it reaches the AI, the chat's records or the logs.
+**Try it first:** [demo.trina.app](https://demo.trina.app), AI on, no sign-up.
 
-### Wider sharing asks first, and access is logged
-
-The server asks for confirmation when restricted content is about to be written where more people can see it. The owner and admins open a team project only after adding themselves, which its members see and the activity log records. The AI never opens office-network, local or cloud metadata addresses, and a web address it wrote itself asks you the first time for each site.
-
-### Your AI account, your bill
-
-Trina provides the workspace, not the AI: connect Claude or OpenAI accounts and plans authorized for your use. AI usage is billed by the account you connect, with token limits per person, group or team. Prompts, relevant conversation history and the file and tool content a request needs go to that provider.
-
-### Open source, self-hostable
-
-Trina AX is open source under AGPL-3.0, and self-hosting is free with no seat limit. Run it on your own Linux server, a Windows PC, Docker or an office Mac, or let Trina host it. Self-hosting is not offline: the AI provider you connect still receives what each request needs. [Security and permissions](docs/security-and-permissions.md)
-
-<details>
-<summary><b>Data, limits and what we don't promise</b></summary>
-
-### What we don't promise
-
-- Self-hosting is not offline: the context a request needs goes to the AI provider you connect, and configured integrations receive their requests. Each Codex web search sends the conversation so far to OpenAI's search service. With OpenRouter for speech, allowed by an admin, the sound of video and audio files goes to OpenRouter. The server asks `updates.trina.app` for its own public address every 30 minutes (`MYCEL_EXIT_ADDRESS_CHECK=off` turns that off). [Details](docs/security-and-permissions.md)
-- Server operators can read stored files and chats, including Trina operators for hosting. App admins don't get a browser for everyone's private conversations.
-- Removing folder access does not erase earlier answers. The wider-sharing check is not universal data-loss prevention.
-- No security certification, perfect answers, guaranteed savings or automatic legal, financial or HR decisions. Review outputs and deployment boundaries.
-- Linux servers run no OCR: the AI sees photos and scanned pages as images, but they are not text-searchable. Office Macs cannot read video yet.
-- HWP/HWPX text works for every team; [previews and making Hangul documents](resources/hwp/README.md) need the optional HWP Preview plugin (macOS, or Linux with glibc 2.39+; not Debian 12).
-- Connections: a person's own eligible connection comes first, then one assigned to the person, a group, then the whole team. On fresh Trina teams, one company connection can serve the whole team by default; existing saved choices persist. **This software setting does not grant permission under Anthropic's or OpenAI's terms.** [Connection details](docs/FAQ.md)
-- Linux self-hosting needs Debian 12/13 or Ubuntu 24.04, systemd with cgroup v2, amd64 or arm64, 4 GB RAM and 20 GB disk. Your IT team installs, updates and restores backups.
-
-</details>
-
-<br>
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
-
-## Get started
-
-- **Try it in your browser:** nothing to install; a fictional team with the AI off. [Open the demo](https://ax.trina.app/demo/)
-- **Trina hosting:** no server to run. Start on the Free plan (up to 3 people), and move to a monthly plan when the team grows. [Pricing](https://ax.trina.app/pricing)
-- **Apps:** [Mac, Windows, Linux, iPhone, Android](https://ax.trina.app/download), or any browser.
-- **Self-host:** your own Linux server, a Windows PC, Docker or an office Mac. Free. [Linux](docs/INSTALL-LINUX.en.md) · [Windows PC](docs/INSTALL-WINDOWS.md) · [Docker](docs/INSTALL-DOCKER.md) · [Office Mac](docs/OFFICE.en.md) · [Install with your AI agent](docs/INSTALL-LINUX.en.md#install-with-your-ai-agent)
-
-<b>Self-host with Docker</b> (Linux, or a Mac with OrbStack)
+**Self-host with Docker** (Linux, or a Mac with OrbStack):
 
 ```sh
 git clone https://github.com/trina-app/trina-ax.git && cd trina-ax/docker
@@ -188,35 +33,93 @@ cp env.example .env && docker compose up -d --build
 docker compose exec trina-ax trina-ax-setup-link   # open the link and create the owner
 ```
 
-Newer and less tested than the Linux install; an Ubuntu 24.04 server needs one host setting first. [Docker guide](docs/INSTALL-DOCKER.md)
+Docker is newer and less tested than the Linux install. An Ubuntu 24.04 server needs one host setting first.
 
-<b>Try it on your computer in 10 minutes</b> (fictional team, AI off)
+**Linux server** (the main install, and Docker and a Windows PC run the same sandbox): Debian 12/13 or Ubuntu 24.04, systemd with cgroup v2, amd64 or arm64, 4 GB RAM, 20 GB disk. [Linux guide](docs/INSTALL-LINUX.en.md) · [Docker guide](docs/INSTALL-DOCKER.md) · [Windows PC](docs/INSTALL-WINDOWS.md) · [Office Mac](docs/OFFICE.en.md)
 
-```sh
-git clone https://github.com/trina-app/trina-ax.git && cd trina-ax
-bun install --frozen-lockfile && bun run demo   # → http://127.0.0.1:19760 · alice / teamax-demo-1
+The team connects one API key (Anthropic or OpenAI), and everyone asks with it, with token limits per person, group or team. Use a Claude or ChatGPT plan only where its terms allow team use.
+
+## What we found locking the CLIs down
+
+Two comments in our code explain the deny list and the Codex lockdown.
+
+```ts
+// server/src/engine/claude.ts:41-45
+ * Claude Code's built-in tools that are denied outright (--disallowedTools), on top of --tools naming only WebSearch
+ * (and Agent). A deny rule holds in every permission mode and in every sub-agent; it is the second layer under the
+ * tool list, for whatever a Claude Code change, a definition's `tools` (Glob / Grep come back to a child that lists
+ * them and not Bash) or a fork would bring back. Glob and Grep must be here with Bash: denying Bash alone makes them
+ * default tools again. Every name exists in the pinned 2.1.305 (plan review, 2026-10-30); Agent(fork) is the fork.
 ```
 
-Needs Bun 1.3.12 and Go 1.27+. Not a production install. [Walkthrough](docs/QUICKSTART.md)
+```ts
+// server/src/engine/codex.ts:4-7
+//  - `--disable <feature>` did not remove tools in exec mode; `-c features.<name>=false` did
+//  - the server-side model catalog sets tool_mode "code_mode_only" + shell_type "unified_exec", which gives the
+//    model an exec tool regardless of features (it ran `id` and read a file outside the team folder) -> we pass
+//    a local catalog (model_catalog_json) with shell_type "disabled", node_repl disabled, no experimental tools.
+```
 
-<br>
+We found two more. Built-in plugins load even with `--setting-sources ''`, so every known one is switched off by name, and a plugin that still loads stops the turn. And a sub-agent's tool list is decided inside Claude Code and visible nowhere else, which is why the model proxy checks every model request's tools by exact name.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+## The check that says who asked
 
-## Community
+The engine's MCP bridge reads the turn token from a file, deletes the file and sends the token as the first line on the tool socket. A small gate reads the connecting process's uid and session from the kernel. This is the whole check ([`turns.ts:146-157`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L146-L157)):
 
-If Trina AX helps your team, a ⭐ on GitHub helps other teams find it.
+```ts
+// server/src/turns.ts:146-157
+async authenticate(token: unknown, peer: Peer, waitMs = 3000, seen?: (t: Turn) => void): Promise<Turn | string> {
+  if (typeof token !== 'string' || token.length < 20) return 'missing token'
+  const t = this.byHash.get(h(token))
+  if (!t || t.revoked) return 'unknown or expired token'
+  seen?.(t)
+  if (peer.uid !== this.agentUid) return `peer uid ${peer.uid} is not the engine account`
+  if (t.pgid === null) await new Promise<void>((res) => { t.waiters.push(res); setTimeout(res, waitMs) })
+  if (t.revoked) return 'turn ended'
+  if (t.pgid === null) return 'turn engine not started'
+  if (peer.sid !== t.pgid) return `peer process ${peer.pid} is not part of this turn's engine (session ${peer.sid} != ${t.pgid})`
+  return t
+}
+```
 
-[Discord](https://discord.gg/zUVfSR8MVk) · [X](https://x.com/trina_ax) · [Releases](https://github.com/trina-app/trina-ax/releases/latest) · [Changes](CHANGELOG.md) · [Support](SUPPORT.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Development](docs/DEVELOPMENT.md) · [Configuration](docs/CONFIGURATION.md) · [llms.txt](llms.txt)
+Every later call on that connection runs as the person who started the turn. No tool input says who is calling. One function decides every file access through the tools (the optional `box_shell` gets sandbox mounts built from the same rules), and a path the person can't open returns "not found or no access", the same as one that doesn't exist, so the AI can't probe for hidden folders ([`authorize.ts:76-83`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/authorize.ts#L76-L83), [test](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/unit/policy.test.ts#L59)).
 
-The app speaks English, Korean, Indonesian, Japanese, Spanish and Simplified Chinese. Fictional company and people in every picture.
+## Threat model
 
-<br>
+The engine and everything the model writes are untrusted. The boundary is the tool socket. The engine can ask, and the server decides. Code links point to the exact lines at commit [`f960db8bc4`](https://github.com/trina-app/trina-ax/tree/f960db8bc47edea670071d2e8685071778911ca0), and the Codex name check to [`1bfab9d652`](https://github.com/trina-app/trina-ax/tree/1bfab9d65252f673c359d7f04096678f502f33e3).
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+| Attacker | What they could try | What stops it | Evidence |
+| --- | --- | --- | --- |
+| A prompt injection in a file, page or message the AI reads | Read another person's files with a Trina tool | Every call runs as the asker and goes through the one permission check | [`mcp/socket.ts:112`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/mcp/socket.ts#L112-L116), [`policy/authorize.ts:56`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/authorize.ts#L56-L68) |
+| Same | Use Bash, Read or a shell to go around the tools | Built-ins off by flags and settings. The model proxy refuses Claude and Codex requests with tool names outside the turn's set | [`engine/claude.ts:259`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L259-L272), [`proxy/model-proxy.ts:146`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/model-proxy.ts#L146-L169), [`proxy/codex-path.ts:130`](https://github.com/trina-app/trina-ax/blob/1bfab9d65252f673c359d7f04096678f502f33e3/server/src/proxy/codex-path.ts#L130-L156) |
+| Same | Claim to be someone else in a tool call | No tool takes an identity. The person comes from the turn token | [`turns.ts:146`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L146-L157) |
+| Code running in a compromised engine (Linux) | Read the team folder, database, other chats | bwrap shows only this chat folder. The files belong to another account | [`sandbox_linux.go:297`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/native/cmd/mycel-launcher/sandbox_linux.go#L297-L386) |
+| Same | Use a stolen turn token | Token is checked against the engine uid and the turn's process session | [`turns.ts:151`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L151-L155) |
+| Same | Reach the network, the server API or cloud metadata | nftables lets the engine uid reach only the model proxy port. Each turn has its own network namespace | [`firewall.go:106`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/native/cmd/mycel-ctl/firewall.go#L106-L115) |
+
+CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as the engine account, and a red run blocks the release. A fake engine makes the calls instead of Claude Code or Codex, so it shows what a hijacked model can reach, not how often a model gets hijacked. Run the path fuzzer yourself: `bun install --frozen-lockfile && bash native/build.sh && bun run test:fuzz:fast` (1,168 calls on macOS, which skips the case-sensitive cases). [The full write-up](docs/how-permissions-work.md) covers the process model, the token, the path checks and the sandbox, with every claim linked to code.
+
+## Where it stops
+
+- The engine account and the bubblewrap, Landlock and seccomp sandbox are Linux-only (Docker and a Windows PC's WSL2 included). An office Mac runs the engine as the logged-in user, in a macOS sandbox profile.
+- Whoever runs the server can read stored files and chats. On teams Trina hosts, that includes Trina's operators.
+- Self-hosting is not offline: what a request needs goes to the AI provider you connect. The server also asks `updates.trina.app` for its own public address every 30 minutes (`MYCEL_EXIT_ADDRESS_CHECK=off` turns that off).
+- On fresh Trina teams, one company connection can serve the whole team by default. This software setting does not grant permission under Anthropic's or OpenAI's terms. [Connection details](docs/FAQ.md)
+- The checks decide what may be read and saved where. They do not filter what the model writes in its answer.
+- Trina AX has no security certification and is in heavy development.
+
+## What a team gets on top
+
+- **One team drive.** Company-wide, group, project and personal folders, shared like Google Drive. Everyone's AI starts from the team's files and opens only what that person may open.
+- **Team skills.** Write a `SKILL.md`, or bring the skills in your `.claude` or `.codex` folder. A skill never gives extra access.
+- **Pick up where a teammate left off.** Open a teammate's AI session in a team project to see what they asked and how the AI did it, and keep going from there. Each new answer runs in your own engine session with your own access. Theirs is never resumed.
+- **Connected apps.** Google, Slack, Notion, Linear, Figma, or any MCP server by its address.
+- **Every device.** Browser, Mac, Windows, Linux, iPhone and Android.
 
 ## License
 
-Free to use, including commercially, under [AGPL-3.0-only](LICENSE). If you offer a modified version over a network, offer its source to those users. The cloud protocol is MIT ([license](shared/src/cloud-protocol/LICENSE)). [Notices](NOTICE) · [Third-party notices](docs/THIRD-PARTY-NOTICES.md)
+[AGPL-3.0-only](LICENSE): if you offer a modified version over a network, offer its source to those users. The cloud protocol is MIT ([license](shared/src/cloud-protocol/LICENSE)). [Notices](NOTICE) · [Third-party notices](docs/THIRD-PARTY-NOTICES.md)
 
-Claude Code and Codex have their own terms; this project is not endorsed by Anthropic or OpenAI. Claude is a trademark of Anthropic.
+Claude Code and Codex have their own terms. This project is not endorsed by Anthropic or OpenAI. Claude is a trademark of Anthropic.
+
+[Docs](docs/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Discord](https://discord.gg/zUVfSR8MVk)
