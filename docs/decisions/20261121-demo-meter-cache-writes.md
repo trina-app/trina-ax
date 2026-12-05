@@ -9,9 +9,9 @@
 - **Ask:** the bar says "About 8 questions left" and drops to "About 5" after one question. Visitors feel cheated.
 - **Rule:** the visitor's demo limit weighs a cache write like a cache read: uncached input + output + 0.1 × (cache
   reads + cache writes) (shared `DEMO_CACHE_WRITE_WEIGHT`, server credentials/broker.ts `record`, free-roam only).
-  demo-gate's per-visitor backstop (`inst.tokens` against the instance's limit × `instanceCapMargin`) counts the same
-  (demo-gate/src/model.ts `visitorWeighted`). demo-gate's daily cap (`dailyWeightedTokens`), its stats, the rate-limit
-  pause and utilization stay on the true weight (cache writes counted fully, `weighted`). Each `upstream usage` log line
+  The demo gate's per-visitor backstop (`inst.tokens` against the instance's limit × `instanceCapMargin`) counts the
+  same (`visitorWeighted`). The gate's daily cap (`dailyWeightedTokens`), its stats and its rate-limit pause stay on the
+  true weight (cache writes counted fully, `weighted`). Each `upstream usage` log line
   has both counts and the usage fields, so a question's cost can be measured from the log next time.
 - **Why:** a fresh copy's first question writes the system prompt and the tools to the cache: about 90k true tokens,
   2.6 questions at 35k, before the visitor asked anything big. The gate's stats for 11-21 (ko: 9 questions, 407,098
@@ -27,5 +27,5 @@
   8" and today's use per visitor).
 - **Left out:** changing the limit or the landing text.
 - **Tests:** tests/unit/a-demo-free-roam.test.ts (the limit's weights, a cold first question leaves about 7),
-  demo-gate/test (the visitor's count, the per-instance cap, the day and the log line).
+  the demo gate's own suite (the visitor's count, the per-instance cap, the day and the log line).
 - **Version impact:** patch.

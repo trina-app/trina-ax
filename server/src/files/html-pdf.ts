@@ -173,7 +173,7 @@ const SHARED_DIRS = new Set(['/', '/bin', '/sbin', '/usr', '/usr/bin', '/usr/sbi
   '/usr/lib/x86_64-linux-gnu', '/usr/lib/aarch64-linux-gnu'])
 /**
  * The uids that stand for root when checking `bin`: 0, and the kernel's overflow uid only in the free-roam demo's
- * per-instance bwrap (demo-gate/linux), a user namespace that does not map root, where every file of root shows as the
+ * per-instance bwrap (the demo gate's Linux host), a user namespace that does not map root, where every file of root shows as the
  * overflow uid. All of these must hold, else 0 only:
  * - MYCEL_SANDBOX_ROOT_UNMAPPED names an absolute folder (the operator's, e.g. /opt/trina-demo) that root owns on the
  *   host: the operator vouches for it, since another unmapped account's files would show as the same uid;

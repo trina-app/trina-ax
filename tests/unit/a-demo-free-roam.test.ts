@@ -166,7 +166,7 @@ describe('a free-roam demo server', () => {
     expect(me.server.features.hostDiagnostics).toBe(false)
     const info = await mina.call('GET', API.demoInfo.path)
     expect(info).toMatchObject({ company: 'Steepling', current: 'newHire', kind: 'freeRoam', used: 0, cap: 5000, signupUrl: 'https://example.com/start' })
-    // what demo-gate checks before an instance is warm (demo-gate/src/pool.ts checkFenced): freeRoam, no builder
+    // what the demo gate checks before an instance is warm: freeRoam, no builder
     expect(info.builder).toBeUndefined()
     // QA TC-6790: the team default language, also signed out: the gate denies GET /api/setup, so the sign-in page reads
     // the instance's language here

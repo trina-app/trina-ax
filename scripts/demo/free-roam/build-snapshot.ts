@@ -1,5 +1,5 @@
 // The free-roam demo's snapshot (docs/AGENTS/plan/20261119-1538-demo-free-roam-c.md): a whole base folder of a seeded
-// development server, the END of the scripted story, that the demo gate clones once per visitor (demo-gate/src/pool.ts).
+// development server, the END of the scripted story, that the demo gate clones once per visitor.
 //
 //   bun scripts/demo/free-roam/build-snapshot.ts --content steepling|<content dir> --locale en|ko|ja|zh|es|id --out <snapshots dir>
 //       [--name <name>] [--no-verify]
@@ -95,7 +95,7 @@ export function writeDemoDriveClient(base: string): void {
 }
 
 /** where the snapshot keeps the fakes, inside base/: the demo file names it relative to the instance's folder (the gate
- * starts each instance in its clone: demo-gate/src/pool.ts) */
+ * starts each instance in its clone) */
 export const SNAPSHOT_FAKES = 'fakes'
 
 /** Tables of sign-ins and tokens: none may be in a snapshot (every clone would share them). */
@@ -156,7 +156,7 @@ export function hygieneProblems(base: string): string[] {
   return problems
 }
 
-/** What the gate does to a clone before it starts it (demo-gate/src/pool.ts): the server.json with its own listener and
+/** What the demo gate does to a clone before it starts it: the server.json with its own listener and
  * model proxy ports and the gate as the model upstream (a port nothing listens on here: no AI runs), and the hash of a
  * sign-in key in its demo file. Returns that throwaway key, for this clone's persona switch. */
 export async function gateLikeConfig(clone: string): Promise<string> {
@@ -382,8 +382,8 @@ export async function buildSnapshot(o: BuildOptions): Promise<{ dir: string; man
       log(`seeded: ${seeded.people.length} people, ${seeded.files.length} files`)
       const story = await seedStoryState({ baseUrl: inst.url, content, ownerPassword, now, log })
       log(`story: ${Object.keys(story.rooms).length} rooms, ${Object.keys(story.chats).length} chats, ${story.connections.length} connections`)
-      // the team's default model is pinned: with the subscription stand-in a turn nobody chose a model for would start
-      // on Opus (server/src/engine/claude.ts SUBSCRIPTION_DEFAULT_MODEL); demo-gate's allow-list sends Sonnet anyway
+      // the team's default model is pinned: with the stand-in's connection kind a turn nobody chose a model for would
+      // start on Opus (server/src/engine/claude.ts, that kind's default); the demo gate's model pin sends Sonnet anyway
       const owner = await ownerClient(inst.url, content.company.owner.username, ownerPassword)
       await owner.call(API.updateEngines, { body: { defaultEngine: 'claude-code', defaultModel: SNAPSHOT_MODEL } })
       log(`team default model: ${SNAPSHOT_MODEL}`)
