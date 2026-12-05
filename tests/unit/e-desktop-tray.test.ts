@@ -4,8 +4,10 @@ import { describe, expect, mock, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { STRINGS, UI_LOCALES, t } from '../../desktop/src/common/i18n'
+import { electronMock } from '../fixtures/electron-mock'
 
-mock.module('electron', () => ({ app: {}, Menu: {}, nativeImage: {}, Tray: class {} }))
+// the shared mock (bun keeps one module for the run, and other files' modules link against it too)
+mock.module('electron', () => electronMock())
 const { keepsRunningInTray } = await import('../../desktop/src/main/tray')
 
 const main = fs.readFileSync(path.join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')

@@ -107,8 +107,8 @@ export const DemoFile = z.object({
   .refine((d) => d.kind !== 'freeRoam' || d.personas.length === 1, 'a freeRoam demo has exactly one persona')
 export type DemoFile = z.infer<typeof DemoFile>
 
-/** the header demo-gate signs a visitor in with (DemoFile.gateKeySha256; demo-gate/src/public.ts names it too: no shared
- * imports there) */
+/** the header the demo gate signs a visitor in with (DemoFile.gateKeySha256; the gate names it too: no shared imports
+ * there) */
 export const DEMO_GATE_KEY_HEADER = 'x-mycel-demo-gate'
 
 /** freeRoam's demo limit when the demo file names none (weighted tokens, see DemoFile.limitTokens) */
@@ -120,7 +120,7 @@ export const DEMO_LIMIT_DEFAULT = 300_000
  * the cache (about 90k true tokens on demo.trina.app, 11-20), and that cold start is not the visitor's question. In
  * those weights a typical question is about 20k-25k, the first one about the same, a banner edit about two; 35k keeps
  * DEMO_LIMIT_DEFAULT reading as "about 8" from the start (floor(300k / 35k)) and the first question leaves "about 7".
- * demo-gate's landing says "about 8–12" in its own words (demo-gate/src/pages.ts factQ, no shared imports there): the
+ * the demo gate's landing says "about 8–12" in its own words (no shared imports there): the
  * bar starts at its low end. Change both together. docs/decisions/20261121-demo-meter-cache-writes.md
  */
 export const DEMO_QUESTION_TOKENS = 35_000
@@ -368,8 +368,8 @@ export const DemoInfo = z.object({
   signupUrl: z.string().nullable().optional(),
   /** free-roam demo: its bar's suggestion chips, in the demo's language (DemoFile.freeRoam); absent elsewhere */
   freeRoam: z.object({ suggestions: z.array(DemoSuggestion) }).optional(),
-  /** true while the demo file turns the snapshot builder on (DemoFile.builder); absent otherwise. demo-gate refuses an
-   * instance that says it (demo-gate/src/pool.ts checkFenced) */
+  /** true while the demo file turns the snapshot builder on (DemoFile.builder); absent otherwise. The demo gate refuses an
+   * instance that says it */
   builder: z.literal(true).optional(),
 })
 export type DemoInfo = z.infer<typeof DemoInfo>
