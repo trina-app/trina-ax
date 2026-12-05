@@ -9,7 +9,7 @@ import path from 'node:path'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { rawZip } from '../lib/sync-zip'
 import { componentC } from '../../server/src/team-files/component'
-import { configureSyncGit, syncGit } from '../../server/src/sync/git'
+import { configureSyncGit, GitError, syncGit } from '../../server/src/sync/git'
 import { syncClock, syncOf, pairMoves } from '../../server/src/sync/service'
 import { copyPathFor, MERGE_LIMITS, mergeByPath, mergeSend, parseMergeTree, renamesOffFor, renamesOffHonored, type Entries } from '../../server/src/sync/merge'
 import { hasMarkers, keptLine, markPendingRead, markPendingWrite, type PendingRow } from '../../server/src/sync/pending'
@@ -209,8 +209,14 @@ describe('merge', () => {
     put('t.txt', lines(5))
     put('t2.txt', 'one\n')
     const base = await onOlder(() => put('t.txt', lines(5, { 0: 'team' })))
-    MERGE_LIMITS.timeoutMs = 1
-    const r = await send({ base }, zipOf({ 't.txt': lines(5, { 4: 'computer' }), 't2.txt': 'two\n' }))
+    // git's merge out of time, every time: a 1 ms limit raced git's exit (a quick merge-tree on a busy runner finished
+    // first and merged cleanly, merge queue 2026-12-05), so the call answers as runGit does when its timer fires
+    const run = GitRepo.prototype.run
+    GitRepo.prototype.run = function (this: GitRepo, args, o) {
+      return args.includes('merge-tree') ? Promise.reject(new GitError(args, null, '', 'timeout')) : run.call(this, args, o)
+    }
+    let r: Awaited<ReturnType<typeof send>>
+    try { r = await send({ base }, zipOf({ 't.txt': lines(5, { 4: 'computer' }), 't2.txt': 'two\n' })) } finally { GitRepo.prototype.run = run }
     expect(r.status).toBe(200)
     expect(r.body.applied).toEqual(['t2.txt'])
     expect(r.body.keptBoth.map((k: any) => k.path)).toEqual(['t.txt'])
