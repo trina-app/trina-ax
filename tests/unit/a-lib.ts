@@ -11,8 +11,7 @@ import { openDb } from '../../server/src/db'
 import type { AppEnv } from '../../server/src/http/env'
 import { silentLogger } from '../../server/src/log'
 import { authOf, type AuthService } from '../../server/src/auth/service'
-import { ADMIN_MFA_SETTING, mfaOffForTests } from '../../server/src/auth/mfa'
-import { setSetting } from '../../server/src/admin/settings'
+import { mfaOffForTests } from '../../server/src/auth/mfa'
 import type { RealtimeConn, RealtimeHub } from '../../server/src/services'
 import { WORK } from '../lib/env'
 
@@ -31,7 +30,7 @@ export function testConfig(name: string, over: Partial<AppConfig> = {}, o: { reu
   }
 }
 
-export interface RecordedEvent { kind: 'publish' | 'disconnectUser' | 'disconnectSession' | 'closeForSignInStep'; target: string; data: unknown }
+export interface RecordedEvent { kind: 'publish' | 'disconnectUser' | 'disconnectSession'; target: string; data: unknown }
 export class RecordingHub implements RealtimeHub {
   events: RecordedEvent[] = []
   publish(userId: string, ev: unknown) { this.events.push({ kind: 'publish', target: userId, data: ev }) }
@@ -39,7 +38,6 @@ export class RecordingHub implements RealtimeHub {
   publishEach(build: (userId: string) => unknown) { const ev = build('*'); if (ev) this.events.push({ kind: 'publish', target: '*', data: ev }) }
   disconnectUser(userId: string, reason: string) { this.events.push({ kind: 'disconnectUser', target: userId, data: reason }) }
   disconnectSession(sessionId: string, reason: string) { this.events.push({ kind: 'disconnectSession', target: sessionId, data: reason }) }
-  closeForSignInStep(sessionId: string) { this.events.push({ kind: 'closeForSignInStep', target: sessionId, data: null }) }
   /** people whose replay buffer was dropped (access changed) */
   forgotten: string[] = []
   forgetReplay(userId: string) { this.forgotten.push(userId) }
@@ -61,15 +59,13 @@ export interface Harness {
   close(): Promise<void>
 }
 
-/** o.mfa: true, owners and admins must enter their second factor (auth/mfa.ts: the team setting "Require two-step
- * sign-in for owners and admins" on); 'default', the policy of a real server as installed (only people who set up an
- * authenticator are asked); off by default so the tests of other features sign in with a password only */
+/** o.mfa: true or 'default', the step-up of a real server (auth/mfa.ts: owners and admins pass a second factor before
+ * the administrative interface); off by default so the tests of other features manage without one */
 export async function harness(name: string, over: Partial<AppConfig> = {}, o: { reuse?: boolean; log?: import('../../server/src/log').Logger; mfa?: boolean | 'default' } = {}): Promise<Harness> {
   const cfg = testConfig(name, over, o)
   const db = openDb(path.join(cfg.dataDir, 'app.db'))
   const ctx = createContext({ config: cfg, db, log: o.log ?? silentLogger })
   if (!o.mfa) mfaOffForTests.add(ctx)
-  if (o.mfa === true) setSetting(db, ADMIN_MFA_SETTING, true)
   ctx.onClose(() => db.close())
   const hub = new RecordingHub()
   // no presence warm-up in tests: it holds phone pushes for 15 s after a start (notifications/away.ts)

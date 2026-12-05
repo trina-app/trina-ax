@@ -813,7 +813,7 @@ function Security({ all = false }: { all?: boolean }) {
           </PhoneListGroup>
           {/* Sign in with Google: shown where it can work, or while one is connected */}
           <GoogleAccount phone />
-          {/* the authenticator and recovery codes, or "Set up" for an owner or admin who has none */}
+          {/* two-step verification of an owner or admin (the admin step-up): its methods, codes and trusted devices */}
           <TwoStepSignIn phone />
           <PhoneListGroup title={t('settings.devices')} labelId="security-devices-title" footer={t('settings.devicesHint')} testId="security-devices">
             {current.map((s) => deviceRow(own(s)))}

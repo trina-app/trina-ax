@@ -137,6 +137,9 @@ export const CredentialLogin = z.object({
   loginId: LoginId, kind: CredentialLoginKind, state: CredentialLoginState,
   url: z.string().url().nullable(), code: z.string().max(20).nullable(), expiresAt: IsoTime,
   credential: Credential.nullable(), reason: z.string().nullable(),
+  /** the person's own AI sign-in (not the team's): ordinary use, not the administrative interface (the server sends it
+   * to every window of the person, server/src/realtime/hub.ts isAdminEvent). Absent: a team sign-in, or an older server */
+  personal: z.literal(true).optional(),
 })
 export type CredentialLogin = z.infer<typeof CredentialLogin>
 /** the code the Claude page shows after approval, sealed in the browser like a token (purpose credential.login-code) */
