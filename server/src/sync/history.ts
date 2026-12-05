@@ -131,7 +131,8 @@ export class SyncHistoryService {
   folders(userId: string): SyncFolder[] {
     let user: Principal
     try { user = this.sync.person(userId) } catch { return [] }
-    const rows = this.db.query('SELECT id, kind, project_id, folder_id, head, mode FROM sync_roots').all() as (RootRow & { mode: string })[]
+    // (a project whose folder uses a GitHub repository shows no Version history: GitHub keeps it; server/src/sync/github.ts)
+    const rows = this.db.query('SELECT id, kind, project_id, folder_id, head, mode FROM sync_roots WHERE project_id NOT IN (SELECT project_id FROM sync_github)').all() as (RootRow & { mode: string })[]
     const out: SyncFolder[] = []
     for (const row of rows) {
       let root: Root

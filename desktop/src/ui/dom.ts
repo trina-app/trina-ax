@@ -173,6 +173,8 @@ export interface MycelUi {
     removeRule(id: string): void
     /** the folder sync's Get: fetch the videos, pictures and large files that are only on the team */
     syncMedia(): void
+    /** GitHub mode's repository list: Use this repository ("owner/name", one the bar showed) */
+    pickRepo(id: string, shown: string, full: string): void
   }
 }
 

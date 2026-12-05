@@ -125,7 +125,7 @@ export class SyncService {
   }
 
   /** The chat as the person sees it now, and its project (a chat with no project is not synced in this version). */
-  private chatProject(userId: string, chatId: string): { projectId: string; folder: string } {
+  chatProject(userId: string, chatId: string): { projectId: string; folder: string } {
     const rt = getChatRuntime(this.ctx)
     const chat = chatFor(rt, userId, chatId, 'view')
     if (chat.kind === 'people' || !chat.row.project_id) refuse('forbidden', 'no_project')
@@ -284,6 +284,9 @@ export class SyncService {
     // the missing marks brought up to date first (liveFolderRoots), then what is gone for good is dropped
     this.liveFolderRoots(cp.projectId)
     await this.dropDead(cp.projectId, cp.folder)
+    // a project whose folder uses a GitHub repository (server/src/sync/github.ts) is never kept by Trina's sync. Checked
+    // with no await before the insert below, as setGitHub checks for a sync_roots row before its own insert.
+    if (this.ctx.db.query('SELECT 1 FROM sync_github WHERE project_id = ?').get(cp.projectId)) refuse('validation', 'github_mode')
     const folderId = subfolder ? ensureFolderRow(this.ctx.db, folder).id : null
     let row = this.ctx.db.query("SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ? AND COALESCE(folder_id, '') = ?").get(cp.projectId, folderId ?? '') as RootRow | null
     if (!row) {
@@ -302,6 +305,9 @@ export class SyncService {
         }
         for (const r of live) if (isUnderAny(folder, [r.folder]) || isUnderAny(r.folder, [folder])) refuse('validation', 'nested_root')
       }
+      // the first link of a project decides how its folder is kept in step (Trina's sync or a GitHub repository,
+      // ./github.ts): an editor's choice, never a reader's
+      if (!folderId && !canWrite(this.ctx.files, user, folder) && !this.ctx.db.query('SELECT 1 FROM sync_roots WHERE project_id = ? LIMIT 1').get(cp.projectId)) refuse('forbidden', 'read_only')
       assertSyncRoom(0)
       const id = newId()
       this.ctx.db.query('INSERT INTO sync_roots (id, kind, project_id, folder_id, mode, linked_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')

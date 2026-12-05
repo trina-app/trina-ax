@@ -51,6 +51,14 @@ export interface TermSyncView {
   combine: number
 }
 
+/** The pane's GitHub line for a GitHub-mode folder (main/terminal.ts githubView; docs/decisions/20261205-folder-sync-github.md). */
+export interface TermGitHubView {
+  /** "owner/name", only on the pane of the person who set GitHub mode (others: null, "stays in step through GitHub") */
+  repo: string | null
+  /** the line the person runs in an empty folder (null: the folder holds files) */
+  clone: string | null
+}
+
 export interface TermState {
   /** the dock is open */
   open: boolean
@@ -77,7 +85,13 @@ export interface TermState {
     /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths); the
      * folder sync's questions (sync-first: send the folder's files the first time; sync-both: the folder and the team
      * both hold files; sync-deletes: a large delete; docs/decisions/20261202-folder-sync.md) */
-    kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes'
+    kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-mode' | 'sync-github'
+    /** sync-github (GitHub mode, docs/decisions/20261205-folder-sync-github.md): pick a repository, connect GitHub first,
+     * or let the app see a repository; `repos`: "owner/name" of each to pick from */
+    github?: 'pick' | 'connect' | 'empty'
+    repos?: string[]
+    /** the received-code line is about new commits in a GitHub-mode folder */
+    pulledGit?: boolean
     /** a sync question's numbers and names: how many files, how many bytes, the team folder, the folder's own name */
     sync?: { count?: number; bytes?: number; folder: string; name?: string }
     /** the received-code line (decision 12 of the folder sync): code from the team changed since the person's last run
@@ -94,10 +108,12 @@ export interface TermState {
     offer: string[]
     /** why there is no Always button: the platform or shell, a form that is asked every time, a path or flag outside
      * the folder, too many parts, or the team's switch is off */
-    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person' | 'pulled'
+    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person' | 'pulled' | 'github'
   } | null
   /** the folder sync of the shown chat's folder (absent: not synced; docs/decisions/20261202-folder-sync.md) */
   sync?: TermSyncView
+  /** the shown chat's folder uses a GitHub repository (absent: not here) */
+  github?: TermGitHubView
   /** the signed-in person's rules on this computer (the pane's Allowed commands) */
   rules: { id: string; pattern: string; folder: string; name: string }[]
 }

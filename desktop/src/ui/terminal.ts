@@ -63,7 +63,9 @@ const askShared = h('div', { class: 'term-ask-shared', 'data-testid': 'term-ask-
 // every Run question while it is so), and the sync's own notes (the editor line, what each choice does)
 const askPulled = h('div', { class: 'term-ask-why', 'data-testid': 'term-ask-pulled' })
 const askSyncNote = h('div', { class: 'term-ask-note', 'data-testid': 'term-ask-sync-note' })
-const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askShared, askPulled, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy, askSyncNote)
+// GitHub mode's repository list (renderGitHub)
+const askRepos = h('select', { class: 'term-ask-repos', 'data-testid': 'term-ask-repos', hidden: true }) as HTMLSelectElement
+const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askShared, askPulled, askLine, askWhere, askRepos, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy, askSyncNote)
 let askId = ''
 let askShown = ''
 let askOffer: string[] = []
@@ -98,7 +100,17 @@ let rulesOpen = false
 const syncText = h('span', { class: 'term-sync-text', 'data-testid': 'term-sync-text' })
 const syncGet = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-sync-get', hidden: true, onclick: () => ui.term.syncMedia() })
 const syncLine = h('div', { class: 'term-sync', 'data-testid': 'term-sync', hidden: true }, syncText, syncGet)
-const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), rulesBtn, folder, placeBtn, hide), askBar, syncLine, rulesPanel, body)
+// GitHub mode (docs/decisions/20261205-folder-sync-github.md): the bar's repository list, and the pane's line ("Uses
+// GitHub: owner/repo" on the linker's pane; the clone line while the folder is empty, with Copy)
+askRun.addEventListener('click', () => {
+  if (askRepos.hidden || !askId || askRun.disabled || !settled() || !askRepos.value) return
+  ui.term.pickRepo(askId, askShown, askRepos.value)
+})
+const ghText = h('span', { class: 'term-sync-text', 'data-testid': 'term-github-text' })
+const ghClone = h('code', { class: 'term-github-clone', 'data-testid': 'term-github-clone', hidden: true })
+const ghCopy = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-github-copy', hidden: true, onclick: () => { if (ghClone.textContent) ui.term.copy(ghClone.textContent); ghCopy.textContent = tr('github.copied') } })
+const ghLine = h('div', { class: 'term-sync term-github', 'data-testid': 'term-github', hidden: true }, h('div', { class: 'term-github-main' }, ghText, ghClone), ghCopy)
+const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), rulesBtn, folder, placeBtn, hide), askBar, syncLine, ghLine, rulesPanel, body)
 root.replaceChildren(edge, main)
 
 // the edge: drag to change the height (screen coordinates: the view moves under the pointer), double-click: default
@@ -262,6 +274,7 @@ function render() {
     askOffer = []
   }
   renderSync(s)
+  renderGitHub(s)
   // the person's rules on this computer
   rulesBtn.textContent = tr('term.rules')
   rulesBtn.hidden = !s.rules.length && !rulesOpen
@@ -362,6 +375,43 @@ function renderSync(s: TermState) {
   syncText.textContent = parts.join(' · ')
   syncGet.hidden = !v.media
   syncGet.textContent = tr('sync.getMedia')
+}
+
+/** GitHub mode on the bar and the pane (main/terminal.ts howSynced, githubView). Runs after the bar's own render: for
+ * the GitHub questions it sets the words, the list and the buttons; on a Run question it words the received-code line
+ * for new commits. */
+function renderGitHub(s: TermState) {
+  const a = s.ask
+  const kind = a?.kind
+  const mine = kind === 'sync-mode' || kind === 'sync-github'
+  const pick = kind === 'sync-github' && a?.github === 'pick'
+  askRepos.hidden = !pick
+  if (a && mine) {
+    const project = a.sync?.folder ?? s.project ?? ''
+    askText.textContent = kind === 'sync-mode' ? tr('github.modeAsk', { project }) : a.github === 'pick' ? tr('github.pickAsk', { project }) : a.github === 'empty' ? tr('github.emptyAsk') : tr('github.connectAsk')
+    askLine.hidden = askWhere.hidden = askAlways.hidden = true
+    askSyncNote.hidden = kind !== 'sync-mode'
+    askSyncNote.textContent = kind === 'sync-mode' ? tr('github.modeNote') : ''
+    askRun.textContent = kind === 'sync-mode' ? tr('github.keepTeam') : a.github === 'pick' ? tr('github.useRepo') : a.github === 'empty' ? tr('github.chooseOnGitHub') : tr('github.connect')
+    askDeny.textContent = kind === 'sync-mode' ? tr('github.useGitHub') : tr('sync.notNow')
+    if (pick) {
+      const list = a.repos ?? []
+      const now = [...askRepos.options].map((o) => o.value)
+      if (now.join('\n') !== list.join('\n')) askRepos.replaceChildren(...list.map((r) => h('option', { value: r }, r)))
+      askRepos.setAttribute('aria-label', tr('github.pickAsk', { project }))
+    }
+  } else if (a && a.pulledGit) {
+    askPulled.textContent = tr('github.pulled')
+    if (a.why === 'pulled') askWhy.textContent = tr('github.whyPulled')
+  }
+  if (a && a.why === 'github') { askWhy.hidden = false; askWhy.textContent = tr('github.whyLine') }
+  const g = s.github
+  ghLine.hidden = !g
+  if (!g) return
+  ghText.textContent = [g.repo ? tr('github.uses', { repo: g.repo }) : tr('github.usesOther'), g.clone ? tr('github.cloneHint') : ''].filter(Boolean).join(' ')
+  ghClone.hidden = ghCopy.hidden = !g.clone
+  if (ghClone.textContent !== (g.clone ?? '')) { ghClone.textContent = g.clone ?? ''; ghCopy.textContent = tr('github.copy') }
+  if (!ghCopy.textContent) ghCopy.textContent = tr('github.copy')
 }
 
 ui.term.onState((s) => {

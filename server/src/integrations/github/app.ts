@@ -132,3 +132,57 @@ export async function readGitHubReach(token: string, net: NetOptions): Promise<{
   // more: GitHub has further pages, or more than 100 it listed (left-out ones that do not fit are not "more")
   return { installations, more: (list.total_count ?? list.installations.length) > list.installations.length || usable.length > shown.length }
 }
+
+/** One page of the repositories an installation lets a user token see (docs.github.com REST "List repositories
+ * accessible to the user access token"). Fixed to api.github.com. */
+export const githubInstallationReposPageUrl = (id: number, page: number) => `https://api.github.com/user/installations/${id}/repositories?per_page=100&page=${page}`
+/** a folder link's repository list (server/src/sync/github.ts): at most this many installations and pages each */
+const LISTED_INSTALLATIONS = 10
+const PAGES_PER_INSTALLATION = 3
+/** GitHub's own name characters (an account or repository name); the same rule as shared/src/api/sync-github.ts */
+const NAME = /^[A-Za-z0-9_.-]{1,100}$/
+const RepoItem = z.object({
+  name: z.string(),
+  private: z.boolean().optional(),
+  owner: z.object({ login: z.string() }).passthrough(),
+}).passthrough()
+const RepoPage = z.object({ total_count: z.number().int().nonnegative(), repositories: z.array(z.unknown()) }).passthrough()
+
+/** The repositories a GitHub App user token reaches, through the app's installations it sees (folder sync's GitHub
+ * mode: the person picks one for a project folder). Names only, checked against GitHub's own name characters (anything
+ * else is left out, never the whole list); sorted by owner and name. 'refused': GitHub refused the token (401). Throws
+ * when GitHub did not answer or answered something else. The token goes only to api.github.com. */
+export async function readGitHubRepos(token: string, net: NetOptions): Promise<{ repos: { owner: string; name: string; private: boolean }[]; more: boolean } | 'refused'> {
+  const get = (url: string) => serviceRequest(url, {
+    method: 'GET',
+    headers: [['Authorization', `Bearer ${token}`], ['Accept', 'application/vnd.github+json'], ['X-GitHub-Api-Version', '2022-11-28']],
+    maxBytes: 4 * 1024 * 1024,
+  }, net)
+  const r = await get(GITHUB_INSTALLATIONS_URL)
+  if (r.status === 401) return 'refused'
+  if (r.status !== 200) throw new Error(`github installations: HTTP ${r.status}`)
+  const list = Installations.parse(JSON.parse(r.body.toString('utf8')))
+  const usable = list.installations.flatMap((x) => { const p = Installation.safeParse(x); return p.success ? [p.data] : [] })
+  let more = (list.total_count ?? list.installations.length) > list.installations.length || usable.length > LISTED_INSTALLATIONS
+  const seen = new Map<string, { owner: string; name: string; private: boolean }>()
+  for (const inst of usable.slice(0, LISTED_INSTALLATIONS)) {
+    for (let page = 1; page <= PAGES_PER_INSTALLATION; page++) {
+      const p = await get(githubInstallationReposPageUrl(inst.id, page))
+      if (p.status === 401) return 'refused'
+      if (p.status !== 200) throw new Error(`github installation repositories: HTTP ${p.status}`)
+      const body = RepoPage.parse(JSON.parse(p.body.toString('utf8')))
+      for (const x of body.repositories) {
+        const it = RepoItem.safeParse(x)
+        if (!it.success) continue
+        const owner = it.data.owner.login, name = it.data.name
+        if (!NAME.test(owner) || !NAME.test(name) || name === '.' || name === '..') continue
+        seen.set(`${owner}/${name}`.toLowerCase(), { owner, name, private: it.data.private !== false })
+      }
+      const read = (page - 1) * 100 + body.repositories.length
+      if (body.repositories.length < 100 || read >= body.total_count) break
+      if (page === PAGES_PER_INSTALLATION) more = true
+    }
+  }
+  const repos = [...seen.values()].sort((a, b) => (a.owner.toLowerCase() + '/' + a.name.toLowerCase() < b.owner.toLowerCase() + '/' + b.name.toLowerCase() ? -1 : 1))
+  return { repos, more }
+}

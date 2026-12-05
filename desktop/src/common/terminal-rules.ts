@@ -1293,3 +1293,11 @@ export function folderName(folder: string, home: string): string {
   if (folder === home) return '~'
   return folder.split(/[\\/]/).filter(Boolean).pop() || folder
 }
+
+/** A line's parts as the rules read them (wrappers and nothing else stripped), or null when the line is not one this
+ * file reads (decide then asks with no Always). For checks of their own on top of decide (common/github-mode.ts). */
+export function lineParts(command: string): Normal[] | null {
+  const toks = tokenize(command)
+  const parts = toks ? partsOf(toks) : null
+  return parts ? parts.map(normalize) : null
+}
