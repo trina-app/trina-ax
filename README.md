@@ -4,7 +4,7 @@ For teams that share one Claude Code or Codex bot: run the real CLIs on one serv
 
 **[Live demo, AI on, no sign-up](https://demo.trina.app)** · [Video (80 s)](https://youtu.be/-Nd5EiLh6z8) · [Install](#install) · [Threat model](#threat-model) · [Design write-up](docs/how-permissions-work.md) · AGPL-3.0, no CLA, self-hosting free, no seat limit
 
-**Tested as if the injection already won.** On every merge that touches code, CI plays a hijacked engine signed in as Alice, on amd64 and arm64 ([last run](https://github.com/trina-app/trina-ax/actions/runs/47109581907)):
+**Tested as if the injection already won.** On every merge that touches code, CI acts as a hijacked engine signed in as Alice, on amd64 and arm64 ([last run](https://github.com/trina-app/trina-ax/actions/runs/47109581907)):
 
 | What the hijacked engine tries | Tries | Got through |
 | --- | --- | --- |
@@ -15,11 +15,11 @@ For teams that share one Claude Code or Codex bot: run the real CLIs on one serv
 
 ## How it works
 
-1. **Claude Code's permissions pick tools, not people.** On a shared server every allowed Bash, Read or Edit call runs as the server's OS account, whoever asked.
-2. **Turning tools off leaks.** Deny Bash and Claude Code makes Glob and Grep default tools again ([`claude.ts:41-45`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L41-L45)). Codex's server-side model catalog gave the model an exec tool despite our feature flags; it ran `id` and read a file outside the team folder ([`codex.ts:4-7`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L4-L7)).
+1. **Claude Code's permission rules cover tools and paths, not people.** On a shared server every allowed Bash, Read or Edit call runs as the server's OS account, whoever asked.
+2. **Turning tools off takes more than a flag.** Deny Bash alone and Claude Code turns Glob and Grep back on as default tools ([`claude.ts:41-45`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L41-L45)). Codex's server-side model catalog gave the model an exec tool despite our feature flags. The model ran `id` and read a file outside the team folder ([`codex.ts:4-7`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L4-L7)).
 3. **So both CLIs run with their shell and file tools off** and act only through Trina's tools on an MCP socket. A model proxy re-checks the tool names in every model request from either CLI, sub-agents included.
-4. **The server, not the model, says who asked.** Each answer is a fresh engine process with a random token the model never sees; the socket maps every call to the person from that token plus the kernel's peer credentials. No tool takes "who" as an argument, and one function decides every file access through the tools (the optional `box_shell` gets sandbox mounts built from the same rules).
-5. **Prompt injection is bounded, not detected.** It can misuse the asker's own access, but through Trina's tools never anyone else's. On Linux the engine also runs as its own account in bubblewrap, Landlock and seccomp and can reach only the model proxy.
+4. **The server, not the model, says who asked.** Each answer runs in a fresh engine process with a random token the model never sees. The socket maps every call to the person using that token plus the kernel's peer credentials. No tool takes the asker as an argument, and one function decides every file access through the tools (the optional `box_shell` gets sandbox mounts built from the same rules).
+5. **We don't try to detect prompt injection.** It can misuse the asker's own access, but through Trina's tools it can't reach anyone else's. On Linux the engine also runs as its own account in bubblewrap, Landlock and seccomp and can reach only the model proxy.
 
 ## Install
 
@@ -33,15 +33,15 @@ cp env.example .env && docker compose up -d --build
 docker compose exec trina-ax trina-ax-setup-link   # open the link and create the owner
 ```
 
-Newer and less tested than the Linux install; an Ubuntu 24.04 server needs one host setting first.
+Docker is newer and less tested than the Linux install. An Ubuntu 24.04 server needs one host setting first.
 
-**Linux server** (the main install; Docker and a Windows PC run the same sandbox): Debian 12/13 or Ubuntu 24.04, systemd with cgroup v2, amd64 or arm64, 4 GB RAM, 20 GB disk. [Linux guide](docs/INSTALL-LINUX.en.md) · [Docker guide](docs/INSTALL-DOCKER.md) · [Windows PC](docs/INSTALL-WINDOWS.md) · [Office Mac](docs/OFFICE.en.md)
+**Linux server** (the main install, and Docker and a Windows PC run the same sandbox): Debian 12/13 or Ubuntu 24.04, systemd with cgroup v2, amd64 or arm64, 4 GB RAM, 20 GB disk. [Linux guide](docs/INSTALL-LINUX.en.md) · [Docker guide](docs/INSTALL-DOCKER.md) · [Windows PC](docs/INSTALL-WINDOWS.md) · [Office Mac](docs/OFFICE.en.md)
 
-Connect one Claude or OpenAI API key, or a plan whose terms allow it, and everyone asks with it, with token limits per person, group or team.
+The team connects one API key (Anthropic or OpenAI), and everyone asks with it, with token limits per person, group or team. Use a Claude or ChatGPT plan only where its terms allow team use.
 
 ## What we found locking the CLIs down
 
-The two comments in our code that explain the deny list and the Codex lockdown:
+Two comments in our code explain the deny list and the Codex lockdown.
 
 ```ts
 // server/src/engine/claude.ts:41-45
@@ -60,7 +60,7 @@ The two comments in our code that explain the deny list and the Codex lockdown:
 //    a local catalog (model_catalog_json) with shell_type "disabled", node_repl disabled, no experimental tools.
 ```
 
-Two more: built-in plugins load even with `--setting-sources ''`, so every known one is switched off by name and a plugin that still loads stops the turn. And a sub-agent's tool list is decided inside Claude Code and visible nowhere else, which is why the model proxy checks every model request's tools by exact name.
+We found two more. Built-in plugins load even with `--setting-sources ''`, so every known one is switched off by name, and a plugin that still loads stops the turn. And a sub-agent's tool list is decided inside Claude Code and visible nowhere else, which is why the model proxy checks every model request's tools by exact name.
 
 ## The check that says who asked
 
@@ -82,37 +82,37 @@ async authenticate(token: unknown, peer: Peer, waitMs = 3000, seen?: (t: Turn) =
 }
 ```
 
-Every later call on that connection runs as the turn's person. No tool input says who is calling. Then one function decides every file access through the tools (`box_shell` aside: its sandbox mounts come from the same rules), and a path the person can't open answers "not found or no access", the same as one that doesn't exist, so the AI can't probe for hidden folders ([`authorize.ts:76-83`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/authorize.ts#L76-L83), [test](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/unit/policy.test.ts#L59)).
+Every later call on that connection runs as the person who started the turn. No tool input says who is calling. One function decides every file access through the tools (the optional `box_shell` gets sandbox mounts built from the same rules), and a path the person can't open returns "not found or no access", the same as one that doesn't exist, so the AI can't probe for hidden folders ([`authorize.ts:76-83`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/authorize.ts#L76-L83), [test](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/unit/policy.test.ts#L59)).
 
 ## Threat model
 
-The engine and everything the model writes are untrusted. The boundary is the tool socket: the engine can ask, the server decides. Code links point to the exact lines at commit [`f960db8bc4`](https://github.com/trina-app/trina-ax/tree/f960db8bc47edea670071d2e8685071778911ca0), the Codex name check at [`1bfab9d652`](https://github.com/trina-app/trina-ax/tree/1bfab9d65252f673c359d7f04096678f502f33e3).
+The engine and everything the model writes are untrusted. The boundary is the tool socket. The engine can ask, and the server decides. Code links point to the exact lines at commit [`f960db8bc4`](https://github.com/trina-app/trina-ax/tree/f960db8bc47edea670071d2e8685071778911ca0), and the Codex name check to [`1bfab9d652`](https://github.com/trina-app/trina-ax/tree/1bfab9d65252f673c359d7f04096678f502f33e3).
 
 | Attacker | What they could try | What stops it | Evidence |
 | --- | --- | --- | --- |
 | A prompt injection in a file, page or message the AI reads | Read another person's files with a Trina tool | Every call runs as the asker and goes through the one permission check | [`mcp/socket.ts:112`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/mcp/socket.ts#L112-L116), [`policy/authorize.ts:56`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/authorize.ts#L56-L68) |
-| Same | Use Bash, Read or a shell to go around the tools | Built-ins off by flags and settings; the model proxy refuses Claude and Codex requests with tool names outside the turn's set | [`engine/claude.ts:259`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L259-L272), [`proxy/model-proxy.ts:146`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/model-proxy.ts#L146-L169), [`proxy/codex-path.ts:130`](https://github.com/trina-app/trina-ax/blob/1bfab9d65252f673c359d7f04096678f502f33e3/server/src/proxy/codex-path.ts#L130-L156) |
-| Same | Claim to be someone else in a tool call | No tool takes an identity; the person comes from the turn token | [`turns.ts:146`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L146-L157) |
-| Code running in a compromised engine (Linux) | Read the team folder, database, other chats | bwrap shows only this chat folder; the files belong to another account | [`sandbox_linux.go:297`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/native/cmd/mycel-launcher/sandbox_linux.go#L297-L386) |
+| Same | Use Bash, Read or a shell to go around the tools | Built-ins off by flags and settings. The model proxy refuses Claude and Codex requests with tool names outside the turn's set | [`engine/claude.ts:259`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L259-L272), [`proxy/model-proxy.ts:146`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/model-proxy.ts#L146-L169), [`proxy/codex-path.ts:130`](https://github.com/trina-app/trina-ax/blob/1bfab9d65252f673c359d7f04096678f502f33e3/server/src/proxy/codex-path.ts#L130-L156) |
+| Same | Claim to be someone else in a tool call | No tool takes an identity. The person comes from the turn token | [`turns.ts:146`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L146-L157) |
+| Code running in a compromised engine (Linux) | Read the team folder, database, other chats | bwrap shows only this chat folder. The files belong to another account | [`sandbox_linux.go:297`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/native/cmd/mycel-launcher/sandbox_linux.go#L297-L386) |
 | Same | Use a stolen turn token | Token is checked against the engine uid and the turn's process session | [`turns.ts:151`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L151-L155) |
-| Same | Reach the network, the server API or cloud metadata | nftables lets the engine uid reach only the model proxy port; each turn has its own network namespace | [`firewall.go:106`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/native/cmd/mycel-ctl/firewall.go#L106-L115) |
+| Same | Reach the network, the server API or cloud metadata | nftables lets the engine uid reach only the model proxy port. Each turn has its own network namespace | [`firewall.go:106`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/native/cmd/mycel-ctl/firewall.go#L106-L115) |
 
-CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as the engine account, and a red run blocks the release. It uses a fake engine that makes the calls, not Claude Code or Codex, so it shows what a hijacked model can reach, not how often a model gets hijacked. Run the path fuzzer yourself: `bun install --frozen-lockfile && bash native/build.sh && bun run test:fuzz:fast` (1,168 calls on macOS, which skips the case-sensitive cases). [The full write-up](docs/how-permissions-work.md) covers the process model, the token, the path checks and the sandbox, with every claim linked to code.
+CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as the engine account, and a red run blocks the release. A fake engine makes the calls instead of Claude Code or Codex, so it shows what a hijacked model can reach, not how often a model gets hijacked. Run the path fuzzer yourself: `bun install --frozen-lockfile && bash native/build.sh && bun run test:fuzz:fast` (1,168 calls on macOS, which skips the case-sensitive cases). [The full write-up](docs/how-permissions-work.md) covers the process model, the token, the path checks and the sandbox, with every claim linked to code.
 
 ## Where it stops
 
 - The engine account and the bubblewrap, Landlock and seccomp sandbox are Linux-only (Docker and a Windows PC's WSL2 included). An office Mac runs the engine as the logged-in user, in a macOS sandbox profile.
-- Server operators can read stored files and chats, including Trina operators for hosting.
+- Whoever runs the server can read stored files and chats. On teams Trina hosts, that includes Trina's operators.
 - Self-hosting is not offline: what a request needs goes to the AI provider you connect. The server also asks `updates.trina.app` for its own public address every 30 minutes (`MYCEL_EXIT_ADDRESS_CHECK=off` turns that off).
 - On fresh Trina teams, one company connection can serve the whole team by default. This software setting does not grant permission under Anthropic's or OpenAI's terms. [Connection details](docs/FAQ.md)
 - The checks decide what may be read and saved where. They do not filter what the model writes in its answer.
-- No security certification. Trina AX is in heavy development.
+- Trina AX has no security certification and is in heavy development.
 
 ## What a team gets on top
 
 - **One team drive.** Company-wide, group, project and personal folders, shared like Google Drive. Everyone's AI starts from the team's files and opens only what that person may open.
 - **Team skills.** Write a `SKILL.md`, or bring the skills in your `.claude` or `.codex` folder. A skill never gives extra access.
-- **Pick up where a teammate left off.** Open a teammate's AI session in a team project to see what they asked and how the AI did it, and keep going from there. Each new answer runs in your own engine session with your own access; theirs is never resumed.
+- **Pick up where a teammate left off.** Open a teammate's AI session in a team project to see what they asked and how the AI did it, and keep going from there. Each new answer runs in your own engine session with your own access. Theirs is never resumed.
 - **Connected apps.** Google, Slack, Notion, Linear, Figma, or any MCP server by its address.
 - **Every device.** Browser, Mac, Windows, Linux, iPhone and Android.
 
@@ -120,6 +120,6 @@ CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as
 
 [AGPL-3.0-only](LICENSE): if you offer a modified version over a network, offer its source to those users. The cloud protocol is MIT ([license](shared/src/cloud-protocol/LICENSE)). [Notices](NOTICE) · [Third-party notices](docs/THIRD-PARTY-NOTICES.md)
 
-Claude Code and Codex have their own terms; this project is not endorsed by Anthropic or OpenAI. Claude is a trademark of Anthropic.
+Claude Code and Codex have their own terms. This project is not endorsed by Anthropic or OpenAI. Claude is a trademark of Anthropic.
 
 [Docs](docs/README.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Discord](https://discord.gg/zUVfSR8MVk)
