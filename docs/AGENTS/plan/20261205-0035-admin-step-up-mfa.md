@@ -3,9 +3,9 @@
 - Date (UTC): 2026-12-05 00:35 (revised 2026-12-05 after the owner approved phase 1)
 - Branch: `fix/admin-step-up-mfa`
 - Status: draft, phase 1 approved by the owner (2026-12-05); no code yet
-- Where: server/src/auth, server/src/http, server/src/integrations/google-drive (broker), shared/src/api,
-  shared/src/cloud-protocol (MIT), web; one trina-cloud PR for the control plane. Why: sign-in, the endpoint gate, the
-  admin screens and the Google broker live there (see docs/REPOSITORY-RULES.md)
+- Where: server/src/auth, server/src/http, shared/src/api, web; a read of server/src/integrations/google-drive/broker.ts
+  for the off-switch guard. No trina-cloud change. Why: sign-in, the endpoint gate and the admin screens live there (see
+  docs/REPOSITORY-RULES.md)
 - Version impact: **patch, 0.38.2, shipped as a security fix** (owner, 2026-12-05). Reason: it closes a CASA 3.3.1 gap
   (admin MFA was opt-in). It does bring a visible new step and screens, which docs/RELEASE-CI.md would otherwise call
   minor. The release notes say so under "admin checks".
@@ -49,7 +49,7 @@ Later, not in this plan:
 | `team` (`auth.adminMfa` switch, Admin › Sign-in methods) | **removed** from the UI. The stored setting is ignored, not deleted, so a rollback reads it | step-up is always on |
 | `google` (Google data / team Google) | **removed**, with `teamGoogleConnected`, `GoogleMfaNote`, the `*Google` texts | step-up applies everywhere |
 | `server` (`MYCEL_ADMIN_MFA=required`) | a no-op with a start-up notice: "no longer needed: owners and admins always confirm before Admin" | already the default |
-| new: `MYCEL_ADMIN_STEP_UP=off` | the only way to turn step-up off: a self-hosted server without Trina's Google broker | below |
+| new: `MYCEL_ADMIN_STEP_UP=off` | the only way to turn step-up off: a self-hosted server with its own Google client, never one that uses Trina's broker | below |
 | sign-in "Trust this device for 30 days" | becomes the step-up trusted device (sliding) | same table, same cookie |
 
 **D5, the old API kept for one release** (cheap: no new code paths). This applies to `GET /api/admin/admin-mfa` and
@@ -63,55 +63,27 @@ All are marked deprecated in the contract and removed in the release after.
 
 ## Self-hosted servers: turning it off (owner, 2026-12-05)
 
-- **On by default everywhere.** Variable: `MYCEL_ADMIN_STEP_UP`, value `off` (spaces and case ignored). Any other
-  value, or none, means on. A value other than `off`/`on` gives a start-up warning.
-- `off` is honoured only when **both** hold. Otherwise the server logs why and keeps step-up on:
-  - (a) the server is not hosted (`system/deployment.ts isHosted` false). Hosted servers are ours, in CASA scope, and
-    the control plane never sets the variable;
-  - (b) the server does not get Google data through Trina's OAuth client (the hosting service's Google broker,
-    `integrations/google-drive/broker.ts`). With `off`, the server:
-    - never asks the broker: no `register`, `status`, `start`, `redeem` or `refresh` (`revoke` still goes, so tokens
-      can be dropped);
-    - shows its Google cards as "Set your company's own Google app to use Google here" (`own-app.ts`, the existing
-      path);
-    - connections made through the broker turn "Reconnect" and need the own client.
-- A server with its own Google client (`client.json`, `MYCEL_GOOGLE_DRIVE_CLIENT_FILE`, or own app) is outside our CASA
-  scope, so `off` is allowed there.
-- **Sign in with Google** through the hosting service (`google-signin` broker, `CP_GOOGLE_SIGNIN_SELF`) carries
-  identity only (openid, email, profile), not Google data. It is not refused with `off`. If the owner wants it refused
-  too, it is the same check on its calls (owner question, Q1).
+We give self-hosted servers nothing: no Trina broker or relay of any kind. A self-hosted server uses the operator's own
+Google client, which is outside our CASA scope, so its operator may turn the step-up off.
+
+- **On by default everywhere.** Variable `MYCEL_ADMIN_STEP_UP`, value `off` (spaces and case ignored). Any other value,
+  or none, means on. A value other than `off` or `on` gives a start-up warning.
+- **The only guard, on the server only:** `off` is ignored, and the server logs why at start-up and on the Admin row,
+  when this server uses Trina's hosting-service broker. That covers our hosted servers and the servers we run (jdr,
+  sincere). "Uses the broker" means any of these:
+  - the server is hosted (`system/deployment.ts isHosted`), where the broker is the default;
+  - `MYCEL_GOOGLE_DRIVE_BROKER_URL` names a broker (`integrations/google-drive/broker.ts brokerOrigin` is not null);
+  - Sign in with Google goes through the hosting service (`auth/google-login-broker.ts` configured).
+
+  It is one function, `stepUpOffAllowed(ctx)`, read at start-up and by the policy. Nothing a request or a team setting
+  does can change it.
+- With `off` honoured, the server also skips the edition's implicit self-install broker default
+  (`selfInstalledDefault`), so it never asks Trina's console for anything.
 - Admin › Sign-in methods shows a read-only row on such a server: "Two-step confirmation for Admin is turned off by
-  this server's operator".
-
-**Where the broker check goes: both sides, in this order.**
-
-1. **Control plane first** (trina-cloud PR; the CP must be deployed before any team server sends the new field).
-   - The broker bodies are parsed with exact key lists (`parseDriveBrokerStart`, `…Redeem`, `…Refresh`, `…Status`,
-     register in `shared/src/cloud-protocol/drive-broker.ts`, vendored at trina-cloud
-     `src/vendor/public/cloud-protocol/drive-broker.ts`). A new key in a body is refused 400 by today's CP.
-   - So the protocol (MIT) gains an optional signed body field `adminStepUp: 'on'` on `status`, `start`, `redeem`,
-     `refresh` and `register` (not `revoke`). It is inside the body, so it is covered by the Ed25519 signature
-     (`driveBrokerSigningString` hashes the body).
-   - In `src/drive-broker/broker.ts signed()`, after `callerOfKey`: a call without `adminStepUp: 'on'` is refused with
-     a new error code `step_up_required` (403; added to `DRIVE_BROKER_ERRORS` on both sides). `revoke` is exempt.
-   - The refusal is behind a CP switch `CP_DRIVE_BROKER_REQUIRE_STEP_UP`:
-     - `log` (default at first): count and log callers without it;
-     - `on`: refuse.
-
-     The operator moves it to `on` once every served server (hosted teams and registered servers) runs 0.38.2 or
-     later. Otherwise older servers lose Google at once.
-   - Ops CLI `drive-broker list` shows each server's last seen `adminStepUp`.
-2. **Team server** (this repo):
-   - `DriveBroker.call` adds `adminStepUp: 'on'` to every call except `revoke`, and only while step-up is on.
-   - With `off` it does not call the broker at all (above), so an honest server never sends a false claim.
-   - An older CP answering 400 to the field (rollout order broken) shows as "Not available yet". The server retries
-     without the field only while the CP is older, judged from that 400 (one retry per call, logged).
-3. **Honest limits** (to say in the decision file):
-   - The claim is self-attested. A modified self-hosted server can send `adminStepUp: 'on'` with step-up off; there is
-     no remote attestation of code we do not run.
-   - The protection is: our code never lies; the claim is signed and logged per server key; self-registration stays
-     behind `CP_DRIVE_BROKER_SELF_REGISTER` (off until the owner opens it); and an operator can disable any server.
-   - For hosted servers the CP controls the environment, so the claim is true by construction.
+  this server's operator". Where `off` was ignored, the row says: "This server uses Trina's Google service, so
+  two-step confirmation for Admin stays on".
+- Possible later, as a note only: the control plane could also refuse broker calls from a server that reports step-up
+  off. Not in this plan; no trina-cloud change.
 
 ## Trusted device and step-up mechanics
 
@@ -295,7 +267,7 @@ In (phase 1, 0.38.2):
 - `Me.session.stepUp: { needed, enrolled, recoveryLeft, broken?, off? }` for owners and admins, plus the D5
   deprecated fields.
 - Revokes (the owner's revoke is new; role change widened); `mfa_at` cleared on revoke.
-- Broker: the `adminStepUp` field, no broker with `off`, the protocol file (MIT) and its vectors.
+- `stepUpOffAllowed`: `off` ignored, and logged, when a broker is configured; `selfInstalledDefault` skipped when `off` is honoured.
 - The (a) list of in-process admin actions; realtime admin events.
 - Removals:
   - the team switch UI
@@ -312,14 +284,12 @@ In (phase 1, 0.38.2):
   - decision file
   - `changes/admin-step-up-mfa.md`
   - `docs/CONNECTIONS.md` (the Google paragraph goes)
-  - `docs/GOOGLE-DRIVE.md` and `docs/GOOGLE-APPS.md` (broker needs step-up on)
+  - `docs/GOOGLE-DRIVE.md` and `docs/GOOGLE-APPS.md` (a server on the broker keeps step-up on)
   - `docs/features.ts`, `docs/ASKS.md`, http-api reference
   - site docs for the two-step confirmation and `MYCEL_ADMIN_STEP_UP`
 
-trina-cloud PR (separate, deployed first): the optional `adminStepUp` field accepted, `step_up_required`, and
-`CP_DRIVE_BROKER_REQUIRE_STEP_UP` (`log`, then `on`), ops CLI column, its tests.
-
-Out: phone-app approval like LINE PC, push approval, SMS codes, a per-person "also ask at sign-in", passkeys (never).
+Out: phone-app approval like LINE PC, push approval, SMS codes, a per-person "also ask at sign-in", passkeys (never), any
+trina-cloud change (a control-plane refusal is a possible later note only).
 
 ## Steps
 
@@ -327,7 +297,7 @@ Out: phone-app approval like LINE PC, push approval, SMS codes, a per-person "al
    review.
 2. Server: policy, `enforceAuth`, `Me`, sliding renew, revokes, release of held sign-ins, `MYCEL_ADMIN_STEP_UP`,
    audit rows, the (a) checks, realtime.
-3. Broker: protocol field and error code (shared, MIT), `DriveBroker.call`, no broker with `off`; trina-cloud PR.
+3. Off-switch guard: `stepUpOffAllowed`, its log lines, the Admin row.
 4. Web: Admin gate, setup flow with pictures in 6 languages, the 41 surfaces, removals, Members revoke.
 5. Docs and the decision `docs/decisions/<date>-admin-step-up-mfa.md`. It supersedes the sign-in-gate parts of
    20261202-casa-admin-mfa-uploads (3.3.1), 20261202-admin-mfa-opt-in, 20261203-admin-mfa-google and
@@ -336,19 +306,18 @@ Out: phone-app approval like LINE PC, push approval, SMS codes, a per-person "al
    - no absolute cap, as a deliberate choice: CASA v2.1.1 has no session-length requirement; NIST 800-63B rev 4 and
      ASVS 5.0 recommend one; the 30-day absolute sign-in stays
    - the `MYCEL_ADMIN_STEP_UP=off` conditions and why (own Google client = outside our CASA scope)
-   - the broker check on both sides and its self-attested limit
+   - the off switch is ignored on any server that uses Trina's broker (server-side check only)
    - hosted servers never off
 
    Also `changes/admin-step-up-mfa.md`: "Owners and admins now confirm with an authenticator app when they open
    Admin, once per device (remembered while used); signing in no longer asks for a code."
 6. Checks, tests, QA on qa.trina.app with test data; read-only version check of the hosted servers in the table.
-7. Rollout order: trina-cloud PR deployed (`log`) → this PR in a dev batch → release 0.38.2 → every served server on
-   it → `CP_DRIVE_BROKER_REQUIRE_STEP_UP=on`.
+7. Rollout order: this PR in a dev batch → QA on qa.trina.app → release 0.38.2 → hosted servers, jdr and sincere update
+   (potenlab only on the owner's word).
 
 ## Owner questions left
 
-- Q1: refuse Sign in with Google through the hosting service when step-up is off too (identity only; recommended no).
-- Q2: potenlab.trina.app: update it to 0.38.2 when released (recommended: yes, it is the fix for its 0.36.0 pin).
+- Q1: potenlab.trina.app: update it to 0.38.2 when released (recommended: yes, it is the fix for its 0.36.0 pin).
 
 ## Risks
 
@@ -365,9 +334,9 @@ Out: phone-app approval like LINE PC, push approval, SMS codes, a per-person "al
   This is the same as before, and admin power now needs the factor.
 - **Lockout:** never of the normal app; Admin always has "Back to the app". Owners recover with recovery codes, then
   the CLI or the tenant command.
-- **Broker rollout:** a CP set to `on` before every served server runs 0.38.2 cuts Google off for older ones; hence
-  `log` first. A team server talking to an older CP must not lose Google; hence the one retry without the field.
-- **Self-attested claim:** a modified self-hosted server can lie; see "Honest limits".
+- **Off switch on a broker server:** an operator who sets `off` on a server we run would find it ignored; the log line
+  and the Admin row say why. A self-hosted operator who later points the server at a broker gets step-up back on at the
+  next start.
 - **Rollback to 0.36.0.** 0.36.0 has migrations up to 137_a and asks at sign-in where `personal`/`team`/`server` say
   so; an enrolled person is always asked.
   - Admins who enrolled for step-up are asked for the code at every sign-in, with no trusted devices (0.36.0 ignores
@@ -376,8 +345,6 @@ Out: phone-app approval like LINE PC, push approval, SMS codes, a per-person "al
   - The stored `auth.adminMfa` applies again.
   - `MYCEL_ADMIN_STEP_UP` is ignored.
   - No data is lost; an update later reads the devices again.
-  - Broker: 0.36.0 sends no `adminStepUp`, so once the CP is `on`, a rolled-back server loses Google through the
-    broker. Say so in the notes; an operator can set the CP per server or keep `log` while a rollback lasts.
 - Phone and desktop: no app release (web only).
 - i18n: about 30 new or changed strings × 6 languages, plain words; pictures carry no text, so they need no
   translation.
@@ -395,13 +362,11 @@ Out: phone-app approval like LINE PC, push approval, SMS codes, a per-person "al
     forget. An open sign-in loses Admin at once; a new device is asked.
   - Held sign-ins released at upgrade.
   - `MYCEL_ADMIN_STEP_UP=off` honoured on a self-hosted server with its own Google client; refused on a hosted one;
-    refused while the broker serves Google (and then no broker calls are made).
+    ignored and logged with `MYCEL_GOOGLE_DRIVE_BROKER_URL` set or the Google sign-in broker configured; with `off`
+    honoured, no broker call is made (no implicit self-install default).
   - `MYCEL_ADMIN_MFA` notice; demo and dev `off`.
   - D5 deprecated answers; #1068 drops still happen (`c-google-apps-team.test.ts`).
   - The (a) list refuses without step-up; the `mcp:admin` grant binding.
-- Broker (`tests/unit/c-drive-broker.test.ts`, protocol vectors): `adminStepUp` signed into every call but `revoke`;
-  none with `off`; one retry without it on an older CP's 400. trina-cloud: `log` counts, `on` refuses with
-  `step_up_required`, `revoke` exempt, hosted and registered callers alike.
 - `tests/security`: admin endpoints without step-up are 403 `step_up_required`; a recovery code never trusts a device;
   a revoked device's sign-in loses Admin at once; `off` cannot be set by any request or team setting.
 - Web unit: the Admin gate; background reads open no dialog; setup steps; one-device phone path.
