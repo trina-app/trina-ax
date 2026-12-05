@@ -12,7 +12,7 @@ import { API, DEMO_GATE_KEY_HEADER, DEMO_LIMIT_DEFAULT, DEV_SESSION_COOKIE, SESS
 import { cookieFor, FREE_ROAM_SESSION_COOKIE, readToken, sessionCookie } from '../../server/src/auth/service'
 import { ConfigError, loadAppConfig } from '../../server/src/app-config'
 import { featuresOf } from '../../server/src/system/deployment'
-import { budgetBlock, demoLimitState, demoUsed, setDemoLimit } from '../../server/src/admin/budgets'
+import { DEMO_RUNNING_MARGIN, budgetBlock, demoLimitState, demoUsed, runningBudgetBlock, setDemoLimit } from '../../server/src/admin/budgets'
 import { demoQuestionsLeft } from '../../web/src/lib/freeRoam'
 import { createBroker } from '../../server/src/credentials/broker'
 import { credentialsOf, getRow, listRows } from '../../server/src/credentials/store'
@@ -735,6 +735,34 @@ describe('the model proxy on a free-roam demo', () => {
     expect(r.status).toBe(403)
     expect((await r.json()).error.message).toBe('budget_exceeded')
     expect(events.map((e) => e.ev.type)).toContain('budget')
+    env.db.query("DELETE FROM turns WHERE id = 'pt-full'").run()
+  })
+
+  test('an answer that began under the limit finishes past it, up to the running margin; a new one is refused at the limit (HN QA 12-05)', async () => {
+    answer = { status: 200, body: {} }
+    for (const id of (env.db.query("SELECT id FROM turns WHERE usage_source = 'proxy'").all() as { id: string }[]).map((x) => x.id)) env.db.query('DELETE FROM turns WHERE id = ?').run(id)
+    setDemoLimit(env.db, 1000)
+    // 900 used by earlier questions, then one turn that goes on: each of its requests 200 weighted
+    env.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status, input_tokens, output_tokens, usage_source) VALUES ('pt-before', 'c', 'alice', 'claude-code', 'done', 900, 0, 'proxy')").run()
+    const turn = 'pt-running'
+    env.db.query("INSERT INTO turns (id, chat_id, user_id, engine, status) VALUES (?, 'c', 'alice', 'claude-code', 'running')").run(turn)
+    const token = issueProxyToken(env.db, turn, 'alice', { credentialId: cred, family: 'anthropic' })
+    const ask = () => fetch(proxy.url + '/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': token },
+      body: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 5, messages: [{ role: 'user', content: 'hi' }] }) })
+    usages.push({ input_tokens: 200, output_tokens: 0 }, { input_tokens: 200, output_tokens: 0 })
+    expect((await ask()).status).toBe(200) // 900 -> 1100: over the limit, the answer goes on
+    expect(budgetBlock(env.db, 'alice', 'en')?.params).toMatchObject({ reason: 'demo_limit' })
+    expect(runningBudgetBlock(env.db, 'alice', turn, 'en')).toBeNull()
+    expect((await ask()).status).toBe(200) // 1300: still under 1000 x DEMO_RUNNING_MARGIN
+    usages.length = 0
+    usages.push({ input_tokens: 200, output_tokens: 0 })
+    expect((await ask()).status).toBe(200) // 1500: at the margin now
+    expect(runningBudgetBlock(env.db, 'alice', turn, 'en')?.params).toMatchObject({ reason: 'demo_limit' })
+    expect((await ask()).status).toBe(403)
+    // a turn that starts after the limit (everything before it is over) is refused at once
+    const late = await call()
+    expect(late.status).toBe(403)
+    expect(DEMO_RUNNING_MARGIN).toBeLessThan(1.4) // demo-gate's own cap per instance (limits.instanceCapMargin) stays above
   })
 })
 

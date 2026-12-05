@@ -795,7 +795,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
         )}
     </>
   )
-  const hint = composerHint(t, { transcribing: voice.transcribing ? voice.transcribingText : null, waiting: busy && queueing, own: boxLabel })
+  const hint = demoOut ? t('demo.free.outPlaceholder') : composerHint(t, { transcribing: voice.transcribing ? voice.transcribingText : null, waiting: busy && queueing, own: boxLabel })
 
   const body = (
     // files dropped anywhere on the panel go with the next question (the overlay over the panel shows the drop)

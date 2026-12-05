@@ -5143,6 +5143,7 @@ export const en: Record<MessageKey, string> = {
   "demo.free.limit.start": "Start free",
   "demo.free.limit.look": "Look around",
   "demo.free.out": "You've used all your questions. You can still look around everything here.",
+  "demo.free.outPlaceholder": "No questions left in this demo",
   "demo.free.rest": "The live demo is resting, try again later.",
   "demo.free.busy": "The demo is busy, try again in a bit.",
   "demo.free.restUntil": "The AI is resting. Try again around {time}. You can still look around the team meanwhile.",
