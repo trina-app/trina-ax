@@ -7,6 +7,7 @@
 //	read-config  parse enroll.json (ee/cloud/contracts/substrate.ts EnrollFile)
 //	data-disk    mount the data disk (ext4, label axdata) at BASE, formatting it only when it is completely blank
 //	seed         copy the kit the image installed (/usr/lib/mycel/seed-base) into BASE when BASE holds no install
+//	engines      download the AI engines the install names (the image carries none): <kit>/install-linux.sh engines
 //	relay-key    create the team's relay Ed25519 key IN the VM (<data>/relay/team-key.pem); the private key never leaves
 //	enroll       POST {controlPlane}/enroll with the one-time token: setup token, relay registration, plan, notices
 //	apply        server.json, /etc/default/mycel, plan/notices (mycel-ctl), registration.json, setup-token, restore
@@ -43,6 +44,7 @@ func main() {
 	flag.StringVar(&p.StatusFile, "status-file", "/run/ax/enroll-status.json", "progress and result, read by ax-hostd")
 	flag.StringVar(&p.Base, "base", "/var/lib/mycel", "install base; the data disk is mounted here")
 	flag.StringVar(&p.Seed, "seed", "/usr/lib/mycel/seed-base", "the kit installed by the image build (copied into an empty BASE)")
+	flag.StringVar(&p.Kit, "kit", "/usr/lib/mycel/kit", "the kit the image keeps; its install-linux.sh downloads the AI engines (\"\" = skip)")
 	flag.StringVar(&o.DataDevice, "data-device", "auto", "auto | none | a block device path")
 	flag.BoolVar(&o.Standalone, "standalone", false, "self-host: no control plane; write a local first-setup token")
 	flag.BoolVar(&o.NoStart, "no-start", false, "do everything except enabling/starting the units (tests, image checks)")
@@ -52,8 +54,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "mycel-enroll: unexpected argument %q\n", flag.Arg(0))
 		os.Exit(2)
 	}
-	if !strings.HasPrefix(p.Base, "/") || !strings.HasPrefix(p.Seed, "/") {
-		fmt.Fprintln(os.Stderr, "mycel-enroll: --base and --seed must be absolute paths")
+	if !strings.HasPrefix(p.Base, "/") || !strings.HasPrefix(p.Seed, "/") || (p.Kit != "" && !strings.HasPrefix(p.Kit, "/")) {
+		fmt.Fprintln(os.Stderr, "mycel-enroll: --base, --seed and --kit must be absolute paths")
 		os.Exit(2)
 	}
 	switch o.DataDevice {
@@ -86,6 +88,8 @@ func main() {
 		Getenv:        os.Getenv,
 		Out:           os.Stdout,
 		RetryDeadline: 5 * time.Minute,
+		// ax-hostd waits 300 s (Proxmox, EC2) for the whole enroll: fail with the reason well before that
+		EngineDeadline: 3 * time.Minute,
 	}
 	if err := e.Main(); err != nil {
 		fmt.Fprintf(os.Stderr, "mycel-enroll: %v\n", err)
