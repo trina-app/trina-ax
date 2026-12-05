@@ -104,5 +104,7 @@ contextBridge.exposeInMainWorld('mycelUi', {
     syncMedia: () => ipcRenderer.send('ui:term-sync-media'),
     /** GitHub mode: the repository picked on the bar ("owner/name"), with the line the bar showed */
     pickRepo: (id: string, shown: string, full: string) => ipcRenderer.send('ui:term-pick-repo', String(id), String(shown), String(full)),
+    /** GitHub mode: the synced line's quiet "use a GitHub repository instead" */
+    useGitHub: () => ipcRenderer.send('ui:term-use-github'),
   },
 })

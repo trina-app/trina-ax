@@ -1709,7 +1709,24 @@ body.term[data-place='window'] .term-bar {
   word-break: break-all;
   user-select: all;
 }
+/* GitHub mode: the synced line's quiet "use a GitHub repository instead" (a plain link, not a button) */
+.term-sync-link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.term-sync-link:hover,
+.term-sync-link:focus-visible {
+  color: var(--text);
+}
 .term-github-clone[hidden],
+.term-sync-link[hidden],
 .term-ask-repos[hidden] {
   display: none;
 }

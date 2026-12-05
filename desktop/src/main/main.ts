@@ -602,6 +602,11 @@ function registerIpc() {
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
   // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
   ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
+  // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar
+  ipcMain.on('ui:term-use-github', (e) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.useGitHub(team, me, win!.syncHttp()).catch(() => {}) })
+  })
   // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
   ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
     if (!fromTerm(e) || typeof id !== 'string') return

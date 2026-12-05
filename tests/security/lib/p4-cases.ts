@@ -18,6 +18,8 @@ export const P4_SPECS: Record<string, Spec> = {
   syncMode: { build: (c, w) => c.get(`/api/sync/mode?chatId=${w.ids.teamChat}`), scope: 'team-chat' },
   syncGitHubRepos: { build: (c, w) => c.get(`/api/sync/github/repos?chatId=${w.ids.teamChat}`), scope: 'team-chat' },
   setSyncGitHub: { build: (c, w) => c.post('/api/sync/github', { chatId: w.ids.teamChat, owner: 'acme', repo: 'web' }), scope: 'team-chat' },
+  // an admin's reset of a project's GitHub choice: admins only (auth level), and a project with none is 404 for them
+  resetSyncGitHub: { build: c => c.del('/api/admin/sync/github/00000000-0000-7000-8000-000000000000'), scope: 'nobody' },
   // a synced folder's Version history (server/src/sync/history.ts, restore.ts): the list of synced folders is the caller's
   // own (only folders they can open); the history, a point, restore and restart of a folder nobody linked: refused for
   // everyone (tests/unit/b-sync-history.test.ts)

@@ -99,7 +99,9 @@ let rulesOpen = false
 // the folder sync's line for this chat's folder: when it last synced, what waits, what was not written; never git words
 const syncText = h('span', { class: 'term-sync-text', 'data-testid': 'term-sync-text' })
 const syncGet = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-sync-get', hidden: true, onclick: () => ui.term.syncMedia() })
-const syncLine = h('div', { class: 'term-sync', 'data-testid': 'term-sync', hidden: true }, syncText, syncGet)
+// GitHub mode: the quiet line at the end for an editor (docs/decisions/20261205-folder-sync-github.md)
+const syncGitHub = h('button', { type: 'button', class: 'term-sync-link', 'data-testid': 'term-sync-github', hidden: true, onclick: () => ui.term.useGitHub() })
+const syncLine = h('div', { class: 'term-sync', 'data-testid': 'term-sync', hidden: true }, syncText, syncGet, syncGitHub)
 // GitHub mode (docs/decisions/20261205-folder-sync-github.md): the bar's repository list, and the pane's line ("Uses
 // GitHub: owner/repo" on the linker's pane; the clone line while the folder is empty, with Copy)
 askRun.addEventListener('click', () => {
@@ -378,9 +380,12 @@ function renderSync(s: TermState) {
   if (v.media) parts.push(tr('sync.media', { n: String(v.media) }))
   if (v.leftOut.length) parts.push(tr('sync.leftOut', { folders: v.leftOut.join(', ') }))
   if (v.problems.length) parts.push(tr('sync.notWritten', { paths: v.problems.join(', ') }))
+  if (v.editorFirst) parts.splice(0, parts.length, tr('github.readerWaits'))
   syncText.textContent = parts.join(' · ')
   syncGet.hidden = !v.media
   syncGet.textContent = tr('sync.getMedia')
+  syncGitHub.hidden = !v.canGitHub
+  syncGitHub.textContent = tr('github.switchLink')
 }
 
 /** GitHub mode on the bar and the pane (main/terminal.ts howSynced, githubView). Runs after the bar's own render: for
@@ -389,17 +394,18 @@ function renderSync(s: TermState) {
 function renderGitHub(s: TermState) {
   const a = s.ask
   const kind = a?.kind
-  const mine = kind === 'sync-mode' || kind === 'sync-github'
-  const pick = kind === 'sync-github' && a?.github === 'pick'
+  const mine = kind === 'sync-github'
+  const pick = mine && a?.github === 'pick'
   askRepos.hidden = !pick
   if (a && mine) {
     const project = a.sync?.folder ?? s.project ?? ''
-    askText.textContent = kind === 'sync-mode' ? tr('github.modeAsk', { project }) : a.github === 'pick' ? tr('github.pickAsk', { project }) : a.github === 'empty' ? tr('github.emptyAsk') : tr('github.connectAsk')
+    askText.textContent = a.github === 'pick' ? tr('github.pickAsk', { project }) : a.github === 'empty' ? tr('github.emptyAsk') : tr('github.connectAsk')
     askLine.hidden = askWhere.hidden = askAlways.hidden = true
-    askSyncNote.hidden = kind !== 'sync-mode'
-    askSyncNote.textContent = kind === 'sync-mode' ? tr('github.modeNote') : ''
-    askRun.textContent = kind === 'sync-mode' ? tr('github.keepTeam') : a.github === 'pick' ? tr('github.useRepo') : a.github === 'empty' ? tr('github.chooseOnGitHub') : tr('github.connect')
-    askDeny.textContent = kind === 'sync-mode' ? tr('github.useGitHub') : tr('sync.notNow')
+    // switching a project Trina's sync keeps: one line says it stops for everyone
+    askSyncNote.hidden = !(pick && a.replace)
+    askSyncNote.textContent = pick && a.replace ? tr('github.replaceNote') : ''
+    askRun.textContent = a.github === 'pick' ? tr('github.useRepo') : a.github === 'empty' ? tr('github.chooseOnGitHub') : tr('github.connect')
+    askDeny.textContent = tr('sync.notNow')
     if (pick) {
       const list = a.repos ?? []
       const now = [...askRepos.options].map((o) => o.value)
@@ -414,7 +420,9 @@ function renderGitHub(s: TermState) {
   const g = s.github
   ghLine.hidden = !g
   if (!g) return
-  ghText.textContent = [g.repo ? tr('github.uses', { repo: g.repo }) : tr('github.usesOther'), g.clone ? tr('github.cloneHint') : ''].filter(Boolean).join(' · ')
+  // the repository's name only for the person who set it and admins; others are told whom to ask for it
+  const ask = g.linker ? tr('github.askLinker', { name: g.linker }) : tr('github.askEditor')
+  ghText.textContent = g.repo ? [tr('github.uses', { repo: g.repo }), g.clone ? tr('github.cloneHint') : ''].filter(Boolean).join(' · ') : `${tr('github.usesOther')} ${ask}`
   ghClone.hidden = ghCopy.hidden = !g.clone
   if (ghClone.textContent !== (g.clone ?? '')) { ghClone.textContent = g.clone ?? ''; ghCopy.textContent = tr('github.copy') }
   if (!ghCopy.textContent) ghCopy.textContent = tr('github.copy')

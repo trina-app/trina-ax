@@ -307,7 +307,7 @@ export class SyncService {
       }
       // the first link of a project decides how its folder is kept in step (Trina's sync or a GitHub repository,
       // ./github.ts): an editor's choice, never a reader's
-      if (!folderId && !canWrite(this.ctx.files, user, folder) && !this.ctx.db.query('SELECT 1 FROM sync_roots WHERE project_id = ? LIMIT 1').get(cp.projectId)) refuse('forbidden', 'read_only')
+      if (!canWrite(this.ctx.files, user, cp.folder) && !this.ctx.db.query('SELECT 1 FROM sync_roots WHERE project_id = ? LIMIT 1').get(cp.projectId)) refuse('forbidden', 'read_only')
       assertSyncRoom(0)
       const id = newId()
       this.ctx.db.query('INSERT INTO sync_roots (id, kind, project_id, folder_id, mode, linked_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')

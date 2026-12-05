@@ -14,6 +14,8 @@ export const syncGitHubRoutes: RouteModule = {
     const gh = new SyncGitHubService(syncOf(ctx))
     kit.handle(API.syncMode, ({ c, auth, query }) => mapErrors(c.get('locale'), () => gh.mode(auth.user.id, query.chatId)))
     kit.handle(API.syncGitHubRepos, ({ c, auth, query }) => mapErrors(c.get('locale'), () => gh.repos(auth.user.id, query.chatId)))
-    kit.handle(API.setSyncGitHub, ({ c, auth, body }) => mapErrors(c.get('locale'), () => gh.setGitHub(auth.user.id, body.chatId, body.owner, body.repo)))
+    kit.handle(API.setSyncGitHub, ({ c, auth, body }) => mapErrors(c.get('locale'), () => gh.setGitHub(auth.user.id, body.chatId, body.owner, body.repo, body.replaceTrina === true)))
+    // an admin's reset of a project's GitHub choice (auth 'admin' in the contract)
+    kit.handle(API.resetSyncGitHub, ({ c, auth, params }) => mapErrors(c.get('locale'), () => gh.resetGitHub(auth.user.id, params.projectId)))
   },
 }

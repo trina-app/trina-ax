@@ -1,6 +1,7 @@
 // Folder sync, GitHub mode: the routes on a real server (docs/decisions/20261205-folder-sync-github.md;
 // server/src/sync/github.ts, server/src/routes/sync-github.ts, Integrations.githubReposOf). Fixture: olga = owner;
-// alice and dave edit the team project "Web", bob reads it only; carl is a member outside it; a guest of the project.
+// alice and dave edit the team project "Web", bob reads it only, adam is an admin in it; carl is a member outside it; a
+// guest of the project.
 // GitHub is faked in this process (connections/net.ts `answer`): nothing here reaches github.com. Each sign-in's token
 // belongs to one GitHub account, so a list read with the wrong person's token would show the wrong repositories.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -8,6 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { addGuest } from './guest-lib'
+import { componentC } from '../../server/src/team-files/component'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
 import { configureSyncGit } from '../../server/src/sync/git'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
@@ -66,14 +68,26 @@ class FakeGitHub {
 }
 
 let h: Harness, gh: FakeGitHub
-let olga: Client, alice: Client, bob: Client, carl: Client, dave: Client
-let ids: Record<'alice' | 'bob' | 'carl' | 'dave', string>
+let olga: Client, alice: Client, bob: Client, carl: Client, dave: Client, adam: Client
+let ids: Record<'alice' | 'bob' | 'carl' | 'dave' | 'adam', string>
 let projectId: string, other: string
-let aliceChat: string, bobChat: string, daveChat: string, otherChat: string
+let aliceChat: string, bobChat: string, daveChat: string, adamChat: string, otherChat: string
 
 const mode = (c: Client, chatId: string) => c.try('GET', `/api/sync/mode?chatId=${chatId}`)
 const repos = (c: Client, chatId: string) => c.try('GET', `/api/sync/github/repos?chatId=${chatId}`)
-const setRepo = (c: Client, chatId: string, owner: string, repo: string) => c.try('POST', '/api/sync/github', { chatId, owner, repo })
+const setRepo = (c: Client, chatId: string, owner: string, repo: string, replaceTrina?: boolean) => c.try('POST', '/api/sync/github', { chatId, owner, repo, ...(replaceTrina !== undefined ? { replaceTrina } : {}) })
+const reset = (c: Client, projectId: string) => c.try('DELETE', `/api/admin/sync/github/${projectId}`)
+
+/** a team project of alice's that bob reads only (and adam edits) */
+async function readerProject(name: string) {
+  const p = (await alice.call('POST', '/api/projects', { name, scope: 'team', instructions: '', participants: [{ subjectType: 'user', subjectId: ids.bob }, { subjectType: 'user', subjectId: ids.adam }] })).id as string
+  const folder = (h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(p) as { folder_path: string }).folder_path
+  const row = ensureFolderRow(h.ctx.db, folder)
+  const rules = (h.ctx.db.query('SELECT subject_type, subject_id, access FROM folder_rules WHERE folder_id = ?').all(row.id) as { subject_type: 'user' | 'group' | 'everyone'; subject_id: string | null; access: 'read' | 'write' | 'none' }[])
+    .filter((r) => r.access !== 'none').map((r) => ({ subjectType: r.subject_type, subjectId: r.subject_id, access: r.subject_id === ids.bob ? 'read' as const : r.access as 'read' | 'write' }))
+  writeFolderAccess(h.ctx.db, row.id, { rules: rules as never }, null)
+  return { id: p, folder, a: (await alice.call('POST', '/api/chats', { projectId: p })).id as string, b: (await bob.call('POST', '/api/chats', { projectId: p })).id as string }
+}
 const github = { kind: 'mcp', name: 'GitHub', url: MCP, auth: 'oauth' }
 
 /** a personal GitHub connection of `who`, signed in as the GitHub account `login` */
@@ -103,9 +117,10 @@ beforeAll(async () => {
   const b = await addMember(h, olga, { username: 'bob' })
   const c = await addMember(h, olga, { username: 'carl' })
   const d = await addMember(h, olga, { username: 'dave' })
-  alice = a.client; bob = b.client; carl = c.client; dave = d.client
-  ids = { alice: a.id, bob: b.id, carl: c.id, dave: d.id }
-  const p = await alice.call('POST', '/api/projects', { name: 'Web', scope: 'team', instructions: '', participants: [{ subjectType: 'user', subjectId: ids.bob }, { subjectType: 'user', subjectId: ids.dave }] })
+  const ad = await addMember(h, olga, { username: 'adam', role: 'admin' })
+  alice = a.client; bob = b.client; carl = c.client; dave = d.client; adam = ad.client
+  ids = { alice: a.id, bob: b.id, carl: c.id, dave: d.id, adam: ad.id }
+  const p = await alice.call('POST', '/api/projects', { name: 'Web', scope: 'team', instructions: '', participants: [{ subjectType: 'user', subjectId: ids.bob }, { subjectType: 'user', subjectId: ids.dave }, { subjectType: 'user', subjectId: ids.adam }] })
   projectId = p.id
   const folder = (h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(projectId) as { folder_path: string }).folder_path
   const row = ensureFolderRow(h.ctx.db, folder)
@@ -115,6 +130,7 @@ beforeAll(async () => {
   aliceChat = (await alice.call('POST', '/api/chats', { projectId })).id
   bobChat = (await bob.call('POST', '/api/chats', { projectId })).id
   daveChat = (await dave.call('POST', '/api/chats', { projectId })).id
+  adamChat = (await adam.call('POST', '/api/chats', { projectId })).id
   // carl's own project (alice is not in it)
   other = (await carl.call('POST', '/api/projects', { name: 'Carl', scope: 'team', instructions: '', participants: [] })).id
   otherChat = (await carl.call('POST', '/api/chats', { projectId: other })).id
@@ -185,9 +201,13 @@ describe('setting the mode', () => {
     const r = await setRepo(alice, aliceChat, 'ALICE-GH', 'Site')
     expect(r.status).toBe(200)
     // GitHub's own spelling is kept
-    expect(r.body).toEqual({ mode: 'github', repo: { owner: 'alice-gh', name: 'site' }, mine: true, canChoose: false })
-    expect((await mode(bob, bobChat)).body).toEqual({ mode: 'github', repo: { owner: 'alice-gh', name: 'site' }, mine: false, canChoose: false })
-    expect((await mode(dave, daveChat)).body.mine).toBe(false)
+    expect(r.body).toMatchObject({ mode: 'github', repo: { owner: 'alice-gh', name: 'site' }, linker: 'ALICE', mine: true, canChoose: false })
+    const setAt = r.body.setAt as string
+    expect(typeof setAt).toBe('string')
+    // L12: only the linker and admins get the repository's name; others get whom to ask
+    expect((await mode(bob, bobChat)).body).toEqual({ mode: 'github', linker: 'ALICE', setAt, mine: false, canChoose: false })
+    expect((await mode(dave, daveChat)).body).toEqual({ mode: 'github', linker: 'ALICE', setAt, mine: false, canChoose: false })
+    expect((await mode(adam, adamChat)).body).toEqual({ mode: 'github', repo: { owner: 'alice-gh', name: 'site' }, linker: 'ALICE', setAt, mine: false, canChoose: false })
     expect((await setRepo(alice, aliceChat, 'alice-gh', 'site')).status).toBe(200)
     expect((await setRepo(alice, aliceChat, 'acme', 'web.app')).body.error.params.reason).toBe('other_repo')
     const audit = h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'sync.github'").all() as { detail: string }[]
@@ -217,9 +237,65 @@ describe('setting the mode', () => {
     // the reader cannot decide for the project
     expect((await bob.try('POST', '/api/sync/link', { chatId: b2 })).body.error.params.reason).toBe('read_only')
     expect((await alice.try('POST', '/api/sync/link', { chatId: a2 })).status).toBe(200)
-    expect((await mode(alice, a2)).body).toEqual({ mode: 'trina', mine: false, canChoose: false })
+    // Trina's sync keeps it; the editor may still switch (the pane's quiet line), the reader may not
+    expect((await mode(alice, a2)).body).toEqual({ mode: 'trina', mine: false, canChoose: true })
+    expect((await mode(bob, b2)).body).toEqual({ mode: 'trina', mine: false, canChoose: false })
     expect((await setRepo(alice, a2, 'alice-gh', 'site')).body.error.params.reason).toBe('mode_set')
     // once linked, the reader's computer links too (PR 1a: the project folder is always allowed)
     expect((await bob.try('POST', '/api/sync/link', { chatId: b2 })).status).toBe(200)
+  })
+
+  test('a reader cannot make the first link through a subfolder they may write', async () => {
+    const p = await readerProject('Drafts')
+    componentC(h.ctx).files.save(ids.alice, `${p.folder}/drafts/a.txt`, 'a\n', null)
+    const sub = ensureFolderRow(h.ctx.db, `${p.folder}/drafts`)
+    writeFolderAccess(h.ctx.db, sub.id, { rules: [{ subjectType: 'user', subjectId: ids.bob, access: 'write' }, { subjectType: 'user', subjectId: ids.alice, access: 'write' }] as never }, null)
+    const r = await bob.try('POST', '/api/sync/link', { chatId: p.b, subfolder: 'drafts' })
+    expect(r.body.error.params.reason).toBe('read_only')
+    expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ?').get(p.id)).toEqual({ n: 0 })
+  })
+})
+
+describe('switching and the admin reset', () => {
+  test('an editor switches a project Trina\'s sync keeps only after seeing that it stops for everyone; its history stays, dormant', async () => {
+    const p = await readerProject('Switch')
+    expect((await alice.try('POST', '/api/sync/link', { chatId: p.a })).status).toBe(200)
+    expect((await alice.call('GET', '/api/sync/folders')).folders.some((f: { projectId?: string; folder?: string }) => JSON.stringify(f).includes('Switch'))).toBe(true)
+    // without the confirmation: refused; the reader: refused either way
+    expect((await setRepo(alice, p.a, 'alice-gh', 'site')).body.error.params.reason).toBe('mode_set')
+    expect((await setRepo(alice, p.a, 'alice-gh', 'site', false)).body.error.params.reason).toBe('mode_set')
+    expect((await setRepo(bob, p.b, 'bob-gh', 'bobs-repo', true)).body.error.params.reason).toBe('read_only')
+    const r = await setRepo(alice, p.a, 'alice-gh', 'site', true)
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ mode: 'github', mine: true })
+    // Trina's sync stops for everyone: no link, no Version history; its rows are kept for a reset
+    expect((await bob.try('POST', '/api/sync/link', { chatId: p.b })).body.error.params.reason).toBe('github_mode')
+    expect((await alice.call('GET', '/api/sync/folders')).folders.some((f: unknown) => JSON.stringify(f).includes('Switch'))).toBe(false)
+    expect((h.ctx.db.query('SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ?').get(p.id) as { n: number }).n).toBe(1)
+    const a = h.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'sync.github' AND target = ?").get(p.id) as { actor_id: string; detail: string }
+    expect(a.actor_id).toBe(ids.alice)
+    expect(JSON.parse(a.detail)).toMatchObject({ owner: 'alice-gh', repo: 'site', replacedTrina: true })
+  })
+
+  test('only an admin resets a project\'s GitHub choice; it is audited; Trina\'s sync comes back as it was', async () => {
+    const p = await readerProject('Reset')
+    expect((await alice.try('POST', '/api/sync/link', { chatId: p.a })).status).toBe(200)
+    expect((await setRepo(alice, p.a, 'alice-gh', 'site', true)).status).toBe(200)
+    // not the editor who set it, not a reader, not a member outside: admins only
+    for (const c of [alice, bob, carl]) expect((await reset(c, p.id)).status).toBe(403)
+    expect((await reset(adam, '00000000-0000-7000-8000-000000000000')).status).toBe(404)
+    expect((await reset(adam, p.id)).status).toBe(204)
+    expect((await reset(adam, p.id)).status).toBe(404)
+    const a = h.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'sync.github.reset' AND target = ?").get(p.id) as { actor_id: string; detail: string }
+    expect(a.actor_id).toBe(ids.adam)
+    expect(JSON.parse(a.detail)).toEqual({ owner: 'alice-gh', repo: 'site', linkedBy: ids.alice })
+    expect((await mode(alice, p.a)).body).toEqual({ mode: 'trina', mine: false, canChoose: true })
+    expect((await bob.try('POST', '/api/sync/link', { chatId: p.b })).status).toBe(200)
+    expect((await alice.call('GET', '/api/sync/folders')).folders.some((f: unknown) => JSON.stringify(f).includes('Reset'))).toBe(true)
+    // the owner resets too; a project nobody linked goes back to no choice
+    const q = await readerProject('Fresh')
+    expect((await setRepo(alice, q.a, 'alice-gh', 'site')).status).toBe(200)
+    expect((await reset(olga, q.id)).status).toBe(204)
+    expect((await mode(alice, q.a)).body).toEqual({ mode: 'none', mine: false, canChoose: true })
   })
 })

@@ -54,12 +54,18 @@ export interface TermSyncView {
   localOnly: number
   /** the team cannot record changes now (repo_full: the folder is over the cap; storage_full: the team's disk) */
   full?: 'repo_full' | 'storage_full'
+  /** an editor may switch the project to a GitHub repository: the quiet line at the end (GitHub mode) */
+  canGitHub?: boolean
+  /** a reader, and nobody linked the project yet: an editor links its folder first */
+  editorFirst?: boolean
 }
 
 /** The pane's GitHub line for a GitHub-mode folder (main/terminal.ts githubView; docs/decisions/20261205-folder-sync-github.md). */
 export interface TermGitHubView {
-  /** "owner/name", only on the pane of the person who set GitHub mode (others: null, "stays in step through GitHub") */
+  /** "owner/name", only for the person who set GitHub mode and for admins (others: null, they ask `linker`) */
   repo: string | null
+  /** who set it, for others' "Ask {linker} for the repository" (null: an editor of the project) */
+  linker?: string | null
   /** the line the person runs in an empty folder (null: the folder holds files) */
   clone: string | null
 }
@@ -91,10 +97,12 @@ export interface TermState {
     /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths); the
      * folder sync's questions (sync-first: send the folder's files the first time; sync-both: the folder and the team
      * both hold files; sync-deletes: a large delete; docs/decisions/20261202-folder-sync.md) */
-    kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-mode' | 'sync-github'
+    kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-github'
     /** sync-github (GitHub mode, docs/decisions/20261205-folder-sync-github.md): pick a repository, connect GitHub first,
-     * or let the app see a repository; `repos`: "owner/name" of each to pick from */
+     * or let the app see a repository; `repos`: "owner/name" of each to pick from; `replace`: Trina's sync keeps the
+     * project now and stops for everyone */
     github?: 'pick' | 'connect' | 'empty'
+    replace?: boolean
     repos?: string[]
     /** the received-code line is about new commits in a GitHub-mode folder */
     pulledGit?: boolean

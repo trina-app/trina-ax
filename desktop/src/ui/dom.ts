@@ -175,6 +175,8 @@ export interface MycelUi {
     syncMedia(): void
     /** GitHub mode's repository list: Use this repository ("owner/name", one the bar showed) */
     pickRepo(id: string, shown: string, full: string): void
+    /** GitHub mode: the synced line's quiet "use a GitHub repository instead" */
+    useGitHub(): void
   }
 }
 

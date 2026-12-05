@@ -86,3 +86,23 @@ also needs edit access now). `not_connected` on POST is a 409 (a precondition, n
 `tests/unit/b-sync-github.test.ts` (routes, IDOR, other person's and team connection, bad names, link refusal),
 `tests/unit/e-folder-sync-github.test.ts` (clone line in bash/zsh, pull-then-run, commit-only, .git reading, flag),
 `tests/security/lib/p4-cases.ts` (matrix cases for the three routes).
+
+## Review fixes (round 1)
+
+The owner's UX call and the security review of #1093; the decision file is updated to match.
+
+- **No mode question.** Trina's sync is the default; the `sync-mode` card and `github.modeNote` are gone. An editor
+  sees one quiet line at the end of the synced line ("Developers can use a GitHub repository instead") that opens the
+  repository step. Switching a project Trina's sync keeps: one line on the bar says it stops for everyone, and the
+  request carries `replaceTrina` (the server keeps no list of computers, so "while no other computer is linked" cannot
+  be checked; the audit log is pruned). Admin reset: `DELETE /api/admin/sync/github/:projectId`, audited; Trina's sync
+  comes back as it was (its rows stay, dormant).
+- **Reader first link:** needs edit access to the project folder, also through a subfolder; the reader's pane says an
+  editor links first.
+- **H1:** any line with a moving git/hub/gh part anywhere sets the flag (start and idle), HEAD moved or not;
+  submodule HEADs are watched. **M5:** reftable and other unreadable repositories are 'unknown', flagged at every look.
+  **M6:** git's global options and their values are skipped; `gh pr checkout`, `gh repo sync|clone`, `hub` count;
+  a pull inside a script is a known limit (decision). **L11:** the own commit needs HEAD's last reflog entry to be a
+  `commit:` from the commit before to it within the run. **L12:** only the linker and admins get `owner/repo`; others
+  are told whom to ask (no clone line).
+- The flag clears only on Run for a run a rule would allow, in the flagged folder (the same rule #1028 uses).
