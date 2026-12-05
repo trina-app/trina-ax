@@ -76,8 +76,33 @@ export function useChromeAppLinking(userId: string | null) {
       // the person's first profile: once, how many more this computer has (docs/decisions/20261130-chrome-extension-guide.md)
       if (all.length === 1) void nudgeOtherProfiles(cp, all, t, (to) => navigate.current(to))
     })
-    return () => { offPair(); offLinked() }
+    // a profile's extension told the app which link it holds (any way it was linked): the team keeps that profile on
+    // the link, so every window and the AI's list match it (docs/decisions/20261205-chrome-install-connects-itself.md)
+    const offKnown = cp.onProfileKnown?.((k) => void keepProfileOnLink(k))
+    return () => { offPair(); offLinked(); offKnown?.() }
   }, [userId, t])
+}
+
+/** (linkId, profile) pairs already kept this run */
+const keptProfiles = new Set<string>()
+
+/** The link `linkId` is this computer's profile `appProfile`: saved on the link when the team does not say so yet (only
+ * the person's own link: another's or another team's is a 404, nothing done). */
+export async function keepProfileOnLink(k: { linkId: string; appProfile: string }): Promise<boolean> {
+  if (typeof k?.linkId !== 'string' || !ChromeAppProfile.safeParse(k.appProfile).success) return false
+  const once = `${k.linkId}\0${k.appProfile}`
+  if (keptProfiles.has(once)) return false
+  keptProfiles.add(once)
+  try {
+    const l = (await api.call(API.chromeLinks)).links.find((x) => x.id === k.linkId)
+    if (!l || l.appProfile === k.appProfile) return false
+    await api.call(API.chromeUpdateLink, { params: { id: k.linkId }, body: { appProfile: k.appProfile } })
+    return true
+  } catch {
+    // an older team (it refuses the field) or offline: Settings still matches it through the app's own list
+    keptProfiles.delete(once)
+    return false
+  }
 }
 
 /** After the first profile linked through the app, once per person (prefs.chromeProfilesNudge): "{n} more profiles on

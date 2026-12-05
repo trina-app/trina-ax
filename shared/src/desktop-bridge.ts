@@ -572,6 +572,9 @@ export interface DesktopBridge {
     onPairRequest(cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>): () => void
     /** a profile linked through the app: the page's quiet notice with Undo (Undo = Disconnect that link) */
     onLinked(cb: (l: { linkId: string; label: string; browser: string }) => void): () => void
+    /** a profile's extension told the app which link of this team it holds (docs/decisions/
+     * 20261205-chrome-install-connects-itself.md): the page keeps that profile's key on the link. Older apps lack it. */
+    onProfileKnown?(cb: (k: { linkId: string; appProfile: string }) => void): () => void
   }
 }
 
@@ -589,6 +592,9 @@ export interface DesktopBrowserProfile {
   /** this computer's key for it (`<computer>:<browser>/<dir>`, ChromeAppProfile): a link the app made keeps the same
    * key, so Settings › AI browser matches it exactly. An older app sends none. */
   key?: string
+  /** the link this profile's extension told the app it holds (any way it was linked, this app run): Settings › AI
+   * browser shows the profile as connected even before the team knows the link's profile. Older apps send none. */
+  linkId?: string
 }
 
 export function getDesktopBridge(): DesktopBridge | null {

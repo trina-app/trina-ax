@@ -172,6 +172,9 @@ export interface PairServerDeps {
   askCode: (challenge: string, profile: { browser: string; dir: string }) => Promise<{ code: string } | null>
   /** a profile linked: the page's notice with Undo */
   linked: (l: { linkId: string; label: string; browser: string }) => void
+  /** the extension spoke first (`hello`: a fresh install asks to be linked, or a linked one says which link it holds);
+   * absent: refused (main/chrome-profiles.ts) */
+  hello?: (h: { mark: string; challenge?: string; linkId?: string; origin?: string }) => Promise<ChromeNativeReply>
   /** the side panel's local engines (main/local-engines.ts): an `engine.*` first line from an allowed extension origin;
    * the connection is theirs from then on (`rest`: what came after the first line). Absent: refused. */
   engine?: (c: { origin: string; request: unknown; socket: net.Socket; rest: Buffer }) => void
@@ -189,6 +192,11 @@ export async function handlePairMessage(d: PairServerDeps, msg: unknown): Promis
   if (!allowedOrigin(d, origin)) return refuse('refused')
   const r = ChromeNativeRequest.safeParse(request)
   if (!r.success) return refuse('refused')
+  if (r.data.type === 'hello') {
+    if (!d.hello) return refuse('refused')
+    const { type: _t, ...h } = r.data
+    try { return await d.hello(h) } catch { return refuse('refused') }
+  }
   if (r.data.type === 'linked') {
     const b = d.nonces.linked(r.data.nonce)
     if (!b) return refuse('bad_nonce')

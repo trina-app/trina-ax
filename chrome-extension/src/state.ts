@@ -20,6 +20,8 @@ export interface LinkInfo {
 }
 
 const KEY = 'link'
+/** a fresh install asks the desktop app to link it until this time (app-hello.ts); any link or Disconnect ends it */
+export const AUTO_PAIR_KEY = 'appAutoPair'
 /** the person's language as the last team told it: kept after Disconnect, so a Connect screen of this profile speaks it */
 const LOCALE_KEY = 'uiLocale'
 
@@ -40,10 +42,12 @@ export async function loadLink(): Promise<LinkInfo | null> {
 
 export async function saveLink(l: LinkInfo): Promise<void> {
   await chrome.storage.local.set({ [KEY]: l })
+  // linked by any path: an install's own ask to the app is over (a later Disconnect stays disconnected)
+  await chrome.storage.local.remove(AUTO_PAIR_KEY).catch(() => {})
 }
 
 export async function forgetLink(): Promise<void> {
-  await chrome.storage.local.remove(KEY)
+  await chrome.storage.local.remove([KEY, AUTO_PAIR_KEY])
 }
 
 export const live = {
