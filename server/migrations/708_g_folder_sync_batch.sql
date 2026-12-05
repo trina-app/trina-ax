@@ -10,3 +10,11 @@ ALTER TABLE sync_chat_pending ADD COLUMN read_json TEXT;
 -- was last removed from its history, and the paths that left it (as 707 added to sync_roots).
 ALTER TABLE sync_chat_roots ADD COLUMN purged_at TEXT;
 ALTER TABLE sync_chat_roots ADD COLUMN purged_paths TEXT;
+
+-- The web on a computer: the AI says once per chat that the desktop app could run heavy work (chat/folder-sync-turn.ts
+-- appHintOnce): the turn that got it, so the line is not on every turn.
+CREATE TABLE sync_app_hints (
+  chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+  turn_id TEXT,
+  at TEXT NOT NULL
+);

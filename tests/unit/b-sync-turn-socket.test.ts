@@ -2,8 +2,8 @@
 // review of batch 2026-12-05): a desktop window on the long-poll fallback never gets that call (routes/browser.ts filters
 // it), so its turns do not wait 10 s for it.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { harness, type Harness } from './a-lib'
-import { turnStartSync, turnSyncWanted } from '../../server/src/chat/folder-sync-turn'
+import { harness, withOwner, type Harness } from './a-lib'
+import { folderSyncPrompt, turnStartSync, turnSyncWanted } from '../../server/src/chat/folder-sync-turn'
 import { TERMINAL_BRIDGE_VERSION_SYNC } from '@mycel/shared'
 
 let h: Harness
@@ -39,5 +39,20 @@ describe('the turn-start sync and the long-poll fallback', () => {
     expect(await turnStartSync(exec(false, calls))).toBeNull()
     expect(Date.now() - t0).toBeLessThan(1000)
     expect(calls).toEqual([])
+  })
+})
+
+describe('the web\'s desktop-app hint (final review of batch 2026-12-05)', () => {
+  test('at most once per chat: the turn that got it keeps it, later turns do not', async () => {
+    const owner = await withOwner(h)
+    const chatId = (await owner.call('POST', '/api/chats', { title: 'Hint' })).id as string
+    h.ctx.db.query("INSERT INTO sync_chat_roots (id, chat_id, folder_id, created_at) VALUES ('01970000-0000-7000-8000-00000000c0b2', ?, 'f2', ?)").run(chatId, new Date().toISOString())
+    const ex = (turnId: string) => ({ rt: { db: h.ctx.db, ctx: h.ctx }, spec: { chatId, userId: (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id, turnId } }) as unknown as Parameters<typeof folderSyncPrompt>[0]
+    expect(folderSyncPrompt(ex('t1'), { webComputer: true })).toMatchObject({ place: 'chat', offerApp: true })
+    // the same turn building its prompt again keeps the line
+    expect(folderSyncPrompt(ex('t1'), { webComputer: true })?.offerApp).toBe(true)
+    expect(folderSyncPrompt(ex('t2'), { webComputer: true })).toMatchObject({ place: 'chat', offerApp: false })
+    // not on a computer's web page: never
+    expect(folderSyncPrompt(ex('t3'), { webComputer: false })?.offerApp).toBe(false)
   })
 })

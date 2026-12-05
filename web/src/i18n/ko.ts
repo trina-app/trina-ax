@@ -7265,7 +7265,7 @@ export const ko = {
   "chat.event.folderRestored": "{name}님이 폴더를 {time}(으)로 되돌렸어요.",
   "files.chatManaged": "이 폴더는 “{chat}” 채팅에 있는 사람만 열 수 있어요. 바꾸려면 채팅에서 사람을 바꾸세요.",
   "files.chatManagedOpen": "채팅 열기",
-  "files.githubManaged": "이 폴더는 GitHub로 관리해요. 여기서 바꾼 내용은 누구의 컴퓨터에도 가지 않아요.",
+  "files.githubManaged": "이 폴더는 GitHub로 관리해요. 여기서 바꾼 내용은 어느 컴퓨터에도 반영되지 않아요.",
   "files.githubRepo": "저장소: {repo}",
   "files.githubAsk": "저장소는 {name}님에게 물어보세요.",
   "files.githubAskEditor": "저장소는 프로젝트 편집자에게 물어보세요.",

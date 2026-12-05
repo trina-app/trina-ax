@@ -55,6 +55,15 @@ export async function turnStartSync(exec: Exec & Pick<TurnExec, 'abort'>): Promi
  * computer, that the desktop app could run heavy work on the person's own computer. Null: nothing to say. */
 export interface FolderSyncPrompt { place: 'project' | 'chat' | null; github: boolean; waiting: number; offerApp: boolean }
 
+/** The web's desktop-app hint at most once per chat (sync_app_hints, migration 708): this turn's, or none yet (then it is
+ * this turn's). A turn that builds its prompt again (a fresh engine session) keeps it. */
+function appHintOnce(db: TurnExec['rt']['db'], chatId: string, turnId: string | null): boolean {
+  const had = db.query('SELECT turn_id FROM sync_app_hints WHERE chat_id = ?').get(chatId) as { turn_id: string | null } | null
+  if (had) return !!turnId && had.turn_id === turnId
+  db.query('INSERT OR IGNORE INTO sync_app_hints (chat_id, turn_id, at) VALUES (?, ?, ?)').run(chatId, turnId, new Date().toISOString())
+  return true
+}
+
 export function folderSyncPrompt(exec: Pick<TurnExec, 'rt' | 'spec'>, o: { webComputer: boolean }): FolderSyncPrompt | null {
   const db = exec.rt.db
   try {
@@ -62,12 +71,13 @@ export function folderSyncPrompt(exec: Pick<TurnExec, 'rt' | 'spec'>, o: { webCo
     if (!chat) return null
     const github = !!chat.project_id && !!db.query('SELECT 1 FROM sync_github WHERE project_id = ?').get(chat.project_id)
     const place = github ? null
-      : chat.project_id ? (db.query('SELECT 1 FROM sync_roots WHERE project_id = ? LIMIT 1').get(chat.project_id) ? 'project' : null)
+      // the project folder itself (a linked subfolder alone is not "the project")
+      : chat.project_id ? (db.query("SELECT 1 FROM sync_roots WHERE project_id = ? AND kind = 'project' LIMIT 1").get(chat.project_id) ? 'project' : null)
       : (chatRootOf(db, exec.spec.chatId) ? 'chat' : null)
     const sync = syncOf(exec.rt.ctx)
     const waiting = openPendingOfChat(exec.rt.ctx, exec.spec.chatId).filter((r) => sync.readableRoot(exec.spec.userId, r.root_id)).reduce((n, r) => n + conflictsOf(r).length, 0)
     if (!github && !place && !waiting) return null
-    return { place, github, waiting, offerApp: o.webComputer && !!place }
+    return { place, github, waiting, offerApp: o.webComputer && !!place && appHintOnce(db, exec.spec.chatId, exec.spec.turnId ?? null) }
   } catch {
     // a server without the folder sync's tables
     return null
