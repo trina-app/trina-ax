@@ -124,7 +124,7 @@ export class RouteKit {
       if (!auth && ep.auth !== 'public') { const why = removedSignIn(this.ctx, c.req.raw); if (why) fail('unauthorized', undefined, { params: { reason: 'account_removed', ...(why.guest ? { guest: why.guest, ...(why.team ? { team: why.team } : {}) } : {}) } }) }
       // a free-roam demo (demo/guard.ts): what it fences is refused whoever asks, before the body is read
       if (this.ctx.config.demo) freeRoamFence(this.ctx, ep, { locale: c.get('locale'), contentLength: c.req.header('content-length') ?? null })
-      enforceAuth(ep, auth, { setupOpen: () => welcomeSetupOpen(this.ctx) })
+      enforceAuth(ep, auth, { setupOpen: () => welcomeSetupOpen(this.ctx, auth?.user, (this.ctx.services.sessions as { now?: () => number }).now?.() ?? Date.now()) })
 
       const params = c.req.param() as ParamsOf<E>
       let query = undefined as ParsedQueryOf<E>

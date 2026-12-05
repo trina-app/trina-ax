@@ -252,11 +252,11 @@ export const authRoutes: RouteModule = {
     }
     /**
      * Adding a step-up method (review 2 finding 3): a person who has one already must use it (this sign-in stepped up),
-     * so a stolen session cookie or password alone cannot add the thief's. A person with none (the first one): when a
-     * Google login is linked, Confirm with Google first (Google's own 2-Step Verification is the first method, and it
-     * makes the recovery codes); with neither, the password again or a Google check (auth/reauth.ts). That last case is
-     * trust on first use, written in docs/decisions/20261205-admin-step-up-mfa.md: the owners and the person are told
-     * when the authenticator is confirmed.
+     * so a stolen session cookie or password alone cannot add the thief's. A person with none at all (their first,
+     * Google-linked or not: Google that never vouched for its 2-Step Verification is no method) gives the password again
+     * or, without one, a fresh Google check (auth/reauth.ts), so nobody is left without a way in. That is trust on first
+     * use, written in docs/decisions/20261205-admin-step-up-mfa.md: the owners and the person are told when the
+     * authenticator is confirmed.
      */
     kit.handle(API.startMfaEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')
@@ -266,9 +266,9 @@ export const authRoutes: RouteModule = {
       let firstBy: 'step-up' | 'password' = 'step-up'
       if (has) {
         if (auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
-      } else if (ctx.db.query("SELECT 1 FROM login_identities WHERE user_id = ? AND provider = 'google'").get(auth.user.id)) {
-        fail('conflict', msg('mfaGoogleFirst', locale), { params: { reason: 'google_first' } })
       } else {
+        // no working method at all (also a Google-linked person whose Google never vouched for its 2-Step Verification):
+        // the password again, or a fresh Google check for an account without one (auth/reauth.ts); trust on first use
         if (proofOf(body) === 'none') fail('forbidden', msg('mfaEnrolReauth', locale), { params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } })
         await requireReauth(c, ctx, body)
         firstBy = 'password'

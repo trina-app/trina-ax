@@ -439,7 +439,7 @@ export const en: Record<MessageKey, string> = {
   "stepUp.setup.google": "Use your Google account's 2-Step Verification",
   "stepUp.setup.googleDesc": "If Google already asks you for a second step when you sign in, that's all you need.",
   "stepUp.setup.app": "Use an authenticator app instead",
-  "stepUp.setup.googleFirst": "Confirm with Google first. After that you can also add an authenticator app in Settings › Security & devices.",
+  "stepUp.setup.googleFirst": "Google doesn't confirm a second step, or 2-Step Verification isn't on? Use an authenticator app instead: you confirm your password (or Google) once to add it.",
   "stepUp.setup.step1": "1. Get an authenticator app",
   "stepUp.setup.getApp": "Google Authenticator or Microsoft Authenticator, free in your phone's app store.",
   "stepUp.setup.appStore": "App Store",

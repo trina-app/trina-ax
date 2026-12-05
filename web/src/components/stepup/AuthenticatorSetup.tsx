@@ -2,8 +2,8 @@
 // an app (Google Authenticator or Microsoft Authenticator, as words and store links, no logos), add this account to it
 // (the QR code; on a phone "Add to authenticator app" opens the app with the otpauth:// address; "Copy the setup key"
 // as the fallback), then type the 6 numbers it shows. The first method of a person without Google asks for the password
-// again (403 reauth_required: ReauthDialog); a person with no method but a linked Google login confirms with Google first
-// (409 google_first); a person who has a method already needs a stepped-up sign-in (403 step_up_required). Used by the
+// again, or a fresh Google check without one (403 reauth_required: ReauthDialog), Google-linked or not; a person who has a
+// method already needs a stepped-up sign-in (403 step_up_required). Used by the
 // step-up's first-time setup (StepUp.tsx) and by Settings › Two-step verification (settings/TwoStepSignIn.tsx).
 import { useState } from 'react'
 import type { MfaEnrolment } from '@mycel/shared/api'
@@ -32,11 +32,9 @@ export function storesFor(p: ReturnType<typeof platform>): ('appStore' | 'google
 /** A phone: the authenticator app is on this device, so "Add to authenticator app" opens it directly. */
 const onPhone = () => clientKind() === 'mobile' || platform() === 'ios' || platform() === 'android'
 
-export function AuthenticatorSetup({ onCodes, onGoogleFirst, onStepUpNeeded, testId = 'authenticator-setup' }: {
+export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenticator-setup' }: {
   /** confirmed: its new recovery codes (an empty list: the person keeps the codes they have) */
   onCodes: (codes: string[]) => void | Promise<void>
-  /** the server wants Confirm with Google first (no method yet, Google linked): the caller offers it */
-  onGoogleFirst?: () => void
   /** the person has a method already and this sign-in is not stepped up: the caller shows the step-up */
   onStepUpNeeded?: () => void
   testId?: string
@@ -48,7 +46,6 @@ export function AuthenticatorSetup({ onCodes, onGoogleFirst, onStepUpNeeded, tes
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [askPassword, setAskPassword] = useState(false)
-  const [googleFirst, setGoogleFirst] = useState(false)
   const [shared, setShared] = useState(false)
   const { copied, copy } = useCopy(2500)
 
@@ -70,17 +67,12 @@ export function AuthenticatorSetup({ onCodes, onGoogleFirst, onStepUpNeeded, tes
       setAskPassword(false)
       const reason = isApiError(e) ? e.body.params?.reason : undefined
       if (isApiError(e, 'forbidden') && reason === 'reauth_required' && !proof) setAskPassword(true)
-      else if (isApiError(e, 'conflict') && reason === 'google_first') { setGoogleFirst(true); onGoogleFirst?.() }
       else if (isApiError(e, 'forbidden') && reason === 'step_up_required') { void readMeForStepUp(); onStepUpNeeded?.() }
       else setError(errorText(e, locale, t('error.network')))
       return null
     } finally {
       setBusy(false)
     }
-  }
-
-  if (googleFirst) {
-    return <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert" data-testid={`${testId}-google-first`}>{t('stepUp.setup.googleFirst')}</p>
   }
 
   if (step === 'app' || !enrolment) {
