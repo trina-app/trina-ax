@@ -32,6 +32,7 @@ import { skillBatch } from '../skills/lean-card'
 import { neutralizeTags } from './prompt'
 import { grantOnly, SHARED_FILE_SOURCE } from './grant-reads'
 import { readRooms } from './read-rooms'
+import { STEP_UP_REASON, STEP_UP_TOOL_TEXT } from './step-up'
 import type { TurnExec } from './turn'
 
 export const SKILL_FILES_TOOL = 'skill_files'
@@ -98,6 +99,7 @@ export function skillFilesTool(exec: TurnExec) {
       try { user = exec.livePrincipal() } catch { return bad('Access denied: this account is disabled.', 'denied: account disabled') }
       const plan = planFolderAction(ctx, user, a)
       // a next step the user hears in their own language: given to the AI as it is to be said
+      if ('refused' in plan && plan.refused.stepUp) return bad(STEP_UP_TOOL_TEXT, `refused: ${STEP_UP_REASON}`)
       if ('refused' in plan) return bad(`Not ${verb}. Why: ${neutralizeTags(plan.refused.why)}. Next step: ${neutralizeTags(plan.refused.next)}.${plan.refused.say ? ` Say it as: "${st(plan.refused.say, spec.locale)}"` : ''}`, `refused: ${clip(plan.refused.why, 80)}`)
       if (plan.kind === 'in' && readRooms(exec)) return bad(nothing(roomReadWhy(exec), 'the user can ask in a new chat, or do it on the Files screen'), 'refused: into skills after a room read')
       const L = spec.locale

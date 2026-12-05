@@ -49,6 +49,7 @@ import type { Principal } from '../policy/access'
 import { confidentialChat } from '../safe-ops/confidential'
 import { isGuestUser } from '../credentials/guest-ai'
 import { PROJECT_COLS, type ProjectRow } from './store'
+import { STEP_UP_REASON, STEP_UP_TOOL_TEXT, stepUpWouldAllow } from './step-up'
 import { tr } from './i18n'
 import { neutralizeTags } from './prompt'
 import { readRooms } from './read-rooms'
@@ -441,14 +442,22 @@ export function projectMembersTool(exec: MembersExec): Tool {
     try { user = exec.livePrincipal() } catch { return refused('account_disabled', 'Access denied: this account is disabled.') }
 
     // ---- the project ----
+    // (an owner or admin whose sign-in has not stepped up does not manage the projects they are not in: they hear the
+    // step-up, never "no such project", which sent the AI to suggest making one; chat/step-up.ts)
     const found = findProject(user, input.project)
-    if ('text' in found) return refused(found.reason, found.text)
+    if ('text' in found) {
+      if (stepUpWouldAllow(user, (q) => { const f = findProject(q, input.project); return !('text' in f) || f.reason !== found.reason })) return refused(STEP_UP_REASON, STEP_UP_TOOL_TEXT)
+      return refused(found.reason, found.text)
+    }
     const r = found.r
 
     // ---- who may: the panel's own checks ----
     // (the owner and admins also without being members: docs/DECISIONS.md "Project contents only for members")
     const can = mayManageProject(rt.files, user, r)
-    if (!can || !accessEditable(r, rt.files, user)) return refused('permission', permissionText(user, r, can, L), r.id)
+    if (!can || !accessEditable(r, rt.files, user)) {
+      if (stepUpWouldAllow(user, (q) => mayManageProject(rt.files, q, r) && accessEditable(r, rt.files, q))) return refused(STEP_UP_REASON, STEP_UP_TOOL_TEXT, r.id)
+      return refused('permission', permissionText(user, r, can, L), r.id)
+    }
 
     // ---- the names ----
     const words = ownWords(db, spec.assistantId)
@@ -516,7 +525,14 @@ export function projectMembersTool(exec: MembersExec): Tool {
       auditCall({ ...base, outcome: 'changed', what }, r.id)
       return result(refusal({ done: NONE, why: { kind: 'failed', what: `${what} changed while the card waited, so the user's yes no longer fits` }, next: 'call change_project_members again so the user sees a new card' }), 'changed after the card')
     }
-    if (!now || now.trashed_with !== null || !mayManageProject(rt.files, again, now) || !accessEditable(now, rt.files, again)) return changed('the project or the user\'s right to change it')
+    if (!now || now.trashed_with !== null || !mayManageProject(rt.files, again, now) || !accessEditable(now, rt.files, again)) {
+      // the step-up ended while the card waited (a trusted device forgotten, a role or password change)
+      if (now && now.trashed_with === null && stepUpWouldAllow(again, (q) => mayManageProject(rt.files, q, now) && accessEditable(now, rt.files, q))) {
+        auditCall({ ...base, outcome: 'refused', reason: STEP_UP_REASON }, r.id)
+        return result(STEP_UP_TOOL_TEXT, `refused: ${STEP_UP_REASON}`)
+      }
+      return changed('the project or the user\'s right to change it')
+    }
     const second = planFor(again, now, p.adds.map((x) => ({ name: x.name, id: x.subjectId })), p.removes.map((x) => ({ name: x.name, id: x.subjectId })), { ids: true })
     if ('text' in second) return changed('who the names are')
     if (second.plan.fingerprint !== p.fingerprint) return changed('who would see the project (its rules, its people, or its project skills)')
