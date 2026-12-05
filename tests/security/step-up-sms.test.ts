@@ -52,7 +52,7 @@ describe('SMS step-up security', () => {
       setSmsGateway(h.ctx, cp.gateway)
       await refreshSmsAvailability(h.ctx)
       const bodies: string[] = []
-      const keep = (r: { body: unknown }) => { bodies.push(JSON.stringify(r.body)); return r }
+      const keep = <R extends { body: unknown }>(r: R): R => { bodies.push(JSON.stringify(r.body)); return r }
       keep(await owner.try('POST', '/api/me/mfa/sms/enrol', { phone: '010 1234 5678', consent: true, password: OWNER_PW }))
       const enrolCode = cp.sends.at(-1)!.code
       // the enrol code is no step-up code, in this sign-in or another
