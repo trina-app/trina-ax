@@ -16,6 +16,7 @@ import { claudeMcpNotice } from '../office/claude-mcp-notice'
 import { readUpdateState, requestUpdate, updateLabel, updateView, writeUpdateSettings } from '../office/update'
 import type { RouteModule } from './module'
 import { feature } from '../system/deployment'
+import { canManage } from '../auth/mfa'
 
 const T = {
   notOffice: { ko: '자동 업데이트는 사무실 모드 설치에서만 써요.', en: 'Automatic updates are part of an office mode installation.', id: 'Pembaruan otomatis hanya untuk instalasi mode kantor.', ja: "自動更新はオフィスモードのインストールに含まれます。", es: "Las actualizaciones automáticas forman parte de una instalación en modo oficina.", zh: "自动更新是办公室模式安装的一部分。" },
@@ -46,7 +47,9 @@ export const officeUpdateRoutes: RouteModule = {
   register(kit, ctx) {
     const view = (home: string): OfficeUpdateStatus => updateView(home)
 
-    kit.handle(API.officeUpdateStatus, () => {
+    // member-view (auth/mfa.ts): without a step-up, what a member sees (no banner)
+    kit.handle(API.officeUpdateStatus, ({ auth }) => {
+      if (!canManage(auth)) return null
       const home = officeHomeOf(ctx.config)
       return home ? view(home) : null
     })

@@ -32,6 +32,9 @@ import { msg, type MessageKey } from './messages'
 import { hashToken, newToken, safeEqual } from './passwords'
 import { authOf } from './service'
 import { getUser, type UserRow } from './users'
+import { googleMfa, googleSteppedUp } from './google-login'
+import { GOOGLE_MFA_SIGN_IN_MAX_MS } from './mfa'
+import { reachedAt } from '../system/connection'
 
 /** how long an app's one-time code works */
 export const GOOGLE_APP_CODE_MS = 5 * 60_000
@@ -52,14 +55,15 @@ export function googleSignInRefusal(u: UserRow | null): { result: GoogleRefusal;
 const iso = (ms: number) => new Date(ms).toISOString()
 
 /** A one-time code for the app that started the flow: Google proved the account `sub` (google-login.ts settle). */
-export function holdGoogleCode(ctx: AppContext, o: { client: GoogleAppClient; secretHash: string; subject: string }): string {
+export function holdGoogleCode(ctx: AppContext, o: { client: GoogleAppClient; secretHash: string; subject: string; googleMfa?: boolean; authTime?: number | null }): string {
   const code = newToken()
   const now = authOf(ctx).now()
   ctx.db.transaction(() => {
     // one live code per Google account: the button pressed again voids the earlier return's code
     ctx.db.query('DELETE FROM google_signin_codes WHERE subject = ? AND used_at IS NULL').run(o.subject)
-    ctx.db.query('INSERT INTO google_signin_codes (id, code_hash, subject, client, secret_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(newId(), hashToken(code), o.subject, o.client, o.secretHash, iso(now), iso(now + GOOGLE_APP_CODE_MS))
+    // Google's 2-Step Verification at this sign-in (google-login.ts googleMfa) and when it was: applied at the redeem
+    ctx.db.query('INSERT INTO google_signin_codes (id, code_hash, subject, client, secret_hash, created_at, expires_at, google_mfa, auth_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(newId(), hashToken(code), o.subject, o.client, o.secretHash, iso(now), iso(now + GOOGLE_APP_CODE_MS), o.googleMfa ? 1 : 0, o.authTime ?? null)
   }).immediate()
   return code
 }
@@ -126,10 +130,11 @@ export function redeemGoogleApp(c: Context<AppEnv>, ctx: AppContext, b: z.output
   // cookie only: who is signed in is then read from the same cookie AuthService.signIn replaces (app-signin.ts)
   if (c.req.header('authorization')) fail('bad_request')
   const current = c.get('auth')
+  let stepUp = false
   const userId = ctx.db.transaction(() => {
     const now = iso(a.now())
-    const row = ctx.db.query('SELECT id, subject, client, secret_hash FROM google_signin_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?')
-      .get(hashToken(b.code), now) as { id: string; subject: string; client: GoogleAppClient; secret_hash: string } | null
+    const row = ctx.db.query('SELECT id, subject, client, secret_hash, google_mfa, auth_time FROM google_signin_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?')
+      .get(hashToken(b.code), now) as { id: string; subject: string; client: GoogleAppClient; secret_hash: string; google_mfa: number; auth_time: number | null } | null
     if (!row) return null
     // only the app that started it, as the kind of app it started as: anything else that holds the code spends it
     if (!safeEqual(hashToken(b.appSecret), row.secret_hash) || row.client !== b.client) {
@@ -151,8 +156,15 @@ export function redeemGoogleApp(c: Context<AppEnv>, ctx: AppContext, b: z.output
     }
     ctx.db.query("UPDATE login_identities SET last_used_at = ? WHERE user_id = ? AND provider = 'google'").run(now, u.id)
     audit(ctx.db, { actor: u.id, action: 'auth.login', target: u.id, detail })
+    // Google's 2-Step Verification, still recent enough now (auth/mfa.ts GOOGLE_MFA_SIGN_IN_MAX_MS from auth_time)
+    stepUp = !!row.google_mfa && row.auth_time !== null && googleMfa({ amr: ['mfa'], authTime: row.auth_time }, a.now(), GOOGLE_MFA_SIGN_IN_MAX_MS)
     return u.id
   }).immediate()
   if (!userId) return gone()
-  return a.signIn(c, userId, b.client, 'cookie')
+  const signed = a.signIn(c, userId, b.client, 'cookie')
+  if (stepUp) {
+    googleSteppedUp(c, ctx, userId, signed.me.session.id, 'sign-in')
+    return { ...signed, me: a.me(userId, signed.me.session.id, reachedAt(c)) }
+  }
+  return signed
 }

@@ -48,6 +48,11 @@ export interface Endpoint<
   response: R
   /** reachable while users.must_change_password is set */
   allowWhilePasswordChange?: boolean
+  /** An admin or owner endpoint and the step-up (server/src/auth/mfa.ts): by default it answers an owner's or admin's
+   * sign-in only after a step-up (403 params.reason step_up_required). 'setup': the owner's Welcome steps, which answer
+   * without one while the Welcome is not finished. 'member-view': a read ordinary screens make, which answers a sign-in
+   * without one with what a member would see (its handler decides, auth/mfa.ts canManage). */
+  stepUp?: 'setup' | 'member-view'
   summary: string
 }
 

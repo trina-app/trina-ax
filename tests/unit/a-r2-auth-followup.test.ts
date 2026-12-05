@@ -39,7 +39,7 @@ describe('refusals for a full line cost nothing', () => {
     const h = await harness('r2-followup-free-429', {}, { mfa: true })
     try {
       const owner = await withOwner(h)
-      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       const uid = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
       const signIn = (ip: string) => {

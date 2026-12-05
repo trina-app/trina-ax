@@ -20,6 +20,7 @@ import { demoGuard, freeRoamBody, freeRoamFence, freeRoamRawFenced } from '../de
 import { spoolMultipart, type SpooledFile } from './multipart'
 import { endConnectionAfter } from './tunnel'
 import { assertUploadType } from '../uploads/file-type'
+import { welcomeSetupOpen } from '../onboarding/welcome-open'
 
 /** Default JSON body limit; endpoints that need more set it in BODY_LIMITS below (or via kit.handle options). */
 export const DEFAULT_JSON_LIMIT = 1024 * 1024
@@ -86,15 +87,12 @@ export async function readBoundedText(req: Request, maxBytes: number): Promise<s
 
 /** Voice input: sound and video files only (uploads/file-type.ts) */
 const AUDIO_UPLOADS = new Set<Endpoint>([API.transcribe, API.transcribePiece])
-/** what a sign-in that still has to enter its second factor may call besides /api/me, logout and (a temporary-password
- * sign-in only) the forced password change */
-const MFA_STEP = new Set<Endpoint>([API.startMfaEnrolment, API.confirmMfaEnrolment, API.verifyMfa])
-
-/** a sign-in still at its code step: /api/me, logout, and the password change only when it is the forced one */
-const mfaPendingMay = (ep: Endpoint, auth: AuthInfo): boolean =>
-  !!ep.allowWhilePasswordChange && (ep !== API.changePassword || !!auth.session.tempLogin)
-
-export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
+/** Who may call it, and the step-up of the administrative interface (auth/mfa.ts): an admin or owner endpoint answers an
+ * owner's or admin's sign-in only after it passed a step-up (403, params.reason step_up_required: the web app opens the
+ * step-up screen on a click, never for a background read), except a 'setup' endpoint while the owner's Welcome is not
+ * finished (`setupOpen`) and a 'member-view' read, whose handler answers what a member would see. Members, guests and
+ * every user-level endpoint are never asked. */
+export function enforceAuth(ep: Endpoint, auth: AuthInfo | null, o: { setupOpen?: () => boolean } = {}) {
   if (ep.auth === 'public') return
   if (!auth) fail('unauthorized')
   if (auth!.user.mustChangePassword && !ep.allowWhilePasswordChange) fail('password_change_required')
@@ -105,12 +103,9 @@ export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
   if (auth!.session.panel && !PANEL_ENDPOINTS.has(ep)) fail('forbidden')
   if ((ep.auth === 'admin' || ep.auth === 'admin-reauth') && role !== 'admin' && role !== 'owner') fail('forbidden')
   if ((ep.auth === 'owner' || ep.auth === 'owner-reauth') && role !== 'owner') fail('forbidden')
-  // an owner's or admin's sign-in reaches nothing but its code step, /api/me and logout until a code is entered in it
-  // (auth/mfa.ts, CASA 3.3.1): the web app shows the code step when it reads this reason. The password change only as
-  // the forced change of a temporary-password sign-in (tempLogin): otherwise someone with only the leaked password
-  // could change it from the code step and end the real person's verified sign-ins (a lock-out the second factor is
-  // there to stop; deep review 2026-12-02 P2-1)
-  if (auth!.session.mfaPending && !MFA_STEP.has(ep) && !mfaPendingMay(ep, auth!)) fail('forbidden', undefined, { params: { reason: 'mfa_required' } })
+  if (ep.auth !== 'user' && auth!.session.stepUpNeeded && ep.stepUp !== 'member-view' && !(ep.stepUp === 'setup' && o.setupOpen?.())) {
+    fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+  }
 }
 
 export class RouteKit {
@@ -129,7 +124,7 @@ export class RouteKit {
       if (!auth && ep.auth !== 'public') { const why = removedSignIn(this.ctx, c.req.raw); if (why) fail('unauthorized', undefined, { params: { reason: 'account_removed', ...(why.guest ? { guest: why.guest, ...(why.team ? { team: why.team } : {}) } : {}) } }) }
       // a free-roam demo (demo/guard.ts): what it fences is refused whoever asks, before the body is read
       if (this.ctx.config.demo) freeRoamFence(this.ctx, ep, { locale: c.get('locale'), contentLength: c.req.header('content-length') ?? null })
-      enforceAuth(ep, auth)
+      enforceAuth(ep, auth, { setupOpen: () => welcomeSetupOpen(this.ctx) })
 
       const params = c.req.param() as ParamsOf<E>
       let query = undefined as ParsedQueryOf<E>

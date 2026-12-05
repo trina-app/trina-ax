@@ -344,7 +344,7 @@ describe('T19: the yes is bound to the plan; the person decides about file share
     })
     h.ctx.db.query("UPDATE users SET role = 'admin' WHERE id = 'carol'").run()
     expect(rulesAt('Plans').some((x) => x.s === 'bob')).toBe(false)
-    expect(audits('folder.ai_access', r.turnId)[0]).toMatchObject({ outcome: 'changed', what: "the user's role" })
+    expect(audits('folder.ai_access', r.turnId)[0]).toMatchObject({ outcome: 'changed', what: "the user's role or two-step verification" })
   })
 
   test('narrowing while files inside are shared one by one: three buttons; the person\'s pick keeps or removes them', async () => {

@@ -1,11 +1,13 @@
-// The ten recovery codes of two-step sign-in, shown once (server/src/auth/mfa.ts): at enrolment (pages/Auth.tsx
-// MfaGate) and after "Make new codes" in Settings › Security. Copy and Download keep them outside the app; "I saved
-// them" without either first says once, in place, that they are never shown again (a second press goes on).
-import { Check, Copy, Download } from 'lucide-react'
+// The ten recovery codes of two-step verification, shown once (server/src/auth/mfa.ts): at the first setup of the admin
+// step-up (components/stepup/StepUp.tsx) and after "Make new codes" in Settings › Security. Copy, Download and Print keep
+// them outside the app. With `savedCheck` the person ticks "I saved them" before Continue; without it, "I saved them"
+// without a copy or download first says once, in place, that they are never shown again (a second press goes on).
+import { Check, Copy, Download, Printer } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { PRODUCT } from '@mycel/shared'
 import { saveBlob } from '../lib/api'
+import { clientKind } from '../lib/desktop'
 import { formatDateTime } from '../lib/format'
 import { recoveryCodesFileName, recoveryCodesText } from '../lib/recoveryCodes'
 import { useLocale, useT } from '../i18n'
@@ -15,10 +17,10 @@ import { Button, useCopy } from './ui'
 type Kept = 'copied' | 'downloaded' | null
 
 /**
- * The codes just made at the sign-in code step, held above the page's routes (App.tsx): confirming the authenticator
- * verifies the sign-in, so the next read of the account (a language pick, a reconnect) ends the code step, and codes
- * kept in that screen's own state were gone with it, with "Page not found" at /mfa (re-QA 12-03 NEW-C-2). They stay
- * here, in this tab's memory only, until "I saved them"; `next` is where the person was heading.
+ * The codes just made by the step-up's setup, held outside the screen (pages/admin/AdminLayout.tsx shows them while
+ * set): confirming the authenticator steps the sign-in up, so the next read of the account would open the admin page and
+ * codes kept in the screen's own state would be gone with it (re-QA 12-03 NEW-C-2). They stay here, in this tab's memory
+ * only, until "I saved them"; `next` is where the person was heading (unused: the admin page asked for is under them).
  */
 export const useShownRecoveryCodes = create<{ codes: string[] | null; next: string | null; userId: string | null; show: (codes: string[], next: string | null, userId: string) => void; clear: () => void; reset: () => void }>((set) => ({
   codes: null,
@@ -58,7 +60,22 @@ export function useRecoveryKeep() {
   return { kept, setKept, warned, leave }
 }
 
-export function RecoveryCodes({ codes, onDone, doneLabel, keep }: { codes: string[]; onDone: () => void; doneLabel?: string; keep?: ReturnType<typeof useRecoveryKeep> }) {
+/** The codes as a page to print (a new window with only them; nothing leaves the browser). Only in a browser: the
+ * desktop and phone apps send a new window to the system browser. */
+function printCodes(title: string, text: string) {
+  const w = window.open('', '_blank', 'width=600,height=700')
+  if (!w) return false
+  const pre = w.document.createElement('pre')
+  pre.textContent = text
+  pre.style.font = '14px/1.6 ui-monospace, Menlo, monospace'
+  w.document.title = title
+  w.document.body.appendChild(pre)
+  w.focus()
+  w.print()
+  return true
+}
+
+export function RecoveryCodes({ codes, onDone, doneLabel, keep, savedCheck }: { codes: string[]; onDone: () => void; doneLabel?: string; keep?: ReturnType<typeof useRecoveryKeep>; savedCheck?: boolean }) {
   const t = useT()
   const locale = useLocale()
   const me = useMe()
@@ -80,7 +97,13 @@ export function RecoveryCodes({ codes, onDone, doneLabel, keep }: { codes: strin
     saveBlob(new Blob([text()], { type: 'text/plain;charset=utf-8' }), recoveryCodesFileName(team, username))
     setKept('downloaded')
   }
+  const [saved, setSaved] = useState(false)
+  const printable = savedCheck && clientKind() === 'web'
+  const onPrint = () => {
+    if (printCodes(t('mfa.recoveryFileTitle', { app: PRODUCT.displayName }), text())) setKept('downloaded')
+  }
   const done = () => {
+    if (savedCheck) { if (saved) onDone(); return }
     if (leave()) onDone()
   }
   return (
@@ -88,7 +111,7 @@ export function RecoveryCodes({ codes, onDone, doneLabel, keep }: { codes: strin
       <ul className="mb-3 grid grid-cols-2 gap-2 font-mono text-sm" aria-label={t('mfa.recoveryListLabel')} data-testid="mfa-recovery-codes">
         {codes.map((c) => <li key={c} className="select-all rounded-md border border-line px-2 py-1.5 text-center tabular-nums">{c}</li>)}
       </ul>
-      <div className="mb-1 grid grid-cols-2 gap-2">
+      <div className={printable ? 'mb-1 grid grid-cols-2 gap-2 sm:grid-cols-3' : 'mb-1 grid grid-cols-2 gap-2'}>
         <Button type="button" variant="secondary" onClick={() => void onCopy()} data-testid="mfa-recovery-copy">
           {copied ? <Check size={15} className="text-ok" aria-hidden /> : <Copy size={15} aria-hidden />}
           {t(copied ? 'common.copied' : 'mfa.recoveryCopy')}
@@ -97,13 +120,25 @@ export function RecoveryCodes({ codes, onDone, doneLabel, keep }: { codes: strin
           <Download size={15} aria-hidden />
           {t('mfa.recoveryDownload')}
         </Button>
+        {printable && (
+          <Button type="button" variant="secondary" onClick={onPrint} data-testid="mfa-recovery-print">
+            <Printer size={15} aria-hidden />
+            {t('mfa.recoveryPrint')}
+          </Button>
+        )}
       </div>
       <p className="mb-4 min-h-5 text-xs text-muted" role="status" data-testid="mfa-recovery-kept">
         {kept === 'copied' ? t('mfa.recoveryCopied') : kept === 'downloaded' ? t('mfa.recoveryDownloaded') : ''}
       </p>
-      {warned && <p role="alert" className="mb-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="mfa-recovery-unsaved">{t('mfa.recoveryUnsavedBody')}</p>}
-      <Button type="button" variant="primary" className="w-full" onClick={done} data-testid="mfa-recovery-done">
-        {warned ? t('mfa.recoveryUnsavedGo') : doneLabel ?? t('mfa.recoveryDone')}
+      {savedCheck && (
+        <label className="mb-3 flex items-start gap-2 text-sm text-ink" data-testid="mfa-recovery-saved">
+          <input type="checkbox" className="mt-0.5" checked={saved} onChange={(e) => setSaved(e.target.checked)} data-testid="mfa-recovery-saved-check" />
+          <span>{t('mfa.recoverySaved')}</span>
+        </label>
+      )}
+      {!savedCheck && warned && <p role="alert" className="mb-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="mfa-recovery-unsaved">{t('mfa.recoveryUnsavedBody')}</p>}
+      <Button type="button" variant="primary" className="w-full" onClick={done} disabled={savedCheck && !saved} data-testid="mfa-recovery-done">
+        {savedCheck ? doneLabel ?? t('mfa.continue') : warned ? t('mfa.recoveryUnsavedGo') : doneLabel ?? t('mfa.recoveryDone')}
       </Button>
     </div>
   )
