@@ -449,6 +449,12 @@ These replace what is written above wherever they differ.
   the last 50 sends, or an hour), an alert goes through the existing Sentry / ops alert path.
 - **Before SMS is turned on:** a real delivery test to SKT, KT and LG U+ numbers (and one each in the other launch
   countries), its result recorded as CASA and ops evidence (docs/CASA-ADMIN-MFA.md).
+- **Phone numbers (personal data, Korean PIPA):** collected only from people who choose SMS, verified at enrolment
+  with a code; used only for two-step verification, with a consent line on the enrolment screen ("We use this number
+  only to send your two-step verification codes"); never shown to anyone else (the person's own settings show the last
+  4 digits only; the CP keeps a hash for its caps, never the number after the send); deleted with the method or the
+  account. The privacy policy lists the item (purpose, retention, the provider as processor); a draft is prepared with
+  the 1b work.
 - **SMS pumping protection:** AWS SMS Protect, plus our caps: a global daily cap, a lower cap for trial teams, per
   team (100 a day), per number (10 a day) and per person (1 a minute, 5 an hour); blocked premium prefixes; a line-type
   lookup (no VoIP or premium numbers); an allowed countries list.
