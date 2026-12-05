@@ -22,6 +22,7 @@ import { AUTH_MESSAGES } from './messages'
 import { planManageUrl } from '../system/limits'
 import { hashToken, newToken } from './passwords'
 import { authOf } from './service'
+import { canManage } from './mfa'
 
 type In<T extends z.ZodType> = z.output<T>
 
@@ -121,6 +122,8 @@ export function createGuestInvite(c: Context<AppEnv>, ctx: AppContext, b: In<typ
   const place = b.place
   // one answer for a place that does not exist and one the caller may not open a guest into: 403 (no probing)
   if (!inviteMakerOk(ctx.db, auth.user.id, place, ai)) fail('forbidden')
+  // a guest on the team's AI connection is management: an owner or admin whose sign-in passed its step-up (auth/mfa.ts)
+  if (ai.mode === 'team' && !canManage(auth)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
   const now = authOf(ctx).now()
   assertGuestLinkFree(ctx.db, locale, now)
   const token = newToken()
@@ -206,6 +209,7 @@ export function renewGuestLink(c: Context<AppEnv>, ctx: AppContext, id: string, 
   const place = guestPlaceOf(old)
   const ai = parseGuestAi(old.guest_ai)
   if (!place || !inviteMakerOk(ctx.db, auth.user.id, place, ai)) fail('forbidden')
+  if (ai.mode === 'team' && !canManage(auth)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
   const now = authOf(ctx).now()
   const token = newToken()
   const newIdV = newId()

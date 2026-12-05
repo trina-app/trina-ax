@@ -1,7 +1,8 @@
-// Managing the second factor of owners and admins (server/src/auth/mfa.ts, docs/AGENTS/plan/*-admin-2fa-guest-ai-link-handler.md):
-// - a sign-in still at its code step cannot change the password (someone with only the leaked password would lock the
-//   real person out and end their verified sign-ins), except the forced change of a temporary-password sign-in;
-// - new recovery codes (Settings › Security) need a verified sign-in and the password again; the old ones stop working.
+// Managing the step-up methods of owners and admins (server/src/auth/mfa.ts, docs/decisions/20261205-admin-step-up-mfa.md):
+// - the forced change of a temporary password needs no step-up (signing in never asks for one);
+// - new recovery codes (Settings › Two-step verification) need a stepped-up sign-in (an admin endpoint, no body); the
+//   old ones stop working;
+// - every change of a method is told to the person and the owners; the owner sees who has a method (mfaOn).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { base32Decode, stepOf, totpAt } from '../../server/src/auth/mfa'
 import { addMember, harness, OWNER_PW, withOwner, type Client, type Harness } from './a-lib'
@@ -30,60 +31,43 @@ describe('two-step sign-in: password change and recovery codes', () => {
   })
   afterAll(() => h.close())
 
-  test('a sign-in at its code step cannot change the password; the verified sign-ins stay', async () => {
-    const thief = h.client({ ip: '10.0.1.1' })
-    await thief.login('olga', OWNER_PW)
-    const r = await thief.try('POST', '/api/auth/password', { currentPassword: OWNER_PW, newPassword: 'a whole new phrase 99' })
-    expect(r.status).toBe(403)
-    expect(r.body.error.params).toEqual({ reason: 'mfa_required' })
-    // nothing changed: the owner's verified sign-in still works and the old password still signs in
-    expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
-    const again = h.client({ ip: '10.0.1.2' })
-    expect((await again.try('POST', '/api/auth/login', { username: 'olga', password: OWNER_PW, tokenMode: 'cookie' })).status).toBe(200)
-    // /api/me and logout still answer at the code step
-    expect((await thief.try('GET', '/api/me')).status).toBe(200)
-    expect((await thief.try('POST', '/api/auth/logout')).status).toBe(204)
-  })
-
-  test('the forced change of a temporary password still works at the code step', async () => {
-    // addMember signs the new admin in with the temporary password and changes it (a code-step sign-in)
+  test('the forced change of a temporary password needs no step-up', async () => {
+    // addMember signs the new admin in with the temporary password and changes it (a sign-in not stepped up)
     const admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
-    expect((await admin.client.call('GET', '/api/me')).session.mfa).toMatchObject({ verified: false })
-    // a reset by the owner: a temporary password again, changed at the code step without the current one
+    expect((await admin.client.call('GET', '/api/me')).session.stepUp).toMatchObject({ verified: false })
+    // a reset by the owner: a temporary password again, changed without the current one
     const reset = await owner.call('POST', `/api/admin/users/${admin.id}/reset-password`, {})
     const c = h.client({ ip: '10.0.1.3' })
     await c.login('adam', reset.temporaryPassword)
     expect((await c.call('POST', '/api/auth/password', { newPassword: 'fresh meadow lamp 42' })).ok).toBe(true)
-    // that sign-in is no longer a temporary one: a second change at the code step is refused
-    const second = await c.try('POST', '/api/auth/password', { currentPassword: 'fresh meadow lamp 42', newPassword: 'other meadow lamp 43' })
-    expect(second.status).toBe(403)
+    // that sign-in is no longer a temporary one: a change without the current password is refused
+    const second = await c.try('POST', '/api/auth/password', { newPassword: 'other meadow lamp 43' })
+    expect(second.status).toBeGreaterThanOrEqual(400)
   })
 
-  test('new recovery codes: refused at the code step, without or with a wrong password, and for members', async () => {
+  test('new recovery codes: refused without a step-up and for members', async () => {
     const pending = h.client({ ip: '10.0.1.4' })
     await pending.login('olga', OWNER_PW)
-    const p = await pending.try('POST', '/api/me/mfa/recovery-codes', { password: OWNER_PW })
+    const p = await pending.try('POST', '/api/me/mfa/recovery-codes')
     expect(p.status).toBe(403)
-    expect(p.body.error.params).toEqual({ reason: 'mfa_required' })
+    expect(p.body.error.params).toEqual({ reason: 'step_up_required' })
     const v = await verifiedOwner('10.0.1.5')
-    expect((await v.try('POST', '/api/me/mfa/recovery-codes', {})).status).toBe(400)
-    expect((await v.try('POST', '/api/me/mfa/recovery-codes', { password: 'not the password 1' })).status).toBe(403)
     const member = await addMember(h, v, { username: 'mia', ip: '10.0.1.6' })
-    expect((await member.client.try('POST', '/api/me/mfa/recovery-codes', { password: member.password })).status).toBe(403)
+    expect((await member.client.try('POST', '/api/me/mfa/recovery-codes')).status).toBe(403)
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE used_at IS NULL AND user_id = (SELECT id FROM users WHERE username = 'olga')").get()).toEqual({ n: 10 })
   })
 
   test('new recovery codes: ten new ones, the old ones stop working, the count is back to ten, audited without codes', async () => {
-    // spend one so the count shows it
+    // spend one so the count shows it (a recovery code steps the sign-in up)
     const s = h.client({ ip: '10.0.1.7' })
     await s.login('olga', OWNER_PW)
     await s.call('POST', '/api/me/mfa/verify', { code: recovery[0]! })
-    expect((await s.call('GET', '/api/me')).session.mfa.recoveryLeft).toBe(9)
-    const r = await s.call('POST', '/api/me/mfa/recovery-codes', { password: OWNER_PW })
+    expect((await s.call('GET', '/api/me')).session.stepUp.recoveryLeft).toBe(9)
+    const r = await s.call('POST', '/api/me/mfa/recovery-codes')
     expect(r.recoveryCodes).toHaveLength(10)
     expect(new Set(r.recoveryCodes).size).toBe(10)
     expect(r.recoveryCodes.some((c: string) => recovery.includes(c))).toBe(false)
-    expect((await s.call('GET', '/api/me')).session.mfa.recoveryLeft).toBe(10)
+    expect((await s.call('GET', '/api/me')).session.stepUp.recoveryLeft).toBe(10)
     const old = h.client({ ip: '10.0.1.8' })
     await old.login('olga', OWNER_PW)
     expect((await old.try('POST', '/api/me/mfa/verify', { code: recovery[1]! })).status).toBe(400)
@@ -112,8 +96,8 @@ describe('enrolment confirms only the secret its code was checked against', () =
   })
 })
 
-describe('two-step changes are told; who has not set it up is listed', () => {
-  test('enrolment, new codes and a reset notify the person and the owner (every admin for the owner\'s own); mfaMissing lists who is left', async () => {
+describe('step-up method changes are told; the owner sees who has a method', () => {
+  test('enrolment, new codes, a removal and a reset notify the person and the owner (every admin for the owner\'s own); mfaOn lists who has one', async () => {
     const h = await harness('admin-mfa-notify', {}, { mfa: true })
     try {
       const owner = await withOwner(h)
@@ -122,22 +106,34 @@ describe('two-step changes are told; who has not set it up is listed', () => {
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       // the owner's own: the owner (and every admin, none yet)
       expect(notices('signin_mfa_enrolled')).toEqual(['olga'])
+      const ownerId = (await owner.call('GET', '/api/me')).user.id
       const adam = await addMember(h, owner, { username: 'adam', role: 'admin', ip: '10.0.2.1' })
-      const amy = await addMember(h, owner, { username: 'amy', role: 'admin', ip: '10.0.2.2' })
-      // the owner sees who has not set it up yet
-      const list = await owner.call('GET', '/api/admin/users')
-      expect(new Set(list.mfaMissing)).toEqual(new Set([adam.id, amy.id]))
+      await addMember(h, owner, { username: 'amy', role: 'admin', ip: '10.0.2.2' })
+      // the owner sees who has a method; an admin's list does not carry it
+      expect((await owner.call('GET', '/api/admin/users')).mfaOn).toEqual([ownerId])
       h.ctx.db.query('DELETE FROM credential_change_notices').run()
-      const ae = await adam.client.call('POST', '/api/me/mfa/enrol')
+      const ae = await adam.client.call('POST', '/api/me/mfa/enrol', { password: adam.password })
       await adam.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae.secret, h.auth.now()) })
+      expect((await adam.client.call('GET', '/api/admin/users')).mfaOn).toBeUndefined()
       // an admin's: the admin and the owner, not the other admin
       expect(notices('signin_mfa_enrolled')).toEqual(['adam', 'olga'])
-      expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toEqual([amy.id])
-      await adam.client.call('POST', '/api/me/mfa/recovery-codes', { password: adam.password })
+      expect(new Set((await owner.call('GET', '/api/admin/users')).mfaOn)).toEqual(new Set([ownerId, adam.id]))
+      await adam.client.call('POST', '/api/me/mfa/recovery-codes')
       expect(notices('signin_mfa_codes_renewed')).toEqual(['adam', 'olga'])
+      // the admin removes their own authenticator (a stepped-up sign-in): told as a reset; no method, no codes left
+      await adam.client.call('DELETE', '/api/me/mfa/totp')
+      expect(notices('signin_mfa_reset')).toEqual(['adam', 'olga'])
+      expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ?').get(adam.id)).toEqual({ n: 0 })
+      expect((await owner.call('GET', '/api/admin/users')).mfaOn).toEqual([ownerId])
+      h.ctx.db.query('DELETE FROM credential_change_notices').run()
+      // enrols again (no method now: the password) and the owner resets it
+      const c2 = h.client({ ip: '10.0.2.3' })
+      await c2.login('adam', adam.password)
+      const ae2 = await c2.call('POST', '/api/me/mfa/enrol', { password: adam.password })
+      await c2.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae2.secret, h.auth.now() + 30_000) })
       await owner.call('POST', `/api/admin/users/${adam.id}/mfa-reset`, { password: OWNER_PW })
       expect(notices('signin_mfa_reset')).toEqual(['adam', 'olga'])
-      expect(new Set((await owner.call('GET', '/api/admin/users')).mfaMissing)).toEqual(new Set([adam.id, amy.id]))
+      expect((await owner.call('GET', '/api/admin/users')).mfaOn).toEqual([ownerId])
       // the owner's Activity reads it as a sign-in change
       const inbox = await owner.call('GET', '/api/notifications')
       expect(JSON.stringify(inbox)).toContain('signin_mfa_reset')

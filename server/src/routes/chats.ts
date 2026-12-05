@@ -86,6 +86,7 @@ import { dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
 import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
 import { syncOf } from '../sync/service'
 import { sentTyped, typedAfterEdit, typedRowOf } from '../chat/typed-text'
+import { isManager } from '../policy/access'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
@@ -933,7 +934,7 @@ export const chatsRoutes: RouteModule = {
       }
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
       try {
-        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
+        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
           user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId },
           // the person's own message box: all of it typed; text the app wrote: nothing (`notTyped`), or only what the
           // person changed or added to what the app put in the box (`prefill`, chat/typed-text.ts typedAfterEdit)
@@ -980,7 +981,7 @@ export const chatsRoutes: RouteModule = {
       busy(a, c.get('locale'), auth.user.id)
       checkBudget(ctx, auth.user.id, c.get('locale'))
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
-      return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), answerTo: question })
+      return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), answerTo: question })
     })
 
     // a shared chat: one's own messages only
@@ -1016,7 +1017,7 @@ export const chatsRoutes: RouteModule = {
       const before = row && target.author_id !== auth.user.id ? { content: row.content, cid: null, answered: null, auto: 1 } : row
       const typed = before ? typedAfterEdit(before, body.content) ?? (true as const) : ''
       try {
-        return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
+        return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
           user: { parentId: target.parent_id, content: body.content, attachments: atts, clientMessageId: body.clientMessageId }, typed })
       } catch (e) {
         discardCopies(ctx, auth.user.id, picked, atts)
@@ -1083,7 +1084,7 @@ export const chatsRoutes: RouteModule = {
         const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, a.row, {}, locale)
         const hidden = labelsHidden(ctx.db, a.shared, q.messageId)
         // a browser site's call runs again in the window whose browser it was for
-        rt.createTurn({ chat: a.row, userId: auth.user.id, locale: rt.userLocale(auth.user.id), // the waiting questions' window only when this sign-in owns it (another sign-in's window is never steered from
+        rt.createTurn({ chat: a.row, userId: auth.user.id, sessionId: auth.session.id, locale: rt.userLocale(auth.user.id), // the waiting questions' window only when this sign-in owns it (another sign-in's window is never steered from
         // here: docs/decisions/20261201-window-session-binding.md), else the request's own window
         windowId: ready.window && rt.hub.ownsWindow(auth.user.id, ready.window, auth.session.id) ? ready.window : windowOf(c, rt.hub, auth), clientKind: auth.session.client, engine, model, effort, substitutedFrom,
           // from the chat's newest answer: a waiting call's card stays open while the chat goes on (the person wrote
@@ -1351,12 +1352,12 @@ export const chatsRoutes: RouteModule = {
       const locale = c.get('locale')
       const p = principal(ctx, auth)
       const r = projectFor(p, params.id, true, { trashed: true })
-      if (!isTeamProject(r) || !(isAdmin(p) || (r.created_by === p.id && (r.trashed_with === null || mayRestoreProject(p, r))))) fail('forbidden', tr('projectCreatorOnly', locale))
+      if (!isTeamProject(r) || !(isManager(p) || (r.created_by === p.id && (r.trashed_with === null || mayRestoreProject(p, r))))) fail('forbidden', tr('projectCreatorOnly', locale))
       const t = r.trashed_with ? ctx.db.query('SELECT id FROM trash_items WHERE id = ? AND restored_at IS NULL').get(r.trashed_with) as { id: string } | null : null
       if (!t) fail('conflict', tr('projectRestoreGone', locale), { params: { reason: 'project_folder_purged' } })
       // its creator restores it as Files › Trash lets them (team-files/service.ts trashVisible: their own project's folder)
       // (audited as project.restore by the restore itself, as from Files › Trash)
-      mapErrors(locale, () => componentC(ctx).files.restoreTrash(auth.user.id, t!.id, isAdmin(p) ? { manager: true } : {}), 'params.id')
+      mapErrors(locale, () => componentC(ctx).files.restoreTrash(auth.user.id, t!.id, isManager(p) ? { manager: true } : {}), 'params.id')
       const after = rt.store.projectRow(r.id)!
       return projectOut(after, p, mayEdit(ctx, p, after), auth.user.id)
     })
@@ -1376,7 +1377,7 @@ export const chatsRoutes: RouteModule = {
       if (nameOnly) {
         if (!mayManage(ctx, p, r)) fail('forbidden', tr('projectCreatorOnly', locale))
       } else if (repointAsked) {
-        if (!isAdmin(p)) fail('forbidden', tr('projectFolderAdminOnly', locale))
+        if (!isManager(p)) fail('forbidden', tr('projectFolderAdminOnly', locale), isAdmin(p) ? { params: { reason: 'step_up_required' } } : undefined)
         if (!accountSeesProject(ctx.db, rulesInPlace(ctx.db, ctx.files, r), r, p.id)) fail('forbidden', tr('projectRepointMember', locale), { params: { reason: 'project_not_member' } })
       } else {
         // (in the trash: said as such; someone who manages it without being a member: that members change what is in it)
@@ -1403,7 +1404,7 @@ export const chatsRoutes: RouteModule = {
       // (review round 4). Any other project keeps its folder (docs/DECISIONS.md "Projects live only in projects/")
       const repoint = body.folderPath !== undefined && (body.folderPath !== r!.folder_path || r!.trashed_with !== null)
       if (repoint && body.folderPath !== undefined) {
-        if (!isAdmin(p)) fail('forbidden', tr('projectFolderAdminOnly', locale))
+        if (!isManager(p)) fail('forbidden', tr('projectFolderAdminOnly', locale), isAdmin(p) ? { params: { reason: 'step_up_required' } } : undefined)
         const detached = r!.trashed_with !== null || !onDisk(r!.folder_path)
         if (!detached) fail('conflict', tr('projectRepointPlace', locale), { fields: { 'body.folderPath': 'project_location' }, params: { reason: 'project_location' } })
         const look = lookupFolder(ctx.files, p, body.folderPath, locale)
@@ -1576,12 +1577,12 @@ export const chatsRoutes: RouteModule = {
       if (isProjectsFolder(r.folder_path) && r.trashed_with === null && onDisk(r.folder_path)) {
         // a member's older project on a folder an admin made (folder_made 0: its rules are the admins'): not theirs to
         // take to the trash, and deleting the project alone would leave that folder with no project to manage it
-        if (!isAdmin(p) && !accessEditable(r, ctx.files, p)) fail('conflict', tr('projectTrashFolderNot', locale), { params: { reason: 'project_folder_stays' } })
+        if (!isManager(p) && !accessEditable(r, ctx.files, p)) fail('conflict', tr('projectTrashFolderNot', locale), { params: { reason: 'project_folder_stays' } })
         const shared = ctx.db.query('SELECT id FROM chats WHERE project_id = ? AND shared_at IS NOT NULL AND deleted_at IS NULL').all(r.id) as { id: string }[]
         const audience = new Audiences(ctx.db, ctx.files).of(r)
         for (const x of shared) rt.stopChat(x.id)
         // the owner or an admin (they may not read it) put it there as the system, in their name; its creator as themselves
-        await mapErrors(locale, () => componentC(ctx).files.remove(auth.user.id, r.folder_path, null, { projectFolder: true, ...(isAdmin(p) ? { manager: true as const } : {}) }), 'params.id')
+        await mapErrors(locale, () => componentC(ctx).files.remove(auth.user.id, r.folder_path, null, { projectFolder: true, ...(isManager(p) ? { manager: true as const } : {}) }), 'params.id')
         audit(ctx.db, { actor: auth.user.id, action: 'project.trash', target: r.id, detail: { name: r.name, folderPath: r.folder_path } })
         // its shared chats leave everyone's lists until it comes back
         for (const x of shared) for (const uid of audience) rt.hub.publish(uid, { type: 'chat.updated', data: { chatId: x.id, change: 'deleted', chat: null } })

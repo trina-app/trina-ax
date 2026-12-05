@@ -1,39 +1,37 @@
-// A second factor (TOTP) at sign-in (CASA 3.3.1, docs/decisions/20261202-casa-admin-mfa-uploads.md, made opt-in by
-// docs/decisions/20261202-admin-mfa-opt-in.md, required with Google data by docs/decisions/20261203-admin-mfa-google.md,
-// narrowed to Google connected for the whole team by docs/decisions/20261204-admin-mfa-team-google-only.md).
-// Who must enter a code is one policy (mfaPolicy, mfaRequired), read by every place that decides "pending"
-// (auth/service.ts session.mfaPending and Me.session.mfa, which http/route.ts enforceAuth, realtime/hub.ts,
-// routes/downloads.ts, connectors/remote-mcp/oauth.ts and the Chrome side panel follow). Levels, weakest first:
-// - 'off': nobody (a demo server, a developer's own, unit-test harnesses);
-// - 'personal', the default: nobody is asked, except a person who set up an authenticator (their own choice);
-// - 'team': the owner turned on "Require two-step sign-in for owners and admins" (Admin › Sign-in methods, setting
-//   auth.adminMfa, the owner re-enters the password): every owner and admin is asked, and enrols at the next sign-in;
-// - 'google': the team connected Google for the whole team (teamGoogleConnected: a Drive shared with the team, or a
-//   Gmail, Calendar, Docs or Sheets connection at team scope, with stored tokens whether it works now or not; a
-//   person's own Drive or Google app, "Sign in with Google" and generic team MCP connections do not count): every owner
-//   and admin is asked, whatever the setting, in every sign-in that has not entered a code, also one made before Google
-//   was connected (it is held at its code step on its next request; no grace period, so no admin function of a server
-//   whose team uses Google answers without the factor). One that entered a code stays verified. When the last team
-//   Google connection goes, the team setting decides again. A person's own Google tokens are dropped when an owner or
-//   admin resets their password, makes them a reset link or that link is used (integrations/account-cleanup.ts
-//   takePersonalGoogle), so an admin cannot reach them by signing in as the person;
-// - 'server': MYCEL_ADMIN_MFA=required in the server's environment forces it on (an operator may set it),
-//   whatever the setting says.
-// A person who set up an authenticator is always asked for it (except where the policy is 'off'). There is no way to
-// remove one's own authenticator (an owner's reset or the server CLI only), so 'google' needs no refusal of its own.
-// A session of a person the policy asks is "pending" until a code is entered in it (sessions.mfa_at, migration 136_a)
-// or it was made on a trusted device (below). Pending is worked out on every request, so a sign-in that was pending
-// under a stricter rule is usable at once when the rule is relaxed.
+// A second factor (CASA 3.3.1) before the ADMINISTRATIVE INTERFACE ("step-up", docs/decisions/20261205-admin-step-up-mfa.md,
+// which replaces the sign-in gate of docs/decisions/20261202-casa-admin-mfa-uploads.md, 20261202-admin-mfa-opt-in.md,
+// 20261203-admin-mfa-google.md and 20261204-admin-mfa-team-google-only.md).
+// - Signing in never asks for a second factor: owners and admins use the app as members do. Members are never asked.
+// - The administrative interface is MANAGEMENT: every contract endpoint with auth admin, admin-reauth, owner or
+//   owner-reauth (http/route.ts enforceAuth), and every in-process management action (canManage). It answers an owner's
+//   or admin's sign-in only once that sign-in passed a step-up (sessions.mfa_at); before, 403 with params.reason
+//   step_up_required. Data reach (an admin's team files, what the AI sees for them: policy/access.ts isStaff) is not
+//   management and needs no step. The Welcome's setup endpoints (contract area 'setup') skip the step only until the
+//   Welcome is finished.
+// - A step-up: an authenticator code (TOTP), a recovery code, a trusted device (below), or Google's own 2-Step
+//   Verification (an id_token whose `amr` has "mfa" with a recent `auth_time`, auth/google-login.ts). The person's
+//   methods are in Settings › Two-step verification; adding, changing or removing one needs a step-up with one they
+//   have (users.google_mfa_seen_at makes a Google-only person "have a method"). The first one, with none yet: Confirm
+//   with Google when Google is linked, else the password (trust on first use; the owners and the person are told).
+// - Wrong codes never end a sign-in: MFA_SESSION_TRIES wrong authenticator codes in one sign-in lock its authenticator
+//   step-up for STEP_UP_LOCK_MS, and STEP_UP_PERSON_TRIES wrong in STEP_UP_LOCK_MS from devices the person has not
+//   trusted lock the person's (routes/auth.ts withCodeLimit), with a notice to the owners. A recovery code and Confirm
+//   with Google still work while locked. An owner's or admin's password change needs a stepped-up sign-in.
+// - Off: a demo server, a developer's own (MYCEL_DEV_NO_MFA), unit-test harnesses, and a self-hosted server whose
+//   operator set MYCEL_ADMIN_STEP_UP=off where that is allowed (auth/step-up-off.ts: no Trina broker of any kind).
 //
-// - Trusted device (migration 138_a, plan/admin-mfa-lighter part A 2): "Trust this device for 30 days" at the code
-//   step, only with an authenticator code (never a recovery code), makes 32 random bytes kept in the device's
-//   __Host-mfa_device cookie (HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age 30 days; mycel-dev-mfa_device on a
-//   plain-http dev server); only its SHA-256 is stored, with the person and an absolute expiry 30 days after the code,
-//   never extended by use. A new sign-in of the same person (AuthService.signIn: every way in) that carries a live
-//   token is verified at once, audited auth.mfa_trusted_device_used. The row is bound to the person's password hash and
-//   authenticator (migration 139_a, deviceBound): a change of either by any build ends it. A token of someone else is ignored. All of a
-//   person's devices end with their sessions (AuthService.endUserSessions: password changed or reset, authenticator
-//   reset, disabled, deleted), when they become a member, and in Settings › Security ("Forget trusted devices").
+// - Trusted device (migrations 138_a, 139_a, 140_a): a step-up with an authenticator code or Google 2-Step Verification
+//   (never a recovery code) trusts the device: 32 random bytes in its __Host-mfa_device cookie (HttpOnly, Secure,
+//   SameSite=Lax, Path=/; mycel-dev-mfa_device on a plain-http dev server), only the SHA-256 stored, with the person. It
+//   SLIDES: any signed-in request of the person that carries it renews it to TRUSTED_DEVICE_MS from now (written at most
+//   once per TRUSTED_DEVICE_RENEW_MS, with the cookie's Max-Age re-issued), so it ends after 30 days without use; there
+//   is no absolute cap (the decision says why; a sign-in itself still ends SESSION_TTL_MS after it was made). A sign-in
+//   of the same person carrying a live one is stepped up at once (audited auth.mfa_trusted_device_used). A row is bound
+//   to the person's password hash and authenticator (139_a, deviceBound). All of a person's devices end with their
+//   sessions (AuthService.endUserSessions: password changed or reset, authenticator reset, disabled, deleted, the
+//   owner's "End sign-ins"), with any role change, and in Settings (forget). Every such revoke also clears the
+//   step-up of the person's open sign-ins, Chrome panels and MCP anchors (revokeStepUp). A shared browser keeps one
+//   device cookie: a second person's step-up there replaces the first's.
 //
 // - TOTP: HMAC-SHA1, 30-second steps, 6 digits, the step before and after accepted for clock drift, and a step once
 //   accepted never again for that person (user_mfa.last_step, an atomic UPDATE), so a code seen over a shoulder or in
@@ -45,32 +43,24 @@
 //   another does not open. A secret the key no longer opens (a restore without the key) is "broken": the person is told
 //   the authenticator must be reset (an owner, or `mfa-reset` on the server), never "wrong code".
 // - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), stored only as salted scrypt of
-//   their SHA-256 (auth/recovery-hash.ts), each spent once. Shown once, when the authenticator is confirmed, or when the person makes new ones in Settings ›
-//   Security (renewRecoveryCodes: a verified sign-in and the password again; the old ones stop working).
-// - Wrong codes: per sign-in 5 in 15 minutes and 10 in all (then it ends); a held sign-in ends after 30 minutes and a
-//   person has at most 5; authenticator codes also count per network and address, with day ceilings (known networks,
-//   mfa_code_nets: 200 a network; others 10 a network and 100 in all; 50 an address), recovery codes 20 a day per
-//   unknown network. A per-person count only tells the owners, so someone else's failures never take the real person's
-//   recovery codes, known networks or trusted devices (routes/auth.ts withCodeLimit,
-//   docs/decisions/20261203-mfa-code-limits-per-network.md). Audit rows auth.mfa_* carry who and which way, never the
-//   code.
-// - Adding an authenticator needs the password again or a Google check, except in a sign-in at its code step whose
-//   secret was proved in the last 10 minutes (sessions.proved_at; routes/auth.ts startMfaEnrolment).
-// - A person who lost the authenticator and the recovery codes: the server CLI `mfa-reset --username U` (auth/cli.ts),
-//   run by whoever runs the server, removes it; the next sign-in enrols again. Ends the person's sessions.
-// - A demo server (MYCEL_DEMO: fictional people with a public password, no real data) asks for none.
+//   their SHA-256 (auth/recovery-hash.ts), each spent once. Made with the first method on every path (an authenticator,
+//   or a first Google step-up), shown once; new ones in Settings (renewRecoveryCodes; the old ones stop working).
+// - Code limits per network and address (routes/auth.ts withCodeLimit, docs/decisions/20261203-mfa-code-limits-per-network.md).
+//   Audit rows auth.mfa_* carry who and which way, never the code.
+// - A person who lost every method: the server CLI `mfa-reset --username U` (auth/cli.ts), or the hosting service's
+//   tenant command mfa-reset after its identity check (docs/MFA-RESET.md). Ends the person's sessions.
 import crypto from 'node:crypto'
 import type { Database } from 'bun:sqlite'
 import { DEV_MFA_DEVICE_COOKIE, MFA_DEVICE_COOKIE, type Role } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
 import type { AppContext } from '../context'
 import { Vault } from '../credentials/vault'
-import { getSetting } from '../admin/settings'
 import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
 import { clearMfaCounters, limitIp } from './rate-limit'
 import { HttpError } from '../http/errors'
 import { findRecoveryAsync, newRecoverySalt, recoveryLineFull, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
+import { stepUpOffHonoured } from './step-up-off'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -79,6 +69,12 @@ export const TOTP_WINDOW = 1
 export const RECOVERY_CODE_COUNT = 10
 const RECOVERY_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+/** a sign-in's or a person's step-up stays locked this long after too many wrong codes */
+export const STEP_UP_LOCK_MS = 15 * 60_000
+/** wrong step-up codes of one person, across sign-ins, within STEP_UP_LOCK_MS that lock the person's step-up */
+export const STEP_UP_PERSON_TRIES = 10
+/** Google's `auth_time` counts for a step-up at sign-in only this recent (auth/google-login.ts googleMfa) */
+export const GOOGLE_MFA_SIGN_IN_MAX_MS = 30 * 24 * 3600_000
 
 /** Unit-test harnesses that sign people in for other features (tests/unit/a-lib.ts) leave the second factor out for
  * their context; only code can add one (no setting, variable or request does), and the MFA tests keep it on. */
@@ -91,67 +87,45 @@ export function devNoMfa(cfg: AppContext['config'], env: Record<string, string |
   return env.MYCEL_DEV_NO_MFA === '1' && cfg.mode === 'dev' && !cfg.office && !cfg.tls && /^(127\.0\.0\.1|::1|localhost)$/.test(cfg.listen.host)
 }
 
-/** The team setting (admin/settings.ts): the owner requires two-step sign-in of every owner and admin. */
+/** The old team setting "Require two-step sign-in for owners and admins" (0.35 to 0.38). Ignored since the step-up; kept
+ * in the database (and out of a restore: system/backup.ts SERVER_OWN_SETTINGS) so a rollback reads it again. */
 export const ADMIN_MFA_SETTING = 'auth.adminMfa'
 
-/** MYCEL_ADMIN_MFA=required: the server requires it of every owner and admin whatever the team setting says (an
- * operator may set it). Read from the environment so it can be flipped without a code change; spaces and
- * case do not matter. */
-const adminMfaEnv = (env: Record<string, string | undefined>): string => (env.MYCEL_ADMIN_MFA ?? '').trim().toLowerCase()
-export const adminMfaForced = (env: Record<string, string | undefined> = process.env): boolean => adminMfaEnv(env) === 'required'
-
-/** The start-up warning for a MYCEL_ADMIN_MFA value other than "required" (it is ignored: the team setting decides);
- * null when it is empty or "required". The server starts either way. */
+/** MYCEL_ADMIN_MFA (0.35 to 0.38: "required" asked every owner and admin at sign-in) is no longer needed: the start-up
+ * notice when it is set, else null. */
 export function adminMfaEnvWarning(env: Record<string, string | undefined> = process.env): string | null {
-  const v = adminMfaEnv(env)
-  return v && v !== 'required' ? `MYCEL_ADMIN_MFA="${env.MYCEL_ADMIN_MFA}" is not "required" and is ignored: two-step sign-in for owners and admins follows the team setting` : null
+  return (env.MYCEL_ADMIN_MFA ?? '').trim() ? 'MYCEL_ADMIN_MFA is no longer used: owners and admins always confirm with a second factor before the admin pages (MYCEL_ADMIN_STEP_UP)' : null
 }
 
-/**
- * Who must enter a second factor here, weakest first: 'off' nobody (a demo server, a developer's own, unit-test
- * harnesses); 'personal' only people who set up an authenticator themselves (the default); 'team' the owner turned the
- * setting on; 'google' the team connected Google for the whole team; 'server' the server's environment forces it. 'team', 'google' and
- * 'server' ask every owner and admin.
- */
-export type MfaPolicy = 'off' | 'personal' | 'team' | 'google' | 'server'
-export const mfaOff = (ctx: AppContext): boolean => !!ctx.config.demo || mfaOffForTests.has(ctx) || devNoMfa(ctx.config)
-export function mfaPolicy(ctx: AppContext): MfaPolicy {
-  if (mfaOff(ctx)) return 'off'
-  if (adminMfaForced()) return 'server'
-  if (teamGoogleConnected(ctx.db)) return 'google'
-  return getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true ? 'team' : 'personal'
-}
-/** every owner and admin is asked at this level */
-export const asksAllAdmins = (p: MfaPolicy): boolean => p === 'team' || p === 'google' || p === 'server'
-
-/** The team connected Google for the whole team (docs/decisions/20261204-admin-mfa-team-google-only.md): a Drive shared
- * with the team (drive_team_shares) or a Gmail, Calendar, Docs or Sheets connection at team scope (integrations,
- * scope 'team', google_app set), with its tokens stored, whatever its status: a dead one could be signed in again with
- * another Google account by an admin's password alone. A person's own Drive (drive_connections) or Google app
- * (scope 'personal'), "Sign in with Google" (login_identities) and generic team MCP connections to Google do not count.
- * Two EXISTS on tiny tables (the team google_app rows are under a partial index), so it is cheap per request; it is
- * read only for owners and admins. */
-export function teamGoogleConnected(db: Database): boolean {
-  return !!(db.query(`SELECT EXISTS (SELECT 1 FROM drive_team_shares WHERE secret_enc IS NOT NULL)
-    OR EXISTS (SELECT 1 FROM integrations WHERE scope = 'team' AND google_app IS NOT NULL AND secret_enc IS NOT NULL) AS on_`).get() as { on_: number }).on_
-}
+/** No step-up on this server: a demo, a developer's own, a unit-test harness, or MYCEL_ADMIN_STEP_UP=off where it is
+ * allowed (auth/step-up-off.ts). */
+export const mfaOff = (ctx: AppContext): boolean => !!ctx.config.demo || mfaOffForTests.has(ctx) || devNoMfa(ctx.config) || stepUpOffHonoured(ctx.config)
 
 const isAdminRole = (role: Role) => role === 'owner' || role === 'admin'
 
-/** This person must enter a code in each sign-in: an owner or admin where the policy asks them all, or anyone who set
- * up an authenticator (never where the policy is 'off'). Every sign-in without a code is asked, whenever it was made (no
- * grace period: a time-based one let a held sign-in through after Google was removed and added again). The team Google
- * check (teamGoogleConnected) runs only for owners and admins. */
-export function mfaRequired(ctx: AppContext, role: Role, userId: string): boolean {
-  if (mfaOff(ctx)) return false
-  if (isAdminRole(role)) {
-    if (adminMfaForced() || getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true) return true
-    if (teamGoogleConnected(ctx.db)) return true
-  }
-  return mfaEnrolled(ctx.db, userId)
+/** This sign-in (an owner's or admin's) must pass a step-up before the administrative interface answers it. */
+export function stepUpNeeded(ctx: AppContext, role: Role, sessionMfaAt: string | null): boolean {
+  return isAdminRole(role) && !mfaOff(ctx) && !sessionMfaAt
 }
 
-/** This person may set up an authenticator (an owner or admin, where second factors are not 'off'). */
+/** Management (the administrative interface) by this caller: an owner or admin whose sign-in passed its step-up (or a
+ * server where it is off). Data reach is policy/access.ts isStaff, never this. */
+export function canManage(auth: { user: { role: Role }; session: { stepUpNeeded?: boolean } } | null | undefined): boolean {
+  return !!auth && isAdminRole(auth.user.role) && !auth.session.stepUpNeeded
+}
+
+/** canManage for work done on behalf of a person outside an HTTP request (an AI turn, a connector): the person is an
+ * active owner or admin now, and `sessionId` (the sign-in that asked) still exists and passed its step-up. No sign-in
+ * (a scheduled run, a turn nobody asked from a sign-in): never. */
+export function sessionCanManage(ctx: AppContext, userId: string, sessionId: string | null | undefined): boolean {
+  if (!sessionId) return false
+  const r = ctx.db.query("SELECT u.role, u.guest, u.status, u.deleted_at, s.mfa_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?")
+    .get(sessionId, userId) as { role: Role; guest: number; status: string; deleted_at: string | null; mfa_at: string | null; expires_at: string } | null
+  if (!r || r.guest || r.status !== 'active' || r.deleted_at || !isAdminRole(r.role) || Date.parse(r.expires_at) <= Date.now()) return false
+  return mfaOff(ctx) || !!r.mfa_at
+}
+
+/** This person may set up and use step-up methods (an owner or admin, where the step-up is not off). */
 export const mfaEligible = (ctx: AppContext, role: Role): boolean => isAdminRole(role) && !mfaOff(ctx)
 
 export function base32Encode(buf: Buffer): string {
@@ -241,22 +215,34 @@ function secretOf(ctx: AppContext, r: MfaRow): Buffer {
   return base32Decode(vaultOf(ctx).decrypt(r.user_id, 'totp', r.secret_enc, r.key_version) as string)
 }
 
-export interface MfaState { required: boolean; enrolled: boolean; verified: boolean; recoveryLeft: number; broken: boolean }
+/** The person has a step-up method: a confirmed authenticator, or Google that vouched for its own 2-Step Verification
+ * (users.google_mfa_seen_at) while their Google login is still linked. Recovery codes alone are no method. */
+export function methodsOf(db: Database, userId: string): { totp: boolean; google: boolean } {
+  const r = db.query(`SELECT (SELECT enabled_at FROM user_mfa WHERE user_id = u.id) AS totp, u.google_mfa_seen_at AS seen,
+      EXISTS (SELECT 1 FROM login_identities l WHERE l.user_id = u.id AND l.provider = 'google') AS linked FROM users u WHERE u.id = ?`)
+    .get(userId) as { totp: string | null; seen: string | null; linked: number } | null
+  return { totp: !!r?.totp, google: !!r?.seen && !!r?.linked }
+}
+export const hasStepUpMethod = (db: Database, userId: string): boolean => { const m = methodsOf(db, userId); return m.totp || m.google }
+/** recovery codes not spent yet */
+export const recoveryLeft = (db: Database, userId: string): number =>
+  (db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
 
-/** This person's authenticator and whether this sign-in entered a code. */
-export function mfaState(ctx: AppContext, userId: string, role: Role, sessionId: string): MfaState {
-  const r = rowOf(ctx.db, userId)
-  const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null
-  const left = (ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
-  return { required: mfaRequired(ctx, role, userId), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
+/** Me.session.stepUp of an owner or admin where the step-up is on: whether this sign-in passed it, the person's methods,
+ * recovery codes left, a broken authenticator, and until when a lock holds (this sign-in's or the person's). */
+export interface StepUpState { verified: boolean; totp: boolean; google: boolean; googleLinked: boolean; recoveryLeft: number; broken: boolean; lockedUntil: string | null }
+export function stepUpState(ctx: AppContext, userId: string, sessionId: string, now: number): StepUpState {
+  const m = methodsOf(ctx.db, userId)
+  const s = ctx.db.query('SELECT mfa_at, step_up_locked_until FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null; step_up_locked_until: string | null } | null
+  const linked = !!ctx.db.query("SELECT 1 FROM login_identities WHERE user_id = ? AND provider = 'google'").get(userId)
+  return { verified: !!s?.mfa_at, totp: m.totp, google: m.google, googleLinked: linked, recoveryLeft: recoveryLeft(ctx.db, userId), broken: mfaBroken(ctx, userId), lockedUntil: stepUpLockedUntil(ctx.db, userId, sessionId, now) }
 }
 
-/** The active owners and admins without a confirmed authenticator (Admin › Members: asked at their next sign-in);
- * null where owners and admins are not all asked (the default, a demo server, a developer's own). */
-export function mfaMissing(ctx: AppContext): string[] | null {
-  if (!asksAllAdmins(mfaPolicy(ctx))) return null
-  return (ctx.db.query(`SELECT u.id FROM users u WHERE u.role IN ('owner','admin') AND u.status = 'active' AND u.deleted_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL) ORDER BY u.created_at, u.id`).all() as { id: string }[]).map((r) => r.id)
+/** Until when this sign-in's or this person's step-up is locked after wrong codes (the later one), or null. */
+export function stepUpLockedUntil(db: Database, userId: string, sessionId: string, now: number): string | null {
+  const r = db.query('SELECT (SELECT step_up_locked_until FROM sessions WHERE id = ?) AS s, (SELECT step_up_locked_until FROM users WHERE id = ?) AS u').get(sessionId, userId) as { s: string | null; u: string | null }
+  const live = [r.s, r.u].filter((x): x is string => !!x && Date.parse(x) > now).sort()
+  return live.at(-1) ?? null
 }
 
 /** An authenticator is set up and confirmed for this person. */
@@ -303,17 +289,34 @@ function spendTotp(ctx: AppContext, r: MfaRow, code: string, now: number): boole
   return ctx.db.query('UPDATE user_mfa SET last_step = ? WHERE user_id = ? AND last_step < ?').run(step, r.user_id, step).changes === 1
 }
 
-/** Confirm a started enrolment with a code from the app: in force from now on, with ten new recovery codes (shown once). */
+/** Confirm a started enrolment with a code from the app: in force from now on. Ten new recovery codes (shown once) when
+ * the person has none left yet (their first method); [] when they keep the ones they have (a first Google step-up made
+ * them). */
 export function confirmEnrolment(ctx: AppContext, userId: string, code: string, now: number): string[] | null {
   const r = rowOf(ctx.db, userId)
   if (!r || r.enabled_at) return null
   if (!spendTotp(ctx, r, code.trim(), now)) return null
-  const codes = newRecoveryCodes()
+  const codes = recoveryLeft(ctx.db, userId) > 0 ? [] : newRecoveryCodes()
   const at = new Date(now).toISOString()
   // only the secret the code was checked against: a new enrolment started meanwhile (another sign-in replaced the
   // unconfirmed secret) is not switched on by this code
   const done = ctx.db.transaction(() => {
     if (ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ? AND enabled_at IS NULL AND secret_enc = ?').run(at, userId, r.secret_enc).changes !== 1) return false
+    if (codes.length) {
+      ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
+      for (const h of recoveryHashes(codes)) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, h)
+    }
+    return true
+  }).immediate()
+  return done ? codes : null
+}
+
+/** New recovery codes (Settings › Two-step verification) for a person with a method: the old ones are gone in the same
+ * transaction, so a lost sheet stops working at once. null when the person has no method. */
+export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | null {
+  const codes = newRecoveryCodes()
+  const done = ctx.db.transaction(() => {
+    if (!hasStepUpMethod(ctx.db, userId)) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
     for (const h of recoveryHashes(codes)) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, h)
     return true
@@ -321,18 +324,17 @@ export function confirmEnrolment(ctx: AppContext, userId: string, code: string, 
   return done ? codes : null
 }
 
-/** New recovery codes for a confirmed authenticator (Settings › Security): the old ones are gone in the same
- * transaction, so a lost sheet stops working at once. null when no authenticator is confirmed or it is broken. */
-export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | null {
-  if (mfaBroken(ctx, userId)) return null
+/** A person's first method that is not an authenticator (a first Google step-up): ten recovery codes when they have
+ * none left (shown once by the caller), else null (they keep theirs). */
+export function ensureRecoveryCodes(ctx: AppContext, userId: string): string[] | null {
   const codes = newRecoveryCodes()
-  const done = ctx.db.transaction(() => {
-    if (!mfaEnrolled(ctx.db, userId)) return false
+  const made = ctx.db.transaction(() => {
+    if (recoveryLeft(ctx.db, userId) > 0) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
     for (const h of recoveryHashes(codes)) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, h)
     return true
   }).immediate()
-  return done ? codes : null
+  return made ? codes : null
 }
 
 /** the shape of a recovery code (10 characters of RECOVERY_ALPHABET); anything else is no code and costs no scrypt */
@@ -372,7 +374,6 @@ export function recoveryWouldWaitFull(userId: string, known: boolean, o: { sessi
 export async function checkCode(ctx: AppContext, userId: string, code: string, now: number, o: { sessionId?: string; ip?: string | null; known?: boolean } = {}): Promise<'totp' | 'recovery' | 'gone' | null> {
   const sessionId = o.sessionId
   const r = rowOf(ctx.db, userId)
-  if (!r?.enabled_at) return null
   const c = code.trim()
   const at = new Date(now).toISOString()
   /** in one transaction: the sign-in is still there, then `spend`, then the sign-in is verified */
@@ -382,7 +383,7 @@ export async function checkCode(ctx: AppContext, userId: string, code: string, n
     if (sessionId) ctx.db.query('UPDATE sessions SET mfa_at = COALESCE(mfa_at, ?) WHERE id = ?').run(at, sessionId)
     return kind
   }).immediate()
-  if (/^\d{6}$/.test(c)) return finish('totp', () => spendTotp(ctx, r, c, now))
+  if (/^\d{6}$/.test(c)) return r?.enabled_at ? finish('totp', () => spendTotp(ctx, r, c, now)) : null
   // a recovery code has 10 characters of RECOVERY_ALPHABET: anything else is no code (and costs no scrypt)
   const n = normalRecoveryCode(c)
   if (n.length !== 10 || [...n].some((ch) => !RECOVERY_ALPHABET.includes(ch))) return null
@@ -414,41 +415,55 @@ export async function checkCode(ctx: AppContext, userId: string, code: string, n
 }
 
 /**
- * Sessions of these people (`userIds`) that need a code now and have not entered one lose their open sockets (closed
- * with the code step's close): the hub checks pending only when a socket opens (re-audit 2026-12-03 P3). Called when
- * the requirement is turned on (every owner and admin) and after an enrolment (the person's other sign-ins).
+ * The step-up of these people's sign-ins ends: every sign-in, Chrome panel and MCP connector anchor of theirs loses its
+ * mfa_at, so the administrative interface asks again at once and the panels and connectors lose what they carried
+ * (MCP mcp:admin: connectors/remote-mcp/oauth.ts adminScopeVerified). Called with every revoke of a trusted device
+ * (forget, the owner's "End sign-ins", a role change, an authenticator reset) and by the sweeper for panel and anchor
+ * rows whose step-up is older than TRUSTED_DEVICE_MS (expireCarriedStepUps).
  */
-export function closePendingSockets(ctx: AppContext, userIds: readonly string[]): void {
-  const close = ctx.services.realtime.closeForSignInStep
-  if (!close) return
-  for (const userId of userIds) {
-    const u = ctx.db.query('SELECT role FROM users WHERE id = ?').get(userId) as { role: Role } | null
-    if (!u || !mfaRequired(ctx, u.role, userId)) continue
-    const rows = ctx.db.query('SELECT id FROM sessions WHERE user_id = ? AND mfa_at IS NULL AND connector = 0').all(userId) as { id: string }[]
-    for (const r of rows) try { close.call(ctx.services.realtime, r.id) } catch (err) { ctx.log.warn('closing a pending session\'s socket failed', { err }) }
+export function revokeStepUp(db: Database, userIds: readonly string[], keepSessionId?: string): number {
+  let n = 0
+  for (const id of userIds) {
+    n += db.query('UPDATE sessions SET mfa_at = NULL WHERE user_id = ? AND mfa_at IS NOT NULL AND id IS NOT ?').run(id, keepSessionId ?? null).changes
+    // the Chrome links keep the step-up their pairing sign-in had, for the panel sessions they make (chrome/panel.ts)
+    db.query('UPDATE chrome_links SET mfa_at = NULL WHERE user_id = ? AND mfa_at IS NOT NULL').run(id)
   }
+  return n
 }
 
-/** This sign-in entered a code. */
+/** A Chrome panel's and an MCP connector anchor's step-up (copied from the sign-in that linked or approved it) lasts at
+ * most TRUSTED_DEVICE_MS: after that they carry none (auth/sweeper.ts). */
+export function expireCarriedStepUps(db: Database, now: number): number {
+  const before = new Date(now - TRUSTED_DEVICE_MS).toISOString()
+  db.query('UPDATE chrome_links SET mfa_at = NULL WHERE mfa_at IS NOT NULL AND mfa_at <= ?').run(before)
+  return db.query('UPDATE sessions SET mfa_at = NULL WHERE mfa_at IS NOT NULL AND mfa_at <= ? AND (connector = 1 OR chrome_link_id IS NOT NULL)').run(before).changes
+}
+
+/** This sign-in passed a step-up. */
 export function markSessionVerified(db: Database, sessionId: string, now: number): void {
-  db.query('UPDATE sessions SET mfa_at = ? WHERE id = ?').run(new Date(now).toISOString(), sessionId)
+  db.query('UPDATE sessions SET mfa_at = ?, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(new Date(now).toISOString(), sessionId)
 }
 
-/** Remove the person's authenticator, recovery codes and trusted devices (server CLI after a lost phone). */
+/** Remove every step-up method of the person (their authenticator, recovery codes, Google's vouching), their trusted
+ * devices and the step-up of their sign-ins (an owner's reset, the server CLI after a lost phone). */
 export function resetMfa(db: Database, userId: string): boolean {
   const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
+  const g = db.query('UPDATE users SET google_mfa_seen_at = NULL, step_up_locked_until = NULL WHERE id = ? AND google_mfa_seen_at IS NOT NULL').run(userId).changes
   db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
   forgetTrustedDevices(db, userId)
+  revokeStepUp(db, [userId])
   // the daily code counters too (every network): whoever filled them must not keep the person from enrolling again;
   // and the networks known from the old authenticator
   clearMfaCounters(db, userId)
   db.query('DELETE FROM mfa_code_nets WHERE user_id = ?').run(userId)
-  return n > 0
+  return n + g > 0
 }
 
 // ---------------- trusted devices (migration 138_a) ----------------
-/** how long a device that entered a code is trusted: absolute, from the code, never extended by use */
+/** how long a trusted device lasts without use: every signed-in request of the person that carries it renews it */
 export const TRUSTED_DEVICE_MS = 30 * 24 * 3600_000
+/** a trusted device's renewal (and its cookie's Max-Age) is written at most this often */
+export const TRUSTED_DEVICE_RENEW_MS = 3600_000
 /** the cookie that carries a trusted device's token: __Host- on https; a plain-http dev server has no Secure cookies */
 
 export function mfaDeviceCookieName(reqUrl: string, freeRoam = false): { name: string; secure: boolean } {
@@ -473,8 +488,9 @@ export function mfaDeviceTokenOf(req: Request, freeRoam = false): string | null 
   return null
 }
 
-/** Trust this device for TRUSTED_DEVICE_MS: a new token (only its hash stored). The caller sets the cookie; only a
- * sign-in that has just entered an authenticator code (never a recovery code) calls it. */
+/** Trust this device for TRUSTED_DEVICE_MS from now (it slides with use: renewTrustedDevice): a new token (only its hash
+ * stored). The caller sets the cookie; only a step-up with an authenticator code or Google's 2-Step Verification calls
+ * it (never a recovery code). */
 export function trustDevice(db: Database, userId: string, device: { client: string; userAgent: string | null }, now: number): { id: string; token: string; expiresAt: string } {
   const token = crypto.randomBytes(32).toString('base64url')
   const id = crypto.randomUUID()
@@ -505,6 +521,24 @@ export function useTrustedDevice(db: Database, userId: string, token: string, no
   if (!r || !r.bound || !safeEqual(r.bound, deviceBound(db, userId))) return null
   db.query('UPDATE mfa_trusted_devices SET last_used_at = ? WHERE id = ?').run(at, r.id)
   return r.id
+}
+
+/** The live trusted device of this person the token names, renewed when its last renewal is older than
+ * TRUSTED_DEVICE_RENEW_MS: expires_at = now + TRUSTED_DEVICE_MS. `renewed`: written now (the caller re-issues the cookie's
+ * Max-Age). null: no such device (expired, someone else's, unbound). */
+export function renewTrustedDevice(db: Database, userId: string, token: string, now: number): { id: string; renewed: boolean } | null {
+  const at = new Date(now).toISOString()
+  const r = db.query('SELECT id, bound, last_used_at FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, at) as { id: string; bound: string | null; last_used_at: string | null } | null
+  if (!r || !r.bound || !safeEqual(r.bound, deviceBound(db, userId))) return null
+  if (r.last_used_at && now - Date.parse(r.last_used_at) < TRUSTED_DEVICE_RENEW_MS) return { id: r.id, renewed: false }
+  db.query('UPDATE mfa_trusted_devices SET last_used_at = ?, expires_at = ? WHERE id = ?').run(at, new Date(now + TRUSTED_DEVICE_MS).toISOString(), r.id)
+  return { id: r.id, renewed: true }
+}
+
+/** A live trusted device of this person (read only: no renewal, no last use written). */
+export function trustedDeviceLive(db: Database, userId: string, token: string, now: number): boolean {
+  const r = db.query('SELECT bound FROM mfa_trusted_devices WHERE token_hash = ? AND user_id = ? AND expires_at > ?').get(hashToken(token), userId, new Date(now).toISOString()) as { bound: string | null } | null
+  return !!r?.bound && safeEqual(r.bound, deviceBound(db, userId))
 }
 
 export interface TrustedDevice { id: string; client: 'web' | 'desktop' | 'mobile'; userAgent: string | null; createdAt: string; expiresAt: string; lastUsedAt: string | null; current: boolean }

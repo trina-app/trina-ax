@@ -3,7 +3,7 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
-import { ADMIN_MFA_SETTING, adminMfaForced, closePendingSockets, teamGoogleConnected, mfaMissing, mfaOff, resetMfa } from '../auth/mfa'
+import { resetMfa } from '../auth/mfa'
 import { takePersonalGoogle } from '../integrations/account-cleanup'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { notifySignInChange } from '../notifications/service'
@@ -65,6 +65,8 @@ import { checkApiEngineUrl, checkApiEngineUrlForAdmin } from '../system/egress'
 import { feature } from '../system/deployment'
 import { readTeamIcon, removeTeamIcon, saveTeamIcon, TEAM_ICON_CHANGED, teamIconInfo } from '../admin/team-icon'
 import { siteRunOf, teamIconFromSite } from '../admin/team-icon-site'
+import { canManage } from '../auth/mfa'
+import { welcomeSetupOpen } from '../onboarding/welcome-open'
 
 const hostOf = (u: string) => { try { return new URL(u).host } catch { return '' } }
 
@@ -90,10 +92,8 @@ export const adminRoutes: RouteModule = {
     const engineCache = engineStatusCache(ctx)
 
     // ---------------- users ----------------
-    // owners and admins without two-step sign-in yet (auth/mfa.ts): Admin › Members reminds them
-    const mfaMissingOf = () => { const ids = mfaMissing(ctx); return ids ? { mfaMissing: ids } : {} }
-    // who has an authenticator set up: the owner's "Reset two-step sign-in" in Admin › Members (resetUserMfa below)
-    const mfaOnOf = (role: Role) => role !== 'owner' ? {} : { mfaOn: (ctx.db.query('SELECT user_id FROM user_mfa WHERE enabled_at IS NOT NULL ORDER BY user_id').all() as { user_id: string }[]).map((r) => r.user_id) }
+    // who has a step-up method: the owner's "Reset two-step verification" in Admin › Members (resetUserMfa below)
+    const mfaOnOf = (role: Role) => role !== 'owner' ? {} : { mfaOn: (ctx.db.query('SELECT id FROM users WHERE google_mfa_seen_at IS NOT NULL OR id IN (SELECT user_id FROM user_mfa WHERE enabled_at IS NOT NULL) ORDER BY id').all() as { id: string }[]).map((r) => r.id) }
     kit.handle(API.listUsers, ({ query, auth }) => {
       // "No AI" only for the screens that show it (Admin › Members, the owner's checklist)
       let problems = {}
@@ -104,13 +104,14 @@ export const adminRoutes: RouteModule = {
       const open = openDeletionRequests(ctx, auth.user.role === 'owner' ? undefined : 'member')
       const deletionDue = Object.fromEntries(open.flatMap((r) => (r.dueAt ? [[r.userId, r.dueAt]] : [])))
       // who connected a Google account to sign in with: "Google" beside them (ids only, never the account)
-      return { items: listUsers(ctx), ...(noAi ? { noAi: noAi.ids, noAiUntil: noAi.until } : {}), deletionRequested: open.map((r) => r.userId), deletionDue, google: googleConnectedUsers(ctx.db), ...mfaMissingOf(), ...mfaOnOf(auth.user.role) }
+      return { items: listUsers(ctx), ...(noAi ? { noAi: noAi.ids, noAiUntil: noAi.until } : {}), deletionRequested: open.map((r) => r.userId), deletionDue, google: googleConnectedUsers(ctx.db), ...mfaOnOf(auth.user.role) }
     })
     kit.handle(API.createUser, ({ c, body }) => createUser(c, ctx, body))
     kit.handle(API.updateUser, ({ c, params, body }) => updateUser(c, ctx, params.id, body))
     kit.handle(API.deleteUser, ({ c, params, query, body }) => deleteUser(c, ctx, params.id, query.personalFolder, body))
     kit.handle(API.resetPassword, ({ c, params, body }) => resetPassword(c, ctx, params.id, body))
-    // an owner resets someone's authenticator (auth/mfa.ts): a lost phone, or a secret this server can no longer open
+    // an owner resets someone's two-step verification (auth/mfa.ts): a lost phone, a secret this server can no longer
+    // open, or the owner's revoke: every method, trusted device and sign-in of theirs ends
     kit.handle(API.resetUserMfa, ({ params, auth }) => {
       const u = ctx.db.query('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL').get(params.id) as { id: string } | null
       if (!u) fail('not_found')
@@ -119,30 +120,6 @@ export const adminRoutes: RouteModule = {
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_reset', target: u!.id, detail: { via: 'admin', had } })
       notifySignInChange(ctx, u!.id, auth.user.id, 'signin_mfa_reset', { alsoTarget: true, owners: true })
       return { ok: true as const }
-    })
-    // two-step sign-in for every owner and admin (auth/mfa.ts mfaPolicy): the owner's choice, off by default; the server
-    // can force it (MYCEL_ADMIN_MFA=required). The route checked the owner's password; turning it off also needs a
-    // sign-in that entered its code, so a leaked password alone cannot lower it. Only this endpoint writes the setting
-    // (a restore keeps the current one: system/backup.ts SERVER_OWN_SETTINGS).
-    // `google`: required anyway while the team has Google connected for the whole team (auth/mfa.ts teamGoogleConnected:
-    // a Drive shared with the team or a team Google app, any status); the setting is kept for when the last one goes
-    const adminMfaOf = () => ({ on: getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true, forced: adminMfaForced(), google: !mfaOff(ctx) && teamGoogleConnected(ctx.db) })
-    kit.handle(API.adminMfa, () => adminMfaOf())
-    kit.handle(API.setAdminMfa, ({ auth, body }) => {
-      if (!body.on && getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true) {
-        const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(auth.session.id) as { mfa_at: string | null } | null
-        if (!s?.mfa_at) fail('forbidden', undefined, { params: { reason: 'mfa_required' } })
-      }
-      setSetting(ctx.db, ADMIN_MFA_SETTING, body.on)
-      audit(ctx.db, { actor: auth.user.id, action: 'auth.admin_mfa_set', target: auth.user.id, detail: { on: body.on } })
-      if (body.on) {
-        // from now on every owner and admin enters a code: connectors approved without one stop managing groups, and
-        // sign-ins without one stop getting team events (re-audit 2026-12-03 P2, P3)
-        const admins = (ctx.db.query("SELECT id FROM users WHERE role IN ('owner', 'admin') AND deleted_at IS NULL").all() as { id: string }[]).map((r) => r.id)
-        dropUnverifiedAdminScope(ctx.db, { userIds: admins }, auth.user.id)
-        closePendingSockets(ctx, admins)
-      }
-      return adminMfaOf()
     })
     kit.handle(API.createResetLink, ({ c, params, auth }) => {
       guardResetLink(c, ctx, params.id)
@@ -178,7 +155,14 @@ export const adminRoutes: RouteModule = {
     kit.handle(API.revokeInvite, ({ c, params }) => revokeInvite(c, ctx, params.id))
 
     // ---------------- groups ----------------
-    kit.handle(API.listGroups, () => ({ items: listGroups(ctx) }))
+    // member-view (auth/mfa.ts): an owner or admin who has not stepped up (outside the Welcome) gets what a member sees on
+    // ordinary screens: their own groups and the active people in them, no folders, and `limited` so admin screens ask
+    kit.handle(API.listGroups, ({ auth }) => {
+      if (canManage(auth) || welcomeSetupOpen(ctx)) return { items: listGroups(ctx) }
+      const mine = new Set((ctx.db.query('SELECT group_id FROM group_members WHERE user_id = ?').all(auth.user.id) as { group_id: string }[]).map((r) => r.group_id))
+      const active = new Set((ctx.db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL").all() as { id: string }[]).map((r) => r.id))
+      return { items: listGroups(ctx).filter((g) => mine.has(g.id)).map((g) => ({ ...g, memberIds: g.memberIds.filter((id) => active.has(id)), folder: null })), limited: true as const }
+    })
     kit.handle(API.createGroup, ({ c, body }) => createGroup(c, ctx, body))
     kit.handle(API.updateGroup, ({ c, params, body }) => updateGroup(c, ctx, params.id, body))
     kit.handle(API.deleteGroup, ({ c, params }) => deleteGroup(c, ctx, params.id))
@@ -293,7 +277,8 @@ export const adminRoutes: RouteModule = {
     // ---------------- team skills: who manages them, what changed (skills/managers.ts, skills/changes.ts) ----------------
     kit.handle(API.listSkillManagers, () => listSkillManagers(ctx))
     kit.handle(API.setSkillManager, ({ c, body, auth }) => setSkillManager(ctx, auth.user.id, body, c.get('locale')))
-    kit.handle(API.listSkillChanges, ({ query, auth }) => listSkillChanges(ctx.db, auth.user.id, query, auditSight(ctx, auth.user.id)))
+    // member-view: the changes list is management's; a sign-in without its step-up reads none (auth/mfa.ts)
+    kit.handle(API.listSkillChanges, ({ query, auth }) => canManage(auth) ? listSkillChanges(ctx.db, auth.user.id, query, auditSight(ctx, auth.user.id)) : { items: [], nextCursor: null })
 
     // ---------------- engines ----------------
     kit.handle(API.engines, ({ c }) => enginesResponse(ctx, engineCache, c.get('locale')))
@@ -436,6 +421,9 @@ export const adminRoutes: RouteModule = {
     // before a domain list is saved: how many people without a password it would lock out (a count, never who)
     kit.handle(API.checkGoogleSignInDomains, ({ body }) => ({ lockedOut: googleDomainLockouts(ctx.db, body.domains) }))
     kit.handle(API.updateSettings, ({ c, body, auth }) => {
+      // the Welcome's tools step only (a setup endpoint, auth/mfa.ts): without a step-up nothing else of the team's
+      // settings changes
+      if (!canManage(auth) && Object.entries(body).some(([k, v]) => v !== undefined && k !== 'recommendedTools')) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       assertConcurrencyAllowed(body.concurrency, c.get('locale')) // plan (system/limits.ts)
       const cur = getTeamSettings(ctx.db)
       if (body.teamName !== undefined && body.teamName !== cur.teamName && auth.user.role !== 'owner') fail('forbidden', msg('ownerTeamName', c.get('locale')))

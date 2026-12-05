@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 00:35 (revised the same day; this version is the scope the owner approved)
 - Branch: `fix/admin-step-up-mfa`
-- Status: approved by the owner (2026-12-05), plan only, no code yet
+- Status: done (phase 1 built; phase 1b SMS is design only)
 - Where:
   - this repo: server/src/auth, server/src/http, server/src/auth/google-login*.ts, shared/src/api, web
   - phase 1b only: shared/src/cloud-protocol (MIT) and a trina-cloud PR
@@ -461,4 +461,18 @@ These replace what is written above wherever they differ.
 
 ## Result
 
-Filled in at the end.
+Phase 1 built on `fix/admin-step-up-mfa` (0.39.0), as in "Review 2" plus the owner's later calls:
+- Server: the step-up gate in `enforceAuth` (403 `step_up_required`), `stepUp: 'setup'` (only while the Welcome is
+  open) and `'member-view'` contract flags, `Me.session.stepUp`, sliding trusted devices renewed by any use
+  (`auth/step-up.ts`), revokes that also clear the step-up of sign-ins, Chrome links and MCP anchors, locks that never
+  end a sign-in (per sign-in; per person counting only untrusted devices; a recovery code and Confirm with Google still
+  work while locked), method changes behind a step-up, Google `amr` + `auth_time` at sign-in, in the apps' Google
+  sign-in and in Confirm with Google (both client paths), the off switch, migration `140_a` (with `turns.session_id`).
+- In-process management: every principal carries `manage` from one place (`loadPrincipal`, `auth/manage-context.ts`);
+  about 25 management sites use `isManager` / `canManage` / `mayManageNow`; AI tool calls read their turn's requesting
+  sign-in live; scheduled runs and turns without one never manage; team AI sign-in events (not personal ones) go only
+  to stepped-up sockets while they run; owners' and admins' password changes need a stepped-up sign-in.
+- Web: the step-up screen in Admin, first-time setup, Settings › Two-step verification, the removals, six languages.
+- Docs: decision `20261205-admin-step-up-mfa`, `docs/CASA-ADMIN-MFA.md`, `docs/MFA-RESET.md`, changes note.
+- Not built: SMS (phase 1b), room renames and room apps (left as chat moderation, not management).
+- Chrome extension bumped to 0.12.8: its zip includes the API contracts, which gained the `stepUp` field.

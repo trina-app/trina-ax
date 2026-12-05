@@ -51,6 +51,7 @@ import { egressOf } from '../tools/egress'
 import { turnPerson } from './tools'
 import { existingVault, mayGoTo, namedBy, type CapturedKey } from './captured-keys'
 import { ownRecentMessages } from './typed-secrets'
+import { mayManageNow } from '../auth/manage-context'
 
 /** The connections connect_service checks a new one against, as this person may use them now, and how many count
  * toward the limit of `scope` as service.ts create counts them (personalCounts): a member's connection made from an
@@ -813,7 +814,8 @@ export async function finishCard(ctx: AppContext, exec: TurnExec | undefined, au
     return { state: 'skipped' }
   }
   if (kept.running) return fail('conflict', tr('connectBusy', L))
-  if (card.scope === 'team' && !isAdmin(viewer.role)) return fail('forbidden', tr('connectTeamAdmin', L))
+  // a team connection is management: an owner or admin whose sign-in passed its step-up (auth/manage-context.ts)
+  if (card.scope === 'team' && !mayManageNow(ctx, viewer.id, viewer.role)) return fail('forbidden', tr('connectTeamAdmin', L), isAdmin(viewer.role) ? { params: { reason: 'step_up_required' } } : undefined)
   // set before the first await, so a second button meanwhile sees it; the tool waits for it after the card closed
   const run = body.action === 'done' ? done(ctx, exec, viewer, body.requestId, card, kept, L) : connect(ctx, exec, viewer, body, card, kept, L)
   kept.running = run
