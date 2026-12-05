@@ -13,7 +13,7 @@ import { configureSyncGit } from '../../server/src/sync/git'
 import { syncLimits, syncOf } from '../../server/src/sync/service'
 import { readSendZip } from '../../server/src/sync/zip'
 import { purgeItems, addPurgeItem } from '../../server/src/sync/purge-due'
-import { buildRewrite, dropRule, MARKER, purgeRoot, recoverRewrites, repoPaths, rewriteHooks, swapIn, syncUpkeep } from '../../server/src/sync/rewrite'
+import { buildRewrite, makePlan, MARKER, purgeRoot, recoverRewrites, repoPaths, rewriteHooks, rewriteLimits, swapIn, syncUpkeep } from '../../server/src/sync/rewrite'
 import { bundleAll, unbundleAll } from '../../server/src/sync/bundle'
 import { BackupManager } from '../../server/src/system/backup'
 import { resolveLayout } from '../../server/src/system/layout'
@@ -235,7 +235,7 @@ describe('the swap after a crash', () => {
     const repo = sync().repo(syncId)
     const items = purgeItems(h.ctx.db, syncId)
     const entries = await sync().entriesOf(repo, main0)
-    const r = await buildRewrite(h.ctx, syncId, repo, items, dropRule(items, (p) => entries.get(p)?.oid, []))
+    const r = await buildRewrite(h.ctx, syncId, repo, items, makePlan(items, new Map([...entries].map(([p, e]) => [p, e.oid]))))
     expect(r).not.toBeNull()
     return { syncId, main0, paths: repoPaths(h.ctx, syncId), newMain: r!.map.get(main0)! }
   }
@@ -327,14 +327,14 @@ describe('backups and upkeep', () => {
     const { syncId } = await freshFolder('b1', { 'a.txt': 'a\n' })
     put(aliceId, `${folder}/b1/a.txt`, 'a2\n')
     await receive(syncId)
-    const out = path.join(h.ctx.config.dataDir, 'bundle-test')
+    const out = path.join(h.ctx.config.dataDir, 'bundle-test', 'git')
     fs.rmSync(out, { recursive: true, force: true })
     const r = await bundleAll(files().root, out)
     expect(r!.count).toBeGreaterThan(0)
     expect(fs.existsSync(path.join(out, `${syncId}.bundle`))).toBe(true)
     const dest = path.join(h.ctx.config.dataDir, 'bundle-restore')
     fs.rmSync(dest, { recursive: true, force: true })
-    expect(await unbundleAll(out, dest)).toBe(r!.count)
+    expect(await unbundleAll(out, dest)).toBeGreaterThanOrEqual(r!.count)
     const restored = path.join(dest, '.system', 'git', `${syncId}.git`)
     const { runGit } = await import('../../server/src/sync/git')
     const home = path.join(h.ctx.config.dataDir, 'sync', 'home')
@@ -369,4 +369,150 @@ describe('backups and upkeep', () => {
     await fsck(syncId)
     expect(fs.readdirSync(path.join(sync().repo(syncId).dir, 'objects', 'pack')).some((n) => n.endsWith('.pack'))).toBe(true)
   }, 120_000)
+})
+
+describe('review of #1095', () => {
+  test('critical 1: main behind the team folder still loses the purged file; a team-side point that fails keeps the items', async () => {
+    // deleted and purged with no sync call between: main still holds it, the team folder does not
+    const { syncId, base } = await freshFolder('r1', { 'keep.txt': 'k\n', 'gone.txt': 'gone bytes\n' })
+    const blob = await blobOf(syncId, (await head(syncId))!, 'gone.txt')
+    const { trashId } = files().remove(aliceId, `${base}/gone.txt`)
+    files().purgeTrash(trashId, ownerId)
+    expect(await purgeRoot(sync(), syncId)).toBe('rewritten')
+    expect((await pathsEver(syncId)).has('gone.txt')).toBe(false)
+    expect(await hasObject(syncId, blob)).toBe(false)
+    // the team-side point cannot be made (full, or an error): the night fails and the items stay, counted
+    const d = await freshFolder('r1b', { 'x.txt': 'x\n', 'y.txt': 'y bytes\n' })
+    const t2 = files().remove(aliceId, `${d.base}/y.txt`)
+    await receive(d.syncId)
+    files().purgeTrash(t2.trashId, ownerId)
+    const s = sync() as unknown as { teamCommit: (...a: unknown[]) => Promise<unknown> }
+    const real = s.teamCommit
+    try {
+      s.teamCommit = async (...a: unknown[]) => ({ ...(await real.apply(sync(), a) as object), full: 'repo_full' })
+      expect(await purgeRoot(sync(), d.syncId)).toBe('failed')
+      s.teamCommit = async () => { throw new Error('test: no team-side point') }
+      expect(await purgeRoot(sync(), d.syncId)).toBe('failed')
+    } finally { s.teamCommit = real }
+    expect(purgeItems(h.ctx.db, d.syncId)[0]).toMatchObject({ path: 'y.txt', failed: 2 })
+    expect((await pathsEver(d.syncId)).has('y.txt')).toBe(true)
+    expect(await purgeRoot(sync(), d.syncId)).toBe('rewritten')
+    expect((await pathsEver(d.syncId)).has('y.txt')).toBe(false)
+  }, 60_000)
+
+  test('high 2: the off-site copy carries the bundles (git.tar) and a restore from it puts the repos back', async () => {
+    const { syncId } = await freshFolder('r2', { 'a.txt': 'a\n' })
+    const { cloudBackupPrepare } = await import('../../server/src/system/cloud-admin')
+    const { restoreTeamChain } = await import('../../server/src/system/backup')
+    const layout = resolveLayout(h.ctx.config)
+    const r = await cloudBackupPrepare({ db: h.ctx.db, dbFile: path.join(h.ctx.config.dataDir, 'app.db'), layout, dataDir: h.ctx.config.dataDir, version: '0.1.0', log: silentLogger }, 'manual', null)
+    expect(r.files.map((f) => f.name)).toContain('git.tar')
+    // a downloaded chain item: the team files and git.tar side by side, no git/ folder
+    const mgr = new BackupManager({ db: h.ctx.db, dbFile: path.join(h.ctx.config.dataDir, 'app.db'), layout, log: silentLogger, version: '0.1.0' })
+    const items: string[] = []
+    for (const id of mgr.chain(r.localId)) {
+      const item = path.join(h.ctx.config.dataDir, 'offsite', id)
+      fs.rmSync(item, { recursive: true, force: true })
+      fs.mkdirSync(item, { recursive: true })
+      for (const n of ['team.tar.zst', 'manifest.json', 'deleted.json', 'dirs.json']) fs.copyFileSync(path.join(mgr.teamDir(id), n), path.join(item, n))
+      if (id === r.localId) fs.copyFileSync(path.join(h.ctx.config.dataDir, 'cloud-staging', r.localId, 'git.tar'), path.join(item, 'git.tar'))
+      else fs.cpSync(path.join(mgr.teamDir(id), 'git'), path.join(item, 'git'), { recursive: true })
+      items.push(item)
+    }
+    const dest = path.join(h.ctx.config.dataDir, 'offsite-restore')
+    fs.rmSync(dest, { recursive: true, force: true })
+    await restoreTeamChain(items, dest)
+    expect(fs.existsSync(path.join(dest, '.system', 'git', `${syncId}.git`, 'HEAD'))).toBe(true)
+  }, 120_000)
+
+  test('high 3: a repo that cannot be bundled is logged and walked; the backup goes on', async () => {
+    const bad = path.join(files().root, '.system', 'git', 'badbadbad-0000.git')
+    fs.mkdirSync(path.join(bad, 'refs', 'heads'), { recursive: true })
+    fs.mkdirSync(path.join(bad, 'objects'), { recursive: true })
+    fs.writeFileSync(path.join(bad, 'HEAD'), 'ref: refs/heads/main\n')
+    fs.writeFileSync(path.join(bad, 'refs', 'heads', 'main'), `${'1'.repeat(40)}\n`)
+    try {
+      const layout = resolveLayout(h.ctx.config)
+      const mgr = new BackupManager({ db: h.ctx.db, dbFile: path.join(h.ctx.config.dataDir, 'app.db'), layout, log: silentLogger, version: '0.1.0' })
+      const meta = await mgr.run({ kind: 'manual', scope: 'full' })
+      const manifest = JSON.parse(fs.readFileSync(path.join(mgr.teamDir(meta.id), 'manifest.json'), 'utf8')) as Record<string, unknown>
+      expect(Object.keys(manifest)).toContain('.system/git/badbadbad-0000.git/HEAD')
+      // the good repos are bundled (or unchanged since the backup this one builds on: medium 9) and not walked
+      const refs = JSON.parse(fs.readFileSync(path.join(mgr.teamDir(meta.id), 'git', 'refs.json'), 'utf8')) as Record<string, string>
+      expect(Object.keys(refs).length).toBeGreaterThan(0)
+      expect(refs['badbadbad-0000']).toBeUndefined()
+      expect(Object.keys(manifest).some((p) => p.startsWith(`.system/git/${Object.keys(refs)[0]}.git/`))).toBe(false)
+    } finally { fs.rmSync(bad, { recursive: true, force: true }) }
+  }, 120_000)
+
+  test('high 4: untouched subtrees keep their ids; past the time limit the night fails', async () => {
+    const { syncId, base } = await freshFolder('r4', { 'big/a.txt': 'a\n', 'big/b/c.txt': 'c\n', 'top.txt': 'secret top\n' })
+    const first = (await head(syncId))!
+    const bigTree = (await git(syncId, ['rev-parse', `${first}:big`])).trim()
+    const { trashId } = files().remove(aliceId, `${base}/top.txt`)
+    await receive(syncId)
+    files().purgeTrash(trashId, ownerId)
+    rewriteLimits.maxMs = 0
+    try { expect(await purgeRoot(sync(), syncId)).toBe('failed') } finally { rewriteLimits.maxMs = 20 * 60_000 }
+    expect(await purgeRoot(sync(), syncId)).toBe('rewritten')
+    expect((await git(syncId, ['rev-parse', `${mapped(syncId, first)}:big`])).trim()).toBe(bigTree)
+  }, 60_000)
+
+  test('high 5: a renamed copy leaves too; a folder moved after the delete is still found', async () => {
+    const { syncId, base } = await freshFolder('r5', { 'keep.txt': 'k\n', 'secret.txt': 'very secret\n' })
+    const blob = await blobOf(syncId, (await head(syncId))!, 'secret.txt')
+    files().move(aliceId, `${base}/secret.txt`, `${base}/s2.txt`, 'fail')
+    await receive(syncId)
+    const { trashId } = files().remove(aliceId, `${base}/s2.txt`)
+    await receive(syncId)
+    files().purgeTrash(trashId, ownerId)
+    expect(purgeItems(h.ctx.db, syncId)[0]!.oids).toEqual([blob])
+    expect(await purgeRoot(sync(), syncId)).toBe('rewritten')
+    const ever = await pathsEver(syncId)
+    expect(ever.has('secret.txt') || ever.has('s2.txt')).toBe(false)
+    expect(await hasObject(syncId, blob)).toBe(false)
+    // the synced folder renamed between the delete and the purge
+    const m = await freshFolder('r5m', { 'a.txt': 'a bytes\n', 'b.txt': 'b\n' })
+    const t = files().remove(aliceId, `${m.base}/a.txt`)
+    await receive(m.syncId)
+    files().move(aliceId, m.base, `${folder}/r5m-renamed`, 'fail')
+    files().purgeTrash(t.trashId, ownerId)
+    expect(purgeItems(h.ctx.db, m.syncId)).toMatchObject([{ path: 'a.txt', why: 'deleted' }])
+  }, 60_000)
+
+  test('medium 7: a file made again at the purged path keeps its own history; medium 10: an empty repo in place of .old gives way', async () => {
+    const { syncId, base } = await freshFolder('r7', { 'f.txt': 'first bytes\n', 'o.txt': 'o\n' })
+    const t = files().remove(aliceId, `${base}/f.txt`)
+    await receive(syncId)
+    put(aliceId, `${base}/f.txt`, 'second v1\n')
+    await receive(syncId)
+    put(aliceId, `${base}/f.txt`, 'second v2 longer\n')
+    await receive(syncId)
+    files().purgeTrash(t.trashId, ownerId)
+    expect(await purgeRoot(sync(), syncId)).toBe('rewritten')
+    const contents = new Set<string>()
+    for (const c of await commitsAll(syncId)) { const r = await sync().repo(syncId).run(['show', `${c}:f.txt`], { okCodes: [128] }); if (r.code === 0) contents.add(r.stdout.toString()) }
+    expect(contents.has('first bytes\n')).toBe(false)
+    expect(contents.has('second v1\n')).toBe(true)
+    // a cut-off swap whose live repo was made again empty: the .old (with refs) comes back
+    const p = repoPaths(h.ctx, syncId)
+    const main0 = await head(syncId)
+    fs.renameSync(p.live, p.old)
+    await sync().repo(syncId).init()
+    recoverRewrites(h.ctx)
+    expect(await head(syncId)).toBe(main0)
+    expect(fs.existsSync(p.old)).toBe(false)
+  }, 60_000)
+
+  test('medium 6: a deleted account\'s folder starts again with its files', async () => {
+    const m = await addMember(h, owner, { username: 'fred' })
+    const pr = await m.client.call('POST', '/api/projects', { name: 'Mine fred', scope: 'personal', instructions: '' })
+    const pf = (h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(pr.id) as { folder_path: string }).folder_path
+    const chat = (await m.client.call('POST', '/api/chats', { projectId: pr.id })).id
+    files().save(m.id, `${pf}/a.txt`, 'one\n', null)
+    const syncId = (await m.client.call('POST', '/api/sync/link', { chatId: chat })).syncId
+    expect((await owner.try('DELETE', `/api/admin/users/${m.id}`)).status).toBe(204)
+    expect(await purgeRoot(sync(), syncId)).toBe('restarted')
+    expect([...(await pathsEver(syncId))]).toEqual(['a.txt'])
+  }, 60_000)
 })

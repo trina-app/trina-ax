@@ -187,7 +187,7 @@ export class SyncHistoryService {
     this.sync.limit(`history:${userId}:${syncId}`, HISTORY_RATE.listPerMinute)
     if (!/^[0-9a-f]{40}$/.test(commit)) throw new HttpError('not_found')
     const repo = this.sync.repo(syncId)
-    const c = await this.onMain(repo, commit)
+    const c = await this.onMain(repo, this.sync.mapCommit(syncId, commit))
     if (!c) throw new HttpError('not_found')
     const hide = this.hidden(root)
     return { files: (await pointChanges(repo, c)).filter((f) => !hide(f.path)) }

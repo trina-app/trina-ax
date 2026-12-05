@@ -3,11 +3,15 @@
 //
 // - The items wait in sync_roots.purge_due (purge-due.ts), set at once by the triggers. Every night, after the nightly
 //   backup (system/ops.ts), each repo with items is rewritten under its lock (the project's queue, as every sync call):
-//   1. the team folder's own changes become a point first (so main is what the team holds now);
-//   2. text conflicts that wait on a purged path are closed (their refs go);
-//   3. every commit of every ref, oldest first: its tree without the purged entries (purge-due.ts says which), the same
-//      author, committer, dates and message (a commit whose own changes were all purged reads "Files removed for good"
-//      with the trailer `Sync-kind: removed`); a commit whose tree and parents stay the same keeps its id;
+//   1. the team folder's own changes become a point first (so main is what the team holds now), and its state says
+//      which bytes are still live. A point that cannot be made (an error, a full history) fails the night: the items
+//      stay and are counted;
+//   2. text conflicts that wait on a purged path or blob are closed with no copy (their refs go);
+//   3. every commit of every ref, oldest first: its tree without the purged entries (makePlan / drops: by blob id at
+//      every path, and by path), the same author, committer, dates and message (a commit whose own changes were all
+//      purged reads "Files removed for good" with the trailer `Sync-kind: removed`; a restore's `Restored-to:` names the
+//      new id). Every tree is read once (`cat-file --batch`); only trees on a changed path are written again; a commit
+//      whose tree and parents stay the same keeps its id. Past rewriteLimits.maxMs the night fails;
 //   4. one pack of what the new refs reach goes into a fresh `<id>.git.new`, its refs are set, `git fsck` and validTree
 //      on main must pass, and a finished marker (trina-rewrite.json) holds the old -> new map;
 //   5. swap: `<id>.git` -> `<id>.git.old`, `<id>.git.new` -> `<id>.git`; then the map goes into sync_idmap (older rows
@@ -16,8 +20,9 @@
 // - Start-up recovery (recoverRewrites, before any route can make an empty repo in place of a missing one): a `.new`
 //   without the marker is deleted; a `.new` with the marker and no `<id>.git` is rolled forward; a `.new` next to the
 //   untouched repo is deleted (the swap never started; the items stay for the next night); a repo that still holds the
-//   marker gets its map applied; an `.old` next to a good repo is deleted; an `.old` alone is renamed back.
-// - The rewrite fails (git refuses, fsck fails): a limited folder starts the history again at once, deleted files after
+//   marker gets its map applied; an `.old` next to a repo with refs is deleted (next to an empty repo made in its place:
+//   put back); an `.old` alone is renamed back. purgeRoot applies a marker it finds first too.
+// - The rewrite fails (git refuses, fsck fails, too long): a limited folder starts the history again at once, deleted files after
 //   7 failed nights (one weekly fallback); until then the items stay and every list keeps leaving their paths out. A
 //   deleted account's personal folder (moved to the owner's archive) always starts again. Starting again: main's tree
 //   without the purged entries as the only point ("History restarted because files were permanently deleted",
@@ -26,7 +31,7 @@
 //   unknown base (decision 20261204): it combines by each file's sha256 and sends back nothing it did not change.
 // - Nightly upkeep: then `git repack --geometric=2 -d` for every repo, under its lock. Unreachable objects are pruned
 //   only on a night with a purge (the rewrite's fresh repo, or the gc of a start again).
-// - Backups: bundleSyncRepos writes each repo as a git bundle under its lock (system/backup.ts calls it).
+// - Backups: bundleSyncRepos writes each repo as a bundle under its lock (system/backup.ts calls it; bundle.ts).
 import fs from 'node:fs'
 import path from 'node:path'
 import { PRODUCT } from '@mycel/shared'
@@ -37,10 +42,10 @@ import { EMPTY_TREE, syncGit } from './git'
 import { TRAILER } from './history'
 import { recoverJournals } from './journal'
 import { closeRow, conflictsOf, openPendingRows } from './pending'
-import { purgeItems, purgeTest, settlePurgeItems, underItem, type PurgeItem } from './purge-due'
+import { parsePurgedPaths, purgeItems, purgeOids, purgeTest, settlePurgeItems, underItem, type PurgeItem } from './purge-due'
 import { syncOf, type Root, type SyncService } from './service'
-import { GitRepo, isUnderAny, type Mode, type TreeEntry } from './tree'
-import { bundleAll } from './bundle'
+import { GitRepo, type Mode, type TreeEntry } from './tree'
+import { bundleAll, type Bundled } from './bundle'
 
 /** The finished marker in a rewritten repo. */
 export const MARKER = 'trina-rewrite.json'
@@ -60,6 +65,12 @@ export function repoPaths(ctx: AppContext, id: string) {
   return { live, next: `${live}.new`, old: `${live}.old` }
 }
 const isRepo = (dir: string) => fs.existsSync(path.join(dir, 'HEAD'))
+/** Has the repo any ref (a loose ref file or a packed-refs line)? An empty repo made in place of a missing one has none. */
+function hasRefs(dir: string): boolean {
+  try { if (/^[0-9a-f]{40} refs\//m.test(fs.readFileSync(path.join(dir, 'packed-refs'), 'utf8'))) return true } catch { /* none packed */ }
+  const walk = (d: string): boolean => { let names: fs.Dirent[] = []; try { names = fs.readdirSync(d, { withFileTypes: true }) } catch { return false } return names.some((n) => (n.isDirectory() ? walk(path.join(d, n.name)) : n.isFile())) }
+  return walk(path.join(dir, 'refs'))
+}
 const readMarker = (dir: string): Marker | null => { try { return JSON.parse(fs.readFileSync(path.join(dir, MARKER), 'utf8')) as Marker } catch { return null } }
 
 /** The project's queue (the repo's lock) for a synced folder, also when its project is in the trash. */
@@ -68,11 +79,12 @@ function lockPlace(ctx: AppContext, rootId: string): { id: string; folderPath: s
   return r ? { id: r.id, folderPath: r.folder_path } : null
 }
 
-/** The purged paths kept for computers on an older point: the new ones first, then the older ones, at most the cap. */
-function mergePaths(old: string | null, next: readonly string[]): string {
-  let before: string[] = []
-  try { const v = JSON.parse(old ?? '[]') as unknown; if (Array.isArray(v)) before = v.filter((x): x is string => typeof x === 'string') } catch { /* none */ }
-  return JSON.stringify([...new Set([...next, ...before])].slice(0, PURGED_PATHS_MAX))
+/** The purged paths kept for computers on an older point, each with when it left (a computer whose point is older is
+ * told to delete it): the new ones first, then the older ones, at most the cap. */
+function mergePaths(old: string | null, next: readonly string[], at: string): string {
+  const seen = new Set(next)
+  const before = parsePurgedPaths(old).filter((x) => !seen.has(x.p))
+  return JSON.stringify([...next.map((p) => ({ p, at })), ...before].slice(0, PURGED_PATHS_MAX))
 }
 
 /** A finished rewrite's map and items into the database (idempotent: the marker is removed only after it). */
@@ -88,7 +100,7 @@ export function applyMarker(ctx: AppContext, liveDir: string, o: { recovered?: b
       for (const [a, b] of m.map) put.run(m.rootId, a, b)
       settlePurgeItems(db, m.rootId, m.items)
       const prev = (db.query('SELECT purged_paths FROM sync_roots WHERE id = ?').get(m.rootId) as { purged_paths: string | null } | null)?.purged_paths ?? null
-      db.query('UPDATE sync_roots SET purged_at = ?, purged_paths = ?, head = NULL, bytes = 0 WHERE id = ?').run(m.at, mergePaths(prev, m.paths), m.rootId)
+      db.query('UPDATE sync_roots SET purged_at = ?, purged_paths = ?, head = NULL, bytes = 0 WHERE id = ?').run(m.at, mergePaths(prev, m.paths, m.at), m.rootId)
     })()
     audit(db, { actor: null, action: 'sync.rewrite', target: m.rootId, detail: { commits: m.commits, rewritten: m.map.length, paths: m.paths.length, bytesBefore: m.bytesBefore, ...(o.recovered ? { recovered: true } : {}) } })
   }
@@ -114,7 +126,9 @@ export function recoverRewrites(ctx: AppContext): number {
       }
       if (isRepo(live) && applyMarker(ctx, live, { recovered: true })) fixed++
       if (fs.existsSync(old)) {
-        if (isRepo(live)) fs.rmSync(old, { recursive: true, force: true })
+        // .old goes only when the repo in its place has refs (the finished swap's repo, fsck'd before its marker); an
+        // empty repo made in its place (a call during a cut-off swap) gives way to it
+        if (isRepo(live) && (hasRefs(live) || !hasRefs(old))) fs.rmSync(old, { recursive: true, force: true })
         else { fs.rmSync(live, { recursive: true, force: true }); fs.renameSync(old, live) }
         fixed++
       }
@@ -137,53 +151,166 @@ async function refsOf(repo: GitRepo): Promise<{ ref: string; oid: string }[]> {
   return (await repo.run(['for-each-ref', '--format=%(objectname) %(refname)'])).stdout.toString('utf8').split('\n').filter(Boolean).map((l) => { const [oid, ref] = l.split(' '); return { ref: ref!, oid: oid! } })
 }
 
-/** Which entries leave the history: `(path, blob)` pairs the items cover (purge-due.ts). `mainOid`: main's blob at a
- * path now; `limitedNow`: the limited folders inside the synced folder now (null: unknown, so still limited). */
-export function dropRule(items: readonly PurgeItem[], mainOid: (p: string) => string | undefined, limitedNow: readonly string[] | null): (p: string, oid: string) => boolean {
-  return (p, oid) => items.some((i) => underItem(p, i) && (i.why === 'account' || (i.why === 'limited' && (limitedNow === null || isUnderAny(p, limitedNow))) || mainOid(p) !== oid))
+/** Time a rewrite may take (under the project's lock); past it the night counts as failed (tests lower it). */
+export const rewriteLimits = { maxMs: 20 * 60_000 }
+
+/**
+ * What leaves the history (purge-due.ts), decided per `(path, blob)`:
+ * - `oids`: blobs that leave at every path unless the team folder holds the same bytes now (`live`);
+ * - `rules`: item paths; at or under one, a blob leaves (only the item's own blobs when it lists them) unless the team
+ *   folder holds exactly that blob at that path now (`liveAt`; limited folders are not in the team state, so a folder
+ *   still limited loses everything under it).
+ * Rules without their own blobs add every blob seen under them (and not live there) to `oids` (collectPlan).
+ */
+export interface DropPlan { oids: Set<string>; rules: { path: string; oids?: Set<string> }[]; live: Set<string>; liveAt: (p: string) => string | undefined }
+
+/** The plan of these items against the team folder now (`liveAt`: its blob ids by path, limited folders left out). */
+export function makePlan(items: readonly PurgeItem[], liveAt: Map<string, string | null | undefined> | ((p: string) => string | undefined)): DropPlan {
+  const at = typeof liveAt === 'function' ? liveAt : (p: string) => liveAt.get(p) ?? undefined
+  const live = new Set<string>()
+  if (typeof liveAt !== 'function') for (const v of liveAt.values()) if (v) live.add(v)
+  const rules = items.filter((i) => i.why !== 'account').map((i) => ({ path: i.path, ...(i.why === 'deleted' && i.oids ? { oids: new Set(i.oids) } : {}) }))
+  return { oids: purgeOids(items), rules, live, liveAt: at }
+}
+
+/** Does the plan drop this entry? */
+export function drops(plan: DropPlan, p: string, oid: string): boolean {
+  if (plan.oids.has(oid) && !plan.live.has(oid)) return true
+  return plan.rules.some((r) => underItem(p, r) && (!r.oids || r.oids.has(oid)) && plan.liveAt(p) !== oid)
+}
+
+interface TreeEnt { mode: string; name: string; oid: string; type: 'tree' | 'blob' | 'commit' }
+
+/** Every tree object of a history, read in a few `cat-file --batch` calls (level by level), kept in memory. */
+class Trees {
+  private m = new Map<string, TreeEnt[]>([[EMPTY_TREE, []]])
+  constructor(private repo: GitRepo, private deadline: number) {}
+  get(oid: string): TreeEnt[] { const e = this.m.get(oid); if (!e) throw new Error(`folder sync: tree ${oid} not read`); return e }
+  private async load(oids: string[]): Promise<void> {
+    for (let i = 0; i < oids.length; i += 5000) {
+      overTime(this.deadline)
+      const part = oids.slice(i, i + 5000)
+      const out = (await this.repo.run(['cat-file', '--batch'], { input: part.join('\n') + '\n', timeoutMs: 10 * 60_000 })).stdout
+      let at = 0
+      while (at < out.length) {
+        const nl = out.indexOf(0x0a, at)
+        const [oid, type, size] = out.subarray(at, nl).toString('latin1').split(' ')
+        if (type !== 'tree') throw new Error(`folder sync: ${oid} is not a tree (${type})`)
+        const body = out.subarray(nl + 1, nl + 1 + Number(size))
+        at = nl + 1 + Number(size) + 1
+        const ents: TreeEnt[] = []
+        for (let j = 0; j < body.length;) {
+          const sp = body.indexOf(0x20, j), nul = body.indexOf(0, sp)
+          const mode = body.subarray(j, sp).toString('latin1')
+          ents.push({ mode, name: body.subarray(sp + 1, nul).toString('utf8'), oid: body.subarray(nul + 1, nul + 21).toString('hex'), type: mode === '40000' ? 'tree' : mode === '160000' ? 'commit' : 'blob' })
+          j = nul + 21
+        }
+        this.m.set(oid!, ents)
+      }
+    }
+  }
+  /** Read every tree under these roots (each distinct tree once). */
+  async loadAll(roots: string[]): Promise<void> {
+    let level = [...new Set(roots)].filter((o) => !this.m.has(o))
+    while (level.length) {
+      await this.load(level)
+      const next = new Set<string>()
+      for (const o of level) for (const e of this.get(o)) if (e.type === 'tree' && !this.m.has(e.oid)) next.add(e.oid)
+      level = [...next]
+    }
+  }
+  /** Every blob at or under `p` in the tree `root`, with its path. */
+  blobsUnder(root: string, p: string, out: (path: string, oid: string) => void): void {
+    const walk = (tree: string, prefix: string) => { for (const e of this.get(tree)) { const q = prefix ? `${prefix}/${e.name}` : e.name; if (e.type === 'tree') walk(e.oid, q); else if (e.type === 'blob') out(q, e.oid) } }
+    if (p === '') return walk(root, '')
+    const segs = p.split('/')
+    let tree = root
+    for (let i = 0; i < segs.length; i++) {
+      const e = this.get(tree).find((x) => x.name === segs[i])
+      if (!e) return
+      const q = segs.slice(0, i + 1).join('/')
+      if (e.type === 'blob') { if (i === segs.length - 1) out(q, e.oid); return }
+      if (e.type !== 'tree') return
+      if (i === segs.length - 1) return walk(e.oid, q)
+      tree = e.oid
+    }
+  }
+}
+
+function overTime(deadline: number): void {
+  if (Date.now() > deadline) throw new Error('folder sync: the history rewrite took too long')
 }
 
 export interface Rewritten { map: Map<string, string>; paths: string[]; commits: number; refs: { ref: string; oid: string }[] }
 
 /**
- * Rewrite every commit without the entries `drop` names (header steps 3-4), into `<repo>.new` with its finished marker.
- * null: nothing to drop. The live repo only gains unreachable objects. The caller holds the lock.
+ * Rewrite every commit without the entries the plan drops (header steps 3-4), into `<repo>.new` with its finished
+ * marker. Only trees on a changed path are written again (an untouched subtree keeps its id; each distinct tree is
+ * decided once, by its id, or by id and path where a rule's path runs through it). null: nothing to drop. Throws past
+ * rewriteLimits.maxMs. The live repo only gains unreachable objects. The caller holds the lock.
  */
-export async function buildRewrite(ctx: AppContext, rootId: string, repo: GitRepo, items: readonly PurgeItem[], drop: (p: string, oid: string) => boolean): Promise<Rewritten | null> {
+export async function buildRewrite(ctx: AppContext, rootId: string, repo: GitRepo, items: readonly PurgeItem[], plan: DropPlan): Promise<Rewritten | null> {
   rewriteHooks.build?.()
+  const deadline = Date.now() + rewriteLimits.maxMs
   const refs = await refsOf(repo)
   if (!refs.length) return null
   const commits = await allCommits(repo)
-  const map = new Map<string, string>()
-  const trees = new Map<string, string>()
-  const newTreeOf = new Map<string, string>()
-  const dropped = new Set<string>()
-  const filtered = async (tree: string): Promise<string> => {
-    const known = trees.get(tree)
-    if (known) return known
-    const entries = await repo.lsTree(tree)
-    const keep: TreeEntry[] = []
-    for (const e of entries) { if (drop(e.path, e.oid)) dropped.add(e.path); else keep.push({ path: e.path, mode: e.mode as Mode, oid: e.oid }) }
-    const next = keep.length === entries.length ? tree : await repo.buildTree(keep)
-    trees.set(tree, next)
-    return next
+  const trees = new Trees(repo, deadline)
+  await trees.loadAll(commits.map((c) => c.tree))
+  // rules without their own blobs: every blob seen under them that the team folder does not hold there now
+  for (const r of plan.rules) {
+    if (r.oids) continue
+    for (const c of commits) trees.blobsUnder(c.tree, r.path, (p, oid) => { if (plan.liveAt(p) !== oid) plan.oids.add(oid) })
   }
+  const crosses = (prefix: string) => plan.rules.some((r) => prefix === '' || r.path === '' || underItem(prefix, r) || r.path.startsWith(prefix + '/'))
+  const memo = new Map<string, Promise<string>>()
+  const dropped = new Set<string>()
+  const rewriteTree = (tree: string, prefix: string): Promise<string> => {
+    const key = crosses(prefix) ? `${tree}\0${prefix}` : tree
+    let p = memo.get(key)
+    if (!p) { p = rewriteOne(tree, prefix); memo.set(key, p) }
+    return p
+  }
+  const rewriteOne = async (tree: string, prefix: string): Promise<string> => {
+    overTime(deadline)
+    const out: TreeEnt[] = []
+    let changed = false
+    for (const e of trees.get(tree)) {
+      const q = prefix ? `${prefix}/${e.name}` : e.name
+      if (e.type === 'blob') {
+        if (drops(plan, q, e.oid)) { dropped.add(q); changed = true; continue }
+        out.push(e)
+      } else if (e.type === 'tree') {
+        const n = await rewriteTree(e.oid, q)
+        if (n !== e.oid) changed = true
+        if (n !== EMPTY_TREE) out.push({ ...e, oid: n })
+      } else out.push(e)
+    }
+    if (!changed) return tree
+    if (!out.length) return EMPTY_TREE
+    const input = Buffer.concat(out.map((e) => Buffer.from(`${e.type === 'tree' ? '040000' : e.mode} ${e.type} ${e.oid}\t${e.name}\0`, 'utf8')))
+    return (await repo.run(['mktree', '-z'], { input })).stdout.toString('utf8').trim()
+  }
+  const map = new Map<string, string>()
+  const newTreeOf = new Map<string, string>()
   const treeOfOld = new Map(commits.map((c) => [c.commit, c.tree]))
   for (const c of commits) {
-    const tree = await filtered(c.tree)
+    overTime(deadline)
+    const tree = await rewriteTree(c.tree, '')
     newTreeOf.set(c.commit, tree)
     const parents = c.parents.map((p) => map.get(p) ?? p)
-    if (tree === c.tree && parents.every((p, i) => p === c.parents[i])) continue
+    // a restore's trailer names the point it went back to: that point's new id
+    const message = c.message.replace(new RegExp(`^${TRAILER.restoredTo}: ([0-9a-f]{40})$`, 'm'), (all, id: string) => (map.has(id) ? `${TRAILER.restoredTo}: ${map.get(id)}` : all))
+    if (tree === c.tree && message === c.message && parents.every((p, i) => p === c.parents[i])) continue
     // its own changes were all purged: one plain line in the history list
     const was = c.parents[0] ? treeOfOld.get(c.parents[0]) ?? EMPTY_TREE : EMPTY_TREE
     const now = c.parents[0] ? newTreeOf.get(c.parents[0]) ?? EMPTY_TREE : EMPTY_TREE
     const gone = c.parents.length <= 1 && c.tree !== was && tree === now && !/^Sync-kind: (restore|restart)$/m.test(c.message)
-    const message = gone ? `Files removed for good\n\n${TRAILER.kind}: removed` : c.message
     const env = { GIT_AUTHOR_NAME: c.an, GIT_AUTHOR_EMAIL: c.ae, GIT_AUTHOR_DATE: c.ad, GIT_COMMITTER_NAME: c.cn, GIT_COMMITTER_EMAIL: c.ce, GIT_COMMITTER_DATE: c.cd }
-    const made = (await repo.run(['commit-tree', tree, ...parents.flatMap((p) => ['-p', p])], { env, input: message + '\n' })).stdout.toString('utf8').trim()
+    const made = (await repo.run(['commit-tree', tree, ...parents.flatMap((p) => ['-p', p])], { env, input: (gone ? `Files removed for good\n\n${TRAILER.kind}: removed` : message) + '\n' })).stdout.toString('utf8').trim()
     map.set(c.commit, made)
   }
-  if (!map.size) return null
+  if (!dropped.size || !map.size) return null
   const newRefs = refs.map((r) => ({ ref: r.ref, oid: map.get(r.oid) ?? r.oid }))
   const { next } = repoPaths(ctx, rootId)
   fs.rmSync(next, { recursive: true, force: true })
@@ -221,7 +348,8 @@ export function swapIn(ctx: AppContext, rootId: string): void {
   }
 }
 
-/** Start the history again from main's tree without the purged entries (see the header). The caller holds the lock. */
+/** Start the history again from main's tree without what `drop` names (see the header; a deleted account's folder:
+ * nothing dropped). The caller holds the lock. */
 async function startAgain(sync: SyncService, rootId: string, repo: GitRepo, drop: (p: string, oid: string) => boolean, why: 'purge' | 'account'): Promise<void> {
   const ctx = sync.ctx
   const main = await repo.ref('refs/heads/main')
@@ -240,8 +368,9 @@ async function startAgain(sync: SyncService, rootId: string, repo: GitRepo, drop
     })()
   }
   await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 })
+  const at = new Date().toISOString()
   const prev = (ctx.db.query('SELECT purged_paths FROM sync_roots WHERE id = ?').get(rootId) as { purged_paths: string | null } | null)?.purged_paths ?? null
-  ctx.db.query('UPDATE sync_roots SET purged_at = ?, purged_paths = ?, head = NULL, bytes = ? WHERE id = ?').run(new Date().toISOString(), mergePaths(prev, [...paths]), repo.bytes(), rootId)
+  ctx.db.query('UPDATE sync_roots SET purged_at = ?, purged_paths = ?, head = NULL, bytes = ? WHERE id = ?').run(at, mergePaths(prev, [...paths], at), repo.bytes(), rootId)
   audit(ctx.db, { actor: null, action: 'sync.reroot', target: rootId, detail: { reason: why } })
 }
 
@@ -253,42 +382,53 @@ export async function purgeRoot(sync: SyncService, rootId: string): Promise<Purg
   const place = lockPlace(ctx, rootId)
   if (!place || !purgeItems(ctx.db, rootId).length) return 'none'
   return inProjectQueue(ctx, place, async () => {
+    const repo = sync.repo(rootId)
+    // a swap whose map did not reach the database yet (a crash after the second rename): applied first
+    if (isRepo(repo.dir) && readMarker(repo.dir)) applyMarker(ctx, repo.dir, { recovered: true })
     const items = purgeItems(ctx.db, rootId)
     if (!items.length) return 'none'
     await recoverJournals(ctx, rootId)
-    const repo = sync.repo(rootId)
     if (!isRepo(repo.dir)) { settlePurgeItems(ctx.db, rootId, items); return 'nothing' }
-    const root: Root | null = sync.rootById(rootId)
-    // 1. main is what the team holds now (a file deleted and purged with no sync call since is still in main)
-    if (root) {
-      try { await sync.teamCommit(root, repo, 'team', { stale: true }) } catch (e) { ctx.log.warn('folder sync: the team-side point before a purge failed', { err: e, root: rootId }) }
+    const failed = (e: unknown): PurgeOutcome => {
+      ctx.log.warn('folder sync: removing deleted files from a history failed; tried again next night', { err: e, root: rootId })
+      settlePurgeItems(ctx.db, rootId, [], { failed: items })
+      return 'failed'
     }
-    const main = await repo.ref('refs/heads/main')
-    const mainEntries = await sync.entriesOf(repo, main)
-    const drop = dropRule(items, (p) => mainEntries.get(p)?.oid, root ? root.limited : null)
     if (items.some((i) => i.why === 'account')) {
-      await startAgain(sync, rootId, repo, drop, 'account')
+      await startAgain(sync, rootId, repo, () => false, 'account')
       settlePurgeItems(ctx.db, rootId, items)
       return 'restarted'
     }
-    // 2. text conflicts on a purged path: closed, their refs go
+    // its folder away (a project in the trash): nothing can say what the team still holds; the items wait
+    const root: Root | null = sync.rootById(rootId)
+    if (!root) return failed(new Error('the synced folder is not there now'))
+    // 1. main is what the team holds now; the team folder's state says which bytes are still live. A team-side point
+    // that cannot be made (an error, a full history) leaves main behind the folder: the night fails, the items stay
+    let liveAt: Map<string, string | null>
+    try {
+      const t = await sync.teamCommit(root, repo, 'team', { stale: true })
+      if (t.full) throw new Error(`the team-side point could not be made (${t.full})`)
+      liveAt = new Map([...t.state.files].map(([p, f]) => [p, f.oid]))
+    } catch (e) { return failed(e) }
+    const plan = makePlan(items, liveAt)
+    // 2. text conflicts on a purged path or holding a purged blob: closed with no copy, their refs go
     const covered = purgeTest(items)
-    for (const r of openPendingRows(ctx, rootId)) if (conflictsOf(r).some((c) => covered(c.path))) await closeRow(ctx, repo, r)
+    for (const r of openPendingRows(ctx, rootId)) if (conflictsOf(r).some((c) => covered(c.path) || plan.oids.has(c.theirs))) await closeRow(ctx, repo, r)
     // 3-4. the rewrite into <id>.git.new
     let built: Rewritten | null
-    try { built = await buildRewrite(ctx, rootId, repo, items, drop) } catch (e) {
+    try { built = await buildRewrite(ctx, rootId, repo, items, plan) } catch (e) {
       fs.rmSync(repoPaths(ctx, rootId).next, { recursive: true, force: true })
-      ctx.log.warn('folder sync: removing deleted files from a history failed', { err: e, root: rootId })
       const now = items.some((i) => i.why === 'limited') || items.some((i) => (i.failed ?? 0) + 1 >= REWRITE_FALLBACK_AFTER)
-      if (!now) { settlePurgeItems(ctx.db, rootId, [], { failed: items }); return 'failed' }
-      await startAgain(sync, rootId, repo, drop, 'purge')
+      if (!now) return failed(e)
+      ctx.log.warn('folder sync: removing deleted files from a history failed; the history starts again', { err: e, root: rootId })
+      await startAgain(sync, rootId, repo, (p, oid) => drops(plan, p, oid), 'purge')
       settlePurgeItems(ctx.db, rootId, items)
       return 'restarted'
     }
     if (!built) { settlePurgeItems(ctx.db, rootId, items); return 'nothing' }
     // 5. the swap
     swapIn(ctx, rootId)
-    if (root) await sync.main(root, repo)
+    await sync.main(root, repo)
     ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), rootId)
     return 'rewritten'
   })
@@ -341,10 +481,14 @@ export function syncUpkeep(ctx: AppContext): Promise<void> {
 
 /** The team backup's bundles, each repo under its lock (system/backup.ts BackupManagerOptions.syncBundles). A repo with
  * no sync_roots row (an orphan the start-up sweep removes) is bundled without a lock. */
-export function bundleSyncRepos(ctx: AppContext, outDir: string): Promise<{ count: number; bytes: number } | null> {
-  return bundleAll(ctx.files.fx.root, outDir, async (id, fn) => {
-    const place = lockPlace(ctx, id)
-    if (!place) return fn()
-    await inProjectQueue(ctx, place, fn)
+export function bundleSyncRepos(ctx: AppContext, outDir: string, previous?: Record<string, string>): Promise<Bundled | null> {
+  return bundleAll(ctx.files.fx.root, outDir, {
+    previous,
+    log: ctx.log,
+    lock: async (id, fn) => {
+      const place = lockPlace(ctx, id)
+      if (!place) return fn()
+      await inProjectQueue(ctx, place, fn)
+    },
   })
 }

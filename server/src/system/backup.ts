@@ -8,9 +8,10 @@
 //              backup (and every folder entry), plus the list of deleted paths and the list of folders. .system/backups itself is never archived; .system/history (file versions)
 //              and the trash are. Folders a tool makes again (node_modules, .next, a virtual environment: system/regenerable.ts)
 //              are left out at any depth: a project's node_modules was most of a 1.8 GB daily archive.
-//              Folder sync repos (.system/git/<id>.git) go as one git bundle each into git/ of every backup, taken
-//              under the repo's lock (sync/bundle.ts); the live .system/git is then left out of the walk. A restore
-//              unbundles the last backup's bundles. With no usable git the folder is walked as before.
+//              Folder sync repos (.system/git/<id>.git) go as one git bundle each into git/ of a backup, taken under
+//              the repo's lock (sync/bundle.ts); the bundled repos are then left out of the walk. An incremental
+//              bundles only the repos whose refs changed (git/refs.json); a restore takes each repo's newest bundle
+//              along the chain. A repo that cannot be bundled, or no usable git: walked file by file as before.
 // Metadata:    data/backups/<id>.json (the list the UI shows). Retention 14 days; a backup another kept backup builds
 //              on is kept, and so is the newest one. The DB a restore replaced (before-restore-<time>/) goes by the same
 //              retention, the newest kept; the migration runner's copies keep the newest 5 and the last 14 days.
@@ -43,7 +44,7 @@ import { extractTar, tarStream, type TarEntryInput } from './tar'
 import { backupRetentionDays } from './limits'
 import { HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING } from '../admin/settings'
 import { GRACE_KEY, GRACE_TOLD_KEY, planFreeBytes } from './storage'
-import { bundleAll, unbundleAll } from '../sync/bundle'
+import { bundleAll, readRefs, unbundleChain, type Bundled } from '../sync/bundle'
 
 export const BACKUP_RETENTION_DAYS = 14
 /** days local backups are kept: the plan's localBackupRetentionDays (the hosted cloud: 3, the off-site copy is the real
@@ -211,7 +212,7 @@ export interface BackupManagerOptions {
   /** the folder sync repos as git bundles into `dir`, each under its repo's lock (the server: sync/rewrite.ts
    * bundleSyncRepos). Not given (the command line): bundled without the server's lock (sync/bundle.ts). null from it:
    * no usable git, and .system/git is walked file by file as before. */
-  syncBundles?: (dir: string) => Promise<{ count: number; bytes: number } | null>
+  syncBundles?: (dir: string, previous: Record<string, string> | undefined) => Promise<Bundled | null>
 }
 
 export class BackupManager {
@@ -392,8 +393,12 @@ export class BackupManager {
     // the folder sync repos first, each as one bundle under its lock (docs/decisions/20261205-folder-sync-purge.md): the
     // live .system/git is then left out of the walk, so a repack or a history swap during the walk cannot break a copy
     const gitDir = path.join(dir, 'git')
-    const bundled = await (this.o.syncBundles ?? ((d: string) => bundleAll(L.teamRoot, d)))(gitDir)
-    const tree = await walkTree(L.teamRoot, bundled ? { ...backupWalk, exclude: [...backupWalk.exclude, `${PRODUCT.systemDir}/git`] } : backupWalk)
+    // an incremental: only the repos whose refs changed since the backup it builds on
+    const previous = base ? readRefs(path.join(this.teamDir(base), 'git')) ?? undefined : undefined
+    const bundled = await (this.o.syncBundles ?? ((d: string, prev: Record<string, string> | undefined) => bundleAll(L.teamRoot, d, { log: this.o.log, previous: prev })))(gitDir, previous)
+    // the bundled repos (and what a swap may leave next to them) leave the walk; one that could not be bundled is walked
+    const out = bundled ? Object.keys(bundled.refs).flatMap((id) => [`${PRODUCT.systemDir}/git/${id}.git`, `${PRODUCT.systemDir}/git/${id}.git.new`, `${PRODUCT.systemDir}/git/${id}.git.old`]) : []
+    const tree = await walkTree(L.teamRoot, out.length ? { ...backupWalk, exclude: [...backupWalk.exclude, ...out] } : backupWalk)
     await this.o.afterWalk?.()
     const now = toManifest(tree.files)
     const { changed, deleted } = diffManifest(prevManifest, now)
@@ -674,8 +679,8 @@ export async function restoreTeamChain(dirs: string[], dest: string, progress: B
       if (!g || g.s !== e.s) throw new BackupError(`restored folder does not match the backup at ${p}`)
     }
     for (const p of Object.keys(got)) if (!(p in want)) throw new BackupError(`restored folder has a file the backup does not: ${p}`)
-    // the folder sync repos of the last backup, from their bundles (after the check: they are not in its file list)
-    await unbundleAll(path.join(last, 'git'), dest)
+    // the folder sync repos, each from its newest bundle along the chain (after the check: they are not in the file list)
+    await unbundleChain(dirs, dest, (tar, to) => extractTar(readFileChunks(tar), to).then(() => undefined))
     progress(1, 'done')
     return { files: Object.keys(got).length }
   } catch (e) {

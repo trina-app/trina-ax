@@ -36,6 +36,7 @@ import { HISTORY_RATE, pointChanges, purgeDue, TRAILER, type SyncHistoryService 
 import type { Root, SyncService } from './service'
 import { frameFolders, inRepo } from './state'
 import { isUnderAny, type GitRepo, type TreeEntry } from './tree'
+import { purgeItems, purgeOids } from './purge-due'
 
 /** Test seams: after the journal row, before the writes. */
 export const restoreHooks: { afterJournal?: () => void | Promise<void> } = {}
@@ -104,8 +105,10 @@ async function dropPendingRefs(repo: GitRepo): Promise<void> {
 export class SyncRestoreService {
   constructor(readonly sync: SyncService, readonly history: SyncHistoryService) {}
 
-  async restore(userId: string, syncId: string, commit: string): Promise<SyncRestored> {
+  async restore(userId: string, syncId: string, asked: string): Promise<SyncRestored> {
     const { root } = this.history.rootOf(userId, syncId, 'write')
+    // an id the screen held from before a history rewrite: the point's id now (sync_idmap)
+    const commit = this.sync.mapCommit(syncId, asked)
     this.sync.needGit()
     this.sync.limit(`restore:${userId}:${syncId}`, HISTORY_RATE.restorePerMinute)
     const repo = this.sync.repo(syncId)
@@ -122,8 +125,10 @@ export class SyncRestoreService {
       // 3. the target tree
       const purge = purgeDue(this.sync, root.row.id)
       const keepAsMain = (p: string) => isUnderAny(p, root.limited) || purge(p)
+      // bytes deleted for good never come back, at any path (a renamed copy), unless main holds them there now
+      const gone = purgeOids(purgeItems(this.sync.ctx.db, root.row.id))
       const target = new Map<string, TreeEntry>()
-      for (const [p, e] of await this.sync.entriesOf(repo, commit)) if (!keepAsMain(p)) target.set(p, e)
+      for (const [p, e] of await this.sync.entriesOf(repo, commit)) if (!keepAsMain(p) && (!gone.has(e.oid) || team.entries.get(p)?.oid === e.oid)) target.set(p, e)
       for (const [p, e] of team.entries) if (keepAsMain(p)) target.set(p, e)
       // a path that is out of the repo now (a large file, a picture of a frames folder) is left as it is
       const frames = frameFolders(team.state.files)

@@ -119,7 +119,7 @@ export class OpsService {
     // the operator's notices for the web banner (system/managed.ts); $MYCEL_NOTICES_FILE wins
     configureNotices({ file: this.layout.noticesFile, log: ctx.log.child({ c: 'notices' }) })
     // folder sync repos go as bundles, each under its repo's lock (sync/rewrite.ts)
-    this.backups = new BackupManager({ db: ctx.db, dbFile: path.join(ctx.config.dataDir, 'app.db'), layout: this.layout, log: ctx.log.child({ c: 'backup' }), version: ctx.version, now: o.now, syncBundles: (dir) => bundleSyncRepos(ctx, dir) })
+    this.backups = new BackupManager({ db: ctx.db, dbFile: path.join(ctx.config.dataDir, 'app.db'), layout: this.layout, log: ctx.log.child({ c: 'backup' }), version: ctx.version, now: o.now, syncBundles: (dir, previous) => bundleSyncRepos(ctx, dir, previous) })
     this.updates = new UpdateManager({
       appDir: this.layout.appDir, dataDir: ctx.config.dataDir, version: ctx.version, channel: ctx.config.update.channel,
       feedUrl: ctx.config.update.feedUrl, log: ctx.log.child({ c: 'update' }), allowUnsigned: o.allowUnsignedUpdates, rootDir: this.layout.rootDir,

@@ -579,6 +579,12 @@ export class SyncService {
     return out
   }
 
+  /** A commit id as the repo has it now: translated through the id map of a history rewrite (an id the Files screen
+   * held from before it). */
+  mapCommit(rootId: string, commit: string): string {
+    return (this.ctx.db.query('SELECT new_commit FROM sync_idmap WHERE root_id = ? AND old_commit = ?').get(rootId, commit) as { new_commit: string } | null)?.new_commit ?? commit
+  }
+
   /** A computer's base in this repo: translated through the id map of a history rewrite (rewrite.ts, a start again). */
   private async baseOf(root: Root, repo: GitRepo, base: string | null): Promise<string | null | 'unknown'> {
     if (base === null) return null
@@ -599,10 +605,12 @@ export class SyncService {
       const from = await this.baseOf(root, repo, since)
       const sinceOk = from === 'unknown' ? null : from
       const d = t.head ? await repo.diff(sinceOk, t.head) : { changed: [], deleted: [] }
-      // a point from before a history rewrite (rewrite.ts): the paths that left the history are deletes for it too (the
-      // rewritten points no longer show them going)
+      // a point from before a history rewrite (rewrite.ts): the paths that left the history in a rewrite after that point
+      // are deletes for it too (the rewritten points no longer show them going). The app keeps a locally changed file
+      // it is told to delete as a copy and moves the rest to its trash (desktop sync engine, PR 2)
       if (since && sinceOk && sinceOk !== since && t.head) {
-        const gone = purgedPaths(this.ctx, root.row.id).filter((p) => !t.entries.has(p) && !d.deleted.includes(p))
+        const baseAt = Number((await repo.run(['log', '-1', '--format=%ct', '--end-of-options', sinceOk])).stdout.toString().trim()) * 1000
+        const gone = purgedPaths(this.ctx, root.row.id).filter((x) => (!x.at || Date.parse(x.at) > baseAt) && !t.entries.has(x.p) && !d.deleted.includes(x.p)).map((x) => x.p)
         d.deleted.push(...gone)
       }
       return { head: t.head, since: sinceOk, d, t }
