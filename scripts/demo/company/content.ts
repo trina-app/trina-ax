@@ -21,6 +21,8 @@ import { storyProblems } from './story-state'
 import { DEMO_PASSWORD, listFiles, type DemoCompany } from '../seed'
 
 const ROOT = path.resolve(import.meta.dir, '..', '..', '..')
+/** the people a free-roam demo's file keeps (DemoFile: the new hire, and at most one more) */
+const FREE_ROAM_PERSONAS: readonly DemoPersonaKey[] = ['newHire', 'ceo']
 /** the open example company, used when no content is given */
 export const DEFAULT_CONTENT = path.join(ROOT, 'scripts', 'demo', 'acme')
 /** the environment variable that names a content folder (the --content flag wins) */
@@ -196,8 +198,10 @@ export function loadContent(dirIn: string, o: { repoRoot?: string } = {}): DemoC
         password: DEMO_PASSWORD,
         ...(c.demo.sameQuestion ? { sameQuestion: c.demo.sameQuestion } : {}),
         ...(replays ? { replays } : {}),
-        // a free-roam demo has its one person, the new hire (the gate signs the visitor in as them)
-        personas: personas.filter((p) => !d.freeRoam || p.key === 'newHire').map((p) => ({
+        // a free-roam demo has the new hire (the gate signs the visitor in as them) and, when the content has one, the
+        // CEO to switch to (docs/decisions/20261205-demo-named-file-and-switch.md); the gate cuts each copy's list to its
+        // own pool.switchPersonas
+        personas: personas.filter((p) => !d.freeRoam || FREE_ROAM_PERSONAS.includes(p.key)).map((p) => ({
           ...p,
           questions: [...p.questions, ...c.scenarios.filter((s) => s.kind === 'showcase' && s.username.toLowerCase() === p.username.toLowerCase() && recorded(s.slug)).map((s) => s.prompt)],
         })),

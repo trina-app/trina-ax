@@ -1641,6 +1641,11 @@ body.term[data-place='window'] .term-bar {
   font-size: 11px;
   text-align: right;
 }
+/* the folder sync's lines on the bar: sentences read from the left, one idea per line */
+.term-ask-sync {
+  text-align: left;
+  white-space: pre-line;
+}
 .term-ask-details {
   margin-top: 2px;
   font-size: 11px;
@@ -1671,7 +1676,6 @@ body.term[data-place='window'] .term-bar {
   color: var(--muted);
   font-size: 10px;
 }
-/* the person's rules on this computer */
 /* the folder sync's line under the bar (main/terminal.ts syncView) */
 .term-sync {
   display: flex;
@@ -1722,6 +1726,7 @@ body.term[data-place='window'] .term-bar {
   color: var(--text);
   font: inherit;
 }
+/* the person's rules on this computer */
 .term-rules {
   padding: 8px 12px;
   border-bottom: 1px solid var(--field-border);

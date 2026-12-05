@@ -23,12 +23,11 @@ export type TermPlace = 'bottom' | 'right' | 'window'
 export const TERM_PLACES: readonly TermPlace[] = ['bottom', 'right', 'window']
 export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includes(v as TermPlace) ? (v as TermPlace) : null)
 
-/** what the dock draws */
 /** The pane's folder sync line (main/terminal.ts syncView). Never git words. */
 export interface TermSyncView {
   /** synced; offline (the team server could not be reached); off (see `off`); waiting (linked at the next run) */
   state: 'synced' | 'offline' | 'off' | 'waiting'
-  off?: 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'other'
+  off?: 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
   /** the team folder ("Projects/Promo") */
   folder: string
   /** when it last synced (epoch ms) */
@@ -49,6 +48,12 @@ export interface TermSyncView {
   trashed: number
   /** files whose two versions wait to be combined by the AI (this computer's version is kept on the team meanwhile) */
   combine: number
+  /** deletes the team did not take at the last sync (its file changed there): they come back */
+  notDeleted: number
+  /** files here the team no longer has after its history started again: kept here, not sent */
+  localOnly: number
+  /** the team cannot record changes now (repo_full: the folder is over the cap; storage_full: the team's disk) */
+  full?: 'repo_full' | 'storage_full'
 }
 
 /** The pane's GitHub line for a GitHub-mode folder (main/terminal.ts githubView; docs/decisions/20261205-folder-sync-github.md). */
@@ -59,6 +64,7 @@ export interface TermGitHubView {
   clone: string | null
 }
 
+/** what the dock draws */
 export interface TermState {
   /** the dock is open */
   open: boolean

@@ -51,10 +51,13 @@ export interface SyncState {
   leftOut: string[]
   /** media and large files on the team (never downloaded by themselves): listed on the pane */
   media: { path: string; size: number; sha256: string }[]
+  /** files here the team no longer has after its history started again (a receive counted from the start): kept on this
+   * computer, never sent as new, never deleted (docs/decisions/20261204-r2-sync-followup.md) */
+  localOnly: string[]
   lastSync: number | null
 }
 
-export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, flag: null, held: [], receiving: [], leftOut: [], media: [], lastSync: null })
+export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, flag: null, held: [], receiving: [], leftOut: [], media: [], localOnly: [], lastSync: null })
 
 /** The store of one person's synced folders in one team (`dir`: <user data>/folder-sync). */
 export class SyncStore {

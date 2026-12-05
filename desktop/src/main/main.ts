@@ -30,7 +30,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
-import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/desktop-bridge'
 import { PRODUCT } from '@mycel/shared/product'
@@ -47,7 +47,7 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { overlayPng } from '../common/taskbar-badge'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
-import { windowsAppUserModelId } from '../common/app-id'
+import { INSTALLED_TOAST_ACTIVATOR_CLSID, windowsIdentity } from '../common/app-id'
 import { macShareExtensionPath, macShareGroupDir, SEND_TO_MARKER, sendToPaths, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { macRegistersBundle } from '../common/link-handler'
@@ -99,11 +99,18 @@ const kit: Kit = (() => {
   }
 })()
 
-app.setName(PRODUCT.displayName)
 // Windows: the same AppUserModelID as the installer's shortcuts (common/app-id.ts), before any Notification exists.
-// Without it Electron uses its own default id and Windows drops every notification silently (QA TC-342).
-const aumid = windowsAppUserModelId({ platform: process.platform, windowsStore: process.windowsStore })
-if (aumid) app.setAppUserModelId(aumid)
+// Without it Electron uses its own default id and Windows drops every notification silently (QA TC-342). The toast
+// activator (a press on a notification's button) is fixed too. A copy that is not the installed app (a development run,
+// or a test copy with its own data folder) takes its own id, name and activator: Electron points the Start menu
+// shortcut and the activator at whatever runs with them (Windows QA 2026-12-04).
+const otherCopy = !app.isPackaged || !!process.env.MYCEL_DESKTOP_USER_DATA
+const winId = windowsIdentity({ platform: process.platform, windowsStore: process.windowsStore, copy: otherCopy, displayName: PRODUCT.displayName, installedClsid: INSTALLED_TOAST_ACTIVATOR_CLSID })
+app.setName(winId?.name ?? PRODUCT.displayName)
+if (winId) {
+  app.setAppUserModelId(winId.aumid)
+  try { app.setToastActivatorCLSID(winId.clsid) } catch (err) { debug('toast activator not set', String(err)) }
+}
 // the settings folder keeps its first name (PRODUCT.desktopDataDir) when the product is renamed: Electron would
 // otherwise take the new name and every desk would forget its teams, window and language. A development run keeps its
 // own folder next to it (common/teams.ts dataDirName): its dev teams never reach the installed app.
@@ -451,7 +458,7 @@ const chromeProfiles = (process.platform === 'darwin' || process.platform === 'w
   : null
 // Windows and Linux: the app keeps running in the notification area after its window closes (./tray.ts)
 const appTray = primary && keepsRunningInTray(process.platform, process.env)
-  ? new AppTray({ userData: app.getPath('userData'), locale: () => locale(), open: () => openFromTray(), quit: () => app.quit() })
+  ? new AppTray({ userData: app.getPath('userData'), iconDir: join(DIST, 'tray'), locale: () => locale(), open: () => openFromTray(), quit: () => app.quit() })
   : null
 function openFromTray() {
   if (!win || win.win.isDestroyed()) return void createWindow()
@@ -787,6 +794,10 @@ function registerIpc() {
   })
   ipcMain.handle('bridge:pane-state', (e) => (fromApp(e) ? win!.paneStateForPage() : null))
   ipcMain.handle('bridge:connection', (e) => (fromApp(e) ? win!.connection() : null))
+  // Windows: a press on a notification's button that reaches no live Notification object (Action Center after the
+  // object is gone): "Mark as read" of a notification this run made (common/notify.ts activated); the live object's
+  // own 'action' and this one read once together
+  if (process.platform === 'win32') Notification.handleActivation((a) => win?.notificationActivated(a))
   ipcMain.on('bridge:notify', (e, n: { title?: string; body?: string; tag?: unknown; open?: unknown; read?: unknown }) => fromApp(e) && win!.notify({ title: String(n?.title ?? ''), body: String(n?.body ?? ''), tag: n?.tag, open: n?.open, read: n?.read }))
   // Settings › Notifications' "Test notification": shown while focused too, with the app's own words (the page gives
   // none), a few a minute apart from the others; the answer says whether the system took it ('off': notifications are

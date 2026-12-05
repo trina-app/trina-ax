@@ -83,7 +83,8 @@ export const DemoFile = z.object({
   /**
    * The kind of demo (docs/decisions/20261119-demo-free-roam-a.md). Absent or "scripted": the demo company of
    * `bun run demo:company` (persona switcher, replays). "freeRoam": one visitor's own instance behind demo-gate, with
-   * the real AI until the demo limit: exactly one persona (the gate signs the visitor in as it), and the server accepts
+   * the real AI until the demo limit: the newHire persona (the gate signs the visitor in as it) and at most one more the
+   * visitor can switch to through the gate (docs/decisions/20261205-demo-named-file-and-switch.md), and the server accepts
    * it only with engine.authMode "managed", a loopback listener, no relay and a loopback model upstream
    * (server/src/app-config.ts readDemoFile). Everything a visitor must not reach is refused (server/src/demo/guard.ts).
    */
@@ -104,7 +105,7 @@ export const DemoFile = z.object({
   gateKeySha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 }).strict()
   .refine((d) => d.kind === 'freeRoam' || (d.limitTokens === undefined && d.signupUrl === undefined && d.uploadFileMax === undefined && d.uploadTotalMax === undefined && d.gateKeySha256 === undefined), 'limitTokens, signupUrl, the upload limits and gateKeySha256 are for kind "freeRoam" only')
-  .refine((d) => d.kind !== 'freeRoam' || d.personas.length === 1, 'a freeRoam demo has exactly one persona')
+  .refine((d) => d.kind !== 'freeRoam' || (d.personas.length <= 2 && d.personas.some((p) => p.key === 'newHire')), 'a freeRoam demo has the newHire persona and at most one more')
 export type DemoFile = z.infer<typeof DemoFile>
 
 /** the header the demo gate signs a visitor in with (DemoFile.gateKeySha256; the gate names it too: no shared imports
@@ -448,7 +449,7 @@ export const DEMO = {
   }),
   demoSwitch: endpoint({
     method: 'POST', path: '/api/demo/persona', auth: 'public', owner: 'A', body: DemoSwitchBody, response: z.object({ ok: z.literal(true) }),
-    summary: 'Demo mode only: sign in as one of the demo people (the seeded account\'s password check, session and audit row of a sign-in, with the public demo password; never the owner); the previous session ends. A free-roam demo has one person, the only one this signs in.',
+    summary: 'Demo mode only: sign in as one of the demo people (the seeded account\'s password check, session and audit row of a sign-in, with the public demo password; never the owner or an admin); the previous session ends. On a free-roam demo only the demo gate calls it (its key), for the new hire or the one other person its copy has.',
   }),
   ...DEMO_BUILDER,
 } as const
