@@ -289,7 +289,10 @@ function render() {
   edge.setAttribute('aria-orientation', s.place === 'right' ? 'vertical' : 'horizontal')
   edge.hidden = s.place === 'window'
   // a project's chat: the folder linked to the project (the button changes it); a chat without one: the home folder
-  const label = s.project !== null ? (s.chosen ? tr('term.projectFolder', { project: s.project, folder: s.folder }) : tr('term.linkFolder', { project: s.project })) : tr('term.noProject')
+  const label = s.project === null ? tr('term.noProject')
+    // a chat with no project: a folder of its own
+    : s.chatFolder ? (s.chosen ? tr('term.chatFolder', { folder: s.folder }) : tr('term.linkChatFolder'))
+    : s.chosen ? tr('term.projectFolder', { project: s.project, folder: s.folder }) : tr('term.linkFolder', { project: s.project })
   folder.textContent = s.folder
   folder.title = label
   folder.setAttribute('aria-label', label)
@@ -347,11 +350,15 @@ function sizeText(n: number): string {
   return `${Math.max(1, Math.round(n / 1e3))} KB`
 }
 
-/** A team path in the words people see ("projects/Spring promo" -> "Projects › Spring promo"); never the raw path. */
+/** A team path in the words people see: "projects/Spring promo" -> "Projects › Spring promo", "users/<id>/Synced/Promo"
+ * -> "My files › Synced › Promo", "shared/Promo" -> "Company-wide › Promo"; never the raw path. */
 function teamPlace(p: string): string {
   const segs = p.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
   if (!segs.length) return p
-  return (segs[0] === 'projects' ? [tr('sync.placeProjects'), ...segs.slice(1)] : segs).join(' › ')
+  if (segs[0] === 'projects') return [tr('sync.placeProjects'), ...segs.slice(1)].join(' › ')
+  if (segs[0] === 'users' && segs.length >= 2) return [tr('sync.placeMine'), ...segs.slice(2)].join(' › ')
+  if (segs[0] === 'shared') return [tr('sync.placeShared'), ...segs.slice(1)].join(' › ')
+  return segs.join(' › ')
 }
 
 /** The folder sync's line (main/terminal.ts syncView): the status and the single most urgent item on line 1, the rest

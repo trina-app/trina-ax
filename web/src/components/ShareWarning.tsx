@@ -79,6 +79,12 @@ export function shareFilesLine(t: T, c: ShareCheck | null): string | null {
   return c?.earlierFiles ? t('chat.share.earlierFiles', { n: c.earlierFiles }) : null
 }
 
+/** The chat has a synced folder: the people being added see it and its earlier versions too (owner decision,
+ * docs/decisions/20261205-folder-sync-solo.md). A plain line of its own, never folded into another. */
+export function shareSyncedLine(t: T, c: ShareCheck | null): string | null {
+  return c?.syncedFolder ? t('chat.share.syncedFolder') : null
+}
+
 /** A grey line of the dialog (checking, failed, unchecked, earlier files, a group's later members). */
 export function GreyLine({ text, testId }: { text: string; testId: string }) {
   return (
@@ -108,6 +114,7 @@ export function ShareWarning({ check, names, onShow, grey = null, compact = fals
   const answers = check.memoryAnswers + check.fileAnswers + check.accountAnswers
   const line = grey === false ? null : shareGreyLine(t, check, grey)
   const files = grey === false ? null : shareFilesLine(t, check)
+  const synced = grey === false ? null : shareSyncedLine(t, check)
   return (
     <>
       {lines.length > 0 && (
@@ -129,6 +136,7 @@ export function ShareWarning({ check, names, onShow, grey = null, compact = fals
       )}
       {line && <GreyLine text={line} testId={`${testId}-grey`} />}
       {files && <GreyLine text={files} testId={`${testId}-files`} />}
+      {synced && <GreyLine text={synced} testId={`${testId}-synced`} />}
     </>
   )
 }

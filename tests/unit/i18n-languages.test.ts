@@ -169,6 +169,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/chat/hwpx-guide.ts': { why: 'the Korean document terms (공문, 수신, 붙임, 가. …) of the Hangul writing guide in the AI\'s instructions (not screen text)', also: /./ },
   'server/src/chat/prompt.ts': { why: 'the language name given to the model', also: /ko: 'Korean \(한국어\)'/ },
   'server/src/files/store.ts': { why: 'conflict copy names (ko next to en/id/ja/es)', also: /동시에 고친 사본/ },
+  'server/src/sync/chat-folder.ts': { why: 'the folder name of solo chats\' synced folders per language (ko next to en/ja/zh/es/id: a path, made once)', also: /동기화/ },
   'server/src/jobs/service.ts': { why: 'job texts (ko next to en/id/ja/es)' },
   'server/src/jobs/transcribe.ts': { why: 'transcription texts (ko next to en/id/ja/es) and a whisper marker', also: /^\s*'[^']*',$|MUSIC\|음악/ },
   'server/src/jobs/openrouter-stt.ts': { why: 'voice input failures from OpenRouter (ko next to en/id/ja/es)', also: /^\s*('[^']*'|`[^`]*`),$/ },

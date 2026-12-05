@@ -21,6 +21,10 @@ export const SyncFolder = z.object({
   mode: z.string(),
   /** the person can change the folder: restore and "Start the history again" are shown */
   canRestore: z.boolean(),
+  /** a chat's synced folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md): the Files
+   * screen says so inside it ("Who can open this folder follows the chat …"). `title`: the chat's title now. Absent: a
+   * project's folder, a chat folder still in its creator's own files, or an older server */
+  chat: z.object({ chatId: Uuid7, title: z.string() }).optional(),
 })
 export type SyncFolder = z.infer<typeof SyncFolder>
 export const SyncFolders = z.object({ folders: z.array(SyncFolder) })

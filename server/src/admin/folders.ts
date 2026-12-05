@@ -33,6 +33,7 @@ import { recheckHistories } from '../rooms/history'
 import { checkDriveShareOwners } from '../integrations/google-drive/shares'
 import { anyFolderShare } from '../files/share-readers'
 import { mkdirsPinned } from '../policy/pinned'
+import { managingChat } from '../sync/chat-folder'
 
 export interface FolderRow { id: string; path: string; created_at: string; limited?: number }
 interface RuleRow { id: string; folder_id: string; subject_type: FolderRule['subjectType']; subject_id: string | null; access: Access; updated_by: string | null; updated_at: string; origin?: string | null }
@@ -301,6 +302,8 @@ export function toFolder(ctx: AppContext, f: FolderRow): Folder {
     hidden: shownSegs(f.path) === null,
     // a save sends it back (expectedHash): another admin's change in between is refused, not undone unseen
     rulesHash: rulesHash(rows.map((r) => ({ subjectType: r.subject_type, subjectId: r.subject_id, access: r.access })), limited),
+    // a chat's synced folder: the chat manages its rules (sync/chat-folder.ts)
+    ...((m) => (m ? { managedByChat: m } : {}))(managingChat(ctx.db, f.id)),
   }
 }
 

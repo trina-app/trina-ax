@@ -70,6 +70,8 @@ export interface TermState {
   /** the chat's project (its name; null: a chat without a project, or not known yet): new tabs open in the folder linked
    * to the project on this computer, else in the home folder */
   project: string | null
+  /** the chat has no project and links a folder of its own (`project` is then its title) */
+  chatFolder?: boolean
   /** a folder is linked to the chat's project on this computer */
   chosen: boolean
   tabs: TermTabView[]
