@@ -246,6 +246,26 @@ function saveRow(ctx: Pick<AppContext, 'db'>, raw: Raw, now: string): { progress
 }
 const save = (ctx: Pick<AppContext, 'db'>, raw: Raw, now: string): WelcomeProgress => saveRow(ctx, raw, now).progress
 
+/** Whether a change of the owner's would finish the Welcome now (its steps' part only, nothing written): the step-up
+ * gate of PATCH /api/onboarding/welcome refuses that outside the setup window, as finishing opens the end screen's hour
+ * (routes/onboarding-welcome.ts). False when there is no row (that write is refused before) or it is finished already. */
+export function welcomeWouldFinish(ctx: Pick<AppContext, 'db'>, u: WelcomeUpdate): boolean {
+  if (u.finish) return true
+  const s = stored(ctx)
+  if (!s.raw) return false
+  const now = new Date().toISOString()
+  const raw: Raw = { ...s.raw, steps: isObj(s.raw.steps) ? { ...s.raw.steps } : {} }
+  const p = view(raw, now)
+  if (p.finishedAt) return false
+  const steps = raw.steps as Raw
+  if (u.step && (u.step.state === 'done' || p.steps[u.step.id] !== 'done')) { steps[u.step.id] = u.step.state; if (u.step.id === 'skills') delete raw.skillsLater }
+  if (u.skillsLater && !u.step && p.steps.skills !== 'done') { steps.skills = 'skipped'; raw.skillsLater = true }
+  return welcomeFinished(view(raw, now))
+}
+
+/** The Welcome's row is there (an 'own' write never makes one: routes/onboarding-welcome.ts). */
+export const welcomeRowThere = (ctx: Pick<AppContext, 'db'>): boolean => stored(ctx).row
+
 /** Apply one change of the owner's (an empty change only starts the progress). */
 export function updateWelcome(ctx: Pick<AppContext, 'db' | 'log'> & Partial<AppContext>, userId: string, u: WelcomeUpdate): WelcomeProgress {
   const now = new Date().toISOString()

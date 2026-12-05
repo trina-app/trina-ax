@@ -21,7 +21,7 @@ import { canGoogleCheck } from '../../lib/googleCheck'
 import { formatTime } from '../../lib/format'
 import { firstStepUpView, lastStepUpMethod, needsRecoveryCodes, rememberStepUpMethod, stepUpMethods, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
 import { useLocale, useT } from '../../i18n'
-import { useMe, useSession } from '../../store/session'
+import { readMeForStepUp, useMe, useSession } from '../../store/session'
 import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
 import { MfaCodeForm } from '../MfaCodeForm'
 import { Button, Spinner } from '../ui'
@@ -50,7 +50,8 @@ function renewOnce(session: string): Promise<string[]> {
 export function StepUp({ embedded = false, onDone, lead }: {
   /** in a dialog (Settings, StepUpDialog.tsx): no "Back to the app", and `onDone` once the sign-in is stepped up */
   embedded?: boolean
-  onDone?: () => void
+  /** `confirmedHere`: this screen saw the sign-in go from not confirmed to confirmed (else it was confirmed already) */
+  onDone?: (confirmedHere: boolean) => void
   /** in a dialog: the line on why it is asked here (the password change, a change just refused), in place of the
    * general one */
   lead?: string
@@ -62,13 +63,25 @@ export function StepUp({ embedded = false, onDone, lead }: {
   const finished = useRef(false)
   const verified = !!s?.verified
   const owe = needsRecoveryCodes(s)
+  // a dialog decides only on a fresh read of the account (a cached "confirmed" that the server just refused must not
+  // finish it at once and retry the refused change in a loop: review of fix/admin-step-up-qa S4), and tells whether it
+  // saw this sign-in go from not confirmed to confirmed itself
+  const [fresh, setFresh] = useState(!embedded)
+  const sawPending = useRef(false)
   useEffect(() => {
-    if (!embedded || finished.current || !me) return
+    if (!embedded) return
+    let live = true
+    void readMeForStepUp().finally(() => { if (live) setFresh(true) })
+    return () => { live = false }
+  }, [embedded])
+  if (fresh && s && !verified) sawPending.current = true
+  useEffect(() => {
+    if (!embedded || !fresh || finished.current || !me) return
     if ((!s || verified) && !codes && !owe) {
       finished.current = true
-      onDone?.()
+      onDone?.(sawPending.current)
     }
-  }, [embedded, me, s, verified, codes, owe, onDone])
+  }, [embedded, fresh, me, s, verified, codes, owe, onDone])
   if (!me) return null
 
   let body: ReactNode

@@ -73,10 +73,12 @@ export function StepUpDialogHost() {
   }, [why, pathname, codes])
   if (!me) return null
   if (!why) return <LostRecoveryCodes userId={me.user.id} />
-  const done = () => {
+  // what waited runs only when this dialog saw the sign-in confirm (never on a cached "confirmed" the server refused:
+  // that would retry the refused change in a loop); otherwise the person tries again themselves
+  const done = (confirmedHere: boolean) => {
     const { then } = useStepUpDialog.getState()
     useStepUpDialog.getState().close()
-    if (then) then()
+    if (then && confirmedHere) then()
     else toast({ level: 'success', text: t('stepUp.dialog.done') })
   }
   // recovery codes on screen are shown once: the dialog stays until they are saved

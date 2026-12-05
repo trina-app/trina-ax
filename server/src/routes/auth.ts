@@ -201,7 +201,7 @@ export const authRoutes: RouteModule = {
       const recoveryShaped = !totp && isRecoveryShaped(code)
       if (daily && recoveryShaped) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net)]))
       // a recovery code that would only be refused for a full line: refused before anything is held or written
-      if (daily && recoveryShaped && recoveryWouldWaitFull(userId, known, { sessionId: auth.session.id, ip: info.ip })) fail('rate_limited', undefined, { retryAfter: 2 })
+      if (daily && recoveryShaped && recoveryWouldWaitFull(userId, known, { sessionId: auth.session.id, ip: info.ip })) waitFail('step_up_wait', 2, locale)
       // this sign-in's authenticator tries since its last lock: counted before the check, given back when the code is
       // right; a recovery code is not counted here (it never locks the authenticator)
       const tried = totp

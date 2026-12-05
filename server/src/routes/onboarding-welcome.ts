@@ -5,13 +5,13 @@
 import { API } from '@mycel/shared/api'
 import { fail, HttpError } from '../http/errors'
 import { dismissSuggestion, resultSuggestion } from '../onboarding/suggestions'
-import { markWelcomeOpened, readWelcome, setupWelcomeTeam, updateWelcome, welcomeOut } from '../onboarding/welcome'
+import { markWelcomeOpened, readWelcome, setupWelcomeTeam, updateWelcome, welcomeOut, welcomeRowThere, welcomeWouldFinish } from '../onboarding/welcome'
 import { brandOnRead, placeBrand } from '../onboarding/welcome-result'
 import { getChatRuntime } from '../chat/runtime'
 import { startOnboardingIconAi } from '../admin/team-icon-site'
 import type { AppContext } from '../context'
 import { canManage } from '../auth/mfa'
-import { welcomeSetupOpen } from '../onboarding/welcome-open'
+import { theOwner, welcomeSetupOpen } from '../onboarding/welcome-open'
 import type { RouteModule } from './module'
 
 /** The team's start and the brand action fail quietly on the welcome steps (the owner is never held there, and the team
@@ -31,15 +31,24 @@ export const onboardingWelcomeRoutes: RouteModule = {
   register(kit, ctx) {
     // every answer that carries the progress carries the facts the screens read with it (deckStarted, landingSkill).
     // A read first puts in the brand materials of an old row whose profile was saved without a deck, once (brandOnRead)
-    kit.handle(API.getWelcome, () => {
+    kit.handle(API.getWelcome, ({ auth }) => {
+      // 'own' is the owner's: an admin who has not confirmed gets what a member sees (no progress)
+      if (!theOwner(auth.user) && !canManage(auth)) return { progress: null }
       brandOnRead(ctx)
       return { progress: welcomeOut(ctx, readWelcome(ctx)) }
     })
-    // 'own' (the admin step-up, QA 2026-12-05): the owner's own progress (steps done or put off, the end screen seen, the
-    // ✕, the website, finished) never asks, whenever it is written; only `landing` reaches others (the skill the team
-    // link opens for people who join), so outside the Welcome's setup window it needs a stepped-up sign-in
+    // 'own' (the admin step-up; QA 2026-12-05, its review B1/B2): outside the setup window a sign-in that has not
+    // confirmed it's them writes only the owner's own progress (a step done or put off, the team type, the website, the
+    // deck's chat, the invite or end screen seen, a ✕). Never: finishing the Welcome (which opens the end screen's hour of
+    // setup reads), a step that would finish it, reopening it after a ✕, `landing` (it reaches people who join), or
+    // making a row the team does not have.
     kit.handle(API.updateWelcome, ({ body, auth }) => {
-      if (body.landing !== undefined && !canManage(auth) && !welcomeSetupOpen(ctx, auth.user)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      if (!canManage(auth) && !welcomeSetupOpen(ctx, auth.user)) {
+        const refuse = (): never => fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+        if (body.landing !== undefined || body.dismissed === false || body.finish) refuse()
+        if (!welcomeRowThere(ctx)) refuse()
+        if (welcomeWouldFinish(ctx, body)) refuse()
+      }
       return { progress: welcomeOut(ctx, updateWelcome(ctx, auth.user.id, body)) }
     })
     kit.handle(API.setupWelcomeTeam, ({ auth, c }) => {

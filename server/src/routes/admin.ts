@@ -66,7 +66,7 @@ import { feature } from '../system/deployment'
 import { readTeamIcon, removeTeamIcon, saveTeamIcon, TEAM_ICON_CHANGED, teamIconInfo } from '../admin/team-icon'
 import { siteRunOf, teamIconFromSite } from '../admin/team-icon-site'
 import { canManage } from '../auth/mfa'
-import { welcomeSetupOpen } from '../onboarding/welcome-open'
+import { welcomeSetupOpen, welcomeTeamGroupId } from '../onboarding/welcome-open'
 
 const hostOf = (u: string) => { try { return new URL(u).host } catch { return '' } }
 
@@ -164,7 +164,20 @@ export const adminRoutes: RouteModule = {
       return { items: listGroups(ctx).filter((g) => mine.has(g.id)).map((g) => ({ ...g, memberIds: g.memberIds.filter((id) => active.has(id)), folder: null })), limited: true as const }
     })
     kit.handle(API.createGroup, ({ c, body }) => createGroup(c, ctx, body))
-    kit.handle(API.updateGroup, ({ c, params, body }) => updateGroup(c, ctx, params.id, body))
+    // a 'setup' endpoint (the team files step adds the people who should see the files): from a sign-in that has not
+    // confirmed it's them (the owner's Welcome window), only the Welcome's own team group, only adding people (no one
+    // taken out, no rename, no description); anything else needs the step-up (review of fix/admin-step-up-qa S1)
+    kit.handle(API.updateGroup, ({ c, auth, params, body }) => {
+      if (!canManage(auth)) {
+        const refuse = (): never => fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+        const team = welcomeTeamGroupId(ctx.db)
+        if (!team || params.id !== team || body.name !== undefined || body.description !== undefined || !body.memberIds) refuse()
+        const now = new Set((ctx.db.query('SELECT user_id FROM group_members WHERE group_id = ?').all(params.id) as { user_id: string }[]).map((r) => r.user_id))
+        const next = new Set(body.memberIds)
+        for (const id of now) if (!next.has(id)) refuse()
+      }
+      return updateGroup(c, ctx, params.id, body)
+    })
     kit.handle(API.deleteGroup, ({ c, params }) => deleteGroup(c, ctx, params.id))
     kit.handle(API.folderAccessNotice, () => ({ notice: folderAccessNotice(ctx.db) }))
     kit.handle(API.dismissFolderAccessNotice, ({ auth }) => {

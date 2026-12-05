@@ -189,6 +189,9 @@ export const AiAccessResponse = z.object({
    * earliest time one works again (ISO). The screens then say nothing about connecting an AI (one is connected); a
    * failed answer says until when (chat error usage_used_up). Absent otherwise and from older servers */
   limitedUntil: z.string().optional(),
+  /** the owner and admins only: the ways the team may connect an AI (the kinds this server allows, the gateway's name,
+   * whether a shared subscription is allowed), for the connect dialog without reading Admin's list. Older servers omit it */
+  teamWays: z.object({ allowedKinds: z.array(CredentialKind), anthropicGateway: z.object({ label: z.string() }).nullable(), sharedSubscriptions: z.boolean() }).optional(),
 })
 export type AiAccessResponse = z.infer<typeof AiAccessResponse>
 export const AiAccessRequestResponse = z.object({ requested: z.literal(true), already: z.boolean() })
@@ -201,7 +204,7 @@ export const CREDENTIALS = {
   getAiAccess: endpoint({ method: 'GET', path: '/api/me/ai-access', auth: 'user', owner: 'A', response: AiAccessResponse, summary: 'Can I use AI now, which button fits me (connect for the team / connect my own / ask the owner), did I already ask, and did I already tell an admin that Trina is not ready (within the hour).' }),
   requestAiAccess: endpoint({ method: 'POST', path: '/api/me/ai-access/request', auth: 'user', owner: 'A', response: AiAccessRequestResponse, summary: 'Tell the owner(s) and admins I have no AI connection: one inbox notice per owner or admin, a second ask changes nothing. Not for the owner or an admin, nor for someone who can use AI.' }),
   tellAiNotReady: endpoint({ method: 'POST', path: '/api/me/ai-not-ready/tell', auth: 'user', owner: 'A', response: AiNotReadyTellResponse, summary: 'Trina is not ready yet (the AI cannot start): tell the owner(s) and admins with one inbox notice each, at most once an hour per member. Not for the owner or an admin.' }),
-  listCredentials: endpoint({ method: 'GET', path: '/api/admin/credentials', auth: 'admin', owner: 'A', stepUp: 'setup', response: CredentialsResponse, summary: 'AI connections of the team (and that members have their own), with state and this month\'s use. Never a secret.' }),
+  listCredentials: endpoint({ method: 'GET', path: '/api/admin/credentials', auth: 'admin', owner: 'A', response: CredentialsResponse, summary: 'AI connections of the team (and that members have their own), with state and this month\'s use. Never a secret.' }),
   createCredential: endpoint({ method: 'POST', path: '/api/admin/credentials', auth: 'admin', owner: 'A', stepUp: 'setup', status: 201, body: CreateCredentialBody, response: Credential, summary: 'Add a Claude subscription token or an API key (sealed in the browser); checked without spending tokens. Already connected: 409 saying where (DuplicateCredentialParams); with moveFrom, a member\'s personal copy moves to the team.' }),
   updateCredential: endpoint({ method: 'PATCH', path: '/api/admin/credentials/:id', auth: 'admin', owner: 'A', body: UpdateCredentialBody, response: Credential, summary: 'Rename, order, switch off, assign to groups / people, monthly limit.' }),
   replaceCredentialSecret: endpoint({ method: 'POST', path: '/api/admin/credentials/:id/secret', auth: 'admin', owner: 'A', body: ReplaceSecretBody, response: Credential, summary: 'Put a new token / key on an existing connection (same kind).' }),

@@ -65,7 +65,7 @@ const SETUP_PINNED = ['applyOrganize', 'createSkillShare', 'createTeamIntegratio
   // the tools step and the end screen read the Slack connector's state
   'slackAdmin',
   // the AI step (ConnectAi.tsx) opens Admin's AddCredential: the team's AI connection, a key or a subscription sign-in
-  'listCredentials', 'createCredential', 'checkCredential', 'startCredentialLogin', 'getCredentialLogin', 'submitCredentialLoginCode', 'cancelCredentialLogin',
+  'createCredential', 'checkCredential', 'startCredentialLogin', 'getCredentialLogin', 'submitCredentialLoginCode', 'cancelCredentialLogin',
   // the invite step's team link (TeamLinkPanel.tsx): its groups and skill, turning it off
   'updateTeamLink', 'revokeTeamLink',
   // the team files step adds the people who should see the files to the team's group (TeamFilesStep.tsx)
@@ -674,7 +674,7 @@ describe('the setup window', () => {
     try {
       const owner = await withOwner(h)
       welcome(h, { startedAt: new Date().toISOString() })
-      const setupGets = ['/api/admin/users', '/api/admin/settings', '/api/admin/team-link', '/api/admin/slack', '/api/admin/credentials']
+      const setupGets = ['/api/admin/users', '/api/admin/settings', '/api/admin/team-link', '/api/admin/slack']
       for (const p of setupGets) expect(`${p} ${(await owner.try('GET', p)).status}`).toBe(`${p} 200`)
       // a non-setup admin endpoint asks even now
       expect((await owner.try('GET', ADMIN)).status).toBe(403)
