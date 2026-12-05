@@ -477,4 +477,4 @@ Phase 1 built on `fix/admin-step-up-mfa` (0.39.0), as in "Review 2" plus the own
 - Web: the step-up screen in Admin, first-time setup, Settings › Two-step verification, the removals, six languages.
 - Docs: decision `20261205-admin-step-up-mfa`, `docs/CASA-ADMIN-MFA.md`, `docs/MFA-RESET.md`, changes note.
 - Not built: SMS (phase 1b), room renames and room apps (left as chat moderation, not management).
-- Chrome extension bumped to 0.12.8: its zip includes the API contracts, which gained the `stepUp` field.
+- Chrome extension bumped to 0.12.9 (dev took 0.12.8 for the profile auto-connect, #1100): its zip includes the API contracts, which gained the `stepUp` field.
