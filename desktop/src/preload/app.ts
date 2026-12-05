@@ -186,6 +186,7 @@ const bridge: DesktopBridge = {
                 .then((r) => ipcRenderer.send('bridge:chrome-pair-answer', id, r && typeof r.code === 'string' ? { code: r.code } : null), () => ipcRenderer.send('bridge:chrome-pair-answer', id, null))
             }),
           onLinked: on('bridge:chrome-linked'),
+          onProfileKnown: on('bridge:chrome-profile-known'),
         },
       }
     : {}),

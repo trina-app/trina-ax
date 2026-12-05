@@ -71,7 +71,7 @@ export const chromeRoutes: RouteModule = {
       // choice; turning it off is always possible)
       if (body.allSites === true && !teamAllowsProfileAll(ctx.db)) fail('forbidden')
       if (body.allSites === true && body.onlyListed === true) fail('validation', undefined, { fields: { allSites: 'not with onlyListed' } })
-      updateLink(ctx.db, auth.user.id, params.id, { label: body.label, onlyListed: body.onlyListed, allSites: body.allSites, history: body.history })
+      updateLink(ctx.db, auth.user.id, params.id, { label: body.label, onlyListed: body.onlyListed, allSites: body.allSites, history: body.history, appProfile: body.appProfile })
       if (site) addLinkSite(ctx.db, params.id, site)
       if (body.removeSite) removeLinkSite(ctx.db, params.id, body.removeSite)
       // the extension's popup shows the new name at once
@@ -80,7 +80,7 @@ export const chromeRoutes: RouteModule = {
       if (body.history !== undefined) rt.chrome.tellHistory(params.id, body.history)
       // ...and on again: an MCP app's earlier no or unanswered window in that profile is forgotten (a chat's grant does the same)
       if (body.history === true) remoteBrowserOf(ctx).historyAllowed(auth.user.id, params.id)
-      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}) } })
+      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}), ...(body.appProfile ? { appProfile: true } : {}) } })
       return view(linkOf(ctx.db, auth.user.id, params.id)!)
     })
 

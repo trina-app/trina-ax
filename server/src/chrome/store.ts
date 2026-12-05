@@ -239,7 +239,7 @@ export const siteModeOf = (l: Pick<LinkRow, 'only_listed' | 'all_sites'>): LinkS
 
 /** `onlyListed` and `allSites` exclude each other: turning one on turns the other off (one row, one transaction). */
 /** `history`: the AI may search that profile's browsing history (history_off = 0) or not. */
-export function updateLink(db: Database, userId: string, linkId: string, o: { label?: string; onlyListed?: boolean; allSites?: boolean; history?: boolean }): boolean {
+export function updateLink(db: Database, userId: string, linkId: string, o: { label?: string; onlyListed?: boolean; allSites?: boolean; history?: boolean; appProfile?: string }): boolean {
   const l = linkOf(db, userId, linkId)
   if (!l) return false
   db.transaction(() => {
@@ -247,6 +247,11 @@ export function updateLink(db: Database, userId: string, linkId: string, o: { la
     if (o.onlyListed !== undefined) db.query('UPDATE chrome_links SET only_listed = ?, all_sites = CASE WHEN ? THEN 0 ELSE all_sites END WHERE id = ?').run(o.onlyListed ? 1 : 0, o.onlyListed ? 1 : 0, linkId)
     if (o.allSites !== undefined) db.query('UPDATE chrome_links SET all_sites = ?, only_listed = CASE WHEN ? THEN 0 ELSE only_listed END WHERE id = ?').run(o.allSites ? 1 : 0, o.allSites ? 1 : 0, linkId)
     if (o.history !== undefined) db.query('UPDATE chrome_links SET history_off = ? WHERE id = ?').run(o.history ? 0 : 1, linkId)
+    // one profile of one computer is one link: the key moves here from any other link of this person
+    if (o.appProfile !== undefined) {
+      db.query('UPDATE chrome_links SET app_profile = NULL WHERE app_profile = ? AND user_id = ? AND id != ?').run(o.appProfile, userId, linkId)
+      db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(o.appProfile, linkId)
+    }
   })()
   return true
 }

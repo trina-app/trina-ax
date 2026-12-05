@@ -282,7 +282,7 @@ describe('Settings › AI browser › Your Chrome', () => {
       removeDom()
       useLocaleStore.setState({ locale: before })
     })
-    test('Connect all (desktop app): a profile without the extension gets its store page, then connects by itself once it is added (walk of 2026-12-04)', async () => {
+    test('Connect all (desktop app): a profile without the extension gets its store page; once added it links itself (its extension asks the app) and the row reads connected with no second Connect (owner report 12-05)', async () => {
       links = []
       const profiles: DesktopBrowserProfile[] = [
         { browser: 'chrome', dir: 'Default', name: 'Work', email: 'mina@work.example', installed: true },
@@ -300,10 +300,14 @@ describe('Settings › AI browser › Your Chrome', () => {
         await m.click('chrome-profiles-all')
         await m.until(() => opened.length === 2 && m.container.textContent?.includes(translate('en', 'settings.chrome.waitingExtension', { browser: 'Chrome' })), 'the store page opened and the row waiting', 8000)
         expect(opened).toEqual(['Default', 'Profile 1'])
-        // the person presses Add to Chrome there: the app connects it with no second click
+        // the person presses Add to Chrome there: the extension asks the app, which links it in the background; the
+        // app's list then names the profile's link, and the page reads it with no Connect of its own
         profiles[1]!.installed = true
-        await m.until(() => opened.length === 3, 'connected by itself', 8000)
-        expect(opened[2]).toBe('Profile 1')
+        profiles[1]!.linkId = 'home-link'
+        links = [link({ id: 'home-link', label: 'Home', appProfile: null })]
+        await m.until(() => !m.container.textContent?.includes(translate('en', 'settings.chrome.waitingExtension', { browser: 'Chrome' })) && m.container.textContent?.includes('Home') && m.find('chrome-link-row'), 'the row connected', 8000)
+        await new Promise((r) => setTimeout(r, 3500))
+        expect(opened).toEqual(['Default', 'Profile 1'])
       } finally {
         await m.unmount()
         delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL]
