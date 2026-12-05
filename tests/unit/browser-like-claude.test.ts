@@ -104,6 +104,9 @@ describe('secrets the person gave in their messages (hidden in later answers of 
       expect({ m, got: givenSecrets([m]) }).toEqual({ m, got: [] })
     }
     expect(givenSecrets(['id 2f494bb9-b2d7-42fa-a6e1-1f5fe4b7f0ed'])).toEqual([])
+    // the merge queue's second catch: a base64url run with "_Pin-" inside it
+    expect(givenSecrets(['then DYC9H_Pin-P2MfuKY7KXD4ww'])).toEqual([])
+    expect(givenSecrets(['x a_otp_b and k-2fa_z'])).toEqual([])
   })
 })
 

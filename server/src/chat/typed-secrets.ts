@@ -91,7 +91,9 @@ const WORDS_AFTER = 4
 /** the words that name only a secret (a password, a PIN, a one-time code): a value after them in a message counts even
  * when the AI never types it. Bare "code", "key", "token" are left out here: in ordinary chats they name much else
  * ("error code 4F2", "the code is in src/app.ts"); a key-shaped value is found by its shape anyway. */
-const STRONG_WORD = /(?<![A-Za-z0-9])(?:passwords?|passwd|passcodes?|pwd|pins?|otp|2fa|mfa|one-time\s?code|verification\s?code|security\s?code)(?![A-Za-z0-9])|비밀번호|비번|암호|패스워드|인증\s?번호|인증\s?코드|パスワード|暗証番号|認証コード|密码|口令|验证码|contraseñas?|código\s+de\s+verificación|kata\s?sandi|kode\s+(?:otp|verifikasi)/giu
+// (a word inside a generated run counts as no word: '_' or '-' before it, '_' after it, as base64url ids have them:
+// "DYC9H_Pin-P2Mfu…" once took the rest for a PIN in the merge queue)
+const STRONG_WORD = /(?<![A-Za-z0-9_-])(?:passwords?|passwd|passcodes?|pwd|pins?|otp|2fa|mfa|one-time\s?code|verification\s?code|security\s?code)(?![A-Za-z0-9_])|비밀번호|비번|암호|패스워드|인증\s?번호|인증\s?코드|パスワード|暗証番号|認証コード|密码|口令|验证码|contraseñas?|código\s+de\s+verificación|kata\s?sandi|kode\s+(?:otp|verifikasi)/giu
 const SECRET_WORD_G = STRONG_WORD
 /** a token that is an address, a domain or an e-mail: never the secret itself */
 const ADDRESS = /^(?:https?:\/\/|www\.)|@|^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u
