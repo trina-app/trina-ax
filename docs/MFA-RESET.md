@@ -10,7 +10,7 @@ they can set up new ones. In order:
    and sign-ins end; the owners are told.
 2. **A self-hosted server:** whoever runs it, on the server: `sudo mycel-ctl mfa-reset --username <name>` on a Linux
    install, or the server's `admin.js mfa-reset --username <name>` elsewhere.
-3. **A hosted team** (the only owner, or every owner and admin locked): the hosting service's tenant command
+3. **A hosted team** (the owner is locked out, or an admin the owner cannot reset): the hosting service's tenant command
    `mfa-reset`, or `sudo mycel-ctl mfa-reset --username <name>` on the team's VM, run by an operator **only after the
    identity check below**.
 
