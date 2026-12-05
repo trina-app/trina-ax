@@ -63,6 +63,8 @@ const ALLOWED: Record<string, number> = {
   'integrations/connections/tools.ts': 1,
   'integrations/google-apps/service.ts': 1,
   'notifications/service.ts': 4,
+  // the owner-only Welcome setup window narrows the step-up exception (it never grants management by itself)
+  'onboarding/welcome-open.ts': 1,
   'onboarding/member-welcome.ts': 7,
   'onboarding/skill-draft.ts': 2,
   'onboarding/team-files.ts': 2,

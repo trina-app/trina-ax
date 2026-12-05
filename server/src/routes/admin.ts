@@ -158,7 +158,7 @@ export const adminRoutes: RouteModule = {
     // member-view (auth/mfa.ts): an owner or admin who has not stepped up (outside the Welcome) gets what a member sees on
     // ordinary screens: their own groups and the active people in them, no folders, and `limited` so admin screens ask
     kit.handle(API.listGroups, ({ auth }) => {
-      if (canManage(auth) || welcomeSetupOpen(ctx)) return { items: listGroups(ctx) }
+      if (canManage(auth) || welcomeSetupOpen(ctx, auth.user)) return { items: listGroups(ctx) }
       const mine = new Set((ctx.db.query('SELECT group_id FROM group_members WHERE user_id = ?').all(auth.user.id) as { group_id: string }[]).map((r) => r.group_id))
       const active = new Set((ctx.db.query("SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL").all() as { id: string }[]).map((r) => r.id))
       return { items: listGroups(ctx).filter((g) => mine.has(g.id)).map((g) => ({ ...g, memberIds: g.memberIds.filter((id) => active.has(id)), folder: null })), limited: true as const }

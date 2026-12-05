@@ -439,7 +439,7 @@ export const id: Record<MessageKey, string> = {
   "stepUp.setup.google": "Gunakan Verifikasi 2 Langkah akun Google Anda",
   "stepUp.setup.googleDesc": "Jika Google sudah meminta langkah kedua saat Anda masuk, itu sudah cukup.",
   "stepUp.setup.app": "Gunakan aplikasi autentikator saja",
-  "stepUp.setup.googleFirst": "Konfirmasi dengan Google dulu. Setelah itu Anda juga bisa menambahkan aplikasi autentikator di Pengaturan › Keamanan & perangkat.",
+  "stepUp.setup.googleFirst": "Google tidak mengonfirmasi langkah kedua, atau Verifikasi 2 Langkah belum aktif? Pakai aplikasi autentikator saja: Anda mengonfirmasi kata sandi (atau Google) sekali untuk menambahkannya.",
   "stepUp.setup.step1": "1. Pasang aplikasi autentikator",
   "stepUp.setup.getApp": "Google Authenticator atau Microsoft Authenticator, gratis di toko aplikasi ponsel Anda.",
   "stepUp.setup.appStore": "App Store",

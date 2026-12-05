@@ -439,7 +439,7 @@ export const ko = {
   "stepUp.setup.google": "Google 계정의 2단계 인증 사용",
   "stepUp.setup.googleDesc": "로그인할 때 Google이 이미 2단계 확인을 요청한다면 그걸로 충분해요.",
   "stepUp.setup.app": "대신 인증 앱 사용",
-  "stepUp.setup.googleFirst": "먼저 Google로 확인해 주세요. 그다음 설정 › 보안·기기에서 인증 앱도 추가할 수 있어요.",
+  "stepUp.setup.googleFirst": "Google이 2단계 인증을 확인해 주지 않거나 2단계 인증이 꺼져 있나요? 인증 앱을 대신 쓰세요. 추가할 때 비밀번호(또는 Google)로 한 번만 확인하면 돼요.",
   "stepUp.setup.step1": "1. 인증 앱 받기",
   "stepUp.setup.getApp": "Google Authenticator나 Microsoft Authenticator를 휴대폰 앱 스토어에서 무료로 받을 수 있어요.",
   "stepUp.setup.appStore": "App Store",

@@ -24,8 +24,10 @@
     turn's requesting sign-in (`turns.session_id`, read live at each call). A scheduled run, a turn nobody asked from a
     sign-in, Slack and start-up recovery never manage. A unit test fails on a new raw `role === 'owner' | 'admin'` check
     outside a pinned list of data-reach and display uses.
-  - The owner's Welcome steps (contract `stepUp: 'setup'`) skip the step-up only while the Welcome is not finished.
-    Team catalog pack installs are never setup. A few reads ordinary screens make (`stepUp: 'member-view'`: the groups
+  - The owner's Welcome steps (contract `stepUp: 'setup'`) skip the step-up for the **owner only**, and only while the
+    Welcome is neither finished nor dismissed, the team is less than 7 days old, and the owner has no method yet,
+    whichever ends first. Team catalog pack installs, group and team-link changes and the AI connection list are never
+    setup. A few reads ordinary screens make (`stepUp: 'member-view'`: the groups
     list, skill changes, the office update banner, the pack catalog) answer what a member would see instead of 403.
   - Realtime events of the administrative interface (a team AI sign-in's steps, the owner's backup, restore, update and
     export jobs) go only to sockets whose sign-in may manage at the time.
@@ -41,11 +43,18 @@
     people use the authenticator app.
   - **SMS** comes later (phase 1b, design in the plan); **e-mail codes and passkeys never**.
 - **Changing methods needs a step-up with a method the person has** (users.google_mfa_seen_at makes a Google-only person
-  "have one"). The **first** method, with none yet: Confirm with Google when Google is linked; otherwise the password
-  again. That last case is **trust on first use**: whoever holds an admin's password before the admin set up a method
+  "have one"). That includes the **Google login** of an owner or admin: linking, replacing or removing it needs a
+  stepped-up sign-in, so a password alone can neither link a thief's Google and step up with its 2-Step Verification
+  nor remove the owner's and reopen the first-method path. Any link change also ends Google's earlier vouching, every
+  trusted device (they are bound to the linked Google account) and the step-up of every sign-in of the person. The
+  **first** method, with none at all (Google that never vouched is none: no 2-Step Verification, or the client's
+  claims off): Confirm with Google, or the authenticator app behind the password again (or a fresh Google check for an
+  account without one), so nobody is left without a way in. That last case is **trust on first use**: whoever holds an admin's password before the admin set up a method
   can add their own authenticator. The owners and the person are told when an authenticator is added, the owner sees
   who has a method in Admin › Members and can reset it, and before this change the same person could do admin work with
   the password alone.
+- **Contexts end with their work:** a request's (or an AI tool call's) managing context is spent once it settles, so
+  a timer, loop or service a request happened to start never manages later with it.
 - **Wrong codes** never end a sign-in: 10 authenticator codes wrong in one sign-in lock its authenticator step-up for 15
   minutes; 10 of one person within 15 minutes, counted only from devices they have not trusted, lock the person's; the
   owners are told. A recovery code and Confirm with Google still work while locked (other factors), so someone with

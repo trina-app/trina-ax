@@ -435,7 +435,7 @@ export const es: Record<MessageKey, string> = {
   "stepUp.setup.google": "Usar la verificación en dos pasos de su cuenta de Google",
   "stepUp.setup.googleDesc": "Si Google ya le pide un segundo paso al iniciar sesión, no necesita nada más.",
   "stepUp.setup.app": "Usar una app de autenticación en su lugar",
-  "stepUp.setup.googleFirst": "Primero confirme con Google. Después también puede añadir una app de autenticación en Configuración › Seguridad y dispositivos.",
+  "stepUp.setup.googleFirst": "¿Google no confirma un segundo paso o la verificación en dos pasos no está activada? Use una app de autenticación: confirmará su contraseña (o Google) una vez para añadirla.",
   "stepUp.setup.step1": "1. Consiga una app de autenticación",
   "stepUp.setup.getApp": "Google Authenticator o Microsoft Authenticator, gratis en la tienda de apps de su teléfono.",
   "stepUp.setup.appStore": "App Store",
