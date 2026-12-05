@@ -84,6 +84,8 @@ export interface ChromeLinkViewProps {
 export const WAIT_POLL_MS = 3000
 /** an older extension (it does not ask the app on install) is connected from Settings this long after it arrived */
 export const FALLBACK_MS = 20_000
+/** a store page opened from here is read in the background this long (the app links an install by itself as long) */
+export const BACKGROUND_WAIT_MS = 30 * 60_000
 /** how long a row says "linking in that profile" after it was opened */
 export const LINKING_MS = 30_000
 
@@ -449,8 +451,10 @@ export function ChromeLinkSettings() {
   useEffect(() => {
     if (!cp || !waiting.size) return
     // the profiles and the links (the extension links itself in the background): read whether or not the window is in
-    // front, so the row says Connected when the person comes back
-    const timer = window.setInterval(() => void read(), WAIT_POLL_MS)
+    // front, so the row says Connected when the person comes back; in the background only while the app would still link
+    // an install by itself (BACKGROUND_WAIT_MS), not for as long as Settings stays open
+    const since = Date.now()
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible' || Date.now() - since < BACKGROUND_WAIT_MS) void read() }, WAIT_POLL_MS)
     return () => window.clearInterval(timer)
   }, [cp, waiting, read])
   // A profile whose store page this page opened links by itself: its extension asks the app on install (docs/decisions/
