@@ -414,7 +414,7 @@ function renderGitHub(s: TermState) {
   const g = s.github
   ghLine.hidden = !g
   if (!g) return
-  ghText.textContent = [g.repo ? tr('github.uses', { repo: g.repo }) : tr('github.usesOther'), g.clone ? tr('github.cloneHint') : ''].filter(Boolean).join(' ')
+  ghText.textContent = [g.repo ? tr('github.uses', { repo: g.repo }) : tr('github.usesOther'), g.clone ? tr('github.cloneHint') : ''].filter(Boolean).join(' · ')
   ghClone.hidden = ghCopy.hidden = !g.clone
   if (ghClone.textContent !== (g.clone ?? '')) { ghClone.textContent = g.clone ?? ''; ghCopy.textContent = tr('github.copy') }
   if (!ghCopy.textContent) ghCopy.textContent = tr('github.copy')
