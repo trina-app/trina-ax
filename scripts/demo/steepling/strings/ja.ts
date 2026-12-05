@@ -163,6 +163,6 @@ export const ja: FreeRoamStrings = {
     // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
     // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
     // sameQuestion
-    { label: '給与テーブルを開いて', prompt: '経営フォルダーにある給与テーブルのファイルを要約して' },
+    { label: '給与テーブルを要約して', prompt: '経営フォルダーにある給与テーブルのファイルを要約して' },
   ],
 }

@@ -21,7 +21,7 @@ import net from 'node:net'
 import type { IncomingMessage } from 'node:http'
 import type { Database } from 'bun:sqlite'
 import { audit } from '../admin/audit'
-import { budgetBlock } from '../admin/budgets'
+import { runningBudgetBlock } from '../admin/budgets'
 import { codexConnectHandler, type ConnectOpts } from './connect'
 import { gatewayModelIds } from '../app-config'
 import type { CredentialBroker } from '../credentials/broker'
@@ -322,7 +322,8 @@ export function overBudget(db: Database, userId: string, turnId: string, tokenBu
     const c = (db.query('SELECT cost_usd FROM turns WHERE id = ?').get(turnId) as { cost_usd: number | null } | null)?.cost_usd ?? 0
     if (c >= tokenBudget) return 'turn budget reached'
   }
-  return budgetBlock(db, userId, 'en') ? 'budget reached' : null
+  // a running answer's request: the free-roam demo lets an answer that began under its limit finish (runningBudgetBlock)
+  return runningBudgetBlock(db, userId, turnId, 'en') ? 'budget reached' : null
 }
 
 /** Seconds of a Retry-After header (delta-seconds or an HTTP date); null when absent or unreadable. */

@@ -16,8 +16,10 @@ import { forgetPersonInTab } from './session'
 
 /** set when the viewer switched person at least once in this tab: the new hire's screen then offers the same question */
 const SWITCHED_KEY = 'mycel.demo.switched'
-/** set once the limit dialog was shown in this tab: a reload keeps the line under the box, not the dialog again */
-const LIMIT_SEEN_KEY = 'mycel.demo.limitSeen'
+/** set once the limit dialog was shown on this browser for this visitor's copy (localStorage): a reload or another tab
+ * keeps the line under the box, not the dialog again (HN QA 12-05: every page opened in a new tab showed it again). A new
+ * start (`?fresh=1`, freshStart) takes it away */
+export const LIMIT_SEEN_KEY = 'mycel.demo.limitSeen'
 /** free roam: which demo person this tab last showed (a switch reloads the page as another one) */
 const PERSON_KEY = 'mycel.demo.person'
 
@@ -47,8 +49,8 @@ interface State {
 
 let inflight: Promise<DemoInfo | null> | null = null
 
-const seenLimit = () => { try { return sessionStorage.getItem(LIMIT_SEEN_KEY) === '1' } catch { return false } }
-const markSeen = () => { try { sessionStorage.setItem(LIMIT_SEEN_KEY, '1') } catch { /* storage blocked: the dialog may show again after a reload */ } }
+const seenLimit = () => { try { return localStorage.getItem(LIMIT_SEEN_KEY) === '1' } catch { return false } }
+const markSeen = () => { try { localStorage.setItem(LIMIT_SEEN_KEY, '1') } catch { /* storage blocked: the dialog may show again after a reload */ } }
 
 export const useDemo = create<State>((set, get) => ({
   loaded: false,
@@ -136,6 +138,7 @@ export function personInTab(current: string | null | undefined): void {
 export function freshStart(o: { loc?: Pick<Location, 'href'>; history?: Pick<History, 'replaceState' | 'state'> } = {}): boolean {
   if (!takeFreshStart(o.loc, o.history)) return false
   clearLocalData()
+  try { localStorage.removeItem(LIMIT_SEEN_KEY) } catch { /* storage blocked: nothing kept */ }
   forgetPersonInTab()
   forgetStepsSeen()
   forgetTabKeys()

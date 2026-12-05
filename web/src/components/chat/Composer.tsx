@@ -284,7 +284,9 @@ export default function Composer({
 
   // below 768px (the phone top bar and tabs): attach and voice go inside the box, as in a room's box
   const phone = useMediaQuery('(max-width: 767.98px)')
-  const hint = composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
+  // free roam with the questions used up: the box says so itself (HN QA 12-05: it kept "Ask anything" while it did not send)
+  const demoOut = useDemoOut()
+  const hint = demoOut ? t('demo.free.outPlaceholder') : composerHint(t, { transcribing: transcribing ? voice.transcribingText : null, answering: !!answering, waiting: running || later, choice: choiceWaiting, own: placeholder ?? t('composer.placeholder'), phone })
   // back after a recording: the newest words in sight, as they were while recording
   useEndAfterRecording(taRef, voice.recording, voice.busy, text)
 
@@ -331,7 +333,6 @@ export default function Composer({
   // also while an answer runs: the chat keeps the message waiting and sends it when the answer is done. An answer to
   // the AI's question is the text alone (an upload in progress does not hold it up).
   // a free-roam demo whose AI is used up (store/demo.ts): nothing goes to the AI any more; one line under the box says so
-  const demoOut = useDemoOut()
   const canSend = demoOut ? false : answering
     ? !sending && !voice.busy && text.trim().length > 0
     : !hold && !blocked && !waiting && !sending && !uploading && !voice.busy && (text.trim().length > 0 || ready.length > 0 || !!chosen)

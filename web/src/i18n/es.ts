@@ -5101,6 +5101,7 @@ export const es: Record<MessageKey, string> = {
   "demo.free.limit.start": "Empezar gratis",
   "demo.free.limit.look": "Explorar",
   "demo.free.out": "Ha usado todas sus preguntas. Puede seguir explorando todo lo que hay aquí.",
+  "demo.free.outPlaceholder": "No le quedan preguntas en esta demostración",
   "demo.free.rest": "La demostración en vivo está en pausa; vuelva a intentarlo más tarde.",
   "demo.free.busy": "La demostración está ocupada; vuelva a intentarlo en un momento.",
   "demo.free.restUntil": "La IA está descansando. Vuelva a intentarlo hacia las {time}. Mientras tanto, puede seguir explorando el equipo.",

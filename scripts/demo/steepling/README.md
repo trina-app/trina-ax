@@ -55,7 +55,7 @@ The cast, names, company, project, skills, files and pictures come from `scripts
 - **Connections**: Mina's Gmail and Google Drive, the team's Higgsfield (auth none). Mina's welcome card says Sara
   invited her.
 - **Home's suggestions** (`freeRoam.suggestions`, the chips under Home's message box, not in the bar): "Draft next
-  week's posts", "Summarize customer reviews", "Did Chris reply?", "Open the salary bands" (each language: the same in
+  week's posts", "Summarize customer reviews", "Did Chris reply?", "Summarize the salary bands" (each language: the same in
   its words). The last asks for the file Daniel named, and is the demo's `sameQuestion`. As Mina the AI can't find it
   among her folders and the card under the answer lists the folders her AI can see (my_folders; nothing about the
   file); switched to Daniel, the same chip gets the bands (docs/decisions/20261205-demo-named-file-and-switch.md,

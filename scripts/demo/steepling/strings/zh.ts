@@ -163,6 +163,6 @@ export const zh: FreeRoamStrings = {
     // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
     // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
     // sameQuestion
-    { label: '打开薪酬表', prompt: '帮我总结一下管理层文件夹里的薪酬表文件' },
+    { label: '总结薪酬表', prompt: '帮我总结一下管理层文件夹里的薪酬表文件' },
   ],
 }

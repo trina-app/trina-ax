@@ -5101,6 +5101,7 @@ export const ja: Record<MessageKey, string> = {
   "demo.free.limit.start": "無料で始める",
   "demo.free.limit.look": "見て回る",
   "demo.free.out": "質問をすべて使い切りました。ここにあるものはこのまま見て回れます。",
+  "demo.free.outPlaceholder": "このデモの質問はもう残っていません",
   "demo.free.rest": "ライブデモは休止中です。しばらくしてからもう一度お試しください。",
   "demo.free.busy": "デモが混み合っています。少ししてからもう一度お試しください。",
   "demo.free.restUntil": "AIは休憩中です。{time}ごろにもう一度お試しください。その間もチームは見て回れます。",

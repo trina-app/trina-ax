@@ -61,6 +61,19 @@ async function open(running: boolean) {
 }
 
 describe("the AI chat's box on the shell", () => {
+  test('a free-roam demo with the questions used up: the box says so, never "Ask anything" (HN QA 12-05)', async () => {
+    const { useDemo } = await import('../../src/store/demo')
+    useDemo.setState({ info: { kind: 'freeRoam', personas: [], company: 'Steepling' } as never, out: true })
+    const { m } = await open(false)
+    try {
+      expect(box(m).getAttribute('placeholder')).toBe('No questions left in this demo')
+      expect(box(m).getAttribute('aria-disabled')).toBe('true')
+    } finally {
+      await m.unmount()
+      useDemo.setState({ info: null, out: false })
+    }
+  })
+
   test('one round accent send; Enter sends with a keyboard', async () => {
     pointer(true)
     const { m, sent } = await open(false)
