@@ -25,6 +25,7 @@ import crypto from 'node:crypto'
 import type { SyncRestarted, SyncRestored } from '@mycel/shared/api'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { audit } from '../admin/audit'
+import { publishChatChanged } from '../chat/runtime'
 import { conflictCopyName } from '../files/store'
 import { closeRow, openPendingRows } from './pending'
 import { HttpError } from '../http/errors'
@@ -32,10 +33,11 @@ import { Denied, ToolError } from '../policy/errors'
 import { assertStorageRoom } from '../system/storage'
 import { savableAsText } from '../team-files/service'
 import { closeJournal, openJournal, type JournalWrite } from './journal'
-import { HISTORY_RATE, pointChanges, purgeDuePaths, TRAILER, type SyncHistoryService } from './history'
+import { HISTORY_RATE, pointChanges, purgeDue, TRAILER, type SyncHistoryService } from './history'
 import type { Root, SyncService } from './service'
 import { frameFolders, inRepo } from './state'
 import { isUnderAny, type GitRepo, type TreeEntry } from './tree'
+import { purgeItems, purgeOids } from './purge-due'
 
 /** Test seams: after the journal row, before the writes. */
 export const restoreHooks: { afterJournal?: () => void | Promise<void> } = {}
@@ -104,8 +106,10 @@ async function dropPendingRefs(repo: GitRepo): Promise<void> {
 export class SyncRestoreService {
   constructor(readonly sync: SyncService, readonly history: SyncHistoryService) {}
 
-  async restore(userId: string, syncId: string, commit: string): Promise<SyncRestored> {
+  async restore(userId: string, syncId: string, asked: string): Promise<SyncRestored> {
     const { root } = this.history.rootOf(userId, syncId, 'write')
+    // an id the screen held from before a history rewrite: the point's id now (sync_idmap)
+    const commit = this.sync.mapCommit(syncId, asked)
     this.sync.needGit()
     this.sync.limit(`restore:${userId}:${syncId}`, HISTORY_RATE.restorePerMinute)
     const repo = this.sync.repo(syncId)
@@ -120,10 +124,12 @@ export class SyncRestoreService {
       const hide = this.history.hidden(root)
       const closed = await closePending(this.sync, root, repo, userId, hide)
       // 3. the target tree
-      const purge = purgeDuePaths(this.sync, root.row.id)
-      const keepAsMain = (p: string) => isUnderAny(p, root.limited) || purge.has(p)
+      const purge = purgeDue(this.sync, root.row.id)
+      const keepAsMain = (p: string) => isUnderAny(p, root.limited) || purge(p)
+      // bytes deleted for good never come back, at any path (a renamed copy), unless main holds them there now
+      const gone = purgeOids(purgeItems(this.sync.ctx.db, root.row.id))
       const target = new Map<string, TreeEntry>()
-      for (const [p, e] of await this.sync.entriesOf(repo, commit)) if (!keepAsMain(p)) target.set(p, e)
+      for (const [p, e] of await this.sync.entriesOf(repo, commit)) if (!keepAsMain(p) && (!gone.has(e.oid) || team.entries.get(p)?.oid === e.oid)) target.set(p, e)
       for (const [p, e] of team.entries) if (keepAsMain(p)) target.set(p, e)
       // a path that is out of the repo now (a large file, a picture of a frames folder) is left as it is
       const frames = frameFolders(team.state.files)
@@ -177,8 +183,17 @@ export class SyncRestoreService {
       if (!(await repo.casRef('refs/heads/main', next, main))) throw new HttpError('conflict')
       closeJournal(this.sync.ctx.db, journalId, 'done')
       await this.sync.main(root, repo)
-      this.sync.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
+      this.sync.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(repo.bytes(), root.row.id)
       audit(this.sync.ctx.db, { actor: userId, action: 'sync.restore', target: syncId, detail: { written, removed, skipped: skipped.length, closed } })
+      // a chat's synced folder: one line in that chat, "{name} restored the folder to {time}" (chat/people-share.ts
+      // folderEventsOf; shown to whoever can open the folder). A project's folder has no one chat to say it in
+      if (root.row.kind === 'chat' && root.row.chat_id && root.row.folder_id) {
+        try {
+          this.sync.ctx.db.query('INSERT INTO chat_folder_events (chat_id, at, actor_id, kind, folder_id, detail) VALUES (?, ?, ?, ?, ?, ?)').run(root.row.chat_id, new Date().toISOString(), userId, 'restored', root.row.folder_id, when)
+          // its open windows read the chat's lines again
+          publishChatChanged(this.sync.ctx, userId, root.row.chat_id)
+        } catch (e) { this.sync.ctx.log.warn('the restore line of a chat\'s synced folder was not written', { err: String((e as Error)?.message ?? e) }) }
+      }
       return { head: next, written, removed, skipped, closed }
     })
   }
@@ -199,13 +214,13 @@ export class SyncRestoreService {
       const head = await repo.commit(await repo.treeOf(main), [], who(userId), `History started again\n\n${TRAILER.kind}: restart`)
       if (!(await repo.casRef('refs/heads/main', head, main))) throw new HttpError('conflict')
       // a computer that was up to date keeps its base; ids that pointed at old points now point at nothing
-      this.sync.ctx.db.query('DELETE FROM sync_idmap WHERE root_id = ?').run(root.row.id)
-      this.sync.ctx.db.query('INSERT INTO sync_idmap (root_id, old_commit, new_commit) VALUES (?, ?, ?)').run(root.row.id, main, head)
+      this.sync.ctx.db.query(`DELETE FROM ${root.t.idmap} WHERE root_id = ?`).run(root.row.id)
+      this.sync.ctx.db.query(`INSERT INTO ${root.t.idmap} (root_id, old_commit, new_commit) VALUES (?, ?, ?)`).run(root.row.id, main, head)
       // the earlier points leave the disk now (a bare repo keeps no reflog)
       await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 })
       await this.sync.main(root, repo)
       const bytes = repo.bytes()
-      this.sync.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(bytes, root.row.id)
+      this.sync.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(bytes, root.row.id)
       audit(this.sync.ctx.db, { actor: userId, action: 'sync.reroot', target: syncId, detail: { reason: 'restart', closed } })
       return { head, bytes }
     })

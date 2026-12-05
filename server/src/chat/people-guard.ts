@@ -11,6 +11,7 @@
 // Each is audited (chat.unshared_rollback, counts only). Fails closed: a check that throws stops the recovery.
 import type { Database } from 'bun:sqlite'
 import { audit } from '../admin/audit'
+import { writeChatFolderRules } from '../sync/chat-folder'
 
 export function unsharePeopleChecked(db: Database): { unshared: string[]; moved: string[] } {
   // every turn of a people-shared chat is checked or marked by the share: no time filter (a clock set back must not hide
@@ -24,6 +25,9 @@ export function unsharePeopleChecked(db: Database): { unshared: string[]; moved:
     for (const r of ran) {
       db.query('UPDATE chats SET people_shared_at = NULL, room_shared_at = NULL WHERE id = ?').run(r.id)
       db.query('DELETE FROM chat_audience WHERE chat_id = ?').run(r.id)
+      // its synced folder in shared/ (sync/chat-folder.ts): its rules follow the chat's people in this same write, now
+      // its creator alone
+      writeChatFolderRules(db, r.id, null)
       const queued = db.query("SELECT id, message_id FROM turns WHERE chat_id = ? AND status = 'queued' AND user_id <> ?").all(r.id, r.user_id) as { id: string; message_id: string | null }[]
       for (const t of queued) {
         db.query("UPDATE turns SET status = 'stopped', ended_at = ?, people_checked = CASE WHEN status = 'queued' THEN 1 ELSE people_checked END, shared_checked = CASE WHEN status = 'queued' AND shared_checked = 0 THEN 1 ELSE shared_checked END WHERE id = ?").run(now, t.id)
@@ -34,6 +38,8 @@ export function unsharePeopleChecked(db: Database): { unshared: string[]; moved:
     for (const r of moved) {
       db.query('UPDATE chats SET people_shared_at = NULL, room_shared_at = NULL WHERE id = ?').run(r.id)
       db.query('DELETE FROM chat_audience WHERE chat_id = ?').run(r.id)
+      // (as above: its synced folder's rules become its creator's alone)
+      writeChatFolderRules(db, r.id, null)
       audit(db, { actor: null, action: 'chat.unshared_rollback', target: r.id, detail: { kind: 'people', why: 'older_build_move' } })
     }
   })()

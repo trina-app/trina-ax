@@ -5,7 +5,7 @@
 // contract. A window without the pane (plain browser, PWA) answers at once with an error the AI can act on, instead
 // of letting the turn wait for the deadline.
 import { createBrowserRelay, PRODUCT, type BrowserRelay as SharedRelay, type DesktopBridge } from '@mycel/shared'
-import type { BrowserCall, BrowserResult, ClientFrame } from '@mycel/shared/api'
+import type { AppBrowserCall as BrowserCall, AppBrowserResult as BrowserResult, ClientFrame } from '@mycel/shared/api'
 import { desktop } from './desktop'
 import { windowId } from './api'
 

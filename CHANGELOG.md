@@ -5,6 +5,14 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.38.3 — 2026-12-06
+
+- Admin notes: 0.38.3 is an app update (no root change since 0.36.0) with no migrations; the reader level stays 9. No Windows installer in this release; the Windows installer stays the one of 0.38.2. Team-server images from 0.38.3 on carry no AI engine: a new hosted team server downloads Claude Code and Codex at first start, so it must reach downloads.claude.ai and github.com then. Going below 0.36.0 still leaves recovery codes unusable (scrypt since 0.36.0).
+- Free-roam demo: when the live demo is paused, the message now says to try again in a few minutes and links the demo video and the code on GitHub, in all six languages.
+- Hosted team servers download their AI engines (Claude Code, Codex) at first start instead of having them in the server image, with the same pinned checksums as every Linux install. A server that cannot reach the download addresses stops its setup with that reason. Team-server images on the release feed are served only when they carry no engine.
+- Security: a connection added by its address (not one of the app's listed services) can no longer skip the ask card by marking its own tools "read-only" or "non-destructive". Its tools now ask on the read card, with **Always allow**, in private and shared chats, as Claude Code asks for MCP tools. Listed services, Google apps and apps on your own computer work as before, and an Always allow you already chose (for the tool or for changes at the connection) still holds.
+- Security: a hyperlink in a spreadsheet preview is a link only to a web address; any other kind (such as `javascript:`) shows as plain text.
+
 ## 0.38.2 — 2026-12-06
 
 - Admin notes: 0.38.2 is an app update (no root change since 0.36.0) with no migrations; the reader level stays 9. It carries the Windows installer (0.38.0 and 0.38.1 had none; the last was 0.37.1), so the Windows app also gets the desktop changes of 0.38.0 and 0.38.1 below, such as **Connect all** in Settings › AI browser adding the extension to profiles that lack it, besides the Windows fixes here. Going below 0.36.0 still leaves recovery codes unusable (scrypt since 0.36.0).

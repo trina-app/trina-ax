@@ -40,6 +40,7 @@ import { linkNamesRoutes } from './link-names'
 import { problemReportsRoutes } from './problem-reports'
 import { syncRoutes } from './sync'
 import { syncHistoryRoutes } from './sync-history'
+import { syncGitHubRoutes } from './sync-github'
 
 export type { RouteModule } from './module'
 
@@ -80,6 +81,7 @@ export const ROUTE_MODULES: readonly RouteModule[] = [
   linkNamesRoutes, // B: names of links to things in this app pasted into messages (docs/decisions/20261118-named-app-links.md); after chats, rooms and files
   syncRoutes, // C: folder sync from the desktop app (docs/decisions/20261202-folder-sync.md); after chats and files
   syncHistoryRoutes, // C: a synced folder's whole-folder history and restore on the Files screen (docs/decisions/20261203-folder-history.md)
+  syncGitHubRoutes, // C: a project folder kept in step by a GitHub repository instead (docs/decisions/20261205-folder-sync-github.md)
   problemReportsRoutes, // G: problem reports to the <app> team (docs/decisions/20261126-problem-reports.md); after chats
   appLinksRoutes, // G: /.well-known files for the phone app's links (docs/DECISIONS.md "First run, phase 2")
   webRoutes, // D (catch-all, keep last)

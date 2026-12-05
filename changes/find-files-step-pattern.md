@@ -1,0 +1,1 @@
+- Steps under an answer show a file search that left out part of a name with "…" (Find files "…alary…"). They showed only the letters ("alary"), which read like a typo.

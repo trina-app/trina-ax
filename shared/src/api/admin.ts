@@ -199,6 +199,14 @@ export const UpdateGroupBody = z.object({ name: z.string().trim().min(1).max(100
  * group (or the group goes). Nothing is saved.
  */
 export const OriginCheckBody = z.object({ changes: z.array(z.object({ userId: UserId, groupId: z.string().min(1).max(64) })).max(5000) })
+/** A folder as Admin › Folder permissions and the Share dialog get it: entities.ts's Folder, and for a chat's synced
+ * folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md) `managedByChat`: its rules follow
+ * the chat's people and cannot be changed here (409 managed_by_chat); `title` is the chat's title as it is now. Absent:
+ * not managed by a chat, or an older server. Kept out of entities.ts on purpose: the Chrome extension bundles that file
+ * (chrome-extension/inputs.ts fingerprints it), and this field never reaches an extension. */
+export const ManagedFolder = Folder.extend({ managedByChat: z.object({ chatId: Uuid7, title: z.string() }).optional() })
+export type ManagedFolder = z.infer<typeof ManagedFolder>
+
 /** The one-time Admin notice after the folder access conversion (docs/DECISIONS.md "Folder access adds up like Google
  * Drive (P2)"): the folders that now list their people by name, and how many were added by name on each. null: nothing
  * to say (nobody was named, or an owner or admin dismissed it). */
@@ -770,9 +778,9 @@ export const ADMIN = {
   dismissFolderAccessNotice: endpoint({ method: 'POST', path: '/api/admin/folder-access/notice/dismiss', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Dismiss the folder access conversion notice for the team.' }),
   originCheck: endpoint({ method: 'POST', path: '/api/admin/groups/origin-check', auth: 'admin', owner: 'A', body: OriginCheckBody, response: OriginCheckResponse, summary: 'Before a group change: the people named by the folder access conversion who keep access by name after it. Nothing is saved.' }),
 
-  listFolders: endpoint({ method: 'GET', path: '/api/admin/folders', auth: 'admin', owner: 'A', stepUp: 'setup', response: z.object({ items: z.array(Folder) }), summary: 'Folders that carry rules, with their rules (= /api/admin/folder-rules of the design).' }),
-  createFolder: endpoint({ method: 'POST', path: '/api/admin/folders', auth: 'admin', owner: 'A', status: 201, body: CreateFolderBody, response: Folder, summary: 'Put rules on a folder (creates it on disk if asked).' }),
-  putFolderRules: endpoint({ method: 'PUT', path: '/api/admin/folders/:id/rules', auth: 'admin', owner: 'A', body: PutRulesBody, response: Folder, summary: 'Replace the rules of a folder; audited; affected chats get fresh engine sessions.' }),
+  listFolders: endpoint({ method: 'GET', path: '/api/admin/folders', auth: 'admin', owner: 'A', stepUp: 'setup', response: z.object({ items: z.array(ManagedFolder) }), summary: 'Folders that carry rules, with their rules (= /api/admin/folder-rules of the design).' }),
+  createFolder: endpoint({ method: 'POST', path: '/api/admin/folders', auth: 'admin', owner: 'A', status: 201, body: CreateFolderBody, response: ManagedFolder, summary: 'Put rules on a folder (creates it on disk if asked).' }),
+  putFolderRules: endpoint({ method: 'PUT', path: '/api/admin/folders/:id/rules', auth: 'admin', owner: 'A', body: PutRulesBody, response: ManagedFolder, summary: 'Replace the rules of a folder; audited; affected chats get fresh engine sessions.' }),
   deleteFolder: endpoint({ method: 'DELETE', path: '/api/admin/folders/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Remove all rules of a folder (the folder on disk stays).' }),
   previewRules: endpoint({ method: 'POST', path: '/api/admin/folder-rules/preview', auth: 'admin', owner: 'A', body: PreviewBody, response: PreviewResponse, summary: '"Who sees what" for proposed rules, before saving.' }),
   explainFolderAccess: endpoint({ method: 'GET', path: '/api/admin/access/folder', auth: 'admin', owner: 'A', query: FolderAccessQuery, response: FolderAccessResponse, summary: 'One team folder: every active person\'s access, the folder and rule it comes from, and counts. Not for users/.' }),

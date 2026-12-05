@@ -21,6 +21,14 @@ export const SyncFolder = z.object({
   mode: z.string(),
   /** the person can change the folder: restore and "Start the history again" are shown */
   canRestore: z.boolean(),
+  /** a chat's synced folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md): the Files
+   * screen says so inside it ("Who can open this folder follows the chat …"). `title`: the chat's title now. Absent: a
+   * project's folder, a chat folder still in its creator's own files, or an older server */
+  chat: z.object({ chatId: Uuid7, title: z.string() }).optional(),
+  /** mode 'github' (docs/decisions/20261205-folder-sync-github.md): a project folder kept by a GitHub repository, not by
+   * Trina (syncId is then the project's id; no Version history). `repo` "owner/name" only for the person who set it and
+   * for admins; `linker` that person's name now (null: unknown or gone), for "ask {name}" */
+  github: z.object({ repo: z.string().nullable(), linker: z.string().nullable() }).optional(),
 })
 export type SyncFolder = z.infer<typeof SyncFolder>
 export const SyncFolders = z.object({ folders: z.array(SyncFolder) })
@@ -37,9 +45,11 @@ export type SyncPerson = z.infer<typeof SyncPerson>
  *   "the team");
  * - merge: two people's changes combined;
  * - restore: a person restored the folder to an earlier point (`restoredTo`: that point's time);
- * - restart: a person started the history again (earlier points are gone).
+ * - restart: a person started the history again (earlier points are gone);
+ * - removed: every file this point changed was deleted for good later, so it holds none of them now (server/src/sync/
+ *   rewrite.ts). Older apps never see it in a list they read with an older contract: they show the people only.
  */
-export const SYNC_POINT_KINDS = ['computer', 'team', 'merge', 'restore', 'restart'] as const
+export const SYNC_POINT_KINDS = ['computer', 'team', 'merge', 'restore', 'restart', 'removed'] as const
 export type SyncPointKind = (typeof SYNC_POINT_KINDS)[number]
 
 export const SyncPoint = z.object({
@@ -71,6 +81,8 @@ export const SyncHistory = z.object({
   points: z.array(SyncPoint),
   /** more points after these (the next page) */
   more: z.boolean(),
+  /** content deleted for good was removed from this history then (the dialog says so in one line) */
+  removedAt: z.string().optional(),
 })
 export type SyncHistory = z.infer<typeof SyncHistory>
 

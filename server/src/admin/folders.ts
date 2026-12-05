@@ -6,7 +6,7 @@ import { everyOpenCard } from '../chat/open-questions'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
-import type { Access, Folder, FolderRule, FolderRuleInput, Locale, PreviewResponse, Role } from '@mycel/shared/api'
+import type { Access, FolderRule, FolderRuleInput, Locale, ManagedFolder as Folder, PreviewResponse, Role } from '@mycel/shared/api'
 import { PRODUCT, TEMPLATES_FOLDER } from '@mycel/shared'
 import type { AppContext } from '../context'
 import { newId } from '../db'
@@ -20,6 +20,7 @@ import { parseInput, walk } from '../policy/resolve'
 import { msg } from '../auth/messages'
 import { getUser, userRef } from '../auth/users'
 import { audit } from './audit'
+import { markPurge } from '../sync/purge-due'
 import { teamDefaultLocale } from './settings'
 import { claimGuestProject, guestsAmong } from '../auth/guests'
 import { folderKeep, isParkedRow, type FolderKeep } from './folder-keep'
@@ -33,6 +34,7 @@ import { recheckHistories } from '../rooms/history'
 import { checkDriveShareOwners } from '../integrations/google-drive/shares'
 import { anyFolderShare } from '../files/share-readers'
 import { mkdirsPinned } from '../policy/pinned'
+import { managingChat } from '../sync/chat-folder'
 
 export interface FolderRow { id: string; path: string; created_at: string; limited?: number }
 interface RuleRow { id: string; folder_id: string; subject_type: FolderRule['subjectType']; subject_id: string | null; access: Access; updated_by: string | null; updated_at: string; origin?: string | null }
@@ -209,6 +211,9 @@ export function writeFolderAccess(db: Database, folderId: string, next: { rules:
   guestRulesInPlace(db, f.path, folderId, next.rules, actor, locale)
   const limited = next.limited ?? f.limited === 1
   if ((f.limited === 1) !== limited) db.query('UPDATE folders SET limited = ? WHERE id = ?').run(limited ? 1 : 0, folderId)
+  // limited now: a synced folder around it drops its files from the history too (hidden at once, rewritten at night:
+  // server/src/sync/purge-due.ts)
+  if (limited && f.limited !== 1) markPurge(db, f.path, 'limited')
   const existing = db.query('SELECT id, subject_type, subject_id, access, origin FROM folder_rules WHERE folder_id = ?').all(folderId) as { id: string; subject_type: string; subject_id: string | null; access: Access; origin: string | null }[]
   const key = (t: string, id: string | null) => `${t}\u0000${id ?? ''}`
   const want = new Map<string, { subject_type: string; subject_id: string | null; access: Access; origin: string | null }>()
@@ -301,6 +306,8 @@ export function toFolder(ctx: AppContext, f: FolderRow): Folder {
     hidden: shownSegs(f.path) === null,
     // a save sends it back (expectedHash): another admin's change in between is refused, not undone unseen
     rulesHash: rulesHash(rows.map((r) => ({ subjectType: r.subject_type, subjectId: r.subject_id, access: r.access })), limited),
+    // a chat's synced folder: the chat manages its rules (sync/chat-folder.ts)
+    ...((m) => (m ? { managedByChat: m } : {}))(managingChat(ctx.db, f.id)),
   }
 }
 
