@@ -21,7 +21,7 @@ import { join } from 'node:path'
 import { readZipFile, storedZip } from '../src/main/sync/zip'
 import type { ServerWebSocket } from 'bun'
 import { uuidv7 } from '@mycel/shared'
-import { BrowserResult, ClientFrame, type BrowserCall, type Me } from '@mycel/shared/api'
+import { AppBrowserResult as BrowserResult, ClientFrame, type AppBrowserCall as BrowserCall, type Me } from '@mycel/shared/api'
 
 const HERE = import.meta.dir
 const WORK = join(HERE, '.work')
@@ -94,6 +94,8 @@ const syncFake = {
   /** points, oldest first: what each changed */
   points: [] as { id: string; changed: Set<string>; deleted: Set<string> }[],
   sends: [] as { base: string | null; files: string[]; deletes: string[] }[],
+  /** media and left-out folders the changes list names (POST /test/sync-extra) */
+  extra: { media: [] as { path: string; size: number; sha256: string; version: number }[], leftOut: [] as string[] },
 }
 const syncHead = () => syncFake.points.at(-1)?.id ?? null
 function syncPoint(changed: string[], deleted: string[]) {
@@ -102,12 +104,13 @@ function syncPoint(changed: string[], deleted: string[]) {
 async function syncRoute(req: Request, url: URL): Promise<Response | null> {
   const p = url.pathname
   if (p === '/test/sync-on' && req.method === 'POST') { syncFake.on = true; return json({ ok: true }) }
-  if (p === '/test/sync-off' && req.method === 'POST') { syncFake.on = false; syncFake.files.clear(); syncFake.points = []; syncFake.sends = []; return json({ ok: true }) }
+  if (p === '/test/sync-off' && req.method === 'POST') { syncFake.on = false; syncFake.files.clear(); syncFake.points = []; syncFake.sends = []; syncFake.extra = { media: [], leftOut: [] }; return json({ ok: true }) }
   if (p === '/test/sync-put' && req.method === 'POST') {
     const b = (await req.json()) as { path: string; text?: string; delete?: true }
     if (b.delete) { syncFake.files.delete(b.path); syncPoint([], [b.path]) } else { syncFake.files.set(b.path, Buffer.from(b.text ?? '')); syncPoint([b.path], []) }
     return json({ ok: true })
   }
+  if (p === '/test/sync-extra' && req.method === 'POST') { const b = (await req.json()) as { media?: { path: string; size: number }[]; leftOut?: string[] }; syncFake.extra = { media: (b.media ?? []).map((m) => ({ ...m, sha256: createHash('sha256').update(m.path).digest('hex'), version: 1 })), leftOut: b.leftOut ?? [] }; return json({ ok: true }) }
   if (p === '/test/sync-state') return json({ files: Object.fromEntries([...syncFake.files].map(([k, v]) => [k, v.toString()])), sends: syncFake.sends })
   if (!syncFake.on || !p.startsWith('/api/sync/')) return null
   if (p === '/api/sync/link' && req.method === 'POST') {
@@ -123,7 +126,7 @@ async function syncRoute(req: Request, url: URL): Promise<Response | null> {
       for (const d of pt.deleted) { deleted.add(d); changed.delete(d) }
     }
     const files = [...changed].filter((f) => syncFake.files.has(f))
-    const list = { head: syncHead(), since: since ?? null, files: files.map((f) => ({ path: f, size: syncFake.files.get(f)!.length, sha256: createHash('sha256').update(syncFake.files.get(f)!).digest('hex'), exec: false })), deletes: [...deleted], media: [], leftOut: [] }
+    const list = { head: syncHead(), since: since ?? null, files: files.map((f) => ({ path: f, size: syncFake.files.get(f)!.length, sha256: createHash('sha256').update(syncFake.files.get(f)!).digest('hex'), exec: false })), deletes: [...deleted], media: syncFake.extra.media, leftOut: syncFake.extra.leftOut }
     const zip = storedZip([{ name: 'changes.json', data: Buffer.from(JSON.stringify(list)), exec: false }, ...files.map((f) => ({ name: `files/${f}`, data: syncFake.files.get(f)!, exec: false }))])
     return new Response(new Uint8Array(zip), { headers: { 'content-type': 'application/zip' } })
   }

@@ -421,9 +421,12 @@ export class TerminalHost {
   private syncView(): TermSyncView | undefined {
     const p = this.project
     const f = this.folder()
-    if (!p || !f.chosen) return undefined
+    if (!p) return undefined
+    const base0 = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0 }
+    // the folder chosen for this project is gone (moved, deleted, a drive unplugged): said, with Choose folder
+    if (!f.chosen) return this.saved.projects[projectKey(this.team, p.id)] ? { ...base0, state: 'off', off: 'missing' } : undefined
     const real = realFolder(f.path)
-    const base = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0 }
+    const base ={ folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0 }
     if (syncRefusedFolder(real, { home: homedir(), userData: this.o.userData })) return { ...base, state: 'off', off: 'refused' }
     const s = [...this.syncs.values()].find((x) => x.root === real)
     if (!s) return undefined
@@ -450,7 +453,8 @@ export class TerminalHost {
     if (call.user !== undefined && call.user !== me) return done(false, 'another person')
     if (!this.available || call.chatId !== this.chat || team !== this.team) return done(false, 'not shown')
     const s = this.syncFor(team, me, http)
-    if (!s || s === 'refused') return done(false, 'not linked')
+    // (the pane's line follows: a folder that is gone says so)
+    if (!s || s === 'refused') { this.tell(); return done(false, 'not linked') }
     const r = await this.syncRun(s, { chatId: call.chatId, turnId: call.turnId, retryMs: 8000 })
     return r.outcome === 'synced' ? done(true, `synced: got ${r.received}, sent ${r.sent}`) : done(false, `not synced (${r.outcome}${r.off ? `: ${r.off}` : ''})`)
   }
