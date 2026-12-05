@@ -17,7 +17,9 @@ import path from 'node:path'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { componentC } from '../../server/src/team-files/component'
 import { configureSyncGit } from '../../server/src/sync/git'
-import { syncOf } from '../../server/src/sync/service'
+import { foldRenamed, syncOf } from '../../server/src/sync/service'
+import { authorize } from '../../server/src/policy/authorize'
+import { loadPrincipal, RuleSet } from '../../server/src/policy/access'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
 import { SyncStore } from '../../desktop/src/main/sync/state'
 import { onlineOnly, scanFolder } from '../../desktop/src/main/sync/read'
@@ -208,26 +210,92 @@ describe('what can be linked', () => {
 })
 
 describe('names, cloud files, the file cap, limited subfolders', () => {
-  test('a case-only rename this computer cannot take keeps the old name (never trashed)', async () => {
+  test('a case-only rename on another computer arrives here; a file edited here keeps its old name (never trashed)', async () => {
     const { a, d } = await pair()
     put(d.root, 'notes/readme.txt', 'hello\n')
+    put(d.root, 'notes/todo.txt', 'one\n')
     await run(d, daveChat)
     await run(a, aliceChat)
-    // dave renames it in case only; alice still has the old name (the received name is refused next to it)
-    fs.renameSync(path.join(d.root, 'notes/readme.txt'), path.join(d.root, 'notes/tmp.txt'))
-    await run(d, daveChat)
-    fs.renameSync(path.join(d.root, 'notes/tmp.txt'), path.join(d.root, 'notes/README.txt'))
-    await run(d, daveChat)
-    expect(fs.readdirSync(teamFile('notes'))).toEqual(['README.txt'])
-    // alice: one receive with the delete of the old name and the new name, while her old name is there
-    put(a.root, 'notes/readme.txt', 'hello\n')
+    // dave renames both in case only, in two steps (a name in between), as a person might
+    for (const [from, to] of [['readme.txt', 'README.txt'], ['todo.txt', 'TODO.txt']]) {
+      fs.renameSync(path.join(d.root, 'notes', from), path.join(d.root, 'notes/tmp.txt'))
+      await run(d, daveChat)
+      fs.renameSync(path.join(d.root, 'notes/tmp.txt'), path.join(d.root, 'notes', to))
+      await run(d, daveChat)
+    }
+    expect(fs.readdirSync(teamFile('notes')).sort()).toEqual(['README.txt', 'TODO.txt'])
+    // alice: one receive with the deletes of the old names and the new names. readme.txt has no edit here: it takes
+    // the new name. todo.txt was edited here: it keeps its old name, kept here only, and nothing of hers is lost
+    put(a.root, 'notes/todo.txt', 'one (alice)\n')
     const r = await run(a, aliceChat)
-    expect(r.problems).toContain('notes/README.txt')
-    expect(fs.readdirSync(path.join(a.root, 'notes'))).toEqual(['readme.txt'])
-    expect(read(a.root, 'notes/readme.txt')).toBe('hello\n')
+    expect(r.problems).toContain('notes/TODO.txt')
+    expect(r.problems).not.toContain('notes/README.txt')
+    expect(fs.readdirSync(path.join(a.root, 'notes')).sort()).toEqual(['README.txt', 'todo.txt'])
+    expect(read(a.root, 'notes/README.txt')).toBe('hello\n')
+    expect(read(a.root, 'notes/todo.txt')).toBe('one (alice)\n')
     // kept here only: not sent back to the team as the old name
     await run(a, aliceChat)
-    expect(fs.readdirSync(teamFile('notes'))).toEqual(['README.txt'])
+    expect(fs.readdirSync(teamFile('notes')).sort()).toEqual(['README.txt', 'TODO.txt'])
+  })
+
+  test('a case-only rename sent in one step goes through (QA 2026-12-06): the team and the other computer get the new name', async () => {
+    const { a, d } = await pair()
+    put(d.root, 'Docs/Readme.md', '# Read me\n')
+    put(d.root, 'Docs/Guide.md', '# Guide\n')
+    await run(d, daveChat)
+    await run(a, aliceChat)
+    // the same bytes (a move), and new bytes with the rename (a delete and a write)
+    fs.renameSync(path.join(d.root, 'Docs/Readme.md'), path.join(d.root, 'Docs/README.md'))
+    fs.renameSync(path.join(d.root, 'Docs/Guide.md'), path.join(d.root, 'Docs/GUIDE.md'))
+    put(d.root, 'Docs/GUIDE.md', '# Guide, longer\n')
+    const sent = await run(d, daveChat)
+    expect(sent.outcome).toBe('synced')
+    expect(fs.readdirSync(teamFile('Docs')).sort()).toEqual(['GUIDE.md', 'README.md'])
+    expect(fs.readFileSync(teamFile('Docs/GUIDE.md'), 'utf8')).toBe('# Guide, longer\n')
+    // the next run is quiet, and the sync goes on
+    put(d.root, 'after.txt', 'still syncing\n')
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    expect(fs.readFileSync(teamFile('after.txt'), 'utf8')).toBe('still syncing\n')
+    const got = await run(a, aliceChat)
+    expect(got.outcome).toBe('synced')
+    expect(fs.readdirSync(path.join(a.root, 'Docs')).sort()).toEqual(['GUIDE.md', 'README.md'])
+    expect(read(a.root, 'Docs/README.md')).toBe('# Read me\n')
+    expect(read(a.root, 'Docs/GUIDE.md')).toBe('# Guide, longer\n')
+  })
+
+  test('a case-sensitive team disk (Linux) takes the rename too: the old spelling is no look-alike of the new one; the delete goes first', () => {
+    fs.mkdirSync(teamFile('Case'), { recursive: true })
+    fs.writeFileSync(teamFile('Case/Notes.md'), 'n\n')
+    // as a Linux server's disk sees names: exactly
+    const fx = { ...componentC(h.ctx).files.fx, caseInsensitive: false }
+    const rules = RuleSet.fromDb(h.ctx.db)
+    const me = loadPrincipal(h.ctx.db, ids.alice)!
+    const want = `${folder}/Case/NOTES.md`
+    expect(() => authorize(fx, rules, me, want, 'write', { mustExist: false })).toThrow(/almost the same name/)
+    expect(authorize(fx, rules, me, want, 'write', { mustExist: false, renaming: `${folder}/Case/Notes.md`.split('/') }).rel).toBe(want)
+    // only the entry being renamed: a rename of another entry is still refused next to this look-alike
+    expect(() => authorize(fx, rules, me, want, 'write', { mustExist: false, renaming: `${folder}/Case/Other.md`.split('/') })).toThrow(/almost the same name/)
+    // a send's delete that frees the new spelling of a write goes first; an unrelated delete does not
+    expect([...foldRenamed(['Docs/Readme.md', 'old.txt'], ['Docs/README.md', 'new.txt'])]).toEqual(['Docs/Readme.md'])
+    expect([...foldRenamed(['a.txt'], ['a.txt'])]).toEqual([])
+  })
+
+  test('every refusal reads as a plain line (QA 2026-12-06): known reasons by name, the server\'s own words when it sends some, never a bare "didn\'t sync"', () => {
+    const me = computer(alice, 'alice')
+    const why = (status: number, error: Record<string, unknown>) => {
+      try { (me.sync as unknown as { refusal(r: { status: number; body: unknown }): never }).refusal({ status, body: { error } }) } catch (e) { return { off: (e as { why: string }).why, said: (e as { said?: string }).said } }
+      throw new Error('not refused')
+    }
+    // a look-alike name in the team folder: its own words (fields say which name)
+    expect(why(409, { code: 'conflict', message: "'Readme.md' already has almost the same name.", fields: { path: 'x' } })).toEqual({ off: 'other', said: "'Readme.md' already has almost the same name." })
+    // a name the team cannot keep, read only: the pane's own sentences
+    expect(why(400, { code: 'validation', message: 'two names that are one on a Mac or Windows', params: { reason: 'bad_path' } })).toEqual({ off: 'bad_path', said: undefined })
+    expect(why(403, { code: 'forbidden', message: 'x', params: { reason: 'read_only' } })).toEqual({ off: 'read_only', said: undefined })
+    // a reason this app does not know yet, with the server's sentence: shown as it is
+    expect(why(409, { code: 'conflict', message: 'Something new, said plainly.', params: { reason: 'brand_new' } })).toEqual({ off: 'other', said: 'Something new, said plainly.' })
+    // a bare 409 (the team changed the folder at that moment): tried again at the next run
+    expect(why(409, { code: 'conflict', message: 'Someone else changed this.' })).toEqual({ off: 'busy', said: undefined })
+    for (const table of Object.values(STRINGS) as Record<string, string>[]) for (const k of ['sync.offBadPath', 'sync.readOnly', 'sync.offBusy']) expect(table[k]?.length).toBeGreaterThan(10)
   })
 
   test('online-only cloud files (a stub of the Windows attributes) are skipped and listed, never read, written or deleted', async () => {

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 22:47
 - Branch: `fix/folder-sync-qa-1206`
-- Status: in progress
+- Status: done
 - Where: server/src/sync, desktop/src/main/sync, web Files. Why: QA of folder sync (#1105) on qa.trina.app found four
   low bugs (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, bug fixes to words and refusal reasons; no new feature, no API break (one optional field)
@@ -54,4 +54,19 @@ access, `bun run check:i18n`.
 
 ## Result
 
-(at the end)
+Built as planned, plus three later QA reports added to the same PR (owner's coordinator, 2026-12-06):
+
+- GitHub mode (5-7): the bar says a failed repository list or "Use this repository" with Try again; each server
+  refusal has its own sentence in the person's language; `SyncMode.signedOut` (the linker's sign-in lapsed) apart from
+  `gone`; `SyncMode.canReset` and "Switch back to normal sync" on the owner's and admins' pane (asked first, calls the
+  existing reset API). Decision 20261205-folder-sync-github updated.
+- Desktop pane (8-13): plain GitHub-mode words (no git, commit, hook); no clone line for a gone repository; the quiet
+  link cleared when the server gives no mode; "synced just now" not shown while files wait to be combined; the
+  ask-once line says one thing. 9 (the "Synced" segment): no change needed. The server names a solo chat's folder in
+  its creator's language when it makes it (`SYNCED_DIR_NAMES`), and the pane shows the real name as Files does; the
+  QA's English "Synced" came from the e2e fake server.
+- Windows QA (14-15): a case-only rename goes through (the server's look-alike check skips the entry being renamed;
+  a send's delete that frees the new spelling runs before the write; the merge's clash check leaves out a name the
+  computer renamed away; a receiving computer renames its unedited file to the new spelling before the delete).
+  Refusals map to plain lines (`bad_path`, `read_only`, the server's own words, a bare 409 as busy).
+- Bug 4 (Open the chat at 390 px): no deterministic cause found; the link's tap area was about 20 px high, now larger.

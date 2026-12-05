@@ -46,7 +46,7 @@ export function onlineOnly(st: { size: number; blocks: number }, platform: NodeJ
   return platform === 'win32' && st.size > 0 && st.blocks === 0
 }
 
-const statOf = (st: fs.Stats): LocalFile => ({ size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev })
+export const statOf = (st: fs.Stats): LocalFile => ({ size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev })
 
 /** The real path of a folder, or null when it is not a folder (or a link to one). */
 export function realFolderOf(p: string): string | null {
