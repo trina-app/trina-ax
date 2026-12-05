@@ -74,7 +74,7 @@ export const ko: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: '내일 아침 7시에 업데이트로 몰이 10분 정도 멈춰요.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: '10월 온라인 매출 역대 최고였어요. 다들 고마워요 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: '하버 빈즈가 다음 주문을 두 배로 늘렸어요 ☕' },
-    { from: 'daniel', minutesAgo: 1440 + 90, text: '내년 연봉 테이블 정리 끝났어요. 대표 폴더에 "연봉 테이블.xlsx"로 올려 뒀는데, 당분간은 경영진만 볼 수 있어요. 각자 내용은 면담 때 따로 알려 드릴게요 🙏' },
+    { from: 'daniel', minutesAgo: 40, text: '내년 연봉 테이블 정리 끝났어요. 대표 폴더에 "연봉 테이블.xlsx"로 올려 뒀는데, 당분간은 경영진만 볼 수 있어요. 각자 내용은 면담 때 따로 알려 드릴게요 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: '이번 주 공유: 유자 진저 런칭 브리프 그룹 폴더에 올려 뒀어요. 레오님, 배너 1차안은 수요일까지 부탁해요.' },

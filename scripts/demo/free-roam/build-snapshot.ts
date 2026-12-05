@@ -147,10 +147,19 @@ export function hygieneProblems(base: string): string[] {
     const empty = db.query("SELECT slug FROM integrations WHERE status = 'connected' AND google_app IS NULL AND (tools_json IS NULL OR tools_json = '[]')").all() as { slug: string }[]
     for (const r of empty) problems.push(`the ${r.slug} connection has no saved tools`)
   } finally { db.close() }
-  const demo = JSON.parse(fs.readFileSync(L.demo, 'utf8')) as { builder?: boolean; kind?: string; personas?: { key?: string }[] }
+  const demo = JSON.parse(fs.readFileSync(L.demo, 'utf8')) as { builder?: boolean; kind?: string; personas?: { key?: string; username?: string }[] }
   if (demo.builder) problems.push('demo.json still turns the builder on')
   // the new hire, and at most one more the gate may switch to (docs/decisions/20261205-demo-named-file-and-switch.md)
   if (demo.kind !== 'freeRoam' || !demo.personas?.some((p) => p.key === 'newHire') || demo.personas.length > 2) problems.push('demo.json is not a free-roam demo with the new hire and at most one more person')
+  // every person the gate may sign a visitor in as is an active member, never the owner or an admin (the instance's switch
+  // refuses them too; this keeps them out of the file)
+  const users = new Database(dbFile, { readonly: true })
+  try {
+    for (const p of (demo.personas ?? []) as { key?: string; username?: string }[]) {
+      const u = users.query('SELECT role, status, deleted_at, guest FROM users WHERE lower(username) = lower(?)').get(String(p.username ?? '')) as { role: string; status: string; deleted_at: string | null; guest: number } | null
+      if (!u || u.role !== 'member' || u.status !== 'active' || u.deleted_at || u.guest) problems.push(`demo.json's ${p.key} (${p.username}) is not an active member (${u ? u.role : 'no account'})`)
+    }
+  } finally { users.close() }
   const cfg = JSON.parse(fs.readFileSync(L.config, 'utf8')) as { fileList?: { enabled?: boolean }; engine?: { authMode?: string } }
   if (cfg.fileList?.enabled !== false) problems.push('server.json does not turn the file list off (it runs the AI outside turns)')
   if (cfg.engine?.authMode !== 'managed') problems.push('server.json: engine.authMode is not "managed"')

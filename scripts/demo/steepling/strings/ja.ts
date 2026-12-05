@@ -74,7 +74,7 @@ export const ja: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: '明日の朝7時、ショップの更新で10分ほど止まります。' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: '10月はオンラインで過去最高の売上でした。みなさんありがとう🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'ハーバービーンズが次の注文を倍にしてくれました☕' },
-    { from: 'daniel', minutesAgo: 1440 + 90, text: '来年の給与テーブルができました。経営フォルダーの「給与テーブル.xlsx」です。しばらくは経営メンバーだけが見られます。各自の分は面談でお伝えします🙏' },
+    { from: 'daniel', minutesAgo: 40, text: '来年の給与テーブルができました。経営フォルダーの「給与テーブル.xlsx」です。しばらくは経営メンバーだけが見られます。各自の分は面談でお伝えします🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: '今週の共有です。ゆずジンジャーのローンチブリーフをグループのフォルダーに入れました。レオさん、バナーの初稿は水曜日までにお願いします。' },

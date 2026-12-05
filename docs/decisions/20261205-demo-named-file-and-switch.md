@@ -36,6 +36,12 @@
   old session. Success: 303 to `/` with the new session; every failure: 303 to `/?switch=failed`, which the web says in
   one line and drops from the address. The demo limit is the copy's, not the person's: a switch is no new budget. The
   tab's own keys (rail, screen history, the notice last opened) are kept per person; unsent drafts stay.
+- **Rule 7, the wall is between people, not visitors:** one visitor plays both Mina and Daniel. "Mina can't open the
+  CEO's folder" holds for Mina's session and her AI; as Daniel the visitor can copy or share the file to Mina, or leave a
+  message or file as Mina that Daniel's AI later reads. That is the product working, not a leak, and the demo adds no
+  per-visitor guard. Say it this way wherever the demo is described: the wall is between people; the visitor plays both.
+  A snapshot whose demo file names the owner, an admin or an inactive account as a person fails its check
+  (build-snapshot.ts `hygieneProblems`).
 - **Left out:** per-person stats, a canary for the switch, a sharing scene, a third person, a bigger question budget.
 - **Rollback:** `pool.switchPersonas: []` in the gate's config and a gate restart: every copy has Mina alone.
 - **Tests:** tests/unit/demo-company-seed.test.ts (owner, Daniel's rules, the file, the message, the chip, per

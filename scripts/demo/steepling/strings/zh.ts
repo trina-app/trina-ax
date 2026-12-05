@@ -74,7 +74,7 @@ export const zh: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: '明早 7 点商城更新，会停 10 分钟左右。' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: '十月线上销售额创了历史新高。谢谢大家 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'Harbour Beans 把下一单加了一倍 ☕' },
-    { from: 'daniel', minutesAgo: 1440 + 90, text: '明年的薪酬表做好了，在管理层文件夹里，叫「薪酬表.xlsx」。目前只有管理层能看，每个人的部分会在面谈时单独说 🙏' },
+    { from: 'daniel', minutesAgo: 40, text: '明年的薪酬表做好了，在管理层文件夹里，叫「薪酬表.xlsx」。目前只有管理层能看，每个人的部分会在面谈时单独说 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: '这周同步：柚子姜上市简报放到团队文件夹了。Leo，横幅第一稿麻烦周三前给我。' },

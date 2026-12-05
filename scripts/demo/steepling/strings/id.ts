@@ -75,7 +75,7 @@ export const id: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: 'Besok jam 07.00 toko mati 10 menit buat update ya.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: 'Bulan lalu jadi bulan terbaik kita di online sejauh ini. Makasih semuanya 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'Harbour Beans menggandakan pesanan berikutnya ☕' },
-    { from: 'daniel', minutesAgo: 1440 + 90, text: 'Rentang gaji untuk tahun depan sudah jadi: "Rentang gaji.xlsx" di folder Pimpinan. Untuk sekarang khusus pimpinan dulu; rentang masing-masing aku jelaskan pas review ya 🙏' },
+    { from: 'daniel', minutesAgo: 40, text: 'Rentang gaji untuk tahun depan sudah jadi: "Rentang gaji.xlsx" di folder Pimpinan. Untuk sekarang khusus pimpinan dulu; rentang masing-masing aku jelaskan pas review ya 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: 'Mingguan: brief peluncuran Yuzu Jahe sudah ada di folder grup kita. Leo, draft pertama banner paling lambat Rabu ya.' },

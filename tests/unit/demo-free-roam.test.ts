@@ -141,6 +141,16 @@ describe('the snapshot of Steepling (en)', () => {
     cloneBase(base(), dirty)
     fs.writeFileSync(path.join(dirty, 'data', 'setup-token'), 'x')
     expect(hygieneProblems(dirty).join('\n')).toContain('setup-token')
+    // a demo person who is the owner (a builder mistake) is told apart too: the gate could sign a visitor in as them
+    const owned = path.join(tmp, 'owned')
+    cloneBase(base(), owned)
+    const odb = new Database(path.join(owned, 'data', 'app.db'), { readonly: true })
+    const owner = (odb.query("SELECT username FROM users WHERE role = 'owner'").get() as { username: string }).username
+    odb.close()
+    const df = JSON.parse(fs.readFileSync(baseLayout(owned).demo, 'utf8'))
+    df.personas[1].username = owner
+    fs.writeFileSync(baseLayout(owned).demo, JSON.stringify(df))
+    expect(hygieneProblems(owned).join('\n')).toContain(`(${owner}) is not an active member (owner)`)
   })
 
   test('a clone boots and Mina signs in (the gate\'s way: only MYCEL_CONFIG and MYCEL_DEMO point at it)', async () => {

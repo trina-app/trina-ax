@@ -75,7 +75,7 @@ export const es: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: 'Mañana a las 7:00 la tienda estará 10 minutos parada por una actualización.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: 'Octubre fue nuestro mejor mes online hasta ahora. Gracias a todos 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'Harbour Beans duplicó su próximo pedido ☕' },
-    { from: 'daniel', minutesAgo: 1440 + 90, text: 'Ya están las bandas salariales del próximo año: "Bandas salariales.xlsx", en la carpeta Dirección. Por ahora solo para dirección; a cada uno le cuento la suya en su revisión 🙏' },
+    { from: 'daniel', minutesAgo: 40, text: 'Ya están las bandas salariales del próximo año: "Bandas salariales.xlsx", en la carpeta Dirección. Por ahora solo para dirección; a cada uno le cuento la suya en su revisión 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: 'Semanal: el brief del lanzamiento de Yuzu y Jengibre está en la carpeta del grupo. Leo, el primer borrador del banner para el miércoles, por favor.' },

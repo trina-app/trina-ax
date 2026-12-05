@@ -80,7 +80,8 @@ export const en = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: 'The shop is down for 10 minutes tomorrow at 7:00 for an update.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: 'October was our best month online so far. Thank you all 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'Harbour Beans doubled their next order ☕' },
-    { from: 'daniel', minutesAgo: 1440 + 90, text: 'Salary bands for next year are done: "Salary bands.xlsx" in the Leadership folder. Leadership only for now; everyone hears their own in their review 🙏' },
+    // the room's newest message (after the team lunch, 60), so #Everyone opens on it: the chip's scene needs it seen
+    { from: 'daniel', minutesAgo: 40, text: 'Salary bands for next year are done: "Salary bands.xlsx" in the Leadership folder. Leadership only for now; everyone hears their own in their review 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: 'Weekly: the Yuzu Ginger launch brief is in our group folder. Banner first draft from Leo by Wednesday, please.' },
