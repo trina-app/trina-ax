@@ -56,7 +56,7 @@ describe('owners and admins step up before the administrative interface', () => 
 
   test('right after setup the owner uses the app; the administrative interface answers 403 step_up_required', async () => {
     const me = await owner.call('GET', '/api/me')
-    expect(me.session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false }, googleLinked: false, recoveryLeft: 0 })
+    expect(me.session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
     const r = await owner.try('GET', ADMIN)
     expect(r.status).toBe(403)
     expect(r.body.error.params).toEqual({ reason: 'step_up_required' })
@@ -91,7 +91,7 @@ describe('owners and admins step up before the administrative interface', () => 
     expect(hashes.some((x) => recovery.includes(x.code_hash))).toBe(false)
     // this sign-in is stepped up now: admin endpoints answer
     expect((await owner.try('GET', ADMIN)).status).toBe(200)
-    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 })
+    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false, sms: false }, googleLinked: false, recoveryLeft: 10, sms: null, smsAvailable: false })
     // a second enrolment is refused while one is set up
     expect((await owner.try('POST', '/api/me/mfa/enrol', { password: OWNER_PW })).status).toBe(409)
     const audit = h.ctx.db.query("SELECT action FROM audit_log WHERE action LIKE 'auth.mfa_%' ORDER BY id").all() as { action: string }[]
@@ -235,7 +235,7 @@ describe('recovery', () => {
       expect((await owner.call('POST', `/api/admin/users/${admin.id}/mfa-reset`, { password: OWNER_PW })).ok).toBe(true)
       const again = h.client({ ip: '10.0.0.31' })
       await again.login('adam', ADAM_PW)
-      expect((await again.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false }, googleLinked: false, recoveryLeft: 0 })
+      expect((await again.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
       expect((await again.try('POST', '/api/me/mfa/enrol', { password: ADAM_PW })).status).toBe(200)
     } finally { await h.close() }
   })

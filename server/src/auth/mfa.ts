@@ -9,7 +9,9 @@
 //   management and needs no step. The Welcome's setup endpoints (contract area 'setup') skip the step only until the
 //   Welcome is finished.
 // - A step-up: an authenticator code (TOTP), a recovery code, a trusted device (below), or Google's own 2-Step
-//   Verification (an id_token whose `amr` has "mfa" with a recent `auth_time`, auth/google-login.ts). The person's
+//   Verification (an id_token whose `amr` has "mfa" with a recent `auth_time`, auth/google-login.ts).
+//   On hosted servers also a text-message (SMS) code (auth/sms.ts, migration 141_a): a restricted authenticator (NIST
+//   SP 800-63B), never the default, offered after the authenticator and Google. The person's
 //   methods are in Settings › Two-step verification; adding, changing or removing one needs a step-up with one they
 //   have (users.google_mfa_seen_at makes a Google-only person "have a method"). The first one, with none yet: Confirm
 //   with Google when Google is linked, else the password (trust on first use; the owners and the person are told).
@@ -20,8 +22,8 @@
 // - Off: a demo server, a developer's own (MYCEL_DEV_NO_MFA), unit-test harnesses, and a self-hosted server whose
 //   operator set MYCEL_ADMIN_STEP_UP=off where that is allowed (auth/step-up-off.ts: no Trina broker of any kind).
 //
-// - Trusted device (migrations 138_a, 139_a, 140_a): a step-up with an authenticator code or Google 2-Step Verification
-//   (never a recovery code) trusts the device: 32 random bytes in its __Host-mfa_device cookie (HttpOnly, Secure,
+// - Trusted device (migrations 138_a, 139_a, 140_a): a step-up with an authenticator code, a text-message code or Google
+//   2-Step Verification (never a recovery code) trusts the device: 32 random bytes in its __Host-mfa_device cookie (HttpOnly, Secure,
 //   SameSite=Lax, Path=/; mycel-dev-mfa_device on a plain-http dev server), only the SHA-256 stored, with the person. It
 //   SLIDES: any signed-in request of the person that carries it renews it to TRUSTED_DEVICE_MS from now (written at most
 //   once per TRUSTED_DEVICE_RENEW_MS, with the cookie's Max-Age re-issued), so it ends after 30 days without use; there
@@ -61,6 +63,7 @@ import { clearMfaCounters, limitIp } from './rate-limit'
 import { HttpError } from '../http/errors'
 import { findRecoveryAsync, newRecoverySalt, recoveryLineFull, normalRecoveryCode, recoveryDigest, sealDigest } from './recovery-hash'
 import { stepUpOffHonoured } from './step-up-off'
+import { deleteSms, rekeySms, smsAvailability, smsMethodOf } from './sms'
 
 export const TOTP_STEP_SEC = 30
 export const TOTP_DIGITS = 6
@@ -197,7 +200,9 @@ export function rekeyMfa(db: Database, from: Vault, next: Vault): { versions: nu
     versions.push(keyVersion)
     writes.push({ id: r.user_id, enc, v: keyVersion })
   }
-  return { versions, write: () => { for (const w of writes) db.query('UPDATE user_mfa SET secret_enc = ?, key_version = ? WHERE user_id = ?').run(w.enc, w.v, w.id) } }
+  // the owners' and admins' text-message numbers (auth/sms.ts) too
+  const sms = rekeySms(db, from, next)
+  return { versions: [...versions, ...sms.versions], write: () => { for (const w of writes) db.query('UPDATE user_mfa SET secret_enc = ?, key_version = ? WHERE user_id = ?').run(w.enc, w.v, w.id); sms.write() } }
 }
 
 /** The person's confirmed authenticator can no longer be checked: its secret does not open with this server's key. */
@@ -215,27 +220,41 @@ function secretOf(ctx: AppContext, r: MfaRow): Buffer {
   return base32Decode(vaultOf(ctx).decrypt(r.user_id, 'totp', r.secret_enc, r.key_version) as string)
 }
 
-/** The person has a step-up method: a confirmed authenticator, or Google that vouched for its own 2-Step Verification
- * (users.google_mfa_seen_at) while their Google login is still linked. Recovery codes alone are no method. */
-export function methodsOf(db: Database, userId: string): { totp: boolean; google: boolean } {
+/** The person has a step-up method: a confirmed authenticator, Google that vouched for its own 2-Step Verification
+ * (users.google_mfa_seen_at) while their Google login is still linked, or a confirmed text-message number (auth/sms.ts)
+ * WHETHER OR NOT texts can be sent now: a paused SMS (the hosting service off, an older one, the server no longer
+ * hosted) still counts, so its owner never falls back to trust on first use (they step up with a recovery code or
+ * Google). Recovery codes alone are no method. */
+export function methodsOf(db: Database, userId: string): { totp: boolean; google: boolean; sms: boolean } {
   const r = db.query(`SELECT (SELECT enabled_at FROM user_mfa WHERE user_id = u.id) AS totp, u.google_mfa_seen_at AS seen,
-      EXISTS (SELECT 1 FROM login_identities l WHERE l.user_id = u.id AND l.provider = 'google') AS linked FROM users u WHERE u.id = ?`)
-    .get(userId) as { totp: string | null; seen: string | null; linked: number } | null
-  return { totp: !!r?.totp, google: !!r?.seen && !!r?.linked }
+      EXISTS (SELECT 1 FROM login_identities l WHERE l.user_id = u.id AND l.provider = 'google') AS linked,
+      EXISTS (SELECT 1 FROM mfa_sms s WHERE s.user_id = u.id AND s.verified_at IS NOT NULL) AS sms FROM users u WHERE u.id = ?`)
+    .get(userId) as { totp: string | null; seen: string | null; linked: number; sms: number } | null
+  return { totp: !!r?.totp, google: !!r?.seen && !!r?.linked, sms: !!r?.sms }
 }
-export const hasStepUpMethod = (db: Database, userId: string): boolean => { const m = methodsOf(db, userId); return m.totp || m.google }
+export const hasStepUpMethod = (db: Database, userId: string): boolean => { const m = methodsOf(db, userId); return m.totp || m.google || m.sms }
 /** recovery codes not spent yet */
 export const recoveryLeft = (db: Database, userId: string): number =>
   (db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
 
 /** Me.session.stepUp of an owner or admin where the step-up is on: whether this sign-in passed it, the person's methods,
  * recovery codes left, a broken authenticator, and until when a lock holds (this sign-in's or the person's). */
-export interface StepUpState { verified: boolean; totp: boolean; google: boolean; googleLinked: boolean; recoveryLeft: number; broken: boolean; lockedUntil: string | null }
+export interface StepUpState {
+  verified: boolean; totp: boolean; google: boolean; googleLinked: boolean; recoveryLeft: number; broken: boolean; lockedUntil: string | null
+  /** the confirmed text-message number's last 4 digits and whether texts are paused (auth/sms.ts), or null */
+  sms: { last4: string; paused: boolean } | null
+  /** a number may be added here now (a hosted server whose hosting service sends texts) */
+  smsAvailable: boolean
+}
 export function stepUpState(ctx: AppContext, userId: string, sessionId: string, now: number): StepUpState {
   const m = methodsOf(ctx.db, userId)
   const s = ctx.db.query('SELECT mfa_at, step_up_locked_until FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null; step_up_locked_until: string | null } | null
   const linked = !!ctx.db.query("SELECT 1 FROM login_identities WHERE user_id = ? AND provider = 'google'").get(userId)
-  return { verified: !!s?.mfa_at, totp: m.totp, google: m.google, googleLinked: linked, recoveryLeft: recoveryLeft(ctx.db, userId), broken: mfaBroken(ctx, userId), lockedUntil: stepUpLockedUntil(ctx.db, userId, sessionId, now) }
+  const a = smsAvailability(ctx, now)
+  return {
+    verified: !!s?.mfa_at, totp: m.totp, google: m.google, googleLinked: linked, recoveryLeft: recoveryLeft(ctx.db, userId), broken: mfaBroken(ctx, userId), lockedUntil: stepUpLockedUntil(ctx.db, userId, sessionId, now),
+    sms: smsMethodOf(ctx, userId, now), smsAvailable: a.on && a.countries.includes('KR'),
+  }
 }
 
 /** Until when this sign-in's or this person's step-up is locked after wrong codes (the later one), or null. */
@@ -444,10 +463,12 @@ export function markSessionVerified(db: Database, sessionId: string, now: number
   db.query('UPDATE sessions SET mfa_at = ?, step_up_locked_until = NULL, mfa_failures = 0 WHERE id = ?').run(new Date(now).toISOString(), sessionId)
 }
 
-/** Remove every step-up method of the person (their authenticator, recovery codes, Google's vouching), their trusted
+/** Remove every step-up method of the person (their authenticator, text-message number, recovery codes, Google's vouching), their trusted
  * devices and the step-up of their sign-ins (an owner's reset, the server CLI after a lost phone). */
 export function resetMfa(db: Database, userId: string): boolean {
   const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
+  // the text-message number too (a reset after a SIM swap removes the attacker's number) and its send rows
+  const sms = deleteSms(db, userId) ? 1 : 0
   const g = db.query('SELECT 1 FROM users WHERE id = ? AND google_mfa_seen_at IS NOT NULL').get(userId) ? 1 : 0
   db.query('UPDATE users SET google_mfa_seen_at = NULL, step_up_locked_until = NULL WHERE id = ?').run(userId)
   db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
@@ -457,7 +478,7 @@ export function resetMfa(db: Database, userId: string): boolean {
   // and the networks known from the old authenticator
   clearMfaCounters(db, userId)
   db.query('DELETE FROM mfa_code_nets WHERE user_id = ?').run(userId)
-  return n + g > 0
+  return n + g + sms > 0
 }
 
 // ---------------- trusted devices (migration 138_a) ----------------
@@ -504,14 +525,17 @@ export function trustDevice(db: Database, userId: string, device: { client: stri
 }
 
 /**
- * What a trusted device is bound to (migration 139_a): the person, their password hash and when their authenticator was
- * confirmed. A password change or reset, an authenticator reset or a new enrolment changes it, made by this build or by
+ * What a trusted device is bound to (migration 139_a): the person, their password hash, when their authenticator was
+ * confirmed, the linked Google account and (141_a) the confirmed text-message number's method id. A password change or reset, an authenticator reset or a new enrolment changes it, made by this build or by
  * any other (an older build that did not delete the person's devices), so the device stops being trusted.
  */
 function deviceBound(db: Database, userId: string): string {
   const r = db.query("SELECT u.password_hash AS pw, m.enabled_at AS en, (SELECT subject FROM login_identities l WHERE l.user_id = u.id AND l.provider = 'google') AS g FROM users u LEFT JOIN user_mfa m ON m.user_id = u.id WHERE u.id = ?").get(userId) as { pw: string | null; en: string | null; g: string | null } | null
+  // the confirmed text-message number's method id, appended ONLY while one exists: a person without one keeps the
+  // hash (and the devices) they had before SMS existed; adding, changing or removing the number ends the devices
+  const sms = db.query('SELECT id FROM mfa_sms WHERE user_id = ? AND verified_at IS NOT NULL').get(userId) as { id: string } | null
   // the linked Google account too (review of #1094): linking another one ends every device trusted before
-  return crypto.createHash('sha256').update(`trusted-device-v2\0${userId}\0${r?.pw ?? ''}\0${r?.en ?? ''}\0${r?.g ?? ''}`).digest('hex')
+  return crypto.createHash('sha256').update(`trusted-device-v2\0${userId}\0${r?.pw ?? ''}\0${r?.en ?? ''}\0${r?.g ?? ''}${sms ? `\0sms:${sms.id}` : ''}`).digest('hex')
 }
 
 /** The live trusted device of this person the token names (its id), marked used; null for none, an expired one, one of

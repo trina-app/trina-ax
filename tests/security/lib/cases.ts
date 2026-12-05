@@ -248,6 +248,16 @@ export const SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: an authenticator was confirmed with a made-up code: ${r.text}`) } },
   verifyMfa: { skipPositive: true, build: (c) => c.post('/api/me/mfa/verify', { code: '000000' }), scope: 'self',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up code: ${r.text}`) } },
+  // text-message codes (auth/sms.ts): hosted servers only, each person's own; this world is self-installed with the
+  // step-up off, so nobody adds a number, gets a code texted, confirms or removes one
+  startSmsEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/enrol', { phone: '01012345678', consent: true, password: 'Not-the-password-0000' }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: added a text-message number where none is offered: ${r.text}`) } },
+  confirmSmsEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/enrol/confirm', { code: '000000' }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a number was confirmed with a made-up code: ${r.text}`) } },
+  sendSmsCode: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/send', {}), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: had a code texted where none is offered: ${r.text}`) } },
+  removeSms: { skipPositive: true, build: (c) => c.del('/api/me/mfa/sms'), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: removed a number nobody added: ${r.text}`) } },
   // trusted devices (auth/mfa.ts): only the caller's own, nothing in the request names anyone; forgetting ends only theirs
   myTrustedDevices: { build: (c) => c.get('/api/me/mfa/trusted-devices'), scope: 'self' },
   forgetTrustedDevices: { build: (c) => c.del('/api/me/mfa/trusted-devices'), scope: 'self' },

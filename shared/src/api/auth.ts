@@ -120,13 +120,20 @@ export const Me = z.object({
      * step-up is off, and from older servers. */
     stepUp: z.object({
       verified: z.boolean(),
-      methods: z.object({ totp: z.boolean(), google: z.boolean() }),
+      /** `sms` (a confirmed text-message number, hosted servers): absent from older servers */
+      methods: z.object({ totp: z.boolean(), google: z.boolean(), sms: z.boolean().optional() }),
       googleLinked: z.boolean(),
       recoveryLeft: z.number().int().min(0),
       /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
        * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server) */
       broken: z.literal(true).optional(),
       lockedUntil: IsoTime.optional(),
+      /** the person's text-message number (server/src/auth/sms.ts): its last 4 digits (never more of it) and whether
+       * texts are paused now (the hosting service is off, or the server is not hosted any more: the person uses a
+       * recovery code or another way; the number still counts as their method). null: none. Absent from older servers. */
+      sms: z.object({ last4: z.string().regex(/^\d{4}$/), paused: z.boolean() }).nullable().optional(),
+      /** a text-message number may be added here now (a hosted server whose hosting service sends texts) */
+      smsAvailable: z.boolean().optional(),
     }).optional(),
   }),
   server: z.object({
@@ -456,7 +463,12 @@ export type MfaEnrolment = z.infer<typeof MfaEnrolment>
 /** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx". With an authenticator code (never a
  * recovery code) the answer trusts this device (its __Host-mfa_device cookie, server/src/auth/mfa.ts), unless
  * `trustDevice` is false ("This is a shared computer"). */
-export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20), trustDevice: z.boolean().optional() })
+export const MfaCodeBody = z.object({
+  code: z.string().trim().min(6).max(20), trustDevice: z.boolean().optional(),
+  /** 'sms' (verify only): the 6 digits are the newest text-message code sent for this sign-in (server/src/auth/sms.ts);
+   * absent: an authenticator code, or a recovery code */
+  method: z.enum(['totp', 'sms']).optional(),
+})
 /** a device trusted to skip the code (Settings › Security); `current`: this browser or app */
 export const MfaTrustedDevice = z.object({ id: z.string(), client: ClientKind, userAgent: z.string().nullable(), createdAt: IsoTime, expiresAt: IsoTime, lastUsedAt: IsoTime.nullable(), current: z.boolean() })
 export type MfaTrustedDevice = z.infer<typeof MfaTrustedDevice>
@@ -470,6 +482,16 @@ export const StartMfaEnrolmentBody = z.object({ ...ReauthFields })
 /** Confirm with Google (the step-up with Google's own 2-Step Verification): the address of Google's page to open, bound
  * to this sign-in and browser; the page that comes back says how it went, and GET /api/me then shows stepUp.verified. */
 export const GoogleStepUpStart = z.object({ url: z.string().url() })
+/** Adding (or changing) a text-message number (server/src/auth/sms.ts, hosted servers only): the number as typed (a
+ * Korean mobile number at launch: 010 1234 5678, or +82 10 1234 5678) and the ticked consent line. The step-up rules of
+ * StartMfaEnrolmentBody apply (a person with a method: a stepped-up sign-in; with none: the password again). */
+export const SmsEnrolBody = z.object({ phone: z.string().trim().min(8).max(24), consent: z.literal(true), ...ReauthFields })
+/** a code was texted: the number's last 4 digits, and the seconds until another may be sent */
+export const SmsSent = z.object({ last4: z.string().regex(/^\d{4}$/), resendAfterSec: z.number().int().min(0) })
+export type SmsSent = z.infer<typeof SmsSent>
+/** which code to text: a step-up code to the confirmed number (default), or again the code confirming a number being
+ * added in this sign-in */
+export const SmsSendBody = z.object({ purpose: z.enum(['step_up', 'enrol']).optional() })
 
 export const MyUsageQuery = z.object({ period: MyUsagePeriod.default('month') })
 const MyUsageAmount = z.object({ turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
@@ -548,7 +570,12 @@ export const AUTH = {
   renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin', owner: 'A', response: MfaRecoveryCodes, summary: 'Owner or admin with a step-up method, in a stepped-up sign-in: make ten new recovery codes (shown once); the old ones stop working. Audited, never the codes.' }),
   removeMfaAuthenticator: endpoint({ method: 'DELETE', path: '/api/me/mfa/totp', auth: 'admin', owner: 'A', response: Ok, summary: 'Owner or admin, in a stepped-up sign-in: remove my authenticator app. Its trusted devices end. Audited; the owners are told.' }),
   startGoogleStepUp: endpoint({ method: 'POST', path: '/api/me/mfa/google', auth: 'user', owner: 'A', response: GoogleStepUpStart, summary: 'Owner or admin with a linked Google login: Confirm with Google. Google\'s page asks for a fresh sign-in; the step-up passes only when Google says its own 2-Step Verification was used (id_token amr "mfa", auth_time within 5 minutes) for the linked account.' }),
-  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Step up this sign-in with the authenticator code (or a recovery code): the administrative interface answers it from now on; an authenticator code also trusts this device (unless trustDevice is false). Wrong codes lock the step-up for 15 minutes (10 in a sign-in, or 10 of the person in 15 minutes), never the sign-in. Rate-limited per sign-in and per network.' }),
+  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Step up this sign-in with the authenticator code (or a recovery code, or with method sms the newest text-message code sent for this sign-in): the administrative interface answers it from now on; an authenticator or text-message code also trusts this device (unless trustDevice is false). Wrong codes lock the step-up for 15 minutes (10 in a sign-in, or 10 of the person in 15 minutes), never the sign-in. Rate-limited per sign-in and per network.' }),
+  // text-message codes (server/src/auth/sms.ts): hosted servers only; elsewhere 404 reason sms_unavailable
+  startSmsEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/sms/enrol', auth: 'user', owner: 'A', body: SmsEnrolBody, response: SmsSent, summary: 'Owner or admin on a hosted server: add or change my text-message number. The consent line must be ticked. With a step-up method already: this sign-in must be stepped up (403 step_up_required); with none: the password again (403 reauth_required). Texts a 6-digit code (10 minutes) to the number. 404 sms_unavailable where texts are not offered; 422 refused_number for a number the hosting service does not send to; 429 sms_limit (1 a minute, 5 an hour, 10 a day per person).' }),
+  confirmSmsEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/sms/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the number with the code texted to it in this sign-in: it is my text-message method from now on (it replaces an earlier number), this sign-in is stepped up and this device trusted (unless trustDevice is false), ten recovery codes when I had none. The person and the owners are told. Rate-limited like every code.' }),
+  sendSmsCode: endpoint({ method: 'POST', path: '/api/me/mfa/sms/send', auth: 'user', owner: 'A', body: SmsSendBody, response: SmsSent, summary: 'Text me a step-up code (10 minutes, for this sign-in only), or again the code for a number I am adding in this sign-in (purpose enrol). Never sent on its own. The newest code is the only one that counts. 503 sms_paused when texts are paused; 429 sms_limit.' }),
+  removeSms: endpoint({ method: 'DELETE', path: '/api/me/mfa/sms', auth: 'admin', owner: 'A', response: Ok, summary: 'Owner or admin, in a stepped-up sign-in: remove my text-message number. Refused (409 last_method) when no other method remains (an authenticator, or Google 2-Step Verification). The devices it trusted end; the person and the owners are told.' }),
   myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My trusted devices for the step-up (each ends 30 days after its last use).' }),
   forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: each asks for the step-up again, and my sign-ins lose theirs now. Audited.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),

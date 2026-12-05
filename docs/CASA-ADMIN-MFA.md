@@ -71,5 +71,34 @@ On the test team (qa.trina.app), with a test account that signs in with a passwo
    2-Step-off and a security-key account with the step-up outcome of each.
 6. A response header capture of the device cookie.
 7. The hosted-server version list at the time of the assessment (all on 0.39.0 or later).
-8. Phase 1b only: the SMS notice screenshot, the provider keys only on the hosting service, and the real delivery test
-   to SKT, KT and LG U+ numbers.
+8. Phase 1b (SMS): the notice screenshot (Settings › Two-step verification and the enrolment), the hosting service's
+   configuration showing the provider keys only there, the signed-call test (`tests/unit/cloud-protocol-sms.test.ts`),
+   the limit tests (`tests/unit/a-admin-step-up-sms.test.ts`), the sweep test on the hosting service (number and code
+   gone), and the carrier test to SKT, KT and LG U+ numbers.
+
+## Text-message codes (phase 1b, hosted servers only)
+
+Decision: [20261205-admin-step-up-sms](decisions/20261205-admin-step-up-sms.md). NIST SP 800-63B classes SMS as a
+**restricted** authenticator: allowed when the verifier offers a non-restricted alternative, tells people the risk, and
+has a plan to move on. The authenticator app and Google 2-Step Verification are always offered and offered first; the
+risk line is on the methods page and the enrolment; SMS is opt-in, never the default, and can be switched off
+fleet-wide with no lockout (a paused number still counts as the person's method; recovery codes exist).
+
+OWASP ASVS 4.0.3 V2.7 (out-of-band verifiers), for the reply:
+
+- 2.7.1 SMS is not offered by default; the stronger alternatives come first.
+- 2.7.2 a code expires after 10 minutes.
+- 2.7.3 a code is single use and bound to the sign-in that asked for it (and to its purpose: an enrolment code never
+  steps a sign-in up); only the newest code counts.
+- 2.7.4 the channel team server → hosting service → provider is TLS with signed calls (Ed25519 over method, path,
+  time, nonce and body hash; a nonce once; ±60 s).
+- 2.7.5 the team server stores only a hash of the code. **The hosting service holds the rendered text, sealed, for the
+  fallback resend until the send is final or the code expires (at most 10 minutes, swept every 2 minutes).**
+- 2.7.6 the code comes from a CSPRNG (`crypto.randomInt`, 6 digits); wrong codes share the authenticator's locks (10 in
+  a sign-in, 10 of a person in 15 minutes), which bound guessing.
+
+Walkthrough on qa.trina.app (a hosted test team, our own test phones only): Settings › Two-step verification › Text
+message › Add (the consent line, the password the first time), the code arrives, the row shows "•••• 1234"; sign in on
+another browser, open Admin, "Try another way" › "Text a code to •••• 1234" › Send code; enter it. Audit rows:
+`auth.mfa_sms_enrol_started`, `auth.mfa_sms_added`, `auth.mfa_verified` with `method: "sms"`, `auth.mfa_sms_changed`,
+`auth.mfa_sms_removed` (each with the country, never the number).
