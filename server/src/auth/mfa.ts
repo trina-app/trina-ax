@@ -242,7 +242,7 @@ export const recoveryLeft = (db: Database, userId: string): number =>
 export interface StepUpState {
   verified: boolean; totp: boolean; google: boolean; googleLinked: boolean; recoveryLeft: number; broken: boolean; lockedUntil: string | null
   /** the confirmed text-message number's last 4 digits and whether texts are paused (auth/sms.ts), or null */
-  sms: { last4: string; paused: boolean } | null
+  sms: { last4: string; paused: boolean; broken?: true } | null
   /** a number may be added here now (a hosted server whose hosting service sends texts) */
   smsAvailable: boolean
 }

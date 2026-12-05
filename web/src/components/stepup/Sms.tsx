@@ -40,6 +40,7 @@ function sendError(e: unknown, locale: ReturnType<typeof useLocale>, t: ReturnTy
   if (isApiError(e, 'rate_limited') && reason === 'sms_limit' && typeof e.body.params?.until === 'string') return t('sms.tooMany', { time: formatResetTime(e.body.params.until, locale) })
   if (reason === 'refused_number') return t('sms.refused')
   if (reason === 'sms_paused' || reason === 'sms_unavailable') return t('sms.paused')
+  if (reason === 'sms_broken') return t('sms.broken')
   return errorText(e, locale, t('error.network'))
 }
 
@@ -175,7 +176,7 @@ export function SmsSetup({ onCodes, onStepUpNeeded, testId = 'sms-setup' }: {
 /** The step-up with a texted code. `others`: the other ways, shown under "Didn't get it?" once it shows (and by the
  * caller under "Try another way" until then: `onDidntGetIt`). */
 export function SmsStepUp({ sms, onDone, others, onDidntGetIt }: {
-  sms: { last4: string; paused: boolean }
+  sms: { last4: string; paused: boolean; broken?: true }
   onDone: () => void | Promise<void>
   others?: ReactNode
   onDidntGetIt?: (shown: boolean) => void
@@ -190,6 +191,7 @@ export function SmsStepUp({ sms, onDone, others, onDidntGetIt }: {
   const shown = !!sent && since >= DIDNT_GET_IT_SEC
   useEffect(() => { onDidntGetIt?.(shown) }, [shown, onDidntGetIt])
 
+  if (sms.broken) return <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="sms-broken">{t('sms.broken')}</p>
   if (sms.paused) return <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="sms-paused">{t('sms.paused')}</p>
   const send = async () => {
     setBusy(true)
@@ -199,7 +201,7 @@ export function SmsStepUp({ sms, onDone, others, onDidntGetIt }: {
       setSent({ at: Date.now(), last4: r.last4, resendAfterSec: r.resendAfterSec })
     } catch (e) {
       // paused or locked meanwhile: the account says so (the screen follows it)
-      if (isApiError(e) && (e.body.params?.reason === 'sms_paused' || e.body.params?.reason === 'step_up_locked')) void readMeForStepUp()
+      if (isApiError(e) && (e.body.params?.reason === 'sms_paused' || e.body.params?.reason === 'sms_broken' || e.body.params?.reason === 'step_up_locked')) void readMeForStepUp()
       setError(sendError(e, locale, t))
     } finally {
       setBusy(false)

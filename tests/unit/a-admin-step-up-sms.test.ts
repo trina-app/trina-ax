@@ -297,6 +297,59 @@ describe('the hosting service\'s refusals', () => {
   })
 })
 
+describe('rollbacks, proxies and restores', () => {
+  test('the sweeper removes numbers and sends of people who are no longer an owner or admin, or deleted (an older build\'s demotion)', async () => {
+    await hosted('sweep-roles')
+    await enrolSms()
+    ownerSteppedUp()
+    const bob = await addMember(h, owner, { username: 'bob', role: 'admin' })
+    const carl = await addMember(h, owner, { username: 'carl', role: 'admin' })
+    for (const [u, id] of [[bob.id, 'b'], [carl.id, 'c']] as const) {
+      h.ctx.db.query("INSERT INTO mfa_sms (id, user_id, phone_enc, last4, country, consent_at, verified_at, created_at) VALUES (?, ?, 'e', '0000', 'KR', 't', 't', 't')").run(id, u)
+      h.ctx.db.query("INSERT INTO mfa_sms_codes (id, user_id, sms_id, session_id, purpose, code_hash, expires_at, used_at, result, created_at) VALUES (?, ?, ?, 's', 'step_up', NULL, 't', NULL, 'accepted', ?)").run(`code-${id}`, u, id, new Date(h.auth.now()).toISOString())
+    }
+    // as an older build would: a role changed and an account deleted without touching the SMS tables
+    h.ctx.db.query("UPDATE users SET role = 'member' WHERE id = ?").run(bob.id)
+    h.ctx.db.query('UPDATE users SET deleted_at = ? WHERE id = ?').run(new Date(h.auth.now()).toISOString(), carl.id)
+    sweepSms(h.ctx.db, h.auth.now())
+    for (const id of [bob.id, carl.id]) {
+      expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM mfa_sms WHERE user_id = ?').get(id)).toEqual({ n: 0 })
+      expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM mfa_sms_codes WHERE user_id = ?').get(id)).toEqual({ n: 0 })
+    }
+    // the owner's own number stays
+    expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM mfa_sms WHERE user_id = ?').get(uid('olga'))).toEqual({ n: 1 })
+  })
+
+  test('a 422 or 429 without a JSON error code is a failed send, never refused or limited', async () => {
+    await hosted('no-code')
+    await enrolSms()
+    const c = await signInAgain()
+    for (const status of [422, 429]) {
+      const realFetch = cp.fetch
+      setSmsGateway(h.ctx, { ...cp.gateway(), fetch: (async (url: string | URL | Request, init?: RequestInit) => String(url).endsWith(SMS_PATHS.send) ? new Response('<html>no</html>', { status }) : realFetch(url, init)) as typeof fetch })
+      await refreshSmsAvailability(h.ctx)
+      h.advance(61_000)
+      const r = await c.try('POST', '/api/me/mfa/sms/send', {})
+      expect(r.status).toBe(503)
+      expect(r.body.error.params.reason).toBe('sms_failed')
+    }
+    expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM mfa_sms WHERE verified_at IS NOT NULL").get()).toEqual({ n: 1 })
+  })
+
+  test('a number that no longer opens (a restore without the key) shows broken; sending says so instead of failing forever', async () => {
+    await hosted('broken')
+    await enrolSms()
+    h.ctx.db.query("UPDATE mfa_sms SET phone_enc = 'not-sealed-with-this-key'").run()
+    const c = await signInAgain()
+    expect((await c.call('GET', '/api/me')).session.stepUp.sms).toEqual({ last4: '5432', paused: false, broken: true })
+    const before = cp.sends.length
+    const r = await c.try('POST', '/api/me/mfa/sms/send', {})
+    expect(r.status).toBe(409)
+    expect(r.body.error.params.reason).toBe('sms_broken')
+    expect(cp.sends.length).toBe(before)
+  })
+})
+
 describe('a paused number still counts', () => {
   test('texts off, an older hosting service, or no longer hosted: the method stays, no trust-on-first-use path opens', async () => {
     await hosted('paused')

@@ -28,8 +28,8 @@ export function stepUpPending(me: Me | null | undefined): boolean {
  * text-message number, paused or not). */
 export const hasStepUpMethod = (s: StepUpState): boolean => s.methods.totp || s.methods.google || !!s.sms
 
-/** The person's text-message number can be texted now (not paused). */
-export const smsUsable = (s: StepUpState): boolean => !!s.sms && !s.sms.paused
+/** The person's text-message number can be texted now (not paused, and it still opens on this server). */
+export const smsUsable = (s: StepUpState): boolean => !!s.sms && !s.sms.paused && !s.sms.broken
 
 /** The methods this person can confirm with now, in the order they are offered: the stronger ones first (NIST: text
  * messages are a restricted authenticator). Google needs a linked Google login; the authenticator the app set up; text
