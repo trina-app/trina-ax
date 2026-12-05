@@ -100,6 +100,9 @@ contextBridge.exposeInMainWorld('mycelUi', {
     /** `shown`: the exact line the bar showed (main takes the answer only for that line); `always`: the rules the bar
      * showed under Always allow, exactly */
     answer: (id: string, yes: boolean, shown: string, always?: string[]) => ipcRenderer.send('ui:term-answer', String(id), yes === true, String(shown), ...(Array.isArray(always) ? [always.map(String)] : [])),
+    /** the sync-both question's "Use the team's files" */
+    answerAlt: (id: string, shown: string) => ipcRenderer.send('ui:term-answer-alt', String(id), String(shown)),
     removeRule: (id: string) => ipcRenderer.send('ui:term-remove-rule', String(id)),
+    syncMedia: () => ipcRenderer.send('ui:term-sync-media'),
   },
 })

@@ -7,7 +7,7 @@
 // connections. Never Slack, a scheduled run or a turn the server's recovery started, a guest, a confidential, template
 // or restricted run, nor a sub-agent.
 import { TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED, TERMINAL_TOOLS, terminalToolJsonSchema } from '@mycel/shared'
-import type { BrowserResult, TerminalOutcome, TerminalToolName } from '@mycel/shared/api'
+import type { AppBrowserResult as BrowserResult, TerminalOutcome, TerminalToolName } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { isGuestUser } from '../credentials/guest-ai'
 import { confidentialChat } from '../safe-ops/confidential'
@@ -165,8 +165,14 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       // their last result: one row each in the team's audit log
       for (const x of r.terminal?.added ?? []) auditRule(exec, 'rule_added', x)
       for (const x of r.terminal?.removed ?? []) auditRule(exec, 'rule_removed', x)
-      // the step everyone in a shared chat sees says it ran (its output never goes on the step: no detail)
-      if (exec.shared) exec.patchToolStep(name, () => ({ label: stepLabel(args, spec.locale, true) }))
+      // the step everyone in a shared chat sees says it ran (its output never goes on the step: no detail); the folder
+      // sync before a run adds its counts ("Got 3 changes from the team · sent 5"), and files someone else changed too
+      // ("Dion and a teammate both changed index.html. Trina combines them.": the files' last names only)
+      const sync = r.terminal?.sync
+      const combineFiles = (sync?.combine ?? []).map((p) => exec.redact(p.split('/').pop() ?? p).slice(0, 80)).slice(0, 3)
+      const combine = combineFiles.length ? tr('terminalSyncCombine', spec.locale, { name: labelName(exec.rt.store, spec.userId), files: combineFiles.join(', ') + ((sync?.combine?.length ?? 0) > 3 ? ', …' : '') }) : null
+      const synced = sync ? (combine ?? (sync.offline ? tr('terminalNotSynced', spec.locale) : tr('terminalSynced', spec.locale, { got: String(sync.got), sent: String(sync.sent) }))) : null
+      if (exec.shared || synced) exec.patchToolStep(name, () => ({ label: `${exec.shared ? stepLabel(args, spec.locale, true) : stepLabel(args, spec.locale, false)}${synced ? ` · ${synced}` : ''}` }))
       const content = out ? [{ type: 'text' as const, text: out.text }] : r.content.filter((c) => c.type === 'text').map((c) => ({ type: 'text' as const, text: (c as { text: string }).text }))
       const ok = out ? r.ok || out.saved.length > 0 : r.ok
       if (!r.ok) content.push({ type: 'text', text: `Error: ${r.error ?? 'terminal tool failed'}` })
