@@ -85,15 +85,48 @@ describe('the list', () => {
       const who = texts(m, 'folder-history-who')
       expect(who[0]).toStartWith('Dion restored the folder to ')
       expect(who[1]).toBe(en('folderHistory.merge', { names: 'Dion and Raka' }))
-      expect(who[1]).toBe("Dion and Raka's changes combined")
-      expect(who[2]).toBe(en('folderHistory.team'))
-      expect(who[3]).toBe('Former member')
-      expect(texts(m, 'folder-history-point')[0]).toContain('5 files')
+      expect(who[1]).toBe('Dion and Raka combined two versions')
+      expect(who[2]).toBe('1 file changed in the team\'s files')
+      expect(who[3]).toBe('Former member changed 5 files on their computer')
+      // every row is a sentence: the count is in it, never on a line of its own
+      for (const row of texts(m, 'folder-history-point')) expect(row).not.toMatch(/\b0 files\b|^\S+ · /)
       // the newest point is the folder now: no restore on it
       expect(texts(m, 'folder-history-restore')).toHaveLength(3)
       await m.click(document.body.querySelectorAll('[data-testid="folder-history-open"]')[1] as never)
       const files = await m.until(() => m.find('folder-history-files')?.textContent?.includes('src/scene2.js') && m.find('folder-history-files'), 'the file names')
       expect(files!.textContent).toContain(`${en('folderHistory.change.added')} · src/scene2.js`)
+    } finally { await m.unmount() }
+  })
+
+  test('a sentence for every point: a first send, a send and a team change with or without a count; never "0 files"', async () => {
+    routes = {
+      [`GET /api/sync/${SYNC}/history`]: () => json(list({
+        points: [
+          point(7, { kind: 'merge', people: [{ id: 'raka', name: 'Raka' }], files: 0 }),
+          point(6, { files: 0 }),
+          point(5, { kind: 'team', people: [{ id: 'raka', name: 'Raka' }], files: 2 }),
+          point(4, { kind: 'team', people: [], files: 0 }),
+          point(3, { files: 1 }),
+          point(2, { first: true, files: 0 }),
+          point(1, { first: true, files: 3 }),
+        ],
+      })),
+    }
+    const m = await open()
+    try {
+      await m.until(() => m.find('folder-history-list'), 'the list')
+      expect(texts(m, 'folder-history-who')).toEqual([
+        'Raka combined two versions',
+        'Dion sent changes from their computer',
+        "Raka changed 2 files in the team's files",
+        "The team's files changed",
+        'Dion changed 1 file on their computer',
+        'Dion sent the folder for the first time',
+        'Dion sent the folder for the first time (3 files)',
+      ])
+      // a send whose changes only wait to be combined says so on its second line (a first send never waits)
+      expect(texts(m, 'folder-history-waiting')).toEqual([en('folderHistory.waiting'), en('folderHistory.waiting')])
+      for (const row of texts(m, 'folder-history-point')) expect(row).not.toMatch(/\b0 files\b/)
     } finally { await m.unmount() }
   })
 

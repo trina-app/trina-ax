@@ -21,6 +21,8 @@ import { purgeRoot } from '../../server/src/sync/rewrite'
 import { loadPrincipal, RuleSet } from '../../server/src/policy/access'
 import { folderAccessProblems } from '../../server/src/policy/invariants'
 import { readSendZip } from '../../server/src/sync/zip'
+import { tr } from '../../server/src/chat/i18n'
+import { personLocale } from '../../server/src/files/media-text'
 
 let h: Harness
 let owner: Client, alice: Client, bob: Client, carl: Client
@@ -53,6 +55,8 @@ async function share(c: Client, chatId: string, subjects: Sub[]) {
   return r
 }
 const user = (id: string): Sub => ({ subjectType: 'user', subjectId: id })
+/** the plain sentence the server gives a person for a sync refusal, in their language */
+const said = (userId: string, key: 'syncNoLongerInChat' | 'syncNotInChat') => tr(key, personLocale(h.ctx.db, userId))
 const access = (userId: string, rel: string) => RuleSet.fromDb(h.ctx.db).access(loadPrincipal(h.ctx.db, userId)!, rel.split('/'))
 const folderOf = (chatId: string) => (h.ctx.db.query('SELECT f.path FROM sync_chat_roots s JOIN folders f ON f.id = s.folder_id WHERE s.chat_id = ?').get(chatId) as { path: string } | null)?.path ?? null
 const commits = async (syncId: string) => (await syncOf(h.ctx).repo(syncId).run(['rev-list', '--count', 'refs/heads/main'])).stdout.toString().trim()
@@ -101,8 +105,13 @@ describe('a solo chat', () => {
     expect((await link(carl, chatId)).body.syncId).toBe(syncId)
     // a subfolder is not offered for a chat's folder
     expect((await link(carl, chatId, 'sub')).body.error.params.reason).toBe('bad_subfolder')
-    // someone else cannot see the chat: the same 404 as any chat they cannot see
-    expect((await link(alice, chatId)).status).toBe(404)
+    // someone else cannot see the chat: a 404, with a reason of its own (never the bare 404 of an older server, which the
+    // app reads as "no folder sync here") and a plain sentence for the desktop pane
+    const never = await link(alice, chatId)
+    expect(never.status).toBe(404)
+    expect(never.body.error.params.reason).toBe('not_in_chat')
+    expect(never.body.error.message).toBe(said(ids.alice, 'syncNotInChat'))
+    expect((await changes(alice, syncId, chatId)).body.error.params.reason).toBe('not_in_chat')
     expect(access(ids.alice, r.body.folder)).toBe('none')
     expect(access(ids.carl, r.body.folder)).toBe('write')
     // nothing manages a folder in someone's own files
@@ -117,6 +126,10 @@ describe('a solo chat', () => {
     expect(c.list.head).toBe(s.body.head)
     // a chat with a folder asks the desktop app for a sync at turn start (folder-sync-turn.ts)
     expect(chatRootOf(h.ctx.db, chatId)?.id).toBe(syncId)
+    // an empty folder's first point is the computer's send: Version history says "sent the folder for the first time"
+    const hist = await carl.call('GET', `/api/sync/${syncId}/history`)
+    expect(hist.points).toHaveLength(1)
+    expect(hist.points[0]).toMatchObject({ kind: 'computer', files: 1, first: true })
   })
 
   test('shared by name: the folder moves to shared/<title>, keeps its history and sync id, and the chat\'s people can open it', async () => {
@@ -172,8 +185,16 @@ describe('a solo chat', () => {
     await share(carl, chatId, [user(ids.bob)])
     // alice is out: the folder, her link and her sync calls
     expect(access(ids.alice, folderOf(chatId)!)).toBe('none')
-    expect((await link(alice, chatId)).status).toBe(404)
-    expect((await changes(alice, syncId, chatId)).status).toBe(404)
+    // taken out of the chat: the chat's own reason and the folder's sentence (the desktop pane shows it), on the link
+    // and on every sync call
+    const out = await link(alice, chatId)
+    expect(out.status).toBe(404)
+    expect(out.body.error.params.reason).toBe('no_longer_shared')
+    expect(out.body.error.message).toBe(said(ids.alice, 'syncNoLongerInChat'))
+    const c = await changes(alice, syncId, chatId)
+    expect(c.status).toBe(404)
+    expect(c.body.error.params.reason).toBe('no_longer_shared')
+    expect(c.body.error.message).toBe(said(ids.alice, 'syncNoLongerInChat'))
     // nothing moved again
     expect(folderOf(chatId)).toBe('shared/Promo draft 1')
   })
@@ -183,6 +204,10 @@ describe('a solo chat', () => {
     expect(access(ids.bob, folderOf(chatId)!)).toBe('none')
     // made private again (nobody listed): only its creator, and the folder stays where it is
     expect(folderOf(chatId)).toBe('shared/Promo draft 1')
+    // the one who left syncs again: the same plain reason as someone taken out
+    const c = await changes(bob, syncId, chatId)
+    expect(c.body.error.params.reason).toBe('no_longer_shared')
+    expect(c.body.error.message).toBe(said(ids.bob, 'syncNoLongerInChat'))
     expect(access(ids.carl, folderOf(chatId)!)).toBe('write')
     expect(access(ids.alice, folderOf(chatId)!)).toBe('none')
   })

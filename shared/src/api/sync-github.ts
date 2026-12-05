@@ -47,10 +47,15 @@ export const SyncMode = z.object({
   /** the person may change the project folder (an editor) and it does not use GitHub yet: their pane offers the quiet
    * "use a GitHub repository instead" line; mode none for a reader means their computer waits for an editor */
   canChoose: z.boolean(),
-  /** github: the repository is no longer one its linker's own GitHub connection reaches (renamed, moved, deleted, access
-   * taken away, or the linker's connection is gone): "ask an admin to reset it". Absent: reachable, or it could not be
-   * told now (GitHub did not answer, a list cut short) */
+  /** github: the repository is no longer one its linker's own GitHub connection lists (renamed, moved, deleted, access
+   * taken away): an admin switches the folder back to normal sync. Absent: reachable, or it could not be told now
+   * (GitHub did not answer, a list cut short), or only the linker's sign-in lapsed (`signedOut`) */
   gone: z.literal(true).optional(),
+  /** github: the linker's own GitHub connection is gone or needs a new sign-in, so the repository cannot be checked (it
+   * may be fine): the linker connects GitHub again. Older servers said `gone` for this */
+  signedOut: z.literal(true).optional(),
+  /** github: the person is the owner or an admin, so their pane offers "Switch back to normal sync" (resetSyncGitHub) */
+  canReset: z.literal(true).optional(),
 })
 export type SyncMode = z.infer<typeof SyncMode>
 

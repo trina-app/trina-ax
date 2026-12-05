@@ -608,6 +608,11 @@ function registerIpc() {
     if (!fromTerm(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.useGitHub(team, me, win!.syncHttp()).catch(() => {}) })
   })
+  // GitHub mode: an admin's "Switch back to normal sync" on the GitHub line (confirmed on the bar; the server checks the role)
+  ipcMain.on('ui:term-reset-github', (e) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.resetGitHub(team, me, win!.syncHttp()).catch(() => {}) })
+  })
   // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
   ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
     if (!fromTerm(e) || typeof id !== 'string') return

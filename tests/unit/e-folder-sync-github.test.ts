@@ -76,11 +76,12 @@ describe('lines in a GitHub-mode folder', () => {
     for (const l of ['git add .', 'git commit -m x && npm test', 'git pull && git commit -m x', 'X=1 git commit -m x', 'nohup git commit -m x', 'sh -c "git commit"', 'git commit -m x; git checkout main', 'git -C ../other commit -m x', 'git -c core.hooksPath=x commit -m x', 'hub commit -m x']) expect(commitOnly(l)).toBe(false)
   })
 
-  test('the words: in every language, git hooks named plainly (no tool names), no mode question', () => {
+  test('the words: in every language, plain words (GitHub by name, never git, commit or hook: QA 2026-12-06), no mode question', () => {
     for (const [lang, table] of Object.entries(STRINGS)) {
       const t = table as Record<string, string>
-      expect(t['github.pulled'], lang).toContain('git')
+      expect(t['github.pulled'], lang).toContain('GitHub')
       expect(t['github.pulled'], lang).not.toContain('husky')
+      for (const k of ['github.replaceNote', 'github.usesOther', 'github.pulled', 'github.whyLine', 'github.whyPulled']) expect(`${lang} ${k} ${t[k]}`).not.toMatch(/\b(git|commits?|hooks?)\b|커밋|훅|コミット|フック|提交|钩子/i)
       for (const k of ['github.switchLink', 'github.replaceNote', 'github.readerWaits', 'github.askLinker', 'github.askEditor', 'github.pickAsk', 'github.uses', 'github.usesOther', 'github.cloneHint', 'github.whyLine', 'github.whyPulled']) expect(t[k], `${lang} ${k}`).toBeTruthy()
       expect(t['github.askLinker'], lang).toContain('{name}')
       // the mode question is gone: Trina's sync is the default
