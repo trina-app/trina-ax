@@ -17,7 +17,7 @@ import { personalConnectionsAllowed, sharedSubscriptionsAllowed } from '../crede
 import {
   checkCredential, createCredential, deleteCredential, listCredentials, myCredentials, replaceSecret, setCredentialSettings, unsealOrFail, updateCredential,
 } from '../credentials/service'
-import { admins, connectionsChanged, credentialsOf } from '../credentials/store'
+import { admins, connectionsChanged, credentialsOf, teamConnectionExists } from '../credentials/store'
 import { ct } from '../credentials/i18n'
 import { aiAccessFor, aiBackAt } from '../credentials/access'
 import { notificationsOf } from '../notifications/service'
@@ -51,7 +51,9 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   // priority, never moving a member's own nor reconnecting one; a check only of a connection made since the Welcome
   // started; a sign-in stopped only if it is the caller's own (review of fix/admin-step-up-qa S3)
   const refuse = (): never => fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
-  const teamHasConnection = () => !!ctx.db.query('SELECT 1 FROM engine_credentials WHERE owner_user_id IS NULL LIMIT 1').get()
+  const teamHasConnection = () => teamConnectionExists(ctx.db)
+  // and again inside the write that makes the row (two adds at once, a sign-in finishing later): never a second one
+  const firstInWrite = (auth: Parameters<typeof canManage>[0]) => () => { if (!canManage(auth) && teamHasConnection()) refuse() }
   const firstOnly = (auth: Parameters<typeof canManage>[0], b: { assignments: readonly unknown[]; priority: number; moveFrom?: string; reconnectId?: string }) => {
     if (canManage(auth)) return
     if (teamHasConnection() || b.assignments.length || b.priority !== 100 || b.moveFrom || b.reconnectId) refuse()
@@ -59,7 +61,7 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.createCredential, async ({ c, body, auth }) => {
     firstOnly(auth, body)
     const secret = await unsealOrFail(cc(), body.sealed, 'credential.create', loc(c))
-    const r = await createCredential(cc(), { kind: body.kind, label: body.label, secret, assignments: body.assignments, priority: body.priority, ownerUserId: null, actor: auth.user.id, acknowledgedPlanNotice: body.acknowledgedPlanNotice, moveFrom: body.moveFrom, ensure: stillTeamAdmin(auth.user.id) }, loc(c))
+    const r = await createCredential(cc(), { kind: body.kind, label: body.label, secret, assignments: body.assignments, priority: body.priority, ownerUserId: null, actor: auth.user.id, acknowledgedPlanNotice: body.acknowledgedPlanNotice, moveFrom: body.moveFrom, ensure: () => { stillTeamAdmin(auth.user.id)(); firstInWrite(auth)() } }, loc(c))
     changed()
     return r
   })
@@ -100,7 +102,7 @@ export function registerCredentialRoutes(kit: RouteKit, ctx: AppContext) {
     const code = await unsealOrFail(cc(), sealed, 'credential.login-code', locale)
     return logins().submitCode(id, userId, code, locale, personal)
   }
-  kit.handle(API.startCredentialLogin, ({ c, body, auth }) => firstOnly(auth, body) ?? logins().start({ userId: auth.user.id, locale: loc(c), personal: false, showBusy: true, kind: body.kind, label: body.label, assignments: body.assignments, priority: body.priority, reconnectId: body.reconnectId }))
+  kit.handle(API.startCredentialLogin, ({ c, body, auth }) => firstOnly(auth, body) ?? logins().start({ userId: auth.user.id, locale: loc(c), personal: false, showBusy: true, kind: body.kind, label: body.label, assignments: body.assignments, priority: body.priority, reconnectId: body.reconnectId, firstTeamOnly: !canManage(auth) }))
   kit.handle(API.getCredentialLogin, ({ params, auth }) => logins().get(params.id, auth.user.id, false))
   // the owner or an admin may stop anyone's sign-in only from a confirmed sign-in; in the Welcome window only their own
   kit.handle(API.cancelCredentialLogin, ({ c, params, auth }) => logins().cancel(params.id, auth.user.id, loc(c), false, canManage(auth)))
