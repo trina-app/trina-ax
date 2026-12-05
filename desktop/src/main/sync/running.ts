@@ -24,11 +24,23 @@ export function parsePs(out: string): ProcRow[] {
   return rows
 }
 
-/** The shells (by process id) that have a child process that is not a prompt helper. */
+/** The shells (by process id) that have a process under them, at any depth, that is not a prompt helper (a helper's own
+ * children count: the whole tree is walked, review of #1028 C2). */
 export function busyShells(rows: readonly ProcRow[], shells: readonly number[]): Set<number> {
-  const want = new Set(shells)
+  const kids = new Map<number, ProcRow[]>()
+  for (const r of rows) if (r.pid !== r.ppid) { const k = kids.get(r.ppid); if (k) k.push(r); else kids.set(r.ppid, [r]) }
   const out = new Set<number>()
-  for (const r of rows) if (want.has(r.ppid) && !PROMPT_HELPERS.test(r.name)) out.add(r.ppid)
+  for (const shell of shells) {
+    const seen = new Set<number>([shell])
+    const queue = [...(kids.get(shell) ?? [])]
+    while (queue.length) {
+      const r = queue.shift()!
+      if (seen.has(r.pid)) continue
+      seen.add(r.pid)
+      if (!PROMPT_HELPERS.test(r.name)) { out.add(shell); break }
+      queue.push(...(kids.get(r.pid) ?? []))
+    }
+  }
   return out
 }
 

@@ -5,25 +5,20 @@
 //   differs from its entry is a local edit not sent yet: a receive never writes over it (it writes a copy beside it).
 // - `sent`: the last sha256 this computer sent for each path. A received file with exactly that hash is this computer's
 //   own echo; any other received byte change sets the received-code flag (C1).
-// - `flag`: the received-code flag (plan "Received code and Always allow"). Written before the received files.
-// - `held`: received code kept in the app's folder while a process runs in the synced folder (C2).
+// - The received-code flag is not here: it is kept per folder by real path for every chat and project (flags.ts).
+// - `held`: received code kept in the app's folder while a process runs in or around the synced folder (C2);
+//   `heldDeletes`: received deletes kept the same way.
 // - `receiving`: the receive journal: the files a receive is writing now. After a crash, a file listed here whose hash
 //   is the journal's goes into the manifest as received, not sent back as a local edit.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { FlagStore } from './flags'
 
 export interface FileMark {
   size: number; mtimeMs: number; ctimeMs: number; ino: number; sha256: string
   /** the executable bit the team has (received): a Windows computer sends it back as it came */
   x?: boolean
-}
-
-export interface SyncFlag {
-  /** when it was set */
-  at: string
-  /** the files (at most 20 names kept) */
-  files: string[]
 }
 
 export interface HeldFile { path: string; sha256: string; exec: boolean }
@@ -44,8 +39,9 @@ export interface SyncState {
   linked: boolean
   files: Record<string, FileMark>
   sent: Record<string, string>
-  flag: SyncFlag | null
   held: HeldFile[]
+  /** received deletes kept while a process runs in or around the folder: done when nothing runs */
+  heldDeletes: string[]
   receiving: { path: string; sha256: string }[]
   /** subfolders with their own access, left out */
   leftOut: string[]
@@ -57,11 +53,15 @@ export interface SyncState {
   lastSync: number | null
 }
 
-export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, flag: null, held: [], receiving: [], leftOut: [], media: [], localOnly: [], lastSync: null })
+export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, held: [], heldDeletes: [], receiving: [], leftOut: [], media: [], localOnly: [], lastSync: null })
 
 /** The store of one person's synced folders in one team (`dir`: <user data>/folder-sync). */
 export class SyncStore {
-  constructor(readonly dir: string) {}
+  /** the received-code flags of every synced folder (by real path) */
+  readonly flags: FlagStore
+  constructor(readonly dir: string) {
+    this.flags = new FlagStore(path.join(dir, 'flags.json'))
+  }
 
   /** the file of one synced folder: by team, person, project and folder (a hash: no names on disk) */
   private file(key: string): string {

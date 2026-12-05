@@ -10,11 +10,12 @@
 //
 // Safety (review 2 of the plan):
 // - C1, received code: any received byte change to a non-media file that this computer did not send itself sets the
-//   folder's flag, whoever wrote it. Media by magic bytes (shared/src/manifest/media.ts). The flag is written to disk
-//   before the received files. It clears only after a run the person answered by a click, never while held files exist;
-//   it is set again when held files are written. A restore on the team sets it too.
-// - C2, hold: while a process runs in a terminal tab of the folder, received code is kept in the app's folder, not
-//   written; media are written at once.
+//   folder's flag, whoever wrote it. Media by magic bytes (shared/src/manifest/media.ts); a file with the exec bit is
+//   code, never media. The flag is kept per folder by real path for every chat (flags.ts), on disk before the received
+//   files. main/terminal.ts clears it only after a click on a run a rule would have let through, started in the folder;
+//   never while held files exist; it is set again when held files are written. A restore on the team sets it too.
+// - C2, hold: while a process runs in a terminal tab in or around the folder (or a run waits to be typed there),
+//   received code and received deletes are kept in the app's folder, not written; media are written at once.
 // - H3, safe writes (sync/write.ts) and the safe read (sync/read.ts).
 // - A local edit not sent yet is never written over: the received file goes beside it as a copy. A received delete of
 //   a locally changed file keeps the local file as a copy. Deletes go to the trash, never a hard delete.
@@ -48,7 +49,9 @@ export type SyncAsk =
   | { kind: 'sync-first'; count: number; bytes: number; folder: string }
   | { kind: 'sync-both'; folder: string; name: string }
   | { kind: 'sync-deletes'; count: number; folder: string }
-export type SyncAnswer = 'yes' | 'no' | 'none'
+/** yes: Send / Combine / Delete; team: "Use the team's files" (sync-both only); no: Not now / Keep them on the team;
+ * none: no answer in time, stopped */
+export type SyncAnswer = 'yes' | 'team' | 'no' | 'none'
 
 /** Why the folder is not kept in step (the pane's line). */
 export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
@@ -147,30 +150,34 @@ export class FolderSync {
   get teamFolder(): string { return this.state.folder }
   get canSend(): boolean { return this.state.canSend }
   get lastSync(): number | null { return this.state.lastSync }
-  get heldCount(): number { return this.state.held.length }
+  get heldCount(): number { return this.state.held.length + this.state.heldDeletes.length }
   get media(): SyncState['media'] { return this.state.media }
   get leftOut(): string[] { return this.state.leftOut }
 
-  /** The received-code flag (null: none). */
+  /** The received-code flag of this folder (null: none; flags.ts, by real path). */
   flag(): { files: string[] } | null {
-    return this.state.flag ? { files: [...this.state.flag.files] } : null
+    const f = this.o.store.flags.get(this.o.root)
+    return f ? { files: f.files } : null
   }
 
-  /** The person answered a run by a click: the flag clears, unless received code is still held (it would run later
-   * with no question). */
+  /** Clear this folder's flag (main/terminal.ts decides when: a click on a run a rule would have allowed, in this
+   * folder). Never while received code or deletes are held: they would be written later with no question. */
   answered() {
-    if (!this.state.flag || this.state.held.length) return
-    this.state.flag = null
-    this.save()
+    this.o.store.flags.clear(this.o.root)
   }
+
+  /** received code or deletes kept for later */
+  private get holding(): boolean { return this.state.held.length > 0 || this.state.heldDeletes.length > 0 }
 
   private save() {
     this.o.store.write(this.o.key, this.state)
+    // the flag store knows whether this state holds files for the folder (the flag never clears meanwhile)
+    this.o.store.flags.setHeld(this.o.root, this.o.key, this.holding)
   }
 
+  /** on disk when this returns (before any received file is written) */
   private setFlag(files: string[]) {
-    const had = this.state.flag?.files ?? []
-    this.state.flag = { at: (this.o.now?.() ?? new Date()).toISOString(), files: [...new Set([...had, ...files])].slice(0, 20) }
+    this.o.store.flags.set(this.o.root, files, this.o.now?.() ?? new Date())
   }
 
   /** One sync at a time per folder. */
@@ -224,7 +231,7 @@ export class FolderSync {
 
   private finish(r: SyncReport): SyncReport {
     this.waiting.clear()
-    r.held = this.state.held.length
+    r.held = this.heldCount
     r.localOnly = this.state.localOnly.length
     this.save()
     return r
@@ -297,10 +304,12 @@ export class FolderSync {
         this.save()
         return
       }
+      // never while something runs in or around the folder: either choice changes its files under that program
+      if (await this.o.running()) throw new Off('not_linked')
       const name = path.basename(this.o.root)
       const a = await ask({ kind: 'sync-both', folder: this.state.folder, name })
-      if (a === 'none') throw new Off('not_now')
-      if (a === 'no') {
+      if (a !== 'yes' && a !== 'team') throw new Off('not_now')
+      if (a === 'team') {
         // "Use the team's files": this computer's files move to "<name> (before linking)" next to the folder
         this.moveAside(name)
       } else {
@@ -406,7 +415,8 @@ export class FolderSync {
     const pictures = new Map<string, number>()
     for (const p of Object.keys(this.state.files).concat(ok.map((f) => f.path))) if (PICTURE_EXT.test(p)) pictures.set(dirOf(p), (pictures.get(dirOf(p)) ?? 0) + 1)
     const upload = (f: { path: string; st: LocalFile; head: Buffer }) => {
-      const kind = mediaKind(f.path, f.head)
+      // a file with the exec bit is code, never media (it goes in the zip with its bit)
+      const kind = this.execOf(f.path) ? null : mediaKind(f.path, f.head)
       return f.st.size > SYNC_ENTRY_MAX || (!!kind && f.st.size > SYNC_MEDIA_REPO_MAX) || (kind === 'picture' && (pictures.get(dirOf(f.path)) ?? 0) > FRAMES_MAX)
     }
     const big = ok.filter(upload)
@@ -602,11 +612,14 @@ export class FolderSync {
     // C1: which received bytes are code this computer did not send itself
     const code: string[] = []
     const plan: { path: string; data: Buffer; exec: boolean; copyOf?: string; code: boolean }[] = []
+    // a held delete of a path the team has again: not done
+    if (this.state.heldDeletes.length) { const back = new Set(list.files.map((f) => f.path)); this.state.heldDeletes = this.state.heldDeletes.filter((p) => !back.has(p)) }
     for (const f of list.files) {
       if (this.waiting.has(f.path)) continue
       const data = bytes.get(f.path)
       if (!data || clash.has(f.path) || !this.writable(f.path, localKeys)) { r.problems.push(f.path); continue }
-      const isCode = mediaKind(f.path, data.subarray(0, 64)) === null
+      // a file with the exec bit is code, never media; media are never written with the bit
+      const isCode = f.exec || mediaKind(f.path, data.subarray(0, 64)) === null
       const echo = this.state.sent[f.path] === f.sha256
       if (echo) delete this.state.sent[f.path]
       const now = localSha(f.path)
@@ -620,11 +633,11 @@ export class FolderSync {
       if (now !== null && edited(f.path)) {
         // a local edit not sent yet: the received file goes beside it
         const copy = this.copyName(f.path, this.o.words.teamCopy, taken)
-        plan.push({ path: copy, data, exec: f.exec, copyOf: f.path, code: isCode })
+        plan.push({ path: copy, data, exec: isCode && f.exec, copyOf: f.path, code: isCode })
         if (isCode) code.push(copy)
         continue
       }
-      plan.push({ path: f.path, data, exec: f.exec, code: isCode })
+      plan.push({ path: f.path, data, exec: isCode && f.exec, code: isCode })
       if (isCode && !echo) code.push(f.path)
     }
     // a list counted from the start (`since` null: the first receive, or the team's history started again and this
@@ -649,10 +662,12 @@ export class FolderSync {
     for (const p of deletes) if (scan.files.has(p) && !edited(p)) code.push(p)
     // a restore on the team brings back other people's bytes, also to the person who pressed it (PR 3: `restores`)
     if (Array.isArray(list.restores) && list.restores.length) code.push('*', ...list.files.map((f) => f.path))
-    // C2: received code waits while a process runs in the folder
-    const hold = plan.some((x) => x.code) && (await this.o.running())
-    // the flag and the receive journal are on disk before any file is written
+    // the flag is on disk before the hold check and before any file is written: a run that checks the flags after this
+    // sees it, and a run that checked them before is registered by then, so the check below holds the code (M4)
     if (code.length) this.setFlag(code)
+    // C2: received code and deletes wait while a process runs in or around the folder (or a run waits to be typed there)
+    const hold = (plan.some((x) => x.code) || deletes.some((p) => scan.files.has(p))) && (await this.o.running())
+    // the receive journal is on disk before any file is written
     this.state.receiving = plan.filter((x) => !(hold && x.code)).map((x) => ({ path: x.path, sha256: sha256(x.data) }))
     this.save()
     for (const x of plan) {
@@ -665,6 +680,11 @@ export class FolderSync {
     }
     for (const p of deletes) {
       if (!scan.files.has(p)) { delete this.state.files[p]; continue }
+      if (hold) {
+        // done when nothing runs (releaseHeld): the manifest keeps the file meanwhile, so it is not sent as changed
+        if (!this.state.heldDeletes.includes(p)) this.state.heldDeletes.push(p)
+        continue
+      }
       try {
         if (edited(p)) {
           // deleted on the team (or a restore removed it), changed here: the local version stays as a copy, so it is
@@ -716,11 +736,12 @@ export class FolderSync {
     }
   }
 
-  /** Held code is written when nothing runs in the folder; the flag is set again then (C1). */
+  /** Held code and deletes are done when nothing runs in or around the folder; the flag is set again then (C1). */
   private async releaseHeld(r: SyncReport) {
-    if (!this.state.held.length || (await this.o.running())) return
+    if (!this.holding || (await this.o.running())) return
     const held = this.state.held
-    this.setFlag(held.map((h) => h.path))
+    const dels = this.state.heldDeletes
+    this.setFlag([...held.map((h) => h.path), ...dels])
     this.state.receiving = held.map((h) => ({ path: h.path, sha256: h.sha256 }))
     this.save()
     const scan = scanFolder(this.o.root)
@@ -736,6 +757,29 @@ export class FolderSync {
       const target = editedHere ? this.copyName(h.path, this.o.words.teamCopy, (p) => scan.files.has(p) || fs.existsSync(path.join(this.o.root, ...p.split('/')))) : h.path
       this.write(target, data, h.exec, editedHere, r)
     }
+    for (const p of dels) {
+      const st = scan.files.get(p)
+      const m = this.state.files[p]
+      if (!st) { delete this.state.files[p]; continue }
+      let local: string | null = null
+      try { local = m && sameStat(m as never, st) ? m.sha256 : hashOneLink(path.join(this.o.root, ...p.split('/')), st).sha256 } catch { local = 'unreadable' }
+      try {
+        if (!m || local !== m.sha256) {
+          // changed here meanwhile: the local version stays as a copy (as at a receive)
+          safeRename(this.o.root, p, this.copyName(p, this.o.words.yourCopy, (x) => scan.files.has(x) || fs.existsSync(path.join(this.o.root, ...x.split('/')))))
+        } else {
+          await safeTrash(this.o.root, p, this.o.trash, this.o.store.fallbackTrash)
+          r.trashed++
+          r.received++
+        }
+        delete this.state.files[p]
+        delete this.state.sent[p]
+      } catch (e) {
+        if (!(e instanceof UnsafePath) && !(e as NodeJS.ErrnoException).code) throw e
+        r.problems.push(p)
+      }
+    }
+    this.state.heldDeletes = []
     this.state.held = []
     this.state.receiving = []
     this.o.store.dropHeld(this.o.key)
@@ -756,7 +800,10 @@ export class FolderSync {
           const h = hashOneLink(file)
           if (h.sha256 !== m.sha256) continue
           const isCode = mediaKind(m.path, h.head) === null
-          if (isCode) { this.setFlag([m.path]); this.save() }
+          // code among them: the flag first, then it waits (stays listed) while a process runs in or around the folder or
+          // a run waits to be typed there
+          if (isCode) this.setFlag([m.path])
+          if (isCode && (await this.o.running())) continue
           const scan = scanFolder(this.o.root)
           const st = scan.files.get(m.path)
           const mk = this.state.files[m.path]

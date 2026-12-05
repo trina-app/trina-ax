@@ -15,7 +15,7 @@ import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH,
 import type { AppBrowserResult as BrowserResult } from '@mycel/shared/api/browser-app'
 import { asTerminalData, checkCommand } from '../common/terminal-guard'
 import { TermScreen } from './term-screen'
-import { decide, folderName, gitSeal, gitSealedBase, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
+import { cdTargets, decide, folderName, gitSeal, gitSealedBase, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
 import { FolderSync, type SyncAnswer, type SyncAsk, type SyncHttp, type SyncReport } from './sync/engine'
 import { readOneLink } from './sync/read'
 import { runningShells } from './sync/running'
@@ -370,13 +370,34 @@ export class TerminalHost {
     return s
   }
 
-  /** Does any terminal tab that started in this folder (or under it) run a process now? Fail closed. */
+  /** AI runs between their received-code check and their line being typed (review of #1028 M4): their start folder
+   * and `cd` targets (all: a target that cannot be told). A receive into a folder inside or above one of them holds
+   * its code and deletes until the line is typed (then the tab itself runs there). */
+  private pendingRuns = new Set<{ dirs: string[]; all: boolean }>()
+
+  private pendingIn(root: string): boolean {
+    for (const p of this.pendingRuns) if (p.all || p.dirs.some((d) => foldersMeet(d, root))) return true
+    return false
+  }
+
+  /** Does any terminal tab that started in this folder, under it or in a folder that holds it run a process now, or does
+   * an AI run wait to be typed there? Fail closed. */
   private async runningIn(root: string): Promise<boolean> {
-    const tabs = [...this.tabs.values()].filter((t) => t.exited === null && t.proc && insideFolder(realFolder(t.cwd), root))
-    if (!tabs.length) return false
-    if (tabs.some((t) => !t.pid)) return true
-    const busy = await runningShells(tabs.map((t) => t.pid!))
-    return busy.size > 0
+    if (this.pendingIn(root)) return true
+    const tabs = [...this.tabs.values()].filter((t) => t.exited === null && t.proc && foldersMeet(realFolder(t.cwd), root))
+    let busy = false
+    if (tabs.some((t) => !t.pid)) busy = true
+    else if (tabs.length) busy = (await runningShells(tabs.map((t) => t.pid!))).size > 0
+    // looked at again after the process table: a run registered meanwhile counts too
+    return busy || this.pendingIn(root)
+  }
+
+  /** The received-code flags (by real path) a run reaches: a synced folder inside or above its start folder or one of
+   * its `cd` targets, from any chat (review of #1028 H3). Null: none. */
+  private flagsFor(dirs: readonly string[], all: boolean): { roots: string[]; files: string[] } | null {
+    const hits = this.syncStore.flags.all().filter(([root]) => all || dirs.some((d) => foldersMeet(d, root)))
+    if (!hits.length) return null
+    return { roots: hits.map(([r]) => r), files: [...new Set(hits.flatMap(([, f]) => f.files))] }
   }
 
   /** One sync of the shown chat's folder; the pane's line follows its report. */
@@ -392,7 +413,7 @@ export class TerminalHost {
     return async (a) => {
       const sync = a.kind === 'sync-first' ? { count: a.count, bytes: a.bytes, folder: a.folder } : a.kind === 'sync-both' ? { folder: a.folder, name: a.name } : { count: a.count, folder: a.folder }
       const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: a.kind, command: `${a.kind}:${a.folder}:${'count' in a ? a.count : ''}`, folder: shortFolder(folder, homedir()), name: folderName(folder, realFolder(homedir())), offer: [], sync, ...(call.shared ? { shared: call.shared.chat } : {}), answer: () => {} })
-      return said === 'ran' ? 'yes' : said === 'declined' ? 'no' : 'none'
+      return said === 'ran' ? 'yes' : said === 'alt' && a.kind === 'sync-both' ? 'team' : said === 'declined' ? 'no' : 'none'
     }
   }
 
@@ -719,6 +740,13 @@ export class TerminalHost {
     a!.answer(yes ? 'ran' : 'declined')
   }
 
+  /** "Use the team's files" on the sync-both question (its own button; Not now is the bar's No). Taken as answer() is. */
+  answerAlt(id: string, shown: unknown) {
+    const a = this.asks[0]
+    if (!a || a.kind !== 'sync-both' || !askAnswerable(a, id, shown, Date.now()) || !a.shownAt || Date.now() - a.shownAt < ASK_SETTLE_MS) return
+    a.answer('alt')
+  }
+
   /** Put a question on the pane's bar and wait for the person's answer (or no answer in ASK_WAIT_MS). */
   private ask(ask: Ask): Promise<Answer> {
     return new Promise<Answer>((resolve) => {
@@ -883,8 +911,23 @@ export class TerminalHost {
         return result(`Not run: nothing was typed. The team changed these files too, so the two versions must be combined first: ${list}. Read each one at chat:sync/ (the file with both versions marked), write the combined file into the team folder with your edit tool, then call terminal_run again; the next sync brings the combined files to the computer.`, false, 'guard', { sync: synced })
       }
     }
-    // received code since the person's last run (decision 12, C1): asked, never Always, the line on the question
-    const pulled = sync?.flag()?.files ?? null
+    // received code since the person's last run (decision 12, C1): asked, never Always, the line on the question. Every
+    // synced folder this run reaches counts, whichever chat synced it (H3); from this check until the line is typed a
+    // receive into those folders holds its code (M4)
+    const cds = cdTargets(command, folder, home)
+    const pending = { dirs: [folder, ...(cds ?? [])], all: cds === null }
+    this.pendingRuns.add(pending)
+    try {
+      return await this.runChecked(team, me, call, key, command, folder, home, shell, sync, synced, pending, result)
+    } finally {
+      this.pendingRuns.delete(pending)
+    }
+  }
+
+  /** terminal_run after the sync: the received-code check, the rules or the person's click, the line typed. */
+  private async runChecked(team: string, me: string, call: AiCall, key: string, command: string, folder: string, home: string, shell: ReturnType<typeof shellKind>, sync: FolderSync | null, synced: SyncReport | null, pending: { dirs: string[]; all: boolean }, result: (text: string, ok: boolean, outcome: TerminalOutcome, extra?: { tab?: string; tabBy?: TermOwner; rule?: string; added?: TermRule[]; sync?: SyncReport | null }) => BrowserResult): Promise<BrowserResult> {
+    const flagged = this.flagsFor(pending.dirs, pending.all)
+    const pulled = flagged?.files ?? null
     // the team's Always switch off: no rule of the person's holds (Claude Code's read-only set still does)
     // a call that does not say whom it is for (a server before this version): the person check cannot be made, so
     // nothing runs without a click, no rule and no read-only set, and no Always is offered (security review of #918)
@@ -915,8 +958,10 @@ export class TerminalHost {
         if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled', { sync: synced })
         if (said !== 'ran') return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false, 'declined', { sync: synced })
         if (ask.always) added = this.addRules(team, me, offer, folder)
-        // a run the person answered by a click: the received code was seen (the flag stays while code is held)
-        sync?.answered()
+        // a click on a run that a rule or the read-only set would have let through with no flag, started in the flagged
+        // folder: the person saw the line that the team's code changed, so that folder's flag clears (never while code
+        // is held there: flags.ts). A click on a run that is asked anyway clears nothing (H2).
+        if (flagged && decision.kind === 'allow') for (const r of flagged.roots) if (insideOrSame(folder, r)) this.syncStore.flags.clear(r)
         approved = { always: ask.always ? offer : [] }
       }
       // a run the read-only set let through with no click: the repository's hooks and signature programs stay off (a
@@ -983,7 +1028,7 @@ export class TerminalHost {
     // the run returned: send what it changed, and again when the tab is back at its prompt (a render that ran for minutes)
     if (sync) this.sendAfterRun(tab, sync, call.chatId, call.turnId)
     const syncLine = !synced ? '' : synced.outcome === 'offline' ? '\nNot synced: the team server could not be reached; changes are sent at the next run.' : synced.outcome === 'synced' ? `\nThe chat's folder is in step with the team (got ${synced.received} changes, sent ${synced.sent}).${synced.held ? ` ${synced.held} team changes wait until the process in the folder stops.` : ''}` : ''
-    return result(`${lead}${syncLine}\n${asTerminalData(view(tab), await tab.screen.lines(60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added, sync: synced })
+    return result(`${lead}${syncLine}\n${asTerminalData({ id: tab.id, title: tab.title, by: tab.by, running: tab.exited === null }, await tab.screen.lines(60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added, sync: synced })
   }
 
   /** The app quits: every tab ends. The helpers finish ending their processes after the app is gone. */
@@ -1000,7 +1045,8 @@ export class TerminalHost {
 }
 
 /** the person's answer to a run: Run, Don't run, no answer in time, or the answer was stopped */
-type Answer = 'ran' | 'declined' | 'timeout' | 'cancelled'
+/** 'alt': the sync-both question's own second choice, "Use the team's files" (answerAlt) */
+type Answer = 'ran' | 'declined' | 'alt' | 'timeout' | 'cancelled'
 
 /** a terminal tool call as the app gets it (BrowserCall): the person it is for, the team's Always switch, a shared
  * chat's name */
@@ -1180,4 +1226,17 @@ export function findTermHelper(o: { packaged: boolean; distDir: string; store: b
 
 function sameProject(a: TermProject, b: TermProject): boolean {
   return a === b || (!!a && !!b && a.id === b.id && a.name === b.name)
+}
+
+/** `a` is `b` or inside it (real paths; case folded on macOS and Windows, whose disks fold names by default) */
+function insideOrSame(a: string, b: string): boolean {
+  const fold = process.platform === 'win32' || process.platform === 'darwin'
+  const x = fold ? a.toLowerCase() : a
+  const y = fold ? b.toLowerCase() : b
+  return x === y || x.startsWith(y.endsWith(sep) ? y : y + sep)
+}
+
+/** one folder is the other, inside it, or holds it */
+export function foldersMeet(a: string, b: string): boolean {
+  return insideOrSame(a, b) || insideOrSame(b, a)
 }

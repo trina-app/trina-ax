@@ -10,7 +10,7 @@
 // computer, an SVG, first link, kept after a restart, cleared only by an answered run, not by an echo of your own
 // send); hold while running (C2: code held, media written, the flag set again on release); large deletes; read only;
 // media listed, not downloaded, then fetched; a case-only name clash.
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -27,10 +27,16 @@ import { readOneLink, scanFolder, SYNC_TEMP_PREFIX } from '../../desktop/src/mai
 import { dropOldFallback, safeTrash, safeWrite, UnsafePath, writeHooks } from '../../desktop/src/main/sync/write'
 import { busyShells, parsePs, runningShells } from '../../desktop/src/main/sync/running'
 import { SyncStore } from '../../desktop/src/main/sync/state'
+import { FlagStore } from '../../desktop/src/main/sync/flags'
+import { judgePath } from '../../shared/src/manifest/exclude'
+import { BrowserCall } from '../../shared/src/api/browser'
+import { AppBrowserCall, AppBrowserResult } from '../../shared/src/api/browser-app'
 import { FolderSync, type SyncAsk, type SyncHttp } from '../../desktop/src/main/sync/engine'
 import { syncRefusedFolder } from '../../desktop/src/main/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
 
+// each new computer receives the whole team folder, which grows over the file: more than the 5 s default on a busy runner
+setDefaultTimeout(30_000)
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'e-folder-sync-')))
 afterAll(() => { if (base.startsWith(fs.realpathSync(os.tmpdir()))) fs.rmSync(base, { recursive: true, force: true }) })
 let n = 0
@@ -212,7 +218,7 @@ function httpOf(c: Client): SyncHttp {
 }
 
 const words = { teamCopy: 'Team version', yourCopy: 'Your version', beforeLinking: (n: string) => `${n} (before linking)` }
-interface Computer { sync: FolderSync; root: string; store: SyncStore; trashed: string[]; busy: { on: boolean }; asks: SyncAsk[]; answer: 'yes' | 'no' | 'none' }
+interface Computer { sync: FolderSync; root: string; store: SyncStore; trashed: string[]; busy: { on: boolean }; asks: SyncAsk[]; answer: 'yes' | 'team' | 'no' | 'none' }
 function computer(c: Client, person: string, o: { root?: string; store?: SyncStore } = {}): Computer {
   const root = o.root ?? fresh()
   const store = o.store ?? new SyncStore(path.join(base, `ud${++n}`, 'folder-sync'))
@@ -458,9 +464,18 @@ describe('deletes, media and names', () => {
     const root = fresh('Site')
     put(root, 'mine.txt', 'mine\n')
     const a = computer(alice, 'alice', { root })
+    // Not now (the bar's No): nothing moves, asked again at the next run
     a.answer = 'no'
+    expect(await run(a, aliceChat)).toMatchObject({ outcome: 'off', off: 'not_now' })
+    expect(read(root, 'mine.txt')).toBe('mine\n')
+    // something runs in the folder: the question is not put at all
+    a.busy.on = true
+    expect(await run(a, aliceChat)).toMatchObject({ outcome: 'off', off: 'not_linked' })
+    expect(a.asks.length).toBe(1)
+    a.busy.on = false
+    a.answer = 'team'
     const r = await run(a, aliceChat)
-    expect(a.asks[0]).toMatchObject({ kind: 'sync-both' })
+    expect(a.asks[1]).toMatchObject({ kind: 'sync-both' })
     expect(r.outcome).toBe('synced')
     expect(fs.readFileSync(path.join(path.dirname(root), 'Site (before linking)', 'mine.txt'), 'utf8')).toBe('mine\n')
     expect(fs.existsSync(path.join(root, 'mine.txt'))).toBe(false)
@@ -563,5 +578,102 @@ describe('after the server sync changes (#1036, #1048)', () => {
     for (const table of Object.values(STRINGS) as Record<string, string>[]) {
       for (const k of ['sync.offStorage', 'sync.offRoots', 'sync.offMissing', 'sync.notDeleted', 'sync.localOnly', 'sync.offFull']) expect(table[k]?.length).toBeGreaterThan(10)
     }
+  })
+})
+
+// ---------------------------------------------------------------- review of #1028 (H3, M7, C2, M10, the extension)
+describe('review of #1028', () => {
+  test('H3: the flag is kept per folder by real path, not per chat state; held files block the clear', () => {
+    const dir = path.join(base, `flags${++n}`)
+    const flags = new FlagStore(path.join(dir, 'flags.json'))
+    flags.set('/w/Promo', ['src/a.js'])
+    flags.set('/w/Promo', ['src/b.js'])
+    expect(flags.get('/w/Promo')?.files).toEqual(['src/a.js', 'src/b.js'])
+    // another state of the same folder holds code: no clear
+    flags.setHeld('/w/Promo', 'team/alice/p2', true)
+    expect(flags.clear('/w/Promo')).toBe(false)
+    expect(new FlagStore(path.join(dir, 'flags.json')).get('/w/Promo')).not.toBeNull()
+    flags.setHeld('/w/Promo', 'team/alice/p2', false)
+    expect(flags.clear('/w/Promo')).toBe(true)
+    expect(flags.get('/w/Promo')).toBeNull()
+    // held code without a flag sets one (it never clears early)
+    flags.setHeld('/w/Other', 'k', true)
+    expect(flags.get('/w/Other')?.files).toEqual(['*'])
+  })
+
+  test('H3: a flag set through one sync state is the folder\'s, for another state of that folder', async () => {
+    const a = computer(alice, 'alice')
+    const d = computer(dave, 'dave')
+    await run(a, aliceChat); a.sync.answered()
+    await run(d, daveChat)
+    put(d.root, 'src/h3.js', 'export const h3 = 1\n')
+    await run(d, daveChat)
+    await run(a, aliceChat)
+    // the same folder from another state key (another project or chat linking it): one flag
+    const other = new FolderSync({ key: 'team/alice/another-project', root: a.root, store: a.store, http: httpOf(alice), words, trash: async () => true, running: async () => false, tmpDir: path.join(base, `tmp${++n}`), sleep: async () => {} })
+    expect(other.flag()?.files).toContain('src/h3.js')
+    other.answered()
+    expect(a.sync.flag()).toBeNull()
+  })
+
+  test('M7: a file with the exec bit is code even with picture bytes; a picture is never written with the bit', async () => {
+    const a = computer(alice, 'alice')
+    const d = computer(dave, 'dave')
+    await run(a, aliceChat); a.sync.answered()
+    await run(d, daveChat)
+    put(d.root, 'bin/run.png', PNG(800))
+    fs.chmodSync(path.join(d.root, 'bin/run.png'), 0o755)
+    put(d.root, 'img/plain.png', PNG(900))
+    await run(d, daveChat)
+    await run(a, aliceChat)
+    expect(a.sync.flag()?.files).toContain('bin/run.png')
+    expect(a.sync.flag()?.files).not.toContain('img/plain.png')
+    expect(fs.statSync(path.join(a.root, 'img/plain.png')).mode & 0o111).toBe(0)
+  })
+
+  test('C2: a received delete waits while something runs in the folder, then goes to the trash', async () => {
+    const a = computer(alice, 'alice')
+    const d = computer(dave, 'dave')
+    await run(a, aliceChat); a.sync.answered()
+    await run(d, daveChat)
+    put(d.root, 'src/hold-del.js', 'x\n')
+    await run(d, daveChat)
+    await run(a, aliceChat); a.sync.answered()
+    fs.rmSync(path.join(d.root, 'src/hold-del.js'))
+    await run(d, daveChat)
+    a.busy.on = true
+    const r = await run(a, aliceChat)
+    expect(r.held).toBe(1)
+    expect(fs.existsSync(path.join(a.root, 'src/hold-del.js'))).toBe(true)
+    // the flag cannot be cleared while the delete waits
+    a.sync.answered()
+    expect(a.sync.flag()).not.toBeNull()
+    a.busy.on = false
+    const r2 = await run(a, aliceChat)
+    expect(r2.held).toBe(0)
+    expect(r2.trashed).toBe(1)
+    expect(fs.existsSync(path.join(a.root, 'src/hold-del.js'))).toBe(false)
+    expect(a.sync.flag()?.files).toContain('src/hold-del.js')
+  })
+
+  test('C2: the whole process tree counts (a prompt helper\'s own child too)', () => {
+    const rows = [{ pid: 10, ppid: 1, name: 'zsh' }, { pid: 11, ppid: 10, name: 'gitstatusd' }, { pid: 12, ppid: 11, name: 'node' }, { pid: 20, ppid: 1, name: 'zsh' }, { pid: 21, ppid: 20, name: 'gitstatusd' }]
+    expect([...busyShells(rows, [10, 20])]).toEqual([10])
+  })
+
+  test('M10: tool settings are left out both ways, by their folded key', () => {
+    const root = fresh('M10')
+    for (const p of ['mise.toml', 'MISE.TOML', '.mise.toml', '.VSCode/settings.json', '.idea/x.xml', '.npmrc', '.Yarnrc.yml', '.yarnrc', 'bunfig.toml', '.GITattributes', 'ok.txt']) put(root, p, 'x')
+    expect([...scanFolder(root).files.keys()]).toEqual(['ok.txt'])
+    for (const p of ['mise.toml', 'sub/.mise.toml', '.vscode/tasks.json', 'a/.idea/w.xml', '.npmrc', '.yarnrc.yml', 'bunfig.toml', '.gitmodules', '.git. /config', 'GIT~1/config']) expect(judgePath(p).kind).toBe('exclude')
+  })
+
+  test('the turn\'s folder_sync call is never in the Chrome extension\'s schema; the app\'s schema keeps the sync counts', () => {
+    const c = { callId: 'c1', turnId: '0190a2b4-0000-7000-8000-000000000001', chatId: '0190a2b4-0000-7000-8000-000000000002', tool: 'folder_sync', args: {}, deadline: 1 }
+    expect(BrowserCall.safeParse(c).success).toBe(false)
+    expect(AppBrowserCall.safeParse(c).success).toBe(true)
+    const r = { callId: 'c1', ok: true, content: [], terminal: { outcome: 'ran', sync: { got: 2, sent: 1 } } }
+    expect((AppBrowserResult.parse(r).terminal as { sync?: unknown }).sync).toEqual({ got: 2, sent: 1 })
+    expect(fs.readFileSync(new URL('../../shared/src/api/browser.ts', import.meta.url), 'utf8')).not.toContain('folder_sync')
   })
 })

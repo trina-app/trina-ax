@@ -596,6 +596,7 @@ function registerIpc() {
   ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
   // the person's answer to the AI's run, on the pane's own bar only (never the team page)
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
+  ipcMain.on('ui:term-answer-alt', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerAlt(id, shown))
   // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
   ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
     if (!fromTerm(e) || typeof id !== 'string') return
