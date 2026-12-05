@@ -4,8 +4,9 @@
 // User Messaging SMS, Plivo as the fallback. Provider keys live only on the control plane. MIT (see LICENSE in this
 // folder).
 //
-// Erasable TypeScript, imports only ./drive-broker.ts (no imports itself): the team server and the control plane
-// (Bun) load this file as it is. The caller computes sha256 and the signature itself (node:crypto).
+// Erasable TypeScript, NO imports at all (self-contained: the control plane copies this file byte for byte): the team
+// server and the control plane (Bun) load it as it is. The caller computes sha256 and the signature itself
+// (node:crypto).
 //
 // Channel: the Drive broker's signed API, reused as it is (drive-broker.ts), as problem-report.ts does: POST, JSON body,
 //   Authorization: TrinaDriveBroker key=<base64 SPKI Ed25519 public key>, ts=<unix ms>, nonce=<22-64 base64url>, sig=<base64>
@@ -21,11 +22,16 @@
 //   POST SMS_PATHS.send       SmsSendRequest        → 200 SmsSendAnswer       { ok: true, id }
 //   POST SMS_PATHS.available  SmsAvailableRequest   → 200 SmsAvailableAnswer  { on, countries }  (team server caches 1 hour)
 // Errors: JSON { error: { code, message?, retryAfterSec? } } with the status in SMS_ERRORS. `retryAfterSec` only with
-//   rate_limited. A 404 means an older control plane: SMS is unavailable (the team server shows it as paused).
+//   rate_limited. A 404 means an older control plane: SMS is unavailable (the team server shows it as paused). Two codes
+//   share 503 (no 502/504: Cloudflare replaces those with its own page): the team server reads the code, and treats
+//   any 5xx without a JSON error code (a proxy's page) as a failed send, never as "off".
+// Timing: the control plane answers a send within about 12 s; the team server gives up after 15 s (a failed send). A
+//   repeated `id` returns the control plane's stored result for it (the same success or the same error), never a
+//   second text.
 //
 // The send:
 //   - `id`: a UUID the team server made (its mfa_sms_codes row id), the idempotency key: a repeat of an id the control
-//     plane already took answers { ok: true, id } and sends nothing.
+//     plane already took answers its stored result (`{ ok: true, id }` or the same error) and sends nothing.
 //   - `to`: E.164 (`+` and 8-15 digits). The control plane takes only numbers of its allowed countries (at launch Korea
 //     mobile only: SMS_KR_MOBILE); others are `refused_number`.
 //   - `code`: 6 digits. `purpose`: 'enrol' (confirming a new number) or 'step_up'. `locale`: the person's app language.
@@ -35,7 +41,6 @@
 // The control plane keeps the number and the rendered text sealed only until the send is final or the code expires
 // (10 minutes, swept every 2 minutes); for its limits it keeps a keyed hash of the number. Never logged: the number, the
 // code, a provider's raw event or error body.
-import { driveBrokerSigningString } from './drive-broker.ts'
 
 export const SMS_API_PREFIX = '/api/sms/v1'
 export const SMS_PATHS = {
@@ -80,8 +85,8 @@ export const SMS_ERRORS = {
   refused_number: 422,
   /** a limit of the team, the number or the key was reached; `retryAfterSec` says when to try again */
   rate_limited: 429,
-  /** a provider failed */
-  provider_error: 502,
+  /** a provider failed (503, not 502: Cloudflare replaces 502/504 with its own page) */
+  provider_error: 503,
   /** SMS is off (kill switch, or the global cap for the day was reached) */
   sms_off: 503,
 } as const
@@ -148,7 +153,8 @@ export function smsCountryOf(e164: string): string | null {
   return SMS_KR_MOBILE.test(e164) ? 'KR' : null
 }
 
-/** The UTF-8 string the team key signs: the Drive broker's (method, path, ts, nonce, body sha256), with an SMS path. */
+/** The UTF-8 string the team key signs: exactly the Drive broker's (drive-broker.ts driveBrokerSigningString: method,
+ * path, ts, nonce, body sha256), with an SMS path. Written out here so this file needs no import. */
 export function smsSigningString(path: SmsPath, ts: number, nonce: string, bodySha256Hex: string): string {
-  return driveBrokerSigningString(path, ts, nonce, bodySha256Hex)
+  return `trina-drive-broker-v1\nPOST\n${path}\n${ts}\n${nonce}\n${bodySha256Hex}`
 }

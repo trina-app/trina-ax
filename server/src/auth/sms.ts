@@ -271,8 +271,10 @@ export async function sendSmsCode(ctx: AppContext, o: { userId: string; row: Sms
   const e = parseSmsError(r.json)
   if (r.status === 422 || e?.code === 'refused_number') { setResult('refused'); return { result: 'refused' } }
   if (r.status === 429 || e?.code === 'rate_limited') { setResult('rate_limited'); return { result: 'rate_limited', retryAfterSec: e?.retryAfterSec ?? 3600 } }
-  // off: the kill switch or the global cap (503), an older hosting service (404), or not served as a hosted team (403)
-  if (r.status === 503 || r.status === 404 || r.status === 403) {
+  // off: the kill switch or the global cap (503 sms_off), an older hosting service (404), or not served as a hosted team
+  // (403). A provider failure is also 503 (provider_error), and a 5xx without a JSON code (a proxy's page) or no answer
+  // within 15 s is a failed send, never "off"
+  if ((r.status === 503 && e?.code === 'sms_off') || r.status === 404 || (r.status === 403 && e?.code === 'not_hosted')) {
     setResult('off')
     const s = stateOf(ctx)
     s.avail = { ...OFF, at: o.now - SMS_AVAILABLE_CACHE_MS + 5 * 60_000 }
