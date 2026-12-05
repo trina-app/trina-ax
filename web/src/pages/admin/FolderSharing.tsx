@@ -16,7 +16,7 @@ import { Building2, ChevronRight, Lock, ShieldCheck, TriangleAlert } from 'lucid
 import { useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import type { Access, Folder, FolderEditPreview, Group, Project, User } from '@mycel/shared/api'
+import type { Access, FolderEditPreview, Group, ManagedFolder as Folder, Project, User } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { addNamed, removeNamed, setNamed, type Draft } from '../../lib/access-edit'
 import { isPersonalPath, isSkillsPath } from '../../lib/access-view'

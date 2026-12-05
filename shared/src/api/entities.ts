@@ -209,10 +209,6 @@ export const Folder = z.object({
   /** Limit access: nothing from the folders above reaches it, only its own rules (and the owner and admins, outside
    * projects). Access otherwise adds up from the folders above. Absent: an older server */
   limited: z.boolean().optional(),
-  /** a chat's synced folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md): its
-   * rules follow the chat's people and cannot be changed here (409 managed_by_chat). `title`: the chat's title as it is
-   * now. Absent: not managed by a chat, or an older server */
-  managedByChat: z.object({ chatId: Uuid7, title: z.string() }).optional(),
 })
 export type Folder = z.infer<typeof Folder>
 
