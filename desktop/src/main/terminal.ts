@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermSyncView, type TermTabView } from '../common/terminal'
+import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermGitHubView, type TermState, type TermSyncView, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
 import { aiSealScript, aiShellKind, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
@@ -21,6 +21,9 @@ import { readOneLink } from './sync/read'
 import { runningShells } from './sync/running'
 import { SyncStore } from './sync/state'
 import { dropOldFallback, type TrashFn } from './sync/write'
+import { folderEmpty, GitHubFolders, type GitHubFolderState, type GitHubInfo } from './sync/github'
+import { cloneLine, commitOnly, movesCode, pullsThenRuns } from '../common/github-mode'
+import { SyncGitHubRepos, SyncMode } from '@mycel/shared/api/sync-github'
 
 export { readOneLink } from './sync/read'
 
@@ -51,6 +54,8 @@ interface Tab {
   cwd: string
   /** after an AI run in a synced folder: send once the tab is back at its prompt (or ends) */
   sendWhenIdle?: { sync: FolderSync; chatId: string; turnId?: string }
+  /** after an AI run in a GitHub-mode folder whose line only adds and commits: once the tab is back at its prompt */
+  whenIdle?: () => void
   idleCheck?: ReturnType<typeof setTimeout>
   /** an AI tab of zsh or bash: the marker its seal script prints last (terminal-ai-shell.ts), whether it was seen, the
    * end of the output before (a marker split over two reads), and the seal script's file (deleted at the end) */
@@ -74,9 +79,20 @@ interface Ask {
   /** the rules Always allow would add (none: no Always button) */
   offer: string[]
   /** why there is no Always button */
-  why?: NoAlways | 'off' | 'pulled'
-  /** run a line, or copy files into the folder (in) or out of it to the team (out), or a folder sync question */
-  kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes'
+  why?: NoAlways | 'off' | 'pulled' | 'github'
+  /** run a line, or copy files into the folder (in) or out of it to the team (out), or a folder sync question; GitHub
+   * mode (main/sync/github.ts), opened from the pane's quiet "use a GitHub repository instead" line: sync-github (pick
+   * the repository; connect GitHub first; let the app see a repository) */
+  kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-github'
+  /** sync-github: what the bar shows (the person's repositories to pick from, Connect GitHub, or none seen yet) */
+  github?: 'pick' | 'connect' | 'empty'
+  /** sync-github pick: Trina's sync keeps the project now, and the bar says it stops for everyone */
+  replace?: boolean
+  /** sync-github pick: "owner/name" of each repository, and the one the person picked */
+  repos?: string[]
+  picked?: string
+  /** the received-code line is about new commits in a GitHub-mode folder */
+  pulledGit?: boolean
   /** a sync question's numbers and names */
   sync?: { count?: number; bytes?: number; folder: string; name?: string }
   /** received code since the person's last run (the line on every Run question while the flag is set) */
@@ -128,6 +144,10 @@ export interface TerminalHostOptions {
   syncWords?: () => { teamCopy: string; yourCopy: string; beforeLinking: (name: string) => string }
   /** test seam: the folder sync's stable-file wait (default 2 s) */
   syncStableMs?: number
+  /** open a page of the team shown (Settings › Connectors › GitHub: GitHub mode's Connect GitHub) */
+  openPage?: (path: string) => void
+  /** open an https address in the person's browser (GitHub's page that lets the app see more repositories) */
+  openExternal?: (url: string) => void
 }
 
 /** a tab's place: the team, the person signed in to it when the tab was opened, and the chat */
@@ -156,6 +176,7 @@ export class TerminalHost {
   constructor(private o: TerminalHostOptions) {
     this.file = join(o.userData, 'terminal.json')
     this.syncStore = new SyncStore(join(o.userData, 'folder-sync'))
+    this.github = new GitHubFolders(join(o.userData, 'folder-sync', 'github'))
     try { dropOldFallback(this.syncStore.fallbackTrash) } catch {}
     this.saved = this.read()
     this.place = asTermPlace(this.saved.place) ?? 'bottom'
@@ -344,6 +365,14 @@ export class TerminalHost {
   private syncStore: SyncStore
   private syncs = new Map<string, FolderSync>()
   private syncReports = new Map<string, SyncReport>()
+  /** GitHub-mode folders (docs/decisions/20261205-folder-sync-github.md) */
+  private github: GitHubFolders
+  /** folders (real paths) whose last server answer let this person switch the project to GitHub (the pane's quiet
+   * line), and folders of a project nobody linked yet that a reader cannot link (the pane says an editor links first) */
+  private canGitHub = new Set<string>()
+  private editorFirst = new Set<string>()
+  /** the pane's GitHub step is on the bar now (one at a time) */
+  private choosingGitHub = false
 
   /** The folder sync of the shown chat's linked folder for this person, or why there is none: no project, no folder
    * chosen (never the home fallback), or a folder that is refused (the home folder, a drive root, app data, or a folder
@@ -418,6 +447,110 @@ export class TerminalHost {
     }
   }
 
+  /** The pane's GitHub line for the shown chat's folder (absent: not a GitHub-mode folder here). The repository is
+   * named only for the person who set GitHub mode and for admins (the server sends it to no one else); others are told
+   * whom to ask. The clone line shows while the folder is empty and the name is known. */
+  private githubView(): TermGitHubView | undefined {
+    const p = this.project
+    const f = this.folder()
+    if (!p || !f.chosen) return undefined
+    const real = realFolder(f.path)
+    const g = this.github.read(`${this.team}/${this.personOf(this.team)}/${p.id}`, real)
+    if (!g) return undefined
+    const [owner = '', name = ''] = (g.repo ?? '').split('/')
+    return { repo: g.repo, linker: g.linker, clone: g.repo && folderEmpty(real) ? cloneLine(owner, name) : null }
+  }
+
+  /** The server's answer as this computer keeps it (an older server's answer names the repository for everyone). */
+  private static info(m: SyncMode): GitHubInfo | null {
+    if (m.mode !== 'github') return null
+    const repo = m.repo ? `${m.repo.owner}/${m.repo.name}` : null
+    const id = m.setAt ?? repo
+    return id ? { id, repo, mine: m.mine, linker: m.linker ?? null } : null
+  }
+
+  /** The project's mode on the team server (null: an older server, or it could not be reached now). */
+  private async syncModeOf(http: SyncHttp, chatId: string): Promise<SyncMode | null> {
+    try {
+      const r = await http.json('GET', `/api/sync/mode?chatId=${encodeURIComponent(chatId)}`)
+      const m = r.status === 200 ? SyncMode.safeParse(r.body) : null
+      return m?.success ? m.data : null
+    } catch { return null }
+  }
+
+  /**
+   * How the project keeps the shown chat's folder, asked of the team server at every run and turn start (GitHub mode,
+   * docs/decisions/20261205-folder-sync-github.md). Nobody is asked: Trina's sync is the default. GitHub (set by an
+   * editor from the pane's quiet line, useGitHub): Trina's sync never touches the folder and its commit is looked at. A
+   * reader of a project nobody linked yet waits for an editor (no link; the pane says so). A server that does not answer:
+   * a folder this computer knows as GitHub stays GitHub, else Trina's sync goes on as before.
+   */
+  private async howSynced(team: string, me: string, chatId: string, s: FolderSync, http: SyncHttp): Promise<{ kind: 'trina' | 'skip' } | { kind: 'github'; state: GitHubFolderState }> {
+    const project = this.project
+    if (!project) return { kind: 'trina' }
+    const pkey = `${team}/${me}/${project.id}`
+    const known = this.github.read(pkey, s.root)
+    const mode = await this.syncModeOf(http, chatId)
+    if (!mode) return known ? { kind: 'github', state: this.github.observe(pkey, s.root, known) } : { kind: 'trina' }
+    this.editorFirst.delete(s.root)
+    if (mode.canChoose) this.canGitHub.add(s.root)
+    else this.canGitHub.delete(s.root)
+    const info = TerminalHost.info(mode)
+    if (info) return { kind: 'github', state: this.github.observe(pkey, s.root, info) }
+    // not GitHub (any more: an admin reset it): Trina's sync keeps the folder
+    if (known) this.github.forget(pkey, s.root)
+    if (mode.mode === 'none' && !mode.canChoose) { this.editorFirst.add(s.root); return { kind: 'skip' } }
+    return { kind: 'trina' }
+  }
+
+  /**
+   * The pane's quiet line "Developers can use a GitHub repository instead": the repository step on the bar for the shown
+   * chat's folder. The person's own GitHub repositories (the server never uses a team connection), Connect GitHub, or
+   * GitHub's page to let the app see one. When Trina's sync keeps the project now, the bar says it stops for everyone
+   * and the request carries replaceTrina. Then the folder is a GitHub-mode folder on this computer at once.
+   */
+  async useGitHub(team: string, me: string, http: SyncHttp | undefined): Promise<void> {
+    const project = this.project
+    const chatId = this.chat
+    const s = this.syncFor(team, me, http)
+    if (!project || !chatId || !s || s === 'refused' || !http || this.choosingGitHub || team !== this.team) return
+    this.choosingGitHub = true
+    try {
+      const mode = await this.syncModeOf(http, chatId)
+      if (!mode?.canChoose) return
+      const home = realFolder(homedir())
+      const base = { callId: `pane-${++this.seq}`, key: this.key, person: me, folder: shortFolder(s.root, homedir()), name: folderName(s.root, home), offer: [] as string[], sync: { folder: project.name }, answer: () => {} }
+      let list: SyncGitHubRepos | null = null
+      try {
+        const r = await http.json('GET', `/api/sync/github/repos?chatId=${encodeURIComponent(chatId)}`)
+        const parsed = r.status === 200 ? SyncGitHubRepos.safeParse(r.body) : null
+        if (parsed?.success) list = parsed.data
+      } catch {}
+      if (!list) return
+      if (list.state === 'not_connected' || !list.repos.length) {
+        const empty = list.state === 'ok'
+        const a = await this.ask({ ...base, id: `a${++this.seq}`, kind: 'sync-github', github: empty ? 'empty' : 'connect', command: `sync-github:${empty ? 'empty' : 'connect'}:${project.id}` })
+        if (a !== 'ran') return
+        if (empty) this.o.openExternal?.(list.state === 'ok' && list.installUrl ? list.installUrl : 'https://github.com/settings/installations')
+        else this.o.openPage?.('/settings/connectors/github')
+        return
+      }
+      const replace = mode.mode === 'trina'
+      const pick: Ask = { ...base, id: `a${++this.seq}`, kind: 'sync-github', github: 'pick', repos: list.repos.map((r) => `${r.owner}/${r.name}`), ...(replace ? { replace } : {}), command: `sync-github:pick:${project.id}` }
+      if (await this.ask(pick) !== 'ran' || !pick.picked) return
+      const [owner, name] = pick.picked.split('/')
+      const set = await http.json('POST', '/api/sync/github', { chatId, owner, repo: name, ...(replace ? { replaceTrina: true } : {}) }).catch(() => ({ status: 0, body: null }))
+      const m = set.status === 200 ? SyncMode.safeParse(set.body) : null
+      const info = m?.success ? TerminalHost.info(m.data) : null
+      if (!info) return
+      this.canGitHub.delete(s.root)
+      this.github.observe(`${team}/${me}/${project.id}`, s.root, info)
+    } finally {
+      this.choosingGitHub = false
+      this.tell()
+    }
+  }
+
   /** The pane's folder sync line for the shown chat (absent: no synced folder). */
   private syncView(): TermSyncView | undefined {
     const p = this.project
@@ -435,6 +568,9 @@ export class TerminalHost {
     const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? 0, notDeleted: r?.notDeleted ?? 0, localOnly: r?.localOnly ?? 0, ...(r?.full ? { full: r.full } : {}) }
     if (r?.outcome === 'off' && r.off) view.off = r.off
     if (r?.outcome === 'off' && r.off === 'not_linked') view.state = 'waiting'
+    // GitHub mode: the quiet line for an editor; a reader of a project nobody linked yet waits for an editor
+    if (this.canGitHub.has(real)) view.canGitHub = true
+    if (this.editorFirst.has(real) && !s.linked) view.editorFirst = true
     return view
   }
 
@@ -454,8 +590,12 @@ export class TerminalHost {
     if (call.user !== undefined && call.user !== me) return done(false, 'another person')
     if (!this.available || call.chatId !== this.chat || team !== this.team) return done(false, 'not shown')
     const s = this.syncFor(team, me, http)
-    // (the pane's line follows: a folder that is gone says so)
     if (!s || s === 'refused') { this.tell(); return done(false, 'not linked') }
+    // a GitHub-mode folder is never kept by Trina's sync (and a reader of a project nobody linked waits for an editor)
+    const how = http ? await this.howSynced(team, me, call.chatId, s, http) : { kind: 'trina' as const }
+    this.tell()
+    if (how.kind === 'github') return done(false, 'github')
+    if (how.kind === 'skip') return done(false, 'not linked')
     const r = await this.syncRun(s, { chatId: call.chatId, turnId: call.turnId, retryMs: 8000 })
     return r.outcome === 'synced' ? done(true, `synced: got ${r.received}, sent ${r.sent}`) : done(false, `not synced (${r.outcome}${r.off ? `: ${r.off}` : ''})`)
   }
@@ -469,14 +609,16 @@ export class TerminalHost {
 
   /** The tab printed: a moment later, is it back at its prompt (nothing runs in it)? Then send once. */
   private idleSoon(tab: Tab) {
-    if (!tab.sendWhenIdle) return
+    if (!tab.sendWhenIdle && !tab.whenIdle) return
     clearTimeout(tab.idleCheck)
     tab.idleCheck = setTimeout(() => {
       const w = tab.sendWhenIdle
-      if (!w) return
+      const g = tab.whenIdle
+      if (!w && !g) return
       const idle = tab.exited !== null || !tab.pid ? Promise.resolve(tab.exited !== null) : runningShells([tab.pid]).then((b) => b.size === 0)
       void idle.then((yes) => {
-        if (!yes || tab.sendWhenIdle !== w) return
+        if (yes && g && tab.whenIdle === g) { tab.whenIdle = undefined; try { g() } catch { /* the next look sees it */ } }
+        if (!w || !yes || tab.sendWhenIdle !== w) return
         tab.sendWhenIdle = undefined
         void this.syncRun(w.sync, { chatId: w.chatId, ...(w.turnId ? { turnId: w.turnId } : {}), sendOnly: true, retryMs: 60_000 }).catch(() => {})
       })
@@ -504,9 +646,10 @@ export class TerminalHost {
       tabs,
       active: active && this.tabs.has(active) ? active : (tabs.at(-1)?.id ?? null),
       known: [...this.tabs.keys()],
-      ask: a ? { id: a.id, kind: a.kind, command: a.command, folder: a.folder, name: a.name, otherChat: a.key !== key, offer: a.offer, ...(a.why ? { why: a.why } : {}), ...(a.shared ? { shared: a.shared } : {}), ...(a.sync ? { sync: a.sync } : {}), ...(a.pulled ? { pulled: a.pulled } : {}) } : null,
+      ask: a ? { id: a.id, kind: a.kind, command: a.command, folder: a.folder, name: a.name, otherChat: a.key !== key, offer: a.offer, ...(a.why ? { why: a.why } : {}), ...(a.shared ? { shared: a.shared } : {}), ...(a.sync ? { sync: a.sync } : {}), ...(a.pulled ? { pulled: a.pulled } : {}), ...(a.github ? { github: a.github } : {}), ...(a.repos ? { repos: a.repos } : {}), ...(a.replace ? { replace: true } : {}), ...(a.pulledGit ? { pulledGit: true } : {}) } : null,
       rules: person === NOBODY ? [] : this.rules(this.team, person).map((r) => ({ id: r.id, pattern: r.pattern, folder: shortFolder(r.folder, homedir()), name: folderName(r.folder, realFolder(homedir())) })),
-      ...(() => { const v = this.syncView(); return v ? { sync: v } : {} })(),
+      // a GitHub-mode folder has no Trina sync line (main/sync/github.ts)
+      ...(() => { const g = this.githubView(); if (g) return { github: g }; const v = this.syncView(); return v ? { sync: v } : {} })(),
     }
   }
 
@@ -739,6 +882,8 @@ export class TerminalHost {
       debug('terminal answer not taken', id)
       return
     }
+    // GitHub mode's repository list says yes only with the repository picked (pickRepo)
+    if (yes && a!.kind === 'sync-github' && a!.github === 'pick') return
     if (always !== undefined) {
       if (!yes || !Array.isArray(always) || !a!.offer.length || always.length !== a!.offer.length || always.some((x, i) => x !== a!.offer[i])) return
       a!.always = true
@@ -751,6 +896,16 @@ export class TerminalHost {
     const a = this.asks[0]
     if (!a || a.kind !== 'sync-both' || !askAnswerable(a, id, shown, Date.now()) || !a.shownAt || Date.now() - a.shownAt < ASK_SETTLE_MS) return
     a.answer('alt')
+  }
+
+  /** GitHub mode's repository list: the person picked one (`full`: "owner/name", one of the list the bar showed) and
+   * pressed Use this repository. Taken as answer() takes a press. */
+  pickRepo(id: string, shown: unknown, full: unknown) {
+    const a = this.asks[0]
+    if (!a || a.kind !== 'sync-github' || a.github !== 'pick' || typeof full !== 'string' || !a.repos?.includes(full)) return
+    if (!askAnswerable(a, id, shown, Date.now()) || !a.shownAt || Date.now() - a.shownAt < ASK_SETTLE_MS) return
+    a.picked = full
+    a.answer('ran')
   }
 
   /** Put a question on the pane's bar and wait for the person's answer (or no answer in ASK_WAIT_MS). */
@@ -908,7 +1063,23 @@ export class TerminalHost {
     // the folder sync, before the Run question and the rule match: send, then receive (the app's own action, never a
     // run: no rule, no Always). Text conflicts: nothing is typed; the AI combines first.
     const linked = key === this.key && call.user !== undefined ? this.syncFor(team, me, http) : null
-    const sync = linked && linked !== 'refused' ? linked : null
+    let sync = linked && linked !== 'refused' ? linked : null
+    // GitHub mode (docs/decisions/20261205-folder-sync-github.md): how the project keeps the folder, asked at every run
+    // (an editor may have switched it, an admin may have reset it); a GitHub-mode folder is never touched by Trina's sync
+    let github: GitHubFolderState | null = null
+    const githubKey = this.project ? `${team}/${me}/${this.project.id}` : ''
+    if (sync && http) {
+      const how = await this.howSynced(team, me, call.chatId, sync, http)
+      if (how.kind === 'github') github = how.state
+      if (how.kind !== 'trina') sync = null
+      this.tell()
+    }
+    const repoWords = github?.repo ? `the GitHub repository ${github.repo}` : 'a GitHub repository'
+    if (github && folderEmpty(folder)) {
+      return result(github.repo
+        ? `Not run: nothing was typed. This folder uses ${repoWords} and is still empty. The user copies the clone line shown in the terminal pane and runs it in their own tab (GitHub's sign-in stays theirs); then call terminal_run again.`
+        : `Not run: nothing was typed. This folder uses a GitHub repository and is still empty. The user asks ${github.linker ?? 'an editor of this project'} for the repository, clones it into this folder in their own tab, then call terminal_run again.`, false, 'guard')
+    }
     let synced: SyncReport | null = null
     if (sync) {
       synced = await this.syncRun(sync, { chatId: call.chatId, ...(call.turnId ? { turnId: call.turnId } : {}), ask: this.syncAsker(call, key, me, folder), retryMs: 60_000 })
@@ -924,16 +1095,25 @@ export class TerminalHost {
     const pending = { dirs: [folder, ...(cds ?? [])], all: cds === null }
     this.pendingRuns.add(pending)
     try {
-      return await this.runChecked(team, me, call, key, command, folder, home, shell, sync, synced, pending, result)
+      return await this.runChecked(team, me, call, key, command, folder, home, shell, sync, synced, pending, github ? { state: github, key: githubKey, words: repoWords } : null, result)
     } finally {
       this.pendingRuns.delete(pending)
     }
   }
 
   /** terminal_run after the sync: the received-code check, the rules or the person's click, the line typed. */
-  private async runChecked(team: string, me: string, call: AiCall, key: string, command: string, folder: string, home: string, shell: ReturnType<typeof shellKind>, sync: FolderSync | null, synced: SyncReport | null, pending: { dirs: string[]; all: boolean }, result: (text: string, ok: boolean, outcome: TerminalOutcome, extra?: { tab?: string; tabBy?: TermOwner; rule?: string; added?: TermRule[]; sync?: SyncReport | null }) => BrowserResult): Promise<BrowserResult> {
+  private async runChecked(team: string, me: string, call: AiCall, key: string, command: string, folder: string, home: string, shell: ReturnType<typeof shellKind>, sync: FolderSync | null, synced: SyncReport | null, pending: { dirs: string[]; all: boolean }, gh: { state: GitHubFolderState; key: string; words: string } | null, result: (text: string, ok: boolean, outcome: TerminalOutcome, extra?: { tab?: string; tabBy?: TermOwner; rule?: string; added?: TermRule[]; sync?: SyncReport | null }) => BrowserResult): Promise<BrowserResult> {
+    const github = gh?.state ?? null
+    const githubKey = gh?.key ?? ''
+    // a GitHub-mode folder's received commits are a flag in the same store, by its real path (main/sync/github.ts)
     const flagged = this.flagsFor(pending.dirs, pending.all)
     const pulled = flagged?.files ?? null
+    // the question says "new commits" when the GitHub-mode folder of this chat is one of the flagged folders
+    const pulledGit = !!github && !!flagged?.roots.includes(github.root)
+    // GitHub mode: a line that brings commits or their files in is received code once it ran, whatever HEAD says (H1)
+    const moves = !!github && movesCode(command)
+    // GitHub mode: a line that brings in commits and then runs something never runs on a rule and gets no Always
+    const gitLine = !!github && pullsThenRuns(command)
     // the team's Always switch off: no rule of the person's holds (Claude Code's read-only set still does)
     // a call that does not say whom it is for (a server before this version): the person check cannot be made, so
     // nothing runs without a click, no rule and no read-only set, and no Always is offered (security review of #918)
@@ -950,15 +1130,15 @@ export class TerminalHost {
     let tab!: Tab
     // (twice at most: a no-click run whose tab cannot prove its seal is asked, then started again)
     for (;;) {
-      if (decision.kind === 'allow' && !pulled) {
+      if (decision.kind === 'allow' && !pulled && !gitLine) {
         rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
       } else {
         rule = undefined
         // while received code waits for a click: no Always on any question (a rule made now would let the next pulled
         // change run with no click)
-        const offer = call.alwaysOff || pulled || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
-        const why: NoAlways | 'off' | 'pulled' | undefined = pulled ? 'pulled' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
-        const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled } : {}), answer: () => {} }
+        const offer = call.alwaysOff || pulled || gitLine || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
+        const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = pulled ? 'pulled' : gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
+        const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {} }
         const said = await this.ask(ask)
         if (said === 'timeout') return result('The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.', false, 'timeout', { sync: synced })
         if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled', { sync: synced })
@@ -1002,6 +1182,17 @@ export class TerminalHost {
       tab.proc?.stdin.write(encodeFrame('d', Buffer.from(off + '\r', 'utf8')))
       await settle(tab, 200, 2000)
     }
+    // GitHub mode: a line that only adds and commits makes the folder's own commit, taken as seen once the tab is idle;
+    // a line that brings commits or their files in sets the flag when it starts and again once the tab is idle
+    if (github && commitOnly(command)) {
+      const root = github.root
+      this.github.ownRunStart(githubKey, root)
+      tab.whenIdle = () => this.github.ownRunDone(githubKey, root)
+    } else if (github && moves) {
+      const root = github.root
+      this.github.flagNow(githubKey, root)
+      tab.whenIdle = () => this.github.flagNow(githubKey, root)
+    }
     const mark = tab.tail.text().length
     tab.proc?.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
@@ -1033,7 +1224,7 @@ export class TerminalHost {
       : `Typed into ${where}, but the shell did not show the line back, so it may not have run.${by} Check with terminal_read before telling the user it ran.`
     // the run returned: send what it changed, and again when the tab is back at its prompt (a render that ran for minutes)
     if (sync) this.sendAfterRun(tab, sync, call.chatId, call.turnId)
-    const syncLine = !synced ? '' : synced.outcome === 'offline' ? '\nNot synced: the team server could not be reached; changes are sent at the next run.' : synced.outcome === 'synced' ? `\nThe chat's folder is in step with the team (got ${synced.received} changes, sent ${synced.sent}).${synced.held ? ` ${synced.held} team changes wait until the process in the folder stops.` : ''}` : ''
+    const syncLine = github ? `\nThis folder uses ${gh!.words}; Trina does not sync it. Use git in the terminal as usual (pull, push, checkout): each line is checked against the user's rules.` : !synced ? '' : synced.outcome === 'offline' ? '\nNot synced: the team server could not be reached; changes are sent at the next run.' : synced.outcome === 'synced' ? `\nThe chat's folder is in step with the team (got ${synced.received} changes, sent ${synced.sent}).${synced.held ? ` ${synced.held} team changes wait until the process in the folder stops.` : ''}` : ''
     return result(`${lead}${syncLine}\n${asTerminalData({ id: tab.id, title: tab.title, by: tab.by, running: tab.exited === null }, await tab.screen.lines(60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added, sync: synced })
   }
 

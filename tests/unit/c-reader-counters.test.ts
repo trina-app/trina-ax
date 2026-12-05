@@ -140,6 +140,7 @@ const REVIEWED: Record<string, { n: Counts; why: string }> = {
   "server/src/sync/history.ts": { n: {"access": 2}, why: "folder history: the person's own read or write of the synced folder (SyncService.access), never a reader count" },
   "server/src/sync/service.ts": { n: {"access": 5, "users/": 1}, why: "folder sync: the person's own read or write of the synced folder (authorize, canWrite; also readableRoot for chat:sync/), their own read of a limited subfolder so leftOut names only those they can see, and the place a solo chat's folder is made in (users/<me>/Synced, by its creator for themselves through TeamFiles.mkdir); never a reader count" },
   "server/src/sync/chat-folder-at.ts": { n: {"users/": 1}, why: "a chat's synced folder still in its creator's own files carries no rules and no chat manages it (inPersonalFiles): it only skips writing rules there and tells a solo chat's folder from a managed one for the move/trash refusal; never a reader count or a share decision" },
+  "server/src/sync/github.ts": { n: {"access": 1}, why: "folder sync GitHub mode: the person's own read of the chat's project folder (SyncService.access) before the mode is shown or set; never a reader count" },
   "server/src/routes/chats.ts": { n: {"users/": 6}, why: "a personal project's folder: path tests" },
   "server/src/routes/files.ts": { n: {"embedNarrower": 1, "import:embedNarrower": 1}, why: "embedNarrower (readerCheck)" },
   "server/src/routes/memories.ts": { n: {"users/": 1}, why: "personal skills left out of a list" },

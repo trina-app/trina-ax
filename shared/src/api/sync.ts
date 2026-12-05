@@ -59,6 +59,8 @@ export const SYNC_REFUSALS = [
   'too_many_roots',
   // the subfolder is inside or around a subfolder that is linked already
   'nested_root',
+  // the project's folder uses a GitHub repository (shared/src/api/sync-github.ts): Trina's sync never keeps it
+  'github_mode',
 ] as const
 export type SyncRefusal = (typeof SYNC_REFUSALS)[number]
 

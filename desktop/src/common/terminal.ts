@@ -54,6 +54,20 @@ export interface TermSyncView {
   localOnly: number
   /** the team cannot record changes now (repo_full: the folder is over the cap; storage_full: the team's disk) */
   full?: 'repo_full' | 'storage_full'
+  /** an editor may switch the project to a GitHub repository: the quiet line at the end (GitHub mode) */
+  canGitHub?: boolean
+  /** a reader, and nobody linked the project yet: an editor links its folder first */
+  editorFirst?: boolean
+}
+
+/** The pane's GitHub line for a GitHub-mode folder (main/terminal.ts githubView; docs/decisions/20261205-folder-sync-github.md). */
+export interface TermGitHubView {
+  /** "owner/name", only for the person who set GitHub mode and for admins (others: null, they ask `linker`) */
+  repo: string | null
+  /** who set it, for others' "Ask {linker} for the repository" (null: an editor of the project) */
+  linker?: string | null
+  /** the line the person runs in an empty folder (null: the folder holds files) */
+  clone: string | null
 }
 
 /** what the dock draws */
@@ -85,7 +99,15 @@ export interface TermState {
     /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths); the
      * folder sync's questions (sync-first: send the folder's files the first time; sync-both: the folder and the team
      * both hold files; sync-deletes: a large delete; docs/decisions/20261202-folder-sync.md) */
-    kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes'
+    kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-github'
+    /** sync-github (GitHub mode, docs/decisions/20261205-folder-sync-github.md): pick a repository, connect GitHub first,
+     * or let the app see a repository; `repos`: "owner/name" of each to pick from; `replace`: Trina's sync keeps the
+     * project now and stops for everyone */
+    github?: 'pick' | 'connect' | 'empty'
+    replace?: boolean
+    repos?: string[]
+    /** the received-code line is about new commits in a GitHub-mode folder */
+    pulledGit?: boolean
     /** a sync question's numbers and names: how many files, how many bytes, the team folder, the folder's own name */
     sync?: { count?: number; bytes?: number; folder: string; name?: string }
     /** the received-code line (decision 12 of the folder sync): code from the team changed since the person's last run
@@ -102,10 +124,12 @@ export interface TermState {
     offer: string[]
     /** why there is no Always button: the platform or shell, a form that is asked every time, a path or flag outside
      * the folder, too many parts, or the team's switch is off */
-    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person' | 'pulled'
+    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person' | 'pulled' | 'github'
   } | null
   /** the folder sync of the shown chat's folder (absent: not synced; docs/decisions/20261202-folder-sync.md) */
   sync?: TermSyncView
+  /** the shown chat's folder uses a GitHub repository (absent: not here) */
+  github?: TermGitHubView
   /** the signed-in person's rules on this computer (the pane's Allowed commands) */
   rules: { id: string; pattern: string; folder: string; name: string }[]
 }

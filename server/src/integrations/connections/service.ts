@@ -30,7 +30,7 @@ import { NOTIFICATION_RETENTION_MS, notifyConnectionReconnect, notifyTemplateLef
 import { refreshGoogleApp } from '../google-apps/tokens'
 import { ADDRESS_KEY_MARK_ENCODED, fillAddressKeys, officialService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
 import { CLAIM_MS, appReturnKey, appReturnPort, heldProofOk, newToken, tokenHash, tokenMatches } from '../google-drive/app-return'
-import { GITHUB_AUTHORIZE_URL, GITHUB_TOKEN_URL, githubAppOf, githubAppView, readGitHubReach, revokeGitHubToken } from '../github/app'
+import { GITHUB_AUTHORIZE_URL, GITHUB_TOKEN_URL, githubAppOf, githubAppView, readGitHubReach, readGitHubRepos, revokeGitHubToken } from '../github/app'
 import { MICROSOFT_SCOPE, microsoftAppOf, microsoftAppView, microsoftAuthorizeUrl, microsoftTokenUrl } from '../microsoft/app'
 import { answerMicrosoftMcp } from '../microsoft/mcp-server'
 import { Graph, microsoftMe } from '../microsoft/graph'
@@ -597,6 +597,41 @@ export class Integrations {
       throw e
     }
   }
+
+  /** The repositories the person's OWN personal GitHub connection reaches (folder sync, GitHub mode:
+   * server/src/sync/github.ts). Only a connection of scope 'personal' whose owner is this person, signed in through the
+   * server's GitHub App at GitHub's official address (one made from a team template counts: it is the person's own
+   * sign-in): never a team connection or anyone else's, whatever
+   * the person may use. None, off by the team, or no usable sign-in: 'not_connected'. Kept a minute per connection and
+   * sign-in. GitHub not answering: thrown. */
+  async githubReposOf(userId: string): Promise<{ repos: { owner: string; name: string; private: boolean }[]; more: boolean; installUrl: string | null } | 'not_connected'> {
+    if (!activeUser(this.db, userId)) return 'not_connected'
+    const rows = this.db.query(`${selectRows(this.db)} WHERE scope = 'personal' AND owner_user_id = ? AND kind = 'mcp' AND auth = 'oauth' ORDER BY created_at, id`).all(userId) as Row[]
+    const row = rows.find((r) => r.owner_user_id === userId && r.scope === 'personal' && !r.google_app && serverAppAt(r.url) === 'github' && !offByTeam(this.db, r))
+    if (!row) return 'not_connected'
+    let s: Secret
+    try { s = this.secretOf(row) } catch (e) { if (e instanceof NeedsAuth || (e instanceof CallError && e.kind === 'changed')) return 'not_connected'; throw e }
+    if (s.type !== 'oauth' || s.serverApp !== 'github') return 'not_connected'
+    const installUrl = githubAppView(this.ctx).installUrl
+    const key = `${row.id}:${row.version}`
+    const kept = this.githubRepoLists.get(key)
+    if (kept && this.now() - kept.at < GITHUB_REACH_KEEP_MS) return { ...kept.list, installUrl }
+    let list: { repos: { owner: string; name: string; private: boolean }[]; more: boolean } | 'refused'
+    try {
+      const token = await this.oauthToken(row)
+      list = await readGitHubRepos(token, this.net)
+      if (list === 'refused') list = await readGitHubRepos(await this.oauthToken(row, token), this.net)
+    } catch (e) {
+      if (e instanceof NeedsAuth || (e instanceof CallError && e.kind === 'changed')) return 'not_connected'
+      this.ctx.log.warn('github repositories not read', { id: row.id, err: errorForLog(e) })
+      throw e
+    }
+    if (list === 'refused') return 'not_connected'
+    for (const [k, v] of this.githubRepoLists) if (this.now() - v.at >= GITHUB_REACH_KEEP_MS || k.startsWith(row.id + ':')) this.githubRepoLists.delete(k)
+    this.githubRepoLists.set(key, { at: this.now(), list })
+    return { ...list, installUrl }
+  }
+  private githubRepoLists = new Map<string, { at: number; list: { repos: { owner: string; name: string; private: boolean }[]; more: boolean } }>()
 
   /** One tool of an MCP connection on or off for the AI, by whoever manages the connection (manageable: the owner of a
    * personal one, an admin for a team one). Only a tool the service lists now can be changed; names stay off when the

@@ -83,6 +83,7 @@ export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.use
  */
 export const KEPT_WITH_ACCOUNT: Record<string, string> = {
   'sync_roots.linked_by': 'who first linked a synced folder (server/src/sync/): never shown, no access comes from it; set to NULL with the user row (ON DELETE SET NULL)',
+  'sync_github.linked_by': 'who set a project folder to use a GitHub repository (server/src/sync/github.ts): only to show "Uses GitHub" on that person\'s own pane; set to NULL with the user row (ON DELETE SET NULL)',
   'sync_pending.user_id': 'whose computer sent a change that waits to be combined (folder sync, a later version closes it within 24 h): set to NULL with the user row (ON DELETE SET NULL)',
   'sync_chat_roots.linked_by': 'who first linked a chat\'s synced folder (server/src/sync/chat-folder.ts): never shown, no access comes from it; set to NULL with the user row (ON DELETE SET NULL)',
   'sync_chat_pending.user_id': 'whose computer sent a change to a chat\'s synced folder that waits to be combined (closed within 24 h): set to NULL with the user row (ON DELETE SET NULL)',
