@@ -29,7 +29,7 @@
 //   - `to`: E.164 (`+` and 8-15 digits). The control plane takes only numbers of its allowed countries (at launch Korea
 //     mobile only: SMS_KR_MOBILE); others are `refused_number`.
 //   - `code`: 6 digits. `purpose`: 'enrol' (confirming a new number) or 'step_up'. `locale`: the person's app language.
-//   - A team server cannot send any other text: the control plane renders smsText(locale, code).
+//   - A team server cannot send any other text: the control plane renders smsText(locale, code, its product name).
 //   - No status call: the team server never learns the delivery result. Delivery tracking, the Plivo resend and alerts
 //     are the control plane's.
 // The control plane keeps the number and the rendered text sealed only until the send is final or the code expires
@@ -88,13 +88,15 @@ export const SMS_ERRORS = {
 export type SmsErrorCode = keyof typeof SMS_ERRORS
 export interface SmsError { error: { code: SmsErrorCode; message?: string; retryAfterSec?: number } }
 
-/** The one text per language. Carriers in Korea put "[국제발신]" in front (the international route). */
-const SMS_TEXTS: Record<'en' | 'ko', (code: string) => string> = {
-  en: (code) => `[Trina AX] Your code is ${code}. It expires in 10 minutes. Don't share it.`,
-  ko: (code) => `[Trina AX] 인증번호 ${code} (10분간 유효). 타인에게 알려주지 마세요.`,
+/** The one text per language, around the code. `brand`: the hosting service's product name in square brackets at the
+ * start (the hosting service passes its own; the plan's text reads "[<brand>] Your code is 123456. ..."). Carriers in
+ * Korea put "[국제발신]" in front (the international route). */
+const SMS_TEXTS: Record<'en' | 'ko', (code: string, brand: string) => string> = {
+  en: (code, brand) => `[${brand}] Your code is ${code}. It expires in 10 minutes. Don't share it.`,
+  ko: (code, brand) => `[${brand}] 인증번호 ${code} (10분간 유효). 타인에게 알려주지 마세요.`,
 }
-export function smsText(locale: string, code: string): string {
-  return (locale === 'ko' ? SMS_TEXTS.ko : SMS_TEXTS.en)(code)
+export function smsText(locale: string, code: string, brand: string): string {
+  return (locale === 'ko' ? SMS_TEXTS.ko : SMS_TEXTS.en)(code, brand)
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
