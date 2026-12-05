@@ -54,7 +54,7 @@ import { blobOid, GitRepo, isUnderAny, type Mode, type TreeEntry } from './tree'
 import { BadZip, readSendZip, type SentFile } from './zip'
 import { openJournal, closeJournal, recoverJournals, type JournalWrite } from './journal'
 import { mergeSend, sorted, type Entries } from './merge'
-import { closeRow, combinedRows, expirePending, openPending, openPendingRows } from './pending'
+import { closePendingAsCopy, closeRow, combinedRows, expirePending, openPending, openPendingRows } from './pending'
 import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { restoresBetween, TRAILER } from './history'
@@ -651,7 +651,12 @@ export class SyncService {
     for (const [p, e] of mainEntries) if (isUnderAny(p, root.limited)) want.set(p, e)
     // text conflicts the AI combined in the team folder since (pending.ts): this commit is their merge
     const waiting = before ? openPendingRows(this.ctx, root.row.id) : []
-    const combined = waiting.length ? await combinedRows(repo, waiting, (p) => { const f = state.files.get(p); return f ? (f.oid ?? 'not-in-repo') : null }, (p) => readForRepo(this.teamRoot, root.folder, p)) : []
+    const looked = waiting.length ? await combinedRows(repo, waiting, (p) => { const f = state.files.get(p); return f ? (f.oid ?? 'not-in-repo') : null }, (p) => readForRepo(this.teamRoot, root.folder, p)) : { combined: [], edited: [] }
+    const combined = looked.combined
+    // a team file changed with no read of chat:sync/ by the chat's turn (someone edited it in Files, another chat's AI):
+    // not a combine; the computer's version is kept as a conflict copy, with the step line (the copy is recorded at the
+    // next sync)
+    for (const row of looked.edited) await closePendingAsCopy(this, root, repo, row, 'edited')
     const merging = combined.flatMap((c) => (c.commit ? [c.commit] : []))
     for (const c of combined) if (!c.commit) await closeRow(this.ctx, repo, c.row)
     const same = want.size === mainEntries.size && [...want].every(([p, e]) => { const m = mainEntries.get(p); return !!m && m.oid === e.oid && m.mode === e.mode })

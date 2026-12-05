@@ -103,5 +103,8 @@ describe('chat:sync/', () => {
     await syncOf(h.ctx).changes('alice', syncId, aliceChat, null)
     const list = await run('alice', aliceChat, fake({ tool: 'list', args: { path: 'chat:sync/' }, sayResult: true }))
     expect(list).toContain('Nothing waits to be combined in this chat.')
+    // alice's turn read it before the write: a combine (a merge point), not a conflict copy
+    expect(fs.readdirSync(path.join(files.root, folder)).some((n) => n.startsWith('page ('))).toBe(false)
+    expect(JSON.parse((h.ctx.db.query('SELECT read_json FROM sync_pending WHERE id = ?').get(pendingId) as { read_json: string }).read_json)).toHaveProperty(['page.html'])
   })
 })
