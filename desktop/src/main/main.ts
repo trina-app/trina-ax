@@ -618,10 +618,8 @@ function registerIpc() {
     const L = locale()
     const pick = t(L, 'term.pickFolder', { project: project.name || '…' })
     const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
-    if (r.canceled || !r.filePaths[0] || terminal.shownProject?.id !== project.id) return
-    // another project's linked folder, inside it or around it: refused in plain words, nothing changes
-    const taken = terminal.setProjectFolder(r.filePaths[0])
-    if (taken) await dialog.showMessageBox(win.win, { type: 'warning', message: t(L, 'sync.offOverlap'), detail: taken.overlap, noLink: true })
+    // another project's linked folder, inside it or around it: refused, said on the pane's sync line (Choose folder)
+    if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])
   })
   ipcMain.handle('ui:remove-team', (e, id: string) => (fromShell(e) ? win!.removeTeam(String(id)) : null))
   ipcMain.on('ui:open-team', (e, id: string) => fromShell(e) && void win!.openTeam(String(id)))

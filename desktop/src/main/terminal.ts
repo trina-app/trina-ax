@@ -330,20 +330,25 @@ export class TerminalHost {
 
   /** Link a folder to the shown chat's project on this computer (null: unlink, back to the home folder). A folder that
    * is another project's linked folder, inside it or holds it is refused (two syncs would write the same files): the
-   * other folder is returned and nothing changes. */
+   * other folder is returned, nothing changes and the pane's sync line says so (with Choose folder). */
   setProjectFolder(path: string | null): { overlap: string } | null {
     const p = this.project
     if (!p) return null
+    const key = projectKey(this.team, p.id)
     if (path) {
       const overlap = this.overlapOf(this.team, p.id, path)
-      if (overlap) return { overlap }
+      if (overlap) { this.pickRefused = key; this.tell(); return { overlap } }
     }
+    this.pickRefused = null
     if (path) this.saved.projects[projectKey(this.team, p.id)] = path
     else delete this.saved.projects[projectKey(this.team, p.id)]
     this.write()
     this.tell()
     return null
   }
+
+  /** the project whose last folder pick was refused as overlapping (the pane's sync line says so until the next pick) */
+  private pickRefused: string | null = null
 
   /** Another project's linked folder on this computer (any team) that is `folder`, is inside it or holds it, by real
    * paths; null: none. */
@@ -443,6 +448,8 @@ export class TerminalHost {
     const f = this.folder()
     if (!p) return undefined
     const base0 = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] }
+    // the folder just chosen overlaps another project's: nothing was linked
+    if (this.pickRefused === projectKey(this.team, p.id)) return { ...base0, state: 'off', off: 'overlap' }
     // the folder chosen for this project is gone (moved, deleted, a drive unplugged): said, with Choose folder
     if (!f.chosen) return this.saved.projects[projectKey(this.team, p.id)] ? { ...base0, state: 'off', off: 'missing' } : undefined
     const real = realFolder(f.path)
