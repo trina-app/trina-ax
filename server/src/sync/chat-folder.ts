@@ -18,11 +18,23 @@ import type { FolderRuleInput } from '@mycel/shared/api'
 import { badSegment } from '../policy/names'
 import { guestsAmong } from '../auth/guests'
 import { getFolder, writeFolderAccess } from '../admin/folders'
-import { subjectsOf } from '../chat/chat-audience'
+import { isPeopleRow, subjectsOf } from '../chat/chat-audience'
+import { teamDefaultLocale } from '../admin/settings'
 import { CHAT_TABLES, hasChatTables } from './tables'
+import { inPersonalFiles } from './chat-folder-at'
 
-/** The folder in a person's own files that holds their solo chats' synced folders. */
+/** The folder in a person's own files that holds their solo chats' synced folders (English; the name in the person's
+ * language: syncedDirName). */
 export const SYNCED_DIR = 'Synced'
+/** That folder's name per language. A folder made before (any of these names, "Synced" from the first version) is used
+ * again as it is (syncedDirFor), so no path that exists changes. */
+export const SYNCED_DIR_NAMES = { en: 'Synced', ko: '동기화', ja: '同期', zh: '同步', es: 'Sincronizado', id: 'Sinkron' } as const
+/** The name for a person: their own language, else the team's. */
+export function syncedDirName(db: Database, userId: string): string {
+  const u = db.query('SELECT locale FROM users WHERE id = ?').get(userId) as { locale: string | null } | null
+  const l = (u?.locale && u.locale in SYNCED_DIR_NAMES ? u.locale : teamDefaultLocale(db)) as keyof typeof SYNCED_DIR_NAMES
+  return SYNCED_DIR_NAMES[l] ?? SYNCED_DIR
+}
 /** The longest folder name a chat title becomes (in characters). */
 export const TITLE_SEGMENT_MAX = 80
 
@@ -54,13 +66,15 @@ export function chatRootPath(db: Database, root: Pick<ChatRootRow, 'folder_id'>)
   return getFolder(db, root.folder_id)?.path ?? null
 }
 
-/** In someone's own files (users/<id>/…): rules are never read there. */
-export const inPersonalFiles = (p: string) => p === 'users' || p.startsWith('users/')
+export { chatFolderAt, inPersonalFiles, unshareRoomSideChatsWithFolders } from './chat-folder-at'
 
 /** The rules a chat's folder in shared/ carries: its creator and its people (persons and groups), each with edit;
  * never a guest (a rule would claim their one place: auth/guests.ts). */
 export function chatFolderRules(db: Database, chat: { id: string; user_id: string }): FolderRuleInput[] {
-  const subjects = subjectsOf(db, chat.id)
+  // a chat no longer shared by name (made private, unshared by the start-up guard, moved into a project): its creator's
+  // alone, whatever audience rows are left
+  const row = db.query('SELECT people_shared_at, project_id FROM chats WHERE id = ?').get(chat.id) as { people_shared_at: string | null; project_id: string | null } | null
+  const subjects = row && isPeopleRow(row) ? subjectsOf(db, chat.id) : []
   const people = [...new Set([chat.user_id, ...subjects.filter((s) => s.type === 'user').map((s) => s.id)])]
   const live = new Set((people.length ? db.query(`SELECT id FROM users WHERE deleted_at IS NULL AND id IN (${people.map(() => '?').join(',')})`).all(...people) as { id: string }[] : []).map((r) => r.id))
   const guests = new Set(guestsAmong(db, people))
@@ -84,10 +98,11 @@ export function writeChatFolderRules(db: Database, chatId: string, actor: string
 }
 
 /** The chat that manages a folder's access now (see the header), or null: a chat root on this folders row, outside
- * users/, whose chat is there and not in the trash. */
+ * users/, whose chat is there, not in the trash and in no project. */
 export function managingChat(db: Database, folderId: string): { chatId: string; title: string } | null {
   if (!hasChatTables(db)) return null
-  const row = db.query(`SELECT s.chat_id, c.title, c.deleted_at, f.path FROM ${CHAT_TABLES.roots} s JOIN folders f ON f.id = s.folder_id LEFT JOIN chats c ON c.id = s.chat_id WHERE s.folder_id = ?`).get(folderId) as { chat_id: string; title: string | null; deleted_at: string | null; path: string } | null
-  if (!row || row.title === null || row.deleted_at || inPersonalFiles(row.path)) return null
+  const row = db.query(`SELECT s.chat_id, c.title, c.deleted_at, c.project_id, f.path FROM ${CHAT_TABLES.roots} s JOIN folders f ON f.id = s.folder_id LEFT JOIN chats c ON c.id = s.chat_id WHERE s.folder_id = ?`).get(folderId) as { chat_id: string; title: string | null; deleted_at: string | null; project_id: string | null; path: string } | null
+  if (!row || row.title === null || row.deleted_at || row.project_id || inPersonalFiles(row.path)) return null
   return { chatId: row.chat_id, title: row.title }
 }
+

@@ -35,6 +35,7 @@ import { CHANGED, listIn, lstatIn, lstatPinned, mkdirAt, mkdirPinned, mkdirsFor,
 import { getTeamSettings } from '../admin/settings'
 import { dropFolderRow, hasAccessSettings, runAccessHooks } from '../admin/folders'
 import { isTeamDefaultFolder } from '../admin/folder-keep'
+import { chatFolderAt } from '../sync/chat-folder-at'
 import { PRODUCT } from '@mycel/shared'
 import { publishChanges } from './changes'
 import { FileError, fileError } from './errors'
@@ -488,6 +489,18 @@ export class TeamFiles {
     if (why === 'protected') fileError('forbidden', 'protectedFolder')
     if (why === 'plugin') fileError('forbidden', 'pluginManaged', undefined, { reason: 'plugin_managed' })
   }
+  /**
+   * A chat's synced folder (sync/chat-folder.ts chatFolderAt) is `rel` or inside it: refused for everyone, owner
+   * included (409 managed_by_chat, with the chat's title). Its rules are the chat's people, written only where it is:
+   * moved into someone's own files it would be theirs alone (a member who can write it took it from the chat), renamed
+   * or moved elsewhere it would leave the place the chat named in its line, in the trash the chat's people lose it. A
+   * solo chat's folder may move inside its owner's own files (`to` there too), never out of them (it would carry no
+   * rules). Every client goes through here: the Files screen, the AI's file tools, MCP, the HTTP API.
+   */
+  private assertNotChatFolder(rel: string, to?: readonly string[]) {
+    const m = chatFolderAt(this.ctx.db, rel) ?? (to && to[0] !== 'users' ? chatFolderAt(this.ctx.db, rel, 'any') : null)
+    if (m) fileError('conflict', 'managedByChat', undefined, { reason: 'managed_by_chat', chatId: m.chatId, chat: m.title })
+  }
   /** Why assertMovable() refuses `segs` (null: it does not); the file listing's `fixed: 'always'` asks the same. */
   private unmovable(segs: string[]): 'protected' | 'plugin' | null {
     if (segs.length === 0 || (segs[0] === 'users' && segs.length <= 2) || segs[0] === PRODUCT.systemDir) return 'protected'
@@ -505,6 +518,8 @@ export class TeamFiles {
    */
   private fixedFor(user: Principal, rules: RuleSet, rel: string): 'admin' | 'always' | null {
     if (this.unmovable(segsOf(rel))) return 'always'
+    // a chat's synced folder whose access the chat manages: nobody moves, renames or deletes it (assertNotChatFolder)
+    if (chatFolderAt(this.ctx.db, rel)) return 'always'
     if (user.role !== 'owner' && user.role !== 'admin' && this.managedInside(rules, rel)) return 'admin'
     return null
   }
@@ -598,6 +613,8 @@ export class TeamFiles {
   private moveChecks(user: Principal, rules: RuleSet, from: string, to: string, onExists: 'fail' | 'rename', createDirs = false) {
     const fr = authorize(this.fx, rules, user, from, 'write', { mustExist: true })
     this.assertMovable(fr.segs)
+    // a chat's synced folder whose access the chat manages: nobody, said as that (before "admins only")
+    if (fr.st!.isDirectory()) this.assertNotChatFolder(fr.rel)
     // a group / project / rule folder (or one holding such a folder): admins and the owner only, renames included
     const managed = this.assertMayChangeManaged(user, rules, fr.rel)
     const isDir = fr.st!.isDirectory()
@@ -621,6 +638,7 @@ export class TeamFiles {
     }
     if (isDir && (target.join('/') === fr.rel || isUnder(fr.rel, target.join('/')))) fileError('validation', 'intoItself', { to })
     this.assertMovable(target)
+    if (isDir) this.assertNotChatFolder(fr.rel, target)
     if (isDir) this.assertSubtreeWritable(user, rules, fr.segs)
     return { fr, target, isDir, managed, same: false }
   }
@@ -1568,6 +1586,7 @@ export class TeamFiles {
     const rules = this.rules()
     const r = authorize(this.fx, rules, user, rel, 'write', { mustExist: true })
     this.assertMovable(r.segs)
+    if (r.st!.isDirectory()) this.assertNotChatFolder(r.rel)
     if (turnId !== null) {
       if (aiSkillPath(r.rel)) throw new Denied(AI_SKILL_TRASH_REFUSAL)
       // a folder that holds a skill root by its path, whatever it holds now; the reason says what it is
@@ -1735,6 +1754,7 @@ export class TeamFiles {
     if (fold(segs[0]!) === 'users' && segs.length >= 2 && segs[1] !== user.id) return 'another person\'s folder'
     if (isDir && segs.length === 1) return `a top-level folder never goes to the trash from a chat; ${manager ? 'the user deletes' : 'an admin deletes'} it on the Files screen`
     if (aiSkillPath(rel)) return AI_SKILL_TRASH_REFUSAL
+    if (isDir && chatFolderAt(this.ctx.db, rel)) return 'a chat\'s synced folder (or one that holds it): who can open it follows that chat, and it is not moved or deleted by hand'
     // a folder by what it is: a project's, a group's, the person's own, a rule folder, one that holds a skill root
     const folder = isDir ? this.aiFolderRefusal(user, rules, segs) : null
     if (folder) return folder

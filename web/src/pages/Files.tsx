@@ -1371,6 +1371,9 @@ function Files() {
                           onProject={(a) => navigate(`/projects/${a.project.id}`)}
                           onSuggest={me.user.role !== 'guest' && e.type === 'file' && e.path.startsWith(`users/${me.user.id}/`) && /\.(md|txt)$/i.test(e.name) ? () => setSuggesting(e.path) : null}
                           onAccess={e.type !== 'folder' ? null
+                            // a chat's synced folder: who can open it follows the chat; no Share here (the line inside
+                            // the folder says so: ChatManagedLine)
+                            : syncFolders?.some((f) => f.chat && f.folder.normalize('NFC') === e.path.normalize('NFC')) ? null
                             // a folder in my own files is shared in the file Share dialog, and my personal folder
                             // itself and the places Trina keeps there offer no Share at all
                             : isOwnPath(e.path, me.user.id) ? (offersFolderShare(e.path, me.user.id) ? () => openFileShare(e.path) : null)

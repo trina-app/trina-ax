@@ -25,6 +25,7 @@ import crypto from 'node:crypto'
 import type { SyncRestarted, SyncRestored } from '@mycel/shared/api'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { audit } from '../admin/audit'
+import { publishChatChanged } from '../chat/runtime'
 import { conflictCopyName } from '../files/store'
 import { closeRow, openPendingRows } from './pending'
 import { HttpError } from '../http/errors'
@@ -179,6 +180,15 @@ export class SyncRestoreService {
       await this.sync.main(root, repo)
       this.sync.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(repo.bytes(), root.row.id)
       audit(this.sync.ctx.db, { actor: userId, action: 'sync.restore', target: syncId, detail: { written, removed, skipped: skipped.length, closed } })
+      // a chat's synced folder: one line in that chat, "{name} restored the folder to {time}" (chat/people-share.ts
+      // folderEventsOf; shown to whoever can open the folder). A project's folder has no one chat to say it in
+      if (root.row.kind === 'chat' && root.row.chat_id && root.row.folder_id) {
+        try {
+          this.sync.ctx.db.query('INSERT INTO chat_folder_events (chat_id, at, actor_id, kind, folder_id, detail) VALUES (?, ?, ?, ?, ?, ?)').run(root.row.chat_id, new Date().toISOString(), userId, 'restored', root.row.folder_id, when)
+          // its open windows read the chat's lines again
+          publishChatChanged(this.sync.ctx, userId, root.row.chat_id)
+        } catch (e) { this.sync.ctx.log.warn('the restore line of a chat\'s synced folder was not written', { err: String((e as Error)?.message ?? e) }) }
+      }
       return { head: next, written, removed, skipped, closed }
     })
   }

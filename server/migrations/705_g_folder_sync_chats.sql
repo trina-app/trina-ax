@@ -54,14 +54,17 @@ CREATE TABLE sync_chat_idmap (
   PRIMARY KEY (root_id, old_commit)
 );
 
--- The chat's line "{actor}'s synced folder moved to {place}" between its messages (chat_audience_events has a fixed
--- kind CHECK list). folder_id: the folder as it is now (its path read when shown). Deleted with the chat.
+-- The chat's lines about its synced folder between its messages (chat_audience_events has a fixed kind CHECK list):
+-- kind 'moved' ("Sharing this chat moved {actor}'s synced folder to {place}") and 'restored' ("{actor} restored the
+-- folder to {time}": detail holds that point's time). folder_id: the folder as it is now (its path read when shown).
+-- Deleted with the chat.
 CREATE TABLE chat_folder_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
   at TEXT NOT NULL,
   actor_id TEXT NOT NULL,
   kind TEXT NOT NULL,
-  folder_id TEXT NOT NULL
+  folder_id TEXT NOT NULL,
+  detail TEXT
 );
 CREATE INDEX chat_folder_events_chat ON chat_folder_events(chat_id, at);

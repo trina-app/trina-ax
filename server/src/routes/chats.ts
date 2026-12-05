@@ -83,6 +83,8 @@ import { canonicalTimeZone } from '../system/time-zone'
 import { windowOf } from '../http/window-owner'
 import { readdirPinned } from '../policy/pinned'
 import { dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
+import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
+import { syncOf } from '../sync/service'
 import { sentTyped, typedAfterEdit, typedRowOf } from '../chat/typed-text'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
@@ -664,12 +666,16 @@ export const chatsRoutes: RouteModule = {
         ctx.db.query('UPDATE chats SET fork_parent = NULL WHERE id = ?').run(chat.id)
         audit(ctx.db, { actor: auth.user.id, action: 'chat.fork_detach', target: chat.id, detail: { from: chat.fork_parent } })
       }
+      // a chat with no project moved into one: from now on it syncs its project's folder, so its own synced folder stops
+      // being its (sync/chat-folder.ts; SyncService.dropChatRoot: the folder and its files stay where they are)
+      const intoProject = !!body.projectId && !chat.project_id && !!chatRootOf(ctx.db, chat.id)
       if (sets.length) {
         sets.push('updated_at = ?'); args.push(new Date().toISOString())
         // into a project or out of one, the chat stays in its history section (chat/nav-folders.ts: a section shows a
         // chat while it is in its person's history; owner decision 2026-11-22)
         ctx.db.query(`UPDATE chats SET ${sets.join(', ')} WHERE id = ?`).run(...args, chat.id)
       }
+      if (intoProject) void syncOf(ctx).dropChatRoot(chat.id, auth.user.id).catch((e) => c.get('log').warn('the synced folder of a chat moved into a project was not let go', { err: String((e as Error)?.message ?? e) }))
       if (sets.length || detach) rt.publishChat(auth.user.id, chat.id, 'updated')
       return chatOut(rt, auth.user.id, rt.store.chatRow(chat.id)!)
     })
@@ -706,7 +712,12 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.restoreChat, ({ c, params, auth }) => {
       const chat = chatOf(rt, c, auth, params.id, 'manage', { deleted: true }).row
       if (chat.deleted_at) {
-        ctx.db.query('UPDATE chats SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?').run(new Date().toISOString(), chat.id)
+        ctx.db.transaction(() => {
+          ctx.db.query('UPDATE chats SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?').run(new Date().toISOString(), chat.id)
+          // its synced folder in shared/ is the chat's again: its rules become the chat's people once more, in this same
+          // write (in the trash nothing managed them and an admin may have changed them: sync/chat-folder.ts)
+          writeChatFolderRules(ctx.db, chat.id, auth.user.id)
+        })()
         rt.publishChat(auth.user.id, chat.id, 'restored')
         // back: the "moved to the trash" notices nobody read yet would say something untrue now
         try { notificationsOf(ctx).chatLostTakenBack(chat.id) } catch (e) { c.get('log').warn('chat deleted notices not taken back', { err: e }) }

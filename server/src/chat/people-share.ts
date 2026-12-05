@@ -228,22 +228,26 @@ function audienceEventsOf(db: AppContext['db'], chatId: string, full: boolean): 
   return out
 }
 
-/** The chat's "synced folder moved" lines (chat_folder_events, migration 705; sync/service.ts moveChatFolder), oldest
- * first: the folder's path as it is now, only for a viewer who can open it (else the line is not shown); the actor named
- * as audienceEventsOf names people. */
+/** The chat's synced folder lines (chat_folder_events, migration 705), oldest first: "moved" (sync/service.ts
+ * moveChatFolder; the folder's path as it is now, `mine` for its actor) and "restored" (sync/restore.ts; the time of the
+ * point it went back to, kept in `detail`). Only for a viewer who can open the folder now (else the line is not shown);
+ * the actor named as audienceEventsOf names people. */
 function folderEventsOf(ctx: AppContext, chatId: string, viewer: string, full: boolean): NonNullable<ChatAudience['events']> {
-  let rows: { at: string; actor_id: string; folder_id: string }[]
-  // (a database from before 705: none)
-  try { rows = ctx.db.query('SELECT at, actor_id, folder_id FROM chat_folder_events WHERE chat_id = ? ORDER BY at, id LIMIT ?').all(chatId, AUDIENCE_EVENTS_SHOWN) as typeof rows } catch { return [] }
+  let rows: { at: string; actor_id: string; folder_id: string; kind: string; detail: string | null }[]
+  // (a database from before 705: none; one whose 705 had no detail column yet: the moves only)
+  try { rows = ctx.db.query('SELECT at, actor_id, folder_id, kind, detail FROM chat_folder_events WHERE chat_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(chatId, AUDIENCE_EVENTS_SHOWN) as typeof rows } catch {
+    try { rows = (ctx.db.query('SELECT at, actor_id, folder_id, kind FROM chat_folder_events WHERE chat_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(chatId, AUDIENCE_EVENTS_SHOWN) as typeof rows).map((r) => ({ ...r, detail: null })) } catch { return [] }
+  }
   if (!rows.length) return []
   const me = loadPrincipal(ctx.db, viewer)
   const out: NonNullable<ChatAudience['events']> = []
-  for (const e of rows) {
+  for (const e of rows.reverse()) {
     const f = ctx.db.query('SELECT path FROM folders WHERE id = ?').get(e.folder_id) as { path: string } | null
     if (!f || !me || !canRead(ctx.files, me, f.path)) continue
     const u = ctx.db.query('SELECT name, status, deleted_at FROM users WHERE id = ?').get(e.actor_id) as { name: string; status: string; deleted_at: string | null } | null
     if (!u || !(full || (u.status === 'active' && !u.deleted_at))) continue
-    out.push({ at: e.at, kind: 'folder', actor: u.name, names: [f.path] })
+    if (e.kind === 'restored') { if (e.detail) out.push({ at: e.at, kind: 'folderRestored', actor: u.name, names: [e.detail] }); continue }
+    out.push({ at: e.at, kind: 'folder', actor: u.name, names: [f.path], ...(e.actor_id === viewer ? { mine: true as const } : {}) })
   }
   return out
 }
@@ -506,7 +510,7 @@ function warnPicksOf(ctx: AppContext, list: readonly { subjectType: 'user' | 'gr
 }
 type Picked = { list: readonly { subjectType: 'user' | 'group'; subjectId: string }[]; added: readonly AudienceSubject[]; people: readonly string[] }
 /** The dialog's counts of a check (`picked`: the list as sent, the entries it adds and the people the check is for). */
-const checkOf = (ctx: AppContext, added: number, x: Findings, L: Locale, me: string, picked?: Picked): ShareCheck => ({
+const checkOf = (ctx: AppContext, chatId: string, added: number, x: Findings, L: Locale, me: string, picked?: Picked): ShareCheck => ({
   added, memoryAnswers: x.f.memoryAnswers.length, fileAnswers: x.f.fileAnswers.length, accountAnswers: x.f.accountAnswers.length,
   places: x.f.places, otherPlaces: x.f.otherPlaces, roomsUnseen: x.f.roomsUnseen, unchecked: x.f.unchecked.length, ...(x.earlierFiles ? { earlierFiles: x.earlierFiles } : {}),
   ...(x.made.length ? { madeFiles: madeOut(ctx, x.made, L, me, x.f) } : {}),
@@ -514,6 +518,9 @@ const checkOf = (ctx: AppContext, added: number, x: Findings, L: Locale, me: str
   ...(x.hidden.length ? { hiddenAnswers: x.hidden.length } : {}),
   ...(x.f.devAnswers.length ? { devAnswers: x.f.devAnswers.length } : {}),
   ...(picked ? { warnPicks: warnPicksOf(ctx, picked.list, picked.added, picked.people, [...x.f.missing, ...x.hiddenFrom]) } : {}),
+  // the chat's synced folder and its earlier versions reach them too (its history stays across the move; owner decision
+  // in docs/decisions/20261205-folder-sync-solo.md): one plain line
+  ...(added && chatRootOf(ctx.db, chatId) ? { syncedFolder: true as const } : {}),
 })
 /** A check with nothing in it but the files (a chat already shared: the step on its own). */
 const filesCheck = (ctx: AppContext, made: readonly MadeFile[], L: Locale, me: string): ShareCheck => ({
@@ -523,7 +530,7 @@ const filesCheck = (ctx: AppContext, made: readonly MadeFile[], L: Locale, me: s
 /** The key a save of `wanted` must carry: over the list, the people it brings, every answer id each warning is about
  * (not counts), the places, the earlier uploads and every message of every branch. */
 const keyOf = (ctx: AppContext, userId: string, chatId: string, wanted: readonly AudienceSubject[], x: Findings, messages: readonly string[], room: readonly string[] | null = null) =>
-  confirmMac(ctx, { kind: 'chat.audience', v: 3, userId, chatId, subjects: wanted.map(subjectKey).sort(), ...findingsState(x.f), earlierFiles: x.earlierFiles, made: madeState(x.made), messages, ...(x.hidden.length ? { hidden: x.hidden } : {}), ...(room ? { room: [...room].sort() } : {}) })
+  confirmMac(ctx, { kind: 'chat.audience', v: 3, userId, chatId, subjects: wanted.map(subjectKey).sort(), ...findingsState(x.f), earlierFiles: x.earlierFiles, made: madeState(x.made), messages, ...(x.hidden.length ? { hidden: x.hidden } : {}), ...(room ? { room: [...room].sort() } : {}), ...(chatRootOf(ctx.db, chatId) ? { synced: true } : {}) })
 
 /** The list as asked, without repeats or me (the creator is always in it, never an entry); at most CHAT_AUDIENCE_MAX. */
 function wantedOf(subjects: readonly { subjectType: 'user' | 'group'; subjectId: string }[], userId: string, locale: Locale): { wanted: AudienceSubject[]; seen: Set<string> } {
@@ -587,7 +594,7 @@ export async function previewChatAudience(ctx: AppContext, rt: ChatRuntime, user
   const x = await findingsFor(ctx, me, plan.r, plan.newPeople, { cache: checkCacheKey(ctx, userId, plan.r.id, plan.before, wanted, plan.newPeople, room) })
   // someone new would see a room it read but for old answers hidden from them: never shown, as a save says
   if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
-  return { check: checkOf(ctx, plan.newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added: plan.added, people: plan.newPeople }), previewKey: keyOf(ctx, userId, plan.r.id, wanted, x, plan.before.messages, room ? plan.newPeople : null) }
+  return { check: checkOf(ctx, plan.r.id, plan.newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added: plan.added, people: plan.newPeople }), previewKey: keyOf(ctx, userId, plan.r.id, wanted, x, plan.before.messages, room ? plan.newPeople : null) }
 }
 
 /** What a save is made against, read synchronously: the chat's entries, the people who see it now and every message of
@@ -653,7 +660,7 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
       // someone new would see a room it read but for old answers hidden from them: never shown, confirmed or not
       if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
       const key = keyOf(ctx, userId, r.id, wanted, x, before.messages, room ? newPeople : null)
-      if (body.confirmKey !== key) confirm = { status: 'confirm', check: checkOf(ctx, newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added, people: newPeople }), confirmKey: key, reason: body.confirmKey === undefined ? 'unchecked' : 'changed' }
+      if (body.confirmKey !== key) confirm = { status: 'confirm', check: checkOf(ctx, r.id, newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added, people: newPeople }), confirmKey: key, reason: body.confirmKey === undefined ? 'unchecked' : 'changed' }
       checked = x.f
       madeSeen = x.made
     } else if (body.withFiles && before.shared) {

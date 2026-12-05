@@ -58,12 +58,12 @@ import { closeRow, combinedRows, expirePending, openPending, openPendingRows } f
 import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { restoresBetween, TRAILER } from './history'
-import { deadSyncRoots, dropDeadSyncRoots, markMissing } from './cleanup'
+import { deadSyncRoots, dropDeadSyncRoots, dropSyncFiles, markMissing } from './cleanup'
 import { allTables, CHAT_TABLES, hasChatTables, PROJECT_TABLES, type SyncTables } from './tables'
 import { isPeopleRow } from '../chat/chat-audience'
 import { isInternalChat } from '../chat/internal-chats'
 import { dropFolderRow, ensureFolderRow as folderRowFor, getFolder, getFolderByPath, resolveFolderPath, writeFolderAccess } from '../admin/folders'
-import { chatFolderRules, chatRootOf, inPersonalFiles, SYNCED_DIR, titleSegment, writeChatFolderRules } from './chat-folder'
+import { chatFolderRules, chatRootOf, inPersonalFiles, SYNCED_DIR_NAMES, syncedDirName, titleSegment, writeChatFolderRules } from './chat-folder'
 import { foldKey } from '../policy/names'
 import { rmdirPinned } from '../policy/pinned'
 
@@ -425,13 +425,23 @@ export class SyncService {
     return { syncId: row.id, mode: 'trina', folder: root.folder, head, canSend: canWrite(this.ctx.files, user, root.folder), leftOut: this.leftOutFor(user, root) }
   }
 
-  /** A free folder name in `parentAbs` from `base` ("Promo", "Promo (2)", …), compared as the team folder folds names. */
-  private freeName(parentAbs: string, base: string): string {
-    const used = new Set<string>()
+  /** A free folder name in `parentAbs` from `base` ("Promo", "Promo (2)", …), compared as the team folder folds names.
+   * `taken`: names that count as taken though nothing is on disk (folders rows kept for a folder of that name). */
+  private freeName(parentAbs: string, base: string, taken: readonly string[] = []): string {
+    const used = new Set<string>(taken.map((n) => foldKey(n)))
     try { for (const e of fs.readdirSync(parentAbs)) used.add(foldKey(e)) } catch { /* not there yet */ }
     let out = base
     for (let i = 2; used.has(foldKey(out)); i++) out = `${base} (${i})`
     return out
+  }
+
+  /** The folder in a person's own files for their solo chats' synced folders: one already there under any language's
+   * name (the first version made "Synced" for everyone: those paths stay), else the name in their language. */
+  private syncedDirFor(userId: string): string {
+    const home = path.join(this.teamRoot, 'users', userId)
+    const names = new Set(Object.values(SYNCED_DIR_NAMES).map((n) => foldKey(n)))
+    try { for (const e of fs.readdirSync(home)) if (names.has(foldKey(e)) && isDir(path.join(home, e))) return e } catch { /* not there yet */ }
+    return syncedDirName(this.ctx.db, userId)
   }
 
   /** The chat's folder name (its title as one checked segment). */
@@ -448,8 +458,10 @@ export class SyncService {
     if (!cp.people) {
       // the creator's own chat: in their own files (only they see the chat, so the person linking is its creator)
       if (!cp.mine) refuse('not_found', 'no_access')
-      const parent = `users/${user.id}/${SYNCED_DIR}`
-      const parentAbs = path.join(this.teamRoot, 'users', user.id, SYNCED_DIR)
+      // its folder named in the person's language ("동기화", "Synced"); one made before under any of the names is kept
+      const dir = this.syncedDirFor(user.id)
+      const parent = `users/${user.id}/${dir}`
+      const parentAbs = path.join(this.teamRoot, 'users', user.id, dir)
       if (!isDir(parentAbs)) this.files.mkdir(user.id, parent)
       const made = this.files.mkdir(user.id, `${parent}/${this.freeName(parentAbs, base)}`)
       return db.transaction(() => {
@@ -470,16 +482,25 @@ export class SyncService {
     } catch (e) { this.unmakeSharedFolder(made); throw e }
   }
 
-  /** shared/<a free name from base>, made now (by the server: a member may not make folders at the top of shared/). */
+  /**
+   * shared/<a free name from base>, made now (by the server: a member may not make folders at the top of shared/). The
+   * name is the chat's title as one checked segment (titleSegment). It never takes the name of a folder that is there
+   * (on disk, folded as the team folder folds names) or of a folders row kept for one (an admin's folder with rules, a
+   * folder in the trash, a group's folder): " (2)", " (3)" and so on instead, so a member's chat never lands in, or
+   * takes the place of, a folder an admin set up.
+   */
   private makeSharedFolder(base: string): string {
     const locale = teamDefaultLocale(this.ctx.db)
+    const taken = (this.ctx.db.query("SELECT path FROM folders WHERE lower(substr(path, 1, 7)) = 'shared/'").all() as { path: string }[])
+      .map((r) => r.path.split('/')[1] ?? '').filter(Boolean)
     for (let n = 0; n < 5; n++) {
-      const name = this.freeName(path.join(this.teamRoot, 'shared'), base)
+      const name = this.freeName(path.join(this.teamRoot, 'shared'), base, taken)
       const want = `shared/${name}`
-      // a folders row kept there (rules of an older folder of that name): another name
-      if (getFolderByPath(this.ctx.db, want)) { fs.mkdirSync(path.join(this.teamRoot, 'shared'), { recursive: true }); continue }
+      // a folders row kept there under another form of the name: another name
+      if (getFolderByPath(this.ctx.db, want)) { taken.push(name); continue }
       const made = resolveFolderPath(this.ctx, want, { create: true, locale })
       if (made.created) return made.path
+      taken.push(name)
     }
     throw new HttpError('conflict')
   }
@@ -499,6 +520,36 @@ export class SyncService {
    * computer's link stay. A folder already outside users/ only gets the chat's rules again (the save wrote them in its
    * own transaction already; this catches a chat whose folder was moved elsewhere meanwhile). Returns where it went.
    */
+  /**
+   * A chat with no project was moved into a project (routes/chats.ts updateChat): from then on it syncs its project's
+   * folder, so its own synced folder is let go. The root row, the repo and its state go; the team folder and its files
+   * stay where they are (a solo chat's in its creator's own files, a folder in shared/ with the rules it had, now
+   * editable like any folder's), and each file keeps its own version history in Files. A computer linked to the old
+   * folder is told it is gone at its next sync and links the project's folder from the same chat.
+   */
+  async dropChatRoot(chatId: string, actorId: string): Promise<boolean> {
+    const first = this.chatRow(chatId)
+    if (!first) return false
+    return this.chatChain(first.id, async () => {
+      const row = this.chatRow(chatId)
+      if (!row) return false
+      // still a chat with no project (moved back out meanwhile): it keeps its folder
+      const chat = this.ctx.db.query('SELECT project_id FROM chats WHERE id = ?').get(chatId) as { project_id: string | null } | null
+      if (chat && !chat.project_id) return false
+      let folder: string | null = null
+      try { folder = this.where(row).folder } catch { /* gone or in the trash */ }
+      const run = async () => {
+        this.ctx.db.query(`DELETE FROM ${CHAT_TABLES.roots} WHERE id = ?`).run(row.id)
+        dropSyncFiles(this.ctx, row.id)
+      }
+      // under the folder's queue, as every sync call on it (a send that started finishes first)
+      if (folder) await inProjectQueue(this.ctx, { id: `sync-chat-${row.id}`, folderPath: folder }, run)
+      else await run()
+      audit(this.ctx.db, { actor: actorId, action: 'sync.unlink', target: row.id, detail: { chatId, why: 'chat_into_project' } })
+      return true
+    })
+  }
+
   async moveChatFolder(chatId: string, actorId: string): Promise<{ moved: boolean; folder: string } | null> {
     const first = this.chatRow(chatId)
     if (!first) return null
