@@ -14,12 +14,14 @@ const PROMPT_HELPERS = /^(gitstatusd|gitstatusd-\S+|conhost(\.exe)?|openconsole(
 
 export interface ProcRow { pid: number; ppid: number; name: string }
 
-/** Parse `ps -A -o pid=,ppid=,comm=`. */
+/** Parse `ps -A -o pid=,ppid=,comm=` and the Windows query's "<pid> <ppid> <name>" lines. PowerShell ends its lines with
+ * CRLF (Windows QA W2: the '\r' made every line fail, so no tab ever ran anything): any line end and any spaces or tabs
+ * around the fields are taken. The name keeps its last path part ('/' or '\'). */
 export function parsePs(out: string): ProcRow[] {
   const rows: ProcRow[] = []
-  for (const line of out.split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
-    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), name: (m[3] ?? '').trim().split('/').pop() ?? '' })
+  for (const line of out.split(/\r\n|\r|\n/)) {
+    const m = /^\s*(\d+)\s+(\d+)(?:\s+(.*?))?\s*$/.exec(line)
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), name: (m[3] ?? '').split(/[\\/]/).pop() ?? '' })
   }
   return rows
 }

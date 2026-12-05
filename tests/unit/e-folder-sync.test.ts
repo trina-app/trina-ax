@@ -168,6 +168,16 @@ describe('the process table (C2)', () => {
     expect([...(await runningShells([10, 20], async () => null))].sort()).toEqual([10, 20])
     expect([...(await runningShells([], async () => null))]).toEqual([])
   })
+
+  test('the Windows table: CRLF line ends, extra spaces and tabs, .exe names (Windows QA W2)', () => {
+    expect(parsePs('10 4 a.exe\r\n')).toEqual([{ pid: 10, ppid: 4, name: 'a.exe' }])
+    expect(parsePs('10 4 a.exe\r')).toEqual([{ pid: 10, ppid: 4, name: 'a.exe' }])
+    expect(parsePs('  10\t 4   my app.exe  \r\n\r\n20 10 C:\\Tools\\node.exe\r\n')).toEqual([{ pid: 10, ppid: 4, name: 'my app.exe' }, { pid: 20, ppid: 10, name: 'node.exe' }])
+    // what processTable's PowerShell line prints for a terminal tab: pwsh at its prompt (conhost under it) and a shell
+    // running node
+    const out = '0 0 System Idle Process\r\n4 0 System\r\n500 400 pwsh.exe\r\n501 500 conhost.exe\r\n600 400 powershell.exe\r\n601 600 node.exe\r\n602 601 cmd.exe\r\n'
+    expect([...busyShells(parsePs(out), [500, 600])]).toEqual([600])
+  })
 })
 
 describe('strings', () => {

@@ -20,7 +20,7 @@ import { configureSyncGit } from '../../server/src/sync/git'
 import { syncOf } from '../../server/src/sync/service'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
 import { SyncStore } from '../../desktop/src/main/sync/state'
-import { onlineOnly, scanFolder } from '../../desktop/src/main/sync/read'
+import { onlineOnly, parseWinAttributes, placeholderCandidate, PlaceholderCheck, scanFolder, type LocalScan } from '../../desktop/src/main/sync/read'
 import { FolderSync, type FolderSyncOptions, type SyncAsk, type SyncHttp } from '../../desktop/src/main/sync/engine'
 import { cloudFolder, TerminalHost } from '../../desktop/src/main/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
@@ -229,10 +229,10 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
   })
 
   test('online-only cloud files (a stub of the Windows attributes) are skipped and listed, never read, written or deleted', async () => {
-    expect(onlineOnly({ size: 10, blocks: 0 }, 'win32')).toBe(true)
-    expect(onlineOnly({ size: 10, blocks: 8 }, 'win32')).toBe(false)
-    expect(onlineOnly({ size: 0, blocks: 0 }, 'win32')).toBe(false)
-    expect(onlineOnly({ size: 10, blocks: 0 }, 'darwin')).toBe(false)
+    expect(onlineOnly({ size: 10, blocks: 0 }, 0x400000, 'win32')).toBe(true)
+    expect(onlineOnly({ size: 10, blocks: 8 }, 0x400000, 'win32')).toBe(false)
+    expect(onlineOnly({ size: 0, blocks: 0 }, undefined, 'win32')).toBe(false)
+    expect(onlineOnly({ size: 10, blocks: 0 }, undefined, 'darwin')).toBe(false)
     const cloud = new Set<number>()
     const online = (st: fs.Stats) => cloud.has(st.ino)
     const a = computer(alice, 'alice', { extra: { online } })
@@ -306,7 +306,7 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
 
   test('every new line has its words in every language; Korean says what to do', () => {
     for (const table of Object.values(STRINGS) as Record<string, string>[]) {
-      for (const k of ['sync.offCloud', 'sync.offOverlap', 'sync.onlineOnly', 'sync.limitedLater', 'sync.offMany', 'sync.offOther']) expect(table[k]?.length).toBeGreaterThan(20)
+      for (const k of ['sync.offCloud', 'sync.offOverlap', 'sync.onlineOnly', 'sync.badNames', 'sync.limitedLater', 'sync.offMany', 'sync.offOther']) expect(table[k]?.length).toBeGreaterThan(20)
     }
     const ko = STRINGS.ko as Record<string, string>
     expect(ko['sync.offCloud']).toContain('iCloud·Dropbox 같은 클라우드 폴더 밖의 폴더를 골라 주세요')
@@ -432,5 +432,110 @@ describe('without a code change', () => {
     await run(d, daveChat)
     expect(fs.readFileSync(path.join(d.root, 'bytes/crlf.txt')).equals(edits['bytes/crlf.txt'])).toBe(true)
     expect(fs.existsSync(path.join(d.root, 'bytes/new-empty.txt'))).toBe(true)
+  })
+})
+
+describe('the Windows QA of 12-06 (W1, W4, W5)', () => {
+  const scanOf = (maybe: { rel: string; size: number; mtimeMs?: number }[]): LocalScan => ({
+    files: new Map(), refused: [], links: [], online: [], truncated: false,
+    maybeOnline: maybe.map((m, i) => ({ rel: m.rel, st: { size: m.size, blocks: 0, mtimeMs: m.mtimeMs ?? 1, ctimeMs: 1, ino: i + 1, dev: 1 } })),
+  })
+
+  test('W1: a tiny file NTFS keeps in the MFT (no blocks) is a file; the attributes, read in one batch, decide what is online-only', async () => {
+    // the candidate: a size and no blocks, on Windows only (elsewhere a sparse file)
+    expect(placeholderCandidate({ size: 145, blocks: 0 }, 'win32')).toBe(true)
+    expect(placeholderCandidate({ size: 581, blocks: 1 }, 'win32')).toBe(false)
+    expect(placeholderCandidate({ size: 145, blocks: 0 }, 'darwin')).toBe(false)
+    expect(placeholderCandidate({ size: 145, blocks: 0 }, 'linux')).toBe(false)
+    // the decision: ARCHIVE / NORMAL is a plain small file; RECALL_ON_DATA_ACCESS, RECALL_ON_OPEN or OFFLINE is in the
+    // cloud; attributes that could not be read: the file is never read
+    expect(onlineOnly({ size: 145, blocks: 0 }, 0x20, 'win32')).toBe(false)
+    expect(onlineOnly({ size: 6, blocks: 0 }, 0x80, 'win32')).toBe(false)
+    for (const a of [0x400000, 0x40000, 0x1000, 0x400000 | 0x20 | 0x400]) expect([a, onlineOnly({ size: 50_000, blocks: 0 }, a, 'win32')]).toEqual([a, true])
+    expect(onlineOnly({ size: 145, blocks: 0 }, undefined, 'win32')).toBe(true)
+    expect(onlineOnly({ size: 145, blocks: 0 }, 0x400000, 'darwin')).toBe(false)
+    // the batch's answer: index and attributes a line, CRLF; an index outside the list and junk are dropped
+    expect([...parseWinAttributes('0\t32\r\n1\t4194336\r\n7\t32\r\njunk\r\n', 2)]).toEqual([[0, 32], [1, 4194336]])
+    // one call for all candidates; a plain file is remembered by its stat, a placeholder is asked again
+    const calls: string[][] = []
+    const cloud = new Set(['big.mp4'])
+    const check = new PlaceholderCheck('/r', async (abs) => { calls.push(abs.map((p) => path.basename(p))); return new Map(abs.map((p) => [p, cloud.has(path.basename(p)) ? 0x400020 : 0x20] as const)) }, 'win32')
+    const three = [{ rel: 'index.html', size: 145 }, { rel: 'package.json', size: 164 }, { rel: 'big.mp4', size: 50_000 }]
+    let s = await check.resolve(scanOf(three))
+    expect([[...s.files.keys()].sort(), s.online, s.maybeOnline]).toEqual([['index.html', 'package.json'], ['big.mp4'], []])
+    expect(calls).toEqual([['index.html', 'package.json', 'big.mp4']])
+    s = await check.resolve(scanOf(three))
+    expect(calls.at(-1)).toEqual(['big.mp4'])
+    // a changed file is asked again (its stat moved)
+    s = await check.resolve(scanOf([{ rel: 'index.html', size: 145, mtimeMs: 2 }, { rel: 'package.json', size: 164 }]))
+    expect(calls.at(-1)).toEqual(['index.html'])
+    // PowerShell did not answer: online-only for this scan (never read), asked again at the next
+    const broken = new PlaceholderCheck('/r', async () => { throw new Error('no powershell') }, 'win32')
+    s = await broken.resolve(scanOf([{ rel: 'a.txt', size: 10 }]))
+    expect([s.files.size, s.online]).toEqual([0, ['a.txt']])
+  })
+
+  test('W1 in a sync (Windows, stubbed attributes): files with no blocks are sent; a placeholder is listed, never read', async () => {
+    const calls: string[][] = []
+    const attributes = async (abs: readonly string[]) => { calls.push(abs.map((p) => path.basename(p))); return new Map(abs.map((p) => [p, path.basename(p) === 'cloud.txt' ? 0x400020 : 0x20] as const)) }
+    const a = computer(alice, 'alice', { extra: { platform: 'win32', attributes } })
+    expect((await run(a, aliceChat)).outcome).toBe('synced')
+    // a sparse file has a size and no blocks, as NTFS's tiny files and cloud placeholders do
+    const noBlocks = (rel: string, size: number) => { const f = path.join(a.root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); fs.truncateSync(f, size) }
+    noBlocks('w1/tiny.txt', 145)
+    noBlocks('w1/cloud.txt', 50_000)
+    expect(fs.statSync(path.join(a.root, 'w1/tiny.txt')).blocks).toBe(0)
+    const r = await run(a, aliceChat)
+    expect(r.outcome).toBe('synced')
+    expect(r.onlineOnly).toEqual(['w1/cloud.txt'])
+    expect(fs.statSync(teamFile('w1/tiny.txt')).size).toBe(145)
+    expect(fs.existsSync(teamFile('w1/cloud.txt'))).toBe(false)
+    // the next run asks only for the placeholder (the tiny file is known by its stat)
+    const before = calls.length
+    await run(a, aliceChat)
+    expect(calls.length).toBeGreaterThan(before)
+    expect(calls.slice(before).flat().every((n) => n === 'cloud.txt')).toBe(true)
+  })
+
+  test('W4: names no computer may have are left out and listed, the rest is sent; a name the team refuses is skipped and the send goes on', async () => {
+    const forms: string[] = []
+    const plain = httpOf(alice)
+    const http: SyncHttp = { ...plain, form: async (p, f, z) => { forms.push(f.meta ?? ''); return plain.form(p, f, z) } }
+    const a = computer(alice, 'alice', { http })
+    expect((await run(a, aliceChat)).outcome).toBe('synced')
+    put(a.root, 'w4/ok.txt', 'fine\n')
+    for (const n of ['what"ever.txt', 'q?.txt', 'trail.', 'aux.txt']) put(a.root, `w4/${n}`, 'x\n')
+    // the exclusion table allows a leading space; the team files' names do not (policy/names.ts): the team names the path
+    put(a.root, 'w4/ lead.txt', 'x\n')
+    const r = await run(a, aliceChat)
+    expect(r.outcome).toBe('synced')
+    expect([...r.badNames].sort()).toEqual(['w4/ lead.txt', 'w4/aux.txt', 'w4/q?.txt', 'w4/trail.', 'w4/what"ever.txt'])
+    expect(fs.readFileSync(teamFile('w4/ok.txt'), 'utf8')).toBe('fine\n')
+    expect(fs.existsSync(teamFile('w4/ lead.txt'))).toBe(false)
+    // never sent: the names refused on the computer
+    expect(forms.some((m) => m.includes('q?.txt') || m.includes('trail.') || m.includes('ever.txt'))).toBe(false)
+    // the next run: still listed, the refused name is not sent again, other changes go
+    put(a.root, 'w4/ok.txt', 'fine 2\n')
+    const before = forms.length
+    const r2 = await run(a, aliceChat)
+    expect(r2.outcome).toBe('synced')
+    expect(r2.badNames).toContain('w4/ lead.txt')
+    expect(forms.slice(before).some((m) => m.includes(' lead.txt'))).toBe(false)
+    expect(fs.readFileSync(teamFile('w4/ok.txt'), 'utf8')).toBe('fine 2\n')
+  })
+
+  test.skipIf(asRoot || process.platform === 'win32')('W5: a changed file that cannot be read now (locked; here: no read permission) is unsent and listed, and goes once it can be read', async () => {
+    const a = computer(alice, 'alice')
+    expect((await run(a, aliceChat)).outcome).toBe('synced')
+    put(a.root, 'w5/locked.txt', 'v1\n')
+    fs.chmodSync(path.join(a.root, 'w5/locked.txt'), 0o000)
+    const r = await run(a, aliceChat)
+    expect(r.unsent).toBe(1)
+    expect(r.problems).toContain('w5/locked.txt')
+    expect(fs.existsSync(teamFile('w5/locked.txt'))).toBe(false)
+    fs.chmodSync(path.join(a.root, 'w5/locked.txt'), 0o644)
+    const r2 = await run(a, aliceChat)
+    expect([r2.unsent, r2.problems]).toEqual([0, []])
+    expect(fs.readFileSync(teamFile('w5/locked.txt'), 'utf8')).toBe('v1\n')
   })
 })

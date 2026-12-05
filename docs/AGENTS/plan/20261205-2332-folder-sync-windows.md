@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 23:32
 - Branch: `fix/folder-sync-windows-1206`
-- Status: in progress
+- Status: done
 - Where: desktop/src/main/sync, shared/src/manifest/exclude.ts, server/src/sync/service.ts. Why: folder sync (#1105)
   must behave on Windows as on a Mac (Mac-only behaviour is a bug).
 - Version impact: patch (bug fixes of a shipped feature; no new API, the send refusal only gains a `path` param)
@@ -67,4 +67,13 @@ none (follows docs/decisions/20261202-folder-sync.md).
 
 ## Result
 
-(filled in at the end)
+Built as planned.
+
+- W1: read.ts `placeholderCandidate` / `onlineOnly(st, attrs, platform)` / `parseWinAttributes` / `winAttributes` /
+  `PlaceholderCheck`; the engine's scan is async and resolves candidates (seam `attributes` for tests).
+- W2: `parsePs` takes CRLF, CR, tabs and extra spaces; names keep their last `/` or `\` part.
+- W4: `judgeName` refuses `windows character` and `trailing dot or space` (after the device and 8.3 checks, so their
+  reasons stay). The report and pane gained `badNames` (`sync.badNames`, 6 languages). The server checks `badSegment`
+  on written paths before the commit and names the path in `params.path`; the engine drops that path, remembers it by
+  hash (not sent again until it changes) and sends the rest (at most one retry per path, then the old behaviour).
+- W5: `changes()` returns `unreadable` (EBUSY / EPERM / EACCES …, not ENOENT); counted in unsent and listed in problems.

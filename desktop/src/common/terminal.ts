@@ -42,6 +42,9 @@ export interface TermSyncView {
   media: number
   /** paths not written or not sent (at most 5 shown) */
   problems: string[]
+  /** names some computer cannot use (Windows: < > : " | ? *, a trailing dot or space, CON, NUL, …) or the team refused:
+   * not shared (at most 5 shown) */
+  badNames: string[]
   /** read only on the team: changes here stay on this computer */
   readOnly: boolean
   /** subfolders with their own access, not synced */

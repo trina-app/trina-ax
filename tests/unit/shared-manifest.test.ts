@@ -91,6 +91,17 @@ describe('refused names', () => {
     for (const n of ['console', 'CONTRIBUTING.md', 'null', 'COM10', 'auxiliary']) expect([n, rule(n)]).toEqual([n, 'ok'])
   })
 
+  test('names Windows cannot store are refused on every computer (Windows QA W4): < > " | ? *, a trailing dot or space', () => {
+    for (const n of ['what"ever.txt', 'q?.txt', 'a*b', 'a<b', 'a>b', 'pipe|name']) expect([n, rule(n)]).toEqual([n, 'refuse:windows character'])
+    for (const n of ['trail.', 'notes..', 'space ', 'mixed. ']) expect([n, rule(n)]).toEqual([n, 'refuse:trailing dot or space'])
+    // allowed on Windows: full-width look-alikes, a dot or space inside, a leading dot
+    for (const n of ['q？.txt', 'a ＂b', 'a.b.c', 'two words.txt', '.hidden', 'v1.2']) expect([n, rule(n)]).toEqual([n, 'ok'])
+    expect(judgePath('docs/q?.txt')).toEqual({ kind: 'refuse', reason: 'windows character', segment: 'q?.txt' })
+    expect(judgePath('old./a.txt')).toEqual({ kind: 'refuse', reason: 'trailing dot or space', segment: 'old.' })
+    // the table still wins: an excluded name with a trailing dot is left out quietly
+    expect(judgePath('.env.')).toEqual({ kind: 'exclude', rule: 'env', segment: '.env.' })
+  })
+
   test('the table wins over a refusal: a listed name is left out, not refused', () => {
     expect(rule('GIT~1')).toBe('git')
     expect(rule('.env\u200b')).toBe('env')

@@ -401,6 +401,7 @@ function renderSync(s: TermState) {
   if (v.full && v.state !== 'off') items.push({ text: tr(v.full === 'repo_full' ? 'sync.offFull' : 'sync.offStorage') })
   if (v.combine) items.push({ text: tr('sync.combineWait', { n: String(v.combine) }) })
   if (v.problems.length) items.push({ text: tr('sync.notWritten', { paths: v.problems.join(', ') }) })
+  if (v.badNames?.length) items.push({ text: tr('sync.badNames', { paths: v.badNames.join(', ') }) })
   if (v.held) items.push({ text: tr('sync.held', { n: String(v.held) }) })
   if (v.notDeleted) items.push({ text: tr('sync.notDeleted', { n: String(v.notDeleted) }) })
   if (v.media) items.push({ text: tr('sync.media', { n: String(v.media) }), get: true })
