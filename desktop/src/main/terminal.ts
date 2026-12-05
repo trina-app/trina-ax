@@ -402,12 +402,12 @@ export class TerminalHost {
     const f = this.folder()
     if (!p || !f.chosen) return undefined
     const real = realFolder(f.path)
-    const base = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0 }
+    const base = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0 }
     if (syncRefusedFolder(real, { home: homedir(), userData: this.o.userData })) return { ...base, state: 'off', off: 'refused' }
     const s = [...this.syncs.values()].find((x) => x.root === real)
     if (!s) return undefined
     const r = this.syncReports.get(real)
-    const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? 0 }
+    const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? 0, notDeleted: r?.notDeleted ?? 0, localOnly: r?.localOnly ?? 0, ...(r?.full ? { full: r.full } : {}) }
     if (r?.outcome === 'off' && r.off) view.off = r.off
     if (r?.outcome === 'off' && r.off === 'not_linked') view.state = 'waiting'
     return view

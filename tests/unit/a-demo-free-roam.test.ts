@@ -93,9 +93,14 @@ describe('a free-roam demo file starts only where only the gate reaches it', () 
     expect(() => load({ ...GOOD, mode: 'prod' })).toThrow(/development demo server only/)
   })
 
-  test('the file itself: one person, the free-roam fields only with kind freeRoam', () => {
-    const two = write('two.json', { ...FREE, personas: [...FREE.personas, { key: 'lead', username: 'leo', intro: 'x', questions: [] }] })
-    expect(() => loadAppConfig({ argv: ['--config', write('g1.json', GOOD)], env: { MYCEL_DEMO: two } })).toThrow(/exactly one persona/)
+  test('the file itself: the new hire and at most one more person, the free-roam fields only with kind freeRoam', () => {
+    const ceo = { key: 'ceo' as const, username: 'daniel', intro: 'x', questions: [] }
+    const two = write('two.json', { ...FREE, personas: [...FREE.personas, ceo] })
+    expect(() => loadAppConfig({ argv: ['--config', write('g0.json', GOOD)], env: { MYCEL_DEMO: two } })).not.toThrow()
+    const three = write('three.json', { ...FREE, personas: [...FREE.personas, ceo, { key: 'lead', username: 'leo', intro: 'x', questions: [] }] })
+    expect(() => loadAppConfig({ argv: ['--config', write('g1.json', GOOD)], env: { MYCEL_DEMO: three } })).toThrow(/at most one more/)
+    const noHire = write('nohire.json', { ...FREE, personas: [ceo] })
+    expect(() => loadAppConfig({ argv: ['--config', write('g3.json', GOOD)], env: { MYCEL_DEMO: noHire } })).toThrow(/newHire persona/)
     const stray = write('stray.json', { ...SCRIPTED, limitTokens: 1000 })
     expect(() => loadAppConfig({ argv: ['--config', write('g2.json', { mode: 'dev' })], env: { MYCEL_DEMO: stray } })).toThrow(/for kind "freeRoam" only/)
   })
@@ -115,6 +120,9 @@ describe('a free-roam demo server', () => {
     h = await harness('demo-free-roam', { mode: 'dev', demo: SCRIPTED })
     owner = await withOwner(h)
     minaId = (await addMember(h, owner, { username: 'mina', password: PW })).id
+    // the CEO the gate may switch to, and an admin nobody may be switched into (the person switch test)
+    await addMember(h, owner, { username: 'daniel', password: PW })
+    await addMember(h, owner, { username: 'adminx', role: 'admin', password: PW })
     ;(h.ctx.config as { demo?: DemoFile }).demo = FREE
     startFreeRoam(h.ctx)
     mina = h.client()
@@ -155,6 +163,45 @@ describe('a free-roam demo server', () => {
     expect(DemoFile.safeParse({ ...FREE, gateKeySha256: 'a'.repeat(64) }).success).toBe(true)
     expect(DemoFile.safeParse({ ...FREE, gateKeySha256: 'short' }).success).toBe(false)
     expect(DemoFile.safeParse({ ...SCRIPTED, gateKeySha256: 'a'.repeat(64) }).success).toBe(false)
+  })
+
+  // docs/decisions/20261205-demo-named-file-and-switch.md: the gate switches the visitor between Mina and Daniel (both
+  // members) on their own copy; the owner or an admin is never a person anyone switches into
+  test('the person switch: the CEO, a member, with the gate key; the old session ends; never the owner or an admin; one demo limit', async () => {
+    const config = h.ctx.config as { demo?: DemoFile }
+    const ownerName = (h.ctx.db.query("SELECT username FROM users WHERE role = 'owner'").get() as { username: string }).username
+    try {
+      config.demo = { ...FREE, personas: [...FREE.personas, { key: 'ceo', username: 'daniel', intro: 'CEO', questions: [] }] }
+      const c = h.client()
+      expect((await c.try('POST', API.demoSwitch.path, { key: 'newHire' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })).status).toBe(200)
+      const minaCookie = c.cookie
+      setDemoLimit(h.ctx.db, 5000)
+      const before = demoLimitState(h.ctx.db)
+      // no key: refused for every person
+      for (const key of ['newHire', 'ceo']) expect((await h.client().try('POST', API.demoSwitch.path, { key })).status).toBe(401)
+      // the gate's switch carries the visitor's instance cookie: Mina's session ends, Daniel's starts
+      expect((await c.try('POST', API.demoSwitch.path, { key: 'ceo' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })).status).toBe(200)
+      expect(c.cookie).not.toBe(minaCookie)
+      const me = await c.call('GET', API.me.path)
+      expect([me.user.username, me.user.role]).toEqual(['daniel', 'member'])
+      expect((await c.call('GET', API.demoInfo.path)).current).toBe('ceo')
+      const stale = h.client(); stale.cookie = minaCookie
+      expect((await stale.try('GET', API.me.path)).status).toBe(401)
+      // the demo limit is the instance's: a switch is no fresh budget
+      expect(demoLimitState(h.ctx.db)).toEqual(before)
+      // back to Mina
+      expect((await c.try('POST', API.demoSwitch.path, { key: 'newHire' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })).status).toBe(200)
+      expect((await c.call('GET', API.me.path)).user.username).toBe('mina')
+      // a person not in the demo file: not found; the owner or an admin named as a person: refused, no cookie
+      expect((await h.client().try('POST', API.demoSwitch.path, { key: 'lead' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })).status).toBe(404)
+      for (const username of [ownerName, 'adminx']) {
+        config.demo = { ...FREE, personas: [...FREE.personas, { key: 'ceo', username, intro: 'x', questions: [] }] }
+        const v = h.client()
+        const r = await v.try('POST', API.demoSwitch.path, { key: 'ceo' }, { [DEMO_GATE_KEY_HEADER]: GATE_KEY })
+        expect(r.status).toBe(401)
+        expect(v.cookie).toBeNull()
+      }
+    } finally { config.demo = FREE; setDemoLimit(h.ctx.db, null) }
   })
 
   test('the visitor signs in as the demo person (Mina) through the switch, and sees no development server', async () => {

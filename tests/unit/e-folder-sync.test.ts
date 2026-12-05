@@ -19,7 +19,7 @@ import { addMember, harness, withOwner, type Client, type Harness } from './a-li
 import { componentC } from '../../server/src/team-files/component'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
 import { configureSyncGit } from '../../server/src/sync/git'
-import { syncOf } from '../../server/src/sync/service'
+import { syncHooks, syncOf } from '../../server/src/sync/service'
 import { readSendZip } from '../../server/src/sync/zip'
 import { zipOut } from '../../server/src/system/zip-out'
 import { storedZip, readZipFile } from '../../desktop/src/main/sync/zip'
@@ -466,5 +466,102 @@ describe('deletes, media and names', () => {
     expect(fs.existsSync(path.join(root, 'mine.txt'))).toBe(false)
     expect(fs.existsSync(path.join(root, 'index.html'))).toBe(true)
     expect(a.sync.flag()).not.toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------- the server sync changes of #1036 / #1048
+describe('after the server sync changes (#1036, #1048)', () => {
+  test('a delete of a large media file carries its base, so the team deletes it too', async () => {
+    const a = computer(alice, 'alice')
+    const d = computer(dave, 'dave')
+    await run(a, aliceChat)
+    await run(d, daveChat)
+    const big = PNG(1_300_000)
+    put(d.root, 'video/trailer.png', big)
+    await run(d, daveChat)
+    await run(a, aliceChat)
+    expect(await a.sync.getMedia()).toBeGreaterThanOrEqual(1)
+    fs.rmSync(path.join(a.root, 'video/trailer.png'))
+    const r = await run(a, aliceChat)
+    expect(r.notDeleted).toBe(0)
+    expect(fs.existsSync(teamFile('video/trailer.png'))).toBe(false)
+  })
+
+  test('a delete the team does not take (its file changed meanwhile) comes back and is not sent again', async () => {
+    const a = computer(alice, 'alice')
+    await run(a, aliceChat)
+    put(a.root, 'notes/keep.txt', 'v1\n')
+    await run(a, aliceChat)
+    fs.rmSync(path.join(a.root, 'notes/keep.txt'))
+    // the team file changes between the server's hash and its delete
+    syncHooks.afterHash = (p) => { if (p === 'notes/keep.txt') fs.writeFileSync(teamFile('notes/keep.txt'), 'changed on the team\n') }
+    let r
+    try { r = await run(a, aliceChat) } finally { delete syncHooks.afterHash }
+    expect(r.notDeleted).toBe(1)
+    expect(fs.readFileSync(teamFile('notes/keep.txt'), 'utf8')).toBe('changed on the team\n')
+    // the receive brings the team's file back; the next sync sends no delete
+    const r2 = await run(a, aliceChat)
+    expect(read(a.root, 'notes/keep.txt')).toBe('changed on the team\n')
+    expect(r2.sent).toBe(0)
+    expect(fs.existsSync(teamFile('notes/keep.txt'))).toBe(true)
+  })
+
+  test('the team\'s history started again (since null, needsCombine): a fresh start that loses nothing', async () => {
+    const a = computer(alice, 'alice')
+    const d = computer(dave, 'dave')
+    await run(a, aliceChat)
+    await run(d, daveChat)
+    put(d.root, 'fresh/keep.txt', 'keep\n')
+    put(d.root, 'fresh/edited.txt', 'base\n')
+    put(d.root, 'fresh/gone.txt', 'gone\n')
+    put(d.root, 'fresh/local-del.txt', 'del\n')
+    put(d.root, 'fresh/team-changed.txt', 'old\n')
+    await run(d, daveChat)
+    await run(a, aliceChat)
+    // dave: one file deleted, one changed on the team
+    fs.rmSync(path.join(d.root, 'fresh/gone.txt'))
+    put(d.root, 'fresh/team-changed.txt', 'new from dave\n')
+    await run(d, daveChat)
+    // alice: one edit, one delete, not sent yet; her point is one the server no longer has
+    put(a.root, 'fresh/edited.txt', 'alice edit\n')
+    fs.rmSync(path.join(a.root, 'fresh/local-del.txt'))
+    const key = `team/alice/${projectId}`
+    a.store.write(key, { ...a.store.read(key, a.root), head: 'f'.repeat(40) })
+    const a2 = computer(alice, 'alice', { root: a.root, store: a.store })
+    const r = await run(a2, aliceChat)
+    expect(r.outcome).toBe('synced')
+    // the edit is sent, with no copy of the team's unchanged file beside it
+    expect(fs.readFileSync(teamFile('fresh/edited.txt'), 'utf8')).toBe('alice edit\n')
+    expect(fs.readdirSync(path.join(a.root, 'fresh')).filter((f) => f.includes('(Team version'))).toEqual([])
+    // the local delete is sent, not undone by the full list
+    expect(fs.existsSync(path.join(a.root, 'fresh/local-del.txt'))).toBe(false)
+    expect(fs.existsSync(teamFile('fresh/local-del.txt'))).toBe(false)
+    // the team's change comes (this computer had not changed the file)
+    expect(read(a.root, 'fresh/team-changed.txt')).toBe('new from dave\n')
+    // the file the team no longer has stays here, is never sent back as new, and is not deleted
+    expect(read(a.root, 'fresh/gone.txt')).toBe('gone\n')
+    expect(fs.existsSync(teamFile('fresh/gone.txt'))).toBe(false)
+    expect(r.localOnly).toBe(1)
+    put(a.root, 'fresh/gone.txt', 'edited later\n')
+    const r2 = await run(a2, aliceChat)
+    expect(r2.sent).toBe(0)
+    expect(fs.existsSync(teamFile('fresh/gone.txt'))).toBe(false)
+    expect(read(a.root, 'fresh/keep.txt')).toBe('keep\n')
+  })
+
+  test('a folder that is gone is never synced (no send of every file as deleted)', async () => {
+    const a = computer(alice, 'alice')
+    await run(a, aliceChat)
+    const before = fs.readdirSync(path.join(files().root, folder)).length
+    fs.rmSync(a.root, { recursive: true })
+    const r = await run(a, aliceChat)
+    expect(r).toMatchObject({ outcome: 'off', off: 'missing', sent: 0 })
+    expect(fs.readdirSync(path.join(files().root, folder)).length).toBe(before)
+  })
+
+  test('the new refusals and the full team folder have their own words in every language', () => {
+    for (const table of Object.values(STRINGS) as Record<string, string>[]) {
+      for (const k of ['sync.offStorage', 'sync.offRoots', 'sync.offMissing', 'sync.notDeleted', 'sync.localOnly', 'sync.offFull']) expect(table[k]?.length).toBeGreaterThan(10)
+    }
   })
 })
