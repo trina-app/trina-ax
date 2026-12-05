@@ -106,6 +106,16 @@ describe('a wildcard inside a name shows as "…"', () => {
     expect(searchPatternWords('\\bsalary\\b')).toBe('salary')
     expect(searchPatternWords('[sS]alary.*\\.xlsx')).toBe('salary .xlsx')
     expect(stepLabel('grep', { pattern: '(?i)[Ss]alary' }, 'en', none)).toBe('Search "Salary"')
+    // anchors, flags and a group's ends are looked past: the wildcard still stands against the name
+    expect(searchPatternWords('(?i).*alary')).toBe('…alary')
+    expect(searchPatternWords('^.*alary.*$')).toBe('…alary…')
+    expect(searchPatternWords('^\\walary$')).toBe('…alary')
+    expect(searchPatternWords('\\b\\w*alary\\b')).toBe('…alary')
+    expect(searchPatternWords('(.*alary)')).toBe('(…alary)')
+    expect(searchPatternWords('(?:.*alary|.*bonus)')).toBe('(…alary, …bonus)')
+    expect(stepLabel('grep', { pattern: '(?i)^.*alary' }, 'en', none)).toBe('Search "…alary"')
+    // the marks used inside never come out of a pattern that holds them
+    expect(searchPatternWords('a\u0001b.*c')).toBe('a b…c')
     // a plain word is shown as the AI wrote it
     expect(searchPatternWords('alary')).toBe('alary')
   })

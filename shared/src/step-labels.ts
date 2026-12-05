@@ -371,22 +371,39 @@ function caseClassLetter(body: string): string | null {
   return chars.every((c) => c.toLocaleLowerCase() === chars[0]!.toLocaleLowerCase()) ? chars[0]! : null
 }
 
-/**
 /** Where a pattern's wildcard stood while its words are read (gapWords turns it into "…" or a space). */
 const GAP = '\u0001'
+/** Where an anchor or a flag stood ("^", "$", "\b", "(?i)"): nothing in words, and no neighbour of a wildcard. */
+const MARK = '\u0002'
 /**
  * The wildcards of a pattern's words (GAP) said in words: a wildcard against a letter or a digit, with a letter, a digit
- * or the end of the words on its other side, is part of the name, so it shows as "…" ("*alary*" -> "…alary…": the AI
+ * or the end of the name on its other side, is part of the name, so it shows as "…" ("*alary*" -> "…alary…": the AI
  * leaves out the first letter to find "Salary" and "salary" alike, and "alary" alone read as a typo on demo.trina.app,
  * 12-06); any other wildcard is a space ("*salary*.xlsx" -> "…salary .xlsx", "A형.{0,40}(원|단가)" -> "A형 (원, 단가)").
+ * The end of a name: the end of the words, or a group's opening "(" or a "|" before it, a ")" or a "|" after it;
+ * anchors and flags (MARK) are looked past and then become spaces.
  */
-function gapWords(s: string): string {
+function gapWords(text: string): string {
+  const chars = [...text]
   const word = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c)
-  return s.replace(/\u0001+/g, (m, at: number) => {
-    const before = s[at - 1]
-    const after = s[at + m.length]
-    return (word(before) || word(after)) && (before === undefined || word(before)) && (after === undefined || word(after)) ? '…' : ' '
-  })
+  let out = ''
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i]!
+    if (c !== GAP) { out += c === MARK ? ' ' : c; continue }
+    let j = i
+    while (chars[j + 1] === GAP) j++
+    let b = i - 1
+    while (chars[b] === MARK) b--
+    let a = j + 1
+    while (chars[a] === MARK) a++
+    const before = chars[b]
+    const after = chars[a]
+    const startEdge = before === undefined || before === '(' || before === '|'
+    const endEdge = after === undefined || after === ')' || after === '|'
+    out += (word(before) || word(after)) && (startEdge || word(before)) && (endEdge || word(after)) ? '…' : ' '
+    i = j
+  }
+  return out
 }
 
 /**
@@ -416,7 +433,7 @@ function classWords(pattern: string, cls: RegExp): string {
  * wildcard is a name and shows as one. */
 export function globLabel(verb: string, pattern: unknown, folder: unknown): string {
   // (a regular expression's flags, "(?i)", are no part of a name: a glob has none, and the AI sometimes writes them)
-  const p = String(pattern ?? '').replace(/\(\?[a-z]+\)/gi, '').trim()
+  const p = String(pattern ?? '').replace(/[\u0001\u0002]/g, ' ').replace(/\(\?[a-z]+\)/gi, '').trim()
   const wild = /[*?[\]{}]/
   if (!wild.test(p)) return `${verb} "${clip(p, 60)}"${folder ? ` · ${clip(folder, 50)}` : ''}`
   const segs = p.split('/').filter(Boolean)
@@ -446,21 +463,23 @@ export function searchPatternWords(pattern: unknown): string {
   // (a one-letter class with no repeat is that letter: "[Bb]ooth" -> "Booth", QA TC-9641; any other class a gap)
   // (a wildcard is GAP until gapWords says it: "…" inside a name, else a space)
   const rep = String.raw`(?:[*+?]|\{\d*,?\d*\})?\??`
-  const s = gapWords(classWords(p, /\[((?:\\.|[^\]\\])*)\]([*+?]?(?:\{\d*,?\d*\})?)/g)
+  const words = classWords(p.replace(/[\u0001\u0002]/g, ' '), /\[((?:\\.|[^\]\\])*)\]([*+?]?(?:\{\d*,?\d*\})?)/g)
     .replace(new RegExp(String.raw`\\[pP]\{[^}]*\}` + rep, 'g'), GAP)
     .replace(new RegExp(String.raw`\\[dDwWS]` + rep, 'g'), GAP)
-    .replace(/\\[bBsnrt]/g, ' ')
+    .replace(/\\[bB]/g, MARK)
+    .replace(/\\[snrt]/g, ' ')
     .replace(/\\(.)/g, '$1')
     .replace(/\.(?:[*+?]|\{\d*,?\d*\})\??/g, GAP)
     .replace(/\{\d*,?\d*\}\??/g, '')
-    .replace(/\(\?[a-z]+\)/gi, ' ')
+    .replace(/\(\?[a-z]+\)/gi, MARK)
     .replace(/\(\?[:=!<]+/g, '(')
-    .replace(/[\^$]/g, ' ')
+    .replace(/[\^$]/g, MARK)
     .replace(/[*+?]+/g, ' ')
+  const s = gapWords(words)
     .replace(/\s*\|\s*/g, ', ')
     .replace(/\(\s*,?\s*/g, ' (').replace(/\s*,?\s*\)/g, ')')
     .replace(/\.(?=\s|$|\))/g, ' ')
-    .replace(/\(\)/g, ''))
+    .replace(/\(\)/g, '')
     .replace(/\s+/g, ' ')
     .replace(/^[\s,]+|[\s,]+$/g, '')
     .trim()
