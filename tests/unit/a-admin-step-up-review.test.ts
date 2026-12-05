@@ -188,6 +188,22 @@ describe('linking, replacing or removing an owner\'s Google login', () => {
     } finally { await h.close() }
   })
 
+  test('linking from a stepped-up sign-in: a link that itself proves Google 2-Step keeps the step-up; one that does not ends it', async () => {
+    const { h, owner, who, connect } = await googleTeam('step-up-review-google-link-mfa')
+    try {
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      // the connect asks Google for amr and auth_time too; this answer says 2-Step just now
+      who.extra = { amr: ['pwd', 'mfa'], auth_time: sec(h.auth.now()) }
+      expect((await connect(owner)).location).toBe('/settings/security?google=connected')
+      expect((await owner.call('GET', '/api/me')).session.stepUp).toMatchObject({ verified: true, methods: { totp: true, google: true } })
+      // another account, no 2-Step: the change ends the step-up as any link change does
+      who.sub = '102'; who.email = 'olga.other@acme.test'; who.extra = { auth_time: sec(h.auth.now()) }
+      expect((await connect(owner)).location).toBe('/settings/security?google=connected')
+      expect((await owner.call('GET', '/api/me')).session.stepUp).toMatchObject({ verified: false, methods: { totp: true, google: false } })
+    } finally { await h.close() }
+  })
+
   test('a trusted device is bound to the linked Google account: another link (by any build) ends it', async () => {
     const { h, owner } = await googleTeam('step-up-review-google-bound')
     try {
