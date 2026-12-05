@@ -903,6 +903,10 @@ connections with their address and the first 1,000 characters of their notes.
 ## Reads, writes and the confirmation card
 
 - MCP tools with `readOnlyHint: true` and `api_request` GET/HEAD are reads and run at once. Everything else is a write.
+  A tool's own marks (`readOnlyHint`, `destructiveHint: false`) count only on a listed service at its official address,
+  a Google app or any app on the person's computer (`read-mark.ts` `hintsTrusted`): on a connection someone added by its
+  address, a tool marked read-only asks on the read card (Allow, Always allow, Don't allow) in every chat, and a
+  non-destructive one never takes the create tier ([decision](decisions/20261205-unlisted-connection-hints.md)).
 - Writes follow the connection's write policy: `deny` refuses; `ask` (default) shows the server's own card
   (`ToolCtx.person.confirm`, never the AI's `ask_user`) with the connection's name, the tool or method and path, and
   everything that is sent (`details`: scrollable, with its size, recipient-like fields and `api_request`'s full address

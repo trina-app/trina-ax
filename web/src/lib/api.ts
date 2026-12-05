@@ -2,6 +2,7 @@
 // added by ApiClient. Every call goes through the shared contract (`API.x`), so request and response shapes are the
 // server's own zod schemas.
 import { API, ApiClient, ApiError, ERROR_MESSAGES, LOCALE_HEADER, isDefaultErrorMessage, type ErrorCode, type Locale } from '@mycel/shared/api'
+import { SOURCE_CODE } from '@mycel/shared'
 import { APP_RETURN_HEADER, APP_RETURN_KEY_HEADER, appReturnKeyOf, appReturnPortOf } from '@mycel/shared/desktop-bridge'
 import { currentLocale, t, translate, type MessageKey } from '../i18n'
 import { desktop, noPurchaseLinks } from './desktop'
@@ -213,7 +214,7 @@ export function errorText(e: unknown, locale: Locale, networkText: string): stri
     // a free-roam demo's fence (server/src/demo/guard.ts): one short line, the same everywhere, not an error to fix
     if (e.body.params?.reason === 'demo_fenced') return t('demo.free.fenced')
     if (e.body.params?.reason === 'demo_busy') return t('demo.free.busy')
-    if (e.body.params?.reason === 'demo_rest') return demoAnswerText(e.body, t, locale) ?? t('demo.free.rest')
+    if (e.body.params?.reason === 'demo_rest') return demoAnswerText(e.body, t, locale) ?? t('demo.free.rest', { repo: SOURCE_CODE.repository })
     const known = ERROR_MESSAGES[e.code]
     // handler-specific messages (e.g. "Someone else saved first.") are kept; default ones, older wordings included
     // (a Korean default saved with an answer before 0.2.16), follow the UI language

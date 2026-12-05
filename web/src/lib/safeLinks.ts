@@ -5,7 +5,9 @@
 
 const XLINK = 'http://www.w3.org/1999/xlink'
 
-/** The address of a link a document may open: absolute http(s) only. */
+/** The address of a link a document may open: absolute http(s) only. The one check for every link the app writes into
+ * an HTML string itself (the sheet preview's cell hyperlinks); web/test/unit/safe-href.test.ts fails on a raw
+ * href built by interpolation in web/src that does not take its value from here. */
 export function safeHref(href: string | null | undefined): string | null {
   if (!href) return null
   const v = href.trim()

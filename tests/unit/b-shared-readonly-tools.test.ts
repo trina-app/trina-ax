@@ -87,6 +87,9 @@ const last = (c: Card) => c.options.at(-1)!.value
 const sends = () => svc.calls.filter((c) => c.name === 'send_message').length
 const events = (turnId: string) => (db().query('SELECT tool, summary FROM tool_events WHERE turn_id = ? ORDER BY id').all(turnId) as { tool: string; summary: string }[])
 
+/** a listed service at its official address: its marks are trusted (read-mark.ts hintsTrusted) */
+const LISTED = { url: 'https://mcp.notion.com/mcp' }
+
 describe('a tool only the service calls read-only, in a shared chat (TC-4900)', () => {
   test("alice's own connection after the project's one notice: the sending tool still asks on its own card, and nothing is sent on no", async () => {
     const chat = await newShared()
@@ -163,7 +166,7 @@ describe('the name check (read-mark.ts)', () => {
     'SendMessage', 'sendMessage', 'send-message', 'Send.Message', 'ｓｅｎｄ_message', 'sеnd_message', 's​end_message', 'resend_invoice', 'sendmessage', 'postmessage', 'createissue', 'dispatch_event', 'emit_event', 'broadcast', 'push_notification', 'invoke_function', 'call_webhook', 'webhook', 'apply_label', 'commit_changes', 'release', 'launch_campaign', 'kill_process', 'terminate_instance', 'drop_table', 'wipe_disk', 'sms', 'text_user', 'ping_user', 'dial', 'place_call', 'checkout', 'pay_invoice', 'approve', 'respond', 'answer_ticket', 'submit', 'compose', 'rsvp', 'escalate', 'reassign', 'transfer', 'promote_user', 'demote', 'close_account', 'deactivate', 'activate', 'provision', 'spawn', 'fork_repo', 'clone_repo', 'retweet', 'repost', 'quote_tweet', 'vote', 'upvote', 'react', 'pin_message', 'acme_crm_lead_convert', 'hubspot_contacts_batch_archive', 'linear_issue_update', 'notion_pages_patch', 'stripe_v1_refunds', 'api_post', 'tool_post_message', 'my_tool_send', 'get_and_send', 'list_then_delete', 'fetch_and_post_message', 'readAndForward', 'search_and_reply', 'x__y__post_message', 'zapier_run_action', 'github_merge', 'query_execute', 'sql_query', 'run_sql', 'execute_sql', 'check_out', 'check_in', 'export_to_drive', 'download_and_share', 'share', 'gmail.send', 'calendar.events.insert', 'v2_send', 'send2', 'send_v2', 's3_put_object', 's3PutObject', 'PUTObject', 'HTTPPost', 'http_post', 'http_request', 'request', 'graphql', 'mutation', 'graphql_mutate', 'mutate', 'write', 'approveAll', 'unsubscribe', 'escalate_ticket', 'reply_all', 'acknowledge', 'snooze', 'dismiss', 'checkin', 'checkout_cart', 'enroll', 'register', 'signup', 'sign_up', 'login', 'logout', 'authorize', 'connect', 'disconnect', 'link_account', 'unlink', 'attach', 'detach', 'embed', 'inject', 'increment', 'decrement', 'bump', 'tick', 'ack', 'resolve_incident', 'reboot', 'restart', 'shutdown', 'scale', 'rollback', 'revert', 'undo', 'redo', 'apply', 'commit', 'push', 'pull', 'fetch_and_merge', 'send_message_preview', 'preview_send',
     // look-alike and invisible letters around a read verb
     'gеt_status', 'get_status​', '‍list_users', 'get⁠_send', 'lıst_users', 'get_stаtus']
-  const kind = (name: string, title: string | null = null) => readKind(true, {}, { name, title, readOnly: true })
+  const kind = (name: string, title: string | null = null) => readKind(true, LISTED, { name, title, readOnly: true })
 
   test('no probe name is a read in a shared chat; each asks on a card', () => {
     const reads = PROBE.filter((n) => kind(n) === 'read')
@@ -183,24 +186,24 @@ describe('the name check (read-mark.ts)', () => {
     for (const n of ['export_report', 'download_file', 'check_status', 'acme_export_rows']) expect([n, kind(n)]).toEqual([n, 'unsure'])
   })
   test('a tool whose own schema takes a recipient is a change, whatever its name (its card keeps the recipients in view)', () => {
-    const withArgs = (name: string, ...keys: string[]) => readKind(true, {}, { name, title: null, readOnly: true, inputSchema: { type: 'object', properties: Object.fromEntries(keys.map((k) => [k, { type: 'string' }])) } })
+    const withArgs = (name: string, ...keys: string[]) => readKind(true, LISTED, { name, title: null, readOnly: true, inputSchema: { type: 'object', properties: Object.fromEntries(keys.map((k) => [k, { type: 'string' }])) } })
     for (const k of ['to', 'cc', 'channel', 'channel_id', 'webhook_url', 'recipients', 'email', 'share_with', 'phone_number']) expect([k, withArgs('scrape_as_markdown', 'url', k)]).toEqual([k, 'change'])
     expect(withArgs('get_issue', 'to')).toBe('change')
     for (const k of ['url', 'link', 'host', 'query', 'format']) expect([k, withArgs('scrape_as_markdown', k)]).toEqual([k, 'read'])
     // outside a shared chat the mark is taken as it is
-    expect(readKind(false, {}, { name: 'scrape_as_markdown', title: null, readOnly: true, inputSchema: { properties: { to: {} } } })).toBe('read')
+    expect(readKind(false, LISTED, { name: 'scrape_as_markdown', title: null, readOnly: true, inputSchema: { properties: { to: {} } } })).toBe('read')
   })
   test('a title with a change word, a non-ASCII name, or no read-only mark: a change', () => {
     expect(kind('get_item', 'Send it')).toBe('change')
     expect(kind('get_сtatus')).toBe('change')
-    expect(readKind(true, {}, { name: 'search_tasks', title: null, readOnly: false })).toBe('change')
+    expect(readKind(true, LISTED, { name: 'search_tasks', title: null, readOnly: false })).toBe('change')
   })
   test('outside a shared chat, and for a Google app, the mark is taken as it is', () => {
-    expect(readKind(false, {}, { name: 'send_message', title: null, readOnly: true })).toBe('read')
+    expect(readKind(false, LISTED, { name: 'send_message', title: null, readOnly: true })).toBe('read')
     expect(readKind(true, { google_app: 'gmail' }, { name: 'send_message', title: null, readOnly: true })).toBe('read')
-    expect(readsHere(true, {}, { name: 'search_tasks', title: null, readOnly: true })).toBe(true)
-    expect(readsHere(true, {}, { name: 'scrape_as_markdown', title: null, readOnly: true })).toBe(true)
-    expect(readsHere(true, {}, { name: 'get_post', title: null, readOnly: true })).toBe(false)
+    expect(readsHere(true, LISTED, { name: 'search_tasks', title: null, readOnly: true })).toBe(true)
+    expect(readsHere(true, LISTED, { name: 'scrape_as_markdown', title: null, readOnly: true })).toBe(true)
+    expect(readsHere(true, LISTED, { name: 'get_post', title: null, readOnly: true })).toBe(false)
   })
   // ordinary look-ups whose change word is only a noun (security review of #1328, second round)
   const NOUN_READS = ['get_post', 'get_posts', 'list_shared_files', 'list_shared_drives', 'get_created_at', 'get_updated_at', 'list_pull_requests', 'list_webhooks', 'get_payment', 'list_charges', 'get_open_issues', 'list_commits', 'get_releases', 'list_deployments', 'get_schedule', 'list_notifications', 'get_attachments', 'list_connections', 'get_assignees', 'list_subscriptions', 'get_saved_searches', 'list_merge_requests', 'get_replies', 'get_invites', 'get_completed_tasks', 'list_installed_apps', 'get_reminders', 'get_reservations', 'get_last_login', 'get_embeddings', 'get_postal_code', 'get_enabled_features', 'get_status_updates', 'list_requests', 'get_post_comments', 'get_draft', 'list_drafts', 'search_by_creator', 'get_sql_schema', 'query_sql']
@@ -221,7 +224,7 @@ describe('the name check (read-mark.ts)', () => {
     expect(kind('get_post', 'Get post')).toBe('unsure')
     expect(kind('get_item', 'Get and delete an item')).toBe('change')
     expect(kind('get_post\u200b')).toBe('change')
-    expect(readKind(true, {}, { name: 'get_post', title: null, readOnly: false })).toBe('change')
+    expect(readKind(true, LISTED, { name: 'get_post', title: null, readOnly: false })).toBe('change')
   })
   test('plainName: NFKC and no invisible characters', () => {
     expect(plainName('ｓｅｎｄ')).toBe('send')

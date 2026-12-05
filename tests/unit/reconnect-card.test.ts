@@ -21,6 +21,7 @@ import { integrationsOf } from '../../server/src/integrations/connections/servic
 import { activeUser, getRow, type Row } from '../../server/src/integrations/connections/store'
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
 import { connectionKey, signInLost } from '../../server/src/integrations/connections/tools'
+import { listAsServiceForTests } from '../../server/src/integrations/connections/read-mark'
 import { googleAppsOf } from '../../server/src/integrations/google-apps/service'
 import { cardShown } from '../../server/src/chat/connect-service'
 import { reconnectWay } from '../../server/src/chat/reconnect-card'
@@ -66,6 +67,8 @@ const published: { userId: string; ev: any }[] = []
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
 
 beforeAll(async () => {
+  // the fake MCP server's marks count as a listed service's (read-mark.ts hintsTrusted): its whoami read raises no read card
+  listAsServiceForTests('https://mcp.expiry.example.com')
   h = await startHarness({ name: 'reconnect-card', askUserTimeoutMs: 6000, stallTimeoutMs: 60_000 })
   h.ctx.db.query("INSERT INTO settings (key, value) VALUES ('personalIntegrations', 'true') ON CONFLICT(key) DO UPDATE SET value='true'").run()
   const hub = h.rt().hub
@@ -74,7 +77,7 @@ beforeAll(async () => {
   hub.publishTo = (userId, w, ev) => { published.push({ userId, ev: JSON.parse(JSON.stringify(ev)) }); return publishTo(userId, w, ev) }
   integrationsOf(h.ctx, { net })
 })
-afterAll(async () => { await h?.close() })
+afterAll(async () => { listAsServiceForTests('https://mcp.expiry.example.com', false); await h?.close() })
 
 const cards = (turnId: string) => published.filter((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === turnId).map((p) => p.ev.data.request)
 const cardOf = (turnId: string) => waitFor(() => cards(turnId)[0], { timeoutMs: 20_000, what: 'connect card' })

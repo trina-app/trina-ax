@@ -214,7 +214,10 @@ sudo ./install-linux.sh install --from . --engine claude --engine codex
   - 패키지 버전: 배포판 릴리스(Debian 12·13, Ubuntu 24.04)를 고정하고, 패키지마다 최소 버전을 확인한다. 그 릴리스의 최신
     버전(보안 업데이트 포함)을 설치하고, 정확한 버전은 고정하지 않는다(미러가 옛 버전을 지우면 설치가 깨진다).
   - tesseract는 더 이상 설치하지 않는다(이미 있어도 쓰지 않음).
-- 엔진 바이너리는 공식 주소에서 받아 고정된 SHA-256과 비교한다(번들에 넣지 않음).
+- 엔진 바이너리는 공식 주소에서 받아 고정된 SHA-256과 비교한다(번들에 넣지 않음). 트리나가 내놓는 키트·이미지 어디에도
+  Claude Code나 Codex는 들어 있지 않다. 호스팅 서버의 이미지는 엔진을 기록만 하고, 첫 부팅 때
+  `install-linux.sh engines`가 같은 검사로 받아 넣는다([결정](decisions/20261205-image-without-engines.md)).
+  `sudo ./install-linux.sh engines`는 `root/install.json`이 적은 엔진 중 디스크에 없는 것만 받는다(서버를 멈춘 뒤 실행).
 - 방화벽(nftables)을 먼저 넣고, 실패하면 설치를 멈춘다: AI 엔진 계정은 `127.0.0.1:<모델 프록시 포트>` 말고는 아무 데도 못 나간다.
 - systemd 유닛: `mycel-firewall.timer`, `mycel-launcher.service`, `mycel-server.service`, `mycel-update.timer`.
 - 마지막 줄이 `installed …`이면 성공. 실패하면 이유를 출력하고 1로 끝난다.

@@ -2,6 +2,7 @@
 // docs/decisions/20261119-demo-free-roam-a.md). One visitor's own server behind demo-gate, signed in as the demo's one
 // person, with the real AI until the demo limit. These are the plain rules the screens share; nothing here talks to the
 // server (store/demo.ts reads GET /api/demo, components/demo/FreeRoam.tsx draws it).
+import { SOURCE_CODE } from '@mycel/shared'
 import { DEMO_BUSY_REASON, DEMO_LIMIT_REASON, DEMO_QUESTION_TOKENS, DEMO_REST_REASON, type ApiErrorBody, type Chat, type DemoInfo, type Locale, type Me, type Message } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 import { intlTag } from './format'
@@ -169,7 +170,7 @@ export function demoAnswerText(err: Pick<ApiErrorBody, 'params'> | null | undefi
   const until = demoRestUntil(err)
   if (until && Date.parse(until) > now.getTime()) return t('demo.free.restUntil', { time: formatRestTime(until, locale, now) })
   const key = demoAnswerKey(err)
-  return key ? t(key) : null
+  return key ? t(key, { repo: SOURCE_CODE.repository }) : null
 }
 
 /**

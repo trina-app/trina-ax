@@ -173,7 +173,8 @@ DISK="$WORK/disk.qcow2"
 qemu-img create -q -f qcow2 "$DISK" 12G
 virt-resize --quiet --expand /dev/sda1 "$OUT/cache/$IMG" "$DISK" > "$WORK/virt-resize.log" 2>&1 || { cat "$WORK/virt-resize.log"; die "virt-resize failed"; }
 
-# ---- 5. customize inside the image (network on: apt, engine downloads by the kit)
+# ---- 5. customize inside the image (network on: apt and the kit's downloads; never the AI engines, which the image
+#      must not carry: mycel-enroll downloads them at first boot)
 extra=()
 [[ $ALLOW_MISSING_KIT == 1 ]] && extra+=(--allow-missing-kit)
 if [[ -n "$APT_SNAPSHOT" ]]; then
