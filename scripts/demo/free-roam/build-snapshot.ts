@@ -421,7 +421,7 @@ export async function buildSnapshot(o: BuildOptions): Promise<{ dir: string; man
       // the team's default model is pinned: with the stand-in's connection kind a turn nobody chose a model for would
       // start on Opus (server/src/engine/claude.ts, that kind's default); the demo gate's model pin sends Sonnet anyway
       const owner = await ownerClient(inst.url, content.company.owner.username, ownerPassword)
-      await owner.call(API.updateEngines, { body: { defaultEngine: 'claude-code', defaultModel: SNAPSHOT_MODEL } })
+      await owner.call(API.updateEngines, { body: { defaultEngine: 'claude-code', defaultModel: SNAPSHOT_MODEL, defaultEffort: 'quick' } }) // 빠르게: lighter answers, more visitors per day
       log(`team default model: ${SNAPSHOT_MODEL}`)
       writeFakesAt(content.dir, content.fakes, path.join(base, SNAPSHOT_FAKES), now)
     } catch (e) {
