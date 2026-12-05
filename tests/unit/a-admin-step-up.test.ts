@@ -60,7 +60,7 @@ const verdict = (ep: Parameters<typeof enforceAuth>[0], role: Role, stepUpNeeded
 }
 /** The Welcome's setup endpoints: an unverified owner or admin reaches them only while the Welcome is open. A new one is
  * a reviewed choice (plan "Review 2" finding 1): add it here with the reason in its contract entry. */
-const SETUP_PINNED = ['applyOrganize', 'createSkillShare', 'createTeamIntegration', 'createTeamLink', 'deleteTeamIcon', 'driveAdminStatus', 'getProfileDraft', 'getSkillDraft', 'getTeamGoal', 'getTeamLink', 'getWelcome', 'googleAppsAdminStatus', 'listCredentials', 'listFolders', 'listTeamIntegrations', 'listUsers', 'organizeStatus', 'rankTeamFiles', 'revokeTeamLink', 'saveCompanyProfile', 'saveSkillDraft', 'setSkillShareTarget', 'settings', 'setupWelcomeTeam', 'startFormSkillDraft', 'startOrganize', 'startProfileDraft', 'startSkillDraft', 'startSkillMerge', 'teamFilesLanded', 'teamIconSiteRun', 'updateGroup', 'updateSettings', 'updateTeamLink', 'updateWelcome', 'welcomeBrand']
+const SETUP_PINNED = ['applyOrganize', 'createSkillShare', 'createTeamIntegration', 'createTeamLink', 'deleteTeamIcon', 'driveAdminStatus', 'getProfileDraft', 'getSkillDraft', 'getTeamGoal', 'getTeamLink', 'getWelcome', 'googleAppsAdminStatus', 'listFolders', 'listTeamIntegrations', 'listUsers', 'organizeStatus', 'rankTeamFiles', 'saveCompanyProfile', 'saveSkillDraft', 'setSkillShareTarget', 'settings', 'setupWelcomeTeam', 'startFormSkillDraft', 'startOrganize', 'startProfileDraft', 'startSkillDraft', 'startSkillMerge', 'teamFilesLanded', 'teamIconSiteRun', 'updateSettings', 'updateWelcome', 'welcomeBrand']
 const MEMBER_VIEW_PINNED = ['listGroups', 'listSkillChanges', 'listSkillPacks', 'officeUpdateStatus']
 
 describe('the contract table (enforceAuth)', () => {
@@ -176,10 +176,9 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     // a Google-only person has a method too (Google vouched with amr): an admin with Google linked and seen
     const adam = await addMember(h, owner, { username: 'adam', role: 'admin', ip: '10.0.0.20' })
     h.ctx.db.query("INSERT INTO login_identities (user_id, provider, subject, email, linked_at) VALUES (?, 'google', 'g-adam', 'adam@acme.test', ?)").run(adam.id, new Date(now()).toISOString())
-    // linked, no method yet: Confirm with Google first
-    const first = await adam.client.try('POST', '/api/me/mfa/enrol', { password: adam.password })
-    expect(first.status).toBe(409)
-    expect(first.body.error.params).toEqual({ reason: 'google_first' })
+    // linked, no method yet (Google never vouched): the authenticator path is open behind the password (trust on first
+    // use, never a dead end); only asked here, not finished
+    expect((await adam.client.try('POST', '/api/me/mfa/enrol')).body.error.params).toEqual({ reason: 'reauth_required' })
     h.ctx.db.query('UPDATE users SET google_mfa_seen_at = ? WHERE id = ?').run(new Date(now()).toISOString(), adam.id)
     expect((await adam.client.call('GET', '/api/me')).session.stepUp).toMatchObject({ verified: false, methods: { totp: false, google: true }, googleLinked: true })
     const r = await adam.client.try('POST', '/api/me/mfa/enrol', { password: adam.password })
@@ -546,8 +545,9 @@ describe('Google amr', () => {
       const cres = await owner.raw('POST', '/api/me/google/connect', { password: OWNER_PW })
       const con = started(cres, ((await cres.json()) as { url: string }).url)
       expect((await back(con.state, `${owner.cookie}; ${con.gsi}`)).headers.get('location')).toBe('/settings/security?google=connected')
-      // linked, no method: enrolling with the password is refused for Confirm with Google first
-      expect((await owner.try('POST', '/api/me/mfa/enrol', { password: OWNER_PW })).body.error.params).toEqual({ reason: 'google_first' })
+      // linked with no method yet (it linked without a step-up: trust on first use): Google never vouched, so it is no
+      // method, and the authenticator path stays open behind the password (never a dead end)
+      expect((await owner.try('POST', '/api/me/mfa/enrol')).body.error.params).toEqual({ reason: 'reauth_required' })
       const signInWithGoogle = async (ip: string) => {
         const browser = h.client({ ip })
         const sres = await browser.raw('POST', '/api/auth/google/start', {})
@@ -648,6 +648,19 @@ describe('the setup window', () => {
       expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
       h.ctx.db.query('INSERT INTO settings (key, value) VALUES (?, ?)').run(WELCOME_KEY, 'not json')
       expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
+      // open again: never for an admin; closed 7 days after the team was made; closed once the owner has a method
+      welcome(h, { startedAt: new Date().toISOString() })
+      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
+      h.ctx.db.query("UPDATE users SET role = 'admin' WHERE username = 'olga'").run()
+      expect((await owner.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'step_up_required' })
+      h.ctx.db.query("UPDATE users SET role = 'owner' WHERE username = 'olga'").run()
+      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
+      h.ctx.db.query("UPDATE users SET google_mfa_seen_at = ? WHERE username = 'olga'").run(new Date().toISOString())
+      expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
+      h.ctx.db.query("UPDATE users SET google_mfa_seen_at = NULL WHERE username = 'olga'").run()
+      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
+      h.advance(7 * 24 * 3600_000 + 60_000)
+      expect((await owner.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'step_up_required' })
     } finally { await h.close() }
   })
 })

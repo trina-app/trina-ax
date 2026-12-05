@@ -435,7 +435,7 @@ export const ja: Record<MessageKey, string> = {
   "stepUp.setup.google": "Googleアカウントの2段階認証プロセスを使う",
   "stepUp.setup.googleDesc": "サインイン時にGoogleがすでに2段階目の確認を求めているなら、それで十分です。",
   "stepUp.setup.app": "代わりに認証アプリを使う",
-  "stepUp.setup.googleFirst": "まずGoogleで確認してください。その後、設定 › セキュリティと端末 で認証アプリも追加できます。",
+  "stepUp.setup.googleFirst": "Google が2段階目を確認しない、または2段階認証プロセスがオフの場合は、認証アプリを使ってください。追加するときにパスワード（または Google）で一度だけ確認します。",
   "stepUp.setup.step1": "1. 認証アプリを入手",
   "stepUp.setup.getApp": "Google AuthenticatorまたはMicrosoft Authenticatorを、スマートフォンのアプリストアから無料で入手できます。",
   "stepUp.setup.appStore": "App Store",
