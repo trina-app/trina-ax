@@ -62,7 +62,7 @@ import { deadSyncRoots, dropDeadSyncRoots, markMissing } from './cleanup'
 import { allTables, CHAT_TABLES, hasChatTables, PROJECT_TABLES, type SyncTables } from './tables'
 import { isPeopleRow } from '../chat/chat-audience'
 import { isInternalChat } from '../chat/internal-chats'
-import { ensureFolderRow as folderRowFor, getFolder, getFolderByPath, resolveFolderPath, writeFolderAccess } from '../admin/folders'
+import { dropFolderRow, ensureFolderRow as folderRowFor, getFolder, getFolderByPath, resolveFolderPath, writeFolderAccess } from '../admin/folders'
 import { chatFolderRules, chatRootOf, inPersonalFiles, SYNCED_DIR, titleSegment, writeChatFolderRules } from './chat-folder'
 import { foldKey } from '../policy/names'
 import { rmdirPinned } from '../policy/pinned'
@@ -488,7 +488,8 @@ export class SyncService {
   private unmakeSharedFolder(rel: string) {
     try { rmdirPinned(path.join(this.teamRoot, ...rel.split('/'))) } catch { return }
     const f = getFolderByPath(this.ctx.db, rel)
-    if (f) this.ctx.db.transaction(() => { this.ctx.db.query('DELETE FROM folder_rules WHERE folder_id = ?').run(f.id); this.ctx.db.query('DELETE FROM folders WHERE id = ?').run(f.id) })()
+    // (its rules go with the row)
+    if (f) this.ctx.db.transaction(() => { dropFolderRow(this.ctx.db, f.id) })()
   }
 
   /**

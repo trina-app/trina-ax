@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 10:12
 - Branch: `feat/folder-sync-solo` (stacked on `feat/folder-sync-desktop`, PR #1028)
-- Status: in progress
+- Status: done
 - Where: server (sync, chat sharing, folder access), web (Files, Admin › Folder permissions, chat lines), desktop
   (terminal pane). Why: the owner's decision 11 of the folder sync plan
   (`docs/AGENTS/plan/20261202-0756-terminal-project-git.md` on `plan/terminal-project-git`, "Later": "Solo chats and
@@ -97,4 +97,7 @@ New: `docs/decisions/20261205-folder-sync-solo.md`. Changes the "Later" list of
 
 ## Result
 
-Filled in at the end.
+Built as planned (decision `docs/decisions/20261205-folder-sync-solo.md`). Differences: the desktop has no link sheet
+(#1028 links with the pane's folder button and the system picker), so only the button's words change; the decision file
+is named after the branch. Tests: `tests/unit/b-sync-chat.test.ts` (11), the sync and sharing suites. Screenshots of the
+chat line and the Files line at 1440/390, light/dark, en/ko were checked on a demo server.
