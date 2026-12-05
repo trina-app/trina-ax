@@ -5142,7 +5142,7 @@ export const id: Record<MessageKey, string> = {
   "demo.free.limit.look": "Lihat-lihat",
   "demo.free.out": "Semua pertanyaan Anda sudah terpakai. Anda tetap bisa melihat-lihat semua yang ada di sini.",
   "demo.free.outPlaceholder": "Tidak ada pertanyaan tersisa di demo ini",
-  "demo.free.rest": "Demo langsung sedang istirahat, coba lagi nanti.",
+  "demo.free.rest": "Demo langsung dijeda sebentar. Coba lagi dalam beberapa menit. Sementara itu: tonton video demo (https://youtu.be/-Nd5EiLh6z8) atau baca kodenya di GitHub ({repo}).",
   "demo.free.busy": "Demo sedang sibuk, coba lagi sebentar lagi.",
   "demo.free.restUntil": "AI sedang istirahat. Coba lagi sekitar pukul {time}. Sementara itu, Anda tetap bisa melihat-lihat tim.",
   "demo.free.resting": "AI istirahat sampai sekitar pukul {time}",

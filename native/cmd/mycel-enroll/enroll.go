@@ -30,6 +30,7 @@ type Paths struct {
 	StatusFile        string // /run/ax/enroll-status.json
 	Base              string // /var/lib/mycel
 	Seed              string // /usr/lib/mycel/seed-base
+	Kit               string // /usr/lib/mycel/kit: the kit the image keeps ("" = no engines step)
 	DefaultFile       string // /etc/default/mycel
 	CloudInitDisabled string // /etc/cloud/cloud-init.disabled
 	ServerUser        string // axserver
@@ -57,6 +58,8 @@ type Enroller struct {
 	Getenv        func(string) string
 	Out           io.Writer
 	RetryDeadline time.Duration
+	// EngineDeadline bounds the engines step (downloads included): a clear failure before ax-hostd gives up on the enroll
+	EngineDeadline time.Duration
 	// StatusHook (tests) sees every status written
 	StatusHook func(statusFile)
 
@@ -150,6 +153,11 @@ func (e *Enroller) cloud(mode *string) error {
 			return fail("kit_incomplete", "reattach: the kit copy onto %s never finished (%s)", e.P.Base, seedMarker)
 		}
 		e.kitVersion = e.readKitVersion()
+		// the data disk normally has them already (installed at the team's first boot): then this changes nothing
+		e.setStep("engines", *mode)
+		if err := e.engines(); err != nil {
+			return err
+		}
 		e.setStep("apply", *mode)
 		if err := e.writeDefaults(); err != nil {
 			return err
@@ -164,6 +172,14 @@ func (e *Enroller) cloud(mode *string) error {
 	e.setStep("seed", *mode)
 	if err := e.seed(); err != nil {
 		return err
+	}
+	// before the one-time token is used: a server that cannot get its engines fails here, and the team is not enrolled.
+	// A restore test (verify) never starts the server and needs none.
+	if cfg.Mode != "verify" {
+		e.setStep("engines", *mode)
+		if err := e.engines(); err != nil {
+			return err
+		}
 	}
 
 	var relay *relayKey
@@ -358,6 +374,74 @@ func (e *Enroller) serverAccount() error {
 	return nil
 }
 
+// ---------- engines ----------
+
+// engineRetryWaits: the pauses before the second and third run of the installer (each run already tries a failed
+// download again itself, curl --retry 3)
+var engineRetryWaits = []time.Duration{10 * time.Second, 30 * time.Second}
+
+// engines installs the AI engines the install names (Claude Code, Codex) when they are not on the data disk yet. An
+// image never carries an engine binary (Claude Code is not ours to hand out; docs/decisions/20261205-image-without-engines.md):
+// the kit the image keeps downloads the pinned versions with the same checks as every Linux install
+// (install-linux.sh engines: the host's engine cache or the official address, pinned SHA-256 and size, ELF, --version
+// as the engine account). The launcher refuses to start without its engine, so this runs before the units start.
+func (e *Enroller) engines() error {
+	if e.P.Kit == "" {
+		return nil
+	}
+	script := filepath.Join(e.P.Kit, "install-linux.sh")
+	if !exists(script) {
+		fmt.Fprintf(e.Out, "mycel-enroll: engines: no kit at %s, nothing to install\n", e.P.Kit)
+		return nil
+	}
+	limit := e.EngineDeadline
+	if limit <= 0 {
+		limit = 3 * time.Minute
+	}
+	t0 := e.Now()
+	deadline := t0.Add(limit)
+	var last error
+	for try := 1; ; try++ {
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		out, err := e.Run.Run(ctx, "bash", []string{script, "engines", "--from", e.P.Kit}, nil)
+		cancel()
+		if err == nil {
+			fmt.Fprintf(e.Out, "mycel-enroll: engines: %s (%.1fs)\n", lastLine(string(out)), e.Now().Sub(t0).Seconds())
+			return nil
+		}
+		last = err
+		if try > len(engineRetryWaits) || e.Now().Add(engineRetryWaits[try-1]).After(deadline) {
+			break
+		}
+		fmt.Fprintf(e.Out, "mycel-enroll: engines: try %d failed, again in %s: %s\n", try, engineRetryWaits[try-1], tailOf(last, 300))
+		e.Sleep(engineRetryWaits[try-1])
+	}
+	return fail("engine_download_failed", "the AI engines could not be downloaded and installed (install-linux.sh engines, %.0fs): %s",
+		e.Now().Sub(t0).Seconds(), tailOf(last, 700))
+}
+
+// lastLine: the last non-empty line of a program's output
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// tailOf: the end of a failed command's stderr (the installer says why on its last lines), at most n bytes
+func tailOf(err error, n int) string {
+	var ce *CmdError
+	s := err.Error()
+	if errors.As(err, &ce) {
+		s = strings.TrimSpace(ce.Stderr)
+		if s == "" {
+			s = ce.Error()
+		}
+	}
+	if len(s) > n {
+		s = "…" + s[len(s)-n:]
+	}
+	return s
+}
+
 // ---------- start ----------
 
 func (e *Enroller) start() error {
@@ -396,6 +480,10 @@ func (e *Enroller) standalone() error {
 	}
 	e.step = "seed"
 	if err := e.seed(); err != nil {
+		return err
+	}
+	e.step = "engines"
+	if err := e.engines(); err != nil {
 		return err
 	}
 	e.step = "apply"

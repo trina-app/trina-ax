@@ -5,6 +5,8 @@
 #   sudo ./install-linux.sh install   --from <kit> [--engine claude[=FILE]] [--engine codex[=FILE]] [options]
 #   sudo ./install-linux.sh update    --from <newer kit>          (= install; switches app/current to the new version)
 #   sudo ./install-linux.sh repair    [--from <kit>]              (install again with the arguments in root/install.json)
+#   sudo ./install-linux.sh engines   [--from <kit>]              (only the engines root/install.json names that are not
+#                                                                  on disk yet: the first boot of a hosted image)
 #   sudo ./install-linux.sh uninstall [--purge] [--keep-logins]   (default: the team folder, data and config stay)
 #        ./install-linux.sh check     --from <kit> [...]          (no root: checks the system and the kit, changes nothing)
 #
@@ -14,6 +16,8 @@
 #                         checked; hosted tenants copy it from the host's read-only cache /var/cache/mycel-engines.
 #                         With FILE that ELF executable is used (version checked against the pin: hosted refuses a
 #                         different one, self-install warns). An engine installed earlier and not named stays.
+#                         With --image-mode nothing is downloaded and FILE is refused: an image never carries an
+#                         engine. The engines are recorded and `install-linux.sh engines` fetches them at first boot.
 #   --id ID               product id: /var/lib/<id>, unit names <id>-*.service, nft table inet <id> (default mycel)
 #   --server-user NAME    server account (default axserver; required with a non-default --id)
 #   --agent-user NAME     engine account (default axagent; required with a non-default --id)
@@ -60,7 +64,7 @@
 #   --image-mode          install only, for a template build (scripts/image/customize.sh: virt-customize, no running
 #                         systemd): install the files and the units, but enable and start nothing, write no setup code,
 #                         load no engine firewall, wait for no health. Live-kernel checks only warn (the booted VM runs
-#                         them again). Implies --hosted.
+#                         them again). Implies --hosted. The engines named are not downloaded (see --engine).
 #   --no-systemd          no systemd here (a test container): write everything but the units and print how to run
 #                         `mycel-ctl supervise` instead (not supported for real use)
 #   uninstall: --purge also deletes the data, the team folder and the accounts; --keep-logins keeps agent/codex-auth
@@ -83,9 +87,9 @@ ENGINE_CACHE=/var/cache/mycel-engines
 
 CMD=${1:-}
 case "$CMD" in
-  install|update|repair|uninstall|check) shift ;;
+  install|update|repair|engines|uninstall|check) shift ;;
   -h|--help|"") awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
-  *) echo "install: unknown command $CMD (install, update, repair, uninstall, check)" >&2; exit 2 ;;
+  *) echo "install: unknown command $CMD (install, update, repair, engines, uninstall, check)" >&2; exit 2 ;;
 esac
 
 ID=mycel SRV_USER="" AGT_USER="" PORT=47820 PROXY_PORT=47821 TLS_PORT=0
@@ -149,6 +153,8 @@ given() { local s; for s in ${SET[@]+"${SET[@]}"}; do [ "$s" = "$1" ] && return 
 ! { given devenv && given nodevenv; } || die "--dev-env and --no-dev-env exclude each other"
 ! { given auto && given hosted; } || die "--auto-update is for self-installs; the hosted service updates its tenants"
 [ "$IMAGE_MODE" = 0 ] || [ "$CMD" = install ] || die "--image-mode is for install only (a template build)"
+# the image installs no engine, so a catalog for one would be lost; the first boot installs the kit's locked catalog
+[ "$IMAGE_MODE" = 0 ] || [ -z "$CODEX_MODELS" ] || die "--codex-models does not go with --image-mode: the image installs no engine (the first boot uses the kit's locked catalog)"
 
 [ "$(uname -s)" = Linux ] || die "Linux only (macOS: scripts/install-macos.sh)"
 [ "$CMD" = check ] || [ "$(id -u)" = 0 ] || die "run as root (sudo), or \`$0 check --from <kit>\` to only check"
@@ -157,7 +163,7 @@ BASE="/var/lib/$ID"
 
 # ---- repair / update: the arguments of the earlier install (root/install.json, root-owned) ----
 INSTALL_JSON="$BASE/root/install.json"
-if [ "$CMD" = repair ] || [ "$CMD" = update ] || [ "$CMD" = uninstall ]; then
+if [ "$CMD" = repair ] || [ "$CMD" = update ] || [ "$CMD" = engines ] || [ "$CMD" = uninstall ]; then
   if [ -f "$INSTALL_JSON" ] && [ ! -L "$INSTALL_JSON" ] && [ "$(stat -c %U "$INSTALL_JSON")" = root ]; then
     j() { sed -n "s/^[[:space:]]*\"$1\":[[:space:]]*\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}[[:space:]]*$/\1/p" "$INSTALL_JSON" | head -n 1; }
     given srv || SRV_USER=$(j serverUser)
@@ -353,20 +359,20 @@ fi
 # ---- the kit: repair without --from takes the installed version, copied and verified in a root-only folder ----
 ITMP="$BASE/.install-tmp"
 RKIT="$BASE/.install-kit"
-if [ "$CMD" = repair ] && [ -z "$FROM" ]; then
+if { [ "$CMD" = repair ] || [ "$CMD" = engines ]; } && [ -z "$FROM" ]; then
   # the installed copy is used only when it verifies as a signed release (below, without --allow-unsigned), also on an
   # install that accepts unsigned versions: a signed version there is as trustworthy as anywhere
   CURV=$(readlink "$BASE/app/current" 2>/dev/null | sed -n 's#^versions/\([0-9A-Za-z][0-9A-Za-z.+_-]*\)$#\1#p')
-  [ -n "$CURV" ] || die "repair: app/current names no version; give --from <kit>"
-  [ -x "$BASE/root/mycel-ctl" ] && [ "$(stat -c %U "$BASE/root/mycel-ctl")" = root ] || die "repair: root/mycel-ctl missing; give --from <kit>"
-  [ ! -L "$BASE" ] && [ ! -L "$BASE/app" ] && [ ! -L "$BASE/app/versions" ] && [ ! -L "$BASE/app/versions/$CURV" ] || die "repair: a link in the install folder; give --from <kit>"
+  [ -n "$CURV" ] || die "$CMD: app/current names no version; give --from <kit>"
+  [ -x "$BASE/root/mycel-ctl" ] && [ "$(stat -c %U "$BASE/root/mycel-ctl")" = root ] || die "$CMD: root/mycel-ctl missing; give --from <kit>"
+  [ ! -L "$BASE" ] && [ ! -L "$BASE/app" ] && [ ! -L "$BASE/app/versions" ] && [ ! -L "$BASE/app/versions/$CURV" ] || die "$CMD: a link in the install folder; give --from <kit>"
   trap 'rm -rf "$RKIT"' EXIT
   rm -rf "$RKIT"; mkdir -m 700 "$RKIT"
   mkdir -p "$RKIT/app"
   # a root-only copy first: the server account can change app/versions, never this copy (verified, then installed)
   cp -a --no-preserve=ownership "$BASE/app/versions/$CURV" "$RKIT/app/$CURV"
   chown -R root:root "$RKIT"
-  "$BASE/root/mycel-ctl" verify-bundle "$RKIT/app/$CURV" >/dev/null || die "repair: the installed version $CURV is not a signed release that verifies against the release key (an unsigned build cannot be checked: root cannot trust it); give --from <kit>"
+  "$BASE/root/mycel-ctl" verify-bundle "$RKIT/app/$CURV" >/dev/null || die "$CMD: the installed version $CURV is not a signed release that verifies against the release key (an unsigned build cannot be checked: root cannot trust it); give --from <kit>"
   printf '%s\n' "$CURV" > "$RKIT/VERSION"
   FROM="$RKIT"
 fi
@@ -484,11 +490,28 @@ elif [ "$MINIMAL" = 1 ]; then
   warn "this kit has no list of system packages (root/packages.json): --minimal changes nothing"
 fi
 
+# an engine on disk: app/engines/<name>/current names a <sha12> folder that holds the program (no links on the way)
+engine_present() {  # name
+  local t
+  t=$(readlink "$BASE/app/engines/$1/current" 2>/dev/null || true)
+  [[ "$t" =~ ^[0-9a-f]{12}$ ]] && [ ! -L "$BASE/app/engines/$1" ] && [ -f "$BASE/app/engines/$1/$t/$1" ] && [ ! -L "$BASE/app/engines/$1/$t/$1" ]
+}
+# `engines`: the engines root/install.json names whose program is not on disk. A hosted image records them without
+# downloading them (--image-mode); mycel-enroll runs this at first boot, before any unit starts.
+if [ "$CMD" = engines ]; then
+  [ ${#ENGINES[@]} -eq 0 ] || die "engines takes no --engine: it installs the engines $INSTALL_JSON names"
+  for name in $(sed -n 's/^[[:space:]]*"engines":[[:space:]]*\[\([^]]*\)\].*$/\1/p' "$INSTALL_JSON" | head -n 1 | tr -d '" ' | tr ',' ' '); do
+    case "$name" in claude|codex) ;; *) die "$INSTALL_JSON: unknown engine \"$name\"" ;; esac
+    engine_present "$name" || ENGINES+=("$name")
+  done
+fi
 # engine requests: NAME or NAME=FILE
 CLAUDE_REQ="" CODEX_REQ="" CLAUDE_FILE="" CODEX_FILE=""
 for spec in ${ENGINES[@]+"${ENGINES[@]}"}; do
   name=${spec%%=*} file=""
   case "$spec" in *=*) file=${spec#*=}; [ -n "$file" ] || die "--engine $name= names no file" ;; esac
+  # an image is published: it never carries an engine (Claude Code is not ours to hand out), not even one given here
+  [ -z "$file" ] || [ "$IMAGE_MODE" = 0 ] || die "--image-mode: an image carries no engine binary; give --engine $name without a file (it is downloaded at first boot)"
   case "$name" in
     claude) [ -z "$CLAUDE_REQ" ] || die "--engine claude given twice"; CLAUDE_REQ=1; CLAUDE_FILE=$file ;;
     codex) [ -z "$CODEX_REQ" ] || die "--engine codex given twice"; CODEX_REQ=1; CODEX_FILE=$file ;;
@@ -504,6 +527,140 @@ for spec in ${ENGINES[@]+"${ENGINES[@]}"}; do
   fi
 done
 
+download() {  # url sha256 size out
+  local url=$1 sha=$2 size=$3 out=$4 host
+  [[ "$url" =~ ^https://[A-Za-z0-9./_+%-]+$ ]] || die "engines.lock.json: bad address $url"
+  # bounded: a host that does not answer, or a download that stalls, fails here with curl's reason (mycel-enroll tries
+  # again and reports it); a slow line still finishes
+  curl --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 3 --connect-timeout 30 --speed-limit 51200 --speed-time 120 \
+    -o "$out" "$url" || { host=${url#https://}; die "downloading $url failed: this server must reach ${host%%/*} over https (curl's reason is above)"; }
+  [ "$(sha256sum "$out" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$out"; die "$url: SHA-256 does not match engines.lock.json"; }
+  if [[ "$size" =~ ^[1-9][0-9]*$ ]] && [ "$(stat -c %s "$out")" != "$size" ]; then rm -f "$out"; die "$url: size does not match engines.lock.json"; fi
+}
+from_cache() {  # name sha256 file-name out: the host's read-only engine cache (hosted tenants, spec 3.5.2)
+  local c="$ENGINE_CACHE/$1/${2:0:12}/$3"
+  [ -f "$c" ] && [ ! -L "$c" ] || return 1
+  cp "$c" "$4" && [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$2" ] || { rm -f "$4"; return 1; }
+}
+# the pinned engines named without FILE: $DL_WORK/engine-<name>, a Linux program of this arch (step 8 installs it).
+# --image-mode downloads none: an image never carries an engine (install_engines records them for the first boot).
+fetch_engines() {
+  local name req src stage sha url size member
+  [ "$IMAGE_MODE" = 0 ] || return 0
+  for name in claude codex; do
+    if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
+    [ -n "$req" ] && [ -z "$src" ] || continue
+    stage="$DL_WORK/engine-$name"
+    sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size)
+    if [ "$name" = claude ]; then
+      from_cache claude "$sha" claude "$stage" || download "$url" "$sha" "$size" "$stage"
+    else
+      member=$(lockget codex member)
+      [[ "$member" =~ ^[A-Za-z0-9._-]+$ ]] || die "engines.lock.json: bad codex member name"
+      if ! from_cache codex "$sha" codex "$stage"; then
+        download "$url" "$sha" "$size" "$DL_WORK/codex.tar.gz"
+        mkdir -m 700 "$DL_WORK/codex-x"
+        tar -xzf "$DL_WORK/codex.tar.gz" -C "$DL_WORK/codex-x" --no-same-owner --no-same-permissions "$member" || die "codex: $member not in the release archive"
+        [ -f "$DL_WORK/codex-x/$member" ] && [ ! -L "$DL_WORK/codex-x/$member" ] || die "codex: $member is not a file"
+        mv "$DL_WORK/codex-x/$member" "$stage"; rm -rf "$DL_WORK/codex-x" "$DL_WORK/codex.tar.gz"
+      fi
+    fi
+    [ "$(elf_arch "$stage")" = "$ARCH" ] || die "engine $name: the download is not a Linux $ARCH program"
+  done
+}
+# the engine's version, as the engine account inside bwrap with no network (root never runs an engine)
+engine_version() {  # path
+  runuser -u "$AGT_USER" -- /usr/bin/env -i PATH=/usr/bin:/bin bwrap --unshare-all --die-with-parent --new-session \
+    --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin \
+    --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind "$1" /engine --proc /proc --dev /dev --tmpfs /tmp \
+    --setenv HOME /tmp --setenv TMPDIR /tmp --setenv DISABLE_AUTOUPDATER 1 --chdir /tmp -- /engine --version 2>/dev/null \
+    | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
+}
+# install_engines: the engines named (downloaded by fetch_engines, or --engine FILE) into app/engines, and CLAUDE_CMD /
+# CODEX_CMD for the config and the launcher. --image-mode installs none: it records them at their current path, and
+# `install-linux.sh engines` (mycel-enroll, first boot) puts the program there before any unit starts.
+install_engines() {
+  local name req src cmd pin stage ftype sha dir got t deferred cat_rel c
+  CLAUDE_CMD="" CODEX_CMD=""
+  for name in claude codex; do
+    deferred=0
+    if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
+    cmd="$BASE/app/engines/$name/current/$name"
+    pin=$(lockget "$name" version)
+    if [ -n "$req" ] && [ -z "$src" ] && [ "$IMAGE_MODE" = 1 ]; then
+      deferred=1
+      say "engine $name $pin: not in the image; downloaded and checked at first boot (install-linux.sh engines)"
+    elif [ -n "$req" ]; then
+      stage="$ITMP/engine-$name"; rm -f "$stage"
+      if [ -n "$src" ]; then
+        cp "$src" "$stage"
+        if [ "$name" = claude ]; then
+          # a dynamically linked Claude Code must use the glibc loader (no musl build on a glibc system, no wrapper)
+          ftype=$(file -bL "$stage" 2>/dev/null || true)
+          case "$ftype" in
+            *"dynamically linked"*) case "$ftype" in *"interpreter /lib64/ld-linux-x86-64.so.2"*|*"interpreter /lib/ld-linux-aarch64.so.1"*) ;; *) die "engine claude: $src is not linked against this system's glibc loader ($ftype)" ;; esac ;;
+          esac
+        fi
+      else
+        # downloaded and checked by fetch_engines (6b: before the stop)
+        mv "$DL_WORK/engine-$name" "$stage"
+      fi
+      sha=$(sha256sum "$stage" | cut -c1-12)
+      dir="$BASE/app/engines/$name/$sha"
+      mk "$SRV_USER" "$AGT_GRP" 750 "$BASE/app/engines/$name"
+      mk "$SRV_USER" "$AGT_GRP" 750 "$dir"
+      put "$stage" "$SRV_USER" "$AGT_GRP" 750 "$dir/$name"
+      rm -f "$stage"
+      sync "$dir/$name" || die "engine $name: writing it to the disk failed"
+      # a folder: some file systems refuse fsync on one (EINVAL), as fsyncPath in the server tolerates; warn, go on
+      sync "$dir" "$BASE/app/engines/$name" || warn "engine $name: syncing its folders failed (the file system may not sync folders)"
+      got=$(engine_version "$dir/$name")
+      if [ -n "$pin" ] && [ "$got" != "$pin" ]; then
+        # image mode: the version check runs the engine in bwrap, and the build has no user namespaces. A download (or
+        # cache copy) already matched the pinned SHA-256, so an empty answer only warns; a wrong version still stops.
+        if [ "$IMAGE_MODE" = 1 ] && [ -z "$got" ] && [ -z "$src" ]; then
+          warn "image mode: engine $name: --version cannot run here (no user namespaces); the file matched the pinned SHA-256 of $pin"
+        elif [ "$HOSTED" = 1 ]; then die "engine $name: version ${got:-unknown}, the kit pins $pin (hosted tenants run only the pinned version)"
+        else warn "engine $name: version ${got:-unknown}, the kit pins $pin (the lockdown tests ran with $pin)"; fi
+      fi
+      nolink "$BASE/app/engines/$name"
+      # a rename of a new link: app/engines/<name>/current is never missing, not even for a moment or after a power loss
+      rm -f "$BASE/app/engines/$name/.current-install"
+      ln -s "$sha" "$BASE/app/engines/$name/.current-install"
+      chown -h "$SRV_USER:$AGT_GRP" "$BASE/app/engines/$name/.current-install"
+      mv -f -T "$BASE/app/engines/$name/.current-install" "$BASE/app/engines/$name/current"
+      sync "$BASE/app/engines/$name" || warn "engine $name: syncing app/engines/$name after the switch failed (the file system may not sync folders)"
+      say "engine $name: ${got:-version unknown} ($sha)"
+    else
+      if engine_present "$name"; then
+        say "engine $name: keeping the one installed earlier ($(readlink "$BASE/app/engines/$name/current"))"
+      else
+        cmd=""
+      fi
+    fi
+    if [ "$name" = claude ]; then CLAUDE_CMD=$cmd; else CODEX_CMD=$cmd; fi
+    if [ "$name" = codex ] && [ -n "$cmd" ] && [ "$deferred" = 0 ]; then
+      # the locked model catalog next to Codex (no shell, no code mode, no apply_patch for any model)
+      dir="$BASE/app/engines/codex/$(readlink "$BASE/app/engines/codex/current")"
+      if [ -n "$CODEX_MODELS" ]; then
+        [ -f "$CODEX_MODELS" ] && [ ! -L "$CODEX_MODELS" ] || die "--codex-models: $CODEX_MODELS is not a file"
+        CAT_MJS=""
+        for c in "$(dirname "$0")/macos/codex-catalog.mjs" "$(dirname "$0")/linux/codex-catalog.mjs" "$FROM/codex-catalog.mjs" "$KROOT/codex-catalog.mjs"; do [ -f "$c" ] && { CAT_MJS=$(cd "$(dirname "$c")" && pwd -P)/$(basename "$c"); break; }; done
+        [ -n "$CAT_MJS" ] || die "--codex-models needs codex-catalog.mjs (scripts/macos/ in the repository)"
+        cp "$CODEX_MODELS" "$ITMP/models_cache.json"
+        kitbun "$CAT_MJS" "$ITMP/models_cache.json" "$ITMP/model_catalog.json" >/dev/null || die "could not lock the Codex model catalog from $CODEX_MODELS"
+        put "$ITMP/model_catalog.json" "$SRV_USER" "$AGT_GRP" 640 "$dir/model_catalog.json"
+      elif [ -n "$req" ] || [ ! -f "$dir/model_catalog.json" ]; then
+        cat_rel=$(lockget codex modelCatalog)
+        if [ -n "$cat_rel" ] && [[ "$cat_rel" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$cat_rel" != *..* ]] && [ -f "$BUNDLE/$cat_rel" ]; then
+          put "$BUNDLE/$cat_rel" "$SRV_USER" "$AGT_GRP" 640 "$dir/model_catalog.json"
+        elif [ ! -f "$dir/model_catalog.json" ]; then
+          warn "no Codex model catalog (the kit has none; pass --codex-models <models_cache.json>); Codex turns stay off until there is one"
+        fi
+      fi
+    fi
+  done
+}
 if [ "$CMD" = check ]; then
   say "check: system $OSID $OSVER $ARCH, cgroup v2$([ "$SYSTEMD" = 1 ] && echo ", systemd")"
   say "check: kit $VERSION ($ARCH) from $FROM verifies$([ "$ALLOW_UNSIGNED" = 1 ] && echo " (unsigned allowed)")"
@@ -541,6 +698,33 @@ if [ "$CMD" = check ]; then
     *) say "check: no install found at $BASE (or not readable without root): fresh install of $VERSION" ;;
   esac
   say "check: id $ID ($DEPLOYMENT), accounts $SRV_USER / $AGT_USER, http 127.0.0.1:$PORT, model proxy 127.0.0.1:$PROXY_PORT, TLS $([ "$TLS_PORT" = 0 ] && echo off || echo "0.0.0.0:$TLS_PORT")"
+  exit 0
+fi
+# ---- `engines`: the missing engines only (above); nothing else changes and no unit is stopped. The launcher refuses to
+# start without its engine program, so mycel-enroll runs this at first boot before it starts the units. ----
+if [ "$CMD" = engines ]; then
+  if [ -z "$CLAUDE_REQ$CODEX_REQ" ]; then say "engines: every engine $INSTALL_JSON names is on disk"; exit 0; fi
+  { id -u "$SRV_USER" && id -u "$AGT_USER"; } >/dev/null 2>&1 || die "engines: the accounts $SRV_USER and $AGT_USER do not exist (run install)"
+  # root writes into app/engines, which the server account owns: only while none of its processes (or the engine
+  # account's) runs, as install does after its stop (safe-fs.sh). At first boot nothing runs yet.
+  for u in "$SRV_USER" "$AGT_USER"; do
+    ! pgrep -u "$u" >/dev/null 2>&1 || die "engines: processes of $u run; stop the server first: sudo systemctl stop $ID-server.service $ID-launcher.service, then run this again and start them"
+  done
+  SRV_GRP=$SRV_USER; AGT_GRP=$AGT_USER
+  # shellcheck disable=SC2034  # used by safe-fs.sh
+  SAFE_ROOTS=("$BASE")
+  # shellcheck source=linux/safe-fs.sh
+  . "$KROOT/safe-fs.sh"
+  rm -rf "$ITMP"; mkdir -m 700 "$ITMP"; chown root:root "$ITMP"
+  # an earlier run that was killed (mycel-enroll's deadline) left its downloads: root-only folders of this installer,
+  # half an hour old (never those of an installer that runs now)
+  find /var/tmp -maxdepth 1 -type d -name 'mycel-install.*' -user root -mmin +30 -exec rm -rf {} + 2>/dev/null || true
+  DL_WORK=$(mktemp -d /var/tmp/mycel-install.XXXXXX)
+  trap 'rm -rf "$KIT_WORK" "$RKIT" "$ITMP" "$DL_WORK"' EXIT
+  fetch_engines
+  mk "$SRV_USER" "$AGT_GRP" 750 "$BASE/app/engines"
+  install_engines
+  say "engines: done"
   exit 0
 fi
 trap 'rm -rf "$KIT_WORK" "$RKIT" "$ITMP"' EXIT
@@ -968,39 +1152,7 @@ if [ "$LIST_OK" = 1 ]; then
     if pk_video_prepare "$PK_OPT/hyperframes" "linux-$ARCH"; then VIDEO_READY=1; else warn "the promo video's MP4 tools were not installed (see above)"; fi
   fi
 fi
-download() {  # url sha256 size out
-  local url=$1 sha=$2 size=$3 out=$4
-  [[ "$url" =~ ^https://[A-Za-z0-9./_+%-]+$ ]] || die "engines.lock.json: bad address $url"
-  curl --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 3 -o "$out" "$url" || die "downloading $url failed"
-  [ "$(sha256sum "$out" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$out"; die "$url: SHA-256 does not match engines.lock.json"; }
-  if [[ "$size" =~ ^[1-9][0-9]*$ ]] && [ "$(stat -c %s "$out")" != "$size" ]; then rm -f "$out"; die "$url: size does not match engines.lock.json"; fi
-}
-from_cache() {  # name sha256 file-name out: the host's read-only engine cache (hosted tenants, spec 3.5.2)
-  local c="$ENGINE_CACHE/$1/${2:0:12}/$3"
-  [ -f "$c" ] && [ ! -L "$c" ] || return 1
-  cp "$c" "$4" && [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$2" ] || { rm -f "$4"; return 1; }
-}
-# the pinned engines named without FILE: $DL_WORK/engine-<name>, a Linux program of this arch (step 8 installs it)
-for name in claude codex; do
-  if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
-  [ -n "$req" ] && [ -z "$src" ] || continue
-  stage="$DL_WORK/engine-$name"
-  sha=$(lockget "$name" sha256) url=$(lockget "$name" url) size=$(lockget "$name" size)
-  if [ "$name" = claude ]; then
-    from_cache claude "$sha" claude "$stage" || download "$url" "$sha" "$size" "$stage"
-  else
-    member=$(lockget codex member)
-    [[ "$member" =~ ^[A-Za-z0-9._-]+$ ]] || die "engines.lock.json: bad codex member name"
-    if ! from_cache codex "$sha" codex "$stage"; then
-      download "$url" "$sha" "$size" "$DL_WORK/codex.tar.gz"
-      mkdir -m 700 "$DL_WORK/codex-x"
-      tar -xzf "$DL_WORK/codex.tar.gz" -C "$DL_WORK/codex-x" --no-same-owner --no-same-permissions "$member" || die "codex: $member not in the release archive"
-      [ -f "$DL_WORK/codex-x/$member" ] && [ ! -L "$DL_WORK/codex-x/$member" ] || die "codex: $member is not a file"
-      mv "$DL_WORK/codex-x/$member" "$stage"; rm -rf "$DL_WORK/codex-x" "$DL_WORK/codex.tar.gz"
-    fi
-  fi
-  [ "$(elf_arch "$stage")" = "$ARCH" ] || die "engine $name: the download is not a Linux $ARCH program"
-done
+fetch_engines
 
 # ---- free space again (the packages and downloads above took some), then the new version copied while the server
 # still runs (QA TC-339). Nothing has stopped yet, so a refusal changes nothing. ----
@@ -1216,90 +1368,7 @@ if [ "$LIST_OK" = 1 ]; then
 fi
 
 # ---- 8) engines: app/engines/<name>/<sha12>/<name>, current -> <sha12> ----
-# the engine's version, as the engine account inside bwrap with no network (root never runs an engine)
-engine_version() {  # path
-  runuser -u "$AGT_USER" -- /usr/bin/env -i PATH=/usr/bin:/bin bwrap --unshare-all --die-with-parent --new-session \
-    --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin \
-    --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind "$1" /engine --proc /proc --dev /dev --tmpfs /tmp \
-    --setenv HOME /tmp --setenv TMPDIR /tmp --setenv DISABLE_AUTOUPDATER 1 --chdir /tmp -- /engine --version 2>/dev/null \
-    | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
-}
-CLAUDE_CMD="" CODEX_CMD=""
-for name in claude codex; do
-  if [ "$name" = claude ]; then req=$CLAUDE_REQ src=$CLAUDE_FILE; else req=$CODEX_REQ src=$CODEX_FILE; fi
-  cmd="$BASE/app/engines/$name/current/$name"
-  pin=$(lockget "$name" version)
-  if [ -n "$req" ]; then
-    stage="$ITMP/engine-$name"; rm -f "$stage"
-    if [ -n "$src" ]; then
-      cp "$src" "$stage"
-      if [ "$name" = claude ]; then
-        # a dynamically linked Claude Code must use the glibc loader (no musl build on a glibc system, no wrapper)
-        ftype=$(file -bL "$stage" 2>/dev/null || true)
-        case "$ftype" in
-          *"dynamically linked"*) case "$ftype" in *"interpreter /lib64/ld-linux-x86-64.so.2"*|*"interpreter /lib/ld-linux-aarch64.so.1"*) ;; *) die "engine claude: $src is not linked against this system's glibc loader ($ftype)" ;; esac ;;
-        esac
-      fi
-    else
-      # downloaded and checked in 6b, before the stop
-      mv "$DL_WORK/engine-$name" "$stage"
-    fi
-    sha=$(sha256sum "$stage" | cut -c1-12)
-    dir="$BASE/app/engines/$name/$sha"
-    mk "$SRV_USER" "$AGT_GRP" 750 "$BASE/app/engines/$name"
-    mk "$SRV_USER" "$AGT_GRP" 750 "$dir"
-    put "$stage" "$SRV_USER" "$AGT_GRP" 750 "$dir/$name"
-    rm -f "$stage"
-    sync "$dir/$name" || die "engine $name: writing it to the disk failed"
-    # a folder: some file systems refuse fsync on one (EINVAL), as fsyncPath in the server tolerates; warn, go on
-    sync "$dir" "$BASE/app/engines/$name" || warn "engine $name: syncing its folders failed (the file system may not sync folders)"
-    got=$(engine_version "$dir/$name")
-    if [ -n "$pin" ] && [ "$got" != "$pin" ]; then
-      # image mode: the version check runs the engine in bwrap, and the build has no user namespaces. A download (or
-      # cache copy) already matched the pinned SHA-256, so an empty answer only warns; a wrong version still stops.
-      if [ "$IMAGE_MODE" = 1 ] && [ -z "$got" ] && [ -z "$src" ]; then
-        warn "image mode: engine $name: --version cannot run here (no user namespaces); the file matched the pinned SHA-256 of $pin"
-      elif [ "$HOSTED" = 1 ]; then die "engine $name: version ${got:-unknown}, the kit pins $pin (hosted tenants run only the pinned version)"
-      else warn "engine $name: version ${got:-unknown}, the kit pins $pin (the lockdown tests ran with $pin)"; fi
-    fi
-    nolink "$BASE/app/engines/$name"
-    # a rename of a new link: app/engines/<name>/current is never missing, not even for a moment or after a power loss
-    rm -f "$BASE/app/engines/$name/.current-install"
-    ln -s "$sha" "$BASE/app/engines/$name/.current-install"
-    chown -h "$SRV_USER:$AGT_GRP" "$BASE/app/engines/$name/.current-install"
-    mv -f -T "$BASE/app/engines/$name/.current-install" "$BASE/app/engines/$name/current"
-    sync "$BASE/app/engines/$name" || warn "engine $name: syncing app/engines/$name after the switch failed (the file system may not sync folders)"
-    say "engine $name: ${got:-version unknown} ($sha)"
-  else
-    t=$(readlink "$BASE/app/engines/$name/current" 2>/dev/null || true)
-    if [[ "$t" =~ ^[0-9a-f]{12}$ ]] && [ ! -L "$BASE/app/engines/$name" ] && [ -f "$BASE/app/engines/$name/$t/$name" ] && [ ! -L "$BASE/app/engines/$name/$t/$name" ]; then
-      say "engine $name: keeping the one installed earlier ($t)"
-    else
-      cmd=""
-    fi
-  fi
-  if [ "$name" = claude ]; then CLAUDE_CMD=$cmd; else CODEX_CMD=$cmd; fi
-  if [ "$name" = codex ] && [ -n "$cmd" ]; then
-    # the locked model catalog next to Codex (no shell, no code mode, no apply_patch for any model)
-    dir="$BASE/app/engines/codex/$(readlink "$BASE/app/engines/codex/current")"
-    if [ -n "$CODEX_MODELS" ]; then
-      [ -f "$CODEX_MODELS" ] && [ ! -L "$CODEX_MODELS" ] || die "--codex-models: $CODEX_MODELS is not a file"
-      CAT_MJS=""
-      for c in "$(dirname "$0")/macos/codex-catalog.mjs" "$(dirname "$0")/linux/codex-catalog.mjs" "$FROM/codex-catalog.mjs" "$KROOT/codex-catalog.mjs"; do [ -f "$c" ] && { CAT_MJS=$(cd "$(dirname "$c")" && pwd -P)/$(basename "$c"); break; }; done
-      [ -n "$CAT_MJS" ] || die "--codex-models needs codex-catalog.mjs (scripts/macos/ in the repository)"
-      cp "$CODEX_MODELS" "$ITMP/models_cache.json"
-      kitbun "$CAT_MJS" "$ITMP/models_cache.json" "$ITMP/model_catalog.json" >/dev/null || die "could not lock the Codex model catalog from $CODEX_MODELS"
-      put "$ITMP/model_catalog.json" "$SRV_USER" "$AGT_GRP" 640 "$dir/model_catalog.json"
-    elif [ -n "$req" ] || [ ! -f "$dir/model_catalog.json" ]; then
-      cat_rel=$(lockget codex modelCatalog)
-      if [ -n "$cat_rel" ] && [[ "$cat_rel" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$cat_rel" != *..* ]] && [ -f "$BUNDLE/$cat_rel" ]; then
-        put "$BUNDLE/$cat_rel" "$SRV_USER" "$AGT_GRP" 640 "$dir/model_catalog.json"
-      elif [ ! -f "$dir/model_catalog.json" ]; then
-        warn "no Codex model catalog (the kit has none; pass --codex-models <models_cache.json>); Codex turns stay off until there is one"
-      fi
-    fi
-  fi
-done
+install_engines
 [ -n "$CLAUDE_CMD$CODEX_CMD" ] || die "no engine: give --engine claude and/or --engine codex"
 ENGINE_ARGS=""
 [ -n "$CLAUDE_CMD" ] && ENGINE_ARGS+="--allow-cmd $CLAUDE_CMD"
