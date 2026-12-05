@@ -8,6 +8,8 @@ import type { ChatAudience } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
+import { labeledPath } from '@mycel/shared'
+import { useMe } from '../../store/session'
 
 export type AudienceEvent = NonNullable<ChatAudience['events']>[number]
 
@@ -35,8 +37,12 @@ export function eventsBetween(events: readonly AudienceEvent[], after: string | 
 export function ChatEventLine({ e }: { e: AudienceEvent }) {
   const t = useT()
   const locale = useLocale()
+  const me = useMe()?.user.id ?? null
   const names = e.names.join(t('rooms.nameSep'))
   const text = e.kind === 'left' ? t('chat.event.left', { actor: e.actor })
+    // the chat's synced folder moved when it was shared (docs/decisions/20261205-folder-sync-solo.md): its place
+    // in the Files screen's words ("Shared › Promo")
+    : e.kind === 'folder' ? t('chat.event.folder', { actor: e.actor, place: labeledPath(e.names[0] ?? '', locale, me, ' › ') })
     : e.kind === 'restored' ? t('chat.event.restored', { actor: e.actor, file: e.names[0] ?? '', n: e.version ?? 1 })
     : t(e.kind === 'added' ? 'chat.event.added' : 'chat.event.removed', { actor: e.actor, names })
   return <p className="text-center text-xs break-words text-faint" title={formatDateTime(e.at, locale)} data-testid="chat-event" data-kind={e.kind}>{text}</p>

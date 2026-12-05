@@ -19,13 +19,14 @@ import { Denied, ToolError } from '../policy/errors'
 import type { Principal } from '../policy/access'
 import type { Root, RootRow, SyncService } from './service'
 import { isUnderAny, type GitRepo } from './tree'
+import { tablesOf } from './tables'
+import { managingChat } from './chat-folder'
 
 export const HISTORY_RATE = { listPerMinute: 60, restorePerMinute: 10 }
 
 /** Trailers this version writes (one per line at the end of the message). */
 export const TRAILER = { kind: 'Sync-kind', restoredTo: 'Restored-to', restoredToTime: 'Restored-to-time', changedBy: 'Changed-by' } as const
 
-const ROW_SQL = 'SELECT id, kind, project_id, folder_id, head FROM sync_roots'
 
 /** The trailers of a commit message (`Key: value` lines). */
 export function trailers(message: string): Map<string, string> {
@@ -52,7 +53,7 @@ const personId = (s: string) => (s && s !== 'team' && /^[A-Za-z0-9_.-]{1,128}$/.
 /** The paths that wait to be removed for good (purge_due: JSON `[{ path, sha256 }]`; set by the purge, a later
  * version). Left out of every list and of restores at once. */
 export function purgeDuePaths(sync: SyncService, rootId: string): Set<string> {
-  const row = sync.ctx.db.query('SELECT purge_due FROM sync_roots WHERE id = ?').get(rootId) as { purge_due: string | null } | null
+  const row = sync.ctx.db.query(`SELECT purge_due FROM ${tablesOf(sync.ctx.db, rootId).roots} WHERE id = ?`).get(rootId) as { purge_due: string | null } | null
   const out = new Set<string>()
   if (!row?.purge_due) return out
   try {
@@ -118,7 +119,7 @@ export class SyncHistoryService {
    * person can read (write for a change). */
   rootOf(userId: string, syncId: string, op: 'read' | 'write'): { root: Root; user: Principal } {
     const user = this.sync.person(userId)
-    const row = this.db.query(`${ROW_SQL} WHERE id = ?`).get(syncId) as RootRow | null
+    const row = this.sync.rowById(syncId)
     if (!row) throw new HttpError('not_found', undefined, { params: { reason: 'no_access' } })
     const root = this.sync.where(row)
     this.sync.access(user, root.folder, op)
@@ -131,7 +132,7 @@ export class SyncHistoryService {
   folders(userId: string): SyncFolder[] {
     let user: Principal
     try { user = this.sync.person(userId) } catch { return [] }
-    const rows = this.db.query('SELECT id, kind, project_id, folder_id, head, mode FROM sync_roots').all() as (RootRow & { mode: string })[]
+    const rows = this.sync.allRows()
     const out: SyncFolder[] = []
     for (const row of rows) {
       let root: Root
@@ -139,7 +140,9 @@ export class SyncHistoryService {
         if (e instanceof HttpError || e instanceof Denied || e instanceof ToolError) continue
         throw e
       }
-      out.push({ syncId: row.id, folder: root.folder, mode: row.mode, canRestore: canWrite(this.sync.ctx.files, user, root.folder) })
+      // a chat's folder whose access the chat manages: the Files screen says so inside it
+      const chat = row.kind === 'chat' && row.folder_id ? managingChat(this.db, row.folder_id) : null
+      out.push({ syncId: row.id, folder: root.folder, mode: row.mode, canRestore: canWrite(this.sync.ctx.files, user, root.folder), ...(chat ? { chat } : {}) })
     }
     return out.sort((a, b) => (a.folder < b.folder ? -1 : 1))
   }

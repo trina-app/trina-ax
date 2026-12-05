@@ -278,7 +278,10 @@ function render() {
   edge.setAttribute('aria-orientation', s.place === 'right' ? 'vertical' : 'horizontal')
   edge.hidden = s.place === 'window'
   // a project's chat: the folder linked to the project (the button changes it); a chat without one: the home folder
-  const label = s.project !== null ? (s.chosen ? tr('term.projectFolder', { project: s.project, folder: s.folder }) : tr('term.linkFolder', { project: s.project })) : tr('term.noProject')
+  const label = s.project === null ? tr('term.noProject')
+    // a chat with no project: a folder of its own
+    : s.chatFolder ? (s.chosen ? tr('term.chatFolder', { folder: s.folder }) : tr('term.linkChatFolder'))
+    : s.chosen ? tr('term.projectFolder', { project: s.project, folder: s.folder }) : tr('term.linkFolder', { project: s.project })
   folder.textContent = s.folder
   folder.title = label
   folder.setAttribute('aria-label', label)
@@ -336,6 +339,15 @@ function sizeText(n: number): string {
   return `${Math.max(1, Math.round(n / 1e3))} KB`
 }
 
+/** A team folder's path in the Files screen's words: "users/<id>/Synced/Promo" → "My files › Synced › Promo",
+ * "shared/Promo" → "Company-wide › Promo"; anything else with › between its names. */
+function teamPlace(p: string): string {
+  const segs = p.split('/').filter(Boolean)
+  if (segs[0] === 'users' && segs.length >= 2) return [tr('sync.placeMine'), ...segs.slice(2)].join(' › ')
+  if (segs[0] === 'shared') return [tr('sync.placeShared'), ...segs.slice(1)].join(' › ')
+  return segs.join(' › ')
+}
+
 /** The folder sync's line (main/terminal.ts syncView). */
 function renderSync(s: TermState) {
   const v = s.sync
@@ -346,7 +358,7 @@ function renderSync(s: TermState) {
   else if (v.state === 'waiting') parts.push(tr('sync.waiting'))
   else if (v.state === 'off') {
     const off = v.off
-    parts.push(off === 'git_missing' ? tr('sync.offGit') : off === 'no_access' || off === 'no_project' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: v.folder || s.project || '' }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther'))
+    parts.push(off === 'git_missing' ? tr('sync.offGit') : off === 'no_access' || off === 'no_project' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder) || s.project || '' }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther'))
   } else if (v.at) {
     const min = Math.floor((Date.now() - v.at) / 60_000)
     parts.push(min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) }))

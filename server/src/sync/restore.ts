@@ -177,7 +177,7 @@ export class SyncRestoreService {
       if (!(await repo.casRef('refs/heads/main', next, main))) throw new HttpError('conflict')
       closeJournal(this.sync.ctx.db, journalId, 'done')
       await this.sync.main(root, repo)
-      this.sync.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
+      this.sync.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(repo.bytes(), root.row.id)
       audit(this.sync.ctx.db, { actor: userId, action: 'sync.restore', target: syncId, detail: { written, removed, skipped: skipped.length, closed } })
       return { head: next, written, removed, skipped, closed }
     })
@@ -199,13 +199,13 @@ export class SyncRestoreService {
       const head = await repo.commit(await repo.treeOf(main), [], who(userId), `History started again\n\n${TRAILER.kind}: restart`)
       if (!(await repo.casRef('refs/heads/main', head, main))) throw new HttpError('conflict')
       // a computer that was up to date keeps its base; ids that pointed at old points now point at nothing
-      this.sync.ctx.db.query('DELETE FROM sync_idmap WHERE root_id = ?').run(root.row.id)
-      this.sync.ctx.db.query('INSERT INTO sync_idmap (root_id, old_commit, new_commit) VALUES (?, ?, ?)').run(root.row.id, main, head)
+      this.sync.ctx.db.query(`DELETE FROM ${root.t.idmap} WHERE root_id = ?`).run(root.row.id)
+      this.sync.ctx.db.query(`INSERT INTO ${root.t.idmap} (root_id, old_commit, new_commit) VALUES (?, ?, ?)`).run(root.row.id, main, head)
       // the earlier points leave the disk now (a bare repo keeps no reflog)
       await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 })
       await this.sync.main(root, repo)
       const bytes = repo.bytes()
-      this.sync.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(bytes, root.row.id)
+      this.sync.ctx.db.query(`UPDATE ${root.t.roots} SET bytes = ? WHERE id = ?`).run(bytes, root.row.id)
       audit(this.sync.ctx.db, { actor: userId, action: 'sync.reroot', target: syncId, detail: { reason: 'restart', closed } })
       return { head, bytes }
     })

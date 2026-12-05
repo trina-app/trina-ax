@@ -104,8 +104,9 @@ interface Saved {
   rules?: Record<string, TermRule[]>
 }
 
-/** the chat's project, as the team server says (null: none; undefined: not known yet) */
-export type TermProject = { id: string; name: string } | null | undefined
+/** the chat's project, as the team server says (null: none; undefined: not known yet). `chat`: a chat with no project,
+ * which links a folder of its own (id `chat-<chat id>`, name its title; docs/decisions/20261205-folder-sync-solo.md) */
+export type TermProject = { id: string; name: string; chat?: true } | null | undefined
 
 export interface TerminalHostOptions {
   userData: string
@@ -472,6 +473,7 @@ export class TerminalHost {
       chat: this.chat,
       folder: shortFolder(f.path, homedir()),
       project: this.project?.name ?? null,
+      ...(this.project?.chat ? { chatFolder: true } : {}),
       chosen: f.chosen,
       tabs,
       active: active && this.tabs.has(active) ? active : (tabs.at(-1)?.id ?? null),
@@ -1178,5 +1180,5 @@ export function findTermHelper(o: { packaged: boolean; distDir: string; store: b
 }
 
 function sameProject(a: TermProject, b: TermProject): boolean {
-  return a === b || (!!a && !!b && a.id === b.id && a.name === b.name)
+  return a === b || (!!a && !!b && a.id === b.id && a.name === b.name && !!a.chat === !!b.chat)
 }

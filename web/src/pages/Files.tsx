@@ -79,7 +79,7 @@ import SuggestSkillDialog from '../components/SuggestSkillDialog'
 import { SkillIssues } from '../components/SkillIssues'
 import { isSkillsPath } from '../lib/skillIssues'
 import { nameList, restoreDropouts } from '../lib/restoreDropouts'
-import { FolderHistoryModal, folderHistoryOf, useSyncFolders } from '../components/FolderHistory'
+import { ChatManagedLine, chatManagedOf, FolderHistoryModal, folderHistoryOf, useSyncFolders } from '../components/FolderHistory'
 import { chatItemKey } from '../lib/appWording'
 import { isAdmin, useMeStrict } from '../store/session'
 import { Badge, Button, buttonClass, EmptyState, ErrorNote, IconButton, Modal, Skeleton, TabPanel, Tabs, choiceDialog, confirmDialog, promptDialog, useMediaQuery } from '../components/ui'
@@ -1262,6 +1262,8 @@ function Files() {
           <FileUploads here={path} mine={mineLine} />
           <FolderUploads here={path} />
           <TeamFilesEntry here={path} />
+          {/* a chat's synced folder: who can open it follows the chat (only changed there) */}
+          {((c) => c && <ChatManagedLine chat={c} className="mx-4 mb-2 sm:mx-6" />)(chatManagedOf(syncFolders, path))}
           {/* My files in a Mac or Windows browser: where the app's "Find work files on this computer" would be, one quiet
               line that the app does that (components/onboarding/OpenAppLine.tsx; never a guest, a phone or inside the apps) */}
           {path === `users/${me.user.id}` && <OpenAppLine dismissible className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}

@@ -28,6 +28,7 @@ import { hashFile } from '../team-files/place'
 import { personLocale } from '../files/media-text'
 import { SYNC_LINE as LINE, type SyncLocale as L } from './messages'
 import type { GitRepo } from './tree'
+import { allTables, tablesOf } from './tables'
 import type { Root, SyncService } from './service'
 import type { TextConflict } from './merge'
 
@@ -43,12 +44,14 @@ const COLS = 'id, root_id, user_id, chat_id, turn_id, ref, conflicts_json, creat
 
 /** The open rows of a synced folder, oldest first. */
 export function openPendingRows(ctx: AppContext, rootId: string): PendingRow[] {
-  return ctx.db.query(`SELECT ${COLS} FROM sync_pending WHERE root_id = ? AND done_at IS NULL ORDER BY created_at, id`).all(rootId) as PendingRow[]
+  return ctx.db.query(`SELECT ${COLS} FROM ${tablesOf(ctx.db, rootId).pending} WHERE root_id = ? AND done_at IS NULL ORDER BY created_at, id`).all(rootId) as PendingRow[]
 }
 
 /** The open rows of a chat (chat:sync/). */
 export function openPendingOfChat(ctx: AppContext, chatId: string): PendingRow[] {
-  return ctx.db.query(`SELECT ${COLS} FROM sync_pending WHERE chat_id = ? AND done_at IS NULL ORDER BY created_at, id`).all(chatId) as PendingRow[]
+  // (a project chat's rows and a chat folder's rows: both sets)
+  return allTables(ctx.db).flatMap((t) => ctx.db.query(`SELECT ${COLS} FROM ${t.pending} WHERE chat_id = ? AND done_at IS NULL ORDER BY created_at, id`).all(chatId) as PendingRow[])
+    .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1))
 }
 
 /** Keep a send's text conflicts (see the header). Returns the row's id. */
@@ -56,7 +59,7 @@ export async function openPending(ctx: AppContext, repo: GitRepo, o: { rootId: s
   const id = newId()
   const markers = await repo.commit(o.markersTree, [], { name: o.userId, email: `${o.userId}@users.invalid` }, 'conflicts that wait to be combined')
   if (!(await repo.casRef(pendingRef(id), o.theirs, null)) || !(await repo.casRef(markersRef(id), markers, null))) throw new Error('folder sync: the pending refs could not be made')
-  ctx.db.query('INSERT INTO sync_pending (id, root_id, user_id, chat_id, turn_id, ref, conflicts_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  ctx.db.query(`INSERT INTO ${tablesOf(ctx.db, o.rootId).pending} (id, root_id, user_id, chat_id, turn_id, ref, conflicts_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, o.rootId, o.userId, o.chatId, o.turnId, pendingRef(id), JSON.stringify(o.conflicts), new Date().toISOString())
   return id
 }
@@ -89,7 +92,7 @@ export async function combinedRows(repo: GitRepo, rows: readonly PendingRow[], n
 /** Close a row: its refs are deleted, then done_at is set. */
 export async function closeRow(ctx: AppContext, repo: GitRepo, row: PendingRow): Promise<void> {
   for (const ref of [row.ref, markersRef(row.id)]) await repo.run(['update-ref', '-d', ref], { okCodes: [1, 128] })
-  ctx.db.query('UPDATE sync_pending SET done_at = ? WHERE id = ?').run(new Date().toISOString(), row.id)
+  ctx.db.query(`UPDATE ${tablesOf(ctx.db, row.root_id).pending} SET done_at = ? WHERE id = ?`).run(new Date().toISOString(), row.id)
 }
 
 /**

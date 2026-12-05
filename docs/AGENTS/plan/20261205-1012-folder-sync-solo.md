@@ -77,7 +77,7 @@ Out:
 
 ## Decisions
 
-New: `docs/decisions/20261205-folder-sync-solo-chats.md`. Changes the "Later" list of
+New: `docs/decisions/20261205-folder-sync-solo.md`. Changes the "Later" list of
 `docs/decisions/20261202-folder-sync.md`.
 
 ## Risks

@@ -34,6 +34,7 @@ import { parseInput, verifyChain } from '../policy/resolve'
 import { CHANGED, listIn, lstatIn, lstatPinned, mkdirAt, mkdirPinned, mkdirsFor, mkdirsPinned, openChild, readdirPinned, readdirTypesPinned, renamePinned, rmdirAt, rmdirPinned, rmTreePinned, segsUnder, statsInPinned, teamFs, withDir, writeAt, type Dir, type DirEntry } from '../policy/pinned'
 import { getTeamSettings } from '../admin/settings'
 import { dropFolderRow, hasAccessSettings, runAccessHooks } from '../admin/folders'
+import { isTeamDefaultFolder } from '../admin/folder-keep'
 import { PRODUCT } from '@mycel/shared'
 import { publishChanges } from './changes'
 import { FileError, fileError } from './errors'
@@ -1481,9 +1482,11 @@ export class TeamFiles {
    * database part and the rename in one transaction, so either all of it moved or nothing did and the folder is where
    * it was. `to` keeps its folders row and rules, so the files are the members' alone the moment they arrive. `inTx`
    * runs in that transaction right before the rename (the project's own row). A folder row with rules or a group below
-   * `from` (rules are not read under users/; moved, they would start to count) refuses the move.
+   * `from` (rules are not read under users/; moved, they would start to count) refuses the move. `into: 'shared'`: onto
+   * `shared/<name>` instead, the folder the server made for a chat's synced folder when the chat is shared by name, with
+   * the chat's rules (sync/chat-folder.ts; docs/decisions/20261205-folder-sync-solo.md).
    */
-  moveFolderOnto(userId: string, from: string, to: string, inTx: () => void): { files: number; bytes: number } {
+  moveFolderOnto(userId: string, from: string, to: string, inTx: () => void, o: { into?: 'projects' | 'shared' } = {}): { files: number; bytes: number } {
     const user = this.principal(userId)
     const rules = this.rules()
     const fr = authorize(this.fx, rules, user, from, 'write', { mustExist: true })
@@ -1493,7 +1496,9 @@ export class TeamFiles {
     this.assertSubtreeWritable(user, rules, fr.segs)
     const tr = authorize(this.fx, rules, user, to, 'write', { mustExist: true })
     if (!tr.st!.isDirectory() || tr.st!.isSymbolicLink()) throw new ToolError('not a folder', 'not_folder')
-    if (tr.segs.length !== 2 || !inProjectZone(tr.segs)) throw new Denied('only onto a projects/<name> folder')
+    if (o.into === 'shared') {
+      if (tr.segs.length !== 2 || tr.segs[0]!.normalize('NFC').toLowerCase() !== 'shared' || !isTeamDefaultFolder(tr.segs[0]!, this.fx.caseInsensitive)) throw new Denied('only onto a shared/<name> folder')
+    } else if (tr.segs.length !== 2 || !inProjectZone(tr.segs)) throw new Denied('only onto a projects/<name> folder')
     if (readdirPinned(tr.abs).length) fileError('conflict', 'exists', { to: tr.rel })
     const db = this.ctx.db
     const rows = db.query("SELECT id FROM folders WHERE path = ? OR substr(path, 1, length(?) + 1) = ? || '/'").all(fr.rel, fr.rel, fr.rel) as { id: string }[]
@@ -1501,7 +1506,7 @@ export class TeamFiles {
       if (hasAccessSettings(db, f.id) || db.query('SELECT 1 FROM groups WHERE folder_id = ? LIMIT 1').get(f.id)) fileError('forbidden', 'ruleFolder')
     }
     const size = treeSize(fr.abs)
-    this.relocate(userId, fr, tr.segs, true, { tool: 'project-share', onto: true, inTx })
+    this.relocate(userId, fr, tr.segs, true, { tool: o.into === 'shared' ? 'chat-share' : 'project-share', onto: true, inTx })
     this.publish([{ path: tr.rel, from: fr.rel, action: 'move', by: this.by(userId), turnId: null }], rules)
     return size
   }

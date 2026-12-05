@@ -40,7 +40,7 @@ import type { ChatRuntime } from './runtime'
 import { publishChatChanged, stopTurnsIn } from './runtime'
 import { SHARED_LATER, type ChatRow } from './store'
 import { isInternalChat } from './internal-chats'
-import { isPersonalFolder } from './projects'
+import { canRead, isPersonalFolder } from './projects'
 import { Audiences, chatView, type ChatAccess } from './shared'
 import { forgetChatNotices } from './message-notices'
 import { chatUse } from './share-chat'
@@ -62,6 +62,7 @@ import { pollSrt } from '../devenv/jobs'
 import { devEnvFlag } from '../devenv/setting'
 import { personLocale } from '../files/media-text'
 import { closeFileAsks, copyMade, discardVerified, madeFilesOf, madeState, readVerified, type MadeFile, type VerifiedFile } from './chat-files-share'
+import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
 
 const isAdmin = (role: string | undefined) => role === 'owner' || role === 'admin'
 const subjectKey = (s: AudienceSubject) => `${s.type}:${s.id}`
@@ -227,6 +228,26 @@ function audienceEventsOf(db: AppContext['db'], chatId: string, full: boolean): 
   return out
 }
 
+/** The chat's "synced folder moved" lines (chat_folder_events, migration 705; sync/service.ts moveChatFolder), oldest
+ * first: the folder's path as it is now, only for a viewer who can open it (else the line is not shown); the actor named
+ * as audienceEventsOf names people. */
+function folderEventsOf(ctx: AppContext, chatId: string, viewer: string, full: boolean): NonNullable<ChatAudience['events']> {
+  let rows: { at: string; actor_id: string; folder_id: string }[]
+  // (a database from before 705: none)
+  try { rows = ctx.db.query('SELECT at, actor_id, folder_id FROM chat_folder_events WHERE chat_id = ? ORDER BY at, id LIMIT ?').all(chatId, AUDIENCE_EVENTS_SHOWN) as typeof rows } catch { return [] }
+  if (!rows.length) return []
+  const me = loadPrincipal(ctx.db, viewer)
+  const out: NonNullable<ChatAudience['events']> = []
+  for (const e of rows) {
+    const f = ctx.db.query('SELECT path FROM folders WHERE id = ?').get(e.folder_id) as { path: string } | null
+    if (!f || !me || !canRead(ctx.files, me, f.path)) continue
+    const u = ctx.db.query('SELECT name, status, deleted_at FROM users WHERE id = ?').get(e.actor_id) as { name: string; status: string; deleted_at: string | null } | null
+    if (!u || !(full || (u.status === 'active' && !u.deleted_at))) continue
+    out.push({ at: e.at, kind: 'folder', actor: u.name, names: [f.path] })
+  }
+  return out
+}
+
 /** pages of restore lines read at most for one list (chatEventsOf) */
 const EVENT_PAGES = 20
 
@@ -241,7 +262,7 @@ function chatEventsOf(ctx: AppContext, chatId: string, viewer: string, full: boo
   // EVENT_PAGES pages are read
   const page = (offset: number) => db.query("SELECT at, actor_id, file_id, version FROM chat_file_events WHERE chat_id = ? AND kind = 'restored' ORDER BY at DESC, id DESC LIMIT ? OFFSET ?").all(chatId, AUDIENCE_EVENTS_SHOWN, offset) as { at: string; actor_id: string; file_id: string; version: number }[]
   let rows = page(0)
-  if (!rows.length) return people
+  if (!rows.length) return [...people, ...folderEventsOf(ctx, chatId, viewer, full)].sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0)).slice(-AUDIENCE_EVENTS_SHOWN)
   const seen = new Map(chatFilesOf(ctx).visibleTo(viewer, chatId).map((v) => [v.id, v.root.name]))
   // a page's restore (tools/artifact.ts restoreByPerson, PAGE_EVENT_PREFIX + the new version's id): shown to a viewer
   // who sees that version (the artifacts' own rule, hiddenVersions), named by its title (its key without one)
@@ -254,7 +275,7 @@ function chatEventsOf(ctx: AppContext, chatId: string, viewer: string, full: boo
     hiddenPages ??= componentC(ctx).artifacts.hiddenVersions(viewer, chatId)
     return hiddenPages.has(id) ? undefined : page.title || page.key
   }
-  const files: NonNullable<ChatAudience['events']> = []
+  const files: NonNullable<ChatAudience['events']> = folderEventsOf(ctx, chatId, viewer, full)
   for (let n = 0; rows.length && files.length < AUDIENCE_EVENTS_SHOWN && n < EVENT_PAGES; n++, rows = rows.length < AUDIENCE_EVENTS_SHOWN ? [] : page(n * AUDIENCE_EVENTS_SHOWN)) {
     for (const e of rows) {
       if (files.length >= AUDIENCE_EVENTS_SHOWN) break
@@ -304,6 +325,8 @@ export function leaveChat(ctx: AppContext, rt: ChatRuntime, userId: string, a: C
     rememberAudience(db, r.id, [userId], at)
     // and their notices of its messages and their mute (chat/message-notices.ts), as a save that removes them
     forgetChatNotices(db, userId, r.id)
+    // the chat's synced folder in shared/: its rules follow its people in this same write (sync/chat-folder.ts)
+    writeChatFolderRules(db, r.id, userId)
     addAudienceEvent(db, r.id, userId, 'left', [], at)
     // counts only
     audit(db, { actor: userId, action: 'chat.leave', target: r.id, detail: { ...(everyone ? { private: true } : {}) } })
@@ -711,6 +734,9 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
       closeFileAsks(db, r.id, everyone ? null : lost)
       // who saw it, before or after this save: a link of someone who loses it later says why (chat/chat-audience.ts)
       rememberAudience(db, r.id, new Set([...nowPeople, ...afterPeople]), at)
+      // the chat's synced folder in shared/: its rules are the chat's people, written in this same save, so nobody
+      // removed keeps the folder for a moment (sync/chat-folder.ts; a folder still in my own files moves below)
+      writeChatFolderRules(db, r.id, userId)
       // counts only: no names, no content
       auditId = audit(db, { actor: userId, action: 'chat.audience', target: r.id, detail: {
         added: { people: added.filter((s) => s.type === 'user').length, groups: added.filter((s) => s.type === 'group').length },
@@ -734,6 +760,12 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
     if (verified && everyone) discardVerified(verified)
     if (verified && !everyone) {
       try { filesAdded = await copyMade(ctx, r, verified.files, 'share'); filesNotCopied += verified.notCopied } catch (e) { ctx.log.warn('files of a shared chat not added', { err: e }); filesNotCopied += verified.files.length + verified.notCopied }
+    }
+    // the chat's synced folder still in my own files: it moves to shared/<title> with the chat's rules, under the folder's
+    // lock (sync/service.ts moveChatFolder). A move that fails leaves it where it was (only mine) and the share stands;
+    // my next link or sync of it tries again
+    if (isPeopleRow(rt.store.chatRow(r.id) ?? r) && chatRootOf(db, r.id)) {
+      try { const { syncOf } = await import('../sync/service'); await syncOf(ctx).moveChatFolder(r.id, userId) } catch (e) { ctx.log.warn('the synced folder of a shared chat was not moved', { err: String((e as Error)?.message ?? e), chatId: r.id }) }
     }
     // a running answer there works out who gets its live text again, now that the change is saved (chat/live-answer.ts)
     rt.forgetLiveViewers()

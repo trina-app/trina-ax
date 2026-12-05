@@ -18,6 +18,8 @@ import { useLocale, useT } from '../i18n'
 import { toast } from '../store/ui'
 import { destructive } from '../lib/destructive'
 import { Badge, Button, ErrorNote, Modal, Skeleton } from './ui'
+import clsx from 'clsx'
+import { Link } from 'react-router-dom'
 
 type T = ReturnType<typeof useT>
 
@@ -25,6 +27,26 @@ type T = ReturnType<typeof useT>
 export function folderHistoryOf(folders: readonly SyncFolder[] | null, path: string): SyncFolder | null {
   const nfc = path.normalize('NFC')
   return folders?.find((f) => f.mode === 'trina' && f.folder.normalize('NFC') === nfc) ?? null
+}
+
+/** The chat that manages who can open `path` (a chat's synced folder, or a folder inside it), or null. */
+export function chatManagedOf(folders: readonly SyncFolder[] | null, path: string): SyncFolder['chat'] | null {
+  const nfc = path.normalize('NFC')
+  const f = folders?.find((x) => x.chat && (nfc === x.folder.normalize('NFC') || nfc.startsWith(x.folder.normalize('NFC') + '/')))
+  return f?.chat ?? null
+}
+
+/** One quiet line inside a chat's synced folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md): who can open it follows the chat, with a link to the chat. Also the whole of Admin › Folder permissions for
+ * that folder (nothing there can change it). */
+export function ChatManagedLine({ chat, className }: { chat: NonNullable<SyncFolder['chat']>; className?: string }) {
+  const t = useT()
+  const title = chat.title.trim() || t('chat.untitled')
+  return (
+    <p className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md bg-subtle px-3 py-2 text-sm text-muted', className)} data-testid="files-chat-managed">
+      <span className="min-w-0 break-words">{t('files.chatManaged', { chat: title })}</span>
+      <Link to={`/c/${chat.chatId}`} className="shrink-0 font-medium text-ink underline decoration-line-strong underline-offset-4 hover:text-accent" data-testid="files-chat-managed-open">{t('files.chatManagedOpen')}</Link>
+    </p>
+  )
 }
 
 /** The synced folders the person can open (read again when the Files screen opens). */
