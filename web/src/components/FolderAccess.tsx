@@ -84,10 +84,10 @@ export function useFolderAccess(path: string | null, place: ChipPlace | null, ad
 /** The chip for the folder on screen; nothing where a member learns nothing new, while loading, or after a failure.
  * A folder of mine that can be shared says "Shared" (people on it, or on a
  * folder above it) or "Only you see it", and opens the Share dialog (`own`: the Files page's read of it). */
-export function FolderAccessChip({ path, access, project, onOpen, own = null }: { path: string; access: Access; project: Project | null; onOpen: () => void; own?: OwnShare | null }) {
+export function FolderAccessChip({ path, access, project, onOpen, own = null, chat = false }: { path: string; access: Access; project: Project | null; onOpen: () => void; own?: OwnShare | null; chat?: boolean }) {
   const me = useMeStrict()
   if (offersFolderShare(path, me.user.id)) return own ? <OwnShareChip path={path} own={own} /> : null
-  return <AccessChip path={path} access={access} project={project} onOpen={onOpen} />
+  return <AccessChip path={path} access={access} project={project} onOpen={onOpen} chat={chat} />
 }
 
 /** My own folder's chip: Shared (with whom, in its name) or Only you; it opens the dialog */
@@ -115,12 +115,13 @@ function OwnShareChip({ path, own }: { path: string; own: OwnShare }) {
 
 const CHIP = "relative ml-2 inline-flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 text-micro font-medium whitespace-nowrap text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent max-md:after:absolute max-md:after:-inset-x-1 max-md:after:-inset-y-2.5 max-md:after:content-['']"
 
-function AccessChip({ path, access, project, onOpen }: { path: string; access: Access; project: Project | null; onOpen: () => void }) {
+/** `chat`: a chat's synced folder, whose people follow the chat (the count says so) */
+function AccessChip({ path, access, project, onOpen, chat }: { path: string; access: Access; project: Project | null; onOpen: () => void; chat: boolean }) {
   const t = useT()
   const me = useMeStrict()
   const place = chipPlace(path, { me: me.user.id, access, project })
   const a = useFolderAccess(path, place, isAdmin(me))
-  const chip = a.ready ? chipOf(place, { audience: a.audience, project, adminsOnly: a.adminsOnly, apart: true }) : null
+  const chip = a.ready ? chipOf(place, { audience: a.audience, project, adminsOnly: a.adminsOnly, apart: true, chat }) : null
   if (!chip) return null
   const Icon = chip.kind === 'onlyYou' ? UserRound : Users
   return (

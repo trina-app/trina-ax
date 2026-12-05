@@ -37,6 +37,8 @@ import { audit } from '../admin/audit'
 import { ensureFolderRow } from '../admin/folders'
 import { getChatRuntime } from '../chat/runtime'
 import { chatFor } from '../chat/shared'
+import { tr } from '../chat/i18n'
+import { personLocale } from '../files/media-text'
 import { canWrite } from '../chat/projects'
 import { inProjectQueue } from '../devenv/track'
 import { atLeast, loadPrincipal, type Principal } from '../policy/access'
@@ -145,7 +147,25 @@ export class SyncService {
    * name) has a synced folder of its own (sync/chat-folder.ts). Never a room's side chat or the server's own chat. */
   chatPlace(userId: string, chatId: string): ChatPlace {
     const rt = getChatRuntime(this.ctx)
-    const chat = chatFor(rt, userId, chatId, 'view')
+    const locale = personLocale(this.ctx.db, userId)
+    let chat: ReturnType<typeof chatFor>
+    try { chat = chatFor(rt, userId, chatId, 'view', { locale }) } catch (e) {
+      // a chat the person cannot open: never the bare 404 an older server gives for a missing route (the app would read
+      // it as "no folder sync here" and say nothing). Taken out of the chat (its people changed, or made private again):
+      // the chat's own reason with the folder's sentence; never in it: not_in_chat, with its sentence (a deleted or
+      // missing chat: no_access, the app's own line). A project's own reasons (no longer a member, in the trash) pass
+      // as they are.
+      if (e instanceof HttpError && e.code === 'not_found') {
+        const reason = e.extra.params?.reason
+        if (reason === 'no_longer_shared') throw new HttpError('not_found', tr('syncNoLongerInChat', locale), { params: { reason } })
+        if (reason === undefined) {
+          const row = rt.store.chatRow(chatId)
+          if (row && !row.deleted_at && !row.room_id) refuse('not_found', 'not_in_chat', tr('syncNotInChat', locale))
+          refuse('not_found', 'no_access')
+        }
+      }
+      throw e
+    }
     if (!chat.row.project_id) {
       if (chat.row.side_room_id || chat.row.deleted_at || isInternalChat(this.ctx.db, chat.row.id) || !hasChatTables(this.ctx.db)) refuse('forbidden', 'no_project')
       return { kind: 'chat', chatId: chat.row.id, creator: chat.row.user_id, title: chat.row.title, people: isPeopleRow(chat.row), mine: chat.row.user_id === userId }

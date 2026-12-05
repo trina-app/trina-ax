@@ -74,8 +74,14 @@ export interface TermGitHubView {
   linker?: string | null
   /** the line the person runs in an empty folder (null: the folder holds files) */
   clone: string | null
-  /** the repository is no longer reachable (renamed, moved, deleted, access taken away): ask an admin to reset it */
+  /** the repository is no longer reachable (renamed, moved, deleted, access taken away): an admin switches back */
   gone?: true
+  /** the linker's GitHub sign-in stopped working (the repository may be fine): they connect GitHub again */
+  signedOut?: true
+  /** the person set GitHub mode (for "your sign-in" words) */
+  mine?: true
+  /** the owner or an admin: the line offers "Switch back to normal sync" */
+  canReset?: true
 }
 
 /** what the dock draws */
@@ -110,8 +116,10 @@ export interface TermState {
     kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-github'
     /** sync-github (GitHub mode, docs/decisions/20261205-folder-sync-github.md): pick a repository, connect GitHub first,
      * or let the app see a repository; `repos`: "owner/name" of each to pick from; `replace`: Trina's sync keeps the
-     * project now and stops for everyone */
-    github?: 'pick' | 'connect' | 'empty'
+     * project now and stops for everyone; error: a step failed (`said`: the server's sentence, else the app's own),
+     * Run tries again; reset: an admin confirms "Switch back to normal sync" */
+    github?: 'pick' | 'connect' | 'empty' | 'error' | 'reset'
+    said?: string
     replace?: boolean
     repos?: string[]
     /** the received-code line is about new commits in a GitHub-mode folder */

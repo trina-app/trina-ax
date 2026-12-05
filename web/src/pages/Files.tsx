@@ -1062,7 +1062,7 @@ function Files() {
     <>
       {/* who else sees this folder: a count where a member can write, their own folder, a project's folder;
           everything for admins (nothing at the top folders and the root) */}
-      <FolderAccessChip key={tree.path} path={tree.path} access={tree.access} project={byFolder.get(tree.path.normalize('NFC')) ?? null} onOpen={() => setAccessFor({ path: tree.path, access: tree.access })} own={ownShare} />
+      <FolderAccessChip key={tree.path} path={tree.path} access={tree.access} project={byFolder.get(tree.path.normalize('NFC')) ?? null} onOpen={() => setAccessFor({ path: tree.path, access: tree.access })} own={ownShare} chat={!!chatManagedOf(syncFolders, tree.path)} />
       {/* Personal (users/): what a member can do there is open their own folder inside, so it is not called
           read-only (docs/DECISIONS.md "A welcome for invited people") */}
       {tree.access !== 'write' && (personal ? (

@@ -2,8 +2,9 @@
 // history and restore (web)", PR 3; docs/decisions/20261203-folder-history.md). The same words and dialog style as a
 // file's history (pages/Files.tsx HistoryModal). Server: shared/src/api/sync-history.ts.
 //
-// - One row per point, newest first: who (names as they are now; "Former member" for a deleted account; "The team"
-//   when no person is known), how many files, when. A row opens to its file names.
+// - One row per point, newest first: one plain sentence (who, names as they are now, "Former member" for a deleted
+//   account; what they did; how many files, left out when none the person can see), and when. A row opens to its file
+//   names.
 // - A person who can change the folder gets one action per row, "Restore the folder to this point", confirmed first, and
 //   "Start the history again" (the way out when the history is full), confirmed first and saying what it removes.
 //   A person who can only read sees the list only.
@@ -63,7 +64,9 @@ export function ChatManagedLine({ chat, className }: { chat: NonNullable<SyncFol
   return (
     <p className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-md bg-subtle px-3 py-2 text-sm text-muted', className)} data-testid="files-chat-managed">
       <span className="min-w-0 break-words">{t('files.chatManaged', { chat: title })}</span>
-      <Link to={`/c/${chat.chatId}`} className="shrink-0 font-medium text-ink underline decoration-line-strong underline-offset-4 hover:text-accent" data-testid="files-chat-managed-open">{t('files.chatManagedOpen')}</Link>
+      {/* phones: the link's text is about 20 px high; its tap area reaches past it as the Files chip's does (a tap just
+          above or below the words opened nothing at 390 px, QA 2026-12-06) */}
+      <Link to={`/c/${chat.chatId}`} className="relative shrink-0 font-medium text-ink underline decoration-line-strong underline-offset-4 hover:text-accent max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3 max-md:after:content-['']" data-testid="files-chat-managed-open">{t('files.chatManagedOpen')}</Link>
     </p>
   )
 }
@@ -87,19 +90,29 @@ function names(people: readonly SyncPerson[], locale: Locale, t: T): string {
   try { return new Intl.ListFormat(intlTag(locale) ?? locale, { type: 'conjunction' }).format(list) } catch { return list.join(', ') }
 }
 
-/** The plain sentence of a point ("Dion · 5 files", "Dion restored the folder to today 14:02", ...). */
+/** The plain sentence of a point: "Dion changed 3 files on their computer", "Dion sent the folder for the first time
+ * (5 files)", "Dion and Raka combined two versions", "Dion restored the folder to today 14:02", ... The count is part of
+ * the sentence, and left out when the point changed no file the person can see (never "0 files"). */
 export function pointText(p: SyncPoint, locale: Locale, t: T): string {
   const who = names(p.people, locale, t)
+  const n = p.files
   if (p.kind === 'merge') return t('folderHistory.merge', { names: who })
   if (p.kind === 'restore') return t('folderHistory.restore', { name: who, time: formatDateTime(p.restoredTo ?? p.at, locale) })
   if (p.kind === 'restart') return t('folderHistory.restart', { name: who })
   if (p.kind === 'removed') return t('folderHistory.removed')
-  return who
+  if (p.kind === 'team') {
+    if (!p.people.length) return n ? t('folderHistory.teamAnon', { n }) : t('folderHistory.teamAnonNoCount')
+    return n ? t('folderHistory.teamBy', { name: who, n }) : t('folderHistory.teamByNoCount', { name: who })
+  }
+  // a computer's send (and any kind a newer server adds: the person and the count, as a computer's)
+  if (p.first) return n ? t('folderHistory.first', { name: who, n }) : t('folderHistory.firstNoCount', { name: who })
+  return n ? t('folderHistory.computer', { name: who, n }) : t('folderHistory.computerNoCount', { name: who })
 }
 
 /** A point of a computer's or the team's change that changed no file the person can see: a send whose changes only wait
- * to be combined (a conflict with the team's), so the point itself is empty. Labelled, not "0 files". */
-export const waitingPoint = (p: SyncPoint): boolean => p.files === 0 && (p.kind === 'computer' || p.kind === 'team')
+ * to be combined (a conflict with the team's), so the point itself is empty. Labelled, not "0 files" (a first send has
+ * nothing to wait for). */
+export const waitingPoint = (p: SyncPoint): boolean => p.files === 0 && !p.first && (p.kind === 'computer' || p.kind === 'team')
 
 export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { syncId: string; path: string; onClose: () => void; onRestored: () => void }) {
   const t = useT()
@@ -183,7 +196,7 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
                       <span className="min-w-0">
                         <span className="block" data-testid="folder-history-who">{pointText(p, locale, t)}</span>
                         <span className="block text-xs text-faint">
-                          {waitingPoint(p) ? <span data-testid="folder-history-waiting">{t('folderHistory.waiting')}</span> : t('folderHistory.files', { n: p.files })} · {formatDateTime(p.at, locale)}
+                          {waitingPoint(p) && <><span data-testid="folder-history-waiting">{t('folderHistory.waiting')}</span> · </>}{formatDateTime(p.at, locale)}
                         </span>
                       </span>
                     </button>

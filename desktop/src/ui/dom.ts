@@ -179,6 +179,8 @@ export interface MycelUi {
     pickRepo(id: string, shown: string, full: string): void
     /** GitHub mode: the synced line's quiet "use a GitHub repository instead" */
     useGitHub(): void
+    /** GitHub mode: an admin's "Switch back to normal sync" (asks on the bar first) */
+    resetGitHub(): void
   }
 }
 

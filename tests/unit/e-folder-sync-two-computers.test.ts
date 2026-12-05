@@ -40,6 +40,8 @@ import { FolderSync, type SyncAsk, type SyncAnswer, type SyncHttp, type SyncRepo
 import { SyncStore } from '../../desktop/src/main/sync/state'
 import { TerminalHost } from '../../desktop/src/main/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
+import { tr } from '../../server/src/chat/i18n'
+import { personLocale } from '../../server/src/files/media-text'
 
 setDefaultTimeout(120_000)
 
@@ -502,10 +504,12 @@ describe('folder sync on two computers', () => {
     expect(raw.status).toBe(404)
     const said = await raw.json() as { error: { message: string; params: { reason: string } } }
     expect(said.error.params.reason).toBe('no_longer_member')
-    expect(said.error.message).toBe("You're no longer a member of Promo Film.")
+    // in his own language (the test team: Korean)
+    const sentence = tr('projectNoLongerMember', personLocale(h.ctx.db, 'raka'), { name: 'Promo Film' })
+    expect(said.error.message).toBe(sentence)
     // the engine knows the reason: no access any more, with the server's own sentence for the pane (never "tries again")
     expect(r.off).toBe('no_access')
-    expect(r.message).toBe("You're no longer a member of Promo Film.")
+    expect(r.message).toBe(sentence)
     // nothing on his computer was removed; nothing reached the team
     expect(tree(raka.root)).toEqual(before)
     expect(teamRead('intro.js')).not.toContain('// after removal')

@@ -61,6 +61,9 @@ export const SyncPoint = z.object({
   at: z.string(),
   /** restore: the time of the point the folder was restored to */
   restoredTo: z.string().optional(),
+  /** true: the folder's first point, sent from a computer ("Dion sent the folder for the first time"). Absent: any other
+   * point, or an older server */
+  first: z.literal(true).optional(),
 })
 export type SyncPoint = z.infer<typeof SyncPoint>
 

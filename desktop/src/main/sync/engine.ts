@@ -38,7 +38,7 @@ import { BadReceive, readZipFile, storedZip, storedZipSize, type ZipIn } from '.
 /** The team server through the team page's own session (main/app-window.ts teamIo). */
 export interface SyncHttp {
   /** JSON; a POST carries the CSRF header */
-  json(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; body: any }>
+  json(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; body: any }>
   /** GET into a new file (mode 0600), at most `max` bytes; the status */
   download(path: string, file: string, max: number): Promise<number>
   /** multipart POST: text fields and one file part named "file" */
@@ -287,8 +287,9 @@ export class FolderSync {
     // the team's own sentence (in the person's language), kept to show as it is
     const m = res.body?.error?.message
     const said = typeof m === 'string' && m.trim() ? m.trim().slice(0, 300) : undefined
-    // removed from the chat or the project: no access any more, with the server's plain sentence (never "tries again")
-    if (reason === 'no_longer_member' || reason === 'not_member') throw new Off('no_access', said)
+    // removed from the chat (its people changed: no_longer_shared) or the project, or never in the chat (not_in_chat):
+    // no access any more, with the server's plain sentence (never "tries again")
+    if (reason === 'no_longer_member' || reason === 'not_member' || reason === 'no_longer_shared' || reason === 'not_in_chat') throw new Off('no_access', said)
     throw new Off(known.includes(reason as SyncOff) ? (reason as SyncOff) : 'other')
   }
 

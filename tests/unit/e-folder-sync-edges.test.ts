@@ -24,6 +24,8 @@ import { onlineOnly, scanFolder } from '../../desktop/src/main/sync/read'
 import { FolderSync, type FolderSyncOptions, type SyncAsk, type SyncHttp } from '../../desktop/src/main/sync/engine'
 import { cloudFolder, TerminalHost } from '../../desktop/src/main/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
+import { tr } from '../../server/src/chat/i18n'
+import { personLocale } from '../../server/src/files/media-text'
 
 setDefaultTimeout(30_000)
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'e-folder-sync-edges-')))
@@ -311,6 +313,38 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
     const ko = STRINGS.ko as Record<string, string>
     expect(ko['sync.offCloud']).toContain('iCloud·Dropbox 같은 클라우드 폴더 밖의 폴더를 골라 주세요')
     expect(ko['sync.limitedLater']).toContain('이 폴더들은 이제 권한이 걸려서 동기화하지 않아요. 이 컴퓨터의 사본은 그대로 있어요.'.slice(0, -1))
+  })
+})
+
+describe('a chat\'s folder for someone not in the chat (QA 2026-12-06)', () => {
+  // a chat with no project shared by name with dave: dave syncs it, then alice saves the chat with nobody listed (made
+  // private again). carol was never in it. Both get a reason of their own and the server's sentence for the pane, never
+  // "Didn't sync" ('other') or the hidden line of an older server ('old_server').
+  test('taken out of the chat, and never in it: no_access with the server\'s plain sentence; the files here stay', async () => {
+    const chatId = (await alice.call('POST', '/api/chats', { title: 'Edges solo' })).id
+    const a = computer(alice, 'alice', { root: fresh('Edges solo') })
+    put(a.root, 'story.txt', 'once\n')
+    expect((await run(a, chatId)).outcome).toBe('synced')
+    const audience = async (subjects: { subjectType: 'user'; subjectId: string }[]) => {
+      const r = await alice.call('PUT', `/api/chats/${chatId}/audience`, { subjects })
+      return r.status === 'confirm' ? alice.call('PUT', `/api/chats/${chatId}/audience`, { subjects, confirmKey: r.confirmKey }) : r
+    }
+    expect((await audience([{ subjectType: 'user', subjectId: ids.dave }])).status).toBe('saved')
+    const d = computer(dave, 'dave', { root: fresh('Edges solo') })
+    expect((await run(d, chatId)).outcome).toBe('synced')
+    expect(read(d.root, 'story.txt')).toBe('once\n')
+    expect((await audience([])).status).toBe('saved')
+    put(d.root, 'story.txt', 'once more\n')
+    const out = await run(d, chatId)
+    expect(out).toMatchObject({ outcome: 'off', off: 'no_access' })
+    // in dave's language (the test team: Korean)
+    expect(out.message).toBe(tr('syncNoLongerInChat', personLocale(h.ctx.db, ids.dave)))
+    expect(read(d.root, 'story.txt')).toBe('once more\n')
+    // carol, never in the chat, links it from her computer
+    const c = computer(carol, 'carol', { root: fresh('Edges solo') })
+    const never = await run(c, chatId)
+    expect(never).toMatchObject({ outcome: 'off', off: 'no_access' })
+    expect(never.message).toBe(tr('syncNotInChat', personLocale(h.ctx.db, ids.carol)))
   })
 })
 
