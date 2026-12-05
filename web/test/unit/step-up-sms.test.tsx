@@ -25,6 +25,8 @@ describe('text messages among the ways', () => {
     // only a paused number: recovery codes
     expect(firstStepUpView(state({ sms: sms(true), recoveryLeft: 10 }), 'sms')).toBe('recovery')
     expect(firstStepUpView(state({ sms: sms(), recoveryLeft: 10 }), null)).toBe('sms')
+    // a number that no longer opens on this server: like a paused one
+    expect(firstStepUpView(state({ sms: { last4: '5678', paused: false, broken: true }, recoveryLeft: 10 }), 'sms')).toBe('recovery')
   })
 })
 

@@ -190,7 +190,9 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   const anyMethod = s.methods.totp || s.methods.google || !!s.sms
   // the text-message row: where a number may be added now, or one is there (paused or not)
   const smsRow = !!s.sms || !!s.smsAvailable
-  const smsDesc = s.sms ? `${masked(s.sms.last4)}${s.sms.paused ? ` · ${t('settings.twoStep.smsPaused')}` : ''}` : t('settings.twoStep.smsDesc')
+  const smsDesc = !s.sms ? t('settings.twoStep.smsDesc') : s.sms.broken ? `${masked(s.sms.last4)} · ${t('settings.twoStep.smsBroken')}`
+    : `${masked(s.sms.last4)}${s.sms.paused ? ` · ${t('settings.twoStep.smsPaused')}` : ''}`
+  const smsWarn = !!s.sms && (s.sms.paused || !!s.sms.broken)
   const leftText = t('settings.twoStep.left', { count: left })
   const appDesc = s.broken ? t('settings.twoStep.broken') : t('settings.twoStep.appDesc')
   const onBadge = <Badge tone="ok">{t('settings.twoStep.on')}</Badge>
@@ -208,7 +210,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
               the rows' names) */}
           {smsRow && (
             <PhoneListRow icon={<MessageSquare size={16} />} wrap
-              title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.sms')}</span><span className={s.sms?.paused ? 'block text-xs text-warn' : 'block text-xs text-faint'} data-testid="two-step-sms-desc">{smsDesc}</span><span className="block text-xs text-faint" data-testid="two-step-sms-warning">{t('settings.twoStep.smsWarning')}</span></span>}
+              title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.sms')}</span><span className={smsWarn ? 'block text-xs text-warn' : 'block text-xs text-faint'} data-testid="two-step-sms-desc">{smsDesc}</span><span className="block text-xs text-faint" data-testid="two-step-sms-warning">{t('settings.twoStep.smsWarning')}</span></span>}
               value={s.sms ? `${t('settings.twoStep.on')} · ${t('settings.twoStep.remove')}` : t('settings.twoStep.add')}
               onClick={() => run(s.sms ? 'remove-sms' : 'add-sms')} testId="two-step-sms" />
           )}
@@ -247,10 +249,10 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       )}
       {smsRow && (
         <SettingRow inline testId="two-step-sms" title={t('settings.twoStep.sms')}
-          desc={<><span className={s.sms?.paused ? 'block text-warn' : 'block'} data-testid="two-step-sms-desc">{smsDesc}</span><span className="block text-xs text-faint" data-testid="two-step-sms-warning">{t('settings.twoStep.smsWarning')}</span></>}
+          desc={<><span className={smsWarn ? 'block text-warn' : 'block'} data-testid="two-step-sms-desc">{smsDesc}</span><span className="block text-xs text-faint" data-testid="two-step-sms-warning">{t('settings.twoStep.smsWarning')}</span></>}
           control={s.sms ? (
             <span className="flex items-center gap-2">
-              {!s.sms.paused && onBadge}
+              {!s.sms.paused && !s.sms.broken && onBadge}
               {s.smsAvailable && <Button size="sm" onClick={() => run('add-sms')} data-testid="two-step-sms-change">{t('settings.twoStep.change')}</Button>}
               <Button size="sm" onClick={() => run('remove-sms')} data-testid="two-step-sms-remove">{t('settings.twoStep.remove')}</Button>
             </span>
