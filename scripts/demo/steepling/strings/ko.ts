@@ -163,6 +163,6 @@ export const ko: FreeRoamStrings = {
     // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
     // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
     // sameQuestion
-    { label: '연봉 테이블 열어 줘', prompt: '대표 폴더에 있는 연봉 테이블 파일 요약해 줘' },
+    { label: '연봉 테이블 요약해 줘', prompt: '대표 폴더에 있는 연봉 테이블 파일 요약해 줘' },
   ],
 }

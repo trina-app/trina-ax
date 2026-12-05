@@ -15,6 +15,7 @@ import { FREE_ROAM_HIDDEN_WORK_KEYS } from '../../src/components/settings/Notifi
 import { micState } from '../../src/lib/voice'
 import { settingsTabs } from '../../src/pages/settingsTabs'
 import { demoAnswerEnded, freeRoamNow, freshStart, personInTab, useDemo } from '../../src/store/demo'
+import { resetOverlaysForTest } from '../../src/lib/backCloses'
 import { FREE_ROAM_SWITCH_PATH, takeFreshStart, takeSwitchFailed } from '../../src/lib/freeRoam'
 import { cjkTight, formatRelative } from '../../src/lib/format'
 import { canChooseEngine, teamDefaultLocale, useSession } from '../../src/store/session'
@@ -74,7 +75,7 @@ beforeEach(() => {
   demoAnswer = INFO
   sendAnswer = { status: 200, body: { ok: true } }
   useDemo.setState({ loaded: false, info: null, out: false, limitOpen: false, restUntil: null, switchFailed: false })
-  sessionStorage.removeItem('mycel.demo.limitSeen')
+  localStorage.removeItem('mycel.demo.limitSeen')
 })
 
 describe('which server is asked', () => {
@@ -326,6 +327,8 @@ describe('the person switch', () => {
   })
 
   test('a pick posts that person\'s key to the gate; the current person only closes the sheet', async () => {
+    // an overlay or a history step another test file left on its way would hold the form back (CI flake 12-05)
+    resetOverlaysForTest()
     const sent: string[] = []
     let closed = 0
     const m = await mount(<MemoryRouter><FreeRoamSwitchSheet info={TWO} onClose={() => { closed++ }} submit={(who) => sent.push(who)} /></MemoryRouter>)
@@ -335,6 +338,9 @@ describe('the person switch', () => {
       expect([sent, closed]).toEqual([[], 1])
       sessionStorage.setItem('mycel.tabStacks.v3', '{"chats":["/c/minas-chat"]}')
       await m.click(rows()[1]! as never)
+      // the form goes once the sheet's own history entry is backed off (whenOverlaysSettled): on a busy runner that is a
+      // few ticks later (CI flake 12-05: read before it went)
+      for (let i = 0; i < 50 && !sent.length; i++) await m.settle(10)
       expect(sent).toEqual(['ceo'])
       // the tab's places were Mina's: the next page must not open her chat as Daniel
       expect(sessionStorage.getItem('mycel.tabStacks.v3')).toBeNull()
@@ -469,7 +475,7 @@ describe('a new visitor (?fresh=1)', () => {
     localStorage.setItem('mycel.locale', 'ko')
     sessionStorage.setItem('mycel.chips:mina:new', '[{"name":"brief.pdf"}]')
     sessionStorage.setItem('mycel.draftChat:mina:new', 'c1')
-    sessionStorage.setItem('mycel.demo.limitSeen', '1')
+    localStorage.setItem('mycel.demo.limitSeen', '1')
     const replaced: unknown[][] = []
     const history = { state: { usr: null, key: 'k1', idx: 0 }, replaceState: (...a: unknown[]) => { replaced.push(a) } }
     expect(freshStart({ loc: { href: 'https://demo.trina.app/?fresh=1&x=2#top' }, history })).toBe(true)
@@ -479,7 +485,7 @@ describe('a new visitor (?fresh=1)', () => {
     expect(localStorage.getItem('mycel.locale')).toBe('ko')
     expect(sessionStorage.getItem('mycel.chips:mina:new')).toBeNull()
     expect(sessionStorage.getItem('mycel.draftChat:mina:new')).toBeNull()
-    expect(sessionStorage.getItem('mycel.demo.limitSeen')).toBeNull()
+    expect(localStorage.getItem('mycel.demo.limitSeen')).toBeNull()
     // the router's state kept, the other parameters and the hash too
     expect(replaced).toEqual([[{ usr: null, key: 'k1', idx: 0 }, '', '/?x=2#top']])
     localStorage.removeItem('mycel.locale')
@@ -543,6 +549,12 @@ describe('the limit', () => {
     await useDemo.getState().load()
     expect(useDemo.getState().out).toBe(true)
     expect(useDemo.getState().limitOpen).toBe(false)
+    // another tab of the same copy (its own sessionStorage): not again either (HN QA 12-05: it opened on every page)
+    sessionStorage.clear()
+    useDemo.setState({ loaded: false, info: null, out: false, limitOpen: false })
+    await useDemo.getState().load()
+    expect(useDemo.getState().out).toBe(true)
+    expect(useDemo.getState().limitOpen).toBe(false)
   })
 
   test('a send refused at the limit (403 demo_limit) marks it, wherever it came from', async () => {
@@ -569,7 +581,7 @@ describe('the limit', () => {
     useLocaleStore.setState({ locale: 'ko' })
     try {
       // this tab showed the sheet on an earlier instance of the same demo address
-      sessionStorage.setItem('mycel.demo.limitSeen', '1')
+      localStorage.setItem('mycel.demo.limitSeen', '1')
       demoAnswer = { ...INFO, used: 299_000 }
       await useDemo.getState().load()
       expect(useDemo.getState().out).toBe(false)
@@ -598,7 +610,7 @@ describe('the limit', () => {
   })
 
   test('an answer refused at the limit opens the sheet too, once', async () => {
-    sessionStorage.setItem('mycel.demo.limitSeen', '1')
+    localStorage.setItem('mycel.demo.limitSeen', '1')
     await useDemo.getState().load()
     demoAnswerEnded({ params: { reason: 'demo_limit' } })
     expect(useDemo.getState().out).toBe(true)

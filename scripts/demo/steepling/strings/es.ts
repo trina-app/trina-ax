@@ -164,6 +164,6 @@ export const es: FreeRoamStrings = {
     // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
     // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
     // sameQuestion
-    { label: 'Abrir las bandas salariales', prompt: 'Resume el archivo Bandas salariales de la carpeta Dirección' },
+    { label: 'Resumir las bandas salariales', prompt: 'Resume el archivo Bandas salariales de la carpeta Dirección' },
   ],
 }
