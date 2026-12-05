@@ -1,4 +1,4 @@
-// trustedBrowser's idea of root inside the free-roam demo's per-instance bwrap (demo-gate/linux): a user namespace that
+// trustedBrowser's idea of root inside the free-roam demo's per-instance bwrap (the demo gate's Linux host): a user namespace that
 // does not map root, where root's files show as the kernel's overflow uid. Only for the explicit MYCEL_HTML_PDF_BROWSER
 // inside the folder MYCEL_SANDBOX_ROOT_UNMAPPED names, and only when "/" itself shows as that uid.
 import { describe, expect, test } from 'bun:test'

@@ -40,11 +40,11 @@
 
 - **Rule: the AI connection.** At start (demo/free-roam.ts startFreeRoam, from routes/demo.ts):
   - the server makes one team `anthropic-oauth` connection named "Demo AI" when it is missing. Its token is a random
-    stand-in shaped like CLAUDE_TOKEN_RE. It has no expiry and is marked as checked;
+    stand-in in that kind's token shape. It has no expiry and is marked as checked;
   - its marks are cleared, and every other connection is switched off;
-  - team subscriptions are turned on, and members' own connections are turned off.
+  - the team setting that shares that kind of connection is turned on, and members' own connections are turned off.
 
-  The proxy sends the stand-in as a Bearer with the OAuth beta, and the gate puts the real token in its place.
+  The proxy sends the stand-in to the gate, which holds the AI credential and puts it in the stand-in's place.
   The stand-in only ever goes to the gate:
   - the model upstream is the gate, and readDemoFile refuses any other;
   - a check (verifySecret: adding, replacing or checking a connection, all fenced anyway) returns "unverified" and
@@ -58,7 +58,7 @@
   (its daily cap or PAUSE). That becomes the turn's budget event with `demoRest`, and the answer ends as a budget stop:
   "The live demo is resting, try again later." (params.reason `demo_rest`). Every other failed answer reads "The demo is
   busy, try again in a bit." (params.reason `demo_busy`; its other params are dropped, because they can name a
-  subscription limit's time). Only the demo limit and the gate's rest keep their own words (demo/free-roam.ts
+  provider limit's time). Only the demo limit and the gate's rest keep their own words (demo/free-roam.ts
   freeRoamTurnError).
 
 - **Rule: the demo limit.** This is one limit for the whole instance. The instance has one visitor and lives at most a
