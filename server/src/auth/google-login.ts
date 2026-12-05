@@ -285,7 +285,7 @@ export async function begin(c: Context<AppEnv>, ctx: AppContext, intent: FlowRow
     const url = new URL(GOOGLE_AUTH)
     for (const [k, v] of Object.entries({ client_id: cfg.clientId, redirect_uri: cfg.redirectUri, response_type: 'code', scope: SCOPES, state, nonce, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account' })) url.searchParams.set(k, v)
     if (intent === 'reauth') freshSignIn(url)
-    else if (intent === 'signin') url.searchParams.set('claims', GOOGLE_ID_TOKEN_CLAIMS)
+    else if (intent === 'signin' || intent === 'connect') url.searchParams.set('claims', GOOGLE_ID_TOKEN_CLAIMS)
     googleUrl = url.href
   } else {
     // the hosting service's client: our state comes back on GOOGLE_SIGNIN_TEAM_RETURN_PATH, our nonce is in Google's
@@ -296,7 +296,7 @@ export async function begin(c: Context<AppEnv>, ctx: AppContext, intent: FlowRow
     // a re-check asks Google for a new sign-in here too: Google's page, checked above, with two more questions
     const url = new URL(r.url)
     if (intent === 'reauth') freshSignIn(url)
-    else if (intent === 'signin') url.searchParams.set('claims', GOOGLE_ID_TOKEN_CLAIMS)
+    else if (intent === 'signin' || intent === 'connect') url.searchParams.set('claims', GOOGLE_ID_TOKEN_CLAIMS)
     googleUrl = url.href
   }
   const now = a.now()
@@ -383,11 +383,12 @@ export function googleLinkChangeAllowed(ctx: AppContext, auth: { user: { id: str
 /** The person's Google login changed (linked, replaced or removed): Google's earlier vouching no longer counts, their
  * trusted devices end and so does the step-up of every sign-in of theirs (auth/mfa.ts). An owner's or admin's change
  * made without a step-up (no method yet: trust on first use) is told to the owners. */
-function googleLinkChanged(ctx: AppContext, userId: string, o: { tofu: boolean }): void {
+function googleLinkChanged(ctx: AppContext, userId: string, o: { tofu: boolean; change: 'new' | 'replaced' | 'removed' }): void {
   ctx.db.query('UPDATE users SET google_mfa_seen_at = NULL WHERE id = ?').run(userId)
   forgetTrustedDevices(ctx.db, userId)
   revokeStepUp(ctx.db, [userId])
-  if (o.tofu) notifySignInChange(ctx, userId, userId, 'signin_google_replaced', { alsoTarget: true, owners: true })
+  // the owners hear what happened: a Google sign-in linked, replaced or removed (never "replaced" for a first link)
+  if (o.tofu) notifySignInChange(ctx, userId, userId, o.change === 'new' ? 'signin_google_connected' : o.change === 'replaced' ? 'signin_google_replaced' : 'signin_google_disconnected', { alsoTarget: true, owners: true })
 }
 
 /**
@@ -667,7 +668,10 @@ function connect(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g: GoogleCla
   // a new way in: the person's Inbox says so (if someone else did it with their password, they learn of it; part A2),
   // and the owners and admins learn of it too
   if (done === 'new' || done === 'replaced') {
-    googleLinkChanged(ctx, u.id, { tofu })
+    googleLinkChanged(ctx, u.id, { tofu, change: done })
+    // the new link itself proved Google's own 2-Step Verification just now (amr "mfa" with a fresh auth_time from this
+    // same connect flow): the sign-in keeps (or gets) its step-up, with Google as one of the person's methods
+    if (googleMfa(g, authOf(ctx).now(), REAUTH_SIGN_IN_MAX_MS)) googleSteppedUp(c, ctx, u.id, auth.session.id, 'confirm')
     notifyGoogleConnected(ctx, u.id, now)
     notifySignInChange(ctx, u.id, u.id, done === 'new' ? 'signin_google_connected' : 'signin_google_replaced')
   }
@@ -804,7 +808,7 @@ export function disconnectGoogle(c: Context<AppEnv>, ctx: AppContext, userId: st
     return true
   }).immediate()
   if (!gone) return
-  googleLinkChanged(ctx, userId, { tofu })
+  googleLinkChanged(ctx, userId, { tofu, change: 'removed' })
   authOf(ctx).endUserSessions(userId, 'revoked', c.get('auth')?.session.id)
   notifySignInChange(ctx, userId, userId, 'signin_google_disconnected')
 }
