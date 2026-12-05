@@ -124,7 +124,7 @@ export async function publishQcow(o: { version: string; manifest: string; store:
 /** The first release whose images are built without the AI engines (scripts/image/customize.sh stops a build that has one;
  *  mycel-enroll downloads them at first boot). This script ships together with that build, so a team-image run of a tag
  *  that has this code builds a clean image; the floor keeps a hand run from marking an older release's image clean. */
-export const FIRST_RELEASE_WITHOUT_ENGINES = '0.38.2'
+export const FIRST_RELEASE_WITHOUT_ENGINES = '0.38.3'
 const core = (v: string) => (/^(\d+)\.(\d+)\.(\d+)/.exec(v) ?? []).slice(1, 4).map(Number)
 const atLeast = (v: string, floor: string) => {
   const a = core(v), b = core(floor)

@@ -21,7 +21,7 @@
     its engine). Three tries within 3 minutes, then `engine_download_failed` with the installer's reason, which hostd
     reports. Codex goes the same way: its licence would allow bundling, but one rule for both keeps the image simple.
   - The feed Worker serves a `server/<v>/teamax-<tv>.qcow2` only when the object's custom metadata says `engines=none`
-    (`publish-qcow2.ts` sets it from 0.38.2, the first release built this way), when the template version is in the
+    (`publish-qcow2.ts` sets it from 0.38.3, the first release built this way), when the template version is in the
     Worker's plain-text binding `QCOW2_OPEN`, or with a URL the control plane signed (`?exp=&sig=`, HMAC-SHA256 with the
     Worker secret `QCOW2_URL_KEY` over `<key>\n<exp>`, at most 30 days ahead). Otherwise 403. Images that may carry an
     engine are never cached. Their manifest, checksum and signature stay public. Nothing in R2 is deleted.

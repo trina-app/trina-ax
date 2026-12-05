@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -55,6 +56,11 @@ func (execRunner) Run(ctx context.Context, name string, args []string, stdin []b
 		defer cancel()
 	}
 	c := exec.CommandContext(ctx, name, args...)
+	// its own process group, killed whole at the deadline: a script's children (curl under install-linux.sh) would keep
+	// the output pipes open and Run would wait for them past the deadline
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.WaitDelay = 5 * time.Second
 	if stdin != nil {
 		c.Stdin = bytes.NewReader(stdin)
 	}

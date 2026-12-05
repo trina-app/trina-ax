@@ -23,7 +23,7 @@
 // manifests are what the installations trust, not this server (scripts/release/publish.ts, publish-server.ts); a plugin
 // package is trusted only by the digests pinned in the official list inside the signed release.
 //
-// Team-server images (docs/decisions/20261205-image-without-engines.md): images built before 0.38.2 carry Claude Code,
+// Team-server images (docs/decisions/20261205-image-without-engines.md): images built before 0.38.3 carry Claude Code,
 // which is not ours to hand out. A qcow2 is served only when (1) its object says it carries no engine (R2 custom
 // metadata engines=none, set by scripts/release/publish-qcow2.ts for images built without them), or (2) its template
 // version is in QCOW2_OPEN (a plain-text binding: comma-separated template versions the control plane still installs

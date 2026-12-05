@@ -1,5 +1,5 @@
 // The release feed Worker and team-server images (scripts/release/worker.js, docs/decisions/20261205-image-without-engines.md):
-// images built before 0.38.2 carry Claude Code, which is not ours to hand out. A qcow2 is served only when its object
+// images built before 0.38.3 carry Claude Code, which is not ours to hand out. A qcow2 is served only when its object
 // says it carries no engine (R2 custom metadata engines=none, publish-qcow2.ts), when its template version is in the
 // transition list QCOW2_OPEN, or with a signed URL of the control plane (QCOW2_URL_KEY). The files next to it stay public.
 import crypto from 'node:crypto'
@@ -10,7 +10,7 @@ const worker = (await import(path.join(import.meta.dir, '../../scripts/release/w
 
 const OLD = 'server/0.23.1/teamax-0.23.1-d13-20261129.qcow2'
 const OLDER = 'server/0.38.1/teamax-0.38.1-d13-20261204.qcow2'
-const CLEAN = 'server/0.38.2/teamax-0.38.2-d13-20261206.qcow2'
+const CLEAN = 'server/0.38.3/teamax-0.38.3-d13-20261206.qcow2'
 const objects: Record<string, { body: string; meta?: Record<string, string> }> = {
   [OLD]: { body: 'old image' },
   [OLDER]: { body: 'older image' },

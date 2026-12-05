@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 15:40
 - Branch: `fix/image-no-claude-binary`
-- Status: in progress
+- Status: done
 - Where: scripts/install-linux.sh, scripts/image/, native/cmd/mycel-enroll, scripts/release/. Why: the hosted image
   (AMI, Lightsail snapshot, qcow2) is built with the engines installed, and the qcow2 is served on the public feed, so
   we hand out Claude Code (proprietary, not ours to redistribute) to anyone with the URL.
@@ -56,7 +56,7 @@ Out (reported to the owner, not changed here):
 
 - The control plane installs the qcow2 of its current new-team template (0.23.1) on its free Proxmox hosts, including
   the auto-scaled ones, by a plain `curl` of the feed URL. Blocking that one now would stop new free hosts. It stays in
-  `QCOW2_OPEN` until the control plane's template is a clean image (0.38.2 or later) or the control plane gets an
+  `QCOW2_OPEN` until the control plane's template is a clean image (0.38.3 or later) or the control plane gets an
   authenticated URL. Then the list is emptied.
 - AMIs and Lightsail snapshots: private (checked read-only: no public image, no launch permission for another account,
   no public snapshot). Nothing to change.
@@ -93,4 +93,7 @@ tests/unit/release-worker*.test.ts` (and the image tests), `go test ./cmd/mycel-
 
 ## Result
 
-(filled in at the end)
+PR https://github.com/trina-app/trina-ax/pull/1110. Built as planned, plus: a signed-URL path in the Worker
+(`QCOW2_URL_KEY`, unused until the control plane signs), `hosting.ts setup --qcow2-open`, and from the review: the floor
+for `engines=none` is 0.38.3 (v0.38.2 was tagged before this change), mycel-enroll kills the installer's whole process
+group at its deadline, `--codex-models` is refused with `--image-mode`, and `engines` clears downloads a killed run left.

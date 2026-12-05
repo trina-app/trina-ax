@@ -153,6 +153,8 @@ given() { local s; for s in ${SET[@]+"${SET[@]}"}; do [ "$s" = "$1" ] && return 
 ! { given devenv && given nodevenv; } || die "--dev-env and --no-dev-env exclude each other"
 ! { given auto && given hosted; } || die "--auto-update is for self-installs; the hosted service updates its tenants"
 [ "$IMAGE_MODE" = 0 ] || [ "$CMD" = install ] || die "--image-mode is for install only (a template build)"
+# the image installs no engine, so a catalog for one would be lost; the first boot installs the kit's locked catalog
+[ "$IMAGE_MODE" = 0 ] || [ -z "$CODEX_MODELS" ] || die "--codex-models does not go with --image-mode: the image installs no engine (the first boot uses the kit's locked catalog)"
 
 [ "$(uname -s)" = Linux ] || die "Linux only (macOS: scripts/install-macos.sh)"
 [ "$CMD" = check ] || [ "$(id -u)" = 0 ] || die "run as root (sudo), or \`$0 check --from <kit>\` to only check"
@@ -714,6 +716,9 @@ if [ "$CMD" = engines ]; then
   # shellcheck source=linux/safe-fs.sh
   . "$KROOT/safe-fs.sh"
   rm -rf "$ITMP"; mkdir -m 700 "$ITMP"; chown root:root "$ITMP"
+  # an earlier run that was killed (mycel-enroll's deadline) left its downloads: root-only folders of this installer,
+  # half an hour old (never those of an installer that runs now)
+  find /var/tmp -maxdepth 1 -type d -name 'mycel-install.*' -user root -mmin +30 -exec rm -rf {} + 2>/dev/null || true
   DL_WORK=$(mktemp -d /var/tmp/mycel-install.XXXXXX)
   trap 'rm -rf "$KIT_WORK" "$RKIT" "$ITMP" "$DL_WORK"' EXIT
   fetch_engines

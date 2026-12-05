@@ -178,7 +178,7 @@ describe('r2-s3: multipart upload', () => {
       return new Response('<CompleteMultipartUploadResult/>')
     }) as typeof fetch
     const t = { endpoint: 'https://acct.r2.cloudflarestorage.com', bucket: 'b', creds: { accessKeyId: 'A', secretAccessKey: 'S' }, fetch: f, partBytes: 100, log: () => {} }
-    await putLarge(t, 'server/0.38.2/teamax-x.qcow2', file, 'application/octet-stream', { engines: 'none' })
+    await putLarge(t, 'server/0.38.3/teamax-x.qcow2', file, 'application/octet-stream', { engines: 'none' })
     expect(initHeaders['x-amz-meta-engines']).toBe('none')
     expect(initHeaders.authorization).toContain('x-amz-meta-engines')
     await expect(putLarge(t, 'k', file, 'application/octet-stream', { 'Bad Name': 'x' })).rejects.toThrow('bad metadata')
@@ -240,8 +240,8 @@ describe('team-image.yml: the qcow2 job', () => {
 describe('publish-qcow2: which images say they carry no engine', () => {
   test('from the first release built without them on; never an older one (those carry Claude Code)', async () => {
     const { imageMetadata, FIRST_RELEASE_WITHOUT_ENGINES } = await import('../../scripts/release/publish-qcow2')
-    expect(FIRST_RELEASE_WITHOUT_ENGINES).toBe('0.38.2')
-    for (const v of ['0.38.2', '0.38.10', '0.39.0', '1.0.0', '0.38.2-beta.1']) expect(`${v} ${JSON.stringify(imageMetadata(v))}`).toBe(`${v} {"engines":"none"}`)
+    expect(FIRST_RELEASE_WITHOUT_ENGINES).toBe('0.38.3')
+    for (const v of ['0.38.3', '0.38.10', '0.39.0', '1.0.0', '0.38.3-beta.1']) expect(`${v} ${JSON.stringify(imageMetadata(v))}`).toBe(`${v} {"engines":"none"}`)
     for (const v of ['0.38.1', '0.23.1', '0.19.1', 'x']) expect(`${v} ${JSON.stringify(imageMetadata(v))}`).toBe(`${v} {}`)
   })
 })
