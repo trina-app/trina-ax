@@ -30,8 +30,11 @@ On the test team (qa.trina.app), with a test account that signs in with a passwo
    authenticator app, a 6-digit code, ten recovery codes to save). After it, the admin page opens and
    `GET /api/admin/users` answers `200`.
 4. Sign out; sign in again on another browser (no device cookie): the app opens; Admin asks for the code again.
-5. Enter wrong codes ten times: the step-up locks for 15 minutes (`429`, reason `step_up_locked`); the rest of the app
-   keeps working; the owners get a notice.
+5. Enter wrong authenticator codes: after 5 in one sign-in the next code waits (`429`, reason `step_up_wait`, with
+   `params.minutes` and `Retry-After`: up to 15 minutes); after 10 in one sign-in (or 10 from the person's untrusted
+   devices within 15 minutes) the step-up locks for 15 minutes (`429`, reason `step_up_locked`, with `params.until` and
+   `params.minutes`). A recovery code still works in either case (it has its own limit of 5 wrong in 15 minutes per
+   sign-in), and so does Confirm with Google. The rest of the app keeps working; the owners get a notice.
 6. Admin › Members › the test owner (from a second owner) › "Reset two-step verification": every session of the test
    owner ends; on the next sign-in, Admin asks for a first enrolment again.
 7. With a Google test account linked (2-Step Verification on): sign in with Google; Admin opens without a code. With
