@@ -384,7 +384,7 @@ function renderSync(s: TermState) {
   syncText.textContent = parts.join(' · ')
   syncGet.hidden = !v.media
   syncGet.textContent = tr('sync.getMedia')
-  syncGitHub.hidden = !v.canGitHub
+  syncGitHub.hidden = !v.canGitHub || s.ask?.kind === 'sync-github'
   syncGitHub.textContent = tr('github.switchLink')
 }
 
