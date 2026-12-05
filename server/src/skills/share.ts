@@ -48,6 +48,7 @@ import { judgedCandidates, parseShareJudge, shareRuleOf } from './share-judge'
 import { readStagedFiles, removeStage, stagedIds, writeStage } from './share-stage'
 import { tellSkillsChanged } from './review-live'
 import { dropUnstartedMerges, mergeWaits, queueMerge, startMergeChat, startStaleMerges } from './share-merge'
+import { isManager } from '../policy/access'
 
 /** The body limit of POST /api/skill-shares (the server's own request cap): a picked folder of up to 200 skills. */
 export const SKILL_SHARE_BODY_MAX = 50 * 1024 * 1024
@@ -269,7 +270,8 @@ function targetChoices(ctx: AppContext, userId: string): { id: string; name: str
 function mayApply(ctx: AppContext, r: Row, viewer: string): boolean {
   const p = principalOf(ctx, viewer)
   if (!p) return false
-  if (!r.target_group_id) return r.created_by === viewer && (p.role === 'owner' || p.role === 'admin')
+  // applying a share to the team's skills is management: a stepped-up owner or admin (auth/manage-context.ts)
+  if (!r.target_group_id) return r.created_by === viewer && isManager(p)
   return !!groupRootFor(ctx, p, r.target_group_id)
 }
 

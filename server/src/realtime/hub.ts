@@ -11,7 +11,7 @@ import {
 import type { AuthInfo, RealtimeConn, RealtimeHub, RequestInfo } from '../services'
 import type { AppContext } from '../context'
 import type { Role } from '@mycel/shared/api'
-import { mfaRequired } from '../auth/mfa'
+import { sessionCanManage } from '../auth/mfa'
 import { originAllowed, originsFor } from '../http/middleware'
 import { atLeast, loadPrincipal, RuleSet } from '../policy/access'
 import { visibleChanges } from '../team-files/changes'
@@ -75,6 +75,22 @@ interface Socket {
  * Never rooms, files, people, notifications or presence. */
 const PANEL_EVENTS: ReadonlySet<string> = new Set(['message.created', 'message.delta', 'message.step', 'message.done', 'message.attachments', 'turn.busy', 'queue.position', 'chat.updated', 'turn.request', 'turn.request.closed'])
 const panelHears = (s: Socket, type: string) => !s.panel || PANEL_EVENTS.has(type)
+
+/** Events of the administrative interface (auth/mfa.ts): a TEAM AI sign-in's steps (credential.login without
+ * `personal`: Admin › AI providers; a person's own sign-in is ordinary use) and the owner's backup, restore, update and export jobs. Each goes only to the person's sockets whose
+ * sign-in may manage now (its step-up read when the event is sent, and again when one is replayed), so a revoked or not
+ * yet passed step-up hears none of them. */
+const ADMIN_JOB_KINDS = new Set(['backup', 'restore', 'update', 'export'])
+export function isAdminEvent(ev: { type: string; data?: unknown }): boolean {
+  // a TEAM sign-in while it runs (its address and code); how it ended goes to its starter whatever their state now
+  // (an admin made a member meanwhile hears it was stopped)
+  if (ev.type === 'credential.login') { const d = ev.data as { personal?: boolean; state?: string } | undefined; return !d?.personal && ['starting', 'code', 'checking'].includes(d?.state ?? '') }
+  if (ev.type === 'job.progress' || ev.type === 'job.done') {
+    const kind = (ev.data as { job?: { kind?: string }; kind?: string } | undefined)
+    return ADMIN_JOB_KINDS.has(kind?.job?.kind ?? kind?.kind ?? '')
+  }
+  return false
+}
 
 /** The sign-in (session) a window id belongs to: the first one that used it (docs/decisions/20261201-window-session-binding.md). */
 interface WindowOwner { sessionId: string; seen: number }
@@ -256,6 +272,7 @@ export class Hub implements RealtimeHub {
       if (!s.ready || s.closed) continue
       if (window && s.windowId !== window) continue
       if (!panelHears(s, input.type)) continue
+      if (isAdminEvent(input) && !sessionCanManage(this.ctx, userId, s.sessionId)) continue
       this.send(s, json)
     }
     return seq
@@ -326,9 +343,6 @@ export class Hub implements RealtimeHub {
     // a session that must still change its (temporary) password reaches nothing but /api/me, the password change and
     // logout (http/route.ts enforceAuth): no team events either
     if (auth.user.mustChangePassword) { conn.close(WsClose.unauthorized, 'password change required'); return }
-    // an owner's or admin's sign-in before its second factor (auth/mfa.ts): no team events either. Its own close code,
-    // never 4401: a page that signs out at 4401 would say "session expired" instead of showing the code step
-    if (auth.session.mfaPending) { conn.close(WsClose.signInStep, 'sign-in code required'); return }
 
     const userId = auth.user.id
     const windowId = q.data.windowId
@@ -365,7 +379,7 @@ export class Hub implements RealtimeHub {
       const after = q.data.after ?? 0
       const oldest = u.buffer[0]?.firstSeq ?? u.seq + 1
       const replay = after > u.seq || after < oldest - 1 ? null
-        : u.buffer.filter((e) => e.seq > after && (!e.window || e.window === windowId) && !e.acked && panelHears(s, e.ev.type))
+        : u.buffer.filter((e) => e.seq > after && (!e.window || e.window === windowId) && !e.acked && panelHears(s, e.ev.type) && (!isAdminEvent(e.ev) || sessionCanManage(this.ctx, userId, s.sessionId)))
       if (!replay || !this.stillVisible(userId, replay)) {
         this.sendFrame(s, hello(false))
         this.sendFrame(s, { type: 'resync', epoch, seq: u.seq, reason: 'buffer_overflow' })
@@ -509,21 +523,6 @@ export class Hub implements RealtimeHub {
   disconnectSession(sessionId: string, reason: SessionEndReason = 'logout') {
     for (const u of this.users.values()) {
       for (const [w, s] of [...u.sockets]) if (s.sessionId === sessionId) { u.sockets.delete(w); this.endSocket(u, s, reason) }
-      this.releaseSession(u, sessionId)
-    }
-  }
-
-  /** The sockets of a session that now needs its sign-in code (the owner turned the requirement on, the person set up an
-   * authenticator in another sign-in): closed with the code step's close, as at the upgrade (re-audit 2026-12-03 P3). */
-  closeForSignInStep(sessionId: string) {
-    for (const u of this.users.values()) {
-      for (const [w, s] of [...u.sockets]) {
-        if (s.sessionId !== sessionId) continue
-        u.sockets.delete(w)
-        s.closed = true
-        try { s.conn.close(WsClose.signInStep, 'sign-in code required') } catch {}
-        for (const l of this.windowListeners) try { l(s.userId, s.windowId, 'closed') } catch {}
-      }
       this.releaseSession(u, sessionId)
     }
   }
@@ -677,37 +676,8 @@ export class Hub implements RealtimeHub {
     return this.runNo
   }
 
-  /**
-   * Close the open sockets of sign-ins that need their code now and have not entered it (auth/mfa.ts), whatever made
-   * them pending: Google data connected by any writer (a member's Drive, a team share, a Gmail/Calendar/Docs/Sheets
-   * connection), the owner's setting, an enrolment in another sign-in, a promotion to admin, a restore. The upgrade checks
-   * pending only when a socket opens and the writers that know they change it call auth/mfa.ts closePendingSockets at
-   * once; this sweep closes the rest of the class within a minute (round 2 of the re-audit 2026-12-03, P3). Only
-   * sessions without a code are read, and the policy only for their owners and admins.
-   */
-  closePendingSignIns(): number {
-    const ids = new Set<string>()
-    for (const u of this.users.values()) for (const s of u.sockets.values()) if (!s.closed) ids.add(s.sessionId)
-    if (!ids.size) return 0
-    let closed = 0
-    try {
-      const rows = this.ctx.db.query(`SELECT s.id, s.user_id, CASE WHEN u.guest = 1 THEN 'guest' ELSE u.role END AS role FROM sessions s JOIN users u ON u.id = s.user_id
-        WHERE s.mfa_at IS NULL AND s.connector = 0 AND s.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])) as { id: string; user_id: string; role: Role }[]
-      for (const r of rows) {
-        if (!mfaRequired(this.ctx, r.role, r.user_id)) continue
-        this.closeForSignInStep(r.id)
-        closed++
-      }
-    } catch (err) {
-      this.ctx.log.warn('checking open sockets for the sign-in code step failed', { err })
-    }
-    return closed
-  }
-
-  /** Forget people with no sockets whose buffer has aged out (the buffer must outlive WS_REPLAY_MIN_MS); close sockets
-   * whose sign-in became pending (closePendingSignIns). */
+  /** Forget people with no sockets whose buffer has aged out (the buffer must outlive WS_REPLAY_MIN_MS). */
   sweep() {
-    this.closePendingSignIns()
     const now = this.o.now()
     for (const u of this.users.values()) {
       this.expire(u, now)

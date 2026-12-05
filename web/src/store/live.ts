@@ -371,9 +371,9 @@ export function resetLiveRestartForTests() { restartedAt = 0 }
 
 /** The live link refused this sign-in (4401, or 4428: a step left): ask the server who this is first, never "session
  * expired" on a guess. A sign-in that really ended answers 401 and load() shows the sign-in page. One that has a step
- * left (an owner's or admin's code, server/src/auth/mfa.ts; a forced password change) answers /api/me and the app shows
+ * left (a forced password change) answers /api/me and the app shows
  * that step. A server that now runs another version than this page started with may have a step this page does not
- * know: the page loads again (lib/pageVersion.ts). After 4428 a sign-in /api/me takes as complete (the code was entered
+ * know: the page loads again (lib/pageVersion.ts). After 4428 a sign-in /api/me takes as complete (the step was done
  * meanwhile) is never signed out: the link opens again. Only a 4401 for a complete sign-in on the same version is signed
  * out here as "expired". */
 export async function afterLinkSignedOut(code?: number): Promise<void> {
@@ -382,7 +382,7 @@ export async function afterLinkSignedOut(code?: number): Promise<void> {
   if (now.kind !== 'signed-in') return
   const version = now.me.server?.version
   if (pageServerChanged(version) && reloadForServer(version!, keepUnsentAsDrafts)) return
-  if (now.me.user.mustChangePassword || (now.me.session.mfa && !now.me.session.mfa.verified)) return
+  if (now.me.user.mustChangePassword) return
   if (code === WsClose.signInStep) {
     const at = Date.now()
     if (at - restartedAt >= 60_000) { restartedAt = at; liveRestart.run() }

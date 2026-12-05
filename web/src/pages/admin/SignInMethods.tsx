@@ -6,10 +6,8 @@
 // (TeamSettings.googleSignInDomains, checked against Google's `hd` claim on the server, never the e-mail address) and
 // "Try it", which opens Google and comes back to a page that says which account answered, signing nobody in
 // (server/src/auth/google-login.ts startGoogleTry). It replaces the Google row of Team settings.
-// The owner's "Require two-step sign-in for owners and admins" row (server/src/auth/mfa.ts mfaPolicy, off by default,
-// docs/decisions/20261202-admin-mfa-opt-in.md): flipped with the password again; shown on and read-only while the server
-// forces it, or while the team has Google connected for the whole team (a shared Drive or a team Google app, any status;
-// docs/decisions/20261204-admin-mfa-team-google-only.md), with the reason.
+// (The owner's switch "Require two-step sign-in" went with the admin step-up: every owner and admin confirms it's them
+// before Admin answers, docs/AGENTS/plan/20261205-0035-admin-step-up-mfa.md.)
 import { useEffect, useState } from 'react'
 import { GOOGLE_SIGN_IN_DOMAINS_MAX, GoogleDomain, type GoogleSignInAdminStatus } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
@@ -17,8 +15,7 @@ import { useLocale, useT } from '../../i18n'
 import { toast } from '../../store/ui'
 import { Button, inputCls, Switch } from '../../components/ui'
 import { destructive } from '../../lib/destructive'
-import { AdminPageHeader, passwordRefusal, ReauthDialog, SettingRow, SettingsSection, useAction, useLoad, type ReauthProof } from './common'
-import { useMe, useSession } from '../../store/session'
+import { AdminPageHeader, SettingRow, SettingsSection, useAction, useLoad } from './common'
 
 /** where a self-installed server without a public web address reads how to get one, and what Google sign-in needs */
 export const SIGN_IN_GUIDE = 'https://ax.trina.app/docs/use/sign-in-with-google/#on-a-server-you-run-yourself'
@@ -54,7 +51,6 @@ export default function SignInMethods() {
         <SettingRow id="sign-in-password" testId="sign-in-password" title={t('signIn.password')} desc={t('signIn.passwordDesc')} inline />
         <GoogleMethod />
       </SettingsSection>
-      <AdminMfa />
     </>
   )
 }
@@ -156,51 +152,5 @@ function GoogleDomains({ initial }: { initial: string[] }) {
         {error ?? t('signIn.domainsHint')}
       </p>
     </div>
-  )
-}
-
-/** Owner: require two-step sign-in of every owner and admin (off by default). The password again either way; the
- * server also wants a sign-in that entered its code to turn it off. */
-function AdminMfa() {
-  const t = useT()
-  const locale = useLocale()
-  const owner = useMe()?.user.role === 'owner'
-  const refreshMe = useSession((s) => s.refreshMe)
-  const state = useLoad(() => (owner ? api.call(API.adminMfa) : Promise.resolve(null)))
-  const [asking, setAsking] = useState<boolean | null>(null)
-  const [cur, setCur] = useState<{ on: boolean; forced: boolean; google?: boolean } | null>(null)
-  useEffect(() => { if (state.data) setCur(state.data) }, [state.data])
-  if (!owner || !cur) return null
-  const save = async (on: boolean, proof: ReauthProof): Promise<string | null> => {
-    try {
-      const r = await api.call(API.setAdminMfa, { body: { ...proof, on } })
-      setCur(r)
-      setAsking(null)
-      toast({ level: 'success', text: t('common.saved') })
-      // turned on: this sign-in may now need its code (the app shows the code step)
-      void refreshMe()
-      return null
-    } catch (e) {
-      const refused = passwordRefusal(e, locale)
-      if (refused) return refused
-      setAsking(null)
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
-      return null
-    }
-  }
-  // required whatever the setting: the server's environment, or Google data on the team (the switch keeps the owner's
-  // own choice for when the last Google connection goes)
-  const locked = cur.forced || !!cur.google
-  const checked = cur.on || locked
-  return (
-    <SettingsSection title={t('signIn.security')} id="sign-in-security" testId="sign-in-security">
-      <SettingRow id="sign-in-admin-mfa" testId="sign-in-admin-mfa" title={t('signIn.adminMfa')} inline attrs={{ 'data-on': checked ? 'true' : 'false' }}
-        desc={cur.forced ? t('signIn.adminMfaForced') : cur.google ? t('signIn.adminMfaGoogle') : t('signIn.adminMfaDesc')}
-        control={<Switch id="sign-in-admin-mfa" external describedBy="sign-in-admin-mfa-desc" checked={checked} disabled={locked || asking !== null} onChange={(v) => setAsking(v)} label={t('signIn.adminMfa')} testId="sign-in-admin-mfa-switch" />} />
-      {asking !== null && (
-        <ReauthDialog title={t('signIn.adminMfa')} body={t(asking ? 'signIn.adminMfaOnBody' : 'signIn.adminMfaOffBody')} confirm={t(asking ? 'signIn.adminMfaTurnOn' : 'signIn.adminMfaTurnOff')}
-          danger={!asking} onClose={() => setAsking(null)} onConfirm={(proof) => save(asking, proof)} />
-      )}
-    </SettingsSection>
   )
 }

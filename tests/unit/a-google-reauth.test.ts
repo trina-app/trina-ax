@@ -93,7 +93,7 @@ describe('Re-check with Google for accounts without a password', () => {
     expect(s.u.searchParams.get('prompt')).toBe('select_account')
     // a new sign-in at Google, not the browser's open Google session
     expect(s.u.searchParams.get('max_age')).toBe('0')
-    expect(JSON.parse(s.u.searchParams.get('claims')!)).toEqual({ id_token: { auth_time: { essential: true } } })
+    expect(JSON.parse(s.u.searchParams.get('claims')!)).toEqual({ id_token: { auth_time: { essential: true }, amr: { essential: true } } })
     expect(await state(c, body.flow)).toBe('waiting')
     nextSub = sub
     const page = await back(s.state, `${c.cookie}; ${s.gsi}`, o)

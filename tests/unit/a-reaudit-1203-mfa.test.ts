@@ -1,10 +1,12 @@
-// Regressions of the re-audit of 2026-12-03, two-step sign-in (docs/AGENTS/plan/20261203-0343-reaudit-1203-server.md):
-//   P2 an MCP connector approved without a code keeps mcp:admin (the group tools) after two-step sign-in applies to its
-//      person: the owner turns the requirement on, the person sets up an authenticator, a grant an older build left;
-//   P2 wrong codes: 5 per sign-in (not per person, so a password holder cannot lock the real person's code step and
-//      password re-checks), the person and the owner are told (the per-network limits of round 2: a-r2-auth.test.ts);
-//   P3 recovery codes are salted scrypt (old SHA-256 rows converted at start); sessions that become pending lose their
-//      sockets; the upload block list has the missing Windows program and disk-image types.
+// Regressions of the re-audit of 2026-12-03, two-step sign-in (docs/AGENTS/plan/20261203-0343-reaudit-1203-server.md),
+// carried into the step-up (docs/decisions/20261205-admin-step-up-mfa.md):
+//   P2 an MCP connector's mcp:admin (the group tools) holds only while the sign-in that approved it carries a step-up:
+//      one approved before the person stepped up has none, a revoke (a forgotten device, a role change) takes it, and a
+//      grant an older build left with the scope is refused;
+//   P2 wrong codes: 5 per sign-in, counted on that sign-in (another sign-in of the real person still steps up); the
+//      person and the owner are told (the per-network limits of round 2: a-r2-auth.test.ts);
+//   P3 recovery codes are salted scrypt (old SHA-256 rows converted at start); a member made admin asks for the step-up
+//      at the admin pages only; the upload block list has the missing Windows program and disk-image types.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { base32Decode, checkCode, stepOf, totpAt } from '../../server/src/auth/mfa'
 import { hashToken } from '../../server/src/auth/passwords'
@@ -43,21 +45,20 @@ function mcp(h: Harness) {
   return { connect, names, call, scopes }
 }
 
-describe('P2: mcp:admin needs a code once two-step sign-in applies', () => {
-  test('approved before the owner set up an authenticator: no group tools after the enrolment; a verified sign-in gets them back', async () => {
+describe('P2: mcp:admin needs a stepped-up approving sign-in', () => {
+  test('approved before the owner stepped up: no group tools; one approved from a stepped-up sign-in has them', async () => {
     const h = await harness('reaudit-mcp-enrol', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
       const m = mcp(h)
       const before = await m.connect(owner.cookie!)
-      expect(m.names(before.token)).toContain('groups_list')
-      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
-      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       expect(m.scopes(before.grantId)).not.toContain('mcp:admin')
       expect(m.names(before.token)).not.toContain('groups_list')
-      const refused = await m.call(before.token, 'groups_list')
-      expect(refused.isError).toBe(true)
-      // a sign-in that entered its code approves again: the group tools are back
+      expect((await m.call(before.token, 'groups_list')).isError).toBe(true)
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      // the old grant stays without them; a stepped-up sign-in approves again: the group tools are there
+      expect(m.names(before.token)).not.toContain('groups_list')
       h.advance(30_000)
       const v = h.client({ ip: '10.0.3.1' })
       await v.login('olga', OWNER_PW)
@@ -65,24 +66,29 @@ describe('P2: mcp:admin needs a code once two-step sign-in applies', () => {
       const after = await m.connect(v.cookie!)
       expect(m.names(after.token)).toContain('groups_list')
       expect((await m.call(after.token, 'groups_list')).isError).toBeFalsy()
+      // forgetting the trusted devices ends the step-up the connector carried (revokeStepUp): the group tools go
+      await v.call('DELETE', '/api/me/mfa/trusted-devices')
+      expect(m.names(after.token)).not.toContain('groups_list')
+      expect((await m.call(after.token, 'groups_list')).isError).toBe(true)
     } finally { await h.close() }
   })
 
-  test('the owner turns the requirement on: an admin\'s connector approved without a code loses it, and that admin\'s open sockets close', async () => {
-    const h = await harness('reaudit-mcp-policy', {}, { mfa: 'default' })
+  test('an admin\'s connector loses mcp:admin with a role change; a grant an older build left with the scope is refused', async () => {
+    const h = await harness('reaudit-mcp-role', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
+      const oe = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(oe.secret, h.auth.now()) })
       const adam = await addMember(h, owner, { username: 'adam', role: 'admin', ip: '10.0.3.2' })
+      const ae = await adam.client.call('POST', '/api/me/mfa/enrol', { password: adam.password })
+      await adam.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae.secret, h.auth.now()) })
       const m = mcp(h)
       const g = await m.connect(adam.client.cookie!)
       expect(m.names(g.token)).toContain('groups_list')
-      ;(h.hub as RecordingHub).events.length = 0
-      await owner.call('PUT', '/api/admin/admin-mfa', { password: OWNER_PW, on: true })
-      expect(m.scopes(g.grantId)).not.toContain('mcp:admin')
+      // member and admin again: the step-up the connector carried is gone
+      await owner.call('PATCH', `/api/admin/users/${adam.id}`, { role: 'member' })
+      await owner.call('PATCH', `/api/admin/users/${adam.id}`, { role: 'admin' })
       expect(m.names(g.token)).not.toContain('groups_list')
-      // (P3) the hub checks pending only when a socket opens: the admin's sign-in without a code is closed now
-      const closed = (h.hub as RecordingHub).events.filter((e) => e.kind === 'closeForSignInStep').map((e) => e.target)
-      expect(closed).toContain(sessionOf(h, adam.client))
       // a grant an older build left with mcp:admin (a rollback): refused at list and call time, and the scope goes
       h.ctx.db.query('UPDATE remote_mcp_grants SET scopes = ? WHERE id = ?').run(JSON.stringify(['mcp:read', 'mcp:admin', 'offline_access']), g.grantId)
       expect(m.names(g.token)).not.toContain('groups_list')
@@ -127,7 +133,7 @@ describe('P2/P3: the code step', () => {
     expect(await checkCode(h.ctx, userId, old, h.auth.now())).toBeNull()
   })
 
-  test('wrong codes lock only the sign-in that made them: the real person\'s sign-in and password re-check still work', async () => {
+  test('wrong codes count on the sign-in that made them: the real person\'s other sign-in steps up', async () => {
     h.advance(3600_000)
     const thief = await signIn('10.0.4.1')
     for (let i = 0; i < 5; i++) expect((await thief.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now()) })).status).toBe(400)
@@ -135,8 +141,8 @@ describe('P2/P3: the code step', () => {
     h.advance(30_000)
     const real = await signIn('10.0.4.2')
     expect((await real.try('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })).status).toBe(200)
-    // the password re-check is not the code counter
-    const renewed = await real.try('POST', '/api/me/mfa/recovery-codes', { password: OWNER_PW })
+    // the stepped-up sign-in makes new recovery codes
+    const renewed = await real.try('POST', '/api/me/mfa/recovery-codes')
     expect(renewed.status).toBe(200)
     recovery = renewed.body.recoveryCodes
     expect(notices('signin_mfa_failures')).toContain('olga')
@@ -150,14 +156,17 @@ describe('P2/P3: the code step', () => {
     expect(new Set(rows.map((r) => r.code_hash.split('$')[1])).size).toBe(1)
   })
 
-  test('a member made admin where two-step sign-in applies: their open sign-ins are closed to the code step', async () => {
+  test('a member made admin: their open sign-in goes on, and the admin pages ask for the step-up', async () => {
     h.advance(30_000)
     const v = await signIn('10.0.6.1')
     await v.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) })
     const mia = await addMember(h, v, { username: 'mia2', ip: '10.0.6.2' })
     ;(h.hub as RecordingHub).events.length = 0
     await v.call('PATCH', `/api/admin/users/${mia.id}`, { role: 'admin' })
-    expect((h.hub as RecordingHub).events.filter((e) => e.kind === 'closeForSignInStep').map((e) => e.target)).toContain(sessionOf(h, mia.client))
+    // no socket of hers closes (nothing of the app is held back)
+    expect((h.hub as RecordingHub).events.filter((e) => e.kind !== 'publish').map((e) => e.target)).not.toContain(sessionOf(h, mia.client))
+    expect((await mia.client.try('GET', '/api/chats')).status).toBe(200)
+    expect((await mia.client.try('GET', '/api/admin/audit')).body.error.params).toEqual({ reason: 'step_up_required' })
   })
 })
 

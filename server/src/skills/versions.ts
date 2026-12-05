@@ -28,6 +28,7 @@ import { managesSkillFolder } from './managers'
 import { lineDiff } from './diff'
 import { st } from './text'
 import { readdirPinned } from '../policy/pinned'
+import { isManager } from '../policy/access'
 
 /** A person's saves this close together (no AI turn) are one version: an upload of a folder, a quick fix after a save. */
 export const VERSION_JOIN_MS = 30_000
@@ -338,7 +339,8 @@ export const skillHome = (s: SkillRef): string => { const at = s.dir ?? s.path; 
  */
 export function approvesSkill(ctx: AppContext, p: Principal, s: SkillRef): boolean {
   if (p.role === 'guest') return false
-  if (p.role === 'owner' || p.role === 'admin') return true
+  // approving team and group skills is management: a stepped-up owner or admin (auth/manage-context.ts)
+  if (isManager(p)) return true
   const root = skillRootOf(s.path)
   if (root?.kind === 'project') return true
   const home = skillHome(s)

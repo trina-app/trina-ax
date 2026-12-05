@@ -46,6 +46,7 @@ import { isGuestUser } from '../../credentials/guest-ai'
 import { connectorIconsOf, iconFromUpload, readIcon, saveChoice, wantsIcon } from './icon'
 import { TEXT as ICON_TEXT } from '../../admin/team-icon'
 import { kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, offlineWords, type LocalVia } from './local'
+import { mayManageNow } from '../../auth/manage-context'
 
 export const MAX_PERSONAL = 20
 /** to a member whose connection made from a template was dropped: their Connectors page reads its lists again (no text:
@@ -307,7 +308,9 @@ export class Integrations {
     // a Google app connection is managed on its own page only (google-apps/service.ts)
     if (!row || row.google_app || !activeUser(this.db, viewer.id)) return fail('not_found')
     if (row.scope === 'personal') return row.owner_user_id === viewer.id ? row : fail('not_found')
-    if (isAdmin(viewer.role)) return row
+    // a team connection is managed from a stepped-up sign-in (auth/manage-context.ts)
+    if (mayManageNow(this.ctx, viewer.id, viewer.role)) return row
+    if (isAdmin(viewer.role)) return fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
     return mayUse(this.db, row, viewer.id) ? fail('forbidden') : fail('not_found')
   }
 

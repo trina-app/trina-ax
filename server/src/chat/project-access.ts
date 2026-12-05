@@ -29,6 +29,7 @@ import { wideningAnswers, type WideningResult, type WideningSubject } from './wi
 import { placeWords } from './place-words'
 import { skillsUnder } from '../skills/switch-on'
 import { readdirTypesPinned, rmTreePinned, rmdirPinned, type DirEntry } from '../policy/pinned'
+import { isManager } from '../policy/access'
 
 const isAdminRole = (p: Pick<Principal, 'role'>) => p.role === 'owner' || p.role === 'admin'
 const segsOf = (p: string) => (p === '' ? [] : p.split('/'))
@@ -168,7 +169,7 @@ function subjectName(db: Database, t: string, id: string | null): string | null 
  */
 export const accessEditable = (r: Pick<ProjectRow, 'folder_path' | 'trashed_with' | 'folder_made'>, files: AppContext['files'], p: Principal): boolean => {
   if (!isProjectsFolder(r.folder_path) || r.trashed_with !== null) return false
-  if (!isAdminRole(p) && r.folder_made !== 1) return false
+  if (!isManager(p) && r.folder_made !== 1) return false
   try { return fs.lstatSync(path.join(files.fx.root, ...r.folder_path.split('/'))).isDirectory() } catch { return false }
 }
 
