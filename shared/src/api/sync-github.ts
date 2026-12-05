@@ -47,6 +47,10 @@ export const SyncMode = z.object({
   /** the person may change the project folder (an editor) and it does not use GitHub yet: their pane offers the quiet
    * "use a GitHub repository instead" line; mode none for a reader means their computer waits for an editor */
   canChoose: z.boolean(),
+  /** github: the repository is no longer one its linker's own GitHub connection reaches (renamed, moved, deleted, access
+   * taken away, or the linker's connection is gone): "ask an admin to reset it". Absent: reachable, or it could not be
+   * told now (GitHub did not answer, a list cut short) */
+  gone: z.literal(true).optional(),
 })
 export type SyncMode = z.infer<typeof SyncMode>
 

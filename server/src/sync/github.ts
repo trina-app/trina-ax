@@ -51,16 +51,46 @@ export class SyncGitHubService {
 
   /** How the chat's project folder is kept in step (see the header). The repository is named only for the person who
    * set it and for admins; everyone else gets the setter's name, to ask them. */
-  mode(userId: string, chatId: string): SyncMode {
+  async mode(userId: string, chatId: string): Promise<SyncMode> {
     const { user, cp, canWrite } = this.place(userId, chatId, 'read')
     const gh = this.row(cp.projectId)
     if (gh) {
       const mine = gh.linked_by === userId
       const named = mine || user.role === 'owner' || user.role === 'admin'
       const linker = gh.linked_by ? (this.db.query('SELECT name FROM users WHERE id = ? AND deleted_at IS NULL').get(gh.linked_by) as { name: string } | null)?.name ?? null : null
-      return { mode: 'github', ...(named ? { repo: { owner: gh.owner, name: gh.repo } } : {}), linker, setAt: gh.created_at, mine, canChoose: false }
+      const gone = !(await this.stillReachable(gh))
+      return { mode: 'github', ...(named ? { repo: { owner: gh.owner, name: gh.repo } } : {}), linker, setAt: gh.created_at, mine, canChoose: false, ...(gone ? { gone: true as const } : {}) }
     }
     return { mode: this.hasTrina(cp.projectId) ? 'trina' : 'none', mine: false, canChoose: canWrite }
+  }
+
+  /** Is the project's repository still one its linker's own GitHub connection reaches? Cheap: the connection's list is
+   * kept a minute (Integrations.githubReposOf). False when GitHub listed the linker's repositories without it (renamed,
+   * moved, deleted, access taken away) or the linker's connection is gone; true when it cannot be told now (GitHub did
+   * not answer, a list cut short, the linker's account is gone). */
+  async stillReachable(gh: { owner: string; repo: string; linked_by: string | null }): Promise<boolean> {
+    if (!gh.linked_by) return true
+    try {
+      const r = await integrationsOf(this.sync.ctx).githubReposOf(gh.linked_by)
+      if (r === 'not_connected') return false
+      if (r.repos.some((x) => x.owner.toLowerCase() === gh.owner.toLowerCase() && x.name.toLowerCase() === gh.repo.toLowerCase())) return true
+      return r.more
+    } catch { return true }
+  }
+
+  /** The GitHub-mode project folders the person can read (Files: one quiet line inside, no Version history). */
+  folders(userId: string): { projectId: string; folder: string; repo: string | null; linker: string | null }[] {
+    let user
+    try { user = this.sync.person(userId) } catch { return [] }
+    const rows = this.db.query('SELECT g.project_id, g.owner, g.repo, g.linked_by, p.folder_path FROM sync_github g JOIN projects p ON p.id = g.project_id WHERE p.trashed_with IS NULL').all() as { project_id: string; owner: string; repo: string; linked_by: string | null; folder_path: string }[]
+    const out: { projectId: string; folder: string; repo: string | null; linker: string | null }[] = []
+    for (const r of rows) {
+      try { this.sync.access(user, r.folder_path, 'read') } catch { continue }
+      const named = r.linked_by === userId || user.role === 'owner' || user.role === 'admin'
+      const linker = r.linked_by ? (this.db.query('SELECT name FROM users WHERE id = ? AND deleted_at IS NULL').get(r.linked_by) as { name: string } | null)?.name ?? null : null
+      out.push({ projectId: r.project_id, folder: r.folder_path, repo: named ? `${r.owner}/${r.repo}` : null, linker })
+    }
+    return out
   }
 
   /** An admin resets a project's GitHub choice: Trina's sync keeps the folder again (its dormant rows come back as they

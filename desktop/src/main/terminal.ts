@@ -458,7 +458,7 @@ export class TerminalHost {
     const g = this.github.read(`${this.team}/${this.personOf(this.team)}/${p.id}`, real)
     if (!g) return undefined
     const [owner = '', name = ''] = (g.repo ?? '').split('/')
-    return { repo: g.repo, linker: g.linker, clone: g.repo && folderEmpty(real) ? cloneLine(owner, name) : null }
+    return { repo: g.repo, linker: g.linker, clone: g.repo && folderEmpty(real) ? cloneLine(owner, name) : null, ...(g.gone ? { gone: true as const } : {}) }
   }
 
   /** The server's answer as this computer keeps it (an older server's answer names the repository for everyone). */
@@ -466,7 +466,7 @@ export class TerminalHost {
     if (m.mode !== 'github') return null
     const repo = m.repo ? `${m.repo.owner}/${m.repo.name}` : null
     const id = m.setAt ?? repo
-    return id ? { id, repo, mine: m.mine, linker: m.linker ?? null } : null
+    return id ? { id, repo, mine: m.mine, linker: m.linker ?? null, ...(m.gone ? { gone: true as const } : {}) } : null
   }
 
   /** The project's mode on the team server (null: an older server, or it could not be reached now). */

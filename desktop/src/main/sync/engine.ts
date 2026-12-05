@@ -54,7 +54,7 @@ export type SyncAsk =
 export type SyncAnswer = 'yes' | 'team' | 'no' | 'none'
 
 /** Why the folder is not kept in step (the pane's line). */
-export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
+export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
 
 export interface SyncReport {
   /** synced; off (see `off`); offline (the server could not be reached); combine (text conflicts wait for the AI) */
@@ -259,7 +259,7 @@ export class FolderSync {
   private refusal(res: { status: number; body: any }): never {
     const reason = reasonOf(res.body)
     if (res.status === 429) throw new Offline()
-    const known: SyncOff[] = ['git_missing', 'no_project', 'guest', 'no_access', 'bad_subfolder', 'repo_full', 'storage_full', 'too_many_roots', 'nested_root', 'too_many_files']
+    const known: SyncOff[] = ['github_mode', 'git_missing', 'no_project', 'guest', 'no_access', 'bad_subfolder', 'repo_full', 'storage_full', 'too_many_roots', 'nested_root', 'too_many_files']
     throw new Off(known.includes(reason as SyncOff) ? (reason as SyncOff) : 'other')
   }
 

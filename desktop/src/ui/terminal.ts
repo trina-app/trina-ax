@@ -390,7 +390,7 @@ function renderSync(s: TermState) {
   else if (v.state === 'waiting') status = tr('sync.waiting')
   else if (v.state === 'off') {
     const off = v.off
-    status = off === 'git_missing' ? tr('sync.offGit') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || s.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther')
+    status = off === 'git_missing' ? tr('sync.offGit') : off === 'github_mode' ? tr('sync.offGitHub') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || s.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther')
   } else if (v.at) {
     const min = Math.floor((Date.now() - v.at) / 60_000)
     status = min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) })
@@ -462,6 +462,8 @@ function renderGitHub(s: TermState) {
   // the repository's name only for the person who set it and admins; others are told whom to ask for it
   const ask = g.linker ? tr('github.askLinker', { name: g.linker }) : tr('github.askEditor')
   ghText.textContent = g.repo ? [tr('github.uses', { repo: g.repo }), g.clone ? tr('github.cloneHint') : ''].filter(Boolean).join(' · ') : `${tr('github.usesOther')} ${ask}`
+  // the repository moved or is gone: one plain line, the way out is an admin's reset
+  if (g.gone) ghText.textContent = tr('github.gone')
   ghClone.hidden = ghCopy.hidden = !g.clone
   if (ghClone.textContent !== (g.clone ?? '')) { ghClone.textContent = g.clone ?? ''; ghCopy.textContent = tr('github.copy') }
   if (!ghCopy.textContent) ghCopy.textContent = tr('github.copy')

@@ -190,6 +190,8 @@ export interface GitHubInfo {
   mine: boolean
   /** the name of the person who set it (null: unknown or their account is gone) */
   linker: string | null
+  /** the server said the repository is no longer reachable (SyncMode.gone) */
+  gone?: true
 }
 
 export interface GitHubFolderState extends GitHubInfo {
@@ -265,6 +267,8 @@ export class GitHubFolders {
     const mods = readModuleHeads(root)
     // (another setting starts again, but a flag already set stays: only the person's click clears it)
     const s: GitHubFolderState = had && had.id === info.id ? { ...had, ...info } : { v: 1, root, ...info, flag: had?.flag ?? this.flags.get(root) !== null }
+    // the server's word on a gone repository is today's, never kept from an earlier answer
+    if (!info.gone) delete s.gone
     if (now === 'unknown' || mods === 'unknown') {
       // a repository this cannot read is received code at every look (never compared with the last one)
       s.flag = true

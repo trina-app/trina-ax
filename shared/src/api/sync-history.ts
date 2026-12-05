@@ -25,6 +25,10 @@ export const SyncFolder = z.object({
    * screen says so inside it ("Who can open this folder follows the chat …"). `title`: the chat's title now. Absent: a
    * project's folder, a chat folder still in its creator's own files, or an older server */
   chat: z.object({ chatId: Uuid7, title: z.string() }).optional(),
+  /** mode 'github' (docs/decisions/20261205-folder-sync-github.md): a project folder kept by a GitHub repository, not by
+   * Trina (syncId is then the project's id; no Version history). `repo` "owner/name" only for the person who set it and
+   * for admins; `linker` that person's name now (null: unknown or gone), for "ask {name}" */
+  github: z.object({ repo: z.string().nullable(), linker: z.string().nullable() }).optional(),
 })
 export type SyncFolder = z.infer<typeof SyncFolder>
 export const SyncFolders = z.object({ folders: z.array(SyncFolder) })

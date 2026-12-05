@@ -36,6 +36,25 @@ export function chatManagedOf(folders: readonly SyncFolder[] | null, path: strin
   return f?.chat ?? null
 }
 
+/** The GitHub-mode project folder that holds `path` (the folder or inside it), or null. */
+export function githubManagedOf(folders: readonly SyncFolder[] | null, path: string): SyncFolder | null {
+  const nfc = path.normalize('NFC')
+  return folders?.find((x) => x.mode === 'github' && (nfc === x.folder.normalize('NFC') || nfc.startsWith(x.folder.normalize('NFC') + '/'))) ?? null
+}
+
+/** One quiet line inside a GitHub-mode project folder (docs/decisions/20261205-folder-sync-github.md): changes here reach
+ * no computer. The repository's name only for the person who set it and admins; others are told whom to ask. */
+export function GitHubManagedLine({ folder, className }: { folder: SyncFolder; className?: string }) {
+  const t = useT()
+  const g = folder.github
+  const more = g?.repo ? t('files.githubRepo', { repo: g.repo }) : g?.linker ? t('files.githubAsk', { name: g.linker }) : t('files.githubAskEditor')
+  return (
+    <p className={clsx('rounded-md bg-subtle px-3 py-2 text-sm text-muted break-words', className)} data-testid="files-github-managed">
+      {t('files.githubManaged')} {more}
+    </p>
+  )
+}
+
 /** One quiet line inside a chat's synced folder whose access the chat manages (docs/decisions/20261205-folder-sync-solo.md): who can open it follows the chat, with a link to the chat. Also the whole of Admin › Folder permissions for
  * that folder (nothing there can change it). */
 export function ChatManagedLine({ chat, className }: { chat: NonNullable<SyncFolder['chat']>; className?: string }) {
@@ -173,7 +192,10 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
                     ) : (
                       data.canRestore && (
                         <Button size="sm" busy={busy === p.commit} disabled={!!busy} onClick={() => void restore(p)} data-testid="folder-history-restore">
-                          <ArchiveRestore size={14} aria-hidden /> {t('folderHistory.restoreAction')}
+                          <ArchiveRestore size={14} aria-hidden />
+                          {/* a narrow screen: the short word (the row already says which point) */}
+                          <span className="sm:hidden">{t('folderHistory.restoreShort')}</span>
+                          <span className="max-sm:hidden">{t('folderHistory.restoreAction')}</span>
                         </Button>
                       )
                     )}

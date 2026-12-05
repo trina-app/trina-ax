@@ -22,6 +22,7 @@ import type { Principal } from '../policy/access'
 import type { Root, RootRow, SyncService } from './service'
 import { isUnderAny, type GitRepo } from './tree'
 import { managingChat } from './chat-folder'
+import { SyncGitHubService } from './github'
 import { purgeItems, purgeTest } from './purge-due'
 
 export const HISTORY_RATE = { listPerMinute: 60, restorePerMinute: 10 }
@@ -141,6 +142,8 @@ export class SyncHistoryService {
       const chat = row.kind === 'chat' && row.folder_id ? managingChat(this.db, row.folder_id) : null
       out.push({ syncId: row.id, folder: root.folder, mode: row.mode, canRestore: canWrite(this.sync.ctx.files, user, root.folder), ...(chat ? { chat } : {}) })
     }
+    // GitHub-mode project folders: listed with mode 'github' (Files says so inside; no Version history)
+    for (const g of new SyncGitHubService(this.sync).folders(userId)) out.push({ syncId: g.projectId, folder: g.folder, mode: 'github', canRestore: false, github: { repo: g.repo, linker: g.linker } })
     return out.sort((a, b) => (a.folder < b.folder ? -1 : 1))
   }
 
