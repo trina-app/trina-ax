@@ -112,9 +112,12 @@ export const adminRoutes: RouteModule = {
     kit.handle(API.resetPassword, ({ c, params, body }) => resetPassword(c, ctx, params.id, body))
     // an owner resets someone's two-step verification (auth/mfa.ts): a lost phone, a secret this server can no longer
     // open, or the owner's revoke: every method, trusted device and sign-in of theirs ends
-    kit.handle(API.resetUserMfa, ({ params, auth }) => {
+    kit.handle(API.resetUserMfa, ({ c, params, auth }) => {
       const u = ctx.db.query('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL').get(params.id) as { id: string } | null
       if (!u) fail('not_found')
+      // never the owner's own: a reset with only the password would undo the second factor it stands for; a locked-out
+      // owner goes through the server operator or the hosting service (docs/MFA-RESET.md)
+      if (u!.id === auth.user.id) fail('forbidden', msg('notOnSelf', c.get('locale')))
       const had = resetMfa(ctx.db, u!.id)
       authOf(ctx).endUserSessions(u!.id, 'logout')
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_reset', target: u!.id, detail: { via: 'admin', had } })

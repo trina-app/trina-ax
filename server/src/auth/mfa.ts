@@ -11,8 +11,9 @@
 // - A step-up: an authenticator code (TOTP), a recovery code, a trusted device (below), or Google's own 2-Step
 //   Verification (an id_token whose `amr` has "mfa" with a recent `auth_time`, auth/google-login.ts). The person's
 //   methods are in Settings › Two-step verification; adding, changing or removing one needs a step-up with one they
-//   have (users.google_mfa_seen_at makes a Google-only person "have a method"). The first one, with none yet: Confirm
-//   with Google when Google is linked, else the password (trust on first use; the owners and the person are told).
+//   have (users.google_mfa_seen_at makes a Google-only person "have a method"). The first one, with none yet: the
+//   person's own re-authentication, their password or a Google check (auth/reauth.ts; trust on first use; the owners
+//   and the person are told).
 // - Wrong codes never end a sign-in: MFA_SESSION_TRIES wrong authenticator codes in one sign-in lock its authenticator
 //   step-up for STEP_UP_LOCK_MS, and STEP_UP_PERSON_TRIES wrong in STEP_UP_LOCK_MS from devices the person has not
 //   trusted lock the person's (routes/auth.ts withCodeLimit), with a notice to the owners. A recovery code and Confirm

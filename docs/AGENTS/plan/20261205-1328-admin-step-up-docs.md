@@ -5,8 +5,7 @@
 - Status: done
 - Where: docs/, shared/src/api/auth.ts (one summary), native/cmd/mycel-ctl. Why: the CASA draft check of #1094 found the
   docs and one endpoint summary out of step with the code, and the hosted reset path missing on the VM tool
-- Version impact: patch: one new mycel-ctl subcommand that the existing tenant command already names; docs and a
-  summary text
+- Version impact: none; it ships inside #1094's minor 0.39.0
 
 ## Goal
 

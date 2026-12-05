@@ -38,7 +38,9 @@ before the factor, so `GET /api/admin/users` would answer 200 there.)
    (`rate_limited`, with `Retry-After`) until the 15 minutes pass, and the owners get a notice. After 10 wrong codes in
    that sign-in in all, its authenticator step-up locks for 15 minutes (`429`, reason `step_up_locked`); 10 wrong codes
    of the person within 15 minutes, across sign-ins from devices they have not trusted, lock the person's step-up the
-   same way. The rest of the app keeps working, and a recovery code (or Confirm with Google) still steps up.
+   same way. The rest of the app keeps working. Confirm with Google steps up at once. A recovery code shares the
+   per-sign-in limit (5 tries per 15 minutes), so it works from another sign-in at once, or from this sign-in once
+   its 15 minutes have passed; neither lock stops it.
 6. As the owner: Admin › Members › the test admin › "Reset two-step verification" (the owner's password again; only
    the owner can): every session of the test admin ends; on the next sign-in, Admin asks for a first enrolment again.
 7. With a Google test account linked (2-Step Verification on): sign in with Google; Admin opens without a code. With
