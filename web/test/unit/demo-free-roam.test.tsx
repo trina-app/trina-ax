@@ -15,6 +15,7 @@ import { FREE_ROAM_HIDDEN_WORK_KEYS } from '../../src/components/settings/Notifi
 import { micState } from '../../src/lib/voice'
 import { settingsTabs } from '../../src/pages/settingsTabs'
 import { demoAnswerEnded, freeRoamNow, freshStart, personInTab, useDemo } from '../../src/store/demo'
+import { resetOverlaysForTest } from '../../src/lib/backCloses'
 import { FREE_ROAM_SWITCH_PATH, takeFreshStart, takeSwitchFailed } from '../../src/lib/freeRoam'
 import { cjkTight, formatRelative } from '../../src/lib/format'
 import { canChooseEngine, teamDefaultLocale, useSession } from '../../src/store/session'
@@ -326,6 +327,8 @@ describe('the person switch', () => {
   })
 
   test('a pick posts that person\'s key to the gate; the current person only closes the sheet', async () => {
+    // an overlay or a history step another test file left on its way would hold the form back (CI flake 12-05)
+    resetOverlaysForTest()
     const sent: string[] = []
     let closed = 0
     const m = await mount(<MemoryRouter><FreeRoamSwitchSheet info={TWO} onClose={() => { closed++ }} submit={(who) => sent.push(who)} /></MemoryRouter>)
@@ -335,6 +338,9 @@ describe('the person switch', () => {
       expect([sent, closed]).toEqual([[], 1])
       sessionStorage.setItem('mycel.tabStacks.v3', '{"chats":["/c/minas-chat"]}')
       await m.click(rows()[1]! as never)
+      // the form goes once the sheet's own history entry is backed off (whenOverlaysSettled): on a busy runner that is a
+      // few ticks later (CI flake 12-05: read before it went)
+      for (let i = 0; i < 50 && !sent.length; i++) await m.settle(10)
       expect(sent).toEqual(['ceo'])
       // the tab's places were Mina's: the next page must not open her chat as Daniel
       expect(sessionStorage.getItem('mycel.tabStacks.v3')).toBeNull()
