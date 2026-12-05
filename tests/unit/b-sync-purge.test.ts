@@ -18,6 +18,8 @@ import { bundleAll, unbundleAll } from '../../server/src/sync/bundle'
 import { BackupManager } from '../../server/src/system/backup'
 import { resolveLayout } from '../../server/src/system/layout'
 import { silentLogger } from '../../server/src/log'
+import { rawZip } from '../lib/sync-zip'
+import { openPendingRows } from '../../server/src/sync/pending'
 
 let h: Harness
 let owner: Client, alice: Client
@@ -514,5 +516,68 @@ describe('review of #1095', () => {
     expect((await owner.try('DELETE', `/api/admin/users/${m.id}`)).status).toBe(204)
     expect(await purgeRoot(sync(), syncId)).toBe('restarted')
     expect([...(await pathsEver(syncId))]).toEqual(['a.txt'])
+  }, 60_000)
+})
+
+/** A send from alice's computer on `base` (the folder sync's desktop app): files as a zip. */
+async function sendFrom(syncId: string, base: string, f: Record<string, string>, deletes: string[] = []): Promise<any> {
+  const form = new FormData()
+  form.set('meta', JSON.stringify({ chatId: aliceChat, base, deletes }))
+  form.set('file', new File([new Uint8Array(rawZip(Object.entries(f).map(([name, d]) => ({ name, data: Buffer.from(d) }))))], 'send.zip'))
+  const res = await h.fetch(`/api/sync/${syncId}/send`, { method: 'POST', body: form, headers: { cookie: alice.cookie!, 'x-mycel-csrf': '1' } })
+  expect(res.status).toBe(200)
+  return res.json()
+}
+const lines = (n: number, at: Record<number, string> = {}) => Array.from({ length: n }, (_, i) => at[i] ?? `line ${i}`).join('\n') + '\n'
+
+describe('audit of folder sync (purge)', () => {
+  test('the fallback start again keeps a waiting text conflict on a path that stays as a conflict copy', async () => {
+    const { syncId, base } = await freshFolder('fb1', { 'doc.txt': lines(10), 'gone.txt': 'g\n' })
+    const old = (await head(syncId))!
+    put(aliceId, `${base}/doc.txt`, lines(10, { 3: 'team' }))
+    await receive(syncId)
+    const r = await sendFrom(syncId, old, { 'doc.txt': lines(10, { 3: 'computer' }) })
+    expect(r.conflicts).toEqual(['doc.txt'])
+    expect(openPendingRows(h.ctx, syncId)).toHaveLength(1)
+    const { trashId } = files().remove(aliceId, `${base}/gone.txt`)
+    await receive(syncId)
+    files().purgeTrash(trashId, ownerId)
+    h.ctx.db.query('UPDATE sync_roots SET purge_due = ? WHERE id = ?').run(JSON.stringify(purgeItems(h.ctx.db, syncId).map((i) => ({ ...i, failed: 6 }))), syncId)
+    rewriteHooks.build = () => { throw new Error('test: the rewrite fails') }
+    expect(await purgeRoot(sync(), syncId)).toBe('restarted')
+    expect(openPendingRows(h.ctx, syncId)).toHaveLength(0)
+    // the team file stays; the computer's version is next to it as a conflict copy
+    expect(fs.readFileSync(teamFile('fb1/doc.txt'), 'utf8')).toBe(lines(10, { 3: 'team' }))
+    const copies = fs.readdirSync(teamFile('fb1')).filter((n) => n.startsWith('doc (') && n.endsWith('.txt'))
+    expect(copies).toHaveLength(1)
+    expect(fs.readFileSync(teamFile(`fb1/${copies[0]}`), 'utf8')).toBe(lines(10, { 3: 'computer' }))
+    expect(fs.existsSync(teamFile('fb1/gone.txt'))).toBe(false)
+  }, 60_000)
+
+  test('an offline edit of a file deleted for good is a conflict copy; the file does not come back (waiting and rewritten); its bytes never come back', async () => {
+    const { syncId, base } = await freshFolder('off1', { 'a.txt': 'a\n', 'secret.txt': 'top secret\n', 'other.txt': 'o\n' })
+    const old = (await head(syncId))!
+    const { trashId } = files().remove(aliceId, `${base}/secret.txt`)
+    await receive(syncId)
+    files().purgeTrash(trashId, ownerId)
+    // waiting for the night: the computer on its older point sends an edit, and the purged bytes at another name
+    const r = await sendFrom(syncId, old, { 'secret.txt': 'top secret, edited offline\n', 'copy/secret.txt': 'top secret\n' })
+    expect(fs.existsSync(teamFile('off1/secret.txt'))).toBe(false)
+    expect(fs.existsSync(teamFile('off1/copy/secret.txt'))).toBe(false)
+    expect((await git(syncId, ['ls-tree', '-r', '--name-only', 'main'])).split('\n')).not.toContain('secret.txt')
+    const k = (r.keptBoth as { path: string; copy: string }[]).find((x) => x.path === 'secret.txt')
+    expect(k).toBeDefined()
+    expect(k!.copy).not.toBe('secret.txt')
+    expect(fs.readFileSync(teamFile(`off1/${k!.copy}`), 'utf8')).toBe('top secret, edited offline\n')
+    // after the night's rewrite: the old point maps to one without the file; an edit from it is still a copy
+    expect(await purgeRoot(sync(), syncId)).toBe('rewritten')
+    const r2 = await sendFrom(syncId, old, { 'secret.txt': 'edited offline again\n' })
+    expect(fs.existsSync(teamFile('off1/secret.txt'))).toBe(false)
+    const k2 = (r2.keptBoth as { path: string; copy: string }[]).find((x) => x.path === 'secret.txt')
+    expect(k2).toBeDefined()
+    expect(fs.readFileSync(teamFile(`off1/${k2!.copy}`), 'utf8')).toBe('edited offline again\n')
+    // a file made at another path on the same old point still goes in (only the purged path is held back)
+    const r3 = await sendFrom(syncId, old, { 'new.txt': 'n\n' })
+    expect(r3.applied).toContain('new.txt')
   }, 60_000)
 })

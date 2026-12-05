@@ -49,11 +49,15 @@
     (`sync_roots.purged_paths`, each with its time). The desktop app keeps a locally changed file it is told to delete
     as a copy and moves the rest to its trash (PR 2's engine). A computer on a point the repo no longer has is on an
     unknown base and combines by each file's sha256 (decision 20261204). The Files screen's point ids from before a
-    rewrite are translated the same way for a restore or a point's files.
+    rewrite are translated the same way for a restore or a point's files. A delete for good is as authoritative as a
+    restore's delete: a computer's edit of a path deleted for good after its base (a waiting item, or a path a rewrite
+    or a start again already removed) becomes a conflict copy and the file does not come back, and bytes a waiting
+    item names never come back from a computer at any path (`mergeSend` step 0, `purgedSince` in `service.ts`).
   - **Fallback only when the rewrite fails:** a limited folder starts the history again at once; deleted files wait and
     start again after 7 failed nights. Starting again: main's tree without the purged entries as the only point
     ("History restarted because files were permanently deleted", `Sync-kind: restart`), old main maps to it,
-    `gc --prune=now`, audit `sync.reroot`. A deleted account's personal folder always starts again with main's files
+    `gc --prune=now`, audit `sync.reroot`. A waiting text conflict on a path that stays keeps the computer's version
+    as a conflict copy first (as after 24 h); only those on a purged path or blob close with no copy. A deleted account's personal folder always starts again with main's files
     (moved to the archive) or is dropped with its repo (removed).
   - **History list:** one plain line once content was removed ("Files deleted for good were also removed from this
     history.", `SyncHistory.removedAt` from `sync_roots.purged_at`), and the point kind `removed` reads "Files removed
