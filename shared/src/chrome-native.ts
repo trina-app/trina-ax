@@ -48,6 +48,20 @@ export const ChromeNativeRequest = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('pair'), nonce: Secret, challenge: Secret }),
   /** the extension spent the code: the app shows its notice with Undo (the same nonce, once, shortly after `pair`) */
   z.strictObject({ type: z.literal('linked'), nonce: Secret, linkId: z.string().min(1).max(100) }),
+  /**
+   * The extension speaks first (docs/decisions/20261205-chrome-install-connects-itself.md): `mark` is a one-time random
+   * value it has just written into its own storage, so the app finds which profile of this computer sent it (the
+   * browser never says). With `challenge` (a fresh install, not linked yet): link me now, as Connect would (the answer
+   * is `code` with a `nonce` for the `linked` that follows). With `linkId` and `origin` (linked, by any path): this
+   * profile holds that link (the answer is `ok`).
+   */
+  z.strictObject({
+    type: z.literal('hello'),
+    mark: Secret,
+    challenge: Secret.optional(),
+    linkId: z.string().min(1).max(100).optional(),
+    origin: z.string().max(300).optional(),
+  }),
 ])
 export type ChromeNativeRequest = z.infer<typeof ChromeNativeRequest>
 
@@ -55,6 +69,7 @@ export type ChromeNativeRequest = z.infer<typeof ChromeNativeRequest>
  * (the helper's: busy, or waiting on a system prompt), the nonce is unknown, used or expired, no team page is signed in
  * on the app's screen, or the page said no (a guest, a limit; also a socket served by a program that is not ours) */
 export const ChromeNativeRefusal = z.enum(['app_not_running', 'no_answer', 'bad_nonce', 'no_team', 'refused'])
+// (a `hello` whose profile the app could not find answers `refused`; one with nothing to do answers `ok`)
 export type ChromeNativeRefusal = z.infer<typeof ChromeNativeRefusal>
 
 /** app -> helper -> extension */
@@ -69,6 +84,8 @@ export const ChromeNativeReply = z.discriminatedUnion('type', [
     label: z.string().min(1).max(60).regex(/^[^\u0000-\u001f\u007f\u2028\u2029]+$/),
     email: z.string().max(254).optional(),
     browser: z.string().min(1).max(60),
+    /** (an answer to `hello`) the nonce the extension's `linked` names: the app's notice with Undo */
+    nonce: Secret.optional(),
   }),
   z.object({ type: z.literal('ok') }),
   z.object({ type: z.literal('error'), reason: ChromeNativeRefusal }),
