@@ -87,4 +87,13 @@
   no-op with a start-up notice. Migration `140_a` (additive).
 - **Recovery for the owner:** recovery codes; the server CLI `mycel-ctl mfa-reset --username`; for hosted teams the
   hosting service's tenant command after its identity check ([docs/MFA-RESET.md](../MFA-RESET.md)).
+- **Accepted (N2, review of the QA fixes):** an AI tool asked by an owner or admin whose sign-in has not confirmed answers
+  the step-up message where a confirmed sign-in would have been allowed (`server/src/chat/step-up.ts`), so that person
+  learns that a project, folder or skill of that name exists, though they cannot open it yet. They are an owner or admin
+  of the team: a confirmed sign-in sees it anyway, and a step-up message sends them to the right fix where "not found"
+  sent them to create it again.
+- **The Welcome's window (QA fixes):** its setup endpoints answer the owner without a step-up only while the owner has no
+  method, the team is under 7 days old and the Welcome is open; the end screen's reads for an hour after it was finished,
+  under the same conditions; the writes there are only what the Welcome's steps do (its own team group, the team's first
+  AI connection, the team link it made). The owner's own Welcome progress never asks, but finishing or reopening it does.
 - **Version impact:** minor (0.39.0): a new step and a new Settings page are visible, a team switch and an endpoint go.

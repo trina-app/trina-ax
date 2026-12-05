@@ -107,6 +107,26 @@ describe('a refused change opens "Confirm it\'s you" where it happened', () => {
   })
 })
 
+describe('what waited runs only when this dialog saw the sign-in confirm (review S4)', () => {
+  test('a cached "confirmed" (the server agrees on a fresh read): the dialog closes without running it, so a refused change is never retried in a loop', async () => {
+    const verified = me({ verified: true, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 })
+    useSession.setState({ status: { kind: 'signed-in', me: verified } } as never)
+    let meReads = 0
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).split('?')[0].endsWith('/api/me')) { meReads++; return json(verified) }
+      return json({ error: { code: 'forbidden', message: 'Forbidden', params: { reason: 'step_up_required' } } }, 403)
+    }) as unknown as typeof fetch
+    let ran = 0
+    const m = await mount(<MemoryRouter initialEntries={['/settings']}><StepUpDialogHost /></MemoryRouter>)
+    try {
+      useStepUpDialog.getState().open('password', () => { ran++ })
+      await m.until(() => !useStepUpDialog.getState().why, 'the dialog to close')
+      expect(meReads).toBeGreaterThan(0)
+      expect(ran).toBe(0)
+    } finally { await m.unmount() }
+  })
+})
+
 describe('recovery codes on screen when the page reloads', () => {
   test('a clear line that they cannot be shown again, with "Make new codes"', async () => {
     useSession.setState({ status: { kind: 'signed-in', me: me({ verified: true, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 }) } } as never)
