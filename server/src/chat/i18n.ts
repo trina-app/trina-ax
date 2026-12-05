@@ -244,6 +244,11 @@ export const TEXT = {
   /** a terminal tool's step in a shared chat, as everyone in it sees it (chat/terminal-tools.ts): whose computer, while it
    * runs and once it is done (docs/decisions/20261201-terminal-shared-heavy-jobs.md) */
   terminalRunningOn: t('{name}님의 컴퓨터에서 실행 중', "Running on {name}'s computer", 'Berjalan di komputer {name}', '{name}さんのコンピューターで実行中', 'Ejecutando en el ordenador de {name}', '正在{name}的电脑上运行'),
+  /** the folder sync before a terminal run (docs/decisions/20261202-folder-sync.md): on the run's step, counts only */
+  terminalSynced: t('팀 변경 {got}개 받음 · {sent}개 올림', 'Got {got} changes from the team · sent {sent}', 'Menerima {got} perubahan dari tim · mengirim {sent}', 'チームの変更 {got} 件を受信 · {sent} 件を送信', 'Recibidos {got} cambios del equipo · enviados {sent}', '收到团队的 {got} 处更改 · 发送 {sent} 处'),
+  terminalNotSynced: t('동기화하지 못함: 팀 서버에 연결할 수 없어요', "Not synced: the team server can't be reached", 'Tidak disinkronkan: server tim tidak dapat dihubungi', '同期できません: チームのサーバーにつながりません', 'Sin sincronizar: no se puede llegar al servidor del equipo', '未同步：无法连接团队服务器'),
+  /** the sync before a run found files someone else changed too (text conflicts): the AI combines them first */
+  terminalSyncCombine: t('{name}님과 다른 팀원이 {files} 파일을 둘 다 바꿨어요. 트리나가 두 버전을 합쳐요.', '{name} and a teammate both changed {files}. Trina combines them.', '{name} dan rekan tim sama-sama mengubah {files}. Trina menggabungkannya.', '{name}さんとほかのメンバーが {files} を両方とも変更しました。Trina が 2 つの版を結合します。', '{name} y otra persona del equipo cambiaron {files}. Trina las combina.', '{name}和另一位团队成员都改了 {files}。Trina 会合并两个版本。'),
   terminalRanOn: t('{name}님의 컴퓨터에서 실행함', "Ran on {name}'s computer", 'Dijalankan di komputer {name}', '{name}さんのコンピューターで実行しました', 'Ejecutado en el ordenador de {name}', '已在{name}的电脑上运行'),
   terminalReadingOn: t('{name}님의 컴퓨터에서 터미널 읽는 중', "Reading the terminal on {name}'s computer", 'Membaca terminal di komputer {name}', '{name}さんのコンピューターのターミナルを読み取り中', 'Leyendo el terminal en el ordenador de {name}', '正在读取{name}电脑上的终端'),
   terminalReadOn: t('{name}님의 컴퓨터에서 터미널 읽음', "Read the terminal on {name}'s computer", 'Terminal di komputer {name} dibaca', '{name}さんのコンピューターのターミナルを読み取りました', 'Terminal leído en el ordenador de {name}', '已读取{name}电脑上的终端'),

@@ -170,7 +170,11 @@ export interface MycelUi {
     /** the person's answer to the AI's command line (Run / Don't run) */
     /** `shown`: the exact line the bar showed; `always`: the rules the bar showed under Always allow, exactly */
     answer(id: string, yes: boolean, shown: string, always?: string[]): void
+    /** the sync-both question's "Use the team's files" (its own button) */
+    answerAlt(id: string, shown: string): void
     removeRule(id: string): void
+    /** the folder sync's Get: fetch the videos, pictures and large files that are only on the team */
+    syncMedia(): void
   }
 }
 

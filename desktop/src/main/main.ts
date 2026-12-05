@@ -34,7 +34,7 @@ import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, 
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/desktop-bridge'
 import { PRODUCT } from '@mycel/shared/product'
-import { BrowserCall } from '@mycel/shared/api/browser'
+import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL } from '@mycel/shared/api/browser-app'
 import { LocalCall, LOCAL_APPS_BRIDGE_VERSION, type LocalResult } from '@mycel/shared/api/local-apps'
 import { errorResult } from '../common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, type UiKey, type UiLocale } from '../common/i18n'
@@ -54,7 +54,7 @@ import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
-import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SYNC, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
 import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
 import { AppTray, keepsRunningInTray } from './tray'
@@ -401,6 +401,17 @@ const terminal = new TerminalHost({
   send: (channel, payload) => win?.sendTerm(channel, payload),
   testShell: dev ? process.env.MYCEL_DESKTOP_TEST_SHELL || null : null,
   asking: () => win?.terminalAsking(),
+  // the folder sync's received deletes: the system trash (a test run keeps them in the app's own trash folder)
+  trash: async (abs) => {
+    if (dev && process.env.MYCEL_DESKTOP_TEST_NO_TRASH === '1') return false
+    await shell.trashItem(abs)
+    return true
+  },
+  syncWords: () => {
+    const L = locale()
+    return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }) }
+  },
+  ...(dev && process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS ? { syncStableMs: Number(process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS) } : {}),
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -585,6 +596,7 @@ function registerIpc() {
   ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
   // the person's answer to the AI's run, on the pane's own bar only (never the team page)
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
+  ipcMain.on('ui:term-answer-alt', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerAlt(id, shown))
   // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
   ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
     if (!fromTerm(e) || typeof id !== 'string') return
@@ -595,6 +607,11 @@ function registerIpc() {
   ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
   ipcMain.handle('ui:term-clipboard', (e) => (fromTerm(e) ? clipboard.readText() : ''))
   // the folder linked to the shown chat's project on this computer (a chat without a project opens in the home folder)
+  // the folder sync's Get: the videos, pictures and large files that are only on the team (main/sync/engine.ts)
+  ipcMain.on('ui:term-sync-media', (e) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.syncGetMedia(team, me, win!.syncHttp()).catch(() => {}) })
+  })
   ipcMain.on('ui:term-folder', async (e) => {
     const project = terminal.shownProject
     if (!fromTerm(e) || !win || !project) return
@@ -656,7 +673,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SHARED : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SYNC : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -721,20 +738,22 @@ function registerIpc() {
     if (!call.success) return errorResult(callId, 'Malformed browser call.')
     // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
     // on the terminal pane's own bar, never the page's
-    if (isTerminalTool(call.data.tool)) {
+    if (isTerminalTool(call.data.tool) || call.data.tool === FOLDER_SYNC_CALL) {
       const team = win!.team?.id
       if (!team) return errorResult(call.data.callId, 'No team is open in the desktop app.')
       // the person signed in to this team, as the app itself checks it (the tabs and rules are theirs)
       const me = await win!.terminalPerson()
       if (!me || win!.team?.id !== team) return errorResult(call.data.callId, 'Who is signed in could not be checked. Sign in and try again.')
-      return terminal.aiCall(team, me, call.data, win!.teamIo())
+      // the turn's folder sync (docs/decisions/20261202-folder-sync.md): the chat's folder before the AI starts
+      if (call.data.tool === FOLDER_SYNC_CALL) return terminal.turnSync(team, me, call.data, win!.syncHttp())
+      return terminal.aiCall(team, me, call.data, win!.teamIo(), win!.syncHttp())
     }
     if (!win!.pane) return errorResult(call.data.callId, 'The browser pane is not available (no team is open).')
     const pane = win!.pane
     // the pane's data must belong to the person signed in now (common/browser-owner.ts)
     if (!(await win!.ensureBrowserOwner().catch(() => false))) return errorResult(call.data.callId, 'The browser identity could not be verified. Sign in and try again.')
     if (!fromApp(e) || win!.pane !== pane) return errorResult(call.data.callId, 'The browser pane changed while identity was checked. Try again.')
-    return pane.run(call.data)
+    return pane.run({ ...call.data, tool: call.data.tool })
   })
   ipcMain.on('bridge:browser-cancel', (e, callId: string) => {
     if (!fromApp(e)) return

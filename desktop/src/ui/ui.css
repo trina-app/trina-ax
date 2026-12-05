@@ -1621,7 +1621,10 @@ body.term[data-place='window'] .term-bar {
 .term-ask-why[hidden],
 .term-ask-shared[hidden],
 .term-rules[hidden],
-.term-rules-btn[hidden] {
+.term-rules-btn[hidden],
+.term-ask-line[hidden],
+.term-ask-where[hidden],
+.term-sync[hidden] {
   display: none;
 }
 /* "Always allow": the plain sentence, a quieter note, the exact rules behind Details */
@@ -1637,6 +1640,11 @@ body.term[data-place='window'] .term-bar {
   color: var(--muted);
   font-size: 11px;
   text-align: right;
+}
+/* the folder sync's lines on the bar: sentences read from the left, one idea per line */
+.term-ask-sync {
+  text-align: left;
+  white-space: pre-line;
 }
 .term-ask-details {
   margin-top: 2px;
@@ -1667,6 +1675,41 @@ body.term[data-place='window'] .term-bar {
   background: var(--panel);
   color: var(--muted);
   font-size: 10px;
+}
+/* the folder sync's line under the bar (main/terminal.ts syncView): line 1 (status and the most urgent item), the
+   rest behind Details */
+.term-sync {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--field-border);
+  color: var(--muted);
+  font-size: 11px;
+}
+.term-sync-head,
+.term-sync-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.term-sync-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.term-sync-item {
+  margin-top: 3px;
+  justify-content: space-between;
+}
+.term-sync-item > span {
+  overflow-wrap: anywhere;
+}
+.term-sync-btn {
+  flex: none;
+}
+.term-sync-more[hidden] {
+  display: none;
+}
+.term-sync-more summary {
+  cursor: pointer;
+  margin-top: 2px;
 }
 /* the person's rules on this computer */
 .term-rules {

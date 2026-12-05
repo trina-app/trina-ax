@@ -1,0 +1,821 @@
+// The folder sync on the computer (docs/decisions/20261202-folder-sync.md, "Desktop app"; plan
+// docs/AGENTS/plan/20261202-0756-terminal-project-git.md on plan/terminal-project-git, PR 2). One FolderSync per
+// person, team, project and folder on this computer. It runs no git: it keeps a manifest of what it last synced, sends
+// the files that changed with that point as their base, and receives the team's changes (server/src/sync/service.ts
+// through server/src/routes/sync.ts, with the team page's session).
+//
+// It runs only at the moments the terminal gives it (main/terminal.ts): the start of a turn, before a terminal_run,
+// after the run returns, and when that tab is back at its prompt. Never on a timer, so a left-open app never keeps a
+// sleeping team server awake. One sync at a time per folder.
+//
+// Safety (review 2 of the plan):
+// - C1, received code: any received byte change to a non-media file that this computer did not send itself sets the
+//   folder's flag, whoever wrote it. Media by magic bytes (shared/src/manifest/media.ts); a file with the exec bit is
+//   code, never media. The flag is kept per folder by real path for every chat (flags.ts), on disk before the received
+//   files. main/terminal.ts clears it only after a click on a run a rule would have let through, started in the folder;
+//   never while held files exist; it is set again when held files are written. A restore on the team sets it too.
+// - C2, hold: while a process runs in a terminal tab in or around the folder (or a run waits to be typed there),
+//   received code and received deletes are kept in the app's folder, not written; media are written at once.
+// - H3, safe writes (sync/write.ts) and the safe read (sync/read.ts).
+// - A local edit not sent yet is never written over: the received file goes beside it as a copy. A received delete of
+//   a locally changed file keeps the local file as a copy. Deletes go to the trash, never a hard delete.
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { SYNC_ENTRIES_MAX, SYNC_ENTRY_MAX, SYNC_MEDIA_REPO_MAX, type SyncChangesList, type SyncSent } from '@mycel/shared/api/sync'
+import { UPLOAD_CHUNK_SIZE } from '@mycel/shared/api/common'
+import { foldCollisions, judgePath, pathKey } from '@mycel/shared/manifest/exclude'
+import { sameStat } from '@mycel/shared/manifest/walk'
+import { mediaKind } from '@mycel/shared/manifest/media'
+import { hashOneLink, readChunk, readOneLink, realFolderOf, scanFolder, type LocalFile } from './read'
+import { safeRename, safeTrash, safeWrite, UnsafePath, type TrashFn } from './write'
+import { SyncStore, type FileMark, type SyncState } from './state'
+import { BadReceive, readZipFile, storedZip, storedZipSize, type ZipIn } from './zip'
+
+/** The team server through the team page's own session (main/app-window.ts teamIo). */
+export interface SyncHttp {
+  /** JSON; a POST carries the CSRF header */
+  json(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; body: any }>
+  /** GET into a new file (mode 0600), at most `max` bytes; the status */
+  download(path: string, file: string, max: number): Promise<number>
+  /** multipart POST: text fields and one file part named "file" */
+  form(path: string, fields: Record<string, string>, file: Uint8Array): Promise<{ status: number; body: any }>
+  /** PUT bytes (an upload chunk) */
+  put(path: string, bytes: Uint8Array): Promise<{ status: number; body: any }>
+}
+
+/** A question the sync puts on the pane's bar (main/terminal.ts): yes, no, or no answer (no answer in time, stopped). */
+export type SyncAsk =
+  | { kind: 'sync-first'; count: number; bytes: number; folder: string }
+  | { kind: 'sync-both'; folder: string; name: string }
+  | { kind: 'sync-deletes'; count: number; folder: string }
+/** yes: Send / Combine / Delete; team: "Use the team's files" (sync-both only); no: Not now / Keep them on the team;
+ * none: no answer in time, stopped */
+export type SyncAnswer = 'yes' | 'team' | 'no' | 'none'
+
+/** Why the folder is not kept in step (the pane's line). */
+export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
+
+export interface SyncReport {
+  /** synced; off (see `off`); offline (the server could not be reached); combine (text conflicts wait for the AI) */
+  outcome: 'synced' | 'off' | 'offline' | 'combine'
+  off?: SyncOff
+  /** files written or moved to the trash on this computer */
+  received: number
+  /** files sent */
+  sent: number
+  /** text conflicts the AI combines first (the team's chat:sync/ place) */
+  combine: string[]
+  /** paths not written or not sent (a link on the way, a refused name, a type the team does not keep) */
+  problems: string[]
+  /** received code waiting (a process runs in the folder) */
+  held: number
+  /** local changes not sent yet (still changing, read only, a delete kept) */
+  unsent: number
+  /** received deletes moved to the trash */
+  trashed: number
+  /** deletes the team did not take (the team file changed since this computer had it): it comes back with the receive */
+  notDeleted: number
+  /** files here the team no longer has after its history started again: kept on this computer, never sent as new */
+  localOnly: number
+  /** the team cannot record changes now (the folder's files are over the cap, or the team's storage is full): sends are
+   * refused until then (SyncChangesList.full) */
+  full?: 'repo_full' | 'storage_full'
+}
+
+export interface FolderSyncOptions {
+  /** team/person/project: the state's key */
+  key: string
+  /** the folder's real path */
+  root: string
+  store: SyncStore
+  http: SyncHttp
+  trash: TrashFn
+  /** does a terminal tab run a process in this folder now (fail closed: true when unknown) */
+  running: () => Promise<boolean>
+  /** a folder for downloads (the app's own) */
+  tmpDir: string
+  /** the localized words of copies and the moved folder */
+  words: { teamCopy: string; yourCopy: string; beforeLinking: (name: string) => string }
+  /** two looks at a changed file this far apart: it is sent only when size and mtime are equal (default 2 s) */
+  stableMs?: number
+  sleep?: (ms: number) => Promise<void>
+  platform?: NodeJS.Platform
+  now?: () => Date
+}
+
+/** A file larger than this, or media larger than SYNC_MEDIA_REPO_MAX, goes as an upload, not in the zip. */
+const ZIP_PART_MAX = 40 * 1024 * 1024
+const ZIP_PART_ENTRIES = Math.min(4000, SYNC_ENTRIES_MAX)
+/** a large delete asks first: more than this many files, or more than this share of the folder */
+const DELETES_ASK_COUNT = 50
+const DELETES_ASK_SHARE = 0.2
+/** names Windows cannot write, and its path length */
+const WINDOWS_BAD = /[<>:"|?*]/
+const WINDOWS_MAX_PATH = 260
+/** picture names (for the frames folders: more than 200 pictures in one folder go as uploads) */
+const PICTURE_EXT = /\.(png|apng|jpe?g|jfif|gif|webp|bmp|tiff?|ico|heic|heif|avif)$/i
+const FRAMES_MAX = 200
+
+const sha256 = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
+const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
+const markOf = (st: { size: number; mtimeMs: number; ctimeMs: number; ino: number }, sha: string): FileMark => ({ size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, sha256: sha })
+
+/** The fixed word of a refusal (HttpError params.reason: `{ error: { params: { reason } } }`). */
+const reasonOf = (body: any): string | undefined => {
+  const r = body?.error?.params?.reason ?? body?.params?.reason
+  return typeof r === 'string' ? r : undefined
+}
+
+/** Is this a status where a waking or busy server may answer later (retry)? */
+const retryable = (s: number) => s === 0 || s === 502 || s === 503 || s === 504
+
+const emptyReport = (): SyncReport => ({ outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], held: 0, unsent: 0, trashed: 0, notDeleted: 0, localOnly: 0 })
+
+class Offline extends Error { constructor() { super('offline'); this.name = 'Offline' } }
+class Off extends Error { constructor(readonly why: SyncOff) { super(why); this.name = 'Off' } }
+
+export class FolderSync {
+  private chain: Promise<unknown> = Promise.resolve()
+  private state: SyncState
+  /** paths whose text conflict waits for the AI's combine (1b): not written by the receive right after the send */
+  private waiting = new Set<string>()
+
+  constructor(private o: FolderSyncOptions) {
+    this.state = o.store.read(o.key, o.root)
+  }
+
+  get root(): string { return this.o.root }
+  get linked(): boolean { return !!this.state.syncId && this.state.linked }
+  get teamFolder(): string { return this.state.folder }
+  get canSend(): boolean { return this.state.canSend }
+  get lastSync(): number | null { return this.state.lastSync }
+  get heldCount(): number { return this.state.held.length + this.state.heldDeletes.length }
+  get media(): SyncState['media'] { return this.state.media }
+  get leftOut(): string[] { return this.state.leftOut }
+
+  /** The received-code flag of this folder (null: none; flags.ts, by real path). */
+  flag(): { files: string[] } | null {
+    const f = this.o.store.flags.get(this.o.root)
+    return f ? { files: f.files } : null
+  }
+
+  /** Clear this folder's flag (main/terminal.ts decides when: a click on a run a rule would have allowed, in this
+   * folder). Never while received code or deletes are held: they would be written later with no question. */
+  answered() {
+    this.o.store.flags.clear(this.o.root)
+  }
+
+  /** received code or deletes kept for later */
+  private get holding(): boolean { return this.state.held.length > 0 || this.state.heldDeletes.length > 0 }
+
+  private save() {
+    this.o.store.write(this.o.key, this.state)
+    // the flag store knows whether this state holds files for the folder (the flag never clears meanwhile)
+    this.o.store.flags.setHeld(this.o.root, this.o.key, this.holding)
+  }
+
+  /** on disk when this returns (before any received file is written) */
+  private setFlag(files: string[]) {
+    this.o.store.flags.set(this.o.root, files, this.o.now?.() ?? new Date())
+  }
+
+  /** One sync at a time per folder. */
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn)
+    this.chain = run.catch(() => {})
+    return run
+  }
+
+  /**
+   * Keep the folder in step: link (first time), write held files when nothing runs, send the local changes, receive the
+   * team's. `ask`: questions on the bar (absent: no question is put, so a first link or a large delete waits for the
+   * next run). `sendOnly`: after a run (no receive). `retryMs`: how long a waking server is waited for.
+   */
+  sync(o: { chatId: string; turnId?: string; ask?: (a: SyncAsk) => Promise<SyncAnswer>; sendOnly?: boolean; retryMs?: number }): Promise<SyncReport> {
+    return this.locked(() => this.run(o))
+  }
+
+  private async run(o: { chatId: string; turnId?: string; ask?: (a: SyncAsk) => Promise<SyncAnswer>; sendOnly?: boolean; retryMs?: number }): Promise<SyncReport> {
+    const r = emptyReport()
+    const until = Date.now() + (o.retryMs ?? 0)
+    try {
+      // the folder is gone or is now a link (moved, unplugged drive): never synced, so a missing folder is never sent
+      // as every file deleted
+      if (realFolderOf(this.o.root) !== this.o.root) throw new Off('missing')
+      this.recover()
+      if (!this.state.syncId) await this.link(o.chatId, until)
+      if (!this.state.linked) {
+        if (!o.ask) throw new Off('not_linked')
+        await this.firstLink(o.chatId, o.ask, until)
+      }
+      if (!o.sendOnly) await this.releaseHeld(r)
+      const sent = await this.send(o, until, r)
+      if (sent === 'combine') {
+        // the team moved on since this computer's point: receive first, then send again once
+        await this.receive(o.chatId, until, r)
+        const again = await this.send(o, until, r)
+        // the team changed the folder again meanwhile: the next moment tries again
+        if (again === 'combine') throw new Off('busy')
+      }
+      if (!o.sendOnly) await this.receive(o.chatId, until, r)
+      if (r.combine.length) r.outcome = 'combine'
+      this.state.lastSync = (this.o.now?.() ?? new Date()).getTime()
+    } catch (e) {
+      if (e instanceof Offline) r.outcome = 'offline'
+      else if (e instanceof Off) { r.outcome = 'off'; r.off = e.why }
+      else { r.outcome = 'off'; r.off = 'other'; r.problems.push(String((e as Error)?.message ?? e).slice(0, 200)) }
+    }
+    return this.finish(r)
+  }
+
+  private finish(r: SyncReport): SyncReport {
+    this.waiting.clear()
+    r.held = this.heldCount
+    r.localOnly = this.state.localOnly.length
+    this.save()
+    return r
+  }
+
+  // ---------------------------------------------------------------- the server
+
+  private async call<T extends { status: number; body: any }>(until: number, fn: () => Promise<T>): Promise<T> {
+    let wait = 1000
+    for (;;) {
+      let res: T
+      try { res = await fn() } catch { res = { status: 0, body: null } as T }
+      if (!retryable(res.status) || reasonOf(res.body) || Date.now() + wait > until) {
+        // a server without git says so in its refusal, not as a waking server
+        if (reasonOf(res.body) === 'git_missing') throw new Off('git_missing')
+        if (res.status === 0 || retryable(res.status)) throw new Offline()
+        return res
+      }
+      await (this.o.sleep ?? ((ms) => new Promise((ok) => setTimeout(ok, ms))))(wait)
+      wait = Math.min(wait * 2, 8000)
+    }
+  }
+
+  /** a refusal of the server as the reason the pane shows */
+  private refusal(res: { status: number; body: any }): never {
+    const reason = reasonOf(res.body)
+    if (res.status === 429) throw new Offline()
+    const known: SyncOff[] = ['git_missing', 'no_project', 'guest', 'no_access', 'bad_subfolder', 'repo_full', 'storage_full', 'too_many_roots', 'nested_root', 'too_many_files']
+    throw new Off(known.includes(reason as SyncOff) ? (reason as SyncOff) : 'other')
+  }
+
+  private async link(chatId: string, until: number) {
+    const res = await this.call(until, () => this.o.http.json('POST', '/api/sync/link', { chatId }))
+    // a server before folder sync: the plain folder, as before
+    if (res.status === 404 && !reasonOf(res.body)) throw new Off('old_server')
+    if (res.status !== 200) this.refusal(res)
+    const b = res.body as { syncId: string; folder: string; canSend: boolean; leftOut: string[] }
+    if (this.state.syncId !== b.syncId) {
+      // another synced folder (a new link after an unlink): this computer starts again
+      const root = this.state.root
+      this.state = { ...this.state, ...{ syncId: b.syncId, head: null, linked: false, files: {}, sent: {}, receiving: [], localOnly: [], root } }
+    }
+    this.state.folder = b.folder
+    this.state.canSend = b.canSend
+    this.state.leftOut = b.leftOut ?? []
+    this.save()
+  }
+
+  // ---------------------------------------------------------------- first link
+
+  private async firstLink(chatId: string, ask: (a: SyncAsk) => Promise<SyncAnswer>, until: number) {
+    const scan = scanFolder(this.o.root)
+    let bytes = 0
+    for (const f of scan.files.values()) bytes += f.size
+    const local = scan.files.size
+    // what the team has: one receive of the list only would cost as much as the receive itself, so it is the receive
+    const list = await this.fetchChanges(chatId, null, until)
+    try {
+      const team = list.list.files.length + list.list.media.length
+      if (!local || !this.state.canSend) {
+        // nothing here, or read only (nothing goes out; a local file is never written over): the team's files come (received code: the flag is set by the receive)
+        this.state.linked = true
+        this.save()
+        return
+      }
+      if (!team) {
+        const a = await ask({ kind: 'sync-first', count: local, bytes, folder: this.state.folder })
+        if (a !== 'yes') throw new Off('not_now')
+        this.state.linked = true
+        this.save()
+        return
+      }
+      // never while something runs in or around the folder: either choice changes its files under that program
+      if (await this.o.running()) throw new Off('not_linked')
+      const name = path.basename(this.o.root)
+      const a = await ask({ kind: 'sync-both', folder: this.state.folder, name })
+      if (a !== 'yes' && a !== 'team') throw new Off('not_now')
+      if (a === 'team') {
+        // "Use the team's files": this computer's files move to "<name> (before linking)" next to the folder
+        this.moveAside(name)
+      } else {
+        // "Combine": where both have a file, this computer's version is sent as a new version (the team's stays in the
+        // file's version history); files only one side has go to the other
+        for (const f of list.list.files) this.state.files[f.path] ??= { size: -1, mtimeMs: 0, ctimeMs: 0, ino: 0, sha256: f.sha256 }
+      }
+      // both choices: the folder now holds bytes this computer did not send (plan decision 12)
+      this.setFlag(['*'])
+      this.state.linked = true
+      this.save()
+    } finally {
+      fs.rmSync(list.file, { force: true })
+    }
+  }
+
+  /** Move every entry of the folder into a new folder next to it (same drive: a rename each). */
+  private moveAside(name: string) {
+    const parent = path.dirname(this.o.root)
+    let dest = ''
+    for (let n = 1; n < 100; n++) {
+      const cand = path.join(parent, n === 1 ? this.o.words.beforeLinking(name) : `${this.o.words.beforeLinking(name)} ${n}`)
+      try { fs.mkdirSync(cand, { mode: 0o755 }); dest = cand; break } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
+    }
+    if (!dest) throw new Off('other')
+    for (const e of fs.readdirSync(this.o.root)) fs.renameSync(path.join(this.o.root, e), path.join(dest, e))
+    this.state.files = {}
+    this.state.localOnly = []
+  }
+
+  // ---------------------------------------------------------------- local changes
+
+  /** After a crash during a receive: a listed file whose hash is the journal's is received, not a local edit. */
+  private recover() {
+    if (!this.state.receiving.length) return
+    for (const j of this.state.receiving) {
+      const abs = path.join(this.o.root, ...j.path.split('/'))
+      try {
+        const st = fs.lstatSync(abs)
+        if (!st.isFile()) continue
+        const h = hashOneLink(abs, st)
+        if (h.sha256 === j.sha256) this.state.files[j.path] = markOf(st, h.sha256)
+      } catch {}
+    }
+    this.state.receiving = []
+    this.save()
+  }
+
+  /** The local changes against the manifest: changed files (hashed) and deleted paths. */
+  private changes(): { changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[]; deleted: string[]; scan: ReturnType<typeof scanFolder> } {
+    const scan = scanFolder(this.o.root)
+    const changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[] = []
+    // files the team no longer has after its history started again: never sent back as new
+    const localOnly = new Set(this.state.localOnly)
+    for (const [p, st] of scan.files) {
+      if (localOnly.has(p)) continue
+      const m = this.state.files[p]
+      if (m && sameStat(m as never, st)) continue
+      let h
+      try { h = hashOneLink(path.join(this.o.root, ...p.split('/')), st) } catch { continue }
+      if (m && m.sha256 === h.sha256) { this.state.files[p] = markOf(st, h.sha256); continue }
+      changed.push({ path: p, st, sha256: h.sha256, head: h.head })
+    }
+    const gone = new Set([...scan.links, ...scan.refused])
+    const deleted = scan.truncated ? [] : Object.keys(this.state.files).filter((p) => !scan.files.has(p) && !gone.has(p) && this.state.files[p]!.size >= 0)
+    return { changed, deleted, scan }
+  }
+
+  /** Only files whose size and mtime stay the same over two looks (a render may still write them). */
+  private async stable<T extends { path: string; st: LocalFile }>(list: T[]): Promise<{ ok: T[]; moving: number }> {
+    if (!list.length) return { ok: [], moving: 0 }
+    await (this.o.sleep ?? ((ms) => new Promise((ok) => setTimeout(ok, ms))))(this.o.stableMs ?? 2000)
+    const ok: T[] = []
+    for (const f of list) {
+      try {
+        const st = fs.lstatSync(path.join(this.o.root, ...f.path.split('/')))
+        if (st.isFile() && st.size === f.st.size && st.mtimeMs === f.st.mtimeMs && st.ino === f.st.ino) ok.push(f)
+      } catch {}
+    }
+    return { ok, moving: list.length - ok.length }
+  }
+
+  // ---------------------------------------------------------------- send
+
+  private async send(o: { chatId: string; turnId?: string; ask?: (a: SyncAsk) => Promise<SyncAnswer> }, until: number, r: SyncReport): Promise<'ok' | 'combine'> {
+    const { changed, deleted } = this.changes()
+    if (!this.state.canSend) { r.unsent += changed.length + deleted.length; return 'ok' }
+    let deletes = deleted
+    const total = Object.keys(this.state.files).length
+    if (deletes.length && (deletes.length > DELETES_ASK_COUNT || deletes.length > total * DELETES_ASK_SHARE)) {
+      const a = o.ask ? await o.ask({ kind: 'sync-deletes', count: deletes.length, folder: this.state.folder }) : 'none'
+      if (a === 'no') {
+        // "Keep them on the team": not asked again; they come back only when the team changes them
+        for (const p of deletes) delete this.state.files[p]
+        deletes = []
+      } else if (a !== 'yes') { r.unsent += deletes.length; deletes = [] }
+    }
+    // a path whose text conflict waits for the combine is not sent again
+    const { ok, moving } = await this.stable(changed)
+    r.unsent += moving
+    if (!ok.length && !deletes.length) return 'ok'
+    // which go as uploads: large files, media over 1 MB, the pictures of a frames folder
+    const pictures = new Map<string, number>()
+    for (const p of Object.keys(this.state.files).concat(ok.map((f) => f.path))) if (PICTURE_EXT.test(p)) pictures.set(dirOf(p), (pictures.get(dirOf(p)) ?? 0) + 1)
+    const upload = (f: { path: string; st: LocalFile; head: Buffer }) => {
+      // a file with the exec bit is code, never media (it goes in the zip with its bit)
+      const kind = this.execOf(f.path) ? null : mediaKind(f.path, f.head)
+      return f.st.size > SYNC_ENTRY_MAX || (!!kind && f.st.size > SYNC_MEDIA_REPO_MAX) || (kind === 'picture' && (pictures.get(dirOf(f.path)) ?? 0) > FRAMES_MAX)
+    }
+    const big = ok.filter(upload)
+    const small = ok.filter((f) => !upload(f))
+    // parts of at most ZIP_PART_MAX; the deletes and the uploads go with the last part
+    const parts: (typeof small)[] = [[]]
+    for (const f of small) {
+      const cur = parts.at(-1)!
+      if (cur.length && (storedZipSize([...cur, f].map((x) => ({ name: x.path, size: x.st.size }))) > ZIP_PART_MAX || cur.length >= ZIP_PART_ENTRIES)) parts.push([f])
+      else cur.push(f)
+    }
+    for (let i = 0; i < parts.length; i++) {
+      const last = i === parts.length - 1
+      const entries: (ZipIn & { st: LocalFile; sha256: string })[] = []
+      for (const f of parts[i]!) {
+        let data: Buffer
+        try { data = readOneLink(path.join(this.o.root, ...f.path.split('/')), SYNC_ENTRY_MAX, f.st) } catch { r.unsent++; continue }
+        if (sha256(data) !== f.sha256) { r.unsent++; continue }
+        entries.push({ name: f.path, data, exec: this.execOf(f.path), st: f.st, sha256: f.sha256 })
+      }
+      const media: { path: string; uploadId: string; baseSha256: string | null; st: LocalFile; sha256: string }[] = []
+      if (last) for (const f of big) {
+        const id = await this.upload(f, until).catch((e) => { if (e instanceof Offline) throw e; return null })
+        if (id) media.push({ path: f.path, uploadId: id, baseSha256: this.baseSha(f.path), st: f.st, sha256: f.sha256 })
+        else { r.unsent++; r.problems.push(f.path) }
+      }
+      const dels = last ? deletes : []
+      if (!entries.length && !media.length && !dels.length) continue
+      // the team file each zip entry and delete is based on: the server needs it for the paths its history does not keep
+      // (large media, frames, large files); it ignores it for the others
+      const bases = [...entries.map((e) => e.name), ...dels].map((p) => ({ path: p, baseSha256: this.baseSha(p) }))
+      const meta = { chatId: o.chatId, ...(o.turnId ? { turnId: o.turnId } : {}), base: this.state.head, deletes: dels, media: media.map((m) => ({ path: m.path, uploadId: m.uploadId, baseSha256: m.baseSha256 })), bases }
+      const zip = entries.length ? storedZip(entries) : new Uint8Array(0)
+      const res = await this.call(until, () => this.o.http.form(`/api/sync/${this.state.syncId}/send`, { meta: JSON.stringify(meta) }, zip))
+      if (res.status !== 200) {
+        if (reasonOf(res.body) === 'read_only') { this.state.canSend = false; r.unsent += entries.length + media.length + dels.length; return 'ok' }
+        this.refusal(res)
+      }
+      const b = res.body as SyncSent
+      if (b.needsCombine) return 'combine'
+      const byPath = new Map<string, { st: LocalFile; sha256: string }>([...entries.map((e) => [e.name, e] as const), ...media.map((m) => [m.path, m] as const)])
+      const done = (p: string) => {
+        const f = byPath.get(p)
+        if (f) { this.state.files[p] = { ...markOf(f.st, f.sha256), x: this.execOf(p) }; this.state.sent[p] = f.sha256; r.sent++ }
+        else if (dels.includes(p)) { delete this.state.files[p]; delete this.state.sent[p]; r.sent++ }
+      }
+      for (const p of b.applied ?? []) done(p)
+      // the team file stays, this computer's version is a copy on the team: the receive brings both
+      for (const k of b.keptBoth ?? []) done(k.path)
+      // a type the team files do not keep: not sent again until it changes
+      for (const x of b.refused ?? []) { done(x.path); r.problems.push(x.path) }
+      // text conflicts (the merge, PR 1b): this computer's version is safe on the team (its pending point); the AI
+      // combines it in the team folder. The local file stays as it is until the combined file comes.
+      for (const p of b.conflicts ?? []) { done(p); r.combine.push(p); this.waiting.add(p) }
+      // deletes the team did not take (its file changed since this computer had it, or a path now a folder): the team
+      // file stays and is no longer this computer's base, so the receive brings it back instead of the delete going
+      // out again at every sync
+      for (const p of b.notDeleted ?? []) { if (!dels.includes(p)) continue; delete this.state.files[p]; delete this.state.sent[p]; r.notDeleted++ }
+      // 1b: a merge's head holds bytes this computer did not send; its own point is the base, and the receive from
+      // there brings the rest (received code, whoever wrote it)
+      this.state.head = b.own ?? b.head
+      this.save()
+    }
+    return 'ok'
+  }
+
+  /** The executable bit to send: the file's own on macOS and Linux; on Windows (no such bit) the one it came with. */
+  private execOf(p: string): boolean {
+    if ((this.o.platform ?? process.platform) === 'win32') return this.state.files[p]?.x === true
+    try { return (fs.lstatSync(path.join(this.o.root, ...p.split('/'))).mode & 0o111) !== 0 } catch { return false }
+  }
+
+  /** the team's hash a file is based on (null: a new file) */
+  private baseSha(p: string): string | null {
+    const m = this.state.files[p]
+    return m && m.size >= 0 ? m.sha256 : (m?.sha256 ?? null)
+  }
+
+  /** A large file as an upload session, every chunk sent, not completed: the send places it. Its id. */
+  private async upload(f: { path: string; st: LocalFile; sha256: string }, until: number): Promise<string | null> {
+    const abs = path.join(this.o.root, ...f.path.split('/'))
+    // an upload goes into a folder that is there: its folders first (one that is there answers 409)
+    const segs = f.path.split('/').slice(0, -1)
+    for (let i = 1; i <= segs.length; i++) {
+      const made = await this.call(until, () => this.o.http.json('POST', '/api/files/mkdir', { path: `${this.state.folder}/${segs.slice(0, i).join('/')}` }))
+      if (made.status !== 201 && made.status !== 409) return null
+    }
+    const res = await this.call(until, () => this.o.http.json('POST', '/api/upload-sessions', { target: { kind: 'path', path: `${this.state.folder}/${f.path}`, onExists: 'replace' }, size: f.st.size, sha256: f.sha256 }))
+    if (res.status !== 201 && res.status !== 200) return null
+    const s = res.body as { id: string; chunkSize?: number; chunkCount?: number }
+    const size = s.chunkSize ?? UPLOAD_CHUNK_SIZE
+    const count = s.chunkCount ?? Math.ceil(f.st.size / size)
+    for (let n = 0; n < count; n++) {
+      const chunk = readChunk(abs, n * size, Math.min(size, f.st.size - n * size), f.st)
+      const put = await this.call(until, () => this.o.http.put(`/api/upload-sessions/${s.id}/chunks/${n}`, chunk))
+      if (put.status !== 200) return null
+    }
+    return s.id
+  }
+
+  // ---------------------------------------------------------------- receive
+
+  private async fetchChanges(chatId: string, since: string | null, until: number): Promise<{ file: string; list: SyncChangesList }> {
+    fs.mkdirSync(this.o.tmpDir, { recursive: true, mode: 0o700 })
+    const file = path.join(this.o.tmpDir, `changes-${crypto.randomBytes(6).toString('hex')}.zip`)
+    const q = `chatId=${encodeURIComponent(chatId)}${since ? `&since=${since}` : ''}`
+    const res = await this.call(until, async () => {
+      fs.rmSync(file, { force: true })
+      const status = await this.o.http.download(`/api/sync/${this.state.syncId}/changes?${q}`, file, 2 * 1024 ** 3)
+      let body: any = null
+      if (status !== 200) { try { body = JSON.parse(fs.readFileSync(file, 'utf8')) } catch {} }
+      return { status, body }
+    })
+    if (res.status !== 200) { fs.rmSync(file, { force: true }); this.refusal(res) }
+    let list: (SyncChangesList) | null = null
+    try {
+      for (const e of readZipFile(file, { max: (n) => (n === 'changes.json' ? 64 * 1024 * 1024 : 0), maxEntries: 200_000 })) {
+        if (e.name === 'changes.json') { list = JSON.parse(e.data.toString('utf8')); break }
+      }
+    } catch (e) {
+      if (!(e instanceof BadReceive)) throw e
+      // only changes.json is read here; the files are read once the list is known
+    }
+    if (!list || !Array.isArray(list.files) || !Array.isArray(list.deletes) || !Array.isArray(list.media)) { fs.rmSync(file, { force: true }); throw new Off('other') }
+    return { file, list }
+  }
+
+  private async receive(chatId: string, until: number, r: SyncReport) {
+    const got = await this.fetchChanges(chatId, this.state.head, until)
+    try { await this.apply(got.file, got.list, r) } finally { fs.rmSync(got.file, { force: true }) }
+  }
+
+  /** a name for a copy next to `rel`: "index (Team version 2026-12-03 14.05).html" */
+  private copyName(rel: string, label: string, taken: (p: string) => boolean): string {
+    const dir = dirOf(rel)
+    const base = rel.slice(dir ? dir.length + 1 : 0)
+    const dot = base.lastIndexOf('.')
+    const stem = dot > 0 ? base.slice(0, dot) : base
+    const ext = dot > 0 ? base.slice(dot) : ''
+    const d = this.o.now?.() ?? new Date()
+    const at = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}`
+    for (let n = 1; n < 100; n++) {
+      const name = `${stem} (${label} ${at}${n === 1 ? '' : ` ${n}`})${ext}`
+      const p = dir ? `${dir}/${name}` : name
+      if (!taken(p)) return p
+    }
+    return `${dir ? `${dir}/` : ''}${stem} (${label} ${crypto.randomBytes(3).toString('hex')})${ext}`
+  }
+
+  /** Is a received path one this computer may write? (the table both ways, no fold collision, Windows names) */
+  private writable(p: string, localKeys: Map<string, string>): boolean {
+    if (judgePath(p).kind !== 'ok') return false
+    if ((this.o.platform ?? process.platform) === 'win32' && (p.split('/').some((s) => WINDOWS_BAD.test(s)) || path.join(this.o.root, p).length > WINDOWS_MAX_PATH)) return false
+    // another name on this computer that is the same file on a Mac or Windows (also a case-only rename)
+    const parts = p.split('/')
+    for (let i = 1; i <= parts.length; i++) {
+      const raw = parts.slice(0, i).join('/')
+      const had = localKeys.get(pathKey(raw))
+      if (had !== undefined && had !== raw) return false
+    }
+    return true
+  }
+
+  private async apply(zipFile: string, list: SyncChangesList, r: SyncReport) {
+    const scan = scanFolder(this.o.root)
+    const localKeys = new Map<string, string>()
+    for (const p of scan.files.keys()) { const parts = p.split('/'); for (let i = 1; i <= parts.length; i++) { const raw = parts.slice(0, i).join('/'); if (!localKeys.has(pathKey(raw))) localKeys.set(pathKey(raw), raw) } }
+    const wanted = new Map(list.files.map((f) => [f.path, f]))
+    // two received names that are one file on a Mac or Windows: neither is written
+    const clash = new Set(foldCollisions(wanted.keys()).flat())
+    // the bytes of the received files (each at most SYNC_ENTRY_MAX)
+    const bytes = new Map<string, Buffer>()
+    for (const e of readZipFile(zipFile, { max: (n) => (n === 'changes.json' ? 64 * 1024 * 1024 : SYNC_ENTRY_MAX), maxEntries: 200_000 })) {
+      if (!e.name.startsWith('files/')) continue
+      const p = e.name.slice(6)
+      const f = wanted.get(p)
+      if (f && sha256(e.data) === f.sha256) bytes.set(p, e.data)
+    }
+    // what each file is now on this computer: its hash only when its stat differs from the manifest
+    const localSha = (p: string): string | null => {
+      const st = scan.files.get(p)
+      if (!st) return null
+      const m = this.state.files[p]
+      if (m && sameStat(m as never, st)) return m.sha256
+      try { return hashOneLink(path.join(this.o.root, ...p.split('/')), st).sha256 } catch { return 'unreadable' }
+    }
+    const edited = (p: string) => {
+      const now = localSha(p)
+      const m = this.state.files[p]
+      return now !== null && (!m || m.size < 0 ? true : now !== m.sha256)
+    }
+    const taken = (p: string) => scan.files.has(p) || wanted.has(p) || fs.existsSync(path.join(this.o.root, ...p.split('/')))
+    // C1: which received bytes are code this computer did not send itself
+    const code: string[] = []
+    const plan: { path: string; data: Buffer; exec: boolean; copyOf?: string; code: boolean }[] = []
+    // a held delete of a path the team has again: not done
+    if (this.state.heldDeletes.length) { const back = new Set(list.files.map((f) => f.path)); this.state.heldDeletes = this.state.heldDeletes.filter((p) => !back.has(p)) }
+    for (const f of list.files) {
+      if (this.waiting.has(f.path)) continue
+      const data = bytes.get(f.path)
+      if (!data || clash.has(f.path) || !this.writable(f.path, localKeys)) { r.problems.push(f.path); continue }
+      // a file with the exec bit is code, never media; media are never written with the bit
+      const isCode = f.exec || mediaKind(f.path, data.subarray(0, 64)) === null
+      const echo = this.state.sent[f.path] === f.sha256
+      if (echo) delete this.state.sent[f.path]
+      const now = localSha(f.path)
+      if (now === f.sha256) { const st = scan.files.get(f.path)!; this.state.files[f.path] = markOf(st, f.sha256); continue }
+      // the team file is the one this computer has as its base (a list counted from the start lists every file): a
+      // local edit or delete is sent, no copy is made and a deleted file does not come back
+      const had = this.state.files[f.path]
+      if (had && had.size >= 0 && had.sha256 === f.sha256) continue
+      // "Combine" at the first link: where both have a file, this computer's version stays and is sent
+      if (now !== null && this.state.files[f.path] && this.state.files[f.path]!.size < 0) continue
+      if (now !== null && edited(f.path)) {
+        // a local edit not sent yet: the received file goes beside it
+        const copy = this.copyName(f.path, this.o.words.teamCopy, taken)
+        plan.push({ path: copy, data, exec: isCode && f.exec, copyOf: f.path, code: isCode })
+        if (isCode) code.push(copy)
+        continue
+      }
+      plan.push({ path: f.path, data, exec: isCode && f.exec, code: isCode })
+      if (isCode && !echo) code.push(f.path)
+    }
+    // a list counted from the start (`since` null: the first receive, or the team's history started again and this
+    // computer's point is gone): a file this computer had that the team no longer has is not deleted here (nothing local
+    // is deleted without asking) and never sent back as new; it stays on this computer only
+    if (list.since === null) {
+      const onTeam = new Set([...list.files.map((f) => f.path), ...list.media.map((m) => m.path)])
+      const only = new Set(this.state.localOnly.filter((p) => !onTeam.has(p)))
+      for (const [p, m] of Object.entries(this.state.files)) {
+        if (m.size < 0 || onTeam.has(p)) continue
+        delete this.state.files[p]
+        delete this.state.sent[p]
+        if (scan.files.has(p)) only.add(p)
+      }
+      this.state.localOnly = [...only]
+    } else if (this.state.localOnly.length) {
+      // the team has the path again: it is an ordinary file of the folder from now on
+      const back = new Set(list.files.map((f) => f.path))
+      this.state.localOnly = this.state.localOnly.filter((p) => !back.has(p))
+    }
+    const deletes = list.deletes.filter((p) => !this.waiting.has(p) && judgePath(p).kind === 'ok')
+    for (const p of deletes) if (scan.files.has(p) && !edited(p)) code.push(p)
+    // a restore on the team brings back other people's bytes, also to the person who pressed it (PR 3: `restores`)
+    if (Array.isArray(list.restores) && list.restores.length) code.push('*', ...list.files.map((f) => f.path))
+    // the flag is on disk before the hold check and before any file is written: a run that checks the flags after this
+    // sees it, and a run that checked them before is registered by then, so the check below holds the code (M4)
+    if (code.length) this.setFlag(code)
+    // C2: received code and deletes wait while a process runs in or around the folder (or a run waits to be typed there)
+    const hold = (plan.some((x) => x.code) || deletes.some((p) => scan.files.has(p))) && (await this.o.running())
+    // the receive journal is on disk before any file is written
+    this.state.receiving = plan.filter((x) => !(hold && x.code)).map((x) => ({ path: x.path, sha256: sha256(x.data) }))
+    this.save()
+    for (const x of plan) {
+      if (hold && x.code) {
+        this.o.store.hold(this.o.key, sha256(x.data), x.data)
+        this.state.held = [...this.state.held.filter((h) => h.path !== x.path), { path: x.path, sha256: sha256(x.data), exec: x.exec }]
+        continue
+      }
+      this.write(x.path, x.data, x.exec, !!x.copyOf, r)
+    }
+    for (const p of deletes) {
+      if (!scan.files.has(p)) { delete this.state.files[p]; continue }
+      if (hold) {
+        // done when nothing runs (releaseHeld): the manifest keeps the file meanwhile, so it is not sent as changed
+        if (!this.state.heldDeletes.includes(p)) this.state.heldDeletes.push(p)
+        continue
+      }
+      try {
+        if (edited(p)) {
+          // deleted on the team (or a restore removed it), changed here: the local version stays as a copy, so it is
+          // never sent back as the file
+          const copy = this.copyName(p, this.o.words.yourCopy, taken)
+          safeRename(this.o.root, p, copy)
+        } else {
+          await safeTrash(this.o.root, p, this.o.trash, this.o.store.fallbackTrash)
+          r.trashed++
+          r.received++
+        }
+        delete this.state.files[p]
+        delete this.state.sent[p]
+      } catch (e) {
+        if (!(e instanceof UnsafePath) && !(e as NodeJS.ErrnoException).code) throw e
+        r.problems.push(p)
+      }
+    }
+    // media and large files: listed, fetched only on request (getMedia)
+    const media: SyncState['media'] = []
+    for (const m of list.media) {
+      if (judgePath(m.path).kind !== 'ok') continue
+      const now = localSha(m.path)
+      if (now === m.sha256) { const st = scan.files.get(m.path); if (st && !this.state.files[m.path]) this.state.files[m.path] = markOf(st, m.sha256); continue }
+      // deleted here on purpose (sent as a delete) or changed here: not listed
+      if (this.state.files[m.path] && (now === null || edited(m.path))) continue
+      media.push({ path: m.path, size: m.size, sha256: m.sha256 })
+    }
+    this.state.media = media
+    this.state.leftOut = list.leftOut ?? this.state.leftOut
+    if (list.full) r.full = list.full
+    this.state.head = list.head
+    this.state.receiving = []
+    this.save()
+  }
+
+  /** Write one received file (H3); the manifest gets it. A failed check lists the path. */
+  private write(rel: string, data: Buffer | { file: string }, exec: boolean, fresh: boolean, r: SyncReport, known?: string): boolean {
+    const sha = known ?? sha256(data as Buffer)
+    try {
+      const st = safeWrite(this.o.root, rel, data, { exec, fresh })
+      this.state.files[rel] = { ...markOf(st, sha), x: exec }
+      r.received++
+      return true
+    } catch (e) {
+      if (!(e instanceof UnsafePath) && !(e as NodeJS.ErrnoException).code) throw e
+      r.problems.push(rel)
+      return false
+    }
+  }
+
+  /** Held code and deletes are done when nothing runs in or around the folder; the flag is set again then (C1). */
+  private async releaseHeld(r: SyncReport) {
+    if (!this.holding || (await this.o.running())) return
+    const held = this.state.held
+    const dels = this.state.heldDeletes
+    this.setFlag([...held.map((h) => h.path), ...dels])
+    this.state.receiving = held.map((h) => ({ path: h.path, sha256: h.sha256 }))
+    this.save()
+    const scan = scanFolder(this.o.root)
+    for (const h of held) {
+      const data = this.o.store.held(this.o.key, h.sha256)
+      if (!data) { r.problems.push(h.path); continue }
+      const st = scan.files.get(h.path)
+      const m = this.state.files[h.path]
+      let local: string | null = null
+      if (st) { try { local = m && sameStat(m as never, st) ? m.sha256 : hashOneLink(path.join(this.o.root, ...h.path.split('/')), st).sha256 } catch { local = 'unreadable' } }
+      if (local === h.sha256) continue
+      const editedHere = local !== null && (!m || local !== m.sha256)
+      const target = editedHere ? this.copyName(h.path, this.o.words.teamCopy, (p) => scan.files.has(p) || fs.existsSync(path.join(this.o.root, ...p.split('/')))) : h.path
+      this.write(target, data, h.exec, editedHere, r)
+    }
+    for (const p of dels) {
+      const st = scan.files.get(p)
+      const m = this.state.files[p]
+      if (!st) { delete this.state.files[p]; continue }
+      let local: string | null = null
+      try { local = m && sameStat(m as never, st) ? m.sha256 : hashOneLink(path.join(this.o.root, ...p.split('/')), st).sha256 } catch { local = 'unreadable' }
+      try {
+        if (!m || local !== m.sha256) {
+          // changed here meanwhile: the local version stays as a copy (as at a receive)
+          safeRename(this.o.root, p, this.copyName(p, this.o.words.yourCopy, (x) => scan.files.has(x) || fs.existsSync(path.join(this.o.root, ...x.split('/')))))
+        } else {
+          await safeTrash(this.o.root, p, this.o.trash, this.o.store.fallbackTrash)
+          r.trashed++
+          r.received++
+        }
+        delete this.state.files[p]
+        delete this.state.sent[p]
+      } catch (e) {
+        if (!(e instanceof UnsafePath) && !(e as NodeJS.ErrnoException).code) throw e
+        r.problems.push(p)
+      }
+    }
+    this.state.heldDeletes = []
+    this.state.held = []
+    this.state.receiving = []
+    this.o.store.dropHeld(this.o.key)
+    this.save()
+  }
+
+  /** Fetch the listed media (the pane's one press). Each is checked by its hash; code among them sets the flag. */
+  getMedia(until = Date.now() + 60_000): Promise<number> {
+    return this.locked(async () => {
+      let n = 0
+      const r = emptyReport()
+      fs.mkdirSync(this.o.tmpDir, { recursive: true, mode: 0o700 })
+      for (const m of [...this.state.media]) {
+        const file = path.join(this.o.tmpDir, `media-${crypto.randomBytes(6).toString('hex')}`)
+        try {
+          const status = await this.call(until, async () => ({ status: await this.o.http.download(`/api/files/download?path=${encodeURIComponent(`${this.state.folder}/${m.path}`)}`, file, m.size), body: null }))
+          if (status.status !== 200) continue
+          const h = hashOneLink(file)
+          if (h.sha256 !== m.sha256) continue
+          const isCode = mediaKind(m.path, h.head) === null
+          // code among them: the flag first, then it waits (stays listed) while a process runs in or around the folder or
+          // a run waits to be typed there
+          if (isCode) this.setFlag([m.path])
+          if (isCode && (await this.o.running())) continue
+          const scan = scanFolder(this.o.root)
+          const st = scan.files.get(m.path)
+          const mk = this.state.files[m.path]
+          const editedHere = !!st && (!mk || !sameStat(mk as never, st))
+          const target = editedHere ? this.copyName(m.path, this.o.words.teamCopy, (p) => scan.files.has(p)) : m.path
+          if (this.write(target, { file }, false, editedHere, r, h.sha256)) { n++; this.state.media = this.state.media.filter((x) => x.path !== m.path) }
+        } finally {
+          fs.rmSync(file, { force: true })
+        }
+      }
+      this.save()
+      return n
+    })
+  }
+}
