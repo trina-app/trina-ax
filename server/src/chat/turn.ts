@@ -125,7 +125,7 @@ import { levelOfPath, reachOf } from '../skills/move'
 import { groupOfFolder, parseSkill as parseSkillHeader, skillFileKind, skillFileProblem } from './skills'
 import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/shared/api'
 import { issueProxyToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
-import { budgetBlock } from '../admin/budgets'
+import { budgetBlock, runningBudgetBlock } from '../admin/budgets'
 import { ENGINE_LABELS } from '../admin/engines'
 import { canChooseEngine, limitFallbackOn } from '../admin/engine-choice'
 import { API_GROUNDING_RULES, apiToolsOf, runApiAgent } from '../engine/api-agent'
@@ -2592,7 +2592,7 @@ export class TurnExec {
   private checkBudget() {
     if (this.budgetHit || this.stopReason || this.status === 'finished') return
     let b: ReturnType<typeof budgetBlock> = null
-    try { b = budgetBlock(this.rt.db, this.spec.userId, this.spec.locale) } catch (e) { this.rt.log.warn('budget check failed', { err: e, turn: this.id }); return }
+    try { b = runningBudgetBlock(this.rt.db, this.spec.userId, this.id, this.spec.locale) } catch (e) { this.rt.log.warn('budget check failed', { err: e, turn: this.id }); return }
     if (!b) return
     this.budgetHit = { code: 'budget_exceeded', message: b.message, params: b.params }
     this.proxyError ??= this.budgetHit

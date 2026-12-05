@@ -1,5 +1,5 @@
-// The model proxy's internal Bun.serve on a fixed port (engine.proxyInnerPort; ProxyOpts.innerPort). demo-gate's Linux
-// firewall (demo-gate/linux/trina-demo.nft) allows the instance user only the instance port range on loopback; the
+// The model proxy's internal Bun.serve on a fixed port (engine.proxyInnerPort; ProxyOpts.innerPort). The demo gate's
+// Linux firewall allows the instance user only the instance port range on loopback; the
 // gate gives each instance three ports there (listen, proxy, inner), so the inner server must bind the one it is given.
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'

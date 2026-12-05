@@ -8,14 +8,15 @@ import { MemoryRouter } from 'react-router-dom'
 import type { DemoInfo, Locale, Me } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { DemoBar, useDemoInfo } from '../../src/components/demo/Demo'
-import { DemoLimitDialog, DemoLimitNotice, FreeRoamChips, FreeRoamStart, FreeRoamUnavailable } from '../../src/components/demo/FreeRoam'
+import { DemoLimitDialog, DemoLimitNotice, FreeRoamChips, FreeRoamStart, FreeRoamSwitchSheet, FreeRoamUnavailable } from '../../src/components/demo/FreeRoam'
 import { api, API, ApiError, errorText } from '../../src/lib/api'
 import { demoAnswerKey, demoAnswerText, demoMeter, demoQuestionsLeft, demoReason, demoRestUntil, failedAnswerOf, failedChatFor, formatRestTime, FREE_ROAM_HIDDEN_PAGES, freeRoamSuggestions, mayBeDemoServer, resumeFreeRoam } from '../../src/lib/freeRoam'
 import { FREE_ROAM_HIDDEN_WORK_KEYS } from '../../src/components/settings/Notifications'
 import { micState } from '../../src/lib/voice'
 import { settingsTabs } from '../../src/pages/settingsTabs'
-import { demoAnswerEnded, freeRoamNow, freshStart, useDemo } from '../../src/store/demo'
-import { takeFreshStart } from '../../src/lib/freeRoam'
+import { demoAnswerEnded, freeRoamNow, freshStart, personInTab, useDemo } from '../../src/store/demo'
+import { resetOverlaysForTest } from '../../src/lib/backCloses'
+import { FREE_ROAM_SWITCH_PATH, takeFreshStart, takeSwitchFailed } from '../../src/lib/freeRoam'
 import { cjkTight, formatRelative } from '../../src/lib/format'
 import { canChooseEngine, teamDefaultLocale, useSession } from '../../src/store/session'
 import { FakeEvent, installDom, mount, removeDom } from './dom-host'
@@ -73,8 +74,8 @@ beforeEach(() => {
   requests = []
   demoAnswer = INFO
   sendAnswer = { status: 200, body: { ok: true } }
-  useDemo.setState({ loaded: false, info: null, out: false, limitOpen: false, restUntil: null })
-  sessionStorage.removeItem('mycel.demo.limitSeen')
+  useDemo.setState({ loaded: false, info: null, out: false, limitOpen: false, restUntil: null, switchFailed: false })
+  localStorage.removeItem('mycel.demo.limitSeen')
 })
 
 describe('which server is asked', () => {
@@ -295,6 +296,102 @@ describe('the bar', () => {
   })
 })
 
+// docs/decisions/20261205-demo-named-file-and-switch.md: a copy with a second person (the CEO) gets "Switch person"
+describe('the person switch', () => {
+  const TWO: DemoInfo = { ...INFO, sameQuestion: 'Summarize the Salary bands file in the Leadership folder',
+    freeRoam: { suggestions: [{ label: 'Draft next week\'s posts', prompt: 'Draft the two empty slots' }, { label: 'Open the salary bands', prompt: 'Summarize the Salary bands file in the Leadership folder' }] },
+    personas: [INFO.personas[0]!, { key: 'ceo', name: 'Daniel Okoye', team: 'Marketing', intro: "I'm Daniel Okoye, CEO of Steepling.", questions: ['Summarize the Salary bands file in the Leadership folder', "What's in the 2027 plan?"] }] }
+  beforeEach(() => useSession.setState({ status: { kind: 'signed-in', me: me({ features: FEATURES_OFF }) } } as never))
+
+  test('one person: no switch; two: a text button on the bar that opens the sheet', async () => {
+    let m = await mount(<MemoryRouter><DemoBar /></MemoryRouter>)
+    try {
+      await m.until(() => m.find('free-roam-bar'), 'the bar')
+      expect(m.find('free-roam-switch')).toBeNull()
+    } finally { await m.unmount() }
+    useDemo.setState({ loaded: false, info: null })
+    demoAnswer = TWO
+    m = await mount(<MemoryRouter><DemoBar /></MemoryRouter>)
+    try {
+      await m.until(() => m.find('free-roam-switch'), 'the switch')
+      expect(m.get('free-roam-switch').textContent).toBe('Switch person')
+      await m.click('free-roam-switch')
+      await m.until(() => m.find('free-roam-switch-sheet'), 'the sheet')
+      const rows = [...m.get('free-roam-switch-sheet').querySelectorAll('[data-testid="free-roam-switch-person"]')]
+      expect(rows.map((r) => r.textContent)).toEqual(['MinaNew hire · Marketing', 'Daniel OkoyeCEO'])
+      expect(rows[0]!.getAttribute('aria-current')).toBe('true')
+      expect(rows[1]!.getAttribute('aria-current')).toBeNull()
+      // none of the guided demo's notes: dev mode, the network, "fictional people"
+      for (const k of ['dev.banner', 'demo.sheet.note', 'demo.sheet.network'] as const) expect(m.html()).not.toContain(en(k))
+    } finally { await m.unmount() }
+  })
+
+  test('a pick posts that person\'s key to the gate; the current person only closes the sheet', async () => {
+    // an overlay or a history step another test file left on its way would hold the form back (CI flake 12-05)
+    resetOverlaysForTest()
+    const sent: string[] = []
+    let closed = 0
+    const m = await mount(<MemoryRouter><FreeRoamSwitchSheet info={TWO} onClose={() => { closed++ }} submit={(who) => sent.push(who)} /></MemoryRouter>)
+    try {
+      const rows = () => [...m.get('free-roam-switch-sheet').querySelectorAll('[data-testid="free-roam-switch-person"]')]
+      await m.click(rows()[0]! as never)
+      expect([sent, closed]).toEqual([[], 1])
+      sessionStorage.setItem('mycel.tabStacks.v3', '{"chats":["/c/minas-chat"]}')
+      await m.click(rows()[1]! as never)
+      // the form goes once the sheet's own history entry is backed off (whenOverlaysSettled): on a busy runner that is a
+      // few ticks later (CI flake 12-05: read before it went)
+      for (let i = 0; i < 50 && !sent.length; i++) await m.settle(10)
+      expect(sent).toEqual(['ceo'])
+      // the tab's places were Mina's: the next page must not open her chat as Daniel
+      expect(sessionStorage.getItem('mycel.tabStacks.v3')).toBeNull()
+      // one at a time
+      await m.click(rows()[1]! as never)
+      expect(sent).toEqual(['ceo'])
+    } finally { await m.unmount() }
+    expect(FREE_ROAM_SWITCH_PATH).toBe('/__demo/switch')
+  })
+
+  test('a failed switch: the gate\'s /?switch=failed is said once on the bar and leaves the address', async () => {
+    const replaced: string[] = []
+    const history = { state: { k: 1 }, replaceState: (_s: unknown, _t: string, url: string) => { replaced.push(url) } }
+    expect(takeSwitchFailed({ href: 'https://demo.example/?switch=failed#x' }, history)).toBe(true)
+    expect(replaced).toEqual(['/#x'])
+    expect(takeSwitchFailed({ href: 'https://demo.example/?switch=ok' }, history)).toBe(false)
+    expect(takeSwitchFailed({ href: 'https://demo.example/' }, history)).toBe(false)
+    demoAnswer = TWO
+    useDemo.setState({ loaded: true, info: TWO, switchFailed: true })
+    const m = await mount(<MemoryRouter><DemoBar /></MemoryRouter>)
+    try {
+      await m.until(() => m.find('free-roam-switch-failed'), 'the notice')
+      expect(m.get('free-roam-switch-failed').textContent).toBe(en('demo.free.switchFailed'))
+      expect(m.get('free-roam-switch-failed').getAttribute('role')).toBe('alert')
+    } finally { await m.unmount() }
+  })
+
+  test('as the CEO, Home\'s chips are his questions, the same question first with the demo\'s label', () => {
+    const t = (k: Parameters<typeof translate>[1]) => translate('en', k)
+    expect(freeRoamSuggestions({ ...TWO, current: 'ceo' }, t)).toEqual([
+      { label: 'Open the salary bands', prompt: 'Summarize the Salary bands file in the Leadership folder' },
+      { label: "What's in the 2027 plan?", prompt: "What's in the 2027 plan?" },
+    ])
+    // Mina keeps the demo's chips
+    expect(freeRoamSuggestions(TWO, t).map((x) => x.label)).toEqual(['Draft next week\'s posts', 'Open the salary bands'])
+  })
+
+  test('the tab\'s own keys belong to the person: another person on the next load starts without them', () => {
+    sessionStorage.setItem('mycel.rail.last', '{"chats":"/c/minas-chat"}')
+    personInTab('newHire')
+    personInTab('newHire')
+    expect(sessionStorage.getItem('mycel.rail.last')).toBe('{"chats":"/c/minas-chat"}')
+    personInTab('ceo')
+    expect(sessionStorage.getItem('mycel.rail.last')).toBeNull()
+    expect(sessionStorage.getItem('mycel.demo.person')).toBe('ceo')
+    personInTab(null)
+    expect(sessionStorage.getItem('mycel.demo.person')).toBe('ceo')
+    sessionStorage.removeItem('mycel.demo.person')
+  })
+})
+
 describe('Home\'s suggestions', () => {
   beforeEach(() => useSession.setState({ status: { kind: 'signed-in', me: me({ features: FEATURES_OFF }) } } as never))
 
@@ -378,7 +475,7 @@ describe('a new visitor (?fresh=1)', () => {
     localStorage.setItem('mycel.locale', 'ko')
     sessionStorage.setItem('mycel.chips:mina:new', '[{"name":"brief.pdf"}]')
     sessionStorage.setItem('mycel.draftChat:mina:new', 'c1')
-    sessionStorage.setItem('mycel.demo.limitSeen', '1')
+    localStorage.setItem('mycel.demo.limitSeen', '1')
     const replaced: unknown[][] = []
     const history = { state: { usr: null, key: 'k1', idx: 0 }, replaceState: (...a: unknown[]) => { replaced.push(a) } }
     expect(freshStart({ loc: { href: 'https://demo.trina.app/?fresh=1&x=2#top' }, history })).toBe(true)
@@ -388,7 +485,7 @@ describe('a new visitor (?fresh=1)', () => {
     expect(localStorage.getItem('mycel.locale')).toBe('ko')
     expect(sessionStorage.getItem('mycel.chips:mina:new')).toBeNull()
     expect(sessionStorage.getItem('mycel.draftChat:mina:new')).toBeNull()
-    expect(sessionStorage.getItem('mycel.demo.limitSeen')).toBeNull()
+    expect(localStorage.getItem('mycel.demo.limitSeen')).toBeNull()
     // the router's state kept, the other parameters and the hash too
     expect(replaced).toEqual([[{ usr: null, key: 'k1', idx: 0 }, '', '/?x=2#top']])
     localStorage.removeItem('mycel.locale')
@@ -452,6 +549,12 @@ describe('the limit', () => {
     await useDemo.getState().load()
     expect(useDemo.getState().out).toBe(true)
     expect(useDemo.getState().limitOpen).toBe(false)
+    // another tab of the same copy (its own sessionStorage): not again either (HN QA 12-05: it opened on every page)
+    sessionStorage.clear()
+    useDemo.setState({ loaded: false, info: null, out: false, limitOpen: false })
+    await useDemo.getState().load()
+    expect(useDemo.getState().out).toBe(true)
+    expect(useDemo.getState().limitOpen).toBe(false)
   })
 
   test('a send refused at the limit (403 demo_limit) marks it, wherever it came from', async () => {
@@ -478,7 +581,7 @@ describe('the limit', () => {
     useLocaleStore.setState({ locale: 'ko' })
     try {
       // this tab showed the sheet on an earlier instance of the same demo address
-      sessionStorage.setItem('mycel.demo.limitSeen', '1')
+      localStorage.setItem('mycel.demo.limitSeen', '1')
       demoAnswer = { ...INFO, used: 299_000 }
       await useDemo.getState().load()
       expect(useDemo.getState().out).toBe(false)
@@ -507,7 +610,7 @@ describe('the limit', () => {
   })
 
   test('an answer refused at the limit opens the sheet too, once', async () => {
-    sessionStorage.setItem('mycel.demo.limitSeen', '1')
+    localStorage.setItem('mycel.demo.limitSeen', '1')
     await useDemo.getState().load()
     demoAnswerEnded({ params: { reason: 'demo_limit' } })
     expect(useDemo.getState().out).toBe(true)

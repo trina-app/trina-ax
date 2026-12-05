@@ -27,7 +27,7 @@ In:
 
 Out:
 - The gate's daily cap (`dailyTokens` / `dailyWeightedTokens`), its stats, its `upstream usage` log lines and the
-  rate-limit utilization stay on true weights (cache writes counted fully). The owner's subscription protection does
+  rate-limit pause stay on true weights (cache writes counted fully). The gate's protection of its AI account does
   not change.
 - The demo limit (300k) and the landing's "about 8".
 

@@ -29,6 +29,9 @@ export const ko: FreeRoamStrings = {
         ].join('\n'),
       },
     ],
+    /** the salary bands workbook (assets/salary-bands.<locale>.xlsx, made by ../salary-bands.ts): Daniel names it in
+     * #Everyone, and Home's last chip asks for it (docs/decisions/20261205-demo-named-file-and-switch.md) */
+    salaryBands: '연봉 테이블.xlsx',
   },
 
   files: [
@@ -52,7 +55,7 @@ export const ko: FreeRoamStrings = {
 
   personas: {
     mina: '오늘 스티플링 마케팅팀에 입사한 이미나예요.',
-    sara: '스티플링 마케팅 팀장 사라 젠슨이에요.',
+    daniel: '스티플링 대표 대니얼 오코예예요.',
   },
 
   memory: '미나는 유자 진저 런칭 주간에 마케팅팀에 입사했고, 레오한테서 배너와 SNS 업무를 넘겨받는다.',
@@ -71,6 +74,7 @@ export const ko: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: '내일 아침 7시에 업데이트로 몰이 10분 정도 멈춰요.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: '10월 온라인 매출 역대 최고였어요. 다들 고마워요 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: '하버 빈즈가 다음 주문을 두 배로 늘렸어요 ☕' },
+    { from: 'daniel', minutesAgo: 40, text: '내년 연봉 테이블 정리 끝났어요. 대표 폴더에 "연봉 테이블.xlsx"로 올려 뒀는데, 당분간은 경영진만 볼 수 있어요. 각자 내용은 면담 때 따로 알려 드릴게요 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: '이번 주 공유: 유자 진저 런칭 브리프 그룹 폴더에 올려 뒀어요. 레오님, 배너 1차안은 수요일까지 부탁해요.' },
@@ -142,10 +146,23 @@ export const ko: FreeRoamStrings = {
     'review-digest': '고객 후기 요약',
   },
 
+  ceo: {
+    question: '2027 계획 초안에 뭐가 들어 있어?',
+    chats: [
+      { title: '런칭 주간 감사 인사', ask: '런칭 주간 고생한 팀에 짧은 감사 인사 써 줘', minutesAgo: 2 * 1440 + 300,
+        answer: '전체 대화방에 올릴 만한 짧은 글이에요.\n\n> 이번 런칭 주간 다들 정말 고생 많았어요. 마케팅, 운영, 영업, 온라인 몰이 같이 해낸 덕분이에요. 금요일 커피는 제가 살게요 ☕\n\n더 따뜻하게 바꾸거나 줄여 드릴까요?' },
+      { title: '주문 많은 카페', ask: '우리 제품 제일 많이 주문하는 카페가 어디야?', minutesAgo: 4 * 1440 + 200,
+        answer: '영업 폴더의 **카페 거래처** 기준이에요.\n\n| 카페 | 주문량 |\n|---|---|\n| 하버 빈즈 | 월 40박스 |\n| 리딩룸 | 월 25박스 |\n| 코너 케틀 | 월 15박스 |\n\n하버 빈즈가 가장 많아요.' },
+    ],
+  },
+
   suggestions: [
     { label: '다음 주 SNS 글 초안', prompt: '다음 주 SNS 캘린더 빈 칸 두 개에 들어갈 글 초안 써 줘' },
     { label: '고객 후기 요약하기', prompt: '10–11월 고객 후기 정리해 줘' },
     { label: '크리스 답장 왔어?', prompt: '크리스님이 내 메일에 답장했어? Gmail 확인해 줘' },
-    { label: '경영진 폴더 보여줘', prompt: '경영진 폴더 보여줘' },
+    // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
+    // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
+    // sameQuestion
+    { label: '연봉 테이블 요약해 줘', prompt: '대표 폴더에 있는 연봉 테이블 파일 요약해 줘' },
   ],
 }

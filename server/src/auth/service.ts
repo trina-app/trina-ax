@@ -99,8 +99,8 @@ export function readToken(req: Request, freeRoam = false): { token: string; via:
   return null
 }
 
-/** A free-roam demo's session cookie, on the instance's plain http too: the visitor is on https behind demo-gate
- * (demo-gate/src/public.ts secureCookie: host-only, Secure), so the browser keeps the https name, never the plain-http
+/** A free-roam demo's session cookie, on the instance's plain http too: the visitor is on https behind the demo gate
+ * (its cookies are host-only and Secure), so the browser keeps the https name, never the plain-http
  * "mycel-dev-sid" (the product's code name and "dev", QA TC-5578) nor a bare "sid" another *.trina.app site could plant
  * (review finding 2 on #105). The browser takes a __Host- cookie only with Secure, Path=/ and no Domain: the instance
  * says Secure itself, so the cookie is valid whether or not the gate adds it, and reads the same name back on its

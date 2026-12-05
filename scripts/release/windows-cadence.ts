@@ -47,10 +47,11 @@ export const WIN_ASSET = /^.+-Setup-.+-win-x64\.exe$/
 /** at least this many days between two Windows releases (unless a bridge version changed) */
 export const WINDOWS_EVERY_DAYS = 7
 /** what one Windows build may sign: the app exe, mycel-term.exe (the terminal helper), mycel-whisper.exe (voice input's
- * worker, docs/decisions/20261203-on-device-dictation-windows.md), the uninstaller, the installer, and one retry.
- * electron-builder signs every .exe beside the app's program. With the tier-1 plan's 20 a month that leaves room for
- * two signed Windows releases in any 30 days plus the next one (3 x 6 = 18); a third within 30 days is skipped. */
-export const SIGNINGS_PER_RELEASE = 6
+ * worker, docs/decisions/20261203-on-device-dictation-windows.md), resources\elevate.exe (electron-builder's helper,
+ * signed too: seen on the signed 0.37.1, 2026-12-04), the uninstaller, the installer, and one retry. electron-builder
+ * signs every .exe it ships. With the tier-1 plan's 20 a month that leaves room for one signed Windows release in any
+ * 30 days plus the next one (2 x 7 = 14); a third within 30 days (21) is skipped. */
+export const SIGNINGS_PER_RELEASE = 7
 /** SSL.com eSigner OV tier 1: 20 signings a month (docs/RELEASE-CI.md 11장 "비용") */
 export const DEFAULT_MONTHLY_LIMIT = 20
 /** the GitHub Release body's line on a release without a new Windows installer (github-release in release.yml) */

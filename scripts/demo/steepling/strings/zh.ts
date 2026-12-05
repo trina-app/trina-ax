@@ -29,6 +29,9 @@ export const zh: FreeRoamStrings = {
         ].join('\n'),
       },
     ],
+    /** the salary bands workbook (assets/salary-bands.<locale>.xlsx, made by ../salary-bands.ts): Daniel names it in
+     * #Everyone, and Home's last chip asks for it (docs/decisions/20261205-demo-named-file-and-switch.md) */
+    salaryBands: '薪酬表.xlsx',
   },
 
   files: [
@@ -52,7 +55,7 @@ export const zh: FreeRoamStrings = {
 
   personas: {
     mina: '我是 Mina Lee，今天刚加入 Steepling 市场部。',
-    sara: '我是 Sara Jensen，Steepling 的市场负责人。',
+    daniel: '我是 Daniel Okoye，Steepling 的 CEO。',
   },
 
   memory: 'Mina 在柚子姜上市这周加入市场部，从 Leo 手里接过横幅和社媒的工作。',
@@ -71,6 +74,7 @@ export const zh: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: '明早 7 点商城更新，会停 10 分钟左右。' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: '十月线上销售额创了历史新高。谢谢大家 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'Harbour Beans 把下一单加了一倍 ☕' },
+    { from: 'daniel', minutesAgo: 40, text: '明年的薪酬表做好了，在管理层文件夹里，叫「薪酬表.xlsx」。目前只有管理层能看，每个人的部分会在面谈时单独说 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: '这周同步：柚子姜上市简报放到团队文件夹了。Leo，横幅第一稿麻烦周三前给我。' },
@@ -142,10 +146,23 @@ export const zh: FreeRoamStrings = {
     'review-digest': '客户评价汇总',
   },
 
+  ceo: {
+    question: '2027 计划里写了什么？',
+    chats: [
+      { title: '上市周的感谢', ask: '帮我给辛苦了一整个上市周的团队写一段简短的感谢', minutesAgo: 2 * 1440 + 300,
+        answer: '这是一段可以发在全员频道的简短感谢：\n\n> 这个上市周大家辛苦了。市场、运营、销售和网店一起把它做成了。周五的咖啡我请 ☕\n\n要不要再温暖一点，或者更短一些？' },
+      { title: '下单最多的咖啡馆', ask: '哪家咖啡馆在我们这里下单最多？', minutesAgo: 4 * 1440 + 200,
+        answer: '根据销售文件夹里的 **咖啡馆客户**：\n\n| 咖啡馆 | 订单 |\n|---|---|\n| Harbour Beans | 每月 40 箱 |\n| The Reading Room | 每月 25 箱 |\n| Corner Kettle | 每月 15 箱 |\n\nHarbour Beans 最多。' },
+    ],
+  },
+
   suggestions: [
     { label: '写下周的社媒文案', prompt: '帮我给下周社媒日历里的两个空档写初稿' },
     { label: '汇总客户评价', prompt: '整理一下最近两个月的客户评价' },
     { label: 'Chris 回复了吗？', prompt: 'Chris 回我的邮件了吗？帮我看看 Gmail' },
-    { label: '给我看管理层的文件夹', prompt: '给我看看管理层的文件夹' },
+    // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
+    // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
+    // sameQuestion
+    { label: '总结薪酬表', prompt: '帮我总结一下管理层文件夹里的薪酬表文件' },
   ],
 }

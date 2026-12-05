@@ -1,5 +1,5 @@
 // The free-roam demo's snapshot (docs/AGENTS/plan/20261119-1538-demo-free-roam-c.md): a whole base folder of a seeded
-// development server, the END of the scripted story, that the demo gate clones once per visitor (demo-gate/src/pool.ts).
+// development server, the END of the scripted story, that the demo gate clones once per visitor.
 //
 //   bun scripts/demo/free-roam/build-snapshot.ts --content steepling|<content dir> --locale en|ko|ja|zh|es|id --out <snapshots dir>
 //       [--name <name>] [--no-verify]
@@ -95,7 +95,7 @@ export function writeDemoDriveClient(base: string): void {
 }
 
 /** where the snapshot keeps the fakes, inside base/: the demo file names it relative to the instance's folder (the gate
- * starts each instance in its clone: demo-gate/src/pool.ts) */
+ * starts each instance in its clone) */
 export const SNAPSHOT_FAKES = 'fakes'
 
 /** Tables of sign-ins and tokens: none may be in a snapshot (every clone would share them). */
@@ -147,16 +147,26 @@ export function hygieneProblems(base: string): string[] {
     const empty = db.query("SELECT slug FROM integrations WHERE status = 'connected' AND google_app IS NULL AND (tools_json IS NULL OR tools_json = '[]')").all() as { slug: string }[]
     for (const r of empty) problems.push(`the ${r.slug} connection has no saved tools`)
   } finally { db.close() }
-  const demo = JSON.parse(fs.readFileSync(L.demo, 'utf8')) as { builder?: boolean; kind?: string; personas?: unknown[] }
+  const demo = JSON.parse(fs.readFileSync(L.demo, 'utf8')) as { builder?: boolean; kind?: string; personas?: { key?: string; username?: string }[] }
   if (demo.builder) problems.push('demo.json still turns the builder on')
-  if (demo.kind !== 'freeRoam' || demo.personas?.length !== 1) problems.push('demo.json is not a free-roam demo with one person')
+  // the new hire, and at most one more the gate may switch to (docs/decisions/20261205-demo-named-file-and-switch.md)
+  if (demo.kind !== 'freeRoam' || !demo.personas?.some((p) => p.key === 'newHire') || demo.personas.length > 2) problems.push('demo.json is not a free-roam demo with the new hire and at most one more person')
+  // every person the gate may sign a visitor in as is an active member, never the owner or an admin (the instance's switch
+  // refuses them too; this keeps them out of the file)
+  const users = new Database(dbFile, { readonly: true })
+  try {
+    for (const p of (demo.personas ?? []) as { key?: string; username?: string }[]) {
+      const u = users.query('SELECT role, status, deleted_at, guest FROM users WHERE lower(username) = lower(?)').get(String(p.username ?? '')) as { role: string; status: string; deleted_at: string | null; guest: number } | null
+      if (!u || u.role !== 'member' || u.status !== 'active' || u.deleted_at || u.guest) problems.push(`demo.json's ${p.key} (${p.username}) is not an active member (${u ? u.role : 'no account'})`)
+    }
+  } finally { users.close() }
   const cfg = JSON.parse(fs.readFileSync(L.config, 'utf8')) as { fileList?: { enabled?: boolean }; engine?: { authMode?: string } }
   if (cfg.fileList?.enabled !== false) problems.push('server.json does not turn the file list off (it runs the AI outside turns)')
   if (cfg.engine?.authMode !== 'managed') problems.push('server.json: engine.authMode is not "managed"')
   return problems
 }
 
-/** What the gate does to a clone before it starts it (demo-gate/src/pool.ts): the server.json with its own listener and
+/** What the demo gate does to a clone before it starts it: the server.json with its own listener and
  * model proxy ports and the gate as the model upstream (a port nothing listens on here: no AI runs), and the hash of a
  * sign-in key in its demo file. Returns that throwaway key, for this clone's persona switch. */
 export async function gateLikeConfig(clone: string): Promise<string> {
@@ -326,6 +336,32 @@ export async function verifySnapshot(base: string, content: DemoContent, log: (s
     const thin = Object.entries(o.floors ?? {}).filter(([k, v]) => have[k as keyof SnapshotFloors] < (v ?? 0))
     if (thin.length) throw new Error(`the snapshot is thinner than its floors: ${thin.map(([k, v]) => `${k} ${have[k as keyof SnapshotFloors]} < ${v}`).join(', ')}`)
     checked.push(`projects' files; floors: ${Object.entries(have).map(([k, v]) => `${k} ${v}`).join(', ')}`)
+    // the other person of the demo file (the CEO), as the gate switches to them: the hire's session ends, theirs opens
+    // what the content says, their Home has their own past chats (not a first visit) and nothing unread
+    const filePersonas = (JSON.parse(fs.readFileSync(baseLayout(clone).demo, 'utf8')) as { personas: { key: string; username: string }[] }).personas
+    for (const p of filePersonas.filter((x) => x.key !== 'newHire')) {
+      const sw = await fetch(`${inst.url}/api/demo/persona`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: inst.url, [CSRF_HEADER]: '1', [DEMO_GATE_KEY_HEADER]: gateKey }, body: JSON.stringify({ key: p.key }) })
+      if (!sw.ok) throw new Error(`the switch to ${p.key} answered ${sw.status}: ${await sw.text()}`)
+      const old = await fetch(`${inst.url}/api/me`, { headers: { cookie } })
+      if (old.status !== 401) throw new Error(`${hire.username}'s session still answers (${old.status}) after the switch to ${p.username}`)
+      const theirs = sw.headers.getSetCookie().map((x) => x.split(';')[0]).join('; ')
+      const as = new ApiClient({ baseUrl: inst.url, fetch: ((u: string | URL | Request, init?: RequestInit) => fetch(u, { ...init, headers: { ...(init?.headers as Record<string, string>), cookie: theirs, origin: inst.url, [CSRF_HEADER]: '1' } })) as typeof fetch })
+      const who = await as.call(API.me)
+      if (who.user.username.toLowerCase() !== p.username.toLowerCase() || who.user.role !== 'member') throw new Error(`the switch to ${p.key} signed in ${who.user.username} (${who.user.role})`)
+      for (const k of c.checks.filter((x) => x.username.toLowerCase() === p.username.toLowerCase())) {
+        for (const f of k.opens) await as.call(API.download, { query: { path: f, disposition: 'attachment' } }).catch(() => { throw new Error(`${p.username} cannot open ${f}`) })
+        for (const f of k.closed) if (await as.call(API.download, { query: { path: f, disposition: 'attachment' } }).then(() => true, () => false)) throw new Error(`${p.username} opens ${f}`)
+      }
+      const theirChats = (await as.call(API.listChats, { query: { limit: 200 } })).items.map((x) => x.title)
+      const planned = c.chats.filter((x) => x.username.toLowerCase() === p.username.toLowerCase() && !x.project && !x.sideRoom)
+      if (!planned.length || planned.some((x) => !theirChats.includes(x.title))) throw new Error(`${p.username}'s Home: ${theirChats.length} chats, the content plans ${planned.length} of their own`)
+      const box = await as.call(API.listNotifications, { query: { limit: 100 } })
+      if (box.unreadCount !== 0) throw new Error(`${p.username} has ${box.unreadCount} unread notices`)
+      const unreadRooms = (await as.call(API.listRooms)).items.filter((r) => r.unreadCount > 0 || r.threadsUnread > 0)
+      if (unreadRooms.length) throw new Error(`${p.username} has unread rooms: ${unreadRooms.map((r) => r.name ?? r.kind).join(', ')}`)
+      checked.push(`the switch to ${p.username}: ${hire.username}'s session ends; ${p.username} opens what the content says; ${planned.length} past chats; nothing unread`)
+      await as.call(API.logout).catch(() => {})
+    }
     // the builder is gone
     const b = await fetch(`${inst.url}/api/demo/builder/welcome`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: inst.url, [CSRF_HEADER]: '1' }, body: '{}' })
     if (b.status !== 404 && b.status !== 403) throw new Error(`the builder's route answered ${b.status} in the snapshot`)
@@ -382,10 +418,10 @@ export async function buildSnapshot(o: BuildOptions): Promise<{ dir: string; man
       log(`seeded: ${seeded.people.length} people, ${seeded.files.length} files`)
       const story = await seedStoryState({ baseUrl: inst.url, content, ownerPassword, now, log })
       log(`story: ${Object.keys(story.rooms).length} rooms, ${Object.keys(story.chats).length} chats, ${story.connections.length} connections`)
-      // the team's default model is pinned: with the subscription stand-in a turn nobody chose a model for would start
-      // on Opus (server/src/engine/claude.ts SUBSCRIPTION_DEFAULT_MODEL); demo-gate's allow-list sends Sonnet anyway
+      // the team's default model is pinned: with the stand-in's connection kind a turn nobody chose a model for would
+      // start on Opus (server/src/engine/claude.ts, that kind's default); the demo gate's model pin sends Sonnet anyway
       const owner = await ownerClient(inst.url, content.company.owner.username, ownerPassword)
-      await owner.call(API.updateEngines, { body: { defaultEngine: 'claude-code', defaultModel: SNAPSHOT_MODEL } })
+      await owner.call(API.updateEngines, { body: { defaultEngine: 'claude-code', defaultModel: SNAPSHOT_MODEL, defaultEffort: 'quick' } }) // 빠르게: lighter answers, more visitors per day
       log(`team default model: ${SNAPSHOT_MODEL}`)
       writeFakesAt(content.dir, content.fakes, path.join(base, SNAPSHOT_FAKES), now)
     } catch (e) {

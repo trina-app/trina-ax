@@ -29,16 +29,16 @@ export const uploadTotalMaxOf = (d: DemoFile): number => d.uploadTotalMax ?? DEM
 export const DEMO_AI_LABEL = 'Demo AI'
 
 /**
- * The stand-in token of the "Demo AI" connection: shaped like a Claude subscription token (credentials/validate.ts
- * CLAUDE_TOKEN_RE), so the proxy sends it as a Bearer with the OAuth beta, and worth nothing: demo-gate, the instance's
- * model upstream, checks the instance by the secret in its own address and puts the real credential in its place.
+ * The stand-in token of the "Demo AI" connection: in the token shape of its connection kind (credentials/validate.ts
+ * CLAUDE_TOKEN_RE) and worth nothing. The demo gate, the instance's model upstream, holds the AI credential: it checks
+ * the instance by the secret in its own address and puts the credential in the stand-in's place.
  */
 export function dummyClaudeToken(): string {
   return 'sk-ant-oat01-demo' + crypto.randomBytes(32).toString('base64url')
 }
 
-/** The folders a free-roam instance's converters may not read: demo-gate's fixed folder and the ones the gate names
- * (MYCEL_DEMO_GATE_DIRS, colon-separated: its state and secret folders; demo-gate/src/pool.ts gateDirs). */
+/** The folders a free-roam instance's converters may not read: the demo gate's fixed folder and the ones the gate names
+ * (MYCEL_DEMO_GATE_DIRS, colon-separated: its state and secret folders). */
 export function freeRoamDenyRead(gateDirs: string | undefined): string[] {
   return [DEMO_GATE_DIR, ...(gateDirs ?? '').split(':').map((s) => s.trim()).filter((s) => path.isAbsolute(s) && s !== '/')]
 }
@@ -47,15 +47,15 @@ export function freeRoamDenyRead(gateDirs: string | undefined): string[] {
  * At start (routes/demo.ts register), only on a free-roam demo:
  * - the demo limit for the budget checks (admin/budgets.ts setDemoLimit);
  * - the team's AI is the one "Demo AI" connection: made when missing (a stand-in token), its marks cleared (a
- *   refusal never belongs to it: proxy/model-proxy.ts), every other connection switched off, team subscriptions on
- *   (the stand-in is one) and members' own connections off.
+ *   refusal never belongs to it: proxy/model-proxy.ts), every other connection switched off, team sharing of the
+ *   stand-in's connection kind on and members' own connections off.
  * Never throws: a demo that cannot set its AI up shows "no AI connection", like any server without one.
  */
 export function startFreeRoam(ctx: AppContext): void {
   const demo = freeRoamOf(ctx)
   if (!demo) return
   setDemoLimit(ctx.db, demoLimitOf(demo))
-  // converters never read demo-gate's folders (its credential), also if the hosting user setup were wrong
+  // converters never read the demo gate's folders (its credential), also if the hosting user setup were wrong
   setDemoDenyRead(freeRoamDenyRead(process.env.MYCEL_DEMO_GATE_DIRS))
   try {
     if (getSetting(ctx.db, SHARED_SUBSCRIPTIONS_KEY) !== true) setSetting(ctx.db, SHARED_SUBSCRIPTIONS_KEY, true)
@@ -96,10 +96,10 @@ export function addUploadedBytes(ctx: AppContext, n: number): void {
 }
 
 // ---------------- what a visitor reads when an answer fails ----------------
-// demo-gate answers the instance's model calls (docs/decisions/20261119-demo-free-roam-a.md): its daily cap, its pause
-// and its AI account resting at a limit (with the time it comes back, error.resume_at) are a 403 budget_exceeded
-// (proxy/model-proxy.ts turns it into a budget stop: demoRestError), every other failure a 503 "busy". Whatever the engine then says, the visitor reads one neutral line: nothing about an AI account, a plan or a
-// limit of the subscription behind the gate.
+// the demo gate answers the instance's model calls (docs/decisions/20261119-demo-free-roam-a.md): its daily cap, its
+// pause and its AI account resting at a limit (with the time it comes back, error.resume_at) are a 403 budget_exceeded
+// (proxy/model-proxy.ts turns it into a budget stop: demoRestError), every other failure a 503 "busy". Whatever the
+// engine then says, the visitor reads one neutral line: nothing about an AI account, a plan or a provider limit.
 const REST_TEXT: Record<Locale, string> = {
   ko: '라이브 데모가 쉬는 중이에요. 나중에 다시 해 보세요.',
   en: 'The live demo is resting, try again later.',
