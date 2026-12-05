@@ -119,7 +119,7 @@ class Logins {
   }
   private api(l: Login): CredentialLogin {
     const row = l.credentialId ? getRow(this.cc.db, l.credentialId) : null
-    return { loginId: l.loginId, kind: l.kind, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, credential: row ? toCredential(this.cc, row, l.locale) : null, reason: l.reason }
+    return { loginId: l.loginId, kind: l.kind, state: l.state, url: l.url, code: l.code, expiresAt: l.expiresAt, credential: row ? toCredential(this.cc, row, l.locale) : null, reason: l.reason, ...(l.personal ? { personal: true as const } : {}) }
   }
   private send(l: Login) { this.cc.publish(l.userId, { type: 'credential.login', data: this.api(l) }) }
   /** a team sign-in stores a connection only if its starter is still an active owner or admin (demoted or disabled while

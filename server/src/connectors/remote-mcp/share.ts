@@ -17,6 +17,7 @@ import { createSkillShare } from '../../skills/share'
 import { writableGroupSkillRoots } from '../../chat/skills'
 import { OAuthError } from './policy'
 import type { RemoteOAuth } from './oauth'
+import { isManager } from '../../policy/access'
 
 /** What Claude Code or Codex sends: a share without its source (claude_code, or codex with app "codex"), at most
  * connectorSkills skills. */
@@ -75,7 +76,9 @@ function problems(e: z.ZodError): string {
 
 /** share_skills: the scope check ran in RemoteTools.call. */
 export function shareSkills(ctx: AppContext, oauth: RemoteOAuth, user: Principal, args: unknown, runtime: () => ChatRuntime | null = () => { try { return getChatRuntime(ctx) } catch { return null } }): ShareOutcome {
-  if (user.role !== 'owner' && user.role !== 'admin') {
+  if (user.role === 'owner' || user.role === 'admin') {
+    if (!isManager(user)) return refuse('Sharing skills with the team needs this connection to be approved from a sign-in that passed two-step verification. Disconnect it in the AI app and connect again after confirming in the team app\'s admin pages. Nothing was sent.', { refused: 'step_up' })
+  } else {
     // the member's own app language, and English for the agent when that is another language
     const locale = localeOf(ctx, user.id)
     const where = locale === 'en' ? SUGGEST_PATH.en : `${SUGGEST_PATH[locale]} (${SUGGEST_PATH.en})`

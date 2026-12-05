@@ -60,7 +60,6 @@ import { PhoneListGroup, PhoneListRow } from '../../components/phone/PhoneList'
 import { useAdminBar, useUpTo } from './phoneBar'
 import { AdminBarActions, BarAdd, BarMore } from './barActions'
 import { confirmOriginKept } from './originKept'
-import { MfaMissing } from './MfaMissing'
 import { loadAdminInvites, readAdmin, useAdminGroups, useAdminRead, useAdminUsersNoAi } from '../../store/adminPeople'
 import { GuestsSection } from './Guests'
 import { GuestChoiceButtons, GuestChoiceForm, GuestChoicePanel, InviteKindTabs, useGuestChoice, type InviteKind } from '../../components/GuestInviteChoice'
@@ -447,7 +446,6 @@ export default function Members() {
         </AdminBarActions>
       )}
       {/* owners and admins without two-step sign-in yet: a reminder to send them */}
-      {roleFilter !== 'guest' && <MfaMissing ids={users.data?.mfaMissing} people={users.data?.items ?? []} />}
       {/* the Role filter's Guests: only the guests' list below */}
       <section className="mb-8" aria-label={t('members.title')} hidden={roleFilter === 'guest'}>
         <Loadable state={users}>

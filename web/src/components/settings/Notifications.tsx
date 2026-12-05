@@ -19,7 +19,8 @@ import { deletionDueText, deletionNoticeText } from './AccountDeletion'
 import { PrefRow, PrefSection } from './PrefRows'
 import { RoomNotifySettings } from './RoomNotifySettings'
 import { PhoneGatewayRow } from './PhoneGatewayRow'
-import { isAdmin, useMe } from '../../store/session'
+import { useMe } from '../../store/session'
+import { canManage } from '../../lib/stepUp'
 import { useFreeRoam } from '../../store/demo'
 import { roomNoticeLink } from './RoomNoticeRow'
 import { handoverNoticeNode } from '../handover/HandoverNotice'
@@ -382,7 +383,8 @@ const PREFERENCES_KEY = 'settings:notificationPreferences'
 export function Notifications() {
   const t = useT(), locale = useLocale()
   const sound = useRoomSoundOn()
-  const admin = isAdmin(useMe())
+  // the team's phone notification address is an admin setting: only a sign-in that may manage now (lib/stepUp.ts)
+  const admin = canManage(useMe())
   // a free-roam demo (store/demo.ts): no phone notifications and no push to this device (server/src/demo/guard.ts
   // refuses web push and phone devices); the inbox and the rooms' and work's choices stay
   const freeRoam = useFreeRoam()

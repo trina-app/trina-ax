@@ -8,11 +8,12 @@
 // failed one.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { SEAL_ALG, SealedSecret, TurnConnectBody, TurnRequest, uuidv7, type Locale, type SealingKey } from '@mycel/shared/api'
+import { SEAL_ALG, SealedSecret, TurnConnectBody, TurnRequest, uuidv7, type Locale, type Me, type SealingKey } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
 import ConnectCard from '../../src/components/chat/ConnectCard'
 import { cardTrust, connectCase, notOfficialOf, connectWithKey, connectWithoutKey, finishConnect, hostOffName, skipConnect, type ConnectServiceRequest } from '../../src/lib/connectCard'
 import { useChats } from '../../src/store/chats'
+import { useSession } from '../../src/store/session'
 import { googleTeamOn } from '../../src/components/integrations/GoogleTeam'
 import { setNavigator } from '../../src/lib/nav'
 import { CHAT } from './fixtures'
@@ -861,14 +862,21 @@ describe('the card, clicked', () => {
 // "I've connected it" finishes it after connecting on a computer.
 describe('Connect for the team on a Google card (#253)', () => {
   const localeBefore = useLocaleStore.getState().locale
+  const sessionBefore = useSession.getState().status
+  // the team way is for an owner or admin whose sign-in may manage now (lib/stepUp.ts canManage): stepped up here
+  const owner = { user: { id: 'olga', username: 'olga', name: 'Olga', email: null, role: 'owner', locale: 'en', localeChoice: 'en', mustChangePassword: false, prefs: {} },
+    groups: [], team: { name: 'Acme', defaultLocale: 'en' }, server: { version: '0', dev: true },
+    session: { id: 's1', client: 'web', expiresAt: '2099-01-01T00:00:00.000Z', stepUp: { verified: true, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 } } } as unknown as Me
   beforeAll(() => {
     installDom()
     useLocaleStore.setState({ locale: 'en' })
+    useSession.setState({ status: { kind: 'signed-in', me: owner } })
   })
   afterAll(() => {
     setNavigator(null)
     removeDom()
     useLocaleStore.setState({ locale: localeBefore })
+    useSession.setState({ status: sessionBefore })
   })
   const CONNECT = `POST /api/turns/${TURN}/connect`
   const admin = (o: { shares?: unknown[]; gmailTeam?: unknown } = {}) => {
