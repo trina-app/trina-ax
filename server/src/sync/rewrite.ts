@@ -39,6 +39,7 @@ import { PRODUCT } from '@mycel/shared'
 import type { AppContext } from '../context'
 import { audit } from '../admin/audit'
 import { inProjectQueue } from '../devenv/track'
+import { allTables, tablesOf } from './tables'
 import { EMPTY_TREE, syncGit } from './git'
 import { TRAILER } from './history'
 import { recoverJournals } from './journal'
@@ -80,6 +81,17 @@ function lockPlace(ctx: AppContext, rootId: string): { id: string; folderPath: s
   return r ? { id: r.id, folderPath: r.folder_path } : null
 }
 
+/** Run `fn` under the repo's lock: a project's queue, or a chat's own folder's chain (SyncService.locked, 705). Null:
+ * no such root (or a chat folder that is not there now: in the trash, gone). */
+async function underLock<T>(ctx: AppContext, rootId: string, fn: () => Promise<T>): Promise<T | null> {
+  const place = lockPlace(ctx, rootId)
+  if (place) return inProjectQueue(ctx, place, fn)
+  if (tablesOf(ctx.db, rootId).kind !== 'chat') return null
+  const sync = syncOf(ctx)
+  const root = sync.rootById(rootId)
+  return root ? sync.locked(root, fn) : null
+}
+
 /** The purged paths kept for computers on an older point, each with when it left (a computer whose point is older is
  * told to delete it): the new ones first, then the older ones, at most the cap. */
 function mergePaths(old: string | null, next: readonly string[], at: string): string {
@@ -93,15 +105,16 @@ export function applyMarker(ctx: AppContext, liveDir: string, o: { recovered?: b
   const m = readMarker(liveDir)
   if (!m) return false
   const db = ctx.db
-  if (db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(m.rootId)) {
+  const t = tablesOf(db, m.rootId)
+  if (db.query(`SELECT 1 FROM ${t.roots} WHERE id = ?`).get(m.rootId)) {
     db.transaction(() => {
-      const follow = db.query('UPDATE sync_idmap SET new_commit = ? WHERE root_id = ? AND new_commit = ?')
-      const put = db.query('INSERT OR REPLACE INTO sync_idmap (root_id, old_commit, new_commit) VALUES (?, ?, ?)')
+      const follow = db.query(`UPDATE ${t.idmap} SET new_commit = ? WHERE root_id = ? AND new_commit = ?`)
+      const put = db.query(`INSERT OR REPLACE INTO ${t.idmap} (root_id, old_commit, new_commit) VALUES (?, ?, ?)`)
       for (const [a, b] of m.map) follow.run(b, m.rootId, a)
       for (const [a, b] of m.map) put.run(m.rootId, a, b)
       settlePurgeItems(db, m.rootId, m.items)
-      const prev = (db.query('SELECT purged_paths FROM sync_roots WHERE id = ?').get(m.rootId) as { purged_paths: string | null } | null)?.purged_paths ?? null
-      db.query('UPDATE sync_roots SET purged_at = ?, purged_paths = ?, head = NULL, bytes = 0 WHERE id = ?').run(m.at, mergePaths(prev, m.paths, m.at), m.rootId)
+      const prev = (db.query(`SELECT purged_paths FROM ${t.roots} WHERE id = ?`).get(m.rootId) as { purged_paths: string | null } | null)?.purged_paths ?? null
+      db.query(`UPDATE ${t.roots} SET purged_at = ?, purged_paths = ?, head = NULL, bytes = 0 WHERE id = ?`).run(m.at, mergePaths(prev, m.paths, m.at), m.rootId)
     })()
     audit(db, { actor: null, action: 'sync.rewrite', target: m.rootId, detail: { commits: m.commits, rewritten: m.map.length, paths: m.paths.length, bytesBefore: m.bytesBefore, ...(o.recovered ? { recovered: true } : {}) } })
   }
@@ -371,14 +384,16 @@ async function startAgain(sync: SyncService, rootId: string, repo: GitRepo, drop
     const head = await repo.commit(await repo.buildTree(keep), [], { name: 'team', email: 'team@users.invalid' }, message)
     if (!(await repo.casRef('refs/heads/main', head, main))) throw new Error('folder sync: main moved during a start again')
     ctx.db.transaction(() => {
-      ctx.db.query('DELETE FROM sync_idmap WHERE root_id = ?').run(rootId)
-      ctx.db.query('INSERT INTO sync_idmap (root_id, old_commit, new_commit) VALUES (?, ?, ?)').run(rootId, main, head)
+      const t = tablesOf(ctx.db, rootId)
+      ctx.db.query(`DELETE FROM ${t.idmap} WHERE root_id = ?`).run(rootId)
+      ctx.db.query(`INSERT INTO ${t.idmap} (root_id, old_commit, new_commit) VALUES (?, ?, ?)`).run(rootId, main, head)
     })()
   }
   await repo.run(['gc', '--prune=now', '--quiet'], { timeoutMs: 10 * 60_000 })
   const at = new Date().toISOString()
-  const prev = (ctx.db.query('SELECT purged_paths FROM sync_roots WHERE id = ?').get(rootId) as { purged_paths: string | null } | null)?.purged_paths ?? null
-  ctx.db.query('UPDATE sync_roots SET purged_at = ?, purged_paths = ?, head = NULL, bytes = ? WHERE id = ?').run(at, mergePaths(prev, [...paths], at), repo.bytes(), rootId)
+  const roots = tablesOf(ctx.db, rootId).roots
+  const prev = (ctx.db.query(`SELECT purged_paths FROM ${roots} WHERE id = ?`).get(rootId) as { purged_paths: string | null } | null)?.purged_paths ?? null
+  ctx.db.query(`UPDATE ${roots} SET purged_at = ?, purged_paths = ?, head = NULL, bytes = ? WHERE id = ?`).run(at, mergePaths(prev, [...paths], at), repo.bytes(), rootId)
   audit(ctx.db, { actor: null, action: 'sync.reroot', target: rootId, detail: { reason: why } })
 }
 
@@ -387,9 +402,8 @@ export type PurgeOutcome = 'none' | 'nothing' | 'rewritten' | 'restarted' | 'fai
 /** One synced folder's waiting items, under its lock (see the header). */
 export async function purgeRoot(sync: SyncService, rootId: string): Promise<PurgeOutcome> {
   const ctx = sync.ctx
-  const place = lockPlace(ctx, rootId)
-  if (!place || !purgeItems(ctx.db, rootId).length) return 'none'
-  return inProjectQueue(ctx, place, async () => {
+  if (!purgeItems(ctx.db, rootId).length) return 'none'
+  const out = await underLock(ctx, rootId, async (): Promise<PurgeOutcome> => {
     const repo = sync.repo(rootId)
     // a swap whose map did not reach the database yet (a crash after the second rename): applied first
     if (isRepo(repo.dir) && readMarker(repo.dir)) applyMarker(ctx, repo.dir, { recovered: true })
@@ -437,22 +451,22 @@ export async function purgeRoot(sync: SyncService, rootId: string): Promise<Purg
     // 5. the swap
     swapIn(ctx, rootId)
     await sync.main(root, repo)
-    ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), rootId)
+    ctx.db.query(`UPDATE ${tablesOf(ctx.db, rootId).roots} SET bytes = ? WHERE id = ?`).run(repo.bytes(), rootId)
     return 'rewritten'
   })
+  return out ?? 'none'
 }
 
 /** `git repack --geometric=2 -d` for one repo under its lock (unreachable objects stay: no prune). */
 export async function repackRoot(sync: SyncService, rootId: string): Promise<boolean> {
-  const place = lockPlace(sync.ctx, rootId)
-  if (!place) return false
-  return inProjectQueue(sync.ctx, place, async () => {
+  const done = await underLock(sync.ctx, rootId, async () => {
     const repo = sync.repo(rootId)
     if (!isRepo(repo.dir)) return false
     await repo.run(['repack', '--geometric=2', '-d', '--quiet'], { timeoutMs: 10 * 60_000 })
-    sync.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), rootId)
+    sync.ctx.db.query(`UPDATE ${tablesOf(sync.ctx.db, rootId).roots} SET bytes = ? WHERE id = ?`).run(repo.bytes(), rootId)
     return true
   })
+  return done ?? false
 }
 
 /** The last nightly upkeep (data/sync/upkeep.json), so a server whose nightly backup does not run still does it daily. */
@@ -471,7 +485,8 @@ export function syncUpkeep(ctx: AppContext): Promise<void> {
     if (syncGit().state !== 'ok') return
     const sync = syncOf(ctx)
     let ids: string[] = []
-    try { ids = (ctx.db.query('SELECT id FROM sync_roots ORDER BY created_at, id').all() as { id: string }[]).map((r) => r.id) } catch { return }
+    // both kinds: a project's folders and a chat's own folders (705)
+    try { ids = allTables(ctx.db).flatMap((t) => (ctx.db.query(`SELECT id, created_at FROM ${t.roots}`).all() as { id: string; created_at: string }[])).sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1)).map((r) => r.id) } catch { return }
     for (const id of ids) {
       try { await purgeRoot(sync, id) } catch (e) { ctx.log.warn('folder sync: the nightly purge failed', { err: e, root: id }) }
     }
@@ -494,9 +509,9 @@ export function bundleSyncRepos(ctx: AppContext, outDir: string, previous?: Reco
     previous,
     log: ctx.log,
     lock: async (id, fn) => {
-      const place = lockPlace(ctx, id)
-      if (!place) return fn()
-      await inProjectQueue(ctx, place, fn)
+      // a project's queue or a chat folder's chain; a repo with no root row (an orphan): no lock
+      const done = await underLock(ctx, id, async () => { await fn(); return true })
+      if (done === null) await fn()
     },
   })
 }

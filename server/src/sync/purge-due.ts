@@ -22,7 +22,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Database } from 'bun:sqlite'
 import { PRODUCT } from '@mycel/shared'
-import { tablesOf } from './tables'
+import { hasChatTables, tablesOf } from './tables'
 
 export type PurgeWhy = 'deleted' | 'limited' | 'account'
 export interface PurgeItem { path: string; why: PurgeWhy; at: string; oids?: string[]; failed?: number }
@@ -98,7 +98,7 @@ export function addPurgeItem(db: Database, rootId: string, item: Omit<PurgeItem,
     next.push({ path: item.path, why: item.why, at, ...(item.oids ? { oids: item.oids } : {}) })
   }
   if (next.length > PURGE_ITEMS_MAX) next = [{ path: '', why: next.some((i) => i.why === 'account') ? 'account' : 'deleted', at }]
-  db.query('UPDATE sync_roots SET purge_due = ? WHERE id = ?').run(JSON.stringify(next), rootId)
+  db.query(`UPDATE ${tablesOf(db, rootId).roots} SET purge_due = ? WHERE id = ?`).run(JSON.stringify(next), rootId)
 }
 
 /** Write the list back without these items (matched by path, reason and time), with the failures counted on the rest
@@ -106,7 +106,7 @@ export function addPurgeItem(db: Database, rootId: string, item: Omit<PurgeItem,
 export function settlePurgeItems(db: Database, rootId: string, done: readonly PurgeItem[], o: { failed?: readonly PurgeItem[] } = {}): void {
   const same = (a: PurgeItem, b: PurgeItem) => a.path === b.path && a.why === b.why && a.at === b.at
   const next = purgeItems(db, rootId).filter((i) => !done.some((d) => same(d, i))).map((i) => (o.failed?.some((f) => same(f, i)) ? { ...i, failed: (i.failed ?? 0) + 1 } : i))
-  db.query('UPDATE sync_roots SET purge_due = ? WHERE id = ?').run(next.length ? JSON.stringify(next) : null, rootId)
+  db.query(`UPDATE ${tablesOf(db, rootId).roots} SET purge_due = ? WHERE id = ?`).run(next.length ? JSON.stringify(next) : null, rootId)
 }
 
 interface RootPlace { id: string; folder: string; folderId: string | null }
@@ -119,7 +119,16 @@ function rootPlaces(db: Database): RootPlace[] {
     rows = db.query(`SELECT s.id, s.kind, p.folder_path, f.path, s.folder_id, (SELECT id FROM folders WHERE path = p.folder_path) AS pf
       FROM sync_roots s JOIN projects p ON p.id = s.project_id LEFT JOIN folders f ON f.id = s.folder_id`).all() as typeof rows
   } catch { return [] }
-  return rows.flatMap((r) => (r.kind === 'folder' ? (r.path ? [{ id: r.id, folder: r.path, folderId: r.folder_id }] : []) : [{ id: r.id, folder: r.folder_path, folderId: r.pf }]))
+  const out = rows.flatMap((r) => (r.kind === 'folder' ? (r.path ? [{ id: r.id, folder: r.path, folderId: r.folder_id }] : []) : [{ id: r.id, folder: r.folder_path, folderId: r.pf }]))
+  // a chat's own synced folder (no project; sync_chat_roots, 705): wherever its folders row is now
+  if (hasChatTables(db)) {
+    try {
+      for (const r of db.query('SELECT c.id, c.folder_id, f.path FROM sync_chat_roots c JOIN folders f ON f.id = c.folder_id').all() as { id: string; folder_id: string; path: string }[]) {
+        if (r.path && r.path.split('/')[0] !== PRODUCT.systemDir) out.push({ id: r.id, folder: r.path, folderId: r.folder_id })
+      }
+    } catch { /* an older copy without the table */ }
+  }
+  return out
 }
 
 /** The git blob id of bytes (what `git hash-object` gives; SHA-1 repos). */
@@ -186,8 +195,9 @@ export function personalRoots(db: Database, userId: string): string[] {
  * history again at night (the folder is the only item). */
 export function markAccountPurge(db: Database, rootIds: readonly string[]): void {
   for (const id of rootIds) {
-    if (!db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(id)) continue
-    db.query('UPDATE sync_roots SET purge_due = ? WHERE id = ?').run(JSON.stringify([{ path: '', why: 'account', at: new Date().toISOString() }]), id)
+    const t = tablesOf(db, id).roots
+    if (!db.query(`SELECT 1 FROM ${t} WHERE id = ?`).get(id)) continue
+    db.query(`UPDATE ${t} SET purge_due = ? WHERE id = ?`).run(JSON.stringify([{ path: '', why: 'account', at: new Date().toISOString() }]), id)
   }
 }
 
@@ -196,7 +206,7 @@ export interface PurgedPath { p: string; at: string }
 
 /** The paths that left a synced folder's history, with when (rewrite.ts). */
 export function purgedPaths(ctx: { db: Database }, rootId: string): PurgedPath[] {
-  const row = ctx.db.query('SELECT purged_paths FROM sync_roots WHERE id = ?').get(rootId) as { purged_paths: string | null } | null
+  const row = ctx.db.query(`SELECT purged_paths FROM ${tablesOf(ctx.db, rootId).roots} WHERE id = ?`).get(rootId) as { purged_paths: string | null } | null
   return parsePurgedPaths(row?.purged_paths ?? null)
 }
 export function parsePurgedPaths(raw: string | null): PurgedPath[] {

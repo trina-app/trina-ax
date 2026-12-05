@@ -16,6 +16,8 @@ import { syncHooks, syncOf } from '../../server/src/sync/service'
 import { chatFolderRules, chatRootOf, managingChat, syncedDirName, titleSegment, unshareRoomSideChatsWithFolders } from '../../server/src/sync/chat-folder'
 import { sweepSyncOrphans } from '../../server/src/sync/cleanup'
 import { tablesOf } from '../../server/src/sync/tables'
+import { purgeItems } from '../../server/src/sync/purge-due'
+import { purgeRoot } from '../../server/src/sync/rewrite'
 import { loadPrincipal, RuleSet } from '../../server/src/policy/access'
 import { folderAccessProblems } from '../../server/src/policy/invariants'
 import { readSendZip } from '../../server/src/sync/zip'
@@ -397,5 +399,30 @@ describe('review fixes', () => {
     const again = await link(alice, chatId)
     expect(again.status).toBe(200)
     expect(again.body.syncId).not.toBe(r.body.syncId)
+  })
+})
+
+describe('purge in a chat\'s own folder (batch 2026-12-05)', () => {
+  test('a file deleted for good leaves a solo chat\'s folder history too: the item is set at once, the night removes it', async () => {
+    const chatId = await soloChat(carl, 'Purge me')
+    const r = await link(carl, chatId)
+    expect(r.status).toBe(200)
+    const syncId = r.body.syncId as string
+    const folder = r.body.folder as string
+    files().save(ids.carl, `${folder}/secret.txt`, 'not for anyone\n', null)
+    files().save(ids.carl, `${folder}/keep.txt`, 'keep\n', null)
+    // a point that holds both files (the link records the team folder)
+    await link(carl, chatId)
+    const sync = syncOf(h.ctx)
+    expect((await sync.repo(syncId).run(['log', '--all', '--name-only', '--format='])).stdout.toString()).toContain('secret.txt')
+    const { trashId } = files().remove(ids.carl, `${folder}/secret.txt`)
+    files().purgeTrash(trashId, ids.carl)
+    expect(purgeItems(h.ctx.db, syncId)).toMatchObject([{ path: 'secret.txt', why: 'deleted' }])
+    expect(await purgeRoot(sync, syncId)).toBe('rewritten')
+    const ever = (await sync.repo(syncId).run(['log', '--all', '--name-only', '--format='])).stdout.toString()
+    expect(ever).not.toContain('secret.txt')
+    expect(ever).toContain('keep.txt')
+    expect(purgeItems(h.ctx.db, syncId)).toEqual([])
+    expect((h.ctx.db.query('SELECT purged_at FROM sync_chat_roots WHERE id = ?').get(syncId) as { purged_at: string | null }).purged_at).toBeTruthy()
   })
 })

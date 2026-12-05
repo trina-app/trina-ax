@@ -5,3 +5,8 @@
 -- ignores the column.
 ALTER TABLE sync_pending ADD COLUMN read_json TEXT;
 ALTER TABLE sync_chat_pending ADD COLUMN read_json TEXT;
+
+-- A chat's own synced folder (sync_chat_roots, 705) is purged like a project's (server/src/sync/rewrite.ts): when content
+-- was last removed from its history, and the paths that left it (as 707 added to sync_roots).
+ALTER TABLE sync_chat_roots ADD COLUMN purged_at TEXT;
+ALTER TABLE sync_chat_roots ADD COLUMN purged_paths TEXT;

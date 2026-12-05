@@ -22,6 +22,7 @@ import type { Principal } from '../policy/access'
 import type { Root, RootRow, SyncService } from './service'
 import { isUnderAny, type GitRepo } from './tree'
 import { managingChat } from './chat-folder'
+import { tablesOf } from './tables'
 import { SyncGitHubService } from './github'
 import { purgeItems, purgeTest } from './purge-due'
 
@@ -183,7 +184,7 @@ export class SyncHistoryService {
     }
     const bytes = repo.bytes()
     // content deleted for good left this history (rewrite.ts): the dialog says so in one line
-    const removedAt = (this.db.query('SELECT purged_at FROM sync_roots WHERE id = ?').get(syncId) as { purged_at: string | null } | null)?.purged_at ?? null
+    const removedAt = (this.db.query(`SELECT purged_at FROM ${tablesOf(this.db, syncId).roots} WHERE id = ?`).get(syncId) as { purged_at: string | null } | null)?.purged_at ?? null
     return { syncId, folder: root.folder, mode: 'trina', canRestore: canWrite(this.sync.ctx.files, user, root.folder), bytes, maxBytes: SYNC_REPO_MAX, points, more, ...(removedAt ? { removedAt } : {}) }
   }
 
