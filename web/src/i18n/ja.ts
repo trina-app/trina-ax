@@ -5000,6 +5000,11 @@ export const ja: Record<MessageKey, string> = {
   "audit.act.sync.recover": "再起動後にフォルダー同期を完了または取り消し",
   "audit.act.sync.restore": "同期フォルダーを以前の時点に戻しました",
   "audit.act.sync.reroot": "同期フォルダーの履歴を新しく始めました",
+  "audit.act.sync.github": "プロジェクトフォルダーで GitHub リポジトリを使うよう設定しました",
+  "audit.act.sync.github.reset": "プロジェクトの GitHub リポジトリの選択をリセットしました",
+  "audit.act.sync.move": "チャットの同期フォルダーを移動しました",
+  "audit.act.sync.rewrite": "完全に削除したファイルを同期フォルダーの履歴から消しました",
+  "audit.act.sync.unlink": "チャットの同期フォルダーの連携を外しました",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "はじめの設定",
   "welcome.progress.label": "はじめの設定のステップ",

@@ -5000,6 +5000,11 @@ export const es: Record<MessageKey, string> = {
   "audit.act.sync.recover": "Terminó o deshizo una sincronización de carpeta tras un reinicio",
   "audit.act.sync.restore": "Restauró una carpeta sincronizada a un punto anterior",
   "audit.act.sync.reroot": "Empezó de nuevo el historial de una carpeta sincronizada",
+  "audit.act.sync.github": "Configuró una carpeta de proyecto para usar un repositorio de GitHub",
+  "audit.act.sync.github.reset": "Restableció la elección de repositorio de GitHub de un proyecto",
+  "audit.act.sync.move": "Movió la carpeta sincronizada de un chat",
+  "audit.act.sync.rewrite": "Quitó del historial de una carpeta sincronizada los archivos eliminados para siempre",
+  "audit.act.sync.unlink": "Dejó de vincular la carpeta sincronizada de un chat",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Primeros pasos",
   "welcome.progress.label": "Pasos para empezar",

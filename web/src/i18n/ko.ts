@@ -5044,6 +5044,11 @@ export const ko = {
   "audit.act.sync.recover": "다시 시작한 뒤 폴더 동기화를 마치거나 되돌림",
   "audit.act.sync.restore": "동기화 폴더를 이전 시점으로 되돌림",
   "audit.act.sync.reroot": "동기화 폴더의 기록을 새로 시작함",
+  "audit.act.sync.github": "프로젝트 폴더가 GitHub 저장소를 쓰도록 설정함",
+  "audit.act.sync.github.reset": "프로젝트의 GitHub 저장소 선택을 초기화함",
+  "audit.act.sync.move": "채팅의 동기화 폴더를 옮김",
+  "audit.act.sync.rewrite": "영구 삭제한 파일을 동기화 폴더 기록에서 지움",
+  "audit.act.sync.unlink": "채팅의 동기화 폴더 연결을 해제함",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "시작 설정",
   "welcome.progress.label": "시작 설정 단계",

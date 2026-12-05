@@ -5044,6 +5044,11 @@ export const id: Record<MessageKey, string> = {
   "audit.act.sync.recover": "Menyelesaikan atau membatalkan sinkronisasi folder setelah server dimulai ulang",
   "audit.act.sync.restore": "Mengembalikan folder tersinkron ke titik sebelumnya",
   "audit.act.sync.reroot": "Memulai riwayat folder tersinkron dari awal",
+  "audit.act.sync.github": "Mengatur folder proyek agar memakai repositori GitHub",
+  "audit.act.sync.github.reset": "Mengatur ulang pilihan repositori GitHub proyek",
+  "audit.act.sync.move": "Memindahkan folder tersinkron chat",
+  "audit.act.sync.rewrite": "Menghapus file yang dihapus permanen dari riwayat folder tersinkron",
+  "audit.act.sync.unlink": "Melepas folder tersinkron chat",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Persiapan awal",
   "welcome.progress.label": "Langkah persiapan awal",

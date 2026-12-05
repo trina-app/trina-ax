@@ -5046,6 +5046,11 @@ export const en: Record<MessageKey, string> = {
   "audit.act.sync.recover": "Finished or rolled back a folder sync after a restart",
   "audit.act.sync.restore": "Restored a synced folder to an earlier point",
   "audit.act.sync.reroot": "Started a synced folder's history again",
+  "audit.act.sync.github": "Set a project folder to use a GitHub repository",
+  "audit.act.sync.github.reset": "Reset a project's GitHub repository choice",
+  "audit.act.sync.move": "Moved a chat's synced folder",
+  "audit.act.sync.rewrite": "Removed permanently deleted files from a synced folder's history",
+  "audit.act.sync.unlink": "Let go of a chat's synced folder",
   // welcome steps (docs/DECISIONS.md "W — Welcome steps")
   "welcome.eyebrow": "Getting started",
   "welcome.progress.label": "Getting started steps",
