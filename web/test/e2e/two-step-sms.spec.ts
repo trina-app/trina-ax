@@ -11,7 +11,6 @@ import { reset, signIn } from './helpers'
 const t = DICTS.en
 type StepUp = NonNullable<Me['session']['stepUp']>
 const stepUp = (o: Partial<StepUp> = {}): StepUp => ({ verified: false, methods: { totp: false, google: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: true, ...o })
-const CODES = Array.from({ length: 10 }, (_, i) => `abcde-${String(i).repeat(5)}`)
 
 async function meWithStepUp(page: Page, s: () => StepUp) {
   await page.route(/\/api\/me$/, async (r) => {

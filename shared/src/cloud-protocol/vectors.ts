@@ -304,6 +304,6 @@ function smsVectors(k: ReturnType<typeof seedKey>) {
       ],
     },
     availableRequest: { valid: [{ v: 1 }], invalid: [{ raw: {}, why: 'v' }, { raw: { v: 1, team: 'acme' }, why: 'unknown key' }] },
-    texts: { en: smsText('en', '042917'), ko: smsText('ko', '042917'), ja: smsText('ja', '042917') },
+    texts: { brand: 'Acme', en: smsText('en', '042917', 'Acme'), ko: smsText('ko', '042917', 'Acme'), ja: smsText('ja', '042917', 'Acme') },
   }
 }

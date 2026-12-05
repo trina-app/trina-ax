@@ -1742,9 +1742,10 @@
    ]
   },
   "texts": {
-   "en": "[Trina AX] Your code is 042917. It expires in 10 minutes. Don't share it.",
-   "ko": "[Trina AX] 인증번호 042917 (10분간 유효). 타인에게 알려주지 마세요.",
-   "ja": "[Trina AX] Your code is 042917. It expires in 10 minutes. Don't share it."
+   "brand": "Acme",
+   "en": "[Acme] Your code is 042917. It expires in 10 minutes. Don't share it.",
+   "ko": "[Acme] 인증번호 042917 (10분간 유효). 타인에게 알려주지 마세요.",
+   "ja": "[Acme] Your code is 042917. It expires in 10 minutes. Don't share it."
   }
  }
 }
