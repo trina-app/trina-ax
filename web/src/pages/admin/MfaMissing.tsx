@@ -1,8 +1,8 @@
 // Admin › Members: the owners and admins who have not set up two-step sign-in yet (GET /api/admin/users mfaMissing;
 // server/src/auth/mfa.ts). They are asked at their next sign-in and can reach nothing of the team before it, so a notice
 // inside the app would wait unseen: "Copy reminder" gives a message to send them however the team talks (chat, mail,
-// a messenger), with this team's address. The list goes once everyone has one. Where Google data makes it required
-// (Me.session.mfaPolicy 'google'), the line under the title says so.
+// a messenger), with this team's address. The list goes once everyone has one. Where a team Google Workspace
+// connection makes it required (Me.session.mfaPolicy 'google'), the line under the title says so.
 import type { User } from '@mycel/shared/api'
 import { useT } from '../../i18n'
 import { useMe } from '../../store/session'

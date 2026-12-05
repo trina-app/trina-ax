@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { Database } from 'bun:sqlite'
 import path from 'node:path'
-import { ADMIN_MFA_SETTING, base32Decode, base32Encode, devNoMfa, teamGoogleConnected, matchTotp, mfaPolicy, mfaRequired, stepOf, totpAt, TRUSTED_DEVICE_MS } from '../../server/src/auth/mfa'
+import { ADMIN_MFA_SETTING, base32Decode, base32Encode, devNoMfa, teamWorkspaceGoogleConnected, matchTotp, mfaPolicy, mfaRequired, stepOf, totpAt, TRUSTED_DEVICE_MS } from '../../server/src/auth/mfa'
 import { getSetting, setSetting } from '../../server/src/admin/settings'
 import { googleDriveOf } from '../../server/src/integrations/google-drive/oauth'
 import { runCli } from '../../server/src/auth/cli'
@@ -267,7 +267,7 @@ describe('a demo server asks for none', () => {
   })
 })
 
-// ---------------- required with Google connected for the whole team (docs/decisions/20261204-admin-mfa-team-google-only.md) ----------------
+// ---------------- required with a Google Workspace account connected for the whole team (docs/decisions/20261205-admin-mfa-team-workspace-only.md) ----------------
 const isoAt = (h: Harness) => new Date(h.auth.now()).toISOString()
 /** a member's own Google Drive (google-drive/oauth.ts complete); only the row matters to the policy */
 function addDrive(h: Harness, userId: string): string {
@@ -276,21 +276,27 @@ function addDrive(h: Harness, userId: string): string {
     .run(id, userId, 'direct', '{}', '[]', 'sealed', 1, at, at, at)
   return id
 }
+/** a Google Workspace account as a Drive share keeps it (Drive asks no identity scope: the address only) and as a Google
+ * app keeps it (userinfo's `hd`); consumer ones (docs/decisions/20261205-admin-mfa-team-workspace-only.md) */
+const WORKSPACE = { subject: 'p1', name: 'IT', email: 'it@acme.test' }
+const WORKSPACE_APP = { name: 'IT', email: 'it@acme.test', hd: 'acme.test' }
+const CONSUMER = { subject: 'p2', name: 'Olga', email: 'olga.home@gmail.com' }
 /** a Drive an admin shared with the team (google-drive/shares.ts); `secret` null = signed out (no tokens); `status`
  * needs_reconnect with tokens = a dead share Google refused */
-function addTeamShare(h: Harness, ownerId: string, secret: string | null = 'sealed', status?: 'connected' | 'needs_reconnect'): string {
+function addTeamShare(h: Harness, ownerId: string, secret: string | null = 'sealed', status?: 'connected' | 'needs_reconnect', account: Record<string, unknown> = WORKSPACE): string {
   const id = crypto.randomUUID(), at = isoAt(h)
   h.ctx.db.query(`INSERT INTO drive_team_shares(id,name,owner_user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, `share ${id.slice(0, 6)}`, ownerId, 'direct', '{}', '[]', secret, 1, status ?? (secret ? 'connected' : 'needs_reconnect'), at, at, at)
+    .run(id, `share ${id.slice(0, 6)}`, ownerId, 'direct', JSON.stringify(account), '[]', secret, 1, status ?? (secret ? 'connected' : 'needs_reconnect'), at, at, at)
   return id
 }
 /** a Gmail / Calendar / Docs / Sheets connection (google-apps/service.ts), personal or team; `status` needs_auth with
  * tokens = a dead one Google refused */
-function addGoogleApp(h: Harness, o: { owner: string | null; app?: string; secret?: string | null; status?: 'connected' | 'needs_auth' }): string {
+function addGoogleApp(h: Harness, o: { owner: string | null; app?: string; secret?: string | null; status?: 'connected' | 'needs_auth'; account?: Record<string, unknown> | null }): string {
   const id = crypto.randomUUID(), at = isoAt(h), app = o.app ?? 'gmail'
-  h.ctx.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, secret_enc, key_version, status, google_app, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'mcp', ?, ?, 'https://google.invalid/mcp', 'oauth', ?, 1, ?, ?, ?, ?)`)
-    .run(id, o.owner ? 'personal' : 'team', o.owner, o.owner ?? 'olga', app, `${app}-${id.slice(0, 6)}`, o.secret === undefined ? 'sealed' : o.secret, o.status ?? (o.secret === null ? 'needs_auth' : 'connected'), app, at, at)
+  const account = o.account === undefined ? { ...WORKSPACE_APP, email: `${app}@acme.test` } : o.account
+  h.ctx.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, secret_enc, key_version, status, google_app, account, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'mcp', ?, ?, 'https://google.invalid/mcp', 'oauth', ?, 1, ?, ?, ?, ?, ?)`)
+    .run(id, o.owner ? 'personal' : 'team', o.owner, o.owner ?? 'olga', app, `${app}-${id.slice(0, 6)}`, o.secret === undefined ? 'sealed' : o.secret, o.status ?? (o.secret === null ? 'needs_auth' : 'connected'), app, account === null ? null : JSON.stringify(account), at, at)
   return id
 }
 const allGoogleGone = (h: Harness) => {
@@ -300,7 +306,7 @@ const allGoogleGone = (h: Harness) => {
 }
 const ADAM_PW = 'river stone lamp 7'
 
-describe('two-step sign-in is required while Google is connected for the whole team', () => {
+describe('two-step sign-in is required while a Google Workspace account is connected for the whole team', () => {
   const envBefore = process.env.MYCEL_ADMIN_MFA
   afterAll(() => { if (envBefore === undefined) delete process.env.MYCEL_ADMIN_MFA; else process.env.MYCEL_ADMIN_MFA = envBefore })
 
@@ -313,7 +319,7 @@ describe('two-step sign-in is required while Google is connected for the whole t
       const admin = await addMember(h, owner, { username: 'adam', role: 'admin', password: ADAM_PW })
       // no Google: the default (opt-in)
       expect(mfaPolicy(h.ctx)).toBe('personal')
-      expect(teamGoogleConnected(h.ctx.db)).toBe(false)
+      expect(teamWorkspaceGoogleConnected(h.ctx.db)).toBe(false)
       expect((await owner.call('GET', '/api/me')).session.mfaPolicy).toBe('personal')
       // a member never sees the policy
       expect((await member.client.call('GET', '/api/me')).session.mfaPolicy).toBeUndefined()
@@ -326,7 +332,7 @@ describe('two-step sign-in is required while Google is connected for the whole t
       addGoogleApp(h, { owner: member.id, app: 'gmail' })
       for (const app of ['calendar', 'docs', 'sheets']) addGoogleApp(h, { owner: admin.id, app })
       expect(mfaPolicy(h.ctx)).toBe('personal')
-      expect(teamGoogleConnected(h.ctx.db)).toBe(false)
+      expect(teamWorkspaceGoogleConnected(h.ctx.db)).toBe(false)
       expect(mfaRequired(h.ctx, 'owner', 'olga')).toBe(false)
       expect(mfaRequired(h.ctx, 'admin', admin.id)).toBe(false)
       expect((await owner.call('GET', '/api/me')).session.mfaPolicy).toBe('personal')
@@ -352,6 +358,29 @@ describe('two-step sign-in is required while Google is connected for the whole t
         h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(id)
         expect(mfaPolicy(h.ctx)).toBe('personal')
       }
+      // a consumer account connected for the team does not count: a share with an @gmail.com or @googlemail.com address,
+      // an app whose userinfo said no hosted domain (hd null, whatever the address), one with no address kept
+      const consumerShare = addTeamShare(h, 'olga', 'sealed', 'connected', CONSUMER)
+      const googlemail = addTeamShare(h, 'olga', 'sealed', 'connected', { ...CONSUMER, email: 'Olga@GoogleMail.com' })
+      const consumerApp = addGoogleApp(h, { owner: null, app: 'gmail', account: { name: 'Olga', email: 'olga@gmail.com', hd: null } })
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      expect(teamWorkspaceGoogleConnected(h.ctx.db)).toBe(false)
+      h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(consumerApp)
+      const ownDomainConsumer = addGoogleApp(h, { owner: null, app: 'docs', account: { name: 'Olga', email: 'olga@acme.test', hd: null } })
+      const noAddress = addGoogleApp(h, { owner: null, app: 'sheets', account: null })
+      expect(mfaPolicy(h.ctx)).toBe('personal')
+      h.ctx.db.query('DELETE FROM integrations WHERE id IN (?, ?)').run(ownDomainConsumer, noAddress)
+      // a Workspace app known by its hd, and an older one known only by its company address (no hd kept)
+      const byHd = addGoogleApp(h, { owner: null, app: 'gmail', account: { name: 'IT', email: 'it@gmail.com', hd: 'acme.test' } })
+      expect(mfaPolicy(h.ctx)).toBe('google')
+      h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(byHd)
+      const byAddress = addGoogleApp(h, { owner: null, app: 'gmail', account: { name: 'IT', email: 'it@acme.test' } })
+      expect(mfaPolicy(h.ctx)).toBe('google')
+      h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(byAddress)
+      h.ctx.db.query('DELETE FROM drive_team_shares WHERE id IN (?, ?)').run(consumerShare, googlemail)
+      // a personal Workspace connection never counts
+      addGoogleApp(h, { owner: member.id, app: 'sheets', account: WORKSPACE_APP })
+      expect(mfaPolicy(h.ctx)).toBe('personal')
       const empty = addGoogleApp(h, { owner: null, app: 'calendar', secret: null })
       expect(mfaPolicy(h.ctx)).toBe('personal')
       h.ctx.db.query('DELETE FROM integrations WHERE id = ?').run(empty)

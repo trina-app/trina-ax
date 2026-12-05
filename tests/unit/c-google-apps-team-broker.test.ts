@@ -13,6 +13,7 @@ import { FakeDriveBroker } from '../lib/fake-drive-broker'
 import { googleAppsOf, type GoogleApps } from '../../server/src/integrations/google-apps/service'
 import { googleDriveOf } from '../../server/src/integrations/google-drive/oauth'
 import { GOOGLE_USERINFO } from '../../server/src/integrations/google-drive/client'
+import { teamWorkspaceGoogleConnected } from '../../server/src/auth/mfa'
 import { DRIVE_BROKER_ERRORS, DRIVE_BROKER_PATHS, parseDriveBrokerStart } from '../../shared/src/cloud-protocol/drive-broker'
 
 setDefaultTimeout(30_000)
@@ -32,7 +33,8 @@ beforeEach(async () => {
   const fetcher = async (raw: string, init: RequestInit = {}) => {
     if (raw === GOOGLE_USERINFO) {
       const who = lib.tokens.get(new Headers(init.headers).get('authorization')?.replace('Bearer ', '') ?? '')
-      return who ? Response.json({ sub: `sub-${who}`, name: who, email: `${who}@acme.example` }) : Response.json({}, { status: 401 })
+      // a Workspace account says its hosted domain (`hd`); the others are consumer accounts
+      return who ? Response.json({ sub: `sub-${who}`, name: who, email: `${who}@acme.example`, ...(who === 'teambox' ? { hd: 'acme.example' } : {}) }) : Response.json({}, { status: 401 })
     }
     return broker.fetch(raw, init)
   }
@@ -61,6 +63,9 @@ test('the team\'s Gmail signs in as "share" and connects; a personal one stays "
   expect(await apps.callbackOutcome(broker.browserReturn(f.authorizationUrl, 'teambox'), browser('carol'))).toEqual({ ok: true })
   expect(await apps.completeTeam('carol', 'carol-session', 'gmail', f.flowId)).toBeDefined()
   expect(A.ctx.db.query("SELECT count(*) n FROM integrations WHERE scope='team' AND google_app='gmail'").get()).toEqual({ n: 1 })
+  // Google's hosted domain is kept with the account: the team connected a Google Workspace account (auth/mfa.ts)
+  expect(JSON.parse((A.ctx.db.query("SELECT account FROM integrations WHERE scope='team' AND google_app='gmail'").get() as { account: string }).account)).toEqual({ name: 'teambox', email: 'teambox@acme.example', hd: 'acme.example' })
+  expect(teamWorkspaceGoogleConnected(A.ctx.db)).toBe(true)
   await apps.authorize('alice', 'alice-session', 'gmail')
   expect(starts()[1]).toMatchObject({ purpose: 'personal', app: 'gmail' })
 })

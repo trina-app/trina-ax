@@ -3,7 +3,7 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
-import { ADMIN_MFA_SETTING, adminMfaForced, closePendingSockets, teamGoogleConnected, mfaMissing, mfaOff, resetMfa } from '../auth/mfa'
+import { ADMIN_MFA_SETTING, adminMfaForced, closePendingSockets, teamWorkspaceGoogleConnected, mfaMissing, mfaOff, resetMfa } from '../auth/mfa'
 import { takePersonalGoogle } from '../integrations/account-cleanup'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
 import { notifySignInChange } from '../notifications/service'
@@ -124,9 +124,10 @@ export const adminRoutes: RouteModule = {
     // can force it (MYCEL_ADMIN_MFA=required). The route checked the owner's password; turning it off also needs a
     // sign-in that entered its code, so a leaked password alone cannot lower it. Only this endpoint writes the setting
     // (a restore keeps the current one: system/backup.ts SERVER_OWN_SETTINGS).
-    // `google`: required anyway while the team has Google connected for the whole team (auth/mfa.ts teamGoogleConnected:
-    // a Drive shared with the team or a team Google app, any status); the setting is kept for when the last one goes
-    const adminMfaOf = () => ({ on: getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true, forced: adminMfaForced(), google: !mfaOff(ctx) && teamGoogleConnected(ctx.db) })
+    // `google`: required anyway while the team connected a Google Workspace account for the whole team (auth/mfa.ts
+    // teamWorkspaceGoogleConnected: a Drive shared with the team or a team Google app, any status, not a consumer
+    // account); the setting is kept for when the last one goes
+    const adminMfaOf = () => ({ on: getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true, forced: adminMfaForced(), google: !mfaOff(ctx) && teamWorkspaceGoogleConnected(ctx.db) })
     kit.handle(API.adminMfa, () => adminMfaOf())
     kit.handle(API.setAdminMfa, ({ auth, body }) => {
       if (!body.on && getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true) {

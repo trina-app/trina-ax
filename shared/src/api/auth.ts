@@ -121,8 +121,8 @@ export const Me = z.object({
       broken: z.literal(true).optional() }).optional(),
     /** an owner or admin (server/src/auth/mfa.ts mfaPolicy): who this server asks for a code. 'personal' only people
      * who set up an authenticator; 'team' the owner requires it of owners and admins; 'google' every owner and admin,
-     * because the team connected Google for the whole team (a Drive shared with the team, a team Gmail, Calendar, Docs
-     * or Sheets; a person's own Google connection does not count); 'server' the server's environment requires it.
+     * because the team connected a Google Workspace account for the whole team (a Drive shared with the team, a team
+     * Gmail, Calendar, Docs or Sheets; a consumer @gmail.com account or a person's own connection does not count); 'server' the server's environment requires it.
      * Absent for everyone else, where nobody is asked (a demo server), and from older servers. */
     mfaPolicy: z.enum(['personal', 'team', 'google', 'server']).optional(),
   }),

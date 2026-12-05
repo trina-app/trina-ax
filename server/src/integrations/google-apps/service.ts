@@ -67,7 +67,9 @@ interface FlowRow {
   state: GoogleAppFlow['state'] | 'expired'; secret_enc: string | null; key_version: number; account: string | null; reason: string | null
   expires_at: string; created_at: string
 }
-interface Account { subject: string; name: string | null; email: string | null }
+/** `hd`: Google's hosted domain from userinfo (a Google Workspace account's company domain), null for a consumer
+ * account; absent on sign-ins made before it was kept (auth/mfa.ts teamWorkspaceGoogleConnected falls back to the email) */
+interface Account { subject: string; name: string | null; email: string | null; hd?: string | null }
 /** `claim`: a result Google answered in a browser without a session, for a desktop session's flow: kept sealed and still
  * "waiting" until the app on that computer brings this one-time code (google-drive/app-return.ts) */
 /** `desktop`: the desktop app's page started it (its session may be recorded as 'web'): a return without a session is
@@ -370,7 +372,7 @@ export class GoogleApps {
       try { tokens = tokensOf(json, this.now()) } catch { return failed('exchange') }
       const me = await t.json(GOOGLE_USERINFO, { headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 32_768)
       if (typeof me.sub !== 'string' || !me.sub || me.sub.length > 256) return failed('invalid_provider_response')
-      const account: Account = { subject: me.sub, name: clean(me.name, 200), email: clean(me.email, 320) }
+      const account: Account = { subject: me.sub, name: clean(me.name, 200), email: clean(me.email, 320), hd: clean(me.hd, 253) }
       const cur = this.db.query('SELECT state, expires_at FROM google_app_flows WHERE id=?').get(f.id) as { state: string; expires_at: string } | null
       if (!cur || cur.state !== 'exchanging' || cur.expires_at <= new Date(this.now()).toISOString()) return failed('invalid_flow')
       const result: FlowSecret = { verifier: '', tokens: { ...tokens, refreshToken: tokens.refreshToken! }, account, scope: granted.join(' '), ...(s.desktop ? { desktop: true } as const : {}), ...(s.appKey ? { appKey: s.appKey } : {}) }
@@ -506,7 +508,7 @@ export class GoogleApps {
     const secret = this.secretFor(app, setup, s)
     let sealed
     try { sealed = this.box.seal(connectionAad({ id: rowId, scope: 'personal', owner_user_id: user }), secret) } catch { throw new GoogleAppError('key_unsafe', 503) }
-    const account = JSON.stringify({ name: s.account.name, email: s.account.email })
+    const account = JSON.stringify({ name: s.account.name, email: s.account.email, ...(s.account.hd !== undefined ? { hd: s.account.hd } : {}) })
     this.db.transaction(() => {
       const flow = this.db.query("UPDATE google_app_flows SET state='completed', secret_enc=NULL WHERE id=? AND state='ready'").run(id).changes
       if (!flow) throw new GoogleAppError('flow_not_ready', 409)
@@ -670,7 +672,7 @@ export class GoogleApps {
     const rowId = existing?.id ?? newId()
     let sealed
     try { sealed = this.box.seal(connectionAad({ id: rowId, scope: 'team', owner_user_id: null }), this.secretFor(app, setup, s)) } catch { throw new GoogleAppError('key_unsafe', 503) }
-    const account = JSON.stringify({ name: s.account.name, email: s.account.email })
+    const account = JSON.stringify({ name: s.account.name, email: s.account.email, ...(s.account.hd !== undefined ? { hd: s.account.hd } : {}) })
     const otherAccount = !!existing && (accountOf(existing)?.email ?? null) !== (s.account.email ?? null)
     this.db.transaction(() => {
       const flow = this.db.query("UPDATE google_app_flows SET state='completed', secret_enc=NULL WHERE id=? AND state='ready'").run(id).changes

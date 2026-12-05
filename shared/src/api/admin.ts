@@ -108,9 +108,10 @@ export const ResetUserMfaBody = z.object({ ...ReauthFields })
  * and admin (off by default: then only people who set up an authenticator themselves are asked); `forced` the server
  * requires it whatever the setting (MYCEL_ADMIN_MFA=required). */
 export const AdminMfaSetting = z.object({ on: z.boolean(), forced: z.boolean(),
-  /** required of every owner and admin because the team connected Google for the whole team (a Drive shared with the
-   * team, a team Gmail, Calendar, Docs or Sheets, with stored tokens; a person's own Google connection does not
-   * count); `on` is what applies again when the last of those goes. Absent from older servers. */
+  /** required of every owner and admin because the team connected a Google Workspace account for the whole team (a
+   * Drive shared with the team, a team Gmail, Calendar, Docs or Sheets, with stored tokens; a consumer @gmail.com
+   * account or a person's own Google connection does not count); `on` is what applies again when the last of those
+   * goes. Absent from older servers. */
   google: z.boolean().optional() })
 export type AdminMfaSetting = z.infer<typeof AdminMfaSetting>
 export const SetAdminMfaBody = z.object({ ...ReauthFields, on: z.boolean() })

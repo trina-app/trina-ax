@@ -1,6 +1,6 @@
 // Before an owner or admin without an authenticator connects Google for the whole team, one line says owners and admins
 // will need two-step sign-in (web/src/components/integrations/GoogleMfaNote.tsx;
-// docs/decisions/20261204-admin-mfa-team-google-only.md). A person's own Drive or Google app row does not show it.
+// docs/decisions/20261205-admin-mfa-team-workspace-only.md). A person's own Drive or Google app row does not show it.
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, test } from 'bun:test'

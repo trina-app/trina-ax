@@ -1,70 +1,81 @@
-# Two-step sign-in for owners and admins is optional again: no automatic Google trigger
+# Two-step sign-in for owners and admins: required by a team Google connection only when it is a Workspace account
 
-- Date (UTC): 2026-12-05 00:07
+- Date (UTC): 2026-12-05 00:07 (rewritten the same day for the owner's final rule)
 - Branch: `fix/admin-mfa-no-auto-google`
-- Status: in progress
-- Where: server/src/auth, shared/src/api, web. Why: the sign-in policy and its screens live there (see docs/REPOSITORY-RULES.md)
-- Version impact: patch: fewer owners and admins are asked for a code; no endpoint, setting or migration is added
-  (one optional answer field and one enum value that only the removed rule set are dropped)
+- Status: done
+- Where: server/src/auth, server/src/integrations/google-apps, shared/src/api, web. Why: the sign-in policy, the Google
+  app sign-in and its screens live there (see docs/REPOSITORY-RULES.md)
+- Version impact: patch: removes a forced prompt for teams whose team Google connection is a consumer account; a fix
+  to the 0.38.1 rule; no endpoint, setting or migration
 
 ## Goal
 
-Owner decision (2026-12-05): two-step sign-in for owners and admins must not be forced because the team has a Google
-connection, not even a team-level one (a team Gmail, a Drive shared with the team). One team Google connection is not
-"the whole team on Google Workspace". It stays optional. It becomes required only when:
-
-- the person set up an authenticator themselves (`personal`);
-- the owner turns on "Require two-step sign-in for owners and admins" (`auth.adminMfa`, `team`);
-- the server's environment sets `MYCEL_ADMIN_MFA=required` (`server`).
+Owner's final rule (2026-12-05): owners and admins must use two-step sign-in only when the team has a team-level
+Google connection made with a Google Workspace account (a company domain). A team connection made with a consumer
+account (@gmail.com, @googlemail.com) does not count. Personal connections never count. Self-enrolment, the owner's
+switch `auth.adminMfa` and `MYCEL_ADMIN_MFA=required` stay as they are. Earlier the same day the owner considered and
+dropped "no Google trigger at all", a Workspace-domain-list trigger and an admin step-up.
 
 ## Scope
 
 In:
-- Remove the `google` policy level and `teamGoogleConnected` from `server/src/auth/mfa.ts` (`mfaPolicy`,
-  `mfaRequired`, `asksAllAdmins`, header comment).
-- `GET/PUT /api/admin/admin-mfa`: drop the `google` field (server `routes/admin.ts`, `shared/src/api/admin.ts`).
-- `Me.session.mfaPolicy`: drop `'google'` (`shared/src/api/auth.ts`, `auth/service.ts`).
-- Web: delete `GoogleMfaNote` (team Drive and team Google app dialogs) and its unit test; the code step, Admin ›
-  Sign-in methods and Admin › Members lose their Google wording. Keys `google.mfaNotice`, `mfa.enrolSubGoogle`,
-  `signIn.adminMfaGoogle`, `members.mfaMissing.descGoogle` removed in all six languages.
-- Tests: the Google-trigger tests in `tests/unit/a-admin-mfa.test.ts` become "a team Google connection does not ask";
-  `a-admin-mfa-opt-in.test.ts` answers lose `google`.
-- Docs: `docs/CONNECTIONS.md`, `docs/features.ts`, comments that point at the old decisions.
-- Decision `docs/decisions/20261205-admin-mfa-optional-no-google-trigger.md`; old ones marked superseded.
-- `changes/admin-mfa-no-auto-google.md`.
+- `server/src/auth/mfa.ts`: `teamGoogleConnected` becomes `teamWorkspaceGoogleConnected`. It covers the same rows
+  (`drive_team_shares` and `integrations` with `scope = 'team'` and `google_app`, tokens stored, any status), counted
+  only when the account is Workspace:
+  - `account.hd` set: Workspace;
+  - `hd` null: consumer;
+  - no `hd` kept: the stored address's domain is not gmail.com or googlemail.com;
+  - no address: not counted.
+- `server/src/integrations/google-apps/service.ts`: keep Google's `hd` from userinfo (already asked at connect) in the
+  connection's `account` JSON. Drive asks for no identity scope, so a Drive share is judged by its address. No
+  migration: `account` is an existing JSON column.
+- Dead rows count as today. Dropping them would let an admin's password alone sign the team row in again with another
+  account.
+- Wording, in 6 languages: "your team connected a Google Workspace account" (`mfa.enrolSubGoogle`,
+  `signIn.adminMfaGoogle`, `members.mfaMissing.descGoogle`). The note before Google opens (`google.mfaNotice`) says a
+  Workspace account (a company address) turns it on and a personal @gmail.com one does not.
+- Kept: #1068, where an admin's password reset or reset link drops the person's own Google tokens.
+- Docs: decision `docs/decisions/20261205-admin-mfa-team-workspace-only.md` (truthful about CASA), the 20261204 Status
+  line, `docs/CONNECTIONS.md`, `docs/features.ts`, `changes/admin-mfa-no-auto-google.md`.
 
-Kept (owner did not object): an owner's or admin's password reset, reset link (made and used) still drops the
-person's own Google tokens (`takePersonalGoogle`, audit `user.google_data_dropped`), and its tests.
-
-Out: the trusted-device part, recovery codes, code limits (unchanged).
+Out: Drive asking for an identity scope to get `hd`; a migration; dropping dead rows.
 
 ## Steps
 
-1. Plan (this commit).
-2. Server + shared API + web + i18n + tests.
-3. Decision, docs, changes note.
-4. `bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`, the auth/MFA unit tests,
-   `web/test/unit`, `tests/security`.
+1. Plan (first commit).
+2. `teamWorkspaceGoogleConnected` and its callers (`mfaPolicy`, `mfaRequired`, `GET /api/admin/admin-mfa`); keep `hd`
+   on Google app sign-ins.
+3. Texts in 6 languages, comments, docs, decision, changes note.
+4. Tests, then `bun run typecheck`, `bun run check:prepush`, the auth/MFA and Google app unit tests, `tests/security`.
 
 ## Decisions
 
-New: `docs/decisions/20261205-admin-mfa-optional-no-google-trigger.md`. Supersedes the Google-trigger parts of
-`20261203-admin-mfa-google.md` and `20261204-admin-mfa-team-google-only.md` (their trusted-device and
-reset-drops-personal-Google parts stay).
+New: `docs/decisions/20261205-admin-mfa-team-workspace-only.md`. It narrows which team connections count in
+[20261204-admin-mfa-team-google-only](../../decisions/20261204-admin-mfa-team-google-only.md).
 
 ## Risks
 
-- Security: owners and admins of a team with a team Google connection are no longer asked unless enrolled or the
-  switch is on. That is the owner's decision; `auth.adminMfa` and `MYCEL_ADMIN_MFA=required` still force it.
-- Older clients: responses are not parsed with the schemas, so an older app never sees `google` from this server and a
-  newer one simply treats an older server's `'google'` as an unknown policy (no Google wording).
-- No migration.
+- A consumer Google account with a non-Gmail address, connected as a Drive share (no `hd`), counts as Workspace by its
+  address. That is the safe side: it asks for the code. Written in the decision.
+- CASA 3.3.1 may not accept admin MFA that is optional on teams without a team Workspace connection. Written in the
+  decision.
+- No migration; older builds ignore the extra `hd` key in `account`.
 
 ## Tests
 
-`bun run typecheck`, `bun run check:prepush`, `bun test tests/unit/a-admin-mfa*.test.ts`, the Google reset tests in
-`tests/unit/c-google-apps-team.test.ts`, `web/test/unit`, `tests/security`.
+`tests/unit/a-admin-mfa.test.ts`:
+- a consumer team share (@gmail.com, @googlemail.com) and a team app with `hd: null` do not force it;
+- a team app with `hd`, and an older one known by its company address, do;
+- a personal Workspace connection never does;
+- no address: not counted;
+- dead team rows still count;
+- the reset-drops test is unchanged.
+
+`tests/unit/c-google-apps-team-broker.test.ts`: a team Gmail sign-in keeps `hd` and counts. Also `a-admin-mfa-opt-in`,
+`a-admin-mfa-setup-entry`, `c-google-apps-team`, `a-google-login`, `web/test/unit/google-mfa-note.test.ts`,
+`tests/security`.
 
 ## Result
 
-Filled in at the end.
+Built as planned on `fix/admin-mfa-no-auto-google` (PR #1084, which first carried the "no Google trigger" version of
+the same day and was reworked before review). Not built: `hd` for Drive shares (Drive has no identity scope).

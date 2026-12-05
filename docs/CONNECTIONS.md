@@ -72,10 +72,13 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
 - Admin: `/admin/connectors/<id>` (label "Connected apps"). Personal: `/settings/connectors/<id>` (label "Connectors").
 - Mobile apps are a wrapper around the web app (`mobile/README.md`): no connection screen of their own.
 - Google and two-step sign-in (decisions [20261203-admin-mfa-google](decisions/20261203-admin-mfa-google.md),
-  [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)): while the team has Google
-  connected for the whole team (a Drive shared with the team, or a team Gmail, Calendar, Docs or Sheets, with stored
-  tokens whatever its status) every owner and admin must use two-step sign-in. A person's own Drive or Google app, Sign
-  in with Google and generic team MCP connections do not count. An owner or admin without an authenticator sees one
+  [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md),
+  [20261205-admin-mfa-team-workspace-only](decisions/20261205-admin-mfa-team-workspace-only.md)): while the team has a
+  Google Workspace account connected for the whole team (a Drive shared with the team, or a team Gmail, Calendar, Docs
+  or Sheets, with stored tokens whatever its status) every owner and admin must use two-step sign-in. A team connection
+  made with a consumer account (@gmail.com, @googlemail.com, or a Google app whose sign-in reported no hosted domain), a
+  person's own Drive or Google app, Sign in with Google and generic team MCP connections do not count. A Google app
+  keeps Google's hosted domain (`hd`) with its account; a Drive share is judged by its address. An owner or admin without an authenticator sees one
   line about it before Google opens in the team Drive and team Google app dialogs (`GoogleMfaNote.tsx`); members and
   the personal rows show nothing. An owner's or admin's password reset or reset link for a person (when made and when
   used) drops that person's own Google tokens (Drive removed, Google apps "Reconnect").
