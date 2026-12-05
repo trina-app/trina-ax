@@ -55,6 +55,7 @@ import { ChunkErrorBoundary } from './components/ChunkErrorBoundary'
 import { AnnounceProvider, Button, DialogHost, Spinner, Toaster } from './components/ui'
 import { useShownRecoveryCodes } from './components/RecoveryCodes'
 import { StatusDialogHost } from './components/StatusMessage'
+import { StepUpDialogHost } from './components/stepup/StepUpDialog'
 import { AcceptInvite, ForcedPassword, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
 import { AppSetup, AppSignIn, OpenApp } from './pages/OpenApp'
 import { ConnectChrome, ConnectChromeDone } from './pages/ConnectChrome'
@@ -551,6 +552,7 @@ export default function App() {
         <FileShareHost />
         <WideningDraftHost />
         <StatusDialogHost />
+        <StepUpDialogHost />
         <ImageViewerHost />
         <Toaster />
       </AnnounceProvider>

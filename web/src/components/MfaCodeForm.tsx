@@ -1,10 +1,11 @@
 // The code box of two-step verification (server/src/auth/mfa.ts): a code from the authenticator app or one recovery code
 // to confirm it's you before Admin (components/stepup/StepUp.tsx), and the first code from a newly added app
 // (components/stepup/AuthenticatorSetup.tsx). A code too short to be one is said here, in the person's language, without
-// asking the server (re-QA 12-03 NEW-C-1: the server's request check said it in English). Wrong codes lock only the
-// step-up for 15 minutes (429 step_up_locked): /api/me is read again so the screen says until when.
+// asking the server (re-QA 12-03 NEW-C-1: the server's request check said it in English). Too many wrong codes pause
+// them (429 step_up_wait, or step_up_locked for 15 minutes): the line says the real wait in minutes, and /api/me is read
+// again after a lock so the screen says until when and offers the other ways.
 import { useState, type FormEvent } from 'react'
-import { api, API, errorText, isApiError } from '../lib/api'
+import { api, API, ApiError, errorText, isApiError, waitMinutes } from '../lib/api'
 import { useLocale, useT } from '../i18n'
 import { readMeForStepUp } from '../store/session'
 import { Button, Field, inputCls } from './ui'
@@ -58,9 +59,12 @@ export function MfaCodeForm({ mode, shared, onDone, label, testId = 'mfa-code-fo
         await onDone(null)
       }
     } catch (err) {
-      // locked: the screen shows until when (Me.session.stepUp.lockedUntil)
-      if (isApiError(err, 'rate_limited') && err.body.params?.reason === 'step_up_locked') void readMeForStepUp()
-      setError(errorText(err, locale, t('error.network')))
+      // locked: the screen shows until when (Me.session.stepUp.lockedUntil) and the other ways
+      const reason = isApiError(err, 'rate_limited') ? err.body.params?.reason : undefined
+      if (reason === 'step_up_locked') void readMeForStepUp()
+      // too many wrong codes: the real wait in minutes, and (for the app's codes) that the other ways still work
+      if (reason === 'step_up_wait' || reason === 'step_up_locked') setError(`${t('stepUp.wait', { minutes: waitMinutes(err as ApiError) })}${mode === 'verify' ? ` ${t('stepUp.waitOther')}` : ''}`)
+      else setError(errorText(err, locale, t('error.network')))
     } finally {
       setBusy(false)
     }

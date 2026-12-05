@@ -14,11 +14,11 @@
 //   first one through Google): "I saved them" before Continue.
 import { ArrowLeft, KeyRound, LifeBuoy, ShieldCheck, Smartphone } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { PRODUCT } from '@mycel/shared'
 import { api, API, errorText } from '../../lib/api'
 import { canGoogleCheck } from '../../lib/googleCheck'
-import { formatDateTime } from '../../lib/format'
+import { formatTime } from '../../lib/format'
 import { firstStepUpView, lastStepUpMethod, needsRecoveryCodes, rememberStepUpMethod, stepUpMethods, type StepUpMethod, type StepUpState } from '../../lib/stepUp'
 import { useLocale, useT } from '../../i18n'
 import { useMe, useSession } from '../../store/session'
@@ -47,10 +47,13 @@ function renewOnce(session: string): Promise<string[]> {
   return p
 }
 
-export function StepUp({ embedded = false, onDone }: {
-  /** in a dialog (Settings): no "Back to the app", and `onDone` once the sign-in is stepped up */
+export function StepUp({ embedded = false, onDone, lead }: {
+  /** in a dialog (Settings, StepUpDialog.tsx): no "Back to the app", and `onDone` once the sign-in is stepped up */
   embedded?: boolean
   onDone?: () => void
+  /** in a dialog: the line on why it is asked here (the password change, a change just refused), in place of the
+   * general one */
+  lead?: string
 }) {
   const t = useT()
   const me = useMe()
@@ -76,7 +79,7 @@ export function StepUp({ embedded = false, onDone }: {
 
   return (
     <Frame embedded={embedded} title={codes || owe ? t('mfa.recoveryTitle') : !s || hasNoMethod(s) ? t('stepUp.setup.title') : t('stepUp.title')}
-      sub={codes || owe ? t(codes ? 'mfa.recoverySub' : 'stepUp.newCodesSub') : !s || hasNoMethod(s) ? t('stepUp.setup.why') : t('stepUp.why')}>
+      sub={codes || owe ? t(codes ? 'mfa.recoverySub' : 'stepUp.newCodesSub') : !s || hasNoMethod(s) ? lead ?? t('stepUp.setup.why') : lead ?? t('stepUp.why')}>
       {body}
     </Frame>
   )
@@ -86,6 +89,9 @@ const hasNoMethod = (s: StepUpState) => firstStepUpView(s, null) === 'setup'
 
 function Frame({ embedded, title, sub, children }: { embedded: boolean; title: string; sub: string; children: ReactNode }) {
   const t = useT()
+  const navigate = useNavigate()
+  // the way back: where the person came from (the Welcome, a chat), else the app's start
+  const cameFrom = () => ((window.history?.state as { idx?: number } | null)?.idx ?? 0) > 0
   if (embedded) {
     return (
       <div className="space-y-4" data-testid="step-up">
@@ -97,7 +103,7 @@ function Frame({ embedded, title, sub, children }: { embedded: boolean; title: s
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="step-up">
       <div className="mx-auto w-full max-w-md px-4 py-8 sm:py-12">
-        <Link to="/" className="mb-6 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted hover:text-ink" data-testid="step-up-back">
+        <Link to="/" onClick={(e) => { if (cameFrom()) { e.preventDefault(); navigate(-1) } }} className="mb-6 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted hover:text-ink" data-testid="step-up-back">
           <ArrowLeft size={15} aria-hidden /> {t('stepUp.back')}
         </Link>
         <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
@@ -123,15 +129,9 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   useEffect(() => {
     if ((view === 'setup' || view === 'setup-app') && firstStepUpView(s, null) !== 'setup') setView(firstStepUpView(s, lastStepUpMethod(userId)))
   }, [s, view, userId])
+  // wrong codes locked the authenticator (never a recovery code or Google): its view says until when; the other ways
+  // that still work stay right under it (QA 2026-12-05: the lock offered only "Check again")
   const locked = lockedUntil(s)
-  if (locked) {
-    return (
-      <div className="space-y-3" data-testid="step-up-locked">
-        <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert">{t('stepUp.locked', { time: formatDateTime(locked, locale) })}</p>
-        <Button className="w-full" onClick={() => void refreshMe()} data-testid="step-up-locked-retry">{t('stepUp.checkAgain')}</Button>
-      </div>
-    )
-  }
   const methods = stepUpMethods(s)
   const inBrowser = canGoogleCheck()
   const done = (m: StepUpMethod) => async () => {
@@ -186,7 +186,13 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
       {view === 'google' && googleBlock('step-up-method-google')}
-      {view === 'totp' && (
+      {view === 'totp' && locked && (
+        <div className="space-y-3" data-testid="step-up-locked">
+          <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert">{t(others.length ? 'stepUp.lockedOther' : 'stepUp.locked', { time: formatTime(locked, locale) })}</p>
+          <Button className="w-full" onClick={() => void refreshMe()} data-testid="step-up-locked-retry">{t('stepUp.checkAgain')}</Button>
+        </div>
+      )}
+      {view === 'totp' && !locked && (
         <div className="space-y-3" data-testid="step-up-method-totp">
           <p className="text-sm text-muted">{t('stepUp.codeHint', { app: PRODUCT.displayName })}</p>
           <MfaCodeForm mode="verify" shared={shared} testId="step-up-code" onDone={done('totp')} />
