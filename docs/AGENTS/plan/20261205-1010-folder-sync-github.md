@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 10:10
 - Branch: `feat/folder-sync-github`, stacked on `feat/folder-sync-desktop` (#1028)
-- Status: in progress
+- Status: done
 - Where: server (sync, integrations), desktop (terminal pane), shared API. Why: owner decision 13 of the folder sync
   plan ([20261202-0756-terminal-project-git.md](https://github.com/trina-app/trina-ax/blob/plan/terminal-project-git/docs/AGENTS/plan/20261202-0756-terminal-project-git.md),
   "Later": GitHub mode, with the fixes it needs before it ships). Code owner: pras. Product owner: Dion.
@@ -79,4 +79,10 @@ Out (listed):
 
 ## Result
 
-Filled in at the end.
+Built as planned. Where the choice sits: #1028 has no link sheet (the folder button opens the system folder picker,
+and Trina's link happens at the first terminal run's sync), so the two choices are one question on the pane's existing
+bar at that moment, before the first link; no new card. A reader never decides (the first Trina link of a project
+also needs edit access now). `not_connected` on POST is a 409 (a precondition, not a permission). Tests:
+`tests/unit/b-sync-github.test.ts` (routes, IDOR, other person's and team connection, bad names, link refusal),
+`tests/unit/e-folder-sync-github.test.ts` (clone line in bash/zsh, pull-then-run, commit-only, .git reading, flag),
+`tests/security/lib/p4-cases.ts` (matrix cases for the three routes).
