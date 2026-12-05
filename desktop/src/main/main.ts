@@ -412,6 +412,10 @@ const terminal = new TerminalHost({
     return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }) }
   },
   ...(dev && process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS ? { syncStableMs: Number(process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS) } : {}),
+  // GitHub mode's Connect GitHub (Settings › Connectors › GitHub of the team shown) and GitHub's own page to let the app
+  // see more repositories (docs/decisions/20261205-folder-sync-github.md)
+  openPage: (path) => { void win?.openPage(path) },
+  openExternal: (url) => { if (url.startsWith('https://github.com/')) openExternal(url) },
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -597,6 +601,13 @@ function registerIpc() {
   // the person's answer to the AI's run, on the pane's own bar only (never the team page)
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
   ipcMain.on('ui:term-answer-alt', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerAlt(id, shown))
+  // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
+  ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
+  // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar
+  ipcMain.on('ui:term-use-github', (e) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.useGitHub(team, me, win!.syncHttp()).catch(() => {}) })
+  })
   // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
   ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
     if (!fromTerm(e) || typeof id !== 'string') return
