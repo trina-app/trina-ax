@@ -155,6 +155,15 @@
   - **What people see:** the pane's line (last synced, not sent yet, waiting, offline, read only, media, left-out
     folders, paths not written); the run's step "Got 3 changes from the team · sent 5" for everyone in the chat
     (counts only). Never git words.
+  - **With the server changes of #1036 and #1048 (2026-12-05):** every zip entry and every delete carries `bases`
+    (the team file's sha256 this computer last had). A delete the team does not take (`notDeleted`) leaves the
+    manifest, so the receive brings the team's file back and the delete is not sent again; the pane says so. `full`
+    in changes and the refusals `storage_full`, `too_many_roots` and `nested_root` have their own pane lines. A list
+    counted from the start (`since: null`, also after the team's history started again) is a fresh start: a file whose
+    team version is this computer's base is not written (a local edit or delete is sent), a file the team no longer has
+    stays on this computer only (`localOnly`: never sent as new, never deleted), and a differing local edit keeps the
+    team's version beside it. A synced folder that is gone or is now a link is not synced at all (`missing`), so it is
+    never sent as every file deleted.
 - **Left out on purpose:** `systemd-run --scope` for the memory limit. A server that runs as a system service cannot
   start a scope without privileges, so the runner watches the resident memory instead.
 - **Tests:** `tests/unit/b-sync-git.test.ts` (the runner's environment, hooks, network, attributes on git below 2.43,

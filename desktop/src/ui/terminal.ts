@@ -61,8 +61,8 @@ const askWhy = h('div', { class: 'term-ask-why', 'data-testid': 'term-ask-why' }
 const askShared = h('div', { class: 'term-ask-shared', 'data-testid': 'term-ask-shared' })
 // the folder sync (docs/decisions/20261202-folder-sync.md): code from the team changed since the person's last run (on
 // every Run question while it is so), and the sync's own notes (the editor line, what each choice does)
-const askPulled = h('div', { class: 'term-ask-why', 'data-testid': 'term-ask-pulled' })
-const askSyncNote = h('div', { class: 'term-ask-note', 'data-testid': 'term-ask-sync-note' })
+const askPulled = h('div', { class: 'term-ask-why term-ask-sync', 'data-testid': 'term-ask-pulled' })
+const askSyncNote = h('div', { class: 'term-ask-note term-ask-sync', 'data-testid': 'term-ask-sync-note' })
 const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askShared, askPulled, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy, askSyncNote)
 let askId = ''
 let askShown = ''
@@ -228,7 +228,7 @@ function render() {
     askPulled.hidden = !s.ask.pulled?.length
     askPulled.textContent = s.ask.pulled?.length ? (s.ask.pulled.includes('*') ? tr('sync.pulledAll') : tr('sync.pulled', { files: s.ask.pulled.slice(0, 5).join(', ') + (s.ask.pulled.length > 5 ? ', …' : '') })) : ''
     askSyncNote.hidden = !sync || kind === 'sync-deletes'
-    askSyncNote.textContent = kind === 'sync-both' && sync ? `${tr('sync.bothNote', { moved: tr('sync.beforeLinking', { name: sync.name ?? '' }) })} ${tr('sync.editorNote')}` : kind === 'sync-first' ? tr('sync.editorNote') : ''
+    askSyncNote.textContent = kind === 'sync-both' && sync ? `${tr('sync.bothNote', { moved: tr('sync.beforeLinking', { name: sync.name ?? '' }) })}\n${tr('sync.editorNote')}` : kind === 'sync-first' ? tr('sync.editorNote') : ''
     askShared.hidden = !s.ask.shared
     askShared.textContent = s.ask.shared ? tr('term.askShared', { chat: s.ask.shared }) : ''
     // the line exactly as it will be typed, or the files one per line (text, never markup); a sync question has none
@@ -339,23 +339,29 @@ function sizeText(n: number): string {
 /** The folder sync's line (main/terminal.ts syncView). */
 function renderSync(s: TermState) {
   const v = s.sync
-  syncLine.hidden = !v || v.off === 'old_server'
+  // while the first-link question is on the bar, the line's "not kept in step yet" would contradict it: hidden then
+  const linking = s.ask?.kind === 'sync-first' || s.ask?.kind === 'sync-both'
+  syncLine.hidden = !v || v.off === 'old_server' || (linking && (v.state === 'waiting' || v.off === 'not_now' || v.off === 'not_linked'))
   if (!v || syncLine.hidden) return
   const parts: string[] = []
   if (v.state === 'offline') parts.push(tr('sync.offline'))
   else if (v.state === 'waiting') parts.push(tr('sync.waiting'))
   else if (v.state === 'off') {
     const off = v.off
-    parts.push(off === 'git_missing' ? tr('sync.offGit') : off === 'no_access' || off === 'no_project' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: v.folder || s.project || '' }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther'))
+    parts.push(off === 'git_missing' ? tr('sync.offGit') : off === 'no_access' || off === 'no_project' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: v.folder || s.project || '' }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther'))
   } else if (v.at) {
     const min = Math.floor((Date.now() - v.at) / 60_000)
     parts.push(min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) }))
   }
+  // receives still work while the team cannot record changes; sends are refused meanwhile
+  if (v.full && v.state !== 'off') parts.push(tr(v.full === 'repo_full' ? 'sync.offFull' : 'sync.offStorage'))
   if (v.readOnly) parts.push(tr('sync.readOnly'))
   else if (v.unsent) parts.push(tr('sync.unsent', { n: String(v.unsent) }))
   if (v.held) parts.push(tr('sync.held', { n: String(v.held) }))
   if (v.combine) parts.push(tr('sync.combineWait', { n: String(v.combine) }))
   if (v.trashed) parts.push(tr('sync.trashed', { n: String(v.trashed) }))
+  if (v.notDeleted) parts.push(tr('sync.notDeleted', { n: String(v.notDeleted) }))
+  if (v.localOnly) parts.push(tr('sync.localOnly', { n: String(v.localOnly) }))
   if (v.media) parts.push(tr('sync.media', { n: String(v.media) }))
   if (v.leftOut.length) parts.push(tr('sync.leftOut', { folders: v.leftOut.join(', ') }))
   if (v.problems.length) parts.push(tr('sync.notWritten', { paths: v.problems.join(', ') }))

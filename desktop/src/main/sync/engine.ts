@@ -21,12 +21,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { SYNC_ENTRIES_MAX, SYNC_ENTRY_MAX, SYNC_MEDIA_REPO_MAX, type SyncChangesList } from '@mycel/shared/api/sync'
+import { SYNC_ENTRIES_MAX, SYNC_ENTRY_MAX, SYNC_MEDIA_REPO_MAX, type SyncChangesList, type SyncSent } from '@mycel/shared/api/sync'
 import { UPLOAD_CHUNK_SIZE } from '@mycel/shared/api/common'
 import { foldCollisions, judgePath, pathKey } from '@mycel/shared/manifest/exclude'
 import { sameStat } from '@mycel/shared/manifest/walk'
 import { mediaKind } from '@mycel/shared/manifest/media'
-import { hashOneLink, readChunk, readOneLink, scanFolder, type LocalFile } from './read'
+import { hashOneLink, readChunk, readOneLink, realFolderOf, scanFolder, type LocalFile } from './read'
 import { safeRename, safeTrash, safeWrite, UnsafePath, type TrashFn } from './write'
 import { SyncStore, type FileMark, type SyncState } from './state'
 import { BadReceive, readZipFile, storedZip, storedZipSize, type ZipIn } from './zip'
@@ -51,7 +51,7 @@ export type SyncAsk =
 export type SyncAnswer = 'yes' | 'no' | 'none'
 
 /** Why the folder is not kept in step (the pane's line). */
-export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'other'
+export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
 
 export interface SyncReport {
   /** synced; off (see `off`); offline (the server could not be reached); combine (text conflicts wait for the AI) */
@@ -71,6 +71,13 @@ export interface SyncReport {
   unsent: number
   /** received deletes moved to the trash */
   trashed: number
+  /** deletes the team did not take (the team file changed since this computer had it): it comes back with the receive */
+  notDeleted: number
+  /** files here the team no longer has after its history started again: kept on this computer, never sent as new */
+  localOnly: number
+  /** the team cannot record changes now (the folder's files are over the cap, or the team's storage is full): sends are
+   * refused until then (SyncChangesList.full) */
+  full?: 'repo_full' | 'storage_full'
 }
 
 export interface FolderSyncOptions {
@@ -119,6 +126,8 @@ const reasonOf = (body: any): string | undefined => {
 
 /** Is this a status where a waking or busy server may answer later (retry)? */
 const retryable = (s: number) => s === 0 || s === 502 || s === 503 || s === 504
+
+const emptyReport = (): SyncReport => ({ outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], held: 0, unsent: 0, trashed: 0, notDeleted: 0, localOnly: 0 })
 
 class Offline extends Error { constructor() { super('offline'); this.name = 'Offline' } }
 class Off extends Error { constructor(readonly why: SyncOff) { super(why); this.name = 'Off' } }
@@ -181,9 +190,12 @@ export class FolderSync {
   }
 
   private async run(o: { chatId: string; turnId?: string; ask?: (a: SyncAsk) => Promise<SyncAnswer>; sendOnly?: boolean; retryMs?: number }): Promise<SyncReport> {
-    const r: SyncReport = { outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], held: 0, unsent: 0, trashed: 0 }
+    const r = emptyReport()
     const until = Date.now() + (o.retryMs ?? 0)
     try {
+      // the folder is gone or is now a link (moved, unplugged drive): never synced, so a missing folder is never sent
+      // as every file deleted
+      if (realFolderOf(this.o.root) !== this.o.root) throw new Off('missing')
       this.recover()
       if (!this.state.syncId) await this.link(o.chatId, until)
       if (!this.state.linked) {
@@ -213,6 +225,7 @@ export class FolderSync {
   private finish(r: SyncReport): SyncReport {
     this.waiting.clear()
     r.held = this.state.held.length
+    r.localOnly = this.state.localOnly.length
     this.save()
     return r
   }
@@ -239,7 +252,7 @@ export class FolderSync {
   private refusal(res: { status: number; body: any }): never {
     const reason = reasonOf(res.body)
     if (res.status === 429) throw new Offline()
-    const known: SyncOff[] = ['git_missing', 'no_project', 'guest', 'no_access', 'bad_subfolder', 'repo_full', 'too_many_files']
+    const known: SyncOff[] = ['git_missing', 'no_project', 'guest', 'no_access', 'bad_subfolder', 'repo_full', 'storage_full', 'too_many_roots', 'nested_root', 'too_many_files']
     throw new Off(known.includes(reason as SyncOff) ? (reason as SyncOff) : 'other')
   }
 
@@ -252,7 +265,7 @@ export class FolderSync {
     if (this.state.syncId !== b.syncId) {
       // another synced folder (a new link after an unlink): this computer starts again
       const root = this.state.root
-      this.state = { ...this.state, ...{ syncId: b.syncId, head: null, linked: false, files: {}, sent: {}, receiving: [], root } }
+      this.state = { ...this.state, ...{ syncId: b.syncId, head: null, linked: false, files: {}, sent: {}, receiving: [], localOnly: [], root } }
     }
     this.state.folder = b.folder
     this.state.canSend = b.canSend
@@ -315,6 +328,7 @@ export class FolderSync {
     if (!dest) throw new Off('other')
     for (const e of fs.readdirSync(this.o.root)) fs.renameSync(path.join(this.o.root, e), path.join(dest, e))
     this.state.files = {}
+    this.state.localOnly = []
   }
 
   // ---------------------------------------------------------------- local changes
@@ -339,7 +353,10 @@ export class FolderSync {
   private changes(): { changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[]; deleted: string[]; scan: ReturnType<typeof scanFolder> } {
     const scan = scanFolder(this.o.root)
     const changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[] = []
+    // files the team no longer has after its history started again: never sent back as new
+    const localOnly = new Set(this.state.localOnly)
     for (const [p, st] of scan.files) {
+      if (localOnly.has(p)) continue
       const m = this.state.files[p]
       if (m && sameStat(m as never, st)) continue
       let h
@@ -418,14 +435,17 @@ export class FolderSync {
       }
       const dels = last ? deletes : []
       if (!entries.length && !media.length && !dels.length) continue
-      const meta = { chatId: o.chatId, ...(o.turnId ? { turnId: o.turnId } : {}), base: this.state.head, deletes: dels, media: media.map((m) => ({ path: m.path, uploadId: m.uploadId, baseSha256: m.baseSha256 })) }
+      // the team file each zip entry and delete is based on: the server needs it for the paths its history does not keep
+      // (large media, frames, large files); it ignores it for the others
+      const bases = [...entries.map((e) => e.name), ...dels].map((p) => ({ path: p, baseSha256: this.baseSha(p) }))
+      const meta = { chatId: o.chatId, ...(o.turnId ? { turnId: o.turnId } : {}), base: this.state.head, deletes: dels, media: media.map((m) => ({ path: m.path, uploadId: m.uploadId, baseSha256: m.baseSha256 })), bases }
       const zip = entries.length ? storedZip(entries) : new Uint8Array(0)
       const res = await this.call(until, () => this.o.http.form(`/api/sync/${this.state.syncId}/send`, { meta: JSON.stringify(meta) }, zip))
       if (res.status !== 200) {
         if (reasonOf(res.body) === 'read_only') { this.state.canSend = false; r.unsent += entries.length + media.length + dels.length; return 'ok' }
         this.refusal(res)
       }
-      const b = res.body as { head: string | null; own?: string; applied: string[]; conflicts: string[]; keptBoth: { path: string; copy: string }[]; refused: { path: string; reason: string }[]; needsCombine?: { head: string | null; paths: string[] } }
+      const b = res.body as SyncSent
       if (b.needsCombine) return 'combine'
       const byPath = new Map<string, { st: LocalFile; sha256: string }>([...entries.map((e) => [e.name, e] as const), ...media.map((m) => [m.path, m] as const)])
       const done = (p: string) => {
@@ -441,6 +461,10 @@ export class FolderSync {
       // text conflicts (the merge, PR 1b): this computer's version is safe on the team (its pending point); the AI
       // combines it in the team folder. The local file stays as it is until the combined file comes.
       for (const p of b.conflicts ?? []) { done(p); r.combine.push(p); this.waiting.add(p) }
+      // deletes the team did not take (its file changed since this computer had it, or a path now a folder): the team
+      // file stays and is no longer this computer's base, so the receive brings it back instead of the delete going
+      // out again at every sync
+      for (const p of b.notDeleted ?? []) { if (!dels.includes(p)) continue; delete this.state.files[p]; delete this.state.sent[p]; r.notDeleted++ }
       // 1b: a merge's head holds bytes this computer did not send; its own point is the base, and the receive from
       // there brings the rest (received code, whoever wrote it)
       this.state.head = b.own ?? b.head
@@ -485,7 +509,7 @@ export class FolderSync {
 
   // ---------------------------------------------------------------- receive
 
-  private async fetchChanges(chatId: string, since: string | null, until: number): Promise<{ file: string; list: SyncChangesList & { restores?: unknown[] } }> {
+  private async fetchChanges(chatId: string, since: string | null, until: number): Promise<{ file: string; list: SyncChangesList }> {
     fs.mkdirSync(this.o.tmpDir, { recursive: true, mode: 0o700 })
     const file = path.join(this.o.tmpDir, `changes-${crypto.randomBytes(6).toString('hex')}.zip`)
     const q = `chatId=${encodeURIComponent(chatId)}${since ? `&since=${since}` : ''}`
@@ -497,7 +521,7 @@ export class FolderSync {
       return { status, body }
     })
     if (res.status !== 200) { fs.rmSync(file, { force: true }); this.refusal(res) }
-    let list: (SyncChangesList & { restores?: unknown[] }) | null = null
+    let list: (SyncChangesList) | null = null
     try {
       for (const e of readZipFile(file, { max: (n) => (n === 'changes.json' ? 64 * 1024 * 1024 : 0), maxEntries: 200_000 })) {
         if (e.name === 'changes.json') { list = JSON.parse(e.data.toString('utf8')); break }
@@ -546,7 +570,7 @@ export class FolderSync {
     return true
   }
 
-  private async apply(zipFile: string, list: SyncChangesList & { restores?: unknown[] }, r: SyncReport) {
+  private async apply(zipFile: string, list: SyncChangesList, r: SyncReport) {
     const scan = scanFolder(this.o.root)
     const localKeys = new Map<string, string>()
     for (const p of scan.files.keys()) { const parts = p.split('/'); for (let i = 1; i <= parts.length; i++) { const raw = parts.slice(0, i).join('/'); if (!localKeys.has(pathKey(raw))) localKeys.set(pathKey(raw), raw) } }
@@ -587,6 +611,10 @@ export class FolderSync {
       if (echo) delete this.state.sent[f.path]
       const now = localSha(f.path)
       if (now === f.sha256) { const st = scan.files.get(f.path)!; this.state.files[f.path] = markOf(st, f.sha256); continue }
+      // the team file is the one this computer has as its base (a list counted from the start lists every file): a
+      // local edit or delete is sent, no copy is made and a deleted file does not come back
+      const had = this.state.files[f.path]
+      if (had && had.size >= 0 && had.sha256 === f.sha256) continue
       // "Combine" at the first link: where both have a file, this computer's version stays and is sent
       if (now !== null && this.state.files[f.path] && this.state.files[f.path]!.size < 0) continue
       if (now !== null && edited(f.path)) {
@@ -598,6 +626,24 @@ export class FolderSync {
       }
       plan.push({ path: f.path, data, exec: f.exec, code: isCode })
       if (isCode && !echo) code.push(f.path)
+    }
+    // a list counted from the start (`since` null: the first receive, or the team's history started again and this
+    // computer's point is gone): a file this computer had that the team no longer has is not deleted here (nothing local
+    // is deleted without asking) and never sent back as new; it stays on this computer only
+    if (list.since === null) {
+      const onTeam = new Set([...list.files.map((f) => f.path), ...list.media.map((m) => m.path)])
+      const only = new Set(this.state.localOnly.filter((p) => !onTeam.has(p)))
+      for (const [p, m] of Object.entries(this.state.files)) {
+        if (m.size < 0 || onTeam.has(p)) continue
+        delete this.state.files[p]
+        delete this.state.sent[p]
+        if (scan.files.has(p)) only.add(p)
+      }
+      this.state.localOnly = [...only]
+    } else if (this.state.localOnly.length) {
+      // the team has the path again: it is an ordinary file of the folder from now on
+      const back = new Set(list.files.map((f) => f.path))
+      this.state.localOnly = this.state.localOnly.filter((p) => !back.has(p))
     }
     const deletes = list.deletes.filter((p) => !this.waiting.has(p) && judgePath(p).kind === 'ok')
     for (const p of deletes) if (scan.files.has(p) && !edited(p)) code.push(p)
@@ -649,6 +695,7 @@ export class FolderSync {
     }
     this.state.media = media
     this.state.leftOut = list.leftOut ?? this.state.leftOut
+    if (list.full) r.full = list.full
     this.state.head = list.head
     this.state.receiving = []
     this.save()
@@ -699,7 +746,7 @@ export class FolderSync {
   getMedia(until = Date.now() + 60_000): Promise<number> {
     return this.locked(async () => {
       let n = 0
-      const r: SyncReport = { outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], held: 0, unsent: 0, trashed: 0 }
+      const r = emptyReport()
       fs.mkdirSync(this.o.tmpDir, { recursive: true, mode: 0o700 })
       for (const m of [...this.state.media]) {
         const file = path.join(this.o.tmpDir, `media-${crypto.randomBytes(6).toString('hex')}`)
