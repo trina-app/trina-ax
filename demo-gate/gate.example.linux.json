@@ -16,7 +16,7 @@
     "secretFile": "/var/demo-gate/secrets/turnstile-secret"
   },
   "ai": {
-    "mode": "claude-subscription",
+    "mode": "anthropic-api-key",
     "credentialFile": "/var/demo-gate/secrets/ai-credential",
     "upstream": "https://api.anthropic.com"
   },

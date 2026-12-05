@@ -364,23 +364,23 @@ describe.skipIf(skip)('gate: model upstream', () => {
     expect(upstream.seen.length).toBe(0)
   })
 
-  test('the real credential replaces the dummy (subscription: Bearer + oauth beta)', async () => {
+  test('the real credential replaces the dummy (the API key: x-api-key, no Authorization)', async () => {
     upstream.seen.length = 0
     upstream.set(() => Response.json({ type: 'message', usage: { input_tokens: 1, output_tokens: 1 } }))
     const r = await msg(a, { path: '/v1/messages/count_tokens?beta=true' })
     expect(r.status).toBe(200)
     const s = upstream.seen[0]!
     expect(s.path).toBe('/v1/messages/count_tokens?beta=true')
-    expect(s.headers.authorization).toBe(`Bearer ${FAKE_CREDENTIAL}`)
-    expect(s.headers['x-api-key']).toBeUndefined()
-    expect(s.headers['anthropic-beta']).toBe('prompt-caching-2024-07-31,oauth-2025-04-20')
+    expect(s.headers['x-api-key']).toBe(FAKE_CREDENTIAL)
+    expect(s.headers.authorization).toBeUndefined()
+    expect(s.headers['anthropic-beta']).toBe('prompt-caching-2024-07-31')
     expect(JSON.stringify(s.headers)).not.toContain(DUMMY_CREDENTIAL)
   })
 
   test('response headers: allowlist only', async () => {
     upstream.set(() => SSE([{ type: 'message_start', message: { usage: { input_tokens: 1 } } }, { type: 'message_stop' }], {
-      'request-id': 'req_123', 'anthropic-organization-id': 'org-1', 'anthropic-ratelimit-unified-status': 'allowed',
-      'anthropic-ratelimit-unified-5h-utilization': '0.2', 'cf-ray': 'abc', 'set-cookie': 'x=y', 'x-custom': '1',
+      'request-id': 'req_123', 'anthropic-organization-id': 'org-1', 'anthropic-ratelimit-requests-remaining': '49',
+      'anthropic-ratelimit-tokens-remaining': '20000', 'cf-ray': 'abc', 'set-cookie': 'x=y', 'x-custom': '1',
     }))
     const r = await msg(a)
     expect(r.status).toBe(200)
@@ -390,11 +390,10 @@ describe.skipIf(skip)('gate: model upstream', () => {
     await r.text()
   })
 
-  test('the unified limit headers reach health and the usage log line, never the visitor', async () => {
+  test('the rate-limit headers stay here; the usage log line has counts only', async () => {
     upstream.set(() => SSE([{ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } }, { type: 'message_delta', usage: { output_tokens: 20 } }, { type: 'message_stop' }], {
-      'request-id': 'req_lim', 'anthropic-organization-id': 'org-lim', 'anthropic-ratelimit-unified-status': 'allowed',
-      'anthropic-ratelimit-unified-reset': '1795000000', 'anthropic-ratelimit-unified-5h-utilization': '0.31',
-      'anthropic-ratelimit-unified-7d-utilization': '0.05', 'anthropic-ratelimit-unified-7d-status': 'allowed',
+      'request-id': 'req_lim', 'anthropic-organization-id': 'org-lim', 'anthropic-ratelimit-requests-remaining': '49',
+      'anthropic-ratelimit-tokens-reset': '2026-12-05T00:00:00Z',
     }))
     const r = await msg(a)
     expect(r.status).toBe(200)
@@ -402,17 +401,15 @@ describe.skipIf(skip)('gate: model upstream', () => {
     expect(r.headers.get('request-id')).toBeNull()
     await r.text()
     const ida = /\/i\/([0-9a-f]{8})\./.exec(a)![1]!
-    const lim = (await until(async () => { const h = await g.health(); return h.upstream.limits.utilization5h === 0.31 ? h : null }, 3000, 'limits')).upstream.limits
-    expect(lim).toMatchObject({ utilization5h: 0.31, utilization7d: 0.05, status: 'allowed', resetAt: new Date(1795000000 * 1000).toISOString() })
-    expect(Number.isFinite(Date.parse(lim.seenAt))).toBe(true)
-    const line = await until(async () => g.log().split('\n').find((l) => l.includes('"upstream usage"') && l.includes(ida) && l.includes('"u5h":0.31')) ?? null, 3000, 'usage line')
-    expect(JSON.parse(line)).toMatchObject({ ev: 'upstream usage', instance: ida, tokens: 30, u5h: 0.31, u7d: 0.05 })
+    const line = await until(async () => g.log().split('\n').find((l) => l.includes('"upstream usage"') && l.includes(ida) && l.includes('"tokens":30')) ?? null, 3000, 'usage line')
+    expect(JSON.parse(line)).toMatchObject({ ev: 'upstream usage', instance: ida, tokens: 30 })
+    expect(JSON.stringify(await g.health())).not.toContain('ratelimit')
     for (const bad of ['req_lim', 'org-lim', 'ratelimit']) expect(g.log()).not.toContain(bad)
   })
 
   test('error rewrite: 401/403/402/400/404/500/502/529 all become the neutral 503', async () => {
     for (const status of [401, 403, 402, 400, 404, 500, 502, 529]) {
-      upstream.set(() => Response.json({ type: 'error', error: { type: status === 401 ? 'authentication_error' : 'overloaded_error', message: 'OAuth token has been revoked, organization disabled' } }, { status, headers: { 'request-id': 'req_9', 'retry-after': '9999' } }))
+      upstream.set(() => Response.json({ type: 'error', error: { type: status === 401 ? 'authentication_error' : 'overloaded_error', message: 'invalid x-api-key, organization disabled' } }, { status, headers: { 'request-id': 'req_9', 'retry-after': '9999' } }))
       const r = await msg(a)
       expect({ status, got: r.status }).toEqual({ status, got: 503 })
       expect(r.headers.get('request-id')).toBeNull()
@@ -483,7 +480,7 @@ describe.skipIf(skip)('gate: model upstream', () => {
     expect(g.log()).toContain('"model request: model pinned","instance"')
   })
 
-  test('429 (and a rejected unified window): the rest stop with the time the AI is back, calls paused, the landing says so', async () => {
+  test('429: the rest stop with the time the AI is back, calls paused, the landing says so', async () => {
     upstream.set(() => new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'limit' } }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '5' } }))
     const t0 = Date.now()
     const r = await msg(a)
@@ -514,22 +511,22 @@ describe.skipIf(skip)('gate: model upstream', () => {
     expect(landing).toContain('action="/__demo/start"')
   })
 
-  test('a rejected 5-hour window: the time is the window\'s own reset, past the one-hour pause', async () => {
+  test('a 429 with a long retry-after: the pause and its time stop at an hour', async () => {
     const g2 = await startGate({ upstream: upstream.url, turnstile: turnstile.url, locales: ['en'] })
     try {
       await warm(g2)
       const u = instanceUpstream(g2, fs.readdirSync(g2.instancesDir)[0]!)
-      const reset = Math.floor(Date.now() / 1000) + 3 * 3600
       upstream.set(() => new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'limit' } }), {
-        status: 429, headers: { 'content-type': 'application/json', 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': String(reset) },
+        status: 429, headers: { 'content-type': 'application/json', 'retry-after': String(3 * 3600) },
       }))
       const r = await msg(u)
       expect(r.status).toBe(403)
-      expect((await r.json() as { error: { resume_at: string } }).error.resume_at).toBe(new Date(reset * 1000).toISOString())
+      const back = Date.parse((await r.json() as { error: { resume_at: string } }).error.resume_at)
+      expect(back).toBeLessThanOrEqual(Date.now() + 3600_000)
+      expect(back).toBeGreaterThan(Date.now() + 3500_000)
       const h = await g2.health()
-      // the calls themselves wait at most an hour, then try again
       expect(Date.parse(h.upstream.cooldownUntil)).toBeLessThanOrEqual(Date.now() + 3600_000)
-      expect(await (await get(g2, visitor(), '/')).text()).toContain('answers again in about 3 hours')
+      expect(await (await get(g2, visitor(), '/')).text()).toContain('answers again in about 60 minutes')
     } finally { await g2.stop() }
   })
 })
@@ -696,11 +693,11 @@ describe.skipIf(skip)('gate: process groups', () => {
   })
 })
 
-describe.skipIf(skip)('gate: API key mode', () => {
+describe.skipIf(skip)('gate: the API key', () => {
   let g: Gate
-  beforeAll(async () => { g = await startGate({ upstream: upstream.url, turnstile: turnstile.url, locales: ['en'], ai: { mode: 'anthropic-api-key' } }); await warm(g) })
+  beforeAll(async () => { g = await startGate({ upstream: upstream.url, turnstile: turnstile.url, locales: ['en'] }); await warm(g) })
   afterAll(() => g?.stop())
-  test('x-api-key, no Bearer, no oauth beta', async () => {
+  test('x-api-key, no Bearer, the sign-in beta an instance sends is dropped', async () => {
     upstream.seen.length = 0
     upstream.set(() => Response.json({ type: 'message', usage: {} }))
     const u = instanceUpstream(g, fs.readdirSync(g.instancesDir)[0]!)

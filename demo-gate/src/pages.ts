@@ -281,7 +281,7 @@ const wordmark = (label: string) => `<div class="brand" role="img" aria-label="$
 export const LANGUAGE_NAMES: Record<Locale, string> = { en: 'English', ko: '한국어', ja: '日本語', zh: '中文', es: 'Español', id: 'Bahasa Indonesia' }
 
 /** "about 40 minutes" / "about 3 hours" / "about 4 days" in the page's language: minutes up to 90 (at least 2: a few
- * seconds reads as a couple of minutes), then whole hours rounded up to 48, then whole days rounded up (a 7-day window) */
+ * seconds reads as a couple of minutes), then whole hours rounded up to 48, then whole days rounded up */
 export function restDuration(ms: number, locale: Locale): string {
   const w = WORDS[locale]
   const min = Math.max(2, Math.ceil(ms / 60_000))

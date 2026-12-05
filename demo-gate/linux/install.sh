@@ -82,7 +82,6 @@ mkuser tdgate $G/state
 mkuser tdrun /nonexistent
 mkuser tdtunnel /var/demo-tunnel
 mkuser tdbuild /var/demo-build
-mkuser tdcred /var/lib/trina-demo-cred
 RUN_UID=$(id -u tdrun) RUN_GID=$(id -g tdrun)
 
 # ---- nothing of the demo runs while its files change; off until every check passed (also across a reboot) ----
@@ -115,7 +114,6 @@ install -d -o root -g root -m 755 $O $O/bin $O/etc /etc/trina-demo
 install -d -o tdgate -g tdgate -m 700 $G $G/state $G/secrets
 install -d -o tdtunnel -g tdtunnel -m 700 /var/demo-tunnel
 install -d -o tdbuild -g tdbuild -m 700 /var/demo-build
-install -d -o tdcred -g tdcred -m 700 /var/lib/trina-demo-cred
 
 # ---- the instances' file system: XFS with reflink on a loop image, so a clone of a snapshot costs no space ----
 if [ ! -f $IMG ]; then
@@ -176,7 +174,9 @@ ln -s "$CH_VERSION/$CH_DIR" $O/chrome-headless-shell.new/current; swap $O/chrome
 t=$(mktemp -d); unzip -q "$ST/dl/bun.zip" -d "$t"; install -m 755 "$t/bun-linux-x64/bun" $O/bin/bun; rm -rf "$t"
 install -m 755 "$ST/dl/cloudflared" $O/bin/cloudflared
 chk $O/claude/bin/claude "$CLAUDE_SHA256"; chk $O/bin/cloudflared "$CLOUDFLARED_SHA256"
-for f in tdnft-load tdsnap-rebuild tdgate-set-credential tdcred-credsync tdfw-check tdscope tddeploy; do install -m 755 "$HERE/$f" $O/bin/; done
+for f in tdnft-load tdsnap-rebuild tdgate-set-credential tdfw-check tdscope tddeploy; do install -m 755 "$HERE/$f" $O/bin/; done
+# an older install copied a Claude login into the gate (a credential user and a timer): gone, the gate takes an API key
+rm -f $O/bin/tdcred-credsync
 install -m 644 "$HERE/trina-demo.nft" $O/etc/
 rm -rf $O/app.new; mv "$ST/app" $O/app.new
 if [ -d $O/app ]; then rm -rf $O/app-old; mv $O/app $O/app-old; fi
@@ -230,8 +230,10 @@ YML
   chown tdtunnel:tdtunnel /var/demo-tunnel/config.yml; say "tunnel $HOST configured"
 fi
 rm -rf "${S:?}"
-# until a person signs in as tdcred: a placeholder the gate can start with (every AI answer is then "busy")
-[ -f $G/secrets/ai-credential ] || { (umask 077; echo sk-ant-oat01-placeholder-no-login-yet > $G/secrets/ai-credential); chown tdgate:tdgate $G/secrets/ai-credential; say "AI credential: placeholder until the tdcred login"; }
+# until the operator puts the Anthropic API key in (README "Hosting on Linux", Credential): a placeholder the gate can
+# start with (every AI answer is then "busy")
+[ -f $G/secrets/ai-credential ] || { (umask 077; echo sk-ant-api03-placeholder-no-key-yet > $G/secrets/ai-credential); chown tdgate:tdgate $G/secrets/ai-credential; say "AI credential: placeholder until the API key is set"; }
+grep -q '^sk-ant-api03-' $G/secrets/ai-credential || say "note: the AI credential is not an Anthropic API key: every AI answer is \"busy\" until one is set (tdgate-set-credential)"
 
 # ---- the gate's config: made once from the example, then only codeVersion follows the app ----
 VER=$($O/node/bin/node -p 'require("/opt/trina-demo/app/server/package.json").version')
@@ -250,7 +252,11 @@ else
   # shellcheck disable=SC2016
   $O/node/bin/node -e '
     const fs = require("node:fs"); const f = "/var/demo-gate/gate.json"; const c = JSON.parse(fs.readFileSync(f, "utf8"))
-    if (c.pool.codeVersion !== process.argv[1]) { c.pool.codeVersion = process.argv[1]; fs.writeFileSync(f + ".new", JSON.stringify(c, null, 2) + "\n", { mode: 0o600, flag: "wx" }); fs.renameSync(f + ".new", f); console.log("install: gate.json codeVersion " + process.argv[1]) }
+    let changed = false
+    if (c.pool.codeVersion !== process.argv[1]) { c.pool.codeVersion = process.argv[1]; changed = true; console.log("install: gate.json codeVersion " + process.argv[1]) }
+    // the gate sends an API key only: an older gate.json named another ai.mode
+    if (c.ai && c.ai.mode !== undefined && c.ai.mode !== "anthropic-api-key") { c.ai.mode = "anthropic-api-key"; changed = true; console.log("install: gate.json ai.mode anthropic-api-key") }
+    if (changed) { fs.writeFileSync(f + ".new", JSON.stringify(c, null, 2) + "\n", { mode: 0o600, flag: "wx" }); fs.renameSync(f + ".new", f) }
   ' "$VER"
 fi
 safe_file "$G/gate.json"; chown -h tdgate:tdgate "$G/gate.json"; chmod 600 "$G/gate.json"
@@ -326,10 +332,11 @@ say "reflink clone ok"
 runuser -u tdrun -- sh -c 'd=/srv/tdg/i/.bwrap-check; rm -rf "$d"; mkdir -m 700 "$d" && /usr/bin/bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts --hostname demo --ro-bind / / --tmpfs /srv/tdg --bind "$d" "$d" --tmpfs /run --tmpfs /tmp --tmpfs /dev/shm --dev /dev --proc /proc -- /opt/trina-demo/bin/tdscope /usr/bin/bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev /bin/true; r=$?; rm -rf "$d"; exit $r' || die "the instance sandbox (bwrap, with a nested bwrap) does not run as tdrun"
 say "bwrap ok as tdrun (instance sandbox and a nested one)"
 
-# the login copy only where someone signed in as tdcred: a host on a long-lived token (claude setup-token, handed to
-# tdgate-set-credential) keeps the timer off, so a later install does not turn it back on
-if [ -f /var/lib/trina-demo-cred/.claude/.credentials.json ]; then
-  systemctl enable --now trina-demo-credsync.timer >/dev/null
+# an older install's login copy timer: stopped and removed (its user and folder are left for the operator to remove)
+if systemctl cat trina-demo-credsync.timer >/dev/null 2>&1; then
+  systemctl disable --now trina-demo-credsync.timer trina-demo-credsync.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/trina-demo-credsync.timer /etc/systemd/system/trina-demo-credsync.service; systemctl daemon-reload
+  say "the old credential copy timer is removed; remove its user when it is no longer needed: userdel -r tdcred"
 fi
 
 off() { systemctl disable --now trina-demo-tunnel.service trina-demo-gate.service >/dev/null 2>&1 || true; }

@@ -39,7 +39,7 @@ start when `pool.runAs` is missing or is its own uid (`allowSameUser: true` is f
 
 [`gate.example.linux.json`](gate.example.linux.json) and [`linux/`](linux/) set the gate up on an amd64 Linux host
 (built on Ubuntu 26.04, 28 GB of memory: 30 visitors at once) that also runs other services. Everything is the
-demo's own: five system users, one nft table, a few units and one sudoers file; no other service, user or firewall
+demo's own: four system users, one nft table, a few units and one sudoers file; no other service, user or firewall
 table is changed.
 
 | user | runs | may reach (nft `inet trina_demo`, by socket uid) |
@@ -48,7 +48,6 @@ table is changed.
 | `tdrun` | the instances (through sudo, each in its own bwrap, in the gate's cgroup) | 127.0.0.1:19191 (the gate's model upstream) and 19200–19399; nothing else, no DNS |
 | `tdtunnel` | cloudflared (`trina-demo-tunnel.service`) | 127.0.0.1:19190, the DNS stub, the Cloudflare edge :443/:7844 |
 | `tdbuild` | the nightly snapshot builder | nothing: its unit has a network namespace of its own (`PrivateNetwork=yes`, loopback only) |
-| `tdcred` | the Claude Code login the gate uses | not restricted (it runs Claude Code only) |
 
 Answers on allowed connections pass (`ct state established`); everything else from these users is rejected, the LAN,
 Tailscale (100.64/10) and every local service (Postgres and others) included. Each instance takes three ports of
@@ -101,12 +100,12 @@ the Cloudflare ranges), and `trina-demo-nft.timer` loads the table again within 
   `POST /api/demo/persona` needs a key per instance. The gate makes it, keeps it in memory and writes only its SHA-256
   to the clone's demo file (`gateKeySha256`); a free-roam instance without that hash signs nobody in, and before an
   instance is warm the gate checks it refuses a sign-in without the key.
-- **Credential.** A person signs in once as `tdcred` (`sudo -u tdcred -H /opt/trina-demo/claude/bin/claude`, then
-  `/login`). `trina-demo-credsync.timer` copies the access token into the gate's credential file every 5 minutes
-  through `tdgate-set-credential` (the one command `tdcred` may run as `tdgate`), and lets Claude Code renew the login
-  when less than 20 minutes are left. `install.sh` turns that timer on only when this login exists. Or use a long-lived
-  token from `claude setup-token`, piped on stdin to `sudo -u tdgate /opt/trina-demo/bin/tdgate-set-credential`, with
-  the timer left off.
+- **Credential.** An Anthropic API key (`sk-ant-api03-…`) in `/var/demo-gate/secrets/ai-credential`, mode 600, owned
+  by `tdgate`: only the gate's user can read it. The operator pipes it on stdin to
+  `sudo -u tdgate /opt/trina-demo/bin/tdgate-set-credential` (it refuses anything that is not an API key and never
+  prints it); the gate reads the file again when it changes, no restart. Give the demo a key of its own in its own
+  Anthropic Console workspace and set a **spend limit** on that workspace: the gate's daily cap
+  (`limits.dailyWeightedTokens`) is a token count, the workspace limit is the dollar ceiling if anything goes wrong.
 - **Tunnel.** One named tunnel per host, created for it, with one connector. **Never add a second connector to a tunnel
   that serves the live hostname from another machine**: Cloudflare spreads requests over connectors, and a visitor's
   next request would reach a gate that does not know their instance ("session ended"). To move the live hostname,
@@ -126,7 +125,7 @@ sudo sh STAGE/app/demo-gate/linux/install.sh --stage STAGE --origin https://demo
 (run it again after a new stage to update the app; `gate.json` is kept, its `pool.codeVersion` follows the app). It
 installs only missing packages (`xfsprogs`, `libheif-examples`), loads the nft table and runs `tdfw-check` before any
 unit starts, checks reflink and the instance sandbox as `tdrun`, builds the first snapshots, starts the gate and the
-tunnel and runs `tdfw-check` again (on a failure it stops both). Until the `tdcred` login the credential is a
+tunnel and runs `tdfw-check` again (on a failure it stops both). Until the API key is set the credential is a
 placeholder and every AI answer is "busy".
 
 | unit | |
@@ -135,7 +134,6 @@ placeholder and every AI answer is "busy".
 | `trina-demo-tunnel.service` | cloudflared, `/var/demo-tunnel/config.yml` |
 | `trina-demo-nft.timer` | `tdnft-load` every minute: the table when it is missing or changed, Turnstile's addresses |
 | `trina-demo-snapshots.timer` | `tdsnap-rebuild` at 05:00: build, canary scan, move in (`TD_LOCALES="en ko"` for some) |
-| `trina-demo-credsync.timer` | `tdcred-credsync` every 5 minutes (only with a `tdcred` login) |
 
 `tdfw-check` (root) checks the table from each user (the internet, the LAN, Tailscale, Postgres on loopback, DNS, and
 what each may reach).
@@ -192,7 +190,7 @@ refuses to start otherwise) and are read again when they change.
 |---|---|---|
 | `publicOrigin` | `https://demo.trina.app` | the instances' only public origin; the persona sign-in's `Origin` |
 | `listen`, `upstreamListen` | 127.0.0.1:19190, :19191 | public port (the tunnel), model upstream port (the instances); loopback only |
-| `ai.mode` | `claude-subscription` | ONE switch: `claude-subscription` sends `Authorization: Bearer` + the oauth beta; `anthropic-api-key` sends `x-api-key` and drops the oauth beta |
+| `ai.mode` | `anthropic-api-key` | the only value: `ai.credentialFile` holds an Anthropic API key, sent as `x-api-key` (never an `Authorization` header); a sign-in beta an instance sends is dropped. Any other value stops the gate at start |
 | `ai.upstream` | `https://api.anthropic.com` | https only (plain http to this machine for tests) |
 | `ai.models`, `ai.defaultModel` | the Sonnet ids (`claude-sonnet-5-5`, `-5`, `-4-6`, `-4-5`) and the small Haiku ids Claude Code uses for side calls (`claude-haiku-5-5`, `-4-5`); `claude-sonnet-5-5` | the model pin: a request whose `model` is not one of these (or one with a `-YYYYMMDD` date) is sent with `defaultModel` instead, so an Opus request costs Sonnet and still answers (a refusal would read as "busy" on every try) |
 | `pool.runAs`, `pool.allowSameUser`, `pool.sudo` | required, false, `/usr/bin/sudo` | the instance user (above); same user only for tests |
@@ -239,7 +237,7 @@ removed by the sweeper (once they are an hour old).
 | `POST /__demo/resume` | our Origin only; a visitor with a live instance (by the gate cookie) is signed in as the new hire again on that instance, the same persona call as start, 303 to `/`. "Continue as Mina" after signing out: sign-in with a password is fenced in the demo, so this is the only way back |
 | `POST /__demo/seen` | form `lang`, `what` (one of `pageShown`, `turnstileShown`, `turnstileError`; anything else 400); our Origin only (and no `sec-fetch-site: cross-site`), as start. The start page's own script sends it with `navigator.sendBeacon` (CSP `connect-src 'self'`), each `what` at most once per page load: `pageShown` on the landing page once it renders, `turnstileShown` when the widget's box fills or its first callback fires, `turnstileError` on its error callback. Counted per locale (`-` for a language this gate does not run); 204, no cookie read or set. At most 60 per address per hour (memory only, under the start limits' keyed hash), then 429 and not counted |
 | `GET /__demo/status` | `{available}` for the scripted demo's button |
-| `GET /__demo/health` | pool, live, streams, daily tokens, snapshot age, upstream state (with `upstream.limits`: the account's unified 5h/7d utilization as fractions, status, reset, seenAt); loopback peers without the tunnel's client IP header only |
+| `GET /__demo/health` | pool, live, streams, daily tokens, snapshot age, upstream state (streams, cooldown, `restUntil`, last status, when the key was last refused); loopback peers without the tunnel's client IP header only |
 | `GET /__demo/stats?days=30` | the daily totals (`stateDir/stats.json`, 0600, 400 days kept) per UTC day and locale (`en`, `ko`, `-` when unknown): `landing` (a start-page GET from anything but a bot), `landingBot` (a start-page GET whose User-Agent is empty or looks like a bot, crawler, link preview or tool: `BOT_UA` in `src/public.ts`; these never run the page's script), `pageShown`, `turnstileShown`, `turnstileError` (the start page's beacon, below: real views in a browser, the widget rendered, its error callback fired), `busyShown`, `refusedPaused`, `refusedFull`, `refusedLimit`, `turnstilePass`, `turnstileFail`, `starts`, `startFailed`, `resumes`, `questions` (a 2xx `POST /api/chats/:id/messages`), `hitLimit` (once per visitor, at the instance's own demo limit), `startFree`, `tokens` (weighted) and time active (last request or WebSocket close minus start) as `dur.lt2m`, `dur.2to10m`, `dur.10to30m`, `dur.30to60m`, `dur.60mPlus`; plus `distinctStarters24h` (the count of the start limits' keyed hashes). **No visitor ids**: counters only, never an address, hash or cookie. Same check as health |
 | `GET /__demo/go/start-free` | the free-roam app's "Start free" button (the demo file's `signupUrl`, `scripts/demo/steepling/make.ts`): counts `startFree` with the visitor's locale, 302 to `links.pricing` |
 | everything else | proxied to the visitor's instance (HTTP and WebSocket); refused first: `/api/admin*`, `/api/setup*`, `/api/credential*`, `/api/me/credential*`, invites, guest invites, team links, password resets, `/api/auth/password`, `/api/demo/persona`, integration OAuth callbacks, `/oauth*`, `/mcp`, `/connector-uploads`, `/connector-downloads`, and the web pages `/invite`, `/join`, `/reset-password`, `/setup` |
@@ -249,15 +247,15 @@ removed by the sweeper (once they are an hour old).
 `POST /i/<id>.<secret>/v1/messages` and `/v1/messages/count_tokens` only (query `beta=true` at most). The path secret
 is checked in constant time; the instance's dummy credential is dropped and the real one put on. Request headers:
 anthropic-version, anthropic-beta, content-type, accept, user-agent, x-app. Response headers: `content-type` and
-`cache-control` only. The `anthropic-ratelimit-unified-*` headers are read here (a `rejected` window or a 429 pauses
-calls until the reset, at most an hour, and the visitor is told when: `upstream.restUntil` in health) and never passed on.
+`cache-control` only. A 429 pauses calls for its `retry-after` (at most an hour; 30 s when it names none) and the
+visitor is told when (`upstream.restUntil` in health); the rate-limit headers are never passed on.
 
 | upstream answer | the instance gets |
 |---|---|
 | 2xx | as it came (headers: allowlist); usage counted from `message_start` / `message_delta` (or the JSON body) |
 | 400 `invalid_request_error` "prompt is too long" | passed through (status and body), so the engine compacts or starts fresh |
 | the instance's own cap (demo limit × 1.2), or PAUSE | 403 `{"type":"error","error":{"type":"permission_error","message":"budget_exceeded"}}` (the product proxy's budget stop) |
-| the AI account resting: a 429 or a `rejected` window (this request or an earlier one, until its time); the daily cap | the same 403 with `"resume_at":"<ISO time>"` in `error`: the window's reset when the headers named one (at most 8 days), else the pause's end; the daily cap the next UTC midnight. Nothing goes upstream. The instance says "the AI is resting, try again around 14:30" (docs/decisions/20261204-demo-rest-stop.md) |
+| the API key resting at its rate limit: a 429 (this request or an earlier one, until its time); the daily cap | the same 403 with `"resume_at":"<ISO time>"` in `error`: the pause's end; the daily cap the next UTC midnight. Nothing goes upstream. The instance says "the AI is resting, try again around 14:30" (docs/decisions/20261204-demo-rest-stop.md) |
 | any other non-2xx, an unreachable upstream, no free stream, an `error` event inside a stream | 503 `{"type":"error","error":{"type":"api_error","message":"The demo is busy, try again in a bit."}}` with `x-should-retry: false` (in a stream: the same object as an `error` event) |
 
 Why that neutral shape, from the instance's own code: a 401 would make its model proxy mark the AI connection

@@ -21,8 +21,8 @@ export const neutralError = () => ({ type: 'error', error: { type: 'api_error', 
 export const BUDGET_STATUS = 403
 export const budgetError = () => ({ type: 'error', error: { type: 'permission_error', message: 'budget_exceeded' } })
 /**
- * The AI resting until a known time: the same budget stop, with `resume_at` (ISO). The account behind the gate hit its
- * limit (a rejected unified window or a 429), or the day's cap is used up. The instance's proxy reads the time
+ * The AI resting until a known time: the same budget stop, with `resume_at` (ISO). The API key behind the gate hit its
+ * rate limit (a 429), or the day's cap is used up. The instance's proxy reads the time
  * (server proxy/model-proxy.ts) and the visitor reads "The AI is resting. Try again around 14:30" in their own time,
  * instead of "busy" on every try. Nothing was sent upstream: nothing counts against the visitor's questions. Never a
  * request-id, a retry-after or any word about the account.
@@ -33,7 +33,7 @@ export const nextUtcDay = (now = Date.now()): number => { const d = new Date(now
 export const NEUTRAL_HEADERS: Record<string, string> = { 'content-type': 'application/json', 'x-should-retry': 'false', 'cache-control': 'no-store' }
 
 /** Response headers that go back to an instance; everything else stays here (request-id, organization id, the
- * anthropic-ratelimit-unified-* headers, cf-*, set-cookie, server, via …). */
+ * anthropic-ratelimit-* headers, cf-*, set-cookie, server, via …). */
 export const RESPONSE_HEADER_ALLOW = new Set(['content-type', 'cache-control'])
 export function allowedResponseHeaders(h: Record<string, string | string[] | undefined>): Record<string, string> {
   const out: Record<string, string> = {}
@@ -47,13 +47,13 @@ export function allowedResponseHeaders(h: Record<string, string | string[] | und
 
 /** Request headers the gate passes on (the product proxy's FORWARD_HEADERS); the instance's dummy credential never. */
 export const FORWARD_REQUEST_HEADERS = ['anthropic-version', 'anthropic-beta', 'content-type', 'accept', 'user-agent', 'x-app']
+/** the beta of a Claude sign-in token: an instance's engine may send it, an API key request must not */
 export const OAUTH_BETA = 'oauth-2025-04-20'
 const BETA_RE = /^[a-z0-9][a-z0-9-]{0,80}-\d{4}-\d{2}-\d{2}$/
-/** The anthropic-beta list for the mode: the subscription needs the oauth beta, an API key must not send it. */
-export function betaFor(mode: 'claude-subscription' | 'anthropic-api-key', inbound: string | undefined): string | null {
+/** The anthropic-beta list that goes upstream with the API key: well-formed betas only, never the sign-in one. */
+export function betaFor(inbound: string | undefined): string | null {
   const s = new Set((inbound ?? '').split(',').map((x) => x.trim()).filter((x) => BETA_RE.test(x)))
-  if (mode === 'claude-subscription') s.add(OAUTH_BETA)
-  else s.delete(OAUTH_BETA)
+  s.delete(OAUTH_BETA)
   return s.size ? [...s].join(',') : null
 }
 
@@ -144,7 +144,7 @@ export function modelAllowed(model: unknown, allowed: readonly string[]): boolea
 /**
  * The model pin: a request body that names a model outside the allow-list gets `fallback` instead (the default Sonnet).
  * We rewrite rather than refuse: the instance's turn then still answers (a refusal would read as "busy" on every try
- * when a turn asks for Opus, which a subscription turn does when nobody chose a model), and the cost stays Sonnet's.
+ * when a turn asks for Opus), and the cost stays Sonnet's.
  * Returns the body to send, and the model the request named when it was changed (for the log). A body that is not a
  * JSON object is passed on as it came (the instance's proxy checked it; Anthropic refuses it).
  */

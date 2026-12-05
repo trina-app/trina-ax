@@ -20,9 +20,6 @@ import type { GateStats } from './stats.ts'
 const PATH_RE = /^\/i\/([0-9a-f]{8})\.([A-Za-z0-9_-]{43})(\/v1\/messages(?:\/count_tokens)?)$/
 const MAX_BODY = 64 * 1024 * 1024
 const MAX_COOLDOWN_S = 3600
-/** the furthest a "back around" time may be (a 7-day window's reset is at most a week away) */
-const MAX_REST_MS = 8 * 24 * 3600 * 1000
-
 /** A counting semaphore with a wait limit. */
 export class Semaphore {
   active = 0
@@ -56,79 +53,10 @@ export interface UpstreamDeps {
 
 export interface UpstreamStatus {
   streams: number; waiting: number; cooldownUntil: string | null
-  /** the AI account is resting at its limit until about this time (the reset of the rejected window, else the cooldown):
-   * the landing page says so and every model call gets the rest stop with this time. null: not resting */
+  /** the API key is resting at its rate limit until about this time (the 429's retry-after, at most an hour): the
+   * landing page says so and every model call gets the rest stop with this time. null: not resting */
   restUntil: string | null
-  lastStatus: number | null; credentialRefusedAt: string | null; limits: UnifiedLimits
-}
-
-/** The account's unified rate-limit windows as last seen: only numbers and status words, never another header. */
-export interface UnifiedLimits {
-  /** 5-hour / 7-day window use as a fraction (0.42 = 42 %) */
-  utilization5h: number | null
-  utilization7d: number | null
-  status: string | null
-  resetAt: string | null
-  /** every unified window the response named (e.g. "5h", "7d", "7d_opus"): utilization, status, reset */
-  windows: Record<string, { utilization?: number; status?: string; resetAt?: string }>
-  seenAt: string | null
-}
-
-const UNIFIED = 'anthropic-ratelimit-unified-'
-const WINDOW_RE = /^anthropic-ratelimit-unified-([a-z0-9_]{1,24}(?:-[a-z0-9_]{1,24})?)-(utilization|status|reset)$/
-const WORD_RE = /^[a-z_]{1,32}$/
-const MAX_WINDOWS = 8
-
-export const emptyLimits = (): UnifiedLimits => ({ utilization5h: null, utilization7d: null, status: null, resetAt: null, windows: {}, seenAt: null })
-
-const fraction = (v: string | null | undefined): number | undefined => {
-  if (v == null || !/^\s*[0-9]+(?:\.[0-9]+)?\s*$/.test(v)) return undefined
-  const n = Number(v)
-  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : undefined
-}
-const word = (v: string | null | undefined): string | undefined => {
-  const w = v?.trim().toLowerCase()
-  return w && WORD_RE.test(w) ? w : undefined
-}
-/** a reset time: unix seconds (what Anthropic sends) or an ISO date; anything else is dropped */
-const resetIso = (v: string | null | undefined): string | undefined => {
-  const t = v?.trim()
-  if (!t) return undefined
-  const ms = /^[0-9]{9,11}$/.test(t) ? Number(t) * 1000 : /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/.test(t) ? Date.parse(t) : NaN
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
-}
-
-/** Read the unified rate-limit headers of one response; null when it carried none. Other headers are never read. */
-export function parseUnifiedLimits(h: Headers | Record<string, string | string[] | undefined>, now = Date.now()): UnifiedLimits | null {
-  const get = (k: string): string | undefined => {
-    if (h instanceof Headers) return h.get(k) ?? undefined
-    const v = h[k]
-    return Array.isArray(v) ? v[0] : v
-  }
-  const names: string[] = []
-  if (h instanceof Headers) h.forEach((_v, k) => { if (k.startsWith(UNIFIED)) names.push(k) })
-  else for (const k of Object.keys(h)) if (k.toLowerCase().startsWith(UNIFIED)) names.push(k.toLowerCase())
-  if (!names.length) return null
-  const out = emptyLimits()
-  out.status = word(get(UNIFIED + 'status')) ?? null
-  out.resetAt = resetIso(get(UNIFIED + 'reset')) ?? null
-  for (const k of names.sort()) {
-    const m = WINDOW_RE.exec(k)
-    if (!m) continue
-    const [, name, kind] = m as unknown as [string, string, 'utilization' | 'status' | 'reset']
-    if (!out.windows[name] && Object.keys(out.windows).length >= MAX_WINDOWS) continue
-    const v = get(k)
-    const val = kind === 'utilization' ? fraction(v) : kind === 'status' ? word(v) : resetIso(v)
-    if (val === undefined) continue
-    const w = (out.windows[name] ??= {}) as Record<string, number | string>
-    w[kind === 'reset' ? 'resetAt' : kind] = val
-  }
-  for (const [name, w] of Object.entries(out.windows)) if (!Object.keys(w).length) delete out.windows[name]
-  out.utilization5h = out.windows['5h']?.utilization ?? null
-  out.utilization7d = out.windows['7d']?.utilization ?? null
-  if (out.status === null && out.utilization5h === null && out.utilization7d === null && !Object.keys(out.windows).length) return null
-  out.seenAt = new Date(now).toISOString()
-  return out
+  lastStatus: number | null; credentialRefusedAt: string | null
 }
 
 export function createUpstream(d: UpstreamDeps) {
@@ -142,11 +70,8 @@ export function createUpstream(d: UpstreamDeps) {
   }
   const dropIdle = (id: string, s: Semaphore) => { if (s.active === 0 && s.waiting === 0 && perInstance.get(id) === s) perInstance.delete(id) }
   let cooldownUntil = 0
-  /** when the account's rejected window resets (may be later than the capped cooldown); cleared by the next 2xx */
-  let restUntil = 0
   let lastStatus: number | null = null
   let credentialRefusedAt: number | null = null
-  let limits = emptyLimits()
   let cred: { mtime: number; value: string } | null = null
   const credential = (): string => {
     const st = fs.statSync(d.cfg.ai.credentialFile)
@@ -162,38 +87,17 @@ export function createUpstream(d: UpstreamDeps) {
   const neutral = (res: http.ServerResponse) => send(res, NEUTRAL_STATUS, neutralError())
   const overCap = () => d.paused() || d.state.dailyTokens() >= d.cfg.limits.dailyWeightedTokens
 
-  /** read the account's limit headers here (never passed on): a rejected window or a 429 pauses calls for a while */
+  /** a 429 pauses calls for its retry-after (at most an hour; 30 s when it names none). The rate-limit headers are read
+   * here only for that and are never passed on */
   const noteLimits = (h: Headers, status: number) => {
+    if (status !== 429) return
     const now = Date.now()
-    const seen = parseUnifiedLimits(h, now)
-    if (seen) limits = seen
-    let until = 0
-    if (h.get('anthropic-ratelimit-unified-status') === 'rejected') {
-      const reset = Number(h.get('anthropic-ratelimit-unified-reset'))
-      until = Number.isFinite(reset) && reset > 0 ? Math.min(reset * 1000, now + MAX_COOLDOWN_S * 1000) : now + 60_000
-    }
-    if (status === 429) {
-      const ra = Number(h.get('retry-after'))
-      until = Math.max(until, now + Math.min(Number.isFinite(ra) && ra > 0 ? ra : 30, MAX_COOLDOWN_S) * 1000)
-    }
+    const ra = Number(h.get('retry-after'))
+    const until = now + Math.min(Number.isFinite(ra) && ra > 0 ? ra : 30, MAX_COOLDOWN_S) * 1000
     if (until > cooldownUntil) { cooldownUntil = until; d.log.warn('upstream limited: calls wait', { untilMs: until - now }) }
-    if (until > 0) {
-      // the visitor's "back around" time: the window's own reset when it named one (the cooldown is capped at an hour, and
-      // a 5-hour window may reset later), else the cooldown
-      const reset = Number(h.get('anthropic-ratelimit-unified-reset'))
-      const windowReset = h.get('anthropic-ratelimit-unified-status') === 'rejected' && Number.isFinite(reset) && reset * 1000 > now ? Math.min(reset * 1000, now + MAX_REST_MS) : 0
-      restUntil = Math.max(restUntil, until, windowReset)
-    } else if (status >= 200 && status < 300) restUntil = 0
   }
-  /** resting: the account's limit (a cooldown), or the daily cap; the time the AI is expected back, else 0.
-   * Known gap: the cooldown is capped at an hour (MAX_COOLDOWN_S), while a rejected window may reset hours later
-   * (restUntil). Once the hour is over this says 0 until the next model call: that call goes upstream as a probe, is
-   * rejected again and starts a new cooldown (with the same restUntil). In between, the landing shows no rest note and
-   * the first visitor's call is the probe (it still ends in the rest stop with the window's time, never "busy"). */
-  const restingUntil = (now = Date.now()): number => {
-    if (now < cooldownUntil) return Math.max(cooldownUntil, restUntil)
-    return 0
-  }
+  /** resting at the key's rate limit: the time the AI is expected back, else 0 */
+  const restingUntil = (now = Date.now()): number => (now < cooldownUntil ? cooldownUntil : 0)
   /** the rest stop: a 403 budget stop with the time (model.ts restError), never "busy" on every try */
   const rest = (res: http.ServerResponse, until: number) => send(res, BUDGET_STATUS, restError(until))
 
@@ -208,10 +112,10 @@ export function createUpstream(d: UpstreamDeps) {
       // the instance's own demo limit (the gate's cap without its margin): counted once per visitor
       if (!inst.hitLimit && inst.cap > 0 && inst.tokens >= inst.cap / d.cfg.limits.instanceCapMargin) { inst.hitLimit = true; d.stats.bump(inst.locale, 'hitLimit') }
     }
-    // one line per completed request, to work out later how much of the account's window one visitor uses and what one
-    // question costs (the usage fields as the API reported them: counts only)
+    // one line per completed request, to work out later what one visitor and one question cost (the usage fields as the
+    // API reported them: counts only)
     d.log.info('upstream usage', {
-      instance: inst.id, tokens: Math.max(0, w), visitor: Math.max(0, v), u5h: limits.utilization5h, u7d: limits.utilization7d,
+      instance: inst.id, tokens: Math.max(0, w), visitor: Math.max(0, v),
       in: u.input_tokens ?? 0, cw: u.cache_creation_input_tokens ?? 0, cr: u.cache_read_input_tokens ?? 0, out: u.output_tokens ?? 0,
     })
   }
@@ -239,7 +143,7 @@ export function createUpstream(d: UpstreamDeps) {
       d.log.info('model request stopped: instance cap', { instance: inst.id, tokens: inst.tokens, cap: inst.cap })
       return send(res, BUDGET_STATUS, budgetError())
     }
-    // the account is resting at its limit: the rest stop with its time, before anything goes upstream (no tokens, no
+    // the key is resting at its rate limit: the rest stop with its time, before anything goes upstream (no tokens, no
     // question used)
     const resting = restingUntil()
     if (resting) return rest(res, resting)
@@ -273,9 +177,8 @@ export function createUpstream(d: UpstreamDeps) {
     for (const k of FORWARD_REQUEST_HEADERS) { const v = req.headers[k]; if (typeof v === 'string' && v) headers[k] = v }
     let secret: string
     try { secret = credential() } catch (e) { d.log.error('credential file unreadable', { error: String((e as Error).message).slice(0, 120) }); release(); return neutral(res) }
-    if (d.cfg.ai.mode === 'claude-subscription') headers.authorization = `Bearer ${secret}`
-    else headers['x-api-key'] = secret
-    const beta = betaFor(d.cfg.ai.mode, headers['anthropic-beta'])
+    headers['x-api-key'] = secret
+    const beta = betaFor(headers['anthropic-beta'])
     if (beta) headers['anthropic-beta'] = beta
     else delete headers['anthropic-beta']
 
@@ -301,7 +204,7 @@ export function createUpstream(d: UpstreamDeps) {
       let type = ''
       try { type = String((JSON.parse(text) as { error?: { type?: unknown } }).error?.type ?? '').slice(0, 40) } catch {}
       if (up.status === 401 || up.status === 403) credentialRefusedAt = Date.now()
-      // a 429 or a rejected window just started a rest: this turn reads the same as the next ones
+      // a 429 just started a rest: this turn reads the same as the next ones
       const restNow = restingUntil()
       if (restNow) { d.log.warn('upstream limited: answered with the rest stop', { instance: inst.id, status: up.status, type, path: apiPath }); return rest(res, restNow) }
       d.log.warn('upstream error answered neutrally', { instance: inst.id, status: up.status, type, path: apiPath })
@@ -364,7 +267,7 @@ export function createUpstream(d: UpstreamDeps) {
     server,
     status(): UpstreamStatus {
       const resting = restingUntil()
-      return { streams: sem.active, waiting: sem.waiting, cooldownUntil: cooldownUntil > Date.now() ? new Date(cooldownUntil).toISOString() : null, restUntil: resting ? new Date(resting).toISOString() : null, lastStatus, credentialRefusedAt: credentialRefusedAt ? new Date(credentialRefusedAt).toISOString() : null, limits: structuredClone(limits) }
+      return { streams: sem.active, waiting: sem.waiting, cooldownUntil: cooldownUntil > Date.now() ? new Date(cooldownUntil).toISOString() : null, restUntil: resting ? new Date(resting).toISOString() : null, lastStatus, credentialRefusedAt: credentialRefusedAt ? new Date(credentialRefusedAt).toISOString() : null }
     },
   }
 }

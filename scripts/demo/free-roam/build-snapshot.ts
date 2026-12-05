@@ -382,8 +382,8 @@ export async function buildSnapshot(o: BuildOptions): Promise<{ dir: string; man
       log(`seeded: ${seeded.people.length} people, ${seeded.files.length} files`)
       const story = await seedStoryState({ baseUrl: inst.url, content, ownerPassword, now, log })
       log(`story: ${Object.keys(story.rooms).length} rooms, ${Object.keys(story.chats).length} chats, ${story.connections.length} connections`)
-      // the team's default model is pinned: with the subscription stand-in a turn nobody chose a model for would start
-      // on Opus (server/src/engine/claude.ts SUBSCRIPTION_DEFAULT_MODEL); demo-gate's allow-list sends Sonnet anyway
+      // the team's default model is pinned to Sonnet, so a turn nobody chose a model for does not ask for Opus;
+      // demo-gate's allow-list sends Sonnet anyway
       const owner = await ownerClient(inst.url, content.company.owner.username, ownerPassword)
       await owner.call(API.updateEngines, { body: { defaultEngine: 'claude-code', defaultModel: SNAPSHOT_MODEL } })
       log(`team default model: ${SNAPSHOT_MODEL}`)

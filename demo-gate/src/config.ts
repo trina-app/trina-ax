@@ -3,9 +3,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-/** ONE setting picks how the real credential goes upstream (the plan: an API key may replace the subscription later). */
-export type AiMode = 'claude-subscription' | 'anthropic-api-key'
-export const AI_MODES: readonly AiMode[] = ['claude-subscription', 'anthropic-api-key']
+/** How the real credential goes upstream: an Anthropic API key, sent as x-api-key. The one value `ai.mode` may have. */
+export type AiMode = 'anthropic-api-key'
+export const AI_MODE: AiMode = 'anthropic-api-key'
 /** every language the gate's pages speak and a snapshot can be in (scripts/demo/steepling/make.ts STEEPLING_LOCALES);
  * `pool.locales` picks the live ones (default en and ko) */
 export type Locale = 'en' | 'ko' | 'ja' | 'zh' | 'es' | 'id'
@@ -92,8 +92,8 @@ export interface GateConfig {
 export class ConfigError extends Error {}
 
 /** The models a demo request may name: the Sonnet ids (the demo's team default, build-snapshot.ts) and the small Haiku
- * ids Claude Code uses for its side calls (titles, summaries). Opus, which a subscription turn picks when nobody chose
- * a model (server/src/engine/claude.ts SUBSCRIPTION_DEFAULT_MODEL), is not one of them. */
+ * ids Claude Code uses for its side calls (titles, summaries). Opus is not one of them: a request for it is sent as
+ * Sonnet (model.ts pinModel). */
 export const DEFAULT_MODELS: readonly string[] = [
   'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-sonnet-4-5',
   'claude-haiku-5-5', 'claude-haiku-4-5',
@@ -144,8 +144,8 @@ export function parseConfig(raw: unknown, base: string): GateConfig {
   const p = isObj(raw.pool) ? raw.pool : {}
   const l = isObj(raw.limits) ? raw.limits : {}
   const k = isObj(raw.links) ? raw.links : {}
-  const mode = str(ai.mode, 'ai.mode', 'claude-subscription') as AiMode
-  if (!AI_MODES.includes(mode)) throw new ConfigError(`config: ai.mode must be ${AI_MODES.join(' or ')}`)
+  const mode = str(ai.mode, 'ai.mode', AI_MODE) as AiMode
+  if (mode !== AI_MODE) throw new ConfigError(`config: ai.mode must be ${AI_MODE} (the gate sends an Anthropic API key only; put the key in ai.credentialFile)`)
   const upstream = str(ai.upstream, 'ai.upstream', 'https://api.anthropic.com').replace(/\/+$/, '')
   if (!credentialSafeUrl(upstream)) throw new ConfigError('config: ai.upstream must be https:// (http:// only to this machine)')
   const verifyUrl = str(t.verifyUrl, 'turnstile.verifyUrl', 'https://challenges.cloudflare.com/turnstile/v0/siteverify')

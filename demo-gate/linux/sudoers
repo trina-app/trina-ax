@@ -5,5 +5,3 @@
 # must turn it off for tdgate itself (install.sh says so).
 Defaults:tdgate !use_pty
 tdgate ALL=(tdrun:tdrun) NOPASSWD: ALL
-# the credential user may hand the gate its token through this one helper
-tdcred ALL=(tdgate) NOPASSWD: /opt/trina-demo/bin/tdgate-set-credential

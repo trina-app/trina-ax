@@ -135,7 +135,7 @@ export async function startGate(o: GateOpts): Promise<Gate> {
     stateDir: path.join(root, 'state'),
     pauseFile,
     turnstile: { siteKey: '1x00000000000000000000AA', secretFile: path.join(root, 'turnstile'), verifyUrl: o.turnstile },
-    ai: { mode: 'claude-subscription', credentialFile: path.join(root, 'cred'), upstream: o.upstream, ...o.ai },
+    ai: { mode: 'anthropic-api-key', credentialFile: path.join(root, 'cred'), upstream: o.upstream, ...o.ai },
     pool: {
       snapshotsDir, instancesDir, codeVersion: o.codeVersion ?? '9.9.9', locales,
       warmPerLocale: 1, maxLive: 10, ttlHours: 24, sweepMs: 300, startTimeoutMs: 10_000,
