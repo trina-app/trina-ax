@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 10:12
 - Branch: `fix/chrome-autoconnect-profile`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/, desktop/src/, shared/src/, web/src/, server/src/chrome/. Why: the owner's report on the Mac
   app (Settings › AI browser): after "Add to Chrome" the row stays "Connect"; a profile linked from the icon also shows
   "Connect" (see docs/REPOSITORY-RULES.md)
@@ -60,4 +60,10 @@ Chromium profile installs the extension with no click from the app → linked) o
 
 ## Result
 
-(at the end)
+Built as planned, with one change from the independent review: the app links an install by itself only for a profile
+whose store page it opened in the last 30 minutes (Add to Chrome, Connect all, connect_browser_profile); an install from
+anywhere else (Chrome Sync, another person of a shared OS account) shows Connect as before. Root cause confirmed with
+the dev build on a Mac: leaving Settings while adding the extension left the row on "Connect" for good. Real runs:
+Mac (dev desktop app GUI + e2e), Windows QA PC (real mycel-term.exe, named pipe, Chrome for Testing), Linux
+(ubuntu-24.04 runner: e2e and the desktop app GUI under Xvfb). The Linux e2e also showed that CHROME_BIN must not be
+Google Chrome (it ignores --load-extension), written in the test.
