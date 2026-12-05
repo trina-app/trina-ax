@@ -43,7 +43,7 @@ import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, 
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
 import { withDemoChat } from '../../demo/fakes/scope'
-import { argsReachOthers, namedAsChange, nameWords, plainName, readKind, readsHere, takesRecipient } from './read-mark'
+import { argsReachOthers, hintsTrusted, namedAsChange, nameWords, plainName, readKind, readsHere, takesRecipient, untrustedRead, type HintRow } from './read-mark'
 import { keepConnectorAllow, keepToolAllow, sharedBind, toolAllowed } from './tool-allow'
 import type { RemoteTool } from './mcp'
 import { answerCount, endOfKind, errorLine } from './step-outcome'
@@ -415,8 +415,10 @@ const CREATE_VERBS = new Set(['create', 'new', 'add', 'make', 'generate', 'build
 const MONEY = /pay|charg|order|invoice|purchas|checkout|subscri|refund|transfer|billing|price|buy|sell|book|reserv|donat|wallet|card/i
 /** a new thing that others can reach, or that grants access (security review): never the create tier */
 const REACHES = /public|publish|webhook|hook|key|token|secret|credential|password|user|member|role|permission|access|repo|gist|issue|pull|release|deploy|dns|domain|link|invit|guest|account|org|team|workspace|channel|group|campaign|broadcast|newsletter|ticket/i
-export function createTool(row: Pick<Row, 'google_app'>, t: Pick<RemoteTool, 'name' | 'title' | 'nonDestructive'> & { inputSchema?: unknown }, args: unknown): boolean {
-  if (!t.nonDestructive || row.google_app) return false
+export function createTool(row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'nonDestructive'> & { inputSchema?: unknown }, args: unknown): boolean {
+  // a connection whose own marks are not trusted (added by its address: read-mark.ts hintsTrusted): its word that a tool
+  // destroys nothing never skips the card (docs/decisions/20261205-unlisted-connection-hints.md)
+  if (!t.nonDestructive || row.google_app || !hintsTrusted(row)) return false
   const name = plainName(t.name), title = plainName(t.title)
   if (!name || name !== t.name.normalize('NFKC') || !/^[\x21-\x7e]+$/.test(name) || !/^[\x20-\x7e]*$/.test(title)) return false
   const w = nameWords(name)
@@ -986,17 +988,22 @@ function pageOf(args: unknown): string | null {
  * another person's words are on the run's branch (Rule A, as chat/always-allow.ts alwaysHere). Throws the refusal
  * (nothing was sent).
  */
-async function unsureGate(ctx: AppContext, row: Row, t: RemoteTool, args: unknown, b: BuildCtx, tc: TurnToolContext): Promise<void> {
+async function unsureGate(ctx: AppContext, row: Row, t: RemoteTool, args: unknown, b: BuildCtx, tc: TurnToolContext, untrusted = false): Promise<void> {
   const key = writeKey(row, t.name)
   const once = unsureOnce.get(b) ?? new Set<string>()
   unsureOnce.set(b, once)
   if (once.has(key)) return
   if (alwaysPlaceOf(ctx, b) && toolAllowed(ctx.db, row, b.userId, t.name)) return
+  // a read that asks only because the connection was added by its address (read-mark.ts untrustedRead): where a change
+  // at this connection would go with no card (the gate's own rule), this read does not ask either. Rule A: the person's
+  // own Always for changes here (their connection's rule, their Always on a team connection) covers it; never in a shared
+  // chat, where every change asks
+  if (untrusted && changesGoFreely(ctx, row, b, tc)) return
   const person = b.scheduled ? null : tc.files.person
   if (!person || person.unattended) {
     throw new CallError(refusal({
       done: `${t.name} of ${row.name} did not run.`, why: cardReason('unattended'),
-      also: `its name says it may change something although ${row.name} says it only reads, so it needs the user's yes on a card in a shared chat`,
+      also: hintsTrusted(row) ? `its name says it may change something although ${row.name} says it only reads, so it needs the user's yes on a card in a shared chat` : `${row.name} was added by its address, so its own word that ${t.name} only reads is not taken: it needs the user's yes on a card`,
       next: 'say so in the summary; the user can allow it in a chat, where they answer the card', names: [row.name],
     }), 'refused (nobody to ask)')
   }
@@ -1006,11 +1013,30 @@ async function unsureGate(ctx: AppContext, row: Row, t: RemoteTool, args: unknow
   if (size > MAX_CARD_PAYLOAD) throw new CallError(`what this would send is ${size} characters, more than the ${MAX_CARD_PAYLOAD} the user can check on a card, so nothing was sent. Send less at a time.`, 'refused (too large to confirm)')
   const shown = argLines(args ?? {}, L)
   const marks = opaqueParts([text, ...shown.fields.map((f) => f.value)].join('\n'))
-  const details = [{ label: say('sendsLabel', L), text: text.trim() ? text : say('nothing', L), ...(shown.fields.length ? { fields: shown.fields } : {}), ...(marks.length ? { marks } : {}), ...(shown.exact ? { exact: true as const } : {}), hidden: true as const }]
+  // a connection added by its address: what is sent stays in view (its "read" is only its own word); else folded
+  const details = [{ label: say('sendsLabel', L), text: text.trim() ? text : say('nothing', L), ...(shown.fields.length ? { fields: shown.fields } : {}), ...(marks.length ? { marks } : {}), ...(shown.exact ? { exact: true as const } : {}), ...(untrusted ? {} : { hidden: true as const }) }]
   const what = toolTitle(t, L, kindOf(row))
   const page = pageOf(args)
   const question = page ? say('unsureReadPage', L, { name: row.name, page }) : say('unsureRead', L, { name: row.name, what })
   if (await cardWithAlways(ctx, row, b, person, question, details, t.name, what, 'reads') === 'once') once.add(key)
+}
+
+/** A change at this connection would go with no card for this person here, by the gate's own rule (gate): the team's
+ * "send without asking" or the person's own Always for the connection, in a turn that is not a shared chat and holds
+ * nothing from outside (or the person watches it while the team lets people choose Always); in a scheduled run only the
+ * person's own Always (runAlwaysCovers' rule) or the task's card for a team connection that sends without asking */
+function changesGoFreely(ctx: AppContext, row: Row, b: BuildCtx, tc: TurnToolContext): boolean {
+  if (row.write_policy === 'deny' || b.shared) return false
+  const teamOn = teamAllowsAlways(ctx.db)
+  const ownAllow = (row.scope === 'personal' && row.owner_user_id === b.userId && row.write_policy === 'allow') || (teamOn && memberAllows(ctx.db, row, b.userId))
+  if (b.scheduled) {
+    if (quietRun(ctx.db, b.turnId)) return false
+    if (row.scope === 'team' && row.write_policy === 'allow' && scheduleMayWrite(ctx, b.turnId, row.id)) return true
+    return alwaysPlaceOf(ctx, b) && teamOn && ownAllow
+  }
+  const freely = !!tc.files.person?.allSitesHere?.() && teamOn
+  if (!freely && outsideSeen(ctx.db, b.chatId)) return false
+  return (row.scope === 'team' && row.write_policy === 'allow') || ownAllow
 }
 
 /** Where the person's own Always for a connection tool counts and may be kept (as chat/always-allow.ts alwaysHere): a
@@ -1438,7 +1464,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           if (typeof size === 'number' && size > ATTACHMENT_MAX_BYTES) throw new CallError(tooLargeMessage(fileName), 'attachment too large')
           args = { ...rest, return_base64: true }
         }
-        if (kind === 'unsure') await unsureGate(ctx, current, t, args, b, tc)
+        if (kind === 'unsure') await unsureGate(ctx, current, t, args, b, tc, untrustedRead(!!b.shared, current, saved!))
         if (!t.readOnly) {
           // the files to attach come first on the card, by name, size and place; the rest shows the handles as sent
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")

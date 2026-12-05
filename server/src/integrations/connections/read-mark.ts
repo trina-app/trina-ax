@@ -5,8 +5,44 @@
 // (and title) with no change word anywhere. Such a tool is a read whatever its verb ("scrape_as_markdown", 11-22 owner:
 // "진짜 의심이 너무 많아"). A look-up whose change words are only nouns ("get_post") asks on its own read card, which the
 // person may allow for good; anything else is a change and asks on the write card. A Google app keeps Trina's own list
-// (google-apps/catalog.ts: a read only when both say so). Outside a shared chat the service's mark is taken as it is.
+// (google-apps/catalog.ts: a read only when both say so). Outside a shared chat the service's mark is taken as it is,
+// but only from a connection whose word Trina has reason to take (hintsTrusted: a listed service at its official
+// address, a Google app, a listed app on the computer). A server someone added by its address only says so of itself:
+// its read mark makes the read card ('unsure', Always allow offered), never a call with no card, in every chat
+// (docs/decisions/20261205-unlisted-connection-hints.md; Claude Code asks for an MCP tool by default).
+import { officialService } from '@mycel/shared'
+import { LocalAppSpec, presetOf } from '@mycel/shared/api'
 import type { RemoteTool } from './mcp'
+
+/** What readKind and the create tier need of a connection: where it is and what it is */
+export interface HintRow { google_app?: string | null; url?: string | null; local_app?: string | null }
+
+/**
+ * The connection's own annotations (readOnlyHint, destructiveHint) may let a call go without a card: a Google app
+ * (Trina's own list decides), a listed app on the computer (its exact preset command: Trina's own list beside the
+ * program's word), a command-line app on the computer (the person marks its tools in their own spec), or a listed service at its exact official address (shared/src/service-catalog.ts officialService).
+ * Any other connection (added by its address, a command the person typed) is not trusted: its marks never skip a card.
+ * Fails closed: a row without its address is not trusted.
+ */
+export function hintsTrusted(row: HintRow): boolean {
+  if (row.google_app) return true
+  if (row.local_app) {
+    // a command-line app's tools are marked by the person's own spec (LocalCliTool.readOnly), not by the program
+    try { const r = LocalAppSpec.safeParse(JSON.parse(row.local_app)); return r.success && (r.data.adapter === 'cli' || !!presetOf(r.data)) } catch { return false }
+  }
+  return !!row.url && (!!officialService(row.url) || listedForTests(row.url))
+}
+
+/** Fake services' addresses that tests count as listed services (tests/lib/fake-services.ts), so the many tests of a
+ * service's read mark keep a listed service's behaviour. Set only by test code in this process (listAsServiceForTests),
+ * never from HTTP, a file, the environment or model input; empty on a real server. */
+const LISTED_FOR_TESTS = new Set<string>()
+const listedForTests = (url: string) => LISTED_FOR_TESTS.size > 0 && [...LISTED_FOR_TESTS].some((b) => url.startsWith(b + '/'))
+/** Tests only: count every address under `base` ("https://svc.test:1234") as a listed service's, or stop (`on` false) */
+export function listAsServiceForTests(base: string, on = true): void {
+  if (on) LISTED_FOR_TESTS.add(base)
+  else LISTED_FOR_TESTS.delete(base)
+}
 
 /** How a call of a tool counts: a read (no card of its own), a read whose name holds a change word as a noun (the read
  * card, which the person may allow for good: tool-allow.ts), or a change (the write card, every time in a shared chat). */
@@ -70,12 +106,26 @@ export function readVerb(name: string): boolean {
 }
 
 /**
- * How a call of this tool counts in this turn. Not marked read-only by the service: a change. Outside a shared chat, or
- * a Google app (Trina's own list): the mark. In a shared chat: a read when the name is plain ASCII after NFKC (a name
- * with invisible characters is a change) and neither name nor title holds a change word, whatever its verb; a look-up
- * whose change words are only nouns (nounRead) is 'unsure'; anything else is a change.
+ * How a call of this tool counts in this turn. Not marked read-only by the service: a change. A connection whose marks
+ * are not trusted (hintsTrusted): what the rules below give, but never a read: the read card ('unsure'). Outside a
+ * shared chat, or a Google app (Trina's own list): the mark. In a shared chat: a read when the name is plain ASCII after
+ * NFKC (a name with invisible characters is a change) and neither name nor title holds a change word, whatever its verb;
+ * a look-up whose change words are only nouns (nounRead) is 'unsure'; anything else is a change.
  */
-export function readKind(shared: boolean, row: { google_app?: string | null }, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): ReadKind {
+export function readKind(shared: boolean, row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): ReadKind {
+  const kind = markKind(shared, row, t)
+  return kind === 'read' && !hintsTrusted(row) ? 'unsure' : kind
+}
+
+/** The call is 'unsure' only because the connection's mark is not trusted (hintsTrusted): the service's mark alone would
+ * make it a read. Its card is then covered by the person's own Always for changes at this connection too (tools.ts
+ * unsureGate; Rule A: an Always they chose is never followed by a new card for a read) */
+export function untrustedRead(shared: boolean, row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): boolean {
+  return !hintsTrusted(row) && markKind(shared, row, t) === 'read'
+}
+
+/** readKind as the service's mark gives it, before whether that mark is trusted */
+function markKind(shared: boolean, row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): ReadKind {
   if (!t.readOnly) return 'change'
   if (!shared || row.google_app) return 'read'
   const name = plainName(t.name)
@@ -148,7 +198,7 @@ export function nounRead(w: readonly string[]): boolean {
 }
 
 /** A call that only reads with no card of its own (readKind 'read'). */
-export const readsHere = (shared: boolean, row: { google_app?: string | null }, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): boolean => readKind(shared, row, t) === 'read'
+export const readsHere = (shared: boolean, row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): boolean => readKind(shared, row, t) === 'read'
 
 /** A call's own arguments name someone it reaches: a key of SEND_TO at any depth, or a key that is not plain ASCII
  * (it cannot be read: "받는사람"). Used for a change's card, never to make a read (tools.ts ownActTool; code review). */
