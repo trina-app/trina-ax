@@ -6,7 +6,11 @@
 // two projects never link one folder (or nested ones); a case-only rename that cannot be taken keeps the old name;
 // online-only cloud files are skipped and listed (a stub); a folder over the file cap sends and receives nothing; a
 // subfolder limited later keeps its copies here and the sync goes on; every new line has its words in every language.
+// Without a code change (the audit's list): recover() after a crash in a receive; a reader's computer; a waking server
+// (502/503/504 retried while retryMs lasts); the two-look stable check; Windows paths over 260 characters; empty, CRLF
+// and BOM files both ways. (A reshare of a solo chat is not reachable here: a chat without a project has no folder sync.)
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -37,10 +41,10 @@ const read = (root: string, rel: string) => fs.readFileSync(path.join(root, rel)
 const asRoot = typeof process.getuid === 'function' && process.getuid() === 0
 
 let h: Harness
-let alice: Client, dave: Client
-let ids: Record<'alice' | 'dave', string>
+let alice: Client, dave: Client, carol: Client
+let ids: Record<'alice' | 'dave' | 'carol', string>
 let projectId: string, folder: string
-let aliceChat: string, daveChat: string
+let aliceChat: string, daveChat: string, carolChat: string
 const teamFile = (rel: string) => path.join(componentC(h.ctx).files.root, folder, rel)
 
 function httpOf(c: Client): SyncHttp {
@@ -94,11 +98,20 @@ beforeAll(async () => {
   const owner = await withOwner(h)
   const a = await addMember(h, owner, { username: 'alice' })
   const d = await addMember(h, owner, { username: 'dave' })
-  alice = a.client; dave = d.client
-  ids = { alice: a.id, dave: d.id }
-  const p = await alice.call('POST', '/api/projects', { name: 'Edges', scope: 'team', instructions: '', participants: [{ subjectType: 'user', subjectId: d.id }] })
+  const c = await addMember(h, owner, { username: 'carol' })
+  alice = a.client; dave = d.client; carol = c.client
+  ids = { alice: a.id, dave: d.id, carol: c.id }
+  const p = await alice.call('POST', '/api/projects', { name: 'Edges', scope: 'team', instructions: '', participants: [{ subjectType: 'user', subjectId: d.id }, { subjectType: 'user', subjectId: c.id }] })
   projectId = p.id
   folder = (h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(projectId) as { folder_path: string }).folder_path
+  // carol reads only
+  const row = ensureFolderRow(h.ctx.db, folder)
+  const rules = (h.ctx.db.query('SELECT subject_type, subject_id, access FROM folder_rules WHERE folder_id = ?').all(row.id) as { subject_type: 'user' | 'group' | 'everyone'; subject_id: string | null; access: 'read' | 'write' | 'none' }[])
+    .filter((r) => r.access !== 'none').map((r) => ({ subjectType: r.subject_type, subjectId: r.subject_id, access: r.subject_id === c.id ? 'read' as const : r.access as 'read' | 'write' }))
+  if (!rules.some((r) => r.subjectId === c.id)) rules.push({ subjectType: 'user', subjectId: c.id, access: 'read' })
+  if (!rules.some((r) => r.subjectId === d.id)) rules.push({ subjectType: 'user', subjectId: d.id, access: 'write' })
+  writeFolderAccess(h.ctx.db, row.id, { rules: rules as never }, null)
+  carolChat = (await carol.call('POST', '/api/chats', { projectId })).id
   aliceChat = (await alice.call('POST', '/api/chats', { projectId })).id
   daveChat = (await dave.call('POST', '/api/chats', { projectId })).id
 }, 60_000)
@@ -280,5 +293,126 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
     const ko = STRINGS.ko as Record<string, string>
     expect(ko['sync.offCloud']).toContain('iCloud·Dropbox 같은 클라우드 폴더 밖의 폴더를 골라 주세요')
     expect(ko['sync.limitedLater']).toContain('이 폴더들은 이제 권한이 걸려서 동기화하지 않아요. 이 컴퓨터의 사본은 그대로 있어요.'.slice(0, -1))
+  })
+})
+
+describe('without a code change', () => {
+  test('recover(): a crash in the middle of a receive does not send the received file back as a local edit', async () => {
+    const { a, d } = await pair()
+    put(d.root, 'r/a.txt', 'v1\n')
+    await run(d, daveChat)
+    await run(a, aliceChat)
+    put(d.root, 'r/a.txt', 'v2 dave\n')
+    await run(d, daveChat)
+    // the receive wrote the file and stopped before its state (the journal names it; the point did not move)
+    const key = `team/alice/${projectId}`
+    const st = a.store.read(key, a.root)
+    fs.writeFileSync(path.join(a.root, 'r/a.txt'), 'v2 dave\n')
+    a.store.write(key, { ...st, receiving: [{ path: 'r/a.txt', sha256: crypto.createHash('sha256').update('v2 dave\n').digest('hex') }] })
+    const after = computer(alice, 'alice', { root: a.root, store: a.store })
+    const r = await run(after, aliceChat)
+    expect(r).toMatchObject({ outcome: 'synced', sent: 0 })
+    expect(fs.readdirSync(path.join(a.root, 'r'))).toEqual(['a.txt'])
+    expect(a.store.read(key, a.root).receiving).toEqual([])
+  })
+
+  test('a reader\'s computer: linked with no question, receives, never sends; a local edit stays with the team\'s copy beside it', async () => {
+    const { d } = await pair()
+    put(d.root, 'reader/a.txt', 'team\n')
+    await run(d, daveChat)
+    const root = fresh()
+    put(root, 'mine.txt', 'mine\n')
+    const c = computer(carol, 'carol', { root })
+    const r1 = await run(c, carolChat)
+    expect(r1.outcome).toBe('synced')
+    expect(c.asks).toEqual([])
+    expect(c.sync.canSend).toBe(false)
+    expect(read(root, 'reader/a.txt')).toBe('team\n')
+    expect(fs.existsSync(teamFile('mine.txt'))).toBe(false)
+    put(root, 'reader/a.txt', 'carol\n')
+    put(d.root, 'reader/a.txt', 'dave 2\n')
+    await run(d, daveChat)
+    const r2 = await run(c, carolChat)
+    expect(r2.sent).toBe(0)
+    expect(read(root, 'reader/a.txt')).toBe('carol\n')
+    expect(fs.readdirSync(path.join(root, 'reader')).some((f) => f.startsWith('a (Team version '))).toBe(true)
+    expect(fs.readFileSync(teamFile('reader/a.txt'), 'utf8')).toBe('dave 2\n')
+  })
+
+  test('a waking server: 502/503/504 are retried while retryMs lasts, then it is offline', async () => {
+    const { a } = await pair()
+    const real = httpOf(alice)
+    let fails = 0
+    const statuses = [502, 503, 504]
+    const waking: SyncHttp = {
+      json: async (m, p, b) => (fails > 0 ? { status: statuses[--fails % 3]!, body: null } : real.json(m, p, b)),
+      download: async (p, f, max) => (fails > 0 ? statuses[--fails % 3]! : real.download(p, f, max)),
+      form: async (p, fl, file) => (fails > 0 ? { status: statuses[--fails % 3]!, body: null } : real.form(p, fl, file)),
+      put: real.put,
+    }
+    const waits: number[] = []
+    const w = computer(alice, 'alice', { root: a.root, store: a.store, http: waking, sleep: async (ms) => { if (ms > 0) waits.push(ms) } })
+    put(a.root, 'wake/a.txt', 'sent once awake\n')
+    fails = 3
+    const r = await w.sync.sync({ chatId: aliceChat, ask: ask(w), retryMs: 60_000 })
+    expect(r).toMatchObject({ outcome: 'synced', sent: 1 })
+    expect(waits).toEqual([1000, 2000, 4000])
+    expect(fs.readFileSync(teamFile('wake/a.txt'), 'utf8')).toBe('sent once awake\n')
+    // no time to wait: offline, nothing lost
+    put(a.root, 'wake/b.txt', 'later\n')
+    fails = 1
+    expect((await w.sync.sync({ chatId: aliceChat, ask: ask(w), retryMs: 0 })).outcome).toBe('offline')
+    expect((await w.sync.sync({ chatId: aliceChat, ask: ask(w), retryMs: 0 })).sent).toBe(1)
+  })
+
+  test('two looks: a file still being written is not sent until it stays the same', async () => {
+    const { a } = await pair()
+    let grow = true
+    const looks = computer(alice, 'alice', { root: a.root, store: a.store, stableMs: 50, sleep: async () => { if (grow) fs.appendFileSync(path.join(a.root, 'render/out.txt'), 'more\n') } })
+    put(a.root, 'render/out.txt', 'frame 1\n')
+    const r1 = await run(looks, aliceChat)
+    expect(r1).toMatchObject({ sent: 0, unsent: 1 })
+    expect(fs.existsSync(teamFile('render/out.txt'))).toBe(false)
+    grow = false
+    const r2 = await run(looks, aliceChat)
+    expect(r2.sent).toBe(1)
+    expect(fs.readFileSync(teamFile('render/out.txt'), 'utf8')).toBe('frame 1\nmore\n')
+  })
+
+  test('Windows: a received path over 260 characters is not written (listed)', async () => {
+    const { d } = await pair()
+    const long = `deep/${'x'.repeat(120)}/${'y'.repeat(120)}.txt`
+    put(d.root, long, 'deep\n')
+    await run(d, daveChat)
+    const w = computer(alice, 'alice', { extra: { platform: 'win32' } })
+    const r = await run(w, aliceChat)
+    expect(r.problems).toContain(long)
+    expect(fs.existsSync(path.join(w.root, long))).toBe(false)
+    // the same path on a Mac is written
+    const m = computer(alice, 'alice')
+    await run(m, aliceChat)
+    expect(read(m.root, long)).toBe('deep\n')
+  })
+
+  test('empty, CRLF and BOM files keep their exact bytes both ways', async () => {
+    const { a, d } = await pair()
+    const bytes = { 'bytes/empty.txt': Buffer.alloc(0), 'bytes/crlf.txt': Buffer.from('one\r\ntwo\r\n'), 'bytes/bom.csv': Buffer.from('﻿a,b\r\n1,2\r\n') }
+    for (const [p, b] of Object.entries(bytes)) put(d.root, p, b)
+    await run(d, daveChat)
+    expect((await run(a, aliceChat)).problems).toEqual([])
+    for (const [p, b] of Object.entries(bytes)) {
+      expect(fs.readFileSync(path.join(a.root, p)).equals(b)).toBe(true)
+      expect(fs.readFileSync(teamFile(p)).equals(b)).toBe(true)
+    }
+    // back from alice: a CRLF edit and a BOM edit stay byte for byte
+    const edits = { 'bytes/crlf.txt': Buffer.from('one\r\ntwo\r\nthree\r\n'), 'bytes/bom.csv': Buffer.from('﻿a,b\r\n3,4\r\n') }
+    for (const [p, b] of Object.entries(edits)) put(a.root, p, b)
+    put(a.root, 'bytes/new-empty.txt', Buffer.alloc(0))
+    await run(a, aliceChat)
+    for (const [p, b] of Object.entries(edits)) expect(fs.readFileSync(teamFile(p)).equals(b)).toBe(true)
+    expect(fs.statSync(teamFile('bytes/new-empty.txt')).size).toBe(0)
+    await run(d, daveChat)
+    expect(fs.readFileSync(path.join(d.root, 'bytes/crlf.txt')).equals(edits['bytes/crlf.txt'])).toBe(true)
+    expect(fs.existsSync(path.join(d.root, 'bytes/new-empty.txt'))).toBe(true)
   })
 })
