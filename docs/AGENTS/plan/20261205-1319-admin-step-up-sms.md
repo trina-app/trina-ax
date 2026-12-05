@@ -469,6 +469,12 @@ Team server side (this repo), on this branch:
     guess is never tried against two secrets.
   - "Emails the person and the owners": the team server has no mail sender of its own. Add, change and remove tell
     the person and the owners with an Activity notice (`signin_sms_added | changed | removed`), as the other
-    two-step changes do. A real e-mail would need a mail path through the hosting service: not built here.
+    two-step changes do. **Follow-up before SMS goes live widely:** a mail path through the hosting service (CP) so
+    add, change and remove of a number also e-mail the person and the owners (tracked by the coordinator; not in this
+    PR).
+  - Review of #1103: the sweeper also removes numbers and sends of people who are no longer an owner or admin, or are
+    deleted (a demotion made by an older build after a rollback); a 422 or 429 without a JSON error code is a failed
+    send; a number that no longer opens with the server's key (a restore without it) shows "broken, set it up again"
+    (`stepUp.sms.broken`, send answers `409 sms_broken`), like a broken authenticator.
   - The privacy link on the consent line points at the hosting service console's `/legal/privacy`
     (`APP_PRIVACY_PATH`), which carries the SMS section once trina-ax-website publishes it.

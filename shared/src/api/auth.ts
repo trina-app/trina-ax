@@ -131,7 +131,11 @@ export const Me = z.object({
       /** the person's text-message number (server/src/auth/sms.ts): its last 4 digits (never more of it) and whether
        * texts are paused now (the hosting service is off, or the server is not hosted any more: the person uses a
        * recovery code or another way; the number still counts as their method). null: none. Absent from older servers. */
-      sms: z.object({ last4: z.string().regex(/^\d{4}$/), paused: z.boolean() }).nullable().optional(),
+      sms: z.object({
+        last4: z.string().regex(/^\d{4}$/), paused: z.boolean(),
+        /** the number no longer opens with this server's key (a restore without it): remove and add it again */
+        broken: z.literal(true).optional(),
+      }).nullable().optional(),
       /** a text-message number may be added here now (a hosted server whose hosting service sends texts) */
       smsAvailable: z.boolean().optional(),
     }).optional(),

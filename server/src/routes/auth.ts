@@ -408,6 +408,7 @@ export const authRoutes: RouteModule = {
       }
       if (r.result === 'refused') return fail('validation', msg('smsRefusedNumber', locale), { params: { reason: 'refused_number' }, fields: { 'body.phone': 'refused_number' } })
       if (r.result === 'off') return fail('unavailable', msg('smsPaused', locale), { params: { reason: 'sms_paused' } })
+      if (r.result === 'broken') return fail('conflict', msg('smsBroken', locale), { params: { reason: 'sms_broken' } })
       return fail('unavailable', msg('smsFailed', locale), { params: { reason: 'sms_failed' } })
     }
     /** Adding or changing my number: the step-up rules of the authenticator (a person with a method uses it; with none,

@@ -237,7 +237,7 @@ export function smsWaitSec(db: Database, userId: string, now: number): number {
   return waits.length ? Math.max(1, Math.ceil(Math.max(...waits) / 1000)) : 0
 }
 
-export type SmsSendResult = { result: 'accepted'; resendAfterSec: number } | { result: 'refused' | 'off' | 'error' } | { result: 'rate_limited' | 'limited'; retryAfterSec: number }
+export type SmsSendResult = { result: 'accepted'; resendAfterSec: number } | { result: 'refused' | 'off' | 'error' | 'broken' } | { result: 'rate_limited' | 'limited'; retryAfterSec: number }
 
 const asLocale = (l: string): SmsLocale => ((SMS_LOCALES as readonly string[]).includes(l) ? l : 'en') as SmsLocale
 
@@ -252,7 +252,8 @@ export async function sendSmsCode(ctx: AppContext, o: { userId: string; row: Sms
   const g = smsGatewayOf(ctx)
   if (!g) return { result: 'off' }
   let to: string
-  try { to = phoneOf(ctx, o.row) } catch { return { result: 'error' } }
+  // the number no longer opens with this server's key (a restore without it): it must be set up again
+  try { to = phoneOf(ctx, o.row) } catch { return { result: 'broken' } }
   const id = crypto.randomUUID()
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0')
   const at = new Date(o.now).toISOString()
@@ -269,8 +270,9 @@ export async function sendSmsCode(ctx: AppContext, o: { userId: string; row: Sms
     return { result: 'accepted', resendAfterSec: smsWaitSec(ctx.db, o.userId, o.now) }
   }
   const e = parseSmsError(r.json)
-  if (r.status === 422 || e?.code === 'refused_number') { setResult('refused'); return { result: 'refused' } }
-  if (r.status === 429 || e?.code === 'rate_limited') { setResult('rate_limited'); return { result: 'rate_limited', retryAfterSec: e?.retryAfterSec ?? 3600 } }
+  // only the JSON code counts: a 422 or 429 without one (a proxy's page) is a failed send
+  if (r.status === 422 && e?.code === 'refused_number') { setResult('refused'); return { result: 'refused' } }
+  if (r.status === 429 && e?.code === 'rate_limited') { setResult('rate_limited'); return { result: 'rate_limited', retryAfterSec: e?.retryAfterSec ?? 3600 } }
   // off: the kill switch or the global cap (503 sms_off), an older hosting service (404), or not served as a hosted team
   // (403). A provider failure is also 503 (provider_error), and a 5xx without a JSON code (a proxy's page) or no answer
   // within 15 s is a failed send, never "off"
@@ -313,9 +315,14 @@ export function checkSmsCode(db: Database, userId: string, code: string, now: nu
   }).immediate()
 }
 
-/** The sweeper (auth/sweeper.ts): numbers not confirmed in time, codes past their expiry (hash gone), send rows older
- * than SMS_KEEP_MS. */
+/** The sweeper (auth/sweeper.ts): numbers and sends of people who are not an owner or admin any more (or deleted),
+ * numbers not confirmed in time, codes past their expiry (hash gone), send rows older than SMS_KEEP_MS. */
 export function sweepSms(db: Database, now: number): void {
+  // numbers of people who are no longer an active owner or admin (a demotion or deletion made by an older build after
+  // a rollback never removed them): their purpose ended
+  const gone = "SELECT id FROM users WHERE role NOT IN ('owner', 'admin') OR deleted_at IS NOT NULL OR guest = 1"
+  db.query(`DELETE FROM mfa_sms WHERE user_id IN (${gone})`).run()
+  db.query(`DELETE FROM mfa_sms_codes WHERE user_id IN (${gone})`).run()
   db.query('DELETE FROM mfa_sms WHERE verified_at IS NULL AND created_at <= ?').run(new Date(now - SMS_PENDING_MS).toISOString())
   db.query('UPDATE mfa_sms_codes SET code_hash = NULL WHERE code_hash IS NOT NULL AND expires_at <= ?').run(new Date(now).toISOString())
   db.query('DELETE FROM mfa_sms_codes WHERE created_at <= ?').run(new Date(now - SMS_KEEP_MS).toISOString())
@@ -337,9 +344,15 @@ export function rekeySms(db: Database, from: Vault, next: Vault): { versions: nu
 
 /** Me.session.stepUp.sms: the confirmed number's last 4 digits, and whether texts are paused now (the hosting service
  * off, an older one, not hosted any more, or its country not served); null without a number. */
-export function smsMethodOf(ctx: AppContext, userId: string, now = Date.now()): { last4: string; paused: boolean } | null {
+export function smsMethodOf(ctx: AppContext, userId: string, now = Date.now()): { last4: string; paused: boolean; broken?: true } | null {
   const v = verifiedSms(ctx.db, userId)
   if (!v) return null
   const a = smsAvailability(ctx, now)
-  return { last4: v.last4, paused: !a.on || !a.countries.includes(v.country) }
+  return { last4: v.last4, paused: !a.on || !a.countries.includes(v.country), ...(smsBroken(ctx, v) ? { broken: true as const } : {}) }
+}
+
+/** The number no longer opens with this server's key (a restore without it): like a broken authenticator, it must be
+ * removed and added again (or reset by an owner); never "couldn't be sent" forever. */
+export function smsBroken(ctx: AppContext, r: SmsRow): boolean {
+  try { phoneOf(ctx, r); return false } catch { return true }
 }
