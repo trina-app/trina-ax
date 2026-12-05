@@ -38,6 +38,8 @@ const listeners = {
     onRemoved: { addListener: (f: never) => listeners.removed.push(f) },
   },
   runtime: { id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0.0.0' }) },
+  // the toolbar badge (state.ts refreshBadge): a WebSocket of an earlier test file may close late and call it (#1062)
+  action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {}, setPopup: async () => {} },
 }
 
 /** what /api/health answers next (or throws): a team's by default */
