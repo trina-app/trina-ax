@@ -19,6 +19,7 @@ import { inProjectZone, type Principal } from '../policy/access'
 import { canSeeProject, mayManageProject } from './projects'
 import { accessEditable, planAccess, projectAccess, saveParticipants } from './project-access'
 import { PROJECT_COLS, type ProjectRow } from './store'
+import { isManager } from '../policy/access'
 
 /** The setting chat/members-only-once.ts writes at the update's first start (its time). */
 const UPDATED_AT = 'projectsMembersOnly.v1'
@@ -67,7 +68,8 @@ function leftSince(ctx: AppContext, userId: string, r: ProjectRow, at: string): 
 
 /** The projects on the card for this person (empty: no card). */
 export function updateNoticeProjects(ctx: AppContext, p: Principal): ProjectRow[] {
-  if (!isStaff(p) || p.system) return []
+  // adding oneself to other people's projects is management (auth/manage-context.ts): a stepped-up owner or admin
+  if (!isManager(p) || p.system) return []
   const at = getSetting<string>(ctx.db, UPDATED_AT)
   if (typeof at !== 'string' || !at) return []
   if (ctx.db.query('SELECT 1 FROM suggestion_dismissals WHERE user_id = ? AND key = ?').get(p.id, UPDATE_NOTICE_KEY)) return []

@@ -16,7 +16,7 @@ import { acceptInvite, changePassword, completeReset, inviteInfo, login, resetIn
 import { authOf, installAuth, MFA_SESSION_TRIES } from '../auth/service'
 import { mintAppSignIn, redeemAppSignIn, voidAppSignInCodes } from '../auth/app-signin'
 import { consoleSetup, previewConsoleSetup } from '../auth/setup-console'
-import { disconnectGoogle, finishGoogleBroker, googleAppLoginAvailable, googleReauthStatus, googleSignInPageAvailable, myGoogle, startGoogleConnect, startGoogleReauth, startGoogleSignIn } from '../auth/google-login'
+import { disconnectGoogle, finishGoogleBroker, googleAppLoginAvailable, googleReauthStatus, googleSignInPageAvailable, myGoogle, startGoogleConnect, startGoogleReauth, startGoogleSignIn, startGoogleStepUp } from '../auth/google-login'
 import { redeemGoogleApp } from '../auth/google-login-apps'
 import { startGoogleInvite, startGoogleSetup, withInviteGoogle, withSetupGoogle } from '../auth/google-signup'
 import { googleSigninBrokerOf } from '../auth/google-login-broker'
@@ -35,17 +35,12 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, closePendingSockets, isRecoveryShaped, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
-import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
+import { checkCode, hasStepUpMethod, isRecoveryShaped, methodsOf, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, renewRecoveryCodes, revokeStepUp, startEnrolment, STEP_UP_LOCK_MS, STEP_UP_PERSON_TRIES, stepUpLockedUntil, TRUSTED_DEVICE_MS, trustDevice, trustedDeviceLive } from '../auth/mfa'
 import { isFreeRoam } from '../app-config'
 import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
-
-/** a sign-in at its code step this young may start adding an authenticator without the password again (it proved a
- * secret just now); any other needs a re-check (startMfaEnrolment) */
-export const MFA_FRESH_SIGNIN_MS = 10 * 60_000
 
 /** a guest's e-mail changes (an address, not clearing it) per hour, in this process: enough for typos, too few to probe */
 export const GUEST_EMAIL_TRIES = 10
@@ -117,7 +112,15 @@ export const authRoutes: RouteModule = {
     // request with the check's id; and a first password for an account made with Google, after such a check
     kit.handle(API.startGoogleReauth, ({ c }) => startGoogleReauth(c, ctx))
     kit.handle(API.googleReauthState, ({ c, params }) => googleReauthStatus(c, ctx, params.id))
-    kit.handle(API.setPassword, async ({ c, body }) => {
+    /** An owner's or admin's password change (or first password) ends their other sign-ins: from a stepped-up sign-in
+     * only (a code, a trusted device, or Confirm with Google with its 2-Step Verification), so a leaked password alone
+     * cannot sign the real owner out. The forced change of a temporary password is the way in after an admin's reset
+     * and stays as it was. Members are unchanged. */
+    const passwordStepUp = (auth: AuthInfo) => {
+      if (auth.session.stepUpNeeded && !auth.session.tempLogin && !auth.user.mustChangePassword) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+    }
+    kit.handle(API.setPassword, async ({ c, auth, body }) => {
+      passwordStepUp(auth)
       await setPassword(c, ctx, body)
       return { ok: true as const }
     })
@@ -128,50 +131,54 @@ export const authRoutes: RouteModule = {
     kit.raw('GET', GOOGLE_SIGNIN_TEAM_RETURN_PATH, (c) => finishGoogleBroker(c as unknown as Context<AppEnv>, ctx))
     googleSigninBrokerOf(ctx)
 
-    kit.handle(API.changePassword, async ({ c, body }) => {
+    kit.handle(API.changePassword, async ({ c, auth, body }) => {
+      passwordStepUp(auth)
       await changePassword(c, ctx, body)
       return { ok: true as const }
     })
 
     kit.handle(API.me, ({ c, auth }) => a().me(auth.user.id, auth.session.id, reachedAt(c)))
 
-    // the second factor (auth/mfa.ts, CASA 3.3.1): whoever the policy asks, and owners and admins who choose to set it up
+    // the step-up of the administrative interface (auth/mfa.ts, CASA 3.3.1): owners and admins where it is on
     const mfaFor = (auth: { user: { id: string; role: Role } }, locale: Locale) => {
-      if (!mfaRequired(ctx, auth.user.role, auth.user.id) && !mfaEligible(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
+      if (!mfaEligible(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
     }
+    /** wrong step-up codes of each person across sign-ins (in this process): at STEP_UP_PERSON_TRIES within
+     * STEP_UP_LOCK_MS their step-up locks (users.step_up_locked_until) and the owners are told */
+    const personMisses = new Map<string, number[]>()
+    const lockedFail = (until: string, locale: Locale): never =>
+      fail('rate_limited', msg('stepUpLocked', locale), { retryAfter: Math.max(1, Math.ceil((Date.parse(until) - a().now()) / 1000)), params: { reason: 'step_up_locked', until } })
     /**
      * One code check, held before the check so parallel guesses cannot slip past. What bounds guessing is the supply of
-     * tries, not only windows: sign-ins with the right password are free, so every per-window key alone refills
-     * (round 2 of the re-audit of 2026-12-03, two reviews; docs/decisions/20261203-mfa-code-limits-per-network.md):
-     * - every code: 5 wrong per sign-in in 15 minutes (mfaKey), and MFA_SESSION_TRIES wrong per sign-in in all, then
-     *   that sign-in ends (sessions.mfa_failures). A held sign-in also ends after MFA_CODE_DUE_MS, and a person keeps at
-     *   most MFA_HELD_MAX of them per network (auth/service.ts limitHeldSignIns: never one network's for another's);
-     * - on an address where the person passed the code step (limitIp: an IPv4 address or an IPv6 /64; mfa_code_nets,
-     *   at most 20 a person, recorded only after a right code; never the unknown-address bucket, never through the
-     *   office tunnel, whose client address a program on the server could make up): 50 wrong authenticator codes and
-     *   50 wrong recovery codes a day from it (mfaIpKey, mfaRecoveryIpKey). An address next to it is just unknown;
-     * - from any other address: also 50 and 50 a day per address; authenticator codes 10 a day per network (codeNet
-     *   /24 or /48; 1 while the person is under attack, a network's first code is always checked) and 100 a day across
-     *   all unknown addresses (mfaUnknownDayKey); recovery codes 20 a day per network. Wrong recovery codes from
-     *   unknown addresses are also counted per person a day (mfaRecoveryUnknownDayKey), for the owners' notice only:
-     *   that count never refuses a code. A recovery code's slow hash runs off the event loop, fairly between people, a known
-     *   address's check first (auth/mfa.ts checkCode, recovery-hash.ts); a second check at once from the same sign-in
-     *   or address is refused and still counted;
+     * tries, not only windows (docs/decisions/20261203-mfa-code-limits-per-network.md, kept):
+     * - every code: 5 wrong per sign-in in 15 minutes (mfaKey); MFA_SESSION_TRIES wrong in one sign-in lock ITS step-up
+     *   for STEP_UP_LOCK_MS (sessions.step_up_locked_until; the count starts again), and STEP_UP_PERSON_TRIES wrong of one
+     *   person across sign-ins within STEP_UP_LOCK_MS lock the person's (users.step_up_locked_until). The owners are
+     *   told. A wrong code never ends a sign-in: the step-up guards only the administrative interface, the rest of the
+     *   app goes on (review 2 finding 5);
+     * - on an address where the person passed the step-up (mfa_code_nets): 50 wrong authenticator codes and 50 wrong
+     *   recovery codes a day from it (mfaIpKey, mfaRecoveryIpKey); from any other address also 50 and 50 a day per
+     *   address; authenticator codes 10 a day per network (1 while the person is under attack) and 100 a day across
+     *   all unknown addresses; recovery codes 20 a day per network; a recovery code's slow hash off the event loop;
      * - per person, a count of every wrong code (mfaDayKey) that never refuses: at 20 a day the person and the owners
      *   are told (at most once an hour);
-     * - a trusted device skips the code step at sign-in. What the attacker can fill (unknown networks, the day's
-     *   ceilings) leaves the real person their recovery codes, their known networks and their trusted devices;
      * - all counters are cleared by a new password and an authenticator reset (rate-limit.ts clearMfaCounters).
      */
     const withCodeLimit = async <T>(c: Context<AppEnv>, auth: AuthInfo, code: string, check: (k: { known: boolean }) => T | null | Promise<T | null>, o: { daily?: boolean } = {}): Promise<T | null> => {
       const userId = auth.user.id
       const limiter = a().limiter
+      const locale = c.get('locale')
+      const now = a().now()
       const totp = /^\d{6}$/.test(code.trim())
+      // a lock after wrong codes stops authenticator codes only: a recovery code (and Confirm with Google) is another
+      // factor and still works, so someone who has only the password cannot keep the real person out (review 2)
+      const locked = totp ? stepUpLockedUntil(ctx.db, userId, auth.session.id, now) : null
+      if (locked) lockedFail(locked, locale)
       const session = mfaKey(auth.session.id)
       const info = c.get('info')
       const net = codeNet(info.ip)
       // ONE unit for "known" (fifth review of #1040): the exact address (limitIp: an IPv4 address, an IPv6 /64) where
-      // the person passed the code step; an address next to it is just unknown
+      // the person passed the step-up; an address next to it is just unknown
       const address = info.ip ? limitIp(info.ip) : 'unknown'
       const daily = o.daily !== false
       const day = mfaDayKey(userId)
@@ -186,13 +193,9 @@ export const authRoutes: RouteModule = {
       if (daily && recoveryShaped) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net)]))
       // a recovery code that would only be refused for a full line: refused before anything is held or written
       if (daily && recoveryShaped && recoveryWouldWaitFull(userId, known, { sessionId: auth.session.id, ip: info.ip })) fail('rate_limited', undefined, { retryAfter: 2 })
-      // this sign-in's tries in all (no window): counted before the check, given back when the code is right
-      const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? AND mfa_failures < ? RETURNING mfa_failures').get(auth.session.id, MFA_SESSION_TRIES) as { mfa_failures: number } | null
-      if (!tried) {
-        a().revokeSession(auth.session.id, 'logout')
-        codeFailuresNotice(userId)
-        return fail('unauthorized', msg('mfaTriesUsed', c.get('locale')), { params: { reason: 'mfa_tries_used' } })
-      }
+      // this sign-in's tries since its last lock: counted before the check, given back when the code is right
+      const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? RETURNING mfa_failures').get(auth.session.id) as { mfa_failures: number } | null
+      if (!tried) return fail('unauthorized')
       const hold = limiter.hold(keys, daily ? [day, ...(recoveryShaped && !known ? [mfaRecoveryUnknownDayKey(userId)] : [])] : [])
       if (hold.wait > 0) {
         ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
@@ -208,20 +211,33 @@ export const authRoutes: RouteModule = {
       }
       if (out !== null) {
         hold.release()
-        ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
+        ctx.db.query('UPDATE sessions SET mfa_failures = 0 WHERE id = ?').run(auth.session.id)
         // a right code: this address is the person's from now on (90 days); never the tunnel's or an unknown address
         if (!info.tunnel) limiter.rememberCodeNet(userId, address)
         return out
       }
-      if (tried.mfa_failures >= MFA_SESSION_TRIES) {
-        // the last wrong code this sign-in had: it ends now (a new sign-in is a new supply only up to MFA_HELD_MAX)
-        a().revokeSession(auth.session.id, 'logout')
+      // a wrong code: this sign-in's step-up locks at MFA_SESSION_TRIES, the person's at STEP_UP_PERSON_TRIES in the window,
+      // counting only wrong codes from devices the person has not trusted (a trusted device's own typo never locks them)
+      const until = new Date(now + STEP_UP_LOCK_MS).toISOString()
+      const fromTrusted = (() => { const t = mfaDeviceTokenOf(c.req.raw, isFreeRoam(ctx.config)); return !!t && trustedDeviceLive(ctx.db, userId, t, now) })()
+      const misses = (personMisses.get(userId) ?? []).filter((t) => now - t < STEP_UP_LOCK_MS)
+      if (!fromTrusted) misses.push(now)
+      personMisses.set(userId, misses)
+      if (misses.length >= STEP_UP_PERSON_TRIES) {
+        ctx.db.query('UPDATE users SET step_up_locked_until = ? WHERE id = ?').run(until, userId)
+        personMisses.delete(userId)
+        audit(ctx.db, { actor: userId, action: 'auth.mfa_locked', target: userId, detail: { scope: 'person', until } })
+        codeFailuresNotice(userId)
+      } else if (tried.mfa_failures >= MFA_SESSION_TRIES) {
+        ctx.db.query('UPDATE sessions SET step_up_locked_until = ?, mfa_failures = 0 WHERE id = ?').run(until, auth.session.id)
+        audit(ctx.db, { actor: userId, action: 'auth.mfa_locked', target: userId, detail: { scope: 'sign-in', until } })
         codeFailuresNotice(userId)
       } else if (limiter.retryAfter(keys) > 0 || (daily && limiter.count(day) >= limiter.limits.perMfaDay)) codeFailuresNotice(userId)
       return out
     }
-    /** "Trust this device for 30 days" (auth/mfa.ts): only after an authenticator code, never a recovery code. The
-     * token goes only into this device's HttpOnly cookie; the audit row names the device row, never the token. */
+    /** Trust this device for the step-up (auth/mfa.ts): after an authenticator code or Google's 2-Step Verification,
+     * never a recovery code. The token goes only into this device's HttpOnly cookie; the audit row names the device
+     * row, never the token. */
     const trustThisDevice = (c: Context<AppEnv>, auth: { user: { id: string }; session: { client: 'web' | 'desktop' | 'mobile' } }) => {
       const d = trustDevice(ctx.db, auth.user.id, { client: auth.session.client, userAgent: c.req.header('user-agent') ?? null }, a().now())
       c.header('Set-Cookie', mfaDeviceCookie(c.req.url, d.token, Math.floor(TRUSTED_DEVICE_MS / 1000), isFreeRoam(ctx.config)), { append: true })
@@ -235,38 +251,31 @@ export const authRoutes: RouteModule = {
       notifySignInChange(ctx, userId, null, 'signin_mfa_failures', { alsoTarget: true, owners: true })
     }
     /**
-     * Setting or replacing a second factor needs a fresh proof that it is the person (round 2 of the re-audit
-     * 2026-12-03, P2: a stolen session cookie of an owner or admin without an authenticator put the thief's on the
-     * account, and the real person's other sign-ins were then held at a code step they could not pass). Every path:
-     * - starting an enrolment (here; starting again replaces an unconfirmed secret): the password again or a Google
-     *   check (auth/reauth.ts), except a sign-in still at its code step whose secret was proved in the last
-     *   MFA_FRESH_SIGNIN_MS (sessions.proved_at, set by AuthService.signIn for password, Google, invite, reset link,
-     *   team link and setup sign-ins; a sign-in made with the desktop app's one-time code inherits the minting
-     *   sign-in's time, a Chrome panel or MCP connector row has none). An older pending sign-in (one made before Google
-     *   was connected, say) signs in again: an account without a password cannot run a Google check from its code step;
-     * - confirming it: needs a code of the secret only the started request saw (no second proof);
-     * - new recovery codes (renewMfaRecoveryCodes): admin-reauth; an owner's reset of someone's authenticator
-     *   (routes/admin.ts resetUserMfa): owner-reauth; the server CLI `mfa-reset`: the server's own operator.
+     * Adding a step-up method (review 2 finding 3): a person who has one already must use it (this sign-in stepped up),
+     * so a stolen session cookie or password alone cannot add the thief's. A person with none at all (their first,
+     * Google-linked or not: Google that never vouched for its 2-Step Verification is no method) gives the password again
+     * or, without one, a fresh Google check (auth/reauth.ts), so nobody is left without a way in. That is trust on first
+     * use, written in docs/decisions/20261205-admin-step-up-mfa.md: the owners and the person are told when the
+     * authenticator is confirmed.
      */
-    const freshCodeStep = (auth: AuthInfo): boolean => {
-      if (!auth.session.mfaPending || auth.session.panel) return false
-      // when a secret was proved for this sign-in (sessions.proved_at), never when the row was made: a sign-in derived
-      // from another (the desktop app's one-time code) carries that one's time, a panel or connector row none
-      const s = ctx.db.query('SELECT proved_at FROM sessions WHERE id = ?').get(auth.session.id) as { proved_at: string | null } | null
-      return !!s?.proved_at && a().now() - Date.parse(s.proved_at) <= MFA_FRESH_SIGNIN_MS
-    }
     kit.handle(API.startMfaEnrolment, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaAlreadyEnrolled', locale))
-      const fresh = freshCodeStep(auth)
-      if (!fresh) {
+      const has = hasStepUpMethod(ctx.db, auth.user.id)
+      let firstBy: 'step-up' | 'password' = 'step-up'
+      if (has) {
+        if (auth.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      } else {
+        // no working method at all (also a Google-linked person whose Google never vouched for its 2-Step Verification):
+        // the password again, or a fresh Google check for an account without one (auth/reauth.ts); trust on first use
         if (proofOf(body) === 'none') fail('forbidden', msg('mfaEnrolReauth', locale), { params: { reason: 'reauth_required' }, fields: { 'body.password': 'required' } })
         await requireReauth(c, ctx, body)
+        firstBy = 'password'
       }
       const e = startEnrolment(ctx, auth.user.id, auth.user.username, a().now())
       if (!e) fail('conflict', msg('mfaAlreadyEnrolled', c.get('locale')))
-      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrol_started', target: auth.user.id, detail: { recheck: !fresh } })
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrol_started', target: auth.user.id, detail: { by: firstBy } })
       return e!
     })
     kit.handle(API.confirmMfaEnrolment, async ({ c, auth, body }) => {
@@ -281,54 +290,72 @@ export const authRoutes: RouteModule = {
       }
       markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrolled', target: auth.user.id })
-      // the confirming code is the authenticator's own: it may trust this device
-      if (body.trustDevice) trustThisDevice(c, auth)
-      // the person's other sign-ins and connectors made without a code are no longer enough (re-audit 2026-12-03 P2, P3)
-      dropUnverifiedAdminScope(ctx.db, { userIds: [auth.user.id] }, auth.user.id)
-      closePendingSockets(ctx, [auth.user.id])
-      // the person and the owner see it in Activity: an authenticator someone else added with a leaked password is
-      // noticed (a fresh sign-in at its code step enrols without the password again)
+      // the confirming code is the authenticator's own: it trusts this device (unless "This is a shared computer")
+      if (body.trustDevice !== false) trustThisDevice(c, auth)
+      // the person and the owners see it in Activity: an authenticator someone else added is noticed
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_enrolled', { alsoTarget: true, owners: true })
       return { recoveryCodes: codes! }
     })
-    // new recovery codes (Settings › Security): the route already checked the role, the verified second factor and the
-    // password (admin-reauth); the codes are only in this answer
+    // new recovery codes (Settings › Two-step verification): the route already checked the role and the step-up (an
+    // admin endpoint); the codes are only in this answer. Also how a person whose first method was Google gets theirs.
     kit.handle(API.renewMfaRecoveryCodes, ({ c, auth }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
-      if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
-      if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
       const codes = renewRecoveryCodes(ctx, auth.user.id)
       if (!codes) fail('conflict', msg('mfaNotStarted', locale))
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_recovery_renewed', target: auth.user.id })
       notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_codes_renewed', { alsoTarget: true, owners: true })
       return { recoveryCodes: codes! }
     })
+    // removing my authenticator (Settings › Two-step verification): a stepped-up sign-in (an admin endpoint); its
+    // trusted devices end (they were bound to it) and so does the step-up of my other sign-ins
+    kit.handle(API.removeMfaAuthenticator, ({ c, auth }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      if (!ctx.db.query('DELETE FROM user_mfa WHERE user_id = ?').run(auth.user.id).changes) fail('conflict', msg('mfaNotStarted', locale))
+      forgetTrustedDevices(ctx.db, auth.user.id)
+      revokeStepUp(ctx.db, [auth.user.id], auth.session.id)
+      // no method left: the recovery codes go too (they were a way back to a method that is gone)
+      if (!hasStepUpMethod(ctx.db, auth.user.id)) ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(auth.user.id)
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_removed', target: auth.user.id, detail: { method: 'totp' } })
+      notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_reset', { alsoTarget: true, owners: true })
+      return { ok: true as const }
+    })
+    // Confirm with Google (auth/google-login.ts, intent reauth with the step-up mark): Google's own 2-Step Verification
+    kit.handle(API.startGoogleStepUp, async ({ c, auth }) => {
+      mfaFor(auth, c.get('locale'))
+      return startGoogleStepUp(c, ctx)
+    })
     kit.handle(API.verifyMfa, async ({ c, auth, body }) => {
       const locale = c.get('locale')
       mfaFor(auth, locale)
-      if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
-      // the key no longer opens the secret: no code can be right; it must be reset (auth/mfa.ts)
-      if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
-      // the code is spent and this sign-in verified together, only while the sign-in still exists (auth/mfa.ts checkCode)
+      const methods = methodsOf(ctx.db, auth.user.id)
+      const recovery = !/^\d{6}$/.test(body.code.trim())
+      if (!methods.totp && !recovery) fail('conflict', msg('mfaNotStarted', locale))
+      // the key no longer opens the secret: no authenticator code can be right; it must be reset (auth/mfa.ts)
+      if (!recovery && mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
+      // the code is spent and this sign-in stepped up together, only while the sign-in still exists (auth/mfa.ts checkCode)
       const how = await withCodeLimit(c, auth, body.code, async ({ known }) => {
         const r = await checkCode(ctx, auth.user.id, body.code, a().now(), { sessionId: auth.session.id, ip: c.get('info').ip, known })
         if (r === 'gone') return fail('unauthorized')
         return r
       })
       if (!how) {
-        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })
-        fail('validation', msg(/^\d{6}$/.test(body.code.trim()) ? 'mfaWrongCode' : 'mfaWrongRecovery', locale), { fields: { 'body.code': 'wrong code' } })
+        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'step-up' } })
+        fail('validation', msg(recovery ? 'mfaWrongRecovery' : 'mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
       }
+      ctx.db.query('UPDATE sessions SET step_up_locked_until = NULL WHERE id = ?').run(auth.session.id)
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })
       // a recovery code never makes a trusted device: it is the way in after a lost phone, not a device to keep
-      if (body.trustDevice && how === 'totp') trustThisDevice(c, auth)
+      if (body.trustDevice !== false && how === 'totp') trustThisDevice(c, auth)
       return { ok: true as const }
     })
-    // Settings › Security: my trusted devices, and "Forget trusted devices" (all of them; this device's cookie goes too)
+    // Settings › Two-step verification: my trusted devices, and "Forget trusted devices" (all of them; this device's
+    // cookie goes too, and my sign-ins lose their step-up)
     kit.handle(API.myTrustedDevices, ({ c, auth }) => ({ items: listTrustedDevices(ctx.db, auth.user.id, a().now(), mfaDeviceTokenOf(c.req.raw, isFreeRoam(ctx.config))) }))
     kit.handle(API.forgetTrustedDevices, ({ c, auth }) => {
       const forgotten = forgetTrustedDevices(ctx.db, auth.user.id)
+      revokeStepUp(ctx.db, [auth.user.id])
       c.header('Set-Cookie', mfaDeviceCookie(c.req.url, '', 0, isFreeRoam(ctx.config)), { append: true })
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_trusted_devices_forgotten', target: auth.user.id, detail: { count: forgotten } })
       return { forgotten }

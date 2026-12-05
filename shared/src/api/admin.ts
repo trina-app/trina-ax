@@ -73,12 +73,9 @@ export const UsersResponse = z.object({
   /** The people who connected a Google account to sign in with (Sign in with Google, server/src/auth/google-login.ts):
    * Admin › Members shows "Google" beside them. Never the Google account or its address. Absent from older servers. */
   google: z.array(UserId).optional(),
-  /** The active owners and admins who have not set up two-step sign-in yet (server/src/auth/mfa.ts): they are asked at
-   * their next sign-in. Admin › Members shows them with a reminder to send. Absent where no second factor is asked (a
-   * demo server) and from older servers. */
-  mfaMissing: z.array(UserId).optional(),
-  /** The owner only: the people who have an authenticator app set up (server/src/auth/mfa.ts), for "Reset two-step
-   * sign-in" beside them (resetUserMfa). Absent for admins and from older servers. */
+  /** The owner only: the people who have a two-step verification method (an authenticator app, or Google's 2-Step
+   * Verification that Google vouched for: server/src/auth/mfa.ts), for "Reset two-step verification" beside them
+   * (resetUserMfa: their methods, trusted devices and sign-ins end). Absent for admins and from older servers. */
   mfaOn: z.array(UserId).optional(),
 })
 export type UsersResponse = z.infer<typeof UsersResponse>
@@ -104,16 +101,6 @@ export const GoogleDomainsCheck = z.object({ lockedOut: z.number().int().min(0) 
  * the transfer (handover.ts HandoverState.connections; the confirm starts with all of them ticked); omitted = none. */
 /** an owner resets someone's authenticator app (server/src/auth/mfa.ts): their password again (or a Google check) */
 export const ResetUserMfaBody = z.object({ ...ReauthFields })
-/** Two-step sign-in for owners and admins (server/src/auth/mfa.ts mfaPolicy): `on` the owner requires it of every owner
- * and admin (off by default: then only people who set up an authenticator themselves are asked); `forced` the server
- * requires it whatever the setting (MYCEL_ADMIN_MFA=required). */
-export const AdminMfaSetting = z.object({ on: z.boolean(), forced: z.boolean(),
-  /** required of every owner and admin because the team connected Google for the whole team (a Drive shared with the
-   * team, a team Gmail, Calendar, Docs or Sheets, with stored tokens; a person's own Google connection does not
-   * count); `on` is what applies again when the last of those goes. Absent from older servers. */
-  google: z.boolean().optional() })
-export type AdminMfaSetting = z.infer<typeof AdminMfaSetting>
-export const SetAdminMfaBody = z.object({ ...ReauthFields, on: z.boolean() })
 export const TransferOwnershipBody = z.object({ userId: UserId, ...ReauthFields, end: z.array(HandoverConnectionRef).max(100).default([]) })
 /** `ended`: what became of each connection asked to be ended (handover.ts EndedConnection). Older servers answer
  * `{ ok: true }` only. A transfer that lost a race (the owner changed meanwhile) is 409 with params.reason
@@ -753,13 +740,11 @@ export const AuditQuery = PageQuery.extend({
 })
 
 export const ADMIN = {
-  listUsers: endpoint({ method: 'GET', path: '/api/admin/users', auth: 'admin', owner: 'A', query: z.object({ noAi: QueryBool.optional() }), response: UsersResponse, summary: 'All members, and with ?noAi=1 who cannot use AI now ("No AI").' }),
+  listUsers: endpoint({ method: 'GET', path: '/api/admin/users', auth: 'admin', owner: 'A', stepUp: 'setup', query: z.object({ noAi: QueryBool.optional() }), response: UsersResponse, summary: 'All members, and with ?noAi=1 who cannot use AI now ("No AI").' }),
   createUser: endpoint({ method: 'POST', path: '/api/admin/users', auth: 'admin', owner: 'A', status: 201, body: CreateUserBody, response: CreatedUser, summary: 'Add a member with a temporary password (alternative to an invite).' }),
   updateUser: endpoint({ method: 'PATCH', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', body: UpdateUserBody, response: User, summary: 'Role, groups, disable (ends their sessions). Only the owner changes admins. An e-mail another account here already has is refused (409 conflict, reason email_in_use): one e-mail signs in one account.' }),
   deleteUser: endpoint({ method: 'DELETE', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', query: DeleteUserQuery, body: DeleteUserBody, response: empty, status: 204, summary: 'The owner removes anyone but themselves; an admin removes a member only (never the owner, an admin or themselves), with their password again in the body. Sessions end now, chats and memories are purged after the chat retention period; the personal folder goes to the owner or is deleted.' }),
   resetUserMfa: endpoint({ method: 'POST', path: '/api/admin/users/:id/mfa-reset', auth: 'owner-reauth', owner: 'A', body: ResetUserMfaBody, response: Ok, summary: 'Owner: remove a person\'s authenticator app and recovery codes (a lost phone, or one this server can no longer check) and end their sign-ins; they add a new one at their next sign-in. Password re-entry; audited.' }),
-  adminMfa: endpoint({ method: 'GET', path: '/api/admin/admin-mfa', auth: 'owner', owner: 'A', response: AdminMfaSetting, summary: 'Owner: whether two-step sign-in is required of every owner and admin (the team setting, and whether the server forces it).' }),
-  setAdminMfa: endpoint({ method: 'PUT', path: '/api/admin/admin-mfa', auth: 'owner-reauth', owner: 'A', body: SetAdminMfaBody, response: AdminMfaSetting, summary: 'Owner: require two-step sign-in of every owner and admin, or not (off: only people who set up an authenticator are asked). Password re-entry; audited.' }),
   resetPassword: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-password', auth: 'admin', owner: 'A', body: ResetPasswordBody, response: ResetPasswordResult, summary: 'New temporary password (given, or a memorable one is made); the person must change it at next sign-in; valid 48 hours; audited.' }),
   createResetLink: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-link', auth: 'admin', owner: 'A', response: ResetLinkResult, summary: 'One-time password reset link (24 h) to hand over; ends their sessions when used; audited.' }),
   // Sign in with Google (server/src/auth/google-login.ts): the same rules as the other actions on people
@@ -777,7 +762,7 @@ export const ADMIN = {
   renewGuestLink: endpoint({ method: 'POST', path: '/api/guest-invites/:id/renew', auth: 'user', owner: 'A', status: 201, response: CreatedInvite, summary: 'A new link for the same guest, place and AI in place of an unused one (its maker, the owner, an admin): the old link stops in the same write, so no second guest place is taken. 404 as cancel.' }),
   revokeInvite: endpoint({ method: 'DELETE', path: '/api/admin/invites/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Revoke an unused invite.' }),
 
-  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(AdminGroup) }), summary: 'Groups with members and their folders.' }),
+  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', stepUp: 'member-view', response: z.object({ items: z.array(AdminGroup), /** an owner's or admin's sign-in without its step-up (server/src/auth/mfa.ts): only their own groups, no folders; admin screens open the step-up instead of using it */ limited: z.literal(true).optional() }), summary: 'Groups with members and their folders.' }),
   createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: AdminGroup, summary: 'New group.' }),
   updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: AdminGroup, summary: 'Rename / change members.' }),
   deleteGroup: endpoint({ method: 'DELETE', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Delete a group (its folder rules go too).' }),
@@ -785,7 +770,7 @@ export const ADMIN = {
   dismissFolderAccessNotice: endpoint({ method: 'POST', path: '/api/admin/folder-access/notice/dismiss', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Dismiss the folder access conversion notice for the team.' }),
   originCheck: endpoint({ method: 'POST', path: '/api/admin/groups/origin-check', auth: 'admin', owner: 'A', body: OriginCheckBody, response: OriginCheckResponse, summary: 'Before a group change: the people named by the folder access conversion who keep access by name after it. Nothing is saved.' }),
 
-  listFolders: endpoint({ method: 'GET', path: '/api/admin/folders', auth: 'admin', owner: 'A', response: z.object({ items: z.array(Folder) }), summary: 'Folders that carry rules, with their rules (= /api/admin/folder-rules of the design).' }),
+  listFolders: endpoint({ method: 'GET', path: '/api/admin/folders', auth: 'admin', owner: 'A', stepUp: 'setup', response: z.object({ items: z.array(Folder) }), summary: 'Folders that carry rules, with their rules (= /api/admin/folder-rules of the design).' }),
   createFolder: endpoint({ method: 'POST', path: '/api/admin/folders', auth: 'admin', owner: 'A', status: 201, body: CreateFolderBody, response: Folder, summary: 'Put rules on a folder (creates it on disk if asked).' }),
   putFolderRules: endpoint({ method: 'PUT', path: '/api/admin/folders/:id/rules', auth: 'admin', owner: 'A', body: PutRulesBody, response: Folder, summary: 'Replace the rules of a folder; audited; affected chats get fresh engine sessions.' }),
   deleteFolder: endpoint({ method: 'DELETE', path: '/api/admin/folders/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Remove all rules of a folder (the folder on disk stays).' }),
@@ -807,15 +792,15 @@ export const ADMIN = {
   updateBudget: endpoint({ method: 'PATCH', path: '/api/admin/budgets/:id', auth: 'admin', owner: 'A', body: BudgetBody.partial(), response: Budget, summary: 'Change a budget.' }),
   deleteBudget: endpoint({ method: 'DELETE', path: '/api/admin/budgets/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Delete a budget.' }),
 
-  settings: endpoint({ method: 'GET', path: '/api/admin/settings', auth: 'admin', owner: 'A', response: TeamSettings, summary: 'Team settings.' }),
-  updateSettings: endpoint({ method: 'PATCH', path: '/api/admin/settings', auth: 'admin', owner: 'A', body: UpdateSettingsBody, response: TeamSettings, summary: 'Change team settings. Owner only: the team name (also renames the relay address), the retention periods and the update channel (OWNER_ONLY_SETTINGS).' }),
+  settings: endpoint({ method: 'GET', path: '/api/admin/settings', auth: 'admin', owner: 'A', stepUp: 'setup', response: TeamSettings, summary: 'Team settings.' }),
+  updateSettings: endpoint({ method: 'PATCH', path: '/api/admin/settings', auth: 'admin', owner: 'A', stepUp: 'setup', body: UpdateSettingsBody, response: TeamSettings, summary: 'Change team settings. Owner only: the team name (also renames the relay address), the retention periods and the update channel (OWNER_ONLY_SETTINGS).' }),
   googleSignInAdminStatus: endpoint({ method: 'GET', path: '/api/admin/google-login', auth: 'admin', owner: 'A', response: GoogleSignInAdminStatus, summary: 'Whether this server has a Google client for Sign in with Google, whose, and why not (the team switch is the googleSignIn setting); never the client.' }),
   checkGoogleSignInDomains: endpoint({ method: 'POST', path: '/api/admin/google-login/domains-check', auth: 'admin', owner: 'A', body: GoogleDomainsCheckBody, response: GoogleDomainsCheck, summary: 'Before saving a Google Workspace domain list: how many people who sign in only with Google are outside it and would be locked out (a count, never who).' }),
   tryGoogleSignIn: endpoint({ method: 'POST', path: '/api/admin/google-login/try', auth: 'admin', owner: 'A', response: z.object({ url: z.string() }), summary: 'Try it: Google\'s address for a test sign-in; its return shows which Google account answered and whether the domain list lets it in, and signs nobody in.' }),
   putTeamIcon: endpoint({ method: 'PUT', path: '/api/admin/team-icon', auth: 'admin', owner: 'A', query: TeamIconQuery, body: binary(TEAM_ICON_MAX_BYTES), response: TeamIconInfo, summary: 'Set the team logo (shown at the top left on computers, with the team name; tab and app icons stay the product\'s): PNG, JPEG or WebP up to 1 MiB, 32–4096 px a side; audited.' }),
-  deleteTeamIcon: endpoint({ method: 'DELETE', path: '/api/admin/team-icon', auth: 'admin', owner: 'A', query: TeamIconRemoveQuery, response: empty, status: 204, summary: 'Remove the team logo: the product\'s mark shows again; audited. With `version` (the undo of a logo set from the website): only that logo, 409 when the logo is another one now.' }),
+  deleteTeamIcon: endpoint({ method: 'DELETE', path: '/api/admin/team-icon', auth: 'admin', owner: 'A', stepUp: 'setup', query: TeamIconRemoveQuery, response: empty, status: 204, summary: 'Remove the team logo: the product\'s mark shows again; audited. With `version` (the undo of a logo set from the website): only that logo, 409 when the logo is another one now.' }),
   teamIconFromSite: endpoint({ method: 'POST', path: '/api/admin/team-icon/from-site', auth: 'admin', owner: 'A', response: TeamIconFromSite, summary: 'Set the team logo from the saved company profile\'s website (its square app icon; never an address from the request), replacing the one there; audited (source site). With the caller\'s Claude Code or Codex connection: `{ pending: true }` at once, the team\'s AI checks the icon and looks for the logo in the background (GET …/from-site). 409 without a website, 503 while the server does not know its own public address, 404 when nothing usable was found, 409 busy while one runs.' }),
-  teamIconSiteRun: endpoint({ method: 'GET', path: '/api/admin/team-icon/from-site', auth: 'admin', owner: 'A', response: TeamIconSiteRun, summary: 'The caller\'s own last "from the website" run: running, set (its version), none (why, in their words) or idle.' }),
+  teamIconSiteRun: endpoint({ method: 'GET', path: '/api/admin/team-icon/from-site', auth: 'admin', owner: 'A', stepUp: 'setup', response: TeamIconSiteRun, summary: 'The caller\'s own last "from the website" run: running, set (its version), none (why, in their words) or idle.' }),
   speechHost: endpoint({ method: 'GET', path: '/api/admin/speech-host', auth: 'admin', owner: 'A', response: SpeechHost, summary: 'How this server turns video and audio sound into text itself: its cores, piece length, measured speed, and the tools voice input lacks here.' }),
   speechKey: endpoint({ method: 'GET', path: '/api/admin/speech-key', auth: 'admin', owner: 'A', response: SpeechKeyStatus, summary: 'Whether the OpenRouter key for voice input is set (last 4 characters only, never the key).' }),
   setSpeechKey: endpoint({ method: 'PUT', path: '/api/admin/speech-key', auth: 'admin', owner: 'A', body: SetSpeechKeyBody, response: SpeechKeyStatus, summary: 'Set (sealed in the browser) or remove (null) the OpenRouter key for voice input; asks for the password again.' }),

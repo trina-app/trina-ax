@@ -1,19 +1,19 @@
-// The form of two-step sign-in's code (server/src/auth/mfa.ts): adding an authenticator app (its QR code and key, then
-// a code from it; the ten recovery codes come back) at the sign-in code step (pages/Auth.tsx MfaGate) and in Settings ›
-// Security (settings/TwoStepSignIn.tsx), and the code at each sign-in. A code too short to be one is said here, in the
-// person's language, without asking the server (re-QA 12-03 NEW-C-1: the server's request check said it in English).
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { MfaEnrolment } from '@mycel/shared/api'
+// The code box of two-step verification (server/src/auth/mfa.ts): a code from the authenticator app or one recovery code
+// to confirm it's you before Admin (components/stepup/StepUp.tsx), and the first code from a newly added app
+// (components/stepup/AuthenticatorSetup.tsx). A code too short to be one is said here, in the person's language, without
+// asking the server (re-QA 12-03 NEW-C-1: the server's request check said it in English). Wrong codes lock only the
+// step-up for 15 minutes (429 step_up_locked): /api/me is read again so the screen says until when.
+import { useState, type FormEvent } from 'react'
 import { api, API, errorText, isApiError } from '../lib/api'
 import { useLocale, useT } from '../i18n'
-import QrCode from './QrCode'
+import { readMeForStepUp } from '../store/session'
 import { Button, Field, inputCls } from './ui'
 
 /** the code as sent: spaces left out (a code read off the app in two groups); a recovery code keeps its dash */
 export const typedCode = (raw: string): string => raw.replace(/\s+/g, '')
 
-/** Why this cannot be a code yet, or null: the app's code is 6 digits; a recovery code (signing in only) is 10 letters
- * and digits with or without its dash. */
+/** Why this cannot be a code yet, or null: the app's code is 6 digits; a recovery code is 10 letters and digits with or
+ * without its dash. */
 export function codeProblem(raw: string, recoveryToo: boolean): 'mfa.codeSix' | 'mfa.codeSixOrRecovery' | null {
   const c = typedCode(raw)
   if (/^\d{6}$/.test(c)) return null
@@ -21,49 +21,28 @@ export function codeProblem(raw: string, recoveryToo: boolean): 'mfa.codeSix' | 
   return recoveryToo ? 'mfa.codeSixOrRecovery' : 'mfa.codeSix'
 }
 
-export function MfaCodeForm({ enrol, started, onReauthNeeded, onDone, submitBar = (c) => c, testId = 'mfa-gate', trustDefault }: {
-  /** adding the authenticator (QR code first); else the code of this sign-in */
-  enrol: boolean
-  /** an enrolment already started by the caller with the password again or a Google check (Settings: the server asks
-   * for one unless this sign-in is at its code step and minutes old; server/src/routes/auth.ts startMfaEnrolment) */
-  started?: MfaEnrolment
-  /** the server wants that re-check (403 reauth_required) and none was sent: the caller says what to do */
-  onReauthNeeded?: () => void
-  /** the sign-in code step: "Trust this device for 30 days", ticked or not at first (server/src/auth/mfa.ts); left out
-   * in Settings, where this sign-in is already past its code */
-  trustDefault?: boolean
-  /** enrol: the recovery codes; a sign-in: nothing */
+export function MfaCodeForm({ mode, shared, onDone, label, testId = 'mfa-code-form' }: {
+  /** verify: a code from the app (or a recovery code) steps this sign-in up; recovery: a recovery code; enrol: the first
+   * code from an app just added confirms it (its recovery codes come back) */
+  mode: 'verify' | 'recovery' | 'enrol'
+  /** "This is a shared computer" is ticked: this device is not remembered (trustDevice false) */
+  shared?: boolean
+  /** enrol: the new recovery codes (empty: the person keeps theirs); verify and recovery: null */
   onDone: (recoveryCodes: string[] | null) => void | Promise<void>
-  /** the error line and the button, wrapped (the sign-in pages keep them above a phone's keyboard) */
-  submitBar?: (children: ReactNode) => ReactNode
+  label?: string
   testId?: string
 }) {
   const t = useT()
   const locale = useLocale()
-  const [enrolment, setEnrolment] = useState<MfaEnrolment | null>(started ?? null)
-  // the latest callback, without starting the enrolment again when the caller draws a new one
-  const reauthNeeded = useRef(onReauthNeeded)
-  reauthNeeded.current = onReauthNeeded
   const [code, setCode] = useState('')
-  const [trust, setTrust] = useState(!!trustDefault)
-  const trustBody = trustDefault === undefined ? {} : { trustDevice: trust }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!enrol || enrolment) return
-    let live = true
-    api.call(API.startMfaEnrolment, { body: {} }).then((e) => { if (live) setEnrolment(e) }, (e: unknown) => {
-      if (!live) return
-      if (reauthNeeded.current && isApiError(e, 'forbidden') && e.body.params?.reason === 'reauth_required') reauthNeeded.current()
-      else setError(errorText(e, locale, t('error.network')))
-    })
-    return () => { live = false }
-  }, [enrol, enrolment, locale, t])
+  const recoveryToo = mode === 'recovery'
+  const trustBody = shared ? { trustDevice: false } : {}
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const problem = codeProblem(code, !enrol)
+    const problem = codeProblem(code, recoveryToo)
     if (problem) {
       setError(t(problem))
       return
@@ -71,7 +50,7 @@ export function MfaCodeForm({ enrol, started, onReauthNeeded, onDone, submitBar 
     setBusy(true)
     setError(null)
     try {
-      if (enrol) {
+      if (mode === 'enrol') {
         const r = await api.call(API.confirmMfaEnrolment, { body: { code: typedCode(code), ...trustBody } })
         await onDone(r.recoveryCodes)
       } else {
@@ -79,6 +58,8 @@ export function MfaCodeForm({ enrol, started, onReauthNeeded, onDone, submitBar 
         await onDone(null)
       }
     } catch (err) {
+      // locked: the screen shows until when (Me.session.stepUp.lockedUntil)
+      if (isApiError(err, 'rate_limited') && err.body.params?.reason === 'step_up_locked') void readMeForStepUp()
       setError(errorText(err, locale, t('error.network')))
     } finally {
       setBusy(false)
@@ -86,31 +67,15 @@ export function MfaCodeForm({ enrol, started, onReauthNeeded, onDone, submitBar 
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="space-y-4" data-testid={testId}>
-      {enrol && enrolment && (
-        <div className="flex flex-col items-center gap-2">
-          <QrCode text={enrolment.otpauthUrl} label={t('mfa.qrLabel')} />
-          <p className="text-xs text-muted">{t('mfa.keyLine')}</p>
-          <code className="select-all break-all rounded bg-canvas px-2 py-1 text-center font-mono text-xs" data-testid="mfa-secret">{enrolment.secret.replace(/(.{4})/g, '$1 ').trim()}</code>
-        </div>
-      )}
-      <Field label={t(enrol ? 'mfa.code' : 'mfa.codeOrRecovery')}>
-        <input className={inputCls} name="code" inputMode={enrol ? 'numeric' : 'text'} autoComplete="one-time-code" autoCapitalize="none" value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
+    <form onSubmit={(e) => void submit(e)} noValidate className="space-y-3" data-testid={testId}>
+      <Field label={label ?? t(recoveryToo ? 'stepUp.recoveryLabel' : 'mfa.code')}>
+        <input className={inputCls} name="code" inputMode={recoveryToo ? 'text' : 'numeric'} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
+          value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
       </Field>
-      {trustDefault !== undefined && (
-        <label className="flex items-start gap-2 text-sm" data-testid="mfa-trust">
-          <input type="checkbox" className="mt-0.5" checked={trust} onChange={(e) => setTrust(e.target.checked)} data-testid="mfa-trust-check" />
-          <span className="min-w-0"><span className="block text-ink">{t('mfa.trustDevice')}</span><span className="block text-xs text-muted">{t('mfa.trustDeviceHint')}</span></span>
-        </label>
-      )}
-      {submitBar(
-        <>
-          {error && <p role="alert" className="text-sm text-danger" data-testid="mfa-error">{error}</p>}
-          <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="mfa-submit">
-            {t('mfa.continue')}
-          </Button>
-        </>,
-      )}
+      {error && <p role="alert" className="text-sm text-danger" data-testid="mfa-error">{error}</p>}
+      <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="mfa-submit">
+        {t('mfa.continue')}
+      </Button>
     </form>
   )
 }

@@ -135,8 +135,8 @@ export const JoinTeamLinkResponse = LoginResponse.extend({
 export type JoinTeamLinkResponse = z.infer<typeof JoinTeamLinkResponse>
 
 export const TEAM_LINKS = {
-  getTeamLink: endpoint({ method: 'GET', path: '/api/admin/team-link', auth: 'admin', owner: 'A', response: TeamLinkResponse, summary: 'The open team invite link (address to copy again, uses, expiry, state) and the seats.' }),
-  createTeamLink: endpoint({ method: 'POST', path: '/api/admin/team-link', auth: 'admin', owner: 'A', status: 201, body: CreateTeamLinkBody, response: TeamLinkResponse, summary: 'Make the team invite link (members only); the open one before it stops working.' }),
+  getTeamLink: endpoint({ method: 'GET', path: '/api/admin/team-link', auth: 'admin', owner: 'A', stepUp: 'setup', response: TeamLinkResponse, summary: 'The open team invite link (address to copy again, uses, expiry, state) and the seats.' }),
+  createTeamLink: endpoint({ method: 'POST', path: '/api/admin/team-link', auth: 'admin', owner: 'A', stepUp: 'setup', status: 201, body: CreateTeamLinkBody, response: TeamLinkResponse, summary: 'Make the team invite link (members only); the open one before it stops working.' }),
   updateTeamLink: endpoint({ method: 'PATCH', path: '/api/admin/team-link', auth: 'admin', owner: 'A', body: UpdateTeamLinkBody, response: TeamLinkResponse, summary: 'Change the open team link\'s skill or groups (for people who join from now on); its address stays the same.' }),
   revokeTeamLink: endpoint({ method: 'DELETE', path: '/api/admin/team-link', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Turn the team invite link off; its address never works again (a new link has a new token).' }),
   teamLinkInfo: endpoint({ method: 'POST', path: '/api/team-link/info', auth: 'public', owner: 'A', body: TeamLinkInfoBody, response: TeamLinkInfo, summary: 'What a team invite link is for (team, still valid or why not). The token comes in the body, never in the path.' }),
