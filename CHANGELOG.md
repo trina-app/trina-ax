@@ -5,6 +5,18 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.38.2 — 2026-12-06
+
+- Admin notes: 0.38.2 is an app update (no root change since 0.36.0) with no migrations; the reader level stays 9. It carries the Windows installer (0.38.0 and 0.38.1 had none; the last was 0.37.1), so the Windows app also gets the desktop changes of 0.38.0 and 0.38.1 below, such as **Connect all** in Settings › AI browser adding the extension to profiles that lack it, besides the Windows fixes here. Going below 0.36.0 still leaves recovery codes unusable (scrypt since 0.36.0).
+- Desktop app: after **Add to Chrome** in Settings › AI browser, the browser profile connects by itself in the background and shows "Connected to <team>" in Chrome. Coming back to the app, the row already says connected; it no longer stays on **Connect**. A profile connected from the extension's icon is shown as connected too.
+- Free-roam demo: the last question now finishes instead of stopping half way at the demo limit; the "questions used up" dialog shows once per visit (not again in every new tab), and the message box then says "No questions left in this demo".
+- Free-roam demo: the salary chip says "Summarize the salary bands", as what it sends; the Korean line for a folder you can only pass through starts with "이 폴더".
+- The live demo's permission scene now has a real file: the CEO mentions "Salary bands.xlsx" in #Everyone, and Home's chip asks for it. As Mina, the new hire, the AI can't find it among her folders. With the new **Switch person** on the demo bar you can be Daniel, the CEO, and the same question gets the salary bands.
+- The free-roam demo's hosting gate (`demo-gate/`) moved to a private operations repository, like the demo's other hosting setup. The product's free-roam demo kind, the snapshot builder and the demo screens stay here.
+- Windows: the icon in the notification area is the Trina AX icon (it was a blank window), and the message shown the first time the window closes says the icon may be under ^ on the taskbar.
+- Windows: "Mark as read" on a room notification in the notification center also works after the app let go of it.
+- Windows: a test copy of the app with its own data folder no longer takes over the installed app's Start menu entry.
+
 ## 0.38.1 — 2026-12-04
 
 - 0.38.1 is 0.38.0 as published, plus the two Windows fixes below for the Trina AX in Chrome installer: the v0.38.0 tag was made but never published (its release run stopped when one unit test shard ran past the job's time limit), so the notes of 0.38.0 below are the notes of this release too. It is an app update (no root change since 0.36.0) with no migrations; the reader level stays 9. No Windows installer in this release; the Windows installer stays the one of 0.37.1.
