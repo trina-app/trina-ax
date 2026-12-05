@@ -465,6 +465,8 @@ export interface ChatPlaceHooks {
 export interface SyncPlaceHooks {
   list(ctx: ToolCtx, place: Extract<Place, { kind: 'sync' }>): Promise<ToolOutput>
   read(ctx: ToolCtx, a: ReturnType<typeof ReadInput.parse>, place: Extract<Place, { kind: 'sync' }>): Promise<ToolOutput>
+  /** this turn wrote the team file `rel` (write or edit): a conflict it read may count as combined (sync/pending.ts) */
+  wrote?(ctx: ToolCtx, rel: string, data: Buffer): void
 }
 
 /** The refusal of chat:files/ where no chat files are reachable */
@@ -2428,6 +2430,8 @@ export class FileService {
       this.changed(ctx, r.rel, 'create')
     }
     consumeSkillApproval(ctx, r.rel)
+    // the folder sync: a waiting conflict this turn read at chat:sync/ (the main AI only; never a person's save)
+    if (tool === 'write' && !ctx.sharedChild) ctx.files.syncPlace?.wrote?.(ctx, r.rel, data)
     seen.set(r.rel, sha256(data))
     ctx.files.bytesWritten += data.length
     ctx.files.filesWritten.add(r.rel)
@@ -2467,6 +2471,7 @@ export class FileService {
     consumeSkillApproval(ctx, r.rel)
     fileEvent(this.db, { turnId: ctx.turnId, userId: ctx.user.id, path: r.rel, action: 'update', size: data.length, sha256: sha256(data), detail: { tool: 'edit' } })
     this.changed(ctx, r.rel, 'update')
+    if (!ctx.sharedChild) ctx.files.syncPlace?.wrote?.(ctx, r.rel, data)
     ctx.files.readHashes.set(r.rel, sha256(data))
     ctx.files.bytesWritten += data.length
     return { text: `Edited ${r.rel} (${a.replace_all ? n : 1} replacement${(a.replace_all ? n : 1) > 1 ? 's' : ''})${skillWriteNote(this.fx.root, r.rel, data)}`, summary: `edit ${r.rel} -> ${a.replace_all ? n : 1} replacements` }

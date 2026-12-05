@@ -12,7 +12,7 @@ import { componentC } from '../../server/src/team-files/component'
 import { configureSyncGit, syncGit } from '../../server/src/sync/git'
 import { syncClock, syncOf, pairMoves } from '../../server/src/sync/service'
 import { copyPathFor, MERGE_LIMITS, mergeByPath, mergeSend, parseMergeTree, renamesOffFor, renamesOffHonored, type Entries } from '../../server/src/sync/merge'
-import { hasMarkers, keptLine, markPendingRead, type PendingRow } from '../../server/src/sync/pending'
+import { hasMarkers, keptLine, markPendingRead, markPendingWrite, type PendingRow } from '../../server/src/sync/pending'
 import { GitRepo, blobOid, type TreeEntry } from '../../server/src/sync/tree'
 import { getChatRuntime } from '../../server/src/chat/runtime'
 import { personLocale } from '../../server/src/files/media-text'
@@ -26,8 +26,11 @@ const files = () => componentC(h.ctx).files
 const sha = (b: string | Buffer) => crypto.createHash('sha256').update(b).digest('hex')
 const teamFile = (rel: string) => path.join(files().root, folder, rel)
 const read = (rel: string) => fs.readFileSync(teamFile(rel), 'utf8')
-/** the chat's turn read chat:sync/<id>/<rel> (sync/place.ts does this on a read): the team file's blob id now */
-const readConflict = (id: string, rel: string) => markPendingRead(h.ctx, h.ctx.db.query('SELECT * FROM sync_pending WHERE id = ?').get(id) as PendingRow, rel, fs.existsSync(teamFile(rel)) ? blobOid(fs.readFileSync(teamFile(rel))) : null)
+const pendingRow = (id: string) => h.ctx.db.query('SELECT * FROM sync_pending WHERE id = ?').get(id) as PendingRow
+/** turn A of the chat read the whole of chat:sync/<id>/<rel> (sync/place.ts marks it so) */
+const readConflict = (id: string, rel: string, turn = 'turn-A') => markPendingRead(h.ctx, pendingRow(id), rel, turn)
+/** that turn writes the team file with its write tool (the write hook keeps the blob it wrote) */
+const turnWrites = (id: string, rel: string, text: string, turn = 'turn-A') => { put(rel, text); markPendingWrite(h.ctx, pendingRow(id), rel, turn, blobOid(Buffer.from(text))) }
 const put = (rel: string, text: string) => files().save(aliceId, `${folder}/${rel}`, text, fs.existsSync(teamFile(rel)) ? sha(fs.readFileSync(teamFile(rel))) : null)
 const zipOf = (f: Record<string, string | Buffer>) => rawZip(Object.entries(f).map(([name, d]) => ({ name, data: Buffer.isBuffer(d) ? d : Buffer.from(d) })))
 const repo = () => syncOf(h.ctx).repo(syncId)
@@ -111,11 +114,11 @@ describe('merge', () => {
     // the chat's turn reads the conflict at chat:sync/ (only then does a later write count as its combine)
     readConflict(id, 'c.html')
     // a file with markers still in it does not count
-    put('c.html', markers)
+    turnWrites(id, 'c.html', markers)
     await sync()
     expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeNull()
-    // the AI writes the combined file with its edit tool (here: as the Files screen would)
-    put('c.html', lines(5, { 2: 'team and computer' }))
+    // the AI's turn that read it writes the combined file
+    turnWrites(id, 'c.html', lines(5, { 2: 'team and computer' }))
     const after = await sync()
     expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeTruthy()
     const parents = (await git(['log', '-1', '--format=%P', after])).trim().split(' ')
@@ -147,20 +150,31 @@ describe('merge', () => {
     expect(await repo().ref(`refs/pending/${id}`)).toBeNull()
   })
 
-  test('a change before the turn read it, not written since, still waits; the write after the read combines it', async () => {
+  test('read by the chat\'s turn, then edited in Files (not that turn\'s write): a conflict copy, not the combine', async () => {
     put('pre.html', lines(3))
     const base = await onOlder(() => put('pre.html', lines(3, { 1: 'team' })))
     const r = await send({ base }, zipOf({ 'pre.html': lines(3, { 1: 'computer' }) }))
     const id = r.body.pendingId as string
-    put('pre.html', lines(3, { 1: 'team again' }))
-    // read after that change: the change itself is not the turn's combine
     readConflict(id, 'pre.html')
-    await sync()
-    expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeNull()
-    put('pre.html', lines(3, { 1: 'team again and computer' }))
+    // a person edits the team file in Files: no marker, but not the reading turn's write
+    put('pre.html', lines(3, { 1: 'edited in Files' }))
     const after = await sync()
     expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeTruthy()
-    expect((await git(['log', '-1', '--format=%P', after])).trim().split(' ')).toHaveLength(2)
+    expect((await git(['log', '-1', '--format=%P', after])).trim().split(' ')).toHaveLength(1)
+    const copy = fs.readdirSync(teamFile('.')).find((n) => n.startsWith('pre (') && n.endsWith(').html'))!
+    expect(read(copy)).toBe(lines(3, { 1: 'computer' }))
+  })
+
+  test('a write by another turn than the one that read it is no combine either', async () => {
+    put('two.html', lines(3))
+    const base = await onOlder(() => put('two.html', lines(3, { 1: 'team' })))
+    const r = await send({ base }, zipOf({ 'two.html': lines(3, { 1: 'computer' }) }))
+    const id = r.body.pendingId as string
+    readConflict(id, 'two.html', 'turn-A')
+    turnWrites(id, 'two.html', lines(3, { 1: 'team and computer' }), 'turn-B')
+    await sync()
+    expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeTruthy()
+    expect(fs.readdirSync(teamFile('.')).some((n) => n.startsWith('two ('))).toBe(true)
   })
 
   test('over the size or line limit, both changed: keep both, not merged', async () => {

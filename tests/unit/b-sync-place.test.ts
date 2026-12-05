@@ -79,6 +79,9 @@ describe('chat:sync/', () => {
     // the computer's line holds three backticks: the fence is longer
     expect(read).toContain('````\n')
     expect(fenceFor('a ``` b')).toBe('````')
+    // a part of it (offset or limit) does not count as having seen both versions
+    const part = await run('alice', aliceChat, fake({ tool: 'read', args: { file_path: `chat:sync/${pendingId}/page.html`, limit: 2 }, sayResult: true }))
+    expect(part).toContain('only a whole read counts')
   })
 
   test('another chat of the same project does not read it; write and other tools are refused; a sub-agent has no place', async () => {

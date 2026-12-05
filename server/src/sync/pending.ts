@@ -8,10 +8,11 @@
 // - That chat's turn reads the markers at chat:sync/<id>/<path> (server/src/sync/place.ts) and writes the combined file
 //   into the team file with its usual edit tool.
 // - The next sync (any call: link, changes, send; service.ts teamCommit) sees each conflict path combined: that chat's
-//   turn read chat:sync/<id>/<path> (read_json keeps the team file's blob then), and since that read the team file is
-//   gone or is another blob than the team's version, with no conflict marker. A team file that changed with no such read
-//   (someone edited it in Files, the AI of another chat) is not a combine: the row closes as a conflict copy at once
-//   (closePendingAsCopy, why 'edited'), so the computer's side is never dropped silently. When every path of a row is combined,
+//   turn read the whole of chat:sync/<id>/<path> while the team file was still the team's version (read_json), then
+//   that same turn wrote the team file (the write hook keeps the blob it wrote), and the team file is that blob now,
+//   with no conflict marker. Any other change of the team file (an edit in Files, another chat's AI, a write by a turn
+//   that did not read it) is not a combine: the row closes as a conflict copy at once (closePendingAsCopy, why
+//   'edited'), so the computer's side is never dropped silently. When every path of a row is combined,
 //   the team-side commit is the merge (parents: main and the pending ref), the refs are deleted and the row is done.
 //   Each send with text conflicts gets its own row; one combined write can close two rows on the same file.
 // - Left 24 h (PENDING_MAX_MS): closePendingAsCopy. The team file stays, the computer's version becomes a conflict
@@ -71,30 +72,46 @@ export async function openPending(ctx: AppContext, repo: GitRepo, o: { rootId: s
 /** A line that only conflict markers start (git's own: 7 characters and a space or the end of the line). */
 export const hasMarkers = (text: string) => /^(<{7}|>{7})( |$)/m.test(text) && /^={7}$/m.test(text)
 
-/** The paths of a row that chat:sync/ gave to a turn, with the team file's blob id then ('' : gone). */
-export function readsOf(r: PendingRow): Record<string, string> {
-  try { const v = JSON.parse(r.read_json ?? '{}') as unknown; return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, string> : {} } catch { return {} }
+/** What chat:sync/ gave a turn, per conflict path: the turn that read it, and the blob that turn then wrote to the team
+ * file (absent: not written by it yet). */
+export interface PendingRead { turn: string | null; wrote?: string }
+export function readsOf(r: PendingRow): Record<string, PendingRead> {
+  let v: unknown
+  try { v = JSON.parse(r.read_json ?? '{}') } catch { return {} }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {}
+  const out: Record<string, PendingRead> = {}
+  for (const [p, x] of Object.entries(v as Record<string, unknown>)) {
+    if (x && typeof x === 'object') { const o = x as Partial<PendingRead>; out[p] = { turn: typeof o.turn === 'string' ? o.turn : null, ...(typeof o.wrote === 'string' ? { wrote: o.wrote } : {}) } }
+  }
+  return out
 }
 
-/** A turn of the row's chat read the conflict at `path` (place.ts): keep the team file's blob id now ('' when gone). */
-export function markPendingRead(ctx: AppContext, row: PendingRow, path: string, teamOid: string | null): void {
+function writeReads(ctx: AppContext, row: PendingRow, f: (reads: Record<string, PendingRead>) => void): void {
   const t = tablesOf(ctx.db, row.root_id).pending
   const now = ctx.db.query(`SELECT read_json FROM ${t} WHERE id = ? AND done_at IS NULL`).get(row.id) as { read_json: string | null } | null
   if (!now) return
   const reads = readsOf({ ...row, read_json: now.read_json })
-  reads[path] = teamOid ?? ''
+  f(reads)
   ctx.db.query(`UPDATE ${t} SET read_json = ? WHERE id = ?`).run(JSON.stringify(reads), row.id)
 }
 
-/** How a conflict path stands: 'combined' (written after a turn read it, no marker), 'edited' (the team file changed
- * with no read: not the AI's combine) or 'waiting'. */
-function pathState(c: TextConflict, oid: string | null, readOid: string | undefined, read: (p: string) => Buffer | null): 'combined' | 'edited' | 'waiting' {
+/** A turn of the row's chat read the whole conflict at `path` while the team file was still the team's version
+ * (place.ts checks both): its next write of the team file may be the combine. A read again starts over. */
+export function markPendingRead(ctx: AppContext, row: PendingRow, path: string, turnId: string | null): void {
+  writeReads(ctx, row, (reads) => { reads[path] = { turn: turnId } })
+}
+
+/** That turn wrote the team file (the write hook, place.ts wrote): the blob it wrote is the only one taken as the
+ * combine. Nothing for a turn that did not read the conflict. */
+export function markPendingWrite(ctx: AppContext, row: PendingRow, path: string, turnId: string | null, oid: string): void {
+  writeReads(ctx, row, (reads) => { const r = reads[path]; if (r && r.turn === turnId) reads[path] = { ...r, wrote: oid } })
+}
+
+/** How a conflict path stands: 'combined' (the team file is the blob the reading turn wrote, no marker), 'edited' (it
+ * changed in any other way: not the AI's combine) or 'waiting'. */
+function pathState(c: TextConflict, oid: string | null, r: PendingRead | undefined, read: (p: string) => Buffer | null): 'combined' | 'edited' | 'waiting' {
   if (oid === c.ours) return 'waiting'
-  if (readOid === undefined) return 'edited'
-  const at = readOid === '' ? null : readOid
-  // changed before the turn read it and not written since: the turn has not combined it yet
-  if (at !== c.ours && oid === at) return 'waiting'
-  if (oid === null) return 'combined'
+  if (!r?.wrote || oid !== r.wrote) return 'edited'
   const b = read(c.path)
   return !!b && !hasMarkers(b.toString('utf8')) ? 'combined' : 'waiting'
 }

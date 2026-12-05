@@ -298,8 +298,7 @@ describe('folder sync on two computers', () => {
     const said = await turn('raka', fake(
       { tool: 'list', args: { path: 'chat:sync/' }, sayResult: true },
       { tool: 'read', args: { file_path: `chat:sync/${pid}/scene1.js` }, sayResult: true },
-      // (the write tool wants the team file read first, as Claude Code does: reading chat:sync/ does not count)
-      { tool: 'read', args: { file_path: `${folder}/scene1.js` } },
+      // (the whole chat:sync/ read counts as reading the team file for the write: no second read needed)
       { tool: 'write', args: { file_path: `${folder}/scene1.js`, content: combined }, sayResult: true },
     ))
     expect(said).toContain(`chat:sync/${pid}/scene1.js -> write the combined file to ${folder}/scene1.js`)
