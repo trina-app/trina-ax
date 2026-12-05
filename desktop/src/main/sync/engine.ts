@@ -57,12 +57,15 @@ export type SyncAsk =
 export type SyncAnswer = 'yes' | 'team' | 'no' | 'none'
 
 /** Why the folder is not kept in step (the pane's line). */
-export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
+export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
 
 export interface SyncReport {
   /** synced; off (see `off`); offline (the server could not be reached); combine (text conflicts wait for the AI) */
   outcome: 'synced' | 'off' | 'offline' | 'combine'
   off?: SyncOff
+  /** the team server's own plain sentence for the refusal, in the person's language (a person removed from the chat or
+   * project: "You're no longer a member of …"); shown instead of the pane's own line when there is one */
+  message?: string
   /** files written or moved to the trash on this computer */
   received: number
   /** files sent */
@@ -145,7 +148,7 @@ const emptyReport = (): SyncReport => ({ outcome: 'synced', received: 0, sent: 0
 const under = (p: string, folder: string) => p === folder || p.startsWith(`${folder}/`)
 
 class Offline extends Error { constructor() { super('offline'); this.name = 'Offline' } }
-class Off extends Error { constructor(readonly why: SyncOff) { super(why); this.name = 'Off' } }
+class Off extends Error { constructor(readonly why: SyncOff, readonly said?: string) { super(why); this.name = 'Off' } }
 /** the team refused a path of the send as inside a folder with its own access (made since this computer's last look) */
 class Limited extends Error { constructor() { super('limited'); this.name = 'Limited' } }
 
@@ -243,7 +246,7 @@ export class FolderSync {
       this.state.lastSync = (this.o.now?.() ?? new Date()).getTime()
     } catch (e) {
       if (e instanceof Offline) r.outcome = 'offline'
-      else if (e instanceof Off) { r.outcome = 'off'; r.off = e.why }
+      else if (e instanceof Off) { r.outcome = 'off'; r.off = e.why; if (e.said) r.message = e.said }
       else { r.outcome = 'off'; r.off = 'other'; r.problems.push(String((e as Error)?.message ?? e).slice(0, 200)) }
     }
     return this.finish(r)
@@ -279,7 +282,12 @@ export class FolderSync {
   private refusal(res: { status: number; body: any }): never {
     const reason = reasonOf(res.body)
     if (res.status === 429) throw new Offline()
-    const known: SyncOff[] = ['github_mode', 'git_missing', 'no_project', 'guest', 'no_access', 'bad_subfolder', 'repo_full', 'storage_full', 'too_many_roots', 'nested_root', 'too_many_files']
+    const known: SyncOff[] = ['github_mode', 'repo_gone', 'git_missing', 'no_project', 'guest', 'no_access', 'bad_subfolder', 'repo_full', 'storage_full', 'too_many_roots', 'nested_root', 'too_many_files']
+    // the team's own sentence (in the person's language), kept to show as it is
+    const m = res.body?.error?.message
+    const said = typeof m === 'string' && m.trim() ? m.trim().slice(0, 300) : undefined
+    // removed from the chat or the project: no access any more, with the server's plain sentence (never "tries again")
+    if (reason === 'no_longer_member' || reason === 'not_member') throw new Off('no_access', said)
     throw new Off(known.includes(reason as SyncOff) ? (reason as SyncOff) : 'other')
   }
 
