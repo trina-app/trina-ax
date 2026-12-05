@@ -433,6 +433,12 @@ describe('revokes end device trust and the step-up of the person\'s other sign-i
     expect(devicesOf(ben.id)).toBe(1)
     await o.call('POST', `/api/admin/users/${ben.id}/mfa-reset`, { password: OWNER_PW })
     expect(devicesOf(ben.id)).toBe(0)
+    // never the owner's own (the screen hides it; the server refuses it too): their devices and sign-in stay
+    const olgaDevices = devicesOf('olga')
+    const self = await o.try('POST', '/api/admin/users/olga/mfa-reset', { password: OWNER_PW })
+    expect(self.status).toBe(403)
+    expect(devicesOf('olga')).toBe(olgaDevices)
+    expect((await o.try('GET', ADMIN)).status).toBe(200)
     expect((await ben.client.try('GET', '/api/me')).status).toBe(401)
     // enrols again, the owner resets the password
     const b2 = h.client({ ip: '10.0.2.13' })
