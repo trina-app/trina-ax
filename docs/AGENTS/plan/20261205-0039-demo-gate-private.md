@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 00:39
 - Branch: `demo/gate-private`
-- Status: in progress
+- Status: done
 - Where: `demo-gate/`, its plans and CI job; comments in `server/`, `scripts/demo/`, `shared/`, `web/`, `tests/`. Why:
   `demo-gate/` is operator tooling for one hosted service (demo.trina.app), like the Mac hosting that was already private
   ops; it is not part of the product (see docs/REPOSITORY-RULES.md)
@@ -52,4 +52,7 @@ half-installs.
 
 ## Result
 
-(filled in at the end)
+As planned. `demo-gate/` and ten gate-only plans are in the private operations repository; its deploy script lays its
+`demo-gate/` over a public app commit, so the host's paths and `tddeploy` stay as they were. Here: the folder, the
+plans, `test:demo-gate`, the CI step, the test-all entry and the tsconfig include are gone; comments and the three demo
+decisions name "the demo gate" instead of its files. The "Demo AI" stand-in connection is unchanged.
