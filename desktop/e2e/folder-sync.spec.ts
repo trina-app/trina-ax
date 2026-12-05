@@ -45,7 +45,10 @@ test('first send asked; team changes received; pulled code asks with no Always; 
     // the first run: the sync asks before the folder's files go to the team, then the run's own question
     const first = await call(ACME, 'terminal_run', { command: 'printf one' }, { chatId: chat })
     await expect(term.getByTestId('term-ask')).toContainText('1')
-    await expect(term.getByTestId('term-ask-sync-note')).toBeVisible()
+    // the team folder in words, never its path; no editor line on this question (it is on the received-code card)
+    await expect(term.getByTestId('term-ask')).not.toContainText('projects/')
+    await expect(term.getByTestId('term-ask-sync-note')).toBeHidden()
+    await expect(term.getByTestId('term-ask-alt')).toBeHidden()
     await settled(term)
     await term.getByTestId('term-ask-run-confirm').click()
     await expect(term.getByTestId('term-ask-line')).toHaveText('printf one')
@@ -67,6 +70,8 @@ test('first send asked; team changes received; pulled code asks with no Always; 
     const pulled = await call(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })
     await expect(term.getByTestId('term-ask-pulled')).toContainText('src/scene2.js')
     await expect(term.getByTestId('term-ask-always')).toBeHidden()
+    // the editor line is on this card only
+    await expect(term.getByTestId('term-ask-sync-note')).toBeVisible()
     expect(readFileSync(join(folder, 'src', 'scene2.js'), 'utf8')).toBe('export const b = 2\n')
     await settled(term)
     await term.getByTestId('term-ask-run-confirm').click()

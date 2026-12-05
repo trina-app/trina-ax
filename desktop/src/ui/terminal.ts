@@ -52,6 +52,8 @@ const askDeny = h('button', { type: 'button', class: 'term-ask-btn', 'data-testi
 // rules (Claude Code's patterns) and the full folder are behind Details. The press sends the rules shown, and the main
 // process keeps them only when they are the ones it offered.
 const askAlways = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-ask-always' })
+// the folder sync's "both sides hold files" question: "Use the team's files" is its own choice (the bar's No is Not now)
+const askAlt = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-ask-alt', hidden: true })
 const askRule = h('div', { class: 'term-ask-rule', 'data-testid': 'term-ask-rule' })
 const askPatterns = h('code', { class: 'term-ask-patterns', 'data-testid': 'term-ask-patterns' })
 const askDetails = h('details', { class: 'term-ask-details', 'data-testid': 'term-ask-details' }, h('summary', {}), askPatterns)
@@ -63,7 +65,7 @@ const askShared = h('div', { class: 'term-ask-shared', 'data-testid': 'term-ask-
 // every Run question while it is so), and the sync's own notes (the editor line, what each choice does)
 const askPulled = h('div', { class: 'term-ask-why term-ask-sync', 'data-testid': 'term-ask-pulled' })
 const askSyncNote = h('div', { class: 'term-ask-note term-ask-sync', 'data-testid': 'term-ask-sync-note' })
-const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askShared, askPulled, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy, askSyncNote)
+const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askShared, askPulled, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlt, askAlways, askRun), askRule, askNote, askDetails, askWhy, askSyncNote)
 let askId = ''
 let askShown = ''
 let askOffer: string[] = []
@@ -77,10 +79,10 @@ const settled = () => Date.now() - askChanged >= 1000
 let askLock: ReturnType<typeof setTimeout> | undefined
 function lockAsk() {
   clearTimeout(askLock)
-  askRun.disabled = askDeny.disabled = askAlways.disabled = true
+  askRun.disabled = askDeny.disabled = askAlways.disabled = askAlt.disabled = true
   askBar.dataset.locked = 'true'
   askLock = setTimeout(() => {
-    askRun.disabled = askDeny.disabled = askAlways.disabled = false
+    askRun.disabled = askDeny.disabled = askAlways.disabled = askAlt.disabled = false
     delete askBar.dataset.locked
   }, TERM_ASK_LOCK_MS)
 }
@@ -90,14 +92,19 @@ const answerAsk = (yes: boolean, always?: string[]) => {
 askRun.addEventListener('click', () => answerAsk(true))
 askDeny.addEventListener('click', () => answerAsk(false))
 askAlways.addEventListener('click', () => askOffer.length && answerAsk(true, askOffer))
+askAlt.addEventListener('click', () => { if (askId && !askAlt.disabled && settled()) ui.term.answerAlt(askId, askShown) })
 // the person's rules on this computer: the list opens under the bar, each with Remove
 const rulesBtn = h('button', { type: 'button', class: 'term-btn term-rules-btn', 'data-testid': 'term-rules-btn', 'aria-expanded': 'false', onclick: () => { rulesOpen = !rulesOpen; render() } })
 const rulesPanel = h('div', { class: 'term-rules', 'data-testid': 'term-rules', hidden: true })
 let rulesOpen = false
 // the folder sync's line for this chat's folder: when it last synced, what waits, what was not written; never git words
+// line 1: the status and the single most urgent item; the rest behind Details. Get right after the media sentence;
+// Choose folder when the folder is gone or refused
 const syncText = h('span', { class: 'term-sync-text', 'data-testid': 'term-sync-text' })
-const syncGet = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-sync-get', hidden: true, onclick: () => ui.term.syncMedia() })
-const syncLine = h('div', { class: 'term-sync', 'data-testid': 'term-sync', hidden: true }, syncText, syncGet)
+const syncHead = h('div', { class: 'term-sync-head' }, syncText)
+const syncMoreList = h('div', { class: 'term-sync-list', 'data-testid': 'term-sync-more-list' })
+const syncMore = h('details', { class: 'term-sync-more', 'data-testid': 'term-sync-more', hidden: true }, h('summary', {}), syncMoreList)
+const syncLine = h('div', { class: 'term-sync', 'data-testid': 'term-sync', hidden: true }, syncHead, syncMore)
 const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), rulesBtn, folder, placeBtn, hide), askBar, syncLine, rulesPanel, body)
 root.replaceChildren(edge, main)
 
@@ -223,12 +230,16 @@ function render() {
     const kind = s.ask.kind ?? 'run'
     const sync = kind === 'sync-first' || kind === 'sync-both' || kind === 'sync-deletes' ? s.ask.sync : undefined
     askText.textContent = sync
-      ? kind === 'sync-first' ? tr('sync.firstAsk', { count: String(sync.count ?? 0), size: sizeText(sync.bytes ?? 0), folder: sync.folder }) : kind === 'sync-both' ? tr('sync.bothAsk', { folder: sync.folder }) : tr('sync.deletesAsk', { count: String(sync.count ?? 0), folder: sync.folder })
+      ? kind === 'sync-first' ? tr('sync.firstAsk', { count: String(sync.count ?? 0), size: sizeText(sync.bytes ?? 0), folder: teamPlace(sync.folder) }) : kind === 'sync-both' ? tr('sync.bothAsk', { folder: teamPlace(sync.folder) }) : tr('sync.deletesAsk', { count: String(sync.count ?? 0), place: teamPlace(sync.folder) })
       : tr(kind === 'in' ? 'term.filesIn' : kind === 'out' ? 'term.filesOut' : s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
     askPulled.hidden = !s.ask.pulled?.length
     askPulled.textContent = s.ask.pulled?.length ? (s.ask.pulled.includes('*') ? tr('sync.pulledAll') : tr('sync.pulled', { files: s.ask.pulled.slice(0, 5).join(', ') + (s.ask.pulled.length > 5 ? ', …' : '') })) : ''
-    askSyncNote.hidden = !sync || kind === 'sync-deletes'
-    askSyncNote.textContent = kind === 'sync-both' && sync ? `${tr('sync.bothNote', { moved: tr('sync.beforeLinking', { name: sync.name ?? '' }) })}\n${tr('sync.editorNote')}` : kind === 'sync-first' ? tr('sync.editorNote') : ''
+    // what each choice does (both sides hold files); the editor line only on the received-code Run card
+    const pulledCard = kind === 'run' && !!s.ask.pulled?.length
+    askSyncNote.hidden = !(kind === 'sync-both' && sync) && !pulledCard
+    askSyncNote.textContent = kind === 'sync-both' && sync ? tr('sync.bothNote', { moved: tr('sync.beforeLinking', { name: sync.name ?? '' }) }) : pulledCard ? tr('sync.editorNote') : ''
+    askAlt.hidden = kind !== 'sync-both'
+    askAlt.textContent = tr('sync.useTeam')
     askShared.hidden = !s.ask.shared
     askShared.textContent = s.ask.shared ? tr('term.askShared', { chat: s.ask.shared }) : ''
     // the line exactly as it will be typed, or the files one per line (text, never markup); a sync question has none
@@ -237,7 +248,7 @@ function render() {
     askWhere.hidden = !!sync
     askWhere.textContent = sync ? '' : kind === 'in' ? tr('term.filesWhere', { folder: s.ask.folder }) : kind === 'out' ? `${tr('term.filesOutWhere', { folder: s.ask.folder })}${s.ask.shared ? ` ${tr('term.filesOutShared')}` : ''}` : tr('term.askWhere', { folder: s.ask.folder })
     askRun.textContent = tr(kind === 'in' ? 'term.copy' : kind === 'out' ? 'term.send' : kind === 'sync-first' ? 'sync.send' : kind === 'sync-both' ? 'sync.combine' : kind === 'sync-deletes' ? 'sync.delete' : 'term.askRun')
-    askDeny.textContent = tr(kind === 'run' ? 'term.askDeny' : kind === 'sync-first' ? 'sync.notNow' : kind === 'sync-both' ? 'sync.useTeam' : kind === 'sync-deletes' ? 'sync.keepTeam' : 'term.dontCopy')
+    askDeny.textContent = tr(kind === 'run' ? 'term.askDeny' : kind === 'sync-first' || kind === 'sync-both' ? 'sync.notNow' : kind === 'sync-deletes' ? 'sync.keepTeam' : 'term.dontCopy')
     const offer = s.ask.offer
     askAlways.hidden = !offer.length
     askAlways.textContent = tr('term.askAlways')
@@ -336,38 +347,55 @@ function sizeText(n: number): string {
   return `${Math.max(1, Math.round(n / 1e3))} KB`
 }
 
-/** The folder sync's line (main/terminal.ts syncView). */
+/** A team path in the words people see ("projects/Spring promo" -> "Projects › Spring promo"); never the raw path. */
+function teamPlace(p: string): string {
+  const segs = p.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
+  if (!segs.length) return p
+  return (segs[0] === 'projects' ? [tr('sync.placeProjects'), ...segs.slice(1)] : segs).join(' › ')
+}
+
+/** The folder sync's line (main/terminal.ts syncView): the status and the single most urgent item on line 1, the rest
+ * behind Details. Get right after the media sentence; Choose folder when the folder is gone or refused. */
 function renderSync(s: TermState) {
   const v = s.sync
-  // while the first-link question is on the bar, the line's "not kept in step yet" would contradict it: hidden then
+  // while the first-link question is on the bar, the line's "not syncing yet" would contradict it: hidden then
   const linking = s.ask?.kind === 'sync-first' || s.ask?.kind === 'sync-both'
   syncLine.hidden = !v || v.off === 'old_server' || (linking && (v.state === 'waiting' || v.off === 'not_now' || v.off === 'not_linked'))
   if (!v || syncLine.hidden) return
-  const parts: string[] = []
-  if (v.state === 'offline') parts.push(tr('sync.offline'))
-  else if (v.state === 'waiting') parts.push(tr('sync.waiting'))
+  let status = ''
+  if (v.state === 'offline') status = tr('sync.offline')
+  else if (v.state === 'waiting') status = tr('sync.waiting')
   else if (v.state === 'off') {
     const off = v.off
-    parts.push(off === 'git_missing' ? tr('sync.offGit') : off === 'no_access' || off === 'no_project' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: v.folder || s.project || '' }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther'))
+    status = off === 'git_missing' ? tr('sync.offGit') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || s.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther')
   } else if (v.at) {
     const min = Math.floor((Date.now() - v.at) / 60_000)
-    parts.push(min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) }))
+    status = min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) })
   }
+  // the items, most urgent first
+  const items: { text: string; get?: true }[] = []
   // receives still work while the team cannot record changes; sends are refused meanwhile
-  if (v.full && v.state !== 'off') parts.push(tr(v.full === 'repo_full' ? 'sync.offFull' : 'sync.offStorage'))
-  if (v.readOnly) parts.push(tr('sync.readOnly'))
-  else if (v.unsent) parts.push(tr('sync.unsent', { n: String(v.unsent) }))
-  if (v.held) parts.push(tr('sync.held', { n: String(v.held) }))
-  if (v.combine) parts.push(tr('sync.combineWait', { n: String(v.combine) }))
-  if (v.trashed) parts.push(tr('sync.trashed', { n: String(v.trashed) }))
-  if (v.notDeleted) parts.push(tr('sync.notDeleted', { n: String(v.notDeleted) }))
-  if (v.localOnly) parts.push(tr('sync.localOnly', { n: String(v.localOnly) }))
-  if (v.media) parts.push(tr('sync.media', { n: String(v.media) }))
-  if (v.leftOut.length) parts.push(tr('sync.leftOut', { folders: v.leftOut.join(', ') }))
-  if (v.problems.length) parts.push(tr('sync.notWritten', { paths: v.problems.join(', ') }))
-  syncText.textContent = parts.join(' · ')
-  syncGet.hidden = !v.media
-  syncGet.textContent = tr('sync.getMedia')
+  if (v.full && v.state !== 'off') items.push({ text: tr(v.full === 'repo_full' ? 'sync.offFull' : 'sync.offStorage') })
+  if (v.combine) items.push({ text: tr('sync.combineWait', { n: String(v.combine) }) })
+  if (v.problems.length) items.push({ text: tr('sync.notWritten', { paths: v.problems.join(', ') }) })
+  if (v.held) items.push({ text: tr('sync.held', { n: String(v.held) }) })
+  if (v.notDeleted) items.push({ text: tr('sync.notDeleted', { n: String(v.notDeleted) }) })
+  if (v.media) items.push({ text: tr('sync.media', { n: String(v.media) }), get: true })
+  if (v.readOnly) items.push({ text: tr('sync.readOnly') })
+  else if (v.unsent) items.push({ text: tr('sync.unsent', { n: String(v.unsent) }) })
+  if (v.trashed) items.push({ text: tr('sync.trashed', { n: String(v.trashed) }) })
+  if (v.localOnly) items.push({ text: tr('sync.localOnly', { n: String(v.localOnly) }) })
+  if (v.leftOut.length) items.push({ text: tr('sync.leftOut', { folders: v.leftOut.join(', ') }) })
+  const getBtn = () => h('button', { type: 'button', class: 'term-ask-btn term-sync-btn', 'data-testid': 'term-sync-get', onclick: () => ui.term.syncMedia() }, tr('sync.getMedia'))
+  const first = items.shift()
+  syncText.textContent = [status, first?.text].filter(Boolean).join(' · ')
+  const head: Node[] = [syncText]
+  if (first?.get) head.push(getBtn())
+  if (v.state === 'off' && (v.off === 'missing' || v.off === 'refused')) head.push(h('button', { type: 'button', class: 'term-ask-btn term-sync-btn', 'data-testid': 'term-sync-choose', onclick: () => ui.term.chooseFolder() }, tr('sync.chooseFolder')))
+  syncHead.replaceChildren(...head)
+  syncMore.hidden = !items.length
+  ;(syncMore.firstElementChild as HTMLElement).textContent = tr('sync.details')
+  syncMoreList.replaceChildren(...items.map((x) => h('div', { class: 'term-sync-item' }, h('span', {}, x.text), ...(x.get ? [getBtn()] : []))))
 }
 
 ui.term.onState((s) => {

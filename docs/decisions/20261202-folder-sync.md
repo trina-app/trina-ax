@@ -126,8 +126,10 @@
   - **Only a folder the person chose** (`folder().chosen`), never the home fallback. Refused: a drive root, the home
     folder, the apps' data, the app's own user data, or a folder that holds one of those.
   - **Asks** (`docs/ASKS.md`): `desktop.sync.first` (Send / Not now; both sides hold files: Combine / Use the team's
-    files, the computer's files move to "<name> (before linking)"), `desktop.sync.deletes` (more than 50 files or 20 %),
-    `desktop.sync.pulled-code`. The turn-start sync never asks.
+    files / Not now, each its own button; "Use the team's files" moves the computer's files to "<name> (before
+    linking)"; not asked while something runs in or around the folder), `desktop.sync.deletes` (more than 50 files or
+    20 %), `desktop.sync.pulled-code`. The turn-start sync never asks. The team folder is named in words ("Projects ›
+    Spring promo"), never its path.
   - **Reading:** the walk never follows a link, skips hard links, walks a folder only when its real path is the path
     walked; the exclusion table both ways; each file from one handle (`O_NOFOLLOW`, then the handle's device and inode
     must be the walk's). Windows: Node has no `O_NOFOLLOW` or `FILE_FLAG_OPEN_REPARSE_POINT`; the walk's lstat refuses
@@ -142,19 +144,34 @@
   - **Received code (C1, decision 12):** any received byte change to a non-media file (magic bytes: SVG, HTML, XML and
     unknown content are code) that is not an exact echo of the last hash this computer sent for that path sets the
     flag; also a received delete, the first link's receive, "Combine", "Use the team's files", a conflict copy, and any
-    entry in `SyncChangesList.restores` (PR 3). Written to disk before the files, with a receive journal. While set:
-    the next run a rule would allow asks, no Always is offered on any Run question, and every Run question shows "The
-    team changed … since your last run." Cleared only by a run the person answered by a click, never while code is held.
-  - **Hold (C2):** while a terminal tab that started in the folder has a child process of its shell (prompt helpers
-    such as gitstatusd do not count; the process table cannot be read: counted as running), received code waits in the
-    app's own folder and the pane says so; media are written at once. Held code is written at the next moment with
-    nothing running, and the flag is set again then. Editors are not covered: the first-link question says an editor
-    may run a received config file.
+    entry in `SyncChangesList.restores` (PR 3). A file with the exec bit is code, never media; media are never written
+    with the bit. Written to disk before the files, with a receive journal. **Per folder by real path**
+    (`desktop/src/main/sync/flags.ts`, review of #1028 H3), not per chat state: every terminal_run, from any chat or
+    project (a subfolder chat, the home-folder fallback), checks every flag whose folder is inside or above its start
+    folder or a `cd` target (a `cd` that cannot be told counts every folder). While one applies: the run asks, no Always
+    is offered, and the Run question shows "The team changed … since your last run." and the editor line. Cleared only
+    by a click on a run that a rule or the read-only set would have let through without the flag, started in the
+    flagged folder (H2); a click on a run that is asked anyway clears nothing; never while code or deletes are held for
+    that folder by any sync state. From the flag check until the line is typed, a receive into the folders the run
+    reaches holds its code and deletes (M4); the flag is written before that hold check.
+  - **Hold (C2):** while a terminal tab that started in the folder, under it or in a folder that holds it has any
+    process under its shell, at any depth (prompt helpers such as gitstatusd do not count, their children do; the
+    process table cannot be read: counted as running), or an AI run waits to be typed there, received code and received
+    deletes wait in the app's own folder and the pane says so; media are written at once. They are done at the next
+    moment with nothing running, and the flag is set again then. Editors are not covered: the received-code Run
+    question says an editor may run a received config file.
   - **Media:** media over 1 MB, files over 5 MB and the pictures of a folder with more than 200 go as upload sessions
     with their base hash; on other computers they are listed on the pane ("Get them"), never downloaded by themselves.
-  - **What people see:** the pane's line (last synced, not sent yet, waiting, offline, read only, media, left-out
-    folders, paths not written); the run's step "Got 3 changes from the team · sent 5" for everyone in the chat
-    (counts only). Never git words.
+  - **What people see:** the pane's line: line 1 is the status ("Synced 2 min ago" / "2분 전 동기화됨") and the single
+    most urgent item; the rest (not sent yet, waiting, read only, media with "Get them" right after it, left-out folders,
+    paths not written, ...) behind "Details"; "Choose folder" when the folder is gone or refused. One word everywhere:
+    sync / 동기화. The run's step "Got 3 changes from the team · sent 5" for everyone in the chat, or, when files wait
+    for the AI's combine, "Dion and a teammate both changed index.html. Trina combines them." (the other person is not
+    named: the server's list has no authors per file). Never git words.
+  - **The Chrome extension is not touched:** `folder_sync` and the sync counts live in `shared/src/api/browser-app.ts`
+    (`AppBrowserCall`, `AppBrowserResult`), used by the server's relay, `ws.ts`, `desktop-bridge.ts` and the desktop
+    app; `shared/src/api/browser.ts`, which the extension bundles, is unchanged, so no Web Store release is needed. The
+    long-poll fallback (`GET /api/browser/calls`, browser.ts's contract) does not offer `folder_sync`.
   - **With the server changes of #1036 and #1048 (2026-12-05):** every zip entry and every delete carries `bases`
     (the team file's sha256 this computer last had). A delete the team does not take (`notDeleted`) leaves the
     manifest, so the receive brings the team's file back and the delete is not sent again; the pane says so. `full`

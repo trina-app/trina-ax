@@ -16,9 +16,9 @@ export const AppBrowserCall = BrowserCall.extend({ tool: AppCallTool })
 export type AppBrowserCall = z.infer<typeof AppBrowserCall>
 
 /** the folder sync before a terminal run: how many files came from the team and how many went; offline: the team server
- * could not be reached. Counts only, never names (the step shows it to everyone in the chat). An older app leaves it
- * out. */
-export const TerminalSyncCounts = z.object({ got: z.number().int().nonnegative(), sent: z.number().int().nonnegative(), offline: z.literal(true).optional() })
+ * could not be reached; combine: files someone else changed too, which the AI combines first (the step names their last
+ * names: everyone in the project chat can open the project folder). An older app leaves it out. */
+export const TerminalSyncCounts = z.object({ got: z.number().int().nonnegative(), sent: z.number().int().nonnegative(), offline: z.literal(true).optional(), combine: z.array(z.string().max(1000)).max(20).optional() })
 const terminalOf = BrowserResult.shape.terminal.unwrap()
 export const AppBrowserResult = BrowserResult.extend({ terminal: terminalOf.extend({ sync: TerminalSyncCounts.optional() }).optional() })
 export type AppBrowserResult = z.infer<typeof AppBrowserResult>

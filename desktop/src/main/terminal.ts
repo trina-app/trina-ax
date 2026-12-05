@@ -780,7 +780,7 @@ export class TerminalHost {
           outcome, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.tabBy ? { tabBy: extra.tabBy } : {}), ...(extra.rule ? { rule: extra.rule.slice(0, 1000) } : {}),
           ...(extra.added?.length ? { added: extra.added.map((r) => ({ pattern: r.pattern, folder: shortFolder(r.folder, homedir()) })) } : {}),
           ...(removed?.length ? { removed: removed.map((r) => ({ pattern: r.pattern, folder: shortFolder(r.folder, homedir()) })) } : {}),
-          ...(extra.sync ? { sync: { got: extra.sync.received, sent: extra.sync.sent, ...(extra.sync.outcome === 'offline' ? { offline: true as const } : {}) } } : {}),
+          ...(extra.sync ? { sync: { got: extra.sync.received, sent: extra.sync.sent, ...(extra.sync.outcome === 'offline' ? { offline: true as const } : {}), ...(extra.sync.combine.length ? { combine: extra.sync.combine.slice(0, 20) } : {}) } } : {}),
         },
       }
     }
