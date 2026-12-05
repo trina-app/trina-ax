@@ -71,7 +71,7 @@
   clears the step-up of the person's open sign-ins, Chrome panels and MCP connector anchors. A shared browser keeps one
   device cookie: a second person's step-up there replaces the first's. Cookie: `__Host-mfa_device`, HttpOnly, Secure,
   SameSite=Lax, Path=/ (CASA 2.2.1: a random 32-byte token, only its SHA-256 stored, bound to the person's password
-  hash and authenticator).
+  hash, authenticator and linked Google account; that binding is new in this version, so every device trusted before asks once after the update, and a rollback to 0.38.x does not carry devices trusted after it).
 - **No absolute cap, deliberately:** CASA v2.1.1 has no session-length requirement (checked by the owner against the
   spec). NIST SP 800-63B rev 4 and OWASP ASVS 5.0 recommend periodic re-authentication even with active use; CASA does
   not test it, and a trust that slides with use is what people expect from Google. A sign-in itself still ends 30 days
