@@ -47,6 +47,7 @@ import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
 import { dropPurgedSyncRoots } from '../sync/cleanup'
+import { markPurge } from '../sync/purge-due'
 
 /** Files the file screen treats as binary (rendered by the client from /download, never edited as text). */
 const BINARY_EXT = new Set(['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'odt', 'ods', 'odp', 'pdf', 'hwp', 'hwpx', 'zip', 'gz', 'tgz', '7z', 'rar',
@@ -2554,9 +2555,12 @@ export class TeamFiles {
     this.purgeRow(t)
     this.ctx.db.query('INSERT INTO audit_log (actor_id, action, target, detail) VALUES (?,?,?,?)').run(byUserId, 'trash.purge', t.original_path, JSON.stringify({ trashId: id, size: t.size, kind: t.kind }))
   }
-  private purgeRow(t: Pick<TrashRow, 'id' | 'storage_path' | 'kind'>) {
+  private purgeRow(t: Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>) {
     const db = this.ctx.db
     const abs = path.join(this.root, ...t.storage_path.split('/'))
+    // deleted for good: a synced folder that held it drops it from its history too, its bytes hashed from the trash
+    // copy before it goes (hidden at once; rewritten at night: server/src/sync/purge-due.ts, rewrite.ts)
+    markPurge(db, t.original_path, 'deleted', { folderId: t.folder_id, bytesAt: abs })
     if (t.storage_path.startsWith(`${PRODUCT.systemDir}/trash/`)) teamFs.rmTree(this.root, abs)
     if (t.kind === 'folder') {
       // the folder's parked rules and the history kept under them go for good as well
@@ -2564,7 +2568,7 @@ export class TeamFiles {
       for (const fid of ids) {
         // what was trashed from inside it earlier goes for good with it (its place is gone; restoring it by its path
         // alone would put it into whatever folder takes the old name)
-        for (const inner of db.query('SELECT id, storage_path, kind FROM trash_items WHERE folder_id = ? AND restored_at IS NULL AND id <> ?').all(fid, t.id) as Pick<TrashRow, 'id' | 'storage_path' | 'kind'>[]) this.purgeRow(inner)
+        for (const inner of db.query('SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE folder_id = ? AND restored_at IS NULL AND id <> ?').all(fid, t.id) as Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>[]) this.purgeRow(inner)
         for (const v of db.query('SELECT id, storage_path FROM file_versions WHERE folder_id = ?').all(fid) as { id: string; storage_path: string | null }[]) {
           if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })
           db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
@@ -2691,8 +2695,8 @@ export class TeamFiles {
    * follow it there). Returns how many trash items went. */
   forgetTrashUnder(prefix: string): number {
     if (!/^users\/[^/]+$/.test(prefix)) throw new Error(`not a personal folder: ${prefix}`)
-    const rows = this.ctx.db.query("SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND (original_path = ? OR substr(original_path, 1, length(?) + 1) = ? || '/')")
-      .all(prefix, prefix, prefix) as Pick<TrashRow, 'id' | 'storage_path' | 'kind'>[]
+    const rows = this.ctx.db.query("SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE restored_at IS NULL AND (original_path = ? OR substr(original_path, 1, length(?) + 1) = ? || '/')")
+      .all(prefix, prefix, prefix) as Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>[]
     let n = 0
     for (const t of rows) {
       // a folder purged earlier in this loop took its inner items with it
@@ -2726,7 +2730,7 @@ export class TeamFiles {
     const db = this.ctx.db
     let trash = 0, versions = 0
     // one item that cannot be removed is logged and left; it never stops the clean-up of the others
-    for (const t of db.query('SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) {
+    for (const t of db.query('SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) {
       try { this.purgeRow(t); trash++ } catch (err) { this.ctx.log.warn('a trash item could not be removed', { id: t.id, err: String((err as Error)?.message ?? err) }) }
     }
     // the value the admin screen shows (stored setting or DEFAULT_SETTINGS): one source, so the two cannot drift

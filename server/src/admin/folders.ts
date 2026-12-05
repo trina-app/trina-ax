@@ -20,6 +20,7 @@ import { parseInput, walk } from '../policy/resolve'
 import { msg } from '../auth/messages'
 import { getUser, userRef } from '../auth/users'
 import { audit } from './audit'
+import { markPurge } from '../sync/purge-due'
 import { teamDefaultLocale } from './settings'
 import { claimGuestProject, guestsAmong } from '../auth/guests'
 import { folderKeep, isParkedRow, type FolderKeep } from './folder-keep'
@@ -210,6 +211,9 @@ export function writeFolderAccess(db: Database, folderId: string, next: { rules:
   guestRulesInPlace(db, f.path, folderId, next.rules, actor, locale)
   const limited = next.limited ?? f.limited === 1
   if ((f.limited === 1) !== limited) db.query('UPDATE folders SET limited = ? WHERE id = ?').run(limited ? 1 : 0, folderId)
+  // limited now: a synced folder around it drops its files from the history too (hidden at once, rewritten at night:
+  // server/src/sync/purge-due.ts)
+  if (limited && f.limited !== 1) markPurge(db, f.path, 'limited')
   const existing = db.query('SELECT id, subject_type, subject_id, access, origin FROM folder_rules WHERE folder_id = ?').all(folderId) as { id: string; subject_type: string; subject_id: string | null; access: Access; origin: string | null }[]
   const key = (t: string, id: string | null) => `${t}\u0000${id ?? ''}`
   const want = new Map<string, { subject_type: string; subject_id: string | null; access: Access; origin: string | null }>()

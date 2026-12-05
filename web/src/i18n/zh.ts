@@ -4024,6 +4024,8 @@ export const zh: Record<MessageKey, string> = {
   "folderHistory.restartConfirm": "重新开始",
   "folderHistory.restarted": "已重新开始历史记录。",
   "folderHistory.earlierGone": "重新开始历史记录时，之前的时间点已被删除。",
+  "folderHistory.removed": "已永久删除的文件",
+  "folderHistory.removedNote": "已永久删除的文件也已从此历史记录中移除。",
   "folderHistory.noFiles": "没有更改的文件。",
   "folderHistory.change.added": "已添加",
   "folderHistory.change.changed": "已更改",
