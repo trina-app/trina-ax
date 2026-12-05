@@ -664,7 +664,7 @@ describe('words and hidden surfaces', () => {
   test('a stopped or failed answer reads the demo\'s plain line', () => {
     expect(demoReason({ params: { reason: 'demo_busy' } })).toBe('demo_busy')
     expect(demoReason({ params: { reason: 'usage_used_up' } })).toBeNull()
-    expect(en(demoAnswerKey({ params: { reason: 'demo_rest' } })!)).toBe('The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub (https://github.com/trina-app/trina-ax).')
+    expect(en(demoAnswerKey({ params: { reason: 'demo_rest' } })!)).toBe('The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub ({repo}).')
     expect(en(demoAnswerKey({ params: { reason: 'demo_busy' } })!)).toBe('The demo is busy, try again in a bit.')
     expect(en(demoAnswerKey({ params: { reason: 'demo_limit' } })!)).toBe("You've used all your questions")
   })

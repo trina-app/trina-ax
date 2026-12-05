@@ -5144,7 +5144,7 @@ export const en: Record<MessageKey, string> = {
   "demo.free.limit.look": "Look around",
   "demo.free.out": "You've used all your questions. You can still look around everything here.",
   "demo.free.outPlaceholder": "No questions left in this demo",
-  "demo.free.rest": "The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub (https://github.com/trina-app/trina-ax).",
+  "demo.free.rest": "The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub ({repo}).",
   "demo.free.busy": "The demo is busy, try again in a bit.",
   "demo.free.restUntil": "The AI is resting. Try again around {time}. You can still look around the team meanwhile.",
   "demo.free.resting": "AI resting until about {time}",
