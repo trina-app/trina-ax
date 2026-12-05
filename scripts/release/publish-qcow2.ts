@@ -121,6 +121,23 @@ export async function publishQcow(o: { version: string; manifest: string; store:
   return { status: 'published', uploaded: todo, manifest: m }
 }
 
+/** The first release whose images are built without the AI engines (scripts/image/customize.sh stops a build that has one;
+ *  mycel-enroll downloads them at first boot). This script ships together with that build, so a team-image run of a tag
+ *  that has this code builds a clean image; the floor keeps a hand run from marking an older release's image clean. */
+export const FIRST_RELEASE_WITHOUT_ENGINES = '0.38.2'
+const core = (v: string) => (/^(\d+)\.(\d+)\.(\d+)/.exec(v) ?? []).slice(1, 4).map(Number)
+const atLeast = (v: string, floor: string) => {
+  const a = core(v), b = core(floor)
+  if (a.length !== 3) return false
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! > b[i]!
+  return true
+}
+/** the custom metadata of a release's qcow2: engines=none from FIRST_RELEASE_WITHOUT_ENGINES on (the feed serves it),
+ *  none before (the feed refuses it: those images carry Claude Code) */
+export function imageMetadata(version: string): Record<string, string> {
+  return atLeast(version, FIRST_RELEASE_WITHOUT_ENGINES) ? { engines: 'none' } : {}
+}
+
 export async function main(argv: string[]): Promise<unknown> {
   const arg = (n: string) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined }
   const cmd = argv[0], version = arg('--version')
@@ -141,7 +158,9 @@ export async function main(argv: string[]): Promise<unknown> {
     else {
       const { putLarge, r2Target } = await import('./r2-s3')
       const s3 = await r2Target()
-      store = { ...(await cloudflareStore(RELEASE_CHANNEL.feed)), putLarge: (key, file, type) => putLarge(s3, key, file, type) }
+      // the image says it carries no AI engine, so the feed serves it (worker.js; docs/decisions/20261205-image-without-engines.md)
+      const meta = imageMetadata(version)
+      store = { ...(await cloudflareStore(RELEASE_CHANNEL.feed)), putLarge: (key, file, type) => putLarge(s3, key, file, type, meta) }
     }
     return publishQcow({ version, manifest, store, keys, dryRun: argv.includes('--dry-run') })
   }

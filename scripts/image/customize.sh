@@ -286,6 +286,33 @@ else
 fi
 if [[ -n "$(find "$BASE" -mindepth 1 -maxdepth 1 2>/dev/null)" ]]; then die "$BASE is not empty; it must be a bare mount point in the template"; fi
 
+# ---- 5a. no AI engine in the image (docs/decisions/20261205-image-without-engines.md). The image is published (its
+# qcow2 is on the release feed) and Claude Code is not ours to hand out. The kit's --image-mode only records the
+# engines; mycel-enroll downloads the pinned versions at first boot (install-linux.sh engines). This stops the build
+# when one got in anyway: a file under an app/engines folder, an ELF program named claude or codex, or a file with the
+# size and SHA-256 of an engine.lock.json download, anywhere on the image's disk.
+engines_in_image() {
+  local f lock sizes shas n
+  find / -xdev -type f -path '*/app/engines/*' ! -name '*.json' 2>/dev/null
+  while IFS= read -r f; do
+    [[ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" == 7f454c46 ]] && echo "$f"
+  done < <(find / -xdev -type f \( -name claude -o -name codex \) 2>/dev/null)
+  lock="$(find "$KITDIR" -maxdepth 3 -name engines.lock.json -print -quit 2>/dev/null)"
+  [[ -n "$lock" ]] || return 0
+  sizes="$(grep -o '"size": *[0-9]*' "$lock" | grep -o '[0-9]*$' | sort -u)"
+  shas="$(grep -o '"sha256": *"[0-9a-f]\{64\}"' "$lock" | grep -o '[0-9a-f]\{64\}' | sort -u)"
+  for n in $sizes; do
+    while IFS= read -r f; do
+      grep -qx "$(sha256sum "$f" | cut -d' ' -f1)" <<<"$shas" && echo "$f"
+    done < <(find / -xdev -type f -size "${n}c" 2>/dev/null)
+  done
+  return 0
+}
+found="$(engines_in_image | sort -u)"
+[[ -z "$found" ]] || die "the image carries an AI engine binary, which must never be published (it is downloaded at first boot instead):
+$found"
+say "no AI engine binary in the image (mycel-enroll downloads the pinned engines at first boot)"
+
 # ---- 5b. the dev environment on srt, image part (docs/research/srt-dev-env.md §9): packages, node, srt, run-wrap.
 # Off until install-srt.sh runs on the team server without --image-mode (polkit rule, slice from dev-env.json, drop-in).
 

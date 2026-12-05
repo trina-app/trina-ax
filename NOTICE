@@ -51,6 +51,10 @@ Component-specific scope:
 This is not a complete third-party notice bundle or a certification that
 all distribution requirements have been met. See docs/THIRD-PARTY-NOTICES.md.
 No trademark rights or licenses to third-party engine binaries are granted.
+From 0.38.2 on, no kit, image or app this project publishes contains the Claude
+Code or Codex binaries: each install downloads them from Anthropic's or OpenAI's
+official address and checks them against pinned SHA-256 sums (team-server images
+do so at first boot).
 Claude Code and Codex are separate products; this candidate does not imply
 endorsement by Anthropic or OpenAI.
 

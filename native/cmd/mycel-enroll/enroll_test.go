@@ -39,12 +39,14 @@ type call struct {
 
 // fakeRunner records every command and simulates the few system tools mycel-enroll uses. cp runs for real.
 type fakeRunner struct {
-	mu        sync.Mutex
-	t         *testing.T
-	calls     []call
-	labelDev  string            // what `blkid -L axdata` prints ("" = exit 2)
-	probe     map[string]string // `blkid -p DEV` output ("" or missing = exit 2, no signature)
-	lsblk     string
+	mu       sync.Mutex
+	t        *testing.T
+	calls    []call
+	labelDev string            // what `blkid -L axdata` prints ("" = exit 2)
+	probe    map[string]string // `blkid -p DEV` output ("" or missing = exit 2, no signature)
+	lsblk    string
+	// engineFn answers `bash <kit>/install-linux.sh engines --from <kit>` (nil = success)
+	engineFn  func(args []string) ([]byte, error)
 	mounted   *bool
 	adminFn   func(args []string) ([]byte, error)
 	failNames map[string]error
@@ -91,6 +93,11 @@ func (f *fakeRunner) Run(ctx context.Context, name string, args []string, stdin 
 		return nil, nil
 	case strings.HasSuffix(name, "/root/mycel-ctl"):
 		return []byte(`{"ok":true}`), nil
+	case name == "bash" && len(args) == 4 && strings.HasSuffix(args[0], "/install-linux.sh") && args[1] == "engines":
+		if f.engineFn != nil {
+			return f.engineFn(args)
+		}
+		return []byte("install: engine claude: 2.1.333 (d8b4eb85b7df)\ninstall: engines: done\n"), nil
 	}
 	f.t.Fatalf("unexpected command %s %v", name, args)
 	return nil, nil
@@ -370,7 +377,7 @@ func TestNewMode(t *testing.T) {
 	h.e.StatusHook = func(s statusFile) { steps = append(steps, s.State+":"+s.Step) }
 	must(t, h.e.Main())
 
-	want := []string{"running:read-config", "running:data-disk", "running:seed", "running:relay-key", "running:enroll", "running:apply", "running:start", "running:done", "ok:done"}
+	want := []string{"running:read-config", "running:data-disk", "running:seed", "running:engines", "running:relay-key", "running:enroll", "running:apply", "running:start", "running:done", "ok:done"}
 	if strings.Join(steps, ",") != strings.Join(want, ",") {
 		t.Fatalf("status transitions\n got %v\nwant %v", steps, want)
 	}
@@ -1027,5 +1034,120 @@ func TestSwapInRestoredUndoesTheDatabase(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(data, "app.db")); string(b) != "OLD" || !exists(filepath.Join(team, "Docs")) {
 		t.Fatalf("old database or team folder not back: %q", b)
+	}
+}
+
+// ---------- engines (the image carries none: install-linux.sh engines at first boot) ----------
+
+// withKit gives the harness the image's kit folder with an install-linux.sh
+func (h *harness) withKit() string {
+	h.t.Helper()
+	kit := filepath.Join(h.root, "kit")
+	must(h.t, os.MkdirAll(kit, 0o755))
+	must(h.t, os.WriteFile(filepath.Join(kit, "install-linux.sh"), []byte("#!/bin/bash\n"), 0o755))
+	h.e.P.Kit = kit
+	return kit
+}
+
+func TestEnginesStepRunsTheKitInstallerBeforeTheToken(t *testing.T) {
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	h.useCP(cp)
+	h.writeEnroll("new", cp.srv.URL)
+	h.mounted = true
+	kit := h.withKit()
+	must(t, h.e.Main())
+	calls := h.run.named("bash")
+	if len(calls) != 1 || strings.Join(calls[0].args, " ") != filepath.Join(kit, "install-linux.sh")+" engines --from "+kit {
+		t.Fatalf("engines call %+v", calls)
+	}
+	// it ran before the enroll call: the fake CP saw the request after the engines were in
+	if len(cp.requests) != 1 {
+		t.Fatalf("enroll requests %d", len(cp.requests))
+	}
+	if !strings.Contains(h.out.String(), "mycel-enroll: engines: install: engines: done") {
+		t.Fatalf("output %q", h.out.String())
+	}
+}
+
+func TestEnginesStepFailsClearlyAndNeverEnrolls(t *testing.T) {
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	h.useCP(cp)
+	h.writeEnroll("new", cp.srv.URL)
+	h.mounted = true
+	h.withKit()
+	tries := 0
+	h.run.engineFn = func(args []string) ([]byte, error) {
+		tries++
+		return nil, &CmdError{Name: "bash", Code: 1, Stderr: "install: warning: something earlier\ncurl: (6) Could not resolve host: downloads.claude.ai\ninstall: downloading https://downloads.claude.ai/claude-code-releases/2.1.333/linux-x64/claude failed: this server must reach downloads.claude.ai over https (curl's reason is above)\n"}
+	}
+	err := h.e.Main()
+	if err == nil {
+		t.Fatal("enroll went on without engines")
+	}
+	if tries != 3 {
+		t.Fatalf("tries %d, want 3", tries)
+	}
+	if fmt.Sprint(h.sleeps) != "[10s 30s]" {
+		t.Fatalf("sleeps %v", h.sleeps)
+	}
+	st := h.status()
+	if st.State != "failed" || st.Step != "engines" || st.Error == nil || st.Error.Code != "engine_download_failed" ||
+		!strings.Contains(st.Error.Message, "must reach downloads.claude.ai") {
+		t.Fatalf("status %+v error %+v", st, st.Error)
+	}
+	// the one-time token is not spent: a new VM can enroll with it
+	if len(cp.requests) != 0 {
+		t.Fatalf("enroll was called %d times", len(cp.requests))
+	}
+	if len(h.run.named("systemctl")) != 0 {
+		t.Fatal("units started without engines")
+	}
+}
+
+func TestEnginesStepStopsAtTheDeadline(t *testing.T) {
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	h.useCP(cp)
+	h.writeEnroll("new", cp.srv.URL)
+	h.mounted = true
+	h.withKit()
+	h.e.EngineDeadline = 20 * time.Second // no room for the 30 s pause before a third try
+	tries := 0
+	h.run.engineFn = func(args []string) ([]byte, error) {
+		tries++
+		return nil, &CmdError{Name: "bash", Code: 1, Stderr: "install: x"}
+	}
+	if h.e.Main() == nil || tries != 2 {
+		t.Fatalf("tries %d", tries)
+	}
+}
+
+func TestEnginesStepWithoutKit(t *testing.T) {
+	// no kit folder (an image built before the kit was kept): nothing to run
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	h.useCP(cp)
+	h.writeEnroll("new", cp.srv.URL)
+	h.mounted = true
+	h.e.P.Kit = filepath.Join(h.root, "no-kit")
+	must(t, h.e.Main())
+	if len(h.run.named("bash")) != 0 {
+		t.Fatal("ran an installer that is not there")
+	}
+}
+
+func TestEnginesStepStandalone(t *testing.T) {
+	h := newHarness(t)
+	h.e.O.Standalone = true
+	h.e.O.DataDevice = "none"
+	h.withKit()
+	h.run.engineFn = func(args []string) ([]byte, error) {
+		return nil, &CmdError{Name: "bash", Code: 1, Stderr: "install: no network"}
+	}
+	err := h.e.Main()
+	if err == nil || !strings.Contains(err.Error(), "engine_download_failed") || !strings.Contains(err.Error(), "no network") {
+		t.Fatalf("err %v", err)
 	}
 }

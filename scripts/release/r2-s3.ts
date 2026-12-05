@@ -26,8 +26,9 @@ export async function r2Target(cf = new Cloudflare(), token = apiToken()): Promi
 
 const xmlTag = (xml: string, tag: string) => new RegExp(`<${tag}>([^<]*)</${tag}>`).exec(xml)?.[1]
 
-/** multipart upload of one file to one key; a failed upload is aborted (no parts left behind) */
-export async function putLarge(t: S3Target, key: string, file: string, contentType: string): Promise<void> {
+/** multipart upload of one file to one key; a failed upload is aborted (no parts left behind). `meta` becomes the
+ *  object's custom metadata (x-amz-meta-<name>; the feed Worker reads engines=none on a team-server image). */
+export async function putLarge(t: S3Target, key: string, file: string, contentType: string, meta: Record<string, string> = {}): Promise<void> {
   const f = t.fetch ?? fetch
   const log = t.log ?? console.log
   const part = t.partBytes ?? PART_BYTES
@@ -43,7 +44,9 @@ export async function putLarge(t: S3Target, key: string, file: string, contentTy
     }
   }
   const size = fs.statSync(file).size
-  const init = await (await call('POST', url('?uploads='), undefined, { 'content-type': contentType })).text()
+  for (const [k, v] of Object.entries(meta)) if (!/^[a-z0-9-]{1,40}$/.test(k) || !/^[A-Za-z0-9._-]{1,100}$/.test(v)) throw new Error(`${key}: bad metadata ${k}`)
+  const metaHeaders = Object.fromEntries(Object.entries(meta).map(([k, v]) => [`x-amz-meta-${k}`, v]))
+  const init = await (await call('POST', url('?uploads='), undefined, { 'content-type': contentType, ...metaHeaders })).text()
   const uploadId = xmlTag(init, 'UploadId')
   if (!uploadId) throw new Error(`${key}: no UploadId in the answer`)
   const q = (n?: number) => `?${n ? `partNumber=${n}&` : ''}uploadId=${encodeURIComponent(uploadId)}`
