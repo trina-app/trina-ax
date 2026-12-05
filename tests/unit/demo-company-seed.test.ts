@@ -135,12 +135,15 @@ for (const locale of STEEPLING_LOCALES) {
     }
     afterAll(async () => { await h?.close(); fs.rmSync(tmp, { recursive: true, force: true }) })
 
-    test('the scripted demo\'s cast, company, project and skills; the CEO owns the team; every address is .example', () => {
+    test('the scripted demo\'s cast, company, project and skills; Grace owns the team, the CEO is a member; every address is .example', () => {
       expect(c.company.teamName).toBe(story.company)
       expect(c.company.locale).toBe(locale)
       const names = [c.company.owner.name, ...c.company.people.map((p) => p.name)].sort()
       expect(names).toEqual([...(['daniel', 'mina', 'sara', 'leo', 'tom', 'aiko', 'omar'] as const).map((id) => story.people[id].name), ...(Object.keys(NEW_PEOPLE) as (keyof typeof NEW_PEOPLE)[]).map((id) => rich[`${id}.name`])].sort())
-      expect(c.company.owner).toMatchObject({ username: 'daniel', group: story.marketingGroup })
+      // Grace (office and finance) owns the team, so Daniel, the CEO, is a member the visitor can switch to
+      // (docs/decisions/20261205-demo-named-file-and-switch.md)
+      expect(c.company.owner).toMatchObject({ username: 'grace', name: rich['grace.name'], group: more.groups.operations.name })
+      expect(c.company.people.find((p) => p.username === 'daniel')).toMatchObject({ name: story.people.daniel.name, group: story.marketingGroup })
       expect(c.company.projects.map((p) => p.name)).toEqual([story.project.name, rich['p3.name'], rich['p4.name'], rich['p5.name']])
       expect(c.files).toContain(`projects/${story.project.name}/${story.paths.banner}`)
       expect(c.files.filter((f) => f.startsWith('skills/')).sort()).toEqual(STEEPLING_SKILLS.map((k) => `skills/${k}/SKILL.md`).sort())
@@ -331,27 +334,64 @@ describe('the richer Steepling, without a server', () => {
     }
   })
 
-  // the promo film's permission scene, the real product's way (docs/decisions/20261122-demo-permission-scene.md): the
-  // CEO's folder is there and closed to Mina, and a chip asks for "the management folder" in every language. The answer
-  // and the card under it (my_folders) name only what she can open: tests/unit/my-folders.test.ts
-  test('the CEO\'s folder is seeded, closed to Mina, and a Home chip asks for it', () => {
-    const chip: Record<string, string> = { en: 'Show me the management folder', ko: '경영진 폴더 보여줘', ja: '経営陣のフォルダーを見せて', zh: '给我看看管理层的文件夹', es: 'Muéstrame la carpeta de dirección', id: 'Tunjukkan folder manajemen' }
+  // the permission scene with a named file (docs/decisions/20261205-demo-named-file-and-switch.md, Rules 1-3 of
+  // 20261122-demo-permission-scene.md): Daniel names the salary bands in #Everyone (plain text, no file); the file is in
+  // the CEO's folder, closed to Mina; Home's last chip asks for it and is the demo's same question; Daniel, a member with
+  // write on his folder and read on each team folder, opens it. The answer and the card under it (my_folders) name only
+  // what Mina can open: tests/unit/my-folders.test.ts, tests/unit/demo-named-hidden-file.test.ts
+  test('the salary bands: named in #Everyone, closed to Mina, opened by Daniel (a member), asked by the last chip', () => {
+    const names: Record<string, string> = { en: 'Salary bands.xlsx', ko: '연봉 테이블.xlsx', ja: '給与テーブル.xlsx', zh: '薪酬表.xlsx', es: 'Bandas salariales.xlsx', id: 'Rentang gaji.xlsx' }
     for (const l of STEEPLING_LOCALES) {
       const c = made[l].company
-      const folder = steeplingWords(l).more.leadership.folder
+      const x = steeplingWords(l).more
+      const folder = x.leadership.folder
+      const file = `${folder}/${names[l]}`
+      expect(x.leadership.salaryBands, l).toBe(names[l])
+      // no year in the name (a snapshot is used across years)
+      expect(names[l], l).not.toMatch(/20\d\d/)
+      expect(made[l].files, l).toContain(file)
       const inside = made[l].files.filter((f) => f.startsWith(`${folder}/`))
-      expect(inside.length, l).toBeGreaterThan(0)
-      // limited, with no rule: only the owner (the CEO) opens it
-      expect(c.rules.find((r) => r.path === folder), l).toMatchObject({ limited: true, rules: [] })
-      expect(c.owner.username).toBe('daniel')
+      // limited: Daniel writes there, nobody else has a rule (the owner reads everything)
+      expect(c.rules.find((r) => r.path === folder), l).toMatchObject({ limited: true, rules: [{ user: 'daniel', access: 'write' }] })
+      // read on each other team's folder, one rule per folder (never one on groups/, which would reach later folders)
+      expect(c.rules.some((r) => r.path === 'groups'), l).toBe(false)
+      for (const g of [x.groups.operations.name, x.groups.sales.name, x.groups.shop.name]) {
+        expect(c.rules.find((r) => r.path === `groups/${g}`)?.rules, `${l} ${g}`).toEqual([{ user: 'daniel', access: 'read' }])
+      }
+      expect(c.owner.username).toBe('grace')
+      expect(c.people.find((p) => p.username === 'daniel'), l).toBeTruthy()
       const mina = c.checks.find((k) => k.username === 'mina')!
       for (const f of inside) {
         expect(mina.closed, `${l} ${f}`).toContain(f)
         expect(mina.opens, `${l} ${f}`).not.toContain(f)
       }
-      expect(c.checks.find((k) => k.username === 'daniel')!.opens.some((f) => f.startsWith(`${folder}/`)), l).toBe(true)
-      expect(c.freeRoam?.suggestions.at(-1)?.prompt, l).toBe(chip[l])
+      expect(c.checks.find((k) => k.username === 'daniel')!.opens, l).toContain(file)
+      // Daniel's message in #Everyone names the file exactly, as plain text: no attachment, no file link
+      const everyone = c.rooms.find((r) => r.slug === 'everyone')!
+      const told = everyone.messages.filter((m) => m.text.includes(names[l]))
+      expect(told.map((m) => m.from), l).toEqual(['daniel'])
+      expect(told[0]!.files, l).toEqual([])
+      expect(told[0]!.text, l).not.toContain('{file:')
+      expect(told[0]!.unread, l).toBeUndefined()
+      // nothing else anywhere in the content names it: no room message, chat or file but the workbook itself
+      const elsewhere = JSON.stringify({ ...c, rooms: c.rooms.map((r) => (r.slug === 'everyone' ? { ...r, messages: r.messages.filter((m) => m !== told[0]) } : r)), checks: [] })
+      expect(elsewhere.includes(names[l]), l).toBe(false)
+      // the last chip asks for it, and is the same question; Daniel's first question is that same question
+      const chip = c.freeRoam!.suggestions.at(-1)!
+      expect(c.demo.sameQuestion, l).toBe(chip.prompt)
       expect(c.freeRoam?.suggestions.length, l).toBeLessThanOrEqual(4)
+      const ceo = c.demo.personas.find((p) => p.key === 'ceo')!
+      expect(ceo.username, l).toBe('daniel')
+      expect(ceo.questions[0], l).toBe(chip.prompt)
+      expect(c.demo.personas.map((p) => p.key), l).toEqual(['newHire', 'ceo'])
+      // his Home is not a first visit: past chats of his own
+      expect(c.chats.filter((k) => k.username === 'daniel' && !k.project && !k.sideRoom).length, l).toBeGreaterThanOrEqual(1)
+      // the free-roam demo file keeps both people; neither is the owner
+      const d = made[l].demoFile({ replays: null, freeRoam: true })
+      expect(d.personas.map((p) => p.username), l).toEqual(['mina', 'daniel'])
+      // the workbook: a real .xlsx (a zip), committed per language
+      const bytes = fs.readFileSync(path.join(made[l].filesDir, file))
+      expect(bytes.subarray(0, 2).toString('latin1'), l).toBe('PK')
     }
   })
 

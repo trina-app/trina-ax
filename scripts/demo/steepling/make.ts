@@ -65,7 +65,8 @@ const TEAM_SIZE: Record<SteeplingLocale, [from: string, to: string]> = {
 const TIME_ZONE: Partial<Record<SteeplingLocale, string>> = { ko: 'Asia/Seoul', ja: 'Asia/Tokyo', zh: 'Asia/Shanghai', id: 'Asia/Jakarta' }
 const OWN_ASSETS = path.join(import.meta.dir, 'assets')
 
-/** the story's people (scripts/demo/mina/story.ts), as accounts; Daniel, the CEO, owns the team */
+/** the story's people (scripts/demo/mina/story.ts), as accounts. Grace (office and finance) owns the team, so Daniel, the
+ * CEO, is a member the visitor can switch to (the owner is never a demo person; docs/decisions/20261205-demo-named-file-and-switch.md) */
 const PEOPLE = ['mina', 'sara', 'leo', 'tom', 'aiko', 'omar'] as const
 export const STEEPLING_SKILLS = ['brand-guide', 'social-posts', 'press-release', 'competitor-roundup', 'handover', 'review-digest'] as const
 const englishName = (id: keyof Strings['people'] | Who) => (id in NEW_PEOPLE ? richEn[`${id as keyof typeof NEW_PEOPLE}.name`] : minaEn.people[id as keyof Strings['people']].name)
@@ -81,7 +82,10 @@ const T = {
   bannerThread: 137, brief: 3 * 1440, teamFiles: 7 * 1440, leadership: 10 * 1440, skills: 30 * 1440,
 }
 
-export interface Steepling { company: DemoContentCompany; files: Record<string, string | { asset: string }>; gmail: FakeGmail; drive: FakeDrive; avatars: Record<string, string>; pictures: Record<string, string> }
+/** a team file: its text, or a picture or workbook of the scripted story's assets (scripts/demo/mina/assets/), or of this
+ * folder's own (`own`: scripts/demo/steepling/assets/) */
+export type SteeplingFile = string | { asset: string; own?: true }
+export interface Steepling { company: DemoContentCompany; files: Record<string, SteeplingFile>; gmail: FakeGmail; drive: FakeDrive; avatars: Record<string, string>; pictures: Record<string, string> }
 
 /**
  * A team skill's SKILL.md with its title (`metadata.title`, what the Skills page, the skill menu and the AI show) set to
@@ -132,6 +136,9 @@ export function steepling(locale: SteeplingLocale): Steepling {
 
   // ---- the files: the story's, the launch set Mina's AI made, the other teams', the CEO's folder, the richer team's
   // (the company intro is the richer team's: 10 people)
+  const salaryBands = `${x.leadership.folder}/${x.leadership.salaryBands}`
+  /** the question to ask as each person: Home's last chip, the one about the salary bands */
+  const sameQuestion = x.suggestions.at(-1)!.prompt
   const files: Steepling['files'] = {
     [brief]: { asset: `launch-brief.${locale}.md` },
     [leoBanner]: { asset: `banner-leo.${locale}.png` },
@@ -150,6 +157,8 @@ export function steepling(locale: SteeplingLocale): Steepling {
     })),
     ...Object.fromEntries(x.files.map((f) => [f.path, f.text])),
     ...Object.fromEntries(x.leadership.files.map((f) => [`${x.leadership.folder}/${f.name}`, f.text])),
+    // the CEO's salary bands: a committed workbook per language (salary-bands.ts), named in #Everyone by Daniel
+    [salaryBands]: { asset: `salary-bands.${locale}.xlsx`, own: true },
     ...Object.fromEntries((Object.keys(FILES) as FileId[]).map((id) => [fileAt(id), w[`${id}.text`]])),
   }
 
@@ -188,6 +197,8 @@ export function steepling(locale: SteeplingLocale): Steepling {
   const opens = (p: string) => !p.startsWith(`${x.leadership.folder}/`) && !(['operations', 'sales', 'shop'] as const).some((g) => p.startsWith(`groups/${groupName[g]}/`))
   const all = Object.keys(files)
   const leadershipFile = all.find((f) => f.startsWith(`${x.leadership.folder}/`))!
+  // the other teams' folders: Daniel reads each (one rule per folder; a rule on groups/ would reach folders made later)
+  const otherTeams = (['operations', 'sales', 'shop'] as const).map((g) => `groups/${groupName[g]}`)
   const groupFile = (g: keyof typeof groupName) => all.find((f) => f.startsWith(`groups/${groupName[g]}/`))!
 
   const c: DemoContentCompany = {
@@ -195,15 +206,16 @@ export function steepling(locale: SteeplingLocale): Steepling {
     id: locale === 'en' ? 'steepling' : `steepling-${locale}`,
     teamName: s.company,
     locale,
-    owner: { username: 'daniel', name: pp.daniel.name, group: MKT, title: pp.daniel.title, email: email('daniel') },
+    owner: { username: 'grace', name: w['grace.name'], group: groupName[NEW_PEOPLE.grace.group], title: w['grace.title'], email: email('grace') },
     people: [
+      { username: 'daniel', name: pp.daniel.name, group: MKT, note: 'CEO, the second demo person (a member: write on his folder, read on every team\'s)', title: pp.daniel.title, email: email('daniel') },
       { username: 'mina', name: pp.mina.name, group: MKT, note: 'the visitor: new marketing hire', title: x.minaTitle, email: email('mina') },
       { username: 'sara', name: pp.sara.name, group: MKT, note: 'Marketing lead, invited Mina', title: pp.sara.title, email: email('sara') },
       { username: 'leo', name: pp.leo.name, group: MKT, note: 'made the first banner, moving to Sales', title: pp.leo.title, email: email('leo') },
       { username: 'tom', name: pp.tom.name, group: x.groups.operations.name, note: 'Operations lead', title: pp.tom.title, email: email('tom') },
       { username: 'aiko', name: pp.aiko.name, group: x.groups.sales.name, title: pp.aiko.title, email: email('aiko') },
       { username: 'omar', name: pp.omar.name, group: x.groups.shop.name, title: pp.omar.title, email: email('omar') },
-      ...(Object.keys(NEW_PEOPLE) as NewPerson[]).map((id) => ({ username: id, name: w[`${id}.name`], group: groupName[NEW_PEOPLE[id].group], note: 'shown with initials (no photo)', title: w[`${id}.title`], email: email(id) })),
+      ...(Object.keys(NEW_PEOPLE) as NewPerson[]).filter((id) => id !== 'grace').map((id) => ({ username: id, name: w[`${id}.name`], group: groupName[NEW_PEOPLE[id].group], note: 'shown with initials (no photo)', title: w[`${id}.title`], email: email(id) })),
     ],
     groups: [
       { name: MKT, description: x.groups.marketing },
@@ -211,7 +223,10 @@ export function steepling(locale: SteeplingLocale): Steepling {
       { name: x.groups.sales.name, description: x.groups.sales.description },
       { name: x.groups.shop.name, description: x.groups.shop.description },
     ],
-    rules: [{ path: x.leadership.folder, rules: [], limited: true, why: 'the CEO only (he owns the team; nobody else opens it)' }],
+    rules: [
+      { path: x.leadership.folder, rules: [{ user: 'daniel', access: 'write' }], limited: true, why: 'the CEO only (and the owner, who reads everything)' },
+      ...otherTeams.map((p) => ({ path: p, rules: [{ user: 'daniel', access: 'read' as const }], why: 'the CEO reads every team\'s folder' })),
+    ],
     uploaders: [
       { path: `${inProject(s.paths.leoBanner)}`, username: 'leo' },
       { path: `projects/${P}`, username: 'mina' },
@@ -222,18 +237,21 @@ export function steepling(locale: SteeplingLocale): Steepling {
       { path: `groups/${x.groups.operations.name}`, username: 'tom' },
       { path: `groups/${x.groups.sales.name}`, username: 'aiko' },
       { path: `groups/${x.groups.shop.name}`, username: 'omar' },
-      { path: 'skills', username: 'daniel' },
+      { path: x.leadership.folder, username: 'daniel' },
+      { path: 'skills', username: 'grace' },
     ],
-    defaultUploader: 'daniel',
+    defaultUploader: 'grace',
     packSkills: [],
     settings: { aiSubagents: false, ...(TIME_ZONE[locale] ? { timeZone: TIME_ZONE[locale] } : {}) },
     // saved on her first morning (QA TC-5743: it said the build's time)
     memories: [{ username: 'mina', text: x.memory, minutesAgo: T.everyoneWelcome }],
     profile: { website: 'https://steepling.example', name: s.company, oneLine: x.profile.oneLine, products: x.profile.products, audience: x.profile.audience, tone: x.profile.tone, avoid: x.profile.avoid, sources: [] },
     demo: {
+      sameQuestion,
       personas: [
         { key: 'newHire', username: 'mina', intro: x.personas.mina, questions: x.suggestions.map((q) => q.prompt) },
-        { key: 'lead', username: 'sara', intro: x.personas.sara, questions: [] },
+        // the same question first, then his own (pages/Home.tsx shows them as his chips)
+        { key: 'ceo', username: 'daniel', intro: x.personas.daniel, questions: [sameQuestion, x.ceo.question] },
       ],
     },
     scenarios: [],
@@ -243,7 +261,8 @@ export function steepling(locale: SteeplingLocale): Steepling {
       { username: 'mina', opens: all.filter(opens), closed: all.filter((f) => !opens(f)), skills: [...STEEPLING_SKILLS] },
       { username: 'sara', opens: [brief, banner], closed: [leadershipFile, groupFile('operations')] },
       { username: 'tom', opens: [s.paths.companyIntro, groupFile('operations'), fileAt('p3.reviews')], closed: [banner, brief, leadershipFile] },
-      { username: 'daniel', opens: [leadershipFile, banner, groupFile('sales')], closed: [] },
+      { username: 'daniel', opens: [leadershipFile, salaryBands, banner, ...(['operations', 'sales', 'shop'] as const).map(groupFile)], closed: [] },
+      { username: 'grace', opens: [salaryBands, leadershipFile, groupFile('sales')], closed: [] },
     ],
     // each project gets its own chat room (`channel`: the seed opens it, docs/decisions/20261120-project-is-room.md); the
     // group chats named there (the launch day one, each new project's) stay group chats
@@ -289,6 +308,8 @@ export function steepling(locale: SteeplingLocale): Steepling {
     ],
     chats: [
       { slug: 'company', username: 'mina', title: a.company.prompt, turns: [{ ask: a.company.prompt, answer: company, minutesAgo: T.homeChat }] },
+      // Daniel's own past chats: his Home is not a first visit when the visitor switches to him
+      ...x.ceo.chats.map((k, i) => ({ slug: `ceo-${i + 1}`, username: 'daniel', title: k.title, turns: [{ ask: k.ask, answer: k.answer, minutesAgo: k.minutesAgo }] })),
       { slug: 'leo-banner', username: 'leo', project: P, title: s.leoChat.title, turns: [{ ask: s.leoChat.ask, answer: `${s.leoChat.answer}\n\n${img(s.leoChat.title, leoBanner)}`, minutesAgo: T.leoChat }] },
       { slug: 'press-release', username: 'sara', project: P, title: x.pressRelease.title, turns: [{ ask: x.pressRelease.ask, answer: x.pressRelease.answer, minutesAgo: T.pressRelease }] },
       { slug: 'banner', username: 'mina', project: P, title: a.banner.prompt, turns: [{ ask: a.banner.prompt, answer: bannerAnswer, minutesAgo: T.bannerChat }],
@@ -313,6 +334,7 @@ export function steepling(locale: SteeplingLocale): Steepling {
       { service: 'google-drive', username: 'mina', account: { name: pp.mina.name, email: email('mina') } },
       { service: 'higgsfield', account: { name: s.company, email: 'team@steepling.example' } },
     ],
+    // Mina's welcome card is done; Daniel, a member too, has none (nobody invited him: he started the company)
     welcome: [{ username: 'mina', inviter: 'sara', asked: true }],
     // the files' times in the story, not the build's (the free-roam audit, QA TC-5618): the launch set this morning,
     // Leo's banner two days ago, the richer team's files each at its own time, the rest older; the first entry that
@@ -328,7 +350,8 @@ export function steepling(locale: SteeplingLocale): Steepling {
       { path: 'skills', minutesAgo: T.skills },
     ],
     // the team skills and the company profile were set up with the team, not changed lately
-    recentHidden: ['skills'],
+    // the CEO's folder stays out of Recent for everyone (Daniel's Recent too: the seed's uploads are not news)
+    recentHidden: ['skills', x.leadership.folder],
     // the scripted demo's own sign-up address (scripts/demo/mina/story.ts end.signup)
     freeRoam: { suggestions: x.suggestions, signupUrl: 'https://demo.trina.app/__demo/go/start-free' },
   }
@@ -396,7 +419,7 @@ export function writeSteepling(locale: SteeplingLocale, out: string): string {
     fs.writeFileSync(p, data)
   }
   put('company.json', JSON.stringify(st.company, null, 2) + '\n')
-  for (const [rel, v] of Object.entries(st.files)) put(path.join('files', rel), typeof v === 'string' ? v : fs.readFileSync(path.join(ASSETS, v.asset)))
+  for (const [rel, v] of Object.entries(st.files)) put(path.join('files', rel), typeof v === 'string' ? v : fs.readFileSync(path.join(v.own ? OWN_ASSETS : ASSETS, v.asset)))
   put('fakes/gmail.json', JSON.stringify(st.gmail, null, 2) + '\n')
   put('fakes/drive.json', JSON.stringify(st.drive, null, 2) + '\n')
   for (const [name, asset] of Object.entries(st.pictures)) put(`fakes/higgsfield/${name}`, fs.readFileSync(path.join(ASSETS, asset)))

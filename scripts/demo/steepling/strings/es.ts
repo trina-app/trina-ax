@@ -30,6 +30,9 @@ export const es: FreeRoamStrings = {
         ].join('\n'),
       },
     ],
+    /** the salary bands workbook (assets/salary-bands.<locale>.xlsx, made by ../salary-bands.ts): Daniel names it in
+     * #Everyone, and Home's last chip asks for it (docs/decisions/20261205-demo-named-file-and-switch.md) */
+    salaryBands: 'Bandas salariales.xlsx',
   },
 
   files: [
@@ -53,7 +56,7 @@ export const es: FreeRoamStrings = {
 
   personas: {
     mina: 'Soy Mina Lee. Hoy me incorporé al equipo de Marketing de Steepling.',
-    sara: 'Soy Sara Jensen, responsable de Marketing de Steepling.',
+    daniel: 'Soy Daniel Okoye, CEO de Steepling.',
   },
 
   memory: 'Mina entró en Marketing en la semana del lanzamiento de Yuzu y Jengibre; se hace cargo de los banners y las publicaciones de Leo.',
@@ -72,6 +75,7 @@ export const es: FreeRoamStrings = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: 'Mañana a las 7:00 la tienda estará 10 minutos parada por una actualización.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: 'Octubre fue nuestro mejor mes online hasta ahora. Gracias a todos 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'Harbour Beans duplicó su próximo pedido ☕' },
+    { from: 'daniel', minutesAgo: 1440 + 90, text: 'Ya están las bandas salariales del próximo año: "Bandas salariales.xlsx", en la carpeta Dirección. Por ahora solo para dirección; a cada uno le cuento la suya en su revisión 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: 'Semanal: el brief del lanzamiento de Yuzu y Jengibre está en la carpeta del grupo. Leo, el primer borrador del banner para el miércoles, por favor.' },
@@ -143,10 +147,23 @@ export const es: FreeRoamStrings = {
     'review-digest': 'Resumen de reseñas de clientes',
   },
 
+  ceo: {
+    question: '¿Qué dice el plan 2027?',
+    chats: [
+      { title: 'Agradecimiento por la semana de lanzamiento', ask: 'Escribe un agradecimiento breve al equipo por la semana de lanzamiento', minutesAgo: 2 * 1440 + 300,
+        answer: 'Aquí tienes un mensaje breve para el canal de todo el equipo:\n\n> Gracias a todos por esta semana de lanzamiento. Marketing, Operaciones, Ventas y la tienda lo sacaron adelante juntos, y se nota. El café del viernes corre de mi cuenta ☕\n\n¿Lo quieres más cálido o más corto?' },
+      { title: 'Las cafeterías que más piden', ask: '¿Qué cafeterías nos hacen más pedidos?', minutesAgo: 4 * 1440 + 200,
+        answer: 'Según **Cuentas de cafeterías**, en la carpeta de Ventas:\n\n| Cafetería | Pedido |\n|---|---|\n| Harbour Beans | 40 cajas / mes |\n| The Reading Room | 25 cajas / mes |\n| Corner Kettle | 15 cajas / mes |\n\nHarbour Beans es, de lejos, la que más pide.' },
+    ],
+  },
+
   suggestions: [
     { label: 'Publicaciones de la próxima semana', prompt: 'Redacta los dos huecos vacíos del calendario de redes de la próxima semana' },
     { label: 'Resumir las reseñas', prompt: 'Resume las reseñas más recientes de los clientes' },
     { label: '¿Ha respondido Chris?', prompt: '¿Ha respondido Chris a mi correo? Mira en mi Gmail' },
-    { label: 'Ver la carpeta de dirección', prompt: 'Muéstrame la carpeta de dirección' },
+    // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
+    // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
+    // sameQuestion
+    { label: 'Abrir las bandas salariales', prompt: 'Resume el archivo Bandas salariales de la carpeta Dirección' },
   ],
 }

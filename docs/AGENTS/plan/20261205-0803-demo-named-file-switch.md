@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 08:03
 - Branch: `feat/demo-named-file-switch` (public trina-ax); `feat/switch-person` (private demo gate repo)
-- Status: in progress
+- Status: done (PR open)
 - Where: `scripts/demo/steepling/`, `scripts/demo/company/`, `scripts/demo/free-roam/`, `shared/src/api/demo.ts`,
   `server/src/routes/demo.ts`, `web/src/components/demo/`, `web/src/lib/freeRoam.ts`, `web/src/i18n/`. Why: the demo's
   only permission scene ("Show me the management folder" → "can't find") reads like a missing folder, not like access
@@ -84,4 +84,17 @@ chip) and `20261119-demo-free-roam-a.md` (one person → newHire plus at most on
 
 ## Result
 
-(filled in at the end)
+Built as planned (A + the small B). Grace Kim owns the team; Daniel Okoye is a member with write on Leadership and
+read on every team folder; "Salary bands.xlsx" (ko "연봉 테이블.xlsx") ships per locale as a committed asset; Daniel's
+#Everyone message names it; the last Home chip asks to summarize it. The free-roam copy carries Mina and Daniel; the bar
+has "Switch person" (a form POST to the gate, `/?switch=failed` on a failure).
+
+Checked: demo unit tests, tests/security, web unit tests, typecheck, check:prepush; snapshots built and verified for en
+and ko (incl. the switch to Daniel); a local gate walk at 1440 and 390 in en and ko (Mina's chips, the switch sheet,
+Daniel's Home with no first-time panel, Daniel opens the file and Mina gets 404, back to Mina with her chat, the failed
+switch notice). Found on the walk and fixed: on a phone the sheet's history entry sent Daniel back to Mina's chat, so
+the sheet now closes first and the form goes once the history settles; the tab's saved places are cleared on a switch.
+
+Not done here: the AI's real answer to the chip (Mina's refusal, Daniel's summary) was not run with a live model; the
+tools under it are covered by tests/unit/demo-named-hidden-file.test.ts. Per-person stats, a canary switch and the
+sharing scene are out of scope.

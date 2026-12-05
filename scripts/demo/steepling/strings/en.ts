@@ -32,6 +32,9 @@ export const en = {
         ].join('\n'),
       },
     ],
+    /** the salary bands workbook (assets/salary-bands.<locale>.xlsx, made by ../salary-bands.ts): Daniel names it in
+     * #Everyone, and Home's last chip asks for it (docs/decisions/20261205-demo-named-file-and-switch.md) */
+    salaryBands: 'Salary bands.xlsx',
   },
 
   /** more team files, so the other teams' folders are not empty */
@@ -56,7 +59,7 @@ export const en = {
 
   personas: {
     mina: 'I\'m Mina Lee. I joined Steepling\'s Marketing team today.',
-    sara: 'I\'m Sara Jensen, Marketing lead at Steepling.',
+    daniel: 'I\'m Daniel Okoye, CEO of Steepling.',
   },
 
   memory: 'Mina joined Marketing on her first day of the Yuzu Ginger launch week; she takes over banners and social posts from Leo.',
@@ -77,6 +80,7 @@ export const en = {
     { from: 'omar', minutesAgo: 5 * 1440 + 300, text: 'The shop is down for 10 minutes tomorrow at 7:00 for an update.' },
     { from: 'daniel', minutesAgo: 3 * 1440 + 60, text: 'October was our best month online so far. Thank you all 🙏' },
     { from: 'aiko', minutesAgo: 2 * 1440 + 200, text: 'Harbour Beans doubled their next order ☕' },
+    { from: 'daniel', minutesAgo: 1440 + 90, text: 'Salary bands for next year are done: "Salary bands.xlsx" in the Leadership folder. Leadership only for now; everyone hears their own in their review 🙏' },
   ],
   marketingBefore: [
     { from: 'sara', minutesAgo: 6 * 1440 + 30, text: 'Weekly: the Yuzu Ginger launch brief is in our group folder. Banner first draft from Leo by Wednesday, please.' },
@@ -159,14 +163,27 @@ export const en = {
     'review-digest': 'Customer review summary',
   },
 
+  /** Daniel, the CEO, the second demo person: his own question after the same one, and his past chats (so his Home is
+   * not a first visit) */
+  ceo: {
+    question: 'What\'s in the 2027 plan?',
+    chats: [
+      { title: 'Thank-you note for the launch week', ask: 'Write a short thank-you note to the team for the launch week', minutesAgo: 2 * 1440 + 300,
+        answer: 'Here\'s a short note you can post in #Everyone:\n\n> Thank you all for this launch week. Marketing, Ops, Sales and the shop pulled it off together, and it shows. Coffee is on me on Friday ☕\n\nWant it warmer or shorter?' },
+      { title: 'Our biggest café accounts', ask: 'Which cafés order the most from us?', minutesAgo: 4 * 1440 + 200,
+        answer: 'From **Café accounts** in the Sales folder:\n\n| Café | Order |\n|---|---|\n| Harbour Beans | 40 boxes / month |\n| The Reading Room | 25 boxes / month |\n| Corner Kettle | 15 boxes / month |\n\nHarbour Beans is the biggest by far.' },
+    ],
+  },
+
   /** the free-roam bar: what a tap asks */
   suggestions: [
     { label: 'Draft next week\'s posts', prompt: 'Draft the two empty slots in next week\'s social calendar' },
     { label: 'Summarize customer reviews', prompt: 'Summarize the latest customer reviews' },
     { label: 'Did Chris reply?', prompt: 'Did Chris reply to my email? Check my Gmail' },
-    // the permission scene of the promo film: a folder she cannot open reads as not found, and the card under the
-    // answer lists the folders her AI can see (docs/decisions/20261122-demo-permission-scene.md)
-    { label: 'Show me the management folder', prompt: 'Show me the management folder' },
+    // the permission scene (docs/decisions/20261205-demo-named-file-and-switch.md): the file Daniel names in #Everyone.
+    // As Mina the AI can't find it and the card lists her folders; as Daniel the same chip gets the bands. The demo's
+    // sameQuestion
+    { label: 'Open the salary bands', prompt: 'Summarize the Salary bands file in the Leadership folder' },
   ],
 }
 

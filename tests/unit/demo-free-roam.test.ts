@@ -129,10 +129,11 @@ describe('the snapshot of Steepling (en)', () => {
       expect(saved.map((t) => t.name)).toEqual(HIGGSFIELD_TOOLS.map((t) => t.name))
       expect(saved.every((t) => typeof t.inputSchema === 'object')).toBe(true)
     } finally { hf.close() }
-    // a free-roam demo file: one person, the suggestions, the fakes' folder; the file list off, the AI through the gate
+    // a free-roam demo file: the new hire and the CEO to switch to (the gate cuts each copy's people), the suggestions, the
+    // fakes' folder; the file list off, the AI through the gate
     const demo = JSON.parse(fs.readFileSync(L.demo, 'utf8'))
     expect(demo).toMatchObject({ kind: 'freeRoam', fakes: { content: 'fakes' }, signupUrl: 'https://demo.trina.app/__demo/go/start-free' })
-    expect(demo.personas.map((p: { username: string }) => p.username)).toEqual(['mina'])
+    expect(demo.personas.map((p: { username: string }) => p.username)).toEqual(['mina', 'daniel'])
     expect(demo.freeRoam.suggestions.length).toBe(4)
     expect(JSON.parse(fs.readFileSync(L.config, 'utf8'))).toMatchObject({ engine: { authMode: 'managed' }, fileList: { enabled: false }, dataDir: '../data', teamRoot: '../team' })
     // a snapshot that was not scrubbed is told apart

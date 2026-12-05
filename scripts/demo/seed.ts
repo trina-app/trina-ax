@@ -284,6 +284,9 @@ export async function seedDemo(o: SeedOptions): Promise<SeedResult> {
     const client = as(tokens.get(by)!)
     // the personal folder is there with the account; only the folders inside it are made, by its person
     if (own) await mkdirs(client, folder, 2)
+    // a project's folder: its uploader, a member (the owner sees no project it is not in: docs/DECISIONS.md "Project
+    // contents only for members"; the free-roam team's owner is not in Marketing's launch project)
+    else if (folder.startsWith('projects/')) await mkdirs(client, folder, 1)
     else await mkdirs(owner, folder)
     const data = fs.readFileSync(source)
     try {
