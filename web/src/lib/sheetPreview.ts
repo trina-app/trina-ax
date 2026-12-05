@@ -2,7 +2,7 @@
 // The preview reads at most SHEET_PREVIEW_ROWS rows of each sheet (SheetJS sheetRows). The AI read path on the
 // server reads all sheets and all rows; it does not use this file.
 import type { CellObject, WorkBook, WorkSheet } from 'xlsx'
-import { safeHref } from './safe-href'
+import { safeHref } from './safeLinks'
 
 /** Rows of each sheet that the preview reads, header row included. */
 export const SHEET_PREVIEW_ROWS = 5000
@@ -65,9 +65,10 @@ export function sheetTableHtml(XLSX: SheetHtmlLib, ws: WorkSheet): string {
           text = escapeHtml(String(w ?? ''))
         }
         const target = cell.l?.Target
-        // a hyperlink only to a web, mail or phone address (safe-href.ts); any other (javascript:, a file path) is text
+        // a hyperlink only to an absolute web address (safeLinks.ts safeHref, the one check for links the app writes or a
+        // drawn document keeps); any other (javascript:, data:, a file path) is text
         const href = target && !target.startsWith('#') ? safeHref(target) : null
-        if (href) text = `<a href="${href}">${text}</a>`
+        if (href) text = `<a href="${escapeHtml(href)}">${text}</a>`
       }
       out.push(`<td${span}${type ? ` data-t="${type}"` : ''} id="sjs-${addr}">${text}</td>`)
     }

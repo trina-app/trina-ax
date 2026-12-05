@@ -117,6 +117,13 @@ export function readKind(shared: boolean, row: HintRow, t: Pick<RemoteTool, 'nam
   return kind === 'read' && !hintsTrusted(row) ? 'unsure' : kind
 }
 
+/** The call is 'unsure' only because the connection's mark is not trusted (hintsTrusted): the service's mark alone would
+ * make it a read. Its card is then covered by the person's own Always for changes at this connection too (tools.ts
+ * unsureGate; Rule A: an Always they chose is never followed by a new card for a read) */
+export function untrustedRead(shared: boolean, row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): boolean {
+  return !hintsTrusted(row) && markKind(shared, row, t) === 'read'
+}
+
 /** readKind as the service's mark gives it, before whether that mark is trusted */
 function markKind(shared: boolean, row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'readOnly'> & { inputSchema?: unknown }): ReadKind {
   if (!t.readOnly) return 'change'

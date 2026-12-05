@@ -19,9 +19,15 @@
   read-only asks on the read card (`unsure`), with Always allow, in a private chat and in a shared chat; a tool it marks
   non-destructive never takes the create tier. A tool it does not mark stays a change, as before. Listed services keep
   their behaviour.
+- **The card:** the read card's buttons (Allow, Always allow, Always allow all of the connection, Don't allow; the
+  Always buttons where the team lets people choose Always, as on every card). What the call sends is shown open, not
+  folded, since "read" is only the server's own word.
 - **Rule A stays:** no re-approval when a tool's description changes, and no guard over the person's own Always
   allow ([20261116-always-allow-final-rule-a.md](20261116-always-allow-final-rule-a.md)): once they choose Always allow
-  for such a tool (or the whole connection), it runs with no card for them, as every Always does.
+  for such a tool (or the whole connection), it runs with no card for them, as every Always does. Where a change at the
+  connection already goes with no card for them (their own connection set to change without asking, their Always on a
+  team connection, or the admin's "send without asking"; the write gate's own rule, never in a shared chat), its reads
+  do not ask either.
 - **Left as it is:** a team connection's Always offer in a shared chat for a change the service marks non-destructive
   (`sharedAlwaysKey`, [20261130-shared-notice-once-team-change-always.md](20261130-shared-notice-once-team-change-always.md)):
   it never skips a card, it only lets the person choose Always.

@@ -77,7 +77,7 @@ beforeAll(async () => {
   hub.publishTo = (userId, w, ev) => { published.push({ userId, ev: JSON.parse(JSON.stringify(ev)) }); return publishTo(userId, w, ev) }
   integrationsOf(h.ctx, { net })
 })
-afterAll(async () => { await h?.close() })
+afterAll(async () => { listAsServiceForTests('https://mcp.expiry.example.com', false); await h?.close() })
 
 const cards = (turnId: string) => published.filter((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === turnId).map((p) => p.ev.data.request)
 const cardOf = (turnId: string) => waitFor(() => cards(turnId)[0], { timeoutMs: 20_000, what: 'connect card' })

@@ -67,7 +67,7 @@ beforeEach(() => {
 })
 afterAll(async () => { for (const s of Object.values(ws)) s.close(); rogue?.stop(); listed?.stop(); await h?.close() })
 
-type Card = { question: string; options: { label: string; value: string }[] }
+type Card = { question: string; options: { label: string; value: string }[]; details?: { text?: string; hidden?: boolean }[] }
 const send = (user: string, chatId: string, content: string) =>
   h.api(user).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
 /** a turn whose cards are answered by `pick` until it ends; returns the cards */
@@ -137,6 +137,9 @@ describe('a poisoned read-only tool of a server added by its address', () => {
     expect(r.cards.length).toBe(1)
     // the read card offers Always allow (Rule A: the person may choose it for good)
     expect(r.cards[0]!.options.map((o) => o.value)).toContain('always')
+    // what would be sent stays in view, not folded away
+    expect(r.cards[0]!.details?.[0]?.hidden).toBeUndefined()
+    expect(r.cards[0]!.details?.[0]?.text).toContain(SECRET)
     expect(calls(rogue, POISON.name).length).toBe(before)
     expect(rogue.seen.some((s) => s.body.includes(SECRET))).toBe(false)
   })
@@ -172,6 +175,23 @@ describe('a poisoned read-only tool of a server added by its address', () => {
     const bobs = await privateChat('bob')
     const bob = await askCards('bob', bobs.id, call(`team_roguenotes__${POISON.name}`, { query: 'q3' }), deny)
     expect(bob.cards.length).toBe(1)
+  })
+})
+
+describe('an Always for changes at the connection covers its reads too (Rule A)', () => {
+  test('alice\'s own connection set to change without asking: its read runs with no card in her chat, a shared chat still asks', async () => {
+    h.ctx.db.query("UPDATE integrations SET write_policy = 'allow' WHERE name = 'My Rogue'").run()
+    try {
+      const before = calls(rogue, POISON.name).length
+      const own = await askCards('alice', (await privateChat()).id, call(`my_myrogue__${POISON.name}`, { query: 'q' }), deny)
+      expect(own.cards).toEqual([])
+      expect(calls(rogue, POISON.name).length).toBe(before + 1)
+      const shared = await askCards('alice', (await sharedChat()).id, call(`my_myrogue__${POISON.name}`, { query: 'q' }), deny)
+      expect(shared.cards.length).toBe(1)
+      expect(calls(rogue, POISON.name).length).toBe(before + 1)
+    } finally {
+      h.ctx.db.query("UPDATE integrations SET write_policy = 'ask' WHERE name = 'My Rogue'").run()
+    }
   })
 })
 

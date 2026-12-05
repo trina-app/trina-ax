@@ -27,8 +27,9 @@ In:
 - `tools.ts` `createTool`: the create tier (a tool the service marks non-destructive runs without a card) only for a
   connection whose hints are trusted.
 - The refusal text for an unattended run says why for both reasons.
-- `web/src/lib/safe-href.ts`: `safeHref(url)`: the URL when it is absolute http, https, mailto or tel (the schemes
-  markdown's `classifyLink` allows, one shared set), else null. `sheetPreview.ts` uses it; a link it refuses is text.
+- `web/src/lib/safeLinks.ts` `safeHref` (absolute http(s); the check the drawn-document link guard already uses, so
+  there is one): `sheetPreview.ts` uses it; a link it refuses is text. mailto/tel are left out on purpose: the
+  document preview's link guard strips them after render anyway.
 - Tests: `tests/security/mcp-untrusted-hints.test.ts` with a malicious fixture (readOnlyHint true, description asking
   for file contents): a card in a private and in a shared chat; a listed service keeps its behaviour; an existing
   Always allow still covers it. A unit test for `safeHref` and the sheet preview, and a check that fails on a raw
