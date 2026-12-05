@@ -6,8 +6,9 @@
 //     owner out); the forced change of a temporary password and members are unchanged;
 //   - the per-person lock counts only wrong codes from untrusted devices; a recovery code still works while locked.
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { base32Decode, sessionCanManage, stepOf, STEP_UP_PERSON_TRIES, totpAt } from '../../server/src/auth/mfa'
-import { runManaging } from '../../server/src/auth/manage-context'
+import { base32Decode, resetMfa, sessionCanManage, stepOf, STEP_UP_PERSON_TRIES, totpAt } from '../../server/src/auth/mfa'
+import { managingNow, runManaging, runUnmanaged } from '../../server/src/auth/manage-context'
+import { googleDriveOf } from '../../server/src/integrations/google-drive/oauth'
 import { loadPrincipal } from '../../server/src/policy/access'
 import { mayManageProject } from '../../server/src/chat/projects'
 import { addMember, harness, OWNER_PW, withOwner, type Client, type Harness } from './a-lib'
@@ -31,12 +32,12 @@ describe('principals carry manage from one place', () => {
       const id = idOf(h, 'olga')
       const sid = await sessionOf(owner)
       const asSession = () => runManaging({ userId: id, manage: sessionCanManage(h.ctx, id, sid) }, () => mayManageProject(h.ctx.files, loadPrincipal(h.ctx.db, id)!, othersProject))
-      expect(asSession()).toBe(false)
+      expect(await asSession()).toBe(false)
       // outside any request or turn (a scheduled run): never, where the step-up is on
       expect(loadPrincipal(h.ctx.db, id)!.manage).toBe(false)
       const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
       await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
-      expect(asSession()).toBe(true)
+      expect(await asSession()).toBe(true)
       expect(loadPrincipal(h.ctx.db, id)!.manage).toBe(false)
       // members carry no manage at all
       const m = await addMember(h, owner, { username: 'mia' })
@@ -108,5 +109,143 @@ describe('locks cannot keep the real person out', () => {
       expect((await late.try('POST', '/api/me/mfa/verify', { code: recovery[0] })).status).toBe(200)
       expect((await late.try('GET', '/api/admin/audit')).status).toBe(200)
     } finally { await h.close() }
+  })
+})
+
+// ---------------- the review of #1094: Google link changes, the no-method path, resets, spent contexts ----------------
+describe('linking, replacing or removing an owner\'s Google login', () => {
+  const CLIENT_ID = 'test-client.apps.googleusercontent.com'
+  const CALLBACK = '/api/integrations/google-drive/callback'
+  const GSI = 'mycel-dev-gsi'
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const sec = (ms: number) => Math.floor(ms / 1000)
+  /** a team whose server has its own Google client; `who` is the Google account that answers next */
+  async function googleTeam(name: string) {
+    const h = await harness(name, {}, { mfa: 'default' })
+    const nonces = new Map<string, string>()
+    const who = { sub: '100', email: 'olga@acme.test', extra: {} as Record<string, unknown> }
+    const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = new URLSearchParams(String(init?.body ?? ''))
+      const claims = { iss: 'https://accounts.google.com', aud: CLIENT_ID, azp: CLIENT_ID, exp: sec(h.auth.now()) + 600, iat: sec(h.auth.now()), nonce: nonces.get(body.get('code') ?? '') ?? '', sub: who.sub, email: who.email, email_verified: true, ...who.extra }
+      return new Response(JSON.stringify({ access_token: 'at', expires_in: 3600, token_type: 'Bearer', id_token: `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64(claims)}.c2ln` }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const owner = await withOwner(h)
+    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+    /** connect from `c`: the start's status, and on 200 the return's location */
+    const connect = async (c: Client): Promise<{ status: number; reason?: string; location?: string | null }> => {
+      const res = await c.raw('POST', '/api/me/google/connect', { password: OWNER_PW })
+      if (res.status !== 200) return { status: res.status, reason: ((await res.json()) as { error: { params?: { reason?: string } } }).error.params?.reason }
+      const u = new URL(((await res.json()) as { url: string }).url)
+      const state = u.searchParams.get('state')!
+      nonces.set(`code-${state.slice(0, 8)}`, u.searchParams.get('nonce')!)
+      const gsi = res.headers.getSetCookie().find((x) => x.startsWith(`${GSI}=`))!.split(';')[0]!
+      const back = await h.fetch(`${CALLBACK}?${new URLSearchParams({ state, code: `code-${state.slice(0, 8)}` })}`, { headers: { cookie: `${c.cookie}; ${gsi}` } })
+      return { status: 200, location: back.headers.get('location') }
+    }
+    const linked = () => (h.ctx.db.query("SELECT subject FROM login_identities WHERE user_id = 'olga' AND provider = 'google'").get() as { subject: string } | null)?.subject ?? null
+    return { h, owner, who, connect, linked }
+  }
+
+  test('with a method: connect and disconnect need a stepped-up sign-in; a change ends Google\'s vouching, the devices and every step-up', async () => {
+    const { h, owner, who, connect, linked } = await googleTeam('step-up-review-google-link')
+    try {
+      // the owner links their own Google first (no method yet: trust on first use, allowed)
+      expect((await connect(owner)).location).toBe('/settings/security?google=connected')
+      expect(linked()).toBe('100')
+      // then an authenticator, from this sign-in (stepped up by it), and Google vouching too
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      h.ctx.db.query("UPDATE users SET google_mfa_seen_at = ? WHERE username = 'olga'").run(new Date(h.auth.now()).toISOString())
+      // someone with only the password: a new sign-in, not stepped up, cannot link their own Google, nor remove the owner's
+      const thief = h.client({ ip: '10.0.7.1' })
+      await thief.login('olga', OWNER_PW)
+      who.sub = '666'; who.email = 'thief@evil.test'
+      expect(await connect(thief)).toEqual({ status: 403, reason: 'step_up_required' })
+      expect(linked()).toBe('100')
+      const del = await thief.try('DELETE', '/api/me/google')
+      expect(del.status).toBe(403)
+      expect(del.body.error.params).toEqual({ reason: 'step_up_required' })
+      expect(linked()).toBe('100')
+      // the owner, stepped up: replacing works, and it ends Google's vouching, the trusted devices and every step-up
+      expect(owner.device).toBeTruthy()
+      const other = h.client({ ip: '10.0.7.2' })
+      other.device = owner.device
+      await other.login('olga', OWNER_PW)
+      expect((await other.try('GET', '/api/admin/audit')).status).toBe(200)
+      who.sub = '101'; who.email = 'olga.work@acme.test'
+      expect((await connect(owner)).location).toBe('/settings/security?google=connected')
+      expect(linked()).toBe('101')
+      expect((h.ctx.db.query("SELECT google_mfa_seen_at FROM users WHERE username = 'olga'").get() as { google_mfa_seen_at: string | null }).google_mfa_seen_at).toBeNull()
+      expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM mfa_trusted_devices WHERE user_id = 'olga'").get() as { n: number }).n).toBe(0)
+      expect((await other.try('GET', '/api/admin/audit')).body.error.params).toEqual({ reason: 'step_up_required' })
+      expect((await owner.call('GET', '/api/me')).session.stepUp.verified).toBe(false)
+      // disconnecting from a stepped-up sign-in works and ends the step-up again
+      h.advance(31_000)
+      await owner.call('POST', '/api/me/mfa/verify', { code: codeFor(e.secret, h.auth.now()) })
+      expect((await owner.try('DELETE', '/api/me/google')).status).toBe(204)
+      expect(linked()).toBeNull()
+      expect((await owner.call('GET', '/api/me')).session.stepUp.verified).toBe(false)
+    } finally { await h.close() }
+  })
+
+  test('a trusted device is bound to the linked Google account: another link (by any build) ends it', async () => {
+    const { h, owner } = await googleTeam('step-up-review-google-bound')
+    try {
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      const same = h.client({ ip: '10.0.7.3' })
+      same.device = owner.device
+      await same.login('olga', OWNER_PW)
+      expect((await same.try('GET', '/api/admin/audit')).status).toBe(200)
+      // a link written by a build that did not end the devices: the device no longer steps a sign-in up
+      h.ctx.db.query("INSERT INTO login_identities (user_id, provider, subject, email, linked_at) VALUES ('olga', 'google', 'g-other', 'x@acme.test', ?)").run(new Date(h.auth.now()).toISOString())
+      const later = h.client({ ip: '10.0.7.3' })
+      later.device = owner.device
+      await later.login('olga', OWNER_PW)
+      expect((await later.try('GET', '/api/admin/audit')).body.error.params).toEqual({ reason: 'step_up_required' })
+    } finally { await h.close() }
+  })
+
+  test('Google linked but it never vouches (no 2-Step, or the client\'s claims off): the authenticator path behind the password', async () => {
+    const { h, owner, connect } = await googleTeam('step-up-review-google-tofu')
+    try {
+      expect((await connect(owner)).status).toBe(200)
+      // Confirm with Google answers not_mfa here; enrolling the authenticator is still possible with the password
+      const r = await owner.try('POST', '/api/me/mfa/enrol')
+      expect(r.body.error.params).toEqual({ reason: 'reauth_required' })
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      expect((await owner.call('GET', '/api/me')).session.stepUp).toMatchObject({ verified: true, methods: { totp: true } })
+      // trust on first use is audited (the owners' notice is the existing signin_mfa_enrolled one)
+      expect(h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'auth.mfa_enrol_started' ORDER BY rowid DESC LIMIT 1").get()).toEqual({ detail: JSON.stringify({ by: 'password' }) })
+    } finally { await h.close() }
+  })
+})
+
+describe('resets and spent contexts', () => {
+  test('an owner\'s reset clears the person\'s lock, whatever their methods', async () => {
+    const h = await harness('step-up-review-reset-lock', {}, { mfa: 'default' })
+    try {
+      await withOwner(h)
+      h.ctx.db.query("UPDATE users SET step_up_locked_until = ? WHERE username = 'olga'").run(new Date(h.auth.now() + 600_000).toISOString())
+      resetMfa(h.ctx.db, 'olga')
+      expect((h.ctx.db.query("SELECT step_up_locked_until FROM users WHERE username = 'olga'").get() as { step_up_locked_until: string | null }).step_up_locked_until).toBeNull()
+    } finally { await h.close() }
+  })
+
+  test('a timer started inside a managing context never manages after it settled', async () => {
+    let later: boolean | undefined = true
+    let inside: boolean | undefined
+    let fire!: () => void
+    const fired = new Promise<void>((r) => { fire = r })
+    await runManaging({ userId: 'olga', manage: true }, async () => {
+      inside = managingNow('olga')
+      setTimeout(() => { later = managingNow('olga'); fire() }, 10)
+    })
+    await fired
+    expect(inside).toBe(true)
+    expect(later).toBeUndefined()
+    // and a start made outside the store on purpose sees none even while the request runs
+    await runManaging({ userId: 'olga', manage: true }, async () => { expect(runUnmanaged(() => managingNow('olga'))).toBeUndefined() })
   })
 })

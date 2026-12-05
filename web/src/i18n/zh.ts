@@ -435,7 +435,7 @@ export const zh: Record<MessageKey, string> = {
   "stepUp.setup.google": "使用 Google 账号的两步验证",
   "stepUp.setup.googleDesc": "如果你登录时 Google 已经会要求第二步验证，那就足够了。",
   "stepUp.setup.app": "改用身份验证器应用",
-  "stepUp.setup.googleFirst": "请先通过 Google 确认。之后你也可以在 设置 › 安全与设备 中添加身份验证器应用。",
+  "stepUp.setup.googleFirst": "Google 没有确认第二步，或者两步验证没有开启？请改用身份验证器应用：添加时用密码（或 Google）确认一次即可。",
   "stepUp.setup.step1": "1. 获取身份验证器应用",
   "stepUp.setup.getApp": "Google Authenticator 或 Microsoft Authenticator，可在手机的应用商店免费获取。",
   "stepUp.setup.appStore": "App Store",

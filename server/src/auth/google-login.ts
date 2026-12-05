@@ -30,7 +30,7 @@
 // a session in the system browser (auth/google-login-apps.ts, docs/decisions/20261122-google-login-apps.md).
 import crypto, { createHmac } from 'node:crypto'
 import type { Context } from 'hono'
-import type { MyGoogle } from '@mycel/shared/api'
+import type { MyGoogle, Role } from '@mycel/shared/api'
 import { isFreeRoam } from '../app-config'
 import type { AppContext } from '../context'
 import { newId } from '../db'
@@ -57,7 +57,7 @@ import { hasNoPassword, reauthState, requireReauth, REAUTH_CONFIRMED_MS } from '
 import { authOf } from './service'
 import { getUser } from './users'
 import { googleAppReturn, googleSignInRefusal, holdGoogleCode, type GoogleAppClient } from './google-login-apps'
-import { GOOGLE_MFA_SIGN_IN_MAX_MS, markSessionVerified, mfaDeviceCookie, mfaEligible, TRUSTED_DEVICE_MS, trustDevice } from './mfa'
+import { forgetTrustedDevices, GOOGLE_MFA_SIGN_IN_MAX_MS, hasStepUpMethod, markSessionVerified, mfaDeviceCookie, mfaEligible, revokeStepUp, TRUSTED_DEVICE_MS, trustDevice } from './mfa'
 import { signUpPage, signUpReturn, type SignUpExtra } from './google-signup'
 
 export const GOOGLE_FLOW_TTL_MS = 10 * 60_000
@@ -365,7 +365,29 @@ export async function startGoogleConnect(c: Context<AppEnv>, ctx: AppContext, bo
   // (a borrowed laptop, a stolen cookie) must not add a way in that outlives it. Wrong tries count per person
   // (auth/reauth.ts)
   await requireReauth(c, ctx, body)
+  // an owner's or admin's Google login is a way to pass the step-up (auth/mfa.ts): with a method already, linking or
+  // replacing one needs a stepped-up sign-in, so the password alone cannot link someone else's Google and step up with
+  // it. With no method at all (their first: trust on first use) it goes on, and the owners are told (connect)
+  googleLinkChangeAllowed(ctx, auth)
   return begin(c, ctx, 'connect', { userId: auth.user.id, sessionId: auth.session.id }, null)
+}
+
+/** Linking, replacing or removing the Google login of an owner or admin where the step-up applies: from a stepped-up
+ * sign-in, unless the person has no step-up method at all (their first, trust on first use). Refused 403
+ * step_up_required. Members, guests and servers with the step-up off: no check. */
+export function googleLinkChangeAllowed(ctx: AppContext, auth: { user: { id: string; role: Role }; session: { stepUpNeeded?: boolean } }): void {
+  if (!mfaEligible(ctx, auth.user.role) || !auth.session.stepUpNeeded) return
+  if (hasStepUpMethod(ctx.db, auth.user.id)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+}
+
+/** The person's Google login changed (linked, replaced or removed): Google's earlier vouching no longer counts, their
+ * trusted devices end and so does the step-up of every sign-in of theirs (auth/mfa.ts). An owner's or admin's change
+ * made without a step-up (no method yet: trust on first use) is told to the owners. */
+function googleLinkChanged(ctx: AppContext, userId: string, o: { tofu: boolean }): void {
+  ctx.db.query('UPDATE users SET google_mfa_seen_at = NULL WHERE id = ?').run(userId)
+  forgetTrustedDevices(ctx.db, userId)
+  revokeStepUp(ctx.db, [userId])
+  if (o.tofu) notifySignInChange(ctx, userId, userId, 'signin_google_replaced', { alsoTarget: true, owners: true })
 }
 
 /**
@@ -616,6 +638,9 @@ function connect(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g: GoogleCla
   if (!auth || auth.session.id !== row.session_id || auth.user.id !== row.user_id) return 'expired'
   const u = getUser(ctx.db, auth.user.id)
   if (!u || u.deleted_at || u.status !== 'active' || u.role === 'guest' || u.must_change_password) return 'expired'
+  // checked again at Google's return: the sign-in may have lost its step-up meanwhile (startGoogleConnect)
+  try { googleLinkChangeAllowed(ctx, auth) } catch { return 'failed' }
+  const tofu = mfaEligible(ctx, u.role) && !!auth.session.stepUpNeeded
   const now = new Date(authOf(ctx).now()).toISOString()
   const done = ctx.db.transaction(() => {
     const taken = ctx.db.query("SELECT user_id FROM login_identities WHERE provider = 'google' AND subject = ?").get(g.sub) as { user_id: string } | null
@@ -642,6 +667,7 @@ function connect(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g: GoogleCla
   // a new way in: the person's Inbox says so (if someone else did it with their password, they learn of it; part A2),
   // and the owners and admins learn of it too
   if (done === 'new' || done === 'replaced') {
+    googleLinkChanged(ctx, u.id, { tofu })
     notifyGoogleConnected(ctx, u.id, now)
     notifySignInChange(ctx, u.id, u.id, done === 'new' ? 'signin_google_connected' : 'signin_google_replaced')
   }
@@ -767,6 +793,10 @@ export function myGoogle(c: Context<AppEnv>, ctx: AppContext, userId: string): M
  * The person's other sessions end (one made with that Google account must not outlive it, like a password change), this
  * one stays; the owners and admins are told. */
 export function disconnectGoogle(c: Context<AppEnv>, ctx: AppContext, userId: string): void {
+  // removing an owner's or admin's Google login may remove their only step-up method: from a stepped-up sign-in
+  const auth = c.get('auth')
+  if (auth) googleLinkChangeAllowed(ctx, auth)
+  const tofu = !!auth && mfaEligible(ctx, auth.user.role) && !!auth.session.stepUpNeeded
   const gone = ctx.db.transaction(() => {
     if (hasNoPassword(ctx.db, userId)) fail('conflict', msg('googlePasswordFirst', c.get('locale')), { params: { reason: 'no_password' } })
     if (!forgetLoginIdentities(ctx.db, userId)) return false
@@ -774,6 +804,7 @@ export function disconnectGoogle(c: Context<AppEnv>, ctx: AppContext, userId: st
     return true
   }).immediate()
   if (!gone) return
+  googleLinkChanged(ctx, userId, { tofu })
   authOf(ctx).endUserSessions(userId, 'revoked', c.get('auth')?.session.id)
   notifySignInChange(ctx, userId, userId, 'signin_google_disconnected')
 }

@@ -448,7 +448,8 @@ export function markSessionVerified(db: Database, sessionId: string, now: number
  * devices and the step-up of their sign-ins (an owner's reset, the server CLI after a lost phone). */
 export function resetMfa(db: Database, userId: string): boolean {
   const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
-  const g = db.query('UPDATE users SET google_mfa_seen_at = NULL, step_up_locked_until = NULL WHERE id = ? AND google_mfa_seen_at IS NOT NULL').run(userId).changes
+  const g = db.query('SELECT 1 FROM users WHERE id = ? AND google_mfa_seen_at IS NOT NULL').get(userId) ? 1 : 0
+  db.query('UPDATE users SET google_mfa_seen_at = NULL, step_up_locked_until = NULL WHERE id = ?').run(userId)
   db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
   forgetTrustedDevices(db, userId)
   revokeStepUp(db, [userId])
@@ -508,8 +509,9 @@ export function trustDevice(db: Database, userId: string, device: { client: stri
  * any other (an older build that did not delete the person's devices), so the device stops being trusted.
  */
 function deviceBound(db: Database, userId: string): string {
-  const r = db.query('SELECT u.password_hash AS pw, m.enabled_at AS en FROM users u LEFT JOIN user_mfa m ON m.user_id = u.id WHERE u.id = ?').get(userId) as { pw: string | null; en: string | null } | null
-  return crypto.createHash('sha256').update(`trusted-device-v1\0${userId}\0${r?.pw ?? ''}\0${r?.en ?? ''}`).digest('hex')
+  const r = db.query("SELECT u.password_hash AS pw, m.enabled_at AS en, (SELECT subject FROM login_identities l WHERE l.user_id = u.id AND l.provider = 'google') AS g FROM users u LEFT JOIN user_mfa m ON m.user_id = u.id WHERE u.id = ?").get(userId) as { pw: string | null; en: string | null; g: string | null } | null
+  // the linked Google account too (review of #1094): linking another one ends every device trusted before
+  return crypto.createHash('sha256').update(`trusted-device-v2\0${userId}\0${r?.pw ?? ''}\0${r?.en ?? ''}\0${r?.g ?? ''}`).digest('hex')
 }
 
 /** The live trusted device of this person the token names (its id), marked used; null for none, an expired one, one of

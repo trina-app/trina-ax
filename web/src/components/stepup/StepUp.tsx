@@ -117,7 +117,6 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const locale = useLocale()
   const [view, setView] = useState<View>(() => firstStepUpView(s, lastStepUpMethod(userId)))
   const [shared, setShared] = useState(false)
-  const [googleFirst, setGoogleFirst] = useState(false)
   const refreshMe = useSession((x) => x.refreshMe)
   const google = useGoogleStepUp(() => rememberStepUpMethod(userId, 'google'))
   // the person gained a method meanwhile (another window): from the setup to the code
@@ -164,8 +163,8 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
         <div className="space-y-2">
           <h2 className="text-sm font-semibold text-ink">{t('stepUp.setup.google')}</h2>
           <p className="text-sm text-muted">{t('stepUp.setup.googleDesc')}</p>
-          {googleFirst && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert" data-testid="step-up-google-first">{t('stepUp.setup.googleFirst')}</p>}
           {googleBlock('step-up-setup-google')}
+          <p className="text-xs text-muted" data-testid="step-up-setup-app-hint">{t('stepUp.setup.googleFirst')}</p>
         </div>
         <OtherWay icon={<Smartphone size={15} aria-hidden />} label={t('stepUp.setup.app')} onClick={() => setView('setup-app')} testId="step-up-setup-use-app" />
       </div>
@@ -174,8 +173,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   if (view === 'setup-app') {
     return (
       <div className="space-y-4">
-        <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)}
-          onGoogleFirst={() => { setGoogleFirst(true); setView('setup') }} />
+        <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
         {s.googleLinked && <OtherWay icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.google')} onClick={() => setView('setup')} testId="step-up-setup-back-google" />}
       </div>
     )

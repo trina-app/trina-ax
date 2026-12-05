@@ -11,16 +11,24 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Database } from 'bun:sqlite'
 
-interface Managing { userId: string; manage: boolean }
+interface Managing { userId: string; manage: boolean; live: boolean }
 const store = new AsyncLocalStorage<Managing>()
 
-/** run `fn` with `userId` managing (or not) */
-export function runManaging<T>(m: Managing, fn: () => T): T { return store.run(m, fn) }
+/** Run `fn` with `userId` managing (or not), for as long as `fn` runs: once it settles the context is spent, so a timer,
+ * a loop or a service a request happened to start (they keep the async context they were made in) never manages with
+ * it later (review of #1094 finding 5). Such a start also runs outside the store (runUnmanaged). */
+export async function runManaging<T>(m: { userId: string; manage: boolean }, fn: () => T | Promise<T>): Promise<T> {
+  const live: Managing = { ...m, live: true }
+  try { return await store.run(live, fn) } finally { live.live = false }
+}
+
+/** Run `fn` outside any managing context (a long-lived loop or timer started from inside a request). */
+export function runUnmanaged<T>(fn: () => T): T { return store.exit(fn) }
 
 /** whether `userId` may manage in the work being done now: true or false when it runs for them, undefined otherwise */
 export function managingNow(userId: string): boolean | undefined {
   const m = store.getStore()
-  return m && m.userId === userId ? m.manage : undefined
+  return m && m.live && m.userId === userId ? m.manage : undefined
 }
 
 /** For code that holds a person's id and role rather than a principal: an owner or admin who may manage in the work being
