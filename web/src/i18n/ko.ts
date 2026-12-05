@@ -5142,7 +5142,7 @@ export const ko = {
   "demo.free.limit.look": "둘러보기",
   "demo.free.out": "질문을 다 썼어요. 둘러보기는 계속할 수 있어요.",
   "demo.free.outPlaceholder": "이 데모의 질문을 다 썼어요",
-  "demo.free.rest": "라이브 데모가 쉬는 중이에요. 나중에 다시 해 보세요.",
+  "demo.free.rest": "라이브 데모가 잠시 멈춰 있어요. 몇 분 뒤에 다시 해 보세요. 그동안 데모 영상(https://youtu.be/-Nd5EiLh6z8)을 보거나 GitHub에서 코드({repo})를 읽어 보세요.",
   "demo.free.busy": "데모가 붐비고 있어요. 조금 뒤에 다시 해 보세요.",
   "demo.free.restUntil": "AI가 쉬는 중이에요. {time}쯤 다시 해 보세요. 그동안 팀은 그대로 둘러볼 수 있어요.",
   "demo.free.resting": "AI는 {time}쯤까지 쉬어요",

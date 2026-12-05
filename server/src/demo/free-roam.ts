@@ -5,6 +5,7 @@
 // counts: its one AI connection, the demo limit and the uploads. What it refuses is in ./guard.ts.
 import crypto from 'node:crypto'
 import path from 'node:path'
+import { SOURCE_CODE } from '@mycel/shared'
 import { DEMO_BUSY_REASON, DEMO_LIMIT_DEFAULT, DEMO_REST_REASON, DEMO_UPLOAD_FILE_MAX, DEMO_UPLOAD_TOTAL_MAX, type ApiErrorBody, type DemoFile, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { isFreeRoam } from '../app-config'
@@ -101,12 +102,12 @@ export function addUploadedBytes(ctx: AppContext, n: number): void {
 // (proxy/model-proxy.ts turns it into a budget stop: demoRestError), every other failure a 503 "busy". Whatever the
 // engine then says, the visitor reads one neutral line: nothing about an AI account, a plan or a provider limit.
 const REST_TEXT: Record<Locale, string> = {
-  ko: '라이브 데모가 쉬는 중이에요. 나중에 다시 해 보세요.',
-  en: 'The live demo is resting, try again later.',
-  id: 'Demo langsung sedang istirahat, coba lagi nanti.',
-  ja: 'ライブデモは休止中です。しばらくしてからもう一度お試しください。',
-  es: 'La demostración en vivo está en pausa; vuelva a intentarlo más tarde.',
-  zh: '在线演示正在休息，请稍后再试。',
+  ko: `라이브 데모가 잠시 멈춰 있어요. 몇 분 뒤에 다시 해 보세요. 그동안 데모 영상(https://youtu.be/-Nd5EiLh6z8)을 보거나 GitHub에서 코드(${SOURCE_CODE.repository})를 읽어 보세요.`,
+  en: `The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub (${SOURCE_CODE.repository}).`,
+  id: `Demo langsung dijeda sebentar. Coba lagi dalam beberapa menit. Sementara itu: tonton video demo (https://youtu.be/-Nd5EiLh6z8) atau baca kodenya di GitHub (${SOURCE_CODE.repository}).`,
+  ja: `ライブデモは少しの間、一時停止しています。数分後にもう一度お試しください。その間に、デモ動画（https://youtu.be/-Nd5EiLh6z8）をご覧いただくか、GitHubでコード（${SOURCE_CODE.repository}）をお読みください。`,
+  es: `La demostración en vivo está en pausa un momento. Vuelva a intentarlo en unos minutos. Mientras tanto: vea el video de la demostración (https://youtu.be/-Nd5EiLh6z8) o lea el código en GitHub (${SOURCE_CODE.repository}).`,
+  zh: `在线演示暂停片刻，请几分钟后再试。在此期间：可以观看演示视频（https://youtu.be/-Nd5EiLh6z8），或在 GitHub 上阅读代码（${SOURCE_CODE.repository}）。`,
 }
 const BUSY_TEXT: Record<Locale, string> = {
   ko: '데모가 붐비고 있어요. 조금 뒤에 다시 해 보세요.',
