@@ -169,6 +169,20 @@ describe('r2-s3: multipart upload', () => {
     expect(calls[0]).toBe('POST /b/server/0.18.1/teamax-x.qcow2?uploads=')
     expect(calls.at(-1)).toBe('POST /b/server/0.18.1/teamax-x.qcow2?uploadId=U1')
   })
+  test('custom metadata goes on the init call, signed (the feed serves a qcow2 only with engines=none)', async () => {
+    let initHeaders: Record<string, string> = {}
+    const f = (async (u: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(u)), m = init?.method ?? 'GET'
+      if (m === 'POST' && url.searchParams.has('uploads')) { initHeaders = init!.headers as Record<string, string>; return new Response('<UploadId>U3</UploadId>') }
+      if (m === 'PUT') return new Response('', { headers: { etag: '"e"' } })
+      return new Response('<CompleteMultipartUploadResult/>')
+    }) as typeof fetch
+    const t = { endpoint: 'https://acct.r2.cloudflarestorage.com', bucket: 'b', creds: { accessKeyId: 'A', secretAccessKey: 'S' }, fetch: f, partBytes: 100, log: () => {} }
+    await putLarge(t, 'server/0.38.3/teamax-x.qcow2', file, 'application/octet-stream', { engines: 'none' })
+    expect(initHeaders['x-amz-meta-engines']).toBe('none')
+    expect(initHeaders.authorization).toContain('x-amz-meta-engines')
+    await expect(putLarge(t, 'k', file, 'application/octet-stream', { 'Bad Name': 'x' })).rejects.toThrow('bad metadata')
+  })
   test('a refused part aborts the upload', async () => {
     const methods: string[] = []
     const f = (async (u: string | URL | Request, init?: RequestInit) => {
@@ -220,5 +234,14 @@ describe('team-image.yml: the qcow2 job', () => {
     expect(run).toContain('checkManifest(process.env.V!, process.env.M!)')
     expect(run).toContain('scripts/image/snapshot-to-qcow2.ts --region "$AMI_REGION"')
     expect(run).toContain('scripts/release/publish-qcow2.ts publish')
+  })
+})
+
+describe('publish-qcow2: which images say they carry no engine', () => {
+  test('from the first release built without them on; never an older one (those carry Claude Code)', async () => {
+    const { imageMetadata, FIRST_RELEASE_WITHOUT_ENGINES } = await import('../../scripts/release/publish-qcow2')
+    expect(FIRST_RELEASE_WITHOUT_ENGINES).toBe('0.38.3')
+    for (const v of ['0.38.3', '0.38.10', '0.39.0', '1.0.0', '0.38.3-beta.1']) expect(`${v} ${JSON.stringify(imageMetadata(v))}`).toBe(`${v} {"engines":"none"}`)
+    for (const v of ['0.38.1', '0.23.1', '0.19.1', 'x']) expect(`${v} ${JSON.stringify(imageMetadata(v))}`).toBe(`${v} {}`)
   })
 })

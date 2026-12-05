@@ -642,7 +642,17 @@ pk_fetch https://example.com/x "" "" "${d}/x" || echo no-hash-refused`, { PK_BUN
     // a tree that failed before the stop is not built again while the server is stopped
     expect(s).toContain('if [ "$VIDEO_READY" = 1 ] && VIDEO=$(pk_video_install')
     expect(s).not.toMatch(/\$\(pk_video_prepare/)
-    expect(s.indexOf('mv "$DL_WORK/engine-$name" "$stage"')).toBeGreaterThan(stop)
+    // the engines: fetch_engines (the downloads) runs before the stop, inside the update lock; install_engines (only
+    // the move of the checked file and the switch of its link) after it. Both are defined earlier, for `engines` too.
+    const fetchCall = s.indexOf('\nfetch_engines\n'), installCall = s.indexOf('\ninstall_engines\n')
+    expect(fetchCall).toBeGreaterThan(s.indexOf('flock -n 9'))
+    expect(fetchCall).toBeLessThan(stop)
+    expect(installCall).toBeGreaterThan(stop)
+    const fetchFn = s.slice(s.indexOf('fetch_engines() {'), s.indexOf('\n}\n', s.indexOf('fetch_engines() {')))
+    const installFn = s.slice(s.indexOf('install_engines() {'), s.indexOf('\n}\n', s.indexOf('install_engines() {')))
+    expect(fetchFn).toContain('download "$url" "$sha" "$size" "$stage"')
+    expect(installFn).toContain('mv "$DL_WORK/engine-$name" "$stage"')
+    expect(installFn).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache |download "/)
     expect(s.slice(stop)).not.toMatch(/curl --proto|pk_fetch|apt-get|from_cache /)
     // a venv that failed before the stop is not built again while the server is stopped
     expect(s).toContain('if [[ "$PY_NOT_READY" != *" $PY "* ]] && PYPATH=$(pk_python_install')

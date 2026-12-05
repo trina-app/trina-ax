@@ -664,7 +664,7 @@ describe('words and hidden surfaces', () => {
   test('a stopped or failed answer reads the demo\'s plain line', () => {
     expect(demoReason({ params: { reason: 'demo_busy' } })).toBe('demo_busy')
     expect(demoReason({ params: { reason: 'usage_used_up' } })).toBeNull()
-    expect(en(demoAnswerKey({ params: { reason: 'demo_rest' } })!)).toBe('The live demo is resting, try again later.')
+    expect(en(demoAnswerKey({ params: { reason: 'demo_rest' } })!)).toBe('The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub ({repo}).')
     expect(en(demoAnswerKey({ params: { reason: 'demo_busy' } })!)).toBe('The demo is busy, try again in a bit.')
     expect(en(demoAnswerKey({ params: { reason: 'demo_limit' } })!)).toBe("You've used all your questions")
   })
@@ -682,8 +682,8 @@ describe('words and hidden surfaces', () => {
     expect(translate('ko', 'demo.free.restUntil', { time: '오후 2:30' })).toBe('AI가 쉬는 중이에요. 오후 2:30쯤 다시 해 보세요. 그동안 팀은 그대로 둘러볼 수 있어요.')
     // another day says the day; a time gone by reads as the plain rest; no time (the pause) too
     expect(formatRestTime(new Date(2026, 11, 5, 9, 0).toISOString(), 'en', now)).toMatch(/Dec 5/)
-    expect(demoAnswerText(rest, en, 'en', new Date(2026, 11, 4, 15, 0))).toBe('The live demo is resting, try again later.')
-    expect(demoAnswerText({ params: { reason: 'demo_rest' } }, en, 'en', now)).toBe('The live demo is resting, try again later.')
+    expect(demoAnswerText(rest, en, 'en', new Date(2026, 11, 4, 15, 0))).toBe('The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub (https://github.com/trina-app/trina-ax).')
+    expect(demoAnswerText({ params: { reason: 'demo_rest' } }, en, 'en', now)).toBe('The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub (https://github.com/trina-app/trina-ax).')
     expect(demoAnswerText({ params: { reason: 'demo_busy' } }, en, 'en', now)).toBe('The demo is busy, try again in a bit.')
     expect(demoAnswerText({ params: { reason: 'usage_used_up' } }, en, 'en', now)).toBeNull()
     // a refused request says it the same way

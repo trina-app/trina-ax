@@ -591,7 +591,7 @@ describe('what a visitor reads when a free-roam answer fails', () => {
   })
 
   test('the demo limit and the gate\'s rest stay budget stops in their own words; anything else is busy', () => {
-    expect(demoRestError('en')).toEqual({ code: 'budget_exceeded', message: 'The live demo is resting, try again later.', params: { reason: 'demo_rest' } })
+    expect(demoRestError('en')).toEqual({ code: 'budget_exceeded', message: 'The live demo is paused for a moment. Try again in a few minutes. Meanwhile: watch the demo video (https://youtu.be/-Nd5EiLh6z8) or read the code on GitHub (https://github.com/trina-app/trina-ax).', params: { reason: 'demo_rest' } })
     const limit = { code: 'budget_exceeded' as const, message: "You've used this demo's AI.", params: { reason: 'demo_limit', used: 1, cap: 1 } }
     expect(freeRoamTurnError(limit, 'en')).toBe(limit)
     expect(freeRoamTurnError(demoRestError('ko'), 'ko').params?.reason).toBe('demo_rest')

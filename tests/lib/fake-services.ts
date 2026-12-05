@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { WORK } from './env'
 import type { NetOptions } from '../../server/src/integrations/connections/net'
+import { listAsServiceForTests } from '../../server/src/integrations/connections/read-mark'
 
 export const SVC_HOST = 'svc.test'
 export const MCP_KEY = 'CANARY-mcp-key-4411'
@@ -135,13 +136,16 @@ export class FakeServices {
    * does something else, then lets it go on). Keep it under net()'s timeoutMs. */
   hold: { path: string; until: Promise<void> } | null = null
 
-  constructor() {
+  /** `listed` (default true): its tools' marks count as a listed service's (read-mark.ts hintsTrusted); false: a server
+   * someone added by its address, whose marks never skip a card (tests/security/mcp-untrusted-hints.test.ts) */
+  constructor(o: { listed?: boolean } = {}) {
     const { cert: c, key } = cert()
     // idleTimeout: a slow tool (FakeServices.slow) may stay silent longer than Bun's 10 s default
     this.server = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 255, tls: { cert: c, key }, fetch: (req) => this.route(req) })
     this.base = `https://${SVC_HOST}:${this.server.port}`
+    if (o.listed !== false) listAsServiceForTests(this.base)
   }
-  stop() { this.server.stop(true) }
+  stop() { listAsServiceForTests(this.base, false); this.server.stop(true) }
 
   /** what the integrations service gets in tests: svc.test -> 127.0.0.1 (allowed), intranet.test -> a private address */
   net(): NetOptions {

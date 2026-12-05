@@ -324,9 +324,10 @@ ${sw}`
   test('a folder sync only warns (some file systems refuse fsync on a folder, as fsyncPath tolerates); only syncs before any switch stop', () => {
     // every sync of a folder in the script; the only ones that may stop the install are the syncfs of the staged copy
     // (before the stop, QA TC-339), the engine file's and the syncfs before the rename, all before anything switched
+    // (the engine file's is in install_engines, defined before the stage and called in step 8)
     const lines = s.split('\n').filter((l) => /^\s*sync /.test(l))
     const stops = (l: string) => /\|\| (\{ [^}]*)?die /.test(l)
-    expect(lines.filter(stops).map((l) => l.trim().split(' ||')[0])).toEqual(['sync -f "$STAGE/$VERSION"', 'sync "$dir/$name"', 'sync -f "$DEST.partial"'])
+    expect(lines.filter(stops).map((l) => l.trim().split(' ||')[0])).toEqual(['sync "$dir/$name"', 'sync -f "$STAGE/$VERSION"', 'sync -f "$DEST.partial"'])
     for (const l of lines.filter((l) => !stops(l))) expect(l).toContain('|| warn "')
   })
 
