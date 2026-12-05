@@ -17,6 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PRODUCT } from '@mycel/shared'
 import { runGit, syncGit } from './git'
+import { copyOffLoop } from '../files/copy-off-loop'
 
 /** A repo folder name of .system/git (`<id>.git`). */
 export const REPO_NAME = /^([0-9a-zA-Z-]{8,64})\.git$/
@@ -166,7 +167,8 @@ export async function unbundleChain(dirs: readonly string[], teamDest: string, e
     if (syncGit().state !== 'ok') {
       const keep = path.join(teamDest, PRODUCT.systemDir, 'git-bundles')
       fs.mkdirSync(keep, { recursive: true, mode: 0o700 })
-      for (const f of files) fs.copyFileSync(f.file, path.join(keep, `${f.id}.bundle`))
+      // a bundle is up to a whole history (1 GB): copied off the event loop (files/copy-off-loop.ts)
+      for (const f of files) await copyOffLoop(f.file, path.join(keep, `${f.id}.bundle`))
       return 0
     }
     await withGitHome(async (home) => {
