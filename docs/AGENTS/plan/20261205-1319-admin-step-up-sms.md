@@ -12,7 +12,8 @@
   - trina-ax-website: the privacy policy and Terms §12.2 text below.
 
   Why: the step-up and the methods page live here; provider keys may live only on the CP (see docs/REPOSITORY-RULES.md).
-- Version impact: **minor, 0.40.0**. Reason: a new, visible method on the step-up screen and the methods page is a
+- Version impact: **minor, part of 0.39.0** (owner, 2026-12-05: ships with phase 1, #1094; the UI stays hidden while
+  the hosting service says SMS is off). Reason: a new, visible method on the step-up screen and the methods page is a
   backward-compatible new feature (docs/RELEASE-CI.md "Version numbers": MINOR). A 0.39.x patch is not allowed for a
   new feature.
 - Builds on: [the phase 1 plan](20261205-0035-admin-step-up-mfa.md) ("Factors (b)", "Review 2" item 11, "Phase 1b"),
@@ -423,12 +424,12 @@ version when one is added (or the Korean section of the same page if the site ad
 ## Rollout and rollback
 
 1. CP deploy with `CP_SMS=off` (no visible change). 2. Ops steps 1–9. 3. Carrier test. 4. Publishing steps 1–3
-   (customer email ≥ 7 days before step 5). 5. `CP_SMS=on`, `CP_SMS_COUNTRIES=KR`. 6. Team server 0.40.0 →
+   (customer email ≥ 7 days before step 5). 5. `CP_SMS=on`, `CP_SMS_COUNTRIES=KR`. 6. Team server 0.39.0 →
    qa.trina.app → hosted servers with the normal rollout.
 - **Rollback, fast:** `CP_SMS=off`. Team servers show "paused"; SMS still counts as a method, so nobody falls into
   trust-on-first-use. SMS-only admins step up with a recovery code (or Google, if vouched), and after that may add
   an authenticator; owner `mfa-reset` is the last resort. No deploy needed.
-- **Rollback, server 0.40.0 → 0.39.x:** the SMS tables are ignored. An admin whose only method was SMS has "no method"
+- **Rollback, server 0.39.0 → 0.38.x:** the SMS tables are ignored. An admin whose only method was SMS has "no method"
   under 0.39.x and meets the first-time setup (trust on first use, owners told). Written in the release notes.
 - **CP rollback:** the routes disappear (404); team servers treat SMS as paused. Migration 124's rebuilt
   `webhook_inbox` still accepts the old providers.

@@ -42,4 +42,4 @@
   its own: "told" means the Activity notice (`signin_sms_added | changed | removed`) to the person and the owners.
 - **Tests:** `tests/unit/a-admin-step-up-sms.test.ts`, `tests/unit/cloud-protocol-sms.test.ts`,
   `tests/security/step-up-sms.test.ts`, `web/test/unit/step-up-sms.test.tsx`, `web/test/e2e/two-step-sms.spec.ts`.
-- **Version impact:** minor (0.40.0): a new, visible method on the step-up screen and the methods page.
+- **Version impact:** minor, part of 0.39.0 (ships with phase 1; hidden while the hosting service says off): a new, visible method on the step-up screen and the methods page.
