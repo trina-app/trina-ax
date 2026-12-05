@@ -1,5 +1,5 @@
 import { confidentialChat } from "../safe-ops/confidential"
-import { turnStartSync } from './folder-sync-turn'
+import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
 import { chatFilePath, isReservedPlace, parsePlace } from '@mycel/shared/places'
 import { seesChatFiles } from './chat-files-access'
 import { chatFileCopyOf, chatMadeOwnFile, chatOwnsFile } from './chat-file-tool'
@@ -1658,6 +1658,9 @@ export class TurnExec {
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
       device: this.devicePrompt,
       ...(this.folderSyncMissed ? { folderSyncMissed: true } : {}),
+      // the chat's synced folder, on every turn (never a guest's: GUEST_ENVIRONMENT); the web on a Mac or Windows computer
+      // hears that the desktop app could run heavy work on the person's own computer
+      ...((f) => (f ? { folderSync: f } : {}))(guestTurn ? null : folderSyncPrompt(this, { webComputer: spec.clientKind === 'web' && this.devicePrompt?.current.kind === 'web' && (this.devicePrompt.current.os === 'mac' || this.devicePrompt.current.os === 'windows') })),
       // ...from a phone or tablet while browser profiles are linked on a computer: the real reason (prompt.ts phoneBrowserRule)
       ...(this.onPhone && !this.browser ? { browserOnPhone: linksOf(rt.db, spec.userId).map((l) => (this.shared ? sharedChatLabel(l.label) : l.label)) } : {}),
       // a shared chat's transcript says who wrote each message (chat/shared.ts)

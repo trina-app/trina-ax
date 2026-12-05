@@ -11,6 +11,8 @@ import { TERMINAL_BRIDGE_VERSION_SYNC } from '@mycel/shared'
 import { FOLDER_SYNC_CALL } from '@mycel/shared/api'
 import { terminalOff } from './terminal-tools'
 import { chatRootOf } from '../sync/chat-folder'
+import { conflictsOf, openPendingOfChat } from '../sync/pending'
+import { syncOf } from '../sync/service'
 import type { TurnExec } from './turn'
 
 /** how long the turn waits for the app's sync */
@@ -44,3 +46,28 @@ export async function turnStartSync(exec: Exec & Pick<TurnExec, 'abort'>): Promi
   }
 }
 
+
+/** What the AI is told of the chat's synced folder on every main-AI turn (prompt.ts environmentSection; reviews of batch
+ * 2026-12-05): which folder is kept in step (the project's, or the chat's own), GitHub mode (the team folder is not the
+ * code), how many text conflicts wait at chat:sync/ (the person can still read their folder), and, for the web on a
+ * computer, that the desktop app could run heavy work on the person's own computer. Null: nothing to say. */
+export interface FolderSyncPrompt { place: 'project' | 'chat' | null; github: boolean; waiting: number; offerApp: boolean }
+
+export function folderSyncPrompt(exec: Pick<TurnExec, 'rt' | 'spec'>, o: { webComputer: boolean }): FolderSyncPrompt | null {
+  const db = exec.rt.db
+  try {
+    const chat = db.query('SELECT project_id FROM chats WHERE id = ?').get(exec.spec.chatId) as { project_id: string | null } | null
+    if (!chat) return null
+    const github = !!chat.project_id && !!db.query('SELECT 1 FROM sync_github WHERE project_id = ?').get(chat.project_id)
+    const place = github ? null
+      : chat.project_id ? (db.query('SELECT 1 FROM sync_roots WHERE project_id = ? LIMIT 1').get(chat.project_id) ? 'project' : null)
+      : (chatRootOf(db, exec.spec.chatId) ? 'chat' : null)
+    const sync = syncOf(exec.rt.ctx)
+    const waiting = openPendingOfChat(exec.rt.ctx, exec.spec.chatId).filter((r) => sync.readableRoot(exec.spec.userId, r.root_id)).reduce((n, r) => n + conflictsOf(r).length, 0)
+    if (!github && !place && !waiting) return null
+    return { place, github, waiting, offerApp: o.webComputer && !!place }
+  } catch {
+    // a server without the folder sync's tables
+    return null
+  }
+}
