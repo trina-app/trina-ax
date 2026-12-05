@@ -356,6 +356,78 @@ Members see nothing new. Nobody is asked at sign-in.
 - **Migrations:** phase 1 `140_a` (`user_mfa_prefs`, `sessions.step_up_locked_until`); phase 1b one more for SMS. All
   additive.
 
+## Review 2 (2026-12-05): changes to everything above
+
+These replace what is written above wherever they differ.
+
+1. **Setup area only before the Welcome is finished.** `area: 'setup'` endpoints skip the step only while the team's
+   Welcome is not finished (`onboarding/welcome` state). After it, they need the step like any admin endpoint. Team
+   catalog pack installs (`installSkillPack`) are never setup. A test checks that every setup endpoint answers
+   `403 step_up_required` after the Welcome is finished.
+2. **One helper, `canManage(auth)`:** the role (owner or admin) and a stepped-up sign-in. It is kept apart from
+   `isStaff` (data reach). Every in-handler management check uses it: routes/slack.ts, system.ts, chats.ts,
+   credentials.ts, files.ts, dev-env.ts and the rest. A unit test fails on a raw `role === 'owner' | 'admin'` check in
+   server/src outside an allowlist of data-reach and display uses.
+3. **Changing methods needs a step-up with an existing method.** Adding, changing or removing a method requires a
+   step-up with a method the person already has. `users.google_mfa_seen_at` (when Google last vouched with `amr`) makes
+   a Google-only person "have a method".
+   - First enrolment with no method: if Google is linked, Confirm with Google with `amr`;
+   - otherwise the password, with a notice to the owners and the person (trust on first use, written in the decision).
+4. **`amr` needs `auth_time`.**
+   - At sign-in it counts only when `now - auth_time` ≤ 30 days.
+   - On Confirm with Google it counts only within `REAUTH_SIGN_IN_MAX_MS`.
+   - No `auth_time` is not MFA.
+5. **New Google intent `step_up` for Confirm with Google**, for password holders too.
+   - It is bound to the sign-in that started it, with `max_age=0` and the `amr` + `auth_time` claims.
+   - Its `sub` must match the person's `login_identities` row.
+   - It sets `mfa_at` and trusts the device.
+   - It works through the server's own client and the hosting service's.
+6. **The apps' Google sign-in** (`holdGoogleCode` / redeem): `google_signin_codes` keeps the Google MFA flag and
+   `auth_time` (migration 140_a), applied at redeem.
+7. **A per-person step-up limit across sign-ins:** 10 wrong codes in 15 minutes lock that person's step-up for 15
+   minutes, with an owner notice. The per-sign-in limit stays. A wrong code never ends a sign-in.
+8. **Management needs a requesting sign-in:**
+   - Scheduled runs never manage, and AI turns with no requesting sign-in never manage.
+   - The Chrome panel's and MCP anchors' `mfa_at` are cleared on every revoke and when it expires.
+   - Realtime admin events are filtered per event by the current step-up state.
+9. **Recovery codes are made at first setup on every path, Google included.**
+   - The Google console toggles are a release gate (ops step).
+   - The hosted `mfa-reset` identity-check procedure is written as a doc (`docs/MFA-RESET.md`).
+10. **CASA:**
+    - a drafted 3.3.1 reply, which supersedes item 3 of the earlier comment;
+    - the assessor walkthrough: a password test account, the step-up, the forced first enrolment;
+    - the device cookie documented under 2.2.1;
+    - federated `amr` needs our verified client, and self-hosted clients usually cannot use it.
+
+    All in `docs/CASA-ADMIN-MFA.md`.
+11. **SMS stays phase 1b, design only.** Added to the design:
+    - a global daily cap, and a lower cap for trial teams;
+    - blocked premium prefixes;
+    - a line-type lookup (no VoIP or premium numbers);
+    - codes from `crypto.randomInt`.
+12. **The trusted device renews on any use of the app on that device, not only Admin** (owner).
+    - It is renewed on any authenticated request carrying the cookie, at most hourly, with `Max-Age` re-issued.
+    - A shared browser keeps one device cookie, so a second person's step-up overwrites the first's (documented).
+    - QA checks that the cookie survives an app restart on Android (CookieManager persistence).
+    - `off` disables the implicit broker default, which is logged and documented.
+13. **`amr` values:** only `mfa` counts. `hwk`/`swk` count only if the real-account test shows `mfa` alongside them;
+    until then they do not (decision line).
+14. **Migration and rehearsal:**
+    - Migration `140_a`: `users.google_mfa_seen_at`, `sessions.step_up_failures`, `sessions.step_up_locked_until`, and
+      the Google MFA columns on `google_signin_codes`.
+    - The rollback is rehearsed on web, desktop and phone.
+    - The review's tests are added.
+15. **Lean cuts:**
+    - No `user_mfa_prefs` and no default method: the step-up screen opens on the last-used method, or Google when
+      linked (kept in the browser).
+    - No "last time amr counted" in the UI; `google_mfa_seen_at` stays internal.
+    - No owner "Sign out of Admin on all devices": the owner's existing "End sign-ins" in Members also forgets the
+      person's trusted devices.
+    - The deprecated `GET`/`PUT /api/admin/admin-mfa` go: no native shell reads them (desktop, mobile and the Chrome
+      extension were checked).
+    - Admins who have not stepped up get member-shaped data from the server on the admin reads that ordinary screens
+      make, instead of per-surface UI work.
+
 ## Result
 
 Filled in at the end.
