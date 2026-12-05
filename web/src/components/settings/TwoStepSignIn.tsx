@@ -12,13 +12,15 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { MfaTrustedDevice } from '@mycel/shared/api'
 import { deviceLabel } from '../../lib/userAgent'
 import { api, API, errorText } from '../../lib/api'
+import type { Locale } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
+import { formatRelative } from '../../lib/format'
 import { toast } from '../../store/ui'
 import { useMe, useSession } from '../../store/session'
 import { Badge, Button, Modal } from '../ui'
 import { destructive } from '../../lib/destructive'
 import { PhoneListGroup, PhoneListRow } from '../phone/PhoneList'
-import { RecoveryCodes, useRecoveryKeep, useShownRecoveryCodes } from '../RecoveryCodes'
+import { markCodesOnScreen, RecoveryCodes, unmarkCodesOnScreen, useRecoveryKeep, useShownRecoveryCodes } from '../RecoveryCodes'
 import { AuthenticatorSetup } from '../stepup/AuthenticatorSetup'
 import { StepUp } from '../stepup/StepUp'
 import { SettingRow } from './SettingRow'
@@ -28,10 +30,18 @@ export const RECOVERY_LOW = 3
 
 type Action = 'add' | 'remove' | 'renew'
 
+/** A trusted device as a person can tell it: "Chrome on macOS · used 2 hours ago (this device)". */
+export function trustedDeviceName(d: MfaTrustedDevice, t: ReturnType<typeof useT>, locale: Locale, now = Date.now()): string {
+  const when = t('settings.twoStep.usedWhen', { when: formatRelative(d.lastUsedAt ?? d.createdAt, locale, now) })
+  return `${deviceLabel(d.client, d.userAgent, t)} · ${when}${d.current ? ` (${t('settings.twoStep.thisDevice')})` : ''}`
+}
+
 export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (children: ReactNode, desc: string) => ReactNode }) {
   const t = useT()
   const locale = useLocale()
-  const s = useMe()?.session.stepUp
+  const me = useMe()
+  const s = me?.session.stepUp
+  const userId = me?.user.id
   const refreshMe = useSession((x) => x.refreshMe)
   // an action waiting for the step-up (shown in a dialog first)
   const [stepUpFor, setStepUpFor] = useState<Action | null>(null)
@@ -57,6 +67,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
     try {
       const r = await api.call(API.renewMfaRecoveryCodes)
       keep.setKept(null)
+      if (userId) markCodesOnScreen(userId)
       setCodes(r.recoveryCodes)
     } catch (e) { fail(e) } finally { setRenewing(false) }
   }
@@ -90,6 +101,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
 
   const closeCodes = () => {
     if (!keep.leave()) return
+    unmarkCodesOnScreen()
     setCodes(null)
     // the count under the row (Me.session.stepUp.recoveryLeft) is the server's: read again
     void refreshMe()
@@ -106,7 +118,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
           <AuthenticatorSetup testId="two-step-setup" onStepUpNeeded={() => { setAdding(false); setStepUpFor('add') }}
             onCodes={(made) => {
               setAdding(false)
-              if (made.length) { keep.setKept(null); setCodes(made) }
+              if (made.length) { keep.setKept(null); if (userId) markCodesOnScreen(userId); setCodes(made) }
               toast({ level: 'success', text: t('settings.twoStep.added') })
               void refreshMe()
             }} />
@@ -135,8 +147,12 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       setForgetting(false)
     }
   }
-  const trustedText = !devices?.length ? t('settings.twoStep.trustedNone')
-    : devices.map((d) => `${deviceLabel(d.client, d.userAgent, t)}${d.current ? ` (${t('settings.twoStep.thisDevice')})` : ''}`).join(', ')
+  // each device by its browser and system and when it was last used ("Chrome on macOS · used 2 hours ago"), this one
+  // marked: two of the same kind are told apart (QA 2026-12-05: "Web browser, Web browser")
+  const trustedNames = (devices ?? []).map((d) => trustedDeviceName(d, t, locale))
+  const trustedList = !trustedNames.length ? <span data-testid="two-step-trusted">{t('settings.twoStep.trustedNone')}</span> : (
+    <ul className="space-y-0.5" data-testid="two-step-trusted">{trustedNames.map((n, i) => <li key={devices![i]!.id} className="truncate" data-testid="two-step-trusted-device">{n}</li>)}</ul>
+  )
   const left = s.recoveryLeft
   const low = left <= RECOVERY_LOW
   const anyMethod = s.methods.totp || s.methods.google
@@ -153,20 +169,24 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
               title={<span className="block min-w-0"><span className="block">{t('settings.twoStep.google')}</span><span className="block text-xs text-faint">{t('settings.twoStep.googleDesc')}</span></span>}
               value={s.methods.google ? t('settings.twoStep.on') : undefined} testId="two-step-google" />
           )}
+          {/* noun titles, the state and the action on the right (QA 2026-12-05: "Make new codes" and "Forget all" read as
+              the rows' names) */}
           <PhoneListRow icon={<Smartphone size={16} />}
             title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.app')}</span>{s.broken && <span className="block text-xs text-warn">{appDesc}</span>}</span>}
-            value={t(s.methods.totp ? 'settings.twoStep.remove' : 'settings.twoStep.add')}
+            value={s.methods.totp ? (s.broken ? t('settings.twoStep.remove') : `${t('settings.twoStep.on')} · ${t('settings.twoStep.remove')}`) : t('settings.twoStep.add')}
             onClick={() => run(s.methods.totp ? 'remove' : 'add')} testId="two-step-app" />
           <PhoneListRow
             icon={<KeyRound size={16} />}
-            title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.renew')}</span><span className={low ? 'block truncate text-xs text-warn' : 'block truncate text-xs text-faint'} data-testid="two-step-left">{leftText}</span></span>}
+            title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.codes')}</span><span className={low && anyMethod ? 'block truncate text-xs text-warn' : 'block truncate text-xs text-faint'} data-testid="two-step-left">{leftText}</span></span>}
+            value={anyMethod ? t('settings.twoStep.renew') : undefined}
             onClick={anyMethod && !renewing ? () => run('renew') : undefined}
             disabled={!anyMethod}
             testId="two-step-renew"
           />
           <PhoneListRow
-            icon={<MonitorSmartphone size={16} />}
-            title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.forget')}</span><span className="block truncate text-xs text-faint" data-testid="two-step-trusted">{trustedText}</span></span>}
+            icon={<MonitorSmartphone size={16} />} wrap
+            title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.trusted')}</span><span className="block text-xs text-faint">{trustedList}</span></span>}
+            value={devices?.length ? t('settings.twoStep.forget') : undefined}
             onClick={devices?.length && !forgetting ? () => void forget() : undefined}
             testId="two-step-forget"
           />
@@ -194,7 +214,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       <SettingRow
         inline
         title={t('settings.twoStep.trusted')}
-        desc={<span data-testid="two-step-trusted">{t('settings.twoStep.trustedDesc')} {trustedText}</span>}
+        desc={<span className="block"><span className="block">{t('settings.twoStep.trustedDesc')}</span>{trustedList}</span>}
         control={<Button size="sm" busy={forgetting} disabled={!devices?.length} onClick={() => void forget()} data-testid="two-step-forget">{t('settings.twoStep.forget')}</Button>}
       />
     </div>

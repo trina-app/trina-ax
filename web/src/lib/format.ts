@@ -30,6 +30,12 @@ export function formatDateTime(iso: string | null | undefined, locale: Locale, t
   return new Intl.DateTimeFormat(TAG[locale], { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(iso))
 }
 
+/** A time later today in the reader's clock ("11:21 PM", "오후 11:21"): when a short wait ends. */
+export function formatTime(iso: string | null | undefined, locale: Locale): string {
+  if (!iso) return ''
+  return new Intl.DateTimeFormat(TAG[locale], { timeStyle: 'short' }).format(new Date(iso))
+}
+
 /** A short time within the next weeks, for a badge: "11월 8일 오전 12:59", "Nov 8 at 12:59 AM" (no year). */
 export function formatShortDateTime(iso: string | null | undefined, locale: Locale): string {
   if (!iso) return ''

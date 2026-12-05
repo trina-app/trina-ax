@@ -29,6 +29,19 @@ export function storesFor(p: ReturnType<typeof platform>): ('appStore' | 'google
   return ['appStore', 'googlePlay']
 }
 
+/** The setup key in blocks of 4 characters (an app's "enter a setup key" accepts it with or without spaces). */
+export const keyBlocks = (secret: string): string[] => secret.replace(/\s+/g, '').match(/.{1,4}/g) ?? []
+
+/** The setup key, monospace, wrapping only between its blocks: never one character alone on a line at a phone's width
+ * (QA 2026-12-05). A copy of the selection gives the key with single spaces. */
+function SetupKey({ secret }: { secret: string }) {
+  return (
+    <code className="flex max-w-full select-all flex-wrap justify-center gap-x-2 gap-y-1 rounded bg-canvas px-2 py-1 font-mono text-sm tracking-wider" data-testid="mfa-secret">
+      {keyBlocks(secret).map((b, i) => <span key={i} className="whitespace-nowrap">{b}{' '}</span>)}
+    </code>
+  )
+}
+
 /** A phone: the authenticator app is on this device, so "Add to authenticator app" opens it directly. */
 const onPhone = () => clientKind() === 'mobile' || platform() === 'ios' || platform() === 'android'
 
@@ -107,7 +120,7 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
           <Button size="sm" variant="ghost" onClick={() => void copy(enrolment.secret)} data-testid={`${testId}-copy-key`}>
             {t(copied ? 'stepUp.setup.keyCopied' : 'stepUp.setup.copyKey')}
           </Button>
-          <code className="select-all break-all rounded bg-canvas px-2 py-1 text-center font-mono text-xs" data-testid="mfa-secret">{enrolment.secret.replace(/(.{4})/g, '$1 ').trim()}</code>
+          <SetupKey secret={enrolment.secret} />
         </div>
       </div>
       <div className="space-y-2">

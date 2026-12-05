@@ -41,7 +41,9 @@ import { slackView } from '../lib/slackState'
 import { countedSteps, inviteSkill, markStepsSeen, needsAi, nextStep, offeredHere, phoneSkips, prevStep, putOffSteps, resumeStep, setupReturnStep, skillNameOf, stepAfter, stepDone, stepPosition, wantsTeam } from '../lib/welcome'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { useAiAccess } from '../store/aiAccess'
-import { isOwner, useMeStrict, useSession } from '../store/session'
+import { isOwner, useMe, useMeStrict, useSession } from '../store/session'
+import { stepUpPending } from '../lib/stepUp'
+import { openStepUp } from '../components/stepup/StepUpDialog'
 import { useMemberWelcome } from '../store/memberWelcome'
 import { toast } from '../store/ui'
 import { useWelcome } from '../store/welcome'
@@ -873,14 +875,18 @@ async function countFiles(root: string, skip: ReadonlySet<string>): Promise<numb
 
 /** One short fact per step done, read for the end screen; a fact that cannot be read is left out (the row shows
  * without it), never a count that could mislead. */
-function useDoneFacts(progress: WelcomeProgress, unshown: ReadonlySet<WelcomeStep>): { facts: Partial<Record<WelcomeStep, string>>; skillsIn: number | null } {
+function useDoneFacts(progress: WelcomeProgress, unshown: ReadonlySet<WelcomeStep>): { facts: Partial<Record<WelcomeStep, string>>; skillsIn: number | null; settled: boolean } {
   const t = useT()
   const words = useFolderWords()
   const [facts, setFacts] = useState<Partial<Record<WelcomeStep, string>>>({})
   // how many skills the setup's step left in the team (null: not read yet)
   const [skillsIn, setSkillsIn] = useState<number | null>(null)
+  // every read answered (or refused): the end screen is marked seen only then, as its reads answer the owner without a
+  // step-up only until it is (server/src/onboarding/welcome-open.ts welcomeDoneWindowOpen)
+  const [settled, setSettled] = useState(false)
   useEffect(() => {
     let live = true
+    const reads: Promise<unknown>[] = []
     const put = (s: WelcomeStep, v: string | null) => { if (live && v) setFacts((f) => ({ ...f, [s]: v })) }
     const g = progress.teamGroup
     // a row without its fact (put off elsewhere: "컴퓨터에서 할 수 있어요") asks nothing
@@ -896,24 +902,24 @@ function useDoneFacts(progress: WelcomeProgress, unshown: ReadonlySet<WelcomeSte
     // nothing ticked or installed)
     const shared = (progress.shared?.skills ?? []).map((x) => skillLabel({ name: skillNameOf(x.path), title: x.title }))
     if (done('skills')) {
-      api.call(API.listSkillPacks).then((c) => setupRows(c.skills).filter((r) => r.inTeam).map((r) => r.title), () => null).then((inTeam) => {
+      reads.push(api.call(API.listSkillPacks).then((c) => setupRows(c.skills).filter((r) => r.inTeam).map((r) => r.title), () => null).then((inTeam) => {
         if (!live) return
         // the catalog not read: what the progress says (a ✓ without a fact, as before, when it names nothing)
         const names = [...new Set([...(inTeam ?? []), ...shared])]
         setSkillsIn(inTeam === null && !names.length ? -1 : names.length)
         if (names.length) put('skills', names.length > 1 ? t('welcome.done.fact.skillsMore', { names: names[0]!, n: names.length - 1 }) : names[0]!)
-      })
+      }))
     }
     // 팀 파일: the files in the team's home (teamHome: shared/ since "Team folder basics"), every level, without its
     // notes and brand folders (the setup's own)
     if (done('files') && g && home) {
-      countFiles(home, new Set([g.notesFolder, g.brandFolder].filter((x): x is string => !!x)))
-        .then((n) => put('files', n ? t('welcome.done.fact.files', { files: n }) : null), () => {})
+      reads.push(countFiles(home, new Set([g.notesFolder, g.brandFolder].filter((x): x is string => !!x)))
+        .then((n) => put('files', n ? t('welcome.done.fact.files', { files: n }) : null), () => {}))
     }
     // 팀이 쓸 도구: the team's connections that work (Slack and the shared Google accounts too), and the tools everyone
     // is asked to connect
     if (done('tools')) {
-      void Promise.all([
+      reads.push(Promise.all([
         // only what works now, as Connectors' rows say it: never one that needs a sign-in, a check or the desktop app
         api.call(API.listTeamIntegrations).then((r) => r.items.filter((i) => i.scope === 'team' && connectionRowStatus(i) === 'connected').map((i) => i.name), () => null),
         api.call(SLACK.slackAdmin).then((x) => (x.state === 'connected' && slackView(x).row === 'on' ? ['Slack'] : []), () => []),
@@ -924,16 +930,17 @@ function useDoneFacts(progress: WelcomeProgress, unshown: ReadonlySet<WelcomeSte
         const on = [...(team ?? []), ...slack, ...drive, ...gapps]
         const parts = [on.length ? t('welcome.done.fact.toolsTeam', { names: on.join(', ') }) : null, rec?.length ? t('welcome.done.fact.toolsRecommended', { names: rec.join(', ') }) : null].filter(Boolean)
         put('tools', parts.length ? parts.join(' · ') : null)
-      })
+      }))
     }
     // 팀원 초대: the team link (what the step makes), and how many came in with it
     if (done('invite')) {
-      api.call(API.getTeamLink).then((r) => put('invite', !r.link ? null : r.link.uses > 0 ? `${t('welcome.done.fact.teamLink')} · ${t('welcome.done.fact.joined', { n: r.link.uses })}` : t('welcome.done.fact.teamLink')), () => {})
+      reads.push(api.call(API.getTeamLink).then((r) => put('invite', !r.link ? null : r.link.uses > 0 ? `${t('welcome.done.fact.teamLink')} · ${t('welcome.done.fact.joined', { n: r.link.uses })}` : t('welcome.done.fact.teamLink')), () => {}))
     }
+    void Promise.allSettled(reads).then(() => { if (live) setSettled(true) })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  return { facts, skillsIn }
+  return { facts, skillsIn, settled }
 }
 
 /** a recommended tool's name (Google Drive, Gmail …, a listed service), else its id */
@@ -953,11 +960,18 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
   // before the finishing save came back with it done (welcome.ts settlePutOff: any working connection, made before the
   // setup). Done for real (on a computer, before): its ✓ and fact.
   const elsewhereOf = (s: WelcomeStep) => !offeredHere(s, computer) && (!stepDone(progress, s) || putOffHere.has(s))
-  const { facts, skillsIn } = useDoneFacts(progress, new Set(SUMMED.filter(elsewhereOf)))
+  const { facts, skillsIn, settled } = useDoneFacts(progress, new Set(SUMMED.filter(elsewhereOf)))
+  const marked = useRef(false)
   useEffect(() => {
+    if (!settled || marked.current) return
+    marked.current = true
     if (!progress.doneShownAt) void useWelcome.getState().update({ doneShown: true }).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [settled])
+  // 지금 하기 after the setup is finished: its steps change team settings, so a sign-in that has not confirmed it's them
+  // does that first (in a dialog, Cancel to stay here), then the step opens (QA 2026-12-05: a refusal there was a dead end)
+  const me = useMe()
+  const openStep = (s: WelcomeStep) => (stepUpPending(me) ? openStepUp('welcome', () => onStep(s)) : onStep(s))
   // out of the steps (on a phone their entries go: Back from where this leads never walks them again)
   const home = () => onExit('/')
   return (
@@ -980,7 +994,7 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
                 {later ? <span className="text-muted"> · {t(elsewhere ? 'welcome.done.onComputer' : 'welcome.done.laterRow')}</span>
                   : facts[s] ? <span className="text-muted" data-testid="welcome-done-fact"> · {facts[s]}</span> : null}
               </span>
-              {later && !elsewhere && <Button size="sm" onClick={() => onStep(s)} data-testid="welcome-done-later-open">{t('welcome.done.laterOpen')}</Button>}
+              {later && !elsewhere && <Button size="sm" onClick={() => openStep(s)} data-testid="welcome-done-later-open">{t('welcome.done.laterOpen')}</Button>}
             </li>
           )
         })}

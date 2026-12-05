@@ -13,6 +13,7 @@ import { recoveryCodesFileName, recoveryCodesText } from '../lib/recoveryCodes'
 import { useLocale, useT } from '../i18n'
 import { useMe } from '../store/session'
 import { Button, useCopy } from './ui'
+import { CheckRow } from './stepup/SharedComputer'
 
 type Kept = 'copied' | 'downloaded' | null
 
@@ -26,10 +27,25 @@ export const useShownRecoveryCodes = create<{ codes: string[] | null; next: stri
   codes: null,
   next: null,
   userId: null,
-  show: (codes, next, userId) => set({ codes, next, userId }),
-  clear: () => set({ codes: null, next: null, userId: null }),
-  reset: () => set({ codes: null, next: null, userId: null }),
+  show: (codes, next, userId) => { markCodesOnScreen(userId); set({ codes, next, userId }) },
+  clear: () => { unmarkCodesOnScreen(); set({ codes: null, next: null, userId: null }) },
+  reset: () => { unmarkCodesOnScreen(); set({ codes: null, next: null, userId: null }) },
 }))
+
+/** Recovery codes on screen, not yet saved with "I saved them" (QA 2026-12-05): only a mark with whose they were, in
+ * this tab's session storage (never the codes: they exist only on that screen, and the server keeps only their hashes).
+ * After a reload the codes are gone; the mark lets the app say so and offer new ones (LostRecoveryCodes). */
+const SHOWN_KEY = 'mycel.recoveryCodesOnScreen'
+export function markCodesOnScreen(userId: string) {
+  try { sessionStorage.setItem(SHOWN_KEY, userId) } catch { /* private window: nothing to say after a reload */ }
+}
+export function unmarkCodesOnScreen() {
+  try { sessionStorage.removeItem(SHOWN_KEY) } catch { /* nothing kept */ }
+}
+/** whose recovery codes were on screen when this tab reloaded (they cannot be shown again), else null */
+export function codesLostOnReload(): string | null {
+  try { return sessionStorage.getItem(SHOWN_KEY) } catch { return null }
+}
 
 /** While codes not copied or downloaded are on screen, closing or reloading the tab asks first (they are not shown
  * again). */
@@ -131,10 +147,7 @@ export function RecoveryCodes({ codes, onDone, doneLabel, keep, savedCheck }: { 
         {kept === 'copied' ? t('mfa.recoveryCopied') : kept === 'downloaded' ? t('mfa.recoveryDownloaded') : ''}
       </p>
       {savedCheck && (
-        <label className="mb-3 flex items-start gap-2 text-sm text-ink" data-testid="mfa-recovery-saved">
-          <input type="checkbox" className="mt-0.5" checked={saved} onChange={(e) => setSaved(e.target.checked)} data-testid="mfa-recovery-saved-check" />
-          <span>{t('mfa.recoverySaved')}</span>
-        </label>
+        <CheckRow className="mb-3" checked={saved} onChange={setSaved} testId="mfa-recovery-saved">{t('mfa.recoverySaved')}</CheckRow>
       )}
       {!savedCheck && warned && <p role="alert" className="mb-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="mfa-recovery-unsaved">{t('mfa.recoveryUnsavedBody')}</p>}
       <Button type="button" variant="primary" className="w-full" onClick={done} disabled={savedCheck && !saved} data-testid="mfa-recovery-done">
