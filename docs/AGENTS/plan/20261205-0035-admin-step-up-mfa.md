@@ -257,8 +257,10 @@ Members see nothing new. Nobody is asked at sign-in.
 
 ## Rollback (review 9)
 
-- 0.39.0 → 0.38.x: 0.38.x asks at sign-in where its rules say (enrolled people always; the `google` level), and reads
-  `mfa_trusted_devices` as fixed 30-day rows. Devices whose sliding `expires_at` is in the future keep working there.
+- The upgrade to 0.39.0: a trusted device is now also bound to the linked Google account (its stored binding is a new
+  version), so every device trusted under 0.38.x asks for the second factor once more, then is trusted again.
+- 0.39.0 → 0.38.x: 0.38.x asks at sign-in where its rules say (enrolled people always; the `google` level). It does not
+  recognise the binding of devices trusted under 0.39.0, so those devices ask for the code at the next sign-in there.
 - 0.39.0 → 0.36.0: enrolled people are asked at every sign-in with no trusted devices; others are not asked.
   `auth.adminMfa` applies again. New tables and columns are ignored.
 - No data is lost either way, and moving forward again reads everything.
