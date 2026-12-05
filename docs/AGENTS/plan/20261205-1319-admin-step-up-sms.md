@@ -4,7 +4,7 @@
 - Branch: `plan/admin-step-up-sms` (the build goes on `feat/admin-step-up-sms`)
 - Base: `origin/fix/admin-step-up-mfa` (PR #1094, phase 1, still in the dev merge queue when this was written). Rebase
   on `dev` once #1094 is merged.
-- Status: draft
+- Status: team server side built (this branch); the hosting service side is a separate trina-cloud PR
 - Where:
   - this repo: `server/src/auth` (SMS method, codes, limits), `shared/src/api/auth.ts`, `shared/src/cloud-protocol/sms.ts`
     (MIT, new), `web/src/components/stepup`, `web/src/components/settings/TwoStepSignIn.tsx`, six languages;
@@ -451,4 +451,24 @@ version when one is added (or the Korean section of the same page if the site ad
 
 ## Result
 
-(Filled in at the end.)
+Team server side (this repo), on this branch:
+
+- `shared/src/cloud-protocol/sms.ts` (MIT) with vectors; `server/migrations/141_a_step_up_sms.sql`; `server/src/auth/sms.ts`
+  and the routes `POST /api/me/mfa/sms/enrol`, `/enrol/confirm`, `/send`, `DELETE /api/me/mfa/sms`, `verifyMfa` with
+  `method: 'sms'`; `methodsOf` / `hasStepUpMethod` / `deviceBound` / `resetMfa` / demotion / account cleanup / rekey /
+  sweeper; Settings › Two-step verification row, enrol dialog with the consent line, step-up view, "Didn't get it?",
+  paused state, the setup's third choice; six languages; tests (unit, security, web unit, e2e with a mocked server).
+- Differences from the text above, all small:
+  - `mfa_sms` has its own `id` primary key with two partial unique indexes (one confirmed and one being confirmed per
+    person), so changing the number keeps the old one in force until the new one is confirmed; it also has
+    `key_version` (the vault's, like `user_mfa`). `mfa_sms_codes` has `sms_id` (an enrol code confirms only the number
+    it went to). Still additive.
+  - The binding of trusted devices gains the method id only while a **confirmed** number exists (a number being
+    confirmed changes nothing), so starting an enrolment never ends a device.
+  - `verifyMfa` takes `method: 'sms'` for a text-message code (6 digits are otherwise an authenticator code), so one
+    guess is never tried against two secrets.
+  - "Emails the person and the owners": the team server has no mail sender of its own. Add, change and remove tell
+    the person and the owners with an Activity notice (`signin_sms_added | changed | removed`), as the other
+    two-step changes do. A real e-mail would need a mail path through the hosting service: not built here.
+  - The privacy link on the consent line points at the hosting service console's `/legal/privacy`
+    (`APP_PRIVACY_PATH`), which carries the SMS section once trina-ax-website publishes it.

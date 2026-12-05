@@ -9,6 +9,7 @@ import { canonicalJson, keyRotationString, reattachSigningString, registerSignin
 import { opsAuthorizationHeader, opsSigningString } from './relay-ops.ts'
 import { tenantCommandArgv } from './tenant-commands.ts'
 import { driveBrokerAuthorization } from './drive-broker.ts'
+import { SMS_PATHS, smsSigningString, smsText, type SmsPath } from './sms.ts'
 import { appCallbackUrl, appConnectUrl, OWNER_CLAIM_CONFIRM_PATH, OWNER_CLAIM_RESERVE_PATH, ownerClaimSetupUrl, ownerClaimSigningString, suggestTeamSlug, type OwnerClaimPath } from './owner-claim.ts'
 
 /** a fixed test seed: RFC 8032 section 7.1 test 1 (public, never a real key) */
@@ -196,6 +197,7 @@ export function buildVectors() {
       notices: NOTICES,
     },
     ownerClaim: ownerClaimVectors(k),
+    sms: smsVectors(k),
   }
 }
 
@@ -269,5 +271,39 @@ function ownerClaimVectors(k: ReturnType<typeof seedKey>) {
     slugs: [
       ['Acme', 'acme'], ['Café Olé Studio', 'cafe-ole-studio'], ['  ACME — Seoul  ', 'acme-seoul'], ['東京チーム', 'team-x7k2'], ['ab', 'team-x7k2'],
     ].map(([name, slug]) => ({ name, suffix: 'x7k2', slug, out: suggestTeamSlug(name!, 'x7k2') })),
+  }
+}
+
+/** sms.ts: the signed send and available calls (the path is in the signed string), the parsers' cases and the texts */
+function smsVectors(k: ReturnType<typeof seedKey>) {
+  const nonce = 'bm9uY2Utb2YtYS10ZXN0LXZlY3Rvcg'
+  const id = '0f6c2b1e-6a4c-4e0e-9a51-2d1f6f3b7c10'
+  const send = { v: 1, id, to: '+821012345678', code: '042917', locale: 'ko', purpose: 'step_up' }
+  const signed = (path: SmsPath, body: string) => {
+    const bodySha = sha256Hex(body)
+    const string = smsSigningString(path, T, nonce, bodySha)
+    const sig = k.sign(string)
+    return { path, ts: T, nonce, body, bodySha256: bodySha, string, sig, authorization: driveBrokerAuthorization(k.publicKey, T, nonce, sig) }
+  }
+  return {
+    signedSend: signed(SMS_PATHS.send, JSON.stringify(send)),
+    signedAvailable: signed(SMS_PATHS.available, JSON.stringify({ v: 1 })),
+    request: {
+      valid: [send, { ...send, locale: 'en', purpose: 'enrol' }, { ...send, to: '+14155550100' }],
+      invalid: [
+        { raw: { ...send, code: '42917' }, why: 'code is 6 digits' },
+        { raw: { ...send, code: '04291a' }, why: 'code is digits' },
+        { raw: { ...send, to: '01012345678' }, why: 'to is E.164' },
+        { raw: { ...send, to: '+0101234567' }, why: 'E.164 starts 1-9' },
+        { raw: { ...send, id: 'not-a-uuid' }, why: 'id is a UUID' },
+        { raw: { ...send, locale: 'fr' }, why: 'locale' },
+        { raw: { ...send, purpose: 'sign_in' }, why: 'purpose' },
+        { raw: { ...send, v: 2 }, why: 'version' },
+        { raw: { ...send, text: 'hello' }, why: 'unknown key: no other text' },
+        { raw: { v: 1, id, to: send.to, code: send.code, locale: 'ko' }, why: 'every key present' },
+      ],
+    },
+    availableRequest: { valid: [{ v: 1 }], invalid: [{ raw: {}, why: 'v' }, { raw: { v: 1, team: 'acme' }, why: 'unknown key' }] },
+    texts: { en: smsText('en', '042917'), ko: smsText('ko', '042917'), ja: smsText('ja', '042917') },
   }
 }

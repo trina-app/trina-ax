@@ -6,8 +6,9 @@ import type { Me } from '@mycel/shared/api'
 
 export type StepUpState = NonNullable<Me['session']['stepUp']>
 
-/** The ways to confirm: Google's own 2-Step Verification, a code from the authenticator app, one recovery code. */
-export type StepUpMethod = 'google' | 'totp' | 'recovery'
+/** The ways to confirm: Google's own 2-Step Verification, a code from the authenticator app, a code texted to the
+ * person's phone (hosted servers), one recovery code. */
+export type StepUpMethod = 'google' | 'totp' | 'sms' | 'recovery'
 
 const managerRole = (me: Me | null | undefined): boolean => me?.user.role === 'owner' || me?.user.role === 'admin'
 
@@ -23,16 +24,22 @@ export function stepUpPending(me: Me | null | undefined): boolean {
   return managerRole(me) && !!me?.session.stepUp && !me.session.stepUp.verified
 }
 
-/** The person has a method already (an authenticator app, or Google's 2-Step Verification that Google vouched for). */
-export const hasStepUpMethod = (s: StepUpState): boolean => s.methods.totp || s.methods.google
+/** The person has a method already (an authenticator app, Google's 2-Step Verification that Google vouched for, or a
+ * text-message number, paused or not). */
+export const hasStepUpMethod = (s: StepUpState): boolean => s.methods.totp || s.methods.google || !!s.sms
 
-/** The methods this person can confirm with now, in the order they are offered. Google needs a linked Google login;
- * the authenticator and its recovery codes need the app set up. */
+/** The person's text-message number can be texted now (not paused). */
+export const smsUsable = (s: StepUpState): boolean => !!s.sms && !s.sms.paused
+
+/** The methods this person can confirm with now, in the order they are offered: the stronger ones first (NIST: text
+ * messages are a restricted authenticator). Google needs a linked Google login; the authenticator the app set up; text
+ * messages a number (shown paused when texts are paused); recovery codes a method or codes left. */
 export function stepUpMethods(s: StepUpState): StepUpMethod[] {
   const out: StepUpMethod[] = []
   if (s.googleLinked) out.push('google')
   if (s.methods.totp) out.push('totp')
-  if (s.methods.totp || s.recoveryLeft > 0) out.push('recovery')
+  if (s.sms) out.push('sms')
+  if (s.methods.totp || s.sms || s.recoveryLeft > 0) out.push('recovery')
   return out
 }
 
@@ -42,8 +49,10 @@ export function firstStepUpView(s: StepUpState, last: string | null): StepUpMeth
   const methods = stepUpMethods(s)
   // none, or none usable here (Google vouched once but is no longer linked, no app, no codes): the setup
   if (!hasStepUpMethod(s) || !methods.length) return 'setup'
-  if (last && last !== 'recovery' && methods.includes(last as StepUpMethod)) return last as StepUpMethod
-  return methods.find((m) => m !== 'recovery') ?? 'recovery'
+  // a paused text message is never where the screen opens (it would only say "paused")
+  const usable = (m: StepUpMethod) => m !== 'recovery' && (m !== 'sms' || smsUsable(s))
+  if (last && methods.includes(last as StepUpMethod) && usable(last as StepUpMethod)) return last as StepUpMethod
+  return methods.find(usable) ?? 'recovery'
 }
 
 /** After a step-up that left no recovery codes (the first one through Google, say): the person makes them now. */

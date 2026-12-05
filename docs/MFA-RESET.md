@@ -1,13 +1,14 @@
 # Resetting an owner's or admin's two-step verification on a hosted team
 
 When an owner or admin has lost every two-step verification method (their phone with the authenticator app, their
-recovery codes, and Google's 2-Step Verification), they can still sign in and use the app as a member does: only the
+recovery codes, the phone number for text-message codes on a hosted team, and Google's 2-Step Verification), they can still sign in and use the app as a member does: only the
 admin pages are closed to them (docs/decisions/20261205-admin-step-up-mfa.md). Someone has to remove their methods so
 they can set up new ones. In order:
 
 1. **The team's owner**, for an admin (not for the owner's own account; an admin cannot reset anyone): Admin › Members ›
-   the person › "Reset two-step verification", with the owner's password again. The admin's methods, trusted devices
-   and sign-ins end; the owners are told.
+   the person › "Reset two-step verification", with the owner's password again. The admin's methods (the text-message
+   number too: a reset after a SIM swap removes the attacker's number), trusted devices and sign-ins end; the owners
+   are told.
 2. **A self-hosted server:** whoever runs it, on the server: `sudo mycel-ctl mfa-reset --username <name>` on a Linux
    install, or the server's `admin.js mfa-reset --username <name>` elsewhere.
 3. **A hosted team** (the owner is locked out, or an admin the owner cannot reset): the hosting service's tenant command
