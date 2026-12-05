@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 16:28
 - Branch: `fix/admin-step-up-qa`
-- Status: in progress
+- Status: done
 - Where: server/src/auth, server/src/routes/auth.ts, server/src/http/route.ts, server/src/onboarding, the AI tool layer
   (server/src/chat), shared/src/api, web (step-up screen, Welcome, Settings › Security, i18n). Why: the step-up, its
   gate and its screens live there (see docs/REPOSITORY-RULES.md).
@@ -37,8 +37,9 @@ In:
    - docs/CASA-ADMIN-MFA.md step 5 says what really happens (PR #1106 edits the same file: whichever merges second
      adjusts).
 2. **The Welcome hit step-up 403s.** Fixed as a class:
-   - The owner's own Welcome state is never gated: `getWelcome` and a new `markWelcomeDoneShown`
-     (`POST /api/onboarding/welcome/done-shown`, the "준비 끝났어요" screen seen once) carry `stepUp: 'own'`.
+   - The owner's own Welcome state is never gated: `getWelcome` and `updateWelcome` (the steps' progress, the end
+     screen seen, the ✕) carry `stepUp: 'own'`; only `landing` (the skill the team link opens for people who join)
+     still needs a step-up outside the setup window.
    - Every **read** the Welcome and its end screen make (contract `stepUp: 'setup'`, method GET) also answers in the
      **done window**: the owner's Welcome finished less than 1 hour ago and its end screen not yet marked seen
      (`welcomeDoneWindowOpen`). Read-only status: no write is allowed in the done window.
@@ -113,4 +114,15 @@ asks", "a wrong code never ends a sign-in", "recovery codes and Confirm with Goo
 
 ## Result
 
-Filled in at the end.
+Built as planned on `fix/admin-step-up-qa`, with one change: no new endpoint for the end screen's mark; `updateWelcome`
+became `own` instead (a separate endpoint would have left the ✕ and the progress writes behind the step-up).
+
+- Server: `mfa-recovery` per-sign-in limit; 429 `step_up_wait` / `step_up_locked` with `minutes`; `stepUp: 'own'`;
+  the done window (`welcomeDoneWindowOpen`, reads only, 1 hour, until `doneShownAt`); 11 endpoints added to the setup
+  list; `chat/step-up.ts` and the management-gated tools (change_project_members, change_folder_access, move_files,
+  move_skill, skill_files, AI skill edits, team connect_service).
+- Web: the lock with the other ways; the wait in minutes; `StepUpDialogHost` (refused writes the person asked for,
+  the password form, the Welcome's "Do it now"); the end screen marks itself seen after its reads; Settings rows,
+  device names, setup key blocks, `CheckRow`, the reload notice; six languages.
+- Docs: docs/CASA-ADMIN-MFA.md step 5 (PR #1106 edits the same file), `changes/admin-step-up-qa.md`.
+- Local QA on a hosted dev server (390/1440, light/dark, en/ko): every finding above checked again.
