@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { cloneLine, commitOnly, movesCode, pullsThenRuns } from '../../desktop/src/common/github-mode'
 import { folderEmpty, GitHubFolders, lastHeadLog, looseCommitParents, readGitHead, readModuleHeads } from '../../desktop/src/main/sync/github'
+import { FlagStore } from '../../desktop/src/main/sync/flags'
 import { STRINGS } from '../../desktop/src/common/i18n'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-mode-'))
@@ -155,7 +156,7 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(true)
     // still set after a restart (on disk)
     expect(new GitHubFolders(s.dir).read(KEY, d)?.flag).toBe(true)
-    s.answered(KEY, d)
+    s.flags.clear(d)
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(false)
   })
 
@@ -165,12 +166,12 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     git(d, 'init', '-q')
     const c1 = commit(d, 'a.js', '1')
     expect(s.observe(KEY, d, info('acme/web', false)).flag).toBe(true)
-    s.answered(KEY, d)
+    s.flags.clear(d)
     expect(s.observe(KEY, d, info('acme/web', false)).flag).toBe(false)
     // a teammate's commit arrives (here: made, as a pull would leave it); the author is never trusted
     commit(d, 'a.js', '2')
     expect(s.observe(KEY, d, info('acme/web', false)).flag).toBe(true)
-    s.answered(KEY, d)
+    s.flags.clear(d)
     git(d, 'checkout', '-q', '--detach', c1)
     expect(s.observe(KEY, d, info('acme/web', false)).flag).toBe(true)
   })
@@ -181,7 +182,7 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     git(d, 'init', '-q')
     const c1 = commit(d, 'a.js', '1')
     s.observe(KEY, d, info('acme/web', true))
-    s.answered(KEY, d)
+    s.flags.clear(d)
     s.ownRunStart(KEY, d)
     commit(d, 'a.js', 'mine')
     s.ownRunDone(KEY, d)
@@ -192,7 +193,7 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     commit(d, 'a.js', 'y')
     s.ownRunDone(KEY, d)
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(true)
-    s.answered(KEY, d)
+    s.flags.clear(d)
     // a commit that is not on top of the commit before the run (a reset, then a commit)
     s.ownRunStart(KEY, d)
     git(d, 'reset', '-q', '--hard', c1)
@@ -207,7 +208,7 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     git(d, 'init', '-q')
     commit(d, 'a.js', '1')
     s.observe(KEY, d, info('acme/web', true))
-    s.answered(KEY, d)
+    s.flags.clear(d)
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(false)
     expect(s.observe(KEY, d, info('acme/other', true))).toMatchObject({ flag: true, repo: 'acme/other' })
   })
@@ -219,7 +220,7 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     const c1 = commit(d, 'a.js', '1')
     commit(d, 'a.js', '2')
     s.observe(KEY, d, info('acme/web', true))
-    s.answered(KEY, d)
+    s.flags.clear(d)
     // `git checkout <old> -- a.js` writes old code and leaves HEAD where it was
     git(d, 'checkout', c1, '--', 'a.js')
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(false)
@@ -240,7 +241,7 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     git(d, 'commit', '-q', '-m', 'lib')
     expect(readModuleHeads(d)).toBe(`lib=${l2}`)
     s.observe(KEY, d, info('acme/web', true))
-    s.answered(KEY, d)
+    s.flags.clear(d)
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(false)
     git(path.join(d, 'lib'), 'checkout', '-q', l1)
     expect(readModuleHeads(d)).toBe(`lib=${l1}`)
@@ -254,10 +255,10 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     commit(d, 'a.js', '1')
     expect(readGitHead(d)).toBe('unknown')
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(true)
-    s.answered(KEY, d)
+    s.flags.clear(d)
     // never compared with the last look: unknown again is received code again
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(true)
-    s.answered(KEY, d)
+    s.flags.clear(d)
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(true)
     // the same, written by hand: the config line alone, or the placeholder HEAD alone
     const e = dir()
@@ -278,7 +279,7 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     git(d, 'init', '-q')
     const c1 = commit(d, 'a.js', '1')
     s.observe(KEY, d, info('acme/web', true))
-    s.answered(KEY, d)
+    s.flags.clear(d)
     // a commit made before the run started (its reflog time is outside the run): not the run's own
     const early = commit(d, 'a.js', 'early')
     git(d, 'reset', '-q', '--soft', c1)
@@ -297,7 +298,7 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     expect(looseCommitParents(d, forged)).toEqual([top])
     s.ownRunDone(KEY, d)
     expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(true)
-    s.answered(KEY, d)
+    s.flags.clear(d)
     // the run window: a commit whose reflog time is far after the run's end is not taken
     s.ownRunStart(KEY, d)
     commit(d, 'a.js', 'late')
@@ -318,13 +319,32 @@ describe('received code in a GitHub-mode folder (decision 12)', () => {
     expect(s.read(KEY, link)).toBeNull()
   })
 
+  test('the flag is the folder sync\'s own (flags.ts, by real path): a store shared with the sync sees it, and it never clears while the sync holds files', () => {
+    const flags = new FlagStore(path.join(tmp, `flags${++n}.json`))
+    const s = new GitHubFolders(path.join(tmp, `store${++n}`), flags)
+    const d = dir()
+    git(d, 'init', '-q')
+    commit(d, 'a.js', '1')
+    expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(true)
+    expect(flags.get(d)?.files).toEqual(['*'])
+    // the state file keeps no flag of its own
+    expect(fs.readdirSync(s.dir).map((f) => fs.readFileSync(path.join(s.dir, f), 'utf8')).some((t) => t.includes('"flag"'))).toBe(false)
+    flags.setHeld(d, 'team/alice/other', true)
+    expect(flags.clear(d)).toBe(false)
+    expect(s.read(KEY, d)?.flag).toBe(true)
+    flags.setHeld(d, 'team/alice/other', false)
+    expect(flags.clear(d)).toBe(true)
+    expect(s.read(KEY, d)?.flag).toBe(false)
+    expect(s.observe(KEY, d, info('acme/web', true)).flag).toBe(false)
+  })
+
   test('L12: someone who did not set it keeps no name; another setting (setAt) starts again', () => {
     const s = store()
     const d = dir()
     git(d, 'init', '-q')
     commit(d, 'a.js', '1')
     expect(s.observe(KEY, d, { id: '2026-12-05T00:00:00.000Z', repo: null, mine: false, linker: 'Alice' })).toMatchObject({ repo: null, linker: 'Alice', flag: true })
-    s.answered(KEY, d)
+    s.flags.clear(d)
     expect(s.observe(KEY, d, { id: '2026-12-05T00:00:00.000Z', repo: null, mine: false, linker: 'Alice' }).flag).toBe(false)
     expect(s.observe(KEY, d, { id: '2026-12-06T00:00:00.000Z', repo: null, mine: false, linker: 'Dave' }).flag).toBe(true)
   })

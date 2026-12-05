@@ -7,18 +7,20 @@
 // the loose ref, packed-refs). No git program runs for it: git reads the repository's config, which may name programs.
 // Reading HEAD alone cannot see a pull (it stays `ref: refs/heads/main`), so the id it points at is what is compared.
 // Any change of that id since the app last saw it (or of a submodule's, under .git/modules), and the first sight of a
-// clone, set the folder's flag (kept on disk). So does every AI run whose line brings commits or their files in
+// clone, set the folder's flag: the same received-code flag as the folder sync's, one per folder by its real path in
+// main/sync/flags.ts (kept on disk), so a run from any chat that reaches the folder is asked and the one clear rule holds. So does every AI run whose line brings commits or their files in
 // (common/github-mode.ts movesCode), even when the commit does not move (`checkout x -- path`, `stash pop`, `apply`);
 // main/terminal.ts calls flagNow. A repository this cannot read ('unknown': reftable, an odd layout) is flagged at every
 // look. The one exception is a commit made by an app run whose line only adds and commits (commitOnly): when that run's
 // tab is back at its prompt, a new loose commit whose one parent is the id before the run, and that HEAD's reflog
 // records as a `commit` made during the run, is the folder's own. While the flag is set the next run a rule would allow
 // is asked, with no Always on any question; the flag clears only when the person clicks Run on such a run in the
-// folder (main/terminal.ts).
+// folder (main/terminal.ts, FlagStore.clear: never while the folder sync holds files for it).
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { FlagStore } from './flags'
 
 /** The folder's commit as read from its files: a commit id; 'unborn' (a repository with no commit yet); 'none' (no
  * repository); 'unknown' (a repository this cannot read: a link on the way, an odd layout, reftable refs, a file too
@@ -198,7 +200,7 @@ export interface GitHubFolderState extends GitHubInfo {
   head?: GitHead
   /** its submodules' commits then (readModuleHeads) */
   mods?: string
-  /** received code: new commits arrived since the person's last answered run */
+  /** received code: the folder's flag is set (FlagStore, by real path); read from the flag store, never kept here */
   flag: boolean
   /** an app run whose line only adds and commits: the commit before it and when it started (ownRunDone) */
   own?: GitHead
@@ -206,9 +208,13 @@ export interface GitHubFolderState extends GitHubInfo {
 }
 
 /** One person's GitHub-mode folders on this computer (`dir`: <user data>/folder-sync/github), one file each, written
- * whole (temp file, rename, mode 0600). Never in the folder. */
+ * whole (temp file, rename, mode 0600). Never in the folder. The received-code flag is the folder sync's (`flags`, by
+ * real path; the app passes SyncStore.flags): set here, cleared only by main/terminal.ts's clear rule. */
 export class GitHubFolders {
-  constructor(readonly dir: string) {}
+  readonly flags: FlagStore
+  constructor(readonly dir: string, flags?: FlagStore) {
+    this.flags = flags ?? new FlagStore(path.join(dir, 'flags.json'))
+  }
 
   /** keyed by the folder's real path (a link to the folder is the same folder, as the folder sync keys it) */
   private real(root: string) {
@@ -222,7 +228,7 @@ export class GitHubFolders {
   read(key: string, root: string): GitHubFolderState | null {
     try {
       const v = JSON.parse(fs.readFileSync(this.file(key, root), 'utf8')) as GitHubFolderState
-      return v && v.v === 1 && v.root === this.real(root) && typeof v.id === 'string' ? v : null
+      return v && v.v === 1 && v.root === this.real(root) && typeof v.id === 'string' ? { ...v, flag: this.flags.get(v.root) !== null } : null
     } catch { return null }
   }
 
@@ -234,16 +240,17 @@ export class GitHubFolders {
   /** A run that brings commits or their files in (common/github-mode.ts movesCode): received code, whatever HEAD says. */
   flagNow(key: string, root: string) {
     const s = this.read(key, root)
-    if (!s || s.flag) return
-    s.flag = true
-    this.write(key, s)
+    if (s) this.flags.set(s.root, ['*'])
   }
 
   write(key: string, s: GitHubFolderState) {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     const f = this.file(key, s.root)
     const tmp = `${f}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 })
+    // the flag lives in the flag store (set there first, so it is on disk before anything else)
+    if (s.flag && !this.flags.get(s.root)) this.flags.set(s.root, ['*'])
+    const { flag: _flag, ...kept } = s
+    fs.writeFileSync(tmp, JSON.stringify(kept), { mode: 0o600 })
     fs.renameSync(tmp, f)
   }
 
@@ -256,7 +263,8 @@ export class GitHubFolders {
     const had = this.read(key, root)
     const now = readGitHead(root)
     const mods = readModuleHeads(root)
-    const s: GitHubFolderState = had && had.id === info.id ? { ...had, ...info } : { v: 1, root, ...info, flag: false }
+    // (another setting starts again, but a flag already set stays: only the person's click clears it)
+    const s: GitHubFolderState = had && had.id === info.id ? { ...had, ...info } : { v: 1, root, ...info, flag: had?.flag ?? this.flags.get(root) !== null }
     if (now === 'unknown' || mods === 'unknown') {
       // a repository this cannot read is received code at every look (never compared with the last one)
       s.flag = true
@@ -270,7 +278,7 @@ export class GitHubFolders {
     s.mods = mods
     delete s.own
     this.write(key, s)
-    return s
+    return { ...s, flag: this.flags.get(root) !== null }
   }
 
   /** An app run whose line only adds and commits starts: remember the commit before it. */
@@ -301,14 +309,6 @@ export class GitHubFolders {
         /^commit( \(initial\))?: /.test(log.message) && log.at >= start - 2000 && log.at <= at + 2000
       if (ok) s.head = now
     }
-    this.write(key, s)
-  }
-
-  /** The person answered a run by a click: the flag clears. */
-  answered(key: string, root: string) {
-    const s = this.read(key, root)
-    if (!s || !s.flag) return
-    s.flag = false
     this.write(key, s)
   }
 }

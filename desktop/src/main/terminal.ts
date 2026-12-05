@@ -176,7 +176,7 @@ export class TerminalHost {
   constructor(private o: TerminalHostOptions) {
     this.file = join(o.userData, 'terminal.json')
     this.syncStore = new SyncStore(join(o.userData, 'folder-sync'))
-    this.github = new GitHubFolders(join(o.userData, 'folder-sync', 'github'))
+    this.github = new GitHubFolders(join(o.userData, 'folder-sync', 'github'), this.syncStore.flags)
     try { dropOldFallback(this.syncStore.fallbackTrash) } catch {}
     this.saved = this.read()
     this.place = asTermPlace(this.saved.place) ?? 'bottom'

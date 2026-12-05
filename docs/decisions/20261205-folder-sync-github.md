@@ -46,7 +46,8 @@
     one word in bash, zsh, fish and PowerShell alike. An AI run in the empty folder is not typed.
   - **Received code (decision 12) in GitHub mode:** the app reads the folder's resolved commit id from `.git` files
     (HEAD, the loose ref, packed-refs, a worktree's gitdir) and its submodules' (`.git/modules/*/HEAD`, nested); no git
-    program runs for it. The flag (on disk, keyed by the folder's real path) is set by:
+    program runs for it. The flag is the folder sync's own received-code flag (`desktop/src/main/sync/flags.ts`: one
+    file on disk, keyed by the folder's real path, so a run from any chat that reaches the folder is asked) and is set by:
     - any change of either since the app last looked, and the first look at a folder that holds commits;
     - every AI run whose line has a part that brings commits or their files in, anywhere in the line, even when HEAD
       stays: `checkout`/`restore` (with paths or `--source` too), `switch`, `merge` (also `--squash`, `--no-commit`),
@@ -65,7 +66,7 @@
     `commit:` from that commit to it, timed within the run, and no submodule moved, is taken as seen. While the flag is
     set the next run a rule would allow is asked, no Always on any question, and the line names git hooks. It clears
     only when the person clicks Run on a run a rule would allow (`decision.kind === 'allow'`), in the flagged folder:
-    the same rule as the folder sync's flag.
+    the same rule and the same code as the folder sync's flag (never while the folder sync holds files for that folder).
   - **A line that brings in commits and then runs something** (`git pull && npm run build`, a checkout, merge, reset,
     stash pop, `gh pr checkout`, ... followed by any part that is not a git read) never runs on a rule in a GitHub-mode
     folder and gets no Always, even when exact rules cover each part.
