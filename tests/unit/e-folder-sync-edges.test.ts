@@ -177,6 +177,9 @@ describe('what can be linked', () => {
     expect(t.setProjectFolder(site)).toBeNull()
     t.setContext('team', 'c2', { id: 'p2', name: 'Two' })
     expect(t.setProjectFolder(site)).toEqual({ overlap: site })
+    // nothing linked; the pane's sync line says why (with Choose folder)
+    expect(t.folder().chosen).toBe(false)
+    expect(t.state().sync).toMatchObject({ state: 'off', off: 'overlap' })
     fs.mkdirSync(path.join(site, 'sub'))
     expect(t.setProjectFolder(path.join(site, 'sub'))).toEqual({ overlap: site })
     expect(t.setProjectFolder(path.dirname(site))).toEqual({ overlap: site })
@@ -186,6 +189,7 @@ describe('what can be linked', () => {
     t.setContext('team', 'c2', { id: 'p2', name: 'Two' })
     expect(t.setProjectFolder(other)).toBeNull()
     expect(t.folder().path).toBe(other)
+    expect(t.state().sync?.off).not.toBe('overlap')
     // linked before this check (an older app): never synced, said on the pane with Choose folder
     const saved = (t as unknown as { saved: { projects: Record<string, string> } }).saved
     saved.projects['team/p2'] = path.join(site, 'sub')
