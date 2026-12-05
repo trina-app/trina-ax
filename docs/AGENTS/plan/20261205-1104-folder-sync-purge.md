@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 11:04
 - Branch: `feat/folder-sync-purge`
-- Status: in progress
+- Status: done
 - Where: server/src/sync/, server/src/system/backup.ts, small hooks in team-files, admin/folders, admin/users; the
   Version history dialog. Why: a conformance review of PR 1a/1b/3 found that a file deleted for good stays restorable
   through "Restore the folder to this point" (see docs/REPOSITORY-RULES.md).
@@ -75,4 +75,10 @@ recovery at each point; account deletion; limited subfolder; bundle backup round
 
 ## Result
 
-(filled in at the end)
+Built as planned: `server/src/sync/purge-due.ts` (triggers and readers), `rewrite.ts` (rewrite by `ls-tree` →
+`buildTree` → `commit-tree`, pack into `<id>.git.new`, marker, swap, start-up recovery, start again, nightly upkeep,
+locked bundles), `bundle.ts` (bundle and unbundle), migration 707, the hooks, `SyncHistory.removedAt` and the kind
+`removed` with one line in the Version history dialog (six languages). Differences: a purge item is a folder-relative
+path with a reason, and the `(path, blob)` decision is made at night from main (a file made again at the path, or
+another path with the same bytes, stays), so a trigger never runs git. No prune step is needed after a rewrite: the new
+repo holds only what its refs reach. Decision: `docs/decisions/20261205-folder-sync-purge.md`.
