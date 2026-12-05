@@ -8,12 +8,12 @@ const none = new Set<string>()
 
 describe('search term with one-letter classes (QA TC-9641)', () => {
   test('glob: the reported step reads the word', () => {
-    expect(stepLabel('glob', { pattern: '**/*[Bb]ooth*' }, 'en', none)).toBe('Find files "Booth"')
-    expect(globLabel('Find files', '*[Bb][Oo][Oo][Tt][Hh]*', undefined)).toBe('Find files "Booth"')
+    expect(stepLabel('glob', { pattern: '**/*[Bb]ooth*' }, 'en', none)).toBe('Find files "…Booth…"')
+    expect(globLabel('Find files', '*[Bb][Oo][Oo][Tt][Hh]*', undefined)).toBe('Find files "…Booth…"')
     expect(globLabel('Find files', '[bB]ooth.pdf', 'shared')).toBe('Find files "booth.pdf" · shared')
-    expect(globLabel('Find files', '*[Ää]rger*', undefined)).toBe('Find files "Ärger"')
-    expect(globLabel('Find files', '*PD[Ff]*', undefined)).toBe('Find files "PDF"')
-    expect(globLabel('Find files', '*[부][스]*', undefined)).toBe('Find files "부스"')
+    expect(globLabel('Find files', '*[Ää]rger*', undefined)).toBe('Find files "…Ärger…"')
+    expect(globLabel('Find files', '*PD[Ff]*', undefined)).toBe('Find files "…PDF…"')
+    expect(globLabel('Find files', '*[부][스]*', undefined)).toBe('Find files "…부스…"')
     // a list of names is the AI's keyword list: the verb and the place only (re-QA 12-03 #24)
     expect(globLabel('Find files', '*{[Bb]ooth,[Ss]tand}*', undefined)).toBe('Find files')
   })
@@ -26,13 +26,13 @@ describe('search term with one-letter classes (QA TC-9641)', () => {
   })
 
   test('any other class is still a wildcard', () => {
-    expect(globLabel('Find files', '*report[0-9]*', undefined)).toBe('Find files "report"')
-    expect(globLabel('Find files', '*[abc]ooth*', undefined)).toBe('Find files "ooth"')
-    expect(globLabel('Find files', '*[!B]ooth*', undefined)).toBe('Find files "ooth"')
-    expect(searchPatternWords('[^B]ooth')).toBe('ooth')
+    expect(globLabel('Find files', '*report[0-9]*', undefined)).toBe('Find files "…report…"')
+    expect(globLabel('Find files', '*[abc]ooth*', undefined)).toBe('Find files "…ooth…"')
+    expect(globLabel('Find files', '*[!B]ooth*', undefined)).toBe('Find files "…ooth…"')
+    expect(searchPatternWords('[^B]ooth')).toBe('…ooth')
     expect(searchPatternWords('A[0-9]+ 단가')).toBe('A 단가')
     // (a repeated class is no single letter)
-    expect(searchPatternWords('[Bb]+ooth')).toBe('ooth')
+    expect(searchPatternWords('[Bb]+ooth')).toBe('…ooth')
     // (a pattern with no class reads as before)
     expect(searchPatternWords('A형.{0,40}(원|단가|가격)')).toBe('A형 (원, 단가, 가격)')
   })
@@ -57,6 +57,56 @@ describe('a search of several alternatives shows no keyword list', () => {
   test('glob: a list of names is the verb and the place; kinds of file still show', () => {
     expect(globLabel('Find files', '**/*{견적,단가}*', 'shared')).toBe('Find files · shared')
     expect(globLabel('Find files', '*.{png,jpg}', 'shared')).toBe('Find files .png, .jpg · shared')
-    expect(globLabel('Find files', '*배너*', undefined)).toBe('Find files "배너"')
+    expect(globLabel('Find files', '*배너*', undefined)).toBe('Find files "…배너…"')
+  })
+})
+
+// demo.trina.app 12-06: the AI looked for the salary file with "**/*alary*" (no first letter, so "Salary" and "salary"
+// both match) and the step read 'Find files "alary"', a typo to anyone who opened the steps. A wildcard that is part of
+// a name now shows as "…"; one between a name and a kind of file or a separator is still a space.
+// docs/AGENTS/plan/20261205-2115-find-files-step-pattern.md
+describe('a wildcard inside a name shows as "…"', () => {
+  const g = (p: string, folder?: string) => globLabel('Find files', p, folder)
+  test('glob: the demo step and other wildcard shapes', () => {
+    expect(stepLabel('glob', { pattern: '**/*alary*' }, 'en', none)).toBe('Find files "…alary…"')
+    expect(stepLabel('glob', { pattern: '**/*alary*', path: 'shared/Leadership' }, 'en', none)).toBe('Find files "…alary…" · shared/Leadership')
+    expect(stepLabel('glob', { pattern: '**/*연봉*' }, 'ko', none)).toBe('파일 찾기 "…연봉…"')
+    expect(g('*salary*')).toBe('Find files "…salary…"')
+    expect(g('Salary*')).toBe('Find files "Salary…"')
+    expect(g('*bands')).toBe('Find files "…bands"')
+    expect(g('Sal*ry')).toBe('Find files "Sal…ry"')
+    expect(g('**/*?alary*')).toBe('Find files "…alary…"')
+    expect(g('**/*[Ss]alary*')).toBe('Find files "…Salary…"')
+    expect(g('**/*[!x]alary*')).toBe('Find files "…alary…"')
+    expect(g('**/*[a-z]alary*')).toBe('Find files "…alary…"')
+    // a folder named so: the name is the last segment with letters
+    expect(g('**/*[Ss]alary*/**')).toBe('Find files "…Salary…"')
+  })
+
+  test('glob: kinds of file, lists and separators read as before', () => {
+    expect(g('*[Ss]alary*.xlsx')).toBe('Find files "…Salary .xlsx"')
+    expect(g('**/*.xlsx', 'shared')).toBe('Find files .xlsx · shared')
+    expect(g('report-*.pdf')).toBe('Find files "report- .pdf"')
+    expect(g('**/*{salary,Salary}*')).toBe('Find files')
+    expect(g('**/*', 'shared')).toBe('Find files · shared')
+    expect(g('Salary bands.xlsx')).toBe('Find files "Salary bands.xlsx"')
+  })
+
+  test('glob: a regular expression flag is no part of the name', () => {
+    expect(g('(?i)salary')).toBe('Find files "salary"')
+    expect(g('(?i)*salary*')).toBe('Find files "…salary…"')
+  })
+
+  test('grep: a wildcard against a name is "…", flags and anchors are left out', () => {
+    expect(searchPatternWords('.*alary')).toBe('…alary')
+    expect(searchPatternWords('[^x]alary')).toBe('…alary')
+    expect(searchPatternWords('\\walary')).toBe('…alary')
+    expect(searchPatternWords('salary\\d+')).toBe('salary…')
+    expect(searchPatternWords('(?i)salary')).toBe('salary')
+    expect(searchPatternWords('\\bsalary\\b')).toBe('salary')
+    expect(searchPatternWords('[sS]alary.*\\.xlsx')).toBe('salary .xlsx')
+    expect(stepLabel('grep', { pattern: '(?i)[Ss]alary' }, 'en', none)).toBe('Search "Salary"')
+    // a plain word is shown as the AI wrote it
+    expect(searchPatternWords('alary')).toBe('alary')
   })
 })
