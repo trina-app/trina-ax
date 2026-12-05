@@ -772,7 +772,7 @@ export const ADMIN = {
 
   listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', stepUp: 'member-view', response: z.object({ items: z.array(AdminGroup), /** an owner's or admin's sign-in without its step-up (server/src/auth/mfa.ts): only their own groups, no folders; admin screens open the step-up instead of using it */ limited: z.literal(true).optional() }), summary: 'Groups with members and their folders.' }),
   createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: AdminGroup, summary: 'New group.' }),
-  updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: AdminGroup, summary: 'Rename / change members.' }),
+  updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', stepUp: 'setup', body: UpdateGroupBody, response: AdminGroup, summary: 'Rename / change members.' }),
   deleteGroup: endpoint({ method: 'DELETE', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Delete a group (its folder rules go too).' }),
   folderAccessNotice: endpoint({ method: 'GET', path: '/api/admin/folder-access/notice', auth: 'admin', owner: 'A', response: FolderAccessNotice, summary: 'The one-time notice after the folder access conversion: folders that now list their people by name.' }),
   dismissFolderAccessNotice: endpoint({ method: 'POST', path: '/api/admin/folder-access/notice/dismiss', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Dismiss the folder access conversion notice for the team.' }),

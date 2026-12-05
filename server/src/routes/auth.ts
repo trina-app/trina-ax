@@ -28,7 +28,7 @@ import { registerAccountsCleanup } from '../auth/account-removal'
 import { getUser, setUserLocale } from '../auth/users'
 import { emailUsedByOther, isGuest } from '../auth/guests'
 import { emailTakenByOther } from '../auth/users'
-import { msg } from '../auth/messages'
+import { minutesText, msg } from '../auth/messages'
 import { proofOf, requireReauth } from '../auth/reauth'
 import type { RouteModule } from './module'
 import { reachedAt } from '../system/connection'
@@ -37,7 +37,7 @@ import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
 import { checkCode, hasStepUpMethod, isRecoveryShaped, methodsOf, recoveryWouldWaitFull, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, renewRecoveryCodes, revokeStepUp, startEnrolment, STEP_UP_LOCK_MS, STEP_UP_PERSON_TRIES, stepUpLockedUntil, TRUSTED_DEVICE_MS, trustDevice, trustedDeviceLive } from '../auth/mfa'
 import { isFreeRoam } from '../app-config'
-import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
+import { codeNet, limitIp, mfaDayKey, mfaIpKey, mfaKey, mfaRecoveryKey, mfaNetKey, mfaRecoveryIpKey, mfaRecoveryNetKey, mfaRecoveryUnknownDayKey, mfaUnknownDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -146,12 +146,21 @@ export const authRoutes: RouteModule = {
     /** wrong step-up codes of each person across sign-ins (in this process): at STEP_UP_PERSON_TRIES within
      * STEP_UP_LOCK_MS their step-up locks (users.step_up_locked_until) and the owners are told */
     const personMisses = new Map<string, number[]>()
-    const lockedFail = (until: string, locale: Locale): never =>
-      fail('rate_limited', msg('stepUpLocked', locale), { retryAfter: Math.max(1, Math.ceil((Date.parse(until) - a().now()) / 1000)), params: { reason: 'step_up_locked', until } })
+    /** A 429 of the step-up's code limits says why and how long, so the screen can say "Try again in 15 minutes" and
+     * point to the ways that still work (QA 2026-12-05): `step_up_locked` (the lock after MFA_SESSION_TRIES or
+     * STEP_UP_PERSON_TRIES wrong codes) or `step_up_wait` (the rolling per-sign-in limit), the wait in whole minutes. */
+    const waitFail = (reason: 'step_up_locked' | 'step_up_wait', seconds: number, locale: Locale, until?: string): never => {
+      const retryAfter = Math.max(1, Math.ceil(seconds))
+      const minutes = Math.max(1, Math.ceil(retryAfter / 60))
+      return fail('rate_limited', msg('stepUpLocked', locale).replace('{wait}', minutesText(minutes, locale)), { retryAfter, params: { reason, minutes, ...(until ? { until } : {}) } })
+    }
+    const lockedFail = (until: string, locale: Locale): never => waitFail('step_up_locked', (Date.parse(until) - a().now()) / 1000, locale, until)
     /**
      * One code check, held before the check so parallel guesses cannot slip past. What bounds guessing is the supply of
      * tries, not only windows (docs/decisions/20261203-mfa-code-limits-per-network.md, kept):
-     * - every code: 5 wrong per sign-in in 15 minutes (mfaKey); MFA_SESSION_TRIES wrong in one sign-in lock ITS step-up
+     * - authenticator codes: 5 wrong per sign-in in 15 minutes (mfaKey); recovery codes (and anything that is no 6-digit
+     *   code) their own 5 (mfaRecoveryKey), so wrong authenticator codes never refuse a recovery code and wrong recovery
+     *   codes never lock the authenticator (QA 2026-12-05); MFA_SESSION_TRIES wrong authenticator codes in one sign-in lock ITS step-up
      *   for STEP_UP_LOCK_MS (sessions.step_up_locked_until; the count starts again), and STEP_UP_PERSON_TRIES wrong of one
      *   person across sign-ins within STEP_UP_LOCK_MS lock the person's (users.step_up_locked_until). The owners are
      *   told. A wrong code never ends a sign-in: the step-up guards only the administrative interface, the rest of the
@@ -174,7 +183,7 @@ export const authRoutes: RouteModule = {
       // factor and still works, so someone who has only the password cannot keep the real person out (review 2)
       const locked = totp ? stepUpLockedUntil(ctx.db, userId, auth.session.id, now) : null
       if (locked) lockedFail(locked, locale)
-      const session = mfaKey(auth.session.id)
+      const session = totp ? mfaKey(auth.session.id) : mfaRecoveryKey(auth.session.id)
       const info = c.get('info')
       const net = codeNet(info.ip)
       // ONE unit for "known" (fifth review of #1040): the exact address (limitIp: an IPv4 address, an IPv6 /64) where
@@ -193,31 +202,41 @@ export const authRoutes: RouteModule = {
       if (daily && recoveryShaped) keys.push(mfaRecoveryIpKey(userId, info.ip), ...(known ? [] : [mfaRecoveryNetKey(userId, net)]))
       // a recovery code that would only be refused for a full line: refused before anything is held or written
       if (daily && recoveryShaped && recoveryWouldWaitFull(userId, known, { sessionId: auth.session.id, ip: info.ip })) fail('rate_limited', undefined, { retryAfter: 2 })
-      // this sign-in's tries since its last lock: counted before the check, given back when the code is right
-      const tried = ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? RETURNING mfa_failures').get(auth.session.id) as { mfa_failures: number } | null
+      // this sign-in's authenticator tries since its last lock: counted before the check, given back when the code is
+      // right; a recovery code is not counted here (it never locks the authenticator)
+      const tried = totp
+        ? ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures + 1 WHERE id = ? RETURNING mfa_failures').get(auth.session.id) as { mfa_failures: number } | null
+        : ctx.db.query('SELECT mfa_failures FROM sessions WHERE id = ?').get(auth.session.id) as { mfa_failures: number } | null
       if (!tried) return fail('unauthorized')
+      const giveBack = () => { if (totp) ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id) }
       const hold = limiter.hold(keys, daily ? [day, ...(recoveryShaped && !known ? [mfaRecoveryUnknownDayKey(userId)] : [])] : [])
       if (hold.wait > 0) {
-        ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id)
+        giveBack()
         codeFailuresNotice(userId)
-        fail('rate_limited', undefined, { retryAfter: hold.wait })
+        waitFail('step_up_wait', hold.wait, locale)
       }
       let out: T | null
       try { out = await check({ known }) } catch (e) {
         // a refusal marked `counted` (a second recovery check at once from the same sign-in or address) stays on the
         // limits: no free retries (fourth review of #1040); anything else gives the try back
-        if (!(e as { counted?: boolean }).counted) { hold.release(); ctx.db.query('UPDATE sessions SET mfa_failures = mfa_failures - 1 WHERE id = ? AND mfa_failures > 0').run(auth.session.id) }
+        if (!(e as { counted?: boolean }).counted) { hold.release(); giveBack() }
         throw e
       }
       if (out !== null) {
         hold.release()
-        ctx.db.query('UPDATE sessions SET mfa_failures = 0 WHERE id = ?').run(auth.session.id)
+        if (totp) ctx.db.query('UPDATE sessions SET mfa_failures = 0 WHERE id = ?').run(auth.session.id)
         // a right code: this address is the person's from now on (90 days); never the tunnel's or an unknown address
         if (!info.tunnel) limiter.rememberCodeNet(userId, address)
         return out
       }
-      // a wrong code: this sign-in's step-up locks at MFA_SESSION_TRIES, the person's at STEP_UP_PERSON_TRIES in the window,
-      // counting only wrong codes from devices the person has not trusted (a trusted device's own typo never locks them)
+      // a wrong recovery code: its own per-sign-in limit only (a lock stops authenticator codes, never recovery codes)
+      if (!totp) {
+        if (limiter.retryAfter(keys) > 0 || (daily && limiter.count(day) >= limiter.limits.perMfaDay)) codeFailuresNotice(userId)
+        return out
+      }
+      // a wrong authenticator code: this sign-in's step-up locks at MFA_SESSION_TRIES, the person's at STEP_UP_PERSON_TRIES
+      // in the window, counting only wrong codes from devices the person has not trusted (a trusted device's own typo never
+      // locks them)
       const until = new Date(now + STEP_UP_LOCK_MS).toISOString()
       const fromTrusted = (() => { const t = mfaDeviceTokenOf(c.req.raw, isFreeRoam(ctx.config)); return !!t && trustedDeviceLive(ctx.db, userId, t, now) })()
       const misses = (personMisses.get(userId) ?? []).filter((t) => now - t < STEP_UP_LOCK_MS)

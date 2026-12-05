@@ -69,7 +69,10 @@ describe('refusals for a full line cost nothing', () => {
       await new Promise((r) => setTimeout(r, 1))
       expect((await A.c.try('POST', '/api/me/mfa/verify', { code: wrongRecovery(203) })).status).toBe(429)
       expect((await Promise.all(both)).map((x) => x.status)).toEqual([400, 400])
-      expect((h.ctx.db.query('SELECT mfa_failures FROM sessions WHERE id = ?').get(A.id) as { mfa_failures: number }).mfa_failures).toBe(2)
+      // counted on the sign-in's recovery limit (since the QA of 2026-12-05 recovery codes have their own, apart from the
+      // authenticator's mfa_failures, which they never fill)
+      expect((h.ctx.db.query('SELECT COUNT(*) AS n FROM login_attempts WHERE key = ?').get(`mfa-recovery:${A.id}`) as { n: number }).n).toBe(2)
+      expect((h.ctx.db.query('SELECT mfa_failures FROM sessions WHERE id = ?').get(A.id) as { mfa_failures: number }).mfa_failures).toBe(0)
       // and a real sign-in's check afterwards goes through as usual
       const real = h.client({ ip: '10.0.0.7' })
       await real.login('olga', OWNER_PW)

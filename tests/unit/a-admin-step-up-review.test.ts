@@ -112,6 +112,76 @@ describe('locks cannot keep the real person out', () => {
   })
 })
 
+describe('the QA of phase 1: wrong authenticator codes never refuse a recovery code; the wait is said in minutes', () => {
+  test('5 wrong authenticator codes in a sign-in: the 6th waits (429 step_up_wait with minutes); a recovery code still works in that sign-in', async () => {
+    const h = await harness('step-up-qa-recovery-after-five', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      const recovery = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })).recoveryCodes as string[]
+      const c = h.client({ ip: '10.0.9.1' })
+      await c.login('olga', OWNER_PW)
+      for (let i = 0; i < 5; i++) expect((await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(e.secret, h.auth.now(), 300 + i) })).status).toBe(400)
+      const wait = await c.try('POST', '/api/me/mfa/verify', { code: codeFor(e.secret, h.auth.now()) })
+      expect(wait.status).toBe(429)
+      expect(wait.body.error.params.reason).toBe('step_up_wait')
+      expect(wait.body.error.params.minutes).toBeGreaterThanOrEqual(14)
+      expect(wait.body.error.params.minutes).toBeLessThanOrEqual(15)
+      expect(wait.body.error.retryAfter).toBeGreaterThan(13 * 60)
+      // the team's language here is Korean: "15분 뒤에", never "잠시"
+      expect(wait.body.error.message).toContain(`${wait.body.error.params.minutes}분 뒤에`)
+      expect(wait.body.error.message).not.toContain('잠시')
+      // another factor: the recovery code is not refused by the authenticator's limit
+      expect((await c.try('POST', '/api/me/mfa/verify', { code: recovery[0] })).status).toBe(200)
+      expect((await c.try('GET', '/api/admin/audit')).status).toBe(200)
+    } finally { await h.close() }
+  })
+
+  test('a sign-in whose step-up is locked (MFA_SESSION_TRIES) still takes a recovery code; the lock\'s 429 says the minutes left', async () => {
+    const h = await harness('step-up-qa-recovery-locked', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      const recovery = (await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })).recoveryCodes as string[]
+      const c = h.client({ ip: '10.0.9.2' })
+      await c.login('olga', OWNER_PW)
+      for (let round = 0; round < 2; round++) {
+        for (let i = 0; i < 5; i++) expect((await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(e.secret, h.auth.now(), 400 + round * 5 + i) })).status).toBe(400)
+        if (round === 0) h.advance(16 * 60_000)
+      }
+      h.advance(5 * 60_000)
+      const locked = await c.try('POST', '/api/me/mfa/verify', { code: codeFor(e.secret, h.auth.now()) })
+      expect(locked.status).toBe(429)
+      expect(locked.body.error.params.reason).toBe('step_up_locked')
+      expect(locked.body.error.params.minutes).toBe(10)
+      expect(locked.body.error.params.until).toBeTruthy()
+      expect((await c.try('POST', '/api/me/mfa/verify', { code: recovery[1] })).status).toBe(200)
+    } finally { await h.close() }
+  })
+
+  test('wrong recovery codes have their own limit and never lock the authenticator', async () => {
+    const h = await harness('step-up-qa-recovery-own-limit', {}, { mfa: 'default' })
+    try {
+      const owner = await withOwner(h)
+      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      const c = h.client({ ip: '10.0.9.3' })
+      await c.login('olga', OWNER_PW)
+      let limited: { status: number; body: any } | null = null
+      for (let i = 0; i < 12 && !limited; i++) {
+        const r = await c.try('POST', '/api/me/mfa/verify', { code: `zzzz${i % 10}-zzzzz` })
+        if (r.status === 429) limited = r
+      }
+      expect(limited?.body.error.params.reason).toBe('step_up_wait')
+      expect(limited?.body.error.params.minutes).toBeGreaterThanOrEqual(1)
+      // the authenticator is neither locked nor limited by them
+      expect((h.ctx.db.query("SELECT s.step_up_locked_until AS l, s.mfa_failures AS f FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.username = 'olga' ORDER BY s.created_at DESC LIMIT 1").get() as { l: string | null; f: number })).toEqual({ l: null, f: 0 })
+      h.advance(31_000)
+      expect((await c.try('POST', '/api/me/mfa/verify', { code: codeFor(e.secret, h.auth.now()) })).status).toBe(200)
+    } finally { await h.close() }
+  })
+})
+
 // ---------------- the review of #1094: Google link changes, the no-method path, resets, spent contexts ----------------
 describe('linking, replacing or removing an owner\'s Google login', () => {
   const CLIENT_ID = 'test-client.apps.googleusercontent.com'

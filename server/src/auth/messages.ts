@@ -182,7 +182,7 @@ export const AUTH_MESSAGES = {
   tempPasswordMix: { ko: '임시 비밀번호에는 영문과 숫자가 모두 있어야 해요.', en: 'A temporary password needs both letters and digits.', id: 'Kata sandi sementara harus berisi huruf dan angka.', ja: '仮パスワードには英字と数字の両方が必要です。', es: 'Una contraseña temporal necesita letras y números.', zh: '临时密码必须同时包含字母和数字。' },
   // the second factor of owners and admins (auth/mfa.ts)
   mfaEnrolReauth: { ko: '처음으로 인증 앱을 추가하려면 비밀번호를 다시 입력해 주세요.', en: 'To add your first authenticator app, enter your password again.', id: 'Untuk menambahkan aplikasi autentikator pertama Anda, masukkan kata sandi Anda lagi.', ja: '最初の認証アプリを追加するには、もう一度パスワードを入力してください。', es: 'Para añadir su primera aplicación de autenticación, vuelva a introducir su contraseña.', zh: '要添加第一个身份验证器应用，请再次输入密码。' },
-  stepUpLocked: { ko: '틀린 코드가 너무 많아서 관리 화면 확인을 잠시 막았어요. 15분 뒤에 다시 해 주세요. 앱의 다른 기능은 그대로 쓸 수 있어요.', en: 'Too many wrong codes, so confirming for the admin pages is paused. Try again in 15 minutes. The rest of the app works as usual.', id: 'Terlalu banyak kode salah, jadi konfirmasi untuk halaman admin dijeda. Coba lagi dalam 15 menit. Bagian lain aplikasi tetap berfungsi.', ja: '間違ったコードが多すぎたため、管理ページの確認を一時停止しました。15分後にもう一度お試しください。アプリのほかの機能はそのまま使えます。', es: 'Demasiados códigos incorrectos, así que la confirmación para las páginas de administración está en pausa. Vuelva a intentarlo en 15 minutos. El resto de la aplicación funciona con normalidad.', zh: '错误验证码太多，管理页面的确认已暂停。请在 15 分钟后重试。应用的其他功能照常可用。' },
+  stepUpLocked: { ko: '틀린 코드를 너무 많이 입력했어요. {wait} 뒤에 다시 해 주세요. 복구 코드는 지금도 쓸 수 있어요. 앱의 다른 기능은 그대로 쓸 수 있어요.', en: 'Too many wrong codes. Try again in {wait}, or use a recovery code now. The rest of the app works as usual.', id: 'Terlalu banyak kode salah. Coba lagi dalam {wait}, atau gunakan kode pemulihan sekarang. Bagian lain aplikasi tetap berfungsi.', ja: '間違ったコードが多すぎます。{wait}後にもう一度お試しいただくか、今すぐ復旧コードを使ってください。アプリのほかの機能はそのまま使えます。', es: 'Demasiados códigos incorrectos. Vuelva a intentarlo en {wait} o use ahora un código de recuperación. El resto de la aplicación funciona con normalidad.', zh: '错误验证码太多。请在 {wait}后重试，或现在使用恢复码。应用的其他功能照常可用。' },
   mfaWrongCode: { ko: '코드가 맞지 않아요. 인증 앱에 지금 보이는 6자리 코드를 입력해 주세요.', en: 'The code is wrong. Enter the 6-digit code your authenticator app shows now.', id: 'Kodenya salah. Masukkan kode 6 digit yang sedang ditampilkan aplikasi autentikator Anda.', ja: 'コードが正しくありません。認証アプリに今表示されている6桁のコードを入力してください。', es: 'El código no es correcto. Introduzca el código de 6 dígitos que muestra ahora su aplicación de autenticación.', zh: '验证码不正确。请输入身份验证器应用当前显示的 6 位验证码。' },
   // a wrong recovery code (10 letters and digits) at the code step: named as one, not as the app's 6 digits (QA 12-04 NEW-C-6)
   mfaWrongRecovery: { ko: '복구 코드가 맞지 않아요. 저장해 둔 복구 코드 중 아직 쓰지 않은 것을 입력하거나, 인증 앱에 보이는 6자리 코드를 입력해 주세요.', en: "The recovery code is wrong. Enter one of your saved recovery codes you haven't used yet, or the 6-digit code your authenticator app shows.", id: 'Kode pemulihan salah. Masukkan salah satu kode pemulihan tersimpan yang belum dipakai, atau kode 6 digit yang ditampilkan aplikasi autentikator.', ja: 'リカバリーコードが正しくありません。保存したリカバリーコードのうち未使用のものか、認証アプリに表示されている6桁のコードを入力してください。', es: 'El código de recuperación no es correcto. Introduzca uno de sus códigos de recuperación guardados que aún no haya usado, o el código de 6 dígitos de su aplicación de autenticación.', zh: '恢复码不正确。请输入一个已保存且尚未使用的恢复码，或身份验证器应用显示的 6 位验证码。' },
@@ -194,6 +194,19 @@ export const AUTH_MESSAGES = {
 
 export type MessageKey = keyof typeof AUTH_MESSAGES
 export const msg = (key: MessageKey, locale: Locale): string => AUTH_MESSAGES[key][locale] ?? AUTH_MESSAGES[key].en
+
+/** A wait in whole minutes, in words ("15 minutes", "15분"), for {wait} in a message. */
+export function minutesText(minutes: number, locale: Locale): string {
+  const n = Math.max(1, Math.round(minutes))
+  switch (locale) {
+    case 'ko': return `${n}분`
+    case 'ja': return `${n}分`
+    case 'zh': return `${n} 分钟`
+    case 'id': return `${n} menit`
+    case 'es': return n === 1 ? '1 minuto' : `${n} minutos`
+    default: return n === 1 ? '1 minute' : `${n} minutes`
+  }
+}
 
 /** Localized reasons of passwordProblem() (its English strings stay the API's `fields` detail). */
 const PASSWORD_REASONS: Record<string, Record<Locale, string>> = {

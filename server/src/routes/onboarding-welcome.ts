@@ -10,6 +10,8 @@ import { brandOnRead, placeBrand } from '../onboarding/welcome-result'
 import { getChatRuntime } from '../chat/runtime'
 import { startOnboardingIconAi } from '../admin/team-icon-site'
 import type { AppContext } from '../context'
+import { canManage } from '../auth/mfa'
+import { welcomeSetupOpen } from '../onboarding/welcome-open'
 import type { RouteModule } from './module'
 
 /** The team's start and the brand action fail quietly on the welcome steps (the owner is never held there, and the team
@@ -33,7 +35,13 @@ export const onboardingWelcomeRoutes: RouteModule = {
       brandOnRead(ctx)
       return { progress: welcomeOut(ctx, readWelcome(ctx)) }
     })
-    kit.handle(API.updateWelcome, ({ body, auth }) => ({ progress: welcomeOut(ctx, updateWelcome(ctx, auth.user.id, body)) }))
+    // 'own' (the admin step-up, QA 2026-12-05): the owner's own progress (steps done or put off, the end screen seen, the
+    // ✕, the website, finished) never asks, whenever it is written; only `landing` reaches others (the skill the team
+    // link opens for people who join), so outside the Welcome's setup window it needs a stepped-up sign-in
+    kit.handle(API.updateWelcome, ({ body, auth }) => {
+      if (body.landing !== undefined && !canManage(auth) && !welcomeSetupOpen(ctx, auth.user)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      return { progress: welcomeOut(ctx, updateWelcome(ctx, auth.user.id, body)) }
+    })
     kit.handle(API.setupWelcomeTeam, ({ auth, c }) => {
       // the team folder is made as the owner through the file layer (their folder rules)
       try { ctx.files.principal(auth.user.id) } catch { return fail('forbidden') }

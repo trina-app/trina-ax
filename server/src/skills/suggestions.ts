@@ -13,6 +13,7 @@
 // invite's or the 7-day goal's skill (onboarding/welcome.ts recordShared is not called). One Inbox line per batch;
 // at most CONTRIBUTE_LIMITS.batch folders in one send and CONTRIBUTE_LIMITS.open suggestions of a member waiting.
 import type { Database } from 'bun:sqlite'
+import { STEP_UP_REASON, STEP_UP_TOOL_TEXT, stepUpWouldAllow } from '../chat/step-up'
 import {
   CONTRIBUTE_LIMITS, Locale, plainLabel, readSkillTitle, SKILL_CONTENT_MAX, skillTitle,
   type ContributedSkills, type ContributeRefusal, type ContributeSkillsBody, type ShareApp, type ShareCandidate, type SkillEditDraft, type SkillSuggestion, type SkillsOverview,
@@ -842,6 +843,9 @@ export function proposeFromChat(ctx: AppContext, p: Principal, rel: string, chan
   if (p.role === 'guest') return null
   const s = skillOfFile(ctx, rel)
   if (!s || !suggestable(s) || mayChangeSkill(ctx, p, s)) return null
+  // an owner or admin whose sign-in has not stepped up: the step-up, not a suggested edit sent in their name to themselves
+  // (chat/step-up.ts)
+  if (stepUpWouldAllow(p, (q) => mayChangeSkill(ctx, q, s))) return { refusal: STEP_UP_TOOL_TEXT, summary: `skill change -> refused: ${STEP_UP_REASON}` }
   const now = textsNow(ctx, s, p)
   // a new skill (its SKILL.md not there yet): made as before, with its own card
   if (!now.some((f) => f.path === mainOf(s))) return null

@@ -226,9 +226,9 @@ export type ResultSuggestion = z.infer<typeof ResultSuggestion>
 export const DECK_VIDEO_SUGGESTION: boolean = false
 
 export const WELCOME = {
-  getWelcome: endpoint({ method: 'GET', path: '/api/onboarding/welcome', auth: 'admin', owner: 'B', stepUp: 'setup', response: WelcomeState,
+  getWelcome: endpoint({ method: 'GET', path: '/api/onboarding/welcome', auth: 'admin', owner: 'B', stepUp: 'own', response: WelcomeState,
     summary: 'Where the welcome steps stopped (owners and admins read it): which steps are done or skipped, the team group they set up, the deck chat of a row whose deck started on an earlier version.' }),
-  updateWelcome: endpoint({ method: 'PATCH', path: '/api/onboarding/welcome', auth: 'owner', owner: 'B', stepUp: 'setup', body: WelcomeUpdate, response: WelcomeState,
+  updateWelcome: endpoint({ method: 'PATCH', path: '/api/onboarding/welcome', auth: 'owner', owner: 'B', stepUp: 'own', body: WelcomeUpdate, response: WelcomeState,
     summary: 'Record a welcome step (owner): start, the team type, a step done or skipped, the invite shown, hide the Home entry.' }),
   setupWelcomeTeam: endpoint({ method: 'POST', path: '/api/onboarding/welcome/team', auth: 'owner', owner: 'B', stepUp: 'setup', response: WelcomeTeamResult,
     summary: 'Every team\'s start, once: a group named after the team with its folder groups/<name>/, a meeting notes folder and a brand folder in it, the owner in it. No skill is installed.' }),
