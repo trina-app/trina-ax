@@ -33,6 +33,7 @@ import { useMeStrict } from '../../store/session'
 import { AddNamed, type ListControl } from './AddNamed'
 import { useRulesDraft } from './useRulesDraft'
 import { loadAdminGroups, loadAdminUsers, readAdmin } from '../../store/adminPeople'
+import { ChatManagedLine } from '../../components/FolderHistory'
 
 export interface FolderSharingProps {
   path: string
@@ -102,6 +103,9 @@ export default function FolderSharing(props: FolderSharingProps) {
     setLoaded(null)
     setRound((n) => n + 1)
   }
+  // a chat's synced folder: its access is the chat's, nothing here changes it (docs/decisions/20261205-folder-sync-solo.md;
+  // the server answers 409 managed_by_chat)
+  if (folder?.managedByChat) return <ChatManagedLine chat={folder.managedByChat} />
   return <Body key={`${path}\u0003${round}`} {...props} folder={folder} folders={loaded.folders} users={loaded.users} groups={loaded.groups} below={loaded.below} reload={reload} onStale={refreshFolders} />
 }
 

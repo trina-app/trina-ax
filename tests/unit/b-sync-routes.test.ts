@@ -88,12 +88,13 @@ describe('the tables', () => {
 })
 
 describe('link', () => {
-  test('refused: someone who cannot see the chat, a chat with no project, a guest, a bad subfolder; sync off without git', async () => {
+  test('refused: someone who cannot see the chat, a subfolder of a chat with no project, a guest, a bad subfolder; sync off without git', async () => {
     expect((await link(carl, aliceChat)).status).toBe(404)
+    // a chat with no project has a folder of its own (b-sync-chat.test.ts), linked whole
     const solo = (await carl.call('POST', '/api/chats', {})).id
-    const r = await link(carl, solo)
-    expect(r.status).toBe(403)
-    expect(r.body.error.params.reason).toBe('no_project')
+    const r = await link(carl, solo, 'sub')
+    expect(r.status).toBe(400)
+    expect(r.body.error.params.reason).toBe('bad_subfolder')
     for (const sub of ['..', '/etc', 'a/../b', '']) expect((await link(alice, aliceChat, sub)).status).toBe(400)
     expect((await link(alice, aliceChat, 'missing')).status).toBe(404)
     const bad = await link(alice, aliceChat, 'node_modules')

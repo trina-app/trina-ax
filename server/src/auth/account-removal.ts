@@ -84,6 +84,8 @@ export const USER_COLUMNS_WITHOUT_FK: readonly string[] = ['room_app_viewers.use
 export const KEPT_WITH_ACCOUNT: Record<string, string> = {
   'sync_roots.linked_by': 'who first linked a synced folder (server/src/sync/): never shown, no access comes from it; set to NULL with the user row (ON DELETE SET NULL)',
   'sync_pending.user_id': 'whose computer sent a change that waits to be combined (folder sync, a later version closes it within 24 h): set to NULL with the user row (ON DELETE SET NULL)',
+  'sync_chat_roots.linked_by': 'who first linked a chat\'s synced folder (server/src/sync/chat-folder.ts): never shown, no access comes from it; set to NULL with the user row (ON DELETE SET NULL)',
+  'sync_chat_pending.user_id': 'whose computer sent a change to a chat\'s synced folder that waits to be combined (closed within 24 h): set to NULL with the user row (ON DELETE SET NULL)',
   'person_aliases.user_id': 'the names the person called teammates by (a title meaning someone): never read for an account that is gone (aliasOf joins active users), removed with the user row (CASCADE)',
   'person_aliases.target_id': 'as user_id: an alias that points at a removed account resolves to nobody (aliasOf only takes an active person), removed with the user row (CASCADE)',
   'account_deletion_requests.user_id': 'the handled request (dates only) stays with the tombstone; the audit log has the history',

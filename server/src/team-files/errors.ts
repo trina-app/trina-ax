@@ -54,6 +54,8 @@ export const MSG = {
   sharedChatSafeOps: CHAT_TEXT.sharedChatSafeOps,
   chatFileReadOnly: CHAT_TEXT.chatFileReadOnly,
   completing: { ko: '업로드를 마무리하는 중이라 취소할 수 없어요.', en: 'The upload is being finished and cannot be canceled now.', id: 'Unggahan sedang diselesaikan dan tidak dapat dibatalkan.', ja: "アップロードの完了処理中のため、今はキャンセルできません。", es: "La carga se está finalizando y no se puede cancelar ahora.", zh: "上传正在收尾，现在无法取消。" },
+  // a chat's synced folder (sync/chat-folder.ts chatFolderAt): {chat} is the chat's title (params.chat)
+  managedByChat: { ko: '이 폴더는 “{chat}” 채팅의 동기화 폴더라서 옮기거나 이름을 바꾸거나 지울 수 없어요.', en: 'This is the synced folder of the chat “{chat}”, so it can\'t be moved, renamed or deleted.', id: 'Ini folder sinkron chat “{chat}”, jadi tidak bisa dipindah, diganti nama, atau dihapus.', ja: 'これはチャット「{chat}」の同期フォルダーのため、移動・名前変更・削除はできません。', es: 'Es la carpeta sincronizada del chat “{chat}”, así que no se puede mover, cambiar de nombre ni eliminar.', zh: '这是聊天“{chat}”的同步文件夹，不能移动、重命名或删除。' },
   ruleFolder: { ko: '부서·프로젝트 폴더나 권한 규칙이 걸린 폴더(또는 그런 폴더가 든 폴더)는 관리자만 옮기거나 이름을 바꾸거나 지울 수 있어요.', en: 'Group, project and rule folders (and folders that contain one) can only be moved, renamed or deleted by an admin.', id: 'Folder grup, proyek, dan folder berizin (atau yang berisi folder tersebut) hanya dapat dipindah, diganti nama, atau dihapus oleh admin.', ja: "グループやプロジェクトのフォルダー、および権限ルールが設定されたフォルダー（またはそれらを含むフォルダー）を移動・名前変更・削除できるのは管理者のみです。", es: "Solo un administrador puede mover, cambiar el nombre o eliminar carpetas de grupos o proyectos y carpetas con reglas de permisos, o carpetas que las contengan.", zh: "小组、项目和带规则的文件夹（以及包含它们的文件夹）只能由管理员移动、重命名或删除。" },
   projectSkillsOn: { ko: '이 폴더를 projects/로 옮기면 안의 스킬이 이 프로젝트 채팅에서 켜져요.', en: 'Moved into projects/, the skills in this folder start to count in this project\'s chats.', id: 'Jika dipindah ke projects/, skill di folder ini mulai dipakai di chat proyek ini.', ja: "このフォルダーをprojects/に移動すると、中のスキルがこのプロジェクトのチャットで有効になります。", es: "Si se mueve a projects/, las habilidades de esta carpeta empiezan a usarse en los chats de este proyecto.", zh: "移到 projects/ 后，此文件夹中的技能会开始在该项目的对话中生效。" },
   ruleFolderToUsers: { ko: '부서·프로젝트 폴더나 권한 규칙이 걸린 폴더는 개인 폴더(users/) 안으로 옮길 수 없어요.', en: 'Group, project and rule folders cannot be moved into a personal folder (users/).', id: 'Folder grup, proyek, dan folder berizin tidak dapat dipindah ke folder pribadi (users/).', ja: "グループやプロジェクトのフォルダー、および権限ルールが設定されたフォルダーは個人フォルダー（users/）に移動できません。", es: "Las carpetas de grupos o proyectos y carpetas con reglas de permisos no pueden moverse a una carpeta personal (users/).", zh: "小组、项目和带规则的文件夹不能移到个人文件夹（users/）中。" },
@@ -83,7 +85,10 @@ export type MsgKey = keyof typeof MSG
 
 type Params = Record<string, string | number | boolean>
 export const httpError = (code: ConstructorParameters<typeof HttpError>[0], key: MsgKey, locale: Locale, fields?: Record<string, string>, params?: Params) =>
-  new HttpError(code, MSG[key][locale], { ...(fields ? { fields } : {}), ...(params ? { params } : {}) })
+  new HttpError(code, fillMsg(MSG[key][locale], params), { ...(fields ? { fields } : {}), ...(params ? { params } : {}) })
+
+/** A message's "{name}" filled from its string params (managedByChat's {chat}); a message without one is unchanged. */
+const fillMsg = (m: string, params?: Params) => (params && m.includes('{') ? m.replace(/\{(\w+)\}/g, (all, k: string) => (typeof params[k] === 'string' ? params[k] as string : all)) : m)
 
 /** The words for a name's problem (policy/names.ts badSegment's reason, English, for the AI and logs): what is wrong,
  * not one sentence for every rule (QA audit 12-02 #63). badName for a reason not known here. */
@@ -104,7 +109,7 @@ export function badNameKey(reason: string | undefined): MsgKey {
 /** Thrown by the file services (which don't know the caller's language); the route layer localizes it. */
 export class FileError extends Error {
   constructor(readonly code: ConstructorParameters<typeof HttpError>[0], readonly key: MsgKey, readonly fields?: Record<string, string>, readonly params?: Params) {
-    super(MSG[key].en)
+    super(fillMsg(MSG[key].en, params))
     this.name = 'FileError'
   }
 }

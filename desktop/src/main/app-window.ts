@@ -1992,7 +1992,12 @@ export class AppWindow {
     }
     const c = await get(`/api/chats/${encodeURIComponent(chat)}`)
     const id = typeof c?.projectId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(c.projectId) ? c.projectId : null
-    if (!id) return null
+    // a chat with no project links a folder of its own (docs/decisions/20261205-folder-sync-solo.md); never a
+    // room's side chat (the server refuses it too)
+    if (!id) {
+      if (!c || c.projectId !== null || typeof c.sideRoomId === 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(chat)) return null
+      return { id: `chat-${chat}`, name: typeof c.title === 'string' ? c.title.slice(0, 200) : '', chat: true }
+    }
     const p = await get(`/api/projects/${encodeURIComponent(id)}`)
     return { id, name: typeof p?.name === 'string' ? p.name.slice(0, 200) : '' }
   }

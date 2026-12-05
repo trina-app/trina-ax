@@ -1,6 +1,6 @@
 // The folder sync at the start of a turn (docs/decisions/20261202-folder-sync.md, "Desktop app"; plan "When the app
 // syncs" 1). When a turn starts from a desktop app that can keep the chat's folder in step (pane version
-// TERMINAL_BRIDGE_VERSION_SYNC) and the chat's project has a synced folder, the server asks that app, on the terminal's
+// TERMINAL_BRIDGE_VERSION_SYNC) and the chat's project (or, a chat with no project, the chat itself) has a synced folder, the server asks that app, on the terminal's
 // channel (BrowserCall tool FOLDER_SYNC_CALL), to sync before the AI starts. It waits at most 10 s; then the turn goes on
 // and the AI is told the folder was not synced. The AI never sees or calls this: it is not a tool.
 //
@@ -10,6 +10,7 @@
 import { TERMINAL_BRIDGE_VERSION_SYNC } from '@mycel/shared'
 import { FOLDER_SYNC_CALL } from '@mycel/shared/api'
 import { terminalOff } from './terminal-tools'
+import { chatRootOf } from '../sync/chat-folder'
 import type { TurnExec } from './turn'
 
 /** how long the turn waits for the app's sync */
@@ -23,7 +24,8 @@ export function turnSyncWanted(exec: Exec): boolean {
   if (exec.rt.relay.paneVersion(exec.spec.userId, exec.appWindow) < TERMINAL_BRIDGE_VERSION_SYNC) return false
   try {
     const row = exec.rt.db.query('SELECT 1 FROM sync_roots r JOIN chats c ON c.project_id = r.project_id WHERE c.id = ? LIMIT 1').get(exec.spec.chatId)
-    return !!row
+    // or the chat's own synced folder (a chat with no project: sync/chat-folder.ts)
+    return !!row || !!chatRootOf(exec.rt.db, exec.spec.chatId)
   } catch {
     // a server without the folder sync's table
     return false
