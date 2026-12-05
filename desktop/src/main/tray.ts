@@ -22,6 +22,8 @@ export const TRAY_HINT_FILE = 'tray-hint-shown'
 
 export interface AppTrayDeps {
   userData: string
+  /** the folder of the tray icon pictures (dist/tray: tray.png and its @1.5x and @2x sizes) */
+  iconDir: string
   locale: () => UiLocale
   open: () => void
   quit: () => void
@@ -35,7 +37,8 @@ export class AppTray {
   /** the icon is in the notification area (start() made it) */
   get active(): boolean { return this.tray !== null }
 
-  /** the icon: Windows takes the program's own icon; Linux the installed hicolor icon (.deb), else the program's */
+  /** the icon: Linux the installed hicolor icon (.deb) first; then the app icon the app carries (dist/tray), at the
+   * screen's scale; the program's own icon last. Windows' icon of the program file was a generic window (QA 2026-12-04). */
   private async icon(): Promise<NativeImage> {
     if (process.platform === 'linux') {
       for (const size of ['32x32', '24x24', '48x48']) {
@@ -43,6 +46,8 @@ export class AppTray {
         if (fs.existsSync(p)) { const img = nativeImage.createFromPath(p); if (!img.isEmpty()) return img }
       }
     }
+    const own = nativeImage.createFromPath(path.join(this.d.iconDir, 'tray.png'))
+    if (!own.isEmpty()) return own
     try {
       const img = await app.getFileIcon(process.execPath, { size: 'small' })
       if (!img.isEmpty()) return img
@@ -85,6 +90,8 @@ export class AppTray {
     try { fs.writeFileSync(flag, '') } catch { return }
     const L = this.d.locale()
     try {
+      // no `icon`: the balloon shows the tray's own icon (the app icon above); with a custom icon Windows 11 drops the
+      // balloon altogether (QA PC 2026-12-04)
       this.tray.displayBalloon({ title: PRODUCT.displayName, content: t(L, 'tray.stillRunning'), noSound: true, respectQuietTime: true })
     } catch (err) { debug('tray balloon failed', String(err)) }
   }

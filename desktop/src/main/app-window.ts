@@ -27,7 +27,7 @@ import { addTeam, findTeam, partitionFor, removeTeam, sortedTeams, touchTeam, up
 import { isTrustedAppSender, UI_ORIGIN } from '../common/trust'
 import { askConsent, consentMemoryFile } from './work-consent-window'
 import { openDialogChoice } from '../common/file-chooser'
-import { makeNotifier, markReadShown, platformNotifyDeps, type NotifyInput } from '../common/notify'
+import { makeNotifier, markReadShown, platformNotifyDeps, type Activation, type NotifyInput } from '../common/notify'
 import { directFromConnectInfo, fetchConnectInfo, lanFailureCode, lanFailureToReport, mirrorSessionCookie, pinCertificates, probeDirect, reportLanFailure, type ProbeResult } from './direct'
 import { BrowserPane, type PaneActivity, type PanePrompt } from './pane/pane'
 import { HostClassifier, sessionResolver } from './pane/classify'
@@ -2284,6 +2284,11 @@ export class AppWindow {
 
   /** The team page's notification: only while the window is not focused; a click shows the window and opens the
    * address it named (a chat, a room), one per tag (common/notify.ts). */
+  /** Windows: a press on a notification that reached the app with no live object (main.ts handleActivation) */
+  notificationActivated(a: Activation) {
+    this.notifier.activated(a)
+  }
+
   notify(n: NotifyInput) {
     this.notifier.notify(n)
   }

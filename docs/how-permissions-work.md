@@ -3,15 +3,15 @@
 Claude Code and Codex are single-user CLIs with a shell. Trina AX runs them for a whole team on one server. This page
 explains how that works and where the trust boundary is. It is written for
 engineers who want to check the claims: every code reference links to the exact lines at commit
-[`f960db8bc4`](https://github.com/trina-app/trina-ax/tree/f960db8bc47edea670071d2e8685071778911ca0) of `dev`.
+[`f960db8bc4`](https://github.com/trina-app/trina-ax/tree/f960db8bc47edea670071d2e8685071778911ca0) of `dev`, the Codex
+tool-name check at [`1bfab9d652`](https://github.com/trina-app/trina-ax/tree/1bfab9d65252f673c359d7f04096678f502f33e3).
 
 ## TL;DR
 
 1. Every answer starts its own engine process (Claude Code or Codex) for one person. On Linux it runs as a dedicated
    engine account inside bubblewrap, Landlock, seccomp, nftables and a cgroup, and sees only its own chat folder.
 2. The engine's own shell and file tools are off, by flags and settings. The model proxy checks every model request
-   again: for Claude, the exact tool names; for Codex, tool types only, so the locked model catalog and the feature
-   flags carry the Codex lockdown.
+   again, from Claude Code and Codex alike: a tool name outside the turn's set refuses the request and stops the answer.
 3. Each answer gets a random turn token the model never sees. The MCP socket resolves every tool call to the person who
    asked, from the token plus the kernel's peer credentials. No tool takes "who" as an argument.
 4. One function decides every file access through Trina's tools: folders, groups, projects, personal folders.
@@ -34,7 +34,7 @@ account [`scripts/install-linux.sh:909-915`](https://github.com/trina-app/trina-
 | Attacker | What they could try | What stops it | Evidence |
 | --- | --- | --- | --- |
 | A prompt injection in a file, page or message the AI reads | Read another person's files with a Trina tool | Every call runs as the asker and goes through the one permission check | [`server/src/mcp/socket.ts:112-116`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/mcp/socket.ts#L112-L116), [`server/src/policy/authorize.ts:56-68`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/authorize.ts#L56-L68) |
-| Same | Use Bash, Read or a shell to bypass the tools | Built-ins off by flags and settings; the model proxy refuses Claude requests with tool names outside the turn's set; for Codex it checks tool types only, so the locked catalog and feature flags carry it | [`server/src/engine/claude.ts:259-272`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L259-L272), [`server/src/engine/codex.ts:16-20`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L16-L20), [`server/src/engine/codex.ts:57-65`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L57-L65), [`server/src/proxy/model-proxy.ts:146-169`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/model-proxy.ts#L146-L169), [`server/src/proxy/codex-path.ts:81-95`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/codex-path.ts#L81-L95) |
+| Same | Use Bash, Read or a shell to bypass the tools | Built-ins off by flags and settings; the model proxy refuses Claude and Codex requests with tool names outside the turn's set | [`server/src/engine/claude.ts:259-272`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/claude.ts#L259-L272), [`server/src/engine/codex.ts:16-20`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L16-L20), [`server/src/engine/codex.ts:57-65`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L57-L65), [`server/src/proxy/model-proxy.ts:146-169`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/model-proxy.ts#L146-L169), [`server/src/proxy/codex-path.ts:81-95`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/codex-path.ts#L81-L95), [`server/src/proxy/codex-path.ts:130-156`](https://github.com/trina-app/trina-ax/blob/1bfab9d65252f673c359d7f04096678f502f33e3/server/src/proxy/codex-path.ts#L130-L156) |
 | Same | Claim to be someone else in a tool call | No tool takes an identity; the person comes from the turn token | [`server/src/turns.ts:146-157`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L146-L157) |
 | Code running in a compromised engine (Linux) | Read the team folder, database, other chats | bwrap shows only this chat folder; the files belong to another account | [`native/cmd/mycel-launcher/sandbox_linux.go:297-386`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/native/cmd/mycel-launcher/sandbox_linux.go#L297-L386); probes P-team, P-db, P-agent-root [`tests/linux/driver.ts:112-114`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/linux/driver.ts#L112-L114) |
 | Same | Use a stolen turn token | Token is checked against the engine uid and the turn's process session | [`server/src/turns.ts:151-155`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/turns.ts#L151-L155); probe P-stolen-same [`tests/linux/driver.ts:117`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/linux/driver.ts#L117) |
@@ -146,10 +146,13 @@ multi-agent, browser, computer use, hooks, plugins, memories and more) [`server/
 is not locked that way is refused [`server/src/engine/codex.ts:57-65`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L57-L65). Only our MCP tools are enabled
 [`server/src/engine/codex.ts:204-210`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/engine/codex.ts#L204-L210).
 
-The model proxy's Codex path checks tool **types**, not names: a request whose tools include a type outside an
-allowed set is refused, and web search is held to cached results [`server/src/proxy/codex-path.ts:81-95`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/codex-path.ts#L81-L95). It does not
-compare the names of Codex's function tools with the turn's set, so for Codex the lockdown rests on the catalog and
-the flags above.
+The model proxy's Codex path checks tool **types** first: a request whose tools include a type outside an allowed set
+is refused, and web search is held to cached results [`server/src/proxy/codex-path.ts:81-95`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/proxy/codex-path.ts#L81-L95). Then it
+checks **names**, as the Claude path does: only the turn's own tools in the `mcp__team` namespace, Codex's inert
+built-ins (MCP resource reads and a question to the person) and, on a turn with web search, its search tools. Any
+other name or namespace refuses the request and stops the answer
+[`server/src/proxy/codex-path.ts:98-156`](https://github.com/trina-app/trina-ax/blob/1bfab9d65252f673c359d7f04096678f502f33e3/server/src/proxy/codex-path.ts#L98-L156), [`server/src/proxy/codex-path.ts:304-310`](https://github.com/trina-app/trina-ax/blob/1bfab9d65252f673c359d7f04096678f502f33e3/server/src/proxy/codex-path.ts#L304-L310). So Codex is
+locked down three ways too: the feature flags, the locked catalog and the proxy.
 
 ## 3. Identity binding
 
