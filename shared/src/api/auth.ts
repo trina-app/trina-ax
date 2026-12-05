@@ -463,9 +463,8 @@ export type MfaTrustedDevice = z.infer<typeof MfaTrustedDevice>
 export const MfaRecoveryCodes = z.object({ recoveryCodes: z.array(z.string()) })
 export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>
 /** Starting to add an authenticator (server/src/routes/auth.ts): a person who has a step-up method already needs this
- * sign-in stepped up with it (403 step_up_required); a person with none and a linked Google login confirms with Google
- * first (409 reason google_first); a person with neither gives the password again or a Google check (ReauthFields:
- * trust on first use, and the owners and the person are told). */
+ * sign-in stepped up with it (403 step_up_required); a person with none at all gives the password again, or a fresh
+ * Google check without one (ReauthFields: trust on first use, and the owners and the person are told). */
 export const StartMfaEnrolmentBody = z.object({ ...ReauthFields })
 /** Confirm with Google (the step-up with Google's own 2-Step Verification): the address of Google's page to open, bound
  * to this sign-in and browser; the page that comes back says how it went, and GET /api/me then shows stepUp.verified. */
@@ -541,7 +540,7 @@ export const AUTH = {
   googleReauthState: endpoint({ method: 'GET', path: '/api/me/google/reauth/:id', auth: 'user', owner: 'A', response: GoogleReauthState, summary: 'Whether my Google check came back confirmed (only the session that started it; no-store).' }),
   // the second factor of owners and admins (server/src/auth/mfa.ts): 'user' level, so a sign-in that still has to enter
   // its code reaches them; every admin and owner endpoint refuses it until then
-  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', body: StartMfaEnrolmentBody, response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). With a step-up method already: this sign-in must be stepped up (403 step_up_required). With none: Confirm with Google first when a Google login is linked (409 google_first), else the password again or a Google check (403 reauth_required), and the owners are told. Refused (409) when one is set up already.' }),
+  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', body: StartMfaEnrolmentBody, response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). With a step-up method already: this sign-in must be stepped up (403 step_up_required). With none at all (Google that never vouched for its 2-Step Verification is none): the password again, or a fresh Google check for an account without one (403 reauth_required without it); the owners are told when it is confirmed. Refused (409) when one is set up already.' }),
   confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in is stepped up and this device trusted (unless trustDevice is false), and ten one-time recovery codes are shown once when the person had none (else an empty list: they keep theirs). Rate-limited.' }),
   // new recovery codes: admin-reauth (an owner or admin, this sign-in past its code, the password again or a Google
   // check), so an open browser alone cannot mint codes that sign in as them

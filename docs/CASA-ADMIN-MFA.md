@@ -15,15 +15,19 @@ accounts") and the session cookie under 2.2.1. Decision: [20261205-admin-step-up
 > codes, or Google's own 2-Step Verification proven by the `amr` and `auth_time` claims of a Google id_token for the
 > linked account. A verified device is remembered with a random token (only its hash stored) that ends after 30 days
 > without use, and at once on a password change, a factor reset, a role change or a sign-out of all devices. Wrong
-> codes are limited per session, per person and per network. The owner's first-run setup screens are the only
-> administrative screens before the factor, and only until that setup is finished. There is no configuration that
+> codes are limited per session, per person and per network. The owner's own first-run setup screens are the only
+> administrative screens before the factor: for the owner only, and only until the setup is finished or dismissed, the
+> owner has a method, or 7 days after the team was made, whichever comes first. There is no configuration that
 > turns the factor off on a server we host or that uses our Google client.
 
 ## Assessor walkthrough
 
-On the test team (qa.trina.app), with a test account that signs in with a password:
+On the test team (qa.trina.app), whose owner's Welcome is finished, with a test **admin** account that signs in with a
+password and has no two-step method yet. (Use an admin, not the owner of a new team: during the owner's first-run setup,
+at most 7 days and only until the owner has a method or finishes the Welcome, the owner's own setup screens answer
+before the factor, so `GET /api/admin/users` would answer 200 there.)
 
-1. Sign in as the test owner with the password: the app opens; no second factor is asked.
+1. Sign in as the test admin with the password: the app opens; no second factor is asked.
 2. Open Admin (any page): the "Confirm it's you" screen opens instead of the page. Call any admin endpoint with the
    session cookie, e.g. `GET /api/admin/users`: `403` with `{"error":{"code":"forbidden","params":{"reason":"step_up_required"}}}`.
 3. The account has no method yet: the screen leads through the forced first enrolment (the password again, an
@@ -35,8 +39,8 @@ On the test team (qa.trina.app), with a test account that signs in with a passwo
    devices within 15 minutes) the step-up locks for 15 minutes (`429`, reason `step_up_locked`, with `params.until` and
    `params.minutes`). A recovery code still works in either case (it has its own limit of 5 wrong in 15 minutes per
    sign-in), and so does Confirm with Google. The rest of the app keeps working; the owners get a notice.
-6. Admin › Members › the test owner (from a second owner) › "Reset two-step verification": every session of the test
-   owner ends; on the next sign-in, Admin asks for a first enrolment again.
+6. As the owner: Admin › Members › the test admin › "Reset two-step verification" (the owner's password again; only
+   the owner can): every session of the test admin ends; on the next sign-in, Admin asks for a first enrolment again.
 7. With a Google test account linked (2-Step Verification on): sign in with Google; Admin opens without a code. With
    2-Step Verification off on that Google account: Admin asks for a code (Google's `amr` has no "mfa").
 
@@ -45,7 +49,8 @@ On the test team (qa.trina.app), with a test account that signs in with a passwo
 - `__Host-mfa_device`: HttpOnly, Secure, SameSite=Lax, Path=/, no Domain; `Max-Age` 30 days, re-issued at most hourly
   while the device is used.
 - Value: 32 random bytes (`crypto.randomBytes`), base64url. The server stores only its SHA-256 with the person, the
-  device kind and the user agent, bound to a hash of the person's id, password hash and authenticator enrolment.
+  device kind and the user agent, bound to a hash of the person's id, password hash, authenticator enrolment and linked
+  Google account.
 - It never authenticates by itself: it only stands in for the second factor of a session that already proved the
   password or Google. It ends after 30 days without use, and at once with the events listed above.
 
