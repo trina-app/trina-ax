@@ -51,6 +51,7 @@ import { diskStat, unknownChanged } from './disk-stat'
 import { notifyStorageFilling } from '../notifications/service'
 import { PUSH_SECRETS_TEXT, pushSecretsProblem } from '../notifications/push-secrets'
 import { syncGit } from '../sync/git'
+import { bundleSyncRepos, syncUpkeep } from '../sync/rewrite'
 import { SYNC_TEXT } from '../sync/messages'
 
 /** the bootstrap's history detail of a version kept although the AI engine could not start on this server
@@ -117,7 +118,8 @@ export class OpsService {
     configurePlan({ file: this.layout.planFile, log: ctx.log.child({ c: 'plan' }) })
     // the operator's notices for the web banner (system/managed.ts); $MYCEL_NOTICES_FILE wins
     configureNotices({ file: this.layout.noticesFile, log: ctx.log.child({ c: 'notices' }) })
-    this.backups = new BackupManager({ db: ctx.db, dbFile: path.join(ctx.config.dataDir, 'app.db'), layout: this.layout, log: ctx.log.child({ c: 'backup' }), version: ctx.version, now: o.now })
+    // folder sync repos go as bundles, each under its repo's lock (sync/rewrite.ts)
+    this.backups = new BackupManager({ db: ctx.db, dbFile: path.join(ctx.config.dataDir, 'app.db'), layout: this.layout, log: ctx.log.child({ c: 'backup' }), version: ctx.version, now: o.now, syncBundles: (dir, previous) => bundleSyncRepos(ctx, dir, previous) })
     this.updates = new UpdateManager({
       appDir: this.layout.appDir, dataDir: ctx.config.dataDir, version: ctx.version, channel: ctx.config.update.channel,
       feedUrl: ctx.config.update.feedUrl, log: ctx.log.child({ c: 'update' }), allowUnsigned: o.allowUnsignedUpdates, rootDir: this.layout.rootDir,
@@ -1019,6 +1021,8 @@ export class OpsService {
     this.timers.push(setInterval(() => {
       if (!this.shouldRunDailyBackup()) return
       this.backups.run({ kind: 'daily', scope: 'full' }).catch((e) => log.error('daily backup failed', { err: e }))
+        // then the folder sync's nightly upkeep: purges from history, repack (sync/rewrite.ts; never throws)
+        .finally(() => syncUpkeep(this.ctx))
     }, 10 * 60_000))
     // storage: what uses the space 5 minutes after start, then hourly; the 80% notice and the grace state of a team over
     // its plan's limit are checked every 10 minutes

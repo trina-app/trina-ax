@@ -4071,6 +4071,8 @@ export const id: Record<MessageKey, string> = {
   "folderHistory.restartConfirm": "Mulai dari awal",
   "folderHistory.restarted": "Riwayat dimulai dari awal.",
   "folderHistory.earlierGone": "Titik sebelumnya dihapus saat riwayat dimulai dari awal.",
+  "folderHistory.removed": "File yang dihapus permanen",
+  "folderHistory.removedNote": "File yang dihapus permanen juga sudah dihapus dari riwayat ini.",
   "folderHistory.noFiles": "Tidak ada berkas yang berubah.",
   "folderHistory.change.added": "Ditambahkan",
   "folderHistory.change.changed": "Diubah",

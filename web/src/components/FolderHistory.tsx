@@ -74,6 +74,7 @@ export function pointText(p: SyncPoint, locale: Locale, t: T): string {
   if (p.kind === 'merge') return t('folderHistory.merge', { names: who })
   if (p.kind === 'restore') return t('folderHistory.restore', { name: who, time: formatDateTime(p.restoredTo ?? p.at, locale) })
   if (p.kind === 'restart') return t('folderHistory.restart', { name: who })
+  if (p.kind === 'removed') return t('folderHistory.removed')
   return who
 }
 
@@ -150,6 +151,7 @@ export function FolderHistoryModal({ syncId, path, onClose, onRestored }: { sync
       {data && (
         <>
           <p className="mb-2 text-sm text-muted" data-testid="folder-history-media">{t('folderHistory.media')}</p>
+          {data.removedAt && <p className="mb-2 text-sm text-muted" data-testid="folder-history-removed">{t('folderHistory.removedNote')}</p>}
           {!data.points.length && <p className="text-sm text-muted">{t('files.noHistory')}</p>}
           <ul className="divide-y divide-line" data-testid="folder-history-list">
             {data.points.map((p, i) => {

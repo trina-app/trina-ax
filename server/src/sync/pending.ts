@@ -31,6 +31,7 @@ import type { GitRepo } from './tree'
 import { allTables, tablesOf } from './tables'
 import type { Root, SyncService } from './service'
 import type { TextConflict } from './merge'
+import { purgeItems, purgeOids, purgeTest } from './purge-due'
 
 export const PENDING_MAX_MS = 24 * 3600_000
 
@@ -104,10 +105,14 @@ export async function closePendingAsCopy(sync: SyncService, root: Root, repo: Gi
   const kept: { path: string; copy: string }[] = []
   const ctx = sync.ctx
   const userId = row.user_id
+  // content deleted for good (or in a folder that became limited) is never written back as a copy (purge-due.ts)
+  const items = purgeItems(ctx.db, root.row.id)
+  const due = purgeTest(items), goneOids = purgeOids(items)
   if (userId && ctx.db.query('SELECT 1 FROM users WHERE id = ?').get(userId)) {
     const tmp = path.join(ctx.config.dataDir, 'sync', 'tmp')
     fs.mkdirSync(tmp, { recursive: true, mode: 0o700 })
     for (const c of conflictsOf(row)) {
+      if (due(c.path) || goneOids.has(c.theirs)) continue
       try {
         const bytes = await repo.blob(c.theirs)
         const sha = crypto.createHash('sha256').update(bytes).digest('hex')
