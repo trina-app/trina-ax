@@ -65,6 +65,11 @@
   "reason": "roleSql(): the guest-aware role (inPlaceEvenIfOff: a removed guest's own access)"
  },
  {
+  "file": "auth/sms.ts",
+  "sql": "SELECT id FROM users WHERE role NOT IN ('owner', 'admin') OR deleted_at IS NOT NULL OR guest = 1",
+  "reason": "the sweeper drops text-message numbers of everyone who is not an owner or admin: a guest (role 'member', guest = 1) is dropped by both the role and the guest test"
+ },
+ {
   "file": "auth/team-links.ts",
   "sql": "SELECT id FROM users WHERE role = 'owner' AND status = 'active' AND deleted_at IS NULL",
   "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
