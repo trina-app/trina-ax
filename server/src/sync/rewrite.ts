@@ -26,7 +26,8 @@
 //   7 failed nights (one weekly fallback); until then the items stay and every list keeps leaving their paths out. A
 //   deleted account's personal folder (moved to the owner's archive) always starts again. Starting again: main's tree
 //   without the purged entries as the only point ("History restarted because files were permanently deleted",
-//   `Sync-kind: restart`), the old main maps to it, then gc --prune=now.
+//   `Sync-kind: restart`), the old main maps to it, then gc --prune=now. Text conflicts that still wait then (none on a
+//   purged path: step 2) keep the computer's version as a conflict copy first (closePendingAsCopy).
 // - A computer on a rewritten point keeps going through sync_idmap. One on a point the repo no longer has is on an
 //   unknown base (decision 20261204): it combines by each file's sha256 and sends back nothing it did not change.
 // - Nightly upkeep: then `git repack --geometric=2 -d` for every repo, under its lock. Unreachable objects are pruned
@@ -41,7 +42,7 @@ import { inProjectQueue } from '../devenv/track'
 import { EMPTY_TREE, syncGit } from './git'
 import { TRAILER } from './history'
 import { recoverJournals } from './journal'
-import { closeRow, conflictsOf, openPendingRows } from './pending'
+import { closePendingAsCopy, closeRow, conflictsOf, openPendingRows } from './pending'
 import { parsePurgedPaths, purgeItems, purgeOids, purgeTest, settlePurgeItems, underItem, type PurgeItem } from './purge-due'
 import { syncOf, type Root, type SyncService } from './service'
 import { GitRepo, type Mode, type TreeEntry } from './tree'
@@ -353,7 +354,14 @@ export function swapIn(ctx: AppContext, rootId: string): void {
 async function startAgain(sync: SyncService, rootId: string, repo: GitRepo, drop: (p: string, oid: string) => boolean, why: 'purge' | 'account'): Promise<void> {
   const ctx = sync.ctx
   const main = await repo.ref('refs/heads/main')
-  for (const r of openPendingRows(ctx, rootId)) await closeRow(ctx, repo, r)
+  // a waiting text conflict on a path that stays: the computer's version is kept as a conflict copy (as at 24 h or a
+  // restore); closePendingAsCopy itself leaves out the purged paths and bytes. Only when nothing is left to copy (the
+  // folder is away) the row closes with no copy
+  const root = sync.rootById(rootId)
+  for (const r of openPendingRows(ctx, rootId)) {
+    if (root) await closePendingAsCopy(sync, root, repo, r, 'restore')
+    else await closeRow(ctx, repo, r)
+  }
   for (const { ref } of await refsOf(repo)) if (ref !== 'refs/heads/main') await repo.run(['update-ref', '-d', ref], { okCodes: [1, 128] })
   const paths = new Set<string>()
   if (main) {
