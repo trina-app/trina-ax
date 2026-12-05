@@ -18,7 +18,7 @@ git in the terminal under #918's rules.
 ## Scope
 
 In:
-- **Mode per project on the server.** Table `sync_github` (migration 705): one row per project, `owner/repo`, who linked
+- **Mode per project on the server.** Table `sync_github` (migration 706 (705 is taken by #1092)): one row per project, `owner/repo`, who linked
   it. Set by the first editor who links; every later computer follows it. Why not `sync_roots.mode = 'github'`: 704's
   `CHECK (mode IN ('trina'))` can only change by rebuilding `sync_roots`, and dropping it inside the migration
   transaction (foreign keys on) would cascade-delete `sync_pending`, `sync_journal` and `sync_idmap`. A project with a
@@ -67,7 +67,7 @@ Out (listed):
 ## Steps
 
 1. Plan (this commit).
-2. Migration 705, shared API, server service + routes, link refusal, history filter.
+2. Migration 706, shared API, server service + routes, link refusal, history filter.
 3. GitHub repo listing in `server/src/integrations/github/app.ts` + `Integrations.githubReposOf(viewer)`.
 4. Desktop: mode check, the two questions, GitHub-mode pane line and clone line, HEAD flag, pull-then-run.
 5. i18n (en source + ko, ja, zh, es, id as the desktop file has), docs, changes, decision.

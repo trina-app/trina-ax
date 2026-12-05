@@ -10,7 +10,7 @@
   "Keep in step with the team" (docs/decisions/20261202-folder-sync.md) or "Connect a GitHub repository". GitHub is then
   the sync: Trina never sends or receives that folder, and the AI uses real git in the terminal under #918's rules.
 - **Rule:**
-  - **One mode per project, on the server.** `sync_github` (migration 705): the project, `owner/repo`, who set it. The
+  - **One mode per project, on the server.** `sync_github` (migration 706 (705 is taken by #1092)): the project, `owner/repo`, who set it. The
     first editor who links decides; every later computer follows. A reader never decides: the first Trina link of a
     project needs edit access too (`read_only`). A project with a `sync_github` row is refused by `POST /api/sync/link`
     (`github_mode`); a project with a `sync_roots` row cannot be set to GitHub (`mode_set`). Each check runs with no
