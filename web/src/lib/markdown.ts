@@ -3,6 +3,7 @@
 import remend from 'remend'
 import { FILE_VIEW_PATH, locFromQuery, type SourceLoc } from '@mycel/shared/api'
 import { parsePlace } from '@mycel/shared/places'
+import { SAFE_SCHEMES } from './safe-href'
 
 // $…$ is math when (as in pandoc) the opening $ is followed and the closing $ preceded by a non-space, and the closing
 // $ is not followed by a digit: "$1$", "$x^2$" are math; "$5 coupon and $10 off" is not.
@@ -52,7 +53,6 @@ export type LinkKind =
   | { kind: 'app'; href: string }
   | { kind: 'blocked' }
 
-const SAFE_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:'])
 
 /** A team-folder path that names a file (has an extension), not a folder: share_file / make_file links to files. */
 export const looksLikeFile = (p: string) => /\.[A-Za-z0-9]{1,10}$/.test(p.slice(p.lastIndexOf('/') + 1))

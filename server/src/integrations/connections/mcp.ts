@@ -349,6 +349,7 @@ export function toolOf(t: unknown, hide: Hide = keep, note?: SizeNote): RemoteTo
   // readOnly is the remote server's own readOnlyHint (not checked here), never with destructiveHint (a tool that says
   // both is taken as a change; QA TC-4900): it decides the room card and, for a scheduled run's result, whether a failed
   // call is a look-up (chat/schedule-outcome.ts). It never hides a refused change of our own tools. In a shared chat
-  // the name must agree too (read-mark.ts)
+  // the name must agree too, and a connection that is not a listed service (added by its address) never skips a card
+  // by it, nor by nonDestructive (read-mark.ts hintsTrusted)
   return { name: x.name, title, description: cutWords(clean(x.description, Infinity, hide), MAX_DESCRIPTION), readOnly: x.annotations?.readOnlyHint === true && x.annotations?.destructiveHint !== true, inputSchema: JSON.parse(json), ...(x.annotations?.readOnlyHint !== true && x.annotations?.destructiveHint === false ? { nonDestructive: true as const } : {}) }
 }

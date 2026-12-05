@@ -43,7 +43,7 @@ import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, 
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
 import { withDemoChat } from '../../demo/fakes/scope'
-import { argsReachOthers, namedAsChange, nameWords, plainName, readKind, readsHere, takesRecipient } from './read-mark'
+import { argsReachOthers, hintsTrusted, namedAsChange, nameWords, plainName, readKind, readsHere, takesRecipient, type HintRow } from './read-mark'
 import { keepConnectorAllow, keepToolAllow, sharedBind, toolAllowed } from './tool-allow'
 import type { RemoteTool } from './mcp'
 import { answerCount, endOfKind, errorLine } from './step-outcome'
@@ -415,8 +415,10 @@ const CREATE_VERBS = new Set(['create', 'new', 'add', 'make', 'generate', 'build
 const MONEY = /pay|charg|order|invoice|purchas|checkout|subscri|refund|transfer|billing|price|buy|sell|book|reserv|donat|wallet|card/i
 /** a new thing that others can reach, or that grants access (security review): never the create tier */
 const REACHES = /public|publish|webhook|hook|key|token|secret|credential|password|user|member|role|permission|access|repo|gist|issue|pull|release|deploy|dns|domain|link|invit|guest|account|org|team|workspace|channel|group|campaign|broadcast|newsletter|ticket/i
-export function createTool(row: Pick<Row, 'google_app'>, t: Pick<RemoteTool, 'name' | 'title' | 'nonDestructive'> & { inputSchema?: unknown }, args: unknown): boolean {
-  if (!t.nonDestructive || row.google_app) return false
+export function createTool(row: HintRow, t: Pick<RemoteTool, 'name' | 'title' | 'nonDestructive'> & { inputSchema?: unknown }, args: unknown): boolean {
+  // a connection whose own marks are not trusted (added by its address: read-mark.ts hintsTrusted): its word that a tool
+  // destroys nothing never skips the card (docs/decisions/20261205-unlisted-connection-hints.md)
+  if (!t.nonDestructive || row.google_app || !hintsTrusted(row)) return false
   const name = plainName(t.name), title = plainName(t.title)
   if (!name || name !== t.name.normalize('NFKC') || !/^[\x21-\x7e]+$/.test(name) || !/^[\x20-\x7e]*$/.test(title)) return false
   const w = nameWords(name)
@@ -996,7 +998,7 @@ async function unsureGate(ctx: AppContext, row: Row, t: RemoteTool, args: unknow
   if (!person || person.unattended) {
     throw new CallError(refusal({
       done: `${t.name} of ${row.name} did not run.`, why: cardReason('unattended'),
-      also: `its name says it may change something although ${row.name} says it only reads, so it needs the user's yes on a card in a shared chat`,
+      also: hintsTrusted(row) ? `its name says it may change something although ${row.name} says it only reads, so it needs the user's yes on a card in a shared chat` : `${row.name} was added by its address, so its own word that ${t.name} only reads is not taken: it needs the user's yes on a card`,
       next: 'say so in the summary; the user can allow it in a chat, where they answer the card', names: [row.name],
     }), 'refused (nobody to ask)')
   }
