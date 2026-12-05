@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 00:23
 - Branch: `demo/api-key-only`
-- Status: in progress
+- Status: done
 - Where: demo-gate/ (config, upstream, README, examples, linux hosting files, tests), the demo's decision and builder
   comments. Why: the credential handling lives in the gate (see docs/REPOSITORY-RULES.md)
 - Version impact: none: demo-gate is a private operator tool outside the app, server and release bundles; nothing a
@@ -52,3 +52,6 @@ demo-gate/test (x-api-key, no Bearer, oauth beta stripped, the 429 rest stop), `
 
 ## Result
 
+Built as planned in https://github.com/trina-app/trina-ax/pull/1080. The usage log line drops the window fields
+(\`u5h\`, \`u7d\`) and health drops \`upstream.limits\`. Left as is: the server's free-roam "Demo AI" stand-in connection
+inside each visitor's copy (server code, a dummy token that only reaches the gate, which drops it).
