@@ -64,7 +64,7 @@ import { isPeopleRow } from '../chat/chat-audience'
 import { isInternalChat } from '../chat/internal-chats'
 import { dropFolderRow, ensureFolderRow as folderRowFor, getFolder, getFolderByPath, resolveFolderPath, writeFolderAccess } from '../admin/folders'
 import { chatFolderRules, chatRootOf, inPersonalFiles, SYNCED_DIR_NAMES, syncedDirName, titleSegment, writeChatFolderRules } from './chat-folder'
-import { foldKey } from '../policy/names'
+import { badSegment, foldKey } from '../policy/names'
 import { rmdirPinned } from '../policy/pinned'
 import { purgedPaths, purgeItems, purgeOids, purgeTest, underItem } from './purge-due'
 
@@ -950,9 +950,16 @@ export class SyncService {
     const paths = [...sent.map((f) => f.path), ...meta.deletes, ...meta.media.map((m) => m.path)]
     if (new Set(paths).size !== paths.length) refuse('validation', 'bad_path', 'a path is in the send twice')
     if (new Set(meta.bases.map((b) => b.path)).size !== meta.bases.length) refuse('validation', 'bad_path', 'a path is in bases twice')
+    // A path refused by its name says which path (params.path): the computer leaves that one out, lists it and sends the
+    // rest (Windows QA W4). The written paths also get the team files' own name rules (policy/names.ts) here, before
+    // anything is committed or written: a name the write step would refuse failed there, after the commit, and stopped
+    // the whole send.
+    const written = new Set([...sent.map((f) => f.path), ...meta.media.map((m) => m.path)])
+    const badName = (p: string, why: string): never => { throw new HttpError('validation', why, { params: { reason: 'bad_path', path: p } }) }
     for (const p of paths) {
       const v = judgePath(p)
-      if (v.kind !== 'ok') refuse('validation', 'bad_path', v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})`)
+      if (v.kind !== 'ok') badName(p, v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})`)
+      if (written.has(p)) for (const seg of p.split('/')) { const why = badSegment(seg); if (why) badName(p, why) }
       if (isUnderAny(p, root.limited)) refuse('forbidden', 'left_out', 'a folder with its own access')
     }
     // the file type check of every upload (uploads/file-type.ts, CASA 5.2.1): a program or a disguised page is left out

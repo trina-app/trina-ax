@@ -6,7 +6,9 @@
 // foldKey (NFKC, lower case), then trailing dots and spaces removed. Windows and macOS open ".GIT. " or ".g​it"
 // as the same folder as ".git", so the table compares keys, not raw names.
 //
-// Two results: 'exclude' (the path is left out with no message) and 'refuse' (the send stops with a line). The table
+// Two results: 'exclude' (the path is left out with no message) and 'refuse' (a name some computer cannot use: the
+// desktop leaves it out and lists it, the server refuses a send that holds it). Every rule applies on every OS: a name
+// that one OS refuses (Windows: < > : " | ? *, a trailing dot or space, CON, NUL ...) is refused everywhere. The table
 // is checked first, so a name that is in the table (GIT~1, a ".env" with a zero-width mark) is left out, not refused.
 //
 // This file must load in Bun and in Node or Electron: no imports but ./*.ts, no Bun globals, no enums or namespaces.
@@ -58,6 +60,11 @@ const FORMAT = /\p{Cf}/u
 const DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)( *\..*)?$/
 // 8.3 short names (PROGRA~1, REPORT~2.DOC): Windows opens them as a different long name; checked on the key
 const SHORT_83 = /~\d+(\.[^.]{0,3})?$/
+// characters Windows cannot store in a name (':' has its own reason above). Refused on every computer, as the team files
+// refuse them (server/src/policy/names.ts): a Mac user's `q?.txt` would otherwise stop the send (Windows QA W4)
+const WINDOWS_CHARS = /[<>"|?*]/
+// a name that ends with a dot or a space: Windows drops them, so `notes.` and `notes` are one file there
+const TRAILING_DOT_SPACE = /[. ]$/
 
 export type NameVerdict = { kind: 'ok' } | { kind: 'exclude'; rule: string } | { kind: 'refuse'; reason: string }
 
@@ -70,6 +77,8 @@ export function judgeName(name: string, top: boolean): NameVerdict {
   if (FORMAT.test(name)) return { kind: 'refuse', reason: 'format character' }
   if (DEVICE.test(key)) return { kind: 'refuse', reason: 'device name' }
   if (SHORT_83.test(key)) return { kind: 'refuse', reason: 'short name' }
+  if (WINDOWS_CHARS.test(name)) return { kind: 'refuse', reason: 'windows character' }
+  if (TRAILING_DOT_SPACE.test(name)) return { kind: 'refuse', reason: 'trailing dot or space' }
   return { kind: 'ok' }
 }
 
