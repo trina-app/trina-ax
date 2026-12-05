@@ -181,6 +181,14 @@
     stays on this computer only (`localOnly`: never sent as new, never deleted), and a differing local edit keeps the
     team's version beside it. A synced folder that is gone or is now a link is not synced at all (`missing`), so it is
     never sent as every file deleted.
+- **Combine counts only after the read (batch 2026-12-05):** a text conflict is combined only when the team file was
+  written after that chat's turn read it at `chat:sync/<id>/<path>` (`sync_pending.read_json`, migration 708). A team
+  file changed with no such read (an edit in Files, another chat's AI) closes the row as a conflict copy at once
+  (`closePendingAsCopy`, why `edited`). Every main-AI turn of a chat with waiting conflicts is told to combine them
+  first (`chat/prompt.ts` folderSyncLines).
+- **Known limit:** the person's own Claude Code or Codex CLI, using the trina-chrome tools on their computer, can run
+  commands in a synced folder without the received-code flag (decision 12): the flag is checked only by the desktop
+  app's own terminal runs. Their own tool's permission prompts apply there.
 - **Left out on purpose:** `systemd-run --scope` for the memory limit. A server that runs as a system service cannot
   start a scope without privileges, so the runner watches the resident memory instead.
 - **Tests:** `tests/unit/b-sync-git.test.ts` (the runner's environment, hooks, network, attributes on git below 2.43,
