@@ -24,8 +24,9 @@ export function codeProblem(raw: string, recoveryToo: boolean): 'mfa.codeSix' | 
 
 export function MfaCodeForm({ mode, shared, onDone, label, testId = 'mfa-code-form' }: {
   /** verify: a code from the app (or a recovery code) steps this sign-in up; recovery: a recovery code; enrol: the first
-   * code from an app just added confirms it (its recovery codes come back) */
-  mode: 'verify' | 'recovery' | 'enrol'
+   * code from an app just added confirms it (its recovery codes come back); sms: a texted code steps this sign-in up;
+   * sms-enrol: the code texted to a number being added confirms it (its recovery codes come back) */
+  mode: 'verify' | 'recovery' | 'enrol' | 'sms' | 'sms-enrol'
   /** "This is a shared computer" is ticked: this device is not remembered (trustDevice false) */
   shared?: boolean
   /** enrol: the new recovery codes (empty: the person keeps theirs); verify and recovery: null */
@@ -54,6 +55,12 @@ export function MfaCodeForm({ mode, shared, onDone, label, testId = 'mfa-code-fo
       if (mode === 'enrol') {
         const r = await api.call(API.confirmMfaEnrolment, { body: { code: typedCode(code), ...trustBody } })
         await onDone(r.recoveryCodes)
+      } else if (mode === 'sms-enrol') {
+        const r = await api.call(API.confirmSmsEnrolment, { body: { code: typedCode(code), ...trustBody } })
+        await onDone(r.recoveryCodes)
+      } else if (mode === 'sms') {
+        await api.call(API.verifyMfa, { body: { code: typedCode(code), method: 'sms', ...trustBody } })
+        await onDone(null)
       } else {
         await api.call(API.verifyMfa, { body: { code: typedCode(code), ...trustBody } })
         await onDone(null)
@@ -72,7 +79,7 @@ export function MfaCodeForm({ mode, shared, onDone, label, testId = 'mfa-code-fo
 
   return (
     <form onSubmit={(e) => void submit(e)} noValidate className="space-y-3" data-testid={testId}>
-      <Field label={label ?? t(recoveryToo ? 'stepUp.recoveryLabel' : 'mfa.code')}>
+      <Field label={label ?? t(recoveryToo ? 'stepUp.recoveryLabel' : mode === 'sms' || mode === 'sms-enrol' ? 'sms.code' : 'mfa.code')}>
         <input className={inputCls} name="code" inputMode={recoveryToo ? 'text' : 'numeric'} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
           value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
       </Field>

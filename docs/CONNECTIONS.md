@@ -77,7 +77,9 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
   used (the id_token's `amr`). Making a team connection is management: an owner or admin whose sign-in has not
   confirmed gets the confirmation step on the click. An owner's or admin's password reset or reset link for a person
   (when made and when used) drops that person's own Google tokens (Drive removed, Google apps "Reconnect";
-  [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)).
+  [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)). On a hosted team an owner or
+  admin may also confirm with a texted code; the text is sent through the hosting service, never a connection, and a
+  self-installed server offers none ([20261205-admin-step-up-sms](decisions/20261205-admin-step-up-sms.md)).
 - The desktop terminal (`terminal_*` tools; not a connection, the person's own computer): desktop app only, never the
   web or a phone. It works in shared and project chats behind the person's once-per-person notice, as their own
   connections do (docs/decisions/20261201-terminal-shared-heavy-jobs.md). Its "Always allow" rules are kept by the

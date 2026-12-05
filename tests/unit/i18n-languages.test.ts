@@ -138,6 +138,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'shared/src/key-labels.ts': { why: 'Korean words that name a key or token before a pasted value, for the message box hold (not screen text)', also: /토큰\|인증키/ },
   'shared/src/secrets.ts': { why: 'Korean words that announce a password or token in pasted text (not screen text)', also: /비밀번호\|비번\|패스워드/ },
   'shared/src/page-keys.ts': { why: 'Korean words that label a key on a web page and say a key is shown only once (patterns the server matches in browser results, not screen text)', also: /^const KO_(KEY_WORD|WEAK_KEY_WORD|PASSWORD_WORD|TOKEN_WORD|NAMED_KEY|REVEAL|SAMPLE_BEFORE) = \// },
+  'shared/src/cloud-protocol/sms.ts': { why: 'the one fixed Korean text of a step-up code the hosting service texts (ko next to en, the plan\'s wording)', also: /^\s*ko: \(code\) => / },
   'shared/src/search-text.ts': { why: 'the Korean particles a room message search leaves off a word ("회의를" is searched as "회의") and the Hangul syllable range (grammar, not screen text)', also: /^const (PARTICLES|HANGUL_WORD)\b/ },
   'shared/src/search-ko.ts': { why: 'the Korean verb endings and syllables a search reads a verb\'s other forms by ("만든" finds "만들었어요"; grammar, not screen text)', also: /./ },
   'server/src/rooms/search.ts': { why: 'from:나 (Korean for from:me) and the Hangul syllable range a search ranks with (not screen text)', also: /v === '나'|^const HANGUL = / },

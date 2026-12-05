@@ -8,11 +8,13 @@
 // - Wrong codes lock the step-up for 15 minutes (Me.session.stepUp.lockedUntil): the screen says until when, and that
 //   the rest of the app works as usual.
 // - No method yet: the first-time setup. With a Google login linked, Google's own 2-Step Verification (Confirm with
-//   Google), or an authenticator app instead; without one, the authenticator app (AuthenticatorSetup.tsx).
+//   Google), or an authenticator app instead; without one, the authenticator app (AuthenticatorSetup.tsx). On a hosted
+//   server where texts are on, text messages are the third choice (Sms.tsx), never the first.
+// - A text-message code (Sms.tsx SmsStepUp): sent only when asked; "Didn't get it?" after 30 s.
 // - The recovery codes: shown once at the setup (kept in RecoveryCodes.tsx useShownRecoveryCodes, so the next read of
 //   the account cannot take them off screen), and made right after any step-up that left the person with none (the
 //   first one through Google): "I saved them" before Continue.
-import { ArrowLeft, KeyRound, LifeBuoy, ShieldCheck, Smartphone } from 'lucide-react'
+import { ArrowLeft, KeyRound, LifeBuoy, MessageSquare, ShieldCheck, Smartphone } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PRODUCT } from '@mycel/shared'
@@ -26,10 +28,11 @@ import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
 import { MfaCodeForm } from '../MfaCodeForm'
 import { Button, Spinner } from '../ui'
 import { AuthenticatorSetup } from './AuthenticatorSetup'
+import { masked, SmsSetup, SmsStepUp } from './Sms'
 import { SharedComputer } from './SharedComputer'
 import { useGoogleStepUp } from './useGoogleStepUp'
 
-type View = StepUpMethod | 'setup' | 'setup-app'
+type View = StepUpMethod | 'setup' | 'setup-app' | 'setup-sms'
 
 /** The step-up is locked now (too many wrong codes): until when, else null. */
 export function lockedUntil(s: StepUpState | undefined, now = Date.now()): string | null {
@@ -138,9 +141,11 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const [shared, setShared] = useState(false)
   const refreshMe = useSession((x) => x.refreshMe)
   const google = useGoogleStepUp(() => rememberStepUpMethod(userId, 'google'))
+  // "Didn't get it?" shows the other ways itself
+  const [smsHelp, setSmsHelp] = useState(false)
   // the person gained a method meanwhile (another window): from the setup to the code
   useEffect(() => {
-    if ((view === 'setup' || view === 'setup-app') && firstStepUpView(s, null) !== 'setup') setView(firstStepUpView(s, lastStepUpMethod(userId)))
+    if ((view === 'setup' || view === 'setup-app' || view === 'setup-sms') && firstStepUpView(s, null) !== 'setup') setView(firstStepUpView(s, lastStepUpMethod(userId)))
   }, [s, view, userId])
   // wrong codes locked the authenticator (never a recovery code or Google): its view says until when; the other ways
   // that still work stay right under it (QA 2026-12-05: the lock offered only "Check again")
@@ -168,9 +173,26 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
     </div>
   )
 
+  // text messages as the last choice of the first-time setup (hosted servers where texts are on)
+  const smsChoice = s.smsAvailable ? <OtherWay icon={<MessageSquare size={15} aria-hidden />} label={t('stepUp.setup.sms')} onClick={() => setView('setup-sms')} testId="step-up-setup-use-sms" /> : null
+  if (view === 'setup-sms') {
+    return (
+      <div className="space-y-4">
+        <SmsSetup testId="step-up-setup-sms" onCodes={(c) => savedOrDone(c, userId, refreshMe, 'sms')} />
+        <OtherWay icon={<ArrowLeft size={15} aria-hidden />} label={t(s.googleLinked ? 'stepUp.google' : 'stepUp.setup.app')} onClick={() => setView(s.googleLinked ? 'setup' : 'setup-app')} testId="step-up-setup-back" />
+      </div>
+    )
+  }
   if (view === 'setup') {
     // no method yet: Google's own 2-Step Verification when a Google login is linked, else the authenticator app
-    if (!s.googleLinked) return <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
+    if (!s.googleLinked) {
+      return (
+        <div className="space-y-4">
+          <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
+          {smsChoice}
+        </div>
+      )
+    }
     return (
       <div className="space-y-4" data-testid="step-up-setup">
         <div className="space-y-2">
@@ -180,6 +202,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
           <p className="text-xs text-muted" data-testid="step-up-setup-app-hint">{t('stepUp.setup.googleFirst')}</p>
         </div>
         <OtherWay icon={<Smartphone size={15} aria-hidden />} label={t('stepUp.setup.app')} onClick={() => setView('setup-app')} testId="step-up-setup-use-app" />
+        {smsChoice}
       </div>
     )
   }
@@ -188,13 +211,15 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
       <div className="space-y-4">
         <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
         {s.googleLinked && <OtherWay icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.google')} onClick={() => setView('setup')} testId="step-up-setup-back-google" />}
+        {smsChoice}
       </div>
     )
   }
 
   const others = methods.filter((m) => m !== view)
-  const otherLabel = (m: StepUpMethod) => t(m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
-  const otherIcon = (m: StepUpMethod) => m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
+  const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
+  const otherIcon = (m: StepUpMethod) => m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
+  const otherButtons = others.map((m) => <OtherWay key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setSmsHelp(false); setView(m) }} testId={`step-up-use-${m}`} />)
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
@@ -212,16 +237,17 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
           <SharedComputer checked={shared} onChange={setShared} />
         </div>
       )}
+      {view === 'sms' && s.sms && <SmsStepUp sms={s.sms} onDone={done('sms')} others={otherButtons} onDidntGetIt={setSmsHelp} />}
       {view === 'recovery' && (
         <div className="space-y-3" data-testid="step-up-method-recovery">
           <p className="text-sm text-muted">{t('stepUp.recoveryHint')}</p>
           <MfaCodeForm mode="recovery" testId="step-up-recovery" onDone={done('recovery')} />
         </div>
       )}
-      {others.length > 0 && (
+      {others.length > 0 && !(view === 'sms' && smsHelp) && (
         <div className="border-t border-line pt-3" data-testid="step-up-other-ways">
           <p className="mb-1 text-xs text-faint">{t('stepUp.otherWays')}</p>
-          {others.map((m) => <OtherWay key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setView(m) }} testId={`step-up-use-${m}`} />)}
+          {otherButtons}
         </div>
       )}
     </div>
@@ -238,8 +264,8 @@ function OtherWay({ icon, label, onClick, testId }: { icon: ReactNode; label: st
 
 /** The authenticator was added: its recovery codes stay on screen (above the next read of the account) until saved;
  * none (the person keeps theirs): the account is read again and the page asked for opens. */
-function savedOrDone(codes: string[], userId: string, refreshMe: () => Promise<void>) {
-  rememberStepUpMethod(userId, 'totp')
+function savedOrDone(codes: string[], userId: string, refreshMe: () => Promise<void>, method: StepUpMethod = 'totp') {
+  rememberStepUpMethod(userId, method)
   if (codes.length) useShownRecoveryCodes.getState().show(codes, null, userId)
   void refreshMe()
 }

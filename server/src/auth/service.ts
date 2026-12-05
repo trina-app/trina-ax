@@ -324,7 +324,7 @@ export class AuthService implements SessionService {
   private stepUpOfMe(userId: string, role: UserRow['role'], sessionId: string) {
     if (!mfaEligible(this.ctx, role)) return {}
     const st = stepUpState(this.ctx, userId, sessionId, this.now())
-    return { stepUp: { verified: st.verified, methods: { totp: st.totp, google: st.google }, googleLinked: st.googleLinked, recoveryLeft: st.recoveryLeft, ...(st.broken ? { broken: true as const } : {}), ...(st.lockedUntil ? { lockedUntil: st.lockedUntil } : {}) } }
+    return { stepUp: { verified: st.verified, methods: { totp: st.totp, google: st.google, sms: !!st.sms }, googleLinked: st.googleLinked, recoveryLeft: st.recoveryLeft, ...(st.broken ? { broken: true as const } : {}), ...(st.lockedUntil ? { lockedUntil: st.lockedUntil } : {}), sms: st.sms, smsAvailable: st.smsAvailable } }
   }
 
   /** The HWP Preview plugin is on and usable here (plugins/manager.ts); a plugin store that cannot be read is off. */

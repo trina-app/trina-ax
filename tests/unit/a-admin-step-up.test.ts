@@ -139,7 +139,7 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     const login = await c.login('olga', OWNER_PW)
     // nothing about a code in the sign-in itself
     expect(login.me.session.stepUp).toMatchObject({ verified: false })
-    expect((await c.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false }, googleLinked: false, recoveryLeft: 0 })
+    expect((await c.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
     for (const p of ['/api/chats', '/api/projects', '/api/me/mfa/trusted-devices']) expect(`${p} ${(await c.try('GET', p)).status}`).toBe(`${p} 200`)
     for (const p of [ADMIN, ADMIN2, '/api/admin/users']) {
       const r = await c.try('GET', p)
@@ -158,7 +158,7 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
     expect(recovery).toHaveLength(10)
     expect(confirm.headers.getSetCookie().some((x) => /^mycel-dev-mfa_device=[A-Za-z0-9_-]{43}; .*Max-Age=2592000/.test(x))).toBe(true)
     expect(owner.device).toBeTruthy()
-    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false }, googleLinked: false, recoveryLeft: 10 })
+    expect((await owner.call('GET', '/api/me')).session.stepUp).toEqual({ verified: true, methods: { totp: true, google: false, sms: false }, googleLinked: false, recoveryLeft: 10, sms: null, smsAvailable: false })
     expect((await owner.try('GET', ADMIN)).status).toBe(200)
     // a second authenticator: refused
     expect((await owner.try('POST', '/api/me/mfa/enrol', { password: OWNER_PW })).status).toBe(409)
