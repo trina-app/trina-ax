@@ -1,378 +1,360 @@
 # Admin step-up: a second factor to open the admin interface, not to sign in
 
-- Date (UTC): 2026-12-05 00:35 (revised 2026-12-05 after the owner approved phase 1)
+- Date (UTC): 2026-12-05 00:35 (revised the same day; this version is the scope the owner approved)
 - Branch: `fix/admin-step-up-mfa`
-- Status: draft, phase 1 approved by the owner (2026-12-05); no code yet
-- Where: server/src/auth, server/src/http, shared/src/api, web; a read of server/src/integrations/google-drive/broker.ts
-  for the off-switch guard. No trina-cloud change. Why: sign-in, the endpoint gate and the admin screens live there (see
-  docs/REPOSITORY-RULES.md)
-- Version impact: **patch, 0.38.2, shipped as a security fix** (owner, 2026-12-05). Reason: it closes a CASA 3.3.1 gap
-  (admin MFA was opt-in). It does bring a visible new step and screens, which docs/RELEASE-CI.md would otherwise call
-  minor. The release notes say so under "admin checks".
+- Status: approved by the owner (2026-12-05), plan only, no code yet
+- Where:
+  - this repo: server/src/auth, server/src/http, server/src/auth/google-login*.ts, shared/src/api, web
+  - phase 1b only: shared/src/cloud-protocol (MIT) and a trina-cloud PR
+
+  Why: sign-in, the endpoint gate, Google sign-in and the admin screens live there (see docs/REPOSITORY-RULES.md).
+- Version impact: **minor, 0.39.0** (owner). Reason: a new step and a new Settings page are visible, and the team
+  switch "Require two-step sign-in" goes. Released after 0.38.x.
+- Supersedes: PR #1084 (closed; "a team Google Workspace connection forces sign-in MFA").
 
 ## Goal
 
 CASA 3.3.1: "administrative interfaces enforce MFA for all administrative accounts". Today the second factor is a
-sign-in gate, and it is opt-in. The `personal` default asks nobody who has not enrolled
-(docs/decisions/20261202-admin-mfa-opt-in.md). The `google` level asked everyone only while Google data was connected,
-and #1068 narrowed it. So most owners and admins never pass a second factor.
+sign-in gate, opt-in by default. The rule (owner, 2026-12-05):
 
-Phase 1 rule (owner, 2026-12-05):
+1. Owners and admins sign in with a password or Google and use the app as members do: **no second step for ordinary
+   use**. Members are never asked.
+2. Opening the **administrative interface** needs a second factor in that sign-in ("step-up"), for every owner and
+   admin. This applies on every server we host, and on self-hosted servers unless their operator turned it off where
+   allowed (below).
+3. After a factor passes, the device stays trusted on a sliding window: every admin use renews it, and it ends after
+   **30 days unused**. There is no absolute cap.
+4. Factors, chosen and managed by the person in **Settings › Two-step verification** (like Google's 2-Step
+   Verification page: several methods, one default):
+   - (a) Google sign-in that Google itself verified with 2-Step Verification (automatic, no prompt);
+   - (b) an SMS code (phase 1b);
+   - (c) an authenticator app plus recovery codes.
 
-1. Owners and admins sign in with a password or Google and use the app as members do. Ordinary use has no second step.
-2. Opening the **admin interface** needs a second factor in this sign-in ("step-up"), for every owner and admin, on
-   every server, unless a self-hosted operator turned it off where that is allowed (below).
-3. After the factor passes, the device stays trusted on a **sliding** window: every admin use renews it, and it ends
-   after **30 days without admin use**. There is **no absolute cap** (see "Session length").
-4. Factor: the existing authenticator app (TOTP) plus recovery codes. No passkeys (WebAuthn) anywhere, ever. No e-mail
-   codes (NIST SP 800-63B: e-mail is not an out-of-band channel).
-5. First-time setup is rewritten for non-developers. The person is never locked out of the normal app, and the owner
-   can always recover.
-6. Kept from #1068: an owner's or admin's password reset or reset link drops the person's own Google tokens
-   (`takePersonalGoogle`, audit `user.google_data_dropped`).
-7. Admin file access (staff `write` outside the projects zone, what Trina AI sees for an admin) stays without the step
-   (owner D4).
+   No e-mail codes, and no passkeys, ever.
+5. Never locked out of the normal app; the owner can always recover.
+6. Kept from #1068: an owner's or admin's password reset or reset link drops the person's own Google tokens.
 
-Later, not in this plan:
-
-- **Phone-app approval like LINE PC:** the new device shows a code, and the person types it into the signed-in Trina
-  phone app, which must itself be a trusted device. Push delivery can come with it. Device-to-device approval and
-  number matching are dropped from phase 1.
-- **SMS codes:** later, and only with the owner's OK (cost and sender registration).
+**"Administrative interface" means management** (review 3): changing who is in the team and what they may do,
+connections, credentials, settings, billing, updates, backups, plugins, audit. It does not mean data reach. An admin's
+read/write of team files outside the projects zone (`policy/access.ts isStaff`) and what Trina AI sees for an admin
+stay as they are, without the step (owner D4).
 
 ## What survives of today's levels
 
-| Today | After | Why |
-|---|---|---|
-| `off` (demo, `MYCEL_DEV_NO_MFA` local dev, unit-test harnesses) | kept: no step-up | no real data; never reachable by a team setting |
-| `personal` (asked at sign-in once enrolled) | **removed as a sign-in gate**. The authenticator is used for step-up only | every admin enrols now, so keeping it would ask at sign-in and break rule 1 |
-| `team` (`auth.adminMfa` switch, Admin › Sign-in methods) | **removed** from the UI. The stored setting is ignored, not deleted, so a rollback reads it | step-up is always on |
-| `google` (Google data / team Google) | **removed**, with `teamGoogleConnected`, `GoogleMfaNote`, the `*Google` texts | step-up applies everywhere |
-| `server` (`MYCEL_ADMIN_MFA=required`) | a no-op with a start-up notice: "no longer needed: owners and admins always confirm before Admin" | already the default |
-| new: `MYCEL_ADMIN_STEP_UP=off` | the only way to turn step-up off: a self-hosted server with its own Google client, never one that uses Trina's broker | below |
-| sign-in "Trust this device for 30 days" | becomes the step-up trusted device (sliding) | same table, same cookie |
+| Today | After |
+|---|---|
+| `off` (demo, `MYCEL_DEV_NO_MFA` local dev, unit-test harnesses) | kept: no step-up |
+| `personal`, `team` (`auth.adminMfa`), `google`, `server` (`MYCEL_ADMIN_MFA=required`) as sign-in gates | removed. Nobody is asked at sign-in. `auth.adminMfa` is ignored (kept in the database for a rollback). `MYCEL_ADMIN_MFA` is a no-op with a start-up notice |
+| `GET`/`PUT /api/admin/admin-mfa`, `Me.session.mfaPolicy`, `Me.session.mfa` | kept answering for one release, marked deprecated: `{ on: true, forced: true }`, `'server'`, `mfa` only for a step-up in progress. Removed in the release after |
+| sign-in "Trust this device for 30 days" | becomes the step-up trusted device (sliding) |
 
-**D5, the old API kept for one release** (cheap: no new code paths). This applies to `GET /api/admin/admin-mfa` and
-`PUT /api/admin/admin-mfa`:
+## Self-hosted off switch
 
-- `GET` answers `{ on: true, forced: true }`; `PUT` answers the same and changes nothing.
-- `Me.session.mfaPolicy` answers `'server'` for owners and admins where step-up is on.
-- `Me.session.mfa` keeps its shape and is present only for a sign-in at a code step.
+- `MYCEL_ADMIN_STEP_UP=off` (spaces and case ignored; anything else, or nothing, means on).
+- It is honoured only when the server uses **no Trina broker of any kind**:
+  - not hosted (`isHosted`);
+  - no Drive/Google apps broker: neither `MYCEL_GOOGLE_DRIVE_BROKER_URL` nor the edition's implicit self-install
+    default (`selfInstalledDefault`, skipped when `off` is honoured);
+  - no Google sign-in broker (`googleSigninBrokerOf`);
+  - no Slack broker (`slackBrokerFor`: `MYCEL_SLACK_BROKER_URL`, or the Drive variable).
 
-All are marked deprecated in the contract and removed in the release after.
+  Otherwise `off` is ignored and logged, both at start-up and on the Admin › Sign-in methods row.
+- It is one function, `stepUpOffAllowed(ctx)`; no request or team setting changes it.
+- We give self-hosted servers nothing: no broker, relay or SMS. A self-hosted server uses its own Google client
+  (outside our CASA scope), and its people use factors (a) or (c).
 
-## Self-hosted servers: turning it off (owner, 2026-12-05)
+## Trusted device (review 2)
 
-We give self-hosted servers nothing: no Trina broker or relay of any kind. A self-hosted server uses the operator's own
-Google client, which is outside our CASA scope, so its operator may turn the step-up off.
-
-- **On by default everywhere.** Variable `MYCEL_ADMIN_STEP_UP`, value `off` (spaces and case ignored). Any other value,
-  or none, means on. A value other than `off` or `on` gives a start-up warning.
-- **The only guard, on the server only:** `off` is ignored, and the server logs why at start-up and on the Admin row,
-  when this server uses Trina's hosting-service broker. That covers our hosted servers and the servers we run (jdr,
-  sincere). "Uses the broker" means any of these:
-  - the server is hosted (`system/deployment.ts isHosted`), where the broker is the default;
-  - `MYCEL_GOOGLE_DRIVE_BROKER_URL` names a broker (`integrations/google-drive/broker.ts brokerOrigin` is not null);
-  - Sign in with Google goes through the hosting service (`auth/google-login-broker.ts` configured).
-
-  It is one function, `stepUpOffAllowed(ctx)`, read at start-up and by the policy. Nothing a request or a team setting
-  does can change it.
-- With `off` honoured, the server also skips the edition's implicit self-install broker default
-  (`selfInstalledDefault`), so it never asks Trina's console for anything.
-- Admin › Sign-in methods shows a read-only row on such a server: "Two-step confirmation for Admin is turned off by
-  this server's operator". Where `off` was ignored, the row says: "This server uses Trina's Google service, so
-  two-step confirmation for Admin stays on".
-- Possible later, as a note only: the control plane could also refuse broker calls from a server that reports step-up
-  off. Not in this plan; no trina-cloud change.
-
-## Trusted device and step-up mechanics
-
-- Reuses `mfa_trusted_devices` (138_a, 139_a): `token_hash`, `bound` (person, password hash, authenticator),
-  `expires_at`, `last_used_at`, and the `__Host-mfa_device` cookie (HttpOnly, Secure, SameSite=Lax;
-  `mycel-dev-mfa_device` on plain-http dev). The desktop app keeps it in the team's partition and the phone app in its
-  WebView cookie store; both work today.
-- A step-up with an authenticator code trusts the device by default. "This is a shared computer" leaves it untrusted;
-  the phone and desktop apps never show that choice. A **recovery code steps up this sign-in only** and never trusts
-  the device.
-- **Sliding:** each admin request from a sign-in that was stepped up renews the device it carries:
-  - `expires_at = now + 30 days`, `last_used_at = now`;
-  - written at most once an hour per device;
-  - the device is found from the request's cookie, so no new session column is needed. A sign-in stepped up by a code
-    on a device that was not trusted renews nothing.
-- **A new sign-in** on a trusted device is stepped up when it first opens Admin, not at sign-in: the cookie is checked
-  then, `sessions.mfa_at` is set, and `auth.mfa_trusted_device_used` is audited.
+- Reuses `mfa_trusted_devices` (138_a, 139_a: `token_hash`, `bound` to person, password hash and authenticator,
+  `expires_at`, `last_used_at`) and the `__Host-mfa_device` cookie (HttpOnly, Secure, SameSite=Lax;
+  `mycel-dev-mfa_device` on plain-http dev). It works in the desktop app's partition and the phone app's WebView today.
+- **Made by:** a step-up with Google 2-Step (a), SMS (b) or the authenticator (c). A recovery code steps up that
+  sign-in only.
+- **Sliding:** an admin request from a stepped-up sign-in that carries the device cookie sets
+  `expires_at = now + 30 days` and `last_used_at = now`. It is written at most once an hour per device, **and the
+  cookie is re-issued with `Max-Age` 30 days on the same write**, so the browser's copy slides with the server's.
+- A new sign-in carrying a live cookie is stepped up at its first admin request (audited
+  `auth.mfa_trusted_device_used`).
 - **Revoked on:**
-  - password change or reset (`bound`, exists)
-  - authenticator reset, or a new enrolment (`bound`, exists)
-  - any role change (exists for "to member"; widened to every change)
-  - disabled or deleted (exists)
-  - "Sign out of all devices" (`endUserSessions`, exists)
-  - the person's own "Forget trusted devices" in Settings › Security (exists)
-  - **new:** the owner's revoke in Admin › Members › person › "Sign out of Admin on all devices", audited
-    `auth.mfa_trusted_devices_revoked`
+  - password change or reset; authenticator reset or new enrolment (`bound`);
+  - any role change; disabled or deleted;
+  - "Sign out of all devices";
+  - the person's "Forget trusted devices";
+  - **new:** the owner's "Sign out of Admin on all devices" in Admin › Members › person.
 
-  Every revoke also sets `sessions.mfa_at = NULL` on that person's sign-ins, so an open sign-in loses Admin at once,
-  and admin-only realtime subscriptions of those sign-ins close.
-- A new device or browser has no cookie, so it is asked.
-- Held sign-ins (`code_due_at`, `limitHeldSignIns`, the sign-in code step) are no longer made. Rows held at upgrade are
-  released (`code_due_at = NULL`).
+  Each revoke also clears `sessions.mfa_at` of that person's sign-ins (they lose Admin at once) and closes their
+  admin-only realtime subscriptions.
+- **No absolute cap**, a deliberate choice written in the decision:
+  - CASA v2.1.1 has no session-length requirement; NIST SP 800-63B rev 4 and OWASP ASVS 5.0 recommend periodic
+    re-authentication, and CASA does not test it.
+  - A sign-in still ends 30 days after it was made (`SESSION_TTL_MS`, absolute), so the password or Google is proved
+    again at least monthly.
 
-## Session length: deliberately no absolute cap
+## The step-up
 
-CASA v2.1.1 has no session-length requirement (checked by the owner against the CASA v2.1.1 spec). NIST SP 800-63B
-(rev 4) and OWASP ASVS 5.0 recommend periodic re-authentication even while a session is used. The owner chose not to
-add that cap: CASA does not test it, and a sliding trust that ends after 30 days unused is what people expect from
-Google.
+- **Server:**
+  - `stepUpNeeded(ctx, auth)`: an owner or admin, not `off`, `sessions.mfa_at` NULL, and no live device cookie.
+  - `http/route.ts enforceAuth` refuses admin-interface endpoints with `403 forbidden`, `params.reason:
+    'step_up_required'`. It is a new reason, so older apps never send people to a sign-in code step.
+  - Held sign-ins (`code_due_at`, `limitHeldSignIns`) are no longer made; rows held at upgrade are released.
+- **Which endpoints** (review 7): every contract endpoint with auth `admin`, `admin-reauth`, `owner` or
+  `owner-reauth` is an admin-interface endpoint (194 on dev). The exception is **first-run setup**: the Welcome and
+  onboarding screens never ask; the step comes only when opening Admin.
+  - `/api/onboarding/*` (welcome 4, files 5, skill-draft 4, profile 3, packs 2, goal 1) gets the contract flag
+    `area: 'setup'`, checked by role only.
+  - The `/api/admin/*` endpoints Welcome calls today are split. A setup endpoint answers only what the screen needs:
+    - team link get and create (`getTeamLink`, `createTeamLink`);
+    - settings read for the team name, icon and tools (`settings`, `updateSettings` for those fields only);
+    - connector status reads (`driveAdminStatus`, `googleAppsAdminStatus`, `listTeamIntegrations`);
+    - `createTeamIntegration` from the tools step;
+    - `welcomeBrand`, `deleteTeamIcon`.
+  - The full admin endpoints stay gated.
+  - A contract test lists every `area: 'setup'` endpoint, so a new one is a reviewed choice.
+- **Wrong codes** (review 5) lock only the step-up, never the sign-in:
+  - after `MFA_SESSION_TRIES` wrong codes in a sign-in, its step-up is locked for 15 minutes (`sessions.step_up_locked_until`);
+  - the person keeps using the app, and the owners are told (exists);
+  - per-network limits (`mfa_code_nets`) stay as they are.
+  - Today's "the sign-in ends" rule goes, because ending the sign-in signed the person out of ordinary use.
+- **In-process admin actions** (review 1): 55 server files check `role` owner/admin. Step 1 sorts each one:
+  - **Management** done by Trina AI or a scheduled task: refused unless **the requesting sign-in** is stepped up.
+    - A chat turn records the session that started it, and a scheduled run records its creator's session at
+      scheduling. If that sign-in has ended, the action is refused and the chat says "Open Admin to confirm it's you".
+    - Examples: team-scope connections, credentials, skill managers and shares, project-folder admin actions,
+      group tools.
+  - **Data reach:** unchanged (D4).
+- **MCP admin scope** (review 6):
+  - `mcp:admin` is granted only from a stepped-up sign-in. `adminScopeVerified` moves to step-up and keeps the grant's
+    own record of the approving session.
+  - A grant approved without step-up loses its group tools at the next call (exists).
+  - A revoke of the approving device or sign-in drops `mcp:admin` from the grants it approved.
+- **Web surfaces outside Admin** that read admin endpoints (41 files: people picker, project participants, folder
+  access explain, HWP viewer, guest invite, office update banner, adminPeople store, Skills, team tools):
+  - background reads never open the step-up screen; they show no admin extras until stepped up, or use a member-level
+    endpoint (step 4 decides each);
+  - a click on an admin action opens it.
 
-Unchanged: a sign-in itself still ends 30 days after it was made (`SESSION_TTL_MS`, absolute), so the password or
-Google is proved again at least every 30 days. Only the device trust for Admin slides. The decision file states this
-as a deliberate choice, with the references.
+## Factors
 
-## The admin interface: what the step guards
+### (a) Google sign-in with Google's own 2-Step Verification (automatic)
 
-**Endpoints** (`enforceAuth`, server/src/http/route.ts): every contract endpoint with auth `admin`, `admin-reauth`,
-`owner` or `owner-reauth`, 194 on dev `ef78b3074e`. One rule, no per-endpoint exceptions. The refusal is
-`403 forbidden`, `params.reason: 'step_up_required'`; it is a new reason, so older apps never send people to the
-sign-in code step. Counted by path:
+- Every Google sign-in, re-check and the new "Confirm with Google" adds
+  `claims={"id_token":{"amr":{"essential":true},"auth_time":{"essential":true}}}`. That is `freshSignIn` today plus
+  `amr`; the claim requests are merged.
+- `googleClaims` and `verifyGoogleIdToken` parse `amr`, a list of short strings with a length cap.
+- **Counts as a step-up** only when `amr` contains `mfa`, `hwk` or `swk`, and the Google account is the one linked to
+  this person (`login_identities`). Then the sign-in is stepped up and the device is trusted (sliding).
+- `amr` absent, or without those values: never treated as MFA; the step-up screen offers the other methods.
+- **Both paths:**
+  - A server's own Google client: the server builds the URL.
+  - The hosting service's Google client (broker): the team server already appends `freshSignIn` to the broker's
+    checked URL (`google-login.ts`). It appends `claims` the same way, and the CP hands back Google's raw id_token
+    unchanged, so **no CP change**.
+- **An admin who signs in with a password but has a Google login linked:** the step-up screen offers "Confirm with
+  Google". That is a re-check flow (`intent 'reauth'`, `max_age=0` + `auth_time`, exists) for the linked account. It
+  steps up only when `amr` says MFA. Google cannot be made to ask for the second step, so the screen says what to do
+  if it does not count: "Turn on 2-Step Verification in your Google account, or use another method".
+- **Ops step (owner, Google console; not done by this PR):** in Google Auth Platform › Settings › Advanced of each
+  client we run (the hosting service's sign-in client), turn on "Authentication strength claims" and "Session age
+  claims". Until then `amr` never comes and (a) never counts; nothing breaks.
+- **Before ship:** a real-account test on qa.trina.app and through the broker, with three Google accounts:
+  2-Step on (expect `mfa`), 2-Step off (expect no step-up), and a security key (expect `hwk`). The `amr` values are
+  recorded as CASA evidence.
 
-- `/api/admin/*` (151): users 11, google-apps 9, google-drive 9, plugins 8, slack 7, credentials 6, access 5,
-  engines 5, groups 5, integration-templates 5, budgets 4, connected 4, credential-logins 4, folders 4, restart 4,
-  team-icon 4, team-link 4, and 1 to 3 each for: admin-mfa, after-update, audit, backup(s), connection,
-  credential-settings, dev-env, diagnostics, export, file-list, file-shares, folder-access, folder-rules, google,
-  google-login, handover, integration-requests, integrations, invites, office-update, office-claude-mcp-notice, plan,
-  push-gateway, restore, schedule-reviews, service-requests, settings, skill-changes, skill-managers, speech-host,
-  speech-key, storage, transfer-ownership, update, usage.
-- Outside `/api/admin` (43):
-  - onboarding: welcome 4, files 5, skill-draft 4, profile 3, packs 2, goal 1
-  - room-categories 5
-  - skill-shares 3
-  - demo builder 6 (owner, demo only, where step-up is `off` anyway)
-  - `POST /api/me/mfa/recovery-codes`
+### (b) SMS code (phase 1b: when the owner picks a provider and OKs the cost)
 
-**Not gated:** the step-up endpoints themselves (`startMfaEnrolment`, `confirmMfaEnrolment`, `verifyMfa`,
-recovery-code use), `/api/me`, logout, Settings › Security (forget devices), and every member-level endpoint.
+- A provider interface: `SmsSender.send(to, text)`. The provider is chosen later; nothing here names one.
+- **Hosted servers only.** They send through the hosting service: the server calls a CP endpoint signed with its
+  team key, and **the provider key lives only on the CP**, so no team server holds it. Self-hosted servers have no
+  SMS.
+- **Enrolment:** the number in E.164, the password again (or a Google check), then a code to that number, which
+  confirms it. One number per person; changing it re-verifies and is audited, and owners are told.
+- **Code:** 6 digits, valid 10 minutes, single use, hashed at rest (`mfa_sms_codes`: person, hash, expires, used).
+  Sending is limited to 1 a minute and 5 an hour per person, and 10 a day per number. Wrong codes count like the
+  authenticator's.
+- **NIST notice** (SMS is a restricted authenticator, SP 800-63B 5.1.3.3): the methods page and enrolment say "Text
+  messages can be intercepted. An authenticator app or Google 2-Step Verification is safer." The other methods are
+  offered first.
+- **CP endpoint sketch** (trina-cloud):
+  - `POST /api/sms/v1/send`, signed like the Drive broker with its own signing-string prefix.
+  - Body: `{ v: 1, to, code, locale, purpose: 'enrol' | 'step_up' }`.
+  - The CP checks that the key is a hosted tenant's, checks `to` (E.164, allowed countries list), and applies limits
+    per tenant (100 a day), per number (10 a day) and per key per minute.
+  - It renders a fixed text per locale ("Your Trina AX code is 123456. It expires in 10 minutes.") and sends through
+    the provider.
+  - It logs tenant, number hash, status and cost, never the code. It answers `{ ok: true }`, or `rate_limited`,
+    `not_hosted`, `refused_number` or `provider_error`.
+  - Kill switch `CP_SMS_ENABLED`.
+  - The protocol file `shared/src/cloud-protocol/sms.ts` (MIT) is shared by both sides.
+- A migration for phase 1b only: `mfa_sms` (person, phone_e164, verified_at), `mfa_sms_codes`.
 
-**Web surfaces outside `pages/admin/` that call those endpoints** (41 files; each gets a decision in step 4).
-The rule for all of them: the server answers `step_up_required`, and the client opens the step-up screen only for a
-click, never for a background read. Reads made while a page loads degrade quietly:
+### (c) Authenticator app and recovery codes (exists)
 
-- Ordinary use: no admin cards or extras until stepped up.
-  - `rooms/PeoplePicker`, `ProjectParticipants` (listGroups)
-  - `FolderAccess`, `ProjectForm` (explain access)
-  - `viewers/HwpView` (listPlugins)
-  - `GuestInvite`
-  - `OfficeUpdateBanner`
-  - `store/adminPeople`
-  - `pages/Skills` (listSkillChanges)
-  - `lib/teamTools`
-  - Where a member-level endpoint exists, use it (step 4 checks each).
-- Owner first run (`pages/Welcome`, `store/welcome`, `onboarding/*`, `skills/PackRows`, `BringSkillsSheet`,
-  `lib/mergeStart`): the welcome flow asks for the setup as its first admin step ("Protect your team's settings").
-- Connections (`integrations/*` team dialogs, `MemberAsks`, `RequestDialog`), `settings/PhoneGatewayRow`,
-  `handover/*`, `lib/teamIconSiteRun`: the step-up screen on the click.
+The enrolment flow is unchanged in substance. Recovery codes are made when the first method is added and are shown
+once.
 
-**In-process admin actions that are not admin endpoints** (55 server files check `role` owner/admin). Step 1 sorts
-each into one of two kinds:
+### Settings › Two-step verification (the methods page)
 
-- (a) **Management**, which needs the step-up of the sign-in that asked. Examples:
-  - `routes/chats.ts` project-folder admin actions
-  - team-scope connections (`integrations/connections/*`, `chat/connect-service.ts` team offers)
-  - `skills/managers.ts`, `skills/share.ts`
-  - `credentials/*`
-  - `remote-mcp` group tools: the `mcp:admin` grant is already bound to a verified sign-in (`adminScopeVerified`);
-    it moves to step-up.
-- (b) **Data reach**, which stays without the step (owner D4): `policy/access.ts isStaff`, the AI's view, the app map.
+- One list per person (owners and admins only):
+  - Google 2-Step: shown when a Google login is linked, with the last time `amr` counted;
+  - Text message (phase 1b, hosted only);
+  - Authenticator app;
+  - Recovery codes (how many are left, "Make new ones").
+- Each method has Add or Remove, and one is the **default** (`user_mfa_prefs.default_method`). The step-up screen
+  opens on the default, with "Try another way".
+- Removing the last non-Google method needs another method to remain. With only Google, the screen says that if
+  Google 2-Step is turned off, they will need to add a method.
+- Trusted devices are listed below, each with "Forget".
+- Migration: `user_mfa_prefs` (person, default_method). It is additive, so `140_a` (the highest component-A number on
+  dev is `139_a`). Check with `MIGRATIONS_BASE=origin/dev bun run check:migrations`.
 
-**Other ways in:**
+### First-time setup (non-developers, six languages; review 10: no third-party logos)
 
-- Desktop app: loads the web app, so it gets the same screens. Its own console MFA (`desktop/src/common/create-team.ts`)
-  is the hosting service's own sign-in, out of scope.
-- Phone app: a WebView of the web app, so the same screens.
-- Chrome side panel: no admin endpoints (`PANEL_ENDPOINTS`).
-- Realtime: admin-only events go only to stepped-up sign-ins (step 2 checks `realtime/hub.ts`).
+On the first admin open with no method, Admin shows one screen inside the app (always with "Back to the app"):
 
-## First-time setup for non-developers (all six languages)
+1. If they signed in with Google and the sign-in had `amr` MFA: nothing to set up, they are in.
+2. Otherwise a choice in plain words:
+   - "Use your Google account's 2-Step Verification" (when Google is linked) opens "Confirm with Google";
+   - "Use an authenticator app" walks the steps:
+     - get an app: "Google Authenticator or Microsoft Authenticator, free in your phone's app store", as words and
+       store links, **no logos**;
+     - scan the QR code, or on a phone tap "Add to authenticator app" (`otpauth://`), with "copy the key" as fallback;
+     - type the 6 numbers;
+     - save the recovery codes (download, print or copy, plus "I saved them").
+   - phase 1b: "Text message".
+3. Done: the page asked for opens. "This device is remembered while you use Admin here."
 
-The first time an owner or admin opens anything in Admin without an authenticator, Admin opens on one setup screen
-inside the app shell, not the sign-in page. "Back to the app" is always there, and the normal app keeps working.
+Illustrations are our own drawings (`web/public`), without text, so they need no translation.
 
-1. **Why, in one line:** "Team settings can change everyone's access, so we check it's really you. You set this up
-   once."
-2. **Get the app:**
-   - Pictures of two app icons, Google Authenticator and Microsoft Authenticator. Store buttons go to the App Store or
-     Google Play: on a phone, the store for that phone; on a computer, both, with a QR code each.
-   - "Already have one (1Password, Authy…)? Use it."
-3. **Add Trina to the app:**
-   - A computer shows a big QR code with pictures of the phone app's "+" and "Scan a QR code" buttons.
-   - A phone (the one-device case) shows a button "Add to authenticator app" (an `otpauth://` link) and a "Copy setup
-     key" fallback with a picture of where to paste it. Step 4 checks that the phone app's WebView opens `otpauth:`
-     links in the outside app; if not, it uses copy-and-paste.
-4. **Type the 6 numbers** the app shows, with a picture of what to look for ("the 6 numbers under Trina"). One box with
-   a numeric keyboard, pasting allowed, and a gentle hint if the code has just changed.
-5. **Save your recovery codes:**
-   - "If you lose your phone, these let you in. Each works once."
-   - Download, print or copy, plus a tick "I saved them" before Continue.
-6. **Done:** the admin page asked for opens. "This device is remembered. You'll only be asked again on a new device,
-   or after 30 days without opening Admin here."
+## Lean cuts (review 11)
 
-Enrolment needs the password again, or a Google check for accounts without one (exists). Owners get a notice when an
-authenticator is added (exists, `notifySignInChange`).
+Removed, with nothing in their place:
 
-**Recovery:**
+- the team switch row "Require two-step sign-in" (Admin › Sign-in methods);
+- the `GoogleMfaNote` line in the team Google dialogs;
+- the sign-in code step page (`Auth.tsx` mfa route; a temp-password flow keeps only the password change);
+- "Trust this device" on the step-up: always trusted, except after a recovery code;
+- the Members "has no authenticator" card (`MfaMissing`): nobody is blocked any more;
+- the `google` texts in six languages.
 
-- Recovery codes are the first way back.
-- An owner can reset an admin's authenticator in Admin › Members (itself a stepped-up action).
-- Owner's last resort: `mycel-ctl mfa-reset --username` on the server, or the hosting service's tenant command
-  `mfa-reset` for hosted teams.
-- The "I can't use my authenticator" link explains these in plain words.
+Added: one step-up screen, the methods page, and one owner action in Members.
 
-Wording follows docs: plain words, no "TOTP", "MFA" or "2FA" on screens; "two-step confirmation" and "authenticator
-app" (en.ts is the source; ko, ja, es, id, zh follow).
+## Hosted servers and what admins see
 
-## Hosted servers this affects, and what each admin sees
+From our notes; a read-only version check comes before release.
 
-Versions and settings are from our notes; they are checked live, read-only, before release (step 6). No server is
-touched by this plan.
+- potenlab.trina.app: pinned at 0.36.0, auto-update off; updates only on the owner's word.
+- jdr.trina.app and sincere.trina.app: auto-update on.
+- t-* hosted VMs (about 5 live, trial teams internal): with the hosted rollout.
+- qa.trina.app: first.
 
-| Server | Notes | When it gets 0.38.2 |
-|---|---|---|
-| potenlab.trina.app (Lightsail) | pinned at 0.36.0 with auto-update **off** since 12-04 (rolled back from 0.37.1 over forced admin MFA) | only when the owner says so: this change is the fix for that rollback |
-| jdr.trina.app (Lightsail) | auto-update on | on its next update check after the release |
-| sincere.trina.app (Lightsail, Singapore) | auto-update on | on its next update check |
-| t-* hosted team VMs (EC2; 27 made, about 5 live; trial teams are internal) | follow the hosted rollout | with the hosted rollout |
-| qa.trina.app | every dev build | at merge (QA first) |
+On first opening Admin after 0.39.0:
 
-What an owner or admin sees on first opening Admin after the update (the same on every server):
+- signed in with Google with 2-Step on (and the console toggles on): straight in;
+- an authenticator set up under 0.37.x: one code per device, or none on a device trusted then;
+- neither: the setup screen.
 
-- **Never set up an authenticator** (most admins; 0.36.0 never asked): the setup screen above. It takes a few minutes,
-  once. The normal app works before, during and after.
-- **Set one up under 0.37.x** (teams that updated then): one code, on each device not already trusted. A device they
-  trusted under 0.37.x within its 30 days (rows bound by 139_a) is not asked, and from now on it slides.
-- **Lost the phone since:** recovery code, or the owner's reset, or `mycel-ctl mfa-reset`.
-- **Members:** nothing changes.
-- **Signing in:** no code step any more for anyone (a 0.37.x admin who was asked at every sign-in no longer is).
+Members see nothing new. Nobody is asked at sign-in.
 
-The release notes name the first-time setup and link the help page.
+## Rollback (review 9)
 
-## Scope
+- 0.39.0 → 0.38.x: 0.38.x asks at sign-in where its rules say (enrolled people always; the `google` level), and reads
+  `mfa_trusted_devices` as fixed 30-day rows. Devices whose sliding `expires_at` is in the future keep working there.
+- 0.39.0 → 0.36.0: enrolled people are asked at every sign-in with no trusted devices; others are not asked.
+  `auth.adminMfa` applies again. New tables and columns are ignored.
+- No data is lost either way, and moving forward again reads everything.
+- **Rehearsal on qa.trina.app before release:**
+  - install 0.39.0;
+  - enrol: an authenticator, Google-amr, a trusted device;
+  - roll back to 0.38.1, then to 0.36.0, checking sign-in and Admin for an owner, an admin and a member each time;
+  - move forward to 0.39.0;
+  - the results go in the release notes.
 
-In (phase 1, 0.38.2):
+## Phasing
 
-- `auth/mfa.ts`:
-  - `mfaPolicy` becomes `off` or `step-up` (with the D5 answer mapping).
-  - `stepUpNeeded(ctx, auth)`: an owner or admin, not `off`, `sessions.mfa_at` NULL, no valid device cookie.
-  - `mfaRequired` no longer gates sign-in; release held sign-ins.
-  - `MYCEL_ADMIN_STEP_UP` with its two conditions, and the `MYCEL_ADMIN_MFA` notice.
-- `http/route.ts enforceAuth`: the endpoint rule, `step_up_required`; device renew on admin requests.
-- `Me.session.stepUp: { needed, enrolled, recoveryLeft, broken?, off? }` for owners and admins, plus the D5
-  deprecated fields.
-- Revokes (the owner's revoke is new; role change widened); `mfa_at` cleared on revoke.
-- `stepUpOffAllowed`: `off` ignored, and logged, when a broker is configured; `selfInstalledDefault` skipped when `off` is honoured.
-- The (a) list of in-process admin actions; realtime admin events.
-- Removals:
-  - the team switch UI
-  - the `google` level, `teamGoogleConnected`, `GoogleMfaNote` and its test
-  - the `*Google` texts in 6 languages
-  - the sign-in code step in `Auth.tsx` (kept only where a temp-password flow needs it, or removed)
-- Web:
-  - the Admin gate and setup flow above (pictures: `web/public` illustrations, no third-party images)
-  - the 41 surfaces
-  - Settings › Security text
-  - Admin › Members owner revoke
-- Kept: #1068 drops, trusted-device binding (139_a), the code limits per network, recovery-code hashing.
-- Docs:
-  - decision file
-  - `changes/admin-step-up-mfa.md`
-  - `docs/CONNECTIONS.md` (the Google paragraph goes)
-  - `docs/GOOGLE-DRIVE.md` and `docs/GOOGLE-APPS.md` (a server on the broker keeps step-up on)
-  - `docs/features.ts`, `docs/ASKS.md`, http-api reference
-  - site docs for the two-step confirmation and `MYCEL_ADMIN_STEP_UP`
-
-Out: phone-app approval like LINE PC, push approval, SMS codes, a per-person "also ask at sign-in", passkeys (never), any
-trina-cloud change (a control-plane refusal is a possible later note only).
+- **Phase 1 (0.39.0):** step-up, sliding trusted device, Google `amr`, authenticator and recovery codes, the methods
+  page, the off switch, onboarding split, in-process management checks, MCP scope, lean cuts, migration `140_a`.
+- **Phase 1b:** SMS (CP endpoint, provider, `mfa_sms*` migration), when the owner picks a provider and OKs the cost.
+- **Later:** phone-app approval like LINE PC (the new device shows a code, typed into the signed-in phone app).
 
 ## Steps
 
-1. Inventory: the 55 role-check files sorted into (a) or (b), and admin realtime events. Recorded under Result for
-   review.
-2. Server: policy, `enforceAuth`, `Me`, sliding renew, revokes, release of held sign-ins, `MYCEL_ADMIN_STEP_UP`,
-   audit rows, the (a) checks, realtime.
-3. Off-switch guard: `stepUpOffAllowed`, its log lines, the Admin row.
-4. Web: Admin gate, setup flow with pictures in 6 languages, the 41 surfaces, removals, Members revoke.
-5. Docs and the decision `docs/decisions/<date>-admin-step-up-mfa.md`. It supersedes the sign-in-gate parts of
+1. Inventory: the 55 role-check files sorted into management and data reach, the admin realtime events, the 41 web
+   surfaces with a decision each. Recorded under Result for review.
+2. Server: policy, `enforceAuth`, `area: 'setup'` and the split endpoints, `Me.session.stepUp`, sliding renew with
+   cookie re-issue, revokes, step-up lock, held sign-ins released, off switch, the in-process checks, MCP scope, audit
+   rows.
+3. Google: `amr` in the claims request and the parser (both paths), step-up on sign-in, "Confirm with Google".
+4. Web: step-up screen, methods page, setup flow (six languages, no logos), the 41 surfaces, lean cuts, Members owner
+   revoke.
+5. Docs: decision `docs/decisions/<date>-admin-step-up-mfa.md`, which supersedes the sign-in-gate parts of
    20261202-casa-admin-mfa-uploads (3.3.1), 20261202-admin-mfa-opt-in, 20261203-admin-mfa-google and
-   20261204-admin-mfa-team-google-only (its reset-drops part stays); their Status lines change. It records, truthfully:
-   - the step-up rule
-   - no absolute cap, as a deliberate choice: CASA v2.1.1 has no session-length requirement; NIST 800-63B rev 4 and
-     ASVS 5.0 recommend one; the 30-day absolute sign-in stays
-   - the `MYCEL_ADMIN_STEP_UP=off` conditions and why (own Google client = outside our CASA scope)
-   - the off switch is ignored on any server that uses Trina's broker (server-side check only)
-   - hosted servers never off
+   20261204-admin-mfa-team-google-only. It records the no-cap choice, the off-switch conditions, the `amr` rule and
+   its limits. Also `changes/admin-step-up-mfa.md`, `docs/CONNECTIONS.md`, `docs/features.ts`, `docs/ASKS.md`, the
+   http-api reference and the site docs.
+6. Tests (below), QA on qa.trina.app, the rollback rehearsal, the real-account `amr` test, CASA evidence.
 
-   Also `changes/admin-step-up-mfa.md`: "Owners and admins now confirm with an authenticator app when they open
-   Admin, once per device (remembered while used); signing in no longer asks for a code."
-6. Checks, tests, QA on qa.trina.app with test data; read-only version check of the hosted servers in the table.
-7. Rollout order: this PR in a dev batch → QA on qa.trina.app → release 0.38.2 → hosted servers, jdr and sincere update
-   (potenlab only on the owner's word).
+## Tests (review 12)
 
-## Owner questions left
+- `bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`, `bun run docs:api`.
+- **Contract table test:** every admin/owner endpoint not `area: 'setup'` refuses without step-up and works after it.
+  The `area: 'setup'` list is pinned. Members and ordinary endpoints are unaffected, and sign-in asks nothing.
+- **Step-up:** by authenticator code; by recovery code (no device trust); by a Google sign-in whose id_token has
+  `amr: ['mfa']`, and also `hwk` and `swk`. No step-up from `amr` absent, `['pwd']`, or a Google account not linked to
+  the person. "Confirm with Google" works through both the direct and the broker path (fake id_tokens).
+- **Trusted device:**
+  - sliding renew writes once an hour and re-issues `Max-Age`;
+  - expiry after 30 days unused; still trusted after 45 days of steady use;
+  - each revoke (password, reset, authenticator, role change both ways, sign out all, owner revoke, forget) ends Admin
+    at once;
+  - a new device is asked.
+- **Wrong codes:** the step-up locks for 15 minutes, the sign-in keeps working, owners are told.
+- **In-process:** an AI turn or scheduled run doing a management action is refused without a stepped-up requesting
+  sign-in and works with one; data-reach actions are unaffected.
+- **MCP:** `mcp:admin` only from a stepped-up sign-in; it drops when the approving device or sign-in is revoked.
+- **Off switch:** honoured on a self-hosted server with its own Google client; ignored and logged when hosted, with
+  `MYCEL_GOOGLE_DRIVE_BROKER_URL`, with the implicit default, with the Google sign-in broker, or with the Slack broker.
+- **D5:** the deprecated answers. **#1068:** drops still happen (`c-google-apps-team.test.ts`).
+- **Phase 1b:** SMS enrol and verify, the code's 10 minutes, single use and limits, provider errors, self-hosted has
+  none; CP tests for the endpoint.
+- `tests/security`: no admin endpoint without step-up; a recovery code never trusts a device; a revoked device loses
+  Admin at once; `amr` absence is never MFA; `off` cannot be set by a request.
+- Web unit and e2e: step-up screen, methods page (add, remove, default), setup flow on a computer and a phone, Welcome
+  without a step, background reads with no dialog, phone width.
+- QA on qa.trina.app: every role × 1440/390 × theme, the desktop app and the phone app WebView.
 
-- Q1: potenlab.trina.app: update it to 0.38.2 when released (recommended: yes, it is the fix for its 0.36.0 pin).
+## CASA evidence we will capture
+
+1. The policy code and decision: `auth/mfa.ts`, `http/route.ts enforceAuth`, the decision file (rule, no-cap
+   rationale, off-switch conditions).
+2. The contract table test output: every admin endpoint, its refusal without step-up (`403 step_up_required`) and
+   success after. Also the `area: 'setup'` list with the reason for each.
+3. HTTP traces from qa.trina.app (redacted): an owner without step-up calling three admin endpoints (403), then after
+   a code (200).
+4. Screenshots: the step-up screen (code, Google, recovery), the methods page, the setup flow, and the owner's
+   "Sign out of Admin on all devices". Each is in English, at 1440 and 390.
+5. Audit log extracts: `auth.mfa_enrolled`, `auth.mfa_verified` (step-up), `auth.mfa_trusted_device_used`,
+   `auth.mfa_trusted_devices_revoked`, a failed-code lock.
+6. Google `amr` evidence: the Google console screenshot of both Advanced toggles, and decoded (redacted) id_token
+   claims for the 2-Step-on, 2-Step-off and security-key accounts, with the step-up outcome of each.
+7. The trusted-device policy: 30 days unused, sliding, the revoke list, the cookie flags (a response header capture).
+8. Phase 1b: the SMS NIST notice screenshot, and CP config showing the provider key only on the CP.
+9. The hosted-server version list at the time of the assessment (every hosted server on 0.39.0 or later).
+10. Test run logs: unit, `tests/security`, the web e2e for the step-up.
 
 ## Risks
 
-- **Migrations:** none planned. The device is found by its cookie, revokes clear `sessions.mfa_at`, and
-  `mfa_trusted_devices` already has `expires_at` and `last_used_at`. If one is needed after all, the highest
-  component-A number on dev is `139_a_mfa_round2.sql` (all components: 704_g), so `140_a`; check with
-  `MIGRATIONS_BASE=origin/dev bun run check:migrations`.
-- **Enrolment by whoever holds the password** (trust on first use): an admin who never enrolled can be enrolled by
-  someone with their password. Mitigation:
-  - owners are told when an authenticator is added;
-  - Admin › Members shows who enrolled when;
-  - the owner's reset and revoke.
-
-  This is the same as before, and admin power now needs the factor.
-- **Lockout:** never of the normal app; Admin always has "Back to the app". Owners recover with recovery codes, then
-  the CLI or the tenant command.
-- **Off switch on a broker server:** an operator who sets `off` on a server we run would find it ignored; the log line
-  and the Admin row say why. A self-hosted operator who later points the server at a broker gets step-up back on at the
-  next start.
-- **Rollback to 0.36.0.** 0.36.0 has migrations up to 137_a and asks at sign-in where `personal`/`team`/`server` say
-  so; an enrolled person is always asked.
-  - Admins who enrolled for step-up are asked for the code at every sign-in, with no trusted devices (0.36.0 ignores
-    138_a and 139_a). They can still sign in.
-  - Admins who never enrolled are not asked.
-  - The stored `auth.adminMfa` applies again.
-  - `MYCEL_ADMIN_STEP_UP` is ignored.
-  - No data is lost; an update later reads the devices again.
-- Phone and desktop: no app release (web only).
-- i18n: about 30 new or changed strings × 6 languages, plain words; pictures carry no text, so they need no
-  translation.
-
-## Tests
-
-- `bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`, `bun run docs:api`.
-- Unit (`tests/unit/a-admin-mfa*.test.ts` rewritten):
-  - Contract table test: every admin/owner endpoint refuses without step-up and works after it, so a new admin
-    endpoint is covered without a list. Members and the normal app are unaffected; signing in asks no code.
-  - Enrol from Admin; a recovery code steps up but does not trust the device; a trusted device steps up a new sign-in
-    at its first admin request.
-  - Sliding renew (hourly write), expiry after 30 days unused, renewed use past 30 days total still trusted.
-  - Each revoke: password, reset, authenticator reset, role change both ways, sign out all, owner revoke, person's
-    forget. An open sign-in loses Admin at once; a new device is asked.
-  - Held sign-ins released at upgrade.
-  - `MYCEL_ADMIN_STEP_UP=off` honoured on a self-hosted server with its own Google client; refused on a hosted one;
-    ignored and logged with `MYCEL_GOOGLE_DRIVE_BROKER_URL` set or the Google sign-in broker configured; with `off`
-    honoured, no broker call is made (no implicit self-install default).
-  - `MYCEL_ADMIN_MFA` notice; demo and dev `off`.
-  - D5 deprecated answers; #1068 drops still happen (`c-google-apps-team.test.ts`).
-  - The (a) list refuses without step-up; the `mcp:admin` grant binding.
-- `tests/security`: admin endpoints without step-up are 403 `step_up_required`; a recovery code never trusts a device;
-  a revoked device's sign-in loses Admin at once; `off` cannot be set by any request or team setting.
-- Web unit: the Admin gate; background reads open no dialog; setup steps; one-device phone path.
-- Web e2e: owner first run (Welcome to setup), admin on a trusted device (no ask), phone width, lost-phone recovery
-  code.
-- QA on qa.trina.app: by role × 1440/390 × theme, the desktop app and the phone app WebView, every exit walked.
+- **Enrolment by whoever holds only the password:**
+  - It is trust on first use for an admin with no method yet.
+  - With Google `amr`, a person signing in with Google needs Google's own second step instead.
+  - Owners are told when a method is added, and the owner can revoke.
+- **`amr` depends on Google:** a client without the toggles never sends it; it is never assumed. A real-account test
+  comes before ship.
+- **Lockout:** never of the normal app. The owner's last resort is a recovery code, then `mycel-ctl mfa-reset` or the
+  tenant command `mfa-reset`.
+- **The onboarding split is a hand-made list:** pinned by a test, and reviewed in step 1.
+- **i18n:** about 45 strings × 6 languages, in plain words.
+- **Migrations:** phase 1 `140_a` (`user_mfa_prefs`, `sessions.step_up_locked_until`); phase 1b one more for SMS. All
+  additive.
 
 ## Result
 
