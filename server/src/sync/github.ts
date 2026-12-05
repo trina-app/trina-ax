@@ -81,7 +81,7 @@ export class SyncGitHubService {
   }
 
   private async reach(userId: string) {
-    try { return await integrationsOf(this.sync.ctx).githubReposOf(userId) } catch { throw new HttpError('unavailable', 'GitHub did not answer') }
+    try { return await integrationsOf(this.sync.ctx).githubReposOf(userId) } catch { throw new HttpError('unavailable') } // GitHub did not answer: the code's own message, in the caller's language
   }
 
   /** Set the project folder to use a GitHub repository (see the header). The same repository again: no change. */
