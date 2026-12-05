@@ -428,6 +428,31 @@ These replace what is written above wherever they differ.
     - Admins who have not stepped up get member-shaped data from the server on the admin reads that ordinary screens
       make, instead of per-surface UI work.
 
+## Phase 1b: SMS provider and delivery tracking (owner, 2026-12-05; design only)
+
+- **Provider:** AWS End User Messaging SMS, through the hosting service (CP) only; Plivo is the fallback. The team server
+  makes the codes (`crypto.randomInt`, 6 digits, 10 minutes, single use, hashed) and the CP only sends them; the
+  provider keys live only on the CP.
+- **Every send is recorded** on the CP: message id (the provider's), country, status (sent, delivered, failed,
+  unknown), provider, time; never the code. The team server keeps its own row per send (person, number hash, message
+  id, status) so the step-up screen can say how it went.
+- **Delivery events:** the CP consumes AWS's delivery events through an event destination (SNS or Firehose) and maps
+  TEXT_DELIVERED to delivered, and TEXT_CARRIER_UNREACHABLE, TEXT_BLOCKED and the other final failures to failed. Some
+  countries' carriers (Korea possibly among them) return no receipt: no receipt within N minutes (proposed 5) is
+  "unknown", never "failed". The CP tells the team server a send's status on a signed status call.
+- **The person's step-up screen:**
+  - after 30 seconds: "Didn't get it?" with Resend (rate-limited: 1 a minute, 5 an hour) and the other ways in
+    (Confirm with Google, authenticator, recovery code);
+  - on a definite failure event: says so plainly ("The text message couldn't be delivered") with the same options;
+  - optionally one automatic resend through Plivo when AWS reports a failure (once per code; counted in the caps).
+- **Ops alert:** when the failure or unknown rate per country passes a threshold (proposed: 20% failed or 50% unknown over
+  the last 50 sends, or an hour), an alert goes through the existing Sentry / ops alert path.
+- **Before SMS is turned on:** a real delivery test to SKT, KT and LG U+ numbers (and one each in the other launch
+  countries), its result recorded as CASA and ops evidence (docs/CASA-ADMIN-MFA.md).
+- **SMS pumping protection:** AWS SMS Protect, plus our caps: a global daily cap, a lower cap for trial teams, per
+  team (100 a day), per number (10 a day) and per person (1 a minute, 5 an hour); blocked premium prefixes; a line-type
+  lookup (no VoIP or premium numbers); an allowed countries list.
+
 ## Result
 
 Filled in at the end.
