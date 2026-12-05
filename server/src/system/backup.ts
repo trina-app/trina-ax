@@ -8,6 +8,9 @@
 //              backup (and every folder entry), plus the list of deleted paths and the list of folders. .system/backups itself is never archived; .system/history (file versions)
 //              and the trash are. Folders a tool makes again (node_modules, .next, a virtual environment: system/regenerable.ts)
 //              are left out at any depth: a project's node_modules was most of a 1.8 GB daily archive.
+//              Folder sync repos (.system/git/<id>.git) go as one git bundle each into git/ of every backup, taken
+//              under the repo's lock (sync/bundle.ts); the live .system/git is then left out of the walk. A restore
+//              unbundles the last backup's bundles. With no usable git the folder is walked as before.
 // Metadata:    data/backups/<id>.json (the list the UI shows). Retention 14 days; a backup another kept backup builds
 //              on is kept, and so is the newest one. The DB a restore replaced (before-restore-<time>/) goes by the same
 //              retention, the newest kept; the migration runner's copies keep the newest 5 and the last 14 days.
@@ -40,6 +43,7 @@ import { extractTar, tarStream, type TarEntryInput } from './tar'
 import { backupRetentionDays } from './limits'
 import { HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING } from '../admin/settings'
 import { GRACE_KEY, GRACE_TOLD_KEY, planFreeBytes } from './storage'
+import { bundleAll, unbundleAll } from '../sync/bundle'
 
 export const BACKUP_RETENTION_DAYS = 14
 /** days local backups are kept: the plan's localBackupRetentionDays (the hosted cloud: 3, the off-site copy is the real
@@ -70,6 +74,9 @@ export const BackupMeta = z.object({
     bytes: z.number().int(),
     deleted: z.number().int(),
     changedWhileReading: z.number().int(),
+    /** folder sync repos written as git bundles into git/ (their bytes are in archiveSize); absent: none, or an older
+     * backup that copied .system/git file by file */
+    gitBundles: z.number().int().optional(),
   }).nullable(),
 })
 export type BackupMeta = z.infer<typeof BackupMeta>
@@ -201,6 +208,10 @@ export interface BackupManagerOptions {
   now?: () => Date
   /** tests: runs between listing the team folder and archiving it (files can vanish in between) */
   afterWalk?: () => void | Promise<void>
+  /** the folder sync repos as git bundles into `dir`, each under its repo's lock (the server: sync/rewrite.ts
+   * bundleSyncRepos). Not given (the command line): bundled without the server's lock (sync/bundle.ts). null from it:
+   * no usable git, and .system/git is walked file by file as before. */
+  syncBundles?: (dir: string) => Promise<{ count: number; bytes: number } | null>
 }
 
 export class BackupManager {
@@ -378,7 +389,11 @@ export class BackupManager {
     const dir = this.teamDir(id)
     await fsp.mkdir(dir, { recursive: true, mode: 0o700 })
     await fsp.chmod(L.teamBackupsDir, 0o700).catch(() => {})
-    const tree = await walkTree(L.teamRoot, backupWalk)
+    // the folder sync repos first, each as one bundle under its lock (docs/decisions/20261205-folder-sync-purge.md): the
+    // live .system/git is then left out of the walk, so a repack or a history swap during the walk cannot break a copy
+    const gitDir = path.join(dir, 'git')
+    const bundled = await (this.o.syncBundles ?? ((d: string) => bundleAll(L.teamRoot, d)))(gitDir)
+    const tree = await walkTree(L.teamRoot, bundled ? { ...backupWalk, exclude: [...backupWalk.exclude, `${PRODUCT.systemDir}/git`] } : backupWalk)
     await this.o.afterWalk?.()
     const now = toManifest(tree.files)
     const { changed, deleted } = diffManifest(prevManifest, now)
@@ -412,7 +427,7 @@ export class BackupManager {
     await fsp.writeFile(path.join(dir, 'deleted.json'), JSON.stringify(deleted), { mode: 0o600 })
     // the folders at this point: a restore removes the ones that were deleted since (empty folders leave no file trace)
     await fsp.writeFile(path.join(dir, 'dirs.json'), JSON.stringify(tree.dirs.map((d) => d.rel)), { mode: 0o600 })
-    return { base, archiveSize: written.size, files, bytes: done, deleted: deleted.length, changedWhileReading }
+    return { base, archiveSize: written.size + (bundled?.bytes ?? 0), files, bytes: done, deleted: deleted.length, changedWhileReading, ...(bundled?.count ? { gitBundles: bundled.count } : {}) }
   }
 
   /** ids from the full archive up to `id` (inclusive) */
@@ -659,6 +674,8 @@ export async function restoreTeamChain(dirs: string[], dest: string, progress: B
       if (!g || g.s !== e.s) throw new BackupError(`restored folder does not match the backup at ${p}`)
     }
     for (const p of Object.keys(got)) if (!(p in want)) throw new BackupError(`restored folder has a file the backup does not: ${p}`)
+    // the folder sync repos of the last backup, from their bundles (after the check: they are not in its file list)
+    await unbundleAll(path.join(last, 'git'), dest)
     progress(1, 'done')
     return { files: Object.keys(got).length }
   } catch (e) {

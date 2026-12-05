@@ -4072,6 +4072,8 @@ export const en: Record<MessageKey, string> = {
   "folderHistory.restartConfirm": "Start again",
   "folderHistory.restarted": "The history started again.",
   "folderHistory.earlierGone": "Earlier points were removed when the history started again.",
+  "folderHistory.removed": "Files removed for good",
+  "folderHistory.removedNote": "Files deleted for good were also removed from this history.",
   "folderHistory.noFiles": "No files changed.",
   "folderHistory.change.added": "Added",
   "folderHistory.change.changed": "Changed",

@@ -4028,6 +4028,8 @@ export const ja: Record<MessageKey, string> = {
   "folderHistory.restartConfirm": "新しく始める",
   "folderHistory.restarted": "履歴を新しく始めました。",
   "folderHistory.earlierGone": "履歴を新しく始めたときに、以前の時点は削除されました。",
+  "folderHistory.removed": "完全に削除されたファイル",
+  "folderHistory.removedNote": "完全に削除したファイルは、この履歴からも削除しました。",
   "folderHistory.noFiles": "変わったファイルはありません。",
   "folderHistory.change.added": "追加",
   "folderHistory.change.changed": "変更",

@@ -10,7 +10,9 @@
 // - Counts and file names leave out the limited subfolders inside (as every sync answer does) and the paths that wait
 //   to be removed for good (`sync_roots.purge_due`).
 // - What made a point is read from the commit: its parents (two or more: a merge), its trailer `Sync-kind:` (restore,
-//   restart: this module writes them), else its fixed message ("... changed on a computer", "... changed on the team").
+//   restart: this module writes them; removed: a point whose files were all deleted for good, rewrite.ts), else its
+//   fixed message ("... changed on a computer", "... changed on the team").
+// - After content was deleted for good and left the history (rewrite.ts), the list carries `removedAt` (one plain line).
 import type { SyncFolder, SyncHistory, SyncPerson, SyncPoint, SyncPointFiles, SyncPointKind } from '@mycel/shared/api'
 import { SYNC_REPO_MAX } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
@@ -19,6 +21,7 @@ import { Denied, ToolError } from '../policy/errors'
 import type { Principal } from '../policy/access'
 import type { Root, RootRow, SyncService } from './service'
 import { isUnderAny, type GitRepo } from './tree'
+import { purgeItems, purgeTest } from './purge-due'
 
 export const HISTORY_RATE = { listPerMinute: 60, restorePerMinute: 10 }
 
@@ -40,7 +43,7 @@ export function trailers(message: string): Map<string, string> {
 /** What made a point (see the header). */
 export function pointKind(parents: number, message: string): SyncPointKind {
   const k = trailers(message).get(TRAILER.kind)
-  if (k === 'restore' || k === 'restart') return k
+  if (k === 'restore' || k === 'restart' || k === 'removed') return k
   if (parents > 1) return 'merge'
   if (/ changed on a computer$/m.test(message.split('\n')[0] ?? '')) return 'computer'
   return 'team'
@@ -49,17 +52,10 @@ export function pointKind(parents: number, message: string): SyncPointKind {
 /** A user id from a commit author (`<userId>`; 'team' is no person). */
 const personId = (s: string) => (s && s !== 'team' && /^[A-Za-z0-9_.-]{1,128}$/.test(s) ? s : null)
 
-/** The paths that wait to be removed for good (purge_due: JSON `[{ path, sha256 }]`; set by the purge, a later
- * version). Left out of every list and of restores at once. */
-export function purgeDuePaths(sync: SyncService, rootId: string): Set<string> {
-  const row = sync.ctx.db.query('SELECT purge_due FROM sync_roots WHERE id = ?').get(rootId) as { purge_due: string | null } | null
-  const out = new Set<string>()
-  if (!row?.purge_due) return out
-  try {
-    const list = JSON.parse(row.purge_due) as unknown
-    if (Array.isArray(list)) for (const x of list) { const p = typeof x === 'string' ? x : (x as { path?: unknown })?.path; if (typeof p === 'string') out.add(p) }
-  } catch { /* not ours to read: nothing left out by it */ }
-  return out
+/** The paths that wait to be removed for good (purge_due; purge-due.ts): a test, by prefix. Left out of every list
+ * and of restores at once, before the nightly rewrite (rewrite.ts). */
+export function purgeDue(sync: SyncService, rootId: string): (p: string) => boolean {
+  return purgeTest(purgeItems(sync.ctx.db, rootId))
 }
 
 /** Names as they are now: null for an account that is gone or deleted. */
@@ -179,7 +175,9 @@ export class SyncHistoryService {
       points.push({ commit: c.commit, kind, people, files, at: new Date(c.at).toISOString(), ...(restoredTo ? { restoredTo } : {}) })
     }
     const bytes = repo.bytes()
-    return { syncId, folder: root.folder, mode: 'trina', canRestore: canWrite(this.sync.ctx.files, user, root.folder), bytes, maxBytes: SYNC_REPO_MAX, points, more }
+    // content deleted for good left this history (rewrite.ts): the dialog says so in one line
+    const removedAt = (this.db.query('SELECT purged_at FROM sync_roots WHERE id = ?').get(syncId) as { purged_at: string | null } | null)?.purged_at ?? null
+    return { syncId, folder: root.folder, mode: 'trina', canRestore: canWrite(this.sync.ctx.files, user, root.folder), bytes, maxBytes: SYNC_REPO_MAX, points, more, ...(removedAt ? { removedAt } : {}) }
   }
 
   /** The file names of one point of main's line (another commit is not found). */
@@ -206,7 +204,7 @@ export class SyncHistoryService {
 
   /** Paths never shown: under a limited subfolder, or waiting to be removed for good. */
   hidden(root: Root): (p: string) => boolean {
-    const purge = purgeDuePaths(this.sync, root.row.id)
-    return (p) => isUnderAny(p, root.limited) || purge.has(p)
+    const purge = purgeDue(this.sync, root.row.id)
+    return (p) => isUnderAny(p, root.limited) || purge(p)
   }
 }

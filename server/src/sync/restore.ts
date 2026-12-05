@@ -32,7 +32,7 @@ import { Denied, ToolError } from '../policy/errors'
 import { assertStorageRoom } from '../system/storage'
 import { savableAsText } from '../team-files/service'
 import { closeJournal, openJournal, type JournalWrite } from './journal'
-import { HISTORY_RATE, pointChanges, purgeDuePaths, TRAILER, type SyncHistoryService } from './history'
+import { HISTORY_RATE, pointChanges, purgeDue, TRAILER, type SyncHistoryService } from './history'
 import type { Root, SyncService } from './service'
 import { frameFolders, inRepo } from './state'
 import { isUnderAny, type GitRepo, type TreeEntry } from './tree'
@@ -120,8 +120,8 @@ export class SyncRestoreService {
       const hide = this.history.hidden(root)
       const closed = await closePending(this.sync, root, repo, userId, hide)
       // 3. the target tree
-      const purge = purgeDuePaths(this.sync, root.row.id)
-      const keepAsMain = (p: string) => isUnderAny(p, root.limited) || purge.has(p)
+      const purge = purgeDue(this.sync, root.row.id)
+      const keepAsMain = (p: string) => isUnderAny(p, root.limited) || purge(p)
       const target = new Map<string, TreeEntry>()
       for (const [p, e] of await this.sync.entriesOf(repo, commit)) if (!keepAsMain(p)) target.set(p, e)
       for (const [p, e] of team.entries) if (keepAsMain(p)) target.set(p, e)

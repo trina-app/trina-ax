@@ -50,6 +50,7 @@ const REVIEWED: Record<string, { n: Counts; why: string }> = {
   "server/src/admin/folders.ts": { n: {"access": 12, "users/": 1}, why: "team-folder rules and their losses; group leavers reset while folders are shared; the access notice's words (one person's read before/after a folder the notice already names)" },
   "server/src/admin/groups.ts": { n: {"access": 2}, why: "a deleted group's members who lost its folder: one person's read before and after, for their Activity row (no reader count)" },
   "server/src/admin/users.ts": { n: {"users/": 5}, why: "the archive of a removed member (never shared, D3); their folder shares end with fresh sessions" },
+  "server/src/sync/purge-due.ts": { n: {"users/": 1}, why: "finds the synced folders inside a deleted account's personal folder to drop their history; no access decision" },
   "server/src/auth/guest-invites.ts": { n: {"access": 1, "users/": 1}, why: "a guest place is never under users/" },
   "server/src/auth/guests.ts": { n: {"access": 2}, why: "a guest's one place (guests are never on a share)" },
   "server/src/chat/attach-copies.ts": { n: {"access": 1}, why: "whether everyone in a people-shared chat may read the sender's own attached file (a copy only when not); the copy reads through authorize as the sender" },

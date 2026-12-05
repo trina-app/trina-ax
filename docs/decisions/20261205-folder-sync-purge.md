@@ -1,0 +1,69 @@
+# Content deleted for good leaves a synced folder's history; every other restore point stays
+
+- Date: 2026-12-05
+- Status: accepted
+- Supersedes: none (adds to [20261202-folder-sync](20261202-folder-sync.md) and
+  [20261204-r2-sync-followup](20261204-r2-sync-followup.md))
+- Branch: feat/folder-sync-purge (PR 1c of the plan `docs/AGENTS/plan/20261202-0756-terminal-project-git.md` on
+  `plan/terminal-project-git`, "Purge", "Nightly upkeep", "Backup", H2; owner decision of 2026-12-05 after a
+  conformance review)
+
+- **Ask:** a file deleted for good could still come back with "Restore the folder to this point": nothing set
+  `purge_due`, and the trash purge only dropped linked subfolders. The owner: when content is permanently deleted
+  (Files purge, trash expiry, account deletion) or a folder inside becomes limited, remove only that content from the
+  history and keep every other restore point.
+- **Rule:**
+  - **Triggers set `sync_roots.purge_due` at once** (database only, `server/src/sync/purge-due.ts`): the trash purge
+    and the trash's expiry (`TeamFiles.purgeRow`, `deleted`), a folder inside a synced folder becoming limited
+    (`writeFolderAccess`, `limited`), a deleted account's personal folder moved to the owner's archive (`account`). An
+    item is a folder-relative path and covers everything under it.
+  - **Hidden at once:** from that moment the history list and a point's file names leave those paths out, a restore
+    keeps them as main has them (so it never brings purged bytes back), and receives leave a newly limited folder out.
+  - **The rewrite, nightly, under the repo's lock** (`server/src/sync/rewrite.ts`), after the nightly backup: the team
+    folder's changes first become a point; every commit of every ref is rebuilt oldest first with `ls-tree`, a tree
+    without the purged entries, and `commit-tree` with the same author, committer, dates and message. An entry goes when
+    an item covers its path and (for deleted files) its bytes are not what main holds there now: a file made again at
+    the same path stays, and a blob another path still uses stays. A folder still limited loses every entry under it,
+    main's too. A commit whose own changes were all purged reads "Files removed for good" (trailer
+    `Sync-kind: removed`). A commit whose tree and parents stay the same keeps its id.
+  - **Crash-safe swap:** one pack of what the new refs reach goes into `<id>.git.new`, its refs are set, `git fsck` and
+    `validTree` on main must pass, then a finished marker with the old → new map is written. `<id>.git` →
+    `<id>.git.old`, `<id>.git.new` → `<id>.git`, the map goes into `sync_idmap` (older rows that pointed at a rewritten
+    commit follow it), the handled items leave `purge_due`, `.old` is deleted. Start-up (before any route) deletes a
+    `.new` without the marker or next to an untouched repo, rolls a marked `.new` forward when `<id>.git` is gone,
+    applies a marker still in the repo, deletes an `.old` next to a good repo and renames an `.old` alone back. A
+    failure in the running server is put right the same way at once.
+  - **Computers:** a base or `since` from before the rewrite is translated through `sync_idmap`, so no combine is
+    forced, and `changes` then lists the purged paths as deletes (`sync_roots.purged_paths`). A computer on a point the
+    repo no longer has is on an unknown base and combines by each file's sha256 (decision 20261204).
+  - **Fallback only when the rewrite fails:** a limited folder starts the history again at once; deleted files wait and
+    start again after 7 failed nights. Starting again: main's tree without the purged entries as the only point
+    ("History restarted because files were permanently deleted", `Sync-kind: restart`), old main maps to it,
+    `gc --prune=now`, audit `sync.reroot`. A deleted account's personal folder always starts again (moved to the
+    archive) or is dropped with its repo (removed).
+  - **History list:** one plain line once content was removed ("Files deleted for good were also removed from this
+    history.", `SyncHistory.removedAt` from `sync_roots.purged_at`), and the point kind `removed` reads "Files removed
+    for good". No git words.
+  - **Backups:** each repo goes into every team backup as `git bundle create --all`, taken under its lock; the live
+    `.system/git/` is left out of the file walk then, so a repack, prune or swap cannot give a broken copy. A restore
+    (`restoreTeamChain`) unbundles the last backup's bundles into `.system/git/<id>.git`. With no usable git the folder
+    is walked file by file as before. `mycel-ctl` backups bundle without the server's lock.
+  - **Backups keep purged bytes until their retention ends.** A purge does not reach into backups already made:
+    self-hosted servers keep local backups 14 days (`BACKUP_RETENTION_DAYS`); hosted servers' off-site weekly full
+    backups keep 56 days (8 weeks). Purged content can be in a backup that long.
+  - **Nightly upkeep:** after the purges, `git repack --geometric=2 -d` per repo under its lock. Unreachable objects
+    are pruned only on a night with a purge for that repo (the rewrite's fresh repo, or the gc of a start again). A
+    server whose nightly backup does not run still gets the upkeep once a day.
+  - **Audit:** `sync.rewrite` (commits, rewritten, paths count, bytes before), `sync.reroot` (reason `purge` or
+    `account`); never a file name.
+- **Why:** the owner wants deleted content to leave history while every other restore point keeps working. A tree
+  rewrite with `commit-tree` keeps binary data exactly (a line filter over `fast-export` does not), and the id map lets
+  computers go on without a combine.
+- **Left out:** purges from project deletion (the repo goes with the project), skills sharing and the server's dev
+  environment jobs; the version retention sweep (the file itself is still there).
+- **Migration:** `707_g_folder_sync_purge.sql` adds `sync_roots.purged_at` and `sync_roots.purged_paths`.
+- **Tests:** `tests/unit/b-sync-purge.test.ts` (trash purge hides at once and restore cannot bring the file back; the
+  rewrite removes it from every commit and its blob from the repo; other points and their ids survive; shared blob;
+  file made again; trash expiry; limited folder; fallback; each crash point of the swap; account deletion, transfer and
+  delete; bundle round trip; team backup with bundles; nightly upkeep).
+- **Version impact:** minor: new server behaviour, a migration and two optional API fields.

@@ -41,6 +41,8 @@ import { purgePrivateChatsOf } from '../auth/sweeper'
 import { newId } from '../db'
 import { endConnections, handoverText, recordEnded, setRecoveryLockIn, tellTransfer, toEndOf } from './handover'
 import { componentC } from '../team-files/component'
+import { markAccountPurge, personalRoots } from '../sync/purge-due'
+import { dropSyncRootsLocked } from '../sync/cleanup'
 import { afterPrune, pruneAssignments, type Pruned } from '../credentials/assignees'
 import { liveStatusOf, statusGoneWithAccount } from '../auth/status-messages'
 import { accountDeactivated } from '../tools/web-allow-all'
@@ -307,7 +309,9 @@ function handlePersonalFolder(ctx: AppContext, id: string, how: 'transfer' | 'de
   let st: fs.Stats
   try { st = fs.lstatSync(src) } catch { return null }
   if (!st.isDirectory() || st.isSymbolicLink()) return null
-  if (how === 'delete') { fs.rmSync(src, { recursive: true, force: true }); return null }
+  // the synced folders in it (read before it moves): their history goes with the content (sync/purge-due.ts)
+  const synced = personalRoots(ctx.db, id)
+  if (how === 'delete') { fs.rmSync(src, { recursive: true, force: true }); void dropSyncRootsLocked(ctx, synced); return null }
   const owner = ctx.db.query("SELECT id, locale FROM users WHERE role = 'owner' AND deleted_at IS NULL LIMIT 1").get() as { id: string; locale: Locale | null } | null
   if (!owner) { fs.rmSync(path.join(src, '.attachments'), { recursive: true, force: true }); return null }
   const ownerDir = path.join(root, 'users', owner.id)
@@ -330,6 +334,8 @@ function handlePersonalFolder(ctx: AppContext, id: string, how: 'transfer' | 'de
   for (let i = 2; taken(name); i++) name = `${id}-${i}`
   // the server's own deletion (a request that came due) records the move as the owner's: the archive is theirs
   componentC(ctx).files.archiveFolder(actorId ?? owner.id, `users/${id}`, rel(name))
+  // in the owner's archive now: each synced folder's history starts again at night, hidden until then
+  markAccountPurge(ctx.db, synced)
   return rel(name)
 }
 

@@ -4028,6 +4028,8 @@ export const es: Record<MessageKey, string> = {
   "folderHistory.restartConfirm": "Empezar de nuevo",
   "folderHistory.restarted": "El historial empezó de nuevo.",
   "folderHistory.earlierGone": "Los puntos anteriores se eliminaron cuando el historial empezó de nuevo.",
+  "folderHistory.removed": "Archivos eliminados para siempre",
+  "folderHistory.removedNote": "Los archivos eliminados para siempre también se quitaron de este historial.",
   "folderHistory.noFiles": "No cambió ningún archivo.",
   "folderHistory.change.added": "Añadido",
   "folderHistory.change.changed": "Cambiado",

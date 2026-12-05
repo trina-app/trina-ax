@@ -8,7 +8,8 @@ import type { AppContext } from '../context'
 
 /** The repo and state cache of a synced folder (its row is gone or going). */
 export function dropSyncFiles(ctx: AppContext, id: string) {
-  fs.rmSync(path.join(ctx.files.fx.root, PRODUCT.systemDir, 'git', `${id}.git`), { recursive: true, force: true })
+  // with what a history swap may have left next to it (rewrite.ts)
+  for (const n of [`${id}.git`, `${id}.git.new`, `${id}.git.old`]) fs.rmSync(path.join(ctx.files.fx.root, PRODUCT.systemDir, 'git', n), { recursive: true, force: true })
   fs.rmSync(path.join(ctx.config.dataDir, 'sync', 'state', `${id}.json`), { force: true })
   markMissing(ctx, id, false)
 }
@@ -111,4 +112,18 @@ export function dropDeadSyncRootsLocked(ctx: AppContext, projectIds?: readonly s
   return import('../devenv/track').then(({ inProjectQueue }) => Promise.all(todo.map((r) =>
     inProjectQueue(ctx, { id: r.id, folderPath: r.folder_path }, async () => { dropDeadSyncRoots(ctx, r.id) }),
   ))).then(() => undefined).catch((e) => ctx.log.warn('folder sync: clean-up of dead synced folders failed', { err: e }))
+}
+
+/** Drop these synced folders (row, repo, state cache), each under its project's lock: a deleted account's personal
+ * folder that was removed (its content is gone for good, so is its history). Never throws. */
+export function dropSyncRootsLocked(ctx: AppContext, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return Promise.resolve()
+  let rows: { id: string; project_id: string; folder_path: string }[]
+  try { rows = ctx.db.query(`SELECT s.id, s.project_id, p.folder_path FROM sync_roots s JOIN projects p ON p.id = s.project_id WHERE s.id IN (${ids.map(() => '?').join(',')})`).all(...ids) as typeof rows } catch (e) {
+    ctx.log.warn('folder sync: dropping the synced folders of a deleted account failed', { err: e })
+    return Promise.resolve()
+  }
+  return import('../devenv/track').then(({ inProjectQueue }) => Promise.all(rows.map((r) =>
+    inProjectQueue(ctx, { id: r.project_id, folderPath: r.folder_path }, async () => { ctx.db.query('DELETE FROM sync_roots WHERE id = ?').run(r.id); dropSyncFiles(ctx, r.id) }),
+  ))).then(() => undefined).catch((e) => ctx.log.warn('folder sync: dropping the synced folders of a deleted account failed', { err: e }))
 }

@@ -4070,6 +4070,8 @@ export const ko = {
   "folderHistory.restartConfirm": "새로 시작",
   "folderHistory.restarted": "기록을 새로 시작했어요.",
   "folderHistory.earlierGone": "기록을 새로 시작할 때 이전 시점은 삭제됐어요.",
+  "folderHistory.removed": "영구 삭제된 파일",
+  "folderHistory.removedNote": "영구 삭제한 파일은 이 기록에서도 지웠어요.",
   "folderHistory.noFiles": "바뀐 파일이 없어요.",
   "folderHistory.change.added": "추가",
   "folderHistory.change.changed": "변경",

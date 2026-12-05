@@ -18,7 +18,7 @@
 // - Send, `base` a commit of the repo that is not main: a merge (mergeApply; server/src/sync/merge.ts): clean files
 //   are written as above and main gets a merge commit (parents: main and the computer's commit). Text conflicts wait for
 //   the AI (server/src/sync/pending.ts); the next sync records the combined files as the merge. `base` unknown (not in
-//   the repo; the id map of a history rewrite comes in a later version) or null on a folder with files: nothing is
+//   the repo, also after the id map of a history rewrite: rewrite.ts) or null on a folder with files: nothing is
 //   written, the answer is needsCombine (the computer receives and sends again).
 // - The answer's `own` is the computer's own commit (its files exactly). After a merge `head` holds bytes the computer
 //   did not send: the computer receives changes since `own` before it uses `head` as its base, so every byte that came
@@ -59,6 +59,7 @@ import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { restoresBetween, TRAILER } from './history'
 import { deadSyncRoots, dropDeadSyncRoots, markMissing } from './cleanup'
+import { purgedPaths, purgeItems, purgeTest } from './purge-due'
 
 export const SYNC_RATE = { linkPerMinute: 10, sendPerMinute: 30, receivePerMinute: 60 }
 /** The clock of the 24 h fallback (tests move it). */
@@ -578,7 +579,7 @@ export class SyncService {
     return out
   }
 
-  /** A computer's base in this repo: translated through the id map of a history rewrite (a later version). */
+  /** A computer's base in this repo: translated through the id map of a history rewrite (rewrite.ts, a start again). */
   private async baseOf(root: Root, repo: GitRepo, base: string | null): Promise<string | null | 'unknown'> {
     if (base === null) return null
     const mapped = (this.ctx.db.query('SELECT new_commit FROM sync_idmap WHERE root_id = ? AND old_commit = ?').get(root.row.id, base) as { new_commit: string } | null)?.new_commit ?? base
@@ -598,9 +599,17 @@ export class SyncService {
       const from = await this.baseOf(root, repo, since)
       const sinceOk = from === 'unknown' ? null : from
       const d = t.head ? await repo.diff(sinceOk, t.head) : { changed: [], deleted: [] }
+      // a point from before a history rewrite (rewrite.ts): the paths that left the history are deletes for it too (the
+      // rewritten points no longer show them going)
+      if (since && sinceOk && sinceOk !== since && t.head) {
+        const gone = purgedPaths(this.ctx, root.row.id).filter((p) => !t.entries.has(p) && !d.deleted.includes(p))
+        d.deleted.push(...gone)
+      }
       return { head: t.head, since: sinceOk, d, t }
     })
-    const keep = (p: string) => !isUnderAny(p, root.limited)
+    // limited subfolders, and a folder that became limited before the nightly rewrite (purge-due.ts)
+    const limitedDue = purgeTest(purgeItems(this.ctx.db, root.row.id).filter((i) => i.why === 'limited'))
+    const keep = (p: string) => !isUnderAny(p, root.limited) && !limitedDue(p)
     const oids = new Map<string, string>()
     const files: SyncChangesList['files'] = []
     for (const p of r.d.changed.filter(keep)) {
@@ -693,8 +702,8 @@ export class SyncService {
     const base = await this.baseOf(root, repo, meta.base)
     // a computer with nothing yet sends onto an empty folder only
     const fast = base === main || (base === null && team.entries.size === 0)
-    // a known base that is not main: the merge (merge.ts). An unknown base keeps the answer below until the id map
-    // translation of a history rewrite (a later version)
+    // a known base that is not main (after the id map of a history rewrite: baseOf): the merge (merge.ts). An unknown
+    // base gets the answer below (needsCombine)
     if (!fast && base !== null && base !== 'unknown' && main) return this.mergeApply(userId, root, repo, meta, turnId, sent, media, team, base, main)
     if (!fast) {
       const d = main && base !== 'unknown' ? await repo.diff(base, main) : null
