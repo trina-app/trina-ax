@@ -11,7 +11,7 @@
 //   const bridge = getDesktopBridge()
 //   const relay = bridge && createBrowserRelay({ bridge, windowId, send: (f) => ws.send(JSON.stringify(f)) })
 //   ws.onmessage = (m) => { const ev = ServerFrame.parse(JSON.parse(m.data)); relay?.handle(ev); ... }
-import { BrowserCall, BrowserResult } from './api/browser'
+import { AppBrowserCall as BrowserCall, AppBrowserResult as BrowserResult } from './api/browser-app'
 import type { LocalCall, LocalResult } from './api/local-apps'
 import type { ClientFrame, ServerFrame } from './api/ws'
 

@@ -7,7 +7,7 @@
 // connections. Never Slack, a scheduled run or a turn the server's recovery started, a guest, a confidential, template
 // or restricted run, nor a sub-agent.
 import { TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED, TERMINAL_TOOLS, terminalToolJsonSchema } from '@mycel/shared'
-import type { BrowserResult, TerminalOutcome, TerminalToolName } from '@mycel/shared/api'
+import type { AppBrowserResult as BrowserResult, TerminalOutcome, TerminalToolName } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { isGuestUser } from '../credentials/guest-ai'
 import { confidentialChat } from '../safe-ops/confidential'

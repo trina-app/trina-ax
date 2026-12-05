@@ -34,7 +34,7 @@ import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, 
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/desktop-bridge'
 import { PRODUCT } from '@mycel/shared/product'
-import { BrowserCall, FOLDER_SYNC_CALL } from '@mycel/shared/api/browser'
+import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL } from '@mycel/shared/api/browser-app'
 import { LocalCall, LOCAL_APPS_BRIDGE_VERSION, type LocalResult } from '@mycel/shared/api/local-apps'
 import { errorResult } from '../common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, type UiKey, type UiLocale } from '../common/i18n'
@@ -752,7 +752,7 @@ function registerIpc() {
     // the pane's data must belong to the person signed in now (common/browser-owner.ts)
     if (!(await win!.ensureBrowserOwner().catch(() => false))) return errorResult(call.data.callId, 'The browser identity could not be verified. Sign in and try again.')
     if (!fromApp(e) || win!.pane !== pane) return errorResult(call.data.callId, 'The browser pane changed while identity was checked. Try again.')
-    return pane.run(call.data)
+    return pane.run({ ...call.data, tool: call.data.tool })
   })
   ipcMain.on('bridge:browser-cancel', (e, callId: string) => {
     if (!fromApp(e)) return

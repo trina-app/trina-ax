@@ -4,7 +4,7 @@
 // calls still open when a window reconnects are sent again; a window that stays away 60 s fails the call.
 // Ported from Saram server/src/browser.ts (long-poll only there). The common part is call-relay.ts (shared with the
 // apps on the person's computer, local-relay.ts).
-import { BROWSER_CALL_SITES_MAX, BrowserResult, BrowserSiteKey, FOLDER_SYNC_CALL, TerminalToolName, type BrowserCall, type BrowserCallTool } from '@mycel/shared/api'
+import { AppBrowserResult as BrowserResult, BROWSER_CALL_SITES_MAX, BrowserSiteKey, FOLDER_SYNC_CALL, TerminalToolName, type AppBrowserCall as BrowserCall, type AppCallTool as BrowserCallTool } from '@mycel/shared/api'
 import { uuidv7 } from '@mycel/shared'
 import type { Hub } from './hub'
 import type { Logger } from '../log'
