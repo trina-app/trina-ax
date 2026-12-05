@@ -10,9 +10,9 @@
 // - Signed out, or another person signed in in this window (App.tsx dropPersonStores): everything is dropped, and an
 //   answer to a request made before that is thrown away.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { API, type AdminGroup as Group, type User, type UsersResponse } from '@mycel/shared/api'
-import { api, errorText, onApiWrite } from '../lib/api'
-import { useLocale, useT } from '../i18n'
+import { API, ERROR_MESSAGES, type AdminGroup as Group, type User, type UsersResponse } from '@mycel/shared/api'
+import { api, ApiError, errorText, noteStepUpRequired, onApiWrite } from '../lib/api'
+import { currentLocale, useLocale, useT } from '../i18n'
 
 /** How long an answer is used again without asking the server. */
 export const FRESH_MS = 60_000
@@ -163,8 +163,18 @@ export const loadAdminUsers = async () => {
   if (e?.has && !e.old && Date.now() - e.at < FRESH_MS) return (e.data as UsersResponse).items
   return (await api.call(API.listUsers)).items
 }
-/** Every group with its members (GET /api/admin/groups). */
-export const loadAdminGroups = async () => (await api.call(API.listGroups)).items
+/** Every group with its members (GET /api/admin/groups). An owner's or admin's sign-in that has not confirmed it's them
+ * gets only their own groups (`limited`, server/src/auth/mfa.ts): an admin screen never uses that partial list as the
+ * team's; it is refused here like the other admin reads (403 step_up_required), and /api/me is read again so Admin
+ * shows the step-up screen (lib/api.ts noteStepUpRequired). */
+export const loadAdminGroups = async () => {
+  const r = await api.call(API.listGroups)
+  if (r.limited) {
+    noteStepUpRequired()
+    throw new ApiError(403, { code: 'forbidden', message: ERROR_MESSAGES.forbidden[currentLocale()], params: { reason: 'step_up_required' } })
+  }
+  return r.items
+}
 
 /** Open invites (GET /api/admin/invites): Admin › Members, Admin home, the owner's checklist. */
 export const loadAdminInvites = async () => (await api.call(API.listInvites)).items

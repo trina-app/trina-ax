@@ -30,8 +30,6 @@ import { platform } from '../lib/pwa'
 import { copyInTap } from '../lib/copy-in-tap'
 import { APP_LINKS } from '@mycel/shared/app-links'
 import { SourceCodeLink } from '../components/SourceCodeLink'
-import { RecoveryCodes, useShownRecoveryCodes } from '../components/RecoveryCodes'
-import { MfaCodeForm } from '../components/MfaCodeForm'
 import { Button, buttonClass, Field, IconButton, inputCls, TextAction } from '../components/ui'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { isSignInPath } from '@mycel/shared/team-link'
@@ -1615,103 +1613,6 @@ export function ForcedPassword() {
       <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="forced-other-account">
         {t('auth.otherAccount')}
       </button>
-    </AuthFrame>
-  )
-}
-
-/**
- * A sign-in before its second factor (server/src/auth/mfa.ts): a person who set up an authenticator app, or an owner or
- * admin where the team, Google data or the server asks every one of them. Not set up yet: add one (a QR code and the
- * key to type, then a code from it, then the ten recovery codes shown once, App.tsx RecoveryCodesStep); after that, the
- * code from the app (or one recovery code), except on a device trusted for 30 days ("Trust this device"). Until then
- * the server answers nothing else, so the app shows nothing else.
- */
-export function MfaGate() {
-  const t = useT()
-  const me = useMe()
-  const load = useSession((s) => s.load)
-  const signedOut = useSession((s) => s.signedOut)
-  const navigate = useNavigate()
-  const next = safeNext(useLocation().search)
-  const enrolled = !!me?.session.mfa?.enrolled
-  // "Trust this device for 30 days" (server/src/auth/mfa.ts): ticked in the phone and desktop apps (one person's own
-  // device), not in a browser (maybe a shared computer). Only an authenticator code trusts it, never a recovery code.
-  const [trust] = useState(() => clientKind() !== 'web')
-  const broken = !!me?.session.mfa?.broken
-  // a sign-in at its code step whose password (or Google) check is older than a few minutes cannot add an
-  // authenticator without proving it is the person again (server/src/routes/auth.ts startMfaEnrolment): a new sign-in
-  // is that proof, for accounts with or without a password
-  const [signInAgain, setSignInAgain] = useState(false)
-
-  const otherAccount = async () => {
-    await api.call(API.logout).catch(() => {})
-    clearLocalData()
-    signedOut()
-    navigate('/login', { replace: true })
-  }
-
-  // the authenticator can no longer be checked on this server (a restore without its key): only a reset helps
-  if (broken) {
-    return (
-      <AuthFrame title={t('mfa.brokenTitle')} sub={t('mfa.brokenSub')}>
-        <button type="button" onClick={() => void otherAccount()} className="mt-2 block text-sm text-accent-text underline" data-testid="mfa-other-account">
-          {t('auth.otherAccount')}
-        </button>
-      </AuthFrame>
-    )
-  }
-  if (signInAgain) {
-    return (
-      <AuthFrame title={t('mfa.enrolTitle')} sub={t('mfa.signInAgain')}>
-        <Button variant="primary" className="w-full" onClick={() => void otherAccount()} data-testid="mfa-sign-in-again">
-          {t('mfa.signInAgainButton')}
-        </Button>
-      </AuthFrame>
-    )
-  }
-  return (
-    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t(me?.session.mfaPolicy === 'google' ? 'mfa.enrolSubGoogle' : 'mfa.enrolSub')}>
-      <MfaCodeForm
-        enrol={!enrolled}
-        onReauthNeeded={() => setSignInAgain(true)}
-        trustDefault={trust}
-        submitBar={(c) => <SubmitBar>{c}</SubmitBar>}
-        onDone={async (codes) => {
-          // the codes first, above the routes: this sign-in is verified now, so the next read of the account ends the
-          // code step (App.tsx)
-          if (codes && me) return useShownRecoveryCodes.getState().show(codes, next, me.user.id)
-          await load()
-          navigate(next ?? signedInHome(), { replace: true })
-        }}
-      />
-      <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="mfa-other-account">
-        {t('auth.otherAccount')}
-      </button>
-    </AuthFrame>
-  )
-}
-
-/** The ten recovery codes just made at the code step (components/RecoveryCodes.tsx useShownRecoveryCodes), whatever
- * the account's state or the address meanwhile (a language pick reads the account again): "I saved them" goes on to
- * where the person was heading. */
-export function RecoveryCodesStep() {
-  const t = useT()
-  const codes = useShownRecoveryCodes((s) => s.codes)
-  const next = useShownRecoveryCodes((s) => s.next)
-  const load = useSession((s) => s.load)
-  const navigate = useNavigate()
-  if (!codes) return null
-  return (
-    <AuthFrame title={t('mfa.recoveryTitle')} sub={t('mfa.recoverySub')}>
-      <RecoveryCodes
-        codes={codes}
-        onDone={async () => {
-          // the account read again first (the code step is over), then away from the codes
-          await load()
-          useShownRecoveryCodes.getState().clear()
-          navigate(next ?? signedInHome(), { replace: true })
-        }}
-      />
     </AuthFrame>
   )
 }

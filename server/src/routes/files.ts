@@ -47,6 +47,7 @@ import { HttpError } from '../http/errors'
 import { openableTurnChats } from '../chat/version-chats'
 import { chatFilesOf } from '../chat/chat-files'
 import type { HistoryResponse } from '@mycel/shared/api'
+import { isManager } from '../policy/access'
 
 export const filesRoutes: RouteModule = {
   name: 'files',
@@ -270,7 +271,7 @@ export const filesRoutes: RouteModule = {
       if (project) {
         // (the route takes members too since QA audit 12-02 #62, for their own personal items only: a project stays the
         // owner's and admins' to delete for good)
-        if (!isStaff(svc.principal(auth.user.id)) || !svc.mayRestoreTrash(auth.user.id, params.id)) throw new HttpError('not_found')
+        if (!isManager(svc.principal(auth.user.id)) || !svc.mayRestoreTrash(auth.user.id, params.id)) throw new HttpError('not_found')
         const rt = getChatRuntime(ctx)
         const r = rt.store.projectRow(project.id)
         if (r) return deleteProjectForGood(ctx, rt, r, auth.user.id, c.get('locale'))

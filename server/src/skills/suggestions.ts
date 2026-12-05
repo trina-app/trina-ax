@@ -41,6 +41,7 @@ import { lineDiff } from './diff'
 import { asOneVersion, skillOfFile, currentVersion, mayChangeSkill, skillHome, isText, readableInside, readableSkill, recordVersion, skillAtPath, skillNameOf, snapshot, versionOut, type SkillRef } from './versions'
 import { severalAuthors } from '../chat/shared'
 import { neutralizeTags, teamRuleFiles } from '../chat/prompt'
+import { isManager } from '../policy/access'
 
 interface Row {
   id: string; suggester_id: string; target_folder: string; name: string; description: string; content: string
@@ -66,7 +67,8 @@ function folderOf(r: Row): FolderInfo | null {
   if (!isFolder(r)) return null
   try { return JSON.parse(r.folder_info ?? 'null') as FolderInfo | null } catch { return null }
 }
-const staff = (p: Principal) => p.role === 'owner' || p.role === 'admin'
+/** an owner or admin who may manage now (auth/manage-context.ts): reviewing the team's skill suggestions is management */
+const staff = (p: Principal) => isManager(p)
 /** May register or turn it down: a manager of its target folder; a skill folder from a member's computer only an owner
  * or admin (docs/DECISIONS.md "MC": what a member's own folder holds is untrusted until one of them read it). */
 function reviews(ctx: AppContext, p: Principal, r: Row, rules: RuleSet): boolean {

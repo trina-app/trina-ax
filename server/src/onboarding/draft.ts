@@ -420,7 +420,7 @@ export function startProfileDraft(ctx: AppContext, rt: ChatRuntime, auth: AuthIn
   const chat = rt.store.chatRow(id)!
   const te = turnEngine(ctx, auth.user, chat, {}, locale, (e) => rt.defaultModelFor(e))
   try {
-    rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
+    rt.createTurn({ chat, userId: auth.user.id, sessionId: auth.session.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
       ...(te.substitutedFrom ? { substitutedFrom: te.substitutedFrom } : {}),
       user: { parentId: null, content, attachments: [], clientMessageId: `onb-${id}` }, typed: own })
   } catch (e) {

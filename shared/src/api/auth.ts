@@ -112,19 +112,22 @@ export const Me = z.object({
     /** this sign-in's key for addresses of pictures that never change (a room file thumbnail's ?k=): with it the server
      * lets this browser keep them (server/src/auth/media-key.ts); a new sign-in gets a new one. Absent from older servers. */
     mediaKey: z.string().max(64).optional(),
-    /** an owner or admin (server/src/auth/mfa.ts, CASA 3.3.1): their authenticator is set up, this sign-in entered a
-     * code (until then no admin or owner endpoint answers: 403 forbidden, params.reason mfa_required), and how many
-     * recovery codes are left. Absent for everyone else and from older servers. */
-    mfa: z.object({ enrolled: z.boolean(), verified: z.boolean(), recoveryLeft: z.number().int().min(0),
+    /** an owner or admin where the step-up is on (server/src/auth/mfa.ts, CASA 3.3.1): whether this sign-in passed a
+     * step-up (until then the administrative interface answers 403 forbidden, params.reason step_up_required, and
+     * nothing else changes), the person's methods (an authenticator app; Google's own 2-Step Verification, which Google
+     * vouched for at a sign-in), whether a Google login is linked (Confirm with Google), how many recovery codes are
+     * left, a broken authenticator, and until when wrong codes locked the step-up. Absent for everyone else, where the
+     * step-up is off, and from older servers. */
+    stepUp: z.object({
+      verified: z.boolean(),
+      methods: z.object({ totp: z.boolean(), google: z.boolean() }),
+      googleLinked: z.boolean(),
+      recoveryLeft: z.number().int().min(0),
       /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
-       * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server); no code is asked */
-      broken: z.literal(true).optional() }).optional(),
-    /** an owner or admin (server/src/auth/mfa.ts mfaPolicy): who this server asks for a code. 'personal' only people
-     * who set up an authenticator; 'team' the owner requires it of owners and admins; 'google' every owner and admin,
-     * because the team connected Google for the whole team (a Drive shared with the team, a team Gmail, Calendar, Docs
-     * or Sheets; a person's own Google connection does not count); 'server' the server's environment requires it.
-     * Absent for everyone else, where nobody is asked (a demo server), and from older servers. */
-    mfaPolicy: z.enum(['personal', 'team', 'google', 'server']).optional(),
+       * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server) */
+      broken: z.literal(true).optional(),
+      lockedUntil: IsoTime.optional(),
+    }).optional(),
   }),
   server: z.object({
     version: z.string(), dev: z.boolean(),
@@ -437,8 +440,9 @@ export type MyWebAccess = z.infer<typeof MyWebAccess>
  * Monday, this month), never anyone else's, and the usage limits (Admin budgets) that apply to them. A group's or the
  * team's limit shows only how full it is, not who used it. */
 const MyUsagePeriod = z.enum(['day', 'week', 'month'])
-/** A device trusted to skip the owner's or admin's authenticator code for 30 days (server/src/auth/mfa.ts; here, not in common.ts, which the Chrome extension bundles): HttpOnly,
- * Secure, SameSite=Lax, Path=/; the plain-HTTP dev name next to it. */
+/** A device trusted for the owner's or admin's step-up (server/src/auth/mfa.ts; here, not in common.ts, which the Chrome
+ * extension bundles): renewed by every use, it ends after 30 days without one. HttpOnly, Secure, SameSite=Lax, Path=/;
+ * the plain-HTTP dev name next to it. */
 export const MFA_DEVICE_COOKIE = '__Host-mfa_device'
 export const DEV_MFA_DEVICE_COOKIE = 'mycel-dev-mfa_device'
 /** The second factor of an owner or admin (server/src/auth/mfa.ts). */
@@ -449,22 +453,22 @@ export const MfaEnrolment = z.object({
   otpauthUrl: z.string().max(500),
 })
 export type MfaEnrolment = z.infer<typeof MfaEnrolment>
-/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx". `trustDevice`: "Trust this device
- * for 30 days" (server/src/auth/mfa.ts): with an authenticator code (never a recovery code) the answer sets the
- * device's __Host-mfa_device cookie, and a new sign-in of the same person on it within 30 days needs no code. */
+/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx". With an authenticator code (never a
+ * recovery code) the answer trusts this device (its __Host-mfa_device cookie, server/src/auth/mfa.ts), unless
+ * `trustDevice` is false ("This is a shared computer"). */
 export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20), trustDevice: z.boolean().optional() })
 /** a device trusted to skip the code (Settings › Security); `current`: this browser or app */
 export const MfaTrustedDevice = z.object({ id: z.string(), client: ClientKind, userAgent: z.string().nullable(), createdAt: IsoTime, expiresAt: IsoTime, lastUsedAt: IsoTime.nullable(), current: z.boolean() })
 export type MfaTrustedDevice = z.infer<typeof MfaTrustedDevice>
 export const MfaRecoveryCodes = z.object({ recoveryCodes: z.array(z.string()) })
 export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>
-/** new recovery codes (Settings › Security › Two-step sign-in): the caller's password again, or a Google check */
-export const RenewMfaRecoveryBody = z.object({ ...ReauthFields })
-/** Starting to add an authenticator (round 2 of the re-audit 2026-12-03): the password again or a Google check
- * (ReauthFields), except in a sign-in still at its code step made in the last 10 minutes (server/src/routes/auth.ts
- * MFA_FRESH_SIGNIN_MS), so a stolen session cookie alone cannot put the thief's authenticator on the account. Without
- * either, an older sign-in is refused 403 with `params.reason` 'reauth_required'. */
+/** Starting to add an authenticator (server/src/routes/auth.ts): a person who has a step-up method already needs this
+ * sign-in stepped up with it (403 step_up_required); a person with none at all gives the password again, or a fresh
+ * Google check without one (ReauthFields: trust on first use, and the owners and the person are told). */
 export const StartMfaEnrolmentBody = z.object({ ...ReauthFields })
+/** Confirm with Google (the step-up with Google's own 2-Step Verification): the address of Google's page to open, bound
+ * to this sign-in and browser; the page that comes back says how it went, and GET /api/me then shows stepUp.verified. */
+export const GoogleStepUpStart = z.object({ url: z.string().url() })
 
 export const MyUsageQuery = z.object({ period: MyUsagePeriod.default('month') })
 const MyUsageAmount = z.object({ turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
@@ -536,14 +540,16 @@ export const AUTH = {
   googleReauthState: endpoint({ method: 'GET', path: '/api/me/google/reauth/:id', auth: 'user', owner: 'A', response: GoogleReauthState, summary: 'Whether my Google check came back confirmed (only the session that started it; no-store).' }),
   // the second factor of owners and admins (server/src/auth/mfa.ts): 'user' level, so a sign-in that still has to enter
   // its code reaches them; every admin and owner endpoint refuses it until then
-  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', body: StartMfaEnrolmentBody, response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). Needs the password again or a Google check, except in a sign-in at its code step made in the last 10 minutes (403 reauth_required). Refused (409) when one is set up already.' }),
-  confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in counts as verified, and ten one-time recovery codes are shown once. Rate-limited.' }),
+  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', body: StartMfaEnrolmentBody, response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). With a step-up method already: this sign-in must be stepped up (403 step_up_required). With none at all (Google that never vouched for its 2-Step Verification is none): the password again, or a fresh Google check for an account without one (403 reauth_required without it); the owners are told when it is confirmed. Refused (409) when one is set up already.' }),
+  confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in is stepped up and this device trusted (unless trustDevice is false), and ten one-time recovery codes are shown once when the person had none (else an empty list: they keep theirs). Rate-limited.' }),
   // new recovery codes: admin-reauth (an owner or admin, this sign-in past its code, the password again or a Google
   // check), so an open browser alone cannot mint codes that sign in as them
-  renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin-reauth', owner: 'A', body: RenewMfaRecoveryBody, response: MfaRecoveryCodes, summary: 'Owner or admin: make ten new recovery codes (shown once); the old ones stop working. Needs the authenticator set up and this sign-in verified, and the password again (or a Google check). Audited, never the codes.' }),
-  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in; with trustDevice and an authenticator code, this device skips the code for 30 days. Rate-limited per sign-in and per network (another sign-in\'s failures never refuse this one).' }),
-  myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My devices trusted to skip the authenticator code (30 days from the code each).' }),
-  forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: the next sign-in on each asks for the code again. Audited.' }),
+  renewMfaRecoveryCodes: endpoint({ method: 'POST', path: '/api/me/mfa/recovery-codes', auth: 'admin', owner: 'A', response: MfaRecoveryCodes, summary: 'Owner or admin with a step-up method, in a stepped-up sign-in: make ten new recovery codes (shown once); the old ones stop working. Audited, never the codes.' }),
+  removeMfaAuthenticator: endpoint({ method: 'DELETE', path: '/api/me/mfa/totp', auth: 'admin', owner: 'A', response: Ok, summary: 'Owner or admin, in a stepped-up sign-in: remove my authenticator app. Its trusted devices end. Audited; the owners are told.' }),
+  startGoogleStepUp: endpoint({ method: 'POST', path: '/api/me/mfa/google', auth: 'user', owner: 'A', response: GoogleStepUpStart, summary: 'Owner or admin with a linked Google login: Confirm with Google. Google\'s page asks for a fresh sign-in; the step-up passes only when Google says its own 2-Step Verification was used (id_token amr "mfa", auth_time within 5 minutes) for the linked account.' }),
+  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Step up this sign-in with the authenticator code (or a recovery code): the administrative interface answers it from now on; an authenticator code also trusts this device (unless trustDevice is false). Wrong codes lock the step-up for 15 minutes (10 in a sign-in, or 10 of the person in 15 minutes), never the sign-in. Rate-limited per sign-in and per network.' }),
+  myTrustedDevices: endpoint({ method: 'GET', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ items: z.array(MfaTrustedDevice) }), summary: 'My trusted devices for the step-up (each ends 30 days after its last use).' }),
+  forgetTrustedDevices: endpoint({ method: 'DELETE', path: '/api/me/mfa/trusted-devices', auth: 'user', owner: 'A', response: z.object({ forgotten: z.number().int().min(0) }), summary: 'Forget all my trusted devices: each asks for the step-up again, and my sign-ins lose theirs now. Audited.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),
 } as const
 

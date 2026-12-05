@@ -207,6 +207,8 @@ import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSumm
 import { ownerId } from '../file-list/engine-reader'
 import { sessionPictures, slimSession } from './session-slim'
 import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
+import { runManaging } from '../auth/manage-context'
+import { sessionCanManage } from '../auth/mfa'
 
 /** The engine message's note for a question typed in ⌘K and sent with "Ask Trina" (TurnSpec.origin 'search'). */
 export const SEARCH_ORIGIN_NOTE = '<from_search>\nThe user typed this in the app\'s search box and chose to ask you. When it reads as words to find rather than a question, find where they are: search_chats for their past chats, then rooms for team conversations, then the team files, and give each place found with its link. When it is a question, answer it.\n</from_search>'
@@ -265,6 +267,10 @@ export interface TurnSpec extends QueueTiming {
   userMessageId: string
   windowId: string | null
   clientKind: string | null
+  /** the sign-in that asked for this turn (turns.session_id, migration 140_a): its tools may manage only while that
+   * sign-in exists and passed its step-up (auth/manage-context.ts, runAsCall). None (a scheduled run, Slack, a turn
+   * the server started): they never manage */
+  sessionId?: string | null
   /** sent from a linked browser profile's side panel (its panel session's link, chrome/panel.ts) */
   panelLink?: string | null
   engine: EngineId
@@ -6421,7 +6427,10 @@ export class TurnExec {
   get callNow(): { name: string; args: unknown; deferred: string | null } | null { return CALL_NOW.getStore() ?? null }
   /** run `fn` as `call` (callNow inside it); null: as no tracked call */
   runAsCall<T>(call: { name: string; args: unknown; deferred: string | null } | null, fn: () => Promise<T>, tool?: string): Promise<T> {
-    const inner = () => (call ? CALL_NOW.run(call, fn) : CALL_NOW.exit(fn))
+    // the call manages only as the turn's requesting sign-in may now (auth/manage-context.ts): read live, so a step-up
+    // revoked meanwhile, or a turn nobody asked from a sign-in, manages nothing
+    const managing = { userId: this.spec.userId, manage: sessionCanManage(this.rt.ctx, this.spec.userId, this.spec.sessionId) }
+    const inner = () => runManaging(managing, () => (call ? CALL_NOW.run(call, fn) : CALL_NOW.exit(fn)))
     const run = () => (tool ? TOOL_NOW.run(tool, inner) : inner())
     // the engine's own call (the outermost): the cards it raises are its, delivered with its result (cardsDelivered)
     if (CARDS_NOW.getStore()) return run()

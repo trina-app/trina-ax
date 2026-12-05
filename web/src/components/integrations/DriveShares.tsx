@@ -27,7 +27,6 @@ import { DialogSignInActions, GoogleAccountBlock } from './GoogleAccount'
 import { googleLink } from './googleLink'
 import { useWaitLimit } from '../../lib/signInWait'
 import { useAdminGroups, useAdminUsers } from '../../store/adminPeople'
-import { GoogleMfaNote } from './GoogleMfaNote'
 
 const NOBODY: IntegrationAccess = { everyone: false, groups: [], users: [] }
 
@@ -228,7 +227,6 @@ export function DriveShareDialog({ share, reconnect, groups, users, onClose, onS
       <div className="space-y-4" data-testid="drive-share-dialog" data-step={step}>
         {step === 'connect' && <>
           <p className="text-sm text-muted">{t('driveShare.intro')}</p>
-          {!f.inProgress && <GoogleMfaNote />}
           {isNew && <Field label={t('driveShare.name')}><input className={inputCls} value={name} maxLength={60} onChange={(e) => setName(e.target.value)} data-testid="drive-share-name" /></Field>}
           {!f.inProgress && <Button variant="primary" busy={f.busy} onClick={() => void f.start(share?.id)} data-testid="drive-share-google">{t('drive.openGoogle')}</Button>}
           {f.flow && f.flow.state !== 'ready' && f.inProgress && (

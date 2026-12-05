@@ -1,7 +1,7 @@
 # Two-step sign-in for owners and admins is opt-in
 
 - Date: 2026-12-02
-- Status: accepted
+- Status: superseded by [20261205-admin-step-up-mfa](20261205-admin-step-up-mfa.md)
 - Supersedes: "every owner and admin has a second factor" in
   [20261202-casa-admin-mfa-uploads](20261202-casa-admin-mfa-uploads.md) (3.3.1); everything else of 3.3.1 (how the
   code is checked, stored and recovered, what a pending sign-in reaches) stays
