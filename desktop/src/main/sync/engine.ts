@@ -57,7 +57,7 @@ export type SyncAsk =
 export type SyncAnswer = 'yes' | 'team' | 'no' | 'none'
 
 /** Why the folder is not kept in step (the pane's line). */
-export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
+export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
 
 export interface SyncReport {
   /** synced; off (see `off`); offline (the server could not be reached); combine (text conflicts wait for the AI) */
@@ -232,7 +232,8 @@ export class FolderSync {
         if (!(e instanceof Limited)) throw e
         // a subfolder got its own access: learn the folders left out again (the link answers them), then send once more
         await this.link(o.chatId, until)
-        try { sent = await this.send(o, until, r) } catch (e2) { if (e2 instanceof Limited) throw new Off('other'); throw e2 }
+        // still refused: some folders here have their own access now (the server names none): a plain line, not 'other'
+        try { sent = await this.send(o, until, r) } catch (e2) { if (e2 instanceof Limited) throw new Off('left_out'); throw e2 }
       }
       if (sent === 'combine') {
         // the team moved on since this computer's point: receive first, then send again once
@@ -503,7 +504,8 @@ export class FolderSync {
       const zip = entries.length ? storedZip(entries) : new Uint8Array(0)
       const res = await this.call(until, () => this.o.http.form(`/api/sync/${this.state.syncId}/send`, { meta: JSON.stringify(meta) }, zip))
       if (res.status !== 200) {
-        if (reasonOf(res.body) === 'bad_path') throw new Limited()
+        // left_out (bad_path from an older server): a subfolder got its own access since this computer's last look
+        if (reasonOf(res.body) === 'left_out' || reasonOf(res.body) === 'bad_path') throw new Limited()
         if (reasonOf(res.body) === 'read_only') { this.state.canSend = false; r.unsent += entries.length + media.length + dels.length; return 'ok' }
         this.refusal(res)
       }

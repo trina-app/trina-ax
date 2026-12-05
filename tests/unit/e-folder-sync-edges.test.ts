@@ -290,6 +290,20 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
     expect(again).toMatchObject({ outcome: 'synced', sent: 0, limitedHere: ['hr'] })
   })
 
+  test('a subfolder limited later that the sender cannot even read: the team names nothing, the pane says left_out (not "other")', async () => {
+    const { a, d } = await pair()
+    put(d.root, 'secret/plan.txt', 'plan\n')
+    await run(d, daveChat)
+    await run(a, aliceChat)
+    writeFolderAccess(h.ctx.db, ensureFolderRow(h.ctx.db, `${folder}/secret`).id, { rules: [{ subjectType: 'user', subjectId: ids.dave, access: 'write' }], limited: true }, null)
+    put(a.root, 'secret/plan.txt', 'plan alice\n')
+    const r = await run(a, aliceChat)
+    expect(r).toMatchObject({ outcome: 'off', off: 'left_out' })
+    expect(fs.readFileSync(teamFile('secret/plan.txt'), 'utf8')).toBe('plan\n')
+    expect(read(a.root, 'secret/plan.txt')).toBe('plan alice\n')
+    for (const table of Object.values(STRINGS) as Record<string, string>[]) expect(table['sync.offLeftOut']?.length).toBeGreaterThan(20)
+  })
+
   test('every new line has its words in every language; Korean says what to do', () => {
     for (const table of Object.values(STRINGS) as Record<string, string>[]) {
       for (const k of ['sync.offCloud', 'sync.offOverlap', 'sync.onlineOnly', 'sync.limitedLater', 'sync.offMany', 'sync.offOther']) expect(table[k]?.length).toBeGreaterThan(20)

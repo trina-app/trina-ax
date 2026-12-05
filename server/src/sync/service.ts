@@ -953,7 +953,7 @@ export class SyncService {
     for (const p of paths) {
       const v = judgePath(p)
       if (v.kind !== 'ok') refuse('validation', 'bad_path', v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})`)
-      if (isUnderAny(p, root.limited)) refuse('forbidden', 'bad_path', 'a folder with its own access')
+      if (isUnderAny(p, root.limited)) refuse('forbidden', 'left_out', 'a folder with its own access')
     }
     // the file type check of every upload (uploads/file-type.ts, CASA 5.2.1): a program or a disguised page is left out
     // and listed (the team-side walk leaves the same files out: state.ts), so one such file never stops the folder's sync

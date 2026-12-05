@@ -27,7 +27,7 @@ export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includ
 export interface TermSyncView {
   /** synced; offline (the team server could not be reached); off (see `off`); waiting (linked at the next run) */
   state: 'synced' | 'offline' | 'off' | 'waiting'
-  off?: 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other' | 'cloud' | 'overlap'
+  off?: 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other' | 'cloud' | 'overlap'
   /** the team server's own plain sentence for an off state (a person removed: "You're no longer a member of …") */
   message?: string
   /** the team folder ("Projects/Promo") */
