@@ -79,7 +79,9 @@ export async function bundleAll(teamRoot: string, outDir: string, o: { lock?: (i
   const ids = repoIds(teamRoot)
   // a swap cut part way leaves only <id>.git.old / .new: those repos count too (taken from .old below)
   try { for (const n of fs.readdirSync(path.join(teamRoot, PRODUCT.systemDir, 'git'))) { const m = /^([0-9a-zA-Z-]{8,64})\.git\.(old|new)$/.exec(n); if (m && !ids.includes(m[1]!)) ids.push(m[1]!) } } catch { /* none */ }
-  if (ids.length) {
+  // no repos: no git/ folder at all (a backup without folder sync looks as before)
+  if (!ids.length) return out
+  {
     await withGitHome(async (home) => {
       for (const id of ids) {
         const one = async () => {
