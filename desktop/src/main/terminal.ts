@@ -350,14 +350,32 @@ export class TerminalHost {
     return this.project
   }
 
-  /** Link a folder to the shown chat's project on this computer (null: unlink, back to the home folder). */
-  setProjectFolder(path: string | null) {
+  /** Link a folder to the shown chat's project on this computer (null: unlink, back to the home folder). A folder that
+   * is another project's linked folder, inside it or holds it is refused (two syncs would write the same files): the
+   * other folder is returned and nothing changes. */
+  setProjectFolder(path: string | null): { overlap: string } | null {
     const p = this.project
-    if (!p) return
+    if (!p) return null
+    if (path) {
+      const overlap = this.overlapOf(this.team, p.id, path)
+      if (overlap) return { overlap }
+    }
     if (path) this.saved.projects[projectKey(this.team, p.id)] = path
     else delete this.saved.projects[projectKey(this.team, p.id)]
     this.write()
     this.tell()
+    return null
+  }
+
+  /** Another project's linked folder on this computer (any team) that is `folder`, is inside it or holds it, by real
+   * paths; null: none. */
+  private overlapOf(team: string, projectId: string, folder: string): string | null {
+    const real = realFolder(folder)
+    const mine = projectKey(team, projectId)
+    for (const [k, f] of Object.entries(this.saved.projects)) {
+      if (k !== mine && typeof f === 'string' && foldersMeet(realFolder(f), real)) return f
+    }
+    return null
   }
 
   // ------------------------------------------------------------ the folder sync (docs/decisions/20261202-folder-sync.md)
@@ -383,6 +401,8 @@ export class TerminalHost {
     if (!p || !f.chosen || !http) return null
     const real = realFolder(f.path)
     if (syncRefusedFolder(real, { home: homedir(), userData: this.o.userData })) return 'refused'
+    // linked before the check at the link (or another project linked it since): never two syncs on one folder
+    if (this.overlapOf(team, p.id, real)) return 'refused'
     const key = `${team}/${me}/${p.id}`
     const id = `${key}\n${real}`
     let s = this.syncs.get(id)
@@ -556,16 +576,18 @@ export class TerminalHost {
     const p = this.project
     const f = this.folder()
     if (!p) return undefined
-    const base0 = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0 }
+    const base0 = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] }
     // the folder chosen for this project is gone (moved, deleted, a drive unplugged): said, with Choose folder
     if (!f.chosen) return this.saved.projects[projectKey(this.team, p.id)] ? { ...base0, state: 'off', off: 'missing' } : undefined
     const real = realFolder(f.path)
-    const base ={ folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0 }
-    if (syncRefusedFolder(real, { home: homedir(), userData: this.o.userData })) return { ...base, state: 'off', off: 'refused' }
+    const base = base0
+    // a cloud app's folder (iCloud Drive, ~/Library/CloudStorage: Dropbox, OneDrive, Google Drive on a Mac) has its own words
+    if (syncRefusedFolder(real, { home: homedir(), userData: this.o.userData })) return { ...base, state: 'off', off: cloudFolder(real, homedir()) ? 'cloud' : 'refused' }
+    if (this.overlapOf(this.team, p.id, real)) return { ...base, state: 'off', off: 'overlap' }
     const s = [...this.syncs.values()].find((x) => x.root === real)
     if (!s) return undefined
     const r = this.syncReports.get(real)
-    const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? 0, notDeleted: r?.notDeleted ?? 0, localOnly: r?.localOnly ?? 0, ...(r?.full ? { full: r.full } : {}) }
+    const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? 0, notDeleted: r?.notDeleted ?? 0, localOnly: r?.localOnly ?? 0, onlineOnly: (r?.onlineOnly ?? []).slice(0, 5), limitedHere: (r?.limitedHere ?? []).slice(0, 5), ...(r?.full ? { full: r.full } : {}) }
     if (r?.outcome === 'off' && r.off) view.off = r.off
     if (r?.outcome === 'off' && r.off === 'not_linked') view.state = 'waiting'
     // GitHub mode: the quiet line for an editor; a reader of a project nobody linked yet waits for an editor
@@ -1314,6 +1336,15 @@ export function syncRefusedFolder(real: string, o: { home: string; userData: str
   if ([realFolder(o.home), userData, ...roots].some((x) => under(x, real))) return true
   // inside the apps' data or the app's own user data
   return underAppData(real, roots) || under(real, userData)
+}
+
+/** Is this real path a cloud app's folder on a Mac (iCloud Drive in ~/Library/Mobile Documents, the File Provider
+ * folders in ~/Library/CloudStorage: Dropbox, OneDrive, Google Drive, Box) or a folder named Dropbox / iCloud Drive? */
+export function cloudFolder(real: string, home: string = homedir()): boolean {
+  const h = realFolder(home)
+  const inside = (b: string) => insideOrSame(real, b)
+  if (inside(join(h, 'Library', 'Mobile Documents')) || inside(join(h, 'Library', 'CloudStorage'))) return true
+  return real.split(sep).some((x) => /^(dropbox|icloud drive)$/i.test(x))
 }
 
 /** A file of the folder that may go out: a relative path inside it with no symlink on the way, no hidden part, no

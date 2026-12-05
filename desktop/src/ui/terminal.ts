@@ -390,7 +390,7 @@ function renderSync(s: TermState) {
   else if (v.state === 'waiting') status = tr('sync.waiting')
   else if (v.state === 'off') {
     const off = v.off
-    status = off === 'git_missing' ? tr('sync.offGit') : off === 'github_mode' ? tr('sync.offGitHub') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || s.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther')
+    status = off === 'git_missing' ? tr('sync.offGit') : off === 'github_mode' ? tr('sync.offGitHub') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || s.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'cloud' ? tr('sync.offCloud') : off === 'overlap' ? tr('sync.offOverlap') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther')
   } else if (v.at) {
     const min = Math.floor((Date.now() - v.at) / 60_000)
     status = min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) })
@@ -408,7 +408,11 @@ function renderSync(s: TermState) {
   else if (v.unsent) items.push({ text: tr('sync.unsent', { n: String(v.unsent) }) })
   if (v.trashed) items.push({ text: tr('sync.trashed', { n: String(v.trashed) }) })
   if (v.localOnly) items.push({ text: tr('sync.localOnly', { n: String(v.localOnly) }) })
-  if (v.leftOut.length) items.push({ text: tr('sync.leftOut', { folders: v.leftOut.join(', ') }) })
+  if (v.onlineOnly.length) items.push({ text: tr('sync.onlineOnly', { paths: v.onlineOnly.join(', ') }) })
+  // a subfolder limited after this computer had its files: one line naming them (the copies here stay)
+  if (v.limitedHere.length) items.push({ text: tr('sync.limitedLater', { folders: v.limitedHere.join(', ') }) })
+  const leftOut = v.leftOut.filter((f) => !v.limitedHere.includes(f))
+  if (leftOut.length) items.push({ text: tr('sync.leftOut', { folders: leftOut.join(', ') }) })
   const getBtn = () => h('button', { type: 'button', class: 'term-ask-btn term-sync-btn', 'data-testid': 'term-sync-get', onclick: () => ui.term.syncMedia() }, tr('sync.getMedia'))
   // GitHub mode: a reader of a project nobody linked yet waits for an editor (nothing else to say)
   if (v.editorFirst) { status = tr('github.readerWaits'); items.length = 0 }
@@ -416,7 +420,7 @@ function renderSync(s: TermState) {
   syncText.textContent = [status, first?.text].filter(Boolean).join(' · ')
   const head: Node[] = [syncText]
   if (first?.get) head.push(getBtn())
-  if (v.state === 'off' && (v.off === 'missing' || v.off === 'refused')) head.push(h('button', { type: 'button', class: 'term-ask-btn term-sync-btn', 'data-testid': 'term-sync-choose', onclick: () => ui.term.chooseFolder() }, tr('sync.chooseFolder')))
+  if (v.state === 'off' && (v.off === 'missing' || v.off === 'refused' || v.off === 'cloud' || v.off === 'overlap' || v.off === 'too_many_files')) head.push(h('button', { type: 'button', class: 'term-ask-btn term-sync-btn', 'data-testid': 'term-sync-choose', onclick: () => ui.term.chooseFolder() }, tr('sync.chooseFolder')))
   // GitHub mode: the quiet line at the end for an editor
   syncGitHub.hidden = !v.canGitHub || s.ask?.kind === 'sync-github'
   syncGitHub.textContent = tr('github.switchLink')
