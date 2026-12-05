@@ -222,7 +222,13 @@ describe('setting the mode', () => {
     expect(l.body.error.params.reason).toBe('github_mode')
     expect((await bob.try('POST', '/api/sync/link', { chatId: bobChat })).body.error.params.reason).toBe('github_mode')
     expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ?').get(projectId)).toEqual({ n: 0 })
-    expect((await alice.call('GET', '/api/sync/folders')).folders).toEqual([])
+    // no Version history: the folder is listed only as GitHub mode (Files shows its quiet line); the repository is
+    // named for the person who set it, not for someone else
+    const mine = (await alice.call('GET', '/api/sync/folders')).folders
+    expect(mine.filter((f: { mode: string }) => f.mode !== 'github')).toEqual([])
+    expect(mine).toMatchObject([{ mode: 'github', syncId: projectId, canRestore: false, github: { repo: 'alice-gh/site' } }])
+    const bobs = (await bob.call('GET', '/api/sync/folders')).folders
+    expect(bobs).toMatchObject([{ mode: 'github', github: { repo: null } }])
   })
 
   test('a project Trina\'s sync keeps already cannot switch to GitHub; its first link is an editor\'s, never a reader\'s', async () => {
@@ -270,7 +276,7 @@ describe('switching and the admin reset', () => {
     expect(r.body).toMatchObject({ mode: 'github', mine: true })
     // Trina's sync stops for everyone: no link, no Version history; its rows are kept for a reset
     expect((await bob.try('POST', '/api/sync/link', { chatId: p.b })).body.error.params.reason).toBe('github_mode')
-    expect((await alice.call('GET', '/api/sync/folders')).folders.some((f: unknown) => JSON.stringify(f).includes('Switch'))).toBe(false)
+    expect((await alice.call('GET', '/api/sync/folders')).folders.some((f: { mode: string; folder: string }) => f.mode !== 'github' && f.folder.includes('Switch'))).toBe(false)
     expect((h.ctx.db.query('SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ?').get(p.id) as { n: number }).n).toBe(1)
     const a = h.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'sync.github' AND target = ?").get(p.id) as { actor_id: string; detail: string }
     expect(a.actor_id).toBe(ids.alice)
