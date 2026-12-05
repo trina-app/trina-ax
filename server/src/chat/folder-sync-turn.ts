@@ -24,6 +24,8 @@ type Exec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRu
 export function turnSyncWanted(exec: Exec): boolean {
   if (terminalOff(exec, 'terminal_run') !== null || !exec.appWindow) return false
   if (exec.rt.relay.paneVersion(exec.spec.userId, exec.appWindow) < TERMINAL_BRIDGE_VERSION_SYNC) return false
+  // a window on the long-poll fallback never gets the turn's sync (routes/browser.ts filters it): no 10 s wait for it
+  if (!exec.rt.relay.socketOpen(exec.spec.userId, exec.appWindow)) return false
   try {
     const row = exec.rt.db.query('SELECT 1 FROM sync_roots r JOIN chats c ON c.project_id = r.project_id WHERE c.id = ? LIMIT 1').get(exec.spec.chatId)
     // or the chat's own synced folder (a chat with no project: sync/chat-folder.ts)
