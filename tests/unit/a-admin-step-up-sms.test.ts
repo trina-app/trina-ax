@@ -270,6 +270,33 @@ describe('the step-up by text message', () => {
   })
 })
 
+describe('the hosting service\'s refusals', () => {
+  test('503 provider_error or a 5xx page without a JSON code is a failed send (not paused); 503 sms_off is paused', async () => {
+    await hosted('refusals')
+    await enrolSms()
+    const c = await signInAgain()
+    const realFetch = cp.fetch
+    // a proxy's HTML page on a 503: a failed send
+    setSmsGateway(h.ctx, { ...cp.gateway(), fetch: (async (url: string | URL | Request, init?: RequestInit) => String(url).endsWith(SMS_PATHS.send) ? new Response('<html>busy</html>', { status: 503, headers: { 'content-type': 'text/html' } }) : realFetch(url, init)) as typeof fetch })
+    await refreshSmsAvailability(h.ctx)
+    const page = await c.try('POST', '/api/me/mfa/sms/send', {})
+    expect(page.status).toBe(503)
+    expect(page.body.error.params.reason).toBe('sms_failed')
+    expect((await c.call('GET', '/api/me')).session.stepUp.sms.paused).toBe(false)
+    setSmsGateway(h.ctx, cp.gateway())
+    await refreshSmsAvailability(h.ctx)
+    for (const [answer, reason] of [[{ status: 503, body: { error: { code: 'provider_error' } } }, 'sms_failed'], [{ status: 503, body: { error: { code: 'sms_off' } } }, 'sms_paused']] as const) {
+      h.advance(61_000)
+      cp.answers.push(answer)
+      const r = await c.try('POST', '/api/me/mfa/sms/send', {})
+      expect(r.status).toBe(503)
+      expect(r.body.error.params.reason).toBe(reason)
+    }
+    // after sms_off the next read asks the hosting service again soon; until then the number shows paused
+    expect((await c.call('GET', '/api/me')).session.stepUp.sms.paused).toBe(true)
+  })
+})
+
 describe('a paused number still counts', () => {
   test('texts off, an older hosting service, or no longer hosted: the method stays, no trust-on-first-use path opens', async () => {
     await hosted('paused')

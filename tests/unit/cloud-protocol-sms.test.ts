@@ -5,6 +5,8 @@
 // the fixed test key.
 import { describe, expect, test } from 'bun:test'
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   parseSmsAvailable, parseSmsAvailableAnswer, parseSmsError, parseSmsSend, parseSmsSendAnswer, SMS_ERRORS, SMS_KR_MOBILE, SMS_PATHS,
   smsCountryOf, smsSigningString, smsText,
@@ -54,7 +56,15 @@ describe('sms contract', () => {
     expect(parseSmsAvailableAnswer({ on: 'yes', countries: [] })).toBeNull()
     expect(parseSmsError({ error: { code: 'rate_limited', retryAfterSec: 60 } })).toEqual({ code: 'rate_limited', retryAfterSec: 60 })
     expect(parseSmsError({ error: { code: 'nope' } })).toBeNull()
-    expect(SMS_ERRORS).toEqual({ invalid_request: 400, unauthorized: 401, not_hosted: 403, refused_number: 422, rate_limited: 429, provider_error: 502, sms_off: 503 })
+    expect(SMS_ERRORS).toEqual({ invalid_request: 400, unauthorized: 401, not_hosted: 403, refused_number: 422, rate_limited: 429, provider_error: 503, sms_off: 503 })
+    // no 502 or 504 (Cloudflare replaces those with its own page)
+    expect(Object.values(SMS_ERRORS)).not.toContain(502)
+  })
+
+  test('the file is self-contained: no import at all (the control plane copies it byte for byte)', () => {
+    const src = fs.readFileSync(path.join(import.meta.dir, '../../shared/src/cloud-protocol/sms.ts'), 'utf8')
+    expect(src).not.toMatch(/^\s*import\b/m)
+    expect(src).not.toMatch(/\brequire\(|\bimport\(/)
   })
 
   test('Korea mobile only at launch; the fixed texts', () => {
