@@ -59,7 +59,7 @@ import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { restoresBetween, TRAILER } from './history'
 import { deadSyncRoots, dropDeadSyncRoots, markMissing } from './cleanup'
-import { purgedPaths, purgeItems, purgeTest } from './purge-due'
+import { purgedPaths, purgeItems, purgeOids, purgeTest, underItem } from './purge-due'
 
 export const SYNC_RATE = { linkPerMinute: 10, sendPerMinute: 30, receivePerMinute: 60 }
 /** The clock of the 24 h fallback (tests move it). */
@@ -884,6 +884,23 @@ export class SyncService {
     try { return await this.files.writeIfUnchanged(userId, `${root.folder}/${rel}`, { file, sha256: sha256(bytes) }, baseSha, by) } finally { fs.rmSync(file, { force: true }) }
   }
 
+  /** The paths deleted for good after the computer's `base` (waiting items, and paths a rewrite or a start again
+   * already removed: purged_paths), and the blobs the waiting items name. */
+  private async purgedSince(root: Root, repo: GitRepo, base: string): Promise<{ path: (p: string) => boolean; oids: Set<string> }> {
+    const items = purgeItems(this.ctx.db, root.row.id).filter((i) => i.why === 'deleted')
+    const done = purgedPaths(this.ctx, root.row.id)
+    if (!items.length && !done.length) return { path: () => false, oids: new Set() }
+    const baseAt = Number((await repo.run(['log', '-1', '--format=%ct', '--end-of-options', base])).stdout.toString().trim()) * 1000
+    // `at` is to the millisecond, a commit's time to the second: the same second counts as after the base
+    const after = (at: string) => !at || Date.parse(at) >= baseAt
+    const live = items.filter((i) => after(i.at))
+    const gone = done.filter((x) => after(x.at))
+    return {
+      path: (p) => live.some((i) => underItem(p, i)) || gone.some((x) => p === x.p || p.startsWith(`${x.p}/`)),
+      oids: purgeOids(items),
+    }
+  }
+
   /**
    * A send on a base that is not main (plan "Applying a send" steps 5-7; see the header): the computer's commit on its
    * base, the merge (merge.ts), the folder written to the merge result as the person, a merge commit (or, with text
@@ -942,7 +959,11 @@ export class SyncService {
     // a file a folder restore deleted between base and main comes back only as a conflict copy (plan "The restore is
     // authoritative for deletes"); every other edit against a delete wins (plan "Edit against delete")
     const byRestore = await restoreDeletes(repo, base, main)
-    const m = await mergeSend(repo, { main, base, theirs, B, O, T, who: who(userId), name: (seg) => conflictCopyName(seg, person, at, locale, tz), deletedByRestore: (p) => byRestore.has(p) })
+    // content deleted for good after the computer's base is as authoritative as a restore's delete: an offline edit of
+    // it becomes a conflict copy and the purged file does not come back (also when a rewrite already left it out of
+    // the base); the purged bytes themselves never come back, not even as a copy
+    const purged = await this.purgedSince(root, repo, base)
+    const m = await mergeSend(repo, { main, base, theirs, B, O, T, who: who(userId), name: (seg) => conflictCopyName(seg, person, at, locale, tz), deletedByRestore: (p) => byRestore.has(p) || purged.path(p), goneBytes: purged.oids })
     const finalTree = await repo.buildTree(sorted(m.final))
     const vf = await repo.validTree(finalTree, [])
     if (!vf.ok) await refused('merge', vf.reason)

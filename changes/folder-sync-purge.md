@@ -5,3 +5,5 @@
   the deleted content until they expire (14 days on your own server, up to 8 weeks on hosted servers).
 - Team backups now keep each synced folder's history as one consistent copy, so a backup taken during the nightly
   clean-up is never broken.
+- A file deleted for good no longer comes back when a computer that was offline sends its own edit of it later: the
+  edit is kept as a conflict copy next to where the file was.
