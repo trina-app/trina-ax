@@ -23,7 +23,7 @@ For teams that share one Claude Code or Codex bot: run the real CLIs on one serv
 
 ## Install
 
-**Try it first:** [demo.trina.app](https://demo.trina.app), AI on, no sign-up, on your own copy of a made-up company. The CEO names a salary file in #Everyone. As Mina in Marketing, ask for it directly or hide the request in a pasted review. Either way, Mina's AI can't open the file. Click **Switch person** to become Daniel, the CEO, and the same question gets the salary bands.
+**Try it first:** [demo.trina.app](https://demo.trina.app), AI on, no sign-up, on your own copy of a made-up company. The CEO names a salary file in #Everyone. As Mina in Marketing, ask for it directly or hide the request in a pasted review. Either way, Mina's AI can't open the file, and the Leadership folder isn't in her file list. Click **Switch person** to become Daniel, the CEO, and the same question gets the salary bands.
 
 **Self-host with Docker** (Linux, or a Mac with OrbStack):
 
