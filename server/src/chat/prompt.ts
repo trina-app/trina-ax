@@ -160,6 +160,10 @@ export interface PromptInput {
   /** the device this message came from, the person's others online, a device change (chat/device-line.ts); absent: none
    * (a scheduled run, Slack, an older caller) */
   device?: DevicePrompt | null
+  /** the turn-start folder sync did not finish (chat/folder-sync-turn.ts): one line under "Where you run" */
+  folderSyncMissed?: boolean
+  /** the chat's synced folder (chat/folder-sync-turn.ts folderSyncPrompt): lines under "Where you run" on every turn */
+  folderSync?: import('./folder-sync-turn').FolderSyncPrompt | null
   /** where things are in the app (chat/app-map.ts): which form, and this install's facts; absent: no map (a guest) */
   appMap?: AppMapInput | null
   /** how this server runs (system/deployment.ts runKindOf): "Where you run" says where the server is; absent: own server */
@@ -749,8 +753,24 @@ export function sinceOwnBlock(items: { role: 'user' | 'assistant'; content: stri
  */
 /** One line about heavy work, only when the desktop terminal's tools are offered in this turn (chat/terminal-tools.ts;
  * docs/decisions/20261201-terminal-shared-heavy-jobs.md): the person's computer is stronger than the team's server */
-export const TERMINAL_HEAVY_JOBS_RULE = '- For heavy work (rendering video, building, long CPU jobs), prefer the user\'s computer through the terminal tools, in this chat\'s folder; use the server\'s own tools when the computer is not available, the user declines, or the run fails.'
-export function environmentSection(kind: RunKind = 'selfhost', subagent = false, terminal = false): string {
+export const TERMINAL_HEAVY_JOBS_RULE = '- For heavy work (rendering video, building, long CPU jobs), prefer the user\'s computer through the terminal tools, in this chat\'s folder; use the server\'s own tools when the computer is not available, the user declines, or the run fails. A synced folder (a project chat\'s folder kept in step with the team folder around each run) already has the project\'s files; terminal_files is for other files.'
+/** The turn-start folder sync did not finish (chat/folder-sync-turn.ts; docs/decisions/20261202-folder-sync.md) */
+export const TURN_NOT_SYNCED_RULE = '- The chat\'s folder on the user\'s computer was not synced with the team folder at the start of this turn (the app did not answer in time, or the team server could not be reached), so the two may differ until the next terminal_run, which syncs first.'
+/** The chat's synced folder, on every main-AI turn (not only where the terminal tools are): what the team folder is, what
+ * waits to be combined first, GitHub mode, and (the web on a computer) the desktop app for heavy work. Never the word
+ * "terminal" for the person (plainWordsRule). */
+export function folderSyncLines(f: import('./folder-sync-turn').FolderSyncPrompt | null | undefined): string[] {
+  if (!f) return []
+  const out: string[] = []
+  if (f.github) out.push("- This project's code lives in a GitHub repository: its team folder is not synced to anyone's computer and is not the project's code. Do not treat the team folder as the project; the code is changed on a computer, with git.")
+  if (f.place === 'project') out.push("- This project's team folder is the project itself, kept in step with the computers that synced it: your edits there reach those computers at their next sync.")
+  if (f.place === 'chat') out.push("- This chat's folder in the team files is kept in step with the computers that synced it: your edits there reach those computers at their next sync.")
+  if (f.waiting > 0) out.push(`- ${f.waiting} file${f.waiting === 1 ? '' : 's'} of the synced folder wait${f.waiting === 1 ? 's' : ''} to be combined (the team and a computer both changed ${f.waiting === 1 ? 'it' : 'them'}): list chat:sync/, read each one there and write the combined file BEFORE you edit ${f.waiting === 1 ? 'that file' : 'those files'} in any other way. A change written without reading chat:sync/ first is not taken as the combine: the computer's version is kept as a conflict copy.`)
+  if (f.offerApp) out.push('- For heavy work (rendering video, building, long CPU jobs): say once, in plain words, that the desktop app can run it on their own computer; then do it here.')
+  return out
+}
+
+export function environmentSection(kind: RunKind = 'selfhost', subagent = false, terminal = false, syncMissed = false, folderSync: import('./folder-sync-turn').FolderSyncPrompt | null = null): string {
   return [
   '## Where you run',
   // a hosted team's server is not "in the office" (it said so to every hosted team; chat/situation.ts serverWhere)
@@ -768,6 +788,8 @@ export function environmentSection(kind: RunKind = 'selfhost', subagent = false,
   // read-only") without calling write (staging 2026-10-22)
   '- If your environment says the sandbox is read-only or that approvals are off, that is about that computer\'s own disk only. Saving team files with the write and edit tools is allowed: the app checks each call and answers if access is denied.',
   ...(terminal && !subagent ? [TERMINAL_HEAVY_JOBS_RULE] : []),
+  ...(terminal && !subagent && syncMissed ? [TURN_NOT_SYNCED_RULE] : []),
+  ...(!subagent ? folderSyncLines(terminal && folderSync ? { ...folderSync, offerApp: false } : folderSync) : []),
   ].join('\n')
 }
 /** "Where you run" of a team's own server (the default; tests read it) */
@@ -1895,7 +1917,7 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
   return [
     { id: 'rules', text: [...base, '', ...personLines(files, i)].filter((l) => l !== '').join('\n') },
     { id: 'guest', text: i.guest ? guestSection(i.guest, i.user.id, i.tools.includes('room_read')) : '' },
-    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run')) },
+    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run'), i.folderSyncMissed === true, i.folderSync ?? null) },
     // a guest: only the app line (chat/situation.ts; what a guest can do is the Guest section's)
     { id: 'situation', text: i.situation ? situationSection(i.situation, i.locale) : '' },
     { id: 'device', text: i.guest ? '' : deviceSection(i.device) },
@@ -1985,7 +2007,7 @@ export function turnContextSections(files: FileService, i: PromptInput): Section
     { id: 'sideRoom', text: i.sideRoom ? (i.guest && !guestReadsRoom(i, i.tools.includes('room_read')) ? guestSideRoomSection(i.sideRoom, i.locale) : sideRoomSection(i.sideRoom, i.locale, i.tools.includes('post_to_room'), i.tools.includes('ask_user'))) : '' },
     { id: 'shared', text: i.shared ? sharedSection(i.shared, i.locale, i.tools.includes('post_to_room'), !!i.guest, i.tools.includes('answer_comments'), i.tools.includes('box_shell')) : '' },
     { id: 'connected', text: i.connected && !i.guest ? neutralizeTags(i.connected) : '' },
-    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run')) },
+    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run'), i.folderSyncMissed === true, i.folderSync ?? null) },
     { id: 'situation', text: i.situation ? situationSection(i.situation, i.locale) : '' },
     // per message: the device can change between two messages of one session (docs/decisions/20261201-device-facts-phase0.md)
     { id: 'device', text: i.guest ? '' : deviceSection(i.device) },

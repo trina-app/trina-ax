@@ -3,7 +3,7 @@
 // GET /api/browser/calls waits for browser.call of this window, POST /api/browser/results answers one.
 // PUT /api/terminal/files/:ticket: one file of a terminal_files out call from the desktop app (realtime/terminal-out.ts).
 // Contract: shared/src/api/browser.ts
-import { API, BrowserUploadTicket } from '@mycel/shared/api'
+import { API, BrowserUploadTicket, FOLDER_SYNC_CALL, type BrowserCall } from '@mycel/shared/api'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import { getChatRuntime } from '../chat/runtime'
@@ -21,7 +21,10 @@ export const browserRoutes: RouteModule = {
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(query.windowId)) fail('validation', undefined, { fields: { 'query.windowId': 'bad window id' } })
       // only the sign-in that owns this window polls it (docs/decisions/20261201-window-session-binding.md)
       const calls = await rt.relay.poll(auth.user.id, ownWindow(rt.hub, auth, query.windowId), query.waitMs ?? 25_000, c.req.raw.signal, query.pane)
-      return { calls }
+      // the turn's folder sync is not offered over the long-poll fallback (its contract is browser.ts's, which the Chrome
+      // extension bundles: shared/src/api/browser-app.ts); that turn starts after its 10 s wait with "not synced", and
+      // the sync before each terminal_run still runs
+      return { calls: calls.filter((x): x is BrowserCall => x.tool !== FOLDER_SYNC_CALL) }
     })
     // file_upload's files, one ticket each (realtime/browser-uploads.ts): the person's own, once, after the file is
     // checked again; whatever goes wrong is the same 404 (no hint whether a ticket exists or whose it is)

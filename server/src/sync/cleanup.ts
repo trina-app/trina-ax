@@ -5,10 +5,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { PRODUCT } from '@mycel/shared'
 import type { AppContext } from '../context'
+import { hasChatTables } from './tables'
 
 /** The repo and state cache of a synced folder (its row is gone or going). */
 export function dropSyncFiles(ctx: AppContext, id: string) {
-  fs.rmSync(path.join(ctx.files.fx.root, PRODUCT.systemDir, 'git', `${id}.git`), { recursive: true, force: true })
+  // with what a history swap may have left next to it (rewrite.ts)
+  for (const n of [`${id}.git`, `${id}.git.new`, `${id}.git.old`]) fs.rmSync(path.join(ctx.files.fx.root, PRODUCT.systemDir, 'git', n), { recursive: true, force: true })
   fs.rmSync(path.join(ctx.config.dataDir, 'sync', 'state', `${id}.json`), { force: true })
   markMissing(ctx, id, false)
 }
@@ -46,6 +48,8 @@ export function markMissing(ctx: AppContext, id: string, missing: boolean): void
  * At start-up and after a project is deleted. */
 export function sweepSyncOrphans(ctx: AppContext): number {
   const known = new Set((ctx.db.query('SELECT id FROM sync_roots').all() as { id: string }[]).map((r) => r.id))
+  // and the chats' synced folders (705)
+  if (hasChatTables(ctx.db)) for (const r of ctx.db.query('SELECT id FROM sync_chat_roots').all() as { id: string }[]) known.add(r.id)
   const ids = new Set<string>()
   const list = (dir: string, re: RegExp) => { try { for (const n of fs.readdirSync(dir)) { const m = re.exec(n); if (m && !known.has(m[1]!)) ids.add(m[1]!) } } catch { /* none yet */ } }
   list(path.join(ctx.files.fx.root, PRODUCT.systemDir, 'git'), /^([0-9a-zA-Z-]{8,64})\.git$/)
@@ -80,13 +84,27 @@ export function deadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOn
 export function dropDeadSyncRoots(ctx: AppContext, projectId?: string, o: { purgedOnly?: boolean; only?: readonly string[] } = {}): number {
   const ids = deadSyncRoots(ctx, projectId, o).filter((id) => !o.only || o.only.includes(id))
   for (const id of ids) { ctx.db.query('DELETE FROM sync_roots WHERE id = ?').run(id); dropSyncFiles(ctx, id) }
-  return ids.length
+  // a chat's synced folder purged for good (its folders row gone: emptied from the trash), with no project to scope by
+  // (every call on it is refused: its folder is gone)
+  const chats = projectId ? [] : deadChatRoots(ctx).filter((id) => !o.only || o.only.includes(id))
+  for (const id of chats) { ctx.db.query('DELETE FROM sync_chat_roots WHERE id = ?').run(id); dropSyncFiles(ctx, id) }
+  return ids.length + chats.length
+}
+
+/** Chats' synced folders whose folders row is gone (purged from the trash). A folder in the trash keeps its row (a
+ * restore brings it back), and so does one whose chat is gone (the folder stays with the team). */
+export function deadChatRoots(ctx: AppContext, folderIds?: readonly string[]): string[] {
+  if (!hasChatTables(ctx.db)) return []
+  const rows = ctx.db.query('SELECT s.id, s.folder_id FROM sync_chat_roots s LEFT JOIN folders f ON f.id = s.folder_id WHERE f.id IS NULL').all() as { id: string; folder_id: string }[]
+  return rows.filter((r) => !folderIds || folderIds.includes(r.folder_id)).map((r) => r.id)
 }
 
 /** After a purge removed folders rows: the linked subfolders among them are dropped, each under its project's lock
  * (the project's queue, devenv/track.ts; imported when needed, as it imports the team files). */
 export function dropPurgedSyncRoots(ctx: AppContext, folderIds: readonly string[]): void {
   if (!folderIds.length) return
+  // a chat's synced folder purged: its row, repo and state go (its folder is gone, every call on it is refused)
+  for (const id of deadChatRoots(ctx, folderIds)) { ctx.db.query('DELETE FROM sync_chat_roots WHERE id = ?').run(id); dropSyncFiles(ctx, id) }
   const rows = ctx.db.query(`SELECT s.id, s.project_id, p.folder_path FROM sync_roots s JOIN projects p ON p.id = s.project_id WHERE s.folder_id IN (${folderIds.map(() => '?').join(',')})`).all(...folderIds) as { id: string; project_id: string; folder_path: string }[]
   if (!rows.length) return
   void import('../devenv/track').then(({ inProjectQueue }) => Promise.all(rows.map((r) =>
@@ -111,4 +129,18 @@ export function dropDeadSyncRootsLocked(ctx: AppContext, projectIds?: readonly s
   return import('../devenv/track').then(({ inProjectQueue }) => Promise.all(todo.map((r) =>
     inProjectQueue(ctx, { id: r.id, folderPath: r.folder_path }, async () => { dropDeadSyncRoots(ctx, r.id) }),
   ))).then(() => undefined).catch((e) => ctx.log.warn('folder sync: clean-up of dead synced folders failed', { err: e }))
+}
+
+/** Drop these synced folders (row, repo, state cache), each under its project's lock: a deleted account's personal
+ * folder that was removed (its content is gone for good, so is its history). Never throws. */
+export function dropSyncRootsLocked(ctx: AppContext, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return Promise.resolve()
+  let rows: { id: string; project_id: string; folder_path: string }[]
+  try { rows = ctx.db.query(`SELECT s.id, s.project_id, p.folder_path FROM sync_roots s JOIN projects p ON p.id = s.project_id WHERE s.id IN (${ids.map(() => '?').join(',')})`).all(...ids) as typeof rows } catch (e) {
+    ctx.log.warn('folder sync: dropping the synced folders of a deleted account failed', { err: e })
+    return Promise.resolve()
+  }
+  return import('../devenv/track').then(({ inProjectQueue }) => Promise.all(rows.map((r) =>
+    inProjectQueue(ctx, { id: r.project_id, folderPath: r.folder_path }, async () => { ctx.db.query('DELETE FROM sync_roots WHERE id = ?').run(r.id); dropSyncFiles(ctx, r.id) }),
+  ))).then(() => undefined).catch((e) => ctx.log.warn('folder sync: dropping the synced folders of a deleted account failed', { err: e }))
 }

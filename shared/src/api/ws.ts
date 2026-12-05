@@ -15,7 +15,7 @@
 import { z } from 'zod'
 import { UserId, Uuid7 } from '../ids'
 import { ApiErrorBody, ErrorCode, RelPath } from './common'
-import { BrowserCall, BrowserResult } from './browser'
+import { AppBrowserCall, AppBrowserResult } from './browser-app'
 import { LocalCall, LocalResult } from './local-apps'
 import { ChromeComputerAnswer, ChromeComputerAsk } from './chrome-computer'
 import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
@@ -425,7 +425,7 @@ export const ServerEvent = z.discriminatedUnion('type', [
   ev('job.progress', z.object({ jobId: Uuid7, kind: JobKind, progress: z.number().min(0).max(1).nullable(), message: z.string().nullable() })),
   ev('job.done', z.object({ job: Job })),
   /** only to the window that sent the turn (windowId); the window must dedupe by callId */
-  ev('browser.call', z.object({ windowId: z.string(), call: BrowserCall })),
+  ev('browser.call', z.object({ windowId: z.string(), call: AppBrowserCall })),
   /** the turn stopped; abandon this call */
   ev('browser.cancel', z.object({ windowId: z.string(), callId: z.string() })),
   /** an app on the person's computer (local-apps.ts): one JSON-RPC message for the desktop app to pass to the program,
@@ -502,7 +502,7 @@ export const ClientFrame = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ping'), t: z.number() }),
   /** the window received browser.call and started it (stops the server from re-sending after a reconnect) */
   z.object({ type: z.literal('browser.ack'), callId: z.string().min(1).max(100) }),
-  z.object({ type: z.literal('browser.result'), result: BrowserResult }),
+  z.object({ type: z.literal('browser.result'), result: AppBrowserResult }),
   /** the window received local.call and handed it to the desktop app (no re-send after a reconnect) */
   z.object({ type: z.literal('local.ack'), callId: z.string().min(1).max(100) }),
   z.object({ type: z.literal('local.result'), result: LocalResult }),
