@@ -5,11 +5,14 @@ recovery codes, and Google's 2-Step Verification), they can still sign in and us
 admin pages are closed to them (docs/decisions/20261205-admin-step-up-mfa.md). Someone has to remove their methods so
 they can set up new ones. In order:
 
-1. **Another owner or admin of the team** (not possible for the owner's own account): Admin › Members › the person ›
-   "Reset two-step verification". Their methods, trusted devices and sign-ins end; the owners are told.
-2. **A self-hosted server:** whoever runs it, `mycel-ctl mfa-reset --username <name>` on the server.
+1. **The team's owner**, for an admin (not for the owner's own account; an admin cannot reset anyone): Admin › Members ›
+   the person › "Reset two-step verification", with the owner's password again. The admin's methods, trusted devices
+   and sign-ins end; the owners are told.
+2. **A self-hosted server:** whoever runs it, on the server: `sudo mycel-ctl mfa-reset --username <name>` on a Linux
+   install, or the server's `admin.js mfa-reset --username <name>` elsewhere.
 3. **A hosted team** (the only owner, or every owner and admin locked): the hosting service's tenant command
-   `mfa-reset`, run by an operator **only after the identity check below**.
+   `mfa-reset`, or `sudo mycel-ctl mfa-reset --username <name>` on the team's VM, run by an operator **only after the
+   identity check below**.
 
 ## The identity check (hosted teams)
 

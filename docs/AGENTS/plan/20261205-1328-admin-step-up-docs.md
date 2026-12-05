@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 13:28
 - Branch: `fix/admin-step-up-docs`
-- Status: in progress
+- Status: done
 - Where: docs/, shared/src/api/auth.ts (one summary), native/cmd/mycel-ctl. Why: the CASA draft check of #1094 found the
   docs and one endpoint summary out of step with the code, and the hosted reset path missing on the VM tool
 - Version impact: patch: one new mycel-ctl subcommand that the existing tenant command already names; docs and a
@@ -43,4 +43,8 @@ None for data or migrations. The new subcommand runs as root like reset-link and
 
 ## Result
 
-Filled in at the end.
+- Finding 5: `mycel-ctl` had no `mfa-reset`: the tenant command TENANT_COMMANDS `mfa-reset` (which the control plane runs
+  as `mycel-ctl mfa-reset --json --username U`) would have ended "unknown command" on a hosted VM, and an operator had
+  no root-tool way either. Added `mycel-ctl mfa-reset --username U` (JSON always), passing through to `admin.js
+  mfa-reset --username U` as reset-link does, with the username checked before admin.js runs; Go tests extended.
+- Docs 1 to 3 and the summary 4 fixed; `docs/site/reference/http-api.md` regenerated.

@@ -614,6 +614,26 @@ func cmdResetLink(e *env, args []string) (int, error) {
 	return t.passOn(raw)
 }
 
+// mfa-reset --username U: { ok, removed } (admin.js mfa-reset). An owner or admin lost every two-step verification method
+// (server/src/auth/mfa.ts resetMfa): their methods, trusted devices and sign-ins end, and they set up a new one the next
+// time they open the admin pages. The control plane's tenant command (TENANT_COMMANDS mfa-reset), and an operator on the
+// VM after the identity check of docs/MFA-RESET.md: sudo mycel-ctl mfa-reset --username U.
+func cmdMfaReset(e *env, args []string) (int, error) {
+	t := newTenant(e, "mfa-reset")
+	username := t.fs.String("username", "", "the account")
+	if c, err := t.open(args); err != nil {
+		return c, err
+	}
+	if *username == "" || !usernameRE.MatchString(*username) {
+		return 2, usageError{"--username U"}
+	}
+	raw, err := t.admin(nil, 30*time.Second, "mfa-reset", "--username", *username)
+	if err != nil {
+		return 1, err
+	}
+	return t.passOn(raw)
+}
+
 // owner-recovery-claimed: { ok, cleared } (admin.js owner-recovery-claimed). The control plane runs it after the new
 // owner of a hosted team claimed recovery (a recovery and billing contact) in its console: owner and admin reset links
 // may go out again. Without a lock it changes nothing (cleared false).
