@@ -52,8 +52,10 @@ export const CHROME_BROWSER_NAMES = { chrome: 'Chrome', edge: 'Edge', brave: 'Br
  * that profile's and no other's, whatever the names (QA run 2). Only a link made from the extension's own icon (no
  * `appProfile`: the browser never says which profile it is) is matched as before: the same browser and account, else
  * the same browser and name (what the app named it). Settings › AI browser, the MCP list and connect_browser_profile use
- * it alike. */
-export function linkOfProfile<L extends { label: string; email: string | null; browser: string | null; appProfile?: string | null }>(p: { browser: 'chrome' | 'edge' | 'brave'; name: string; email?: string; key?: string }, links: readonly L[]): L | undefined {
+ * it alike. First of all, the link the profile's own extension told the desktop app it holds (`linkId`, docs/decisions/
+ * 20261205-chrome-install-connects-itself.md). */
+export function linkOfProfile<L extends { id?: string; label: string; email: string | null; browser: string | null; appProfile?: string | null }>(p: { browser: 'chrome' | 'edge' | 'brave'; name: string; email?: string; key?: string; linkId?: string }, links: readonly L[]): L | undefined {
+  if (p.linkId) { const held = links.find((l) => l.id === p.linkId); if (held) return held }
   if (p.key) { const own = links.find((l) => l.appProfile === p.key); if (own) return own }
   const name = CHROME_BROWSER_NAMES[p.browser]
   const label = chromeProfileLabel(p.name, name, p.email)

@@ -15,6 +15,7 @@ import { PANEL_COMMAND, panelMessage } from './panel-worker'
 import { installPanelPorts } from './panel-targets'
 import { answerAsk as answerLocalAsk, askProfiles, askView, autoLocal, noticeOff, checkLocal, enableLocal, probeHelper, renameLocal, setAllProfiles, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, markSetupStarted, setupApps, skipProfile, turnOffLocal, uninstallLocal, watchSetup, type LocalStatus } from './local'
 import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
+import { armAutoPair, autoPair, tellApp } from './app-hello'
 
 export interface PopupStatus {
   linked: boolean
@@ -49,7 +50,8 @@ export interface PopupStatus {
 }
 
 installTabListeners()
-installPairingListeners(linked)
+// a link made from the icon: the desktop app learns which profile holds it
+installPairingListeners(async () => { await linked(); void tellApp() })
 installRunListeners()
 installPanelPorts()
 // the shortcut opens the side panel of the window it was pressed in (a user gesture, as Chrome requires)
@@ -68,11 +70,29 @@ chrome.alarms.onAlarm.addListener((a) => {
   // standalone on here, or a profile added later that turns itself on (local.ts autoLocal)
   void autoLocal()
   void watchSetup()
+  // a fresh install the app could not link yet (closed, signed out): asked again
+  void appLink()
   // a task's window closes after ten minutes without a call
   void sweepRuns(new Set(runningCalls().map((c) => c.run.id)))
 })
-chrome.runtime.onStartup.addListener(() => { void connect(); void autoLocal() })
-chrome.runtime.onInstalled.addListener(() => { void connect(); void autoLocal() })
+chrome.runtime.onStartup.addListener(() => { void connect(); void autoLocal(); void tellApp(); void appLink() })
+chrome.runtime.onInstalled.addListener((d) => {
+  void connect()
+  void autoLocal()
+  // added to this profile: the desktop app links it now, no click (docs/decisions/20261205-chrome-install-connects-itself.md);
+  // updated: the app learns which link this profile holds
+  if (d?.reason === 'install') void armAutoPair().then(appLink)
+  else void tellApp()
+})
+
+/** A fresh install linked by the desktop app in the background: connect now, tell the app which profile holds the link,
+ * and say so in one tab ("Connected to <team>") where the person is (the store page) */
+async function appLink(): Promise<void> {
+  if ((await autoPair()) !== 'linked') return
+  await linked()
+  void tellApp()
+  void chrome.tabs.create({ url: chrome.runtime.getURL('pair.html#linked'), active: true }).catch(() => {})
+}
 void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
 /** `asking`: the popup that asks is waiting on Chrome's prompt now: no "not allowed" before the prompt was answered */
@@ -199,6 +219,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'linked':
         // the desktop app's pair page kept a new link (pair.ts): connect with it now
         await linked()
+        void tellApp()
         break
       case 'disconnect':
         await unlink()
@@ -218,6 +239,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 refreshBadge()
 void connect()
 void autoLocal()
+// the desktop app learns which link this profile holds (now and then: a worker starts again often)
+void tellApp(true)
 // removing the extension opens how to remove the helper on this computer too
 try { void chrome.runtime.setUninstallURL(CHROME_LOCAL_UNINSTALL_URL).catch(() => {}) } catch { /* an older browser */ }
 // a worker that starts again holds no debugger: any this extension still has from before goes (the Chrome bar too)

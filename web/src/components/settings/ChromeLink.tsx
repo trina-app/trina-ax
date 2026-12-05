@@ -82,6 +82,10 @@ export interface ChromeLinkViewProps {
 
 /** how often this computer's profiles are read while a store page is open (an added extension connects within it) */
 export const WAIT_POLL_MS = 3000
+/** an older extension (it does not ask the app on install) is connected from Settings this long after it arrived */
+export const FALLBACK_MS = 20_000
+/** a store page opened from here is read in the background this long (the app links an install by itself as long) */
+export const BACKGROUND_WAIT_MS = 30 * 60_000
 /** how long a row says "linking in that profile" after it was opened */
 export const LINKING_MS = 30_000
 
@@ -433,9 +437,6 @@ export function ChromeLinkSettings() {
       document.removeEventListener('visibilitychange', tick)
     }
   }, [read])
-  // while a store page is open: this computer's profiles every few seconds (no time limit: the person may come back
-  // later; focus reads too), and each one whose extension arrived connects by itself (docs/decisions/
-  // 20261204-chrome-profile-auto-on.md)
   // a profile opened to link: the list read every few seconds until its link shows (or 30 s pass)
   useEffect(() => {
     if (!linking.size) return
@@ -445,25 +446,46 @@ export function ChromeLinkSettings() {
     }, WAIT_POLL_MS)
     return () => window.clearInterval(timer)
   }, [linking, read])
+  // while a store page is open: this computer's profiles and the links every few seconds (no time limit: the person may
+  // come back later; focus reads too)
   useEffect(() => {
     if (!cp || !waiting.size) return
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void cp.list().then((ps) => { if (live.current) setProfiles(ps) }, () => {}) }, WAIT_POLL_MS)
+    // the profiles and the links (the extension links itself in the background): read whether or not the window is in
+    // front, so the row says Connected when the person comes back; in the background only while the app would still link
+    // an install by itself (BACKGROUND_WAIT_MS), not for as long as Settings stays open
+    const since = Date.now()
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible' || Date.now() - since < BACKGROUND_WAIT_MS) void read() }, WAIT_POLL_MS)
     return () => window.clearInterval(timer)
-  }, [cp, waiting])
+  }, [cp, waiting, read])
+  // A profile whose store page this page opened links by itself: its extension asks the app on install (docs/decisions/
+  // 20261205-chrome-install-connects-itself.md), with no window of the app in front. Only an older extension, which
+  // does not ask, is connected from here, once its extension has been there FALLBACK_MS without a link.
+  const seenInstalled = useRef(new Map<string, number>())
   useEffect(() => {
+    if (!cp || !waiting.size || !profiles || !data) return
+    // linked for sure (the link its extension holds, or the one the app made for it), never by a name or an account
+    const linked = profiles.filter((p) => waiting.has(profileKey(p)) && data.links.some((l) => (p.linkId && l.id === p.linkId) || (p.key && l.appProfile === p.key)))
+    if (linked.length) setWaiting((w) => { const n = new Set(w); for (const p of linked) n.delete(profileKey(p)); return n })
     // never while another Connect runs (Connect all opens them one after the other): the next read tries again
-    if (!cp || !waiting.size || !profiles || busyConnect.current || connecting) return
-    const arrived = profiles.find((p) => p.installed && waiting.has(profileKey(p)))
+    if (busyConnect.current || connecting) return
+    const now = Date.now()
+    for (const p of profiles) if (p.installed && waiting.has(profileKey(p)) && !seenInstalled.current.has(profileKey(p))) seenInstalled.current.set(profileKey(p), now)
+    const arrived = profiles.find((p) => p.installed && waiting.has(profileKey(p)) && !linkOfProfile(p, data.links) && now - (seenInstalled.current.get(profileKey(p)) ?? now) >= FALLBACK_MS)
     if (!arrived) return
     busyConnect.current = true
     setWaiting((w) => { const n = new Set(w); n.delete(profileKey(arrived)); return n })
     setConnecting(profileKey(arrived))
-    void cp.connect({ browser: arrived.browser, dir: arrived.dir }).then((r) => { if (r === 'pair') opened(profileKey(arrived)) }, () => {}).finally(() => {
+    // a Connect that could not run says why, as the button's does (it used to end silently and leave "Connect")
+    void cp.connect({ browser: arrived.browser, dir: arrived.dir }).then((r) => {
+      if (r === 'pair') opened(profileKey(arrived))
+      else if (r === 'failed') toast({ level: 'error', text: t('settings.chrome.openFailed') })
+      else if (r === 'unavailable') toast({ level: 'error', text: t('settings.chrome.appCannotLink', { product: PRODUCT.displayName }), ms: 12_000 })
+    }, () => {}).finally(() => {
       busyConnect.current = false
       setConnecting(null)
       window.setTimeout(() => void read(), 3000)
     })
-  }, [cp, waiting, profiles, read, connecting])
+  }, [cp, waiting, profiles, data, read, connecting, t])
   if (absent) return null
   const fail = (e: unknown) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
   const onDisconnect = async (l: ChromeLink) => {
