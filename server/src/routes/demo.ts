@@ -1,8 +1,10 @@
 // Route module "demo" (docs/DECISIONS.md "Demo company: a new hire at 트리나"). Exists only on a development server
 // started with MYCEL_DEMO (`bun run demo:company`); every endpoint answers 404 otherwise, like a route that is not there.
 // app-config.ts refuses the flag in production, on the hosted service and in office mode; the mode is checked here again.
-// A free-roam demo (DemoFile.kind "freeRoam", docs/decisions/20261119-demo-free-roam-a.md) has one person, whom
-// demo-gate signs the visitor in as through the switch below; GET /api/demo also says the demo limit and its use.
+// A free-roam demo (DemoFile.kind "freeRoam", docs/decisions/20261119-demo-free-roam-a.md) has the new hire, whom
+// demo-gate signs the visitor in as through the switch below, and at most one more person (the CEO, a member too) the
+// gate switches the visitor to on request (docs/decisions/20261205-demo-named-file-and-switch.md); only the gate holds
+// the key the switch needs. GET /api/demo also says the demo limit and its use.
 //
 // Switching to another demo person is not an impersonation shortcut: the server checks the seeded account's password
 // (the demo's public password) like a sign-in, writes the same audit row ("auth.login", detail demo: true), makes a

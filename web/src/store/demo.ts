@@ -9,7 +9,7 @@
 import { create } from 'zustand'
 import { DEMO_LIMIT_REASON, type ApiErrorBody, type DemoInfo, type DemoPersonaKey } from '@mycel/shared/api'
 import { api, API, isApiError, onDemoLimit } from '../lib/api'
-import { demoMeter, demoReason, demoRestUntil, isFreeRoam, takeFreshStart } from '../lib/freeRoam'
+import { demoMeter, demoReason, demoRestUntil, isFreeRoam, takeFreshStart, takeSwitchFailed } from '../lib/freeRoam'
 import { clearLocalData } from '../lib/localData'
 import { forgetStepsSeen } from '../lib/welcome'
 import { forgetPersonInTab } from './session'
@@ -18,6 +18,8 @@ import { forgetPersonInTab } from './session'
 const SWITCHED_KEY = 'mycel.demo.switched'
 /** set once the limit dialog was shown in this tab: a reload keeps the line under the box, not the dialog again */
 const LIMIT_SEEN_KEY = 'mycel.demo.limitSeen'
+/** free roam: which demo person this tab last showed (a switch reloads the page as another one) */
+const PERSON_KEY = 'mycel.demo.person'
 
 interface State {
   loaded: boolean
@@ -31,6 +33,9 @@ interface State {
   /** free roam: the AI rests until about this time (an answer's rest stop said so, params.until): the bar says it in
    * place of the questions left, which did not change. null: not known to rest */
   restUntil: string | null
+  /** free roam: the gate could not switch the person (the page came back as `/?switch=failed`): the bar says so once */
+  switchFailed: boolean
+  dismissSwitchFailed: () => void
   /** free roam: read the demo's use again (after an answer) */
   refresh: () => Promise<void>
   /** free roam: the demo limit is used up. `live` (the default): it was reached while this page was open (an answer
@@ -51,14 +56,19 @@ export const useDemo = create<State>((set, get) => ({
   out: false,
   limitOpen: false,
   restUntil: null,
+  switchFailed: false,
+  dismissSwitchFailed() { set({ switchFailed: false }) },
   load() {
     if (get().loaded) return Promise.resolve(get().info)
     inflight ??= api.call(API.demoInfo).then(
       (info) => {
         // a new visitor (the gate's start opened `/?fresh=1`): nothing of the previous visitor of this browser, before
         // any screen of the app mounts (App.tsx shows its splash until this is loaded)
-        if (isFreeRoam(info)) freshStart()
-        set({ loaded: true, info })
+        if (isFreeRoam(info)) {
+          freshStart()
+          personInTab(info.current)
+        }
+        set({ loaded: true, info, switchFailed: isFreeRoam(info) && takeSwitchFailed() })
         noteUse(info, false)
         return info
       },
@@ -93,13 +103,27 @@ export const useDemo = create<State>((set, get) => ({
 
 /** The tab's own keys of this app (sessionStorage `mycel.*`: the box's chips, draft chats, the limit dialog seen, the
  * rail's places); none of them belongs to a new visitor. */
-function forgetTabKeys() {
+export function forgetTabKeys() {
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const k = sessionStorage.key(i)
       if (k?.startsWith('mycel.')) sessionStorage.removeItem(k)
     }
   } catch { /* storage blocked: nothing kept to forget */ }
+}
+
+/**
+ * Free roam: the tab's own keys (the rail's places, the screens' history, the notice last opened) belong to the person
+ * who was signed in. A person switch loads the page again as someone else, so when the person differs from the one this
+ * tab last showed, the tab's keys go (unsent drafts stay: they are kept per person). `current` null: nobody signed in
+ * yet, nothing to compare.
+ */
+export function personInTab(current: string | null | undefined): void {
+  if (!current) return
+  let last: string | null = null
+  try { last = sessionStorage.getItem(PERSON_KEY) } catch { return }
+  if (last && last !== current) forgetTabKeys()
+  try { sessionStorage.setItem(PERSON_KEY, current) } catch { /* storage blocked */ }
 }
 
 /**
