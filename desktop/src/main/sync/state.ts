@@ -10,6 +10,9 @@
 //   `heldDeletes`: received deletes kept the same way.
 // - `receiving`: the receive journal: the files a receive is writing now. After a crash, a file listed here whose hash
 //   is the journal's goes into the manifest as received, not sent back as a local edit.
+// - `again`: received files that could not be written (a locked or read-only file, no permission, a full disk). Their
+//   bytes wait in the app's folder and are written at the next receive; until then the path is never sent (its local
+//   bytes are older than the team's, so sending them would undo a teammate's change).
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -43,6 +46,8 @@ export interface SyncState {
   /** received deletes kept while a process runs in or around the folder: done when nothing runs */
   heldDeletes: string[]
   receiving: { path: string; sha256: string }[]
+  /** received files not written yet (see the header): tried again at every receive, never sent meanwhile */
+  again: HeldFile[]
   /** subfolders with their own access, left out */
   leftOut: string[]
   /** media and large files on the team (never downloaded by themselves): listed on the pane */
@@ -53,7 +58,7 @@ export interface SyncState {
   lastSync: number | null
 }
 
-export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, held: [], heldDeletes: [], receiving: [], leftOut: [], media: [], localOnly: [], lastSync: null })
+export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, held: [], heldDeletes: [], receiving: [], again: [], leftOut: [], media: [], localOnly: [], lastSync: null })
 
 /** The store of one person's synced folders in one team (`dir`: <user data>/folder-sync). */
 export class SyncStore {
@@ -70,6 +75,10 @@ export class SyncStore {
   /** where held files wait (by their sha256) */
   heldDir(key: string): string {
     return path.join(this.dir, 'held', crypto.createHash('sha256').update(key).digest('hex').slice(0, 32))
+  }
+  /** where received files that could not be written wait (by their sha256) */
+  againDir(key: string): string {
+    return path.join(this.dir, 'again', crypto.createHash('sha256').update(key).digest('hex').slice(0, 32))
   }
   /** the app's own trash, when the system trash does not work */
   get fallbackTrash(): string {
@@ -95,6 +104,25 @@ export class SyncStore {
   forget(key: string) {
     fs.rmSync(this.file(key), { force: true })
     fs.rmSync(this.heldDir(key), { recursive: true, force: true })
+    fs.rmSync(this.againDir(key), { recursive: true, force: true })
+  }
+
+  /** keep a received file that could not be written (by hash) */
+  keepAgain(key: string, sha256: string, bytes: Uint8Array) {
+    const d = this.againDir(key)
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(path.join(d, sha256), bytes, { mode: 0o600 })
+  }
+  again(key: string, sha256: string): Buffer | null {
+    try {
+      const b = fs.readFileSync(path.join(this.againDir(key), sha256))
+      return crypto.createHash('sha256').update(b).digest('hex') === sha256 ? b : null
+    } catch {
+      return null
+    }
+  }
+  dropAgain(key: string, sha256?: string) {
+    fs.rmSync(sha256 ? path.join(this.againDir(key), sha256) : this.againDir(key), { recursive: true, force: true })
   }
 
   /** keep a held file's bytes (by hash) */

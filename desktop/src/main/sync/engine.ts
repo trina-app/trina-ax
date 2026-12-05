@@ -19,6 +19,9 @@
 // - H3, safe writes (sync/write.ts) and the safe read (sync/read.ts).
 // - A local edit not sent yet is never written over: the received file goes beside it as a copy. A received delete of
 //   a locally changed file keeps the local file as a copy. Deletes go to the trash, never a hard delete.
+// - A received file that cannot be written (locked, read only, no permission, a full disk) waits in state.again and is
+//   written at the next receive; meanwhile its path is never sent (its bytes here are older than the team's). Edited
+//   here meanwhile: the local version moves to a copy and the team's file is written (never sent back over it).
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -272,7 +275,8 @@ export class FolderSync {
     if (this.state.syncId !== b.syncId) {
       // another synced folder (a new link after an unlink): this computer starts again
       const root = this.state.root
-      this.state = { ...this.state, ...{ syncId: b.syncId, head: null, linked: false, files: {}, sent: {}, receiving: [], localOnly: [], root } }
+      this.state = { ...this.state, ...{ syncId: b.syncId, head: null, linked: false, files: {}, sent: {}, receiving: [], again: [], localOnly: [], root } }
+      this.o.store.dropAgain(this.o.key)
     }
     this.state.folder = b.folder
     this.state.canSend = b.canSend
@@ -338,6 +342,8 @@ export class FolderSync {
     for (const e of fs.readdirSync(this.o.root)) fs.renameSync(path.join(this.o.root, e), path.join(dest, e))
     this.state.files = {}
     this.state.localOnly = []
+    this.state.again = []
+    this.o.store.dropAgain(this.o.key)
   }
 
   // ---------------------------------------------------------------- local changes
@@ -364,8 +370,10 @@ export class FolderSync {
     const changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[] = []
     // files the team no longer has after its history started again: never sent back as new
     const localOnly = new Set(this.state.localOnly)
+    // received files not written yet: their bytes here are older than the team's, never sent (nor their delete)
+    const again = new Set(this.state.again.map((a) => a.path))
     for (const [p, st] of scan.files) {
-      if (localOnly.has(p)) continue
+      if (localOnly.has(p) || again.has(p)) continue
       const m = this.state.files[p]
       if (m && sameStat(m as never, st)) continue
       let h
@@ -373,7 +381,7 @@ export class FolderSync {
       if (m && m.sha256 === h.sha256) { this.state.files[p] = markOf(st, h.sha256); continue }
       changed.push({ path: p, st, sha256: h.sha256, head: h.head })
     }
-    const gone = new Set([...scan.links, ...scan.refused])
+    const gone = new Set([...scan.links, ...scan.refused, ...again])
     const deleted = scan.truncated ? [] : Object.keys(this.state.files).filter((p) => !scan.files.has(p) && !gone.has(p) && this.state.files[p]!.size >= 0)
     return { changed, deleted, scan }
   }
@@ -611,7 +619,10 @@ export class FolderSync {
     const taken = (p: string) => scan.files.has(p) || wanted.has(p) || fs.existsSync(path.join(this.o.root, ...p.split('/')))
     // C1: which received bytes are code this computer did not send itself
     const code: string[] = []
-    const plan: { path: string; data: Buffer; exec: boolean; copyOf?: string; code: boolean }[] = []
+    // copyOf: a copy beside a local edit; again: a file an earlier receive could not write (aside: edited here meanwhile,
+    // the local version moves to a copy first)
+    const plan: { path: string; data: Buffer; exec: boolean; copyOf?: string; code: boolean; again?: boolean; aside?: boolean }[] = []
+    const again = new Map(this.state.again.map((a) => [a.path, a]))
     // a held delete of a path the team has again: not done
     if (this.state.heldDeletes.length) { const back = new Set(list.files.map((f) => f.path)); this.state.heldDeletes = this.state.heldDeletes.filter((p) => !back.has(p)) }
     for (const f of list.files) {
@@ -623,11 +634,18 @@ export class FolderSync {
       const echo = this.state.sent[f.path] === f.sha256
       if (echo) delete this.state.sent[f.path]
       const now = localSha(f.path)
-      if (now === f.sha256) { const st = scan.files.get(f.path)!; this.state.files[f.path] = markOf(st, f.sha256); continue }
+      if (now === f.sha256) { const st = scan.files.get(f.path)!; this.state.files[f.path] = markOf(st, f.sha256); this.dropAgainOf(f.path); continue }
       // the team file is the one this computer has as its base (a list counted from the start lists every file): a
       // local edit or delete is sent, no copy is made and a deleted file does not come back
       const had = this.state.files[f.path]
-      if (had && had.size >= 0 && had.sha256 === f.sha256) continue
+      if (had && had.size >= 0 && had.sha256 === f.sha256) { this.dropAgainOf(f.path); continue }
+      if (again.has(f.path)) {
+        // not written by an earlier receive: the team's newer file replaces the one waiting
+        again.delete(f.path)
+        plan.push({ path: f.path, data, exec: isCode && f.exec, code: isCode, again: true, aside: now !== null && edited(f.path) })
+        if (isCode) code.push(f.path)
+        continue
+      }
       // "Combine" at the first link: where both have a file, this computer's version stays and is sent
       if (now !== null && this.state.files[f.path] && this.state.files[f.path]!.size < 0) continue
       if (now !== null && edited(f.path)) {
@@ -659,6 +677,17 @@ export class FolderSync {
       this.state.localOnly = this.state.localOnly.filter((p) => !back.has(p))
     }
     const deletes = list.deletes.filter((p) => !this.waiting.has(p) && judgePath(p).kind === 'ok')
+    // files an earlier receive could not write, not in this list: tried again (a delete of one: the delete decides)
+    for (const p of deletes) if (again.delete(p)) this.dropAgainOf(p)
+    for (const a of again.values()) {
+      const data = this.o.store.again(this.o.key, a.sha256)
+      if (!data) { this.dropAgainOf(a.path); r.problems.push(a.path); continue }
+      const now = localSha(a.path)
+      if (now === a.sha256) { this.state.files[a.path] = markOf(scan.files.get(a.path)!, a.sha256); this.dropAgainOf(a.path); continue }
+      const isCode = a.exec || mediaKind(a.path, data.subarray(0, 64)) === null
+      plan.push({ path: a.path, data, exec: a.exec, code: isCode, again: true, aside: now !== null && edited(a.path) })
+      if (isCode) code.push(a.path)
+    }
     for (const p of deletes) if (scan.files.has(p) && !edited(p)) code.push(p)
     // a restore on the team brings back other people's bytes, also to the person who pressed it (PR 3: `restores`)
     if (Array.isArray(list.restores) && list.restores.length) code.push('*', ...list.files.map((f) => f.path))
@@ -671,12 +700,23 @@ export class FolderSync {
     this.state.receiving = plan.filter((x) => !(hold && x.code)).map((x) => ({ path: x.path, sha256: sha256(x.data) }))
     this.save()
     for (const x of plan) {
+      // a file waiting from an earlier receive is not held: it waits where it is, with the team's newest bytes
+      if (hold && x.code && x.again) { this.keepAgain(x.path, x.data, x.exec); continue }
+      if (x.aside) {
+        // edited here while it waited: the local version stays as a copy, so it is never sent back over the team's file
+        try { safeRename(this.o.root, x.path, this.copyName(x.path, this.o.words.yourCopy, taken)) } catch (e) {
+          if (!(e instanceof UnsafePath) && !(e as NodeJS.ErrnoException).code) throw e
+          r.problems.push(x.path)
+          this.keepAgain(x.path, x.data, x.exec)
+          continue
+        }
+      }
       if (hold && x.code) {
         this.o.store.hold(this.o.key, sha256(x.data), x.data)
         this.state.held = [...this.state.held.filter((h) => h.path !== x.path), { path: x.path, sha256: sha256(x.data), exec: x.exec }]
         continue
       }
-      this.write(x.path, x.data, x.exec, !!x.copyOf, r)
+      this.write(x.path, x.data, x.exec, !!x.copyOf, r, undefined, x.copyOf ?? x.path)
     }
     for (const p of deletes) {
       if (!scan.files.has(p)) { delete this.state.files[p]; continue }
@@ -721,19 +761,37 @@ export class FolderSync {
     this.save()
   }
 
-  /** Write one received file (H3); the manifest gets it. A failed check lists the path. */
-  private write(rel: string, data: Buffer | { file: string }, exec: boolean, fresh: boolean, r: SyncReport, known?: string): boolean {
+  /** Write one received file (H3); the manifest gets it. A failed write lists the path; with `orig` (the team path it
+   * stands for) its bytes wait in state.again and are written at the next receive. */
+  private write(rel: string, data: Buffer | { file: string }, exec: boolean, fresh: boolean, r: SyncReport, known?: string, orig?: string): boolean {
     const sha = known ?? sha256(data as Buffer)
     try {
       const st = safeWrite(this.o.root, rel, data, { exec, fresh })
       this.state.files[rel] = { ...markOf(st, sha), x: exec }
+      if (orig) this.dropAgainOf(orig)
       r.received++
       return true
     } catch (e) {
       if (!(e instanceof UnsafePath) && !(e as NodeJS.ErrnoException).code) throw e
       r.problems.push(rel)
+      if (orig && data instanceof Uint8Array) this.keepAgain(orig, data, exec)
       return false
     }
+  }
+
+  /** a received file that could not be written: its bytes wait for the next receive (see the header) */
+  private keepAgain(p: string, data: Buffer, exec: boolean) {
+    const sha = sha256(data)
+    this.dropAgainOf(p)
+    this.o.store.keepAgain(this.o.key, sha, data)
+    this.state.again.push({ path: p, sha256: sha, exec })
+  }
+
+  private dropAgainOf(p: string) {
+    const a = this.state.again.find((x) => x.path === p)
+    if (!a) return
+    this.state.again = this.state.again.filter((x) => x.path !== p)
+    if (!this.state.again.some((x) => x.sha256 === a.sha256)) this.o.store.dropAgain(this.o.key, a.sha256)
   }
 
   /** Held code and deletes are done when nothing runs in or around the folder; the flag is set again then (C1). */
@@ -755,7 +813,7 @@ export class FolderSync {
       if (local === h.sha256) continue
       const editedHere = local !== null && (!m || local !== m.sha256)
       const target = editedHere ? this.copyName(h.path, this.o.words.teamCopy, (p) => scan.files.has(p) || fs.existsSync(path.join(this.o.root, ...p.split('/')))) : h.path
-      this.write(target, data, h.exec, editedHere, r)
+      this.write(target, data, h.exec, editedHere, r, undefined, h.path)
     }
     for (const p of dels) {
       const st = scan.files.get(p)
