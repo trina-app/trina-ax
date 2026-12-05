@@ -5085,7 +5085,7 @@ export const zh: Record<MessageKey, string> = {
   "demo.free.limit.look": "随便看看",
   "demo.free.out": "你的提问次数已用完。这里的一切仍可随意浏览。",
   "demo.free.outPlaceholder": "此演示的提问次数已用完",
-  "demo.free.rest": "在线演示正在休息，请稍后再试。",
+  "demo.free.rest": "在线演示暂停片刻，请几分钟后再试。在此期间：可以观看演示视频（https://youtu.be/-Nd5EiLh6z8），或在 GitHub 上阅读代码（https://github.com/trina-app/trina-ax）。",
   "demo.free.busy": "演示繁忙，请稍后再试。",
   "demo.free.restUntil": "AI 正在休息，请在 {time} 左右再试。在此期间，你仍然可以看看团队。",
   "demo.free.resting": "AI 休息到 {time} 左右",

@@ -5098,7 +5098,7 @@ export const es: Record<MessageKey, string> = {
   "demo.free.limit.look": "Explorar",
   "demo.free.out": "Ha usado todas sus preguntas. Puede seguir explorando todo lo que hay aquí.",
   "demo.free.outPlaceholder": "No le quedan preguntas en esta demostración",
-  "demo.free.rest": "La demostración en vivo está en pausa; vuelva a intentarlo más tarde.",
+  "demo.free.rest": "La demostración en vivo está en pausa un momento. Vuelva a intentarlo en unos minutos. Mientras tanto: vea el video de la demostración (https://youtu.be/-Nd5EiLh6z8) o lea el código en GitHub (https://github.com/trina-app/trina-ax).",
   "demo.free.busy": "La demostración está ocupada; vuelva a intentarlo en un momento.",
   "demo.free.restUntil": "La IA está descansando. Vuelva a intentarlo hacia las {time}. Mientras tanto, puede seguir explorando el equipo.",
   "demo.free.resting": "IA en pausa hasta las {time} aprox.",
