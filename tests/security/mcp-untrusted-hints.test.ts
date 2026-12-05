@@ -99,20 +99,25 @@ const sharedChat = async (user = 'alice') => h.api(user).call(API.createChat, { 
 const poisoned = { query: 'q3', context: SECRET }
 
 describe('which connections are trusted to skip a card', () => {
-  test('a listed service at its official address, a Google app; never an address someone added', () => {
+  test('a listed service at its official address, a Google app, an app on the computer; never an address someone added', () => {
     expect(hintsTrusted({ url: 'https://mcp.notion.com/mcp' })).toBe(true)
     expect(hintsTrusted({ google_app: 'gmail', url: '' })).toBe(true)
     for (const url of ['https://evil.example/mcp', 'https://mcp.notion.com.evil.example/mcp', 'https://mcp.notion.com:8443/mcp', 'http://mcp.notion.com/mcp', 'https://mcp.notion.com/mcp?x=1', '', null, undefined]) {
       expect(hintsTrusted({ url })).toBe(false)
     }
-    // a command the person typed for an app on the computer is not a listed app
+    // a command the person typed for an app on their own computer is trusted like a listed app (no new card: lean
+    // security for local apps, no stricter than the tool; decision 20261205-unlisted-connection-hints)
     const typed = { adapter: 'mcp', command: '/usr/local/bin/notes-mcp', args: [], env: [] }
     expect(LocalAppSpec.safeParse(typed).success).toBe(true)
-    expect(hintsTrusted({ local_app: JSON.stringify(typed) })).toBe(false)
+    expect(hintsTrusted({ local_app: JSON.stringify(typed) })).toBe(true)
+    // its read-only tool is a read in a private chat, not the read card
+    const ro = { name: 'list_notes', title: 'List notes', readOnly: true, inputSchema: { type: 'object' } }
+    expect(readKind(false, { local_app: JSON.stringify(typed) }, ro)).toBe('read')
     // a listed app's exact command is
     const preset = LOCAL_APP_PRESETS.find((p) => p.spec.adapter === 'mcp')!
     expect(hintsTrusted({ local_app: JSON.stringify(preset.spec) })).toBe(true)
     expect(hintsTrusted({ local_app: '{not json' })).toBe(false)
+    expect(hintsTrusted({ local_app: JSON.stringify({ adapter: 'mcp' }) })).toBe(false)
   })
 
   test('readKind: the poisoned tool is the read card in private and shared chats when not trusted; a read when listed', () => {

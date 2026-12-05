@@ -7,11 +7,11 @@
 // person may allow for good; anything else is a change and asks on the write card. A Google app keeps Trina's own list
 // (google-apps/catalog.ts: a read only when both say so). Outside a shared chat the service's mark is taken as it is,
 // but only from a connection whose word Trina has reason to take (hintsTrusted: a listed service at its official
-// address, a Google app, a listed app on the computer). A server someone added by its address only says so of itself:
+// address, a Google app, an app on the person's own computer). A server someone added by its address only says so of itself:
 // its read mark makes the read card ('unsure', Always allow offered), never a call with no card, in every chat
 // (docs/decisions/20261205-unlisted-connection-hints.md; Claude Code asks for an MCP tool by default).
 import { officialService } from '@mycel/shared'
-import { LocalAppSpec, presetOf } from '@mycel/shared/api'
+import { LocalAppSpec } from '@mycel/shared/api'
 import type { RemoteTool } from './mcp'
 
 /** What readKind and the create tier need of a connection: where it is and what it is */
@@ -19,16 +19,16 @@ export interface HintRow { google_app?: string | null; url?: string | null; loca
 
 /**
  * The connection's own annotations (readOnlyHint, destructiveHint) may let a call go without a card: a Google app
- * (Trina's own list decides), a listed app on the computer (its exact preset command: Trina's own list beside the
- * program's word), a command-line app on the computer (the person marks its tools in their own spec), or a listed service at its exact official address (shared/src/service-catalog.ts officialService).
- * Any other connection (added by its address, a command the person typed) is not trusted: its marks never skip a card.
- * Fails closed: a row without its address is not trusted.
+ * (Trina's own list decides), an app on the person's own computer (a listed preset, a command they typed or a
+ * command-line app they marked in their own spec: it runs there, as the person, and Trina is no stricter than the tool
+ * itself, docs/decisions/20261205-unlisted-connection-hints.md), or a listed service at its exact official address
+ * (shared/src/service-catalog.ts officialService). A connection added by its network address is not trusted: its marks
+ * never skip a card. Fails closed: a row without its address, or with a local spec that does not parse, is not trusted.
  */
 export function hintsTrusted(row: HintRow): boolean {
   if (row.google_app) return true
   if (row.local_app) {
-    // a command-line app's tools are marked by the person's own spec (LocalCliTool.readOnly), not by the program
-    try { const r = LocalAppSpec.safeParse(JSON.parse(row.local_app)); return r.success && (r.data.adapter === 'cli' || !!presetOf(r.data)) } catch { return false }
+    try { return LocalAppSpec.safeParse(JSON.parse(row.local_app)).success } catch { return false }
   }
   return !!row.url && (!!officialService(row.url) || listedForTests(row.url))
 }

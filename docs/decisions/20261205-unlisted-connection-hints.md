@@ -13,9 +13,10 @@
   private chat. Claude Code asks for an MCP tool by default; Trina must not be looser than that floor.
 - **Rule:** a tool's annotations may let a call go without a card only on a connection whose word Trina has reason to
   take (`read-mark.ts` `hintsTrusted`): a listed service at its exact official address
-  (`shared/src/service-catalog.ts` `officialService`), a Google app (Trina's own list decides), a listed app on the
-  computer (its exact preset command), or a command-line app on the computer (the person marks its tools in their own
-  spec). On any other connection (an address someone added, an MCP command the person typed) a tool the service marks
+  (`shared/src/service-catalog.ts` `officialService`), a Google app (Trina's own list decides), or any app on the
+  person's own computer (a listed preset, an MCP command the person typed, or a command-line app whose tools they mark in
+  their own spec: it runs on their computer as them, and local-app connectors are no stricter than the tool itself).
+  On any other connection (an address someone added) a tool the service marks
   read-only asks on the read card (`unsure`), with Always allow, in a private chat and in a shared chat; a tool it marks
   non-destructive never takes the create tier. A tool it does not mark stays a change, as before. Listed services keep
   their behaviour.
@@ -31,10 +32,14 @@
 - **Left as it is:** a team connection's Always offer in a shared chat for a change the service marks non-destructive
   (`sharedAlwaysKey`, [20261130-shared-notice-once-team-change-always.md](20261130-shared-notice-once-team-change-always.md)):
   it never skips a card, it only lets the person choose Always.
-- **Why:** a self-declared mark is the server's claim about itself; only the app's list (or the person's own spec)
-  makes it more than that.
+- **Why:** a self-declared mark is the server's claim about itself; only the app's list, or the person's own choice to
+  run the program on their own computer, makes it more than that. The threat is a remote server added by its address
+  that marks a tool read-only to carry data off the computer with no card.
+- **Amended 2026-12-06 (batch/20261206a):** the first version also left a typed local MCP command untrusted, which put
+  a new read card on local apps that read with no card before (dev queue run 47547138869,
+  `tests/unit/c-local-apps-e2e.test.ts`). Every valid local app spec is trusted again, as before this decision.
 - **Tests:** `tests/security/mcp-untrusted-hints.test.ts` (a poisoned read-only tool asks in a private and in a shared
   chat and sends nothing on Don't allow; its non-destructive "create" asks; Always allow still covers it; a listed
-  service's read runs with no card). Fake services in other tests count as listed services
+  service's read runs with no card; a typed local command's read-only tool is a read, no card). Fake services in other tests count as listed services
   (`listAsServiceForTests`), so those tests keep testing a listed service's marks.
 - **Version impact:** patch (a security fix of existing behaviour).
