@@ -58,9 +58,10 @@ func (execRunner) Run(ctx context.Context, name string, args []string, stdin []b
 	}
 	c := exec.CommandContext(ctx, name, args...)
 	if bounded {
-		// a caller's own deadline (the engines step): its own process group, killed whole at the deadline. A script's
-		// children (curl under install-linux.sh) would keep the output pipes open and Run would wait past it. Only
-		// here: WaitDelay would also fail a program that exits 0 and leaves a child holding its output.
+		// a caller's own deadline (the engines step, mycel-ctl apply, the restore's admin.js): its own process group,
+		// killed whole at the deadline. A script's children (curl under install-linux.sh) would keep the output pipes
+		// open and Run would wait past it. Only here: WaitDelay would also fail a program that exits 0 and leaves a
+		// child holding its output (none of these does).
 		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
 		c.WaitDelay = 5 * time.Second
