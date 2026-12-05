@@ -81,6 +81,10 @@ export interface SyncReport {
   notDeleted: number
   /** files here the team no longer has after its history started again: kept on this computer, never sent as new */
   localOnly: number
+  /** online-only files of a cloud app (OneDrive, Dropbox on Windows): never read or written, listed */
+  onlineOnly: string[]
+  /** subfolders that got their own access after this computer had their files: the copies here stay, not synced */
+  limitedHere: string[]
   /** the team cannot record changes now (the folder's files are over the cap, or the team's storage is full): sends are
    * refused until then (SyncChangesList.full) */
   full?: 'repo_full' | 'storage_full'
@@ -105,6 +109,9 @@ export interface FolderSyncOptions {
   sleep?: (ms: number) => Promise<void>
   platform?: NodeJS.Platform
   now?: () => Date
+  /** test seams: the files one sync reads (default SNAPSHOT_MAX_FILES), and the online-only check (read.ts onlineOnly) */
+  maxFiles?: number
+  online?: (st: fs.Stats) => boolean
 }
 
 /** A file larger than this, or media larger than SYNC_MEDIA_REPO_MAX, goes as an upload, not in the zip. */
@@ -133,10 +140,14 @@ const reasonOf = (body: any): string | undefined => {
 /** Is this a status where a waking or busy server may answer later (retry)? */
 const retryable = (s: number) => s === 0 || s === 502 || s === 503 || s === 504
 
-const emptyReport = (): SyncReport => ({ outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], held: 0, unsent: 0, trashed: 0, notDeleted: 0, localOnly: 0 })
+const emptyReport = (): SyncReport => ({ outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], held: 0, unsent: 0, trashed: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] })
+/** `p` is `folder` or inside it */
+const under = (p: string, folder: string) => p === folder || p.startsWith(`${folder}/`)
 
 class Offline extends Error { constructor() { super('offline'); this.name = 'Offline' } }
 class Off extends Error { constructor(readonly why: SyncOff) { super(why); this.name = 'Off' } }
+/** the team refused a path of the send as inside a folder with its own access (made since this computer's last look) */
+class Limited extends Error { constructor() { super('limited'); this.name = 'Limited' } }
 
 export class FolderSync {
   private chain: Promise<unknown> = Promise.resolve()
@@ -213,7 +224,13 @@ export class FolderSync {
         await this.firstLink(o.chatId, o.ask, until)
       }
       if (!o.sendOnly) await this.releaseHeld(r)
-      const sent = await this.send(o, until, r)
+      let sent: 'ok' | 'combine'
+      try { sent = await this.send(o, until, r) } catch (e) {
+        if (!(e instanceof Limited)) throw e
+        // a subfolder got its own access: learn the folders left out again (the link answers them), then send once more
+        await this.link(o.chatId, until)
+        try { sent = await this.send(o, until, r) } catch (e2) { if (e2 instanceof Limited) throw new Off('other'); throw e2 }
+      }
       if (sent === 'combine') {
         // the team moved on since this computer's point: receive first, then send again once
         await this.receive(o.chatId, until, r)
@@ -287,7 +304,7 @@ export class FolderSync {
   // ---------------------------------------------------------------- first link
 
   private async firstLink(chatId: string, ask: (a: SyncAsk) => Promise<SyncAnswer>, until: number) {
-    const scan = scanFolder(this.o.root)
+    const scan = this.scan()
     let bytes = 0
     for (const f of scan.files.values()) bytes += f.size
     const local = scan.files.size
@@ -348,6 +365,20 @@ export class FolderSync {
 
   // ---------------------------------------------------------------- local changes
 
+  /** The walk of the folder. More files than one sync reads: nothing is sent or received (a part of the folder would
+   * look deleted, and a local edit the walk did not reach could be written over). */
+  private scan(): ReturnType<typeof scanFolder> {
+    const s = scanFolder(this.o.root, { ...(this.o.maxFiles !== undefined ? { maxFiles: this.o.maxFiles } : {}), ...(this.o.online ? { online: this.o.online } : {}) })
+    if (s.truncated) throw new Off('too_many_files')
+    return s
+  }
+
+  /** the subfolders left out (their own access) that still have files here */
+  private limitedHere(scan: ReturnType<typeof scanFolder>): string[] {
+    const keys = [...scan.files.keys()]
+    return this.state.leftOut.filter((l) => keys.some((p) => under(p, l)))
+  }
+
   /** After a crash during a receive: a listed file whose hash is the journal's is received, not a local edit. */
   private recover() {
     if (!this.state.receiving.length) return
@@ -366,14 +397,16 @@ export class FolderSync {
 
   /** The local changes against the manifest: changed files (hashed) and deleted paths. */
   private changes(): { changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[]; deleted: string[]; scan: ReturnType<typeof scanFolder> } {
-    const scan = scanFolder(this.o.root)
+    const scan = this.scan()
     const changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[] = []
     // files the team no longer has after its history started again: never sent back as new
     const localOnly = new Set(this.state.localOnly)
     // received files not written yet: their bytes here are older than the team's, never sent (nor their delete)
     const again = new Set(this.state.again.map((a) => a.path))
+    // a subfolder that got its own access: the copies here stay, never sent (the team refuses them)
+    const leftOut = this.state.leftOut
     for (const [p, st] of scan.files) {
-      if (localOnly.has(p) || again.has(p)) continue
+      if (localOnly.has(p) || again.has(p) || leftOut.some((l) => under(p, l))) continue
       const m = this.state.files[p]
       if (m && sameStat(m as never, st)) continue
       let h
@@ -381,8 +414,8 @@ export class FolderSync {
       if (m && m.sha256 === h.sha256) { this.state.files[p] = markOf(st, h.sha256); continue }
       changed.push({ path: p, st, sha256: h.sha256, head: h.head })
     }
-    const gone = new Set([...scan.links, ...scan.refused, ...again])
-    const deleted = scan.truncated ? [] : Object.keys(this.state.files).filter((p) => !scan.files.has(p) && !gone.has(p) && this.state.files[p]!.size >= 0)
+    const gone = new Set([...scan.links, ...scan.refused, ...scan.online, ...again])
+    const deleted = Object.keys(this.state.files).filter((p) => !scan.files.has(p) && !gone.has(p) && !leftOut.some((l) => under(p, l)) && this.state.files[p]!.size >= 0)
     return { changed, deleted, scan }
   }
 
@@ -403,7 +436,9 @@ export class FolderSync {
   // ---------------------------------------------------------------- send
 
   private async send(o: { chatId: string; turnId?: string; ask?: (a: SyncAsk) => Promise<SyncAnswer> }, until: number, r: SyncReport): Promise<'ok' | 'combine'> {
-    const { changed, deleted } = this.changes()
+    const { changed, deleted, scan } = this.changes()
+    r.onlineOnly = scan.online
+    r.limitedHere = this.limitedHere(scan)
     if (!this.state.canSend) { r.unsent += changed.length + deleted.length; return 'ok' }
     let deletes = deleted
     const total = Object.keys(this.state.files).length
@@ -460,6 +495,7 @@ export class FolderSync {
       const zip = entries.length ? storedZip(entries) : new Uint8Array(0)
       const res = await this.call(until, () => this.o.http.form(`/api/sync/${this.state.syncId}/send`, { meta: JSON.stringify(meta) }, zip))
       if (res.status !== 200) {
+        if (reasonOf(res.body) === 'bad_path') throw new Limited()
         if (reasonOf(res.body) === 'read_only') { this.state.canSend = false; r.unsent += entries.length + media.length + dels.length; return 'ok' }
         this.refusal(res)
       }
@@ -589,9 +625,12 @@ export class FolderSync {
   }
 
   private async apply(zipFile: string, list: SyncChangesList, r: SyncReport) {
-    const scan = scanFolder(this.o.root)
+    const scan = this.scan()
+    // online-only files of a cloud app: never read, never written over, never trashed (listed)
+    const online = new Set(scan.online)
+    r.onlineOnly = scan.online
     const localKeys = new Map<string, string>()
-    for (const p of scan.files.keys()) { const parts = p.split('/'); for (let i = 1; i <= parts.length; i++) { const raw = parts.slice(0, i).join('/'); if (!localKeys.has(pathKey(raw))) localKeys.set(pathKey(raw), raw) } }
+    for (const p of [...scan.files.keys(), ...scan.online]) { const parts = p.split('/'); for (let i = 1; i <= parts.length; i++) { const raw = parts.slice(0, i).join('/'); if (!localKeys.has(pathKey(raw))) localKeys.set(pathKey(raw), raw) } }
     const wanted = new Map(list.files.map((f) => [f.path, f]))
     // two received names that are one file on a Mac or Windows: neither is written
     const clash = new Set(foldCollisions(wanted.keys()).flat())
@@ -625,9 +664,13 @@ export class FolderSync {
     const again = new Map(this.state.again.map((a) => [a.path, a]))
     // a held delete of a path the team has again: not done
     if (this.state.heldDeletes.length) { const back = new Set(list.files.map((f) => f.path)); this.state.heldDeletes = this.state.heldDeletes.filter((p) => !back.has(p)) }
+    // received names this computer cannot write because another name here is the same file (a case-only rename): the
+    // old name is not trashed by the delete that comes with the rename
+    const refusedKeys = new Set<string>()
     for (const f of list.files) {
-      if (this.waiting.has(f.path)) continue
+      if (this.waiting.has(f.path) || online.has(f.path)) continue
       const data = bytes.get(f.path)
+      if (data && !clash.has(f.path) && !this.writable(f.path, localKeys)) refusedKeys.add(pathKey(f.path))
       if (!data || clash.has(f.path) || !this.writable(f.path, localKeys)) { r.problems.push(f.path); continue }
       // a file with the exec bit is code, never media; media are never written with the bit
       const isCode = f.exec || mediaKind(f.path, data.subarray(0, 64)) === null
@@ -676,10 +719,19 @@ export class FolderSync {
       const back = new Set(list.files.map((f) => f.path))
       this.state.localOnly = this.state.localOnly.filter((p) => !back.has(p))
     }
-    const deletes = list.deletes.filter((p) => !this.waiting.has(p) && judgePath(p).kind === 'ok')
+    let deletes = list.deletes.filter((p) => !this.waiting.has(p) && judgePath(p).kind === 'ok')
+    // the old name of a case-only rename this computer could not take, and an online-only file: kept here, never sent
+    // again as the team's file (on this computer only)
+    const keepHere = deletes.filter((p) => refusedKeys.has(pathKey(p)) || online.has(p))
+    if (keepHere.length) {
+      for (const p of keepHere) { delete this.state.files[p]; delete this.state.sent[p] }
+      this.state.localOnly = [...new Set([...this.state.localOnly, ...keepHere])]
+      deletes = deletes.filter((p) => !keepHere.includes(p))
+    }
     // files an earlier receive could not write, not in this list: tried again (a delete of one: the delete decides)
     for (const p of deletes) if (again.delete(p)) this.dropAgainOf(p)
     for (const a of again.values()) {
+      if (online.has(a.path)) continue
       const data = this.o.store.again(this.o.key, a.sha256)
       if (!data) { this.dropAgainOf(a.path); r.problems.push(a.path); continue }
       const now = localSha(a.path)
@@ -755,6 +807,7 @@ export class FolderSync {
     }
     this.state.media = media
     this.state.leftOut = list.leftOut ?? this.state.leftOut
+    r.limitedHere = this.limitedHere(scan)
     if (list.full) r.full = list.full
     this.state.head = list.head
     this.state.receiving = []
@@ -802,7 +855,7 @@ export class FolderSync {
     this.setFlag([...held.map((h) => h.path), ...dels])
     this.state.receiving = held.map((h) => ({ path: h.path, sha256: h.sha256 }))
     this.save()
-    const scan = scanFolder(this.o.root)
+    const scan = this.scan()
     for (const h of held) {
       const data = this.o.store.held(this.o.key, h.sha256)
       if (!data) { r.problems.push(h.path); continue }
@@ -862,7 +915,7 @@ export class FolderSync {
           // a run waits to be typed there
           if (isCode) this.setFlag([m.path])
           if (isCode && (await this.o.running())) continue
-          const scan = scanFolder(this.o.root)
+          const scan = this.scan()
           const st = scan.files.get(m.path)
           const mk = this.state.files[m.path]
           const editedHere = !!st && (!mk || !sameStat(mk as never, st))

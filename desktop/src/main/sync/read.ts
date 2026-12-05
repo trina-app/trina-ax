@@ -11,6 +11,10 @@
 //   handle a regular file with one link only, and the same device and inode as the walk's lstat. On Windows Node has
 //   no O_NOFOLLOW and cannot open with FILE_FLAG_OPEN_REPARSE_POINT: the walk's lstat refuses a reparse point, and the
 //   device and file id of the open handle must be the walk's, so a swap to a link after the walk is refused.
+// - An online-only file of OneDrive, Dropbox or another cloud app on Windows (a placeholder whose bytes are not on this
+//   computer: FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS / OFFLINE) is never read, because reading it downloads it. It is
+//   skipped and listed. Node shows no file attributes, but such a file takes no space on the drive: a size with no
+//   allocated blocks (libuv reports the allocation size as st_blocks). A pinned or downloaded file has its blocks.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -30,8 +34,16 @@ export interface LocalScan {
   refused: string[]
   /** links and hard links: never read, listed */
   links: string[]
+  /** online-only files of a cloud app (see the header): never read, listed */
+  online: string[]
   /** more files than one sync reads */
   truncated: boolean
+}
+
+/** Is this an online-only placeholder of a cloud app (see the header)? Windows only: elsewhere a file with no blocks is
+ * a sparse file, and macOS cloud folders are refused as a whole. */
+export function onlineOnly(st: { size: number; blocks: number }, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' && st.size > 0 && st.blocks === 0
 }
 
 const statOf = (st: fs.Stats): LocalFile => ({ size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev })
@@ -47,10 +59,12 @@ export function realFolderOf(p: string): string | null {
 }
 
 /** Walk a synced folder (`root`: its real path). Paths use '/'. */
-export function scanFolder(root: string, o: { maxFiles?: number; now?: number } = {}): LocalScan {
+export function scanFolder(root: string, o: { maxFiles?: number; now?: number; online?: (st: fs.Stats) => boolean } = {}): LocalScan {
   const files = new Map<string, LocalFile>()
   const refused: string[] = []
   const links: string[] = []
+  const online: string[] = []
+  const isOnline = o.online ?? ((st: fs.Stats) => onlineOnly(st))
   const now = o.now ?? Date.now()
   const { truncated } = walkFolder(root, '', {
     maxFiles: o.maxFiles ?? SNAPSHOT_MAX_FILES,
@@ -76,10 +90,11 @@ export function scanFolder(root: string, o: { maxFiles?: number; now?: number } 
     },
     file: (rel, _abs, st) => {
       if (st.nlink > 1) { links.push(rel); return }
+      if (isOnline(st)) { online.push(rel); return }
       files.set(rel, statOf(st))
     },
   })
-  return { files, refused, links, truncated }
+  return { files, refused, links, online, truncated }
 }
 
 /** The handle of a file of the folder, checked (see the header); the caller closes it. Throws otherwise. */

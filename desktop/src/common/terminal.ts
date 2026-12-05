@@ -27,7 +27,7 @@ export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includ
 export interface TermSyncView {
   /** synced; offline (the team server could not be reached); off (see `off`); waiting (linked at the next run) */
   state: 'synced' | 'offline' | 'off' | 'waiting'
-  off?: 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
+  off?: 'busy' | 'old_server' | 'git_missing' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other' | 'cloud' | 'overlap'
   /** the team folder ("Projects/Promo") */
   folder: string
   /** when it last synced (epoch ms) */
@@ -52,6 +52,10 @@ export interface TermSyncView {
   notDeleted: number
   /** files here the team no longer has after its history started again: kept here, not sent */
   localOnly: number
+  /** online-only files of a cloud app (OneDrive, Dropbox on Windows): skipped, not downloaded (at most 5 shown) */
+  onlineOnly: string[]
+  /** subfolders that got their own access after this computer had their files: the copies here stay (at most 5) */
+  limitedHere: string[]
   /** the team cannot record changes now (repo_full: the folder is over the cap; storage_full: the team's disk) */
   full?: 'repo_full' | 'storage_full'
 }
