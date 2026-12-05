@@ -6,6 +6,7 @@
 // Who: the main AI of a turn in the chat the send came from (sync_pending.chat_id), while the person can still read the
 // synced folder. A sub-agent's view has no hook (files/service.ts TurnFiles.forAgent). The content is people's files:
 // it is fenced and marked as data, never instructions.
+import crypto from 'node:crypto'
 import { syncPlacePath, type Place } from '@mycel/shared/places'
 import { ToolError } from '../policy/errors'
 import type { SyncPlaceHooks, ToolCtx, ToolOutput } from '../files/service'
@@ -51,7 +52,7 @@ export function syncPlaceFor(exec: Pick<TurnExec, 'rt' | 'spec'>): SyncPlaceHook
         summary: `list chat:sync/ -> ${lines.length - all.length}`,
       }
     },
-    async read(_c: ToolCtx, a: ReturnType<typeof ReadInput.parse>, place: SyncPlace): Promise<ToolOutput> {
+    async read(c0: ToolCtx, a: ReturnType<typeof ReadInput.parse>, place: SyncPlace): Promise<ToolOutput> {
       const hit = rows().find((r) => r.row.id === place.pendingId)
       const c = hit ? conflictsOf(hit.row).find((x) => x.path === place.rel) : undefined
       if (!hit || !c) throw new ToolError('Nothing waits to be combined at this path: list chat:sync/.', 'not_found')
@@ -60,6 +61,10 @@ export function syncPlaceFor(exec: Pick<TurnExec, 'rt' | 'spec'>): SyncPlaceHook
       // the team file's blob now, to tell a write after this read from a change before it
       const team = readForRepo(syncOf(ctx).teamRoot, hit.root.folder, c.path)
       markPendingRead(ctx, hit.row, c.path, team ? blobOid(team) : null)
+      // the turn saw the team's version inside the markers: its write of the team file needs no second read of it (the
+      // write's stale check still holds: the hash is the team file's bytes now)
+      const teamRel = `${hit.root.folder}/${c.path}`
+      if (team) { c0.files.readHashes.set(teamRel, crypto.createHash('sha256').update(team).digest('hex')); c0.files.readPaths.add(teamRel) }
       const all = text.split('\n')
       const from = (a.offset ?? 1) - 1
       const lines = all.slice(from, from + (a.limit ?? 2000))
