@@ -1,0 +1,1 @@
+- Restoring a synced folder from Version history no longer moves a file to the trash if someone changed it while the restore ran. The newer edit stays in the folder, and the next point saves it.

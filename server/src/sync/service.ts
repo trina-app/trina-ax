@@ -1395,7 +1395,7 @@ export function pairMoves(deletes: readonly { path: string; sha256: string | nul
 
 /** Room for `bytes` more on the team's disk: the plan's guard (assertStorageRoom); where it does not run (a Mac without
  * a plan) the free-disk floor the AI's writes keep (simpleRoom). */
-function assertSyncRoom(bytes: number): void {
+export function assertSyncRoom(bytes: number): void {
   const r = storageRoom(bytes)
   if (r === null) {
     if (simpleRoom(bytes) === false) throw new HttpError('storage_full', undefined, { params: { reason: 'storage_full', freeBytes: storageSnapshot()?.freeBytes ?? 0 } })
@@ -1417,7 +1417,7 @@ const isDir = (abs: string) => { try { return fs.statSync(abs).isDirectory() } c
  * 'gone': nothing there (act not run); false: a change meanwhile, a folder, a link or a read error (act not run) or act
  * refused; true: done.
  */
-async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
+export async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
   const before = lstatOrNull(abs)
   if (before === 'gone') return 'gone'
   if (!before?.isFile()) return false
