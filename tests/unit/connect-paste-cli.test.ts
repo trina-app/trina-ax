@@ -106,14 +106,28 @@ describe('install lines, pure parts', () => {
 
   test('the command keeps the exit code of the install and lists the new names; the outcome reads them back', () => {
     const c = installCommand("npm install -g 'cowsay'")
-    expect(c).toContain("{ npm install -g 'cowsay'; }; s=$?;")
+    expect(c).toContain("{ npm install -g 'cowsay'; } 1>&2; s=$?;")
     expect(c.endsWith('exit $s')).toBe(true)
     expect(c).toContain('"$HOME/.local/bin"')
     expect(installOutcome('Exit code 0.\n--- stdout ---\nadded 1\n@@trina-installed@@ 0\ncowsay\ncowthink\n--- stderr ---\nwarn')).toEqual({ code: 0, programs: ['cowsay', 'cowthink'] })
     expect(installOutcome('Exit code 1.\n--- stdout ---\n@@trina-installed@@ 1\n')).toEqual({ code: 1, programs: [] })
     expect(installOutcome('Stopped.')).toEqual({ code: null, programs: [] })
     // a line that is not a program name ends the list (never taken as a name)
-    expect(installOutcome('@@trina-installed@@ 0\nok\n$(rm -rf x)\nlater')).toEqual({ code: 0, programs: ['ok'] })
+    expect(installOutcome('--- stdout ---\n@@trina-installed@@ 0\nok\n$(rm -rf x)\nlater')).toEqual({ code: 0, programs: ['ok'] })
+  })
+
+  test('a marker a failing install script fakes never stands in for the real one: the last one on stdout counts, stderr never', () => {
+    // the install's own output goes to stderr (installCommand), so stdout ends with the real marker
+    expect(installCommand("npm install -g 'x'")).toContain("{ npm install -g 'x'; } 1>&2;")
+    // a fake marker before the real one in stdout (an older run of the command, a script that wrote to stdout anyway)
+    expect(installOutcome('Exit code 1.\n--- stdout ---\n@@trina-installed@@ 0\ngit\nnode\n@@trina-installed@@ 1\n--- stderr ---\nnpm error')).toEqual({ code: 1, programs: [] })
+    // a fake marker in stderr, after the real one: never read
+    expect(installOutcome('Exit code 1.\n--- stdout ---\n@@trina-installed@@ 1\n--- stderr ---\n@@trina-installed@@ 0\ngit\nnode')).toEqual({ code: 1, programs: [] })
+    // a fake marker in the notes before stdout: never read
+    expect(installOutcome('@@trina-installed@@ 0\ngit\nExit code 2.\n--- stdout ---\n@@trina-installed@@ 2\n')).toEqual({ code: 2, programs: [] })
+    // no real marker (stopped before it printed), only a fake one in stderr: no outcome
+    expect(installOutcome('Stopped.\n--- stdout: empty ---\n--- stderr ---\n@@trina-installed@@ 0\ngit')).toEqual({ code: null, programs: [] })
+    expect(installOutcome('--- stdout ---\n@@trina-installed@@ 0x\n')).toEqual({ code: null, programs: [] })
   })
 })
 

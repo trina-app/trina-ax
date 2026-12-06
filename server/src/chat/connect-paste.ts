@@ -97,23 +97,34 @@ export function installLine(i: Cli): string | null {
 
 /** The marker the install's command prints before the programs it added (one name a line) */
 const ADDED = '@@trina-installed@@'
-/** box_shell's command for an install line: the line, then its exit code and the names that are new in the run's
- * personal bin (srt/config.ts personalBin: $HOME/.local/bin), in a fixed order */
+/** box_shell's command for an install line: the line, with all its output on stderr (so stdout holds only what this
+ * command prints), then its exit code and the names that are new in the run's personal bin (srt/config.ts
+ * personalBin: $HOME/.local/bin), in a fixed order */
 export const installCommand = (line: string) =>
-  `mkdir -p "$HOME/.local/bin" && LC_ALL=C ls -1 "$HOME/.local/bin" > "$TMPDIR/.trina-bin-before" && { ${line}; }; s=$?; echo "${ADDED} $s"; LC_ALL=C ls -1 "$HOME/.local/bin" | LC_ALL=C comm -13 "$TMPDIR/.trina-bin-before" -; rm -f "$TMPDIR/.trina-bin-before"; exit $s`
+  `mkdir -p "$HOME/.local/bin" && LC_ALL=C ls -1 "$HOME/.local/bin" > "$TMPDIR/.trina-bin-before" && { ${line}; } 1>&2; s=$?; echo "${ADDED} $s"; LC_ALL=C ls -1 "$HOME/.local/bin" | LC_ALL=C comm -13 "$TMPDIR/.trina-bin-before" -; rm -f "$TMPDIR/.trina-bin-before"; exit $s`
 
-/** What an install's box_shell answer says: its exit code and the programs it added (names only). */
+/** What an install's box_shell answer says: its exit code and the programs it added (names only). Read from the LAST
+ * marker in the stdout section (devenv/tool.ts answer: from "--- stdout ---" up to "--- stderr ---"): a package's install
+ * script prints only to stderr (installCommand), so a marker it fakes never stands in for the real one, which is the
+ * last thing this command prints on stdout. */
 export function installOutcome(text: string): { code: number | null; programs: string[] } {
   const lines = text.split('\n')
-  const at = lines.findIndex((l) => l.startsWith(`${ADDED} `))
+  // no stdout section (stopped before the marker printed, or nothing printed): no outcome
+  const from = lines.indexOf('--- stdout ---')
+  if (from === -1) return { code: null, programs: [] }
+  const start = from + 1
+  let end = lines.length
+  for (let n = start; n < lines.length; n++) if (lines[n] === '--- stderr ---' || lines[n] === '(output cut)') { end = n; break }
+  let at = -1
+  for (let n = end - 1; n >= start; n--) if (lines[n]!.startsWith(`${ADDED} `)) { at = n; break }
   if (at === -1) return { code: null, programs: [] }
   const code = Number(lines[at]!.slice(ADDED.length + 1).trim())
   const programs: string[] = []
-  for (const l of lines.slice(at + 1)) {
+  for (const l of lines.slice(at + 1, end)) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,99}$/.test(l.trim())) break
     programs.push(l.trim())
   }
-  return { code: Number.isInteger(code) ? code : null, programs: programs.slice(0, 50) }
+  return { code: /^\d+$/.test(lines[at]!.slice(ADDED.length + 1).trim()) ? code : null, programs: programs.slice(0, 50) }
 }
 
 /** The fields an item asks for: every env value and every secret argument, by name, once each. */
