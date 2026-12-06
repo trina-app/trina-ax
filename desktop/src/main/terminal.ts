@@ -100,6 +100,10 @@ interface Ask {
   sync?: { count?: number; bytes?: number; folder: string; name?: string }
   /** received code since the person's last run (the line on every Run question while the flag is set) */
   pulled?: string[]
+  /** with `pulled`: what this run would have been without the received code. allow: it ran with no click (so it is
+   * asked once now); offer: it was asked with an Always allow (so the bar says Always can't be used this time); ask:
+   * it was asked with no Always anyway (the bar only says what came in) */
+  pulledWas?: 'allow' | 'offer' | 'ask'
   /** the call is for a shared chat: its name (the bar says so) */
   shared?: string
   /** when it became the question on the bar (a press before ASK_SETTLE_MS after it is not taken) */
@@ -725,7 +729,7 @@ export class TerminalHost {
       tabs,
       active: active && this.tabs.has(active) ? active : (tabs.at(-1)?.id ?? null),
       known: [...this.tabs.keys()],
-      ask: a ? { id: a.id, kind: a.kind, command: a.command, folder: a.folder, name: a.name, otherChat: a.key !== key, offer: a.offer, ...(a.why ? { why: a.why } : {}), ...(a.shared ? { shared: a.shared } : {}), ...(a.sync ? { sync: a.sync } : {}), ...(a.pulled ? { pulled: a.pulled } : {}), ...(a.github ? { github: a.github } : {}), ...(a.said ? { said: a.said } : {}), ...(a.repos ? { repos: a.repos } : {}), ...(a.replace ? { replace: true } : {}), ...(a.pulledGit ? { pulledGit: true } : {}) } : null,
+      ask: a ? { id: a.id, kind: a.kind, command: a.command, folder: a.folder, name: a.name, otherChat: a.key !== key, offer: a.offer, ...(a.why ? { why: a.why } : {}), ...(a.shared ? { shared: a.shared } : {}), ...(a.sync ? { sync: a.sync } : {}), ...(a.pulled ? { pulled: a.pulled, ...(a.pulledWas ? { pulledWas: a.pulledWas } : {}) } : {}), ...(a.github ? { github: a.github } : {}), ...(a.said ? { said: a.said } : {}), ...(a.repos ? { repos: a.repos } : {}), ...(a.replace ? { replace: true } : {}), ...(a.pulledGit ? { pulledGit: true } : {}) } : null,
       rules: person === NOBODY ? [] : this.rules(this.team, person).map((r) => ({ id: r.id, pattern: r.pattern, folder: shortFolder(r.folder, homedir()), name: folderName(r.folder, realFolder(homedir())) })),
       // a GitHub-mode folder has no Trina sync line (main/sync/github.ts)
       ...(() => { const g = this.githubView(); if (g) return { github: g }; const v = this.syncView(); return v ? { sync: v } : {} })(),
@@ -1217,7 +1221,9 @@ export class TerminalHost {
         // change run with no click)
         const offer = call.alwaysOff || pulled || gitLine || decision.kind === 'allow' ? [] : decision.offer.slice(0, OFFER_MAX)
         const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = pulled ? 'pulled' : gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
-        const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {} }
+        // the words under a received-code question: an Always allow is said to be missing only where one is offered
+        const pulledWas = !pulled ? undefined : gitLine ? 'ask' : decision.kind === 'allow' ? 'allow' : !call.alwaysOff && decision.offer.length ? 'offer' : 'ask'
+        const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled, pulledWas } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {} }
         const said = await this.ask(ask)
         if (said === 'timeout') return result('The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.', false, 'timeout', { sync: synced })
         if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled', { sync: synced })
