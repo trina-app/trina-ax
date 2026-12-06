@@ -116,7 +116,7 @@ export function foldClashPaths(groups: string[][], teamPaths: Iterable<string>, 
  * in one more try. None named (two team names clash): refused as a whole, as before. */
 const refuseFoldClash = (groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): never => {
   const named = foldClashPaths(groups, teamPaths, mine)
-  throw new HttpError('validation', 'two names that are one on a Mac or Windows', { params: { reason: 'bad_path', ...(named.length ? { clash: 'case', path: named[0]!, paths: JSON.stringify(named) } : {}) } })
+  throw new HttpError('validation', undefined, { params: { reason: 'bad_path', ...(named.length ? { clash: 'case', path: named[0]!, paths: JSON.stringify(named) } : {}) } })
 }
 
 /** Test seams: called between steps of a send (after the team-side commit; after the journal row, before the writes;
