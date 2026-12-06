@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 08:34
 - Branch: `fix/terminal-ps-url-path-bypass`
-- Status: in progress
+- Status: done
 - Where: desktop/src/common (terminal-rules-ps.ts, terminal-rules.ts). Why: the AI terminal's Always allow reader
   (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a security fix to an existing check with no new feature
@@ -56,4 +56,4 @@ Security. `Write-Output https://…` and other cmdlet words with an address now 
 
 ## Result
 
-(filled in at the end)
+Built as planned. Windows QA PC (5.1.26100): `Get-Content C://Windows/win.ini` printed the file, `Get-Item HKCU://Software` was HKEY_CURRENT_USER\Software, `Test-Path HKCU://Software` True; `Env://Path`, `Function://prompt` and `Variable://x` did not resolve (flat providers) but are closed anyway. Extra: the read-only cmdlets (`gc ?`, `gci ?`) also ask on a wildcard path, not only the offered ones.
