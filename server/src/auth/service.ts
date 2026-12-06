@@ -40,6 +40,10 @@ import { pluginsOf } from '../plugins/manager'
 import { cancelPushSession } from '../notifications/push-events'
 import { webAllowAll } from '../tools/web-allow-all'
 import { autoModeAvailable, autoModeOn, autoModeTeam } from '../chat/auto-mode'
+import { firstClaudeKind, terminalAutoConnectionOff } from '../chat/terminal-auto'
+import { getChatRuntime } from '../chat/runtime'
+import { resolveCredential } from '../credentials/resolve'
+import { credentialsOf } from '../credentials/store'
 import { mediaKeyOf } from './media-key'
 import { voidAppSignInCodes } from './app-signin'
 import { spendReauthFlow } from './reauth'
@@ -332,6 +336,20 @@ export class AuthService implements SessionService {
     try { return pluginsOf(this.ctx).hwpPreviewOn() } catch { return false }
   }
 
+  /** Me.user.terminalAutoOff (chat/terminal-auto.ts): only while auto mode is available to the person; fails quiet (a
+   * test without the chat runtime, a credential store that cannot be read: nothing said, the turn decides anyway) */
+  private terminalAutoOfMe(userId: string, engine: string | null | undefined): { terminalAutoOff?: 'engine' | 'gateway' | 'office-login' | 'connection' } {
+    try {
+      if (!autoModeAvailable(this.db, userId)) return {}
+      const claude = getChatRuntime(this.ctx).engines.get().claude ?? null
+      const kind = engine === 'claude-code' && claude?.authMode === 'managed'
+        ? firstClaudeKind(this.db, userId, (db, id) => resolveCredential(db, { userId: id, engine: 'claude-code', allowedKinds: credentialsOf(this.ctx).allowedKinds }))
+        : null
+      const off = terminalAutoConnectionOff({ engine: engine ?? null, claude, firstKind: kind })
+      return off ? { terminalAutoOff: off } : {}
+    } catch { return {} }
+  }
+
   /** `at`: where this request reached the server (reachedAt(c)), for the team address of a server without a relay */
   me(userId: string, sessionId: string, at?: ReachedAt | null): Me {
     const u = getUser(this.db, userId)
@@ -365,6 +383,7 @@ export class AuthService implements SessionService {
         ...(status ? { statusMessage: status } : {}),
         ...(webAllowAll(this.db, u.id) ? { webAllowAll: true as const } : {}),
         ...(autoModeOn(this.db, u.id) ? { autoMode: true as const } : {}),
+        ...this.terminalAutoOfMe(u.id, prefs.engine ?? settings.defaultEngine),
       },
       groups,
       team: { name: settings.teamName, defaultLocale: settings.defaultLocale, browserAllowAll: settings.browserAllowAll, ...(settings.browserAllowAll && settings.webAllowAll ? { webAllowAll: true as const } : {}), ...teamIconOfMe(this.ctx.config.dataDir), voiceInput: voiceInputOn(this.db, this.ctx.files.speech), ...(voiceInputOutside(this.db) ? { voiceInputOutside: true as const } : {}), ...(wantsWavRecordings(this.ctx.files.speech) ? { voiceInputWav: true as const } : {}), chatTrashRetentionDays: settings.chatTrashRetentionDays, trashRetentionDays: settings.trashRetentionDays, projectCreators: settings.projectCreators, ...(settings.roomAlwaysAllow === false ? { alwaysAllowOff: true as const } : {}), ...(autoModeAvailable(this.db, u.id) ? { autoMode: autoModeTeam(this.db) as 'allowed' | 'default' } : {}), ...(address ? { address } : {}) , ...(reportsWhere && settings.problemReports !== false && u.role !== 'guest' ? { problemReports: true as const } : {}), ...(u.role === 'guest' ? { uploadMaxBytes: roomFilesOf(this.ctx).maxFor(u.id) } : {}) },

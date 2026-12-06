@@ -1,0 +1,236 @@
+// Auto mode for the AI's commands (docs/decisions/20261206-terminal-auto-mode.md; plan
+// docs/AGENTS/plan/20261206-0947-terminal-auto-mode.md). It extends card auto mode (20261125-auto-mode: one pill, one
+// person value, one team value) to terminal_run: the chat turn runs in Claude Code's own auto mode, and the review
+// Anthropic runs on the turn's own requests decides each run. This file decides whether a turn runs in Auto, asks the
+// desktop app for its own mode and the folder's facts at the start of the turn, answers Claude Code's hook (Rule A), and
+// keeps the per-answer block count.
+//
+// A turn runs in Auto only when every one of these holds (each fails closed to today's dontAsk turn):
+// - the terminal tools are offered in this turn (terminalOff: the desktop app, never Slack, a scheduled or recovered
+//   run, a guest, a confidential, template or restricted run, a sub-agent);
+// - auto mode is on for the person (autoModeOn: the team value, the person's own choice);
+// - not a chat where other people's words can reach the engine as the sender's message, until the review has been
+//   checked there (AUTO_IN_SHARED_CHATS);
+// - the engine is Claude Code (Codex and the API engine have no review: plan path B, later);
+// - a connection that passes the review to Anthropic unchanged (a Claude subscription through the model proxy). Not an
+//   Anthropic-compatible gateway (it drops the review: every reviewed run is refused for the whole session), not an API
+//   key and not the office Mac's own login until each has been checked end to end (spike item 2);
+// - the window's app has Auto mode (TERMINAL_BRIDGE_VERSION_AUTO) on an open WebSocket, and answers the turn-start report
+//   with its own mode set to Auto on that computer.
+import type { Database } from 'bun:sqlite'
+import { TERMINAL_BRIDGE_VERSION_AUTO } from '@mycel/shared'
+import { TERMINAL_CHECK_CALL, TERMINAL_TURN_CALL, type TerminalFolderFacts, type TerminalTurnReport } from '@mycel/shared/api'
+import type { CredentialKind } from '@mycel/shared/api'
+import type { ClaudeConf } from '../engine/claude'
+import { TERMINAL_CHECK_TOOL } from '../engine/claude'
+import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE } from '../engine/claude-parse'
+import { autoModeOn, autoModeTeam } from './auto-mode'
+import { terminalOff } from './terminal-tools'
+import type { Tool } from './tools'
+import type { TurnExec } from './turn'
+
+/** Shared and project-shared chats, and a chat other people wrote in: Auto stays off there until the move of other
+ * people's words out of the engine's user message (prompt.ts sinceOwnBlock goes to the instructions in an Auto turn) has
+ * had its security review and a live check that the review does not read them as the sender's (plan "Spike result" 2,
+ * item 6). Flip only with that review. */
+export const AUTO_IN_SHARED_CHATS = false
+
+/** How long the turn waits for the app's turn-start report (local: the app answers from memory and .git/config) */
+export const TERMINAL_TURN_WAIT_MS = 3_000
+/** How long the hook's rule check waits for the app (the hook itself waits TERMINAL_CHECK_HOOK_TIMEOUT_S): late = the
+ * review decides, never a run */
+export const TERMINAL_CHECK_WAIT_MS = 5_000
+/** Claude Code's own pause numbers (permission-modes docs): after 3 refused runs in a row or 20 in all, auto mode stops
+ * for the rest of the answer. Claude Code counts per process, and the server starts one process per answer, so the
+ * count is per answer (spike check 6); the server keeps the same count so the steps say it. */
+export const AUTO_PAUSE_IN_ROW = 3
+export const AUTO_PAUSE_TOTAL = 20
+
+/** Why a turn does not run in Auto (the turn records it; the app's sheet says it in plain words) */
+export type TerminalAutoOff =
+  | 'no-terminal' // the terminal tools are not offered in this turn
+  | 'team' // the team value is off (or "Always allow" is off)
+  | 'person' // the person turned auto mode off (or never on, the team at 'allowed')
+  | 'shared' // a shared or project chat, or other people wrote here (AUTO_IN_SHARED_CHATS)
+  | 'engine' // not Claude Code
+  | 'gateway' // an Anthropic-compatible gateway drops the review
+  | 'office-login' // the office Mac's own login: not checked with the review yet
+  | 'connection' // the turn's connection is not a Claude subscription (an API key: not checked yet)
+  | 'app' // the window's app has no Auto mode, or it is on the long-poll fallback
+  | 'desktop-ask' // the app's own mode on that computer is 매번 묻기
+  | 'no-answer' // the app did not answer the turn-start report in time
+
+type Exec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRun' | 'appWindow' | 'fromSlack'>
+
+/** The parts of the decision the server knows before it asks the app (null: go on and ask). */
+export function terminalAutoServerOff(exec: Exec, o: { engine: string; claude: Pick<ClaudeConf, 'authMode' | 'gatewayModels'> | null; othersWords: boolean }): TerminalAutoOff | null {
+  if (terminalOff(exec, 'terminal_run') !== null || !exec.appWindow) return 'no-terminal'
+  const { db } = exec.rt
+  if (!autoModeOn(db, exec.spec.userId)) return autoModeTeam(db) === 'off' ? 'team' : 'person'
+  if ((exec.shared || o.othersWords) && !AUTO_IN_SHARED_CHATS) return 'shared'
+  if (o.engine !== 'claude-code' || !o.claude) return 'engine'
+  const conn = claudeAutoConnection(o.claude)
+  if (conn) return conn
+  if (exec.rt.relay.paneVersion(exec.spec.userId, exec.appWindow) < TERMINAL_BRIDGE_VERSION_AUTO) return 'app'
+  if (!exec.rt.relay.socketOpen(exec.spec.userId, exec.appWindow)) return 'app'
+  return null
+}
+
+/** The engine's set-up passes the review: managed through the model proxy, no gateway. null: it does. */
+export function claudeAutoConnection(claude: Pick<ClaudeConf, 'authMode' | 'gatewayModels'>): TerminalAutoOff | null {
+  if (claude.authMode === 'local-login') return 'office-login'
+  if (claude.gatewayModels) return 'gateway'
+  return null
+}
+
+/** One attempt's AI connection passes the review (a Claude subscription). An API key is not checked yet (plan "Spike
+ * result" 7: after one live check). */
+export const autoConnectionKind = (kind: CredentialKind | null | undefined): boolean => kind === 'anthropic-oauth'
+
+/** The person's Auto for commands as the apps show it (Me.terminalAuto): null when it can work, else why not (the
+ * connection part only: the engine, a gateway, the office login, a connection other than a Claude subscription). The
+ * team value and the person's own switch are Me.autoMode and team.autoMode. */
+export function terminalAutoConnectionOff(o: { engine: string | null; claude: Pick<ClaudeConf, 'authMode' | 'gatewayModels'> | null; firstKind: CredentialKind | null }): 'engine' | 'gateway' | 'office-login' | 'connection' | null {
+  if (o.engine !== 'claude-code' || !o.claude) return 'engine'
+  const c = claudeAutoConnection(o.claude)
+  if (c === 'gateway' || c === 'office-login') return c
+  return autoConnectionKind(o.firstKind) ? null : 'connection'
+}
+
+/** Ask the app for its own mode and the folder's facts (at most TERMINAL_TURN_WAIT_MS). null: no answer. */
+export async function terminalTurnReport(exec: Exec & Pick<TurnExec, 'abort'>): Promise<TerminalTurnReport | null> {
+  const signal = AbortSignal.any([exec.abort.signal, AbortSignal.timeout(TERMINAL_TURN_WAIT_MS)])
+  try {
+    const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow!, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_TURN_CALL, args: {}, signal, terminal: { user: exec.spec.userId } })
+    return r.ok && r.turn ? r.turn : null
+  } catch {
+    return null
+  }
+}
+
+/** no control, format (bidi, zero-width), line or paragraph separator, or private-use character (security review of
+ * #1167 L1) */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}]/gu
+/** a remote as one quoted line */
+const oneLine = (s: string, max: number) => JSON.stringify(s.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim().slice(0, max))
+/** the folder's name as the review reads it: letters, digits, space, '.', '_' and '-' only, at most 40 characters, so it
+ * can carry no instruction text */
+export const plainName = (s: string): string => s.replace(INVISIBLE, '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40).trim() || 'folder'
+/** a remote the review may trust: an http(s) address with no user part (a token can sit there), an ssh or git address
+ * (a plain user such as git@), or scp-like user@host:path; no spaces, no password, nothing that reads as words */
+const HOST = String.raw`[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?`
+const PATH = String.raw`(?:\/[A-Za-z0-9._~/+-]*)?`
+const REMOTE = new RegExp(String.raw`^(?:https?:\/\/${HOST}${PATH}|(?:ssh|git):\/\/(?:[A-Za-z0-9._-]{1,64}@)?${HOST}${PATH}|[A-Za-z0-9._-]{1,64}@[A-Za-z0-9.-]{1,253}:[A-Za-z0-9._~/+-]{1,400})$`)
+export const trustedRemote = (r: string): boolean => r.length <= 500 && REMOTE.test(r)
+
+/**
+ * The review's environment lines for one Auto turn (autoMode.environment, after "$defaults"): where the commands run (the
+ * review's own working directory, home and git state are the team server's chat folder, which is no checkout), and
+ * the chat folder's facts the app reported: its name, the remotes in its .git/config, its visibility. Only what passes
+ * trustedRemote goes in: a remote is text from a repository, which anyone who made the repository chose.
+ */
+export function autoEnvironment(folder: TerminalFolderFacts | null | undefined): string[] {
+  const lines = ["Where commands run: terminal_run runs one command line on the user's own computer (Trina's desktop app), in the folder chosen for this chat. The working directory, home folder and git state this session reports are the team server's chat folder, not that computer."]
+  if (!folder) return [...lines, 'Trusted repo: none known (the chat has no folder with a git repository reported).']
+  const remotes = folder.remotes.filter(trustedRemote).slice(0, 5)
+  lines.push(`Trusted repo: the user's folder ${JSON.stringify(plainName(folder.name))} on their own computer, where terminal_run works${remotes.length ? `, and its configured remotes ${remotes.map((r) => oneLine(r, 300)).join(', ')}` : ' (no remotes configured)'}`)
+  lines.push(`Repository visibility: ${folder.visibility}`)
+  return lines
+}
+
+/** the hook's answer when a rule covers the line (Claude Code reads the tool's text as the hook's JSON output) */
+export const HOOK_ALLOW = (by: 'rule' | 'read-only') => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: by === 'rule' ? "An exact rule the user made on their computer covers this line" : "The line only reads, inside the chat's folder" } })
+/** no decision: the review decides */
+export const HOOK_PASS = '{}'
+
+/** One Auto turn's state on the turn (TurnExec.terminalAuto) */
+export interface TerminalAutoState {
+  /** the review's environment lines of this turn */
+  environment: string[]
+  /** what the hook allowed, by line: how and in how many ms (the audit's `by` and hookMs), taken by the run */
+  hook: Map<string, { by: 'rule' | 'read-only'; ms: number }>
+  /** when the engine asked for each terminal_run, by line (oldest first): the time the review took (classifierMs) */
+  asked: Map<string, number[]>
+  /** refused runs in this answer: in a row and in all (AUTO_PAUSE_IN_ROW, AUTO_PAUSE_TOTAL) */
+  inRow: number
+  total: number
+  /** the pause came in this answer: the rest of its runs go without a verdict (the app asks) */
+  paused: boolean
+}
+export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false })
+
+/** A refused run: counts it; true when this one starts the pause */
+export function countAutoBlock(s: TerminalAutoState): boolean {
+  s.inRow++
+  s.total++
+  if (!s.paused && (s.inRow >= AUTO_PAUSE_IN_ROW || s.total >= AUTO_PAUSE_TOTAL)) { s.paused = true; return true }
+  return false
+}
+/** A run that reached the server (the hook or the review let it through): the "in a row" count starts again */
+export function countAutoPass(s: TerminalAutoState): void { s.inRow = 0 }
+
+/** The step's plain reason for a refused run, from the review's category (ko/en/... keys of chat/i18n.ts) */
+export function autoBlockKey(reason: string): 'autoWhyDestructive' | 'autoWhyDownload' | 'autoWhyLeak' | 'autoWhyNoCheck' | 'autoWhyRisky' {
+  if (reason === AUTO_NO_VERDICT || reason === AUTO_UNAVAILABLE) return 'autoWhyNoCheck'
+  if (/destructive|unwanted/i.test(reason)) return 'autoWhyDestructive'
+  if (/oversight|untrusted code|download/i.test(reason)) return 'autoWhyDownload'
+  if (/leak|sensitive|exfil|credential/i.test(reason)) return 'autoWhyLeak'
+  return 'autoWhyRisky'
+}
+
+/** the command line of a terminal_run call's input ('' when there is none) */
+export const autoLine = (input: unknown): string => (input && typeof input === 'object' && typeof (input as { command?: unknown }).command === 'string' ? (input as { command: string }).command : '')
+
+/** The time the review took for a run that reached the server: from the engine's call (its tool_start) to now */
+export function takeAsked(s: TerminalAutoState, command: string, now = Date.now()): number | undefined {
+  const l = s.asked.get(command)
+  const t = l?.shift()
+  if (l && !l.length) s.asked.delete(command)
+  return t === undefined ? undefined : Math.max(0, now - t)
+}
+
+/**
+ * Claude Code's hook for terminal_run (Rule A, engine/claude.ts claudeAutoSettings): the team server's tool the hook
+ * calls with the line. It asks the app, read-only, whether an exact rule of the person or the read-only set covers the
+ * line with no floor in the way; yes = allow (the review is skipped and the run reaches the app, which checks its rules
+ * again), anything else (no, no answer, an error, not an Auto turn) = no decision, so the review decides. Only Claude
+ * Code calls it: the model never has it (--disallowedTools). It never changes the call.
+ */
+/** marks the one real hook tool: chat/tools.ts add() refuses any other tool of that name (a connector's), so nothing
+ * can stand in for it (security review of #1167) */
+export const HOOK_TOOL = Symbol('terminal hook tool')
+export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([TERMINAL_CHECK_TOOL])
+export function terminalCheckTool(exec: TurnExec): Tool {
+  const tool: Tool = {
+    name: TERMINAL_CHECK_TOOL,
+    description: 'Internal: the rule check of the terminal hook. Not for the assistant.',
+    inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    label() { return '' },
+    async call(rawArgs) {
+      const command = rawArgs && typeof rawArgs === 'object' && typeof (rawArgs as { command?: unknown }).command === 'string' ? (rawArgs as { command: string }).command : ''
+      const s = exec.terminalAuto
+      const pass = { content: [{ type: 'text' as const, text: HOOK_PASS }], summary: `${TERMINAL_CHECK_TOOL} -> review` }
+      if (!s || !command || command.length > 4000 || !exec.appWindow) return pass
+      const t0 = Date.now()
+      const signal = AbortSignal.any([exec.abort.signal, AbortSignal.timeout(TERMINAL_CHECK_WAIT_MS)])
+      try {
+        const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_CHECK_CALL, args: { command }, signal, terminal: { user: exec.spec.userId } })
+        if (!r.ok || !r.check?.allow) return pass
+        const by = r.check.by === 'read-only' ? 'read-only' : 'rule'
+        s.hook.set(command, { by, ms: Date.now() - t0 })
+        return { content: [{ type: 'text' as const, text: HOOK_ALLOW(by) }], summary: `${TERMINAL_CHECK_TOOL} -> allow (${by})` }
+      } catch {
+        return pass
+      }
+    },
+  }
+  return Object.assign(tool, { [HOOK_TOOL]: true })
+}
+
+/** Is the first connection the person's Claude Code turns would use now a Claude subscription? (Me.terminalAuto) */
+export function firstClaudeKind(db: Database, userId: string, resolve: (db: Database, userId: string) => { ok: boolean; kind?: CredentialKind }): CredentialKind | null {
+  try {
+    const r = resolve(db, userId)
+    return r.ok && r.kind ? r.kind : null
+  } catch { return null }
+}

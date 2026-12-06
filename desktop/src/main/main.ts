@@ -34,7 +34,7 @@ import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, 
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/desktop-bridge'
 import { PRODUCT } from '@mycel/shared/product'
-import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL } from '@mycel/shared/api/browser-app'
+import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL, TERMINAL_CHECK_CALL, TERMINAL_TURN_CALL } from '@mycel/shared/api/browser-app'
 import { LocalCall, LOCAL_APPS_BRIDGE_VERSION, type LocalResult } from '@mycel/shared/api/local-apps'
 import { errorResult } from '../common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, type UiKey, type UiLocale } from '../common/i18n'
@@ -763,6 +763,10 @@ function registerIpc() {
     const callId = typeof (raw as { callId?: unknown })?.callId === 'string' ? (raw as { callId: string }).callId.slice(0, 100) : 'invalid'
     if (!fromApp(e)) return errorResult(callId, 'The browser pane is not available to this page.')
     if (!call.success) return errorResult(callId, 'Malformed browser call.')
+    // Auto mode's turn-start report and rule check (docs/decisions/20261206-terminal-auto-mode.md): not in this app yet.
+    // Its pane version is below TERMINAL_BRIDGE_VERSION_AUTO, so the server does not send them; an answer like this one
+    // means a normal turn and the review decides
+    if (call.data.tool === TERMINAL_TURN_CALL || call.data.tool === TERMINAL_CHECK_CALL) return errorResult(call.data.callId, 'Auto mode is not in this version of the app.')
     // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
     // on the terminal pane's own bar, never the page's
     if (isTerminalTool(call.data.tool) || call.data.tool === FOLDER_SYNC_CALL) {

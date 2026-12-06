@@ -96,7 +96,7 @@ describe('where the server offers the tools', () => {
   test('the relay never sends them to a linked Chrome', () => {
     const relay = readFileSync(join(root, 'server/src/realtime/browser-relay.ts'), 'utf8')
     expect(relay).toContain("if (isChromeWindow(o.windowId) && TerminalToolName.safeParse(o.tool).success) return")
-    expect(relay).toContain("if (isChromeWindow(o.windowId) && o.tool === FOLDER_SYNC_CALL) return")
+    expect(relay).toContain("if (isChromeWindow(o.windowId) && APP_ONLY_CALLS.includes(o.tool)) return")
   })
   test('the MCP browser tools never include them', () => {
     const mcp = readFileSync(join(root, 'server/src/connectors/remote-mcp/browser.ts'), 'utf8')

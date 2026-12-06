@@ -107,6 +107,7 @@ import { lookingAtOff, lookingAtTool } from './looking-at'
 import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
 import { historyOff, historyTool } from './browser-history'
 import { TERMINAL_TOOL_NAMES, terminalOff, terminalTool } from './terminal-tools'
+import { HOOK_TOOL, RESERVED_TOOL_NAMES, terminalCheckTool } from './terminal-auto'
 import { pastChatsOff, pastChatsTool } from './past-chats'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
@@ -311,6 +312,8 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     // (the asker's own in-app browser too, each call behind their one notice: docs/decisions/20261126-shared-chat-own-tools.md)
     if (exec.shared && !SHARED_TOOLS.has(t.name) && !o.connection && !o.browser) return false
     if (t.name in FILE_TOOLS || tools.has(t.name)) { exec.rt.log.warn('turn tool name taken, skipped', { tool: t.name }); return false }
+    // the hook's tool name is reserved: only Trina's own (chat/terminal-auto.ts), never a connector's tool of that name
+    if (RESERVED_TOOL_NAMES.has(t.name) && !(t as unknown as Record<symbol, unknown>)[HOOK_TOOL]) { exec.rt.log.warn('reserved tool name, skipped', { tool: t.name }); return false }
     tools.set(t.name, t)
     if (t.label) labels.set(t.name, t.label.bind(t))
     return true
@@ -386,6 +389,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the desktop terminal (chat/terminal-tools.ts): a chat the person sends from their desktop app (shared chats from an
   // app of TERMINAL_BRIDGE_VERSION_SHARED, behind their one notice; terminal_files only from such an app)
   for (const n of TERMINAL_TOOL_NAMES) if (!terminalOff(exec, n)) add(terminalTool(exec, n))
+  // Auto mode's rule check (chat/terminal-auto.ts): only in a turn that runs in Auto, for Claude Code's hook alone (the
+  // model never has it: engine/claude.ts denies it)
+  if (exec.terminalAuto && !terminalOff(exec, 'terminal_run')) add(terminalCheckTool(exec))
   // the person's past chats and the shared ones they can open (chat/past-chats.ts): their own chat and a shared one (hits
   // some people there cannot open behind the read card); never a scheduled run, Slack, a template or restricted run, a
   // confidential chat (add())
