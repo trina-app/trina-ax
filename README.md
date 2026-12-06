@@ -33,9 +33,9 @@ cp env.example .env && docker compose up -d --build
 docker compose exec trina-ax trina-ax-setup-link   # open the link and create the owner
 ```
 
-Docker is newer and less tested than the Linux install. An Ubuntu 24.04 server needs one host setting first.
+Docker is newer and less tested than the Linux install. On an Ubuntu 24.04 host, Docker needs one host setting first (the native Linux install does not).
 
-**Linux server** (the main install, and Docker and a Windows PC run the same sandbox): Debian 12/13 or Ubuntu 24.04, systemd with cgroup v2, amd64 or arm64, 4 GB RAM, 20 GB disk. [Linux guide](docs/INSTALL-LINUX.en.md) · [Docker guide](docs/INSTALL-DOCKER.md) · [Windows PC](docs/INSTALL-WINDOWS.md) · [Office Mac](docs/OFFICE.en.md)
+**Linux server** (the main install; Docker and a Windows PC's WSL2 run the same sandbox): Debian 12/13 or Ubuntu 24.04, systemd with cgroup v2, amd64 or arm64, 4 GB RAM, 20 GB disk. [Linux guide](docs/INSTALL-LINUX.en.md) · [Docker guide](docs/INSTALL-DOCKER.md) · [Windows PC](docs/INSTALL-WINDOWS.md) · [Office Mac](docs/OFFICE.en.md)
 
 The team connects one API key (Anthropic or OpenAI), and everyone asks with it, with token limits per person, group or team. Use a Claude or ChatGPT plan only where its terms allow team use.
 
