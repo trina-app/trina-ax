@@ -7,13 +7,17 @@
 // starting), else waits up to RUN_SLOT.waitMs (the 2026-11-29 benchmarks: finished sessions held the windows for a
 // minute and new ones waited). A run whose window went that way is told so, and opens a new one on its next navigate.
 // A run's window closes after RUN_IDLE_MS without a call, and at once when its MCP session ended; when the person
-// closes it themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a call acts on when it
-// names none is kept per turn.
+// closes it themselves, the run stops (calls.ts). A tab that holds input nobody sent (a form the AI filled for the person
+// to finish, text the person typed there) is never closed that way: its window stays with that tab in a group "Left for
+// you", the run lets go of it, and the popup lists it (keep-work.ts). Sub-agents share their chat's run, so the tab a
+// call acts on when it names none is kept per turn.
 import { PRODUCT } from '../../shared/src/product'
 import { LOCAL_RUN_PREFIX, LOCAL_RUNS_MAX } from '../../shared/src/chrome-local'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
-import { detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
+import { detach, LET_GO_MS, sweepDebugger, tabState, unsentInput } from './tabs'
+import { t } from './i18n'
+import { forgetAccounts } from './keep-work'
 
 export interface Run {
   id: string
@@ -60,7 +64,8 @@ let loaded: Promise<void> | null = null
 const closingByUs = new Set<number>()
 let onUserClosed: ((runId: string) => void) | null = null
 
-export const runTitle = (title: string) => `${PRODUCT.displayName} · ${Array.from(title.replace(/\s+/g, ' ').trim()).slice(0, 30).join('') || '…'}`
+const shortTitle = (title: string) => Array.from(title.replace(/\s+/g, ' ').trim()).slice(0, 30).join('') || '…'
+export const runTitle = (title: string) => `${PRODUCT.displayName} · ${shortTitle(title)}`
 
 async function load() {
   loaded ??= chrome.storage.session.get('runs').then((v) => {
@@ -270,7 +275,8 @@ export async function hereRun(r: Run, target: { windowId: number; tabId: number 
   if (r.windowId !== null && (!r.personal || r.windowId !== target.windowId)) {
     // its tabs elsewhere (a background window, or the panel's other window) are let go
     const old = { ...r }
-    if (!r.personal) { closingByUs.add(r.windowId); await chrome.windows.remove(r.windowId).catch(() => closingByUs.delete(old.windowId!)) }
+    // its background window closes, a tab with unsent input left for the person as at a run's end
+    if (!r.personal) await closeWindow(old, r.windowId, false)
     else await ungroupRun(old)
     r.groupId = null
     r.adopted = []
@@ -326,32 +332,79 @@ export async function runOfTab(tabId: number): Promise<Run | null> {
 
 export const describeTab = (tabId: number) => aiTabId(tabId)
 
-/** Close a run's window (idle, or the run ended): the extension's own close, not the person's. */
-export async function closeRun(r: Run): Promise<void> {
-  const w = r.windowId
-  runs.delete(r.id)
-  await save()
-  // a panel run is in the person's own window: only its group goes, never the window
-  if (r.personal) { await ungroupRun(r); return }
-  if (w !== null) {
-    closingByUs.add(w)
-    await chrome.windows.remove(w).catch(() => closingByUs.delete(w))
-  }
+/** Tabs left for the person (a task ended with unsent input in them): the popup lists the ones still open. */
+export interface LeftTab { tabId: number; title: string; at: number }
+const LEFT_KEY = 'leftTabs'
+
+export async function leftTabs(): Promise<LeftTab[]> {
+  const v = ((await chrome.storage.session.get(LEFT_KEY).catch(() => ({}))) as Record<string, unknown>)[LEFT_KEY]
+  const all = Array.isArray(v) ? (v as LeftTab[]) : []
+  const open: LeftTab[] = []
+  for (const x of all) if (x && typeof x.tabId === 'number' && (await chrome.tabs.get(x.tabId).catch(() => null))) open.push(x)
+  if (open.length !== all.length) await chrome.storage.session.set({ [LEFT_KEY]: open }).catch(() => {})
+  return open
 }
 
-/** A run the person stopped (or a link that ended): its tabs let go first (a scripted page goes to about:blank, the
- * debugger detaches, so Chrome's "debugging" bar goes once no other task holds a tab), then its window closes, and any
- * debugger no run holds is let go. Letting go waits a moment at most: the window closes even when Chrome hangs (a
- * system prompt), and closing it ends its pages and their debugger with them. */
+async function addLeft(tabIds: number[], title: string) {
+  const now = Date.now()
+  const list = [...(await leftTabs()).filter((x) => !tabIds.includes(x.tabId)), ...tabIds.map((tabId) => ({ tabId, title, at: now }))].slice(-10)
+  await chrome.storage.session.set({ [LEFT_KEY]: list }).catch(() => {})
+}
+
+/** The tabs of a run's window that hold unsent input (asked at once, each within a moment). */
+async function unsentTabs(windowId: number): Promise<number[]> {
+  const ids = (await chrome.tabs.query({ windowId }).catch(() => [] as chrome.tabs.Tab[])).flatMap((x) => (x.id !== undefined ? [x.id] : []))
+  const held = await Promise.all(ids.map((id) => unsentInput(id).catch(() => false)))
+  return ids.filter((_, i) => held[i])
+}
+
+/** Close a run's window (idle, given to another run, or the run ended): the extension's own close, not the person's.
+ * Tabs that hold unsent input stay: the other tabs close, the window stays with those tabs in a group "Left for you",
+ * and no run holds them any more. `letGo`: every tab is let go first (a scripted page goes to about:blank, the debugger
+ * detaches, so Chrome's "debugging" bar goes); waits a moment at most, as closing the window ends the rest. */
+export async function closeRun(r: Run, letGo = false): Promise<void> {
+  const w = r.windowId
+  forgetAccounts(r.id)
+  // a panel run is in the person's own window: only its group goes, never the window
+  if (r.personal || w === null) {
+    runs.delete(r.id)
+    await save()
+    if (r.personal) await ungroupRun(r)
+    return
+  }
+  // asked while the run still holds its tabs (no sweep lets go of them meanwhile), then the run goes
+  const keep = await unsentTabs(w)
+  runs.delete(r.id)
+  await save()
+  await closeWindow(r, w, letGo, keep)
+}
+
+/** A run's own background window goes (closeRun), except tabs with unsent input (`keep`, asked here when not given). */
+async function closeWindow(r: Run, w: number, letGo: boolean, keep?: number[]): Promise<void> {
+  keep ??= await unsentTabs(w)
+  const tabs = (await chrome.tabs.query({ windowId: w }).catch(() => [] as chrome.tabs.Tab[])).flatMap((x) => (x.id !== undefined ? [x.id] : []))
+  // a kept tab's debugger goes too (it is nobody's task now); its page stays as it is
+  const release = letGo ? tabs : keep
+  if (release.length) await Promise.race([Promise.all(release.map((id) => detach(id))), new Promise((res) => setTimeout(res, LET_GO_MS + 500))])
+  if (!keep.length) {
+    closingByUs.add(w)
+    await chrome.windows.remove(w).catch(() => closingByUs.delete(w))
+    return
+  }
+  const rest = tabs.filter((id) => !keep.includes(id))
+  if (rest.length) await chrome.tabs.remove(rest).catch(() => {})
+  const group = await chrome.tabs.group({ tabIds: keep, ...(r.groupId !== null ? { groupId: r.groupId } : { createProperties: { windowId: w } }) }).catch(() => null)
+  if (group !== null) await chrome.tabGroups.update(group, { title: `${t('leftGroup')} · ${shortTitle(r.title)}`, color: 'grey' }).catch(() => {})
+  await addLeft(keep, r.title)
+}
+
+/** A run the person stopped (or a link that ended): its tabs let go, then its window closes (closeRun: a tab with unsent
+ * input stays, left for the person), and any debugger no run holds is let go. */
 export async function endRun(runId: string): Promise<void> {
   await load()
   yielded.delete(runId)
   const r = runs.get(runId)
-  if (r) {
-    const tabs = (await runTabs(r)).flatMap((t) => (t.id !== undefined ? [t.id] : []))
-    await Promise.race([Promise.all(tabs.map((id) => detach(id))), new Promise((res) => setTimeout(res, LET_GO_MS + 500))])
-    await closeRun(r)
-  }
+  if (r) await closeRun(r, true)
   await sweepStray()
 }
 

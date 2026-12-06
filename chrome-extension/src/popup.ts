@@ -153,7 +153,7 @@ function render(s: PopupStatus) {
     }
     app.append(el('p', { cls: 'note', textContent: t('stopHint') }))
   } else if (s.stopped) app.append(el('p', { textContent: t('stopped') }))
-  app.append(...secretRows(s))
+  app.append(...leftRows(s), ...secretRows(s))
   app.append(
     el('p', { cls: 'note', textContent: t('groupHint') }),
     // the real key, or where to pick one (QA TC-9634: Chrome had dropped the suggested key on Windows and Linux)
@@ -276,7 +276,7 @@ function localBlock(s: PopupStatus): Node[] {
     else if (l.readyAt && Date.now() - l.readyAt > JOIN_MS) out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
     else out.push(el('p', { cls: 'note', textContent: t('localJoining') }))
   }
-  if (!s.linked) out.push(...runRows(s), ...secretRows(s))
+  if (!s.linked) out.push(...runRows(s), ...leftRows(s), ...secretRows(s))
   // Connect all only while a profile of this computer is not connected (it adds the extension there; the others turn
   // themselves on): never a page with nothing to do
   if (l.profiles && l.profiles.total > l.profiles.live) {
@@ -359,6 +359,15 @@ function secretRows(s: PopupStatus): Node[] {
     el('p', { textContent: n.allowed ? t('secretAllowed', [n.from, n.to]) : t('secretBlocked', [n.masked, n.from, n.to]) }),
     ...(n.allowed ? [] : [el('button', { textContent: t('secretAllow'), onclick: async () => render(await ask({ type: 'secretAllow', id: n.id })) })]),
   ))
+}
+
+/** Tabs a task ended with and left open, unsent input in them (a form the AI filled for the person to finish): Show. */
+function leftRows(s: PopupStatus): Node[] {
+  if (!s.left?.length) return []
+  return [el('p', { textContent: t('leftTitle') }), ...s.left.map((x) => el('div', { cls: 'run' },
+    el('div', { cls: 'run-text' }, el('div', { cls: 'run-title', textContent: x.title || '…' })),
+    el('button', { textContent: t('leftShow'), onclick: async () => render(await ask({ type: 'showLeft', tabId: x.tabId })) }),
+  ))]
 }
 
 function runRows(s: PopupStatus): Node[] {

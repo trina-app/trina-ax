@@ -18,6 +18,7 @@ import { maskTokens, SCRIPT_REFUSED, scriptRefused } from './local-rules'
 import { live } from './state'
 import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
 import { forgetTab, pageOutline, rememberRead } from './outline'
+import { ACCOUNT_EXPR, accountHold, accountLine, ACTION_AT_EXPR, ENTER_SENDS_EXPR, FIELD_EXPR, isEnterKey, noteWritten, overwriteHold, sawAccount, type FieldNow } from './keep-work'
 import { attach, hold, intercept, netBusy, release, replayConsole, tabInfo, tabState, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
 
 declare const __PAGE_SCRIPT__: string
@@ -299,7 +300,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
         st = await use(ctx, id)
         await load(ctx, st, url)
         const info = await tabInfo(id)
-        const out = ok(`Opened ${info.url} in the user's Chrome — tabId ${aiTabId(id)}. Title: ${info.title}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
+        const out = ok(`Opened ${info.url} in the user's Chrome — tabId ${aiTabId(id)}. Title: ${info.title}${await accountNote(ctx, st, info.url)}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
         await remember(ctx, [info.url], out)
         return out
       }
@@ -326,7 +327,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
         }
         const check = await passCheck(st, ctx.abort.signal)
         const info = await tabInfo(id)
-        const out = ok(`Navigated tab ${aiTabId(id)} to ${info.url} — ${info.title}${check}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
+        const out = ok(`Navigated tab ${aiTabId(id)} to ${info.url} — ${info.title}${check}${await accountNote(ctx, st, info.url)}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
         await remember(ctx, [info.url], out)
         return out
       }
@@ -370,7 +371,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
       const check = isCheckTitle(beforeInfo.title) ? '' : await passCheck(st, ctx.abort.signal)
       // where the action took the page, so no screenshot is needed to find out (only a page the person allowed)
       const now = await tabInfo(id).catch(() => null)
-      if (now && now.url !== before && allowed(now.url, ctx.rules)) result.content.push({ type: 'text', text: `The page is now ${redactUrl(now.url)} — ${now.title}${check}` })
+      if (now && now.url !== before && allowed(now.url, ctx.rules)) result.content.push({ type: 'text', text: `The page is now ${redactUrl(now.url)} — ${now.title}${check}${await accountNote(ctx, st, now.url)}` })
       else if (check) result.content.push({ type: 'text', text: check.trim() })
       if (withPage && !result.isError && now && allowed(now.url, ctx.rules)) {
         const outline = await pageAfter(ctx, st, now.url)
@@ -468,6 +469,52 @@ async function pageAfter(ctx: CallCtx, st: TabState, url: string): Promise<strin
   } catch {
     return ''
   }
+}
+
+// ------------------------------------------------------------------ the person's work and account (keep-work.ts)
+
+/** The first write into a field that holds text this task did not write (a draft the site restored): not done, the AI
+ * is told once (a tool error, no question for the person); the same call again goes on. A field the write goes on to
+ * counts as this task's from then on. */
+async function heldOverwrite(ctx: CallCtx, st: TabState, ref: string | null, how: 'set' | 'type', pageUrl: string): Promise<ToolOut | null> {
+  const f = (await inWorld(st, `${FIELD_EXPR}(${JSON.stringify(ref)})`).catch(() => null))?.value as FieldNow | null | undefined
+  if (!f?.ref) return null
+  const key = `${ctx.run.id}|${f.ref}`
+  const text = st.wrote.has(f.ref) || st.held.has(key) ? null : overwriteHold(f, how)
+  if (!text) {
+    st.wrote.add(f.ref)
+    return null
+  }
+  st.held.add(key)
+  // the start of the page's text is what the AI is shown here: its secrets are recorded as the page's (taint.ts)
+  await remember(ctx, [pageUrl], text)
+  return err(text)
+}
+
+/** The account the page is signed in as ('' when its top bar shows none). */
+async function signedInAs(st: TabState): Promise<string> {
+  const v = (await inWorld(st, ACCOUNT_EXPR).catch(() => null))?.value
+  return typeof v === 'string' ? v : ''
+}
+
+/** A result's line naming the page's signed-in account (and the run notes it), '' when none shows or the page is not
+ * allowed. */
+async function accountNote(ctx: CallCtx, st: TabState, url: string): Promise<string> {
+  if (ctx.cancelled || !st.attached || !allowed(url, ctx.rules)) return ''
+  const email = await signedInAs(st)
+  sawAccount(ctx.run.id, email)
+  return email ? `\n${accountLine(email)}` : ''
+}
+
+/** The first click on a button (or Enter in a form field) on a page signed in as another account than one this task
+ * saw on its earlier pages: not done, the AI is told both accounts once (a personal account is often right). */
+async function heldAccount(ctx: CallCtx, st: TabState, at: { x: number; y: number } | 'enter'): Promise<ToolOut | null> {
+  const acts = at === 'enter'
+    ? (await inWorld(st, ENTER_SENDS_EXPR).catch(() => null))?.value === true
+    : (await inWorld(st, `${ACTION_AT_EXPR}(${Number(at.x)}, ${Number(at.y)})`).catch(() => null))?.value === true
+  if (!acts) return null
+  const text = accountHold(ctx.run.id, await signedInAs(st))
+  return text ? err(text) : null
 }
 
 /** whose outlines outline.ts compares: one chat turn or MCP session (its turn) of one run */
@@ -673,8 +720,11 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
     }
     case 'form_input': {
       const { ref, value } = call.input
+      const held = await heldOverwrite(ctx, st, ref, 'set', pageUrl)
+      if (held) return held
       const r = await page(st, `setValue(${JSON.stringify(ref)}, ${JSON.stringify(value)})`)
       if (!r?.ok) throw new ToolError(String(r?.error ?? `Could not set ${ref}.`).replace('in the browser pane', 'in their browser'))
+      if (typeof value === 'string' && !asSecret(r.secret)) noteWritten(st.tabId, pageUrl, value)
       const secret = asSecret(r.secret)
       return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} ${secret ? `: ${secretTyped(secret, String(value).length)}` : `to ${JSON.stringify(value)}`}`)
     }
@@ -824,6 +874,10 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
     case 'double_click':
     case 'triple_click': {
       const p = await point(st, input)
+      if (action !== 'right_click') {
+        const held = await heldAccount(ctx, st, p)
+        if (held) return held
+      }
       const count = action === 'double_click' ? 2 : action === 'triple_click' ? 3 : 1
       await click(st, p, action === 'right_click' ? 'right' : 'left', count, modifiers)
       return ok(`${action.replace('_', ' ')} at (${Math.round(p.x)}, ${Math.round(p.y)})${p.name ? ` on "${p.name}"` : ''}`)
@@ -835,8 +889,17 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
     }
     case 'type': {
       if (typeof input.text !== 'string') throw new ToolError('type needs text.')
+      const url = (await tabInfo(st.tabId)).url
+      const held = await heldOverwrite(ctx, st, null, 'type', url)
+      if (held) return held
+      // a new line in the text presses Enter (a chat box sends on it)
+      if (/[\r\n]/.test(input.text)) {
+        const sends = await heldAccount(ctx, st, 'enter')
+        if (sends) return sends
+      }
       const secret = await passwordFocused(st)
       await typeText(wire(st), (ms) => sleep(ms, ctx.abort.signal), Math.random, input.text)
+      if (!secret) for (const line of input.text.split(/[\r\n]+/)) noteWritten(st.tabId, url, line)
       return ok(secret ? `Typed ${secretTyped(secret, input.text.length)}` : `Typed ${JSON.stringify(input.text)}`)
     }
     case 'key': {
@@ -846,6 +909,10 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
       if (keys.some((k) => /^(cmd|ctrl|meta|control)\+(=|-|0|\+)$/i.test(k))) throw new ToolError('Page zoom shortcuts are not supported; use the zoom action instead.')
       if (keys.length * (input.repeat ?? 1) > MAX_KEY_PRESSES) throw new ToolError(`At most ${MAX_KEY_PRESSES} key presses per call (keys × repeat); use type for text.`)
       for (const k of keys) parseKeyCombo(k) // throws on unknown keys before anything is pressed
+      if (keys.some(isEnterKey)) {
+        const held = await heldAccount(ctx, st, 'enter')
+        if (held) return held
+      }
       const repeat = input.repeat ?? 1
       for (let i = 0; i < repeat; i++) {
         for (const k of keys) {

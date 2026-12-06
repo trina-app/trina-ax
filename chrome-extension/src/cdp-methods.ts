@@ -25,6 +25,8 @@ export const CDP_METHODS: ReadonlySet<string> = new Set([
   'Runtime.runIfWaitingForDebugger',
   // the element behind a file picker (file_upload)
   'DOM.resolveNode',
+  // a task window that holds unsent input is kept (keep-work.ts): does the page listen for beforeunload (read only)
+  'DOMDebugger.getEventListeners',
   // what the page requested (read_network_requests: method, address, status, type; one body on request)
   'Network.enable',
   'Network.getResponseBody',

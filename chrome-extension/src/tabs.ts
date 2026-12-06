@@ -9,6 +9,7 @@ import { aiTabId } from './ids'
 import { runOfTab } from './runs'
 import { applyFetch, checkDocumentSource, onRequestPaused } from './guard'
 import type { SiteRules } from './sites'
+import { forgetWritten, holdsUnsent, UNSENT_EXPR, wroteInTab, writtenOn } from './keep-work'
 
 export interface ConsoleEntry { level: string; text: string; host: string }
 export interface NetworkEntry { id: string; method: string; url: string; type: string; status?: number | string }
@@ -32,6 +33,10 @@ export interface TabState {
   secretBlock?: string
   /** what the AI typed or set in this document lately (tools.ts): a secret typed in small pieces still adds up */
   typed: string
+  /** fields (refs) of this document a call of the AI wrote into: never held as someone else's text (keep-work.ts) */
+  wrote: Set<string>
+  /** fields (run|ref) whose first overwrite was held once: the same call again goes on */
+  held: Set<string>
   loading: boolean
   /** navigate with force: a "Leave site?" question is answered Leave */
   forceLeave: boolean
@@ -138,7 +143,7 @@ export async function attach(tabId: number, rules: SiteRules): Promise<TabState>
   }
   st = {
     tabId, target: { tabId }, attached: false, mainFrameId: '', host: '', scripted: false, rules, loading: false, forceLeave: false,
-    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), domReady: true, navs: 0, notices: [], typed: '',
+    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), domReady: true, navs: 0, notices: [], typed: '', wrote: new Set(), held: new Set(),
   }
   states.set(tabId, st)
   try {
@@ -255,17 +260,64 @@ export async function detach(tabId: number) {
  */
 export async function sweepDebugger(inRun: (tabId: number) => Promise<boolean>, busy: (tabId: number) => boolean = (id) => (states.get(id)?.busy ?? 0) > 0): Promise<void> {
   for (const [tabId, st] of [...states]) {
+    if (checking.has(tabId)) continue
     if (!st.attached || busy(tabId)) continue
     if (!(await inRun(tabId))) await detach(tabId)
   }
   const targets = await chrome.debugger.getTargets().catch(() => [] as chrome.debugger.TargetInfo[])
   for (const t of targets) {
-    if (t.type !== 'page' || !t.attached || t.tabId === undefined || states.has(t.tabId)) continue
+    if (t.type !== 'page' || !t.attached || t.tabId === undefined || states.has(t.tabId) || checking.has(t.tabId)) continue
     const tabId = t.tabId
     // a live run's tab this worker does not know (it was stopped and started again): whether the AI's script runs there
     // cannot be told, so the page goes to about:blank first and never keeps running unguarded
     if (await inRun(tabId)) await within(cdp({ tabId }, 'Page.navigate', { url: 'about:blank' }).catch(() => {}))
     await within(chrome.debugger.detach({ tabId }).catch(() => {}))
+  }
+}
+
+/** how long the unsent check waits for a page (a throttled background tab may take seconds) */
+const CHECK_MS = 5000
+/** tabs unsentInput attached to for its one check (no sweep lets go of them meanwhile) */
+const checking = new Set<number>()
+
+/**
+ * The tab holds input nobody sent (keep-work.ts): changed form fields, or a "Leave site?" handler on a page someone
+ * acted in. Asked before a task's window closes; a tab this worker no longer holds is attached for this check only. A
+ * page the AI ran its own script in is never kept (letting go of it sends it to about:blank: its script must not run
+ * on unguarded). A page that does not answer in time (a background tab Chrome throttles, a busy computer) counts as
+ * unsent when the AI wrote into that tab: a spare window is better than lost work.
+ */
+export async function unsentInput(tabId: number): Promise<boolean> {
+  const st = states.get(tabId)
+  if (st?.scripted || checking.has(tabId)) return false
+  const target: Target = { tabId }
+  const mine = !st?.attached
+  if (mine) {
+    checking.add(tabId)
+    if (!(await within(chrome.debugger.attach({ tabId }, '1.3').then(() => true, () => false), CHECK_MS))) { checking.delete(tabId); return wroteInTab(tabId) }
+  }
+  try {
+    const answer = await within((async () => {
+      const tree = await cdp<{ frameTree: { frame: { id: string; url: string } } }>(target, 'Page.getFrameTree')
+      const w = await cdp<{ executionContextId: number }>(target, 'Page.createIsolatedWorld', { frameId: tree.frameTree.frame.id, worldName: 'ai-browser-keep', grantUniveralAccess: false })
+      const wrote = JSON.stringify(writtenOn(tabId, tree.frameTree.frame.url))
+      const r = await cdp<any>(target, 'Runtime.evaluate', { expression: `${UNSENT_EXPR}(${wrote})`, contextId: w.executionContextId, returnByValue: true })
+      const v = r?.result?.value
+      if (v?.fields > 0 || v?.active !== true || v?.text !== true) return holdsUnsent(v, false)
+      // a "Leave site?" handler: the page's own window object (a reference only, no page code runs) and its listeners
+      const win = await cdp<any>(target, 'Runtime.evaluate', { expression: 'window', returnByValue: false })
+      const objectId = win?.result?.objectId
+      if (!objectId) return false
+      const l = await cdp<{ listeners?: { type: string }[] }>(target, 'DOMDebugger.getEventListeners', { objectId }).catch(() => ({ listeners: [] }))
+      await cdp(target, 'Runtime.releaseObject', { objectId }).catch(() => {})
+      return holdsUnsent(v, !!l.listeners?.some((x) => x.type === 'beforeunload'))
+    })().catch(() => undefined), CHECK_MS)
+    return answer === undefined ? wroteInTab(tabId) : answer
+  } finally {
+    if (mine) {
+      await within(chrome.debugger.detach({ tabId }).catch(() => {}))
+      checking.delete(tabId)
+    }
   }
 }
 
@@ -365,6 +417,8 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
         st.mainFrameId = params.frame.id
         st.world = undefined
         st.typed = ''
+        st.wrote.clear()
+        st.held.clear()
         st.navs++
         // a new document: the AI's script (and its timers) did not survive the navigation
         if (st.scripted) {
@@ -518,6 +572,7 @@ export function installTabListeners() {
     void chrome.tabs.remove(tab.id).catch(() => {})
   })
   chrome.tabs.onRemoved.addListener((tabId) => {
+    forgetWritten(tabId)
     const st = states.get(tabId)
     if (st) clearTimeout(st.idle)
     states.delete(tabId)
