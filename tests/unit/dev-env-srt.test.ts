@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
+import { LINUX_DEV_ENV_SRT_FILES } from '../../scripts/build-bundle'
 import path from 'node:path'
 import { API, DEV_ENV_DEFAULT_LIMITS, DEV_ENV_SRT_WARNING_VERSION } from '@mycel/shared/api'
 import { DEV_ENV_DEFAULT_DOMAINS, LOCAL_SUFFIXES, extraDomainProblem } from '@mycel/shared'
@@ -779,11 +780,86 @@ describe('the argv of a run', () => {
     // install-srt.sh puts root's helper where the runner starts it in a unit, root-owned and 755; mycel-ctl update runs
     // install-srt.sh again when the helper changes (devenv_test.go "only a new helper")
     const inst = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/install-srt.sh'), 'utf8')
-    expect(inst).toContain('cp "$BASE/root/mycel-sandbox" "$T"; put_changed "$T" 755 "$OPT/devenv/mycel-sandbox"')
+    expect(inst).toContain('bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox"')
     expect(`/opt/trina/devenv/mycel-sandbox`).toBe(SRT_PATHS.unitHelper)
     // the runner starts the unit helper, never the server's copy, in a run unit
     const sys = fs.readFileSync(path.join(REPO, 'server/src/devenv/srt/system.ts'), 'utf8')
     expect(sys.match(/helperUnit\(\[([^,]+),/g)).toEqual(['helperUnit([SRT_PATHS.unitHelper,', 'helperUnit([SRT_PATHS.unitHelper,'])
+  })
+  test('install-srt.sh places the run units\' helper: a fresh install, an update with a new helper, the same one, none (put-unit-helper.sh, run for real)', () => {
+    const put = path.join(REPO, 'scripts/dev-env/srt/put-unit-helper.sh')
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-helper-'))
+    try {
+      const src = path.join(d, 'root-mycel-sandbox'), dest = path.join(d, 'devenv', 'mycel-sandbox')
+      fs.mkdirSync(path.dirname(dest))
+      const run = () => { const r = Bun.spawnSync(['bash', put, src, dest]); return { code: r.exitCode, said: r.stdout.toString().trim() } }
+      // no helper in root/ yet: nothing placed, said so
+      expect(run()).toEqual({ code: 3, said: 'missing' })
+      expect(fs.existsSync(dest)).toBe(false)
+      // a fresh install
+      fs.writeFileSync(src, '#!/bin/sh\necho v1\n', { mode: 0o700 })
+      expect(run()).toEqual({ code: 0, said: 'placed' })
+      expect(fs.readFileSync(dest, 'utf8')).toBe(fs.readFileSync(src, 'utf8'))
+      expect(fs.statSync(dest).mode & 0o777).toBe(0o755)
+      // the same helper again (install-srt.sh runs at every update): untouched
+      const ino = fs.statSync(dest).ino
+      expect(run()).toEqual({ code: 0, said: 'same' })
+      expect(fs.statSync(dest).ino).toBe(ino)
+      // an update brings a new helper while a forwarder runs the old one: renamed over it, the old file stays whole
+      const old = fs.openSync(dest, 'r')
+      fs.writeFileSync(src, '#!/bin/sh\necho v2\n')
+      expect(run()).toEqual({ code: 0, said: 'updated' })
+      expect(fs.readFileSync(dest, 'utf8')).toContain('v2')
+      expect(fs.statSync(dest).ino).not.toBe(ino)
+      expect(fs.statSync(dest).mode & 0o777).toBe(0o755)
+      const buf = Buffer.alloc(64); const n = fs.readSync(old, buf, 0, 64, 0); fs.closeSync(old)
+      expect(buf.subarray(0, n).toString()).toContain('v1')
+      // no temporary file left behind
+      expect(fs.readdirSync(path.dirname(dest))).toEqual(['mycel-sandbox'])
+      // the same bytes with another mode (a copy made by hand): put right, by rename
+      fs.chmodSync(dest, 0o644)
+      expect(run()).toEqual({ code: 0, said: 'fixed' })
+      expect(fs.statSync(dest).mode & 0o777).toBe(0o755)
+      expect(run()).toEqual({ code: 0, said: 'same' })
+      // a link where the helper goes: replaced by a plain file, never followed
+      const elsewhere = path.join(d, 'elsewhere')
+      fs.copyFileSync(src, elsewhere); fs.rmSync(dest); fs.symlinkSync(elsewhere, dest)
+      expect(run().said).toBe('updated')
+      expect(fs.lstatSync(dest).isSymbolicLink()).toBe(false)
+      // it cannot write there (a read-only or full disk): a failure of its own, never "missing"
+      fs.chmodSync(path.dirname(dest), 0o555)
+      try {
+        fs.writeFileSync(src, '#!/bin/sh\necho v3\n')
+        const r = run()
+        if (process.getuid?.() !== 0) { expect(r.code).not.toBe(0); expect(r.code).not.toBe(3); expect(r.said).not.toContain('missing') }
+      } finally { fs.chmodSync(path.dirname(dest), 0o755) }
+    } finally { fs.rmSync(d, { recursive: true, force: true }) }
+    // install-srt.sh runs it with root's helper and the unit helper's path, before the image-mode exit (a fresh install,
+    // the image and every update that runs install-srt.sh: mycel-ctl update does when root/mycel-sandbox changes,
+    // devenv_test.go "only a new helper")
+    const inst = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/install-srt.sh'), 'utf8')
+    const call = inst.indexOf('bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox"')
+    expect(call).toBeGreaterThan(0)
+    expect(call).toBeLessThan(inst.indexOf('say "image mode done'))
+    // only exit 3 is "no helper"; every other failure stops install-srt.sh with its reason
+    const handling = inst.slice(call, inst.indexOf('say "image mode done'))
+    expect(handling).toContain('|| HELPER_RC=$?')
+    expect(handling).not.toContain('|| true')
+    expect(handling).toContain('3:missing)')
+    expect(handling).toMatch(/\*\) die "could not put the run units' helper/)
+    expect('/opt/trina/devenv/mycel-sandbox').toBe(SRT_PATHS.unitHelper)
+  })
+  test('every file install-srt.sh needs is in the server kit and in the team image\'s stage', () => {
+    const inst = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/install-srt.sh'), 'utf8')
+    const need = [...inst.matchAll(/"\$HERE\/([A-Za-z0-9_.-]+)"/g)].map((m) => m[1]!)
+    expect(need).toContain('stdio-bridge.mjs')
+    expect(need).toContain('put-unit-helper.sh')
+    const ami = /SRT_FILES=\(([^)]*)\)/.exec(fs.readFileSync(path.join(REPO, 'scripts/image/build-ami.sh'), 'utf8'))![1]!.trim().split(/\s+/)
+    for (const f of new Set(need)) {
+      expect([f, fs.existsSync(path.join(REPO, 'scripts/dev-env/srt', f))]).toEqual([f, true])
+      expect([f, (LINUX_DEV_ENV_SRT_FILES as readonly string[]).includes(f)]).toEqual([f, true])
+      expect([f, ami.includes(f)]).toEqual([f, true])
+    }
   })
   test('the run template: the run account and slice fixed by root, and the server unit\'s sandbox lines', () => {
     const tpl = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv-run.service.in'), 'utf8')
