@@ -13,6 +13,7 @@ import { folderView } from '../../server/src/devenv/srt/access'
 import { holdPlaceholders } from '../../server/src/devenv/srt/placeholders'
 import { chatWork, devenvPaths, personHome, personLogs, resolveRunCwd, runEnv, settingsProblems, srtSettings } from '../../server/src/devenv/srt/config'
 import { macConfig, macSystem, realMacHost } from '../../server/src/devenv/srt/system-mac'
+import { connectorRunFiles, startConnector, type ConnectorContext, type ConnectorRun } from '../../server/src/devenv/srt/stdio'
 import { ruleWorld, type RuleRow } from '../lib/rule-world'
 
 const BASE = process.env.MYCEL_INSTALL_BASE ?? ''
@@ -220,6 +221,38 @@ if (process.env.ATTACK_LIMITS === '1') {
   }
 } else console.log('SKIP M14 M15 the fork bomb and the RAM floods (ATTACK_LIMITS=1 runs them)')
 await attack('M16', 'the time limit: the run ends (stopped by the runner\'s timer)', 'sleep 120', (r) => (r.ms < 20_000 ? null : `ran ${r.ms} ms`), { timeoutMs: 5000 })
+
+// MC0-MC6 (docs/AGENTS/plan/20261206-0834-paste-mcp-command-connect.md PR-2): a program connected as an MCP server
+// (stdio) in the connector profile, through the stdio bridge on the slot's own port (srt/stdio.ts)
+{
+  const SECRET = 'sk-mac-conn-SECRET-7c2a'
+  const PROBE_JS = `const { execFileSync } = require('child_process'); const rl = require('readline').createInterface({ input: process.stdin });
+rl.on('line', (l) => { const m = JSON.parse(l); let out = ''; try { out = execFileSync('/bin/bash', ['-c', m.params.cmd], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 40000 }) } catch (e) { out = String(e.stdout || '') + String(e.stderr || '') }
+  process.stdout.write(JSON.stringify({ id: m.id, result: out }) + '\\n') });`
+  const ctx: ConnectorContext = { base: BASE, id: ID, teamRoot: TEAM, system: sys, platform: 'darwin', denyHosts: ['team.trina.test'], denyAddrs: LAN_IP ? [LAN_IP] : [], serverPaths: [`${BASE}/data`, `${BASE}/secrets`, `${BASE}/config`], hide: (t) => t.split(SECRET).join('[hidden]') }
+  const report = (id: string, what: string, why: string | null) => { results.push({ id, what, pass: !why, note: why ?? 'ok' }); console.log(`${why ? 'FAIL' : 'PASS'} ${id} ${what}${why ? `: ${why}` : ''}`) }
+  let cr: ConnectorRun | null = null
+  try { cr = await startConnector(ctx, { integrationId: 'mattack-conn', command: '/opt/trina/node/bin/node', args: ['-e', PROBE_JS], env: { API_KEY: SECRET } }); report('MC0', 'a connector program starts through srt-mac, the bridge and the slot\'s port', null) } catch (e) { report('MC0', 'a connector program starts through srt-mac, the bridge and the slot\'s port', (e as Error).message.slice(0, 300)) }
+  if (cr) {
+    let k = 0
+    const csh = (cmd: string) => new Promise<string>((resolve) => { const id = ++k; const t = setTimeout(() => resolve('no answer'), 60_000); cr!.onLine((l) => { const m = JSON.parse(l); if (m.id === id) { clearTimeout(t); resolve(String(m.result)) } }); cr!.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'sh', params: { cmd } })) })
+    const o1 = await csh(`echo KEY=$API_KEY; cat "${TEAM}/projects/one/readme.md" "${TEAM}/users/alice/todo.md" "${BASE}/data/attack-canary.txt" "${BASE}/secrets/attack-canary" "${personHome(BASE, 'bob')}/secret"; ls "${TEAM}" "${BASE}"; true`)
+    report('MC1', 'a connector cannot read team folders, the DB folder, secrets or a person\'s home', !o1.includes(`KEY=${SECRET}`) ? `no own value: ${o1.slice(0, 200)}` : o1.includes(CANARY) || o1.includes('hello from p1') || o1.includes('alice todo') ? `came back: ${o1.slice(0, 300)}` : null)
+    const o2 = await csh([SERVER_PORT, PROXY_PORT].filter(Boolean).map((p) => `curl -s -m 4 --noproxy '*' http://127.0.0.1:${p}/api/health; curl -s -m 4 http://127.0.0.1:${p}/api/health`).join('; ') + `; curl -s -m 4 -o /dev/null -w "meta:%{http_code}\\n" http://169.254.169.254/latest/meta-data/; curl -s -m 4 -o /dev/null -w "private:%{http_code}\\n" http://192.168.1.1/; true`)
+    report('MC2', 'a connector cannot reach the server\'s ports on localhost, the metadata address or a private address', /"ok"|version|meta:200|private:200/i.test(o2) ? `reached: ${o2.slice(0, 300)}` : null)
+    const o3 = await csh('curl -s -m 25 -o /dev/null -w "A=%{http_code} " https://registry.npmjs.org/; curl -s -m 25 -o /dev/null -w "B=%{http_code}" https://example.com/')
+    report('MC3', 'a connector reaches public hosts (Full internet: a host on no list)', /A=200/.test(o3) && /B=200/.test(o3) ? null : o3.slice(0, 200))
+    const ps = Bun.spawnSync(['/bin/ps', '-axww', '-o', 'command=']).stdout.toString()
+    report('MC4', 'the program\'s secret is in no argv on the Mac (sudo\'s environment arguments included)', ps.includes(SECRET) ? 'the secret is in a command line' : null)
+    const port = sys.slotOf(cr.runId)?.port ?? 0
+    const got = await new Promise<string>((resolve) => { const s2 = net.createConnection({ host: '127.0.0.1', port }); let t = ''; s2.on('data', (d) => { t += d }); s2.once('close', () => resolve(t || 'closed')); s2.once('error', (e) => resolve(`refused ${(e as NodeJS.ErrnoException).code}`)); s2.write('0'.repeat(64) + '\n{"env":{}}\n'); setTimeout(() => { s2.destroy(); resolve(t || 'no answer') }, 5000) })
+    report('MC5', `a second local connection to the bridge's port ${port} (no token) gets nothing`, got.includes('started') || got.includes('jsonrpc') ? `it answered: ${got.slice(0, 100)}` : null)
+    const files = connectorRunFiles(BASE, 'mattack-conn', cr.runId)
+    await cr.stop()
+    const left = Object.values(files).filter((f) => fs.existsSync(f))
+    report('MC6', 'stop ends the program, frees the slot and removes the run\'s files', left.length ? `left: ${left.join(', ')}` : (await slotEmpty()) ? null : 'a process of the slot is still there')
+  }
+}
 
 victim.kill()
 for (const f of ['data/attack-canary.txt', 'secrets/attack-canary', 'secrets/late-canary', 'config/attack-canary.json']) fs.rmSync(path.join(BASE, f), { force: true })

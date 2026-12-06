@@ -64,7 +64,7 @@ import { sourceOf, type ReadSource } from '../../chat/read-scope'
 import { linkBase, localTeamFiles, LOCAL_LINK_PATH, unlinked, withLinks } from './local-file-links'
 import { getChatRuntime } from '../../chat/runtime'
 import { deviceStates, stateOf, type DeviceStateRow } from './device-state'
-import { awayWords, localSpecOf, notReadyWords, offlineWords, turnAway, turnWindow, type LocalVia } from './local'
+import { awayWords, localSpecOf, notReadyWords, offlineWords, onComputer, onServer, turnAway, turnWindow, type LocalVia } from './local'
 import { PRODUCT } from '@mycel/shared'
 import { auditLocalApp, resultOf } from '../../chat/ai-action-audit'
 import { redactorFor } from './redact'
@@ -463,7 +463,7 @@ const contentKeyOf = (row: Pick<Row, 'local_app'>, tool: string) => {
  * argument named like code; none for any other connection */
 function codeKeyOf(row: Pick<Row, 'local_app'> | null, tool: string, args: unknown): string | undefined {
   const own = scriptArg(row, tool)
-  if (own || !row?.local_app || !args || typeof args !== 'object') return own
+  if (own || !row || !onComputer(row) || !args || typeof args !== 'object') return own
   return Object.entries(args as Record<string, unknown>).find(([k, v]) => CODE_KEY.test(k) && typeof v === 'string' && v.trim())?.[0]
 }
 
@@ -501,7 +501,7 @@ const kindOf = (row: Pick<Row, 'google_app' | 'url'>): ToolKind | undefined => t
 /** The argument of an app on the person's computer that its program reads as a script on stdin (a declared CLI tool:
  * ego lite's run_script), for the card's code block; none for any other connection or tool. */
 function scriptArg(row: Pick<Row, 'local_app'> | null, tool: string): string | undefined {
-  const spec = row?.local_app ? localSpecOf(row) : null
+  const spec = row && onComputer(row) ? localSpecOf(row) : null
   return spec?.adapter === 'cli' ? spec.tools.find((x) => x.name === tool)?.stdin : undefined
 }
 
@@ -1406,7 +1406,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // as in their own chat, after the chat's read check below (docs/decisions/20261126-shared-chat-own-tools.md)
         current = await sharedGate(ctx, b, current, tc, h)
         // an app on the computer: from this turn's desktop window only, before anything is asked or sent
-        if (current.local_app) localVia(ctx, tc, current)
+        if (onComputer(current)) localVia(ctx, tc, current)
         noteScheduleUse(ctx.db, tc.turnId, current)
         // the service's read mark as this chat takes it (read-mark.ts, QA TC-4900): in a shared chat a read only when the
         // name plainly looks; a name it cannot tell asks on its own card (unsureGate), anything else on the write card below
@@ -1434,7 +1434,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // an app on the computer (Aside's repl and exec, ego lite's script): a handle in quotes in its code or task, or
         // the whole value of an argument that is not a file's content, gets a one-time download link after the card
         // (local-file-links.ts); one in the middle of a text without quotes is refused with how to write it
-        const isContent = current.local_app ? contentKeyOf(current, t.name) : null
+        const isContent = onComputer(current) ? contentKeyOf(current, t.name) : null
         const local = isContent ? localTeamFiles(args, isContent) : null
         if (local?.loose) throw new CallError(LOCAL_TEAM_FILE_HOW(current.name), 'refused (attachment: handle without quotes)')
         const linked = new Set(local?.links ?? [])
@@ -1470,7 +1470,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")
           const withFiles = (L: Locale, l: { fields: CardLine[]; exact: boolean }) => (files.length ? { ...l, fields: [...attachedLines(ctx, files, L, tc.userId), ...handlesAsFiles(ctx, files, l.fields, L, tc.userId)] } : l)
           const codeKey = codeKeyOf(current, t.name, args)
-          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive && current.scope === 'team' && teamChangeContained(t, args) ? { nonDestructive: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && current.local_app ? { runs: true } : {}) }
+          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive && current.scope === 'team' && teamChangeContained(t, args) ? { nonDestructive: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && onComputer(current) ? { runs: true } : {}) }
           const read = current.google_app ? nameReadOf(t.name, args) : null
           const app = current.google_app
           // the library's own read on this connection, only when it is offered and on (never a tool the person turned off)
@@ -1528,9 +1528,9 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // withDemoChat: a demo fake knows the chat it answers for (demo/fakes/scope.ts)
         const calling = current
         // the activity log names the connection this call used (read again above: a rename or another account)
-        if (calling.local_app) usedLocal.set(tc, calling)
+        if (onComputer(calling)) usedLocal.set(tc, calling)
         // the app's answer with each link put back as its handle: the AI never sees a link (local-file-links.ts)
-        const r = await withDemoChat(chat, () => svc.callTool(calling, t.name, sending, tc.signal, calling.local_app ? localVia(ctx, tc, calling) : null)).then((x) => unlinked(x, fileLinks), (e) => {
+        const r = await withDemoChat(chat, () => svc.callTool(calling, t.name, sending, tc.signal, onComputer(calling) ? localVia(ctx, tc, calling) : null)).then((x) => unlinked(x, fileLinks), (e) => {
           // an attachment whose answer was cut off at the size limit: said plainly (the connection is fine)
           if (current!.google_app && t.name === ATTACHMENT_TOOL && e instanceof CallError && e.kind === 'too_large') throw new CallError(tooLargeMessage(fileName), 'attachment too large')
           // a failure the app reports may quote the code it was given: the links go back to handles there too
@@ -1557,7 +1557,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // an app on the person's computer (it may drive their browser): a key its page shows reaches the AI as [hidden key]
         // like the other browsers' results (chat/browser-keys.ts), and capture_key may keep it for a connection
         // (chat/captured-keys.ts) without the AI seeing it
-        const text = current.local_app ? localPageText(shown, tc.turnId, tc.userId) : shown
+        const text = onComputer(current) ? localPageText(shown, tc.turnId, tc.userId) : shown
         // the addresses the answer names (as the AI sees them) may be saved with save_url without a card
         rememberConnectionUrls(ctx.db, chat, answerUrls(text, links.map(h.hide)), { integrationId: current.id, userId: tc.userId, turnId: tc.turnId })
         const images = [...(attachment?.images ?? []), ...await modelImages(ctx, tc, kept)]
@@ -1587,7 +1587,7 @@ const usedLocal = new WeakMap<TurnToolContext, Row>()
  * chat/ai-action-audit.ts): who, which chat, the app, the tool, an address the call names, the result. Never its other
  * arguments or its answer. Any other connection is left as it is (its calls are in tool_events). */
 function withLocalAudit(ctx: AppContext, row: Row, toolName: string, t: TurnTool): TurnTool {
-  if (!row.local_app) return t
+  if (!onComputer(row)) return t
   return {
     ...t,
     async call(args, tc) {
@@ -2060,7 +2060,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
        * (nothing new to say) */
       const turnDevice = b.desktop ? ((w) => (w ? getChatRuntime(ctx).hub.deviceOfWindow(b.userId, w) : undefined))(turnWindow(ctx.db, b.turnId)) : undefined
       const localWhere = (row: Row): string => {
-        if (!row.local_app) return ''
+        if (!onComputer(row)) return ''
         const states = deviceStates(ctx.db, row.id)
         // one computer: its status line says it all (T0: nothing new)
         if (states.length < 2) return ''
@@ -2103,11 +2103,11 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         // now (b.desktop; a shared or project chat too: this is the asker's own connection, usable() never lists another
         // member's, and the shared card asks the asker before its answer is shown to the others). Never a scheduled run or
         // a restricted one; elsewhere the AI is told the one known reason in plain words
-        if (row.local_app && !b.desktop) {
+        if (onComputer(row) && !b.desktop) {
           lines.push(`- ${row.name} (an app on the user's own computer, personal connection${localWhere(row)}): not usable in this answer, because ${awayWords(b.scheduled ? 'schedule' : turnAway(ctx.db, b.turnId))} Do not try another way`)
           continue
         }
-        if (row.local_app && !savedTools(ctx.db, row).length) {
+        if (onComputer(row) && !savedTools(ctx.db, row).length) {
           // in the words of its last check (not installed: with the app's download page; QA TC-9006)
           lines.push(`- ${row.name} (an app on the user's own computer, personal connection${localWhere(row)}): ${notReadyWords(row, localSpecOf(row), SCREEN.connectors(b.shared?.locale ?? 'en', row.name))}`)
           continue
@@ -2152,7 +2152,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
             // a list saved before every tool was kept: checking the connection again gets the rest
             : ` (the service offers ${offered.total} tools; ${saved.length} were saved when the connection was last checked; if the user needs one that is not here, say so: whoever manages the connection can check it again in its settings)`
         const offNote = skipped ? ` (${skipped} more turned off by whoever manages this connection; do not try to reach them another way)` : ''
-        const shared = sharedAccount(row) + addedBy(row) + (row.local_app ? `, an app on the user's own computer that the desktop app runs; only you use it, not a sub-agent${localWhere(row)}` : '')
+        const shared = sharedAccount(row) + addedBy(row) + (onComputer(row) ? `, an app on the user's own computer that the desktop app runs; only you use it, not a sub-agent${localWhere(row)}` : onServer(row) ? ', a program that runs on the team server' : '')
         // no "MCP server" here: the AI repeated it to people ("Calendar MCP server", AI scenario CON-01.calendar,
         // 2026-11-17); the tool names say how to call them
         if (!entries.length && skipped && offered === null) lines.push(`- ${row.name} (${who} connection${shared}): every tool is turned off by whoever manages this connection (they can turn them on in its settings)`)
@@ -2200,9 +2200,9 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         // run too, where a file goes only under the person's own Always allow (runAlwaysCovers)
         ...(index.size ? [ATTACH_HOW] : []),
         // an app on the computer offered here: how its code or task attaches a team file (local-file-links.ts)
-        ...(!b.scheduled && [...index.values()].some((e) => e.row.local_app) ? [ATTACH_HOW_LOCAL] : []),
+        ...(!b.scheduled && [...index.values()].some((e) => onComputer(e.row)) ? [ATTACH_HOW_LOCAL] : []),
         // an app on the computer that drives the browser: the web rule like Claude's (web-action-rule.ts)
-        ...([...index.values()].some((e) => e.row.local_app) ? [LOCAL_APP_WEB_RULE] : []),
+        ...([...index.values()].some((e) => onComputer(e.row)) ? [LOCAL_APP_WEB_RULE] : []),
       ].join('\n')
       // the fallback rule and the web read-back rule (an app that drives the person's browser, Aside and the like, is a
       // connection) go with the instructions once, never in the context sent with every message (its budget; a resumed

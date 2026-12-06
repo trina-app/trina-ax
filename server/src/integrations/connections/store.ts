@@ -14,7 +14,7 @@ import { audit } from '../../admin/audit'
 import { getTeamSettings } from '../../admin/settings'
 import type { RemoteTool } from './mcp'
 import { reasonText, unclearCode, unconfirmedText } from './text'
-import { kindOf, localOn, localSpecOf } from './local'
+import { kindOf, localOn, localSpecOf, onComputer, onServer } from './local'
 
 export interface Row {
   id: string; scope: 'personal' | 'team'; owner_user_id: string | null; created_by: string | null
@@ -206,7 +206,10 @@ const personalOn = (db: Database) => getTeamSettings(db).personalIntegrations
  * turns off now: not one made from an admin's template, not a Google app (those keep working, store.ts mayUse). It stays
  * saved but is not used in chats, and it is not signed in again while the switch is off (QA TC-2930). */
 export function offByTeam(db: Database, row: Pick<Row, 'scope' | 'template_id' | 'google_app' | 'local_app'>): boolean {
-  return row.scope === 'personal' && !row.template_id && !row.google_app && (!personalOn(db) || (!!row.local_app && !localOn(db)))
+  // a team program on the team server: the team's "Programs as connectors" switch alone (members' own connections are
+  // not its switch: an owner or admin added it for the team)
+  if (row.scope === 'team') return onServer(row) && !localOn(db)
+  return !row.template_id && !row.google_app && (!personalOn(db) || (!!row.local_app && !localOn(db)))
 }
 
 /** May this (active) person use the connection in their chats now? Personal: only its owner, only while the team
@@ -220,9 +223,14 @@ export function mayUse(db: Database, row: Row, userId: string): boolean {
   // connection
   if (row.google_app && row.scope === 'personal') return row.owner_user_id === userId
   // an app on its owner's computer: only its owner (never a team connection: a row that says otherwise is used by
-  // nobody), while the team allows members' own connections and apps on the computer
-  if (row.local_app) return row.scope === 'personal' && row.owner_user_id === userId && !row.template_id && personalOn(db) && localOn(db)
-  if (row.scope === 'personal') return row.owner_user_id === userId && (row.template_id ? templateCovers(db, row.template_id, userId) : personalOn(db))
+  // nobody), while the team allows members' own connections and programs as connectors
+  if (onComputer(row)) return row.scope === 'personal' && row.owner_user_id === userId && !row.template_id && personalOn(db) && localOn(db)
+  // a program on the team server: personal, only its owner (as above); team, the access rule below, while the team's
+  // "Programs as connectors" switch is on (docs/decisions/20261206-paste-connect.md)
+  if (row.local_app) {
+    if (row.template_id || !localOn(db)) return false
+    if (row.scope === 'personal') return row.owner_user_id === userId && personalOn(db)
+  } else if (row.scope === 'personal') return row.owner_user_id === userId && (row.template_id ? templateCovers(db, row.template_id, userId) : personalOn(db))
   return !!db.query(`SELECT 1 FROM integration_access a WHERE a.integration_id = ? AND (a.subject_type = 'everyone'
     OR (a.subject_type = 'user' AND a.subject_id = ?)
     OR (a.subject_type = 'group' AND a.subject_id IN (SELECT group_id FROM group_members WHERE user_id = ?))) LIMIT 1`).get(row.id, userId, userId)
@@ -310,7 +318,8 @@ export function usable(db: Database, userId: string): Row[] {
   const local = on && localOn(db)
   const personal = (db.query(`${selectRows(db)} WHERE scope = 'personal' AND owner_user_id = ? ORDER BY name, id`).all(userId) as Row[])
     .filter((r) => (r.local_app ? local && !r.template_id : r.google_app ? true : r.template_id ? templateCovers(db, r.template_id, userId) : on))
-  const team = (db.query(`${selectRows(db)} WHERE scope = 'team' ORDER BY name, id`).all() as Row[]).filter((r) => !r.local_app && mayUse(db, r, userId))
+  // (an app on a computer is never a team connection; a team program on the team server follows its access rule)
+  const team = (db.query(`${selectRows(db)} WHERE scope = 'team' ORDER BY name, id`).all() as Row[]).filter((r) => !onComputer(r) && mayUse(db, r, userId))
   return [...personal, ...team]
 }
 
@@ -394,9 +403,11 @@ export function view(db: Database, row: Row, viewer: Viewer, locale: Locale): In
     // the app's ID and addresses are for whoever manages the connection (a template's app is the admin's)
     oauthClient: manage && !row.template_id ? clientView(row.oauth_client, row.oauth_client_enc, row.url) : null,
     // the viewer's own Always allow on a team connection, while its address is the one they chose it for (tools.ts gate)
-    ...(manage && row.local_app ? ((spec) => (spec ? { local: spec } : {}))(localSpecOf(row)) : {}),
+    // a program on the team server: everyone who sees it reads its command (a member of a team program too), with only
+    // the names of its secrets (the values are sealed; the line shows •••• for each: local-apps.ts localCommandLines)
+    ...((manage || onServer(row)) && row.local_app ? ((spec) => (spec ? { local: spec } : {}))(localSpecOf(row)) : {}),
     // each computer's own state, for its owner (integration_device_state, docs/decisions/20261201-device-facts-phase0.md)
-    ...(manage && row.local_app ? ((d) => (d.length ? { devices: deviceStatesView(d, (reason) => reasonText(reason, locale, { address: true, key: true }, row.name, false)) } : {}))(deviceStates(db, row.id)) : {}),
+    ...(manage && onComputer(row) ? ((d) => (d.length ? { devices: deviceStatesView(d, (reason) => reasonText(reason, locale, { address: true, key: true }, row.name, false)) } : {}))(deviceStates(db, row.id)) : {}),
     ...(row.scope === 'team' ? { alwaysAllowedByMe: (db.query('SELECT url FROM integration_user_allow WHERE integration_id = ? AND user_id = ?').get(row.id, viewer.id) as { url: string } | null)?.url === row.url } : {}),
   }
 }

@@ -872,6 +872,19 @@ for (const a of attacks) {
   console.log(`${why ? 'FAIL' : 'pass'} PH1 the names made for a run are never shown (${during.length - was.length} made) and none stay after it${why ? `\n     ${why}` : ''}`)
   if (why) failed++
 }
+// CN0-CN10 (docs/AGENTS/plan/20261206-0834-paste-mcp-command-connect.md PR-2): a program connected as an MCP server
+// (stdio) in the connector profile, through the stdio bridge and mycel-sandbox port-forward --pid, as the server account
+// (tests/linux/srt-connector-as.ts): no team folder, DB, secret or other home; no metadata, loopback or private address;
+// public hosts work; no connection without the token; the arguments file gone once the program is up
+{
+  const r = Bun.spawnSync(['setpriv', `--reuid=${SRV}`, `--regid=${SRV}`, '--init-groups', '--', process.execPath, path.join(import.meta.dir, 'srt-connector-as.ts'), JSON.stringify({ base: BASE, team: TEAM, canary: CANARY })],
+    { cwd: '/', env: { PATH: process.env.PATH!, MYCEL_SANDBOX_HELPER: '/opt/mycel-ctl/mycel-sandbox', HOME: '/home/axserver' }, timeout: 15 * 60_000 })
+  const out = r.stdout.toString()
+  process.stdout.write(out)
+  const fails = (out.match(/^FAIL /gm) ?? []).length
+  if (r.exitCode !== 0 && !fails) console.log(`FAIL CN the connector lines did not run (exit ${r.exitCode}): ${r.stderr.toString().slice(0, 600).replace(/\n/g, ' ')}`)
+  failed += fails || (r.exitCode !== 0 ? 1 : 0)
+}
 { const m1 = modesNow(); const ch = [...MODES0].filter(([p, m]) => m1.has(p) && m1.get(p) !== m).map(([p, m]) => `${p}: ${m} -> ${m1.get(p)}`); console.log(ch.length ? `FAIL HOSTMODES changed on disk: ${ch.slice(0, 20).join(' | ')}` : `pass HOSTMODES no mode or owner changed on disk (${MODES0.size} entries)`); if (ch.length) failed++ }
 server.stop(true); us.close()
 console.log(failed ? `\n${failed} of ${attacks.length + 1} attacks got through` : `\nall ${attacks.length + 1} attacks held`)

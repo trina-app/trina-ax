@@ -54,7 +54,7 @@ describe('splitCommand, Windows', () => {
     expect(localCommandLines({ ...s, command: 'aside', args: ['mcp'] }, 'windows')).toEqual(['aside mcp'])
     expect(localCommandLines({ ...s, command: 'C:\\x\\fake-mcp.exe', args: [] })).toEqual(['C:\\x\\fake-mcp.exe'])
     // what it shows reads back as the same command
-    expect(splitCommand(localCommandLines(s)[0]!, 'windows')).toEqual([s.command, ...s.args])
+    expect(splitCommand(localCommandLines(s)[0]!, 'windows')).toEqual([s.command, ...(s.args as string[])])
   })
 })
 

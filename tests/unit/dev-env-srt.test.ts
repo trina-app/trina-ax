@@ -970,8 +970,11 @@ describe('the srt attack image builds from what it copies (tests/linux/Dockerfil
     for (const d of copied) expect(docker).toContain(`COPY ${d} /opt/mycel/${d}`)
     // and the suites' own files, sweep-as.ts too (the hook sweep as the server account, srt-attack.ts), and the run
     // account's probes (srt-axrun.ts, with mycel-ctl built in the image's first stage)
-    expect(docker).toContain('COPY tests/linux/srt-attack.ts tests/linux/srt-subagent.ts tests/linux/srt-work-write.ts tests/linux/sweep-as.ts tests/linux/srt-axrun.ts /opt/mycel/tests/linux/')
+    // and the connector lines as the server account (srt-connector-as.ts, with mycel-sandbox for port-forward --pid)
+    expect(docker).toContain('COPY tests/linux/srt-attack.ts tests/linux/srt-subagent.ts tests/linux/srt-work-write.ts tests/linux/sweep-as.ts tests/linux/srt-axrun.ts tests/linux/srt-connector-as.ts /opt/mycel/tests/linux/')
     expect(docker).toContain('COPY --from=ctl /out/mycel-ctl /opt/mycel-ctl/mycel-ctl')
+    expect(docker).toContain('COPY --from=ctl /out/mycel-sandbox /opt/mycel-ctl/mycel-sandbox')
+    expect(docker).toContain('COPY scripts/dev-env/srt/stdio-bridge.mjs /opt/trina/devenv/stdio-bridge.mjs')
     // and the package files the image copies one by one (bun install)
     const files = ['package.json', 'server/package.json', 'tests/package.json']
     for (const f of files) expect(docker).toMatch(new RegExp(`COPY (\\S+ )*${f.replace('.', '\\.')}( |$)`, 'm'))
@@ -990,7 +993,7 @@ describe('the srt attack image builds from what it copies (tests/linux/Dockerfil
         if (file && /\.tsx?$/.test(file)) visit(file)
       }
     }
-    for (const f of ['tests/linux/srt-attack.ts', 'tests/linux/srt-subagent.ts', 'tests/linux/srt-axrun.ts']) visit(f)
+    for (const f of ['tests/linux/srt-attack.ts', 'tests/linux/srt-subagent.ts', 'tests/linux/srt-axrun.ts', 'tests/linux/srt-connector-as.ts']) visit(f)
     expect([...seen]).toContain('server/src/devenv/srt/access.ts')
     expect([...seen]).toContain('server/src/devenv/tool.ts')
   })
