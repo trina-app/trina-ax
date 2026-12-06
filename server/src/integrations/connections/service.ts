@@ -6,10 +6,12 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
 import net from 'node:net'
-import { runsOnOf, secretArgNames, type GitHubReach, type Integration, type IntegrationAccess, type IntegrationFlow, type IntegrationInput, type IntegrationKind, type IntegrationList, type IntegrationPatch, type LocalAppSpec, type LocalIntegrationInput, type Locale, type OAuthClientInput } from '@mycel/shared/api'
+import { runsOnOf, secretArgNames, type GitHubReach, type ProgramIntegrationInput, type ProgramState, type Integration, type IntegrationAccess, type IntegrationFlow, type IntegrationInput, type IntegrationKind, type IntegrationList, type IntegrationPatch, type LocalAppSpec, type LocalIntegrationInput, type Locale, type OAuthClientInput } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
 import { newId } from '../../db'
 import { audit } from '../../admin/audit'
+import { unsealOrFail } from '../../credentials/service'
+import { credentialsOf } from '../../credentials/store'
 import { getTeamSettings } from '../../admin/settings'
 import { fail, HttpError } from '../../http/errors'
 import { resolveLayout } from '../../system/layout'
@@ -189,6 +191,8 @@ export interface ProgramInput {
 }
 /** at most this long, one value of a program's settings */
 export const MAX_PROGRAM_VALUE = 64 * 1024
+/** at most this much of a program's error output is shown (the end of it) */
+export const PROGRAM_LOG_MAX = 8 * 1024
 
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -998,6 +1002,46 @@ export class Integrations {
     const row = this.manageable(viewer, id)
     if (!onServer(row)) fail('not_found')
     await this.programs.stop(id, 'stopped by whoever manages it')
+  }
+
+  /** Can this team server run programs as connectors now: the dev environment runs them and the team switch is on
+   * (Settings offers "On the team server" only then). */
+  async programsReady(): Promise<boolean> {
+    return localOn(this.db) && !(await this.programsProblem())
+  }
+
+  /** What a program on the team server does now, for whoever manages it (Settings and Admin › Connected apps): running
+   * or stopped, and while it needs a look the end of its error output, already through the connection's redactor
+   * (stdio.ts readTail) and cut to its last PROGRAM_LOG_MAX characters. */
+  programState(viewer: Viewer, id: string): ProgramState {
+    const row = this.manageable(viewer, id)
+    if (!onServer(row)) fail('not_found')
+    const s = this.programs.state(id)
+    const log = s.needsLook ? s.needsLook.slice(-PROGRAM_LOG_MAX) : null
+    return { running: s.running, log: log && log.trim() ? log : null }
+  }
+
+  /** Stop or restart a program on the team server (Settings › Connectors and Admin › Connected apps). Restart: stopped,
+   * its crash count and "needs a look" cleared, and checked again now (refresh starts it and reads its tools). */
+  async controlProgram(viewer: Viewer, id: string, action: 'stop' | 'restart', locale: Locale): Promise<Integration> {
+    const row = this.manageable(viewer, id)
+    if (!onServer(row)) fail('not_found')
+    await this.programs.stop(id, action === 'stop' ? 'stopped by whoever manages it' : 'restarted by whoever manages it')
+    audit(this.db, { actor: viewer.id, action: 'integration.update', target: id, detail: { ...auditDetail(row), changed: ['program'], program: action } })
+    if (action === 'restart') return this.refresh(viewer, id, locale)
+    return view(this.db, getRow(this.db, id) ?? row, viewer, locale)
+  }
+
+  /** Settings' paste box (POST /api/integrations/programs): the values come sealed one by one for 'integration.secret',
+   * are opened only here and go straight to createProgram (which seals them for this connection). */
+  async createProgramSealed(viewer: Viewer, input: ProgramIntegrationInput, locale: Locale): Promise<Integration> {
+    const values: Record<string, string> = {}
+    for (const v of input.values) {
+      const value = (await unsealOrFail(credentialsOf(this.ctx), v.sealed, 'integration.secret', locale)).trim()
+      if (value.length > MAX_PROGRAM_VALUE || /[\0\r\n]/.test(value)) fieldError(locale, 'values', 'keyLineBreak')
+      if (value) values[v.name] = value
+    }
+    return this.createProgram(viewer, { name: input.name, spec: { ...input.spec, runsOn: 'server' }, scope: input.scope, values, writePolicy: 'ask' }, locale)
   }
 
   /** May this connection's program still run (the registry's sweep stops one that may not): it is there, a program on
