@@ -8,7 +8,7 @@
 // connection mode, an update by its command) says "컴퓨터에서 설정해요" there (QA TC-270). A backup is a list row there: the
 // date and size, the kind under it, Restore on the right. Computers keep the one page.
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
-import { CheckCircle2, CircleAlert, CircleHelp, CircleX, Download, FolderSync, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { CheckCircle2, CircleAlert, CircleDashed, CircleHelp, CircleX, Download, FolderSync, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
 import clsx from 'clsx'
 import { settingDesc, settingName } from '../../components/settings/SettingRow'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
@@ -285,8 +285,9 @@ function Health({ rev }: { rev: number }) {
   }, [rev])
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
-  // a phone's list: how many checks need a look (the ones listed first here), else that all passed
-  const problems = state.data?.checks.filter((c) => c.status !== 'ok').length
+  // a phone's list: how many checks need a look (the ones listed first here), else that all passed. A step still ahead
+  // (pending: an AI not connected yet, packages the next update brings) is no problem to fix
+  const problems = state.data?.checks.filter((c) => c.status !== 'ok' && !c.pending).length
   useRowNote('health', problems === undefined ? null : problems ? { badge: { text: t('adminHome.toFix', { count: problems }), tone: 'warn' } } : { value: t('system.check.ok') })
   return (
     <Card
@@ -310,18 +311,24 @@ function Health({ rev }: { rev: number }) {
     >
       <Loadable state={state}>
         {(d) => {
-          const problems = d.checks.filter((c) => c.status !== 'ok').sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status])
+          const problems = d.checks.filter((c) => c.status !== 'ok' && !c.pending).sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status])
+          // steps still ahead (DiagnosticCheck.pending): after the problems, in a quiet look, never as a problem
+          const ahead = d.checks.filter((c) => c.status !== 'ok' && c.pending)
           const passed = d.checks.filter((c) => c.status === 'ok')
           const check = (c: (typeof d.checks)[number]) => {
-            const Icon = STATUS_ICON[c.status]
+            const Icon = c.pending ? CircleDashed : STATUS_ICON[c.status]
             return (
-              <li key={c.id} className="flex items-start gap-2.5 py-2.5" data-status={c.status}>
-                <Icon size={16} className={`mt-0.5 shrink-0 ${STATUS_CLS[c.status]}`} aria-label={t(`system.check.${c.status}`)} />
+              <li key={c.id} className="flex items-start gap-2.5 py-2.5" data-status={c.pending ?? c.status}>
+                <Icon size={16} className={`mt-0.5 shrink-0 ${c.pending ? 'text-faint' : STATUS_CLS[c.status]}`} aria-label={t(c.pending ? `system.check.${c.pending}` : `system.check.${c.status}`)} />
                 <span className="min-w-0 flex-1">
                   {/* the disk check is the server's free space, not the team's storage use (Storage above, and Home):
                       the label says so, so the two do not read as two answers to one question */}
                   <span className="block">{c.id === 'disk' ? t('adminux.system.diskCheck') : c.label}</span>
                   {c.detail && <span className="block text-xs text-muted">{c.detail}</span>}
+                  {/* an engine with no AI connection yet (managed): Admin › AI providers, one link */}
+                  {c.pending === 'setup' && c.id.startsWith('engine.') && (
+                    <Link to="/admin/providers" className="mt-1 inline-block text-xs font-medium text-accent-text underline-offset-2 hover:underline" data-testid={`health-setup-${c.id}`}>{t('system.check.connectAi')}</Link>
+                  )}
                 </span>
               </li>
             )
@@ -330,6 +337,7 @@ function Health({ rev }: { rev: number }) {
             <>
               <ul className="divide-y divide-line text-sm" data-testid="diagnostics">
                 {problems.map(check)}
+                {ahead.map(check)}
                 {passed.length > 0 && (
                   <li className="py-2.5">
                     <div className="flex items-center gap-2.5">
