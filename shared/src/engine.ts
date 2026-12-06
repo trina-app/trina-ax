@@ -17,10 +17,12 @@ export const EngineEvent = z.discriminatedUnion('type', [
    * the engine's structured result gives them (Claude Code's tool_use_result): the search server's own, never text a
    * model wrote (server/src/chat/turn.ts searchSources); a sub-agent's search alike. agent: what the sub-agent of an
    * Agent call did (Claude Code's AgentOutput; absent when it failed: its result is then a plain string). searchAction:
-   * what a Codex web search did when it was not a query (its item's action: a result opened, or looked inside) */
+   * what a Codex web search did when it was not a query (its item's action: a result opened, or looked inside). notRun:
+   * the engine refused the call before any tool ran (Claude Code: a tool name it does not have, input it rejected): the
+   * AI's own slip, which it tries again; no step is shown for it (server/src/chat/turn.ts) */
   z.object({ type: z.literal('tool_end'), id: z.string(), ok: z.boolean(), summary: z.string().optional(), output: z.string().optional(),
     sources: z.array(z.object({ title: z.string(), url: z.string() })).optional(), parentId: z.string().optional(), agent: AgentStats.optional(),
-    searchAction: z.enum(['open', 'find']).optional() }),
+    searchAction: z.enum(['open', 'find']).optional(), notRun: z.literal(true).optional() }),
   /** a sub-agent is still working (Claude Code system/task_progress): its totals so far; id = the Agent call's id */
   z.object({ type: z.literal('agent_progress'), id: z.string(), stats: AgentStats }),
   /** the engine's own report of what it was started with (Claude Code system/init): checked against the lockdown */
