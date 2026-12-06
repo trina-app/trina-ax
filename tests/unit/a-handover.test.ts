@@ -359,37 +359,64 @@ describe('a hosted team', () => {
     } finally { db2.close() }
   })
 
-  test('the tenant\'s mfa-reset honors the same lock: owners and admins refused (exit 3, nothing removed), members not', () => {
+  test('mfa-reset honors the same lock in admin.js and the account CLI: owners and admins refused (exit 3, authenticator and sign-ins kept), members and guests not', () => {
     const base = path.join(WORK, `handover-mfa-cli-${process.pid}`)
     fs.rmSync(base, { recursive: true, force: true })
     fs.mkdirSync(path.join(base, 'team'), { recursive: true })
     fs.mkdirSync(path.join(base, 'data'), { recursive: true })
     const cfgFile = path.join(base, 'server.json')
+    const dbFile = path.join(base, 'data', 'app.db')
     fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'dev', dataDir: path.join(base, 'data'), teamRoot: path.join(base, 'team'), publicOrigins: ['https://acme.example.com'] }))
-    const db = openDb(path.join(base, 'data', 'app.db'))
+    const db = openDb(dbFile)
     db.query("INSERT INTO users (id, username, name, role) VALUES ('mina', 'mina', 'Mina', 'owner'), ('olga', 'olga', 'Olga', 'admin'), ('kim', 'kim', 'Kim', 'member')").run()
-    db.query("INSERT INTO settings (key, value) VALUES ('handover.recoveryLock', ?)").run(JSON.stringify({ since: new Date().toISOString(), transferId: 't1' }))
+    db.query("INSERT INTO users (id, username, name, role, guest) VALUES ('gil', 'gil', 'Gil', 'member', 1)").run()
+    const now = new Date().toISOString(), later = new Date(Date.now() + 86_400_000).toISOString()
+    for (const id of ['mina', 'olga', 'kim', 'gil']) {
+      db.query("INSERT INTO user_mfa (user_id, secret_enc, created_at, enabled_at) VALUES (?, 'x', ?, ?)").run(id, now, now)
+      db.query("INSERT INTO sessions (id, user_id, token_hash, client, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, 'web', ?, ?, ?)").run(`s-${id}`, id, `h-${id}`, now, now, later)
+    }
+    db.query("INSERT INTO settings (key, value) VALUES ('handover.recoveryLock', ?)").run(JSON.stringify({ since: now, transferId: 't1' }))
     db.close()
-    const run = (...args: string[]) => {
-      const p = Bun.spawnSync([process.execPath, path.resolve(import.meta.dir, '../../server/src/system/cli.ts'), ...args], { env: { ...process.env, MYCEL_CONFIG: cfgFile, MYCEL_MODE: 'dev' } })
+    const spawn = (file: string, args: string[]) => {
+      const p = Bun.spawnSync([process.execPath, path.resolve(import.meta.dir, '../../server/src', file), ...args], { env: { ...process.env, MYCEL_CONFIG: cfgFile, MYCEL_MODE: 'dev' } })
       return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() }
     }
-    const owner = run('mfa-reset', '--username', 'mina')
-    expect(owner.code).toBe(3)
-    expect(owner.out).toBe('')
-    expect(owner.err).toContain('owner_recovery_locked')
-    expect(run('mfa-reset', '--username', 'olga').code).toBe(3)
-    expect(run('mfa-reset', '--username', 'kim').code).toBe(0)
-    const auditCount = () => {
-      const d = openDb(path.join(base, 'data', 'app.db'))
-      try { return (d.query("SELECT COUNT(*) n FROM audit_log WHERE action = 'auth.mfa_reset'").get() as { n: number }).n } finally { d.close() }
+    const adminJs = (...a: string[]) => spawn('system/cli.ts', a)
+    const account = (...a: string[]) => spawn('auth/cli.ts', a)
+    const kept = (id: string) => {
+      const d = openDb(dbFile)
+      try {
+        return {
+          mfa: (d.query('SELECT COUNT(*) n FROM user_mfa WHERE user_id = ?').get(id) as { n: number }).n,
+          sessions: (d.query('SELECT COUNT(*) n FROM sessions WHERE user_id = ?').get(id) as { n: number }).n,
+          audits: (d.query("SELECT COUNT(*) n FROM audit_log WHERE action = 'auth.mfa_reset' AND target = ?").get(id) as { n: number }).n,
+        }
+      } finally { d.close() }
     }
-    expect(auditCount()).toBe(1)
-    expect(JSON.parse(run('owner-recovery-claimed').out)).toEqual({ ok: true, cleared: true })
-    const after = run('mfa-reset', '--username', 'olga')
+    for (const run of [adminJs, account]) {
+      for (const u of ['mina', 'olga']) {
+        const r = run('mfa-reset', '--username', u)
+        expect(r.code).toBe(3)
+        expect(r.out).toBe('')
+        expect(r.err).toContain('owner_recovery_locked')
+        expect(kept(u)).toEqual({ mfa: 1, sessions: 1, audits: 0 })
+      }
+    }
+    // the account CLI's reset-link: the same exit 3
+    expect(account('reset-link', '--username', 'olga').code).toBe(3)
+    // a member and a guest are not under the lock
+    expect(adminJs('mfa-reset', '--username', 'kim').code).toBe(0)
+    expect(kept('kim')).toEqual({ mfa: 0, sessions: 0, audits: 1 })
+    expect(account('mfa-reset', '--username', 'gil').code).toBe(0)
+    expect(kept('gil')).toEqual({ mfa: 0, sessions: 0, audits: 1 })
+    // after the claim: allowed again
+    expect(JSON.parse(adminJs('owner-recovery-claimed').out)).toEqual({ ok: true, cleared: true })
+    const after = adminJs('mfa-reset', '--username', 'olga')
     expect(after.code).toBe(0)
-    expect(JSON.parse(after.out)).toMatchObject({ ok: true })
-    expect(auditCount()).toBe(2)
+    expect(JSON.parse(after.out)).toMatchObject({ ok: true, removed: true })
+    expect(kept('olga')).toEqual({ mfa: 0, sessions: 0, audits: 1 })
+    expect(account('mfa-reset', '--username', 'mina').code).toBe(0)
+    expect(kept('mina')).toEqual({ mfa: 0, sessions: 0, audits: 1 })
   })
 })
 
