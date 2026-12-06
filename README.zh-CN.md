@@ -41,7 +41,7 @@ https://github.com/user-attachments/assets/69b253cb-f86a-4322-b6b4-ad0065cf8e95
 | --- | --- | --- |
 | **AI&nbsp;账号** | 所有者或管理员接入 Claude 或 OpenAI 的 API 密钥，或条款允许的套餐。 | 全员都能提问、得到回答；token 上限可按人、小组或团队设置。 |
 | **Google** | 共享 Drive 文件夹，或为 Gmail、Calendar、Docs 和 Sheets 接入一个团队 Google 账号。 | 你选定的人在对话里使用；每个人也能接入自己的账号。 |
-| **应用** | 选用 Higgsfield、Notion、Linear、Figma 等，或填地址接入任意 MCP 服务器。 | 每个人的对话里都能用应用的工具：共用团队账号登录，或各自登录。 |
+| **应用** | 选用 Higgsfield、Notion、Linear、GitHub 等，或填地址接入任意 MCP 服务器。 | 每个人的对话里都能用应用的工具：共用团队账号登录，或各自登录。 |
 | **公司&nbsp;API** | 填一个地址、一个密钥和几行说明。 | AI 可以调用你们自己的系统，范围仅限这个地址。 |
 | **Slack** | 所有者或管理员添加一次。 | 在私信里，或在邀请了 Trina 的频道里提问，Trina 按你本人的权限回答。 |
 | **技能** | 写一个 `SKILL.md`，或直接导入你 `.claude`、`.codex` 文件夹里的技能。 | 每个人的 AI 都按同样的步骤做。输入 `/` 就能用。 |

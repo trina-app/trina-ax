@@ -41,7 +41,7 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 | --- | --- | --- |
 | **Akun&nbsp;AI** | Owner atau admin menghubungkan kunci API Claude atau OpenAI, atau paket yang ketentuannya mengizinkan. | Jawaban untuk seluruh tim, dengan batas token per orang, grup, atau tim. |
 | **Google** | Bagikan folder Drive, atau hubungkan satu akun Google tim untuk Gmail, Calendar, Docs, dan Sheets. | Orang yang Anda pilih memakainya di chat; siapa pun bisa menambah akunnya sendiri. |
-| **Aplikasi** | Pilih Higgsfield, Notion, Linear, Figma, dan lainnya, atau tambahkan server MCP apa pun lewat alamatnya. | Alat aplikasi ada di chat semua orang, dengan satu login tim atau login masing-masing. |
+| **Aplikasi** | Pilih Higgsfield, Notion, Linear, GitHub, dan lainnya, atau tambahkan server MCP apa pun lewat alamatnya. | Alat aplikasi ada di chat semua orang, dengan satu login tim atau login masing-masing. |
 | **API perusahaan Anda** | Tambahkan alamat, kunci, dan beberapa catatan. | AI memanggil sistem Anda sendiri, hanya di bawah alamat itu. |
 | **Slack** | Owner atau admin menambahkannya sekali. | Tanya Trina lewat pesan langsung atau di kanal mana pun tempat Trina diundang, dengan akses Anda sendiri. |
 | **Skill** | Tulis `SKILL.md`, atau bawa skill dari folder `.claude` atau `.codex` Anda. | AI semua orang mengikuti langkah yang sama. Ketik `/` untuk memakai salah satunya. |

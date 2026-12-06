@@ -41,7 +41,7 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 | --- | --- | --- |
 | **Cuenta&nbsp;de&nbsp;IA** | El propietario o un admin conecta una clave de API de Claude u OpenAI, o un plan cuyas condiciones lo permitan. | Respuestas para todo el equipo, con límites de tokens por persona, grupo o equipo. |
 | **Google** | Comparte carpetas de Drive o conecta una cuenta de Google del equipo para Gmail, Calendar, Docs y Sheets. | Las personas que elijas lo usan en sus chats; cada uno puede añadir su propia cuenta. |
-| **Apps** | Elige Higgsfield, Notion, Linear, Figma y más, o añade cualquier servidor MCP por su dirección. | Las herramientas de la app en los chats de todos, con una sesión del equipo o la de cada persona. |
+| **Apps** | Elige Higgsfield, Notion, Linear, GitHub y más, o añade cualquier servidor MCP por su dirección. | Las herramientas de la app en los chats de todos, con una sesión del equipo o la de cada persona. |
 | **La API de tu empresa** | Añade su dirección, una clave y unas notas. | La IA llama a tu propio sistema, solo bajo esa dirección. |
 | **Slack** | El propietario o un admin lo añade una vez. | Pregunta a Trina por mensaje directo o en cualquier canal al que la hayan invitado, con tus propios permisos. |
 | **Skills** | Escribe un `SKILL.md`, o trae las skills de tu carpeta `.claude` o `.codex`. | La IA de todos sigue los mismos pasos. Escribe `/` para usar una. |
