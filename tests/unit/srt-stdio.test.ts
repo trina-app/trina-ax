@@ -281,17 +281,21 @@ describe('the parts', () => {
     expect(specProblems({ integrationId: 'a', command: 'npx', args: ['a\0b'], env: {} }).join()).toContain('NUL')
   })
 
-  test('the budget: 25 % of the slice in 256 MB programs, 1 to 6, 2 on the direct path', () => {
+  test('the budget: 25 % of the slice in 768 MB programs, at most 6, 2 on the direct path; none fits: 0', () => {
     const GiB = 1024 ** 3
-    expect(connectorCap({ memoryBytes: 2 * GiB })).toBe(2)
-    expect(connectorCap({ memoryBytes: 3 * GiB })).toBe(3)
+    expect(connectorCap({ memoryBytes: 3 * GiB })).toBe(1)
+    expect(connectorCap({ memoryBytes: 6 * GiB })).toBe(2)
+    expect(connectorCap({ memoryBytes: 8 * GiB })).toBe(2)
     expect(connectorCap({ memoryBytes: 64 * GiB })).toBe(CONNECTOR_MAX)
-    expect(connectorCap({ memoryBytes: 512 * 1024 ** 2 })).toBe(1)
+    // a server too small for one program within the budget: 0 (the registry still runs one, a second waits for it)
+    expect(connectorCap({ memoryBytes: 2 * GiB })).toBe(0)
+    expect(connectorCap({ memoryBytes: 512 * 1024 ** 2 })).toBe(0)
     expect(connectorCap({ memoryBytes: null })).toBe(1)
     expect(connectorCap({ memoryBytes: 16 * GiB, direct: true })).toBe(DIRECT_CONNECTOR_MAX)
     expect(connectorCap({ memoryBytes: 4 * GiB, perProgramMiB: 512 })).toBe(2)
     expect(connectorLimits()).toEqual(CONNECTOR_LIMITS)
-    expect(CONNECTOR_LIMITS).toMatchObject({ memoryMiB: 256, pids: 128, cpus: 0.5 })
+    // the whole run (srt, the bridge, npx's node and the server's node) fits: an idle probe run used ~216 MiB
+    expect(CONNECTOR_LIMITS).toMatchObject({ memoryMiB: 768, pids: 128, cpus: 0.5 })
     expect(connectorLimits(100000).memoryMiB).toBe(4096)
     // the slice's MemoryMax when there is one, else the machine's
     const cg = path.join(ROOT, 'cg')

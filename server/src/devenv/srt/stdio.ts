@@ -51,13 +51,16 @@ const rmFile = (f: string) => { try { fs.rmSync(f, { force: true }) } catch {} }
 // ---------------- the limits ----------------
 
 /** How many connector programs may run at once: CONNECTOR_BUDGET_SHARE of `memoryBytes` (the devenv slice's MemoryMax,
- * on the direct path the container's limit, with neither the machine's memory) in programs of `perProgramMiB`, at
- * least 1, at most CONNECTOR_MAX (DIRECT_CONNECTOR_MAX on the direct path). */
+ * on the direct path the container's limit, with neither the machine's memory) in programs of `perProgramMiB`, at most
+ * CONNECTOR_MAX (DIRECT_CONNECTOR_MAX on the direct path). 0 when not even one fits in the budget: the registry still
+ * runs one (stdio-srt.ts; its own memory limit bounds it, and it stops when idle), and a second waits for it with
+ * 'no_room' (the coordinator's call of 2026-12-06: one program on a small server beats none). Memory that cannot be
+ * read: 1. */
 export function connectorCap(o: { memoryBytes: number | null; perProgramMiB?: number; direct?: boolean }): number {
   const per = (o.perProgramMiB ?? CONNECTOR_LIMITS.memoryMiB) * 1024 * 1024
   const max = o.direct ? DIRECT_CONNECTOR_MAX : CONNECTOR_MAX
   if (!o.memoryBytes || !Number.isFinite(o.memoryBytes) || o.memoryBytes <= 0) return 1
-  return Math.max(1, Math.min(max, Math.floor((o.memoryBytes * CONNECTOR_BUDGET_SHARE) / per)))
+  return Math.max(0, Math.min(max, Math.floor((o.memoryBytes * CONNECTOR_BUDGET_SHARE) / per)))
 }
 
 /** The memory the connector budget is a share of: the devenv slice's MemoryMax (systemd), the container's limit (the

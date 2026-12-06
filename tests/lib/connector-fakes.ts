@@ -35,7 +35,7 @@ export interface FakeRun extends ConnectorRun {
 let runs = 0
 /** An in-memory MCP server over the ConnectorRun interface. `stderr`: what its stderr tail says (already redacted by the
  * caller's hide, as stdio.ts does). */
-export function fakeRun(o: { stuck?: boolean; stderr?: string; hide?: (s: string) => string; delayMs?: number } = {}): FakeRun {
+export function fakeRun(o: { stuck?: boolean; stderr?: string; hide?: (s: string) => string; delayMs?: number; stopMs?: number } = {}): FakeRun {
   const listeners: ((l: string) => void)[] = []
   let end!: (v: { why: string }) => void
   const exited = new Promise<{ why: string }>((r) => { end = r })
@@ -65,7 +65,7 @@ export function fakeRun(o: { stuck?: boolean; stderr?: string; hide?: (s: string
     onLine(cb) { listeners.push(cb) },
     stderrTail() { return (o.hide ?? ((s: string) => s))(o.stderr ?? '') },
     crash() { if (done) return; done = true; for (const f of drainers) f(); end({ why: '' }) },
-    async stop(why = 'stopped') { if (done) return; done = true; run.stopped = why; for (const f of drainers) f(); end({ why }) },
+    async stop(why = 'stopped') { if (done) return; run.stopped = why; if (o.stopMs) await Bun.sleep(o.stopMs); done = true; for (const f of drainers) f(); end({ why }) },
   }
   return run
 }

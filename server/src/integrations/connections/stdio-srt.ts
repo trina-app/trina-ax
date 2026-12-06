@@ -20,6 +20,9 @@ import { NetError, TIMEOUT_MS, type NetRequest, type NetResponse } from './net'
 import { pickToStop, START_MS, type ConnectorRun, type ConnectorSpec } from '../../devenv/srt/stdio'
 import type { Reason } from './text'
 
+/** what the AI hears on a server whose budget holds no program (it runs one), when that one is working */
+export const NO_ROOM = 'this server has memory for only one program at a time, and another program is working on it now; try again in a minute, connect this one on a computer from the desktop app, or give the server more memory'
+
 /** at most this many calls of one program run at once (the plan's per-process limit) */
 export const MAX_IN_FLIGHT = 4
 /** at most this many calls wait behind them; one more is refused for now, never buffered */
@@ -39,7 +42,7 @@ export const INIT_MS = 120_000
  * connection changes); the others are stored on the connection (service.ts statusOf). */
 export class ProgramError extends Error {
   name = 'ProgramError'
-  constructor(readonly code: 'busy' | 'full' | 'needs_look' | 'start_failed' | 'stopped', message: string) { super(message) }
+  constructor(readonly code: 'busy' | 'full' | 'needs_look' | 'no_room' | 'start_failed' | 'stopped', message: string) { super(message) }
   /** the reason stored on the connection (text.ts), or null for a refusal that is only for now */
   get reason(): Reason | null {
     return this.code === 'needs_look' ? 'program_crashed' : this.code === 'start_failed' || this.code === 'stopped' ? 'program_failed' : null
@@ -52,7 +55,7 @@ export interface ProgramStart { key: string; name: string; spec: ConnectorSpec; 
 
 export interface ProgramsDeps {
   start(p: ProgramStart): Promise<ConnectorRun>
-  /** how many programs may run at once (stdio.ts connectorCap) */
+  /** how many programs may run at once (stdio.ts connectorCap; 0: none fits in the budget, one runs anyway) */
   cap(): number
   now?(): number
   /** the program crashed CRASH_LIMIT times within CRASH_WINDOW_MS (`tail`: its stderr, redacted) */
@@ -69,6 +72,8 @@ type Message = Record<string, unknown>
 class Program {
   run: ConnectorRun | null = null
   starting: Promise<ConnectorRun> | null = null
+  /** its process is being stopped (set before any await): a call waits for it, then starts it again */
+  stopping: Promise<void> | null = null
   key = ''
   name = ''
   lastUsed = 0
@@ -184,23 +189,39 @@ export class Programs {
       const s = start()
       p.name = s.name
       if (p.starting) { await p.starting.catch(() => {}); continue }
+      // being stopped (to make room, idle, a new key): never handed out; the call waits, then starts it again
+      if (p.stopping) { await p.stopping; continue }
       if (p.run && p.key === s.key) return p.run
       // what it starts with changed (its command or its sealed values): swapped only once no other call is in flight
       // (this call holds one slot); until then every call keeps the process it has (review of #1162)
       if (p.run && p.active > 1) return p.run
-      if (p.run) await this.stopRun(p, p.run, 'its command changed')
+      if (p.run) { await this.stop(p.id, 'its command changed'); continue }
       p.starting = this.launch(p, s)
       try { return await p.starting } finally { p.starting = null }
     }
   }
 
+  /** The count cap, one launch at a time (review of #1177): the pick and the victim's stop hold `room`, so two launches
+   * never share a victim nor both start past the cap. A launch that is past it counts as running (`starting`). */
+  private room: Promise<void> = Promise.resolve()
+  private makeRoom(p: Program): Promise<void> {
+    const turn = this.room.then(async () => {
+      // the count cap: the least recently used program with no call in flight makes room; none: refused for now
+      const others = [...this.progs.values()].filter((q) => q !== p && ((q.run && !q.stopping) || q.starting))
+        .map((q) => ({ key: q.id, lastUsed: q.lastUsed, inFlight: q.active + q.waiting.length + (q.starting ? 1 : 0) }))
+      // a server whose budget holds no program still runs one (its own memory limit bounds it; it stops when idle); a
+      // second one waits for it, in words that say why (for now, like 'busy': no mark on the connection)
+      const cap = this.deps.cap()
+      const pick = pickToStop(others, Math.max(1, cap))
+      if ('refuse' in pick) throw cap < 1 ? new ProgramError('no_room', NO_ROOM) : new ProgramError('busy', pick.refuse)
+      if (pick.stop) await this.stop(pick.stop, 'made room for another program')
+    })
+    this.room = turn.catch(() => {})
+    return turn
+  }
+
   private async launch(p: Program, s: ProgramStart): Promise<ConnectorRun> {
-    // the count cap: the least recently used program with no call in flight makes room; none: refused for now
-    const others = [...this.progs.values()].filter((q) => q !== p && (q.run || q.starting))
-      .map((q) => ({ key: q.id, lastUsed: q.lastUsed, inFlight: q.active + q.waiting.length + (q.starting ? 1 : 0) }))
-    const pick = pickToStop(others, Math.max(1, this.deps.cap()))
-    if ('refuse' in pick) throw new ProgramError('busy', pick.refuse)
-    if (pick.stop) await this.stop(pick.stop, 'made room for another program')
+    await this.makeRoom(p)
     let run: ConnectorRun
     try { run = await this.deps.start(s) } catch (e) {
       this.noteCrash(p, '')
@@ -323,7 +344,14 @@ export class Programs {
     const p = this.progs.get(id)
     if (!p) return
     if (p.starting) await p.starting.catch(() => {})
-    if (p.run) await this.stopRun(p, p.run, why)
+    if (p.stopping) return p.stopping
+    const run = p.run
+    if (!run) return
+    // marked before any await: a call that comes meanwhile waits for the stop (ensure), never gets this process
+    p.stopping = (async () => {
+      try { await this.stopRun(p, run, why) } finally { this.ended(p, run, why); p.stopping = null }
+    })()
+    return p.stopping
   }
 
   /** The connection went (Remove): its program stops and nothing of it is kept here. */
