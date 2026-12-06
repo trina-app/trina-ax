@@ -248,6 +248,13 @@ export function listeningPort(tail: string): number | null {
   return n >= 1 && n <= 65535 ? n : null
 }
 
+/** A connector program did not start because of the server's own setup (the forwarder's helper cannot run as a run
+ * unit, there is no forwarder), not because of the program or its command: the same on every try, until whoever runs
+ * the server fixes it (the message says how). Programs (connections/stdio-srt.ts) tells the AI and the log so. */
+export class ConnectorServerError extends Error {
+  name = 'ConnectorServerError'
+}
+
 /** what the bridge writes on stderr once it listens (stdio-bridge.mjs) */
 const LISTENING = 'stdio-bridge: listening on 127.0.0.1:'
 
@@ -269,9 +276,14 @@ async function reach(ctx: ConnectorContext, runId: string, files: ReturnType<typ
       continue
     }
     const fwd = sys.connectorForward ?? sys.forward
-    if (!fwd) throw new Error('this server cannot reach a program in the dev environment (no forwarder)')
+    if (!fwd) throw new ConnectorServerError('this server cannot reach a program in the dev environment (no forwarder: MYCEL_SANDBOX_HELPER)')
     const f = await fwd({ runId, port, socket: files.socket }).catch((e: Error) => ({ error: e.message }))
-    if ('error' in f) { last = f.error; continue }
+    if ('error' in f) {
+      // the helper cannot run at all (QA 2026-12-06: exit 126): no point in trying again until the deadline
+      if ('server' in f && f.server) throw new ConnectorServerError(`the server cannot reach the program: ${f.error}`.slice(0, 400))
+      last = f.error
+      continue
+    }
     // the run's first process was reaped while the forwarder started: nothing goes to it
     if (!alive()) { f.stop(); last = 'the run ended'; break }
     // the socket by its own inode, never through a link (a forwarder of the run account: held.ts)
@@ -370,7 +382,8 @@ export async function startConnector(ctx: ConnectorContext, spec: ConnectorSpec)
     cleanup()
     liveRuns.delete(runId)
     const tail = keptTail.trim().split('\n').filter((l) => !l.startsWith('stdio-bridge: listening')).slice(-3).join(' | ')
-    throw new Error(`${(e as Error).message}${tail ? ` (${tail.slice(0, 400)})` : ''}`)
+    const message = `${(e as Error).message}${tail ? ` (${tail.slice(0, 400)})` : ''}`
+    throw e instanceof ConnectorServerError ? new ConnectorServerError(message) : new Error(message)
   }
 }
 

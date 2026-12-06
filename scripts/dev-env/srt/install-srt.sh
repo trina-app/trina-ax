@@ -11,7 +11,8 @@
 #     root-owned;
 #   - the libraries a run has without pip or npm install: the docrun group's Python programs in /opt/trina/python
 #     (python-pptx, matplotlib) and node-libs.package-lock.json in /opt/trina/node-libs (pptxgenjs, docx);
-#   - /opt/trina/devenv/run-wrap and stdio-bridge.mjs (a connector program's pipes), the run template
+#   - /opt/trina/devenv/run-wrap, stdio-bridge.mjs (a connector program's pipes) and mycel-sandbox (root/'s helper, for
+#     the run units: a run cannot reach root/), the run template
 #     /etc/systemd/system/trina-dev@.service (each run is one instance;
 #     docs/DECISIONS.md "Dev environment on srt: runs as template units"), the polkit rule for the run units, the
 #     <ID>-devenv.slice with the plan caps;
@@ -262,6 +263,15 @@ install -d -o root -g root -m 755 "$OPT/devenv"
 T=$(mktemp); cp "$HERE/run-wrap" "$T"; put_changed "$T" 755 "$OPT/devenv/run-wrap" || true
 # the stdio bridge of a program that runs as a connector (server/src/devenv/srt/stdio.ts): read by the run's node
 T=$(mktemp); cp "$HERE/stdio-bridge.mjs" "$T"; put_changed "$T" 644 "$OPT/devenv/stdio-bridge.mjs" || true
+# the mycel-sandbox helper that a run unit runs (a preview's port-forward and port-bridge, a connector's forwarder;
+# server/src/devenv/srt/config.ts SRT_PATHS.unitHelper). Never root/'s own copy: the run template hides $BASE/root from a
+# run (InaccessiblePaths), and a unit that runs it ends with exit 126 (QA 2026-12-06). mycel-ctl update runs this script
+# again when an update brings a new root/mycel-sandbox, so the copy follows it
+if [ -f "$BASE/root/mycel-sandbox" ]; then
+  T=$(mktemp); cp "$BASE/root/mycel-sandbox" "$T"; put_changed "$T" 755 "$OPT/devenv/mycel-sandbox" || true
+elif [ "$IMAGE_MODE" = 0 ]; then
+  say "warning: no $BASE/root/mycel-sandbox: previews and programs on the team server cannot start until an update brings it"
+fi
 if [ "$IMAGE_MODE" = 1 ]; then
   say "image mode done: srt $SRT_VERSION, node $NODE_VERSION, run-wrap. The dev environment is not turned on"
   exit 0

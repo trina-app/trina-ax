@@ -59,7 +59,7 @@ import { gitWrapperSource } from './git-guard'
 import { othersLive, sweepHooks, sweepRoots, visibleOf } from './hook-sweep'
 import { entryGuard, entryPins, hideDeniedNames, lockedTops, lockFolders, makeGuardDir, writePins } from './mounts'
 import { _resetQueue, cancelTicket, endOrphanTickets, grantTicket, heldCommands, noteServed, pickNext, servedNow, startOrder, ticketIds, withoutTickets } from './queue'
-import { directSystem, systemdSystem, type Forwarder, type SrtSystem } from './system'
+import { directSystem, systemdSystem, type Forwarder, type ForwardError, type SrtSystem } from './system'
 import { macConfig, macSystem } from './system-mac'
 import { END_NOTE, endRow, type EndReason } from './end'
 import { forgetCopiedIn, readCopiedIn, type CopiedGroup } from './copied-in'
@@ -201,7 +201,7 @@ const lastPreview = new Map<string, number>()
 /** The folders each live run may write, by run id (hook-sweep.ts othersLive): kept until its sweep after it ended. */
 const liveSweeps = new Map<string, { userId: string; roots: string[]; rowId?: string }>()
 
-function reset() { liveSweeps.clear(); for (const f of forwarders.values()) void f.then((x) => { if ('stop' in x) x.stop() }); forwarders.clear(); lastPreview.clear(); active.clear(); rootLocks.clear(); idleSince.clear(); imds = null; planCache = null; selfTest = null; selfTestRun = null; selfTestGen++; loggedDown = ''; _resetQueue() }
+function reset() { liveSweeps.clear(); for (const f of forwarders.values()) void f.then((x) => { if ('stop' in x) x.stop() }); forwarders.clear(); lastPreview.clear(); active.clear(); rootLocks.clear(); idleSince.clear(); imds = null; planCache = null; selfTest = null; selfTestRun = null; selfTestGen++; fwdCheck = null; fwdCheckRun = null; loggedDown = ''; _resetQueue() }
 
 let planCache: { at: number; state: PlanState } | null = null
 let selfTest: { at: number; problem: string } | null = null
@@ -247,6 +247,25 @@ export async function srtProblem(c = srtConfig()): Promise<string> {
     if (!selfTest) return await selfTestRun
   }
   return selfTest.problem
+}
+
+let fwdCheck: { at: number; problem: string } | null = null
+let fwdCheckRun: Promise<string> | null = null
+/** Can this server run a program on the team server or a preview ('' = yes, else why not, for the log)? srtProblem,
+ * then the forwarder's helper as a run unit (SrtSystem.forwardProblem: QA 2026-12-06, the helper in a folder the run
+ * template hides). Cached like the self-test: a minute after a problem, ten after a pass. */
+export async function connectorProblem(c = srtConfig()): Promise<string> {
+  const p = await srtProblem(c)
+  if (p) return p
+  if (!c.system.forwardProblem) return ''
+  if (!fwdCheck || Date.now() - fwdCheck.at > (fwdCheck.problem ? 60_000 : 10 * 60_000)) {
+    if (!fwdCheckRun) {
+      fwdCheckRun = Promise.resolve().then(() => c.system.forwardProblem!()).catch((e) => String(e))
+        .then((problem) => { fwdCheck = { at: Date.now(), problem }; fwdCheckRun = null; return problem })
+    }
+    if (!fwdCheck) return await fwdCheckRun
+  }
+  return fwdCheck.problem
 }
 
 /** the last answer of devEnvDownReason ('' = working): logged once per new reason, and kept while a check is late */
@@ -1677,11 +1696,13 @@ export async function previewSocket(ctx: AppContext, o: { rowId: string; runId: 
   if (!previewAllowed(ctx, o)) return { ok: false, message: 'the dev server is not running' }
   lastPreview.set(o.runId, Date.now())
   const f = await forwarderFor(c, o.runId, o.port)
+  // the server's own setup (the helper cannot run as a run unit): in the log, where whoever runs the server looks
+  if ('error' in f && 'server' in f && f.server) ctx.log.warn('devenv: the preview forwarder cannot run on this server', { error: f.error })
   return 'error' in f ? { ok: false, message: f.error } : { ok: true, socket: f.socket }
 }
 
 /** The forwarder of a run's port (one per run and port; it ends with the run or this process). */
-async function forwarderFor(c: SrtConfig, runId: string, port: number): Promise<Forwarder | { error: string }> {
+async function forwarderFor(c: SrtConfig, runId: string, port: number): Promise<Forwarder | ForwardError> {
   if (!c.system.forward) return { error: 'this server has no preview (no systemd scopes)' }
   const key = `${runId}:${port}`
   let start = forwarders.get(key)

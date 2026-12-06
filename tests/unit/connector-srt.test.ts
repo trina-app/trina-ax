@@ -5,6 +5,7 @@
 // server: team access, the member's view, and the three engines (API, Claude Code, Codex) seeing its tools.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { LocalAppSpec, localCommandLines, runsOnOf, secretArgNames, type Integration } from '@mycel/shared/api'
+import { ConnectorServerError } from '../../server/src/devenv/srt/stdio'
 import { CRASH_LIMIT, IDLE_MS, MAX_IN_FLIGHT, MAX_WAITING, ProgramError, Programs, type ProgramStart } from '../../server/src/integrations/connections/stdio-srt'
 import { integrationsOf, type Integrations } from '../../server/src/integrations/connections/service'
 import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
@@ -254,6 +255,33 @@ describe('the registry', () => {
     expect(r2.written.length - w0).toBe(3)
     await p.close()
     await Promise.all(more)
+  })
+
+  test('a start the server\'s own setup stops (QA 2026-12-06: the forwarder\'s helper could not run): the reason in the log and to the AI, "unavailable", not the command\'s fault and no crash', async () => {
+    const warned: { m: string; d?: object }[] = []
+    let starts = 0
+    const p = new Programs({
+      start: async () => { starts++; throw new ConnectorServerError("the server cannot reach the program: a run unit cannot run /opt/trina/devenv/mycel-sandbox (exit 126: env: 'x': Permission denied): run install-srt.sh again") },
+      cap: () => 6, sweepMs: 3_600_000, log: { warn: (m, d) => { warned.push({ m, d }) } },
+    })
+    for (let i = 0; i < CRASH_LIMIT + 1; i++) {
+      const e = await p.request('s1', () => spec('s1'), init, soon()).catch((x) => x)
+      expect(e).toBeInstanceOf(ProgramError)
+      expect(e.code).toBe('server_setup')
+      expect(e.reason).toBe('program_unavailable')
+      expect(e.message).toContain('Permission denied')
+      expect(e.message).toContain("not the command")
+    }
+    // never "needs a look" (that is for a program that crashes), and every try is in the log with its reason
+    expect(starts).toBe(CRASH_LIMIT + 1)
+    expect(warned).toHaveLength(CRASH_LIMIT + 1)
+    expect(warned[0]).toMatchObject({ m: expect.stringContaining('did not start'), d: { name: 'P-s1', server: true, why: expect.stringContaining('exit 126') } })
+    // a program that fails by itself is still start_failed, logged too
+    const q = new Programs({ start: async () => { throw new Error('cannot reach the program\'s bridge: the run ended (npx: not found)') }, cap: () => 6, sweepMs: 3_600_000, log: { warn: (m, d) => { warned.push({ m, d }) } } })
+    const e2 = await q.request('s2', () => spec('s2'), init, soon()).catch((x) => x)
+    expect([e2.code, e2.reason]).toEqual(['start_failed', 'program_failed'])
+    expect(warned.at(-1)).toMatchObject({ d: { server: false, why: expect.stringContaining('npx: not found') } })
+    await p.close(); await q.close()
   })
 
   test('a connection no longer allowed (removed, switched off): the sweep stops its program', async () => {
