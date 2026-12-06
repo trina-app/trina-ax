@@ -44,6 +44,7 @@ import { activePeople } from '../../team-files/service'
 import { ownSharedFolders, shareReaders } from '../../files/share-readers'
 import { startingRun } from './alive'
 import { projectZoneFolders } from '../../policy/zone'
+import { onTeamChange } from '../../policy/pinned'
 import { othersSkillRoots } from '../../skills/script-copies'
 import type { Principal } from '../../policy/access'
 import { folderView, runSkillFolders, sharedFolderView, sharedPathAccess, sharedReadable, viewAccess, viewHash, type FolderView, type RunWrites } from './access'
@@ -201,7 +202,7 @@ const lastPreview = new Map<string, number>()
 /** The folders each live run may write, by run id (hook-sweep.ts othersLive): kept until its sweep after it ended. */
 const liveSweeps = new Map<string, { userId: string; roots: string[]; rowId?: string }>()
 
-function reset() { liveSweeps.clear(); for (const f of forwarders.values()) void f.then((x) => { if ('stop' in x) x.stop() }); forwarders.clear(); lastPreview.clear(); active.clear(); rootLocks.clear(); idleSince.clear(); imds = null; planCache = null; selfTest = null; selfTestRun = null; selfTestGen++; fwdCheck = null; fwdCheckRun = null; loggedDown = ''; _resetQueue() }
+function reset() { liveSweeps.clear(); for (const f of forwarders.values()) void f.then((x) => { if ('stop' in x) x.stop() }); forwarders.clear(); lastPreview.clear(); active.clear(); rootLocks.clear(); idleSince.clear(); imds = null; planCache = null; selfTest = null; selfTestRun = null; selfTestGen++; fwdCheck = null; fwdCheckRun = null; loggedDown = ''; accessViews.clear(); accessPending.clear(); _resetQueue() }
 
 let planCache: { at: number; state: PlanState } | null = null
 let selfTest: { at: number; problem: string } | null = null
@@ -863,6 +864,8 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
     unsweep = () => liveSweeps.delete(s.runId)
     const settingsFile = path.join(p.run, `${s.runId}.json`)
     fs.writeFileSync(settingsFile, JSON.stringify(settings), { mode: 0o600, flag: 'wx' })
+    // what the server makes in this run's folders while it lives is opened to it at once (accessRefresh)
+    watchAccess(ctx, c, s.runId, settings.filesystem)
     const exitFile = path.join(p.personLogs, `${s.runId}.exit`)
     // srt's write denies in the cwd stay in force while other runs share it (placeholders.ts)
     release = holdPlaceholders(cwd)
@@ -874,13 +877,77 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
     })
     const bridges = bridged.length ? startBridges(ctx, c, s.runId, bridged) : null
     return { ...sp, exited: sp.exited.finally(() => {
-      release(); releaseSkills(); dropGuard(); bridges?.stop(); sweepAfter()
+      release(); releaseSkills(); dropGuard(); bridges?.stop(); sweepAfter(); accessViews.delete(s.runId)
       // a killed browser's profile in a private chat's TMPDIR (a shared chat's TMPDIR goes as a whole)
       const tmp = runTmp(c.base, own)
       // (runs tracked again after a restart whose row has ended no longer count; if that cannot be read, nothing is removed)
       if (!s.space.shared) try { pruneLive(ctx); sweepAfterRun(tmp, runHome(c.base, own), s.runId, s.space.userId, liveSweeps) } catch { /* a later run's end */ }
     }), hash, net }
-  } catch (e) { release(); releaseSkills(); dropGuard(); unsweep(); throw e }
+  } catch (e) { release(); releaseSkills(); dropGuard(); unsweep(); accessViews.delete(s.runId); throw e }
+}
+
+// ---------------- what the server makes while a run lives (the run account's access) ----------------
+// A run of the run account (axrun) reads the team folders through ACLs that root sets before it starts. A file the
+// server makes while it lives gets no usable entry for it: an explicit 0600 cuts the folder's default entry by the
+// mask, and a file renamed in from a work folder has none. QA 2026-12-07: a dev server in a shared project chat
+// answered 404 for the index.html the AI had just saved. So every name the server makes, moves in or chmods in a team
+// folder (policy/pinned.ts onTeamChange) that a live run sees is opened to the run account at once, by the same policy
+// as at a run's start (SrtSystem.refreshAccess: root's pass of a run of /bin/true that names only those paths).
+
+/** each live run's folders, from its settings: what it reads or writes, and what is hidden inside them */
+const accessViews = new Map<string, { roots: string[]; hidden: string[] }>()
+const accessPending = new Set<string>()
+let accessTimer: ReturnType<typeof setTimeout> | null = null
+let accessRunning: Promise<void> = Promise.resolve()
+let accessUnsub: (() => void) | null = null
+let accessLogged = ''
+/** at most this many paths in one pass (more: their folders, which the pass walks) */
+const ACCESS_MAX_PATHS = 64
+const ACCESS_DELAY_MS = 200
+
+const under = (p: string, root: string) => p === root || p.startsWith(root.endsWith('/') ? root : `${root}/`)
+
+/** Does a live run see `abs` (inside a folder it reads or writes, not inside one hidden in it)? */
+export function accessSeen(abs: string, views: Iterable<{ roots: string[]; hidden: string[] }> = accessViews.values()): boolean {
+  for (const v of views) {
+    const root = v.roots.find((r) => under(abs, r))
+    if (root && !v.hidden.some((h) => under(abs, h) && h.length > root.length)) return true
+  }
+  return false
+}
+
+/** The paths for one pass: each once, none inside another, at most `max` (more: their folders). */
+export function accessBatch(paths: Iterable<string>, max = ACCESS_MAX_PATHS): string[] {
+  let list = [...new Set(paths)].sort()
+  for (let round = 0; round < 8 && list.length > max; round++) list = [...new Set(list.map((p) => path.dirname(p)))].sort()
+  const out: string[] = []
+  for (const p of list) if (!out.some((o) => under(p, o))) out.push(p)
+  return out.slice(0, max)
+}
+
+function watchAccess(ctx: AppContext, c: SrtConfig, runId: string, fsSettings: { allowRead?: string[]; allowWrite?: string[]; denyRead?: string[] }) {
+  if (!c.system.refreshAccess) return
+  accessViews.set(runId, { roots: [...(fsSettings.allowWrite ?? []), ...(fsSettings.allowRead ?? [])], hidden: [...(fsSettings.denyRead ?? [])] })
+  accessUnsub ??= onTeamChange((abs) => {
+    if (!accessViews.size || !accessSeen(abs)) return
+    accessPending.add(abs)
+    accessTimer ??= setTimeout(() => {
+      accessTimer = null
+      const paths = accessBatch(accessPending); accessPending.clear()
+      const sys = srtConfig().system
+      accessRunning = accessRunning.then(async () => {
+        const why = await (sys.refreshAccess?.(paths) ?? Promise.resolve('')).catch((e: Error) => e.message)
+        if (why && why !== accessLogged) ctx.log?.warn?.('devenv: a file the server made is not open to the live runs yet (their next start opens it)', { reason: why.slice(0, 300) })
+        accessLogged = why
+      })
+    }, ACCESS_DELAY_MS)
+  })
+}
+
+/** Tests: wait for the passes queued so far */
+export async function _accessSettled(): Promise<void> {
+  while (accessTimer || accessPending.size) await Bun.sleep(ACCESS_DELAY_MS)
+  await accessRunning
 }
 
 // ---------------- a chat's own dev servers on localhost ----------------

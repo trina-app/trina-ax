@@ -269,18 +269,39 @@ func (w *aclWalker) file(dfd int, n string, segs []string, r rule) {
 	w.apply(fd, &st, false, r, procXattr(fd), "/"+joinSegs(segs))
 }
 
-// stripLinked: a file with more than one name keeps no entry of the run account, and one the run account owns goes to
-// the server account in a done pass (fchownat clears set-id bits)
+// stripLinked: a file with more than one name keeps no named entry of the run account. One the run account owns stays
+// the run account's, and in a done pass the server account gets its entry (read and write) and a mask that lets it
+// through: the server reads, replaces and removes it as what it got back. The run account can give a second name only
+// to a file it owns or may read and write (fs.protected_hardlinks), so every name of such a file is one it made in its
+// own folders, and nothing of the server's is opened by it. Given back to the server, the next run could never read it
+// again (a pass never grants on a file with more than one name): uv links its cache into a tool's folder, and `uv tool
+// install httpie` then failed with Permission denied in the next command (QA 2026-12-07). A file with more than one
+// name that the server account owns (a hard link to data/app.db made before the switch) still gets nothing.
 func (w *aclWalker) stripLinked(fd int, st *unix.Stat_t, where string) {
+	x := procXattr(fd)
 	if w.giveback && int(st.Uid) == w.ids.run {
-		if err := unix.Fchownat(fd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH); err != nil {
+		cur, err := getACL(x.get, xattrAccess)
+		if err != nil {
+			w.note("%s: acl: %v", where, err)
+			return
+		}
+		kept := cur[:0:0]
+		for _, e := range cur {
+			if !(e.tag == aclUser && (e.id == uint32(w.ids.run) || e.id == uint32(w.ids.srv))) {
+				kept = append(kept, e)
+			}
+		}
+		srv := uint16(6)
+		if st.Mode&0o111 != 0 {
+			srv = 7
+		}
+		if err := x.set(xattrAccess, encodeACL(accessACL(kept, st.Mode&0o777, map[uint32]uint16{uint32(w.ids.srv): srv}))); err != nil {
 			w.note("%s: give back: %v", where, err)
 		} else {
 			w.given++
-			_ = unix.Fstat(fd, st)
 		}
+		return
 	}
-	x := procXattr(fd)
 	cur, err := getACL(x.get, xattrAccess)
 	if err != nil || cur == nil {
 		return
@@ -401,6 +422,12 @@ func (w *aclWalker) doGrant(g grant) {
 	}
 	for i := 0; i <= last; i++ {
 		next, err := unix.Openat(cur, g.segs[i], dirFlags, 0)
+		if err != nil && i == len(g.segs)-1 && !g.file && errors.Is(err, unix.ENOTDIR) {
+			// the path is a file, not a folder: a settings path that names one file (the access pass of a file the
+			// server made while a run lives, SrtSystem.refreshAccess); file() takes only a regular file, never a link
+			w.file(cur, g.segs[i], g.segs, g.r)
+			return
+		}
 		if err != nil {
 			if !errors.Is(err, unix.ENOENT) {
 				w.note("/%s: %v", joinSegs(g.segs[:i+1]), err)
@@ -862,7 +889,9 @@ func (w *aclWalker) returnTop(fd int, where string) {
 			continue
 		}
 		var st unix.Stat_t
-		if unix.Fstat(efd, &st) == nil && int(st.Uid) == w.ids.run {
+		// a file with more than one name that the run made stays the run account's (stripLinked, in the walk after this:
+		// the server gets its entry); lendTop never lends one, so it is never a name of the server's
+		if unix.Fstat(efd, &st) == nil && int(st.Uid) == w.ids.run && !(st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink != 1) {
 			if err := unix.Fchownat(efd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				w.note("%s/%s: give back: %v", where, n, err)
 			}

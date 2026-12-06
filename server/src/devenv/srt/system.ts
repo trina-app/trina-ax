@@ -82,6 +82,11 @@ export interface SrtSystem {
    * (no unit cgroup) finds the run by its first process, `mycel-sandbox port-forward --pid`. Not a preview: the direct
    * path still has none. Absent: use `forward`. */
   connectorForward?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | ForwardError>) | null
+  /** Open `paths` (team paths the server just made, moved in or chmod'ed) to the run account now, by the policy a run
+   * gets at its start: a run of /bin/true whose settings name only them, so root's pass before it (mycel-ctl devenv-acl
+   * run) sets their entries and masks, and its pass after it closes nothing a live run still has. The caller gives only
+   * paths a live run of the run account sees. Absent: runs are the server account (nothing to open). '' = done */
+  refreshAccess?(paths: readonly string[]): Promise<string>
   /** Can a run unit run the helper that `forward` and `bridge` start ('' = yes, else why not, in words for the log)?
    * Absent or '': nothing to check here (the server runs the helper itself) */
   forwardProblem?(): Promise<string>
@@ -350,6 +355,25 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
       }
       const r = await run([SRT_PATHS.systemdRun, '--scope', '--quiet', '--no-ask-password', `--unit=${unitName(probe, false)}`, `--slice=${installId}-devenv.slice`, '--', '/bin/true']).catch((e) => ({ code: 1, out: '', err: String(e) }))
       return r.code === 0 ? '' : `no run template (${SRT_PATHS.template}: run install-srt.sh again), and cannot start a scope: ${r.err.trim().slice(0, 300)}`
+    },
+    async refreshAccess(paths) {
+      if (!template() || !runsAsOwnAccount() || !paths.length) return ''
+      const rid = ('access' + helperId()).slice(0, 16)
+      const dir = path.join(devenvPaths(base).runTmp, rid)
+      const exitFile = path.join(dir, 'exit')
+      const settingsFile = path.join(runDir, `${rid}.json`)
+      try {
+        fs.mkdirSync(devenvPaths(base).runTmp, { recursive: true, mode: 0o700 })
+        fs.mkdirSync(dir, { mode: 0o700 })
+        fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
+        // read-only: nothing of its is written, so its done pass gives nothing back and keeps every folder a live run has
+        fs.writeFileSync(settingsFile, JSON.stringify({ network: { allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead: [], allowRead: [...paths], allowWrite: [], denyWrite: [] } }), { mode: 0o600, flag: 'wx' })
+        const sp = await startUnit({ runId: rid, cwd: '/', env: {}, limits: { cpus: 1, memoryMiB: 64, pids: 16, runtimeMaxSec: 60 }, exitFile, stdoutFile: '/dev/null', stderrFile: '/dev/null', argv: ['/bin/true'] })
+        await Promise.race([sp.exited, Bun.sleep(30_000)])
+        return readOwnText(exitFile, 64).trim() === '0' ? '' : `the access pass of ${unitName(rid, true)} did not finish`
+      } catch (e) {
+        return `cannot open new files to the run account: ${String((e as Error).message ?? e).slice(0, 300)}`
+      } finally { rmFile(settingsFile); rmTreeHeld(dir) }
     },
     // the helper as a run unit of the run account: the same probe as a forwarder (`mycel-sandbox probe`, exit 0). It
     // would have caught QA 2026-12-06 (the server's copy in <base>/root, which the template hides: exit 126)

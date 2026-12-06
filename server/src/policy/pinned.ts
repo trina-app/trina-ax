@@ -36,6 +36,18 @@ const C = fs.constants
 /** The refusal of a path that has a link on the way now (it had none when it was checked). */
 export const LINKED = 'path changed while it was being used (symbolic link)'
 
+/** Who hears of a name the server made, moved in or chmod'ed in a team folder (its absolute path). The dev environment's
+ * run account reads the team folders through ACLs; a file the server makes while a run lives (an explicit 0600 cuts
+ * the run's entry by the mask; a file renamed in from a work folder has no entry at all) is opened to that run at once
+ * (devenv/srt/runner.ts accessRefresh: QA 2026-12-07, a dev server got 404 for the index.html the AI had just saved).
+ * A listener never throws into a write; it only notes the path. */
+const teamChanges = new Set<(abs: string) => void>()
+export function onTeamChange(fn: (abs: string) => void): () => void { teamChanges.add(fn); return () => { teamChanges.delete(fn) } }
+function told(abs: string): void {
+  if (!teamChanges.size || !teamPathOf(abs)?.segs.length) return
+  for (const f of teamChanges) { try { f(abs) } catch { /* a listener never stops a write */ } }
+}
+
 /** registered team roots (as callers name them) -> their real path (the start of every walk: the root itself is the
  * server's, never a person's) */
 const roots = new Map<string, string>()
@@ -241,6 +253,11 @@ function plain<T>(root: string, dirs: readonly string[], fn: () => T): T {
 /** fs.openSync, never through a link: O_NOFOLLOW is always added (the last name), and below a team root no folder on
  * the way may be a link either. */
 function openImpl(abs: string, flags: number, perm?: number): number {
+  const fd = openImplRaw(abs, flags, perm)
+  if (flags & C.O_CREAT) told(abs)
+  return fd
+}
+function openImplRaw(abs: string, flags: number, perm?: number): number {
   const t = teamPathOf(abs)
   const f = flags | C.O_NOFOLLOW
   if (!t || t.segs.length === 0) return fs.openSync(abs, f, perm)
@@ -310,6 +327,10 @@ export function readdirPinned(abs: string): string[] {
 
 /** fs.mkdirSync(abs, { mode }) (one folder; EEXIST as usual), made in its parent reached without a link. */
 export function mkdirPinned(abs: string, perm = 0o700): void {
+  mkdirPinnedRaw(abs, perm)
+  told(abs)
+}
+function mkdirPinnedRaw(abs: string, perm: number): void {
   const t = teamPathOf(abs)
   if (!t || t.segs.length === 0) { fs.mkdirSync(abs, { mode: perm }); return }
   const m = platform()
@@ -336,6 +357,10 @@ export function mkdirsPinned(abs: string, perm = 0o700): void {
 
 /** fs.renameSync(from, to): both parents reached without a link (a rename never follows its last names). */
 function renameImpl(from: string, to: string): void {
+  renameImplRaw(from, to)
+  told(to)
+}
+function renameImplRaw(from: string, to: string): void {
   const a = teamPathOf(from), b = teamPathOf(to)
   if ((!a && !b) || a?.segs.length === 0 || b?.segs.length === 0) { fs.renameSync(from, to); return }
   const m = platform()
@@ -492,6 +517,8 @@ function chmodImpl(abs: string, perm: number): void {
   if (!teamPathOf(abs)) { fs.chmodSync(abs, perm); return }
   const fd = openPinned(abs, C.O_RDONLY | (C.O_NONBLOCK ?? 0))
   try { fs.fchmodSync(fd, perm) } finally { fs.closeSync(fd) }
+  // chmod sets an ACL's mask from the group bits: 0600 shuts the run account out
+  told(abs)
 }
 
 /** fs.readFileSync(abs) of a team path: opened without a link at any step (O_NONBLOCK: a FIFO never blocks), read from
@@ -916,7 +943,14 @@ function backend(): Backend {
 
 /** The backend, through the test replacements of pinnedSeam when a test set one (never in the server). */
 function be(): Backend {
-  const b = backend()
+  const b0 = backend()
+  // a name made or moved in through a held folder: told after it is there (onTeamChange)
+  const b: Backend = !teamChanges.size ? b0 : {
+    ...b0,
+    openat: (d, name, flags, mode) => { const fd = b0.openat(d, name, flags, mode); if (d && (flags & C.O_CREAT)) told(path.join(d.abs, name)); return fd },
+    mkdirat: (d, name, mode) => { b0.mkdirat(d, name, mode); told(path.join(d.abs, name)) },
+    renameat: (sd, sname, dd, dname, how) => { const ok = b0.renameat(sd, sname, dd, dname, how); if (ok && dd) told(path.join(dd.abs, dname)); return ok },
+  }
   const renamed = pinnedSeam.renameSync !== renameImpl, opened = pinnedSeam.openSync !== openImpl
   if (!renamed && !opened) return b
   const named = (d: Dir | null, name: string) => (d ? path.join(d.abs, name) : name)
@@ -1101,6 +1135,7 @@ export function chmodIn(d: Dir, name: string, mode: number): void {
   if (pinnedSeam.chmodSync !== chmodImpl) { pinnedSeam.chmodSync(path.join(d.abs, name), mode); return }
   const fd = be().openat(d, name, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
   try { fs.fchmodSync(fd, mode) } finally { fs.closeSync(fd) }
+  told(path.join(d.abs, name))
 }
 
 /** Whether `abs` is inside the team folder `root` (then it is reached through held folders, never by its path). */

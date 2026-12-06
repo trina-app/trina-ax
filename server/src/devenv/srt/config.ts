@@ -575,6 +575,9 @@ export function runEnv(i: EnvInput): Record<string, string> {
     // `npm i -g` and `uv tool install` (pip, pipx) install into the run's own home: their programs land in
     // personalBin, the end of PATH. pip --user stays off (PYTHONNOUSERSITE, git-guard.ts; the box's Python is a venv)
     npm_config_prefix: personalPrefix(home),
+    // uv copies from its cache instead of hard-linking: a file with two names is never opened to the run account by a
+    // later pass (mycel-ctl devenv-acl), so a tool installed in one run could not be read in the next (QA 2026-12-07)
+    UV_LINK_MODE: 'copy',
     UV_TOOL_DIR: path.join(personalPrefix(home), 'share', 'uv', 'tools'),
     UV_TOOL_BIN_DIR: personalBin(home),
     PIP_CACHE_DIR: path.join(home, '.cache', 'pip'),
@@ -801,6 +804,7 @@ export function connectorEnv(i: { base: string; integrationId: string; runId: st
     npm_config_update_notifier: 'false',
     PIP_CACHE_DIR: path.join(home, '.cache', 'pip'),
     UV_CACHE_DIR: path.join(home, '.cache', 'uv'),
+    UV_LINK_MODE: 'copy',
     PLAYWRIGHT_BROWSERS_PATH: '0',
   }
 }
