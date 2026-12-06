@@ -5,6 +5,18 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.39.0 — 2026-12-06
+
+- Admin notes: 0.39.0 is a root update: `mycel-ctl` changed (`mfa-reset`), so on Linux servers the update timer installs it in the team's update window (rootSince 0.39.0). Migrations 140_a and 141_a only add columns and tables; the reader level stays 9, so going back to 0.38.x needs no restore (`sudo mycel-ctl update --version 0.38.3` keeps the newer root files). Devices trusted under 0.39.0 aren't remembered after going back. No Windows installer in this release; the Windows installer stays the one of 0.38.2.
+- Server operators can reset an owner's or admin's two-step verification on a Linux server with `sudo mycel-ctl mfa-reset --username <name>` (also how the hosting service's reset reaches a hosted team's server).
+- Owners and admins now confirm it's them with a second step when they open the admin pages, once per device: an authenticator app (with recovery codes) or, when they sign in with Google, Google's own 2-Step Verification. Signing in no longer asks for a code, members are never asked, and a device stays remembered while it is used (it ends after 30 days without use). Manage the methods in Settings › Two-step verification. The team switch "Require two-step sign-in for owners and admins" is gone: the step is always on for the admin pages.
+- After the update, every device that was remembered for two-step sign-in asks for the code once more (devices are now also tied to the linked Google account). If the server is ever rolled back to an older version, devices remembered after this update ask for the code once at the next sign-in.
+- Two-step verification for the admin pages: a recovery code now works even after several wrong codes from the authenticator app, and "Too many wrong codes" says how many minutes to wait. When codes from the app are paused, the screen offers a recovery code and Confirm with Google right there.
+- The Welcome never asks owners to confirm it's them, also on its last screen and when you connect an AI, change the team link or add people to the team's group there. "Do it now" on the last screen asks first when it needs to, with a way back.
+- A change that needs you to confirm it's you (your password, for example) now opens "Confirm it's you" right where you are, instead of an error.
+- Settings › Security on a phone: the two-step rows are named "Authenticator app", "Recovery codes" and "Trusted devices", and each trusted device shows its browser, system and when it was last used. The setup key is easier to read on a phone, and if the page reloads before you save new recovery codes, the app tells you and offers to make new ones.
+- Text-message codes for hosted teams are built in but not offered yet; they appear in Settings › Two-step verification once they are turned on.
+
 ## 0.38.3 — 2026-12-06
 
 - Admin notes: 0.38.3 is an app update (no root change since 0.36.0) with no migrations; the reader level stays 9. No Windows installer in this release; the Windows installer stays the one of 0.38.2. Team-server images from 0.38.3 on carry no AI engine: a new hosted team server downloads Claude Code and Codex at first start, so it must reach downloads.claude.ai and github.com then. Going below 0.36.0 still leaves recovery codes unusable (scrypt since 0.36.0).
