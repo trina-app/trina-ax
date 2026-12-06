@@ -3792,7 +3792,7 @@ export const zh: Record<MessageKey, string> = {
   'credentials.dragCancelled': "顺序没有改变。{label} 仍是第 {n} 个。",
   "credentials.sharedSubscriptions": "允许共享订阅",
   "credentials.sharedRiskTitle": "启用订阅共享？",
-  "credentials.sharedRiskWarning": "新团队默认开启共享；已保存的选择会保留。此设置并不代表获得服务商条款下的许可。请只使用获得授权的账号和套餐。仍需要针对每个连接的同意；共享使用会消耗同样的额度上限，并可能被服务商限制。",
+  "credentials.sharedRiskWarning": "此设置并不代表获得服务商条款下的许可。请只使用获得授权的账号和套餐。仍需要针对每个连接的同意；共享使用会消耗同样的额度上限，并可能被服务商限制。",
   "credentials.sharedRiskConfirm": "启用共享",
   "credentials.sharedSubscriptionsOff": "共享订阅已关闭。请使用个人连接或公司API密钥。",
   "credentials.state.sharing_off": "共享已关闭",

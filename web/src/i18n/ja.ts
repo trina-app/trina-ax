@@ -3797,7 +3797,7 @@ export const ja: Record<MessageKey, string> = {
   'credentials.dragCancelled': "順番は変わっていません。{label} は {n} 番目のままです。",
   'credentials.sharedSubscriptions': "サブスクリプションの共有を許可",
   'credentials.sharedRiskTitle': "サブスクリプションの共有を有効にしますか？",
-  "credentials.sharedRiskWarning": "新規チームでは共有が有効で、保存済みの設定は維持されます。この設定は提供元の利用規約上の許可を与えるものではありません。用途に応じて許可されたアカウントとプランのみを使用してください。接続ごとの同意も必要です。共有利用でも同じ使用量上限を消費し、提供元により制限される場合があります。",
+  "credentials.sharedRiskWarning": "この設定は提供元の利用規約上の許可を与えるものではありません。用途に応じて許可されたアカウントとプランのみを使用してください。接続ごとの同意も必要です。共有利用でも同じ使用量上限を消費し、提供元により制限される場合があります。",
   'credentials.sharedRiskConfirm': "共有を有効にする",
   'credentials.sharedSubscriptionsOff': "サブスクリプションの共有はオフです。個人接続または会社のAPIキーを使用してください。",
   'credentials.state.sharing_off': "共有オフ",

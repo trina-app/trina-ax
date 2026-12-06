@@ -1,0 +1,1 @@
+- New teams start with an API key: the first AI step recommends **Connect with an API key**, and subscription sharing (one Claude or ChatGPT plan for the whole team) is off until the owner turns it on, after the provider-terms warning. Teams that already exist keep their setting. A member's own connection works as before.

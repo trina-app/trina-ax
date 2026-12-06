@@ -7,7 +7,6 @@
 // secret field, purpose, replay, key id), S-13 (redirects of the provider check are not followed).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { API, CREDENTIAL_KINDS, CUSTOM_ADDRESS_KINDS, type SealingKey } from '@mycel/shared/api'
-import { PRODUCT } from '../../shared/src/product'
 import { createLogger } from '../../server/src/log'
 import dns from 'node:dns/promises'
 import fs from 'node:fs'
@@ -98,7 +97,8 @@ describe('sealing key and sealed secrets (S-10)', () => {
 describe('adding connections (checked without spending tokens)', () => {
   test('shared subscriptions need an explicit owner choice and acknowledged risk', async () => {
     const initial = await owner.call('GET', '/api/admin/credentials')
-    expect(initial).toMatchObject({ memberOwn: true, sharedSubscriptions: PRODUCT.sharedSubscriptionsDefault })
+    // a team set up on a fresh server starts with sharing off (docs/decisions/20261206-api-key-first-default.md)
+    expect(initial).toMatchObject({ memberOwn: true, sharedSubscriptions: false })
     // an owner who switched sharing off: from here the explicit choice rules, whatever the edition default
     expect(await owner.call('PATCH', '/api/admin/credential-settings', { sharedSubscriptions: false })).toEqual({ memberOwn: true, sharedSubscriptions: false })
     hits.length = 0

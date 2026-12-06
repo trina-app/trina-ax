@@ -7,7 +7,6 @@ import { setSetting } from '../../server/src/admin/settings'
 import { budgetBlock, createBudget } from '../../server/src/admin/budgets'
 import { memberOwnAllowed, MEMBER_OWN_KEY, resolveCredential } from '../../server/src/credentials/resolve'
 import { sharedSubscriptionsAllowed } from '../../server/src/credentials/policy'
-import { PRODUCT } from '../../shared/src/product'
 import { createCredential, setCredentialSettings } from '../../server/src/credentials/service'
 import { credentialLogins } from '../../server/src/credentials/login'
 import { refreshIdle } from '../../server/src/credentials/chatgpt-tokens'
@@ -42,8 +41,8 @@ test('fresh DB permits personal connections; explicit false and corrupt settings
   expect(memberOwnAllowed(env.db)).toBe(false)
 })
 
-test('fresh DB follows the edition default for shared subscriptions; explicit false and corrupt settings remain closed', () => {
-  expect(sharedSubscriptionsAllowed(env.db)).toBe(PRODUCT.sharedSubscriptionsDefault)
+test('fresh DB shares no subscription (the edition default, off); explicit false and corrupt settings remain closed', () => {
+  expect(sharedSubscriptionsAllowed(env.db)).toBe(false)
   setSetting(env.db, SHARED, false)
   expect(sharedSubscriptionsAllowed(env.db)).toBe(false)
   env.db.query('UPDATE settings SET value = ? WHERE key = ?').run('invalid-json', SHARED)
