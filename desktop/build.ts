@@ -51,6 +51,6 @@ reportReleaseNotices(writeReleaseNotices({
   target: 'portable', arch: 'any',
   kind: 'desktop', includeNative: false,
   // These devDependencies are bundled into main/preload/UI code; Electron itself is external.
-  roots: [{ directory: 'desktop', packages: ['@mycel/shared', 'zod', 'electron-updater', '@xterm/xterm', '@xterm/addon-fit', '@xterm/headless'] }],
+  roots: [{ directory: 'desktop', packages: ['@mycel/shared', 'zod', 'electron-updater', '@xterm/headless'] }],
 }))
 console.log(`built ${out}`)

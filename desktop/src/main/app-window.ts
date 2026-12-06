@@ -49,7 +49,8 @@ import { findTarget } from '../common/find-bar'
 import { FindBar } from './find-bar'
 import type { TeamIo, TerminalHost, TermProject } from './terminal'
 import type { SyncHttp } from './sync/engine'
-import { chatOfUrl, termHeight, termWidth, TERM_HEIGHT, TERM_WIDTH, type TermPlace } from '../common/terminal'
+import { chatOfUrl } from '../common/terminal'
+import { cardRect, cardResized, panelRect, type Box } from '../common/run-card-place'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
 export type Mode = 'welcome' | 'team' | 'offline'
@@ -142,7 +143,7 @@ export class AppWindow {
   readonly chrome: WebContentsView
   /** the team address above the team's sign-in pages, drawn by the app (hostbar.html): a page cannot fake it */
   readonly hostbar: WebContentsView
-  /** the terminal dock under the team page (ui/terminal.ts) */
+  /** the run card and the folder panel over the team page (ui/terminal.ts; docs/decisions/20261206-terminal-pane-removed.md) */
   readonly term: WebContentsView
   /** Cmd/Ctrl+F: the find bar over the view it searches (main/find-bar.ts) */
   readonly findBar: FindBar
@@ -409,7 +410,22 @@ export class AppWindow {
     })
     this.win.on('closed', () => clearTimeout(this.chromeRetry))
     void this.hostbar.webContents.loadURL(`${UI_ORIGIN}/hostbar.html`)
+    // transparent around the card (its shadow, its rounded corners), over the page
+    this.term.setBackgroundColor('#00000000')
     void this.term.webContents.loadURL(`${UI_ORIGIN}/terminal.html`)
+    // the card's page crashed: it loads again and shows the question again (the question waits in the main process)
+    this.term.webContents.on('render-process-gone', () => {
+      // at most 3 reloads a minute (a page that keeps crashing is left as it is: the question still times out)
+      const now = Date.now()
+      this.cardReloads = this.cardReloads.filter((t) => now - t < 60_000)
+      if (this.cardReloads.length >= 3) return
+      this.cardReloads.push(now)
+      setTimeout(() => { if (!this.term.webContents.isDestroyed()) void this.term.webContents.loadURL(`${UI_ORIGIN}/terminal.html`) }, 500)
+    })
+    // loaded again: the question's moment starts again (review L3)
+    this.term.webContents.on('did-finish-load', () => this.cardMoved())
+    // the folder panel closes when the person clicks elsewhere (Escape and the chip again close it too)
+    this.term.webContents.on('blur', () => { if (this.o.terminal?.panelOpen && !this.o.terminal.state().ask) this.o.terminal.openPanel(false) })
     this.win.on('resize', () => this.layout())
     this.win.on('focus', () => {
       void this.recheck(false)
@@ -424,7 +440,6 @@ export class AppWindow {
       this.saveWindow()
       // close the views while the window still exists (WebContentsView contents are not closed with it)
       this.disposeTeam()
-      this.placeTermWindow(false)
       for (const v of [this.shell, this.chrome, this.hostbar, this.term]) if (!v.webContents.isDestroyed()) v.webContents.close()
       this.findBar.dispose()
       debug('window closed, team disposed')
@@ -434,6 +449,8 @@ export class AppWindow {
       this.keysAtBlur = this.keys
     })
     this.win.on('focus', () => this.keysBack())
+    // the window came back (focus, shown, restored): a press on the card counts only a moment later (review B2)
+    for (const ev of ['focus', 'show', 'restore'] as const) this.win.on(ev as 'focus', () => this.cardMoved())
     this.layout()
     // after an update restart by itself the window comes back as it was and never takes the focus (quietStart)
     this.shell.webContents.once('did-finish-load', () => {
@@ -1815,7 +1832,6 @@ export class AppWindow {
       hide(this.app)
       hide(this.hostbar)
       hide(this.term)
-      this.placeTermWindow(false)
       this.pane?.setBounds(null)
       show(this.shell, { x: 0, y: 0, width: w, height: h })
       this.placeFind()
@@ -1829,152 +1845,124 @@ export class AppWindow {
     // the team address above the page (drawn by the app): on the sign-in pages, and on every page until the team said
     // who is signed in
     // or, while Find work files reads the files the person added, "Trina is reading N files from this computer"
-    // the terminal pane: under the team page, on its right (left of the in-app browser), or in its own window
-    const term = this.o.terminal
-    const place: TermPlace | null = term?.open ? term.place : null
-    const tw = place === 'right' ? termWidth(this.termWidthNow ?? term!.savedWidth, w - pw) : 0
-    const col = Math.max(0, w - pw - tw)
+    const col = Math.max(0, w - pw)
     const top = this.hostLine() || this.reading ? HOSTBAR_HEIGHT : 0
     if (top) show(this.hostbar, { x: 0, y: 0, width: col, height: top })
     else hide(this.hostbar)
-    const th = place === 'bottom' ? termHeight(this.termHeightNow ?? term!.savedHeight, h - top) : 0
-    show(this.app, { x: 0, y: top, width: col, height: Math.max(0, h - top - th) })
-    if (place === 'bottom') show(this.term, { x: 0, y: h - th, width: col, height: th })
-    else if (place === 'right') show(this.term, { x: col, y: 0, width: tw, height: h })
-    else hide(this.term)
-    this.placeTermWindow(place === 'window')
+    show(this.app, { x: 0, y: top, width: col, height: Math.max(0, h - top) })
+    this.placeCard({ x: 0, y: top, width: col, height: Math.max(0, h - top) }, show, hide)
     this.pane?.setBounds(pw ? { x: w - pw, y: 0, width: pw, height: h } : null)
     this.placeFind()
     this.sendPaneWidth()
     this.sendFocus()
   }
 
-  // --------------------------------------------------------------- terminal
+  // --------------------------------------------------------------- the run card and the folder panel
 
-  /** the pane's height under the page / width on the right while dragged or set by keys (null: the saved one) */
-  private termHeightNow: number | null = null
-  private termWidthNow: number | null = null
-  private termDragging = false
-  /** the terminal's own window (place 'window') */
-  private termWin: BaseWindow | null = null
-  private termWinClosing = false
-  private termWinSave?: ReturnType<typeof setTimeout>
+  /** the page's composer and folder chip, as the page said (its own CSS pixels): only x and width of the composer are
+   * taken for the card, and the chip's box only places the panel (review B2) */
+  private composer: Box | null = null
+  private chipBox: Box | null = null
+  /** the height the card's page asked for (its content) */
+  private cardWant = 0
+  /** the card's place while a question shows: frozen until the window is resized (review B2) */
+  private cardAt: { id: string; rect: Electron.Rectangle; win: string; want: number } | null = null
+  /** the head question the card was last marked shown with (review M3) */
+  private cardMarked = ''
+  private cardReloads: number[] = []
 
-  /** Ctrl+` (View menu, the pane's ✕): open or close the terminal pane; open gives it the keyboard. */
-  toggleTerminal(open?: boolean) {
+  /** The page's composer box (bridge terminalChat.composerBox), in the page's CSS pixels; null: none on screen. */
+  composerAt(box: Box | null) {
+    this.composer = box
+    if (!this.cardAt) this.layout()
+  }
+
+  /** Open the folder panel under the page's chip (its box) or, from the app menu, for every chat (null). */
+  openFolderPanel(box: Box | null) {
     const term = this.o.terminal
     if (!term || this.mode !== 'team' || !this.app) return
-    const next = open ?? !term.open
-    term.setOpen(next)
+    // while a question shows, the page cannot put anything over the card nor move the keyboard into it (review M2)
+    if (term.state().ask) return
+    if (term.panelOpen && box) { term.openPanel(false); return }
+    this.chipBox = box
+    term.openPanel(box ? 'chat' : 'all')
     this.layout()
-    if (next) {
-      if (term.place === 'window') this.termWin?.focus()
-      this.keysTo(this.term, 'terminal opened')
-    } else if (this.term.webContents.isFocused() && this.app) this.keysTo(this.app, 'terminal closed')
+    this.focusCard('folder panel')
   }
 
-  /** Move the pane (its place menu): under the page, on its right, or to its own window. */
-  placeTerminal(place: TermPlace) {
-    const term = this.o.terminal
-    if (!term) return
-    term.setPlace(place)
-    if (!term.open) term.setOpen(true)
-    this.layout()
-    if (place !== 'window') this.win.focus()
-    this.keysTo(this.term, 'terminal moved')
+  /** The keyboard to the card's view; a question's moment starts again with it (review M2: a key cannot land on a
+   * button the person has not seen). */
+  private focusCard(why: string) {
+    this.keysTo(this.term, why)
+    const id = this.o.terminal?.state().ask?.id
+    if (id) this.o.terminal!.markShown(id)
   }
 
-  /** The place menu of the pane's bar (the system's own menu, over the pane). */
-  terminalPlaceMenu() {
-    const term = this.o.terminal
-    if (!term) return
-    const L = this.o.locale()
-    const item = (place: TermPlace, key: UiKey) => ({ label: t(L, key), type: 'radio' as const, checked: term.place === place, click: () => this.placeTerminal(place) })
-    const menu = Menu.buildFromTemplate([item('bottom', 'term.placeBottom'), item('right', 'term.placeRight'), item('window', 'term.placeWindow')])
-    const owner = term.place === 'window' && this.termWin && !this.termWin.isDestroyed() ? this.termWin : this.win
-    menu.popup({ window: owner as unknown as Electron.BrowserWindow })
-  }
-
-  /** The pane's drag edge (ui/terminal.ts): start / move (the pointer on the screen) / end / reset / key (pixels larger). */
-  termDrag(phase: string, x?: number, y?: number) {
-    const term = this.o.terminal
-    if (!term?.open || term.place === 'window' || this.win.isDestroyed()) return
-    const b = this.win.getContentBounds()
-    const right = term.place === 'right'
-    const pw = this.paneShown() ? paneWidthFor(this.paneFraction, b.width) : 0
-    const size = (v: number | null) => (right ? termWidth(v, b.width - pw) : termHeight(v, b.height))
-    const now = size(right ? (this.termWidthNow ?? term.savedWidth) : (this.termHeightNow ?? term.savedHeight))
-    let next: number | null = null
-    if (phase === 'start') this.termDragging = true
-    else if (phase === 'move' && this.termDragging) {
-      const at = right ? x : y
-      if (typeof at === 'number' && Number.isFinite(at)) next = size(right ? b.x + b.width - pw - at : b.y + b.height - at)
-    } else if (phase === 'key' && typeof x === 'number' && Number.isFinite(x)) next = size(now + x)
-    else if (phase === 'reset') next = right ? TERM_WIDTH.default : TERM_HEIGHT.default
-    if (next !== null) {
-      if (right) this.termWidthNow = next
-      else this.termHeightNow = next
-    }
-    if (phase === 'end' || phase === 'reset' || phase === 'key') {
-      this.termDragging = false
-      term.saveSize(right ? { width: next ?? now } : { height: next ?? now })
-    }
+  /** The card's page asks for this height (its content changed). */
+  cardSize(height: number) {
+    if (!Number.isFinite(height)) return
+    const h = Math.round(Math.max(0, Math.min(2000, height)))
+    if (h === this.cardWant) return
+    this.cardWant = h
+    // (the card keeps its left edge, width and bottom: only its height follows its content, review L1)
     this.layout()
   }
 
-  /** The terminal's own window: made and filled with the pane's view (on), or closed (off; the view goes back). */
-  private placeTermWindow(on: boolean) {
+  /** The window came back or moved under the card: the question's moment starts again. */
+  private cardMoved() {
+    const id = this.o.terminal?.state().ask?.id
+    if (id) this.o.terminal!.markShown(id)
+  }
+
+  /** The run card over the page's column, just above the composer, while a question waits; else the folder panel under
+   * the chip; else nothing. The card is the top view; its place is frozen while its question shows (only a resize or
+   * its own content moves it) and every move restarts the question's moment (review B2). */
+  private placeCard(column: Electron.Rectangle, show: (v: WebContentsView, r: Electron.Rectangle) => void, hide: (v?: WebContentsView) => void) {
     const term = this.o.terminal
-    let w = this.termWin && !this.termWin.isDestroyed() ? this.termWin : null
-    if (!on) {
-      if (!w) return
-      if (w.contentView.children.includes(this.term)) w.contentView.removeChildView(this.term)
-      this.termWinClosing = true
-      w.close()
-      this.termWinClosing = false
-      this.termWin = null
+    const s = term?.state()
+    if (!term || !s || (!s.ask && !s.panel)) {
+      this.cardAt = null
+      hide(this.term)
       return
     }
-    if (!w) {
-      const saved = term?.savedBounds
-      w = new BaseWindow({
-        ...(saved ? { x: saved.x, y: saved.y, width: Math.max(400, saved.width), height: Math.max(240, saved.height) } : { width: 900, height: 520 }),
-        minWidth: 400,
-        minHeight: 240,
-        title: t(this.o.locale(), 'term.window'),
-        backgroundColor: windowBackground(),
-        show: false,
-      })
-      const win = w
-      this.termWin = win
-      const fit = () => {
-        if (win.isDestroyed() || !win.contentView.children.includes(this.term)) return
-        const [cw, ch] = win.getContentSize()
-        this.term.setBounds({ x: 0, y: 0, width: cw, height: ch })
+    const zoom = this.app?.webContents.isDestroyed() ? 1 : (this.app?.webContents.getZoomFactor() ?? 1)
+    const scale = (b: Box | null): Box | null => (b ? { x: b.x * zoom, y: b.y * zoom, width: b.width * zoom, height: b.height * zoom } : null)
+    let rect: Electron.Rectangle
+    if (s.ask) {
+      const winKey = `${column.width}x${column.height}`
+      if (!this.cardAt || this.cardAt.id !== s.ask.id || this.cardAt.win !== winKey) {
+        this.cardAt = { id: s.ask.id, rect: cardRect(column, scale(this.composer), this.cardWant), win: winKey, want: this.cardWant }
+      } else if (this.cardAt.want !== this.cardWant) {
+        this.cardAt = { ...this.cardAt, rect: cardResized(this.cardAt.rect, column, this.cardWant), want: this.cardWant }
       }
-      const keep = () => {
-        clearTimeout(this.termWinSave)
-        this.termWinSave = setTimeout(() => {
-          if (!win.isDestroyed()) term?.saveSize({ bounds: win.getBounds() })
-        }, 400)
-      }
-      win.on('resize', () => (fit(), keep()))
-      win.on('move', keep)
-      // closed by the person: the pane closes (its place stays 'window'); its view goes back to the main window
-      win.on('close', () => {
-        if (!win.isDestroyed()) term?.saveSize({ bounds: win.getBounds() })
-        if (win.contentView.children.includes(this.term)) win.contentView.removeChildView(this.term)
-        if (this.termWin === win) this.termWin = null
-        if (!this.termWinClosing && term?.open) {
-          term.setOpen(false)
-          this.layout()
-        }
-      })
+      rect = this.cardAt.rect
+    } else {
+      this.cardAt = null
+      this.cardMarked = ''
+      rect = panelRect(column, scale(this.chipBox), this.cardWant)
     }
-    if (!w.contentView.children.includes(this.term)) w.contentView.addChildView(this.term)
-    const [cw, ch] = w.getContentSize()
-    this.term.setBounds({ x: 0, y: 0, width: cw, height: ch })
-    if (!w.isVisible()) w.show()
+    const views = this.win.contentView
+    const moved = JSON.stringify(this.term.getBounds()) !== JSON.stringify(rect) || !views.children.includes(this.term)
+    // the top view: added again so it is above the page, the browser and the find bar
+    if (views.children.includes(this.term) && views.children.at(-1) !== this.term) views.removeChildView(this.term)
+    show(this.term, rect)
+    // a new head question (one that waited behind another, at the same place) or a move: its moment starts now (M3)
+    if (s.ask && (moved || this.cardMarked !== s.ask.id)) { this.cardMarked = s.ask.id; term.markShown(s.ask.id) }
+    // the folder panel: its own moment (M1)
+    if (!s.ask && s.panel && moved) term.markPanelShown()
+  }
+
+  /** A chat's project and title (the run card's "Asked in the chat '…'" and the folder that chat's run starts in). */
+  async chatInfo(chat: string): Promise<{ project: TermProject; title: string | null }> {
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(chat)) return { project: null, title: null }
+    const project = await this.chatProject(chat)
+    return { project, title: this.chatTitles.get(chat) ?? null }
+  }
+  private chatTitles = new Map<string, string>()
+
+  /** The team page's folder chip changed (bridge terminalChat.onChip). */
+  sendChip(chip: unknown) {
+    if (this.app && !this.app.webContents.isDestroyed()) this.send(this.app, 'bridge:terminal-chip', chip)
   }
 
   /** The project of an AI chat, as the team server says (null: none, or no answer). */
@@ -1991,6 +1979,7 @@ export class AppWindow {
       }
     }
     const c = await get(`/api/chats/${encodeURIComponent(chat)}`)
+    if (typeof c?.title === 'string') this.chatTitles.set(chat, c.title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120))
     const id = typeof c?.projectId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(c.projectId) ? c.projectId : null
     // a chat with no project links a folder of its own (docs/decisions/20261205-folder-sync-solo.md); never a
     // room's side chat (the server refuses it too)
@@ -2002,27 +1991,30 @@ export class AppWindow {
     return { id, name: typeof p?.name === 'string' ? p.name.slice(0, 200) : '' }
   }
 
-  /** The AI asks to run a line (main/terminal.ts): the pane shows the question; the window asks for attention when the
-   * person is elsewhere (it never takes the focus by itself). */
+  /** The AI asks (main/terminal.ts): the card shows the question; the window asks for attention when the person is
+   * elsewhere (it never takes the focus from another app by itself). */
   terminalAsking() {
     if (this.win.isDestroyed()) return
     if (!this.win.isFocused()) this.win.flashFrame(true)
-    if (this.o.terminal?.place === 'window' && this.termWin && !this.termWin.isDestroyed() && !this.termWin.isFocused()) this.termWin.flashFrame(true)
   }
 
-  /** Send to the pane's page (it may be loading or gone). */
+  /** Send to the card's page (it may be loading or gone). A new question or none, or the panel opened or closed: the
+   * window is laid out again; the card takes the keyboard for a new question (its first button is Don't run) and gives
+   * it back to the page when it goes. */
   sendTerm(channel: string, payload: unknown) {
     this.send(this.term, channel, payload)
-    // opened, closed or moved (also by the pane's reopen at start): lay the window out again
-    if (channel === 'term:state' && this.o.terminal) {
-      const now = `${this.o.terminal.open}/${this.o.terminal.place}`
-      if (now !== this.termLaid) {
-        this.termLaid = now
-        this.layout()
-      }
-    }
+    if (channel !== 'term:state' || !this.o.terminal) return
+    const s = payload as { ask: { id: string } | null; panel: unknown }
+    const now = `${s.ask?.id ?? ''}/${s.panel ? 1 : 0}`
+    if (now === this.termLaid) return
+    const had = this.termLaid
+    this.termLaid = now
+    this.layout()
+    if (this.mode !== 'team' || !this.app || this.win.isDestroyed()) return
+    if (s.ask && !had.startsWith(`${s.ask.id}/`) && this.win.isFocused()) this.focusCard('run card')
+    else if (!s.ask && !s.panel && this.term.webContents.isFocused()) this.keysTo(this.app, 'run card closed')
   }
-  private termLaid = ''
+  private termLaid = '/0'
 
   // ------------------------------------------------------------------- find
 
@@ -2089,9 +2081,14 @@ export class AppWindow {
       this.keysAt(view, inPane)
     })
     // where the person acts: a key or a mouse press in this view
-    wc.on('before-input-event', (_e, i) => {
+    wc.on('before-input-event', (e, i) => {
       if (i.type !== 'keyUp') this.personActed(inPane)
       if (i.type === 'keyDown' && view === this.app) this.appInputAt = Date.now()
+      // Cmd/Ctrl+Shift+Enter from the team page: to the run card while a question waits (its first button is Don't run)
+      if (i.type === 'keyDown' && view === this.app && i.key === 'Enter' && i.shift && (process.platform === 'darwin' ? i.meta : i.control) && this.o.terminal?.state().ask) {
+        e.preventDefault()
+        this.focusCard('run card shortcut')
+      }
     })
     wc.on('before-mouse-event', (_e, m) => {
       if (m.type !== 'mouseDown') return

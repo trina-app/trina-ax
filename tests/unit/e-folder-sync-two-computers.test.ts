@@ -171,7 +171,7 @@ function fakeHelper(): string {
   if (!fs.existsSync(f)) { fs.writeFileSync(f, '#!/bin/sh\nexit 0\n'); fs.chmodSync(f, 0o755) }
   return f
 }
-/** Dion's terminal pane with the chat shown, its project linked to his folder and the rule `make *` there. A new host
+/** Dion's terminal (the engine) with the chat shown, its project linked to his folder and the rule `make *` there. A new host
  * per use: it reads the sync state from disk as the app does after a start. */
 function dionTerminal(): TerminalHost {
   const t = new TerminalHost({ userData: dion.userData, helper: fakeHelper(), program: 'test', version: '0', send: () => {}, testShell: '/bin/sh', syncStableMs: 0, trash: async (abs) => { fs.rmSync(abs, { recursive: true, force: true }); return true } })
@@ -184,7 +184,8 @@ function dionTerminal(): TerminalHost {
 }
 let seq = 0
 const makeCall = () => ({ callId: `c${++seq}`, chatId, tool: 'terminal_run', args: { command: 'make render' }, user: 'dion' })
-/** One AI run of `make render`: clicks Run if the bar asks. What the bar asked (null: nothing) and the result. */
+/** One AI run of `make render`: clicks Run if the run card asks (once the window placed the card and the settle time
+ * passed). What the card asked (null: nothing) and the result. */
 async function aiRun(t: TerminalHost) {
   const p = t.aiCall(TEAM, 'dion', makeCall(), undefined, httpOf('dion'))
   let ask: ReturnType<TerminalHost['state']>['ask'] = null
@@ -192,6 +193,7 @@ async function aiRun(t: TerminalHost) {
   void p.then(() => { done = true }, () => { done = true })
   for (let i = 0; i < 400 && !done && !(ask = t.state().ask); i++) await Bun.sleep(25)
   if (ask) {
+    t.markShown(ask.id)
     await Bun.sleep(1100)
     t.answer(ask.id, true, ask.command)
   }
@@ -257,7 +259,7 @@ describe('folder sync on two computers', () => {
     expect(read(raka.root, 'index.html')).toBe(INDEX)
     expect(exists(raka.root, 'render/out.mp4')).toBe(false)
     expect(raka.sync.media.map((m) => m.path).sort()).toEqual(['assets/logo.png', 'render/out.mp4'])
-    // Get on the pane fetches what is listed, with the bytes the team has
+    // Get on the folder panel fetches what is listed, with the bytes the team has
     expect(await raka.sync.getMedia()).toBe(2)
     expect(sha(fs.readFileSync(path.join(raka.root, 'assets/logo.png')))).toBe(sha(LOGO))
     expect(sha(fs.readFileSync(path.join(raka.root, 'render/out.mp4')))).toBe(sha(VIDEO))
@@ -326,7 +328,7 @@ describe('folder sync on two computers', () => {
     put(raka.root, 'package.json', PKG('^1.5.0'))
     expect((await run(raka)).sent).toBe(1)
     // Dion's AI runs `make render` (his rule `make *` in this folder): the run's own sync brings package.json, so the
-    // bar asks, with no Always, naming the file
+    // run card asks, with no Always, naming the file
     let t = dionTerminal()
     const first = await aiRun(t)
     expect(first.ask).not.toBeNull()
@@ -507,7 +509,7 @@ describe('folder sync on two computers', () => {
     // in his own language (the test team: Korean)
     const sentence = tr('projectNoLongerMember', personLocale(h.ctx.db, 'raka'), { name: 'Promo Film' })
     expect(said.error.message).toBe(sentence)
-    // the engine knows the reason: no access any more, with the server's own sentence for the pane (never "tries again")
+    // the engine knows the reason: no access any more, with the server's own sentence for the folder panel (never "tries again")
     expect(r.off).toBe('no_access')
     expect(r.message).toBe(sentence)
     // nothing on his computer was removed; nothing reached the team
@@ -515,8 +517,8 @@ describe('folder sync on two computers', () => {
     expect(teamRead('intro.js')).not.toContain('// after removal')
   })
 
-  // a removed person's pane says so (no_access, the server's words), not "tries again next run"
-  test('11b Raka removed from the chat: the pane names the reason, not "tries again"', async () => {
+  // a removed person's folder panel says so (no_access, the server's words), not "tries again next run"
+  test('11b Raka removed from the chat: the folder panel names the reason, not "tries again"', async () => {
     const r = await run(raka)
     expect(r.outcome).toBe('off')
     expect(r.off).not.toBe('other')

@@ -205,6 +205,12 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       const combine = combineFiles.length ? tr('terminalSyncCombine', spec.locale, { name: labelName(exec.rt.store, spec.userId), files: combineFiles.join(', ') + ((sync?.combine?.length ?? 0) > 3 ? ', …' : '') }) : null
       const synced = sync ? (combine ?? (sync.offline ? tr('terminalNotSynced', spec.locale, { name: labelName(exec.rt.store, spec.userId) }) : tr('terminalSynced', spec.locale, { got: String(sync.got), sent: String(sync.sent) }))) : null
       if (exec.shared || synced) exec.patchToolStep(name, () => ({ label: stepLabel(args, spec.locale, !!exec.shared, synced) }))
+      // the app stopped answering before it said how the run went (closed, asleep, offline): the step says so plainly
+      const gone = !r.ok && !r.terminal && name === 'terminal_run'
+      if (gone) {
+        exec.patchToolStep(name, () => ({ label: stepLabel(args, spec.locale, false, tr('terminalAppClosed', spec.locale)) }))
+        return { content: [{ type: 'text' as const, text: `The desktop app stopped answering before the run finished (it was closed, asleep or offline), so it may not have run. Tell the user in plain words and ask them to open the app and try again. (${(r.error ?? '').slice(0, 200)})` }], isError: true, summary: `${name} -> error: app gone` }
+      }
       const content = out ? [{ type: 'text' as const, text: out.text }] : r.content.filter((c) => c.type === 'text').map((c) => ({ type: 'text' as const, text: (c as { text: string }).text }))
       const ok = out ? r.ok || out.saved.length > 0 : r.ok
       if (!r.ok) content.push({ type: 'text', text: `Error: ${r.error ?? 'terminal tool failed'}` })

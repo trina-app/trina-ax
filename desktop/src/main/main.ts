@@ -54,7 +54,7 @@ import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
-import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SYNC, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SYNC, TERMINAL_CHAT_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
 import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
 import { AppTray, keepsRunningInTray } from './tray'
@@ -391,8 +391,9 @@ let consoleSignIn: ConsoleSignIn | undefined
 let createTeam: CreateTeam | undefined
 /** the Mac App Store build's first-run and create screens (a development run may ask for them: MYCEL_DESKTOP_TEST_STORE) */
 const storeScreens = process.mas === true || (dev && process.env.MYCEL_DESKTOP_TEST_STORE === '1')
-// the terminal dock's tabs (main/terminal.ts): off in the store builds (a sandboxed app has no real login shell) and
-// where the helper program was not built. Tabs live as long as the app, across windows; quitting ends them.
+// the AI's runs on this computer (main/terminal.ts): off in the store builds (a sandboxed app has no real login shell)
+// and where the helper program was not built. Runs live as long as the app, across windows; quitting ends them. There
+// is no terminal pane (docs/decisions/20261206-terminal-pane-removed.md): the run card and the folder panel only.
 const terminal = new TerminalHost({
   userData: app.getPath('userData'),
   helper: findTermHelper({ packaged: app.isPackaged, distDir: DIST, store: storeBuild(process) || storeScreens }),
@@ -401,6 +402,15 @@ const terminal = new TerminalHost({
   send: (channel, payload) => win?.sendTerm(channel, payload),
   testShell: dev ? process.env.MYCEL_DESKTOP_TEST_SHELL || null : null,
   asking: () => win?.terminalAsking(),
+  // the team page's folder chip for the chat it shows (bridge terminalChat.onChip)
+  chip: (c) => win?.sendChip(c),
+  // another chat's project and title, through the team page's own session (the folder that chat's run starts in)
+  projectOf: async (chatId) => (win ? win.chatInfo(chatId) : { project: null, title: null }),
+  pickFolder: async (title, at) => {
+    if (!win) return null
+    const r = await dialog.showOpenDialog(win.win, { title, message: title, buttonLabel: t(locale(), 'term.pickButton'), defaultPath: at, properties: ['openDirectory', 'createDirectory'] })
+    return !r.canceled && r.filePaths[0] ? r.filePaths[0] : null
+  },
   // the folder sync's received deletes: the system trash (a test run keeps them in the app's own trash folder)
   trash: async (abs) => {
     if (dev && process.env.MYCEL_DESKTOP_TEST_NO_TRASH === '1') return false
@@ -508,9 +518,14 @@ function setUiLocale(next: UiLocale | null) {
 const UI_TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }
 const UI_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
 
-// the terminal dock's page: xterm.js writes <style> elements, so this one page allows inline styles; scripts stay 'self'
-// (docs/decisions/20261130-desktop-terminal.md)
-const TERM_CSP = UI_CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
+
+/** a box the page says (its CSS pixels), or null */
+function asBox(v: unknown): { x: number; y: number; width: number; height: number } | null {
+  if (!v || typeof v !== 'object') return null
+  const b = v as Record<string, unknown>
+  const n = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 100_000
+  return n(b.x) && n(b.y) && n(b.width) && n(b.height) && (b.width as number) >= 0 && (b.height as number) >= 0 ? { x: b.x as number, y: b.y as number, width: b.width as number, height: b.height as number } : null
+}
 
 function serveUi(req: Request): Response {
   const u = new URL(req.url)
@@ -526,7 +541,7 @@ function serveUi(req: Request): Response {
   const file = join(root, rel)
   if (u.host !== 'app' || !file.startsWith(root + sep) || !UI_TYPES[extname(file)]) return new Response('not found', { status: 404 })
   try {
-    return new Response(readFileSync(file), { headers: { 'content-type': UI_TYPES[extname(file)], 'content-security-policy': rel === 'terminal.html' ? TERM_CSP : UI_CSP, 'x-content-type-options': 'nosniff' } })
+    return new Response(readFileSync(file), { headers: { 'content-type': UI_TYPES[extname(file)], 'content-security-policy': UI_CSP, 'x-content-type-options': 'nosniff' } })
   } catch {
     return new Response('not found', { status: 404 })
   }
@@ -589,18 +604,40 @@ function registerIpc() {
   ipcMain.on('ui:find-query', (e, text: unknown) => fromFindBar(e) && typeof text === 'string' && win!.findBar.query(text))
   ipcMain.on('ui:find-step', (e, forward: unknown) => fromFindBar(e) && win!.findBar.step(forward !== false))
   ipcMain.on('ui:find-close', (e) => fromFindBar(e) && win!.findBar.close(true))
-  // the terminal dock (main/terminal.ts): only its own page reaches the pty, never the team page or a site
+  // one picker at a time: a second press while it is open brings the window forward and opens no other (Windows QA
+  // 2026-12-06 N9: each press stacked another picker)
+  let folderPicking = false
+  // the run card and the folder panel (main/terminal.ts, ui/terminal.ts): only their own page answers a run, never the
+  // team page or a site (docs/decisions/20261206-terminal-pane-removed.md)
   ipcMain.handle('ui:term-state', (e) => (fromTerm(e) ? terminal.state() : null))
-  ipcMain.handle('ui:term-replay', (e, id: unknown) => (fromTerm(e) && typeof id === 'string' ? terminal.replay(id) : ''))
-  ipcMain.on('ui:term-new', (e) => fromTerm(e) && terminal.newTab('person'))
-  ipcMain.on('ui:term-select', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.select(id))
   ipcMain.on('ui:term-close', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.close(id))
-  ipcMain.on('ui:term-input', (e, id: unknown, data: unknown) => fromTerm(e) && typeof id === 'string' && typeof data === 'string' && terminal.input(id, data.slice(0, 1_000_000)))
-  ipcMain.on('ui:term-resize', (e, id: unknown, cols: unknown, rows: unknown) => fromTerm(e) && typeof id === 'string' && typeof cols === 'number' && typeof rows === 'number' && terminal.resize(id, cols, rows))
-  ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
-  // the person's answer to the AI's run, on the pane's own bar only (never the team page)
+  // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
-  ipcMain.on('ui:term-answer-alt', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerAlt(id, shown))
+  // the folder question: a folder it offered, the system's picker, or a new folder under ~/Trina
+  ipcMain.on('ui:term-folder-choice', (e, id: unknown, shown: unknown, choice: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerFolder(id, shown, choice))
+  ipcMain.on('ui:term-folder-pick', (e, id: unknown, shown: unknown) => {
+    if (!fromTerm(e) || typeof id !== 'string' || folderPicking) return
+    folderPicking = true
+    void terminal.pickForFolder(id, shown, t(locale(), 'term.pickAny')).finally(() => { folderPicking = false })
+  })
+  ipcMain.on('ui:term-folder-new', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.newForFolder(id, shown))
+  // the card's page asks for its height (its content); the panel closes (Escape, its ✕)
+  ipcMain.on('ui:term-size', (e, h: unknown) => fromTerm(e) && typeof h === 'number' && win!.cardSize(h))
+  ipcMain.on('ui:term-panel-close', (e) => fromTerm(e) && terminal.openPanel(false))
+  // "Asked in the chat '…'": open that chat
+  ipcMain.on('ui:term-open-chat', (e, chatId: unknown) => fromTerm(e) && typeof chatId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(chatId) && void win?.openPage(`/c/${chatId}`))
+  // the folder panel's Stop (Ctrl-C, then the run ends with what it started), for the person signed in now
+  ipcMain.on('ui:term-stop', (e, id: unknown) => {
+    if (!fromTerm(e) || typeof id !== 'string' || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.stopFromPanel(id, { team, me }) })
+  })
+  // the folder panel: the first link's question (send / combine, the team's files, not now, GitHub mode)
+  ipcMain.on('ui:term-link-answer', (e, choice: unknown) => {
+    if (!fromTerm(e) || !win) return
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.answerLink(team, me, choice, win!.syncHttp()).catch(() => {}) })
+  })
+  // the folder panel: unlink the chat's folder (the next run asks for one again; nothing on the computer changes)
+  ipcMain.on('ui:term-unlink', (e) => fromTerm(e) && terminal.unlinkFromPanel())
   // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
   ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
   // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar
@@ -613,24 +650,13 @@ function registerIpc() {
     if (!fromTerm(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.resetGitHub(team, me, win!.syncHttp()).catch(() => {}) })
   })
-  // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
-  ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
-    if (!fromTerm(e) || typeof id !== 'string') return
-    void win?.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) terminal.removeRule(team, me, id) })
-  })
-  ipcMain.on('ui:term-drag', (e, phase: unknown, x: unknown, y: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof x === 'number' ? x : undefined, typeof y === 'number' ? y : undefined))
-  ipcMain.on('ui:term-place-menu', (e) => fromTerm(e) && win!.terminalPlaceMenu())
   ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
-  ipcMain.handle('ui:term-clipboard', (e) => (fromTerm(e) ? clipboard.readText() : ''))
-  // the folder linked to the shown chat's project on this computer (a chat without a project opens in the home folder)
   // the folder sync's Get: the videos, pictures and large files that are only on the team (main/sync/engine.ts)
   ipcMain.on('ui:term-sync-media', (e) => {
     if (!fromTerm(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.syncGetMedia(team, me, win!.syncHttp()).catch(() => {}) })
   })
-  // one picker at a time: a second press while it is open brings the window forward and opens no other (Windows QA
-  // 2026-12-06 N9: each press stacked another picker)
-  let folderPicking = false
+  // the folder panel's Choose folder / Change: the folder linked to the shown chat's project on this computer
   ipcMain.on('ui:term-folder', async (e) => {
     const project = terminal.shownProject
     if (!fromTerm(e) || !win || !project) return
@@ -640,8 +666,8 @@ function registerIpc() {
       const L = locale()
       // a chat with no project links a folder of its own: "this chat", never a blank project name
       const pick = project.chat || !project.name ? t(L, 'term.pickChatFolder') : t(L, 'term.pickFolder', { project: project.name })
-      const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
-      // another project's linked folder, inside it or around it: refused, said on the pane's sync line (Choose folder)
+      const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path ?? homedir(), properties: ['openDirectory', 'createDirectory'] })
+      // another project's linked folder, inside it or around it: refused, said in the folder panel (Choose folder)
       if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])
     } finally {
       folderPicking = false
@@ -700,7 +726,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SYNC : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SYNC : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -743,6 +769,19 @@ function registerIpc() {
     const me = await win?.terminalPerson()
     const team = win?.team?.id
     return !!(me && team && terminal.removeRule(team, me, id))
+  })
+  // the chat's folder chip and the run card's place (bridge terminalChat; docs/decisions/20261206-terminal-pane-removed.md):
+  // the page says where its composer and chip are (the card takes only part of it: common/run-card-place.ts), opens the
+  // app's own folder panel, and reads a run's output for its step: only a run this app ran for the person signed in to
+  // the team shown, plain text, secrets masked (review B8). Nothing here answers a run.
+  ipcMain.on('bridge:terminal-composer', (e, box: unknown) => fromApp(e) && win?.composerAt(asBox(box)))
+  ipcMain.on('bridge:terminal-panel', (e, box: unknown) => fromApp(e) && terminal.available && win?.openFolderPanel(asBox(box) ?? { x: 0, y: 0, width: 0, height: 0 }))
+  ipcMain.handle('bridge:terminal-chip', (e) => (fromApp(e) ? terminal.chip() : null))
+  ipcMain.handle('bridge:terminal-output', async (e, callId: unknown) => {
+    if (!fromApp(e) || typeof callId !== 'string' || callId.length > 100 || !terminal.available) return null
+    const me = await win?.terminalPerson()
+    const team = win?.team?.id
+    return me && team ? terminal.runOutput(team, me, callId) : null
   })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))
@@ -1001,8 +1040,9 @@ function buildMenu() {
       submenu: [
         { label: tr('menu.reload'), accelerator: 'CmdOrCtrl+R', click: () => win?.app?.webContents.reload() },
         { label: tr('menu.browser'), accelerator: 'CmdOrCtrl+Shift+B', click: () => win?.paneByPerson('toggle') },
-        // the terminal dock: Ctrl+` on every system, as in Claude Desktop and VS Code (the dock's own page also takes it)
-        ...(terminal.available ? [{ id: 'terminal', label: tr('menu.terminal'), accelerator: 'Ctrl+`', click: () => win?.toggleTerminal() } as MenuItemConstructorOptions] : []),
+        // the folder panel for every chat: the chat's folder and the programs the AI left running, each with Stop (also
+        // for a team server too old for the page's chip: review B6)
+        ...(terminal.available ? [{ id: 'run-panel', label: tr('menu.runPanel'), click: () => win?.openFolderPanel(null) } as MenuItemConstructorOptions] : []),
         { type: 'separator' },
         { role: 'resetZoom', label: tr('menu.actualSize') },
         { role: 'zoomIn', label: tr('menu.zoomIn') },

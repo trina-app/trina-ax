@@ -144,8 +144,9 @@ The choices, with why:
 
 1. Plan (this file), reviewed, owner OK.
 2. shared/: `TerminalRunInput.description`; step-labels `terminal_run` like `box_shell`; desktop-bridge additions
-   (`composerBox`, `openFolderPanel`, `folderChip` state, `terminal.output`), feature-flagged by a new pane version
-   `TERMINAL_BRIDGE_VERSION_INLINE = 5` so an older page in a new app falls back (Risks).
+   (`composerBox`, `openFolderPanel`, `folderChip` state, `terminal.output`). Built as its own bridge field
+   `terminalChat` with `TERMINAL_CHAT_BRIDGE_VERSION = 1` (not a pane version bump: the server's tool offer stays on
+   the pane version), so an older page in a new app falls back (Risks).
 3. desktop main: drop the pane (place, drag, window, toggle, menu, Ctrl+`, person tabs, rules panel IPC, replay/
    input/resize IPC), keep headless tabs; `runcard` view: layout over the composer box, height from its content,
    focus rules (never steals the keyboard from typing; window flashes as today).
@@ -296,4 +297,7 @@ Should-fix, also in:
 
 ## Result
 
-Filled in at the end.
+- PR 1 #1161: discard redirects; the security review added "a star rule never covers an unquoted glob" and exact rules
+  for in-folder file redirects.
+- PR 2, 3, 4: filled in as they open. As built: the bridge field is `terminalChat` (version 1), the card's shortcut is
+  Cmd/Ctrl+Shift+Enter from the team page, the app-closed step line is `terminalAppClosed` (server, PR 3).

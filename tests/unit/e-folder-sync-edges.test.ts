@@ -201,10 +201,11 @@ describe('what can be linked', () => {
     // the same project may choose its folder again
     expect(t.setProjectFolder(site)).toBeNull()
     t.setContext('team', 'c2', { id: 'p2', name: 'Two' })
+    t.openPanel('chat')
     expect(t.setProjectFolder(site)).toEqual({ overlap: site })
-    // nothing linked; the pane's sync line says why (with Choose folder)
+    // nothing linked; the folder panel's sync line says why (with Choose folder)
     expect(t.folder().chosen).toBe(false)
-    expect(t.state().sync).toMatchObject({ state: 'off', off: 'overlap' })
+    expect(t.state().panel?.sync).toMatchObject({ state: 'off', off: 'overlap' })
     fs.mkdirSync(path.join(site, 'sub'))
     expect(t.setProjectFolder(path.join(site, 'sub'))).toEqual({ overlap: site })
     expect(t.setProjectFolder(path.dirname(site))).toEqual({ overlap: site })
@@ -214,11 +215,11 @@ describe('what can be linked', () => {
     t.setContext('team', 'c2', { id: 'p2', name: 'Two' })
     expect(t.setProjectFolder(other)).toBeNull()
     expect(t.folder().path).toBe(other)
-    expect(t.state().sync?.off).not.toBe('overlap')
-    // linked before this check (an older app): never synced, said on the pane with Choose folder
+    expect(t.state().panel?.sync?.off).not.toBe('overlap')
+    // linked before this check (an older app): never synced, said on the folder panel with Choose folder
     const saved = (t as unknown as { saved: { projects: Record<string, string> } }).saved
     saved.projects['team/p2'] = path.join(site, 'sub')
-    expect(t.state().sync).toMatchObject({ state: 'off', off: 'overlap' })
+    expect(t.state().panel?.sync).toMatchObject({ state: 'off', off: 'overlap' })
   })
 
   test('a cloud app\'s folder has its own words', () => {
@@ -340,7 +341,7 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
     }
     // a look-alike name in the team folder: its own words (fields say which name)
     expect(why(409, { code: 'conflict', message: "'Readme.md' already has almost the same name.", fields: { path: 'x' } })).toEqual({ off: 'other', said: "'Readme.md' already has almost the same name." })
-    // a name the team cannot keep, read only: the pane's own sentences
+    // a name the team cannot keep, read only: the folder panel's own sentences
     expect(why(400, { code: 'validation', message: 'two names that are one on a Mac or Windows', params: { reason: 'bad_path' } })).toEqual({ off: 'bad_path', said: undefined })
     expect(why(403, { code: 'forbidden', message: 'x', params: { reason: 'read_only' } })).toEqual({ off: 'read_only', said: undefined })
     // a reason this app does not know yet, with the server's sentence: shown as it is
@@ -412,7 +413,7 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
     expect(again).toMatchObject({ outcome: 'synced', sent: 0, limitedHere: ['hr'] })
   })
 
-  test('a subfolder limited later that the sender cannot even read: the team names nothing, the pane says left_out (not "other")', async () => {
+  test('a subfolder limited later that the sender cannot even read: the team names nothing, the folder panel says left_out (not "other")', async () => {
     const { a, d } = await pair()
     put(d.root, 'secret/plan.txt', 'plan\n')
     await run(d, daveChat)
@@ -438,7 +439,7 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
 
 describe('a chat\'s folder for someone not in the chat (QA 2026-12-06)', () => {
   // a chat with no project shared by name with dave: dave syncs it, then alice saves the chat with nobody listed (made
-  // private again). carol was never in it. Both get a reason of their own and the server's sentence for the pane, never
+  // private again). carol was never in it. Both get a reason of their own and the server's sentence for the folder panel, never
   // "Didn't sync" ('other') or the hidden line of an older server ('old_server').
   test('taken out of the chat, and never in it: no_access with the server\'s plain sentence; the files here stay', async () => {
     const chatId = (await alice.call('POST', '/api/chats', { title: 'Edges solo' })).id
