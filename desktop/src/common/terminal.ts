@@ -45,6 +45,9 @@ export interface TermSyncView {
   /** names some computer cannot use (Windows: < > : " | ? *, a trailing dot or space, CON, NUL, …) or the team refused:
    * not shared (at most 5 shown) */
   badNames: string[]
+  /** files that differ from another file here only in capital letters (a case-sensitive disk): one is shared, these are
+   * left out (at most 5 shown) */
+  caseClash?: string[]
   /** read only on the team: changes here stay on this computer */
   readOnly: boolean
   /** subfolders with their own access, not synced */
@@ -132,6 +135,9 @@ export interface TermState {
     /** the received-code line (decision 12 of the folder sync): code from the team changed since the person's last run
      * (these files; '*': the whole folder). Shown on every Run question while it is so; no Always then */
     pulled?: string[]
+    /** with `pulled`: what the run would have been without it (allow: no click; offer: asked with Always allow; ask:
+     * asked with no Always anyway). Only `offer` says Always allow can't be used this time */
+    pulledWas?: 'allow' | 'offer' | 'ask'
     /** the call is for this shared chat (its name): the bar says so */
     shared?: string
     command: string

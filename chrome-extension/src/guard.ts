@@ -3,6 +3,8 @@
 //    press its own cards in the person's signed-in team page
 //  - after the AI's javascript_tool, the document's requests to sites the last call did not allow fail (a script can
 //    carry what it read anywhere); the page's own site and the allowed ones go on. Reset when the page navigates.
+//  - while the run has secrets on record (taint.ts), every request of its tabs (frames, workers, pages the AI never
+//    scripted, between calls too) is checked: one that carries a secret to another site fails, in "Allow all sites" too
 //  - a page whose server answered from this computer or the office network while its name is a public one (DNS
 //    rebinding) is stopped, and the AI hears it with its next result
 import { classifyIp, isLoopbackIp } from '../../desktop/src/common/netaddr'
@@ -12,6 +14,7 @@ import { cdp, type Target } from './cdp'
 import { allowed, checkUrl, hostKey, isTeamHost, isThisComputer, keyMatches, loopbackKey, office, splitHost } from './sites'
 import { live } from './state'
 import { addNotice, autoAttachParams, pushConsole, type TabState } from './tabs'
+import { findLeak, hasSecrets, noteBlock, siteOfUrl } from './taint'
 
 const teamHosts = () => live.link?.teamHosts ?? []
 
@@ -30,7 +33,8 @@ export function teamPatterns(hosts: readonly string[]): { urlPattern: string }[]
 export async function applyFetch(st: TabState, target: Target = st.target): Promise<void> {
   if (!st.attached) return
   // while a call runs, page loads are checked too: a redirect or a click must not open a site nobody allowed
-  const patterns = st.scripted ? [{ urlPattern: '*' }] : [...teamPatterns(teamHosts()), ...(st.busy > 0 ? [{ urlPattern: '*', resourceType: 'Document' }] : [])]
+  // while the run has secrets on record, every request is looked at (taint.ts)
+  const patterns = st.scripted || hasSecrets() ? [{ urlPattern: '*' }] : [...teamPatterns(teamHosts()), ...(st.busy > 0 ? [{ urlPattern: '*', resourceType: 'Document' }] : [])]
   if (patterns.length) await cdp(target, 'Fetch.enable', { patterns })
   else await cdp(target, 'Fetch.disable').catch(() => {})
   // a script's WebSocket does not pass through Fetch: none opens from a document the AI scripted
@@ -59,8 +63,78 @@ export async function markScripted(st: TabState): Promise<void> {
   await cdp(st.target, 'Runtime.evaluate', { expression: UNGUARDED_APIS, returnByValue: true }).catch(() => {})
 }
 
+/** The guard on every frame and worker of the tab (after secrets were first recorded for its run). */
+export async function applyFetchAll(st: TabState): Promise<void> {
+  await applyFetch(st).catch(() => {})
+  for (const sid of st.children.keys()) await applyFetch(st, { tabId: st.tabId, sessionId: sid }).catch(() => {})
+}
+
+export interface PausedRequest {
+  url: string
+  method?: string
+  postData?: string
+  hasPostData?: boolean
+  postDataEntries?: { bytes?: string }[]
+}
+
+/** A request's body as text (the form, JSON or bytes a page sends), bounded. */
+export function bodyOf(req: PausedRequest): string {
+  const parts: string[] = []
+  if (typeof req.postData === 'string') parts.push(req.postData)
+  for (const e of req.postDataEntries ?? []) {
+    if (!e?.bytes) continue
+    try {
+      const bin = atob(e.bytes)
+      parts.push(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))))
+    } catch {
+      // not base64: skipped
+    }
+    if (parts.reduce((n, p) => n + p.length, 0) > 2_000_000) break
+  }
+  return parts.join('\n')
+}
+
+/** A request that carries a secret of the run to another site: the sentence the AI hears, or null. The secret's own
+ * site's page (its main frame, the AI ran no script in it) sends what it likes: that is the site's own traffic. */
+export function secretVerdict(st: Pick<TabState, 'runId' | 'host' | 'scripted' | 'mainFrameId'>, req: PausedRequest, frameId: string | undefined, child: boolean, resourceType?: string): string | null {
+  // every run's secrets: a tab another run used, or a run id that changed, still keeps them (taint.ts)
+  if (!hasSecrets()) return null
+  // the secret's own site's page, as it is now (not a navigation away from it: st.host is still the old page then),
+  // sends its own secrets where it likes; every other secret in the same request is still checked
+  const pageSite = st.host ? siteOfUrl(`https://${st.host}/`) : ''
+  const ownPage = !child && frameId === st.mainFrameId && resourceType !== 'Document' && !st.scripted && Boolean(pageSite)
+  const leak = findLeak(undefined, req.url, [req.url, bodyOf(req)], ownPage ? (t) => t.origins.includes(pageSite) : undefined)
+  if (!leak) return null
+  return noteBlock(st.runId ?? '', leak, child || (frameId && frameId !== st.mainFrameId) ? 'request from a frame of the page' : 'request of the page')
+}
+
+/** A request whose body Fetch did not include (a Blob, a file, a stream): unreadable here (the extension never asks the
+ * Network domain for bodies: cdp-methods.ts) */
+export function unreadableBody(req: PausedRequest): boolean {
+  if (!req.hasPostData) return false
+  const entries = req.postDataEntries ?? []
+  // any part without its bytes (a Blob or File in a form) makes the whole body unreadable, even beside a text field
+  if (entries.length) return entries.some((e) => !e?.bytes)
+  return typeof req.postData !== 'string'
+}
+
 /** Let a paused request go on, or fail it (as if an ad blocker had stopped it). */
-export async function onRequestPaused(st: TabState, target: Target, params: { requestId: string; request: { url: string }; resourceType?: string; frameId?: string }): Promise<void> {
+export async function onRequestPaused(st: TabState, target: Target, params: { requestId: string; request: PausedRequest; resourceType?: string; frameId?: string }): Promise<void> {
+  let secret: string | null = null
+  if (hasSecrets()) {
+    // a body that cannot be read (a file, a stream) from a document the AI typed into or scripted while secrets are on
+    // record goes only to that page's own site: what the AI put there could be inside it
+    const dest = siteOfUrl(params.request.url)
+    if ((st.typed || st.scripted) && unreadableBody(params.request) && dest && dest !== (st.host ? siteOfUrl(`https://${st.host}/`) : '')) secret = 'Blocked, nothing was sent: after the AI typed into or scripted this page, it tried to send a body the extension cannot read (a file or a stream) to another site while secrets the user\'s pages showed are on record. Ask the user to do this upload themselves.'
+    else secret = secretVerdict(st, params.request, params.frameId, Boolean(target.sessionId), params.resourceType)
+  }
+  if (secret) {
+    pushConsole(st, { level: 'error', text: `[blocked] a request to ${siteOfUrl(params.request.url)} was not sent: ${secret.replace(/^Blocked, nothing was sent: /, '').slice(0, 200)}`, host: st.host })
+    addNotice(st, secret)
+    st.secretBlock = secret
+    await cdp(target, 'Fetch.failRequest', { requestId: params.requestId, errorReason: 'BlockedByClient' }).catch(() => {})
+    return
+  }
   let verdict = requestVerdict(params.request.url, st)
   // the main page of a tab the AI drives now: only sites the call allows (the person is asked about another)
   if (verdict === 'go' && st.busy > 0 && !target.sessionId && params.resourceType === 'Document' && params.frameId === st.mainFrameId) {

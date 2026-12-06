@@ -31,6 +31,21 @@ describe('claude stream-json -> EngineEvent', () => {
     expect(ev.find((e) => e.type === 'usage')).toEqual({ type: 'usage', inputTokens: 15, outputTokens: 3, costUsd: 0.01 })
     expect(ev.some((e) => e.type === 'error')).toBe(false)
   })
+  test('a call Claude Code refused before it ran is marked notRun; a tool\'s own error is not', () => {
+    const p = new ClaudeStreamParser()
+    const ev = [
+      L({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w1', name: 'rooms', input: { query: 'salary' } }] } }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w1', is_error: true, content: '<tool_use_error>Error: No such tool available: rooms</tool_use_error>' }] } }),
+      L({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w2', name: 'Read', input: {} }] } }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w2', is_error: true, content: [{ type: 'text', text: '<tool_use_error>InputValidationError: Read failed due to the following issue:\nThe required parameter `file_path` is missing</tool_use_error>' }] }] } }),
+      L({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r1', name: 'mcp__team__read', input: {} }] } }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r1', is_error: true, content: 'Error: No such tool available: rooms' }] } }),
+      L({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r2', name: 'mcp__team__read', input: {} }] } }),
+      L({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r2', content: '<tool_use_error>Error: No such tool available: x</tool_use_error>' }] } }),
+    ].flatMap((l) => p.push(l))
+    const ends = ev.filter((e) => e.type === 'tool_end') as any[]
+    expect(ends.map((e) => [e.id, e.ok, e.notRun ?? false])).toEqual([['w1', false, true], ['w2', false, true], ['r1', false, false], ['r2', true, false]])
+  })
   test('no deltas: text pieces between calls keep their blank-line separator (Step.textAt lands between them)', () => {
     const p = new ClaudeStreamParser()
     const ev = [

@@ -628,14 +628,24 @@ function registerIpc() {
     if (!fromTerm(e) || !win) return
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.syncGetMedia(team, me, win!.syncHttp()).catch(() => {}) })
   })
+  // one picker at a time: a second press while it is open brings the window forward and opens no other (Windows QA
+  // 2026-12-06 N9: each press stacked another picker)
+  let folderPicking = false
   ipcMain.on('ui:term-folder', async (e) => {
     const project = terminal.shownProject
     if (!fromTerm(e) || !win || !project) return
-    const L = locale()
-    const pick = t(L, 'term.pickFolder', { project: project.name || '…' })
-    const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
-    // another project's linked folder, inside it or around it: refused, said on the pane's sync line (Choose folder)
-    if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])
+    if (folderPicking) { win.win.focus(); return }
+    folderPicking = true
+    try {
+      const L = locale()
+      // a chat with no project links a folder of its own: "this chat", never a blank project name
+      const pick = project.chat || !project.name ? t(L, 'term.pickChatFolder') : t(L, 'term.pickFolder', { project: project.name })
+      const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
+      // another project's linked folder, inside it or around it: refused, said on the pane's sync line (Choose folder)
+      if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])
+    } finally {
+      folderPicking = false
+    }
   })
   ipcMain.handle('ui:remove-team', (e, id: string) => (fromShell(e) ? win!.removeTeam(String(id)) : null))
   ipcMain.on('ui:open-team', (e, id: string) => fromShell(e) && void win!.openTeam(String(id)))

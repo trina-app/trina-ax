@@ -31,6 +31,12 @@ export function classifyError(msg: string): EngineErrorCode {
 
 /** tool results kept for step details / search cards (the full result stays in the engine session) */
 export const TOOL_OUTPUT_MAX = 20_000
+/** Claude Code's own answer to a call it never ran: a tool name it does not have (the model dropped the mcp__team__
+ * prefix: "rooms" for mcp__team__rooms, demo.trina.app 2026-12-06) or input its schema check rejected. No tool handler
+ * saw it (no audit row) and the model tries again; a tool's own error never starts with these exact words. */
+const ENGINE_REFUSED = /^<tool_use_error>(?:Error: No such tool available: |InputValidationError: )/
+export const engineRefusedCall = (text: string): boolean => ENGINE_REFUSED.test(text.trimStart())
+
 export function toolResultText(c: unknown): string {
   if (typeof c === 'string') return c
   if (Array.isArray(c)) return c.map((x: any) => (x?.type === 'text' && typeof x.text === 'string' ? x.text : '')).filter(Boolean).join('\n')
@@ -190,7 +196,7 @@ export class ClaudeStreamParser {
       const hits = results.length === 1 ? webSearchHits(ev.tool_use_result) : undefined
       for (const b of results) {
         const text = toolResultText(b.content)
-        const end: Extract<EngineEvent, { type: 'tool_end' }> = { type: 'tool_end', id: b.tool_use_id, ok: !b.is_error, summary: text.slice(0, 200) || undefined, output: text.slice(0, TOOL_OUTPUT_MAX), ...(hits ? { sources: hits } : {}) }
+        const end: Extract<EngineEvent, { type: 'tool_end' }> = { type: 'tool_end', id: b.tool_use_id, ok: !b.is_error, summary: text.slice(0, 200) || undefined, output: text.slice(0, TOOL_OUTPUT_MAX), ...(hits ? { sources: hits } : {}), ...(b.is_error && engineRefusedCall(text) ? { notRun: true as const } : {}) }
         if (parent) end.parentId = parent
         else if (this.agentCalls.has(b.tool_use_id) && results.length === 1) {
           // the sub-agent's totals; a child that failed (API error, refusal) has a plain string here instead (M2)
