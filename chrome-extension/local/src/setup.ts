@@ -162,7 +162,10 @@ export function resultText(l: SetupLocale, r: InstallResult): { text: string; ok
   const added = r.apps.filter((a) => a.state === 'added')
   if (!added.length) return { text: setupText(l, r.apps.some((a) => a.state === 'failed') ? 'failed' : 'noApp'), ok: false }
   const names = appNames(l, r.apps)
-  return { text: `${setupText(l, 'done', names)}\n\n${setupText(l, 'restart', names)}`, ok: true }
+  // the skill is named in the window, as the MCP server is (docs/decisions/20261206-chrome-agent-skill.md)
+  const withSkill = r.skills.filter((s) => s.state === 'added' || s.state === 'current').map((s) => (s.app === 'claude' ? 'Claude Code' : 'Codex'))
+  const skill = withSkill.length ? `\n\n${setupText(l, 'skill', withSkill.join(setupText(l, 'and')))}` : ''
+  return { text: `${setupText(l, 'done', names)}${skill}\n\n${setupText(l, 'restart', names)}`, ok: true }
 }
 
 /** the program set up here already, and its version (null: not set up) */
@@ -197,7 +200,7 @@ export async function runSetup(d: SetupDeps): Promise<number> {
       r = await installDetailed({ ...d, log }, { profiles: 'check', version: d.version, appName: d.appName })
     } catch (e) {
       log(`! ${String((e as Error)?.message ?? e)}`)
-      r = { ok: false, noBrowser: false, noExtension: false, apps: [] }
+      r = { ok: false, noBrowser: false, noExtension: false, apps: [], skills: [] }
     } finally {
       close()
     }

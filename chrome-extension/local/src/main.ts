@@ -2,7 +2,7 @@
 // 20261201-chrome-standalone-local-mcp.md). One program, several modes:
 //   trina-chrome mcp                      the MCP server an AI app starts (stdio)
 //   trina-chrome chrome-extension://…/    the helper (Chrome starts it so, for our extension ids only)
-//   trina-chrome install [--profiles=installed|all|check|none] [--only=claude,codex,claude-desktop] [--dry-run]
+//   trina-chrome install [--profiles=installed|all|check|none] [--only=claude,codex,claude-desktop] [--no-skill] [--dry-run]
 //   trina-chrome connect --all            turn on every profile (store pages where the extension is missing)
 //   trina-chrome uninstall [--gui] | status | version
 //   trina-chrome setup                    the installer people double-click (the Mac app's launcher runs this; the
@@ -11,8 +11,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { browserEnv, extensionIds, pathsFor, pathsOfProgram, sysOf } from './paths'
 import { runHost, VERSION } from './host'
+import { refreshSkills } from './skill'
 import { runMcp } from './mcp'
-import { install, parseOnly, registerHost, removeOldCopies, status, uninstall } from './install'
+import { install, parseOnly, registerHost, removeOldCopies, skillRefused, status, uninstall } from './install'
 import { terminalOutput } from './console'
 import { hardenProcess } from './child'
 import { macDialogs, printDialogs, runSetup, runUninstallGui, systemLocale, windowsDialogs, type SetupDeps } from './setup'
@@ -81,13 +82,15 @@ async function main() {
       // Windows the registry keys point at one manifest for every browser already, so nothing to do at each start
       if (sys !== 'win32' && fs.existsSync(paths.program)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
       if (sys === 'win32') removeOldCopies(paths.bin)
+      // our skills follow the program's version (only an unchanged one of ours; docs/decisions/20261206-chrome-agent-skill.md)
+      try { if (!skillRefused(paths)) refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }
       runMcp({ paths, env, ids }, { stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
       return
     case 'install': {
       const p = value('profiles')
       const only = parseOnly(value('only'))
       if (typeof only === 'string') { log(`! ${only}`); process.exit(2) }
-      const ok = await install(deps, { profiles: p === 'all' || p === 'none' || p === 'check' ? p : 'installed', dryRun: !!flag('dry-run'), dev: !!flag('dev'), ...(only ? { only } : {}) })
+      const ok = await install(deps, { profiles: p === 'all' || p === 'none' || p === 'check' ? p : 'installed', dryRun: !!flag('dry-run'), dev: !!flag('dev'), ...(only ? { only } : {}), skill: !flag('no-skill') })
       process.exit(ok ? 0 : 1)
     }
     case 'connect': {
