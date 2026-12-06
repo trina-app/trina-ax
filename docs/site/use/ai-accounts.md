@@ -72,8 +72,9 @@ the notice above**.
 
 ![Add account with Claude subscription chosen: how it works, Name, Used by, the notice with its checkbox, Make it in a terminal instead, and Connect Claude subscription](../images/connect/ai-claude-subscription.webp "Claude subscription")
 
-For the team (in Admin), a subscription can be picked only after the owner turns on **Allow shared subscriptions** in
-**Admin › Team settings**, under **Members' own accounts**. Until then the dialog says "Shared subscriptions are off."
+For the team (in Admin), a subscription can be picked while **Allow shared subscriptions** is on in **Admin › Team
+settings**, under **Members' own accounts**. It is on for a new team; while it is off the dialog says "Shared
+subscriptions are off."
 
 #### Approve at Claude
 1. Choose **Connect Claude subscription**. After a few seconds the dialog shows **Open Claude to approve**, **Copy

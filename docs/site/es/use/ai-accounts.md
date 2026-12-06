@@ -74,9 +74,9 @@ aviso y marque **He leído el aviso anterior**.
 
 ![Añadir cuenta con Suscripción de Claude elegida: cómo funciona, Nombre, Usada por, el aviso con su casilla, Crearlo en una terminal y Conectar suscripción de Claude](../../images/connect/ai-claude-subscription.webp "Suscripción de Claude")
 
-Para el equipo (en Administración), solo se puede elegir una suscripción después de que el propietario active **Permitir
-compartir suscripciones** en **Administración › Configuración del equipo**, en **Cuentas propias de los miembros**.
-Hasta entonces el diálogo dice "El uso compartido de suscripciones está desactivado."
+Para el equipo (en Administración), se puede elegir una suscripción mientras **Permitir compartir suscripciones** esté
+activado en **Administración › Configuración del equipo**, en **Cuentas propias de los miembros**. En un equipo nuevo
+viene activado; si está desactivado, el diálogo dice "El uso compartido de suscripciones está desactivado."
 
 #### Apruebe en Claude
 1. Elija **Conectar suscripción de Claude**. A los pocos segundos el diálogo muestra **Abrir Claude para aprobar**,

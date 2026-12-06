@@ -73,9 +73,9 @@ centang **Saya sudah membaca pemberitahuan di atas**.
 
 ![Tambah akun dengan Claude subscription dipilih: cara kerjanya, Name, Used by, pemberitahuan dengan kotak centangnya, Make it in a terminal instead, dan Connect Claude subscription](../../images/connect/ai-claude-subscription.webp "Langganan Claude")
 
-Untuk tim (di Admin), langganan hanya bisa dipilih setelah owner menyalakan **Izinkan langganan bersama** di
-**Admin › Pengaturan tim**, di bagian **Akun milik anggota**. Sampai saat itu dialognya menampilkan "Berbagi langganan
-dinonaktifkan."
+Untuk tim (di Admin), langganan bisa dipilih selama **Izinkan langganan bersama** menyala di **Admin › Pengaturan tim**,
+di bagian **Akun milik anggota**. Untuk tim baru, pengaturan ini sudah menyala. Kalau dimatikan, dialognya menampilkan
+"Berbagi langganan dinonaktifkan."
 
 #### Setujui di Claude
 1. Pilih **Hubungkan langganan Claude**. Setelah beberapa detik, dialog menampilkan **Buka Claude untuk menyetujui**,
