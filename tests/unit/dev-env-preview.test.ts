@@ -158,6 +158,8 @@ describe('the tool', () => {
       expect(t).toContain(NO_PREVIEW_TEXT)
     }
     expect(texts()).toHaveLength(5)
+    // a finished file is not shown with a dev server, in every chat kind (the shared project chat too)
+    for (const t of texts()) expect(t).toContain('Do not start a dev server to show a finished file')
     // the port field is the same in both (one schema): it promises nothing
     expect(BoxShellInput.shape.port.description).not.toMatch(/the person gets a Preview button/)
     expect(BoxShellInput.shape.port.description).toContain('never promise one it does not')

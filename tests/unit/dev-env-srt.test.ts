@@ -816,6 +816,23 @@ describe('the argv of a run', () => {
       expect(buf.subarray(0, n).toString()).toContain('v1')
       // no temporary file left behind
       expect(fs.readdirSync(path.dirname(dest))).toEqual(['mycel-sandbox'])
+      // the same bytes with another mode (a copy made by hand): put right, by rename
+      fs.chmodSync(dest, 0o644)
+      expect(run()).toEqual({ code: 0, said: 'fixed' })
+      expect(fs.statSync(dest).mode & 0o777).toBe(0o755)
+      expect(run()).toEqual({ code: 0, said: 'same' })
+      // a link where the helper goes: replaced by a plain file, never followed
+      const elsewhere = path.join(d, 'elsewhere')
+      fs.copyFileSync(src, elsewhere); fs.rmSync(dest); fs.symlinkSync(elsewhere, dest)
+      expect(run().said).toBe('updated')
+      expect(fs.lstatSync(dest).isSymbolicLink()).toBe(false)
+      // it cannot write there (a read-only or full disk): a failure of its own, never "missing"
+      fs.chmodSync(path.dirname(dest), 0o555)
+      try {
+        fs.writeFileSync(src, '#!/bin/sh\necho v3\n')
+        const r = run()
+        if (process.getuid?.() !== 0) { expect(r.code).not.toBe(0); expect(r.code).not.toBe(3); expect(r.said).not.toContain('missing') }
+      } finally { fs.chmodSync(path.dirname(dest), 0o755) }
     } finally { fs.rmSync(d, { recursive: true, force: true }) }
     // install-srt.sh runs it with root's helper and the unit helper's path, before the image-mode exit (a fresh install,
     // the image and every update that runs install-srt.sh: mycel-ctl update does when root/mycel-sandbox changes,
@@ -824,6 +841,12 @@ describe('the argv of a run', () => {
     const call = inst.indexOf('bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox"')
     expect(call).toBeGreaterThan(0)
     expect(call).toBeLessThan(inst.indexOf('say "image mode done'))
+    // only exit 3 is "no helper"; every other failure stops install-srt.sh with its reason
+    const handling = inst.slice(call, inst.indexOf('say "image mode done'))
+    expect(handling).toContain('|| HELPER_RC=$?')
+    expect(handling).not.toContain('|| true')
+    expect(handling).toContain('3:missing)')
+    expect(handling).toMatch(/\*\) die "could not put the run units' helper/)
     expect('/opt/trina/devenv/mycel-sandbox').toBe(SRT_PATHS.unitHelper)
   })
   test('every file install-srt.sh needs is in the server kit and in the team image\'s stage', () => {

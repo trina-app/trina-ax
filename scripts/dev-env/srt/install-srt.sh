@@ -268,11 +268,14 @@ T=$(mktemp); cp "$HERE/stdio-bridge.mjs" "$T"; put_changed "$T" 644 "$OPT/devenv
 # run (InaccessiblePaths), and a unit that runs it ends with exit 126 (QA 2026-12-06). mycel-ctl update runs this script
 # again when an update brings a new root/mycel-sandbox, so the copy follows it
 # (put-unit-helper.sh: a fresh install places it, an update with a new helper replaces it by rename; tests/unit run it)
-HELPER_DID=$(bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox") || true
-case "$HELPER_DID" in
-  placed|updated) say "the run units' helper: $HELPER_DID $OPT/devenv/mycel-sandbox" ;;
-  same) ;;
-  *) [ "$IMAGE_MODE" = 1 ] || say "warning: no $BASE/root/mycel-sandbox: previews and programs on the team server cannot start until an update brings it" ;;
+# Exit 3 is only "no root/mycel-sandbox"; any other failure (mktemp, install, mv: a full or read-only disk) stops here
+HELPER_RC=0
+HELPER_DID=$(bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox" 2>&1) || HELPER_RC=$?
+case "$HELPER_RC:$HELPER_DID" in
+  0:placed|0:updated|0:fixed) say "the run units' helper: $HELPER_DID $OPT/devenv/mycel-sandbox" ;;
+  0:same) ;;
+  3:missing) [ "$IMAGE_MODE" = 1 ] || say "warning: no $BASE/root/mycel-sandbox: previews and programs on the team server cannot start until an update brings it" ;;
+  *) die "could not put the run units' helper in $OPT/devenv/mycel-sandbox (exit $HELPER_RC): ${HELPER_DID//$'\n'/ }" ;;
 esac
 if [ "$IMAGE_MODE" = 1 ]; then
   say "image mode done: srt $SRT_VERSION, node $NODE_VERSION, run-wrap. The dev environment is not turned on"
