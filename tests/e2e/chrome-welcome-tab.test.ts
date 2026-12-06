@@ -72,7 +72,10 @@ async function shot(p: Page, name: string) {
   if (!SHOTS) return
   fs.mkdirSync(SHOTS, { recursive: true })
   await p.bringToFront().catch(() => {})
-  await p.screenshot({ path: path.join(SHOTS, `${name}.png`) })
+  // (a window that has just opened under Xvfb may not paint yet: "Unable to capture screenshot" once or twice)
+  for (let i = 0; ; i++) {
+    try { await p.screenshot({ path: path.join(SHOTS, `${name}.png`) }); return } catch (e) { if (i >= 5) throw e; await Bun.sleep(1000) }
+  }
 }
 const text = (p: Page) => p.evaluate(() => document.body.innerText)
 
