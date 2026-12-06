@@ -228,7 +228,7 @@ function folderCard(q: RunQuestion): HTMLElement {
     return b
   })
   const pick = btn(tr('folder.pick'), 'term-folder-pick', (b) => can(b) && ui.term.folderPick(askId, askShown), { iconName: 'pick' })
-  const make = btn(tr('folder.new'), 'term-folder-new', (b) => can(b) && ui.term.folderNew(askId, askShown), { iconName: 'plus', title: tr('folder.newNote', { name: q.name || 'Trina' }) })
+  const make = btn(tr('folder.new'), 'term-folder-new', (b) => can(b) && ui.term.folderNew(askId, askShown), { iconName: 'plus', title: tr('folder.newNote', { name: q.newName || q.name || 'Trina' }) })
   // the first focus is Cancel (review M2): an Enter meant for something else never picks a folder
   const cancel = btn(tr('folder.cancel'), 'term-ask-deny', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true })
   return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-ask', 'data-kind': 'folder' },
@@ -236,7 +236,7 @@ function folderCard(q: RunQuestion): HTMLElement {
       icon('folder', 'rc-head-icon'),
       h('div', { class: 'rc-titles' },
         h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, tr('folder.ask')),
-        h('div', { class: 'rc-where' }, q.missing ? tr('folder.missing', { name: q.missing }) : q.once ? tr('folder.onceNote') : tr('folder.note'),
+        h('div', { class: 'rc-where', ...(q.overlap ? { 'data-testid': 'term-folder-overlap' } : {}) }, q.overlap ? tr('sync.offOverlap') : q.missing ? tr('folder.missing', { name: q.missing }) : q.once ? tr('folder.onceNote') : tr('folder.note'),
           q.otherChat ? ` · ${q.otherChatTitle ? tr('run.otherChat', { chat: serverText(q.otherChatTitle) }) : tr('run.otherChatAny')}` : '')),
       queuedLabel()),
     rows.length ? h('div', { class: 'rc-choices', role: 'group', 'aria-label': tr('folder.ask') }, ...rows) : null,
@@ -275,10 +275,10 @@ function panel(p: FolderPanelView): HTMLElement {
   const close = h('button', { type: 'button', class: 'rc-icon-btn', 'data-testid': 'term-panel-close', 'aria-label': tr('panel.close'), title: tr('panel.close'), onclick: () => ui.term.panelClose() }, icon('close'))
   const head = h('div', { class: 'rc-head' }, icon('folder', 'rc-head-icon'), h('div', { class: 'rc-titles' }, h('div', { class: 'rc-title', id: 'rc-title' }, p.all ? tr('panel.title') : p.name ?? tr('panel.noFolder'))), close)
   const out: (Node | null)[] = [head]
-  if (!p.all || p.project) {
+  if (!p.all || p.project !== null) {
     if (p.chosen && p.folder) out.push(h('div', { class: 'rc-path', 'data-testid': 'term-folder' }, p.folder))
     else if (p.missing) out.push(h('div', { class: 'rc-risk', 'data-testid': 'term-folder-missing' }, icon('warn', 'rc-risk-icon'), h('span', {}, tr('panel.missing'))))
-    if (p.project) {
+    if (p.project !== null) {
       out.push(h('div', { class: 'rc-actions rc-actions-start' },
         h('button', { type: 'button', class: 'rc-btn', 'data-testid': 'term-folder-change', onclick: () => ui.term.chooseFolder() }, p.chosen ? tr('panel.change') : tr('panel.choose')),
         p.chosen ? h('button', { type: 'button', class: 'rc-btn rc-quiet', 'data-testid': 'term-folder-unlink', title: tr('panel.unlinkNote'), onclick: () => ui.term.unlink() }, tr('panel.unlink')) : null))

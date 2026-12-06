@@ -322,7 +322,13 @@ describe('terminal_run steps', () => {
     expect(localizeStep(step('프로젝트 파일 찾기 · find . -name "*.ts"'), 'ko')).toEqual({ label: '프로젝트 파일 찾기', detail: 'find . -name "*.ts"' })
     expect(localizeStep(step("Ran on Alice Kim's computer: Make the result · npm run build"), 'en')).toEqual({ label: "Ran on Alice Kim's computer: Make the result", detail: 'npm run build' })
     // the folder sync's counts stay with the words
-    expect(localizeStep(step('Check files — Got 3 changes from the team · ls'), 'en').label).toBe('Check files — Got 3 changes from the team')
+    expect(localizeStep(step('Check files — Got 3 changes from the team, sent 0 · ls'), 'en')).toEqual({ label: 'Check files — Got 3 changes from the team, sent 0', detail: 'ls' })
+  })
+  test('a label from before 12-07 with the sync counts\' own " · ": never part of the command (final QA FAIL-1)', () => {
+    expect(localizeStep(step('명령 실행 — 팀 변경 0개 받음 · 0개 올림 · Get-Date'), 'ko')).toEqual({ label: '명령 실행 — 팀 변경 0개 받음 · 0개 올림', detail: 'Get-Date' })
+    expect(localizeStep(step('Check files — Got 3 changes from the team · sent 12 · ls -la'), 'en')).toEqual({ label: 'Check files — Got 3 changes from the team · sent 12', detail: 'ls -la' })
+    // no sync part: a command that has " · " of its own keeps it
+    expect(localizeStep(step('Print · echo "a · 0개 올림 · b"'), 'ko').detail).toBe('echo "a · 0개 올림 · b"')
   })
   test('a line from before: the old verb as the words, the command opened', () => {
     expect(localizeStep(step('터미널에서 실행 · npm run build'), 'ko')).toEqual({ label: '터미널에서 실행', detail: 'npm run build' })

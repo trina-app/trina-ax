@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, BROWSER_UPLOAD_PATH, TERMINAL_FILES_PATH, type BrowserCall, type EngineId, type Message } from '@mycel/shared/api'
-import { TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED } from '@mycel/shared'
+import { localizeStep, TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
@@ -64,7 +64,7 @@ function serve(sock: TestSocket, user: string, window: string) {
           sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Copied ${names.join(', ')}` }], terminal: { outcome: 'copied' } } })
           return
         }
-        sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Tab t1: $ ${String(call.args.command ?? '')}\n${CANARY}` }], terminal: { outcome: call.tool === 'terminal_read' ? 'read' : 'ran', tab: 't1' } } })
+        sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Tab t1: $ ${String(call.args.command ?? '')}\n${CANARY}` }], terminal: { outcome: call.tool === 'terminal_read' ? 'read' : 'ran', tab: 't1', ...(String(call.args.command ?? '').startsWith('sync-') ? { sync: { got: 3, sent: 5 } } : {}) } } })
       })()
     }
   }, 20)
@@ -155,6 +155,19 @@ describe('where the terminal tools are offered', () => {
   })
 })
 
+describe('a run after a folder sync (final QA 12-07, FAIL-1)', () => {
+  test('the counts stay with the words, the command is the command alone, and the step knows its call', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const s = await fromDesk('alice', ALICE_DESK, chat.id, RUN('sync-check  --all'))
+    const done = await doneOn(aliceDesk, chat.id, s.assistantMessage.id)
+    const call = got[ALICE_DESK]!.at(-1)!
+    const step = done.steps!.find((x) => x.tool === 'terminal_run')!
+    expect(step.label).toMatch(/ — Got 3 changes from the team, sent 5 · sync-check --all$/)
+    expect(step.runCall).toBe(call.callId)
+    expect(localizeStep(step, 'en').detail).toBe('sync-check --all')
+  })
+})
+
 describe('a shared chat: the notice, the step, the read record', () => {
   test('the first use shows the notice once; nothing reaches the computer before the press; the call names the chat; the step says whose computer, never the output', async () => {
     const p = await newProject('Petrel')
@@ -172,6 +185,8 @@ describe('a shared chat: the notice, the step, the read record', () => {
     // the step everyone sees: whose computer and the plain words, then the command (the web app opens it), no output on it
     const step = r.done.steps!.find((s) => s.tool === 'terminal_run')!
     expect(step.label).toBe("Ran on Alice Kim's computer: Make the result · npm run build")
+    // the relay's id of the call: the desktop app that ran it shows its output in the opened step (final QA FAIL-1)
+    expect(step.runCall).toBe(call.callId)
     expect(step.detail ?? '').not.toContain('TAB-CANARY')
     const stored = (db().query('SELECT steps, step_notes FROM messages WHERE id = ?').get(r.done.id) as { steps: string; step_notes: string | null })
     expect(stored.steps).not.toContain('TAB-CANARY')

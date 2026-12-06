@@ -90,6 +90,8 @@ interface Ask extends Omit<RunQuestion, 'otherChat' | 'otherChatTitle' | 'otherC
   chatTitle?: string
   /** GitHub mode's pick, and the folder question's answer (a path) */
   picked?: string
+  /** folder: newName is the plain default ("New folder 1"): a taken one counts up ("New folder 2"), not " (2)" */
+  newNumbered?: boolean
   /** when the card was placed on the screen with this question (app-window.ts markShown; again when it moves): a press
    * sooner than ASK_SETTLE_MS after it is not taken */
   shownAt?: number
@@ -142,7 +144,7 @@ export interface TerminalHostOptions {
   /** the system trash for the folder sync's received deletes (Electron shell.trashItem); absent: the app's own folder */
   trash?: TrashFn
   /** the words of the folder sync's copies, in the app's language */
-  syncWords?: () => { teamCopy: string; yourCopy: string; beforeLinking: (name: string) => string }
+  syncWords?: () => { teamCopy: string; yourCopy: string; beforeLinking: (name: string) => string; newFolder?: string }
   /** test seam: the folder sync's stable-file wait (default 2 s) */
   syncStableMs?: number
   /** open a page of the team shown (Settings › Connectors › GitHub: GitHub mode's Connect GitHub) */
@@ -615,29 +617,40 @@ export class TerminalHost {
     const home = realFolder(homedir())
     const id = `a${++this.seq}`
     const names = [project?.name, title]
-    const all = await this.folderChoices(names)
+    const realOf = (p: string) => (p.startsWith('~') ? join(homedir(), p.slice(1)) : p)
+    // a folder linked to another project cannot be this one's too (two syncs would write the same files): never offered
+    // (final QA 12-07: picking one ran once and was never kept, so the question came back every turn)
+    const all = (await this.folderChoices(names)).filter((c) => !project || !this.overlapOf(team, project.id, realOf(c.path)))
     // the real paths stay here; the card gets the shortened ones
-    const reals: string[] = []
-    for (const c of all) reals.push(c.path.startsWith('~') ? join(homedir(), c.path.slice(1)) : c.path)
-    this.choicePaths.set(id, reals)
-    const ask: Ask = {
-      id, callId: call.callId, key, person: me, kind: 'folder', command: `folder:${key}`, folder: '', name: project?.name ?? title ?? '', home: false, offer: [], risk: null, choices: all,
-      ...(link.missing && link.path ? { missing: folderName(link.path, home) } : {}), ...(project ? {} : { once: true }), chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
-      ...(call.shared?.chat ? { shared: call.shared.chat } : {}), answer: () => {},
+    const reals = all.map((c) => realOf(c.path))
+    // "New folder": the project's or chat's title, cleaned and short; with none, a plain numbered name (final QA F2)
+    const titled = newFolderName(project?.name || title || '')
+    const newName = titled || `${safeFolderName(this.o.syncWords?.().newFolder ?? '') || 'New folder'} 1`
+    // a picked folder that overlaps another project's linked folder is not linked: the card says so and asks again
+    for (let round = 0; ; round++) {
+      const qid = round ? `a${++this.seq}` : id
+      this.choicePaths.set(qid, reals)
+      const ask: Ask = {
+        id: qid, callId: call.callId, key, person: me, kind: 'folder', command: `folder:${key}`, folder: '', name: project?.name ?? title ?? '', newName, ...(titled ? {} : { newNumbered: true }), home: false, offer: [], risk: null, choices: all,
+        ...(link.missing && link.path ? { missing: folderName(link.path, home) } : {}), ...(project ? {} : { once: true }), ...(round ? { overlap: true } : {}), chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
+        ...(call.shared?.chat ? { shared: call.shared.chat } : {}), answer: () => {},
+      }
+      let said: Answer
+      try { said = await this.ask(ask) } finally { this.choicePaths.delete(qid) }
+      if (said !== 'ran' || !ask.picked) return { no: said }
+      const picked = realFolder(ask.picked)
+      // the home folder or above, the app's own data, or nothing to link to: this run only
+      if (!project || homeOrAboveOf(picked, home) || underAppData(picked)) return { folder: picked }
+      const overlap = this.overlapOf(team, project.id, picked)
+      if (overlap && round < 4) continue
+      if (!overlap) {
+        this.saved.projects[projectKey(team, project.id)] = picked
+        if (shown) this.pickRefused = null
+        this.write()
+        this.tell()
+      }
+      return { folder: picked }
     }
-    let said: Answer
-    try { said = await this.ask(ask) } finally { this.choicePaths.delete(id) }
-    if (said !== 'ran' || !ask.picked) return { no: said }
-    const picked = realFolder(ask.picked)
-    // the home folder or above, the app's own data, or nothing to link to: this run only
-    if (!project || homeOrAboveOf(picked, home) || underAppData(picked)) return { folder: picked }
-    if (!this.overlapOf(team, project.id, picked)) {
-      this.saved.projects[projectKey(team, project.id)] = picked
-      if (shown) this.pickRefused = null
-      this.write()
-      this.tell()
-    }
-    return { folder: picked }
   }
 
   /** The person picked one of the folder question's choices (its id), on the card only. Taken as answer() takes a press. */
@@ -666,14 +679,15 @@ export class TerminalHost {
   newForFolder(id: string, shown: unknown) {
     const a = this.asks[0]
     if (!a || a.kind !== 'folder' || !this.settledHead(id, shown)) return
-    const base = safeFolderName(a.name) || 'Trina'
+    // the name the card showed (runFolder: the title cleaned and short, or "New folder 1"; final QA 12-07 F2)
+    const base = a.newName || 'Trina'
     const root = join(homedir(), 'Trina')
     let path = join(root, base)
     for (let n = 2; n < 100; n++) {
       let taken = false
       try { taken = readdirSync(path).length > 0 } catch { taken = false }
       if (!taken) break
-      path = join(root, `${base} (${n})`)
+      path = join(root, a.newNumbered ? base.replace(/ 1$/, ` ${n}`) : `${base} (${n})`)
     }
     try { mkdirSync(path, { recursive: true }) } catch { return }
     a.picked = path
@@ -1069,7 +1083,7 @@ export class TerminalHost {
 
   /** what the card shows of a question (never the main process's own fields) */
   private questionView(a: Ask): RunQuestion {
-    const { callId: _c, key, person: _p, chatId, chatTitle, picked: _k, shownAt: _s, always: _a, answer: _f, ...q } = a
+    const { callId: _c, key, person: _p, chatId, chatTitle, picked: _k, newNumbered: _n, shownAt: _s, always: _a, answer: _f, ...q } = a
     const other = key !== this.key
     return { ...q, otherChat: other, ...(other && chatTitle ? { otherChatTitle: chatTitle } : {}), ...(other && chatId ? { otherChatId: chatId } : {}) }
   }
@@ -1122,7 +1136,9 @@ export class TerminalHost {
 
   /** The page's folder chip for the shown chat (the folder's name only, never its path). */
   chip(): FolderChip {
-    if (!this.available || !this.chat) return { name: null, dot: false, running: 0, canLink: false }
+    // this computer's own Auto mode for the person signed in (the composer's pill shows it: final QA 12-07 N1)
+    const auto = this.autoMode(this.team, this.personOf(this.team)) === 'auto'
+    if (!this.available || !this.chat) return { name: null, dot: false, running: 0, canLink: false, auto }
     const f = this.folder()
     const home = realFolder(homedir())
     const root = f.chosen && f.path ? realFolder(f.path) : null
@@ -1134,6 +1150,7 @@ export class TerminalHost {
       dot: f.missing || (!!root && this.linkAsks.has(root)) || !!off || this.running(false).some((r) => r.waiting),
       running,
       canLink: !!this.project,
+      auto,
     }
   }
 
@@ -1931,6 +1948,18 @@ const KEEP_IDLE_RUNS = 5
 const homeOrAboveOf = (real: string, home: string) => homeOrAbove(real, home)
 
 /** A folder name for "New folder": the project's or chat's name with characters no system takes left out. */
+/** The name "New folder" gives (final QA 12-07 F2): the project's or chat's title with no ellipsis (a shortened title
+ * ends in one), nothing a file system refuses, cut to about 30 characters at a word; '' when nothing is left. */
+export function newFolderName(title: string): string {
+  let s = safeFolderName(title.replace(/…|\.{2,}/g, ' '))
+  if (s.length > 30) {
+    const cut = s.slice(0, 31)
+    const space = cut.lastIndexOf(' ')
+    s = space >= 12 ? cut.slice(0, space) : s.slice(0, 30)
+  }
+  return s.replace(/[\s.,;:!?'"()\-–—]+$/u, '').trim()
+}
+
 export function safeFolderName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+|[. ]+$/g, '').slice(0, 80)
 }

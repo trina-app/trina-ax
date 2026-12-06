@@ -64,7 +64,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
     expect(await cardShown(app)).toBe(false)
     // the chip: no folder yet, but this chat can link one
-    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toEqual({ name: null, dot: false, running: 0, canLink: true })
+    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toEqual({ name: null, dot: false, running: 0, canLink: true, auto: false })
     await page.evaluate(() => { (window as any).chips = []; (window as any).mycelDesktop.terminalChat.onChip((c: unknown) => (window as any).chips.push(c)) })
 
     // read: no question, no folder needed
@@ -143,7 +143,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     expect(out.text).not.toMatch(/setopt|set \+H|\u001b/)
     expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.output('no-such-call'))).toBe(null)
     // the chip: the folder's name (never its path) and one program running; onChip heard it
-    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toEqual({ name: basename(folder), dot: false, running: 1, canLink: true })
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip())).toEqual({ name: basename(folder), dot: false, running: 1, canLink: true, auto: false })
     await expect.poll(() => page.evaluate(() => (window as any).chips.some((c: { running: number }) => c.running === 1))).toBe(true)
 
     // another chat sees none of this chat's runs
@@ -551,5 +551,51 @@ test('the AI reads a run as a person would see it (zsh, a redraw, a progress bar
   } finally {
     await close(app)
     cleanup(folder, zdot)
+  }
+})
+
+// final QA 12-07: a chat kept forgetting its folder when the one picked was already another project's (Windows); the
+// card stayed over Home after the person left the chat (Linux F4)
+test('a folder linked to another project is said on the card and asked again; the card waits hidden off a chat', async () => {
+  const taken = tempFolder('taken')
+  const mine = tempFolder('mine')
+  const userData = savedApp({ [`${TEAM}/${PROJECT}`]: taken })
+  const app = await launch(userData, SHELL)
+  try {
+    const page = await openTeam(app)
+    const chat = uuid7()
+    await goChat(page, chat)
+    const term = await card(app)
+    // the other project's folder is never offered as a choice
+    await stubPicker(app, taken)
+    const first = await call(ACME, 'terminal_run', { command: 'printf one' }, { chatId: chat })
+    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
+    await expect(term.getByTestId('term-folder-choice')).toHaveCount(0)
+    // picked anyway through the system picker: said, and asked again; nothing linked
+    await press(term, 'term-folder-pick')
+    await expect(term.getByTestId('term-folder-overlap')).toBeVisible()
+    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
+    expect(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects).toEqual({ [`${TEAM}/${PROJECT}`]: taken })
+    // off the chat (Home): the question waits hidden; back in the chat it shows again
+    await page.evaluate(() => history.pushState(null, '', '/'))
+    await expect.poll(() => cardShown(app)).toBe(false)
+    await goChat(page, chat)
+    await expect.poll(() => cardShown(app)).toBe(true)
+    await expect(term.getByTestId('term-folder-overlap')).toBeVisible()
+    // a folder of its own: linked for good, and the run's own question follows
+    await stubPicker(app, mine)
+    await press(term, 'term-folder-pick')
+    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
+    expect(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects).toEqual({ [`${TEAM}/${PROJECT}`]: taken, [chatLink(chat)]: mine })
+    await press(term, 'term-ask-deny')
+    expect(outcome(await result(ACME, first.callId))?.outcome).toBe('declined')
+    // the next run: no folder question
+    const next = await call(ACME, 'terminal_run', { command: 'printf two' }, { chatId: chat })
+    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
+    await press(term, 'term-ask-deny')
+    expect(outcome(await result(ACME, next.callId))?.outcome).toBe('declined')
+  } finally {
+    await close(app)
+    cleanup(taken, mine)
   }
 })

@@ -425,7 +425,7 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
       {open && !subtask && (
         <div className="mt-1 mb-2 ml-6 space-y-1.5 border-l border-line pl-3">
           {terminalRun ? <>
-              <TerminalRunDetail command={detail!.split('\n\n')[0]!} running={running} />
+              <TerminalRunDetail command={detail!.split('\n\n')[0]!} running={running} {...(step.runCall ? { runCall: step.runCall } : {})} />
               {detail!.includes('\n\n') && <p className="text-xs whitespace-pre-wrap text-muted">{detail!.slice(detail!.indexOf('\n\n') + 2)}</p>}
             </>
             : detail && <p className="text-xs whitespace-pre-wrap text-muted" {...(thinking ? { 'data-testid': 'step-thinking-text' } : {})}>{detail}</p>}

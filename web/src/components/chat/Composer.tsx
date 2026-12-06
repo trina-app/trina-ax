@@ -69,7 +69,7 @@ import { ComposerField } from '../composer/ComposerField'
 import { ComposerShell, fieldPad } from '../composer/ComposerShell'
 import { composerHint } from '../composer/hint'
 import type { Unsent } from '../composer/ComposerNotices'
-import { AutoModePill } from './AutoModePill'
+import { AutoModePill, autoModeSaved } from './AutoModePill'
 import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
 
@@ -401,6 +401,8 @@ export default function Composer({
     }
     const atts = attachments()
     try {
+      // an Auto mode choice still being saved: the turn starts with it (AutoModePill)
+      await autoModeSaved()
       await onSend(body, atts, prefilled(base))
       setText('')
       setBase('')

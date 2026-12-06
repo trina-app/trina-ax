@@ -136,6 +136,11 @@ export interface RunQuestion {
   choices?: { id: string; name: string; path: string }[]
   missing?: string
   once?: boolean
+  /** folder: the folder picked last overlaps a folder linked to another project (the same one, inside it or around it),
+   * so it could not be linked: the card says so and asks again (final QA 12-07) */
+  overlap?: boolean
+  /** folder: the name "New folder" gives the folder it makes in ~/Trina (main/terminal.ts newFolderName) */
+  newName?: string
 }
 
 /** A program the AI started that still runs (the folder panel's "Running" list, with Stop) */
@@ -179,6 +184,8 @@ export interface FolderChip {
   running: number
   /** the chat can link a folder (the chip says "Choose a folder" when nothing is linked yet) */
   canLink: boolean
+  /** this computer's Auto mode for the person signed in is 자동 (the composer's pill shows it) */
+  auto: boolean
 }
 
 /** what the run card and the folder panel draw */

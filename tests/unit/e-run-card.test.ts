@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { homeWalk, longRunning, runOutputText, runRisk, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
 import { CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, panelRect } from '../../desktop/src/common/run-card-place'
 import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
-import { safeFolderName } from '../../desktop/src/main/terminal'
+import { newFolderName, safeFolderName } from '../../desktop/src/main/terminal'
 
 const home = '/Users/me'
 const at = (folderIsHome = false) => ({ home, folderIsHome })
@@ -162,5 +162,18 @@ describe('folder suggestions', () => {
     expect(linuxUserDirs('/h', 'XDG_DESKTOP_DIR="$HOME/../x"\n')).toEqual(['Desktop', 'Documents'])
     expect(safeFolderName(' a/b:c*?"<>| ')).toBe('a b c')
     expect(safeFolderName('..')).toBe('')
+  })
+})
+
+describe('"New folder" names (final QA 12-07 F2)', () => {
+  test('the title cleaned and short, no ellipsis; nothing left: empty (the app then says "New work folder 1")', () => {
+    expect(newFolderName('Use the terminal tool to run exactly…')).toBe('Use the terminal tool to run')
+    expect(newFolderName('Use the terminal tool to run exactly this command and show the output')).toBe('Use the terminal tool to run')
+    expect(newFolderName('Launch video')).toBe('Launch video')
+    expect(newFolderName('터미널에서 s.txt 만들기...')).toBe('터미널에서 s.txt 만들기')
+    expect(newFolderName('a'.repeat(50))).toBe('a'.repeat(30))
+    expect(newFolderName('…')).toBe('')
+    expect(newFolderName('')).toBe('')
+    expect(newFolderName('Q3 plan: budget / review?')).toBe('Q3 plan budget review')
   })
 })
