@@ -2440,7 +2440,7 @@ const es: Strings = {
   'auto.close': 'Cerrar',
   'auto.offConnection': 'El modo automático no se puede usar con esta conexión de IA',
   'auto.offEngine': 'El modo automático no está disponible para este motor de IA',
-  'auto.offTeam': 'El modo automático está desactivado para tu equipo',
+  'auto.offTeam': 'El modo automático está desactivado para su equipo',
   'blocked.title': 'El modo automático lo detuvo',
   'blocked.destructive': 'Podría cambiar o borrar cosas de una forma difícil de deshacer',
   'blocked.download': 'Podría descargar y ejecutar código que nadie revisó',
