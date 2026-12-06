@@ -343,6 +343,26 @@ A card always comes with one plain sentence of the AI before it, and the AI says
   the team's shared Google account the person may use counts as connected: no card. "Done" reads the role again; a team
   connection an admin made that leaves them out ends the card as "connected for the team", with the way to add
   themselves. Connect for the team is not in the phone app (no Google sign-in there).
+- **A pasted command or config** (decision [20261206-paste-connect](decisions/20261206-paste-connect.md), PR-5). A person
+  pastes `npx …`, `uvx …`, `docker run …`, `claude mcp add …`, `codex mcp add …` or an `mcpServers` block (or points to a
+  README) and says "add this" / "붙여줘": the AI calls `connect_service` with `pasted` (alone, never with an address)
+  and never runs it with a shell. The server parses it (`shared/src/connect/paste.ts`) and shows one card
+  (`target: 'program'`, `server/src/chat/connect-paste.ts`, `web/src/components/chat/ProgramConnectCard.tsx`): the exact
+  command with each secret as ••••, where it runs (this computer, only from the desktop app; or the team server, when
+  it has the dev environment), who uses it ("Everyone" offered only to an owner or admin; Connect reads the role again
+  and a team program needs a fresh sign-in check), each secret as its own field, and one caution line only when the
+  parsed program is not exactly one parsed from the person's own messages (`samePasted`). A secret value is taken
+  only from the person's own paste of the same program in their recent messages, for the same field: its field says
+  "From your message" and may be left empty. A value the AI put in is never used (it may come from a page, or be one
+  the person typed for something else), and a program with the caution line fills nothing: every field must be typed
+  (sealed in the browser). Always allow never adds a program: only the card's Connect does. On the team server the program is made
+  with `createProgram` and started; on this computer with `createLocal`, and the desktop app's own confirm window asks
+  for the values it has none of (`desktop/src/main/local-confirm-window.ts`), kept sealed on that computer only (a
+  value from the person's message is not carried there). Several servers in one paste: one row each with a tick box,
+  one Connect, and the AI hears each one's state. One remote address alone goes to the usual address card. A CLI
+  install line is not added yet (PR-7); a Docker program runs only on a computer; one that is already connected gets
+  no second card. Secrets never reach the answer, the steps, the tool events, the activity log or the server log
+  (`tests/security/connect-paste-secrets.test.ts`).
 - **Where it is not offered.** Scheduled runs have nobody to finish a card: the tool answers "skipped" at once.
   Sub-agents never get the tool (`PARENT_ONLY_TOOLS`). Confidential chats (Safe operations) do not offer it: it is not a
   local tool, and connected services are not offered there either.
@@ -1015,10 +1035,11 @@ the 11-18 decision for these programs).
 - **Lifecycle.** Started at the first call (or the check when it is added); stopped after 15 minutes with no call, on
   Remove (its home folder goes too) and when the switch goes off (checked every minute). Three crashes within 10
   minutes: the connection needs a look (`program_crashed`) until Check again.
-- **Limits.** 256 MB, 64 tasks and 50 % CPU each; all programs together at most 25 % of the devenv slice's memory (the
+- **Limits.** 768 MB, 128 tasks and 50 % CPU each (the whole run: srt, the bridge and the program); all programs together at most 25 % of the devenv slice's memory (the
   container's on the Docker direct path, else the machine's): at most 6 programs (2 on the direct path). At the cap the
   least recently used program with no call in flight stops; when every one has a call in flight the new start is
-  refused for now.
+  refused for now. A server whose quarter holds no program (under 3 GB) still runs one, bounded by its own 768 MB
+  limit; a second waits while that one works ("this server has memory for only one program at a time").
 - **Adding one.** `Integrations.createProgram` (the card in PR-5 and Settings in PR-6 call it); a member asking for
   team scope gets 403.
 

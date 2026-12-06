@@ -1442,6 +1442,55 @@ body.driving .driving-bar {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
+/* "Connect this program?" with value fields (local-confirm.html, its own window; the consent window's frame) */
+.lc-command {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  font: 12.5px/18px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.lc-program {
+  margin: 0 0 16px;
+  color: var(--faint);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.lc-fields {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.lc-field {
+  display: grid;
+  gap: 4px;
+}
+.lc-field-name {
+  font: 600 12.5px/18px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.lc-field input {
+  min-width: 0;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--bg);
+}
+.lc-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.consent-foot button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 :lang(ko) .consent {
   /* Korean wraps by word; Japanese and Chinese wrap anywhere, as usual */
   word-break: keep-all;

@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/mycel-ctl ./cmd/mycel-ctl && CGO_EN
 FROM oven/bun:1.3.12-debian
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap socat ripgrep curl xz-utils ca-certificates \
-    python3 git procps util-linux acl nftables \
+    python3 git procps util-linux acl nftables iproute2 \
  && rm -rf /var/lib/apt/lists/*
 # node 22 (srt needs 22.12 or later; NODE_USE_ENV_PROXY needs 22.21), the node of scripts/system/packages.json (a test compares them)
 RUN case "$TARGETARCH" in \

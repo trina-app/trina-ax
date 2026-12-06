@@ -878,8 +878,10 @@ export class Integrations {
     if (!localOn(this.db)) fail('forbidden', say('localOff', L))
     // sending without asking comes only from a write card (Always allow), as for every connection of a person's own
     if (input.writePolicy === 'allow') fieldError(L, 'writePolicy', 'allowTeamOnly')
-    // a program on the team server, or one with secret arguments, comes with its values (createProgram), never here
-    if (runsOnOf(input.spec) === 'server' || secretArgNames(input.spec).length) fail('validation')
+    // a program on the team server comes with its values (createProgram), never here. One on the computer may take a
+    // secret as an argument (a paste card, chat/connect-paste.ts): its value is typed and kept on that computer, in the
+    // desktop app's confirm (never here)
+    if (runsOnOf(input.spec) === 'server') fail('validation')
     this.checkLocalSpec(input.spec, L)
     if (hiddenText(input.name)) fieldError(L, 'name', 'localHidden')
     this.roomOrFail(viewer.id, 'none', L)
@@ -986,6 +988,10 @@ export class Integrations {
     audit(this.db, { actor: viewer.id, action: 'integration.create', target: id, detail: auditDetail(row, { slug, writePolicy: row.write_policy, adapter: 'mcp', runsOn: 'server', ...(input.scope === 'team' ? { access: accessOf(this.db, id) } : {}) }) })
     return view(this.db, await this.check(getRow(this.db, id)!), viewer, L)
   }
+
+  /** Why this server cannot run programs now (srtProblem), or '' when it can: a paste card offers "On the team server"
+   * only then (chat/connect-paste.ts). */
+  programsProblem(): Promise<string> { return this.programProblem().catch((e) => (e instanceof Error ? e.message : String(e)) || 'unknown') }
 
   /** Stop a program on the team server now (Admin's Stop; it starts again at its next call). Whoever manages it. */
   async stopProgram(viewer: Viewer, id: string): Promise<void> {

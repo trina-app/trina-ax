@@ -27,12 +27,12 @@ const list = (id: unknown = 'l1') => ({ jsonrpc: '2.0', id, method: 'tools/list'
 const call = (id: unknown, text = 'hi') => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'echo', arguments: { text } } })
 const soon = () => ({ deadline: Date.now() + 5_000 })
 
-function registry(o: { cap?: number; now?: () => number; stuck?: boolean; delayMs?: number } = {}) {
+function registry(o: { cap?: number; now?: () => number; stuck?: boolean; delayMs?: number; stopMs?: number } = {}) {
   const runs: FakeRun[] = []
   const looks: string[] = []
   let allowed = true
   const p = new Programs({
-    start: async () => { const r = fakeRun({ stuck: o.stuck, stderr: 'boom: it fell over', delayMs: o.delayMs }); runs.push(r); return r },
+    start: async () => { const r = fakeRun({ stuck: o.stuck, stderr: 'boom: it fell over', delayMs: o.delayMs, stopMs: o.stopMs }); runs.push(r); return r },
     cap: () => o.cap ?? 6, now: o.now, sweepMs: 3_600_000,
     onNeedsLook: (id) => looks.push(id), allowed: () => allowed,
   })
@@ -161,6 +161,64 @@ describe('the registry', () => {
     expect(runs.length).toBe(3)
     await p.close()
     await Promise.allSettled(hold)
+  })
+
+  test('a server whose budget holds no program (cap 0): one runs; a second waits for it in words while it works, then takes its place', async () => {
+    const { p, runs } = registry({ cap: 0, delayMs: 200 })
+    await p.request('z1', () => spec('z1'), init, soon())
+    expect(runs.length).toBe(1)
+    // z1 is working: z2 is refused for now, with the reason in words, and no mark on the connection
+    const working = p.request('z1', () => spec('z1'), list(), soon())
+    await Bun.sleep(20)
+    const e = await p.request('z2', () => spec('z2'), init, soon()).catch((x) => x) as ProgramError
+    expect(e).toBeInstanceOf(ProgramError)
+    expect(e.code).toBe('no_room')
+    expect(e.reason).toBeNull()
+    expect(e.message).toContain('memory for only one program')
+    expect(runs.length).toBe(1)
+    await working
+    // z1 is quiet now: z2 takes its place (z1 stops)
+    await p.request('z2', () => spec('z2'), init, soon())
+    expect(runs.length).toBe(2)
+    expect(runs[0]!.stopped).toBe('made room for another program')
+    await p.close()
+  })
+
+  test('a call for a program being stopped to make room waits for the stop, never gets the stopping process', async () => {
+    const { p, runs } = registry({ cap: 0, stopMs: 200 })
+    await p.request('a', () => spec('a'), init, soon())
+    await p.request('a', () => spec('a'), { jsonrpc: '2.0', method: 'notifications/initialized' }, soon())
+    const b = p.request('b', () => spec('b'), init, soon())
+    await Bun.sleep(30)
+    expect(runs[0]!.stopped).toBe('made room for another program')
+    // a's process is being stopped: this call waits, then starts a again, and on a one-program server b is working
+    // (starting): refused for now in words; never 'stopped', never written to the old process
+    const written = runs[0]!.written.length
+    const e = await p.request('a', () => spec('a'), list(), soon()).catch((x) => x) as ProgramError
+    await b
+    expect(e).toBeInstanceOf(ProgramError)
+    expect(e.code).toBe('no_room')
+    expect(runs[0]!.written.length).toBe(written)
+    // once b is quiet, a takes its place again
+    const again = await p.request('a', () => spec('a'), init, soon()) as { result?: unknown }
+    expect(again.result).toBeDefined()
+    expect(runs.length).toBe(3)
+    await p.close()
+  })
+
+  test('two starts at the cap never share a victim nor go past the cap', async () => {
+    const { p, runs } = registry({ cap: 1, stopMs: 150 })
+    await p.request('a', () => spec('a'), init, soon())
+    const [b, c] = await Promise.all([
+      p.request('b', () => spec('b'), init, soon()).catch((x) => x),
+      p.request('c', () => spec('c'), init, soon()).catch((x) => x),
+    ])
+    const live = runs.filter((r) => r.stopped === null)
+    expect(live.length).toBe(1)
+    expect([b, c].filter((x) => x instanceof ProgramError).map((x) => (x as ProgramError).code)).toEqual(['busy'])
+    expect(runs.length).toBe(2)
+    expect(runs.filter((r) => r.stopped === 'made room for another program').length).toBe(1)
+    await p.close()
   })
 
   test('a stuck program: at most 4 calls run, 32 wait, the next is refused; a full buffer holds every write until it drained', async () => {
@@ -372,6 +430,15 @@ describe('a member\'s own program on the team server', () => {
     expect(JSON.stringify(missing)).toContain('TOKEN')
     expect(starts.length).toBe(n)
     await svc.remove(viewer('alice'), mine.id)
+  })
+
+  test('a server whose budget holds no program still adds one (it runs one at a time)', async () => {
+    const small = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 0, problem: async () => '' } })
+    try {
+      const one = await small.createProgram(viewer('alice'), { name: 'Small server', spec: { ...SPEC, args: ['-y', 'x'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(one.status).toBe('connected')
+      await small.remove(viewer('alice'), one.id)
+    } finally { await small.programs.close() }
   })
 
   test('a server that cannot run programs refuses the program in words, with no row', async () => {

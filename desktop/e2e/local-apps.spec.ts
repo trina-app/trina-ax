@@ -40,14 +40,16 @@ test('a program on this computer: asked once in the app\'s own dialog, run witho
     await stubMessageBox(app, [0, 1])
     const run = (m: Record<string, unknown>) => page.evaluate((c) => (window as any).mycelDesktop.localApps.run(c), callOf(m))
 
-    // Cancel: nothing starts
-    expect(await run(msg('1', 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } }))).toMatchObject({ ok: false, failure: 'declined' })
-    expect(await page.evaluate(() => (window as any).mycelDesktop.localApps.running())).toEqual([])
-    // a check asks again; Connect: it runs
+    // its setting typed on this computer first (a program with a value still to fill in gets the window with fields:
+    // the next test), so the confirm is the system's message box
     // the system's keychain as the app sees it (on Linux the Secret Service: a run without one says so here)
     const keychain = await app.evaluate(({ safeStorage }) => `${process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'keychain'}, available ${safeStorage.isEncryptionAvailable()}`)
     expect(await page.evaluate((v) => (window as any).mycelDesktop.localApps.setSettings('conn-e2e', { FAKE_TOKEN: v }), SECRET), keychain).toBe('saved')
     expect(await page.evaluate(() => (window as any).mycelDesktop.localApps.settingNames('conn-e2e'))).toEqual(['FAKE_TOKEN'])
+    // Cancel: nothing starts
+    expect(await run(msg('1', 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } }))).toMatchObject({ ok: false, failure: 'declined' })
+    expect(await page.evaluate(() => (window as any).mycelDesktop.localApps.running())).toEqual([])
+    // a check asks again; Connect: it runs
     expect(await run(msg('2', 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } }))).toMatchObject({ ok: true, message: { result: { serverInfo: { name: 'fake' } } } })
     const shown = await boxes(app)
     expect(shown).toHaveLength(2)
@@ -66,6 +68,43 @@ test('a program on this computer: asked once in the app\'s own dialog, run witho
     // Stop
     await page.evaluate(() => (window as any).mycelDesktop.localApps.stop('conn-e2e'))
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.localApps.running())).toEqual([])
+  } finally {
+    await close(app)
+  }
+})
+
+test('a program pasted into a chat: the app\'s own window asks for its key, keeps it on this computer, and the tool runs with it hidden', async () => {
+  const app = await launch(newUserData())
+  try {
+    const page = await addTeam(app, 'acme.localhost:19151', ACME)
+    const KEY = 'sk-pasted-e2e-1357924680'
+    // what the server sends for a program added from a paste card: the key is a secret argument, by name only
+    const pasted = { adapter: 'mcp', command: BUN, args: [FAKE, '--api-key', { secret: 'API_KEY' }], env: [] }
+    const call = (message: Record<string, unknown>) => ({ callId: `e2e-p-${++n}`, turnId: null, connectionId: 'conn-pasted', name: 'acme-files', spec: pasted, message, deadline: Date.now() + 60_000 })
+    const run = (m: Record<string, unknown>) => page.evaluate((c) => (window as any).mycelDesktop.localApps.run(c), call(m))
+    await stubMessageBox(app, [])
+    // the call waits on the window; the window is the app's own page (never the team page's)
+    const opened = app.waitForEvent('window', (w) => w.url().endsWith('/local-confirm.html'))
+    const first = run(msg('1', 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } }))
+    const w = await opened
+    await expect(w.getByTestId('local-confirm-command')).toContainText('--api-key ••••')
+    await expect(w.getByTestId('local-confirm-command')).not.toContainText(KEY)
+    const connect = w.getByTestId('local-confirm-connect')
+    await expect(connect).toBeDisabled()
+    if (process.env.SHOTS_DIR) await w.screenshot({ path: join(process.env.SHOTS_DIR, 'desktop-confirm-fields.png') })
+    await w.getByTestId('local-confirm-field-API_KEY').fill(KEY)
+    await expect(connect).toBeEnabled()
+    if (process.env.SHOTS_DIR) await w.screenshot({ path: join(process.env.SHOTS_DIR, 'desktop-confirm-fields-filled.png') })
+    await connect.click()
+    expect(await first).toMatchObject({ ok: true, message: { result: { serverInfo: { name: 'fake' } } } })
+    // no message box: the window was the confirm
+    expect(await boxes(app)).toHaveLength(0)
+    // kept on this computer (by name only for the page), the program got it as its argument, and it comes back hidden
+    expect(await page.evaluate(() => (window as any).mycelDesktop.localApps.settingNames('conn-pasted'))).toEqual(['API_KEY'])
+    const argv = await run(msg('2', 'tools/call', { name: 'argv', arguments: {} }))
+    expect(JSON.stringify(argv)).not.toContain(KEY)
+    expect(JSON.stringify(argv)).toContain('[hidden]')
+    await page.evaluate(() => (window as any).mycelDesktop.localApps.stop('conn-pasted'))
   } finally {
     await close(app)
   }

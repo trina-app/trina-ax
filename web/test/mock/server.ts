@@ -2344,6 +2344,42 @@ export class MockServer {
         prompt += ' connectcontinued'
       } else prompt += ' connectskipped'
     }
+    if (/pasteconnect/i.test(prompt)) {
+      // like server/src/chat/connect-paste.ts: the person pasted a command and said "add this"; the card shows the exact
+      // command (each secret as ••••), where it runs, who uses it (Everyone for an owner or admin) and a field for each
+      // secret. Variants by word: "caution" (not exactly what was pasted, its key not in the message), "two" (a config
+      // with two servers), "computer" (from the desktop app: this computer or the team server)
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const lead = '붙여 넣은 프로그램을 추가할게요. 카드에서 확인하고 연결해 주세요.\n\n'
+      assistant.content += lead
+      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: lead } })
+      const card = step({ id: 'pc1', kind: 'tool', tool: 'connect_service', label: '서비스 연결 · Acme files' })
+      put(card)
+      const requestId = 'pc-files'
+      const caution = /caution/i.test(prompt)
+      const two = /\btwo\b/i.test(prompt)
+      const items = two
+        ? [
+            { name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1 --root ~/Documents/Acme', fields: [], caution: false },
+            { name: 'acme-crm', line: 'npx -y @acme/crm-mcp --api-key ••••', fields: [{ name: 'API_KEY', filled: false }], caution: true },
+          ]
+        : [{ name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1 --workspace marketing-team-shared-folder --api-key ••••', fields: [{ name: 'API_KEY', filled: true }, ...(caution ? [{ name: 'ACME_REGION', filled: false }] : [])], caution }]
+      const admin = user.role === 'owner' || user.role === 'admin'
+      const request: TurnRequest = {
+        kind: 'connect_service', requestId, target: 'program', name: items.map((x) => x.name).join(', '), scope: 'personal',
+        program: { items, places: /computer/i.test(prompt) ? ['computer', 'server'] : ['server'], everyone: admin },
+        why: 'Acme 파일을 AI가 읽을 수 있게 붙여 달라고 하셨어요.', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const outcome = await Promise.race([new Promise((r) => this.pendingAsk.set(turnId, r)), sleep(60_000).then(() => ({ outcome: 'skipped' }))]) as { outcome?: string }
+      this.openAsks.delete(turnId)
+      this.pendingAsk.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      const connected = outcome?.outcome === 'connected'
+      put({ ...card, status: connected ? 'ok' : 'error', detail: connected ? '연결됨' : '연결 안 됨', endedAt: now() })
+      prompt += connected ? ' pasteadded' : ' pasteskipped'
+    }
     if (/connecttemplate/i.test(prompt)) {
       // like server/src/chat/connect-service.ts: the connect card for an admin's template this person has not connected
       // (the person's own key, the template's address); it stays until the turn's time for it runs out
@@ -2858,6 +2894,10 @@ export class MockServer {
         ? '채널별 매출이에요.\n\n| 채널 | 이번 달 매출 | 지난달 매출 | 주문 수 | 메모 |\n|---|---|---|---|---|\n| 온라인 스토어 | 1,234,567,890원 | ₩987,654,321 | 12,345건 | 주말 할인 행사 덕분에 늘었어요 |\n| 오프라인 매장 | 98,765,432원 | ₩87,654,321 | 3,210건 | 비슷해요 |\n'
       : /한 줄로/.test(prompt)
         ? '로고 시안은 수요일까지 2개 받기로 했어요. 피드백은 금요일 회의 전에 이 스레드에 모아요.'
+      : /pasteadded/.test(prompt)
+        ? 'Acme files를 팀 서버에 추가했어요. 이제 파일을 찾아볼게요.'
+      : /pasteskipped/.test(prompt)
+        ? '추가하지 않았어요. 필요하면 다시 말씀해 주세요.'
       : /connectcontinued/.test(prompt)
         ? 'Notion의 「출시 계획」 페이지 요약이에요.\n\n- 출시일: 12월 3일\n- 담당: 영업팀'
       : /connectskipped/.test(prompt)
@@ -3779,6 +3819,8 @@ export class MockServer {
       const open = this.openAsks.get(c.params.id!)
       const r = this.pendingAsk.get(c.params.id!)
       if (!open || open.request.kind !== 'connect_service' || open.request.requestId !== c.body.requestId || !r) fail('conflict', 409, '이 카드는 이미 닫혔어요.')
+      // a paste card: like the server, "Everyone" only for an owner or admin, read again here (403 otherwise)
+      if (c.body.action === 'connect' && c.body.program?.who === 'everyone' && c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403, '팀 연결은 관리자만 추가할 수 있어요.')
       this.pendingAsk.delete(c.params.id!)
       if (c.body.action === 'skip') { r!({ outcome: 'skipped' }); return { state: 'skipped' as const } }
       r!({ outcome: 'connected' })
