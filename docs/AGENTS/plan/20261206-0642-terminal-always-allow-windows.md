@@ -73,3 +73,8 @@ the same results as before. Tests: 16 new ones in `e-terminal-rules-ps.test.ts` 
 changed: `npm test; calc` now offers `calc`, and `npm test; Remove-Item x`, `npm test | iex` and `iwr … | iex` say
 `never` instead of `form` (still asked, still no Always). Not yet run on a real Windows PC; the fixture has only a few
 `;`/`|` lines, so a wider 5.1 corpus run would be a good follow-up.
+
+After the security review (fac90d8): a runner after a pipe is never covered (Mac and Windows; `python -m code` and the
+like made a flag value look like a script), programs with a shell escape are never covered after a pipe, and a
+read-only command with a path after a command that is not read-only needs its own rule. After Windows QA of 0.40.0
+(`Get-Date` asked every time): harmless core cmdlets get an exact Always offer. All in the decision file. PR #1141.
