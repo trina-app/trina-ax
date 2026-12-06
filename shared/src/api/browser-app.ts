@@ -18,11 +18,14 @@ export const TERMINAL_TURN_CALL = 'terminal_turn'
  * person or the read-only set covers a terminal_run line on that computer (TerminalCheckAnswer). Read-only: it never
  * runs anything. Same limits as TERMINAL_TURN_CALL. */
 export const TERMINAL_CHECK_CALL = 'terminal_check'
+/** Auto mode's file write (shared/src/terminal-tools.ts TerminalWriteInput): one text file in the chat's folder. An
+ * app-only call, never a Chrome tool. Sent only to an app of TERMINAL_BRIDGE_VERSION_AUTO or more, in an Auto turn. */
+export const TERMINAL_WRITE_CALL = 'terminal_write'
 /** the calls only the desktop app's own window takes over the WebSocket (never a linked Chrome, never the long-poll) */
-export const APP_ONLY_CALLS: readonly string[] = [FOLDER_SYNC_CALL, TERMINAL_TURN_CALL, TERMINAL_CHECK_CALL]
+export const APP_ONLY_CALLS: readonly string[] = [FOLDER_SYNC_CALL, TERMINAL_TURN_CALL, TERMINAL_CHECK_CALL, TERMINAL_WRITE_CALL]
 /** what a browser.call to the desktop app may name: a browser tool, a terminal tool, the turn's folder sync, or Auto
  * mode's turn-start report and rule check */
-export const AppCallTool = z.union([BrowserCallTool, z.literal(FOLDER_SYNC_CALL), z.literal(TERMINAL_TURN_CALL), z.literal(TERMINAL_CHECK_CALL)])
+export const AppCallTool = z.union([BrowserCallTool, z.literal(FOLDER_SYNC_CALL), z.literal(TERMINAL_TURN_CALL), z.literal(TERMINAL_CHECK_CALL), z.literal(TERMINAL_WRITE_CALL)])
 export type AppCallTool = z.infer<typeof AppCallTool>
 /** a terminal_run that reached the server in an Auto turn: Claude Code let it through, by Trina's hook (an exact rule or
  * the read-only set) or by its classifier. The desktop app runs it with no click only while its own mode on that

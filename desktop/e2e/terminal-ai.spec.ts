@@ -26,7 +26,7 @@ async function press(term: Page, testid: string) {
   await term.getByTestId(testid).click()
 }
 const goChat = (page: Page, id: string) => page.evaluate((path) => history.pushState(null, '', path), `/c/${id}`)
-type Outcome = { outcome: string; tab?: string; tabBy?: string; rule?: string; added?: { pattern: string }[]; removed?: { pattern: string }[]; sync?: unknown }
+type Outcome = { outcome: string; tab?: string; tabBy?: string; rule?: string; by?: string; added?: { pattern: string }[]; removed?: { pattern: string }[]; sync?: unknown }
 const outcome = (r: { result: unknown }) => (r.result as { terminal?: Outcome }).terminal
 /** the system's folder picker answers with this folder */
 const stubPicker = (app: ElectronApplication, dir: string) => app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [d] })) as any }, dir)
@@ -130,6 +130,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     expect(text(ran)).toContain('The user approved it')
     const aiTab = /new tab (t\d+)/.exec(text(ran))![1]!
     expect(outcome(ran)).toMatchObject({ outcome: 'ran', tab: aiTab, tabBy: 'ai' })
+    expect(outcome(ran)?.by).toBe('person')
     expect(outcome(ran)?.rule).toBeUndefined()
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
 

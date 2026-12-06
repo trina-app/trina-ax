@@ -66,8 +66,45 @@
   server, an error, a time-out): the run card, as today.
 - **Accepted risk (owner):** the team server holds the engine, so a team server broken into, or a self-hosted server
   changed on purpose, can send a forged "allowed" verdict and a command runs on the person's computer with no click,
-  as Claude Code's users accept that its own process decides. What holds even then: the app honours a verdict only in
-  its own 자동 mode, which only the app's own views turn on; every floor applies before any verdict.
+  as Claude Code's users accept that its own process decides. Said plainly: such a server can run any command the
+  person's account can run on a computer whose app is in 자동, because it can write a line to slip past the floors (they
+  read only a line's words: a script in the folder, a package's install step or a program's own behaviour is not
+  visible to them), and it can attach a verdict to any run. What still holds: nothing runs with no click on a computer
+  in 매번 묻기 (the default; only the app's own views turn 자동 on), and a guest, a scheduled run, Slack, a confidential
+  chat or another person's computer never gets a run.
+- **What the floors are (b2, after its security review):** a best-effort net, not the judge. The review decides, as
+  Claude Code's classifier does in Claude Code: a line the floors do not catch goes to the review and nowhere else, so
+  a gap in the floors is Claude Code's own behaviour, never a run that skips the review. The floors only ever make a run
+  ask; they never let one through. They read only a line's words, so a script in the folder, a package's install step,
+  a program's own options (`vim -c`, `sed e`, `npx -c`, `git -c core.pager`, a pager, ssh, crontab, launchctl, open,
+  hg) and many word tricks are the review's to judge, as in Claude Code. What they catch, when they can read it: a word
+  that may reach outside the folder (a home `~` at a word's start or after `=` or `:`, a home name, an absolute path
+  anywhere in a word, a glob at a path segment's start that can match `..`: `.?`, `.[`, `.*`, a PowerShell drive or
+  provider, a `..` path or a relative path that resolves outside through links); a whole-home walk; removing the folder
+  or all of it (`rm` with a glob that matches everything there, `git clean` after git's own options, `find -delete`,
+  `rsync --delete`, a piped `Remove-Item`, `Clear-Content *`); code the line does not show (a shell or interpreter with
+  `-c`/`-e`, reading its code from a pipe or a `<` file, `bash -s`, `.`/`source`, `eval`, `awk`, `xargs`, `find -exec`,
+  `Invoke-Expression`, `cmd /c`, PowerShell started from a line), after taking the common wrappers off (env, timeout,
+  nice, nohup, sudo, stdbuf, command, builtin, exec, time); an assignment to a variable that changes where programs,
+  folders or code come from (CDPATH, HOME, PATH, LD_*, DYLD_*, BASH_ENV, ENV, GIT_*, …); and a line the reader cannot
+  take. A `cd` is followed only as the line's first command, joined by `&&` (not backgrounded), to an existing real
+  folder inside the chat's folder named with no `..` and through no link (the AI's tab runs with CDPATH empty); any
+  other folder change counts as leaving. So the common dev lines do not ask, as in Claude Code (owner: Auto must feel
+  like Claude Code): `cd src && npm test`, `git log HEAD~3`, `git diff main..feature`, `git log origin/main..HEAD`,
+  `npm run build -- --outDir=dist`. Wrappers, globs and `cd` are read the common ways, not every way a shell allows;
+  the floors are no defence against a broken-into team server (Accepted risk).
+- **Gates for PR c (security review of #1175):** 자동 is not turned on by any view until all of these hold: the verdict
+  is bound to the call by the app's main process or arrives over the app's own channel (below); the run card exists for
+  protected writes; every item of the review has a test (tests/unit/e-terminal-auto.test.ts "the security review of
+  #1175" and "6. received code").
+- **Gating item for PR c (b2):** the verdict field on a call is not signed. The team page relays `browser.call` to the
+  app, so script running in the team page (an XSS) could add `auto` to a terminal_run it forwards. Before the mode
+  sheet or the first-run card can turn 자동 on, the verdict must come over a channel the page cannot write (the app's
+  own connection to the team server), or be bound to the call by the app's main process (a per-session key the app
+  holds and the page never sees). Until then nothing can turn 자동 on (no view sets it), so this is not exploitable.
+- **Not done in b2:** the received-code card lists `*` for a git line, not the files it brought in. Reading the
+  changed files would mean running the folder's git after the line, which the sealed git (terminal-rules.ts gitSeal) can
+  do; left for a follow-up with the run card.
 - **Rule, the pause, per answer:** after 3 refused runs in a row or 20 in all, auto mode pauses: one step "자동 모드 일시
   중지: 이 답변의 나머지 명령은 다시 물어봐요", and the rest of that answer's runs go without a verdict (the app asks).
   Claude Code counts per process and Trina starts one process per answer (spike check 6), so the count is per answer,
@@ -80,6 +117,40 @@
 - **Rule, record:** `ai.terminal` rows get `by` (`rule`, `read-only`, `hook`, `classifier`, `person`), `hookMs`,
   `classifierMs`, and for a refused run `result: 'blocked'` with its category in `reason`. Never output. The review's
   own tokens are not in the answer's usage, so Admin › Usage cannot show them: the help says so, no number is made up.
+- **Rule, the app (PR b, desktop/src/common/terminal-auto.ts, main/terminal.ts):** one order on Mac, Windows and
+  Linux: the guard; the person's rules and the read-only set, in 자동 exact rules only (every ` *` rule goes to the
+  review); the floors (no folder; a word that leaves the folder: `~`, `$HOME`, `..`, an absolute path outside, a `cd`
+  out, or a line the reader cannot take; a whole-home walk; removing the folder, a folder above it, the home folder, a
+  disk root or all of the folder); then the verdict, only in this computer's own 자동 (`terminal.json` per team and
+  person, set only by the app's own views); else the run card. The rule check answers yes only in 자동, for an exact
+  rule or the read-only set, never with received code or a line that pulls. The turn-start report gives the mode and,
+  in 자동, the folder's name and its `.git/config` remotes (read as text, credentials out). The app reports no pane
+  version that asks for any of this until its mode sheet ships after the pane's removal (version 6 needs 5).
+- **Rule, received code through every git way (PR b, widened in b2):** in a folder Trina's sync keeps and in a
+  GitHub-mode folder, a line that may bring commits in sets the folder's received-code flag when it starts and when its
+  tab is idle, and a line that pulls then runs never runs on a rule and gets no Always. b2 reads it the other way round
+  (`common/github-mode.ts` movesCodeStrict): only git subcommands known never to bring commits or their files in (status,
+  diff, log, show, add, commit, fetch, push, branch, tag, …) are left alone; anything else counts (a user's alias, a
+  `-c alias.…` or `-c core.hooksPath` option, a new subcommand, `jj` other than its read commands), and so does `git
+  show`, `cat-file` or `archive` whose output goes to a file or another program. After its security review: a git reader
+  (`grep`, `log -p`, `blame`, `diff`, `show`, …) that names a ref or path other than HEAD with its output to a file or a
+  program, `gh pr diff` into a program, every `jj` command but `jj op log`/`jj op show`, and `git config` of a key that
+  runs code (`alias.*`, `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, …) count too. A shell alias of the
+  person's own is not visible in a line; in 자동 it never runs on a rule either (exact rules only, and its program is not
+  git).
+- **Rule, terminal_write (PR b, b2):** an app-only call (never in browser.ts, so no Chrome extension release). One text
+  file of at most 1 MB in the chat's folder, written with the folder sync's safe writes (parents checked by device and
+  inode, a temp file and a rename, never through a link); refused outside the folder, in `.git` or `node_modules` in any
+  letter case (b2: names folded as Claude Code folds them; on Windows also a `:`, an 8.3 name such as `GIT~1`, trailing
+  dots or spaces, a device name; and any path whose existing parent is the folder's own `.git` by device and inode), or
+  with no folder. A protected path (Claude Code 2.1.337's Edit protected list: `.git`, `.githooks`, `.husky`, `.vscode`,
+  `.idea`, `.claude`, `.cargo`, `.devcontainer`, `.yarn`, `.mvn`, `.docker`, `.mcp.json`, `.gitmodules`, `.npmrc`,
+  `.yarnrc*`, `.envrc`, `.pnpmfile.cjs`, `bunfig.toml`, the shell rc files, lefthook, husky and lint-staged configs,
+  `.pre-commit-config.yaml`, the wrapper properties; plus `.gitattributes`, `.lfsconfig`, CI files and `gradlew`/`mvnw`)
+  is never written on a verdict, and is refused until the run card ships (then it asks the person). Git's own names
+  at any depth (`config`, `HEAD`, `objects`, `refs`, `hooks`) count as protected too, as in Claude Code's list.
+  Offered only in an Auto turn; the app writes only on the verdict in its own 자동. Asking in 매번 묻기 ("이 폴더의 파일
+  수정") comes with the run card after the pane's removal.
 - **Left out of PR a (desktop and web, PRs b and c):** the app's side of the turn-start report and the rule check, the
   floors and the verdict order on the app, the mode sheet behind the pill, the first-run notice and question, "앞으로
   자동으로" in the run card, the block card with 실행, received code through every git way, `terminal_write`,

@@ -19,13 +19,17 @@
 //   with its own mode set to Auto on that computer.
 import type { Database } from 'bun:sqlite'
 import { TERMINAL_BRIDGE_VERSION_AUTO } from '@mycel/shared'
-import { TERMINAL_CHECK_CALL, TERMINAL_TURN_CALL, type TerminalFolderFacts, type TerminalTurnReport } from '@mycel/shared/api'
+import { TERMINAL_CHECK_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL, type TerminalFolderFacts, type TerminalTurnReport } from '@mycel/shared/api'
+import { TERMINAL_WRITE_DESCRIPTION, TerminalWriteInput } from '@mycel/shared/terminal-tools'
+import { z } from 'zod'
+import { tr } from './i18n'
 import type { CredentialKind } from '@mycel/shared/api'
 import type { ClaudeConf } from '../engine/claude'
 import { TERMINAL_CHECK_TOOL } from '../engine/claude'
 import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE } from '../engine/claude-parse'
 import { autoModeOn, autoModeTeam } from './auto-mode'
-import { terminalOff } from './terminal-tools'
+import { auditTerminal, terminalOff } from './terminal-tools'
+import { mainOnly } from './shared-actions'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
 
@@ -178,8 +182,12 @@ export function autoBlockKey(reason: string): 'autoWhyDestructive' | 'autoWhyDow
   return 'autoWhyRisky'
 }
 
-/** the command line of a terminal_run call's input ('' when there is none) */
-export const autoLine = (input: unknown): string => (input && typeof input === 'object' && typeof (input as { command?: unknown }).command === 'string' ? (input as { command: string }).command : '')
+/** the command line of a terminal_run call's input, or the path of a terminal_write ('' when there is none): the key
+ * the review's time and a block's step are kept by */
+export const autoLine = (input: unknown): string => {
+  const o = input && typeof input === 'object' ? (input as { command?: unknown; path?: unknown }) : {}
+  return typeof o.command === 'string' ? o.command : typeof o.path === 'string' ? o.path : ''
+}
 
 /** The time the review took for a run that reached the server: from the engine's call (its tool_start) to now */
 export function takeAsked(s: TerminalAutoState, command: string, now = Date.now()): number | undefined {
@@ -225,6 +233,50 @@ export function terminalCheckTool(exec: TurnExec): Tool {
     },
   }
   return Object.assign(tool, { [HOOK_TOOL]: true })
+}
+
+/**
+ * terminal_write (Auto mode): one text file in the chat's folder on the person's computer. Offered only in a turn that
+ * runs in Auto (the review checks each write: engine/claude.ts leaves it out of --allowedTools), never to a sub-agent.
+ * The app writes it only on the verdict in its own 자동 and below its floors (outside the folder, a link, .git,
+ * node_modules, no folder). The step and the audit row name the path, never the text.
+ */
+export const TERMINAL_WRITE_TOOL = 'terminal_write'
+export function terminalWriteTool(exec: TurnExec): Tool {
+  const schema = z.toJSONSchema(TerminalWriteInput, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>
+  delete schema.$schema
+  const pathOf = (a: unknown) => (a && typeof a === 'object' && typeof (a as { path?: unknown }).path === 'string' ? (a as { path: string }).path : '')
+  return {
+    name: TERMINAL_WRITE_TOOL,
+    description: TERMINAL_WRITE_DESCRIPTION,
+    inputSchema: schema,
+    label(args, locale) {
+      const p = exec.redact(pathOf(args).replace(/\s+/g, ' ').trim().slice(0, 120))
+      return p ? `${tr('terminalWrite', locale)} · ${p}` : tr('terminalWrite', locale)
+    },
+    async call(rawArgs, files) {
+      const args = (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {}) as Record<string, unknown>
+      const path = pathOf(args)
+      const audit = (result: Parameters<typeof auditTerminal>[1]['result'], extra: { reason?: string; by?: 'classifier' | 'person'; classifierMs?: number } = {}) =>
+        auditTerminal(exec, { tool: 'terminal_run', args: { command: `terminal_write ${path}`.slice(0, 1100) }, result, ...(extra.reason ? { reason: extra.reason } : {}), ...(extra.by ? { auto: { by: extra.by, ...(extra.classifierMs !== undefined ? { classifierMs: extra.classifierMs } : {}) } } : {}) })
+      const main = mainOnly(exec, files)
+      const off = terminalOff(exec, 'terminal_run') ?? (main === 'sub-agent' ? 'sub-agent' : main === 'disabled' ? 'disabled account' : null) ?? (exec.terminalAuto ? null : 'not an Auto turn')
+      if (off) {
+        audit('server_rule', { reason: off })
+        return { content: [{ type: 'text' as const, text: `Not available here (${off}). Use terminal_run, or the team's file tools.` }], isError: true, summary: `terminal_write -> refused: ${off}` }
+      }
+      const s = exec.terminalAuto!
+      const classifierMs = takeAsked(s, path)
+      countAutoPass(s)
+      const verdict = exec.autoAttempt && !s.paused ? { verdict: 'allowed' as const, by: 'classifier' as const } : undefined
+      const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow!, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_WRITE_CALL, args, signal: exec.abort.signal, terminal: { user: exec.spec.userId, ...(verdict ? { auto: verdict } : {}) } })
+      audit(r.terminal?.outcome ?? 'error', { by: r.terminal?.by === 'verdict' ? 'classifier' : 'person', ...(classifierMs !== undefined ? { classifierMs } : {}) })
+      const content = r.content.filter((c) => c.type === 'text').map((c) => ({ type: 'text' as const, text: (c as { text: string }).text }))
+      if (!r.ok) content.push({ type: 'text', text: `Error: ${r.error ?? 'terminal_write failed'}` })
+      if (!content.length) content.push({ type: 'text', text: r.ok ? 'OK' : 'Error' })
+      return { content, isError: !r.ok, summary: `terminal_write -> ${r.ok ? 'ok' : 'error: ' + (r.error ?? '').slice(0, 200)}` }
+    },
+  }
 }
 
 /** Is the first connection the person's Claude Code turns would use now a Claude subscription? (Me.terminalAuto) */

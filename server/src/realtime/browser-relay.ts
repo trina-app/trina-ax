@@ -102,7 +102,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       ...(o.terminal && !isChromeWindow(o.windowId) ? { user: o.terminal.user, ...(o.terminal.alwaysOff ? { alwaysOff: true as const } : {}) } : {}),
       // Auto mode's verdict on a terminal_run (docs/decisions/20261206-terminal-auto-mode.md): the app honours it only in
       // its own Auto mode and below its floors
-      ...(o.terminal?.auto && o.tool === 'terminal_run' && !isChromeWindow(o.windowId) ? { auto: { verdict: 'allowed' as const, by: o.terminal.auto.by } } : {}),
+      ...(o.terminal?.auto && (o.tool === 'terminal_run' || o.tool === 'terminal_write') && !isChromeWindow(o.windowId) ? { auto: { verdict: 'allowed' as const, by: o.terminal.auto.by } } : {}),
       ...(o.shared && TerminalToolName.safeParse(o.tool).success ? { shared: { chat: o.shared.chat.slice(0, 120) } } : {}),
       ...(o.run ? { run: { id: o.run.id.slice(0, 100), title: o.run.title.slice(0, 80), ...(o.run.here ? { here: true as const, ...(o.run.pageSite ? { pageSite: true as const } : {}) } : {}) } } : {}),
     }
