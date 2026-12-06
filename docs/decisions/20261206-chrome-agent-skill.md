@@ -25,11 +25,13 @@
   of each file we wrote. Install and the MCP server's start (version update) rewrite only ours and unchanged; uninstall
   removes only ours and unchanged, then the empty folders we made (never `skills/` or above). A folder of that name the
   person made, a symlink there, our file edited or replaced: left as it is, and the log says so. A marker naming a
-  file outside the folder is not ours.
+  file outside the folder is not ours. The marker is written first with the old and the new sums, so a write cut short
+  (a crash, a failed rename on Windows) still counts as ours; the MCP start only moves a skill forward (x.y.z newer). Uninstall
+  also tries the folders setups recorded in `state.json` (a Set up again from Chrome may not see `CLAUDE_CONFIG_DIR`).
 - **Rule, said and undone:** the result window says "<apps> also got a short guide on when to use your Chrome (a skill
   named "trina-chrome"; Remove takes it away)" in the six languages; **Details** names each folder; `--dry-run` lists
-  them; `status` says whose each one is; `install --no-skill` leaves it out and is remembered (a later Set up again adds
-  none). Remove (the popup's Remove from this computer, the Mac installer, Settings › Apps, `uninstall`) takes it away.
+  them; `status` says whose each one is; `install --no-skill` leaves it out, takes away the one it added, and is remembered (a later Set up again
+  and the MCP start add none) until an `install` from a terminal without the flag. Remove (the popup's Remove from this computer, the Mac installer, Settings › Apps, `uninstall`) takes it away.
 - **Left out:** a line about the skill on the extension's guide page before the download (it would change the
   extension's zip, and 0.12.8 is in store review; the README says it; the next extension release can add it); a Claude Code plugin; symlinks; a CLI guide command; a skill in project folders or AGENTS.md.
 - **Why the whole text and not a bootstrap (ego, Aside):** their guide comes from a CLI the agent runs; ours is MCP

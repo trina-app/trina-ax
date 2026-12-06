@@ -13,7 +13,7 @@ import { browserEnv, extensionIds, pathsFor, pathsOfProgram, sysOf } from './pat
 import { runHost, VERSION } from './host'
 import { refreshSkills } from './skill'
 import { runMcp } from './mcp'
-import { install, parseOnly, registerHost, removeOldCopies, status, uninstall } from './install'
+import { install, parseOnly, registerHost, removeOldCopies, skillRefused, status, uninstall } from './install'
 import { terminalOutput } from './console'
 import { hardenProcess } from './child'
 import { macDialogs, printDialogs, runSetup, runUninstallGui, systemLocale, windowsDialogs, type SetupDeps } from './setup'
@@ -83,14 +83,14 @@ async function main() {
       if (sys !== 'win32' && fs.existsSync(paths.program)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
       if (sys === 'win32') removeOldCopies(paths.bin)
       // our skills follow the program's version (only an unchanged one of ours; docs/decisions/20261206-chrome-agent-skill.md)
-      try { refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }
+      try { if (!skillRefused(paths)) refreshSkills(home, process.env, sys, VERSION) } catch { /* the old guide stays */ }
       runMcp({ paths, env, ids }, { stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
       return
     case 'install': {
       const p = value('profiles')
       const only = parseOnly(value('only'))
       if (typeof only === 'string') { log(`! ${only}`); process.exit(2) }
-      const ok = await install(deps, { profiles: p === 'all' || p === 'none' || p === 'check' ? p : 'installed', dryRun: !!flag('dry-run'), dev: !!flag('dev'), ...(only ? { only } : {}), ...(flag('no-skill') ? { skill: false } : {}) })
+      const ok = await install(deps, { profiles: p === 'all' || p === 'none' || p === 'check' ? p : 'installed', dryRun: !!flag('dry-run'), dev: !!flag('dev'), ...(only ? { only } : {}), skill: !flag('no-skill') })
       process.exit(ok ? 0 : 1)
     }
     case 'connect': {

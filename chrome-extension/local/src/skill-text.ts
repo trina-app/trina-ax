@@ -3,7 +3,7 @@
 // read English). One source: the MCP server's `instructions` (tools.ts) use its first lines, so the Claude app and any
 // client that reads no skills get the same "when" and "safety" words. No path of any computer, no site name.
 import { PRODUCT } from '../../../shared/src/product'
-import { CHROME_LOCAL_MCP_NAME } from '../../../shared/src/chrome-local'
+import { CHROME_LOCAL_MCP_NAME, LOCAL_RUNS_MAX } from '../../../shared/src/chrome-local'
 
 export const SKILL_NAME = CHROME_LOCAL_MCP_NAME
 const EXT = `${PRODUCT.displayName} in Chrome`
@@ -54,7 +54,7 @@ If the user asks for another browser tool, use that one.
   their mouse, so the user can keep working.
 - Several things at once in one session: open a tab each with \`tabs_create\` and pass its \`tabId\` to the next steps.
 - Steps you can predict without looking (click a field, type, press Return): one \`browser_batch\` call.
-- One profile runs at most four AI tasks at once; a further one waits a little, then is told the profile is busy.
+- One profile runs at most ${LOCAL_RUNS_MAX} AI tasks at once; a further one waits a little, then is told the profile is busy.
 
 ## The loop
 

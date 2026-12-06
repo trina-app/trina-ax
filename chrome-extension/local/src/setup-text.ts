@@ -22,7 +22,7 @@ const en = {
   cancel: 'Cancel',
   claudeApp: 'the Claude app',
   and: ' and ',
-  skill: '$1 also got a short guide on when to use your Chrome (a skill named "trina-chrome"; Remove takes it away).',
+  skill: 'Also set up for $1: a short guide on when to use your Chrome (a skill named "trina-chrome"; Remove takes it away).',
 }
 type SetupKey = keyof typeof en
 
@@ -86,7 +86,7 @@ const zh_CN: Record<SetupKey, string> = {
   cancel: '取消',
   claudeApp: 'Claude 应用',
   and: '、',
-  skill: '还为 $1 添加了一份简短说明，告诉它们何时使用你的 Chrome(技能“trina-chrome”)。点击“移除”会一并删除。',
+  skill: '还为 $1 添加了一份简短说明，告诉它何时使用你的 Chrome(技能“trina-chrome”)。点击“移除”会一并删除。',
 }
 
 const es: Record<SetupKey, string> = {

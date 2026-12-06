@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { claudeCodeConfig, codexConfig, install, installDetailed, setupApps, status, uninstall, type InstallDeps } from '../../chrome-extension/local/src/install'
-import { installSkill, refreshSkills, removeSkill, SKILL_MARKER, skillDir, skillOwner } from '../../chrome-extension/local/src/skill'
+import { installSkill, newerVersion, refreshSkills, removeSkill, SKILL_MARKER, skillDir, skillOwner } from '../../chrome-extension/local/src/skill'
 import { codexAgentYaml, SKILL_DESCRIPTION, skillMarkdown } from '../../chrome-extension/local/src/skill-text'
 import { INSTRUCTIONS } from '../../chrome-extension/local/src/tools'
 import { fakeMcpApps } from '../lib/fake-mcp-apps'
@@ -104,6 +104,36 @@ describe('install and uninstall', () => {
     expect(fs.existsSync(claudeDir())).toBe(false)
     expect(fs.existsSync(codexDir())).toBe(false)
   })
+  test('--no-skill takes away the one it added; an install without the flag brings it back', async () => {
+    const d = deps()
+    await installDetailed(d, { profiles: 'none' })
+    expect(fs.existsSync(claudeDir())).toBe(true)
+    await installDetailed(d, { profiles: 'none', skill: false })
+    expect(fs.existsSync(claudeDir())).toBe(false)
+    expect(fs.existsSync(codexDir())).toBe(false)
+    const back = await installDetailed(d, { profiles: 'none', skill: true })
+    expect(back.skills.map((s) => s.state)).toEqual(['added', 'added'])
+    await setupApps(d)
+    expect(fs.existsSync(claudeDir())).toBe(true)
+  })
+  test('an app whose MCP add failed gets no skill', async () => {
+    const d = deps()
+    d.run = () => false
+    const r = await installDetailed(d, { profiles: 'none', only: ['claude', 'codex'] })
+    expect(r.apps.filter((a) => a.app !== 'claude-desktop').map((a) => a.state)).toEqual(['failed', 'failed'])
+    expect(r.skills).toEqual([])
+    expect(fs.existsSync(claudeDir())).toBe(false)
+  })
+  test('uninstall also removes the folder a setup recorded under another CLAUDE_CONFIG_DIR', async () => {
+    const cfg = path.join(home, 'other-claude')
+    await installDetailed(deps(['claude'], { CLAUDE_CONFIG_DIR: cfg }), { profiles: 'none', only: ['claude'] })
+    expect(fs.existsSync(path.join(cfg, 'skills', 'trina-chrome', 'SKILL.md'))).toBe(true)
+    uninstall(deps(['claude']))
+    expect(fs.existsSync(path.join(cfg, 'skills', 'trina-chrome'))).toBe(false)
+  })
+  test('a relative CLAUDE_CONFIG_DIR is not used', () => {
+    expect(skillDir('claude', '/home/ann', { CLAUDE_CONFIG_DIR: 'cfg' }, 'linux')).toBe('/home/ann/.claude/skills/trina-chrome')
+  })
   test('CLAUDE_CONFIG_DIR is honoured', async () => {
     const cfg = path.join(home, 'other-claude')
     await installDetailed(deps(['claude'], { CLAUDE_CONFIG_DIR: cfg }), { profiles: 'none' })
@@ -198,7 +228,42 @@ describe('never the person\'s own file', () => {
   })
 })
 
+describe('a write cut short', () => {
+  test('SKILL.md written, the final marker not: still ours (updated next time, removed by uninstall); our temp file goes too', () => {
+    expect(installSkill('claude', claudeDir(), '1.0.0')).toBe('added')
+    // as installSkill does for 1.1.0 up to the crash: the marker with both sums, then the new SKILL.md
+    const m = JSON.parse(fs.readFileSync(path.join(claudeDir(), SKILL_MARKER), 'utf8'))
+    const crypto = require('node:crypto') as typeof import('node:crypto')
+    const next = skillMarkdown('1.1.0')
+    m.files['SKILL.md'] = [m.files['SKILL.md'], crypto.createHash('sha256').update(next).digest('hex')]
+    fs.writeFileSync(path.join(claudeDir(), SKILL_MARKER), JSON.stringify(m))
+    fs.writeFileSync(path.join(claudeDir(), 'SKILL.md'), next)
+    fs.writeFileSync(path.join(claudeDir(), 'SKILL.md.123.abcdef.tmp'), 'half')
+    expect(skillOwner(claudeDir()).owner).toBe('ours')
+    expect(installSkill('claude', claudeDir(), '1.1.0')).toBe('added')
+    expect(skillOwner(claudeDir()).marker?.files['SKILL.md']).toBeString()
+    expect(removeSkill(claudeDir())).toBe('removed')
+    expect(fs.existsSync(claudeDir())).toBe(false)
+  })
+  test('a fresh install cut short after the marker: ours, not the person\'s', () => {
+    fs.mkdirSync(claudeDir(), { recursive: true })
+    fs.writeFileSync(path.join(claudeDir(), SKILL_MARKER), JSON.stringify({ by: 'trina-chrome', version: '1.0.0', files: { 'SKILL.md': ['x'] } }))
+    expect(skillOwner(claudeDir()).owner).toBe('ours')
+    expect(installSkill('claude', claudeDir(), '1.0.0')).toBe('added')
+    expect(fs.readFileSync(path.join(claudeDir(), 'SKILL.md'), 'utf8')).toBe(skillMarkdown('1.0.0'))
+  })
+})
+
 describe('updates', () => {
+  test('only forward: an older or development copy never takes the skill back', () => {
+    expect(newerVersion('0.13.0', '0.12.11')).toBe(true)
+    expect(newerVersion('0.12.11', '0.13.0')).toBe(false)
+    expect(newerVersion('0.0.0-dev', '0.12.11')).toBe(false)
+    expect(newerVersion('0.12.11', '0.12.11')).toBe(false)
+    expect(installSkill('claude', claudeDir(), '2.0.0')).toBe('added')
+    refreshSkills(home, {}, 'darwin', '1.9.0')
+    expect(skillOwner(claudeDir()).marker?.version).toBe('2.0.0')
+  })
   test('the MCP start brings an unchanged skill of ours to its version and adds none where there is none', () => {
     expect(installSkill('claude', claudeDir(), '1.0.0')).toBe('added')
     refreshSkills(home, {}, 'darwin', '1.1.0')

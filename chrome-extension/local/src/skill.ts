@@ -19,7 +19,12 @@ export type SkillApp = 'claude' | 'codex'
 export type SkillState = 'added' | 'current' | 'kept' | 'removed' | 'absent' | 'failed'
 export interface SkillResult { app: SkillApp; dir: string; state: SkillState }
 
-interface Marker { by: 'trina-chrome'; version: string; files: Record<string, string> }
+/** our marker: each file we wrote and its sha256 (while a write is under way, the old and the new one: a write cut short
+ * by a crash or a failed rename still counts as ours, never as the person's edit) */
+interface Marker { by: 'trina-chrome'; version: string; files: Record<string, string | string[]> }
+const sums = (v: string | string[]) => (Array.isArray(v) ? v : [v])
+/** a temporary file of ours left by a write that did not finish (writeAtomic) */
+const OUR_TMP = /^(SKILL\.md|openai\.yaml|\.trina-chrome-skill\.json)\.\d+\.[0-9a-f]{6}\.tmp$/
 
 const sha = (text: string | Buffer) => crypto.createHash('sha256').update(text).digest('hex')
 const pathOf = (sys: Sys) => (sys === 'win32' ? path.win32 : path.posix)
@@ -28,8 +33,10 @@ const pathOf = (sys: Sys) => (sys === 'win32' ? path.win32 : path.posix)
 export function skillDir(app: SkillApp, home: string, env: NodeJS.ProcessEnv, sys: Sys): string {
   const p = pathOf(sys)
   if (app === 'claude') {
+    // a relative CLAUDE_CONFIG_DIR would mean another folder from every working folder (the MCP starts in a project's):
+    // not used
     const cfg = String(env.CLAUDE_CONFIG_DIR ?? '').trim()
-    return p.join(cfg ? p.resolve(cfg) : p.join(home, '.claude'), 'skills', SKILL_NAME)
+    return p.join(cfg && p.isAbsolute(cfg) ? cfg : p.join(home, '.claude'), 'skills', SKILL_NAME)
   }
   return p.join(home, '.agents', 'skills', SKILL_NAME)
 }
@@ -50,6 +57,7 @@ function readMarker(dir: string): Marker | null {
   try {
     const m = JSON.parse(fs.readFileSync(f, 'utf8')) as Marker
     if (m?.by !== 'trina-chrome' || !m.files || typeof m.files !== 'object') return null
+    if (!Object.values(m.files).every((v) => sums(v).every((x) => typeof x === 'string'))) return null
     // only plain names inside the folder (a marker someone wrote can never point us outside it)
     for (const n of Object.keys(m.files)) if (!/^[A-Za-z0-9_.-]+([\\/][A-Za-z0-9_.-]+)?$/.test(n) || n.split(/[\\/]/).includes('..')) return null
     return m
@@ -67,8 +75,10 @@ export function skillOwner(dir: string): { owner: 'none' | 'ours' | 'changed' | 
   if (!m) return { owner: 'theirs' }
   for (const [name, sum] of Object.entries(m.files)) {
     const f = path.join(dir, name)
+    // a file of ours that is not there (yet, or deleted) holds nothing of the person's
+    if (!exists(f)) continue
     try {
-      if (isLink(f) || isLink(path.dirname(f)) || sha(fs.readFileSync(f)) !== sum) return { owner: 'changed', marker: m }
+      if (isLink(f) || isLink(path.dirname(f)) || !sums(sum).includes(sha(fs.readFileSync(f)))) return { owner: 'changed', marker: m }
     } catch { return { owner: 'changed', marker: m } }
   }
   return { owner: 'ours', marker: m }
@@ -78,8 +88,9 @@ export function skillOwner(dir: string): { owner: 'none' | 'ours' | 'changed' | 
 function writeAtomic(file: string, text: string) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`
   fs.writeFileSync(tmp, text, { mode: 0o644, flag: 'wx' })
-  fs.renameSync(tmp, file)
+  try { fs.renameSync(tmp, file) } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
 }
+const writeMarker = (dir: string, m: Marker) => writeAtomic(path.join(dir, SKILL_MARKER), `${JSON.stringify(m, null, 2)}\n`)
 
 /** Put (or update) one app's skill. Never touches a folder that is not ours and unchanged. */
 export function installSkill(app: SkillApp, dir: string, version: string): SkillState {
@@ -93,6 +104,10 @@ export function installSkill(app: SkillApp, dir: string, version: string): Skill
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o755 })
     if (isLink(dir)) return 'kept'
+    // the marker first, with the old and the new sums: whatever happens below, the folder stays ours
+    const during: Record<string, string[]> = {}
+    for (const n of new Set([...Object.keys(marker?.files ?? {}), ...Object.keys(want)])) during[n] = [...new Set([...sums(marker?.files[n] ?? []), ...(want[n] ? [want[n]!] : [])])]
+    writeMarker(dir, { by: 'trina-chrome', version, files: during })
     // a file we wrote before and no longer write goes (only an unchanged one: owner is 'ours' here)
     for (const n of Object.keys(marker?.files ?? {})) if (!(n in files)) fs.rmSync(path.join(dir, n), { force: true })
     for (const [name, text] of Object.entries(files)) {
@@ -101,7 +116,7 @@ export function installSkill(app: SkillApp, dir: string, version: string): Skill
       if (isLink(path.dirname(f))) return 'failed'
       writeAtomic(f, text)
     }
-    writeAtomic(path.join(dir, SKILL_MARKER), `${JSON.stringify({ by: 'trina-chrome', version, files: want } satisfies Marker, null, 2)}\n`)
+    writeMarker(dir, { by: 'trina-chrome', version, files: want })
     return 'added'
   } catch { return 'failed' }
 }
@@ -116,6 +131,8 @@ export function removeSkill(dir: string): SkillState {
   try {
     for (const n of Object.keys(marker.files)) fs.rmSync(path.join(dir, n), { force: true })
     fs.rmSync(path.join(dir, SKILL_MARKER), { force: true })
+    // a temporary file of ours a cut-short write left
+    for (const sub of ['.', 'agents']) try { for (const n of fs.readdirSync(path.join(dir, sub))) if (OUR_TMP.test(n)) fs.rmSync(path.join(dir, sub, n), { force: true }) } catch { /* none */ }
     // the empty folders we made (agents/, then the skill folder); never skills/ or anything above it
     for (const sub of [...new Set(Object.keys(marker.files).map((n) => path.dirname(n)).filter((d) => d !== '.'))]) {
       try { fs.rmdirSync(path.join(dir, sub)) } catch { /* the person's files in it */ }
@@ -125,13 +142,24 @@ export function removeSkill(dir: string): SkillState {
   } catch { return 'failed' }
 }
 
+/** a release version is newer than another (x.y.z; a pre-release or development build never counts as newer) */
+export function newerVersion(a: string, b: string): boolean {
+  const pa = /^(\d+)\.(\d+)\.(\d+)$/.exec(a)
+  if (!pa) return false
+  const pb = /^(\d+)\.(\d+)\.(\d+)/.exec(b)
+  if (!pb) return true
+  for (let i = 1; i <= 3; i++) if (Number(pa[i]) !== Number(pb[i])) return Number(pa[i]) > Number(pb[i])
+  return false
+}
+
 /** Bring every skill of ours up to this version (the MCP server's start, as it rewrites the helper's manifests): only
- * a folder that is ours and unchanged; nothing is added where there is none. */
+ * a folder that is ours and unchanged, only forward (an older copy of the program never takes it back); nothing is
+ * added where there is none. */
 export function refreshSkills(home: string, env: NodeJS.ProcessEnv, sys: Sys, version: string): void {
   for (const app of ['claude', 'codex'] as const) {
     const dir = skillDir(app, home, env, sys)
     const { owner, marker } = skillOwner(dir)
-    if (owner === 'ours' && marker?.version !== version) installSkill(app, dir, version)
+    if (owner === 'ours' && marker && newerVersion(version, marker.version)) installSkill(app, dir, version)
   }
 }
 

@@ -36,7 +36,7 @@ describe('setup texts', () => {
   test('the result window names the skill and the apps that got it (docs/decisions/20261206-chrome-agent-skill.md)', () => {
     const apps = [{ app: 'claude' as const, state: 'added' as const }, { app: 'codex' as const, state: 'added' as const }]
     const both = resultText('en', { ok: true, noBrowser: false, noExtension: false, apps, skills: [{ app: 'claude', dir: '/h/.claude/skills/trina-chrome', state: 'added' }, { app: 'codex', dir: '/h/.agents/skills/trina-chrome', state: 'current' }] })
-    expect(both.text).toContain('Claude Code and Codex also got a short guide')
+    expect(both.text).toContain('Also set up for Claude Code and Codex: a short guide')
     expect(both.text).toContain('"trina-chrome"')
     expect(both.text).not.toContain('/h/')
     // the person's own folder was left: only the app that got ours is named

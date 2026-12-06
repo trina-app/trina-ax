@@ -410,12 +410,18 @@ export function lastApps(p: Paths): LocalAppResult[] | undefined {
     return Array.isArray(r) ? r.filter((x): x is LocalAppResult => !!x && typeof x === 'object' && ['claude', 'codex', 'claude-desktop'].includes((x as LocalAppResult).app) && ['added', 'absent', 'failed'].includes((x as LocalAppResult).state)).slice(0, 10).map((x) => ({ app: x.app, state: x.state })) : undefined
   } catch { return undefined }
 }
-/** the person asked for no skill (`install --no-skill`): a later Set up again does not add it either */
+/** the person asked for no skill (`install --no-skill`): a later Set up again does not add it either, until an install
+ * from a terminal without the flag */
 export function skillRefused(p: Paths): boolean {
   try { return (JSON.parse(fs.readFileSync(p.state, 'utf8')) as { skill?: unknown }).skill === false } catch { return false }
 }
-function markAppsSetUp(p: Paths, results: LocalAppResult[], skill: boolean) {
-  try { privateDir(p.base); writeFileAtomic(p.state, `${JSON.stringify({ apps: true, at: new Date().toISOString(), results: results.map((r) => ({ app: r.app, state: r.state })), ...(skill ? {} : { skill: false }) })}\n`, 0o600) } catch { /* said next time */ }
+/** the skill folders setups wrote (uninstall removes exactly these too, whatever CLAUDE_CONFIG_DIR it runs with) */
+export function skillDirsWritten(p: Paths): string[] {
+  try { const v = (JSON.parse(fs.readFileSync(p.state, 'utf8')) as { skillDirs?: unknown }).skillDirs; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 10) : [] } catch { return [] }
+}
+function markAppsSetUp(p: Paths, results: LocalAppResult[], skill: boolean, dirs: string[]) {
+  const skillDirs = [...new Set([...skillDirsWritten(p), ...dirs])].slice(0, 10)
+  try { privateDir(p.base); writeFileAtomic(p.state, `${JSON.stringify({ apps: true, at: new Date().toISOString(), results: results.map((r) => ({ app: r.app, state: r.state })), ...(skill ? {} : { skill: false }), ...(skillDirs.length ? { skillDirs } : {}) })}\n`, 0o600) } catch { /* said next time */ }
 }
 
 /** The skill for each app whose MCP server was just added (docs/decisions/20261206-chrome-agent-skill.md) */
@@ -488,7 +494,13 @@ export async function setupAppsDetailed(d: InstallDeps, only?: AiApp[], o: { ski
   }
   const skill = o.skill ?? !skillRefused(d.paths)
   const skills = skill ? setupSkills({ ...d, sys }, out.filter((a): a is LocalAppResult & { app: SkillApp } => a.state === 'added' && (a.app === 'claude' || a.app === 'codex')).map((a) => a.app)) : []
-  markAppsSetUp(d.paths, out, skill)
+  // --no-skill where an earlier setup wrote one: ours and unchanged goes (an edited one stays the person's)
+  if (!skill) for (const app of ['claude', 'codex'] as const) {
+    const dir = skillDir(app, d.home, d.env.env, sys)
+    const line = skillLine({ app, dir, state: removeSkill(dir) })
+    if (line) d.log(line)
+  }
+  markAppsSetUp(d.paths, out, skill, skills.filter((s) => s.state === 'added' || s.state === 'current').map((s) => s.dir))
   return { apps: out, skills }
 }
 
@@ -526,7 +538,8 @@ export function removeOldCopies(bin: string): void {
 /** profiles: `installed` opens each profile that has the extension so it turns on (the setup command), `all` also opens
  * the store page where it is missing, `check` opens nothing (the double-click installer: each profile turns itself on,
  * docs/decisions/20261204-chrome-profile-auto-on.md) and only looks whether one has the extension, `none` neither */
-export interface InstallOptions { profiles: 'installed' | 'all' | 'check' | 'none'; dryRun?: boolean; dev?: boolean; connectWaitMs?: number; only?: AiApp[]; version?: string; appName?: string; /** false: no skill (`--no-skill`) */ skill?: boolean }
+export interface InstallOptions { profiles: 'installed' | 'all' | 'check' | 'none'; dryRun?: boolean; dev?: boolean; connectWaitMs?: number; only?: AiApp[]; version?: string; appName?: string; /** false: no skill (`--no-skill`), and an existing one of ours goes; true: the skill again (an install from a terminal);
+ * unset: as the person last chose (the installer window, Set up again) */ skill?: boolean }
 
 export interface InstallResult {
   ok: boolean
@@ -589,7 +602,7 @@ export async function installDetailed(d: InstallDeps, o: InstallOptions): Promis
   if (sys === 'win32' && o.version) registerUninstallEntry(d, o.version, o.appName ?? 'Trina AX in Chrome')
   const noBrowser = sys === 'win32' ? browsers === 0 : !files.length && !d.paths.packaged
   if (noBrowser) d.log('! No Chrome, Edge or Brave was found.')
-  const { apps, skills } = await setupAppsDetailed(d, o.only, o.skill === false ? { skill: false } : {})
+  const { apps, skills } = await setupAppsDetailed(d, o.only, o.skill === undefined ? {} : { skill: o.skill })
   if (!apps.some((a) => a.state === 'added' || a.state === 'failed')) {
     d.log(o.only ? `! ${o.only.map((a) => ({ claude: 'Claude Code', codex: 'Codex', 'claude-desktop': 'The Claude app' })[a]).join(' or ')} was not found. Install ${o.only.length > 1 ? 'one' : 'it'}, then run this again.`
       : '! Claude Code, Codex or the Claude app was not found. Install one, then press Set up again in the extension (or run this again).')
@@ -650,11 +663,16 @@ export function uninstall(d: InstallDeps): void {
   const codex = findProgram('codex', d)
   if (codex && ourEntry(entryOf('codex', d), d.paths, sys) && run(codex, removeArgs('codex'))) d.log(`✓ Removed from Codex (${shown(codexConfig(d), 'CODEX_HOME')})`)
   for (const f of removeFromClaudeDesktopFiles(d.home, d.paths.program, sys, d.env.env)) d.log(`✓ Removed from the Claude app (${f})`)
-  // the skills: only ours and unchanged (one the person edited stays, and the log names it)
+  // the skills: only ours and unchanged (one the person edited stays, and the log names it); the folders setups wrote
+  // and the ones this environment names
+  const written = skillDirsWritten(d.paths)
   for (const app of ['claude', 'codex'] as const) {
-    const dir = skillDir(app, d.home, d.env.env, sys)
-    const line = skillLine({ app, dir, state: removeSkill(dir) })
-    if (line) d.log(line)
+    const here = skillDir(app, d.home, d.env.env, sys)
+    const dirs = [here, ...written.filter((w) => w !== here && path.basename(w) === 'trina-chrome' && (app === 'codex' ? /[\\/]\.agents[\\/]skills[\\/]trina-chrome$/.test(w) : !/[\\/]\.agents[\\/]/.test(w)))]
+    for (const dir of dirs) {
+      const line = skillLine({ app, dir, state: removeSkill(dir) })
+      if (line) d.log(line)
+    }
   }
   removeOwnFolder(d, sys)
   d.log(d.paths.packaged ? 'Done. Remove the package "trina-chrome" in your Software app to remove the program too.' : 'Done. You can remove the extension in chrome://extensions.')
