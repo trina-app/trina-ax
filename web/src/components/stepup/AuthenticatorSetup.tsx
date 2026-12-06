@@ -1,7 +1,8 @@
 // Adding an authenticator app, in plain words (server/src/routes/auth.ts startMfaEnrolment, confirmMfaEnrolment): get
 // an app (Google Authenticator or Microsoft Authenticator, as words and store links, no logos), add this account to it
 // (the QR code; on a phone "Add to authenticator app" opens the app with the otpauth:// address; "Copy the setup key"
-// as the fallback), then type the 6 numbers it shows. The first method of a person without Google asks for the password
+// as the fallback), then type the 6 numbers it shows: three screens under one step indicator (StepFlow.tsx), never a
+// lone numbered heading. The first method of a person without Google asks for the password
 // again, or a fresh Google check without one (403 reauth_required: ReauthDialog), Google-linked or not; a person who has a
 // method already needs a stepped-up sign-in (403 step_up_required). Used by the
 // step-up's first-time setup (StepUp.tsx) and by Settings › Two-step verification (settings/TwoStepSignIn.tsx).
@@ -17,6 +18,9 @@ import { MfaCodeForm } from '../MfaCodeForm'
 import QrCode from '../QrCode'
 import { Button, buttonClass, LinkButton, useCopy } from '../ui'
 import { SharedComputer } from './SharedComputer'
+import { StepFlow } from './StepFlow'
+import { FlowLink } from './FlowLink'
+import { ChevronLeft } from 'lucide-react'
 import { AUTHENTICATOR_STORE_LINKS } from '@mycel/shared'
 
 /** Google Authenticator in each store (plain links, no store badges or logos: shared/src/authenticator-apps.ts) */
@@ -54,7 +58,7 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
 }) {
   const t = useT()
   const locale = useLocale()
-  const [step, setStep] = useState<'app' | 'scan'>('app')
+  const [step, setStep] = useState<'app' | 'scan' | 'code'>('app')
   const [enrolment, setEnrolment] = useState<MfaEnrolment | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -88,18 +92,26 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
     }
   }
 
+  const steps = [t('stepUp.setup.step1'), t('stepUp.setup.step2'), t('stepUp.setup.step3')]
+  const at = step === 'app' || !enrolment ? 0 : step === 'scan' ? 1 : 2
+  const flow = <StepFlow steps={steps} at={at} testId={`${testId}-steps`} />
+
+  // back on the first step after the key was made: "I have the app" shows the same key again (a new one would end the
+  // one already added to the app, and ask for the password again)
   if (step === 'app' || !enrolment) {
     return (
-      <div className="space-y-3" data-testid={testId} data-step="app">
-        <h3 className="text-sm font-semibold text-ink">{t('stepUp.setup.step1')}</h3>
-        <p className="text-sm text-muted">{t('stepUp.setup.getApp')}</p>
-        <div className="flex flex-wrap gap-2">
-          {storesFor(platform()).map((s) => (
-            <LinkButton key={s} size="sm" href={STORE_LINKS[s]} data-testid={`${testId}-${s}`}>{t(s === 'appStore' ? 'stepUp.setup.appStore' : 'stepUp.setup.googlePlay')}</LinkButton>
-          ))}
+      <div className="space-y-5" data-testid={testId} data-step="app">
+        {flow}
+        <div className="space-y-3">
+          <p className="text-sm text-muted">{t('stepUp.setup.getApp')}</p>
+          <div className="flex flex-wrap gap-2">
+            {storesFor(platform()).map((s) => (
+              <LinkButton key={s} size="sm" href={STORE_LINKS[s]} data-testid={`${testId}-${s}`}>{t(s === 'appStore' ? 'stepUp.setup.appStore' : 'stepUp.setup.googlePlay')}</LinkButton>
+            ))}
+          </div>
         </div>
         {error && <p role="alert" className="text-sm text-danger" data-testid={`${testId}-error`}>{error}</p>}
-        <Button variant="primary" className="w-full" busy={busy} onClick={() => void start()} data-testid={`${testId}-have-app`}>{t('stepUp.setup.haveApp')}</Button>
+        <Button variant="primary" className="w-full" busy={busy} onClick={() => { if (enrolment) setStep('scan'); else void start() }} data-testid={`${testId}-have-app`}>{t('stepUp.setup.haveApp')}</Button>
         {askPassword && (
           <ReauthDialog title={t('mfa.enrolTitle')} body={t('settings.twoStep.setUpBody')} confirm={t('mfa.continue')} onClose={() => setAskPassword(false)} onConfirm={(proof) => start(proof)} />
         )}
@@ -107,10 +119,10 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
     )
   }
 
-  return (
-    <div className="space-y-4" data-testid={testId} data-step="scan">
-      <div className="space-y-2">
-        <h3 className="text-sm font-semibold text-ink">{t('stepUp.setup.step2')}</h3>
+  if (step === 'scan') {
+    return (
+      <div className="space-y-5" data-testid={testId} data-step="scan">
+        {flow}
         <p className="text-sm text-muted">{t(onPhone() ? 'stepUp.setup.tapAdd' : 'stepUp.setup.scan')}</p>
         {onPhone() && (
           <a href={enrolment.otpauthUrl} className={buttonClass({ variant: 'secondary', className: 'w-full' })} data-testid={`${testId}-open-app`}>{t('stepUp.setup.addToApp')}</a>
@@ -122,12 +134,21 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
           </Button>
           <SetupKey secret={enrolment.secret} />
         </div>
+        <Button variant="primary" className="w-full" onClick={() => setStep('code')} data-testid={`${testId}-next`}>{t('stepUp.setup.next')}</Button>
+        <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => setStep('app')} testId={`${testId}-prev`} />
       </div>
-      <div className="space-y-2">
-        <h3 className="text-sm font-semibold text-ink">{t('stepUp.setup.step3')}</h3>
+    )
+  }
+
+  return (
+    <div className="space-y-5" data-testid={testId} data-step="code">
+      {flow}
+      <div className="space-y-3">
+        <p className="text-sm text-muted">{t('stepUp.setup.codeHint')}</p>
         <MfaCodeForm mode="enrol" shared={shared} testId={`${testId}-code`} onDone={(codes) => onCodes(codes ?? [])} />
         <SharedComputer checked={shared} onChange={setShared} />
       </div>
+      <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => setStep('scan')} testId={`${testId}-prev`} />
     </div>
   )
 }
