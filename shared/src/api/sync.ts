@@ -126,7 +126,12 @@ export const SyncSendMeta = z.strictObject({
   bases: z.array(z.strictObject({ path: RelPath, baseSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable() })).max(SYNC_ENTRIES_MAX).default([]),
 })
 export type SyncSendMeta = z.infer<typeof SyncSendMeta>
-export const SyncSendFields = z.object({ meta: z.string().min(2).max(2 * 1024 * 1024) })
+export const SyncSendFields = z.object({
+  meta: z.string().min(2).max(2 * 1024 * 1024),
+  /** one id on every part of a send the desktop split into parts (by size): on a person's first send the folder's
+   * history shows the parts as one first send. Kept apart from `meta` (strict) so an older server ignores it */
+  sendId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+})
 
 export const SyncSent = z.object({
   /** the folder's latest point after this send */

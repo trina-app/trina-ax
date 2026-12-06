@@ -8,6 +8,7 @@ import { addMember, harness, withOwner, type Client, type Harness } from './a-li
 import { addGuest } from './guest-lib'
 import { rawZip } from '../lib/sync-zip'
 import { componentC } from '../../server/src/team-files/component'
+import { MSG } from '../../server/src/team-files/errors'
 import { ensureFolderRow, getFolderByPath, writeFolderAccess } from '../../server/src/admin/folders'
 import { unsharePeopleChecked } from '../../server/src/chat/people-guard'
 import { saveFolderAccess } from '../../server/src/admin/folder-save'
@@ -351,6 +352,27 @@ describe('review fixes', () => {
     // a file inside it moves as before
     fs.writeFileSync(path.join(files().root, folder, 'a.txt'), 'a')
     expect((await bob.try('POST', '/api/files/move', { from: `${folder}/a.txt`, to: `${folder}/b.txt` })).status).toBe(200)
+  })
+
+  test('shared/ itself renamed only in case is refused for its own reason, not for a chat folder inside it (post-merge QA)', async () => {
+    const { folder } = await sharedLinked(alice, 'Inside shared', [ids.bob])
+    expect(folder.startsWith('shared/')).toBe(true)
+    const fx = files().fx
+    const was = fx.caseInsensitive
+    const PROTECTED = Object.values(MSG.protectedFolder) as string[]
+    fx.caseInsensitive = false // what the server reports on ext4 (Linux), where shared/ is kept by its exact name
+    try {
+      for (const to of ['Shared', 'SHARED']) {
+        const r = await owner.try('POST', '/api/files/move', { from: 'shared', to })
+        expect(r.status, to).toBe(409)
+        expect(r.body.error.params?.reason, to).toBeUndefined()
+        expect(PROTECTED, to).toContain(r.body.error.message)
+      }
+      // a member is told the same (not "admins only" or the chat's name)
+      expect(PROTECTED).toContain((await bob.try('POST', '/api/files/move', { from: 'shared', to: 'Shared' })).body.error.message)
+    } finally { fx.caseInsensitive = was }
+    // the chat's own folder still says it is the chat's
+    expect((await owner.try('POST', '/api/files/move', { from: folder, to: 'shared/Other', confirm: true })).body.error.params.reason).toBe('managed_by_chat')
   })
 
   test('M9: a solo chat\'s folder moves inside its owner\'s files, never out of them; it may go to the trash', async () => {

@@ -59,7 +59,7 @@ import { mergeSend, sorted, type Entries } from './merge'
 import { closePendingAsCopy, closeRow, combinedRows, expirePending, openPending, openPendingRows } from './pending'
 import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
-import { restoresBetween, TRAILER } from './history'
+import { firstSendPart, restoresBetween, TRAILER } from './history'
 import { deadSyncRoots, dropDeadSyncRoots, dropSyncFiles, markMissing } from './cleanup'
 import { allTables, CHAT_TABLES, hasChatTables, PROJECT_TABLES, tablesOf, type SyncTables } from './tables'
 import { isPeopleRow } from '../chat/chat-audience'
@@ -93,6 +93,30 @@ export type ChatPlace = { kind: 'project'; projectId: string; folder: string } |
 
 const refuse = (code: 'forbidden' | 'not_found' | 'unavailable' | 'validation' | 'payload_too_large', reason: SyncRefusal, message?: string): never => {
   throw new HttpError(code, message, { params: { reason } })
+}
+
+/** The sent paths that make names one on a Mac or Windows (foldCollisions `groups`, Linux QA F1): in each group the
+ * names the team has (a path of `teamPaths` under them) stay, or the first by code point when the team has none; every
+ * sent path under another name of the group is named. */
+export function foldClashPaths(groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): string[] {
+  const prefixes = (p: string) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))
+  const teamPre = new Set<string>()
+  for (const p of teamPaths) for (const x of prefixes(p)) teamPre.add(x)
+  const losing = new Set<string>()
+  for (const g of groups) {
+    const theirs = g.filter((x) => teamPre.has(x))
+    const keep = new Set(theirs.length ? theirs : [[...g].sort()[0]!])
+    for (const x of g) if (!keep.has(x)) losing.add(x)
+  }
+  return [...new Set(mine)].filter((p) => prefixes(p).some((x) => losing.has(x)))
+}
+
+/** A send refused for names that are one on a Mac or Windows: the sent paths of the clash are named (params.paths, as
+ * bad names are, with params.clash 'case'), so a computer on a case-sensitive disk leaves them out and sends the rest
+ * in one more try. None named (two team names clash): refused as a whole, as before. */
+const refuseFoldClash = (groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): never => {
+  const named = foldClashPaths(groups, teamPaths, mine)
+  throw new HttpError('validation', undefined, { params: { reason: 'bad_path', ...(named.length ? { clash: 'case', path: named[0]!, paths: JSON.stringify(named) } : {}) } })
 }
 
 /** Test seams: called between steps of a send (after the team-side commit; after the journal row, before the writes;
@@ -952,7 +976,7 @@ export class SyncService {
   }
 
   // ---------------- send ----------------
-  async send(userId: string, syncId: string, metaIn: unknown, zip: Uint8Array): Promise<SyncSent> {
+  async send(userId: string, syncId: string, metaIn: unknown, zip: Uint8Array, o: { sendId?: string } = {}): Promise<SyncSent> {
     const parsed = SyncSendMeta.safeParse(metaIn)
     if (!parsed.success) throw new HttpError('validation', undefined, { fields: { 'body.meta': parsed.error.issues[0]?.message ?? 'invalid' } })
     const meta = parsed.data
@@ -997,7 +1021,7 @@ export class SyncService {
     })
     const repo = this.repo(syncId)
     try {
-      return { ...(await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media))), refused }
+      return { ...(await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media, o.sendId))), refused }
     } finally { for (const m of media) fs.rmSync(m.file, { force: true }) }
   }
 
@@ -1021,7 +1045,7 @@ export class SyncService {
     return out
   }
 
-  private async apply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[]): Promise<Omit<SyncSent, 'refused'>> {
+  private async apply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[], sendId?: string): Promise<Omit<SyncSent, 'refused'>> {
     await repo.init()
     // 1. the team folder's own changes first
     const team = await this.teamCommit(root, repo, userId)
@@ -1041,6 +1065,7 @@ export class SyncService {
     }
     // nothing to send: no point is made
     if (!sent.length && !meta.deletes.length && !media.length) return { head: main, applied: [], conflicts: [], keptBoth: [] }
+    const written = new Set([...sent.map((f) => f.path), ...media.map((m) => m.path)])
     // 2. the computer's commit on main: the folder as it will be (the state with the send in it), the repo's filters
     const next = new Map<string, { size: number; kind: MediaKind | null; oid: string | null; exec: boolean | null; sha256: string }>()
     for (const [p, f] of team.state.files) next.set(p, { size: f.size, kind: f.kind, oid: f.oid, exec: null, sha256: f.sha256 })
@@ -1054,7 +1079,7 @@ export class SyncService {
       next.set(m.path, { size: m.size, kind: mediaKind(m.path, head), oid: small ? blobOid(small) : null, exec: false, sha256: m.sha256 })
     }
     const collisions = foldCollisions(next.keys())
-    if (collisions.length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    if (collisions.length) refuseFoldClash(collisions, [...next.keys()].filter((p) => team.state.files.has(p) && !written.has(p)), [...written])
     const frames = frameFolders(next)
     const entries: TreeEntry[] = []
     for (const [p, f] of next) {
@@ -1092,7 +1117,11 @@ export class SyncService {
       refuse('validation', 'bad_path')
     }
     const changedCount = sent.length + meta.deletes.length + media.length
-    const commit = await repo.commit(tree, main ? [main] : [], who(userId), `${plural(changedCount, 'file', 'files')} changed on a computer`)
+    // a part of a person's first send (the desktop splits a large one by size): its id as a trailer, so the history shows
+    // the parts as one first send (history.ts). Only on the first part (no earlier send by this person) or right after
+    // a part of the same send by the same person
+    const part = sendId && await firstSendPart(repo, main, userId, sendId) ? `\n\n${TRAILER.firstSend}: ${sendId}` : ''
+    const commit = await repo.commit(tree, main ? [main] : [], who(userId), `${plural(changedCount, 'file', 'files')} changed on a computer${part}`)
     // 3. journal first: the commit and every write it needs
     const writes: JournalWrite[] = [
       ...sent.map((f) => ({ path: f.path, sha256: next.get(f.path)!.sha256 })),
@@ -1246,7 +1275,11 @@ export class SyncService {
       if (!inRepo(f.path, { size: f.bytes.length, kind }, frames)) { direct.push(f); T.delete(f.path); continue }
       T.set(f.path, { path: f.path, mode: f.exec ? '100755' : '100644', oid: blobOid(f.bytes) })
     }
-    if (foldCollisions(T.keys()).length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    const collisions = foldCollisions(T.keys())
+    if (collisions.length) {
+      const written = new Set([...sent.map((f) => f.path), ...media.map((m) => m.path)])
+      refuseFoldClash(collisions, [...T.keys()].filter((p) => B.has(p) && !written.has(p)), [...written])
+    }
     // a name of the computer's that is another name of the team's on a Mac or Windows (Logo.txt and logo.txt): nothing
     // is written; the computer receives the team's name and reports the clash there (the merge never makes both)
     // (a team name the computer deleted, unchanged on the team since its base, is not kept: its other spelling in T is a
@@ -1391,7 +1424,7 @@ export function pairMoves(deletes: readonly { path: string; sha256: string | nul
 
 /** Room for `bytes` more on the team's disk: the plan's guard (assertStorageRoom); where it does not run (a Mac without
  * a plan) the free-disk floor the AI's writes keep (simpleRoom). */
-function assertSyncRoom(bytes: number): void {
+export function assertSyncRoom(bytes: number): void {
   const r = storageRoom(bytes)
   if (r === null) {
     if (simpleRoom(bytes) === false) throw new HttpError('storage_full', undefined, { params: { reason: 'storage_full', freeBytes: storageSnapshot()?.freeBytes ?? 0 } })
@@ -1413,7 +1446,7 @@ const isDir = (abs: string) => { try { return fs.statSync(abs).isDirectory() } c
  * 'gone': nothing there (act not run); false: a change meanwhile, a folder, a link or a read error (act not run) or act
  * refused; true: done.
  */
-async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
+export async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
   const before = lstatOrNull(abs)
   if (before === 'gone') return 'gone'
   if (!before?.isFile()) return false

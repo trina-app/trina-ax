@@ -71,7 +71,7 @@ export const syncRoutes: RouteModule = {
       try { meta = JSON.parse(body.fields.meta) } catch { throw new HttpError('validation', undefined, { fields: { 'body.meta': 'not JSON' } }) }
       let zip: Uint8Array
       try { zip = body.file.size ? fs.readFileSync(body.file.path) : new Uint8Array(0) } finally { fs.rmSync(body.file.path, { force: true }) }
-      return mapErrors(c.get('locale'), () => sync.send(auth.user.id, params.id, meta, zip))
+      return mapErrors(c.get('locale'), () => sync.send(auth.user.id, params.id, meta, zip, { sendId: body.fields.sendId }))
     })
   },
 }

@@ -32,8 +32,13 @@ describe('text messages among the ways', () => {
 
 describe('the words', () => {
   test('the consent line is the plan\'s text, word for word (en, ko), with the privacy policy link', () => {
-    expect(DICTS.en!['sms.consent']).toBe("Your mobile number is used only to text you two-step verification codes. It is kept encrypted on your team's server until you remove this method. For each text, the number and code are sent to Amazon Web Services (Seoul) and, only if that fails, Plivo (USA). You don't have to add a number: an authenticator app or Google 2-Step Verification works the same.")
-    expect(DICTS.ko!['sms.consent']).toBe('휴대전화번호는 2단계 인증번호 문자 발송에만 사용합니다. 이 방법을 삭제할 때까지 팀 서버에 암호화해 보관합니다. 문자를 보낼 때마다 번호와 인증번호가 Amazon Web Services(서울)로, 실패한 경우에만 Plivo(미국)로 전송됩니다. 번호를 등록하지 않아도 인증 앱이나 Google 2단계 인증으로 똑같이 이용할 수 있습니다.')
+    // the plan's privacy-reviewed text (docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md), same meaning in the app's
+    // plain tone (review of #1160): purpose, keeping and choice on the tick; the processors one tap away
+    expect(DICTS.en!['sms.consent']).toBe("Your mobile number is used only to text you two-step verification codes, and is kept encrypted on your team's server until you remove this method. You don't have to add one: an authenticator app or Google 2-Step Verification works the same.")
+    expect(DICTS.en!['sms.consentProcessors']).toBe('For each text, the number and code are sent to Amazon Web Services (Seoul) and, only if that fails, Plivo (USA).')
+    expect(DICTS.ko!['sms.consent']).toBe('휴대전화번호는 2단계 인증번호 문자를 보낼 때만 쓰고, 이 방법을 지울 때까지 팀 서버에 암호화해서 보관해요. 번호를 등록하지 않아도 인증 앱이나 Google 2단계 인증으로 똑같이 쓸 수 있어요.')
+    expect(DICTS.ko!['sms.consentProcessors']).toBe('문자를 보낼 때마다 번호와 인증번호를 Amazon Web Services(서울)로, 보내기에 실패했을 때만 Plivo(미국)로 보내요.')
+    for (const d of Object.values(DICTS)) expect(d!['sms.consentProcessors']).toContain('Plivo')
     expect(DICTS.en!['sms.privacy']).toBe('Privacy policy')
     expect(DICTS.ko!['sms.privacy']).toBe('개인정보 처리방침')
     expect(SMS_PRIVACY_URL).toMatch(/^https:\/\/[^/]+\/legal\/privacy$/)

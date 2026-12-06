@@ -9,8 +9,10 @@
 //   3. the point's tree, without the paths that wait to be removed for good; the limited subfolders and those paths
 //      stay as main has them; validTree;
 //   4. only files the repo keeps change: a file the point has is written back, a file main has and the point has not
-//      goes to the team trash. Media, large files and excluded names are not in the repo and stay as they are ("Videos
-//      and pictures stay as they are"). A path that is a large file or a folder now is left as it is (skipped);
+//      goes to the team trash, unless it changed after step 1 (the Files screen does not take the lock): an edit wins
+//      over the delete, as in a send (service.ts whenUnchanged), and the file is listed in `skipped`. Media, large
+//      files and excluded names are not in the repo and stay as they are ("Videos and pictures stay as they are"). A
+//      path that is a large file or a folder now is left as it is (skipped);
 //   5. journal first, then each write through TeamFiles as the person (each replaced file keeps its version; text:
 //      save() with the team file's sha256; bytes: writeIfUnchanged()), then one new commit authored by the person
 //      with the trailer `Sync-kind: restore` (the screen says "Dion restored the folder to today 14:02"). main moves by
@@ -30,11 +32,10 @@ import { conflictCopyName } from '../files/store'
 import { closeRow, openPendingRows } from './pending'
 import { HttpError } from '../http/errors'
 import { Denied, ToolError } from '../policy/errors'
-import { assertStorageRoom } from '../system/storage'
 import { savableAsText } from '../team-files/service'
 import { closeJournal, openJournal, type JournalWrite } from './journal'
 import { HISTORY_RATE, pointChanges, purgeDue, TRAILER, type SyncHistoryService } from './history'
-import type { Root, SyncService } from './service'
+import { assertSyncRoom, whenUnchanged, type Root, type SyncService } from './service'
 import { frameFolders, inRepo } from './state'
 import { isUnderAny, type GitRepo, type TreeEntry } from './tree'
 import { purgeItems, purgeOids } from './purge-due'
@@ -150,7 +151,7 @@ export class SyncRestoreService {
       const deletes = [...team.entries.keys()].filter((p) => !target.has(p))
       const bytes = new Map<string, Buffer>()
       for (const e of writes) bytes.set(e.path, await repo.blob(e.oid))
-      assertStorageRoom([...bytes.values()].reduce((n, b) => n + b.length, 0))
+      assertSyncRoom([...bytes.values()].reduce((n, b) => n + b.length, 0))
       const when = new Date(point!.at).toISOString()
       const message = `Folder restored to an earlier point\n\n${TRAILER.kind}: restore\n${TRAILER.restoredTo}: ${commit}\n${TRAILER.restoredToTime}: ${when}`
       const intended = await repo.commit(tree, [main!], who(userId), message)
@@ -171,7 +172,14 @@ export class SyncRestoreService {
         } catch (err) { if (!fileRefusal(err)) throw err; failed.add(e.path); skipped.push(e.path) }
       }
       for (const p of deletes) {
-        try { this.sync.files.remove(userId, rel(p), null); removed++ } catch (err) { if (!fileRefusal(err)) throw err; failed.add(p); skipped.push(p) }
+        // based on main's file (the team file after step 1); the file hashed is the file removed (whenUnchanged). Gone
+        // = nothing to remove; a change meanwhile, a folder, a link, a read error or a refusal = left as it is
+        const based = team.state.files.get(p)?.sha256 ?? null
+        const done = based === null ? false : await whenUnchanged(path.join(this.sync.teamRoot, root.folder, p), based, p, () => {
+          try { this.sync.files.remove(userId, rel(p), null); return true } catch (err) { if (!fileRefusal(err)) throw err; return false }
+        })
+        if (done === true) removed++
+        else if (done === false) { failed.add(p); skipped.push(p) }
       }
       // a file that could not be written keeps main's entry; the commit says what the folder holds
       let next = intended

@@ -177,6 +177,34 @@ fi
 ln -sfn "$NODE_DIR" "$OPT/node"
 "$OPT/node/bin/node" -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||a===22&&b>=21?0:1)' || die "node is older than 22.21"
 
+# ---- uv and uvx (pinned tarball, the list's sha256 and size) in /opt/trina/uv: the PATH of a run (srt/config.ts) ----
+UV_VERSION=$(pk_art uv "$PLATFORM" version) || die "the list has no uv for $PLATFORM"
+[[ "$UV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the list's uv version $UV_VERSION is not a version"
+UV_DIR=$OPT/uv-$UV_VERSION
+if [ ! -x "$UV_DIR/uv" ] || [ ! -x "$UV_DIR/uvx" ]; then
+  if [ "$BOOT" = 1 ]; then
+    # an older image has no uv and --boot downloads nothing: the server runs without uvx until the next image or update
+    say "note: no uv $UV_VERSION in $UV_DIR (--boot downloads nothing); a pasted uvx command will not run here"
+  else
+    say "uv $UV_VERSION"
+    UVTMP=$(mktemp -d); trap 'rm -rf "${TMP:-}" "$UVTMP"' EXIT
+    UV_TOP=$(pk_art uv "$PLATFORM" dir) && [[ "$UV_TOP" =~ ^uv-[a-z0-9_]+-unknown-linux-gnu$ ]] || die "the list's uv has no folder name for $PLATFORM"
+    pk_fetch "$(pk_art uv "$PLATFORM" url)" "$(pk_art uv "$PLATFORM" sha256)" "$(pk_art uv "$PLATFORM" size)" "$UVTMP/uv.tar.gz" \
+      || die "uv tarball: not downloaded, or not the one the list pins"
+    tar -xzf "$UVTMP/uv.tar.gz" -C "$UVTMP"
+    [ -x "$UVTMP/$UV_TOP/uv" ] && [ -x "$UVTMP/$UV_TOP/uvx" ] || die "uv tarball: no uv and uvx in $UV_TOP"
+    install -d -o root -g root -m 755 "$OPT"
+    rm -rf "$UV_DIR"; mkdir "$UV_DIR"
+    install -o root -g root -m 755 "$UVTMP/$UV_TOP/uv" "$UVTMP/$UV_TOP/uvx" "$UV_DIR/"
+    chown root:root "$UV_DIR"; chmod 755 "$UV_DIR"
+  fi
+fi
+if [ -x "$UV_DIR/uv" ]; then
+  ln -sfn "uv-$UV_VERSION" "$OPT/uv"
+  [ "$("$OPT/uv/uvx" --version | awk '{print $2}')" = "$UV_VERSION" ] || die "uvx does not answer --version $UV_VERSION"
+  for old in "$OPT"/uv-*/; do old=${old%/}; [ "$old" = "$UV_DIR" ] || rm -rf "$old"; done
+fi
+
 # ---- srt (pinned lockfile, no install scripts) ----
 if [ ! -f "$SRT_DIR/cli.js" ] || ! cmp -s "$HERE/package-lock.json" "$SRT_DIR/package-lock.json"; then
   [ "$BOOT" = 0 ] || die "no srt $SRT_VERSION in $SRT_DIR (--boot downloads nothing)"

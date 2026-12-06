@@ -47,7 +47,8 @@ describe('the clone line', () => {
     }
     if (has('fish')) expect(spawnSync('fish', ['-c', `printf '%s\\n' ${words}`], { encoding: 'utf8' }).stdout.trim().split('\n')).toEqual(want)
     if (has('pwsh')) expect(spawnSync('pwsh', ['-NoProfile', '-Command', `foreach ($a in @(${words.split(' ').map((w) => (w.startsWith("'") ? w : `'${w}'`)).join(',')})) { $a }`], { encoding: 'utf8' }).stdout.trim().split(/\r?\n/)).toEqual(want)
-  })
+    // a cold PowerShell start on a CI runner takes more than bun's 5 s default (queue runs of #1131, #1134, #1137)
+  }, 30_000)
 })
 
 describe('lines in a GitHub-mode folder', () => {

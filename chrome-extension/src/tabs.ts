@@ -26,6 +26,12 @@ export interface TabState {
   scripted: boolean
   /** what the last call on this tab allowed (the guards use it between calls) */
   rules: SiteRules
+  /** the run whose calls use this tab: its recorded secrets are checked in every request (guard.ts, taint.ts) */
+  runId?: string
+  /** a request of this call that the secret guard stopped: what the AI is told (guard.ts) */
+  secretBlock?: string
+  /** what the AI typed or set in this document lately (tools.ts): a secret typed in small pieces still adds up */
+  typed: string
   loading: boolean
   /** navigate with force: a "Leave site?" question is answered Leave */
   forceLeave: boolean
@@ -132,7 +138,7 @@ export async function attach(tabId: number, rules: SiteRules): Promise<TabState>
   }
   st = {
     tabId, target: { tabId }, attached: false, mainFrameId: '', host: '', scripted: false, rules, loading: false, forceLeave: false,
-    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), domReady: true, navs: 0, notices: [],
+    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), domReady: true, navs: 0, notices: [], typed: '',
   }
   states.set(tabId, st)
   try {
@@ -358,6 +364,7 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       if (!params.frame?.parentId) {
         st.mainFrameId = params.frame.id
         st.world = undefined
+        st.typed = ''
         st.navs++
         // a new document: the AI's script (and its timers) did not survive the navigation
         if (st.scripted) {

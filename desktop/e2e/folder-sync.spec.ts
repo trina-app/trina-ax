@@ -70,6 +70,10 @@ test('first send asked; team changes received; pulled code asks with no Always; 
     const pulled = await call(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })
     await expect(term.getByTestId('term-ask-pulled')).toContainText('src/scene2.js')
     await expect(term.getByTestId('term-ask-always')).toBeHidden()
+    // ls ran with no click before: asked once, and no word about Always allow (it never had one)
+    // (the app's language follows the computer's: English or Korean here)
+    await expect(term.getByTestId('term-ask-why')).toBeVisible()
+    await expect(term.getByTestId('term-ask-why')).not.toContainText(/Always allow|항상 허용/)
     // the editor line is on this card only
     await expect(term.getByTestId('term-ask-sync-note')).toBeVisible()
     expect(readFileSync(join(folder, 'src', 'scene2.js'), 'utf8')).toBe('export const b = 2\n')
@@ -79,6 +83,24 @@ test('first send asked; team changes received; pulled code asks with no Always; 
     // answered: the read-only set holds again
     const ls2 = await run(ACME, 'terminal_run', { command: 'ls' }, { chatId: chat })
     expect(text(ls2)).toContain('without a question')
+
+    // the line about Always allow only where the command is normally offered one (Windows QA 12-06 N1)
+    await fake('/test/sync-put', { path: 'src/scene3.js', text: 'export const c = 3\n' })
+    // asked every time anyway (an install): the received-code line alone, no Always sentence
+    const brew = await call(ACME, 'terminal_run', { command: 'brew install x' }, { chatId: chat })
+    await expect(term.getByTestId('term-ask-pulled')).toContainText('src/scene3.js')
+    await expect(term.getByTestId('term-ask-why')).toBeHidden()
+    await settled(term)
+    await term.getByTestId('term-ask-deny').click()
+    expect((await result(ACME, brew.callId)).result.ok).toBe(false)
+    // normally offered Always allow: it says Always can't be used this time
+    const node = await call(ACME, 'terminal_run', { command: 'node -v' }, { chatId: chat })
+    await expect(term.getByTestId('term-ask-pulled')).toContainText('src/scene3.js')
+    await expect(term.getByTestId('term-ask-always')).toBeHidden()
+    await expect(term.getByTestId('term-ask-why')).toContainText(/'Always allow' can't be used this time|'항상 허용'을 쓸 수 없어요/)
+    await settled(term)
+    await term.getByTestId('term-ask-run-confirm').click()
+    expect((await result(ACME, node.callId)).result.ok).toBe(true)
 
     // the turn-start call, now linked: synced; a team delete goes to the app's trash folder, not a hard delete
     await fake('/test/sync-put', { path: 'src/scene2.js', delete: true })
