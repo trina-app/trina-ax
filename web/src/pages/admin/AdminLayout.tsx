@@ -20,6 +20,11 @@
 // phones: a list you tap into"). Team settings is one more list there: its groups, each a page at
 // /admin/settings/<group> under "‹ Team settings" (teamSettingsGroups.ts); System too, at /admin/system/<group> under
 // "‹ System" (systemGroups.ts). Computers keep each one page.
+//
+// The admin step-up (server/src/auth/mfa.ts): an owner's or admin's sign-in confirms it's them before any page here
+// answers. Until then (Me.session.stepUp not verified), and while the recovery codes it made are on screen, Admin shows
+// the step-up screen (components/stepup/StepUp.tsx) in place of every page, with "Back to the app"; nothing else in the
+// app waits for it.
 import { Activity, Bot, Cable, Cpu, FolderLock, Gauge, House, KeyRound, Puzzle, ScrollText, Settings2, Users, UsersRound } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useParams } from 'react-router-dom'
@@ -41,6 +46,9 @@ import { ADMIN_DETAILS, adminChain, adminDesktopOf, adminParent, isAdminDetail }
 import { AdminBarProvider, type AdminBar } from './phoneBar'
 import { AdminBarSlot } from './barActions'
 import { SetupReturn, useSetupReturnShown } from '../../components/onboarding/SetupReturn'
+import { StepUp } from '../../components/stepup/StepUp'
+import { useShownRecoveryCodes } from '../../components/RecoveryCodes'
+import { needsRecoveryCodes, stepUpPending } from '../../lib/stepUp'
 
 const Home = lazy(() => import('./Home'))
 const PhoneRoot = lazy(() => import('./PhoneRoot'))
@@ -251,11 +259,14 @@ export default function AdminLayout() {
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null)
   // opened from the welcome steps: their way back is the page's one back on a phone (SetupReturn.tsx), no ‹ beside it
   const setupBack = useSetupReturnShown() !== null
+  // recovery codes the step-up just made: on screen until saved, whatever the next read of the account says
+  const shownCodes = useShownRecoveryCodes((x) => x.codes)
   const back = () => {
     if (!bar?.beforeBack) return goBack()
     void bar.beforeBack().then((ok) => ok && goBack())
   }
   if (!admin) return <AdminOnly />
+  if (stepUpPending(me) || shownCodes || needsRecoveryCodes(me.session.stepUp)) return <StepUp />
   if (redirect) return <Navigate to={redirect} replace state={resized ? { [BELOW]: entryBelow(location.key) ?? null } : undefined} />
   const current = menu.flatMap((g) => g.items).find((s) => s.id === section)
 

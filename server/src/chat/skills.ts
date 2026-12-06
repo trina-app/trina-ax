@@ -21,6 +21,7 @@ import { atLeast, isStaff, type Principal, type RuleSet } from '../policy/access
 import { authorize } from '../policy/authorize'
 import { PROJECTS_DIR, projectLevelPossible, projectSkillsDir } from '../skills/guard'
 import { lstatPinned, readdirPinned } from '../policy/pinned'
+import { isManager } from '../policy/access'
 
 /** `inputs`: the short form the skill runs from (metadata `inputs`, shared/src/api/skill-inputs.ts), only when valid.
  * `title`: the name people read (metadata `title`, "광고 문구"), only when valid; "/<name>" still runs the skill.
@@ -132,8 +133,9 @@ export function groupSkillRoots(db: Database, user: Pick<Principal, 'groups'>): 
 /** The skill roots of every group with a folder, for the owner and admins only (they write every group's folder);
  * `groupSkillRoots` of anyone else. Used to pick where a skill may be moved to, never to list or run skills: those stay
  * with the groups a person is in. */
-export function movableGroupSkillRoots(db: Database, user: Pick<Principal, 'groups' | 'role'> & { system?: true }): GroupSkillRoot[] {
-  if (!isStaff(user)) return groupSkillRoots(db, user)
+export function movableGroupSkillRoots(db: Database, user: Pick<Principal, 'groups' | 'role' | 'manage'> & { system?: true }): GroupSkillRoot[] {
+  // moving skills between every group's folders is management: a stepped-up owner or admin (auth/manage-context.ts)
+  if (!isManager(user)) return groupSkillRoots(db, user)
   try {
     const ids = (db.query('SELECT id FROM groups').all() as { id: string }[]).map((r) => r.id)
     return groupSkillRoots(db, { groups: ids })

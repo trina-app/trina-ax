@@ -19,7 +19,8 @@ import { deletionDueText, deletionNoticeText } from './AccountDeletion'
 import { PrefRow, PrefSection } from './PrefRows'
 import { RoomNotifySettings } from './RoomNotifySettings'
 import { PhoneGatewayRow } from './PhoneGatewayRow'
-import { isAdmin, useMe } from '../../store/session'
+import { useMe } from '../../store/session'
+import { canManage } from '../../lib/stepUp'
 import { useFreeRoam } from '../../store/demo'
 import { roomNoticeLink } from './RoomNoticeRow'
 import { handoverNoticeNode } from '../handover/HandoverNotice'
@@ -47,7 +48,7 @@ const roomText = (item: InboxNotification, t: ReturnType<typeof useT>) => {
 
 /** What an admin did to the team's AI (or to a member's own connection): the page knows these actions; one it does not
  * (a newer server) is a generic line rather than a missing text. */
-const CREDENTIAL_ACTIONS = ['added', 'replaced', 'removed', 'disabled', 'reassigned', 'zero_limit', 'shared_on', 'engine', 'personal_disabled', 'personal_removed', 'personal_login_stopped', 'signin_google_connected', 'signin_google_replaced', 'signin_google_disconnected', 'signin_password_set', 'signin_mfa_enrolled', 'signin_mfa_codes_renewed', 'signin_mfa_reset', 'signin_mfa_failures'] as const
+const CREDENTIAL_ACTIONS = ['added', 'replaced', 'removed', 'disabled', 'reassigned', 'zero_limit', 'shared_on', 'engine', 'personal_disabled', 'personal_removed', 'personal_login_stopped', 'signin_google_connected', 'signin_google_replaced', 'signin_google_disconnected', 'signin_password_set', 'signin_mfa_enrolled', 'signin_mfa_codes_renewed', 'signin_mfa_reset', 'signin_mfa_failures', 'signin_sms_added', 'signin_sms_changed', 'signin_sms_removed'] as const
 export const credentialChangeText = (c: NonNullable<InboxNotification['credentialChange']>, t: ReturnType<typeof useT>) =>
   (CREDENTIAL_ACTIONS as readonly string[]).includes(c.action)
     ? t(`notifications.credentialChange.${c.action as typeof CREDENTIAL_ACTIONS[number]}`, { who: c.who, subject: c.subject })
@@ -382,7 +383,8 @@ const PREFERENCES_KEY = 'settings:notificationPreferences'
 export function Notifications() {
   const t = useT(), locale = useLocale()
   const sound = useRoomSoundOn()
-  const admin = isAdmin(useMe())
+  // the team's phone notification address is an admin setting: only a sign-in that may manage now (lib/stepUp.ts)
+  const admin = canManage(useMe())
   // a free-roam demo (store/demo.ts): no phone notifications and no push to this device (server/src/demo/guard.ts
   // refuses web push and phone devices); the inbox and the rooms' and work's choices stay
   const freeRoam = useFreeRoam()

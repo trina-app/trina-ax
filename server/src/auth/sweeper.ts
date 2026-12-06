@@ -10,6 +10,8 @@ import { deleteDueAccounts, markSweepStart } from './deletion-requests'
 import { finishRemovals } from '../admin/users'
 import { sweepAppSignInCodes } from './app-signin'
 import { sweepGoogleCodes } from './google-login-apps'
+import { expireCarriedStepUps } from './mfa'
+import { sweepSms } from './sms'
 
 export interface SweepResult { sessions: number; attempts: number; resets: number; audit: number; purgedUsers: number }
 
@@ -25,6 +27,10 @@ export function sweep(ctx: AppContext): SweepResult {
   sweepAppSignInCodes(db, now)
   // the apps' one-time Google sign-in codes: spent or past their 5 minutes (auth/google-login-apps.ts)
   sweepGoogleCodes(ctx, now)
+  // a Chrome panel's or an MCP connector's step-up lasts at most TRUSTED_DEVICE_MS (auth/mfa.ts expireCarriedStepUps)
+  expireCarriedStepUps(db, now)
+  // text-message numbers not confirmed in 15 minutes, expired codes' hashes, send rows after 30 days (auth/sms.ts)
+  sweepSms(db, now)
   const audit = purgeAudit(db, s.auditRetentionDays, now)
   // deleted accounts: chats (messages / artifacts cascade), memories and engine session stashes go after the chat
   // retention period; the users row stays as a tombstone so usage and audit keep their names

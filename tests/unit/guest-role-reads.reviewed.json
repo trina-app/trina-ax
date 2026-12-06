@@ -25,6 +25,11 @@
   "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
  },
  {
+  "file": "auth/mfa.ts",
+  "sql": "SELECT u.role, u.guest, u.status, u.deleted_at, s.mfa_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?",
+  "reason": "sessionCanManage reads users.guest with the role and refuses a guest (and any role but owner or admin) first"
+ },
+ {
   "file": "auth/accounts.ts",
   "sql": "SELECT id FROM users WHERE role = 'owner' AND status = 'active' AND deleted_at IS NULL",
   "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
@@ -60,9 +65,9 @@
   "reason": "roleSql(): the guest-aware role (inPlaceEvenIfOff: a removed guest's own access)"
  },
  {
-  "file": "auth/mfa.ts",
-  "sql": "SELECT u.id FROM users u WHERE u.role IN ('owner','admin') AND u.status = 'active' AND u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL) ORDER BY u.created_at, u.id",
-  "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
+  "file": "auth/sms.ts",
+  "sql": "SELECT id FROM users WHERE role NOT IN ('owner', 'admin') OR deleted_at IS NOT NULL OR guest = 1",
+  "reason": "the sweeper drops text-message numbers of everyone who is not an owner or admin: a guest (role 'member', guest = 1) is dropped by both the role and the guest test"
  },
  {
   "file": "auth/team-links.ts",
@@ -315,18 +320,8 @@
   "reason": "reachablePeople: an owner title resolves to the owner, a generic lead word to the one owner or admin (resolvedByTitle); a guest is role 'member' and resolvedByTitle drops guests by users.guest first, so a title never names a guest (docs/decisions/20261123-do-then-undo.md)"
  },
  {
-  "file": "auth/mfa.ts",
-  "sql": "SELECT role FROM users WHERE id = ?",
-  "reason": "closePendingSockets passes the role to mfaRequired, which asks only owners/admins (or an enrolled person); a guest read as 'member' cannot enrol, so it never needs a code"
- },
- {
   "file": "connectors/remote-mcp/oauth.ts",
   "sql": "SELECT role FROM users WHERE id=?",
-  "reason": "adminScopeVerified passes the role to mfaRequired for mcp:admin; a guest has no connector grant (guests never sign in to consent) and read as 'member' is never asked as an admin"
- },
- {
-  "file": "routes/admin.ts",
-  "sql": "SELECT id FROM users WHERE role IN ('owner', 'admin') AND deleted_at IS NULL",
-  "reason": "filter on owner/admin only: a guest is stored as role 'member' (users.guest = 1) and never matches"
+  "reason": "adminScopeVerified passes the role to mfaEligible for mcp:admin; a guest has no connector grant (guests never sign in to consent) and read as 'member' is never asked as an admin"
  }
 ]

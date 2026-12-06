@@ -639,7 +639,7 @@ export class MockServer {
   credentials: Credential[] = []
   credMemberOwn = true
   credSharedSubscriptions = false
-  credLogins = new Map<string, CredentialLogin & { userId: string; personal: boolean; label: string; reconnectId?: string }>()
+  credLogins = new Map<string, Omit<CredentialLogin, 'personal'> & { userId: string; personal: boolean; label: string; reconnectId?: string }>()
   sealer = new Sealer(fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-mock-seal-')))
   /** External services (like server/src/integrations): personal and team connections. Keys and tokens are kept apart
    * and never go back out (only `hasSecret`). */
@@ -6509,9 +6509,10 @@ export class MockServer {
     }, 1200)
     return this.loginView(l)
   }
-  loginView(l: CredentialLogin & { userId: string; personal: boolean; label: string; reconnectId?: string }): CredentialLogin {
-    const { userId: _u, personal: _p, label: _l, reconnectId: _r, ...data } = l
-    return data
+  loginView(l: Omit<CredentialLogin, 'personal'> & { userId: string; personal: boolean; label: string; reconnectId?: string }): CredentialLogin {
+    const { userId: _u, personal, label: _l, reconnectId: _r, ...data } = l
+    // a person's own sign-in says so, as the server does (server/src/credentials/login.ts)
+    return personal ? { ...data, personal: true } : data
   }
   /** the Claude code the person pasted (sealed like a token, opened with the server's real sealing code) */
   async loginCode(id: string, user: User, sealed: SealedSecret): Promise<CredentialLogin> {

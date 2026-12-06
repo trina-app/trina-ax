@@ -1,7 +1,7 @@
 // Who is signed in (GET /api/me), first-run setup state, and the person's language / theme / text size.
 import { create } from 'zustand'
 import { SETUP_TOKEN_HEADER, type Locale, type Me, type TextSize, type Theme, type UserPrefs } from '@mycel/shared/api'
-import { api, API, isApiError, onMfaRequired } from '../lib/api'
+import { api, API, isApiError, onStepUpRequired } from '../lib/api'
 import { optimistic, optimisticPending, optimisticPendingKeys } from '../lib/optimistic'
 import { applyTheme, storedTheme, storeTheme } from '../lib/theme'
 import { applyTextSize, pickTextSize, storedTextSize, storeTextSize, textSizeFailed, textSizeSettled, unsavedTextSize } from '../lib/textSize'
@@ -99,14 +99,9 @@ function guestSignedOut(g: { how: 'left' | 'removed'; team: string | null }, tea
   return { kind: 'signed-out', reason: g.how, ...(name ? { team: name } : {}) }
 }
 
-/** This sign-in still has to enter its second factor (App.tsx mfaPending): the account cannot be changed yet. */
-const atCodeStep = (me: Me): boolean => !!me.session.mfa && !me.session.mfa.verified
-
 function applyMe(me: Me) {
-  // the server sends the language the person sees (own choice, else the team default). At the code step the sign-in
-  // page's language stays until the code is in, so the language does not jump between the password and the code
-  // (audit 12-02 #81); the account's own comes right after
-  const locale = !pendingPick && atCodeStep(me) ? useLocaleStore.getState().locale : pickLocale(pendingPick ?? me.user.locale, me.team.defaultLocale)
+  // the server sends the language the person sees (own choice, else the team default)
+  const locale = pickLocale(pendingPick ?? me.user.locale, me.team.defaultLocale)
   useLocaleStore.getState().setLocale(locale)
   storeRecentLocale(locale)
   const theme = me.user.prefs.theme ?? storedTheme()
@@ -245,7 +240,7 @@ export const useSession = create<SessionState>((set, get) => ({
     notePageServer(me.server?.version)
     applyMe(kept)
     set({ status: { kind: 'signed-in', me: kept } })
-    if (pendingPick && !me.user.mustChangePassword && !atCodeStep(me)) {
+    if (pendingPick && !me.user.mustChangePassword) {
       const l = pendingPick
       pendingPick = null
       void get().setLocale(l).catch(() => {
@@ -312,9 +307,8 @@ export const useSession = create<SessionState>((set, get) => ({
       useLocaleStore.getState().setLocale(l)
       return
     }
-    if (st.me.user.mustChangePassword || atCodeStep(st.me)) {
-      // the account cannot be changed before the password is, nor before this sign-in's code (the server answers only
-      // the code step then, re-QA 12-03 NEW-C-4): show it now, save it right after
+    if (st.me.user.mustChangePassword) {
+      // the account cannot be changed before the password is: show it now, save it right after
       pendingPick = l
       useLocaleStore.getState().setLocale(l)
       return
@@ -424,15 +418,16 @@ export const useSession = create<SessionState>((set, get) => ({
   },
 }))
 
-/** A request refused because this sign-in has not entered its code yet (lib/api.ts onMfaRequired): /api/me again, so
- * the app shows the code step (App.tsx mfaPending) instead of the refusal; one read at a time. */
-let mfaRead: Promise<void> | null = null
-export function readMeForCodeStep(): Promise<void> {
-  if (mfaRead || useSession.getState().status.kind !== 'signed-in') return mfaRead ?? Promise.resolve()
-  mfaRead = useSession.getState().refreshMe().catch(() => {}).finally(() => { mfaRead = null })
-  return mfaRead
+/** A request refused because this owner's or admin's sign-in has not confirmed it's them yet (lib/api.ts
+ * onStepUpRequired): /api/me again, so Me.session.stepUp is current (a trusted device forgotten elsewhere, the step-up
+ * ended) and Admin shows the step-up screen; one read at a time. Nothing opens for a read in the background. */
+let stepUpRead: Promise<void> | null = null
+export function readMeForStepUp(): Promise<void> {
+  if (stepUpRead || useSession.getState().status.kind !== 'signed-in') return stepUpRead ?? Promise.resolve()
+  stepUpRead = useSession.getState().refreshMe().catch(() => {}).finally(() => { stepUpRead = null })
+  return stepUpRead
 }
-onMfaRequired(() => { void readMeForCodeStep() })
+onStepUpRequired(() => { void readMeForStepUp() })
 
 type Get = () => SessionState
 type Set = (s: Partial<SessionState>) => void

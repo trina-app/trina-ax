@@ -1,7 +1,7 @@
 # Two-step sign-in is required for owners and admins only when Google is connected for the whole team
 
 - Date: 2026-12-04
-- Status: accepted
+- Status: accepted (its team-Google rule superseded by [20261205-admin-step-up-mfa](20261205-admin-step-up-mfa.md); the drop of a person's own Google tokens stays)
 - Supersedes: in [20261203-admin-mfa-google](20261203-admin-mfa-google.md), only the definition of "Google data", the
   sentence "A member's connection counts as much as the team's", and the sentence "The hosted servers keep
   `MYCEL_ADMIN_MFA=required` where TAC wants every admin asked regardless" (nothing sets it; see the Rule below). The

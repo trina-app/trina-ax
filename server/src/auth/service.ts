@@ -44,17 +44,14 @@ import { mediaKeyOf } from './media-key'
 import { voidAppSignInCodes } from './app-signin'
 import { spendReauthFlow } from './reauth'
 import { problemReportsWhere } from '../system/problem-reports'
-import { forgetTrustedDevices, markSessionVerified, mfaDeviceTokenOf, mfaEnrolled, mfaPolicy, mfaRequired, mfaState, useTrustedDevice } from './mfa'
+import { forgetTrustedDevices, mfaEligible, revokeStepUp, stepUpNeeded, stepUpState } from './mfa'
 
 export const SESSION_TTL_MS = 30 * 24 * 3600_000
 /** A session made by signing in with a temporary password lives this long unless the password is changed in it (it
  * then becomes a normal SESSION_TTL_MS session): "just signed in with it" is what lets it skip the current password. */
 export const TEMP_SESSION_TTL_MS = 3600_000
-/** a sign-in made at its code step enters its code within this, or it ends (limitHeldSignIns) */
-export const MFA_CODE_DUE_MS = 30 * 60_000
-/** held sign-ins (at their code step) one person may have from one address: a new one ends that address's oldest */
-export const MFA_HELD_MAX = 5
-/** wrong codes one sign-in may enter in all (no window): then it ends (routes/auth.ts withCodeLimit) */
+/** wrong step-up codes one sign-in may enter before its step-up locks for STEP_UP_LOCK_MS (routes/auth.ts withCodeLimit);
+ * the sign-in itself never ends for a wrong code */
 export const MFA_SESSION_TRIES = 10
 /** last_seen_at is written at most this often per session */
 const TOUCH_MS = 60_000
@@ -138,14 +135,12 @@ export class AuthService implements SessionService {
   async resolve(req: Request, _info: RequestInfo, o: { panel?: boolean } = {}): Promise<AuthInfo | null> {
     const t = readToken(req, isFreeRoam(this.ctx.config))
     if (!t) return null
-    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, s.code_due_at AS s_due, ${USER_COLS_U}
-      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null; s_due: string | null }) | null
+    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, s.mfa_at AS s_mfa, ${USER_COLS_U}
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null; s_mfa: string | null }) | null
     if (!row) return null
     const now = this.now()
-    // a sign-in made at its code step that did not enter its code in time ends (limitHeldSignIns)
-    const overdue = !row.s_mfa && !!row.s_due && Date.parse(row.s_due) <= now && mfaRequired(this.ctx, row.role, row.id)
-    if (Date.parse(row.s_expires) <= now || overdue || row.status !== 'active' || row.deleted_at) {
-      if (Date.parse(row.s_expires) <= now || overdue) {
+    if (Date.parse(row.s_expires) <= now || row.status !== 'active' || row.deleted_at) {
+      if (Date.parse(row.s_expires) <= now) {
         this.db.query('DELETE FROM sessions WHERE id = ?').run(row.sid)
         // a window still open on this session must not keep receiving team events
         this.ctx.services.realtime.disconnectSession?.(row.sid, 'expired')
@@ -166,7 +161,7 @@ export class AuthService implements SessionService {
     }
     return {
       user: { id: row.id, username: row.username, name: row.name, role: row.role, locale: row.locale, mustChangePassword: !!row.must_change_password },
-      session: { id: row.sid, client: row.client, expiresAt: row.s_expires, ...(tempLoginOf(row, row) ? { tempLogin: true } : {}), ...(row.s_panel ? { panel: row.s_panel } : {}), ...(!row.s_mfa && mfaRequired(this.ctx, row.role, row.id) ? { mfaPending: true } : {}) },
+      session: { id: row.sid, client: row.client, expiresAt: row.s_expires, ...(tempLoginOf(row, row) ? { tempLogin: true } : {}), ...(row.s_panel ? { panel: row.s_panel } : {}), ...(stepUpNeeded(this.ctx, row.role, row.s_mfa) ? { stepUpNeeded: true } : {}) },
       via: t.via,
     }
   }
@@ -253,6 +248,8 @@ export class AuthService implements SessionService {
     voidAppSignInCodes(this.db, userId)
     // and every device trusted to skip the code (auth/mfa.ts): the next sign-in anywhere asks for it again
     forgetTrustedDevices(this.db, userId)
+    // and the step-up of the sign-in that stays (a password change): the administrative interface asks again
+    revokeStepUp(this.db, [userId])
     // the Chromes they linked go too, also when this session stays (a password change): chrome/store.ts; their live
     // connections close on their next ping or call (chrome/links.ts stillLinked), or at once through disconnectUser
     unlinkAllChrome(this.db, userId)
@@ -272,17 +269,11 @@ export class AuthService implements SessionService {
       .all(userId, this.iso()) as SessionRow[]
   }
 
-  /** Delete expired sessions and close the windows still open on them (they were authenticated only at connect). Held
-   * sign-ins past their code_due_at that never entered a code go too (limitHeldSignIns: the rows stay bounded by time,
-   * never by ending someone else's). */
+  /** Delete expired sessions and close the windows still open on them (they were authenticated only at connect). */
   sweepSessions(): number {
     const at = this.iso()
     const ids = (this.db.query('SELECT id FROM sessions WHERE expires_at <= ?').all(at) as { id: string }[]).map((r) => r.id)
-    let n = this.db.query('DELETE FROM sessions WHERE expires_at <= ?').run(at).changes
-    // overdue held sign-ins, only while their person is still asked for a code (else they are ordinary sign-ins now)
-    const overdue = this.db.query(`SELECT s.id, s.user_id, CASE WHEN u.guest = 1 THEN 'guest' ELSE u.role END AS role FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.mfa_at IS NULL AND s.code_due_at IS NOT NULL AND s.code_due_at <= ?`).all(at) as { id: string; user_id: string; role: UserRow['role'] }[]
-    for (const r of overdue) if (mfaRequired(this.ctx, r.role, r.user_id)) { n += this.db.query('DELETE FROM sessions WHERE id = ?').run(r.id).changes; ids.push(r.id) }
+    const n = this.db.query('DELETE FROM sessions WHERE expires_at <= ?').run(at).changes
     for (const id of ids) { cancelPushSession(this.ctx, id); this.ctx.services.realtime.disconnectSession?.(id, 'expired') }
     return n
   }
@@ -301,8 +292,7 @@ export class AuthService implements SessionService {
     if (info.ip && !(!info.tunnel && isLoopback(info.ip))) this.limiter.rememberNet(userId, limitIp(info.ip))
     if (tokenMode === 'cookie') this.endReplacedSession(c.req.raw, userId)
     const s = this.createSession(userId, client, c.req.header('user-agent') ?? null, { tempLogin: o.tempLogin, provedAt: o.provedAt === undefined ? this.iso() : o.provedAt })
-    this.trustedDevice(c.req.raw, userId, s.id)
-    this.limitHeldSignIns(userId, s.id, info.ip ? `${info.tunnel ? 'tunnel:' : ''}${limitIp(info.ip)}` : 'unknown')
+    // a trusted device steps this sign-in up at its first request (http/middleware.ts session: auth/step-up.ts)
     // someone an admin added directly joins with their first sign-in: the everyone room's line and the owners' notice
     firstSignIn(this.ctx, userId)
     // the cookie keeps the normal lifetime either way: the server decides when a temporary sign-in ends, and a changed
@@ -325,51 +315,16 @@ export class AuthService implements SessionService {
     if (old && old.user_id !== userId) this.revokeSession(old.id, 'logout')
   }
 
-  /**
-   * A sign-in held at its code step (auth/mfa.ts) is a supply of code guesses for whoever made it with the password,
-   * and correct-password sign-ins are free (round 2 of the re-audit 2026-12-03). So it must enter its code within
-   * MFA_CODE_DUE_MS (sessions.code_due_at; AuthService.resolve ends it after), and each has MFA_SESSION_TRIES wrong
-   * codes in all (routes/auth.ts withCodeLimit). The rows are bounded per address: a person keeps at most MFA_HELD_MAX
-   * held sign-ins from one address (sessions.held_net: limitIp, an IPv4 address or an IPv6 /64), and a new one ends
-   * the oldest of THAT address only, so sign-ins made elsewhere, also next door on the same /24 or /48, never end the
-   * real person's (third and fourth review of #1040).
-   */
-  private limitHeldSignIns(userId: string, sessionId: string, net: string): void {
-    const u = this.db.query("SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ?").get(userId) as { role: UserRow['role'] } | null
-    if (!u || !mfaRequired(this.ctx, u.role, userId)) return
-    if ((this.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null)?.mfa_at) return
-    this.db.query('UPDATE sessions SET code_due_at = ?, held_net = ? WHERE id = ?').run(this.iso(this.now() + MFA_CODE_DUE_MS), net, sessionId)
-    const held = this.db.query('SELECT id FROM sessions WHERE user_id = ? AND held_net = ? AND mfa_at IS NULL AND connector = 0 AND chrome_link_id IS NULL ORDER BY created_at DESC, id DESC')
-      .all(userId, net) as { id: string }[]
-    for (const r of held.slice(MFA_HELD_MAX)) if (r.id !== sessionId) this.revokeSession(r.id, 'logout')
-  }
-
-  /** A sign-in on a device the person trusted at an earlier code step (auth/mfa.ts): its cookie names a live trusted
-   * device of this person, so this sign-in counts as verified. Someone else's token, an expired one or a person without
-   * an authenticator: nothing happens (the code step asks as usual). */
-  private trustedDevice(req: Request, userId: string, sessionId: string): void {
-    const token = mfaDeviceTokenOf(req, isFreeRoam(this.ctx.config))
-    if (!token || !mfaEnrolled(this.db, userId)) return
-    const device = useTrustedDevice(this.db, userId, token, this.now())
-    if (!device) return
-    markSessionVerified(this.db, sessionId, this.now())
-    audit(this.db, { actor: userId, action: 'auth.mfa_trusted_device_used', target: userId, detail: { device } })
-  }
-
   clearCookie(c: Context<AppEnv>): void {
     c.header('Set-Cookie', sessionCookie(c.req.url, '', 0, isFreeRoam(this.ctx.config)), { append: true })
   }
 
-  /** Me.session.mfa (auth/mfa.ts): whether this sign-in still has to enter its code; Me.session.mfaPolicy for an owner or
-   * admin: who the server asks */
-  private mfaOfMe(userId: string, role: UserRow['role'], sessionId: string): { mfa?: { enrolled: boolean; verified: boolean; recoveryLeft: number; broken?: true }; mfaPolicy?: 'personal' | 'team' | 'google' | 'server' } {
-    const m = mfaState(this.ctx, userId, role, sessionId)
-    // an owner's or admin's screens say why two-step sign-in is asked (or that it would be, once Google is connected)
-    const p = role === 'owner' || role === 'admin' ? mfaPolicy(this.ctx) : 'off'
-    return {
-      ...(m.required ? { mfa: { enrolled: m.enrolled, verified: m.verified, recoveryLeft: m.recoveryLeft, ...(m.broken ? { broken: true as const } : {}) } } : {}),
-      ...(p !== 'off' ? { mfaPolicy: p } : {}),
-    }
+  /** Me.session.stepUp (auth/mfa.ts) for an owner or admin where the step-up is on: whether this sign-in passed it, the
+   * person's methods and recovery codes left, a broken authenticator, a lock after wrong codes. Absent for everyone else. */
+  private stepUpOfMe(userId: string, role: UserRow['role'], sessionId: string) {
+    if (!mfaEligible(this.ctx, role)) return {}
+    const st = stepUpState(this.ctx, userId, sessionId, this.now())
+    return { stepUp: { verified: st.verified, methods: { totp: st.totp, google: st.google, sms: !!st.sms }, googleLinked: st.googleLinked, recoveryLeft: st.recoveryLeft, ...(st.broken ? { broken: true as const } : {}), ...(st.lockedUntil ? { lockedUntil: st.lockedUntil } : {}), sms: st.sms, smsAvailable: st.smsAvailable } }
   }
 
   /** The HWP Preview plugin is on and usable here (plugins/manager.ts); a plugin store that cannot be read is off. */
@@ -413,7 +368,7 @@ export class AuthService implements SessionService {
       },
       groups,
       team: { name: settings.teamName, defaultLocale: settings.defaultLocale, browserAllowAll: settings.browserAllowAll, ...(settings.browserAllowAll && settings.webAllowAll ? { webAllowAll: true as const } : {}), ...teamIconOfMe(this.ctx.config.dataDir), voiceInput: voiceInputOn(this.db, this.ctx.files.speech), ...(voiceInputOutside(this.db) ? { voiceInputOutside: true as const } : {}), ...(wantsWavRecordings(this.ctx.files.speech) ? { voiceInputWav: true as const } : {}), chatTrashRetentionDays: settings.chatTrashRetentionDays, trashRetentionDays: settings.trashRetentionDays, projectCreators: settings.projectCreators, ...(settings.roomAlwaysAllow === false ? { alwaysAllowOff: true as const } : {}), ...(autoModeAvailable(this.db, u.id) ? { autoMode: autoModeTeam(this.db) as 'allowed' | 'default' } : {}), ...(address ? { address } : {}) , ...(reportsWhere && settings.problemReports !== false && u.role !== 'guest' ? { problemReports: true as const } : {}), ...(u.role === 'guest' ? { uploadMaxBytes: roomFilesOf(this.ctx).maxFor(u.id) } : {}) },
-      session: { id: s.id, client: s.client, expiresAt: s.expires_at, tempLogin: tempLoginOf(s, u), ...(mediaKey ? { mediaKey } : {}), ...this.mfaOfMe(u.id, u.role, s.id) },
+      session: { id: s.id, client: s.client, expiresAt: s.expires_at, tempLogin: tempLoginOf(s, u), ...(mediaKey ? { mediaKey } : {}), ...this.stepUpOfMe(u.id, u.role, s.id) },
       // office mode runs dev's engine setup on purpose (docs/OFFICE.md): the office's desks get no DEV banner
       // ...nor a free-roam demo's visitor (docs/decisions/20261119-demo-free-roam-a.md)
       server: { version: this.ctx.version, dev: this.ctx.config.mode === 'dev' && !this.ctx.config.office && !isFreeRoam(this.ctx.config),

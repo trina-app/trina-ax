@@ -110,12 +110,12 @@ export const StartFormSkillDraft = z.object({
 export type StartFormSkillDraft = z.infer<typeof StartFormSkillDraft>
 
 export const SKILL_SHARE = {
-  startSkillDraft: endpoint({ method: 'POST', path: '/api/onboarding/skill-draft', auth: 'admin', owner: 'B', body: StartSkillDraft, response: SkillDraftStarted, status: 201,
+  startSkillDraft: endpoint({ method: 'POST', path: '/api/onboarding/skill-draft', auth: 'admin', owner: 'B', stepUp: 'setup', body: StartSkillDraft, response: SkillDraftStarted, status: 201,
     summary: 'Draft a team skill from one of the caller\'s chats, in a new chat of theirs (a turn without tools; only the specifics of that run become inputs). 409 for a confidential chat, one with web or outside content, or one that used files the team cannot open. Again for the same answer: the same draft, its one rewrite, or a new draft after a failed one.' }),
-  startFormSkillDraft: endpoint({ method: 'POST', path: '/api/onboarding/skill-draft/from-form', auth: 'admin', owner: 'B', body: StartFormSkillDraft, response: SkillDraftStarted, status: 201,
+  startFormSkillDraft: endpoint({ method: 'POST', path: '/api/onboarding/skill-draft/from-form', auth: 'admin', owner: 'B', stepUp: 'setup', body: StartFormSkillDraft, response: SkillDraftStarted, status: 201,
     summary: 'Draft a team skill from a form in the team folder (a .hwp, .hwpx, .xlsx or .docx), in a new chat of the caller: a turn without tools reads the form\'s text and names the skill and the blanks teammates are asked; the steps are fixed (find the newest form of that name, fill a copy, save it as a new file). 409 for a file the team cannot open or whose name holds a customer\'s or company\'s name. Again for the same form: the same unsaved draft, its one rewrite, or a new draft after a failed one. Read and share it with the calls below.' }),
-  getSkillDraft: endpoint({ method: 'GET', path: '/api/onboarding/skill-draft/:chatId', auth: 'admin', owner: 'B', response: SkillDraftState,
+  getSkillDraft: endpoint({ method: 'GET', path: '/api/onboarding/skill-draft/:chatId', auth: 'admin', owner: 'B', stepUp: 'setup', response: SkillDraftState,
     summary: 'The state of a team skill draft chat of the caller: title, one line, inputs and team files read from its latest answer (never the steps).' }),
-  saveSkillDraft: endpoint({ method: 'POST', path: '/api/onboarding/skill-draft/:chatId/save', auth: 'admin', owner: 'B', body: SaveSkillDraft, response: SavedSkillDraft,
+  saveSkillDraft: endpoint({ method: 'POST', path: '/api/onboarding/skill-draft/:chatId/save', auth: 'admin', owner: 'B', stepUp: 'setup', body: SaveSkillDraft, response: SavedSkillDraft,
     summary: 'Share the drafted skill with the team: written as the caller to skills/<pack folder>/<name>/SKILL.md (the server picks the name).' }),
 } as const

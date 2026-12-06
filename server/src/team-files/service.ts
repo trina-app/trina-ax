@@ -47,6 +47,7 @@ import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
 import { dropPurgedSyncRoots } from '../sync/cleanup'
+import { isManager } from '../policy/access'
 import { markPurge } from '../sync/purge-due'
 
 /** Files the file screen treats as binary (rendered by the client from /download, never edited as text). */
@@ -575,7 +576,8 @@ export class TeamFiles {
   }
   private assertMayChangeManaged(user: Principal, rules: RuleSet, base: string): boolean {
     const managed = this.managedInside(rules, base)
-    if (managed && user.role !== 'owner' && user.role !== 'admin') fileError('forbidden', 'ruleFolder')
+    // moving or trashing a group, project or rule folder is management: a stepped-up owner or admin (auth/manage-context.ts)
+    if (managed && !isManager(user)) fileError('forbidden', 'ruleFolder')
     return managed
   }
   /** Active people other than `self` who can read `from` now but could not read `to` (counted, never named). */
@@ -1601,7 +1603,7 @@ export class TeamFiles {
     if (!o.projectFolder) this.assertMayChangeManaged(user, rules, r.rel)
     // the project's own folder is its editor's to trash; anything managed inside it (a rule folder, a group's folder,
     // another project's folder) stays admin-only, as for any other trash (review: another project went to the trash)
-    else if (user.role !== 'owner' && user.role !== 'admin' && this.managedBelow(rules, r.rel)) fileError('forbidden', 'ruleFolder')
+    else if (!isManager(user) && this.managedBelow(rules, r.rel)) fileError('forbidden', 'ruleFolder')
     const isDir = r.st!.isDirectory()
     if (sys && isDir) throw new Denied('the server\'s own clean-up removes single files only')
     let size: number
@@ -2311,8 +2313,8 @@ export class TeamFiles {
     // restore it here as on its page (QA TC-1061); so does its creator, while they may write it by its own parked rules,
     // that is while they are one of its members (QA TC-1062)
     const project = t.kind === 'folder' ? this.projectFolderOf(t, home) : null
-    if (project && isStaff(user)) return true
-    if (t.kind === 'folder' && user.role !== 'owner' && user.role !== 'admin' && this.managedRows(t.storage_path, home, t.id) && project?.created_by !== user.id) return false
+    if (project && isManager(user)) return true
+    if (t.kind === 'folder' && !isManager(user) && this.managedRows(t.storage_path, home, t.id) && project?.created_by !== user.id) return false
     // a trashed folder's own (parked) rules count as if it were still in place; rules of a folder that took its name
     // since belong to that other folder and do not
     const r = t.kind === 'folder' ? RuleSet.fromDb(this.ctx.db, { mapPath: inPlace(t.storage_path, home) }) : rules
@@ -2430,7 +2432,7 @@ export class TeamFiles {
       const was = this.ctx.db.query('SELECT original_path, deleted_by FROM trash_items WHERE id = ? AND restored_at IS NOT NULL').get(id) as { original_path: string; deleted_by: string | null } | null
       if (was && (was.deleted_by === person.id || atLeast(rules.access(person, segsOf(was.original_path)), 'read'))) fileError('conflict', 'restoreAlready', undefined, { reason: 'already_restored' })
     }
-    if (!t || !(o.manager && projectFolder ? isStaff(person) : this.trashVisible(person, rules, t))) throw new HttpError('not_found')
+    if (!t || !(o.manager && projectFolder ? isManager(person) : this.trashVisible(person, rules, t))) throw new HttpError('not_found')
     const user = projectFolder ? SYSTEM_PRINCIPAL : person
     const isDir = t.kind === 'folder'
     const want = segsOf(home!)
@@ -2542,7 +2544,8 @@ export class TeamFiles {
    * of their own personal folder (QA audit 12-02 #62: a member waited 30 days to get rid of their own private file;
    * nobody else can see it anyway). A team project's own folder: staff only (routes/files.ts purgeTrash). */
   private mayPurge(user: Principal, t: TrashRow): boolean {
-    if (isStaff(user)) return true
+    // deleting anything for good is management: a stepped-up owner or admin (auth/manage-context.ts)
+    if (isManager(user)) return true
     const home = this.trashHome(t)
     return !!home && segsOf(home)[0] === 'users' && segsOf(home)[1] === user.id
   }
