@@ -56,7 +56,7 @@ import { blobOid, GitRepo, isUnderAny, type Mode, type TreeEntry } from './tree'
 import { BadZip, readSendZip, type SentFile } from './zip'
 import { openJournal, closeJournal, recoverJournals, type JournalWrite } from './journal'
 import { mergeSend, sorted, type Entries } from './merge'
-import { closePendingAsCopy, closeRow, combinedRows, expirePending, openPending, openPendingRows } from './pending'
+import { closePendingAsCopy, closeRow, combinedRows, conflictsOf, expirePending, openPending, openPendingRows } from './pending'
 import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { firstSendPart, restoresBetween, TRAILER } from './history'
@@ -93,6 +93,30 @@ export type ChatPlace = { kind: 'project'; projectId: string; folder: string } |
 
 const refuse = (code: 'forbidden' | 'not_found' | 'unavailable' | 'validation' | 'payload_too_large', reason: SyncRefusal, message?: string): never => {
   throw new HttpError(code, message, { params: { reason } })
+}
+
+/** The sent paths that make names one on a Mac or Windows (foldCollisions `groups`, Linux QA F1): in each group the
+ * names the team has (a path of `teamPaths` under them) stay, or the first by code point when the team has none; every
+ * sent path under another name of the group is named. */
+export function foldClashPaths(groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): string[] {
+  const prefixes = (p: string) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))
+  const teamPre = new Set<string>()
+  for (const p of teamPaths) for (const x of prefixes(p)) teamPre.add(x)
+  const losing = new Set<string>()
+  for (const g of groups) {
+    const theirs = g.filter((x) => teamPre.has(x))
+    const keep = new Set(theirs.length ? theirs : [[...g].sort()[0]!])
+    for (const x of g) if (!keep.has(x)) losing.add(x)
+  }
+  return [...new Set(mine)].filter((p) => prefixes(p).some((x) => losing.has(x)))
+}
+
+/** A send refused for names that are one on a Mac or Windows: the sent paths of the clash are named (params.paths, as
+ * bad names are, with params.clash 'case'), so a computer on a case-sensitive disk leaves them out and sends the rest
+ * in one more try. None named (two team names clash): refused as a whole, as before. */
+const refuseFoldClash = (groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): never => {
+  const named = foldClashPaths(groups, teamPaths, mine)
+  throw new HttpError('validation', undefined, { params: { reason: 'bad_path', ...(named.length ? { clash: 'case', path: named[0]!, paths: JSON.stringify(named) } : {}) } })
 }
 
 /** Test seams: called between steps of a send (after the team-side commit; after the journal row, before the writes;
@@ -946,7 +970,11 @@ export class SyncService {
       const v = this.ctx.db.query('SELECT COALESCE(MAX(version), 0) AS v FROM file_versions WHERE path = ?').get(`${root.folder}/${p}`) as { v: number }
       media.push({ path: p, size: f.size, sha256: f.sha256, version: v.v })
     }
-    const list: SyncChangesList = { head: r.head, since: r.since, files, deletes: r.d.deleted.filter(keep), media, leftOut: this.leftOutFor(user, root), restores: r.head ? await restoresBetween(repo, r.since, r.head) : [], ...(r.t.full ? { full: r.t.full } : {}) }
+    // the text conflicts of this chat that still wait for the AI's combine (the team-side commit above closed the rows
+    // that were combined or edited): every sync names them, not only the send that made them (Linux app QA item 6: a
+    // conflict made by the turn-start sync was not held at the run right after it)
+    const waiting = [...new Set(openPendingRows(this.ctx, root.row.id).filter((x) => x.chat_id === chatId).flatMap((x) => conflictsOf(x).map((c) => c.path)))].filter(keep).sort()
+    const list: SyncChangesList = { head: r.head, since: r.since, files, deletes: r.d.deleted.filter(keep), media, leftOut: this.leftOutFor(user, root), restores: r.head ? await restoresBetween(repo, r.since, r.head) : [], waiting, ...(r.t.full ? { full: r.t.full } : {}) }
     audit(this.ctx.db, { actor: userId, action: 'sync.receive', target: syncId, detail: { chatId, files: files.length, deletes: list.deletes.length, media: media.length, bytes: files.reduce((n, f) => n + f.size, 0) } })
     return { list, read: (oid) => repo.blob(oid), oids }
   }
@@ -1041,6 +1069,7 @@ export class SyncService {
     }
     // nothing to send: no point is made
     if (!sent.length && !meta.deletes.length && !media.length) return { head: main, applied: [], conflicts: [], keptBoth: [] }
+    const written = new Set([...sent.map((f) => f.path), ...media.map((m) => m.path)])
     // 2. the computer's commit on main: the folder as it will be (the state with the send in it), the repo's filters
     const next = new Map<string, { size: number; kind: MediaKind | null; oid: string | null; exec: boolean | null; sha256: string }>()
     for (const [p, f] of team.state.files) next.set(p, { size: f.size, kind: f.kind, oid: f.oid, exec: null, sha256: f.sha256 })
@@ -1054,7 +1083,7 @@ export class SyncService {
       next.set(m.path, { size: m.size, kind: mediaKind(m.path, head), oid: small ? blobOid(small) : null, exec: false, sha256: m.sha256 })
     }
     const collisions = foldCollisions(next.keys())
-    if (collisions.length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    if (collisions.length) refuseFoldClash(collisions, [...next.keys()].filter((p) => team.state.files.has(p) && !written.has(p)), [...written])
     const frames = frameFolders(next)
     const entries: TreeEntry[] = []
     for (const [p, f] of next) {
@@ -1250,7 +1279,11 @@ export class SyncService {
       if (!inRepo(f.path, { size: f.bytes.length, kind }, frames)) { direct.push(f); T.delete(f.path); continue }
       T.set(f.path, { path: f.path, mode: f.exec ? '100755' : '100644', oid: blobOid(f.bytes) })
     }
-    if (foldCollisions(T.keys()).length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    const collisions = foldCollisions(T.keys())
+    if (collisions.length) {
+      const written = new Set([...sent.map((f) => f.path), ...media.map((m) => m.path)])
+      refuseFoldClash(collisions, [...T.keys()].filter((p) => B.has(p) && !written.has(p)), [...written])
+    }
     // a name of the computer's that is another name of the team's on a Mac or Windows (Logo.txt and logo.txt): nothing
     // is written; the computer receives the team's name and reports the clash there (the merge never makes both)
     // (a team name the computer deleted, unchanged on the team since its base, is not kept: its other spelling in T is a

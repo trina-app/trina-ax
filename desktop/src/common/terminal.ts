@@ -45,6 +45,9 @@ export interface TermSyncView {
   /** names some computer cannot use (Windows: < > : " | ? *, a trailing dot or space, CON, NUL, …) or the team refused:
    * not shared (at most 5 shown) */
   badNames: string[]
+  /** files that differ from another file here only in capital letters (a case-sensitive disk): one is shared, these are
+   * left out (at most 5 shown) */
+  caseClash?: string[]
   /** read only on the team: changes here stay on this computer */
   readOnly: boolean
   /** subfolders with their own access, not synced */
@@ -345,4 +348,18 @@ export function echoedLine(output: string, command: string): boolean {
   const flat = (s: string) => s.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\u0000-\u001f\u007f\s]/g, '')
   const want = flat(command).slice(0, 40)
   return !!want && flat(output).includes(want)
+}
+
+/** A list of files for a line ("The team changed {files} since your last run."): each path whole and in the language's
+ * quotes (`quote`: the string 'sync.fileName' filled in), as the language lists things, "N more" past `max`. Joined
+ * with plain commas, "Chat attachments/clip.mov, hero.mov" read as two files in one folder (Linux app QA of 0.40.0,
+ * LOW 2). */
+export function fileListText(paths: string[], locale: string, quote: (name: string) => string, more: (n: number) => string, max = 5): string {
+  const items = paths.slice(0, max).map((p) => quote(p))
+  if (paths.length > max) items.push(more(paths.length - max))
+  try {
+    return new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(items)
+  } catch {
+    return items.join(', ')
+  }
 }

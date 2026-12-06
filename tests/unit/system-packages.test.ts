@@ -120,7 +120,9 @@ describe('the list (scripts/system/packages.json)', () => {
     expect(packagesFor(LIST, 'debian-13', 'arm64', ['docrun'])).toEqual(expect.arrayContaining(['socat', 'ripgrep', 'xz-utils', 'python3-venv', 'python3-docx', 'python3-openpyxl']))
     for (const g of ['image', 'srt']) expect(LIST.groups[g]!.install).toBe('on-request')
     expect(LIST.groups.browser!.artifacts).toEqual(['chrome-headless-shell'])
-    expect(LIST.groups.srt!.artifacts).toEqual(['node', 'srt'])
+    expect(LIST.groups.srt!.artifacts).toEqual(['node', 'srt', 'uv'])
+    expect(LIST.groups['srt-mac']!.artifacts).toEqual(['node', 'srt', 'cpython', 'uv'])
+    expect(LIST.artifacts.uv!.version).toBe('0.13.9')
     // no SSH server on a team VM (D15)
     expect(LIST.groups.image!.remove).toEqual(['openssh-server', 'openssh-sftp-server'])
   })
@@ -201,7 +203,7 @@ pk_artifacts default; pk_artifacts minimal; pk_artifacts srt`, { PK_BUN: process
     expect(r.out.trim().split('\n')).toEqual([
       `linux-amd64 ${v} chrome-headless-shell-linux64`, `linux-arm64 ${v} chrome-headless-shell-linux-arm64`,
       `darwin-arm64 ${v} chrome-headless-shell-mac-arm64`, `darwin-amd64 ${v} chrome-headless-shell-mac-x64`,
-      'none', 'darwin-arm64', 'linux-amd64', 'linux-arm64', 'chrome-headless-shell', 'node', 'hyperframes', 'node', 'srt',
+      'none', 'darwin-arm64', 'linux-amd64', 'linux-arm64', 'chrome-headless-shell', 'node', 'hyperframes', 'node', 'srt', 'uv',
     ])
     // the list's systems by /etc/os-release names; another release is refused
     expect(lib('pk_load; pk_distro debian 13; pk_distro ubuntu 24.04; pk_distro debian 11 || echo refused', { PK_BUN: process.execPath }).out.trim().split('\n')).toEqual(['debian-13', 'ubuntu-24.04', 'refused'])
@@ -1197,6 +1199,18 @@ describe('every install path reads the list', () => {
     expect(read('scripts/system/packages.sh')).toContain('PK_VIDEO_SRC=$base/root/hyperframes')
     // turning the dev environment off keeps node while the video needs it
     expect(read('scripts/dev-env/srt/uninstall-srt.sh')).toContain('[ -d /opt/trina/hyperframes ] || rm -rf /opt/trina/node /opt/trina/node-v*')
+  })
+
+  test('uv and uvx: both installers fetch the list\'s pin by sha256 into /opt/trina/uv, and a run has it on PATH', () => {
+    for (const f of ['scripts/dev-env/srt/install-srt.sh', 'scripts/dev-env/srt/install-srt-mac.sh']) {
+      const t = read(f)
+      expect(t).toContain('pk_art uv "$PLATFORM" version')
+      expect(t).toContain('pk_fetch "$(pk_art uv "$PLATFORM" url)" "$(pk_art uv "$PLATFORM" sha256)" "$(pk_art uv "$PLATFORM" size)"')
+      expect(t).toContain('ln -sfn "uv-$UV_VERSION" "$OPT/uv"')
+      expect(t).toContain('"$OPT/uv/uvx" --version')
+    }
+    expect(read('server/src/devenv/srt/config.ts')).toContain("BOX_UV_BIN = '/opt/trina/uv'")
+    expect(read('scripts/dev-env/srt/uninstall-srt.sh')).toContain('/opt/trina/uv /opt/trina/uv-*')
   })
 
   test('srt: one version in the list, the server, package.json and the lockfile', () => {

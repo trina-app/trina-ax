@@ -19,6 +19,10 @@ import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/adm
 import { MfaCodeForm } from '../MfaCodeForm'
 import { Button, Field, inputCls } from '../ui'
 import { SharedComputer } from './SharedComputer'
+import { StepFlow } from './StepFlow'
+import { FlowLink } from './FlowLink'
+import { CheckRow } from './SharedComputer'
+import { ChevronLeft } from 'lucide-react'
 
 /** "Didn't get it?" shows this long after a send (server/src/auth/sms.ts SMS_DIDNT_GET_IT_SEC) */
 export const DIDNT_GET_IT_SEC = 30
@@ -76,17 +80,28 @@ function DidntGetIt({ sent, resend, busy, children }: { sent: Sent; resend: () =
   )
 }
 
-/** The consent line and its required tick (the plan's text, word for word, with the privacy policy link). */
+/** The consent line and its required tick: what the number is for, how long it is kept and that it is optional, with the
+ * privacy policy link; the processors (where each text goes) behind "Learn more", in the page, one tap away. The
+ * meaning is the plan's privacy-reviewed text (docs/AGENTS/plan/20261205-1319-admin-step-up-sms.md "Privacy"), in the
+ * app's plain tone. */
 function Consent({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   const t = useT()
+  const [more, setMore] = useState(false)
   return (
-    <label className="flex items-start gap-2 text-sm text-muted" data-testid="sms-consent">
-      <input type="checkbox" className="mt-1 shrink-0" checked={checked} onChange={(e) => onChange(e.target.checked)} required data-testid="sms-consent-check" />
-      <span>
-        {t('sms.consent')}{' '}
-        {SMS_PRIVACY_URL && <a href={SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="text-accent-text underline" data-testid="sms-privacy">{t('sms.privacy')}</a>}
-      </span>
-    </label>
+    <div className="space-y-1">
+      <CheckRow checked={checked} onChange={onChange} testId="sms-consent">
+        <span className="text-muted">
+          {t('sms.consent')}{' '}
+          {SMS_PRIVACY_URL && <a href={SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="text-accent-text underline" data-testid="sms-privacy">{t('sms.privacy')}</a>}
+        </span>
+      </CheckRow>
+      <div className="pl-6.5">
+        <button type="button" aria-expanded={more} aria-controls="sms-processors" onClick={() => setMore(!more)} className="touch-hit text-xs font-medium text-muted underline-offset-2 hover:text-ink hover:underline" data-testid="sms-consent-more">
+          {t(more ? 'common.less' : 'teamSettings.learnMore')}
+        </button>
+        <p id="sms-processors" hidden={!more} className="mt-1 text-xs text-muted" data-testid="sms-processors">{t('sms.consentProcessors')}</p>
+      </div>
+    </div>
   )
 }
 
@@ -140,9 +155,11 @@ export function SmsSetup({ onCodes, onStepUpNeeded, testId = 'sms-setup' }: {
     try { took(await api.call(API.sendSmsCode, { body: { purpose: 'enrol' } })) } catch (e) { setError(sendError(e, locale, t)) } finally { setBusy(false) }
   }
 
+  const flow = <StepFlow steps={[t('sms.stepNumber'), t('sms.stepCode')]} at={sent ? 1 : 0} testId={`${testId}-steps`} />
   if (!sent) {
     return (
       <form className="space-y-3" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void send() }}>
+        <div className="pb-2">{flow}</div>
         <p className="text-xs text-muted" data-testid="sms-warning">{t('settings.twoStep.smsWarning')}</p>
         <Field label={t('sms.number')} hint={t('sms.numberHint')}>
           <div className="flex items-stretch gap-2">
@@ -162,13 +179,13 @@ export function SmsSetup({ onCodes, onStepUpNeeded, testId = 'sms-setup' }: {
   }
   return (
     <div className="space-y-3" data-testid={testId} data-step="code">
-      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.sentTo', { number: masked(sent.last4) })}</p>
+      <div className="pb-2">{flow}</div>
+      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.sentTo', { number: masked(sent.last4) })} {t('sms.codeHint')}</p>
       <MfaCodeForm mode="sms-enrol" shared={shared} testId={`${testId}-code`} onDone={(codes) => onCodes(codes ?? [])} />
       <SharedComputer checked={shared} onChange={setShared} />
       {error && <p role="alert" className="text-sm text-danger" data-testid={`${testId}-error`}>{error}</p>}
-      <DidntGetIt sent={sent} resend={() => void resend()} busy={busy}>
-        <button type="button" className="flex min-h-10 w-full items-center rounded-lg px-2 text-left text-sm text-accent-text hover:bg-hover" onClick={() => { setSent(null); setError(null) }} data-testid="sms-other-number">{t('sms.otherNumber')}</button>
-      </DidntGetIt>
+      <DidntGetIt sent={sent} resend={() => void resend()} busy={busy} />
+      <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => { setSent(null); setError(null) }} testId={`${testId}-prev`} />
     </div>
   )
 }
@@ -218,7 +235,7 @@ export function SmsStepUp({ sms, onDone, others, onDidntGetIt }: {
   }
   return (
     <div className="space-y-3" data-testid="sms-step-up" data-step="code">
-      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.sentTo', { number: masked(sent.last4) })}</p>
+      <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.sentTo', { number: masked(sent.last4) })} {t('sms.codeHint')}</p>
       <MfaCodeForm mode="sms" shared={shared} testId="step-up-sms-code" onDone={onDone} />
       <SharedComputer checked={shared} onChange={setShared} />
       {error && <p role="alert" className="text-sm text-danger" data-testid="sms-error">{error}</p>}

@@ -22,6 +22,11 @@
 // - A received file that cannot be written (locked, read only, no permission, a full disk) waits in state.again and is
 //   written at the next receive; meanwhile its path is never sent (its bytes here are older than the team's). Edited
 //   here meanwhile: the local version moves to a copy and the team's file is written (never sent back over it).
+// - Names: the team keeps paths in NFC. Every path given to the team (zip entries, deletes, bases, uploads) is NFC, and
+//   every path the team answers or lists is the file's real name here when one has the same NFC (a decomposed Hangul
+//   name from a macOS zip): files are read and written under their real names, and such a file is sent once, not at
+//   every run (Linux QA F2). Two names here that are one on a Mac or Windows (a case-sensitive disk): one is sent, the
+//   others are listed (read.ts leaveOutFoldClashes; the team names such paths too: params.clash 'case', Linux QA F1).
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -31,7 +36,7 @@ import { foldCollisions, judgePath, pathKey } from '@mycel/shared/manifest/exclu
 import { newNameProblem } from '@mycel/shared/manifest/names'
 import { sameStat } from '@mycel/shared/manifest/walk'
 import { mediaKind } from '@mycel/shared/manifest/media'
-import { AttributesUnread, hashOneLink, PlaceholderCheck, readChunk, readOneLink, realFolderOf, scanFolder, statOf, winAttributes, type AttributesOf, type LocalFile, type LocalScan } from './read'
+import { AttributesUnread, hashOneLink, leaveOutFoldClashes, PlaceholderCheck, readChunk, readOneLink, realFolderOf, scanFolder, statOf, winAttributes, type AttributesOf, type LocalFile, type LocalScan } from './read'
 import { safeRename, safeTrash, safeWrite, UnsafePath, type TrashFn } from './write'
 import { SyncStore, type FileMark, type SyncState } from './state'
 import { BadReceive, readZipFile, storedZip, storedZipSize, type ZipIn } from './zip'
@@ -78,6 +83,9 @@ export interface SyncReport {
   /** names that cannot be used on some computer (Windows: < > : " | ? *, a trailing dot or space, CON, NUL, …) or that
    * the team refused: left out, listed, the rest syncs */
   badNames: string[]
+  /** files whose name differs from another file's here only in capital letters (or in how an accent is stored): Mac and
+   * Windows cannot hold both, so one is shared and these are left out, listed (a case-sensitive disk only) */
+  caseClash: string[]
   /** received code waiting (a process runs in the folder) */
   held: number
   /** local changes not sent yet (still changing, read only, a delete kept) */
@@ -152,6 +160,8 @@ const PICTURE_EXT = /\.(png|apng|jpe?g|jfif|gif|webp|bmp|tiff?|ico|heic|heif|avi
 const FRAMES_MAX = 200
 
 const sha256 = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
+/** the team's form of a path (the team keeps NFC names) */
+const nfc = (p: string) => p.normalize('NFC')
 const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 const markOf = (st: { size: number; mtimeMs: number; ctimeMs: number; ino: number }, sha: string): FileMark => ({ size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, sha256: sha })
 
@@ -164,12 +174,15 @@ const reasonOf = (body: any): string | undefined => {
 /** Is this a status where a waking or busy server may answer later (retry)? */
 const retryable = (s: number) => s === 0 || s === 502 || s === 503 || s === 504
 
-const emptyReport = (): SyncReport => ({ outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], badNames: [], held: 0, unsent: 0, trashed: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] })
-/** `p` is `folder` or inside it */
-const under = (p: string, folder: string) => p === folder || p.startsWith(`${folder}/`)
+const uniq = (xs: string[]): string[] => [...new Set(xs)]
+const emptyReport = (): SyncReport => ({ outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], badNames: [], caseClash: [], held: 0, unsent: 0, trashed: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] })
+/** `p` is `folder` or inside it (compared in NFC: `folder` may be the team's name of a folder here) */
+const under = (p: string, folder: string) => { const a = nfc(p), b = nfc(folder); return a === b || a.startsWith(`${b}/`) }
 /** A read failed because the system refused it (another program holds the file locked: EBUSY, EPERM, EACCES on
  * Windows; no permission), not because the file went away or changed while read. */
 const heldOrDenied = (e: unknown) => { const c = (e as NodeJS.ErrnoException)?.code; return typeof c === 'string' && c !== 'ENOENT' && c !== 'ENOTDIR' }
+/** Did the team refuse the named paths as other spellings of a name (two names that are one on a Mac or Windows)? */
+const clashRefusal = (body: any) => (body?.error?.params ?? body?.params)?.clash === 'case'
 /** The paths a send's bad_path refusal names (names the team files cannot take): params.paths (a JSON list), else
  * params.path; none: an older server, or a refusal of the send as a whole. */
 const refusedPathsOf = (body: any): string[] => {
@@ -207,6 +220,8 @@ export class FolderSync {
   get heldCount(): number { return this.state.held.length + this.state.heldDeletes.length }
   get media(): SyncState['media'] { return this.state.media }
   get leftOut(): string[] { return this.state.leftOut }
+  /** files that wait for the AI's combine, as the last sync learnt them */
+  get combineWaiting(): string[] { return this.state.combine }
 
   /** The received-code flag of this folder (null: none; flags.ts, by real path). */
   flag(): { files: string[] } | null {
@@ -272,20 +287,29 @@ export class FolderSync {
         // still refused: some folders here have their own access now (the server names none): a plain line, not 'other'
         try { sent = await this.send(o, until, r) } catch (e2) { if (e2 instanceof Limited) throw new Off('left_out'); throw e2 }
       }
+      // the files that wait in this chat for the AI's combine, as the team names them at the last receive (absent: an
+      // older server, which only the send that made a conflict tells)
+      let waiting: string[] | undefined
       if (sent === 'combine') {
         // the team moved on since this computer's point: receive first, then send again once
-        await this.receive(o.chatId, until, r)
+        waiting = await this.receive(o.chatId, until, r)
         const again = await this.send(o, until, r)
         // the team changed the folder again meanwhile: the next moment tries again
         if (again === 'combine') throw new Off('busy')
       }
-      if (!o.sendOnly) await this.receive(o.chatId, until, r)
+      if (!o.sendOnly) waiting = await this.receive(o.chatId, until, r)
+      // every sync reports what still waits, not only the one whose send made the conflict: the turn-start sync makes it
+      // and the run's own sync right after sends nothing new (Linux app QA item 6); a send-only sync keeps what it knew
+      this.state.combine = uniq(waiting ? [...waiting, ...r.combine] : o.sendOnly ? [...this.state.combine, ...r.combine] : r.combine)
+      r.combine = [...this.state.combine]
       if (r.combine.length) r.outcome = 'combine'
       this.state.lastSync = (this.o.now?.() ?? new Date()).getTime()
     } catch (e) {
       if (e instanceof Offline) r.outcome = 'offline'
       else if (e instanceof Off) { r.outcome = 'off'; r.off = e.why; if (e.said) r.message = e.said }
       else { r.outcome = 'off'; r.off = 'other'; r.problems.push(String((e as Error)?.message ?? e).slice(0, 200)) }
+      // a conflict this sync made still waits
+      if (r.combine.length) this.state.combine = uniq([...this.state.combine, ...r.combine])
     }
     return this.finish(r)
   }
@@ -352,7 +376,7 @@ export class FolderSync {
     if (this.state.syncId !== b.syncId) {
       // another synced folder (a new link after an unlink): this computer starts again
       const root = this.state.root
-      this.state = { ...this.state, ...{ syncId: b.syncId, head: null, linked: false, files: {}, sent: {}, receiving: [], again: [], localOnly: [], refusedNames: {}, root } }
+      this.state = { ...this.state, ...{ syncId: b.syncId, head: null, linked: false, files: {}, sent: {}, receiving: [], again: [], localOnly: [], refusedNames: {}, clashNames: [], root } }
       this.o.store.dropAgain(this.o.key)
     }
     this.state.folder = b.folder
@@ -396,7 +420,8 @@ export class FolderSync {
       } else {
         // "Combine": where both have a file, this computer's version is sent as a new version (the team's stays in the
         // file's version history); files only one side has go to the other
-        for (const f of list.list.files) this.state.files[f.path] ??= { size: -1, mtimeMs: 0, ctimeMs: 0, ino: 0, sha256: f.sha256 }
+        const here = new Map([...scan.files.keys()].map((p) => [nfc(p), p] as const))
+        for (const f of list.list.files) this.state.files[here.get(nfc(f.path)) ?? f.path] ??= { size: -1, mtimeMs: 0, ctimeMs: 0, ino: 0, sha256: f.sha256 }
       }
       // both choices: the folder now holds bytes this computer did not send (plan decision 12)
       this.setFlag(['*'])
@@ -459,8 +484,11 @@ export class FolderSync {
 
   /** The local changes against the manifest: changed files (hashed), deleted paths, and changed files that could not be
    * read now (locked by another program, no permission: sent at a later run). */
-  private async changes(): Promise<{ changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[]; deleted: string[]; unreadable: string[]; scan: LocalScan }> {
+  private async changes(): Promise<{ changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[]; deleted: string[]; unreadable: string[]; scan: LocalScan; foldOut: string[] }> {
     const scan = await this.scan()
+    // two names here that are one on a Mac or Windows: the one the team knows (else the first) is sent, the others are
+    // left out and listed, never taken as deleted
+    const fold = leaveOutFoldClashes(scan.files, Object.keys(this.state.files))
     const changed: { path: string; st: LocalFile; sha256: string; head: Buffer }[] = []
     const unreadable: string[] = []
     // files the team no longer has after its history started again: never sent back as new
@@ -469,7 +497,7 @@ export class FolderSync {
     const again = new Set(this.state.again.map((a) => a.path))
     // a subfolder that got its own access: the copies here stay, never sent (the team refuses them)
     const leftOut = this.state.leftOut
-    for (const [p, st] of scan.files) {
+    for (const [p, st] of fold.files) {
       if (localOnly.has(p) || again.has(p) || leftOut.some((l) => under(p, l))) continue
       const m = this.state.files[p]
       if (m && sameStat(m as never, st)) continue
@@ -482,9 +510,10 @@ export class FolderSync {
       changed.push({ path: p, st, sha256: h.sha256, head: h.head })
     }
     for (const p of Object.keys(this.state.refusedNames)) if (!scan.files.has(p)) delete this.state.refusedNames[p]
+    this.state.clashNames = (this.state.clashNames ?? []).filter((p) => p in this.state.refusedNames)
     const gone = new Set([...scan.links, ...scan.refused, ...scan.online, ...again])
     const deleted = Object.keys(this.state.files).filter((p) => !scan.files.has(p) && !gone.has(p) && !leftOut.some((l) => under(p, l)) && this.state.files[p]!.size >= 0)
-    return { changed, deleted, unreadable, scan }
+    return { changed, deleted, unreadable, scan, foldOut: fold.out }
   }
 
   /** Only files whose size and mtime stay the same over two looks (a render may still write them). */
@@ -504,11 +533,13 @@ export class FolderSync {
   // ---------------------------------------------------------------- send
 
   private async send(o: { chatId: string; turnId?: string; ask?: (a: SyncAsk) => Promise<SyncAnswer> }, until: number, r: SyncReport): Promise<'ok' | 'combine'> {
-    const { changed, deleted, unreadable, scan } = await this.changes()
+    const { changed, deleted, unreadable, scan, foldOut } = await this.changes()
     r.onlineOnly = scan.online
     r.limitedHere = this.limitedHere(scan)
     // names no computer may have (and names the team refused before): left out, listed; the rest is sent
-    r.badNames = [...new Set([...r.badNames, ...scan.refused, ...Object.keys(this.state.refusedNames)])]
+    const clashed = new Set(this.state.clashNames)
+    r.badNames = [...new Set([...r.badNames, ...scan.refused, ...Object.keys(this.state.refusedNames).filter((p) => !clashed.has(p))])]
+    r.caseClash = [...new Set([...r.caseClash, ...foldOut, ...clashed])]
     // a changed file another program holds locked: sent at a later run, said now (as a receive into a locked file is);
     // counted once when the send runs twice in one sync
     const newlyLocked = unreadable.filter((p) => !r.problems.includes(p))
@@ -584,18 +615,22 @@ export class FolderSync {
       }
       let dels = part.dels
       let res: { status: number; body: any } = { status: 0, body: null }
+      // the team answers with NFC names: each is the real name here it stands for
+      const here = new Map<string, string>([...part.files.map((f) => f.path), ...part.big.map((f) => f.path), ...part.dels].map((p) => [nfc(p), p] as const))
+      const local = (p: string) => here.get(nfc(p)) ?? p
       // paths the team refuses by name (it names them all at once): left out, listed and remembered (saved), and the rest
       // goes again once; a second refusal ends as before
       for (let tries = 0; ; tries++) {
         if (!entries.length && !media.length && !dels.length) break
         // the team file each zip entry and delete is based on: the server needs it for the paths its history does not
         // keep (large media, frames, large files); it ignores it for the others
-        const bases = [...entries.map((e) => e.name), ...dels].map((p) => ({ path: p, baseSha256: this.baseSha(p) }))
-        const meta = { chatId: o.chatId, ...(o.turnId ? { turnId: o.turnId } : {}), base: this.state.head, deletes: dels, media: media.map((m) => ({ path: m.path, uploadId: m.uploadId, baseSha256: m.baseSha256 })), bases }
-        const zip = entries.length ? storedZip(entries) : new Uint8Array(0)
+        // every path in the team's form (NFC), the zip's names too
+        const bases = [...entries.map((e) => e.name), ...dels].map((p) => ({ path: nfc(p), baseSha256: this.baseSha(p) }))
+        const meta = { chatId: o.chatId, ...(o.turnId ? { turnId: o.turnId } : {}), base: this.state.head, deletes: dels.map(nfc), media: media.map((m) => ({ path: nfc(m.path), uploadId: m.uploadId, baseSha256: m.baseSha256 })), bases }
+        const zip = entries.length ? storedZip(entries.map((e) => ({ ...e, name: nfc(e.name) }))) : new Uint8Array(0)
         res = await this.call(until, () => this.o.http.form(`/api/sync/${this.state.syncId}/send`, { meta: JSON.stringify(meta), ...(sendId ? { sendId } : {}) }, zip))
         if (res.status === 200) break
-        const named = new Set(reasonOf(res.body) === 'bad_path' ? refusedPathsOf(res.body) : [])
+        const named = new Set(reasonOf(res.body) === 'bad_path' ? refusedPathsOf(res.body).map(local) : [])
         const inSend = [...entries.map((e) => e.name), ...media.map((m) => m.path), ...dels].filter((p) => named.has(p))
         if (tries === 0 && inSend.length) {
           for (const e of entries) if (named.has(e.name)) this.state.refusedNames[e.name] = e.sha256
@@ -604,7 +639,10 @@ export class FolderSync {
           media.splice(0, media.length, ...media.filter((m) => !named.has(m.path)))
           for (const p of dels) if (named.has(p)) { delete this.state.files[p]; delete this.state.sent[p] }
           dels = dels.filter((p) => !named.has(p))
-          r.badNames = [...new Set([...r.badNames, ...inSend])]
+          if (clashRefusal(res.body)) {
+            this.state.clashNames = [...new Set([...this.state.clashNames, ...inSend.filter((p) => p in this.state.refusedNames)])]
+            r.caseClash = [...new Set([...r.caseClash, ...inSend])]
+          } else r.badNames = [...new Set([...r.badNames, ...inSend])]
           this.save()
           continue
         }
@@ -622,18 +660,18 @@ export class FolderSync {
         if (f) { this.state.files[p] = { ...markOf(f.st, f.sha256), x: this.execOf(p) }; this.state.sent[p] = f.sha256; r.sent++ }
         else if (dels.includes(p)) { delete this.state.files[p]; delete this.state.sent[p]; r.sent++ }
       }
-      for (const p of b.applied ?? []) done(p)
+      for (const p of b.applied ?? []) done(local(p))
       // the team file stays, this computer's version is a copy on the team: the receive brings both
-      for (const k of b.keptBoth ?? []) done(k.path)
+      for (const k of b.keptBoth ?? []) done(local(k.path))
       // a type the team files do not keep: not sent again until it changes
-      for (const x of b.refused ?? []) { done(x.path); r.problems.push(x.path) }
+      for (const x of b.refused ?? []) { done(local(x.path)); r.problems.push(local(x.path)) }
       // text conflicts (the merge, PR 1b): this computer's version is safe on the team (its pending point); the AI
       // combines it in the team folder. The local file stays as it is until the combined file comes.
-      for (const p of b.conflicts ?? []) { done(p); r.combine.push(p); this.waiting.add(p) }
+      for (const q of b.conflicts ?? []) { const p = local(q); done(p); r.combine.push(p); this.waiting.add(p) }
       // deletes the team did not take (its file changed since this computer had it, or a path now a folder): the team
       // file stays and is no longer this computer's base, so the receive brings it back instead of the delete going
       // out again at every sync
-      for (const p of b.notDeleted ?? []) { if (!dels.includes(p)) continue; delete this.state.files[p]; delete this.state.sent[p]; r.notDeleted++ }
+      for (const q of b.notDeleted ?? []) { const p = local(q); if (!dels.includes(p)) continue; delete this.state.files[p]; delete this.state.sent[p]; r.notDeleted++ }
       // 1b: a merge's head holds bytes this computer did not send; its own point is the base, and the receive from
       // there brings the rest (received code, whoever wrote it)
       this.state.head = b.own ?? b.head
@@ -658,12 +696,13 @@ export class FolderSync {
   private async upload(f: { path: string; st: LocalFile; sha256: string }, until: number): Promise<string | null> {
     const abs = path.join(this.o.root, ...f.path.split('/'))
     // an upload goes into a folder that is there: its folders first (one that is there answers 409)
-    const segs = f.path.split('/').slice(0, -1)
+    const team = nfc(f.path)
+    const segs = team.split('/').slice(0, -1)
     for (let i = 1; i <= segs.length; i++) {
       const made = await this.call(until, () => this.o.http.json('POST', '/api/files/mkdir', { path: `${this.state.folder}/${segs.slice(0, i).join('/')}` }))
       if (made.status !== 201 && made.status !== 409) return null
     }
-    const res = await this.call(until, () => this.o.http.json('POST', '/api/upload-sessions', { target: { kind: 'path', path: `${this.state.folder}/${f.path}`, onExists: 'replace' }, size: f.st.size, sha256: f.sha256 }))
+    const res = await this.call(until, () => this.o.http.json('POST', '/api/upload-sessions', { target: { kind: 'path', path: `${this.state.folder}/${team}`, onExists: 'replace' }, size: f.st.size, sha256: f.sha256 }))
     if (res.status !== 201 && res.status !== 200) return null
     const s = res.body as { id: string; chunkSize?: number; chunkCount?: number }
     const size = s.chunkSize ?? UPLOAD_CHUNK_SIZE
@@ -703,9 +742,12 @@ export class FolderSync {
     return { file, list }
   }
 
-  private async receive(chatId: string, until: number, r: SyncReport) {
+  /** The team's changes since this computer's point; the files that wait for the AI's combine in this chat (undefined:
+   * an older server that does not say) */
+  private async receive(chatId: string, until: number, r: SyncReport): Promise<string[] | undefined> {
     const got = await this.fetchChanges(chatId, this.state.head, until)
     try { await this.apply(got.file, got.list, r) } finally { fs.rmSync(got.file, { force: true }) }
+    return Array.isArray(got.list.waiting) ? got.list.waiting.filter((p): p is string => typeof p === 'string') : undefined
   }
 
   /** a name for a copy next to `rel`: "index (Team version 2026-12-03 14.05).html" */
@@ -726,26 +768,47 @@ export class FolderSync {
   }
 
   /** Is a received path one this computer may write? (the table both ways, no fold collision, Windows names) */
-  private writable(p: string, localKeys: Map<string, string>): boolean {
+  private writable(p: string, localKeys: Map<string, Set<string>>): boolean {
     if (judgePath(p).kind !== 'ok' || newNameProblem(p)) return false
     if ((this.o.platform ?? process.platform) === 'win32' && (p.split('/').some((s) => WINDOWS_BAD.test(s)) || path.join(this.o.root, p).length > WINDOWS_MAX_PATH)) return false
-    // another name on this computer that is the same file on a Mac or Windows (also a case-only rename)
+    // another name on this computer that is the same file on a Mac or Windows (also a case-only rename). A name that is
+    // here exactly may be written (a local edit there keeps the team's file beside it), also when a case-sensitive disk
+    // holds another spelling too: the answer never depends on the order the disk lists them in
     const parts = p.split('/')
     for (let i = 1; i <= parts.length; i++) {
       const raw = parts.slice(0, i).join('/')
       const had = localKeys.get(pathKey(raw))
-      if (had !== undefined && had !== raw) return false
+      if (had !== undefined && !had.has(raw)) return false
     }
     return true
   }
 
-  private async apply(zipFile: string, list: SyncChangesList, r: SyncReport) {
+  private async apply(zipFile: string, teamList: SyncChangesList, r: SyncReport) {
     const scan = await this.scan()
     // online-only files of a cloud app: never read, never written over, never trashed (listed)
     const online = new Set(scan.online)
     r.onlineOnly = scan.online
-    const localKeys = new Map<string, string>()
-    for (const p of [...scan.files.keys(), ...scan.online]) { const parts = p.split('/'); for (let i = 1; i <= parts.length; i++) { const raw = parts.slice(0, i).join('/'); if (!localKeys.has(pathKey(raw))) localKeys.set(pathKey(raw), raw) } }
+    // every name here under each key of a Mac or Windows (more than one only on a case-sensitive disk)
+    const localKeys = new Map<string, Set<string>>()
+    for (const p of [...scan.files.keys(), ...scan.online]) { const parts = p.split('/'); for (let i = 1; i <= parts.length; i++) { const raw = parts.slice(0, i).join('/'); const k = pathKey(raw); const g = localKeys.get(k); if (g) g.add(raw); else localKeys.set(k, new Set([raw])) } }
+    // the team's names (NFC) as the real names here: a file here whose name has the same NFC (the one the manifest knows
+    // first, then the first by code point) is that file; else the team's name
+    const here = new Map<string, string>()
+    const onDisk = [...scan.files.keys(), ...scan.online].sort()
+    for (const p of onDisk) if (this.state.files[p] && !here.has(nfc(p))) here.set(nfc(p), p)
+    for (const p of onDisk) if (!here.has(nfc(p))) here.set(nfc(p), p)
+    for (const p of Object.keys(this.state.files)) if (!here.has(nfc(p))) here.set(nfc(p), p)
+    // and the folders here: a new team file goes into the folder that is here under another form of its name
+    const dirs = new Map<string, string>()
+    for (const p of onDisk) { const parts = p.split('/'); for (let i = 1; i < parts.length; i++) { const d = parts.slice(0, i).join('/'); if (!dirs.has(nfc(d))) dirs.set(nfc(d), d) } }
+    const L = (p: string) => {
+      const known = here.get(nfc(p))
+      if (known !== undefined) return known
+      const parts = nfc(p).split('/')
+      for (let i = parts.length - 1; i >= 1; i--) { const d = dirs.get(parts.slice(0, i).join('/')); if (d !== undefined) return [d, ...parts.slice(i)].join('/') }
+      return p
+    }
+    const list: SyncChangesList = { ...teamList, files: teamList.files.map((f) => ({ ...f, path: L(f.path) })), deletes: teamList.deletes.map(L), media: teamList.media.map((m) => ({ ...m, path: L(m.path) })) }
     const wanted = new Map(list.files.map((f) => [f.path, f]))
     // two received names that are one file on a Mac or Windows: neither is written
     const clash = new Set(foldCollisions(wanted.keys()).flat())
@@ -753,7 +816,7 @@ export class FolderSync {
     const bytes = new Map<string, Buffer>()
     for (const e of readZipFile(zipFile, { max: (n) => (n === 'changes.json' ? 64 * 1024 * 1024 : SYNC_ENTRY_MAX), maxEntries: 200_000 })) {
       if (!e.name.startsWith('files/')) continue
-      const p = e.name.slice(6)
+      const p = L(e.name.slice(6))
       const f = wanted.get(p)
       if (f && sha256(e.data) === f.sha256) bytes.set(p, e.data)
     }
@@ -788,7 +851,8 @@ export class FolderSync {
     const respelt = new Set<string>()
     const gone = new Set(list.deletes)
     for (const f of list.files) {
-      const had = localKeys.get(pathKey(f.path))
+      const names = localKeys.get(pathKey(f.path))
+      const had = names?.size === 1 ? [...names][0] : undefined
       if (had === undefined || had === f.path || !gone.has(had) || !scan.files.has(had) || online.has(had) || this.waiting.has(f.path)) continue
       if (had.slice(0, had.lastIndexOf('/') + 1) !== f.path.slice(0, f.path.lastIndexOf('/') + 1) || edited(had)) continue
       // a case-sensitive disk can hold both spellings: a file here under the new one is never renamed over (the old
@@ -803,7 +867,7 @@ export class FolderSync {
         const st = fs.lstatSync(path.join(this.o.root, ...f.path.split('/')))
         scan.files.delete(had)
         scan.files.set(f.path, statOf(st))
-        localKeys.set(pathKey(f.path), f.path)
+        localKeys.set(pathKey(f.path), new Set([f.path]))
         const m = this.state.files[had]
         delete this.state.files[had]
         if (m) this.state.files[f.path] = m
@@ -1053,7 +1117,7 @@ export class FolderSync {
       for (const m of [...this.state.media]) {
         const file = path.join(this.o.tmpDir, `media-${crypto.randomBytes(6).toString('hex')}`)
         try {
-          const status = await this.call(until, async () => ({ status: await this.o.http.download(`/api/files/download?path=${encodeURIComponent(`${this.state.folder}/${m.path}`)}`, file, m.size), body: null }))
+          const status = await this.call(until, async () => ({ status: await this.o.http.download(`/api/files/download?path=${encodeURIComponent(`${this.state.folder}/${nfc(m.path)}`)}`, file, m.size), body: null }))
           if (status.status !== 200) continue
           const h = hashOneLink(file)
           if (h.sha256 !== m.sha256) continue

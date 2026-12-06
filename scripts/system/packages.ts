@@ -23,6 +23,7 @@ export const REQUIRED_PLATFORMS: Record<string, readonly string[]> = {
   'chrome-headless-shell': ['linux-amd64', 'linux-arm64', 'darwin-arm64', 'darwin-amd64'],
   node: ['linux-amd64', 'linux-arm64', 'darwin-arm64', 'darwin-amd64'],
   cpython: ['darwin-arm64', 'darwin-amd64'],
+  uv: ['linux-amd64', 'linux-arm64', 'darwin-arm64', 'darwin-amd64'],
   libreoffice: ['darwin-arm64', 'darwin-amd64'],
   srt: ['any'],
   hyperframes: ['any'],

@@ -58,10 +58,16 @@ export interface SyncState {
   /** paths the team refused by their names (a send's bad_path naming them), with the sha256 refused: not sent again
    * until they change, listed meanwhile */
   refusedNames: Record<string, string>
+  /** the paths of refusedNames the team refused as another spelling of a name (two names that are one on a Mac or
+   * Windows): listed with the case line, not the bad-name line */
+  clashNames: string[]
+  /** paths whose text conflict waits for the AI's combine, as the last sync learnt them (the team's changes list, or a
+   * send's conflicts with an older server): every sync reports them, so runs are held and the pane says so */
+  combine: string[]
   lastSync: number | null
 }
 
-export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, held: [], heldDeletes: [], receiving: [], again: [], leftOut: [], media: [], localOnly: [], refusedNames: {}, lastSync: null })
+export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, held: [], heldDeletes: [], receiving: [], again: [], leftOut: [], media: [], localOnly: [], refusedNames: {}, clashNames: [], combine: [], lastSync: null })
 
 /** The store of one person's synced folders in one team (`dir`: <user data>/folder-sync). */
 export class SyncStore {
