@@ -11,7 +11,8 @@
 #     root-owned;
 #   - the libraries a run has without pip or npm install: the docrun group's Python programs in /opt/trina/python
 #     (python-pptx, matplotlib) and node-libs.package-lock.json in /opt/trina/node-libs (pptxgenjs, docx);
-#   - /opt/trina/devenv/run-wrap, the run template /etc/systemd/system/trina-dev@.service (each run is one instance;
+#   - /opt/trina/devenv/run-wrap and stdio-bridge.mjs (a connector program's pipes), the run template
+#     /etc/systemd/system/trina-dev@.service (each run is one instance;
 #     docs/DECISIONS.md "Dev environment on srt: runs as template units"), the polkit rule for the run units, the
 #     <ID>-devenv.slice with the plan caps;
 #   - a drop-in of the server unit: MYCEL_DEV_ENV=1, MYCEL_DEV_ENV_RUNNER=srt (the server does not read it: it marks the
@@ -110,7 +111,7 @@ DISTRO=$(pk_distro) || die "$OS is not in the list of packages"
 PLATFORM=$(pk_platform) || die "unknown machine $(uname -m)"
 NODE_VERSION=$(pk_art node "$PLATFORM" version) || die "the list has no node for $PLATFORM"
 [[ "$NODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the list's node version $NODE_VERSION is not a version"
-for f in "$HERE/package.json" "$HERE/package-lock.json" "$HERE/run-wrap" "$HERE/srt-full.mjs" "$HERE/devenv.rules.in" "$HERE/devenv.slice.in" "$HERE/devenv-run.service.in"; do
+for f in "$HERE/package.json" "$HERE/package-lock.json" "$HERE/run-wrap" "$HERE/stdio-bridge.mjs" "$HERE/srt-full.mjs" "$HERE/devenv.rules.in" "$HERE/devenv.slice.in" "$HERE/devenv-run.service.in"; do
   [ -f "$f" ] || die "$f is missing"
 done
 grep -q "\"@anthropic-ai/sandbox-runtime\": \"$SRT_VERSION\"" "$HERE/package.json" || die "package.json does not pin srt $SRT_VERSION"
@@ -259,6 +260,8 @@ fi
 # ---- run-wrap, then (not in image mode) the polkit rule, the slice and the run template ----
 install -d -o root -g root -m 755 "$OPT/devenv"
 T=$(mktemp); cp "$HERE/run-wrap" "$T"; put_changed "$T" 755 "$OPT/devenv/run-wrap" || true
+# the stdio bridge of a program that runs as a connector (server/src/devenv/srt/stdio.ts): read by the run's node
+T=$(mktemp); cp "$HERE/stdio-bridge.mjs" "$T"; put_changed "$T" 644 "$OPT/devenv/stdio-bridge.mjs" || true
 if [ "$IMAGE_MODE" = 1 ]; then
   say "image mode done: srt $SRT_VERSION, node $NODE_VERSION, run-wrap. The dev environment is not turned on"
   exit 0

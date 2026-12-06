@@ -63,6 +63,7 @@ import { directSystem, systemdSystem, type Forwarder, type SrtSystem } from './s
 import { macConfig, macSystem } from './system-mac'
 import { END_NOTE, endRow, type EndReason } from './end'
 import { forgetCopiedIn, readCopiedIn, type CopiedGroup } from './copied-in'
+import { connectorCap, connectorMemoryBase, liveConnectorRuns, sweepConnectorRuns, type ConnectorContext } from './stdio'
 
 export const MAX_WAITING_PER_PERSON = 3
 export const MAX_WAITING_SERVER = 10
@@ -679,6 +680,26 @@ export function serverPaths(ctx: Pick<AppContext, 'config' | 'engineConfig'>): s
 export function connectedSources(ctx: Pick<AppContext, 'db'>): string[] {
   const rows = ctx.db.query('SELECT source FROM connected_folders').all() as { source: string }[]
   return [...new Set(rows.map((r) => r.source).filter((p) => path.isAbsolute(p)).map((p) => path.resolve(p)))]
+}
+
+/** What a connector program (a program on the team server as a connector, stdio.ts) is started with on this server:
+ * its folders, the system, and the deny lists of the box runs (the team's own hosts, this machine's public addresses,
+ * MYCEL_DEV_ENV_DENY_ADDRS). `hide`: the connection's redactor, the only way its stderr is read. */
+export async function connectorContextFor(ctx: AppContext, hide: (s: string) => string): Promise<ConnectorContext> {
+  const c = srtConfig()
+  return {
+    base: c.base, id: c.id, teamRoot: ctx.files.fx.root, system: c.system, platform: runPlatform(),
+    denyHosts: teamHosts(ctx), denyAddrs: [...listEnv(process.env.MYCEL_DEV_ENV_DENY_ADDRS), ...await publicIps()],
+    serverPaths: serverPaths(ctx), connectedSources: connectedSources(ctx), hide,
+  }
+}
+
+/** How many connector programs may run at once on this server now (stdio.ts connectorCap: a quarter of the devenv
+ * slice's memory, of the container's on the direct path, else of the machine's). */
+export function connectorCapNow(perProgramMiB?: number): number {
+  const c = srtConfig()
+  const direct = !systemOverride && process.env.MYCEL_DEV_ENV_SRT_DIRECT === '1'
+  return connectorCap({ memoryBytes: connectorMemoryBase({ id: c.id, direct }), perProgramMiB, direct })
 }
 
 /** Can this server run Full internet? full.mjs is installed (install-srt.sh). Without it Full internet acts as off:
@@ -1522,6 +1543,10 @@ export async function reconcile(ctx: AppContext): Promise<void> {
   try { for (const f of fs.readdirSync(devenvPaths(c.base).run)) if (PREVIEW_SOCK_RE.test(f) && ![...forwarders.keys()].some((k) => f === sockName(k))) rm(path.join(devenvPaths(c.base).run, f)) } catch {}
   const known = new Set((ctx.db.query("SELECT unit FROM dev_env_runs WHERE ended_at IS NULL AND unit != ''").all() as { unit: string }[]).map((r) => r.unit))
   for (const a of active.values()) known.add(unitName(a.runId))
+  // connector programs (stdio.ts): what an earlier server left is stopped and its files go; this process's stay
+  const conns = liveConnectorRuns()
+  for (const r of conns) known.add(unitName(r))
+  await sweepConnectorRuns(c.base, c.system, conns).catch((e: Error) => ctx.log?.warn?.('devenv: connector runs could not be swept', { error: e.message }))
   for (const u of await c.system.units()) {
     if (known.has(u)) continue
     const runId = runIdOf(u)
