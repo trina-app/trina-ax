@@ -28,8 +28,8 @@
   file outside the folder is not ours. The marker is written first with the old and the new sums, so a write cut short
   (a crash, a failed rename on Windows) still counts as ours; the MCP start only moves a skill forward (x.y.z newer). Uninstall
   also tries the folders setups recorded in `state.json` (a Set up again from Chrome may not see `CLAUDE_CONFIG_DIR`).
-- **Rule, said and undone:** the result window says "<apps> also got a short guide on when to use your Chrome (a skill
-  named "trina-chrome"; Remove takes it away)" in the six languages; **Details** names each folder; `--dry-run` lists
+- **Rule, said and undone:** the result window says "Also set up for <apps>: a short guide on when to use your Chrome (a skill
+  named "trina-chrome"). Removing Trina AX from this computer removes it too." in the six languages; **Details** names each folder; `--dry-run` lists
   them; `status` says whose each one is; `install --no-skill` leaves it out, takes away the one it added, and is remembered (a later Set up again
   and the MCP start add none) until an `install` from a terminal without the flag. Remove (the popup's Remove from this computer, the Mac installer, Settings › Apps, `uninstall`) takes it away.
 - **Left out:** a line about the skill on the extension's guide page before the download (it would change the
