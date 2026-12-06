@@ -437,6 +437,7 @@ export const es: Record<MessageKey, string> = {
   "stepUp.useApp": "Introducir un código de la app de autenticación",
   "stepUp.useRecovery": "Usar un código de recuperación",
   "stepUp.otherWays": "Probar de otra forma",
+  "stepUp.lostAll": "¿Perdió su teléfono y sus códigos de recuperación? Pida al propietario del equipo que restablezca su verificación en dos pasos. Si usted es el propietario, pídaselo a quien gestiona su servidor de Trina, o al soporte de hosting si Trina aloja su equipo.",
   "stepUp.locked": "Demasiados códigos incorrectos. Puede volver a intentarlo a partir de {time}. Todo lo demás de la app funciona como siempre.",
   "stepUp.checkAgain": "Comprobar de nuevo",
   "stepUp.broken": "Este servidor ya no puede comprobar su app de autenticación. Use otra forma o pida al propietario del equipo que restablezca su verificación en dos pasos.",
