@@ -69,11 +69,12 @@ export class SyncGitHubService {
     const gh = this.row(cp.projectId)
     if (gh) {
       const mine = gh.linked_by === userId
-      const named = mine || user.role === 'owner' || user.role === 'admin'
+      // display only: the repository's name and the reset offer (resetSyncGitHub is an admin endpoint, checked there)
+      const admin = user.role === 'owner' || user.role === 'admin'
+      const named = mine || admin
       const linker = gh.linked_by ? (this.db.query('SELECT name FROM users WHERE id = ? AND deleted_at IS NULL').get(gh.linked_by) as { name: string } | null)?.name ?? null : null
       // the repository itself gone, or only its linker's GitHub sign-in (the repository may be fine): told apart
       const reach = await this.stillReachable(gh)
-      const admin = user.role === 'owner' || user.role === 'admin'
       return { mode: 'github', ...(named ? { repo: { owner: gh.owner, name: gh.repo } } : {}), linker, setAt: gh.created_at, mine, canChoose: false, ...(reach === 'gone' ? { gone: true as const } : {}), ...(reach === 'signed_out' ? { signedOut: true as const } : {}), ...(admin ? { canReset: true as const } : {}) }
     }
     return { mode: this.hasTrina(cp.projectId) ? 'trina' : 'none', mine: false, canChoose: canWrite }
