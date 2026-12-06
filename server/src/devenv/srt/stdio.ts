@@ -254,6 +254,8 @@ async function reach(ctx: ConnectorContext, runId: string, port: number, files: 
     if (!fwd) throw new Error('this server cannot reach a program in the dev environment (no forwarder)')
     const f = await fwd({ runId, port, socket: files.socket }).catch((e: Error) => ({ error: e.message }))
     if ('error' in f) { last = f.error; continue }
+    // the run's first process was reaped while the forwarder started: nothing goes to it
+    if (!alive()) { f.stop(); last = 'the run ended'; break }
     // the socket by its own inode, never through a link (a forwarder of the run account: held.ts)
     const held = heldSocket(f.socket)
     const s = held ? await dial({ path: held.path }).catch((e: Error) => { last = e.message; return null }) : null
@@ -328,7 +330,9 @@ export async function startConnector(ctx: ConnectorContext, spec: ConnectorSpec)
     sp = await ctx.system.spawn({ runId, id: ctx.id, cwd: home, env: connectorEnv({ base: ctx.base, integrationId: spec.integrationId, runId, platform }), limits: connectorLimits(spec.memoryMiB),
       exitFile: files.exit, settingsFile: files.settings, command, full: true, stdoutFile: files.stdout, stderrFile: files.stderr, writable: [home, tmp] })
     const deadline = Date.now() + (ctx.startMs ?? START_MS)
+    // the direct path says when the run's first process is reaped (before `exited`): from then on nothing is sent to it
     void sp.exited.then(() => { ended = true })
+    void sp.rootExited?.then(() => { ended = true })
     const r = await reach(ctx, runId, typeof port === 'number' ? port : 0, files, deadline, () => !ended, readTail)
     sock = r.sock; forwarder = r.forwarder
     const rest = await handshake(sock, token, spec.env, Math.max(1000, deadline - Date.now()))

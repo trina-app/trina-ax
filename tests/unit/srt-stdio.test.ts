@@ -358,6 +358,33 @@ describe('the parts', () => {
     expect(fs.existsSync(connectorRunFiles(base, 'conn-9', keep).stderr)).toBe(true)
   })
 
+  test('the direct path: once the run\'s first process is reaped, its pid is never forwarded to (review N1 of #1157)', async () => {
+    const base = newBase()
+    const sys = fakeSystem(base, 'direct')
+    // the run's first process is reaped at once, while the rest of the run (here: the bridge) is still being killed:
+    // its pid may be another process of the account by now
+    const spawn = sys.spawn.bind(sys)
+    let forwards = 0
+    const fwd = sys.connectorForward!
+    sys.connectorForward = async (o) => { forwards++; return fwd(o) }
+    sys.spawn = async (s: SpawnSpec) => ({ ...(await spawn(s)), rootExited: Promise.resolve() })
+    await expect(startConnector({ ...ctxOf(base, sys), startMs: 5000 }, { integrationId: 'conn-n1', command: process.execPath, args: [PROGRAM], env: { API_KEY: SECRET } })).rejects.toThrow(/cannot reach the program's bridge: the run ended/)
+    expect(forwards).toBe(0)
+    expect(fs.readdirSync(devenvPaths(base).run)).toEqual([])
+    // reaped while the forwarder starts: the forwarder is stopped and nothing is sent
+    const base2 = newBase()
+    const sys2 = fakeSystem(base2, 'direct')
+    const spawn2 = sys2.spawn.bind(sys2)
+    let reap!: () => void
+    const reaped = new Promise<void>((r) => { reap = r })
+    const fwd2 = sys2.connectorForward!
+    let stopped = 0
+    sys2.connectorForward = async (o) => { const f = await fwd2(o); reap(); await Bun.sleep(10); return 'error' in f ? f : { ...f, stop: () => { stopped++; f.stop() } } }
+    sys2.spawn = async (s: SpawnSpec) => ({ ...(await spawn2(s)), rootExited: reaped })
+    await expect(startConnector({ ...ctxOf(base2, sys2), startMs: 5000 }, { integrationId: 'conn-n1b', command: process.execPath, args: [PROGRAM], env: { API_KEY: SECRET } })).rejects.toThrow(/cannot reach the program's bridge: the run ended/)
+    expect(stopped).toBe(1)
+  })
+
   test('a start that cannot reach the bridge leaves nothing behind', async () => {
     const base = newBase()
     const sys = fakeSystem(base, 'template')

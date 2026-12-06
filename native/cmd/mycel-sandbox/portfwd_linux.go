@@ -145,14 +145,17 @@ func readPids(file string) ([]int, error) {
 // direct run (no systemd: the Docker image, MYCEL_DEV_ENV_SRT_DIRECT=1) has no unit cgroup, so its processes are the tree
 // below the run's first process, which the server started itself (server/src/devenv/srt/system.ts directSystem). A
 // process of the sandbox cannot move into another tree: an orphan goes to the reaper above the server, out of every
-// run's tree. Nil when root is not a process of uid.
-func procTree(procRoot string, root, uid int) []int {
+// run's tree. rootStart is root's start time (/proc/<pid>/stat field 22) as the server saw it when it started the run:
+// a pid that ended and came back as another process of the account has another one (review N1 of #1157). Nil when root
+// is not a process of uid, or not the process that started with rootStart.
+func procTree(procRoot string, root, uid int, rootStart string) []int {
 	ents, err := os.ReadDir(procRoot)
 	if err != nil {
 		return nil
 	}
 	kids := map[int][]int{}
 	owner := map[int]bool{}
+	rootOK := false
 	for _, e := range ents {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid <= 0 {
@@ -175,6 +178,10 @@ func procTree(procRoot string, root, uid int) []int {
 		if err != nil {
 			continue
 		}
+		// field 22 (starttime) is f[19]: f[0] is field 3 (state)
+		if pid == root && len(f) > 19 && rootStart != "" && f[19] == rootStart {
+			rootOK = true
+		}
 		var fst unix.Stat_t
 		if unix.Stat(filepath.Join(procRoot, e.Name()), &fst) != nil || int(fst.Uid) != uid {
 			continue
@@ -182,7 +189,7 @@ func procTree(procRoot string, root, uid int) []int {
 		owner[pid] = true
 		kids[ppid] = append(kids[ppid], pid)
 	}
-	if !owner[root] {
+	if !owner[root] || !rootOK {
 		return nil
 	}
 	out, todo, seen := []int{}, []int{root}, map[int]bool{}
@@ -351,11 +358,12 @@ func cmdPortForward(args []string) {
 	fs.SetOutput(io.Discard)
 	cg := fs.String("cgroup", "", "the run's scope cgroup folder")
 	rootPid := fs.Int("pid", 0, "a direct run (no systemd): the run's first process; its tree is the run")
+	rootStart := fs.String("pid-start", "", "with --pid: that process's start time (/proc/<pid>/stat field 22)")
 	port := fs.Int("port", 0, "the dev server's port in the run")
 	sock := fs.String("socket", "", "the unix socket to serve it on")
 	inUnit := fs.Bool("unit", false, "started as a run unit of the run account: ends when the unit stops, socket 0660")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		fail("port-forward: usage: port-forward --cgroup DIR|--pid N --port N --socket PATH [--unit]")
+		fail("port-forward: usage: port-forward --cgroup DIR|--pid N --pid-start T --port N --socket PATH [--unit]")
 	}
 	if err := previewPort(*port); err != nil {
 		fail("port-forward: %v", err)
@@ -363,6 +371,9 @@ func cmdPortForward(args []string) {
 	if *rootPid != 0 {
 		if *cg != "" || *inUnit || *rootPid < 2 {
 			fail("port-forward: --pid takes a direct run's first process (not with --cgroup or --unit)")
+		}
+		if _, err := strconv.ParseUint(*rootStart, 10, 64); err != nil {
+			fail("port-forward: --pid needs --pid-start, the process's start time")
 		}
 		if err := socketPath(*sock); err != nil {
 			fail("port-forward: %v", err)
@@ -372,16 +383,16 @@ func cmdPortForward(args []string) {
 			fail("port-forward: %v", err)
 		}
 		uid := os.Getuid()
-		pids := procTree("/proc", *rootPid, uid)
+		pids := procTree("/proc", *rootPid, uid, *rootStart)
 		if pids == nil {
-			fail("port-forward: the run is not running (no process %d of this account)", *rootPid)
+			fail("port-forward: the run is not running (no process %d of this account that started at %s)", *rootPid, *rootStart)
 		}
 		pid, ino, err := pickTarget("/proc", pids, own, *port)
 		if err != nil {
 			fail("port-forward: %v", err)
 		}
 		stillIn := func() bool {
-			for _, p := range procTree("/proc", *rootPid, uid) {
+			for _, p := range procTree("/proc", *rootPid, uid, *rootStart) {
 				if p == pid {
 					return true
 				}

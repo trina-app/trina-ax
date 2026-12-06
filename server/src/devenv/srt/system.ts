@@ -37,6 +37,9 @@ export interface SpawnSpec {
 
 export interface Spawned {
   pid: number
+  /** the direct path: resolves as soon as the run's first process is reaped, before `exited` (which waits for the rest
+   * of the tree to be killed). From then on its pid may be another process's: nothing may be sent to it (srt/stdio.ts) */
+  rootExited?: Promise<void>
   /** resolves when the spawned process ends (only while this server process lives) */
   exited: Promise<{ code: number | null; signal: string | null }>
 }
@@ -447,6 +450,10 @@ export function directArgv(s: Pick<SpawnSpec, 'exitFile' | 'settingsFile' | 'com
 export function directSystem(o: { watchMs?: number; base?: string; memory?: { dir?: string; headroomMiB?: number } | null; procDir?: string } = {}): SrtSystem {
   const procDir = o.procDir ?? '/proc'
   const live = new Map<string, number>()
+  /** each live run's first process: its start time (/proc/<pid>/stat field 22) and whether it was reaped. Between the
+   * reap and the end of `finish` the run is still in `live`, but its pid may already be another process of this
+   * account: connectorForward refuses then, and port-forward --pid checks the start time too */
+  const roots = new Map<string, { pid: number; start: string; exited: boolean }>()
   /** runs killed for their memory or processes, or by the container's OOM: kept until forget */
   const oomed = new Set<string>()
   const memDir = o.memory ? o.memory.dir ?? '/sys/fs/cgroup' : null
@@ -492,17 +499,22 @@ export function directSystem(o: { watchMs?: number; base?: string; memory?: { di
         }
         // the first poll at once: run-wrap, srt and bwrap are remembered from the start (finish kills what is left of them)
         tick()
+        const root = { pid: p.pid, start: procTable(procDir).get(p.pid)?.start ?? '', exited: false }
+        roots.set(s.runId, root)
         const watch = setInterval(tick, o.watchMs ?? DIRECT_WATCH_MS)
+        const rootExited = p.exited.then(() => { root.exited = true })
         const exited = p.exited.then(async (code) => {
+          root.exited = true
           clearInterval(watch)
           seen.set(p.pid, procTable(procDir).get(p.pid)?.start ?? '')
           await finish(p.pid, seen)
           const after = memDir ? containerMemory(memDir) : null
           if (before && after && after.ooms > before.ooms) oomed.add(s.runId)
           live.delete(s.runId)
+          if (roots.get(s.runId) === root) roots.delete(s.runId)
           return { code, signal: p.signalCode ?? null }
         })
-        return { pid: p.pid, exited }
+        return { pid: p.pid, exited, rootExited }
       } finally {
         fs.closeSync(out); if (err !== out) fs.closeSync(err)
       }
@@ -536,10 +548,11 @@ export function directSystem(o: { watchMs?: number; base?: string; memory?: { di
     // a connector run's bridge (srt/stdio.ts): the tree below the run's first process, which this server started and
     // watches (live); srt's network namespace is inside it. Only for a run of this process
     connectorForward: sandboxHelper() ? async ({ runId, port, socket }) => {
-      const helper = sandboxHelper(), pid = live.get(runId)
+      const helper = sandboxHelper(), root = roots.get(runId)
       if (!helper) return { error: 'no MYCEL_SANDBOX_HELPER on this server' }
-      if (!pid) return { error: 'the run is not running' }
-      return startForwarder([helper, 'port-forward', '--pid', String(pid), '--port', String(port), '--socket', socket], socket)
+      // a reaped first process: its pid may be another process of this account now (review N1 of #1157)
+      if (!root || root.exited || !live.has(runId) || !/^[0-9]+$/.test(root.start)) return { error: 'the run is not running' }
+      return startForwarder([helper, 'port-forward', '--pid', String(root.pid), '--pid-start', root.start, '--port', String(port), '--socket', socket], socket)
     } : null,
   }
 }
