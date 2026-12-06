@@ -26,16 +26,41 @@ describe('floors (POSIX)', () => {
   })
   test('words that leave the folder', () => {
     for (const c of ['cat ~/.ssh/id_rsa', 'cd ..', 'cd', 'cat ../../secrets.txt', 'ls /etc', 'echo ok > ~/.zshrc', 'node --out=../x build.js', `cat ${home}/notes.txt`, 'cd src/../.. && ls',
-      // b2: `..`, `~` or an absolute path anywhere in a word; a glob that can match `..`; any cd; HEAD~3 is asked too
-      'cp a x/..b', 'tar -C/etc -xf a.tar', 'node build.js --cfg=a:/etc/x', 'cat .?/x', 'ls .[.]', 'cd src && npm test', 'git log HEAD~3', 'cat file:///etc/passwd', 'cat C://Windows/x'])
+      // b2: a `..` path segment or a home `~` anywhere a path starts, an absolute path anywhere in a word, a glob that can
+      // match `..`, a cd that leaves (above the folder, home, an absolute path, none, back)
+      'tar -C/etc -xf a.tar', 'node build.js --cfg=a:/etc/x', 'cat .?/x', 'ls .[.]', 'cat file:///etc/passwd', 'cat C://Windows/x',
+       'cd ~', 'cd /tmp && ls', 'cd - && ls', 'popd', 'cd src && cat ../../x', 'cat --in=../x', 'cat a,../x'])
       expect([c, f(c)]).toEqual([c, 'leaves-folder'])
   })
+  test('the common dev lines pass in 자동 (Claude Code parity): a cd inside, git revisions and ranges, option values', () => {
+    const here = (c: string) => autoFloor(c, folder, home, 'posix', process.platform)
+    for (const c of ['cd src && npm test', 'git log HEAD~3', 'git diff main..feature', 'git log origin/main..HEAD', 'npm run build -- --outDir=dist',
+      'git log --oneline main~1..HEAD', 'git rev-list a...b', 'seq 1..10', 'pushd src && npm test', 'cd src/ && ls'])
+      expect([c, here(c)]).toEqual([c, null])
+  })
+  test('a home ~ after = that the reader refuses is a floor too', () => {
+    expect(f('cp x --path=~/y')).not.toBeNull()
+    expect(f('PATH=a:~/bin make')).not.toBeNull()
+    expect(f('cat ~root/.ssh/id_rsa')).not.toBeNull()
+  })
+  test('a link and then .. is the link target\'s parent, not the folder', () => {
+    const here = (c: string) => autoFloor(c, folder, home, 'posix', process.platform)
+    if (!fs.existsSync(path.join(folder, 'out-link'))) fs.symlinkSync(home, path.join(folder, 'out-link'))
+    expect(here('cat out-link/../shop/x')).toBe('leaves-folder')
+  })
+  test('a cd is followed: the rest of the line is read from there', () => {
+    const here = (c: string) => autoFloor(c, folder, home, 'posix', process.platform)
+    expect(here('cd src && cat ../package.json')).toBeNull()
+    expect(here('cd src && cat ../../outside.txt')).toBe('leaves-folder')
+    expect(here('cd nowhere-yet && ls')).toBeNull()
+  })
   test('a link inside the folder that points outside: leaving', () => {
-    fs.symlinkSync(home, path.join(folder, 'out-link'))
+    if (!fs.existsSync(path.join(folder, 'out-link'))) fs.symlinkSync(home, path.join(folder, 'out-link'))
     const here = (c: string) => autoFloor(c, folder, home, 'posix', process.platform)
     expect(here('cat out-link/.ssh/id_rsa')).toBe('leaves-folder')
     expect(here('ls out-link')).toBe('leaves-folder')
     expect(here('ls src')).toBeNull()
+    expect(here('cd out-link && ls')).toBe('leaves-folder')
   })
   test('programs that run code the line does not show: form, never on a verdict', () => {
     for (const c of ['sh -c "rm -rf ~"', 'bash -lc ls', 'zsh -c x', 'eval x', 'python3 -c "print(1)"', 'node -e 1', 'perl -e 1', 'ruby -e 1', "awk '{print}' a", 'xargs rm < list', 'find . -name x -exec rm {} ;', 'source ./x.sh'])

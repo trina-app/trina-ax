@@ -75,9 +75,13 @@
 - **What the floors are for (b2):** the review's mistakes and prompt injection on a healthy team server: a line that
   leaves the folder, walks the home folder, removes all of it, runs code the line does not show (`sh -c`, `eval`,
   `python -c`, `node -e`, `awk`, `xargs`, `find -exec`, `Invoke-Expression`, `cmd /c`, `powershell -Command`) or that
-  the reader cannot take. They are deliberately strict (any `..`, `~`, home name or absolute path anywhere in a word, a
-  glob that can match `..`, a PowerShell drive or provider, any `cd`, a relative path whose existing part resolves
-  through a link to outside) and ask rather than guess. They are not a defence against a broken-into team server.
+  the reader cannot take. They are strict against real escapes and ask rather than guess: a home `~` (at the start of a
+  word or after `=` or `:`), a home name, an absolute path anywhere in a word, a glob that can match `..`, a PowerShell
+  drive or provider, a `..` path segment or a relative path that resolves (through links, `..` taken as the system
+  takes it) outside the folder, and a `cd` (pushd, Set-Location) that does. They do not trip on the common dev lines,
+  as Claude Code does not (owner: Auto must feel like Claude Code): a `cd` into a folder inside is followed and the rest
+  of the line read from there (`cd src && npm test`), git revisions and ranges are not paths (`HEAD~3`, `main..feature`,
+  `origin/main..HEAD`, `a...b`), nor are option values inside the folder (`--outDir=dist`). They are not a defence against a broken-into team server.
 - **Gating item for PR c (b2):** the verdict field on a call is not signed. The team page relays `browser.call` to the
   app, so script running in the team page (an XSS) could add `auto` to a terminal_run it forwards. Before the mode
   sheet or the first-run card can turn 자동 on, the verdict must come over a channel the page cannot write (the app's

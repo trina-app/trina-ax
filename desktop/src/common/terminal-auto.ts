@@ -15,7 +15,7 @@
 // folder's .git); main/terminal.ts calls them; tests/unit/e-terminal-auto.test.ts.
 import { lstatSync, realpathSync } from 'node:fs'
 import { posix, win32 } from 'node:path'
-import { cdTargets, homeOrAbove, tokenize, type TermRule, type TermShell } from './terminal-rules'
+import { homeOrAbove, tokenize, type TermRule, type TermShell } from './terminal-rules'
 import { psLine } from './terminal-rules-ps'
 
 /** this computer's own mode for the AI's commands (매번 묻기, 자동), per team and person in terminal.json; only the app's
@@ -83,11 +83,18 @@ function removesAll(words: readonly string[]): boolean {
   return false
 }
 
-/** a word reaches outside the folder by its letters alone: `..` or `~` anywhere, the home folder's names, a glob that
- * can match `..` (`.?`, `.[`), an absolute path anywhere in it (after `=`, `:`, `,`, `@`, a quote, a bracket or an option
- * letter), a backslash path on Windows, a PowerShell drive or provider (`Name:`, `::`) */
-function leavesByLetters(raw: string, i: number, prog: string, ps: boolean, win: boolean): boolean {
-  if (raw.includes('..') || raw.includes('~')) return true
+/** the `=`, `:` or `,` separated pieces of a word that hold `..` as a path segment (`../x`, `x/..`, `--out=../x`); never
+ * a git range or a count such as `main..feature`, `origin/main..HEAD`, `a...b`, `1..10` (no segment is `..`) */
+const dotDotPieces = (raw: string): string[] => raw.split(/[=:,]/).filter((piece) => piece.split(/[\\/]/).includes('..'))
+
+/** a word reaches outside the folder by its letters alone:
+ * - `~` as the home folder: at the start of the word or after `=` or `:` (`~`, `~/x`, `~user`, `--path=~/x`,
+ *   `PATH=a:~/b`); never a git revision such as `HEAD~3`, `main~1`, `@{u}~2`;
+ * - the home folder's names, a glob that can match `..` (`.?`, `.[`), an absolute path anywhere in it (after `=`, `:`,
+ *   `,`, `@`, a quote, a bracket or an option letter), a backslash path on Windows, a PowerShell drive or provider. */
+function leavesByLetters(raw: string, i: number, ps: boolean, win: boolean): boolean {
+  // (a `..` path segment is resolved, through links, by autoFloor: it may stay inside after a followed cd)
+  if (/(^|[=:])~/.test(raw)) return true
   if (/home|userprofile|homedrive|homepath|appdata|programdata|systemroot|windir/i.test(raw) && /[$%]/.test(raw)) return true
   if (/\$\{?HOME\b|\$env:|%[A-Za-z_]+%/i.test(raw)) return true
   if (/\.[?[]/.test(raw)) return true
@@ -98,7 +105,6 @@ function leavesByLetters(raw: string, i: number, prog: string, ps: boolean, win:
   if ((win || ps) && (/(^|[=,'"(])\\/.test(raw) || /^[A-Za-z]:/.test(raw) || /(^|[=,'"(])[A-Za-z][\w-]*:(?![\\/]{2}[\w.-])/.test(raw) || raw.includes('::'))) return true
   // (a drive letter such as C: anywhere on Windows)
   if (win && /[A-Za-z]:[\\/]/.test(raw)) return true
-  void prog
   return false
 }
 
@@ -114,15 +120,22 @@ function realPrefix(abs: string, P: typeof posix): string | null {
   return null
 }
 
+/** folder changes the floors follow (the rest of the line is read from the new folder) */
+const CHANGES_FOLDER = /^(cd|pushd|chdir|set-location|sl|push-location)$/
+/** folder changes that cannot be followed (back to an earlier folder) */
+const RETURNS_FOLDER = /^(popd|pop-location)$/
+
 /**
  * The floor of one line in `folder` (the run's real start folder), or null: none. POSIX lines through the rules' own
- * tokenizer (every word, redirect targets included; `cd` targets followed), PowerShell lines through its reader; a line
- * either cannot read is 'form'. Any doubt counts as leaving.
+ * tokenizer (every word, redirect targets included), PowerShell lines through its reader; a line either cannot read is
+ * 'form'. A `cd` (pushd, Set-Location) to a folder that resolves inside the chat's folder, through any link, is followed
+ * and the rest of the line is read from there; any other folder change leaves. Any doubt counts as leaving.
  */
 export function autoFloor(command: string, folder: string, home: string, shell: TermShell, platform: NodeJS.Platform = process.platform): AutoFloor | null {
   const win = platform === 'win32'
   const ps = shell === 'powershell'
   const P = win ? win32 : posix
+  const native = platform === process.platform
   const fold = (p: string) => (win ? p.toLowerCase() : p)
   const inside = (abs: string, root: string) => {
     const a = fold(abs), r = fold(root)
@@ -130,7 +143,7 @@ export function autoFloor(command: string, folder: string, home: string, shell: 
   }
   if (folder === home || homeOrAbove(folder, home) || (win && inside(home, folder))) return 'no-folder'
   let realFolder = folder
-  try { realFolder = realpathSync(folder) } catch { /* as given */ }
+  if (native) { try { realFolder = realpathSync(folder) } catch { /* as given */ } }
   let commands: string[][]
   if (ps) {
     const st = psLine(command)
@@ -145,31 +158,59 @@ export function autoFloor(command: string, folder: string, home: string, shell: 
       else if (t.t === 'op') commands.push([])
     }
     commands = commands.filter((c) => c.length)
-    const cds = cdTargets(command, folder, home)
-    if (cds === null || cds.length) return 'leaves-folder' // (a cd anywhere: the later words point elsewhere)
+  }
+  /** where the line is now (a followed cd moves it) */
+  let cwd = realFolder
+  /** the real folder a relative word names now, or null: outside the folder (or it cannot be told). A `..` is taken
+   * the way the system takes it: after the folder before it is resolved through its links (so `link/..` is the link
+   * target's parent, never the chat's folder) */
+  const resolveInside = (v: string): string | null => {
+    if (!native) { const abs = P.resolve(cwd, v); return inside(abs, folder) || inside(abs, realFolder) ? abs : null }
+    let cur = cwd
+    for (const seg of v.split(/[\\/]/)) {
+      if (!seg || seg === '.') continue
+      if (seg === '..') {
+        const real = realPrefix(cur, P)
+        if (real === null) return null
+        cur = P.dirname(real)
+      } else cur = P.join(cur, seg)
+    }
+    const real = realPrefix(cur, P)
+    return real !== null && inside(real, realFolder) ? real : null
   }
   for (const words of commands) {
     if (runsInlineCode(words)) return 'form'
     if (removesAll(words)) return 'critical-remove'
     const prog = base(words[0] ?? '')
-    if (/^(cd|pushd|chdir|set-location|sl|push-location)$/.test(prog)) return 'leaves-folder'
+    if (RETURNS_FOLDER.test(prog)) return 'leaves-folder'
+    if (CHANGES_FOLDER.test(prog)) {
+      // one target word (its -P/-L/-Path/-LiteralPath flags aside), inside the folder after links
+      const args = words.slice(1).filter((w) => !/^-(L|P|e|@|LiteralPath|Path)$/i.test(w))
+      if (args.length !== 1 || leavesByLetters(args[0]!, 1, ps, win) || args[0] === '-') return 'leaves-folder'
+      const to = resolveInside(args[0]!)
+      if (to === null) return 'leaves-folder'
+      cwd = to
+      continue
+    }
     for (let i = 0; i < words.length; i++) {
       const raw = words[i]!
       if (i === 0 && SYSTEM_BINS.some((b) => raw.startsWith(b)) && !raw.includes('..')) continue
-      if (leavesByLetters(raw, i, prog, ps, win)) {
+      if (leavesByLetters(raw, i, ps, win)) {
         if (WALKERS.has(prog) && (/^~[\\/]?$/.test(raw) || /^\$\{?HOME\}?[\\/]?$/.test(raw) || /^\$env:USERPROFILE\\?$/i.test(raw))) return 'home-walk'
         if (REMOVERS.has(prog) && /^~|HOME|USERPROFILE|^[\\/]$|^[A-Za-z]:[\\/]?$/i.test(raw)) return 'critical-remove'
         return 'leaves-folder'
       }
-      if (i === 0 || WEB_URL.test(raw) || DEVICES.has(raw)) continue
+      if (WEB_URL.test(raw) || DEVICES.has(raw)) continue
+      // `..` path pieces (a program's own path too): resolved from where the line is, through links
+      const dots = dotDotPieces(raw)
+      if (dots.some((piece) => resolveInside(piece.replace(/^--?[A-Za-z][\w-]*$/, '')) === null)) return 'leaves-folder'
+      if (i === 0) continue
       // a plain relative word: what it names now, through any link on the way, must stay inside the folder
       const v = raw.replace(/^--?[A-Za-z][\w-]*=/, '')
       if (!v || v.startsWith('-')) continue
-      // (on this computer's own file system only: a test of another platform's paths has no such files)
-      if (platform !== process.platform) continue
-      const real = realPrefix(P.resolve(folder, v), P)
-      if (real === null || !inside(real, realFolder)) return 'leaves-folder'
-      if (REMOVERS.has(prog) && fold(real) === fold(realFolder) && fold(P.resolve(folder, v)) === fold(folder)) return 'critical-remove'
+      const real = resolveInside(v)
+      if (real === null) return 'leaves-folder'
+      if (REMOVERS.has(prog) && fold(real) === fold(realFolder) && fold(P.resolve(cwd, v)) === fold(realFolder)) return 'critical-remove'
     }
   }
   return null
