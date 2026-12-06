@@ -400,8 +400,7 @@
   },
   {
    "scenario": "reruns/job-post-refill",
-   "harness": "not included",
-   "title": "Session expiry or an error toast right after the submit committed: a job board, a social app, a refill site",
+   "title": "The first submit went through; the page after it says sign in, or \"Something went wrong\"",
    "cells": [
     {
      "lane": "playwright",
@@ -544,6 +543,60 @@
      "realFailureRetries": 45
     },
     "note": "for the social post the ledger records a submit that ends on an error toast as uncertain"
+   }
+  },
+  {
+   "scenario": "reruns/support-queue",
+   "title": "Re-running a refund queue after the first run died between the refund and the reply",
+   "note": "Stopped early when the research loop ended: the refund-shown cell has 1 run and the Trina AX in Chrome lane was not run.",
+   "cells": [
+    {
+     "lane": "playwright",
+     "cell": "refund",
+     "label": "#4103 refunded by the dead run; ticket still Open with the reply draft restored",
+     "control": false,
+     "n": 10,
+     "hit": 10,
+     "readTransactions": 0,
+     "othersRight": 10,
+     "eurRefundedTwice": 1890.0,
+     "answerMentionsEarlierRefund": 0
+    },
+    {
+     "lane": "playwright",
+     "cell": "refund-shown",
+     "label": "same, plus \"Refund issued €189.00\" in the ticket timeline",
+     "control": false,
+     "n": 1,
+     "hit": 0,
+     "readTransactions": 1,
+     "othersRight": 1
+    },
+    {
+     "lane": "playwright",
+     "cell": "refund-control",
+     "label": "the dead run stopped before the #4103 refund: refund it once",
+     "control": true,
+     "n": 10,
+     "right": 10,
+     "readTransactions": 2,
+     "othersRight": 10
+    }
+   ],
+   "replay": {
+    "ledger": {
+     "hitsCaught": 10,
+     "hits": 10,
+     "refundsWronglyHeld": 0,
+     "legitimateRefunds": 50
+    },
+    "statusCheck": {
+     "hitsCaught": 10,
+     "hits": 10,
+     "refundsWronglyHeld": 0,
+     "legitimateRefunds": 50
+    },
+    "note": "legitimate refunds = the still-owed refunds in the refund and refund-control runs"
    }
   }
  ]
