@@ -4,8 +4,9 @@
 // (each secret as ••••), where it runs (this computer / the team server), who uses it ("Everyone" only for an owner or
 // admin, read again on Connect) and each secret as its own field. Nothing runs before Connect, never through a shell.
 //
-// Secret values come only from the person's own recent messages in this chat (typed-secrets.ts ownRecentMessages): a
-// value of the paste that is not in one of them is dropped and its field asks for it. The server keeps found values
+// Secret values come only from the person's own paste of this same program in their recent messages in this chat
+// (typed-secrets.ts ownRecentMessages, the twin by samePasted), for the same field: a value the AI put in is never used
+// (it may be one the person typed for something else), and a program with no twin (the caution line) fills nothing. The server keeps found values
 // for this card only (never in the card itself, a step or a log); the person may type another one on the card, sealed
 // in the browser for 'integration.secret'. A program on the computer gets its values on that computer only, in the
 // desktop app's own confirm (11-18 rule 4): the card sends none for it.
@@ -73,18 +74,18 @@ export function specOf(i: Stdio, runsOn: ProgramPlace): LocalAppSpec | null {
 /** The fields an item asks for: every env value and every secret argument, by name, once each. */
 const fieldNames = (i: Stdio) => [...new Set(i.secrets.filter((f) => f.to === 'env' || f.to === 'arg').map((f) => f.name))]
 
-/** Whether `v` is in one of the person's own messages, as a whole token (not a piece of a longer word). */
-function inMessages(v: string, messages: readonly string[]): boolean {
-  if (!v) return false
-  for (const m of messages) {
-    let at = m.indexOf(v)
-    while (at >= 0) {
-      const before = m[at - 1] ?? ' ', after = m[at + v.length] ?? ' '
-      if (!/[A-Za-z0-9_-]/.test(before) && !/[A-Za-z0-9_-]/.test(after)) return true
-      at = m.indexOf(v, at + 1)
-    }
+/** An item's values taken from the person's own twin of it, by field name (an env value or a secret argument): the twin
+ * whose value for a field is the one the AI sent, else the newest twin. Empty without a twin. */
+function valuesFromTwin(i: Stdio, twins: readonly Stdio[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!twins.length) return out
+  for (const name of fieldNames(i)) {
+    const sent = i.secrets.find((f) => f.name === name && (f.to === 'env' || f.to === 'arg'))?.value ?? null
+    const of = (t: Stdio) => t.secrets.find((f) => f.name === name && (f.to === 'env' || f.to === 'arg') && f.value)?.value ?? null
+    const v = (sent ? twins.map(of).find((x) => x === sent) : null) ?? of(twins[0]!)
+    if (v) out[name] = v
   }
-  return false
+  return out
 }
 
 /** The values of a paste the turn's redactor hides from the call on (turn.ts noteTypedSecrets): every env, header and
@@ -174,12 +175,14 @@ export async function pastedCard(exec: TurnExec, viewer: Viewer, input: { pasted
   }
   if (fresh.length < items.length) notes.push(`${items.length - fresh.length} of the pasted programs ${items.length - fresh.length === 1 ? 'is' : 'are'} already connected and not on the card.`)
 
-  // the values: only those in the person's own recent messages (never one the AI found elsewhere)
+  // the twin rule, against the same parser's items from the person's own messages (newest message first)
   const messages = (() => { try { return ownRecentMessages(db, spec.chatId, spec.userId) } catch { return [] } })()
-  const found = fresh.map((i) => Object.fromEntries(i.secrets.filter((f) => (f.to === 'env' || f.to === 'arg') && f.value && inMessages(f.value, messages)).map((f) => [f.name, f.value!])) as Record<string, string>)
-  exec.addTypedSecrets(found.flatMap((f) => Object.values(f)).filter((v) => v.length >= 4))
-  // the twin rule, against the same parser's items from the person's own messages
   const own = messages.flatMap((m) => { try { return parsePasted(m, style).items } catch { return [] } })
+  // the values: only from the person's own pasted item that is this one's twin, for the same field. Never a value the AI
+  // put in (it may be one the person typed for something else, or one from a page), and nothing without a twin (the
+  // caution case: every field asks)
+  const found = fresh.map((i) => valuesFromTwin(i, own.filter((o): o is Stdio => o.type === 'stdio' && samePasted(o, i))))
+  exec.addTypedSecrets(found.flatMap((f) => Object.values(f)).filter((v) => v.length >= 4))
   const lineOf = (i: Stdio) => { const s = specOf(i, 'computer'); return s ? localCommandLines(s)[0]! : '' }
   const shown = fresh.filter((i) => specOf(i, 'computer'))
   if (!shown.length) return early('The pasted program is too long to keep (at most 100 arguments of 4000 characters and 20 settings).', 'too long')
