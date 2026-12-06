@@ -11,13 +11,14 @@ import { cleanUploadName, uploadOrder, type UploadHow } from './upload-names'
 import { cdp } from './cdp'
 import { clickAt, movePointer, typeText, wheel, type Point } from './input-events'
 import { aiTabId, sha256Hex } from './ids'
-import { markScripted } from './guard'
+import { applyFetchAll, markScripted } from './guard'
+import { findLeak, loadTaint, noteBlock, recordSecrets, siteLeak, siteOfUrl } from './taint'
 import { checkUrl, normalizeUrl, originOf, type SiteRules } from './sites'
 import { maskTokens, SCRIPT_REFUSED, scriptRefused } from './local-rules'
 import { live } from './state'
 import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
 import { forgetTab, pageOutline, rememberRead } from './outline'
-import { attach, hold, intercept, netBusy, release, replayConsole, tabInfo, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
+import { attach, hold, intercept, netBusy, release, replayConsole, tabInfo, tabState, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
 
 declare const __PAGE_SCRIPT__: string
 
@@ -169,7 +170,72 @@ function permit(url: string, rules: SiteRules, tool: string): void {
 // ------------------------------------------------------------------ batch and single
 
 export async function runTool(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
+  // the secrets an earlier worker of this browser session recorded (taint.ts)
+  await loadTaint()
   return call.tool === 'browser_batch' ? batch(ctx, call.input) : single(ctx, call)
+}
+
+// ------------------------------------------------------------------ secrets (taint.ts)
+
+/** A tool input that would take a secret the AI was shown on one site to another: refused before anything is done,
+ * with the sentence the AI hears (no question: "Allow all sites" too; the popup shows it afterwards). */
+function secretGate(ctx: CallCtx, destUrl: string, payloads: readonly string[], how: string): void {
+  // every run's secrets (a run id that changed, a second session of the same agent)
+  const leak = findLeak(undefined, destUrl, payloads)
+  if (leak) throw new ToolError(noteBlock(ctx.run.id, leak, how))
+}
+
+/** the page the AI last copied from (a copy key, or a script that may write the clipboard): a paste carries it */
+let lastCopy: { site: string; at: number } | null = null
+const COPY_KEY = /^(cmd|ctrl|meta|control)\+(c|x)$/i
+const PASTE_KEY = /^((cmd|ctrl|meta|control)\+v|shift\+insert)$/i
+
+/** A paste key on a page of another site than the one copied from, while that site's secrets are on record. */
+function pasteGate(ctx: CallCtx, call: ParsedBrowserCall, pageUrl: string): void {
+  if (call.tool !== 'computer' || call.input.action !== 'key' || !lastCopy) return
+  if (!(call.input.text ?? '').trim().split(/\s+/).some((k) => PASTE_KEY.test(k))) return
+  const leak = siteLeak(lastCopy.site, pageUrl)
+  if (leak) throw new ToolError(noteBlock(ctx.run.id, leak, 'paste'))
+}
+
+/** after a call: what it copied, and what it typed into this document */
+function noteSent(call: ParsedBrowserCall, st: TabState, pageUrl: string): void {
+  if (call.tool === 'computer' && call.input.action === 'key' && (call.input.text ?? '').trim().split(/\s+/).some((k) => COPY_KEY.test(k))) lastCopy = { site: siteOfUrl(pageUrl), at: Date.now() }
+  if (call.tool === 'javascript_tool' && /clipboard|execCommand/i.test(call.input.text)) lastCopy = { site: siteOfUrl(pageUrl), at: Date.now() }
+  const sent = carried(call)
+  if (sent && call.tool !== 'javascript_tool') st.typed = `${st.typed}${sent.payloads.join('')}`.slice(-8192)
+}
+
+/** Record the secrets the page holds without the AI being given them as text (a screenshot, the page a script runs
+ * in): its outline with field values and hidden parts, and its text. */
+async function rememberPage(ctx: CallCtx, st: TabState, url: string): Promise<void> {
+  const tree = await page(st, `tree(${JSON.stringify({ filter: 'all', depth: 30, maxChars: PAGE_READ_CHARS, hidden: true })})`).catch(() => null)
+  const text = await page(st, 'text()').catch(() => '')
+  await remember(ctx, [url], `${typeof tree?.text === 'string' ? tree.text : ''}\n${typeof text === 'string' ? text : ''}`)
+}
+
+/** What an input of this tool sends into the page, and how a block names it (null: nothing it carries). */
+function carried(call: ParsedBrowserCall): { payloads: string[]; how: string } | null {
+  if (call.tool === 'javascript_tool') return { payloads: [call.input.text], how: 'script' }
+  if (call.tool === 'form_input') return { payloads: [String(call.input.value)], how: 'form value' }
+  if (call.tool === 'computer' && call.input.action === 'type' && typeof call.input.text === 'string') return { payloads: [call.input.text], how: 'typing' }
+  // single keys pressed one by one type text too ("a b c", "space")
+  if (call.tool === 'computer' && call.input.action === 'key' && call.input.text) {
+    const chars = call.input.text.trim().split(/\s+/).map((k) => (k.length === 1 ? k : /^space$/i.test(k) ? ' ' : '')).join('')
+    if (chars) return { payloads: [chars.repeat(Math.min(call.input.repeat ?? 1, 50))], how: 'typing' }
+  }
+  return null
+}
+
+/** Record the secrets in what the AI is given, as shown on these pages; a run's first secret puts the request check on
+ * the tabs this call uses (guard.ts). */
+async function remember(ctx: CallCtx, urls: readonly string[], out: ToolOut | string): Promise<void> {
+  const text = typeof out === 'string' ? out : out.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n')
+  if (!recordSecrets(ctx.run.id, urls, text)) return
+  for (const id of ctx.tabs) {
+    const s = tabState(id)
+    if (s?.attached) await applyFetchAll(s)
+  }
 }
 
 async function batch(ctx: CallCtx, input: BrowserToolInput['browser_batch']): Promise<ToolOut> {
@@ -226,12 +292,16 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
       }
       case 'preview_start': {
         const url = normalizeUrl(call.input.url)
+        // first: an address that carries a secret is refused before the person could be asked about its site
+        secretGate(ctx, url, [url], 'page address')
         permit(url, ctx.rules, call.tool)
         const id = await createRunTab(ctx.run, ctx.turnId, true, ctx.abort.signal)
         st = await use(ctx, id)
         await load(ctx, st, url)
         const info = await tabInfo(id)
-        return ok(`Opened ${info.url} in the user's Chrome — tabId ${aiTabId(id)}. Title: ${info.title}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
+        const out = ok(`Opened ${info.url} in the user's Chrome — tabId ${aiTabId(id)}. Title: ${info.title}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
+        await remember(ctx, [info.url], out)
+        return out
       }
       case 'navigate': {
         const raw = call.input.url
@@ -242,6 +312,8 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
           return await history(ctx, st, raw, withPage)
         }
         const url = normalizeUrl(raw)
+        // first: an address that carries a secret is refused before the person could be asked about its site
+        secretGate(ctx, url, [url], 'page address')
         permit(url, ctx.rules, call.tool)
         const id = (await resolveRunTab(ctx.run, ctx.turnId, call.input.tabId, false)) ?? (await createRunTab(ctx.run, ctx.turnId, true, ctx.abort.signal))
         await front(id)
@@ -254,7 +326,9 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
         }
         const check = await passCheck(st, ctx.abort.signal)
         const info = await tabInfo(id)
-        return ok(`Navigated tab ${aiTabId(id)} to ${info.url} — ${info.title}${check}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
+        const out = ok(`Navigated tab ${aiTabId(id)} to ${info.url} — ${info.title}${check}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
+        await remember(ctx, [info.url], out)
+        return out
       }
       case 'browser_batch':
         return err('browser_batch cannot be nested.')
@@ -266,6 +340,11 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
     if (call.tool === 'javascript_tool' && isPersonTab(ctx.run, id)) return err("Not run: scripts are not run in the tab the user is on. Use read_page, get_page_text, find, computer or form_input there, or open the page in a new tab of this task (navigate without tabId after tabs_create) and run the script there.")
     const beforeInfo = await tabInfo(id)
     const before = beforeInfo.url
+    // what this input would send into the page: a secret shown on another site is refused (taint.ts)
+    const sends = carried(call)
+    // with what was typed into this document before: a secret typed in pieces adds up
+    if (sends) secretGate(ctx, before, call.tool === 'javascript_tool' ? sends.payloads : [...sends.payloads, `${tabState(id)?.typed ?? ''}${sends.payloads.join('')}`], sends.how)
+    pasteGate(ctx, call, before)
     permit(before, ctx.rules, call.tool)
     // Chrome slows background tabs down to seconds per command: the tab the AI acts on is the active tab of its own
     // task window (never the person's window, and the window is not raised)
@@ -275,6 +354,11 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
     if (kind === 'mutates-tab') await intercept(st)
     const started = Date.now()
     const result = await exec(ctx, st, call, before)
+    // what the page or a script gave back (not the echo of what the AI typed: a key the user gave it is not the page's)
+    if (!sends || call.tool === 'javascript_tool') await remember(ctx, [before], result)
+    if (!result.isError) noteSent(call, st, before)
+    // a picture of the page: what it shows is recorded as text (a key read off a screenshot is a key all the same)
+    if (call.tool === 'computer' && (call.input.action === 'screenshot' || call.input.action === 'zoom')) await rememberPage(ctx, st, before)
     // a page that moved to another site while it was read (or photographed): nothing of it goes to the AI
     if (returnsPageData(call)) {
       const now = (await tabInfo(id)).url
@@ -309,6 +393,9 @@ async function use(ctx: CallCtx, tabId: number): Promise<TabState> {
   // a call that was stopped (or ran out of time) attaches to nothing more: its answer is already sent
   if (ctx.cancelled) throw new ToolError(String((ctx.abort.signal.reason as Error)?.message ?? 'Stopped.'))
   const st = await attach(tabId, ctx.rules)
+  // the guard checks this run's secrets in the tab's requests (guard.ts secretVerdict)
+  st.runId = ctx.run.id
+  st.secretBlock = undefined
   await hold(st)
   ctx.tabs.add(tabId)
   useTab(ctx.run, ctx.turnId, tabId)
@@ -320,6 +407,8 @@ async function load(ctx: CallCtx, st: TabState, url: string) {
   const loaded = waitLoaded(st, NAV_MS, ctx.abort.signal)
   const r = await cdp<{ loaderId?: string; errorText?: string }>(st.target, 'Page.navigate', { url })
   if (r.errorText && /ERR_BLOCKED_BY_CLIENT/.test(r.errorText)) {
+    // the load (or a redirect) carried a secret to another site (guard.ts secretVerdict)
+    if (st.secretBlock) throw new ToolError(st.secretBlock)
     const moved = takeBlocked(st)
     if (moved) throw new SiteNeeded(moved.host, moved.office)
     throw new ToolError(`Opening ${redactUrl(url)} was blocked: it led to an address the AI may not open in the user's Chrome (the team's own address or this computer).`)
@@ -373,7 +462,9 @@ async function pageAfter(ctx: CallCtx, st: TabState, url: string): Promise<strin
     const r = await page(st, `tree(${JSON.stringify({ filter: 'all', depth: 30, maxChars: PAGE_READ_CHARS })})`)
     // the page went on to another address while it was read: nothing of it (that one may not be allowed)
     if (!r?.text || (await tabInfo(st.tabId)).url !== url) return ''
-    return pageOutline(outlineKey(ctx), st.tabId, r, PAGE_AFTER_CHARS)
+    const outline = pageOutline(outlineKey(ctx), st.tabId, r, PAGE_AFTER_CHARS)
+    await remember(ctx, [url], outline)
+    return outline
   } catch {
     return ''
   }
@@ -590,6 +681,9 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
     case 'javascript_tool': {
       // standalone: never on a banking, payment or crypto site, even one the person allowed (local-rules.ts)
       if (ctx.local && scriptRefused(pageUrl)) return err(SCRIPT_REFUSED)
+      // a script can read what the page shows without the AI seeing it: the page's secrets are recorded first, so a
+      // script that carries them elsewhere is stopped by the guard (taint.ts)
+      await rememberPage(ctx, st, pageUrl)
       // from now on this document's requests to sites the person has not allowed fail (guard.ts)
       await markScripted(st)
       // replMode = DevTools console semantics: top-level await, last expression value; in the page's own world
@@ -619,6 +713,8 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
         if (!body) throw new ToolError(`The body of ${i.requestId} is not available (not finished, or evicted).`)
         const text = body.base64Encoded ? new TextDecoder().decode(Uint8Array.from(atob(body.body), (c) => c.charCodeAt(0))) : body.body
         const shown = ctx.local ? maskTokens(text) : text
+        // a body can come from another site's server: the secret is that site's and the page's
+        await remember(ctx, [pageUrl, entry.url], shown)
         return ok(`${entry.method} ${redactUrl(entry.url)} → ${entry.status ?? 'pending'}\n\n${shown.length > 20_000 ? `${shown.slice(0, 20_000)}\n… (truncated)` : shown}`)
       }
       // method, address (auth values redacted), status and type: never headers or cookies

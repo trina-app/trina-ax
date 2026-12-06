@@ -17,6 +17,10 @@ import { answerAsk as answerLocalAsk, askProfiles, askView, autoLocal, noticeOff
 import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
 import { armAutoPair, autoPair, tellApp } from './app-hello'
 import { openWelcome, showLinkedTab } from './welcome-tab'
+import { allowPair, loadTaint, secretNotices } from './taint'
+
+/** a secret-guard notice stays in the popup this long */
+const SECRET_NOTICE_MS = 60 * 60_000
 
 export interface PopupStatus {
   linked: boolean
@@ -48,6 +52,8 @@ export interface PopupStatus {
   platform: string
   /** this extension's version: the setup command of the same version */
   version: string
+  /** secrets the guard kept from going to another site lately (taint.ts), newest first: masked, never the value */
+  secrets: { id: string; masked: string; from: string; to: string; allowed: boolean }[]
 }
 
 installTabListeners()
@@ -125,6 +131,7 @@ async function status(asking = false): Promise<PopupStatus> {
     local: await localStatus(),
     platform: await Promise.resolve().then(() => chrome.runtime.getPlatformInfo()).then((p) => p.os, () => 'mac'),
     version: chrome.runtime.getManifest().version,
+    secrets: await loadTaint().then(() => secretNotices().filter((n) => Date.now() - n.at < SECRET_NOTICE_MS).slice(0, 3).map((n) => ({ id: n.id, masked: n.masked, from: n.from, to: n.to, allowed: n.allowed === true }))),
   }
 }
 
@@ -211,6 +218,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         break
       case 'stop':
         if (typeof msg.runId === 'string') stopRun(msg.runId)
+        break
+      case 'secretAllow':
+        // "Allow these two sites" on the popup's notice: that secret may go from its site to that site
+        await loadTaint()
+        if (typeof msg.id === 'string') allowPair(msg.id)
         break
       case 'rename': {
         const name = cleanLabel(String(msg.label ?? ''))
