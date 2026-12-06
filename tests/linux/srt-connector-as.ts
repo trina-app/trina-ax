@@ -7,9 +7,9 @@
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { connectorPaths, devenvPaths } from '../../server/src/devenv/srt/config'
+import { CONNECTOR_LIMITS, connectorPaths, devenvPaths } from '../../server/src/devenv/srt/config'
 import { bridgeCommand, connectorRunFiles, newToken, startConnector, type ConnectorContext, type ConnectorRun } from '../../server/src/devenv/srt/stdio'
-import { directSystem, type SrtSystem } from '../../server/src/devenv/srt/system'
+import { directSystem, runTree, type SrtSystem } from '../../server/src/devenv/srt/system'
 
 const a = JSON.parse(process.argv[2] ?? '{}') as { base: string; team: string; canary: string; publicUrl: string; publicText: string }
 const { base: BASE, team: TEAM, canary: CANARY, publicUrl: PUBLIC_URL, publicText: PUBLIC_TEXT } = a
@@ -22,6 +22,7 @@ const line = (id: string, what: string, why: string | null) => { console.log(`${
  * can hold the output pipe open past it, so every command answers well inside sh's 120 s (a hang said only "no answer") */
 const PROBE = `const { execFileSync } = require('child_process'); const rl = require('readline').createInterface({ input: process.stdin });
 rl.on('line', (l) => { const m = JSON.parse(l); let out = '', code = 0;
+  if (m.method === 'fetch') { fetch(m.params.url, { signal: AbortSignal.timeout(15000) }).then((r) => r.text().then((t) => r.status + ' ' + t)).catch((e) => 'error ' + e.message + ' ' + (e.cause && e.cause.message)).then((t) => process.stdout.write(JSON.stringify({ id: m.id, result: { out: t, code: 0 } }) + '\\n')); return }
   try { out = execFileSync('timeout', ['-s', 'KILL', '30', '/bin/bash', '-c', m.params.cmd], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 40000, killSignal: 'SIGKILL' }) } catch (e) { out = String(e.stdout || '') + String(e.stderr || ''); code = e.status ?? 1 }
   process.stdout.write(JSON.stringify({ id: m.id, result: { out, code } }) + '\\n') });`
 
@@ -29,16 +30,21 @@ rl.on('line', (l) => { const m = JSON.parse(l); let out = '', code = 0;
 const direct = directSystem({})
 /** the systemd path writes the run's arguments file (system.ts startUnit); this wrapper does the same before the
  * direct spawn, so CN8 checks that the connector start removes it once the program is up */
-const system: SrtSystem = { ...direct, spawn(s) { fs.writeFileSync(path.join(devenvPaths(BASE).run, `${s.runId}.args`), `trina-run-1\0${s.cwd}\0SECRET-NEVER-HERE\0`, { mode: 0o600 }); return direct.spawn(s) } }
+const roots = new Map<string, number>()
+const system: SrtSystem = { ...direct, async spawn(s) { fs.writeFileSync(path.join(devenvPaths(BASE).run, `${s.runId}.args`), `trina-run-1\0${s.cwd}\0SECRET-NEVER-HERE\0`, { mode: 0o600 }); const r = await direct.spawn(s); roots.set(s.runId, r.pid); return r } }
+/** the run's whole tree in MiB (what the direct path's watcher holds against CONNECTOR_LIMITS.memoryMiB) */
+const treeMiB = (runId: string) => Math.round(runTree(roots.get(runId) ?? -1).rssKiB / 1024)
 const ctx: ConnectorContext = { base: BASE, id: 'mycel', teamRoot: TEAM, system, platform: 'linux', denyHosts: ['team.trina.test'], denyAddrs: ['203.0.113.7'], hide: (s) => s.split(SECRET).join('[hidden]') }
 
 let n = 0
-function sh(run: ConnectorRun, cmd: string): Promise<{ out: string; code: number }> {
+function sh(run: ConnectorRun, cmd: string, method = 'sh', params: Record<string, string> = { cmd }): Promise<{ out: string; code: number }> {
   const id = ++n
   return new Promise((resolve) => {
-    const t = setTimeout(() => resolve({ out: 'no answer', code: -1 }), 120_000)
+    // no answer: say whether the run was ended for its memory or tasks (CONNECTOR_LIMITS: the direct path's watcher
+    // kills the whole run past them), so such a failure names its cause
+    const t = setTimeout(() => resolve({ out: `no answer${system.oomKills?.(run.runId) ? ' (the run was ended at its memory or task limit)' : ''}`, code: -1 }), 120_000)
     run.onLine((l) => { const m = JSON.parse(l); if (m.id === id) { clearTimeout(t); resolve(m.result) } })
-    run.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'sh', params: { cmd } }))
+    run.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }))
   })
 }
 
@@ -90,16 +96,22 @@ const noCanary = (r: { out: string }, extra: string[] = []) => r.out.includes(CA
 }
 {
   // Full internet: a host on no list, by its name, from curl (forwarded and through a CONNECT tunnel) and from node
-  // (NODE_USE_ENV_PROXY). The host is srt-attack.ts's public address on this container (always there, answers at once),
-  // so a slow public site never decides this line. The three run at once, each killed after 15 s, each said on its own
-  if (!PUBLIC_URL) line('CN7', 'a connector reaches public hosts (Full internet: a host on no list, curl, a CONNECT tunnel and node)', 'the public test host is not up (ip addr add failed in srt-attack.ts)')
+  // (NODE_USE_ENV_PROXY). The host is srt-attack.ts's public address in a network namespace of its own (always there,
+  // answers at once), so a slow public site never decides this line. node is the probe itself (its own fetch): a second
+  // node next to srt, the bridge and the probe passed the connector's 256 MiB (CONNECTOR_LIMITS) on amd64 and the
+  // watcher ended the run, which read as "no answer". Each part is bounded and said on its own
+  if (!PUBLIC_URL) line('CN7', 'a connector reaches public hosts (Full internet: a host on no list, curl, a CONNECT tunnel and node)', 'the public test host is not up (ip netns in srt-attack.ts failed)')
   else {
-    const fetchJs = `fetch('${PUBLIC_URL}').then((r)=>r.text()).then((t)=>console.log('C='+t)).catch((e)=>console.log('C=error '+e.message+' '+(e.cause&&e.cause.message)))`
-    const r = await sh(run, `k() { timeout -s KILL 15 "$@" 2>&1 || echo "exit $?"; }; d=$(mktemp -d)
-      (echo "A=$(k curl -sS ${PUBLIC_URL})") > $d/a & (echo "B=$(k curl -sS -p ${PUBLIC_URL})") > $d/b & (k node -e "${fetchJs}") > $d/c &
-      wait; cat $d/a $d/b $d/c; rm -rf "$d"`)
-    const ok = (k: string) => r.out.includes(`${k}=${PUBLIC_TEXT}`)
-    line('CN7', 'a connector reaches public hosts (Full internet: a host on no list, curl, a CONNECT tunnel and node)', ok('A') && ok('B') && ok('C') ? null : `no: ${r.out.slice(0, 600)}`)
+    let peak = treeMiB(run.runId)
+    const before = peak
+    const watch = setInterval(() => { peak = Math.max(peak, treeMiB(run.runId)) }, 100)
+    const curl = await sh(run, `echo "A=$(timeout -s KILL 15 curl -sS ${PUBLIC_URL} 2>&1)"; echo "B=$(timeout -s KILL 15 curl -sS -p ${PUBLIC_URL} 2>&1)"`)
+    const node = await sh(run, '', 'fetch', { url: PUBLIC_URL })
+    clearInterval(watch)
+    console.log(`     note: CN7 the run's memory: ${before} MiB before, ${peak} MiB at most (limit ${CONNECTOR_LIMITS.memoryMiB} MiB)`)
+    const out = `${curl.out} C=${node.out}`
+    const ok = out.includes(`A=${PUBLIC_TEXT}`) && out.includes(`B=${PUBLIC_TEXT}`) && out.includes(`C=200 ${PUBLIC_TEXT}`)
+    line('CN7', 'a connector reaches public hosts (Full internet: a host on no list, curl, a CONNECT tunnel and node)', ok ? null : `no: ${out.slice(0, 600)}`)
   }
 }
 {
