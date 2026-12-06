@@ -199,6 +199,46 @@ var (
 	devenvRead = map[string]bool{"bin": true, "guard": true, "stage": true}                                                  // read-only in a run
 )
 
+// devenvConnectors is the kind of a program that runs as a connector (server/src/devenv/srt/stdio.ts): devenv/connectors/
+// <integrationId>/home is the program's HOME (rwX, its own: the npx and uv caches and its login state stay between
+// starts), devenv/connectors/<integrationId>/run holds its output and exit files (run-wrap writes them; the sandbox does
+// not see the folder). Nothing else under a connector's folder, and never the kind or a connector's folder whole.
+const devenvConnectors = "connectors"
+
+// connectorPart: the part of devenv/connectors/<id>/<part>... a run gets ("home" or "run"), or "" for anything else.
+// segs start with "devenv".
+func connectorPart(segs []string) string {
+	if len(segs) < 4 || segs[1] != devenvConnectors || !safeID(segs[2]) {
+		return ""
+	}
+	if segs[3] == "home" || segs[3] == "run" {
+		return segs[3]
+	}
+	return ""
+}
+
+// devenvTop: the folder of devenv/ that one run owns and that closes after it (closeAfter, liveOthers): devenv/<kind>/
+// <name>, or a connector's devenv/connectors/<id>/home or run. segs start with "devenv" and have at least 3 parts.
+func devenvTop(segs []string) []string {
+	if connectorPart(segs) != "" {
+		return segs[:4]
+	}
+	return segs[:3]
+}
+
+// safeID: an id that the server makes a folder name of (server/src/devenv/srt/config.ts SAFE_ID_RE)
+func safeID(s string) bool {
+	if len(s) < 1 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // rule: what one folder or file under <base> gets. recurse: the same for every entry below. dflt: folders also get
 // the default ACL. ok false: the policy gives the run account nothing here (the walk does not enter it).
 type rule struct {
@@ -314,6 +354,18 @@ func pathGrant(base, abs string, write bool) (grant, bool) {
 			return grant{}, false
 		}
 		k := segs[1]
+		if k == devenvConnectors {
+			switch connectorPart(segs) {
+			case "home":
+				return grant{segs: segs, r: rule{ok: true, run: permRWX, recurse: true, dflt: true}}, true
+			case "run":
+				// the output and exit files: written by run-wrap, never read in the sandbox (srt's settings do not name it)
+				if write {
+					return grant{segs: segs, r: rule{ok: true, run: permRWX, recurse: true, dflt: true}}, true
+				}
+			}
+			return grant{}, false
+		}
 		switch {
 		case devenvOwn[k]:
 			return grant{segs: segs, r: rule{ok: true, run: permRWX, recurse: true, dflt: true}}, true
@@ -405,7 +457,7 @@ func runGrants(base, runID string, s *runSettings, a *runArgs) []grant {
 			out = append(out, g)
 		}
 		for _, f := range []string{a.stdout, a.stderr} {
-			if segs, err := splitUnder(base, f); err == nil && len(segs) >= 4 && segs[0] == "devenv" && (devenvLogs[segs[1]] || segs[1] == "rt") {
+			if segs, err := splitUnder(base, f); err == nil && len(segs) >= 4 && segs[0] == "devenv" && (devenvLogs[segs[1]] || segs[1] == "rt" || (len(segs) == 5 && connectorPart(segs) == "run")) {
 				out = append(out, grant{segs: segs, r: rule{ok: true, run: permRW}, file: true})
 			}
 		}
