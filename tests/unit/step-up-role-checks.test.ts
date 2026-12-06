@@ -87,6 +87,8 @@ const ALLOWED: Record<string, number> = {
   'skills/move.ts': 2,
   'skills/share.ts': 2,
   'system/managed.ts': 3,
+  // display: the GitHub-mode repository's name is shown to its setter, the owner and admins (folder sync, 12-06)
+  'sync/github.ts': 4,
   'team-files/service.ts': 14,
 }
 
