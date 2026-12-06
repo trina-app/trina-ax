@@ -656,14 +656,14 @@ describe('the srt settings file', () => {
     const o = { base: BASE, userId: 'alice', teamRoot: TEAM, work: null, platform: 'linux' as const }
     const e = runEnv({ ...o, boxPython: BOX_PYTHON_BIN, nodeLibs: BOX_NODE_LIBS })
     // the git wrapper and node first, then the box's Python (python3 there); the user site stays off (planted .pth files)
-    expect(e.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:${BOX_PYTHON_BIN}:/usr/local/bin:/usr/bin:/bin`)
+    expect(e.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:${BOX_PYTHON_BIN}:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin`)
     expect(e.PYTHONNOUSERSITE).toBe('1')
     // and pip install --user has nowhere to write (PEP 668 does not stop it in a venv)
     expect(e.PYTHONUSERBASE).toBe('/dev/null/python-user')
     expect(e.NODE_PATH).toBe(BOX_NODE_LIBS)
     // a server without them (an older install, --minimal): the system's python3 and no NODE_PATH
     const none = runEnv({ ...o, boxPython: null, nodeLibs: null })
-    expect(none.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:/usr/local/bin:/usr/bin:/bin`)
+    expect(none.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin`)
     expect(none.NODE_PATH).toBeUndefined()
     // the paths are what the list and install-srt.sh make, and readable in a run (SYSTEM_READ_PATHS has /opt/trina)
     const list = JSON.parse(fs.readFileSync(path.join(REPO, 'scripts/system/packages.json'), 'utf8'))
