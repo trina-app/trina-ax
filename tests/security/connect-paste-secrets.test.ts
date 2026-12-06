@@ -42,7 +42,7 @@ async function start(user: string, said: string, directives: unknown[]) {
   // a directive given as text is written as it is (a JSON escape in it stays one in the person's message)
   const content = [said, ...directives.map((d) => `@fake ${typeof d === 'string' ? d : JSON.stringify(d)}`)].join('\n')
   const r = await h.api(user).call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
-  return { chatId: chat.id, turnId: r.turnId, messageId: r.assistantMessage.id, userMessageId: r.userMessage.id }
+  return { chatId: chat.id, turnId: r.turnId, messageId: r.assistantMessage.id, userMessageId: r.userMessage!.id }
 }
 const cardOf = (turnId: string) => waitFor(() => published.find((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === turnId)?.ev.data.request, { timeoutMs: 20_000, what: 'card' })
 const doneOf = (messageId: string) => waitFor(() => published.find((p) => p.ev.type === 'message.done' && p.ev.data.messageId === messageId)?.ev.data.message as { content: string; steps: unknown[] } | undefined, { timeoutMs: 30_000, what: 'message.done' })
