@@ -1,9 +1,10 @@
 // "AI 연결" wherever no AI answers (docs/DECISIONS.md "W2 — AI connection first"): one way in, the same everywhere.
-// The welcome step shows ConnectAiPanel: the three ways at once, "Claude 구독 연결" (추천) first, then "ChatGPT 구독 연결"
-// and "API 키로 연결". Home shows one quiet line under the greeting instead (NoAiCard, QA TC-5447): one button
-// ("Claude 연결하기"), the other ways under "다른 방법".
+// The welcome step shows ConnectAiPanel: the ways at once, "API 키로 연결" (추천) first, then "Claude 구독 연결" and
+// "ChatGPT 구독 연결" (docs/decisions/20261206-api-key-first-default.md: a new team starts with an API key, sharing one
+// subscription with the team is the owner's opt-in). Home shows one quiet line under the greeting instead (NoAiCard,
+// QA TC-5447): one button (the first way), the other ways under "다른 방법".
 // The line above the composer and a failed answer show ConnectAiButton ("AI 연결하기"; a member's "내 AI 연결하기"): one
-// button where there is room for one line, opening on the recommended way, with "다른 방법" in the dialog for the rest.
+// button where there is room for one line, opening the dialog on its list of ways (the API key first).
 // The setup row and the end screen of the welcome steps (`panel`) open a dialog titled "AI 연결" with the same three
 // ways as the welcome step (the walk of PR #100: the row said "AI 연결하기" and opened "계정 추가" on Claude alone).
 // Each opens Admin › AI connections' own AddCredential dialog in its simple form (the whole team, named after the kind,
@@ -15,10 +16,12 @@ import { ChevronDown } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import type { CredentialKind } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
+import { confirmSharedSubscriptions } from '../../lib/sharedSubscriptions'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { useAiAccess } from '../../store/aiAccess'
 import { toast } from '../../store/ui'
 import { MenuButton } from '../rooms/MenuButton'
+import { useMe } from '../../store/session'
 import { Button, ErrorNote, Modal, Skeleton } from '../ui'
 
 // the dialog comes with Admin's page: loaded when it is first opened, not with Home
@@ -32,12 +35,13 @@ async function waysOf(personal: boolean): Promise<Ways> {
     const r = await api.call(API.myCredentials)
     return { allowedKinds: r.allowedKinds, gateway: r.anthropicGateway, sharedSubscriptions: false }
   }
+  // the team's ways come with the person's AI access (no admin read, so the Welcome's AI step never asks for the
+  // step-up); an older server without them: Admin's list
+  const a = await api.call(API.getAiAccess)
+  if (a.teamWays) return { allowedKinds: a.teamWays.allowedKinds, gateway: a.teamWays.anthropicGateway, sharedSubscriptions: a.teamWays.sharedSubscriptions }
   const r = await api.call(API.listCredentials)
   return { allowedKinds: r.allowedKinds, gateway: r.anthropicGateway, sharedSubscriptions: r.sharedSubscriptions }
 }
-
-/** a shared Claude subscription is the one primary way while the team allows it (a personal one always may be) */
-const claudeOf = (w: Ways, personal: boolean) => w.allowedKinds.includes('anthropic-oauth') && (personal || w.sharedSubscriptions)
 
 /** After the dialog: does AI answer now? (a key the provider could not check yet counts: it is tried at the first
  * question) */
@@ -60,14 +64,17 @@ function Dialog({ ways, personal, kind, onlyKinds, onClose, onDone }: { ways: Wa
 type Way = { id: 'claude' | 'chatgpt' | 'keys'; label: MessageKey; kind?: CredentialKind; onlyKinds?: CredentialKind[] }
 const KEY_KINDS: CredentialKind[] = ['anthropic-api-key', 'openai-api-key']
 
-/** A subscription is offered while the team allows sharing one (the dialog would refuse it otherwise); a key way while
- * the team allows either key. */
-function waysShown(w: Ways): Way[] {
+/** The API key first (the recommended way: docs/decisions/20261206-api-key-first-default.md), while the team allows
+ * either key. Then the subscriptions the deployment allows: while the team shares subscriptions, or for the owner, who
+ * may turn sharing on from here (`canOptIn`: the terms warning first, as in Admin › Team settings). An admin sees no
+ * subscription while sharing is off (the dialog would refuse it; the switch is the owner's). */
+function waysShown(w: Ways, canOptIn: boolean): Way[] {
   const shown: Way[] = []
-  if (claudeOf(w, false)) shown.push({ id: 'claude', label: 'welcome.ai.claude', kind: 'anthropic-oauth' })
-  if (w.sharedSubscriptions && w.allowedKinds.includes('chatgpt')) shown.push({ id: 'chatgpt', label: 'welcome.ai.chatgpt', kind: 'chatgpt' })
   const keys = KEY_KINDS.filter((k) => w.allowedKinds.includes(k))
   if (keys.length) shown.push({ id: 'keys', label: 'welcome.ai.keys', onlyKinds: keys })
+  const subscriptions = w.sharedSubscriptions || canOptIn
+  if (subscriptions && w.allowedKinds.includes('anthropic-oauth')) shown.push({ id: 'claude', label: 'welcome.ai.claude', kind: 'anthropic-oauth' })
+  if (subscriptions && w.allowedKinds.includes('chatgpt')) shown.push({ id: 'chatgpt', label: 'welcome.ai.chatgpt', kind: 'chatgpt' })
   return shown
 }
 
@@ -78,6 +85,7 @@ const quietLink = 'font-medium text-ink underline decoration-line-strong underli
 function useTeamWays(onConnected?: () => void) {
   const t = useT()
   const locale = useLocale()
+  const owner = useMe()?.user.role === 'owner'
   const [ways, setWays] = useState<Ways | null>(null)
   const [open, setOpen] = useState<Way | null>(null)
   const [checking, setChecking] = useState<Way['id'] | null>(null)
@@ -100,20 +108,38 @@ function useTeamWays(onConnected?: () => void) {
       setChecking(null)
     }
   }
+  /** a way chosen: a subscription while the team does not share one asks the owner first (the same warning and
+   * acknowledgement as the switch in Admin › Team settings), turns sharing on, then opens its sign-in */
+  const choose = async (way: Way) => {
+    if (!ways) return
+    if (way.id !== 'keys' && !ways.sharedSubscriptions) {
+      if (!(await confirmSharedSubscriptions())) return
+      setError(null)
+      try {
+        const r = await api.call(API.updateCredentialSettings, { body: { sharedSubscriptions: true, acknowledgedSharedSubscriptionRisk: true } })
+        setWays({ ...ways, sharedSubscriptions: r.sharedSubscriptions })
+        if (!r.sharedSubscriptions) { setError(t('credentials.sharedSubscriptionsOff')); return }
+      } catch (e) {
+        setError(errorText(e, locale, t('error.network')))
+        return
+      }
+    }
+    setOpen(way)
+  }
   const dialog = open && ways && <Dialog ways={ways} personal={false} kind={open.kind} onlyKinds={open.onlyKinds} onClose={() => setOpen(null)} onDone={() => void done()} />
-  return { ways, shown: ways ? waysShown(ways) : [], setOpen, checking, error, dialog }
+  return { ways, shown: ways ? waysShown(ways, owner) : [], choose: (way: Way) => void choose(way), checking, error, dialog }
 }
 
 /**
  * The welcome step's way to connect (and the "AI 연결" dialog's): the ways at once, one stack of equal rows. The first
- * is the main button ("Claude 구독 연결", marked 추천), the others bordered; each opens the dialog on its way. No line to
+ * is the main button ("API 키로 연결", marked 추천), the others bordered; each opens the dialog on its way. No line to
  * Admin › AI accounts under them (removed with fix/onboarding-after-setup: an expert page in a non-developer's first
  * screen; other providers stay in Admin, where an owner who looks for them finds them). The team's connection: the
  * owner's or an admin's. Home has its own one line (NoAiCard).
  */
 export function ConnectAiPanel({ disabled, onConnected }: { disabled?: boolean; onConnected?: () => void }) {
   const t = useT()
-  const { ways, shown, setOpen, checking, error, dialog } = useTeamWays(onConnected)
+  const { ways, shown, choose, checking, error, dialog } = useTeamWays(onConnected)
   return (
     <div className="space-y-3" data-testid="connect-ai">
       {!ways && !error ? <Skeleton lines={2} /> : (
@@ -121,9 +147,9 @@ export function ConnectAiPanel({ disabled, onConnected }: { disabled?: boolean; 
           {shown.length > 0 && (
             <div className="flex flex-col gap-2 sm:max-w-sm" data-testid="welcome-ai-ways">
               {shown.map((w, i) => (
-                <Button key={w.id} variant={i === 0 ? 'primary' : 'secondary'} className="w-full" busy={checking === w.id} disabled={disabled || checking !== null} onClick={() => setOpen(w)} data-testid={`welcome-ai-${w.id}`}>
+                <Button key={w.id} variant={i === 0 ? 'primary' : 'secondary'} className="w-full" busy={checking === w.id} disabled={disabled || checking !== null} onClick={() => choose(w)} data-testid={`welcome-ai-${w.id}`}>
                   <span className="min-w-0 flex-1 truncate text-left">{t(w.label)}</span>
-                  {w.id === 'claude' && <span className="text-xs font-normal opacity-80" data-testid="welcome-ai-recommended">{t('welcome.ai.recommended')}</span>}
+                  {w.id === 'keys' && <span className="text-xs font-normal opacity-80" data-testid="welcome-ai-recommended">{t('welcome.ai.recommended')}</span>}
                 </Button>
               ))}
             </div>
@@ -137,8 +163,7 @@ export function ConnectAiPanel({ disabled, onConnected }: { disabled?: boolean; 
 }
 
 /**
- * One button that opens the same dialog: "AI 연결하기" (the team's, Claude chosen while the team allows a shared Claude
- * subscription, else every way) or, with `personal`, "내 AI 연결하기" (one's own, every way). `quiet`: a text link, for a
+ * One button that opens the same dialog: "AI 연결하기" (the team's, every way, the API key first) or, with `personal`, "내 AI 연결하기" (one's own, every way). `quiet`: a text link, for a
  * second way under another action. `row`: a plain button with these classes and `children` as its content (the setup
  * row, SetupRow.tsx). `panel` (the team's; the setup row and the welcome steps' end screen): a dialog
  * titled "AI 연결" with the welcome step's three ways (ConnectAiPanel), closed once AI answers.
@@ -182,7 +207,7 @@ export function ConnectAiButton({ personal = false, panel = false, size = 'sm', 
       ) : (
         <Button size={size} variant="primary" busy={loading || checking} onClick={() => void start()} {...props}>{text}</Button>
       )}
-      {ways && <Dialog ways={ways} personal={personal} kind={!personal && claudeOf(ways, false) ? 'anthropic-oauth' : undefined} onClose={() => setWays(null)} onDone={() => void done()} />}
+      {ways && <Dialog ways={ways} personal={personal} onClose={() => setWays(null)} onDone={() => void done()} />}
       <Modal open={panelOpen} onClose={() => setPanelOpen(false)} title={t('aiConnect.dialogTitle')}>
         <div data-testid="connect-ai-dialog">
           <p className="mb-4 text-sm text-balance text-muted">{t('welcome.ai.why')}</p>
@@ -201,9 +226,9 @@ const quietAction = 'inline-flex min-h-9 items-center gap-1 rounded-md px-1 text
  * the old card was "garbage"): ONE quiet line under the greeting, right over the box, in place of the top row (the
  * welcome steps' "continue" row, the goal card) and of the suggestions, which would all fail. No frame, no heading, one
  * button: the greeting stays the page's hero, the line is the step before the box.
- * The owner and admins: "AI를 연결하면 바로 시작할 수 있어요" [Claude 연결하기] 다른 방법 ⌄, the menu holding the
- * team's other ways (ChatGPT 구독 연결, API 키로 연결), each opening the same dialog as before. A team that does not
- * share subscriptions: its first way (the API keys) is the button. Anyone else: "아직 쓸 수 있는 AI가 없어요"
+ * The owner and admins: "AI를 연결하면 바로 시작할 수 있어요" [API 키로 연결] 다른 방법 ⌄, the menu holding the
+ * team's other ways (Claude 구독 연결, ChatGPT 구독 연결: while the team shares subscriptions, or for the owner, who turns
+ * sharing on from there), each opening the same dialog as before. Anyone else: "아직 쓸 수 있는 AI가 없어요"
  * [팀장·관리자에게 연결 요청하기] (one notice per owner and admin, then "알렸어요"), and, where the team allows personal
  * connections, a quiet "내 AI 연결하기" beside it. On a computer the line and its actions sit in one row; on a phone
  * the line, then the actions under it, centred like the greeting.
@@ -239,24 +264,24 @@ function ConnectTeamLine({ className }: { className: string }) {
   )
 }
 
-/** The team's ways as Home's no-AI line has them ("Claude 연결하기" first, the rest under "다른 방법"), each opening its
+/** The team's ways as Home's no-AI line has them ("API 키로 연결" first, the rest under "다른 방법"), each opening its
  * dialog: the line, and the My setup card's AI row (MemberWelcome.tsx). `small`: a card row's button (44 px on a phone). */
 export function TeamWaysButtons({ small }: { small?: boolean }) {
   const t = useT()
-  const { ways, shown, setOpen, checking, error, dialog } = useTeamWays()
+  const { ways, shown, choose, checking, error, dialog } = useTeamWays()
   const [first, ...rest] = shown
   return (
     <>
       {!ways && !error && <span aria-hidden className={clsx('w-32 animate-pulse rounded-lg bg-subtle', small ? 'h-8' : 'h-9')} />}
       {first && (
-        <Button variant="primary" size={small ? 'sm' : undefined} className={small ? 'max-md:min-h-11' : undefined} busy={checking === first.id} disabled={checking !== null} onClick={() => setOpen(first)} data-testid={`welcome-ai-${first.id}`}>
+        <Button variant="primary" size={small ? 'sm' : undefined} className={small ? 'max-md:min-h-11' : undefined} busy={checking === first.id} disabled={checking !== null} onClick={() => choose(first)} data-testid={`welcome-ai-${first.id}`}>
           {first.id === 'claude' ? t('home.noAi.claude') : t(first.label)}
         </Button>
       )}
       {rest.length > 0 && (
         <MenuButton bare startAligned label={t('welcome.ai.other')} testId="no-ai-other" buttonClassName={quietAction}
           icon={<>{t('welcome.ai.other')}<ChevronDown size={15} aria-hidden /></>}
-          items={rest.map((w) => ({ label: t(w.label), onSelect: () => setOpen(w), testId: `welcome-ai-${w.id}`, disabled: checking !== null }))} />
+          items={rest.map((w) => ({ label: t(w.label), onSelect: () => choose(w), testId: `welcome-ai-${w.id}`, disabled: checking !== null }))} />
       )}
       {error && <div className="basis-full text-left"><ErrorNote>{error}</ErrorNote></div>}
       {dialog}

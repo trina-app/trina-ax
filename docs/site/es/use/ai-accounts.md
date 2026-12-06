@@ -76,7 +76,7 @@ aviso y marque **He leído el aviso anterior**.
 
 Para el equipo (en Administración), solo se puede elegir una suscripción después de que el propietario active **Permitir
 compartir suscripciones** en **Administración › Configuración del equipo**, en **Cuentas propias de los miembros**.
-Hasta entonces el diálogo dice "El uso compartido de suscripciones está desactivado."
+Hasta entonces el diálogo dice "El uso compartido de suscripciones está desactivado." Un equipo nuevo empieza con esta opción desactivada: para un equipo se recomienda una clave de API, y compartir una suscripción es una opción que el propietario activa tras un aviso sobre los términos del proveedor (también desde el primer paso de IA, al elegir una suscripción). Actívela solo si los términos del plan permiten el uso en equipo.
 
 #### Apruebe en Claude
 1. Elija **Conectar suscripción de Claude**. A los pocos segundos el diálogo muestra **Abrir Claude para aprobar**,

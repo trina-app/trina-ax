@@ -268,10 +268,10 @@ describe('the card on Home', () => {
     access = { usable: false, action: 'connect_team', requested: false }
     const m = await home()
     try {
-      await m.until(() => m.find('welcome-ai-claude'), 'the AI row\'s button')
+      await m.until(() => m.find('welcome-ai-keys'), 'the AI row\'s button')
       expect(order(m)).toEqual(['member-welcome-ask', 'member-welcome-tools', 'member-welcome-photo'])
       expect(text(m, 'member-welcome-ask')).toContain('Connect an AI so Trina can help you right away')
-      expect(text(m, 'welcome-ai-claude')).toBe('Connect Claude')
+      expect(text(m, 'welcome-ai-keys')).toBe('Connect with an API key')
       expect(m.find('member-welcome-setup')).toBeNull()
       expect(m.find('no-ai-card')).toBeNull()
     } finally { await m.unmount() }
@@ -282,7 +282,7 @@ describe('the card on Home', () => {
     access = { usable: false, action: 'connect_team', requested: false }
     const m = await home()
     try {
-      await m.until(() => m.find('welcome-ai-claude'), 'the AI row\'s button')
+      await m.until(() => m.find('welcome-ai-keys'), 'the AI row\'s button')
       expect(order(m)).toEqual(['member-welcome-ask', 'member-welcome-tools', 'member-welcome-hi', 'member-welcome-photo'])
     } finally { await m.unmount() }
   })

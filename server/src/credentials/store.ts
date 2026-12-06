@@ -450,3 +450,6 @@ export function notifyAboutConnection(cc: CredCtx, r: Pick<CredRow, 'id' | 'owne
 }
 
 export const secretsDirOf = (cc: CredCtx) => path.dirname(cc.vault.keyPath())
+
+/** The team has an AI connection (not a member's own): the owner's Welcome window may add only the first one. */
+export const teamConnectionExists = (db: CredCtx['db']): boolean => !!db.query('SELECT 1 FROM engine_credentials WHERE owner_user_id IS NULL LIMIT 1').get()

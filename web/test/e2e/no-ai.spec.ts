@@ -1,6 +1,6 @@
 // No AI answers the person (docs/DECISIONS.md "W2 — AI connection first"): Home shows one quiet line under the greeting
-// (QA TC-5447) instead of its top row, the suggestions and the line above the box, and "Claude 연결하기" opens the simple
-// dialog in place (the whole team,
+// (QA TC-5447) instead of its top row, the suggestions and the line above the box, and "API 키로 연결" (first since
+// docs/decisions/20261206-api-key-first-default.md) or a subscription under "다른 방법" opens the simple dialog in place (the whole team,
 // no name, the terms in one line, no password). The mock team server always answers AI, so GET
 // /api/me/ai-access is answered here as a team with no connection.
 import { expect, test, type Page } from '@playwright/test'
@@ -9,7 +9,7 @@ import { reset, signIn, watchConsole, realErrors } from './helpers'
 const BOB = { username: 'bob', password: 'bob password 1' }
 const noAi = (page: Page, action: 'connect_team' | 'ask_owner' | 'connect_own') =>
   page.route('**/api/me/ai-access', (r) => r.fulfill({ json: { usable: false, action, requested: false } }))
-/** the team allows a shared Claude subscription (the mock's team does not): Claude is the one primary way */
+/** the team allows a shared Claude subscription (the mock's team does not): Claude under "다른 방법", no warning first */
 const sharedClaude = (page: Page) => page.route('**/api/admin/credentials', async (r) => {
   const res = await r.fetch()
   r.fulfill({ response: res, json: { ...(await res.json()), sharedSubscriptions: true } })
@@ -17,7 +17,7 @@ const sharedClaude = (page: Page) => page.route('**/api/admin/credentials', asyn
 
 test.use({ viewport: { width: 390, height: 844 } })
 
-test('the owner\'s Home without AI: one line under the greeting, one button; "Claude 연결하기" opens the simple dialog, the whole team', async ({ page }) => {
+test('the owner\'s Home without AI: one line under the greeting, one button "API 키로 연결"; Claude under "다른 방법" opens the simple dialog, the whole team', async ({ page }) => {
   const errors = watchConsole(page)
   await reset(page)
   await noAi(page, 'connect_team')
@@ -30,7 +30,7 @@ test('the owner\'s Home without AI: one line under the greeting, one button; "Cl
   await expect(page.getByTestId('often-asked')).toHaveCount(0)
   await expect(page.getByTestId('composer-input')).toBeVisible()
   // one line, one main button, the rest under "다른 방법": under the greeting, over the box, nothing on top of the page
-  await expect(card.getByRole('button')).toHaveText(['Claude 연결하기', '다른 방법'])
+  await expect(card.getByRole('button')).toHaveText(['API 키로 연결', '다른 방법'])
   await expect(page.getByTestId('home-top').getByTestId('no-ai-card')).toHaveCount(0)
   const y = async (id: string) => (await page.getByTestId(id).first().boundingBox())!.y
   const h1 = (await page.locator('h1').boundingBox())!.y
@@ -45,14 +45,15 @@ test('the owner\'s Home without AI: one line under the greeting, one button; "Cl
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByTestId('composer-input')).toHaveValue('이번 주 회의록 정리해 줘')
   await page.getByTestId('composer-input').fill('')
-  // "다른 방법" › "API 키로 연결": the same dialog with only the two keys to pick from
-  await page.getByTestId('no-ai-other').click()
-  await page.getByRole('menuitem', { name: 'API 키로 연결' }).click()
+  // "API 키로 연결": the same dialog with only the two keys to pick from
+  await card.getByTestId('welcome-ai-keys').click()
   await expect(page.getByRole('dialog').getByTestId('kind-anthropic-api-key')).toBeVisible()
   await expect(page.getByRole('dialog').getByTestId('kind-openai-api-key')).toBeVisible()
   await expect(page.getByRole('dialog').getByTestId('kind-chatgpt')).toHaveCount(0)
   await page.getByRole('dialog').getByRole('button', { name: '취소' }).click()
-  await card.getByTestId('welcome-ai-claude').click()
+  // "다른 방법" › "Claude 구독 연결"
+  await page.getByTestId('no-ai-other').click()
+  await page.getByRole('menuitem', { name: 'Claude 구독 연결' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByTestId('claude-login-how')).toBeVisible()
   await expect(dialog.getByTestId('credential-label')).toHaveCount(0)

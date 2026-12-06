@@ -63,3 +63,21 @@ test('a fresh hosted team fails exactly the checks in FRESH_TEAM_FAILING_CHECKS 
   // and the list is why such a team reports `fail` overall
   expect(s.overall === 'fail').toBe(FRESH_TEAM_FAILING_CHECKS.length > 0)
 })
+
+// QA 0.38.3 (new hosted teams on pve-free-kr1 and ls-kr1): the first screen said there was a problem because the
+// Claude Code check failed with "No AI connection for this engine". A team that has not connected an AI is in setup.
+test('a fresh hosted team: the engines are a setup step (unknown, pending setup), not a failure or a warning', async () => {
+  const layout = resolveLayout(ctx.config, { MYCEL_INSTALL_BASE: base, MYCEL_LABEL: 'mycel' }, 'linux')
+  const ops = new OpsService(ctx, { layout, platform: 'linux', launcherStatus: async () => launcher, procSysDir: procSys, atDir: path.join(root, 'etc') })
+  const d = await ops.diagnostics('en')
+  for (const id of ['engine.claude-code', 'engine.codex']) {
+    expect(d.checks.find((c) => c.id === id), id).toMatchObject({ status: 'unknown', pending: 'setup' })
+    expect(d.checks.find((c) => c.id === id)!.detail).toContain('Admin > AI providers')
+  }
+  // no check is failing; a pending check is never also a problem
+  expect(d.checks.filter((c) => c.status === 'fail').map((c) => c.id)).toEqual([])
+  for (const c of d.checks.filter((x) => x.pending)) expect(`${c.id}: ${c.status}`).toBe(`${c.id}: unknown`)
+  // the menubar's and the hosting service's list of problems does not name them
+  const s = await ops.statusFile()
+  expect(s.problems.some((p) => p.startsWith('Claude Code') || p.startsWith('Codex'))).toBe(false)
+})

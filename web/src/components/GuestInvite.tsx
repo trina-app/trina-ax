@@ -22,6 +22,7 @@ import { formatNumber, formatUsd, formatUntil } from '../lib/format'
 import { useLocale, useT } from '../i18n'
 import { useNavigate } from 'react-router-dom'
 import { isAdmin, useMe } from '../store/session'
+import { canManage } from '../lib/stepUp'
 import { usePeople, usePeopleList } from '../store/people'
 import { Button, Field, inputCls, Modal, Skeleton, useCopy } from './ui'
 import { projectSkillsOn } from '../lib/bulkFiles'
@@ -280,10 +281,13 @@ export function GuestInviteDialog({ place, onClose, onCancel = onClose, onFull }
   const locale = useLocale()
   const me = useMe()
   const admin = isAdmin(me)
+  // the team's AI accounts are admin data: read (and Team AI offered) only for a sign-in that may manage now, never
+  // asked of one that has not confirmed it's them (lib/stepUp.ts; the server answers 403 step_up_required)
+  const manage = canManage(me)
   const [name, setName] = useState('')
   const [ai, setAi] = useState<GuestAiChoice>({ mode: 'none' })
   // the team's AI accounts, read at once for the owner and admins: without one, Team AI is off before anyone picks it
-  const { list: connections, noGuestAi: adminNoGuestAi } = useTeamConnections(admin)
+  const { list: connections, noGuestAi: adminNoGuestAi } = useTeamConnections(manage)
   const limit = useGuestLimit()
   // no guest AI on this server (an Office Mac): read for everyone with the cap (a member cannot read the AI accounts),
   // so a member is never offered "Their own sign-in" for a guest who would then read "AI isn't on for you" (TC-2580)
@@ -387,7 +391,7 @@ export function GuestInviteDialog({ place, onClose, onCancel = onClose, onFull }
           <Field label={t('guest.invite.name')}>
             <input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder={t('guest.invite.namePlaceholder')} className={inputCls} data-testid="guest-invite-name" />
           </Field>
-          <GuestAiChoices value={ai} onChange={setAi} admin={admin} connections={connections} noGuestAi={noGuestAi} answerTokens={limit?.answerTokens} />
+          <GuestAiChoices value={ai} onChange={setAi} admin={manage} connections={connections} noGuestAi={noGuestAi} answerTokens={limit?.answerTokens} />
           <LinkExpiry iso={until} />
           {error && <p role="alert" className="text-sm break-keep text-danger" data-testid="guest-invite-error">{error}</p>}
         </form>

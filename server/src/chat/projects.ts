@@ -11,6 +11,7 @@ import { badSegment, foldKey, volumeKey } from '../policy/names'
 import { fail } from '../http/errors'
 import { tr } from './i18n'
 import type { Locale } from '@mycel/shared/api'
+import { isManager } from '../policy/access'
 
 export function folderAccess(files: FileService, user: Principal, folderPath: string) {
   return files.rules().access(user, folderPath === '' ? [] : folderPath.split('/'))
@@ -32,7 +33,7 @@ export const isPersonalFolder = (folder: string) => folder === 'users' || folder
  * project under users/<me>/ is only ever reachable by its owner.
  */
 export function mayEditProject(files: FileService, p: Principal, r: { folder_path: string; created_by: string | null }): boolean {
-  return canWrite(files, p, r.folder_path) && (isAdminRole(p) || r.created_by === p.id)
+  return canWrite(files, p, r.folder_path) && (isManager(p) || r.created_by === p.id)
 }
 
 /** What canSeeProject reads of a projects row. */
@@ -65,7 +66,8 @@ export const isTeamProject = (p: Pick<ProjectSight, 'folder_path'>): boolean => 
  * edit it (mayEditProject). Never its contents: those are canSeeProject's.
  */
 export function mayManageProject(files: FileService, user: Principal, p: ProjectSight & { created_by: string | null }): boolean {
-  if (isTeamProject(p) && isAdminRole(user)) return true
+  // the owner and admins manage every team project only from a stepped-up sign-in (auth/manage-context.ts)
+  if (isTeamProject(p) && isManager(user)) return true
   return p.trashed_with === null && mayEditProject(files, user, p)
 }
 

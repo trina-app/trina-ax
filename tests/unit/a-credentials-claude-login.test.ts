@@ -548,6 +548,25 @@ describe('Claude sign-in started by an admin', () => {
   })
 })
 
+test('a sign-in started from the owner\'s Welcome window (no step-up) stores only the team\'s FIRST connection, checked in the write itself (two starts at once, the ChatGPT device code finishing later)', () => {
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const account = 'acc-window-' + Date.now()
+  const idToken = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ email: 'owner@example.com', exp: Math.floor(Date.now() / 1000) + 3600, 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_account_id: account, chatgpt_user_id: 'u-1' } })}.c2ln`
+  const authJson = JSON.stringify({ tokens: { id_token: idToken, access_token: 'at-' + account, refresh_token: 'r', account_id: account }, last_refresh: new Date().toISOString() })
+  const store = (firstTeamOnly: boolean) => (logins() as unknown as { storeChatgpt(l: unknown, json: string): { ok: boolean; reason?: string; id?: string } }).storeChatgpt({ userId: 'carol', personal: false, label: 'window', assignments: [], priority: 100, reconnectId: null, firstTeamOnly }, authJson)
+  const teamRows = () => (h.ctx.db.query('SELECT COUNT(*) AS n FROM engine_credentials WHERE owner_user_id IS NULL').get() as { n: number }).n
+  // the team has a connection already (made by the tests above, or one put here): the window's sign-in stores nothing
+  if (!teamRows()) h.ctx.db.query("INSERT INTO engine_credentials (id, kind, label, owner_user_id, secret_enc, fingerprint) VALUES ('01900000-0000-7000-8000-0000000000f1', 'anthropic-api-key', 'k', NULL, 'x', 'fp-window-test')").run()
+  const before = teamRows()
+  expect(store(true)).toEqual({ ok: false, reason: 'policy_changed' })
+  expect(teamRows()).toBe(before)
+  // the same sign-in from a confirmed sign-in (no window) stores it
+  const ok = store(false)
+  expect(ok.ok).toBe(true)
+  expect(teamRows()).toBe(before + 1)
+  h.ctx.db.query('DELETE FROM engine_credentials WHERE id = ?').run(ok.id!)
+})
+
 test('the stand-in refuses to run without a terminal (so the launcher\'s own terminal is what the tests above use)', () => {
   const p = Bun.spawnSync([claudeBin, 'setup-token'], { env: { BROWSER: 'true', PATH: '/usr/bin:/bin' }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
   expect(p.exitCode).toBe(3)

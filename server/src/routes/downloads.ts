@@ -53,7 +53,6 @@ export async function downloadRoute(c: Context<AppEnv>, ctx: AppContext, dir: st
   try { auth = await ctx.services.sessions.resolve(c.req.raw, c.get('info')) } catch (e) { c.get('log').error('session lookup failed', { err: e }) }
   if (!auth) return text(401, `Sign in to ${PRODUCT.displayName} first, then download the app from Settings → Apps.\n`)
   if (auth.user.mustChangePassword) return text(403, 'Change your temporary password first.\n')
-  if (auth.session.mfaPending) return text(403, 'Enter your sign-in code first.\n')
   return serveDownload(c.req.raw, c.req.path.slice('/downloads'.length), dir, c.get('info')?.via)
 }
 

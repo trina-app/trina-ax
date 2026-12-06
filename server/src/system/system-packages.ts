@@ -143,13 +143,16 @@ export const SYSTEM_PACKAGES_TEXT = {
   }),
 }
 
-/** The diagnostics line, or null on a server without the list. when: a record's time as people read it. */
-export function systemPackagesDiagnostic(rootDir: string | null, o: { by: SyncBy; when: (iso: string) => string; os?: OsFiles }): { status: 'ok' | 'warn'; text: T } | null {
+/** The diagnostics line, or null on a server without the list. when: a record's time as people read it. scheduled:
+ * not at this version's list yet, and the update timer or the hosting service does it by itself (a fresh server, an
+ * update that changed the list): nothing for an admin to do, so no warning. With automatic updates off it is a warning
+ * (an administrator runs it). */
+export function systemPackagesDiagnostic(rootDir: string | null, o: { by: SyncBy; when: (iso: string) => string; os?: OsFiles }): { status: 'ok' | 'warn' | 'scheduled'; text: T } | null {
   const s = systemPackagesState(rootDir)
   if (!s) return null
   const r = s.record
   // a record of another system (a reimage, an OS upgrade) or from before the "os" field: mycel-ctl syncs again
-  if (!r || r.list !== s.list || (r.os ?? '') !== osIdentity(o.os)) return { status: 'warn', text: SYSTEM_PACKAGES_TEXT.pending(o.by) }
+  if (!r || r.list !== s.list || (r.os ?? '') !== osIdentity(o.os)) return { status: o.by === 'admin' ? 'warn' : 'scheduled', text: SYSTEM_PACKAGES_TEXT.pending(o.by) }
   if (r.result === 'ok') return { status: 'ok', text: SYSTEM_PACKAGES_TEXT.ok(o.when(r.at), r.browser ?? '') }
   if (r.result === 'blocked') return { status: 'warn', text: SYSTEM_PACKAGES_TEXT.blocked(r.detail ?? '') }
   return { status: 'warn', text: SYSTEM_PACKAGES_TEXT.incomplete(o.when(r.at), r.detail ?? '', o.by) }

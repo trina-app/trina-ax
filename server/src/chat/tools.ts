@@ -36,6 +36,7 @@ import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/privat
 import { cleanMemoryText, MEMORY_ITEM_MAX, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
 import { addressesIn, asksToRemember, pageFromHistory, AUTO_TEXT_MAX, autoMemoryOn, chatMemories, contactNotOwn, copiedFromOutside, firstAutoMemory, fold, FORGET_PER_ANSWER, nearDuplicate, othersWords, outsideAddress, ownWords, resultText, secretIn } from './auto-memory'
 import { isGroupSkill, isPersonalSkill, isProjectSkill, listSkills, ownPersonalSkill, readSkill, sameSkillName, skillAlias, skillFolder, skillIssues, type Skill, otherGroupSkills } from './skills'
+import { STEP_UP_REASON, STEP_UP_TOOL_TEXT, stepUpWouldAllow } from './step-up'
 import { changeLine, editorsLine, levelFor, levelLabel, levelRef, levelsOf, MOVE_MAX_BYTES, MOVE_MAX_FILES, MOVE_TEXT_MAX, peopleNames, peopleText, planMove, raisesTrust, runCopy, runMove, seesWho, skillAt, type Level, type MovePlan } from '../skills/move'
 import { st as skillText } from '../skills/text'
 import { skillBatch } from '../skills/lean-card'
@@ -1551,6 +1552,12 @@ function moveSkillTool(exec: TurnExec): Tool {
       const hit = resolveSkill(skills, a.data.skill) ?? resolveSkill(otherGroupSkills(rt.files, user), a.data.skill)
       if (hit && 'ambiguous' in hit) return bad(`Several skills this user can use are called "${neutralizeTags(clipName(a.data.skill))}": ${hit.ambiguous.map((s) => s.path).join(', ')}. Call move_skill again with the path of the one you mean.`, `ambiguous (${hit.ambiguous.length})`)
       const have = hit ? skillAt(ctx, user, hit.skill.path) : skillAt(ctx, user, a.data.skill.trim().replace(/^\/+/, ''))
+      // an owner or admin whose sign-in has not stepped up names a skill of a group they are not in: the step-up, not
+      // "no such skill" (chat/step-up.ts)
+      if (!have && stepUpWouldAllow(user, (q) => {
+        const h2 = resolveSkill(skills, a.data.skill) ?? resolveSkill(otherGroupSkills(rt.files, q), a.data.skill)
+        return !!(h2 ? 'ambiguous' in h2 || skillAt(ctx, q, h2.skill.path) : skillAt(ctx, q, a.data.skill.trim().replace(/^\/+/, '')))
+      })) return bad(STEP_UP_TOOL_TEXT, `refused: ${STEP_UP_REASON}`)
       if (!have) return bad(`No skill called "${neutralizeTags(clipName(a.data.skill))}" that this user can use. Use a name from the skill list in your instructions, or find it with find_skills.`, 'not found')
       // the target level
       const levels = levelsOf(ctx, user)
@@ -1562,6 +1569,7 @@ function moveSkillTool(exec: TurnExec): Tool {
       else if (a.data.to === 'group') {
         if (!a.data.group) return bad(`Name the group (group) to ${copy ? 'copy' : 'move'} the skill to. ${isStaff(user) ? 'Groups' : "The user's groups"}: ${list(groups)}.`, 'no group named')
         to = levels.find((l) => l.level === 'group' && fold(l.group.name) === fold(a.data.group!))
+        if (!to && stepUpWouldAllow(user, (q) => levelsOf(ctx, q).some((l) => l.level === 'group' && fold(l.group.name) === fold(a.data.group!)))) return bad(STEP_UP_TOOL_TEXT, `refused: ${STEP_UP_REASON}`)
         if (!to) return bad(`Not ${verb}: "${neutralizeTags(clipName(a.data.group, 60))}" is not ${isStaff(user) ? 'a group of this team' : "one of the user's groups, and a skill goes only into a group the user is in (its members use it)"}. ${isStaff(user) ? 'Groups' : "The user's groups"}: ${list(groups)}. Ask the user which one they mean${isStaff(user) ? '.' : '; an admin can add them to another group in Admin › Groups.'}`, 'group not found')
       } else {
         const want = a.data.project ?? exec.skillProject?.name
@@ -1599,6 +1607,10 @@ function moveSkillTool(exec: TurnExec): Tool {
         p.editorsGained ? `Newly may change it: ${who(p.editorsGainedIds, p.to)}.` : '',
         p.shadows ? `A project skill of the same name in ${neutralizeTags(p.shadows)} is hidden for the people who get this one (one name runs personal > group > team > project).` : '',
       ].filter(Boolean).join(' ')
+      // (a team's or group's skill an owner or admin may move only from a stepped-up sign-in: the step-up, not "only the
+      // owner, admins and skill managers")
+      const blockedKey = plan.blocked?.key
+      if (blockedKey && stepUpWouldAllow(user, (q) => { const p2 = planMove(ctx, q, have, to!, L, { copy, name: a.data.name }); return p2.blocked?.key !== blockedKey })) return bad(STEP_UP_TOOL_TEXT, `refused: ${STEP_UP_REASON}`)
       if (plan.blocked) {
         // why, and what to do about it (who may write there, when it is the user's rights)
         let help = ''

@@ -19,6 +19,9 @@ const VENDOR_SCREEN = /^(roomApps\.vendorLabel\.|roomApps\.kind\.|slack\.admin\.
 
 /** `<app>:<key>`: the languages where the English text is right as it is (a loanword, a vendor's or a format's own name). */
 const SAME: Record<string, string> = {
+  // the stores' own names (the step-up's authenticator setup)
+  'web:stepUp.setup.appStore': 'ko id ja es zh',
+  'web:stepUp.setup.googlePlay': 'ko id ja es zh',
   'desktop:localApp.program': 'id',
   'desktop:menu.edit': 'id',
   'desktop:menu.zoom': 'id es',

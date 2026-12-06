@@ -633,7 +633,7 @@ export function startSkillDraft(ctx: AppContext, rt: ChatRuntime, auth: AuthInfo
   const chat = rt.store.chatRow(id)!
   const te = turnEngine(ctx, auth.user, chat, {}, locale, (e) => rt.defaultModelFor(e))
   try {
-    rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
+    rt.createTurn({ chat, userId: auth.user.id, sessionId: auth.session.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
       ...(te.substitutedFrom ? { substitutedFrom: te.substitutedFrom } : {}),
       user: { parentId: null, content: TEXT.ask[locale], attachments: [], clientMessageId: `skd-${id}` } })
   } catch (e) {
@@ -721,7 +721,7 @@ export async function startFormSkillDraft(ctx: AppContext, rt: ChatRuntime, auth
   const chat = rt.store.chatRow(id)!
   const te = turnEngine(ctx, auth.user, chat, {}, locale, (e) => rt.defaultModelFor(e))
   try {
-    rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
+    rt.createTurn({ chat, userId: auth.user.id, sessionId: auth.session.id, locale: rt.userLocale(auth.user.id), windowId: null, clientKind: auth.session.client, engine: te.engine, model: te.model,
       ...(te.substitutedFrom ? { substitutedFrom: te.substitutedFrom } : {}),
       user: { parentId: null, content: TEXT.formAsk[locale], attachments: [], clientMessageId: `skf-${id}` } })
   } catch (e) {

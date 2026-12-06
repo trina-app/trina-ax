@@ -535,6 +535,9 @@ export class OpsService {
     const t = (x: Parameters<typeof tr>[1]) => tr(locale, x)
     const checks: DiagnosticCheck[] = []
     const add = (id: string, group: string, label: string, status: CheckStatus, detail: string | null) => checks.push({ id, group, label, status, detail })
+    // a step still ahead, not a problem (DiagnosticCheck.pending): `unknown`, so it counts toward no overall status (a
+    // brand-new team that has not connected an AI is in setup, not failing: QA 0.38.3 on new hosted teams)
+    const ahead = (id: string, group: string, label: string, pending: 'setup' | 'scheduled', detail: string) => checks.push({ id, group, label, status: 'unknown', detail, pending })
     const prod = this.ctx.config.mode === 'prod'
 
     add('server', 'server', t(M.server), 'ok', t(M.serverDetail(this.ctx.version, uptimeText((Date.now() - this.ctx.startedAt) / 1000, locale))))
@@ -621,9 +624,11 @@ export class OpsService {
       else if (e.reason === 'setup_token_expired') add(id, 'engines', label, 'fail', t(M.engineSetupTokenExpired))
       else if (e.reason === 'setup_token_invalid') add(id, 'engines', label, 'fail', t(M.engineSetupTokenInvalid))
       else if (e.reason === 'not_installed') add(id, 'engines', label, e.engine === 'codex' ? 'warn' : 'fail', t(M.engineNotInstalled))
+      // a lost token file or engine login stays a problem: it cannot tell "never set up" from "gone"
       else if (e.reason === 'setup_token_missing') add(id, 'engines', label, 'fail', t(M.engineSetupToken))
       else if (e.reason === 'engine_login_missing') add(id, 'engines', label, 'warn', t(M.engineCodexLogin))
-      else if (e.reason === 'credential_none') add(id, 'engines', label, e.engine === 'codex' ? 'warn' : 'fail', t(M.engineCredentialNone))
+      // no AI connection in Admin > AI providers (managed): a setup step an admin takes there, not a failure
+      else if (e.reason === 'credential_none') ahead(id, 'engines', label, 'setup', t(M.engineCredentialNone))
       else if (e.reason === 'credential_limited') add(id, 'engines', label, 'warn', t(M.engineCredentialLimited))
       else if (e.reason === 'credential_unusable') add(id, 'engines', label, 'fail', t(M.engineCredentialUnusable))
       else if (e.reason === 'check_failed') add(id, 'engines', label, 'unknown', t(M.engineCheckFailed))
@@ -803,7 +808,9 @@ export class OpsService {
         return `${p.y}-${z(p.m)}-${z(p.d)} ${z(p.h)}:${z(p.min)} (${tz})`
       }
       const sp = systemPackagesDiagnostic(this.layout.rootDir, { by, when })
-      if (sp) add('system_packages', 'update', t(SYSTEM_PACKAGES_TEXT.label), sp.status, t(sp.text))
+      // waiting for the next update that does it by itself (the timer, the hosting service): a step ahead, not a warning
+      if (sp?.status === 'scheduled') ahead('system_packages', 'update', t(SYSTEM_PACKAGES_TEXT.label), 'scheduled', t(sp.text))
+      else if (sp) add('system_packages', 'update', t(SYSTEM_PACKAGES_TEXT.label), sp.status, t(sp.text))
     }
 
     const bytesOrNull = (v: number | undefined) => (v === undefined ? null : Math.max(0, Math.floor(v)))
