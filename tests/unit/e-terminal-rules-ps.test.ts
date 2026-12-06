@@ -110,8 +110,8 @@ describe('the read-only set on Windows', () => {
     offers('cd src extra', ['Set-Location src extra'])
     offers('cd', ['Set-Location'])
     offers('pwd -Stack', ['Get-Location -Stack'])
-    // a wildcard path: what it matches is not known here, and a `*` line cannot be a rule
-    ask('gc *.txt', 'unshowable')
+    // a wildcard path: what it matches is not known here (it may match a junction), and a `*` line cannot be a rule
+    ask('gc *.txt', 'outside')
     // (with a separator: it may go through a link: outside, as on POSIX)
     ask('ls src\\*', 'outside')
     // the exact rule covers it, under any alias
@@ -232,7 +232,8 @@ describe('Windows paths', () => {
     expect(winPathKind('src/a.ts')).toBe('path')
     expect(winPathKind('C:\\x')).toBe('path')
     expect(winPathKind('a.txt')).toBe('name')
-    expect(winPathKind('https://example.com/x')).toBe('plain')
+    expect(winPathKind('https://example.com/x', { program: true })).toBe('plain')
+    expect(winPathKind('https://example.com/x')).toBe('outside')
     expect(winPathKind('HEAD~1', { program: true })).toBe('short')
     expect(winPathKind('HEAD~1')).toBe('outside')
     expect(winPathKind('./...', { program: true })).toBe('path')
@@ -572,5 +573,67 @@ describe('cmdlets that only read, compute or print: Always allow offers their ex
     for (const c of ['Stop-Process -Id 1', 'kill 1', 'Set-Content a.txt x', 'Remove-Item x', 'New-Item x', 'Start-Process calc', 'Invoke-Item a.txt', 'Get-Command calc', 'Import-Module x', 'Get-Clipboard',
       'Get-Credential', 'Set-Date -Adjust x', 'Stop-Service x', 'Restart-Computer', 'Clear-Content a.txt', 'Out-File x', 'Export-Csv x', 'Get-NetIPAddress', 'Get-Help ls -Online'])
       expect(d(c, [rule(c)]), c).toEqual({ kind: 'ask', offer: [], why: 'never' })
+  })
+})
+
+describe('`://` words are paths, not addresses (C://… and provider X://… bypass, 2026-12-06)', () => {
+  // On a real Windows PowerShell 5.1 (QA PC, 5.1.26100): `Get-Content C://Windows/win.ini` reads C:\Windows\win.ini,
+  // `Get-Item HKCU://Software` is HKEY_CURRENT_USER\Software, `Test-Path HKCU://Software` is True.
+  const lines = [
+    'Get-Content C://Users/me/.ssh/id_rsa', 'gc C://Windows/win.ini', 'cat C://Windows/win.ini', 'type C://Windows/win.ini', 'Get-Item C://Windows', 'gi C://Windows', 'Get-ChildItem C://Users/me', 'ls C://Users/me',
+    'dir c://users/me/secret', 'Select-String x C://Users/me/secret/id_rsa', 'sls -Path C://Users/me/secret/id_rsa x', 'cd C://Windows', 'Get-Content -LiteralPath C://Windows/win.ini',
+    'Get-Content Env://Path', 'gc Variable://x', 'gc Function://prompt', 'gi HKCU://x', 'gi HKLM://Software', 'gci Cert://', 'gc Alias://ls', 'gci WSMan://localhost', 'gc FileSystem://C:/x', 'gc Registry://HKLM/x',
+    'gc x://y', 'gc https://example.com/x', 'gc ftp://example.com/x', 'echo https://example.com',
+    'Get-FileHash C://Users/me/secret/id_rsa', 'Test-Path C://Users/me/secret', 'Get-ItemProperty HKLM://Software/x', 'Get-Acl C://Windows', 'Resolve-Path C://Windows', 'Get-ItemPropertyValue HKCU://x y',
+    'Test-Path Env://Path', 'Get-FileHash https://example.com/x',
+  ]
+  test('every line asks with no Always, also with a rule for its exact line', () => {
+    for (const c of lines) {
+      const r = d(c, [rule(c)])
+      expect(r.kind, c).toBe('ask')
+      expect((r as { offer: string[] }).offer, c).toEqual([])
+    }
+    for (const c of lines) expect(d(c).kind, c).toBe('ask')
+  })
+  test('programs: a drive or provider `://` word is checked as a path, also under a star rule', () => {
+    for (const [c, rules] of [
+      ['git diff C://Users/me/secret/id_rsa', [rule('git diff *')]], ['git add C://Users/me/secret/id_rsa', [rule('git add *')]], ['npm test -- C://Users/me/secret', [rule('npm test *')]],
+      ['node a.js C://x', [rule('node a.js C://x')]], ['findstr x C://Users/me/secret/id_rsa', [rule('findstr *')]], ['node a.js --in=C://x', [rule('node a.js --in=C://x')]],
+      ['node a.js key=C://x', [rule('node a.js key=C://x')]], ['node a.js HKLM://x', [rule('node a.js HKLM://x')]], ['node a.js Env://Path', [rule('node a.js Env://Path')]],
+      ['node a.js ssh://host/x', [rule('node a.js ssh://host/x')]], ['node a.js https://h/x\\..\\y', [rule('node a.js https://h/x\\..\\y')]],
+    ] as [string, TermRule[]][])
+      expect(d(c, rules), c).toEqual({ kind: 'ask', offer: [], why: 'outside' })
+  })
+  test('a real web address given to a program is still not a path', () => {
+    const r = [rule('node fetch.js *')]
+    for (const c of ['node fetch.js https://example.com', 'node fetch.js http://example.com/a/b?x=1', 'node fetch.js ftp://example.com/a', 'node fetch.js https://localhost:3000/api', 'node fetch.js --url=https://example.com/x', 'node fetch.js url=https://example.com/x'])
+      expect(d(c, r), c).toEqual({ kind: 'allow', rules: r })
+    offers('node fetch.js https://example.com', ['node fetch.js https://example.com'])
+    // curl is PowerShell's Invoke-WebRequest: never, as before
+    ask('curl https://example.com', 'never', [rule('curl *')])
+    expect(winPathKind('https://example.com/x', { program: true })).toBe('plain')
+    expect(winPathKind('k=https://example.com/x', { program: true })).toBe('plain')
+    for (const v of ['https://example.com/x', 'C://x', 'c://Users', 'HKLM://x', 'Env://Path', 'Variable://x', 'Function://prompt', 'FileSystem://x', 'x://y']) expect(winPathKind(v), v).not.toBe('plain')
+    for (const v of ['HKLM://x', 'Env://Path', 'ssh://h/x', 'git://h/x', 'https://h\\x', 'https:///x', 'https://-h/x']) expect(winPathKind(v, { program: true }), v).toBe('outside')
+    // a `C://` path is a path like any other: inside the folder it is read as before
+    expect(winPathKind('C://x', { program: true })).toBe('path')
+    allow('gc C://Users/me/work/Site/a.txt')
+  })
+  test('a wildcard in a path cmdlet word asks with no Always (a junction may match it)', () => {
+    for (const c of ['Get-FileHash ?', 'Get-Acl ?', 'Test-Path -Path ?', 'Test-Path ?', 'Resolve-Path l?nk', "Get-FileHash '?'", 'Get-ItemProperty ?', 'Split-Path -Resolve ?',
+      'gc ?', 'Get-Content l?nk', 'gci ?', 'Get-ChildItem -Path ?', 'gi ?', 'Select-String x ?', 'cd ?', 'gci -Recurse ?'])
+      ask(c, 'outside', [rule(c)])
+    // a -Filter name pattern and a Select-String pattern stay as they were
+    allow('Get-ChildItem -Path src -Filter *.ts')
+    allow('sls -CaseSensitive TODO.* a.txt')
+  })
+  test('-ErrorAction/-WarningAction/-InformationAction Inquire and -Debug are refused in an offered cmdlet', () => {
+    for (const c of ['Get-Date -ErrorAction Inquire', 'Get-Date -ea Inquire', 'Get-Date -ea 3', 'Get-Date -WarningAction Inquire', 'Get-Date -wa inquire', 'Get-Date -InformationAction Inquire',
+      'Get-Date -infa Inquire', 'Get-Date -ea Suspend', 'Get-Date -ea', 'Get-Date -Debug', 'Get-Date -db', 'Get-Process -Deb', 'Test-Path a.txt -ErrorAction Inquire'])
+      ask(c, 'never', [rule(c)])
+    offers('Get-Date -ErrorAction SilentlyContinue', ['Get-Date -ErrorAction SilentlyContinue'])
+    offers('Test-Path a.txt -ea Stop', ['Test-Path a.txt -ea Stop'])
+    offers('Get-Process -WarningAction Continue', ['Get-Process -WarningAction Continue'])
+    offers('ConvertTo-Json -Depth 3', ['ConvertTo-Json -Depth 3'])
   })
 })
