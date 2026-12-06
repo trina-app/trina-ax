@@ -19,6 +19,8 @@ import QrCode from '../QrCode'
 import { Button, buttonClass, LinkButton, useCopy } from '../ui'
 import { SharedComputer } from './SharedComputer'
 import { StepFlow } from './StepFlow'
+import { FlowLink } from './FlowLink'
+import { ChevronLeft } from 'lucide-react'
 import { AUTHENTICATOR_STORE_LINKS } from '@mycel/shared'
 
 /** Google Authenticator in each store (plain links, no store badges or logos: shared/src/authenticator-apps.ts) */
@@ -94,6 +96,8 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
   const at = step === 'app' || !enrolment ? 0 : step === 'scan' ? 1 : 2
   const flow = <StepFlow steps={steps} at={at} testId={`${testId}-steps`} />
 
+  // back on the first step after the key was made: "I have the app" shows the same key again (a new one would end the
+  // one already added to the app, and ask for the password again)
   if (step === 'app' || !enrolment) {
     return (
       <div className="space-y-5" data-testid={testId} data-step="app">
@@ -107,7 +111,7 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
           </div>
         </div>
         {error && <p role="alert" className="text-sm text-danger" data-testid={`${testId}-error`}>{error}</p>}
-        <Button variant="primary" className="w-full" busy={busy} onClick={() => void start()} data-testid={`${testId}-have-app`}>{t('stepUp.setup.haveApp')}</Button>
+        <Button variant="primary" className="w-full" busy={busy} onClick={() => { if (enrolment) setStep('scan'); else void start() }} data-testid={`${testId}-have-app`}>{t('stepUp.setup.haveApp')}</Button>
         {askPassword && (
           <ReauthDialog title={t('mfa.enrolTitle')} body={t('settings.twoStep.setUpBody')} confirm={t('mfa.continue')} onClose={() => setAskPassword(false)} onConfirm={(proof) => start(proof)} />
         )}
@@ -131,6 +135,7 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
           <SetupKey secret={enrolment.secret} />
         </div>
         <Button variant="primary" className="w-full" onClick={() => setStep('code')} data-testid={`${testId}-next`}>{t('stepUp.setup.next')}</Button>
+        <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => setStep('app')} testId={`${testId}-prev`} />
       </div>
     )
   }
@@ -139,10 +144,11 @@ export function AuthenticatorSetup({ onCodes, onStepUpNeeded, testId = 'authenti
     <div className="space-y-5" data-testid={testId} data-step="code">
       {flow}
       <div className="space-y-3">
+        <p className="text-sm text-muted">{t('stepUp.setup.codeHint')}</p>
         <MfaCodeForm mode="enrol" shared={shared} testId={`${testId}-code`} onDone={(codes) => onCodes(codes ?? [])} />
         <SharedComputer checked={shared} onChange={setShared} />
       </div>
-      <Button size="sm" variant="ghost" className="-ml-2.5" onClick={() => setStep('scan')} data-testid={`${testId}-show-qr`}>{t('stepUp.setup.showQr')}</Button>
+      <FlowLink icon={<ChevronLeft size={15} aria-hidden />} label={t('stepUp.setup.prev')} onClick={() => setStep('scan')} testId={`${testId}-prev`} />
     </div>
   )
 }

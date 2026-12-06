@@ -54,8 +54,9 @@ test('signing in asks nothing; Admin shows the first-time setup, then the codes 
   await expect(page.getByTestId('step-up-back')).toBeVisible()
   // the ways first: the authenticator app (recommended), text messages greyed with the reason (this server sends none)
   await expect(page.getByTestId('step-up-setup-use-google')).toHaveCount(0)
-  await expect(page.getByTestId('step-up-setup-use-app')).toContainText(t['stepUp.setup.recommended'])
-  await expect(page.getByTestId('step-up-setup-use-sms')).toBeDisabled()
+  // one usable way: no "Recommended" (it would say nothing)
+  await expect(page.getByTestId('step-up-setup-use-app')).not.toContainText(t['stepUp.setup.recommended'])
+  await expect(page.getByTestId('step-up-setup-use-sms')).toHaveAttribute('aria-disabled', 'true')
   await expect(page.getByTestId('step-up-setup-use-sms-desc')).toHaveText(/./)
   await page.getByTestId('step-up-setup-use-app').click()
   // the steps, all named, the first one current; the "why" line only over the list
@@ -71,8 +72,15 @@ test('signing in asks nothing; Admin shows the first-time setup, then the codes 
   await page.getByTestId('reauth-confirm').click()
   await expect(page.getByTestId('mfa-secret')).toBeVisible()
   await expect(page.getByTestId('step-up-setup-app-steps')).toHaveAttribute('data-at', '1')
+  // "Previous step" back to the app, then on again
+  await page.getByTestId('step-up-setup-app-prev').click()
+  await expect(page.getByTestId('step-up-setup-app-steps')).toHaveAttribute('data-at', '0')
+  await page.getByTestId('step-up-setup-app-have-app').click()
   await page.getByTestId('step-up-setup-app-next').click()
   await expect(page.getByTestId('step-up-setup-app-steps')).toHaveAttribute('data-at', '2')
+  await page.getByTestId('step-up-setup-app-prev').click()
+  await expect(page.getByTestId('mfa-secret')).toBeVisible()
+  await page.getByTestId('step-up-setup-app-next').click()
   // 3. a 5-digit code is answered here, in words, without asking the server
   await page.getByTestId('mfa-code').fill('12345')
   await page.getByTestId('mfa-submit').click()

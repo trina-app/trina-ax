@@ -10,9 +10,9 @@
 // - No method yet: the first-time setup (Setup below) opens on the list of ways, one framed list of rows: Google's own
 //   2-Step Verification (with a Google login linked; greyed in the desktop and phone apps, which can't open Google's
 //   check), an authenticator app (AuthenticatorSetup.tsx), text messages (Sms.tsx). Text messages are never missing:
-//   greyed with "coming soon" on a hosted server whose hosting service doesn't send texts yet (Me.server.deployment
+//   greyed with "not on this team yet" on a hosted server whose hosting service doesn't send texts yet (Me.server.deployment
 //   hosted, stepUp.smsAvailable false), with "only on hosted teams" on a self-installed one. The first way that works
-//   is marked Recommended (Google, else the app: never texts). A picked way shows its steps (StepFlow.tsx) and
+//   is marked Recommended (Google, else the app: never texts), and only when two or more ways can be picked. A picked way shows its steps (StepFlow.tsx) and
 //   "Choose another way"; the "why" line shows only over the list.
 // - A text-message code (Sms.tsx SmsStepUp): sent only when asked; "Didn't get it?" after 30 s.
 // - The recovery codes: shown once at the setup (kept in RecoveryCodes.tsx useShownRecoveryCodes, so the next read of
@@ -37,6 +37,7 @@ import { settingDesc, settingName } from '../settings/SettingRow'
 import { AuthenticatorSetup } from './AuthenticatorSetup'
 import { masked, SmsSetup, SmsStepUp } from './Sms'
 import { SharedComputer } from './SharedComputer'
+import { FlowLink } from './FlowLink'
 import { useGoogleStepUp } from './useGoogleStepUp'
 
 type View = StepUpMethod | 'setup'
@@ -178,13 +179,13 @@ function GoogleCheck({ google, testId }: { google: ReturnType<typeof useGoogleSt
 }
 
 /** One way in the setup's list: its icon, name and one line; greyed with the reason in that line when it can't be used
- * here. */
+ * here (aria-disabled, so it stays in the tab order and a screen reader reads the reason). */
 function MethodRow({ icon, name, desc, recommended, disabled, onClick, testId }: { icon: ReactNode; name: string; desc: string; recommended?: boolean; disabled?: boolean; onClick: () => void; testId: string }) {
   const t = useT()
   return (
     <li>
-      <button type="button" disabled={disabled} onClick={onClick}
-        className={clsx(pageRowBox, 'flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:hover:bg-transparent')}
+      <button type="button" aria-disabled={disabled || undefined} aria-describedby={`${testId}-desc`} onClick={disabled ? undefined : onClick}
+        className={clsx(pageRowBox, 'flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent aria-disabled:cursor-not-allowed aria-disabled:hover:bg-transparent')}
         data-testid={testId} data-disabled={disabled ? 'true' : undefined}>
         <ListIcon className={disabled ? 'opacity-60' : undefined}>{icon}</ListIcon>
         <span className="min-w-0 flex-1">
@@ -192,7 +193,7 @@ function MethodRow({ icon, name, desc, recommended, disabled, onClick, testId }:
             <span className={clsx(settingName, disabled && 'text-muted')}>{name}</span>
             {recommended && <Badge tone="accent">{t('stepUp.setup.recommended')}</Badge>}
           </span>
-          <span className={clsx('mt-0.5 block', settingDesc)} data-testid={`${testId}-desc`}>{desc}</span>
+          <span id={`${testId}-desc`} className={clsx('mt-0.5 block', settingDesc)} data-testid={`${testId}-desc`}>{desc}</span>
         </span>
         {!disabled && <ChevronRight size={16} className="shrink-0 text-faint" aria-hidden />}
       </button>
@@ -208,7 +209,7 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
   const inBrowser = canGoogleCheck()
   const back = (
     <div className="border-t border-line pt-3">
-      <OtherWay icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.setup.otherWay')} onClick={() => { google.cancel(); onPick(null) }} testId="step-up-setup-back" />
+      <FlowLink icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.setup.otherWay')} onClick={() => { google.cancel(); onPick(null) }} testId="step-up-setup-back" />
     </div>
   )
   if (pick === 'google' && s.googleLinked) {
@@ -237,15 +238,17 @@ function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: st
     )
   }
   const googleWorks = s.googleLinked && inBrowser
+  // "Recommended" only when there is a choice: with one usable way it says nothing
+  const choice = Number(googleWorks) + 1 + Number(!!s.smsAvailable) >= 2
   return (
     <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface" data-testid="step-up-setup-methods">
       {s.googleLinked && (
-        <MethodRow icon={<ShieldCheck aria-hidden />} name={t('settings.twoStep.google')} recommended={googleWorks} disabled={!inBrowser}
+        <MethodRow icon={<ShieldCheck aria-hidden />} name={t('settings.twoStep.google')} recommended={choice && googleWorks} disabled={!inBrowser}
           desc={inBrowser ? t('stepUp.setup.googleDesc') : t('stepUp.setup.googleInApp')} onClick={() => onPick('google')} testId="step-up-setup-use-google" />
       )}
-      <MethodRow icon={<Smartphone aria-hidden />} name={t('settings.twoStep.app')} recommended={!googleWorks} desc={t('stepUp.setup.appDesc')} onClick={() => onPick('app')} testId="step-up-setup-use-app" />
+      <MethodRow icon={<Smartphone aria-hidden />} name={t('settings.twoStep.app')} recommended={choice && !googleWorks} desc={t('stepUp.setup.appDesc')} onClick={() => onPick('app')} testId="step-up-setup-use-app" />
       <MethodRow icon={<MessageSquare aria-hidden />} name={t('settings.twoStep.sms')} disabled={!s.smsAvailable}
-        desc={s.smsAvailable ? t('settings.twoStep.smsDesc') : hosted ? t('stepUp.setup.smsSoon') : t('stepUp.setup.smsHostedOnly', { product: PRODUCT.displayName })}
+        desc={s.smsAvailable ? t('settings.twoStep.smsDesc') : hosted ? t('stepUp.setup.smsNotYet') : t('stepUp.setup.smsHostedOnly', { product: PRODUCT.displayName })}
         onClick={() => onPick('sms')} testId="step-up-setup-use-sms" />
     </ul>
   )
@@ -273,7 +276,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const others = methods.filter((m) => m !== view)
   const otherLabel = (m: StepUpMethod) => m === 'sms' ? t('stepUp.useSms', { number: masked(s.sms?.last4 ?? '') }) : t(m === 'google' ? 'stepUp.google' : m === 'totp' ? 'stepUp.useApp' : 'stepUp.useRecovery')
   const otherIcon = (m: StepUpMethod) => m === 'google' ? <ShieldCheck size={15} aria-hidden /> : m === 'totp' ? <KeyRound size={15} aria-hidden /> : m === 'sms' ? <MessageSquare size={15} aria-hidden /> : <LifeBuoy size={15} aria-hidden />
-  const otherButtons = others.map((m) => <OtherWay key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setSmsHelp(false); setView(m) }} testId={`step-up-use-${m}`} />)
+  const otherButtons = others.map((m) => <FlowLink key={m} icon={otherIcon(m)} label={otherLabel(m)} onClick={() => { google.cancel(); setSmsHelp(false); setView(m) }} testId={`step-up-use-${m}`} />)
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
@@ -307,14 +310,6 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
         </div>
       )}
     </div>
-  )
-}
-
-function OtherWay({ icon, label, onClick, testId }: { icon: ReactNode; label: string; onClick: () => void; testId: string }) {
-  return (
-    <button type="button" onClick={onClick} className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left text-sm text-accent-text hover:bg-hover max-md:min-h-11" data-testid={testId}>
-      {icon}<span className="min-w-0 flex-1">{label}</span>
-    </button>
   )
 }
 

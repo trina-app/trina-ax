@@ -44,6 +44,10 @@ test('Settings › Security: add a number with the consent tick; the row shows o
   await expect(page.getByTestId('two-step-sms-warning')).toHaveText(t['settings.twoStep.smsWarning'])
   await page.getByTestId('two-step-sms-add').click()
   await expect(page.getByTestId('sms-consent')).toContainText(t['sms.consent'])
+  // where each text goes: behind "Learn more", one tap away
+  await expect(page.getByTestId('sms-processors')).toBeHidden()
+  await page.getByTestId('sms-consent-more').click()
+  await expect(page.getByTestId('sms-processors')).toHaveText(t['sms.consentProcessors'])
   await expect(page.getByTestId('sms-privacy')).toHaveAttribute('href', /\/legal\/privacy$/)
   await page.getByTestId('sms-phone').fill('010 1234 5678')
   // without the tick nothing is sent
@@ -132,7 +136,7 @@ test('first-time setup: text messages are a way to pick; number, code, a wrong c
   })
   await signIn(page)
   await page.goto('/admin')
-  await expect(page.getByTestId('step-up-setup-use-sms')).toBeEnabled()
+  await expect(page.getByTestId('step-up-setup-use-sms')).not.toHaveAttribute('aria-disabled', 'true')
   await expect(page.getByTestId('step-up-setup-use-sms-desc')).toHaveText(t['settings.twoStep.smsDesc'])
   await page.getByTestId('step-up-setup-use-sms').click()
   await expect(page.getByTestId('step-up-setup-sms-steps').locator('li')).toHaveText([t['sms.stepNumber'], t['sms.stepCode']])
@@ -142,6 +146,12 @@ test('first-time setup: text messages are a way to pick; number, code, a wrong c
   await page.getByTestId('step-up-setup-use-sms').click()
   await page.getByTestId('sms-phone').fill('010 1234 5678')
   await page.getByTestId('sms-consent-check').check()
+  await page.getByTestId('sms-send').click()
+  await expect(page.getByTestId('step-up-setup-sms-steps')).toHaveAttribute('data-at', '1')
+  await expect(page.getByTestId('sms-sent')).toContainText(t['sms.codeHint'])
+  // "Previous step" goes back to the number, separate from "Choose another way"
+  await page.getByTestId('step-up-setup-sms-prev').click()
+  await expect(page.getByTestId('step-up-setup-sms-steps')).toHaveAttribute('data-at', '0')
   await page.getByTestId('sms-send').click()
   await expect(page.getByTestId('step-up-setup-sms-steps')).toHaveAttribute('data-at', '1')
   await page.getByTestId('mfa-code').fill('111111')
@@ -155,15 +165,21 @@ test('first-time setup: text messages are a way to pick; number, code, a wrong c
   await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(2)
 })
 
-test('first-time setup on a hosted team whose texts are not on yet: the row is greyed with "coming soon"', async ({ page }) => {
+test('first-time setup on a hosted team whose texts are not on yet: the row is greyed with "not on this team yet"', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   expect((await page.request.post('/__test/cloud', { data: { on: true } })).ok()).toBeTruthy()
   await meWithStepUp(page, () => stepUp({ smsAvailable: false, googleLinked: true }))
   await signIn(page)
   await page.goto('/admin')
   await expect(page.getByTestId('step-up-setup-use-google')).toContainText(t['stepUp.setup.recommended'])
-  await expect(page.getByTestId('step-up-setup-use-sms')).toBeDisabled()
-  await expect(page.getByTestId('step-up-setup-use-sms-desc')).toHaveText(t['stepUp.setup.smsSoon'])
+  await expect(page.getByTestId('step-up-setup-use-sms')).toHaveAttribute('aria-disabled', 'true')
+  // greyed, still in the tab order, its reason read with it; a click does nothing
+  await expect(page.getByTestId('step-up-setup-use-sms')).toHaveAccessibleDescription(t['stepUp.setup.smsNotYet'])
+  await page.getByTestId('step-up-setup-use-sms').focus()
+  await expect(page.getByTestId('step-up-setup-use-sms')).toBeFocused()
+  await page.getByTestId('step-up-setup-use-sms').click({ force: true })
+  await expect(page.getByTestId('step-up-setup-methods')).toBeVisible()
+  await expect(page.getByTestId('step-up-setup-use-sms-desc')).toHaveText(t['stepUp.setup.smsNotYet'])
   await page.getByTestId('step-up-setup-use-google').click()
   await expect(page.getByTestId('step-up-google')).toBeVisible()
 })
