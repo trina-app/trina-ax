@@ -1200,6 +1200,7 @@ export const ja: Record<MessageKey, string> = {
   "connect.programReachComputerKeys": "このパソコンであなたの権限で動きます。始める前にデスクトップアプリが一度確認し、キーはそこで入力します。",
   "connect.programConfirmOnComputer": "デスクトップアプリが開いたウィンドウで「接続」を押してください…",
   "programs.onServer": "チームサーバーで実行",
+  "programs.state": "状態",
   "programs.where.serverHint": "プログラムの説明にあるコマンドや設定を貼り付けます。チームサーバーで動くので、どの画面からでも使えます。",
   "programs.paste.label": "コマンドまたは設定を貼り付け",
   "programs.paste.hint": "プログラムのページにあるとおりにコピーしてください。コマンド1行か、mcpServers のブロックです。含まれるキーは安全に保管されます。",

@@ -65,7 +65,7 @@ export function ProgramDetails({ i, manage, actions }: { i: Integration; manage:
         </Detail>
       )}
       {manage && s && !programNeedsLook(i) && (
-        <Detail label={t('programs.onServer')} testId="program-state">
+        <Detail label={t('programs.state')} testId="program-state">
           <span className="flex flex-wrap items-center gap-2">
             <span data-state={s.running ? 'running' : 'stopped'}>{t(s.running ? 'localApps.running' : 'localApps.stopped')}</span>
             {/* stopped: nothing to press, it starts again at the AI's next call */}

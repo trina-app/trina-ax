@@ -1219,6 +1219,7 @@ export const id: Record<MessageKey, string> = {
   "connect.programReachComputerKeys": "Berjalan di komputer ini dengan hak Anda. Aplikasi desktop bertanya sekali sebelum memulainya, dan Anda memasukkan kuncinya di sana.",
   "connect.programConfirmOnComputer": "Tekan Hubungkan di jendela yang dibuka aplikasi desktop…",
   "programs.onServer": "Di server tim",
+  "programs.state": "Status",
   "programs.where.serverHint": "Tempel perintah atau konfigurasi dari petunjuk program. Program berjalan di server tim dan bisa dipakai dari jendela mana pun.",
   "programs.paste.label": "Tempel perintah atau konfigurasi",
   "programs.paste.hint": "Salin persis seperti di halaman program: satu baris perintah, atau blok dengan mcpServers. Kunci di dalamnya disimpan terkunci.",

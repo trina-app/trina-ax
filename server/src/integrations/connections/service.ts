@@ -935,18 +935,24 @@ export class Integrations {
    * it (everyone unless given). Both need the team's "Programs as connectors" switch and a server that runs programs
    * (srtProblem). The values are sealed at once (secret_enc) and never logged or audited; it is checked (started, its
    * tools listed) right away. */
-  async createProgram(viewer: Viewer, input: ProgramInput, locale: Locale): Promise<Integration> {
-    const L = locale
+  /** Who may add a program in this scope now, and whether the team's switches allow it: the refusals createProgram
+   * (and Settings' paste box, before it opens any sealed value) gives first. */
+  private programAddAllowed(viewer: Viewer, scope: 'personal' | 'team', L: Locale): void {
     const me = activeUser(this.db, viewer.id)
     if (!me || isGuestUser(this.db, viewer.id)) return fail('forbidden')
     // a team program is added by an owner or admin from a stepped-up sign-in, like managing a team connection
     // (manageable); the role only picks which refusal they read
-    if (input.scope === 'team' && !mayManageNow(this.ctx, viewer.id, me.role)) {
+    if (scope === 'team' && !mayManageNow(this.ctx, viewer.id, me.role)) {
       if (isAdmin(me.role)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
       fail('forbidden', say('programTeamAdmin', L))
     }
-    if (input.scope === 'personal' && !getTeamSettings(this.db).personalIntegrations) fail('forbidden', say('personalOff', L))
+    if (scope === 'personal' && !getTeamSettings(this.db).personalIntegrations) fail('forbidden', say('personalOff', L))
     if (!localOn(this.db)) fail('forbidden', say('localOff', L))
+  }
+
+  async createProgram(viewer: Viewer, input: ProgramInput, locale: Locale): Promise<Integration> {
+    const L = locale
+    this.programAddAllowed(viewer, input.scope, L)
     if (input.scope === 'personal' && input.access) fieldError(L, 'access', 'accessTeamOnly')
     if (input.scope === 'personal' && input.writePolicy === 'allow') fieldError(L, 'writePolicy', 'allowTeamOnly')
     const given = input.spec
@@ -1035,6 +1041,8 @@ export class Integrations {
   /** Settings' paste box (POST /api/integrations/programs): the values come sealed one by one for 'integration.secret',
    * are opened only here and go straight to createProgram (which seals them for this connection). */
   async createProgramSealed(viewer: Viewer, input: ProgramIntegrationInput, locale: Locale): Promise<Integration> {
+    // refused before any value is opened: a guest, a member asking for the team, a switch that is off
+    this.programAddAllowed(viewer, input.scope, locale)
     const values: Record<string, string> = {}
     for (const v of input.values) {
       const value = (await unsealOrFail(credentialsOf(this.ctx), v.sealed, 'integration.secret', locale)).trim()

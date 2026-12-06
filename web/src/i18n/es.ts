@@ -1200,6 +1200,7 @@ export const es: Record<MessageKey, string> = {
   "connect.programReachComputerKeys": "Se ejecuta en este ordenador con sus permisos. La aplicación de escritorio le pregunta una vez antes de iniciarlo, y allí escribe sus claves.",
   "connect.programConfirmOnComputer": "Pulse Conectar en la ventana que abrió la aplicación de escritorio…",
   "programs.onServer": "En el servidor del equipo",
+  "programs.state": "Estado",
   "programs.where.serverHint": "Pegue el comando o la configuración de las instrucciones del programa. Se ejecuta en el servidor del equipo y funciona desde cualquier ventana.",
   "programs.paste.label": "Pegue un comando o una configuración",
   "programs.paste.hint": "Cópielo tal como lo muestra la página del programa: una línea de comando o un bloque con mcpServers. Las claves que contenga se guardan bajo llave.",

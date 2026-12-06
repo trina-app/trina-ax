@@ -1219,6 +1219,7 @@ export const ko = {
   "connect.programReachComputerKeys": "이 컴퓨터에서 내 권한으로 실행돼요. 시작하기 전에 데스크톱 앱이 한 번 묻고, 키는 거기서 입력해요.",
   "connect.programConfirmOnComputer": "데스크톱 앱이 연 창에서 연결을 눌러 주세요…",
   "programs.onServer": "팀 서버에서 실행",
+  "programs.state": "상태",
   "programs.where.serverHint": "프로그램 안내에 있는 명령이나 설정을 붙여 넣어요. 팀 서버에서 실행돼서 어느 창에서든 쓸 수 있어요.",
   "programs.paste.label": "명령이나 설정 붙여 넣기",
   "programs.paste.hint": "프로그램 페이지에 나온 그대로 복사해 주세요. 명령 한 줄이나 mcpServers 블록이면 돼요. 안에 든 키는 잠가서 보관해요.",

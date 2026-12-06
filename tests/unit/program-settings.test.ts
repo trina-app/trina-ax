@@ -75,6 +75,15 @@ describe('Settings: programs on the team server', () => {
     expect(plain.status).toBe(400)
     const team = await A.json('/api/integrations/programs', { as: 'bob', ...jsonBody({ name: 'T', spec: SPEC, scope: 'team', values: [{ name: 'API_KEY', sealed: await sealed(KEY) }] }) })
     expect(team.status).toBe(403)
+    // refused for who they are before any value is opened: a value that cannot open still reads 403, not 400
+    const BAD = { kid: '0123456789abcdef', epk: 'A'.repeat(87), iv: 'B'.repeat(16), ct: 'C'.repeat(40) }
+    const early = await A.json('/api/integrations/programs', { as: 'bob', ...jsonBody({ name: 'T', spec: SPEC, scope: 'team', values: [{ name: 'API_KEY', sealed: BAD }] }) })
+    expect(early.status).toBe(403)
+    setSetting(A.ctx.db, 'localApps', false)
+    try {
+      const off = await A.json('/api/integrations/programs', { as: 'bob', ...jsonBody({ name: 'P', spec: SPEC, scope: 'personal', values: [{ name: 'API_KEY', sealed: BAD }] }) })
+      expect(off.status).toBe(403)
+    } finally { setSetting(A.ctx.db, 'localApps', true) }
   })
 
   test('its owner reads it running, stops it (stopped, audited) and restarts it', async () => {

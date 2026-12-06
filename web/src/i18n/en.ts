@@ -1219,6 +1219,7 @@ export const en: Record<MessageKey, string> = {
   "connect.programReachComputerKeys": "Runs on this computer with your rights. The desktop app asks you once before it starts, and you enter its keys there.",
   "connect.programConfirmOnComputer": "Press Connect in the window the desktop app opened…",
   "programs.onServer": "On the team server",
+  "programs.state": "Status",
   "programs.where.serverHint": "Paste a program's command or config from its instructions. It runs on the team server and works from any window.",
   "programs.paste.label": "Paste a command or config",
   "programs.paste.hint": "Copy it as the program's page shows it: one command line, or a block with mcpServers. Keys in it are locked away.",

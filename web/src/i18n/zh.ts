@@ -1199,6 +1199,7 @@ export const zh: Record<MessageKey, string> = {
   "connect.programReachComputerKeys": "以你的权限在这台电脑上运行。启动前桌面应用会问你一次，密钥在那里填写。",
   "connect.programConfirmOnComputer": "请在桌面应用打开的窗口中按“连接”…",
   "programs.onServer": "在团队服务器上运行",
+  "programs.state": "状态",
   "programs.where.serverHint": "粘贴程序说明中的命令或配置。它在团队服务器上运行，在任何窗口都能用。",
   "programs.paste.label": "粘贴命令或配置",
   "programs.paste.hint": "按程序页面上的原样复制：一行命令，或包含 mcpServers 的代码块。其中的密钥会被安全保管。",
