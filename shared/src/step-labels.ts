@@ -966,6 +966,10 @@ export function unansweredStep(step: { tool?: string; detail?: string }): boolea
   return (step.tool === 'ask_user' || step.tool === 'remember') && step.detail !== undefined && LOCALES.some((l) => STEP_TEXT.notAnswered[l] === step.detail)
 }
 
+/** the second half of the folder sync's counts, in any language: a number with a word or two ("sent 0", "0 件を送信") and the " · "
+ * after it (server/src/chat/i18n.ts terminalSynced) */
+const SYNC_SENT = /^(?:\p{L}+ )?\d+(?:\s?\p{L}+){0,2} · /u
+
 /**
  * A stored step (label written in whatever language the answer ran in) in the language on screen. Steps whose label
  * is not one of these templates (an engine's own words, a newer server's label) keep their label.
@@ -1001,8 +1005,12 @@ export function localizeStep(step: { kind: string; tool?: string; label: string;
   // server writes "<plain words> · <command>" in the sender's language (a shared chat's words name whose computer); the
   // words on the line, the command in the opened part. A line from before has the old verb as its words.
   if (tool === 'terminal_run' && step.kind === 'tool') {
-    const at = step.label.indexOf(' · ')
+    let at = step.label.indexOf(' · ')
     if (at < 0) return { label: step.label, ...(detail !== undefined ? { detail } : {}) }
+    // a label from before 12-07 kept the folder sync's own " · " ("… — 팀 변경 0개 받음 · 0개 올림 · Get-Date"): its
+    // second half belongs to the words, never to the command (final QA 12-07, FAIL-1)
+    const syncTail = step.label.lastIndexOf(' — ', at) >= 0 ? SYNC_SENT.exec(step.label.slice(at + 3)) : null
+    if (syncTail) at += syncTail[0].length
     const command = step.label.slice(at + 3)
     return { label: step.label.slice(0, at), detail: detail ? `${command}\n\n${detail}` : command }
   }

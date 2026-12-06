@@ -271,6 +271,9 @@ export interface DesktopFolderChip {
   dot: boolean
   running: number
   canLink: boolean
+  /** this computer's own Auto mode for the person signed in is 자동: the composer's pill shows it, not only the person's
+   * saved value (they can differ). Absent: an older app */
+  auto?: boolean
 }
 
 /** One "Always allow" rule of the terminal (DesktopBridge.terminalRules): a command pattern in Claude Code's form

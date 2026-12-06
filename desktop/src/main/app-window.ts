@@ -885,6 +885,8 @@ export class AppWindow {
       if (this.app !== app || !team || !this.o.terminal) return
       const chat = chatOfUrl(url)
       this.o.terminal.setContext(team, chat)
+      // into a chat or out of one: a waiting question shows or hides with it (placeCard, final QA 12-07 F4)
+      if (!!chat !== this.wasChat) { this.wasChat = !!chat; this.cardAt = null; this.layout() }
       // the chat's project (its tabs open in the folder linked to it on this computer), as the team server says
       if (chat) void this.chatProject(chat).then((p) => {
         if (this.app === app && this.team?.id === team && chatOfUrl(app.webContents.getURL()) === chat) this.o.terminal?.setContext(team, chat, p)
@@ -1873,9 +1875,23 @@ export class AppWindow {
 
   /** The page's composer box (bridge terminalChat.composerBox), in the page's CSS pixels; null: none on screen. */
   composerAt(box: Box | null) {
+    const before = this.composer
     this.composer = box
+    // the box came, went or moved to another place (another page, Home → a chat): the card is placed again from it,
+    // never left where the old box was (final QA 12-07 F5a: drawn near the top and taking no clicks). A move restarts
+    // the question's moment (placeCard), so a press cannot land on a button that just slid under the pointer (B2)
+    const far = (a: Box, b: Box) => Math.abs(a.x - b.x) > 8 || Math.abs(a.width - b.width) > 8 || Math.abs(a.y - b.y) > 48
+    if (!box || !before || far(box, before)) this.cardAt = null
     if (!this.cardAt) this.layout()
   }
+
+  /** The team page shows a chat (/c/<id>) now. */
+  private showsChat(): boolean {
+    const app = this.app
+    return !!app && !app.webContents.isDestroyed() && chatOfUrl(app.webContents.getURL()) !== null
+  }
+  /** what showsChat said at the last navigation: a change places or hides the card (F4) */
+  private wasChat = false
 
   /** Open the folder panel under the page's chip (its box) or, from the app menu, for every chat (null). */
   openFolderPanel(box: Box | null) {
@@ -1920,8 +1936,14 @@ export class AppWindow {
   private placeCard(column: Electron.Rectangle, show: (v: WebContentsView, r: Electron.Rectangle) => void, hide: (v?: WebContentsView) => void) {
     const term = this.o.terminal
     const s = term?.state()
-    if (!term || !s || (!s.ask && !s.panel)) {
+    // a run's question shows only while the page shows a chat: on any other page (Home, Projects, a new project, Files) it
+    // waits hidden and comes back with a chat (final QA 12-07 F4); another chat shows it with "asked in another chat".
+    // The app's own Auto mode sheet is opened from a page's pill and shows wherever it is
+    const away = !!s?.ask && s.ask.kind !== 'auto-mode' && !this.showsChat()
+    if (!term || !s || (!s.ask && !s.panel) || away) {
       this.cardAt = null
+      // a hidden question takes no press until it is placed again (its moment starts then)
+      if (away) { this.cardMarked = ''; term?.markShown(null) }
       hide(this.term)
       return
     }

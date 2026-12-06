@@ -420,7 +420,7 @@ const terminal = new TerminalHost({
   },
   syncWords: () => {
     const L = locale()
-    return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }) }
+    return { teamCopy: t(L, 'sync.teamCopy'), yourCopy: t(L, 'sync.yourCopy'), beforeLinking: (name: string) => t(L, 'sync.beforeLinking', { name }), newFolder: t(L, 'term.newFolderName') }
   },
   ...(dev && process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS ? { syncStableMs: Number(process.env.MYCEL_DESKTOP_TEST_SYNC_STABLE_MS) } : {}),
   // GitHub mode's Connect GitHub (Settings › Connectors › GitHub of the team shown) and GitHub's own page to let the app

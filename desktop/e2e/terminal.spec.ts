@@ -148,3 +148,28 @@ test('the folder panel\'s Change opens one picker at a time; pressing it again w
     await close(app)
   }
 })
+
+// final QA 12-07: a chat with no project and no title yet (a new chat) linked its folder, but the panel showed neither
+// Change nor Unlink until the chat was opened again (Mac); the folder the system picker gave must link at once (Linux F1)
+test('a new chat with no title: the folder the picker gives links at once, and Change and Unlink show with it', async () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'teamax-untitled-')))
+  const app = await launch(savedApp({ v: 3, projects: {}, rules: {} }), SHELL)
+  try {
+    const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
+    await goChat(page, 'untitled-chat-1')
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { canLink: boolean }) => c.canLink))).toBe(true)
+    await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 20, y: 12, width: 120, height: 28 }))
+    const term = await card(app)
+    await expect(term.getByTestId('term-folder-change')).toHaveText('폴더 고르기')
+    await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [d] })) as any }, folder)
+    await term.waitForTimeout(1100)
+    await term.getByTestId('term-folder-change').click()
+    await expect(term.getByTestId('term-folder')).toContainText(folder.split('/').pop()!)
+    await expect(term.getByTestId('term-folder-change')).toHaveText('바꾸기')
+    await expect(term.getByTestId('term-folder-unlink')).toBeVisible()
+    await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { name: string | null }) => c.name))).toBe(folder.split('/').pop())
+  } finally {
+    await close(app)
+    rmSync(folder, { recursive: true, force: true })
+  }
+})

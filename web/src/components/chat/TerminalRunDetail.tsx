@@ -10,10 +10,11 @@ import { useT } from '../../i18n'
 
 type Output = { text: string; running: boolean; waiting: boolean }
 
-export function TerminalRunDetail({ command, running, ranBy }: { command: string; running: boolean; ranBy?: string | null }) {
+export function TerminalRunDetail({ command, running, ranBy, runCall }: { command: string; running: boolean; ranBy?: string | null; runCall?: string }) {
   const t = useT()
   const chat = desktop()?.terminalChat
-  const callId = chat ? runCallId(command) : null
+  // the step's own call id once the run is over (Step.runCall); while it runs, the run this window relayed with its line
+  const callId = chat ? runCall ?? runCallId(command) : null
   const [out, setOut] = useState<Output | null>(null)
   const [asked, setAsked] = useState(false)
   useEffect(() => {

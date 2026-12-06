@@ -3,7 +3,7 @@
 // removals, lines it cannot read), exact rules only in 자동, when a verdict runs with no click, the remotes read from
 // .git/config, and what terminal_write refuses before any question. Mac/Linux (POSIX) and Windows (PowerShell) alike.
 import { describe, expect, test } from 'bun:test'
-import { movesCodeStrict } from '../../desktop/src/common/github-mode'
+import { movesCodeStrict, pullsThenRuns } from '../../desktop/src/common/github-mode'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -232,5 +232,23 @@ describe('6. received code (the review of #1175)', () => {
       'jj status', 'jj log', 'jj op log > x', 'git config alias.st "!sh x"', 'git config core.hooksPath h', 'git config core.fsmonitor x', 'git config core.sshCommand x'])
       expect([c, movesCodeStrict(c)]).toEqual([c, true])
     for (const c of ['jj op log', 'jj op show', 'git config user.name Dion', 'git diff | less', 'git show HEAD | less']) expect([c, movesCodeStrict(c)]).toEqual([c, false])
+  })
+})
+
+describe('received code: a redirect that only throws output away writes nothing out (final QA 12-07, Windows FAIL-2)', () => {
+  test('PowerShell and POSIX discards never set the flag', () => {
+    for (const c of ['git log 2>$null', 'git log 2> $null', 'git log >$null', 'git log *>$NULL', 'git add hello.txt 2>$null', 'git log | Out-Null', 'git log origin/x -p | Out-Null', 'git log origin/main 2>$null',
+      'git log 2>/dev/null', 'git log >/dev/null', 'git log &>/dev/null', 'git log >> /dev/null', 'git show origin/x:a.js >/dev/null 2>&1', 'git log origin/main 2>/dev/null', 'git log -p origin/x &>"/dev/null"',
+      'git status 2>$null; git log 2>$null', 'git diff origin/x || true'])
+      expect([c, movesCodeStrict(c)]).toEqual([c, false])
+  })
+  test('a discard never hides a real write or a move', () => {
+    for (const c of ['git show origin/x:a.js 2>$null > a.js', 'git show origin/x:a.js 2>/dev/null > a.js', 'git log -p origin/x 2>$null | patch -p1', 'git pull 2>$null', 'git pull 2>/dev/null',
+      'git show origin/x:a.js >$nullx', 'git show origin/x:a.js > /dev/nullx', 'git show origin/x:a.js | Out-Null | sh', 'git -c alias.x=!sh x 2>$null'])
+      expect([c, movesCodeStrict(c)]).toEqual([c, true])
+  })
+  test('a pull then a run is still seen behind a PowerShell discard', () => {
+    expect(pullsThenRuns('git pull 2>$null; npm test')).toBe(true)
+    expect(pullsThenRuns('git status 2>$null; npm test')).toBe(false)
   })
 })

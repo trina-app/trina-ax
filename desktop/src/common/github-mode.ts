@@ -102,8 +102,27 @@ function textMoves(text: string, strict = false): boolean {
   return false
 }
 
-/** A line whose output goes to a file or another program (`>`, `|`, `-o`, `--output`, `--output-file`) */
-const writesOut = (command: string) => /[>|]/.test(command) || /(^|\s)(-o|--output|--output-file)(=|\s|$)/.test(command)
+/** POSIX: a redirect of stdin, stdout or stderr (or both, `&>`) to /dev/null (`2>/dev/null`, `>/dev/null`, `&>/dev/null`,
+ * `>> /dev/null`, `>|"/dev/null"`); a copy of one stream into another (`2>&1`, `>&2`: no file is opened) */
+const POSIX_DISCARD = /(?<=^|[\s;&|(])(?:[012]|&)?>(?:>|\|)?\s*(["']?)\/dev\/null\1(?=$|[\s;&|)])/g
+const DUP_COPY = /(?<=^|[\s;&|(])[012]?>&[012](?=$|[\s;&|)])/g
+/** PowerShell: `>$null`, `1>$null`, `2>$null`, `*>$null` (any case, a space before `$null` allowed), and `| Out-Null` as
+ * the last command of a pipe with no word of its own (docs/decisions/20261206-terminal-discard-redirects.md) */
+const PS_DISCARD = /(?<=^|[\s;|(])[12*]?>\s*\$null(?![\w:{}])/gi
+const OUT_NULL = /\|\s*Out-Null\s*(?=$|[;)])/gi
+/**
+ * The line with every redirect that only throws output away taken off, in either shell's way of writing it (final QA
+ * 12-07, Windows FAIL-2): `git log 2>$null` writes nothing out, so it must never count as a ref written to a file or a
+ * program, nor make the line unreadable. Only text that writes nothing is taken off, so nothing that moves commits can
+ * hide behind it.
+ */
+export function withoutDiscards(command: string): string {
+  return command.replace(OUT_NULL, ' ').replace(PS_DISCARD, ' ').replace(POSIX_DISCARD, ' ').replace(DUP_COPY, ' ').replace(/[ \t]+/g, ' ').trim()
+}
+
+/** A line whose output goes to a file or another program (`>`, a pipe `|` but not `||`, `-o`, `--output`,
+ * `--output-file`); discard redirects are taken off before (withoutDiscards) */
+const writesOut = (command: string) => /[>]/.test(command) || /\|/.test(command.replace(/\|\|/g, '')) || /(^|\s)(-o|--output|--output-file)(=|\s|$)/.test(command)
 /**
  * A ref's content written out (b2): a git reader of REF_READERS that names a ref or a path other than HEAD, `gh pr diff`,
  * or any jj command, in a line whose output goes to a file or another program. Counts as received code: the bytes of
@@ -132,7 +151,9 @@ function writesRefOut(command: string): boolean {
  * jj too, and a ref's content written to a file or a program. A shell alias of the person's own (`gp` for git pull) is
  * not visible in the line: its program is not git, so it is never a rule's no-click run in 자동 either (exact rules only).
  */
-export function movesCodeStrict(command: string): boolean {
+export function movesCodeStrict(line: string): boolean {
+  // a redirect that only throws output away writes nothing out and moves nothing (final QA 12-07, FAIL-2)
+  const command = withoutDiscards(line)
   if (writesRefOut(command)) return true
   const parts = lineParts(command)
   return parts ? parts.some((n) => partMoves(n, true) || textMoves([...n.wrapperArgs.map((x) => x.value)].join(' '), true)) : textMoves(command, true)
@@ -163,7 +184,8 @@ function partMoves(n: Normal, strict = false): boolean {
  * after the moving one that only reads with git does not count. Unreadable lines: false (decide asks them anyway).
  */
 export function pullsThenRuns(command: string): boolean {
-  const parts = lineParts(command)
+  // (a PowerShell discard such as `2>$null` would leave the line unreadable here: taken off first, final QA 12-07)
+  const parts = lineParts(withoutDiscards(command))
   if (!parts) return false
   let moved = false
   for (const n of parts) {
