@@ -20,7 +20,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { commandStyleFor, LOCAL_APP_PRESETS, localCommandKey, presetOf, localCommandLines, type LocalAppSpec, type LocalCall, type LocalCliTool, type LocalFailure, type LocalResult } from '@mycel/shared/api/local-apps'
+import { commandStyleFor, LOCAL_APP_PRESETS, localCommandKey, presetOf, localCommandLines, secretArgNames, type LocalAppSpec, type LocalCall, type LocalCliTool, type LocalFailure, type LocalResult } from '@mycel/shared/api/local-apps'
 import { insideAppDir, withoutAppImage } from './linux'
 import { expandKnownPath, expandWinVars, findProgram, launchFor, realProgramHost, SHARE_REFUSED, windowsShare, type Launch, type ProgramHost } from './programs'
 import { t, DEFAULT_UI_LOCALE, type UiKey, type UiLocale } from './i18n'
@@ -251,8 +251,10 @@ export function withAsideSignedOut(answer: Record<string, unknown>, note = ASIDE
 }
 
 export interface LocalAppsDeps {
-  /** The app's own window: "Connect this program?" with the exact command. true only on the person's yes there. */
-  confirm(o: { team: string; id: string; name: string; lines: string[]; program: string }): Promise<boolean>
+  /** The app's own window: "Connect this program?" with the exact command. true only on the person's yes there.
+   * `fields`: the names of the values the program needs that have none on this computer yet (its settings, its secret
+   * arguments): the window asks for each and keeps them sealed here before it answers yes (main/local-apps.ts). */
+  confirm(o: { team: string; id: string; name: string; lines: string[]; program: string; fields: string[] }): Promise<boolean>
   /** what the person confirmed for a connection (the hash of its command), and that they did */
   confirmed(team: string, id: string): string | null
   setConfirmed(team: string, id: string, hash: string): void
@@ -410,6 +412,13 @@ export function envFor(values: Record<string, string>, dirs: string[], base: Nod
     else env[k] = v
   }
   return env
+}
+
+/** The settings a program gets in its environment: those its spec names as settings, and any other kept value that
+ * is not only a secret argument's (that one goes in its argument, never also into the environment). */
+export function envValues(spec: Extract<LocalAppSpec, { adapter: 'mcp' }>, values: Record<string, string>): Record<string, string> {
+  const argOnly = new Set(secretArgNames(spec).filter((n) => !spec.env.includes(n)))
+  return Object.fromEntries(Object.entries(values).filter(([k]) => !argOnly.has(k)))
 }
 
 interface Running {
@@ -594,6 +603,14 @@ export class LocalApps {
     return this.spawn(l.file, l.args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'], ...(env ? { env, cwd: os.homedir() } : {}), detached: o.group && !win, windowsHide: true, ...(l.verbatim ? { windowsVerbatimArguments: true } : {}) }) as ChildProcessWithoutNullStreams
   }
 
+  /** The values an MCP program needs that have none on this computer yet: its settings and its secret arguments, by
+   * name, once each (the confirm asks for them). A CLI declared as tools asks for none. */
+  private missingValues(team: string, call: LocalCall): string[] {
+    if (call.spec.adapter !== 'mcp') return []
+    const have = this.d.settings(team, call.connectionId)
+    return [...new Set([...call.spec.env, ...secretArgNames(call.spec)])].filter((n) => !have[n])
+  }
+
   /** One confirm at a time per connection (a turn's calls wait for the same answer). The window stays open after the
    * call that asked stopped waiting (its deadline, less CONFIRM_EARLY_MS: 'late'); a Connect pressed then is kept and
    * told (onConfirmed), so the page checks again by itself. */
@@ -605,7 +622,7 @@ export class LocalApps {
       const found = this.locate(call.spec)
       const program = 'program' in found ? found.program : call.spec.command
       const e: { p: Promise<boolean>; late: boolean } = { p: Promise.resolve(false), late: false }
-      e.p = this.d.confirm({ team, id: call.connectionId, name: call.name, lines: localCommandLines(call.spec, commandStyleFor(this.platform())), program }).then((yes) => {
+      e.p = this.d.confirm({ team, id: call.connectionId, name: call.name, lines: localCommandLines(call.spec, commandStyleFor(this.platform())), program, fields: this.missingValues(team, call) }).then((yes) => {
         if (yes) {
           this.d.setConfirmed(team, call.connectionId, key)
           if (e.late) this.d.onConfirmed?.(team, call.connectionId)
@@ -634,9 +651,12 @@ export class LocalApps {
     // the main program with a new command (settings changed): the ones beside it ran the old one
     if (!pool && cur && cur.key !== key) this.killAsidePools(ck)
     const spec = call.spec as Extract<LocalAppSpec, { adapter: 'mcp' }>
-    // an argument that holds a secret (a program on the team server has them; the server sends none here yet): refused
-    if (spec.args.some((a) => typeof a !== 'string')) return { failure: 'start_failed', error: 'this program takes a secret as an argument, which this computer does not run yet' }
-    const plainArgs = spec.args as string[]
+    // an argument that holds a secret (a program pasted with its key: shared/src/connect/paste.ts): its value from this
+    // computer's settings, put in place here (the team server only knows its name); one with no value does not start
+    const values = this.d.settings(team, call.connectionId)
+    const missing = secretArgNames(spec).filter((n) => !values[n])
+    if (missing.length) return { failure: 'start_failed', error: `a value it needs has not been entered on this computer: ${missing.join(', ')}` }
+    const plainArgs = spec.args.map((a) => (typeof a === 'string' ? a : `${a.prefix ?? ''}${values[a.secret]}`))
     const dirs = this.dirs()
     // the listed Aside with the account found to have profiles: the same program and command, one account chosen
     const account = pool ?? (isListedAside(spec) ? this.asideAccount.get(ck) : undefined)
@@ -645,7 +665,7 @@ export class LocalApps {
     if ('refused' in l) return { failure: 'start_failed', error: l.error, cause: l.refused }
     let child: ChildProcessWithoutNullStreams
     try {
-      child = this.spawnLaunch(l, { env: envFor(this.d.settings(team, call.connectionId), dirs, process.env, this.platform()), group: true })
+      child = this.spawnLaunch(l, { env: envFor(envValues(spec, values), dirs, process.env, this.platform()), group: true })
     } catch (e) { return { failure: 'start_failed', error: e instanceof Error ? e.message : String(e) } }
     const r: Running = { key, child, waiting: new Map(), init: null, initializing: null, initialized: false, stderr: '', exited: false, onExit: new Set(), account }
     this.running.set(slot, r)

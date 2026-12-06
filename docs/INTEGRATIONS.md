@@ -343,6 +343,25 @@ A card always comes with one plain sentence of the AI before it, and the AI says
   the team's shared Google account the person may use counts as connected: no card. "Done" reads the role again; a team
   connection an admin made that leaves them out ends the card as "connected for the team", with the way to add
   themselves. Connect for the team is not in the phone app (no Google sign-in there).
+- **A pasted command or config** (decision [20261206-paste-connect](decisions/20261206-paste-connect.md), PR-5). A person
+  pastes `npx …`, `uvx …`, `docker run …`, `claude mcp add …`, `codex mcp add …` or an `mcpServers` block (or points to a
+  README) and says "add this" / "붙여줘": the AI calls `connect_service` with `pasted` (alone, never with an address)
+  and never runs it with a shell. The server parses it (`shared/src/connect/paste.ts`) and shows one card
+  (`target: 'program'`, `server/src/chat/connect-paste.ts`, `web/src/components/chat/ProgramConnectCard.tsx`): the exact
+  command with each secret as ••••, where it runs (this computer, only from the desktop app; or the team server, when
+  it has the dev environment), who uses it ("Everyone" offered only to an owner or admin; Connect reads the role again
+  and a team program needs a fresh sign-in check), each secret as its own field, and one caution line only when the
+  parsed program is not exactly one parsed from the person's own messages (`samePasted`). A secret value counts as
+  given only when the person's own recent messages hold it whole: its field says "From your message" and may be left
+  empty; any other value (one the AI found on a page) is never used, and the field must be typed (sealed in the
+  browser). Always allow never adds a program: only the card's Connect does. On the team server the program is made
+  with `createProgram` and started; on this computer with `createLocal`, and the desktop app's own confirm window asks
+  for the values it has none of (`desktop/src/main/local-confirm-window.ts`), kept sealed on that computer only (a
+  value from the person's message is not carried there). Several servers in one paste: one row each with a tick box,
+  one Connect, and the AI hears each one's state. One remote address alone goes to the usual address card. A CLI
+  install line is not added yet (PR-7); a Docker program runs only on a computer; one that is already connected gets
+  no second card. Secrets never reach the answer, the steps, the tool events, the activity log or the server log
+  (`tests/security/connect-paste-secrets.test.ts`).
 - **Where it is not offered.** Scheduled runs have nobody to finish a card: the tool answers "skipped" at once.
   Sub-agents never get the tool (`PARENT_ONLY_TOOLS`). Confidential chats (Safe operations) do not offer it: it is not a
   local tool, and connected services are not offered there either.

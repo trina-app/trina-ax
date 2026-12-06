@@ -1,0 +1,196 @@
+// A paste card (connect_service with `pasted`, docs/decisions/20261206-paste-connect.md D3): the person pasted a command
+// or a config and the AI shows it here to add. One card: the exact command (each secret as ••••), where it runs, who uses
+// it ("Everyone" only for an owner or admin; the server reads the role again on Connect), each secret as its own sealed
+// field, and one caution line when the AI's command is not exactly one the person pasted. Nothing runs before Connect.
+// A value found in the person's own message is the server's already (the field says so and may be left empty); one
+// typed here is sealed in this browser (lib/connectCard.ts connectProgram). A program on this computer takes its
+// values in the desktop app's own window, never here. Several programs in one paste: one row each, with a tick box.
+import clsx from 'clsx'
+import { Lock, Monitor, Plug, Server, TriangleAlert } from 'lucide-react'
+import { useId, useState } from 'react'
+import type { ProgramPlace, TurnConnectResult } from '@mycel/shared/api'
+import { errorText } from '../../lib/api'
+import { connectProgram, skipConnect, type ConnectAccess, type ConnectServiceRequest } from '../../lib/connectCard'
+import { canSeal } from '../../lib/seal'
+import { useLocale, useT } from '../../i18n'
+import { toast } from '../../store/ui'
+import { Badge, Button, inputCls } from '../ui'
+
+type Busy = 'connect' | 'skip' | null
+
+export default function ProgramConnectCard({ request: r }: { request: ConnectServiceRequest }) {
+  const t = useT()
+  const locale = useLocale()
+  const id = useId()
+  const p = r.program!
+  const many = p.items.length > 1
+  const team = r.scope === 'team'
+  const [ticked, setTicked] = useState<boolean[]>(() => p.items.map(() => true))
+  const [who, setWho] = useState<ConnectAccess>(team ? 'everyone' : 'me')
+  const [chosen, setChosen] = useState<ProgramPlace>(p.places[0]!)
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState<Busy>(null)
+  const [error, setError] = useState<string | null>(null)
+  const secure = canSeal()
+  // a program for everyone runs on the team server (a computer serves only its owner)
+  const places: ProgramPlace[] = who === 'everyone' ? p.places.filter((x) => x === 'server') : p.places
+  const place: ProgramPlace = places.includes(chosen) ? chosen : places[0] ?? 'server'
+  const picked = p.items.map((_, i) => i).filter((i) => ticked[i] && !(place === 'server' && p.items[i]!.computerOnly))
+  const fieldKey = (i: number, name: string) => `${i}\u0000${name}`
+  const fields = place === 'server' ? picked.flatMap((i) => p.items[i]!.fields.map((f) => ({ item: i, ...f }))) : []
+  const needsKeysHere = place === 'computer' && picked.some((i) => p.items[i]!.fields.length)
+  const missing = fields.some((f) => !f.filled && !values[fieldKey(f.item, f.name)]?.trim())
+  const typed = fields.some((f) => values[fieldKey(f.item, f.name)]?.trim())
+  const caution = p.items.some((x, i) => x.caution && ticked[i])
+  const working = busy !== null
+  const title = many ? t('connect.programsTitle', { n: p.items.length }) : t('connect.programTitle', { name: p.items[0]!.name })
+
+  const outcome = (res: TurnConnectResult | null) => {
+    if (res?.state === 'connected') toast({ level: 'success', text: t('connect.programAdded', { name: many ? p.items.filter((_, i) => picked.includes(i)).map((x) => x.name).join(', ') : p.items[0]!.name }) })
+  }
+  const connect = async () => {
+    if (working || !picked.length || missing || (typed && !secure)) return
+    setBusy('connect')
+    setError(null)
+    try {
+      outcome(await connectProgram(r, { items: picked, place, who, values: fields.map((f) => ({ item: f.item, name: f.name, value: values[fieldKey(f.item, f.name)] ?? '' })) }))
+      setValues({})
+    } catch (e) {
+      setError(errorText(e, locale, t('error.network')))
+    } finally {
+      setBusy(null)
+    }
+  }
+  const skip = async () => {
+    setBusy('skip')
+    setError(null)
+    try { await skipConnect(r) } catch (e) { setError(errorText(e, locale, t('error.network'))) } finally { setBusy(null) }
+  }
+
+  return (
+    <form
+      className="my-3 overflow-hidden rounded-2xl border border-line"
+      aria-labelledby={`${id}-title`}
+      data-testid="connect-card"
+      data-case="program"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void connect()
+      }}
+    >
+      <div className="flex items-start gap-2 bg-subtle px-4 py-2.5 text-sm font-semibold">
+        <Plug size={16} className="mt-0.5 shrink-0 text-accent-text" aria-hidden />
+        <span id={`${id}-title`} className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-testid="connect-title">{title}</span>
+        {team && <Badge tone="accent">{t('connect.team')}</Badge>}
+      </div>
+      <div className="space-y-3 px-4 pt-3 pb-3 text-sm">
+        {caution && (
+          <p role="note" className="flex items-start gap-2 rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn" data-testid="connect-program-caution">
+            <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.programCaution')}</span>
+          </p>
+        )}
+        {r.why && <p className="whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{r.why}</p>}
+        <div className="space-y-2" data-testid="connect-program-items">
+          {p.items.map((it, i) => {
+            const off = place === 'server' && !!it.computerOnly
+            const command = (
+              <pre className="scroll-thin max-h-28 overflow-auto rounded-lg border border-line bg-subtle px-3 py-2 font-mono text-xs whitespace-pre-wrap text-ink [overflow-wrap:anywhere]" data-testid="connect-program-command">
+                {it.line}
+              </pre>
+            )
+            if (!many) return <div key={i}>{command}</div>
+            return (
+              <label key={i} className={clsx('block', off && 'opacity-60')} data-testid="connect-program-row">
+                <span className="mb-1 flex items-center gap-2 font-medium text-ink">
+                  <input type="checkbox" checked={!!ticked[i] && !off} disabled={working || off} onChange={(e) => setTicked((x) => x.map((v, n) => (n === i ? e.target.checked : v)))} className="accent-[var(--c-accent)]" data-testid={`connect-program-tick-${i}`} />
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{it.name}</span>
+                  {it.caution && <TriangleAlert size={12} className="shrink-0 text-warn" aria-label={t('connect.programCautionShort')} />}
+                </span>
+                {command}
+              </label>
+            )
+          })}
+        </div>
+
+        {fields.length > 0 && (
+          <div className="space-y-2" data-testid="connect-program-fields">
+            {fields.map((f) => (
+              <label key={fieldKey(f.item, f.name)} className="block">
+                <span className="mb-1 block font-mono text-label font-medium text-ink [overflow-wrap:anywhere]">{many ? `${p.items[f.item]!.name} · ${f.name}` : f.name}</span>
+                <input
+                  className={inputCls}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  disabled={!secure || working}
+                  placeholder={f.filled ? t('connect.programFilled') : undefined}
+                  value={values[fieldKey(f.item, f.name)] ?? ''}
+                  onChange={(e) => setValues((v) => ({ ...v, [fieldKey(f.item, f.name)]: e.target.value }))}
+                  data-testid={`connect-program-field-${f.name}`}
+                />
+              </label>
+            ))}
+            <p className="flex items-start gap-1.5 text-xs text-muted" data-testid="connect-where">
+              <Lock size={12} className="mt-0.5 shrink-0" aria-hidden />
+              <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.programFieldsWhere')}</span>
+            </p>
+            {!secure && <p className="text-xs text-warn" data-testid="connect-https-only">{t('credentials.httpsOnly')}</p>}
+          </div>
+        )}
+
+        {places.length > 1 && (
+          <fieldset>
+            <legend className="mb-1.5 text-label font-medium text-ink">{t('connect.programWhere')}</legend>
+            <div className="flex flex-wrap gap-2">
+              {places.map((x) => (
+                <label key={x} className={clsx('flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2', place === x ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover')}>
+                  <input type="radio" name={`${id}-place`} value={x} checked={place === x} disabled={working} onChange={() => setChosen(x)} className="accent-[var(--c-accent)]" data-testid={`connect-program-place-${x}`} />
+                  {t(x === 'computer' ? 'connect.programComputer' : 'connect.programServer')}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+        <p className="flex items-start gap-1.5 text-xs text-muted" data-testid="connect-program-reach">
+          {place === 'computer' ? <Monitor size={12} className="mt-0.5 shrink-0" aria-hidden /> : <Server size={12} className="mt-0.5 shrink-0" aria-hidden />}
+          <span className="min-w-0 [overflow-wrap:anywhere]">{t(place === 'computer' ? (needsKeysHere ? 'connect.programReachComputerKeys' : 'connect.programReachComputer') : 'connect.programReachServer')}</span>
+        </p>
+
+        {p.everyone && !team && (
+          <fieldset>
+            <legend className="mb-1.5 text-label font-medium text-ink">{t('connect.access')}</legend>
+            <div className="flex flex-wrap gap-2">
+              {(['me', 'everyone'] as const).map((a) => (
+                <label key={a} className={clsx('flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2', who === a ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover')}>
+                  <input type="radio" name={`${id}-who`} value={a} checked={who === a} disabled={working} onChange={() => setWho(a)} className="accent-[var(--c-accent)]" data-testid={`connect-access-${a}`} />
+                  {t(a === 'me' ? 'connect.access.me' : 'connect.access.everyone')}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
+        {busy === 'connect' && (
+          <p role="status" className="text-xs text-muted" data-testid="connect-progress">
+            {t(place === 'computer' ? 'connect.programConfirmOnComputer' : 'connect.checking')}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]" data-testid="connect-error">
+            {error}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-2.5">
+        <Button size="sm" variant="ghost" disabled={working} busy={busy === 'skip'} onClick={() => void skip()} data-testid="connect-skip">
+          {t('connect.notNow')}
+        </Button>
+        <Button size="sm" variant="primary" type="submit" disabled={working || !picked.length || missing || (typed && !secure)} busy={busy === 'connect'} data-testid="connect-submit">
+          {t('connect.connect')}
+        </Button>
+      </div>
+    </form>
+  )
+}

@@ -54,6 +54,7 @@ import { existingVault, mayGoTo, namedBy, type CapturedKey } from './captured-ke
 import { ownRecentMessages } from './typed-secrets'
 import { mayManageNow } from '../auth/manage-context'
 import { STEP_UP_REASON, STEP_UP_TOOL_TEXT } from './step-up'
+import { finishProgramCard, pastedCard } from './connect-paste'
 
 /** The connections connect_service checks a new one against, as this person may use them now, and how many count
  * toward the limit of `scope` as service.ts create counts them (personalCounts): a member's connection made from an
@@ -97,6 +98,8 @@ export const ConnectOutcome = z.union([
   z.strictObject({ outcome: z.literal('unconfirmed'), integrationId: z.string().min(1) }),
   // switchToKey: the service offers no sign-in for apps and the person pressed 키로 연결하기 on the card
   z.strictObject({ outcome: z.literal('skipped'), switchToKey: z.literal(true).optional() }),
+  // a paste card (chat/connect-paste.ts): the programs its Connect added, each with its own state
+  z.strictObject({ outcome: z.literal('programs'), integrationIds: z.array(z.string().min(1)).max(20) }),
 ])
 export type ConnectOutcome = z.infer<typeof ConnectOutcome>
 
@@ -348,6 +351,21 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
   if (a.data.capturedKey) {
     captured = existingVault(spec.turnId)?.get(a.data.capturedKey, viewer.id) ?? null
     if (!captured) return early('No card: that capturedKey is not a key captured in this answer (a handle lasts for one answer and 10 minutes, and goes once it connected). Capture the key again with capture_key, or make a new one on the page.', 'captured key gone')
+  }
+  // a paste (a command, a config or an install line the person pasted): the program card, or the url card for one
+  // address (chat/connect-paste.ts)
+  if (a.data.pasted !== undefined) {
+    if (a.data.url || a.data.connection || a.data.template || a.data.capturedKey || (a.data.target && a.data.target !== 'service')) return early('Invalid input: pasted goes alone, without url, connection, template, capturedKey or target.', 'invalid input')
+    for (const [field, v] of [['name', a.data.name], ['why', a.data.why]] as const) {
+      if (v && hiddenText(v)) return early(`No card: the ${field} contains invisible or direction-changing characters. Call connect_service again without them.`, 'hidden text')
+      if (v && (hasSecret(v) || exec.redact(v) !== v)) return early(`No card: the ${field} looks like it contains a key, token or password. Call connect_service again without it.`, 'secret in input')
+    }
+    const p = await pastedCard(exec, viewer, { pasted: a.data.pasted, name: a.data.name, ...(a.data.why ? { why: a.data.why } : {}), ...(a.data.scope ? { scope: a.data.scope } : {}) })
+    if (!('remote' in p)) return p
+    a.data.pasted = undefined
+    a.data.url = p.remote.url
+    if (p.remote.auth) { a.data.auth = p.remote.auth; a.data.method = 'key' }
+    if (p.remote.authHeader) a.data.authHeader = p.remote.authHeader
   }
   const target = a.data.target ?? 'service'
   // Slack is never a connection: it is read through the person's Slack link (docs/SLACK.md "Marketplace-safe reading"); without
@@ -627,6 +645,7 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
  * connectCard.ts connectCase). The AI never says before the call which card comes; it describes it from this. */
 export function cardShown(card: Card): ConnectCardShown {
   const reconnect = !!card.reconnect
+  if (card.target === 'program') return { kind: 'program', reconnect }
   if (card.target === 'google_drive' || card.target === 'google_app') return { kind: 'google_sign_in', reconnect }
   if (card.addressKey) return { kind: 'address_with_key', reconnect }
   const auth = card.service?.auth
@@ -822,6 +841,11 @@ export async function finishCard(ctx: AppContext, exec: TurnExec | undefined, au
     return { state: 'skipped' }
   }
   if (kept.running) return fail('conflict', tr('connectBusy', L))
+  // a paste card: its own Connect (chat/connect-paste.ts), which reads the role for "Everyone" again itself
+  if (card.target === 'program') {
+    if (body.action !== 'connect') return fail('validation', undefined, { fields: { 'body.action': 'a paste card is connected or skipped' } })
+    return finishProgramCard(ctx, exec, viewer, card, body, L)
+  }
   // a team connection is management: an owner or admin whose sign-in passed its step-up (auth/manage-context.ts)
   if (card.scope === 'team' && !mayManageNow(ctx, viewer.id, viewer.role)) return fail('forbidden', tr('connectTeamAdmin', L), isAdmin(viewer.role) ? { params: { reason: 'step_up_required' } } : undefined)
   // set before the first await, so a second button meanwhile sees it; the tool waits for it after the card closed

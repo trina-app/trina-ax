@@ -171,6 +171,7 @@ import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
 import { askRecordOutput, cardAnswerLine } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
+import { pastedSecretValues } from './connect-paste'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
 import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../onboarding/skill-draft'
@@ -1005,6 +1006,9 @@ export class TurnExec {
     try {
       const typed = typedValues(tool.replace(/^.*__/, ''), input)
       if (typed.length) this.addTypedSecrets(secretsGiven(typed, ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)))
+      // a paste for connect_service: every env, header and secret-argument value in it is a secret by what it is
+      // (chat/connect-paste.ts), hidden before the call's step and the words around it go out
+      if (tool.replace(/^.*__/, '') === 'connect_service') this.addTypedSecrets(pastedSecretValues(input))
     } catch (e) { this.rt.log.warn('typed secrets could not be checked', { err: e, turn: this.id }) }
   }
   /** Values the person gave as secrets and the AI typed into a page (chat/typed-secrets.ts): from now on the answer, the
