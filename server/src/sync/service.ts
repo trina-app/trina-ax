@@ -95,6 +95,30 @@ const refuse = (code: 'forbidden' | 'not_found' | 'unavailable' | 'validation' |
   throw new HttpError(code, message, { params: { reason } })
 }
 
+/** The sent paths that make names one on a Mac or Windows (foldCollisions `groups`, Linux QA F1): in each group the
+ * names the team has (a path of `teamPaths` under them) stay, or the first by code point when the team has none; every
+ * sent path under another name of the group is named. */
+export function foldClashPaths(groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): string[] {
+  const prefixes = (p: string) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))
+  const teamPre = new Set<string>()
+  for (const p of teamPaths) for (const x of prefixes(p)) teamPre.add(x)
+  const losing = new Set<string>()
+  for (const g of groups) {
+    const theirs = g.filter((x) => teamPre.has(x))
+    const keep = new Set(theirs.length ? theirs : [[...g].sort()[0]!])
+    for (const x of g) if (!keep.has(x)) losing.add(x)
+  }
+  return [...new Set(mine)].filter((p) => prefixes(p).some((x) => losing.has(x)))
+}
+
+/** A send refused for names that are one on a Mac or Windows: the sent paths of the clash are named (params.paths, as
+ * bad names are, with params.clash 'case'), so a computer on a case-sensitive disk leaves them out and sends the rest
+ * in one more try. None named (two team names clash): refused as a whole, as before. */
+const refuseFoldClash = (groups: string[][], teamPaths: Iterable<string>, mine: readonly string[]): never => {
+  const named = foldClashPaths(groups, teamPaths, mine)
+  throw new HttpError('validation', undefined, { params: { reason: 'bad_path', ...(named.length ? { clash: 'case', path: named[0]!, paths: JSON.stringify(named) } : {}) } })
+}
+
 /** Test seams: called between steps of a send (after the team-side commit; after the journal row, before the writes;
  * after each write) */
 export const syncHooks: { afterTeamCommit?: () => void | Promise<void>; afterJournal?: () => void | Promise<void>; afterWrite?: (n: number) => void | Promise<void>; afterHash?: (path: string) => void } = {}
@@ -1041,6 +1065,7 @@ export class SyncService {
     }
     // nothing to send: no point is made
     if (!sent.length && !meta.deletes.length && !media.length) return { head: main, applied: [], conflicts: [], keptBoth: [] }
+    const written = new Set([...sent.map((f) => f.path), ...media.map((m) => m.path)])
     // 2. the computer's commit on main: the folder as it will be (the state with the send in it), the repo's filters
     const next = new Map<string, { size: number; kind: MediaKind | null; oid: string | null; exec: boolean | null; sha256: string }>()
     for (const [p, f] of team.state.files) next.set(p, { size: f.size, kind: f.kind, oid: f.oid, exec: null, sha256: f.sha256 })
@@ -1054,7 +1079,7 @@ export class SyncService {
       next.set(m.path, { size: m.size, kind: mediaKind(m.path, head), oid: small ? blobOid(small) : null, exec: false, sha256: m.sha256 })
     }
     const collisions = foldCollisions(next.keys())
-    if (collisions.length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    if (collisions.length) refuseFoldClash(collisions, [...next.keys()].filter((p) => team.state.files.has(p) && !written.has(p)), [...written])
     const frames = frameFolders(next)
     const entries: TreeEntry[] = []
     for (const [p, f] of next) {
@@ -1250,7 +1275,11 @@ export class SyncService {
       if (!inRepo(f.path, { size: f.bytes.length, kind }, frames)) { direct.push(f); T.delete(f.path); continue }
       T.set(f.path, { path: f.path, mode: f.exec ? '100755' : '100644', oid: blobOid(f.bytes) })
     }
-    if (foldCollisions(T.keys()).length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
+    const collisions = foldCollisions(T.keys())
+    if (collisions.length) {
+      const written = new Set([...sent.map((f) => f.path), ...media.map((m) => m.path)])
+      refuseFoldClash(collisions, [...T.keys()].filter((p) => B.has(p) && !written.has(p)), [...written])
+    }
     // a name of the computer's that is another name of the team's on a Mac or Windows (Logo.txt and logo.txt): nothing
     // is written; the computer receives the team's name and reports the clash there (the merge never makes both)
     // (a team name the computer deleted, unchanged on the team since its base, is not kept: its other spelling in T is a

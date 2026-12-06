@@ -23,11 +23,14 @@
 //   (AttributesUnread): a guess either way would read a placeholder or skip a real file's update.
 // - A name no computer may make now (shared/src/manifest/names.ts: < > " | ? *, a trailing dot or space, a leading
 //   space, ...) is left out and listed, as a refused name is.
+// - Names that are one file on a Mac or Windows (`Foo.txt` and `foo.txt`, or a composed and a decomposed name) can both
+//   be on a case-sensitive disk (Linux, a case-sensitive APFS volume). The team keeps one (leaveOutFoldClashes): the
+//   others are not sent, never taken as deleted, and listed (Linux QA F1).
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { judgePath } from '@mycel/shared/manifest/exclude'
+import { foldCollisions, judgePath } from '@mycel/shared/manifest/exclude'
 import { badSegment } from '@mycel/shared/manifest/names'
 import { SNAPSHOT_MAX_FILES, walkFolder } from '@mycel/shared/manifest/walk'
 import { PRODUCT } from '@mycel/shared/product'
@@ -178,6 +181,35 @@ export class PlaceholderCheck {
     }
     return { ...scan, files, online, maybeOnline: [] }
   }
+}
+
+/** Every prefix of a path: a/b/c → a, a/b, a/b/c. */
+const prefixesOf = (p: string) => p.split('/').map((_, i, a) => a.slice(0, i + 1).join('/'))
+
+/**
+ * Names among the scan's files that are one file on a Mac or Windows (foldCollisions: case or Unicode folding; only
+ * possible on a case-sensitive disk). In each group one name stays: the one the team already knows (`known`: the paths
+ * of the computer's manifest; a known file at or under the name), else the first by code point, so the choice is the
+ * same at every run. The files at or under the other names are left out: `files` without them, `out` lists them.
+ */
+export function leaveOutFoldClashes(files: ReadonlyMap<string, LocalFile>, known: Iterable<string>): { files: Map<string, LocalFile>; out: string[] } {
+  const groups = foldCollisions(files.keys())
+  if (!groups.length) return { files: new Map(files), out: [] }
+  const knownPre = new Set<string>()
+  for (const p of known) for (const x of prefixesOf(p)) knownPre.add(x)
+  const losing = new Set<string>()
+  for (const g of groups) {
+    const sorted = [...g].sort()
+    const keep = sorted.find((x) => knownPre.has(x)) ?? sorted[0]!
+    for (const x of g) if (x !== keep) losing.add(x)
+  }
+  const kept = new Map<string, LocalFile>()
+  const out: string[] = []
+  for (const [p, st] of files) {
+    if (prefixesOf(p).some((x) => losing.has(x))) out.push(p)
+    else kept.set(p, st)
+  }
+  return { files: kept, out: out.sort() }
 }
 
 export const statOf = (st: fs.Stats): LocalFile => ({ size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev })
