@@ -78,8 +78,17 @@ export function openDb(file: string, o: OpenDbOptions = {}): Database {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const db = new Database(file, { create: true, strict: true })
   // busy_timeout first: switching a new file to WAL needs a moment of exclusive access, and another process may be
-  // opening the same file right now
-  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
+  // opening the same file right now. SQLite answers that switch "database is locked" at once, without the busy
+  // handler, when two connections race for the exclusive lock (it does not wait where waiting could deadlock), so the
+  // switch alone is tried again for as long as busy_timeout would have waited
+  db.exec('PRAGMA busy_timeout = 5000')
+  for (const until = Date.now() + 5000; ;) {
+    try { db.exec('PRAGMA journal_mode = WAL'); break } catch (e) {
+      if (!/database is locked|SQLITE_BUSY/i.test(String((e as Error)?.message ?? e)) || Date.now() > until) { db.close(); throw e }
+      Bun.sleepSync(20 + Math.floor(Math.random() * 30))
+    }
+  }
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;')
   if (file !== ':memory:') try { fs.chmodSync(file, 0o600) } catch {}
   try {
     migrate(db, { ...o, backupDir: file === ':memory:' ? undefined : (o.backupDir ?? path.join(path.dirname(file), 'backups')) })

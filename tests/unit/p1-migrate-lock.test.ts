@@ -73,7 +73,9 @@ describe('migrations under the write lock', () => {
         d.close()
       }
     }
-  })
+    // 3 rounds of 4 processes, each applying every migration (263 on 2026-12-06, more with each release) and copying the
+    // old database first: bun's 5 s default ran out on a busy CI runner (merge queue, 2026-12-06). A deadlock still fails
+  }, 60_000)
 
   test('several processes creating a new database at once all start', async () => {
     const dir = path.join(W, 'fresh')
