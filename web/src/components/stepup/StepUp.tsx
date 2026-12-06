@@ -32,7 +32,7 @@ import { readMeForStepUp, useMe, useSession } from '../../store/session'
 import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
 import { MfaCodeForm } from '../MfaCodeForm'
 import { Badge, Button, Spinner } from '../ui'
-import { ListIcon } from '../list/List'
+import { ListIcon, pageRowBox } from '../list/List'
 import { settingDesc, settingName } from '../settings/SettingRow'
 import { AuthenticatorSetup } from './AuthenticatorSetup'
 import { masked, SmsSetup, SmsStepUp } from './Sms'
@@ -184,7 +184,7 @@ function MethodRow({ icon, name, desc, recommended, disabled, onClick, testId }:
   return (
     <li>
       <button type="button" disabled={disabled} onClick={onClick}
-        className="flex min-h-row-page w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:hover:bg-transparent"
+        className={clsx(pageRowBox, 'flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:hover:bg-transparent')}
         data-testid={testId} data-disabled={disabled ? 'true' : undefined}>
         <ListIcon className={disabled ? 'opacity-60' : undefined}>{icon}</ListIcon>
         <span className="min-w-0 flex-1">
