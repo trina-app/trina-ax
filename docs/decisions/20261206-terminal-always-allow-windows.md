@@ -50,5 +50,5 @@
 - **Left out:** `&&`/`||` (PowerShell 7 is not the tab's shell); following `cd` across commands; cmdlets after a pipe
   other than Select-String.
 - **Tests:** `tests/unit/e-terminal-rules-ps.test.ts` ("lines of several commands": the split, what runs and what is
-  offered, about 100 injection attempts, each asked with no Always), `tests/unit/e-terminal-rules-ps-parser.test.ts`.
+  offered, 92 injection attempts, each asked with no Always), `tests/unit/e-terminal-rules-ps-parser.test.ts`.
 - **Version impact:** minor (Windows gets Always allow for lines of several commands it always asked about).

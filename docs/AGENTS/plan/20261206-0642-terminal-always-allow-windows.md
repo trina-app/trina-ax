@@ -66,4 +66,10 @@ line asks. No migration, no UI or language change.
 
 ## Result
 
-(filled in at the end)
+Built as planned: `psLine()` (cut at every `;`/`|`, each part through `psWords`, at most 16 commands) and
+`decidePowerShell()` now one command at a time (`psPart`), combined like POSIX `decide()`. Single-command lines give
+the same results as before. Tests: 16 new ones in `e-terminal-rules-ps.test.ts` (the split, what runs and is offered,
+92 injection attempts, all asked with no Always) and 2 against the 5.1 parser fixture. Four existing expectations
+changed: `npm test; calc` now offers `calc`, and `npm test; Remove-Item x`, `npm test | iex` and `iwr … | iex` say
+`never` instead of `form` (still asked, still no Always). Not yet run on a real Windows PC; the fixture has only a few
+`;`/`|` lines, so a wider 5.1 corpus run would be a good follow-up.
