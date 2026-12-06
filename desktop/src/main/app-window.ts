@@ -2081,12 +2081,12 @@ export class AppWindow {
       this.keysAt(view, inPane)
     })
     // where the person acts: a key or a mouse press in this view
-    wc.on('before-input-event', (e, i) => {
+    wc.on('before-input-event', (_e, i) => {
       if (i.type !== 'keyUp') this.personActed(inPane)
       if (i.type === 'keyDown' && view === this.app) this.appInputAt = Date.now()
       // Cmd/Ctrl+Shift+Enter from the team page: to the run card while a question waits (its first button is Don't run)
       if (i.type === 'keyDown' && view === this.app && i.key === 'Enter' && i.shift && (process.platform === 'darwin' ? i.meta : i.control) && this.o.terminal?.state().ask) {
-        e.preventDefault()
+        _e.preventDefault()
         this.focusCard('run card shortcut')
       }
     })
