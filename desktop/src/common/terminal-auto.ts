@@ -5,11 +5,15 @@
 //   1. the guard (terminal-guard.ts): refused;
 //   2. the person's rules and the read-only set (terminal-rules.ts decide): run. In 자동 only EXACT rules count here
 //      (exactOnly: every ` *` rule goes to the review, owner 2026-12-06); received code overrides this step as today;
-//   3. the floors (autoFloor): always the run card, even with an "allowed" verdict, forged or not;
+//   3. the floors (autoFloor): the run card, even with an "allowed" verdict;
 //   4. the verdict: runs with no click only while this computer's own mode is 자동 (verdictRuns);
 //   5. the run card, as today.
-// The floors are deterministic and hold against a forged verdict from a team server that was broken into (the accepted
-// risk of the decision file). Pure functions: main/terminal.ts calls them; tests/unit/e-terminal-auto.test.ts.
+// What the floors are for: the review's mistakes and prompt injection on a healthy team server. They read only the words
+// of a line, so they cannot stop every way a line can reach outside the folder, and they are no defence against a team
+// server that was broken into: such a server can send a verdict for a line written to slip past them (the decision
+// file's accepted risk says what it can then do). Pure functions apart from reading the file system (links, the
+// folder's .git); main/terminal.ts calls them; tests/unit/e-terminal-auto.test.ts.
+import { lstatSync, realpathSync } from 'node:fs'
 import { posix, win32 } from 'node:path'
 import { cdTargets, homeOrAbove, tokenize, type TermRule, type TermShell } from './terminal-rules'
 import { psLine } from './terminal-rules-ps'
@@ -21,10 +25,10 @@ export type TermAutoMode = 'ask' | 'auto'
 /** Why a run is asked even with a verdict */
 export type AutoFloor =
   | 'no-folder' // the chat has no folder (the home folder or above): the folder question first
-  | 'leaves-folder' // a word that leaves the folder: ~, $HOME, .., an absolute path outside, a cd out
+  | 'leaves-folder' // a word that may reach outside the folder (see autoFloor)
   | 'home-walk' // a program that walks the whole home folder (find ~, ls -R ~, du ~, rg … ~, Get-ChildItem ~ -Recurse)
-  | 'critical-remove' // removing the folder itself, a folder above it, the home folder, a disk root, or all of it (rm -rf *)
-  | 'form' // a line this app cannot read for certain
+  | 'critical-remove' // removing the folder, a folder above it, home, a disk root, or all of it (rm -rf *, git clean, …)
+  | 'form' // a line this app cannot read for certain, or one that runs code it cannot see (sh -c, eval, xargs, …)
 
 /** In 자동 the person's ` *` rules do not count (the review decides those lines); exact rules stay and resolve first. */
 export function exactOnly(rules: readonly TermRule[]): TermRule[] {
@@ -39,33 +43,96 @@ const REMOVERS = new Set(['rm', 'rmdir', 'unlink', 'trash', 'shred', 'remove-ite
 const SYSTEM_BINS = ['/bin/', '/usr/bin/', '/usr/local/bin/', '/opt/homebrew/bin/', '/usr/sbin/', '/sbin/']
 /** words that are a device the run may write to (a discard) */
 const DEVICES = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'])
+/** a web address (#1150's rule: a scheme of two or more letters, so never a drive such as C:// or a provider X://) */
+const WEB_URL = /^(?:https?|ssh|git|ftp|wss?):\/\/[^\s]+$/i
 
 const base = (w: string) => w.split(/[\\/]/).pop()!.replace(/\.exe$/i, '').toLowerCase()
 
-/** The value part of an option word (`--out=../x` → `../x`); the word itself otherwise */
-const valueOf = (w: string) => {
-  const m = /^--?[A-Za-z][\w-]*=(.*)$/.exec(w)
-  return m ? m[1]! : w
+/**
+ * Programs that run code this app cannot see in the line (it would decide on words that are not the ones run): shells
+ * with -c, eval, interpreters with inline code, awk, xargs, find -exec, PowerShell's Invoke-Expression and -Command,
+ * cmd /c. Such a line is 'form': never run on a verdict.
+ */
+function runsInlineCode(words: readonly string[]): boolean {
+  const prog = base(words[0] ?? '')
+  const rest = words.slice(1).map((w) => w.toLowerCase())
+  const flag = (re: RegExp) => rest.some((w) => re.test(w))
+  if (['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'csh', 'tcsh'].includes(prog)) return flag(/^-[a-z]*c[a-z]*$/) || flag(/^--command/)
+  if (['eval', 'source', 'exec', 'awk', 'gawk', 'nawk', 'mawk', 'xargs', 'parallel', 'iex', 'invoke-expression', 'invoke-command', 'start-process', 'saps'].includes(prog)) return true
+  if (/^python[0-9.]*$/.test(prog) || prog === 'py' || prog === 'pythonw') return flag(/^-[a-z]*c[a-z]*$/)
+  if (['node', 'nodejs', 'deno', 'bun'].includes(prog)) return flag(/^(-e|-p|--eval|--print|-pe|-ep)$/) || (prog === 'deno' && rest[0] === 'eval') || (prog === 'bun' && rest[0] === '-e')
+  if (['perl', 'ruby', 'php', 'lua', 'r', 'rscript', 'osascript', 'tclsh'].includes(prog)) return flag(/^-[a-z]*[eErc][a-z]*$/)
+  if (prog === 'find') return flag(/^-(exec|execdir|ok|okdir)$/)
+  if (prog === 'cmd') return flag(/^\/[ck]$/)
+  if (prog === 'powershell' || prog === 'pwsh') return flag(/^-(c|co|com|comm|comma|comman|command|e|ec|en|enc|encodedcommand|encodedc.*)$/) || rest.some((w) => !w.startsWith('-'))
+  return false
+}
+
+/** removes everything in a folder, whatever the target words say */
+function removesAll(words: readonly string[]): boolean {
+  const prog = base(words[0] ?? '')
+  const rest = words.slice(1)
+  if (prog === 'git') {
+    // (after git's own options)
+    const i = rest.findIndex((w) => !w.startsWith('-'))
+    return i >= 0 && rest[i] === 'clean'
+  }
+  if (prog === 'find') return rest.includes('-delete')
+  if (prog === 'rsync') return rest.some((w) => /^--(delete|del|remove-source-files)/.test(w))
+  if (REMOVERS.has(prog)) return rest.some((w) => /^(\.?\/)?(\*|\.\*|\.\[|\*\.\*|\.\?\*?)/.test(w) || /^\.[\\/]?$/.test(w))
+  return false
+}
+
+/** a word reaches outside the folder by its letters alone: `..` or `~` anywhere, the home folder's names, a glob that
+ * can match `..` (`.?`, `.[`), an absolute path anywhere in it (after `=`, `:`, `,`, `@`, a quote, a bracket or an option
+ * letter), a backslash path on Windows, a PowerShell drive or provider (`Name:`, `::`) */
+function leavesByLetters(raw: string, i: number, prog: string, ps: boolean, win: boolean): boolean {
+  if (raw.includes('..') || raw.includes('~')) return true
+  if (/home|userprofile|homedrive|homepath|appdata|programdata|systemroot|windir/i.test(raw) && /[$%]/.test(raw)) return true
+  if (/\$\{?HOME\b|\$env:|%[A-Za-z_]+%/i.test(raw)) return true
+  if (/\.[?[]/.test(raw)) return true
+  if (i === 0) return false
+  if (DEVICES.has(raw) || (win && /^\$null$/i.test(raw))) return false
+  if (WEB_URL.test(raw)) return false
+  if (/(^|[=:,@'"(\[{]|^-[A-Za-z]+)\//.test(raw)) return true
+  if ((win || ps) && (/(^|[=,'"(])\\/.test(raw) || /^[A-Za-z]:/.test(raw) || /(^|[=,'"(])[A-Za-z][\w-]*:(?![\\/]{2}[\w.-])/.test(raw) || raw.includes('::'))) return true
+  // (a drive letter such as C: anywhere on Windows)
+  if (win && /[A-Za-z]:[\\/]/.test(raw)) return true
+  void prog
+  return false
+}
+
+/** the deepest existing folder of `abs` resolved through links (null: none can be read) */
+function realPrefix(abs: string, P: typeof posix): string | null {
+  let cur = abs
+  for (let n = 0; n < 64; n++) {
+    try { lstatSync(cur); return realpathSync(cur) } catch { /* not there: one up */ }
+    const up = P.dirname(cur)
+    if (up === cur) return null
+    cur = up
+  }
+  return null
 }
 
 /**
  * The floor of one line in `folder` (the run's real start folder), or null: none. POSIX lines through the rules' own
  * tokenizer (every word, redirect targets included; `cd` targets followed), PowerShell lines through its reader; a line
- * either cannot read is 'form'. A path that does not resolve for certain counts as leaving.
+ * either cannot read is 'form'. Any doubt counts as leaving.
  */
 export function autoFloor(command: string, folder: string, home: string, shell: TermShell, platform: NodeJS.Platform = process.platform): AutoFloor | null {
   const win = platform === 'win32'
+  const ps = shell === 'powershell'
   const P = win ? win32 : posix
+  const fold = (p: string) => (win ? p.toLowerCase() : p)
   const inside = (abs: string, root: string) => {
-    const a = win ? abs.toLowerCase() : abs
-    const r = win ? root.toLowerCase() : root
+    const a = fold(abs), r = fold(root)
     return a === r || a.startsWith(r.endsWith(P.sep) ? r : r + P.sep)
   }
   if (folder === home || homeOrAbove(folder, home) || (win && inside(home, folder))) return 'no-folder'
-  // the words of each command, as one list per command (program first)
+  let realFolder = folder
+  try { realFolder = realpathSync(folder) } catch { /* as given */ }
   let commands: string[][]
-  let cwds: (string | null)[] = []
-  if (shell === 'powershell') {
+  if (ps) {
     const st = psLine(command)
     if (!st) return 'form'
     commands = st.flatMap((pipe) => pipe.map((words) => words.map((w) => w.value)))
@@ -76,51 +143,34 @@ export function autoFloor(command: string, folder: string, home: string, shell: 
     for (const t of toks) {
       if (t.t === 'w') commands[commands.length - 1]!.push(t.w.value)
       else if (t.t === 'op') commands.push([])
-      // a redirect's target is the next word: kept with the command it belongs to
     }
     commands = commands.filter((c) => c.length)
-    // the folders the line moves to: each must stay inside; one this cannot tell is leaving
     const cds = cdTargets(command, folder, home)
-    if (cds === null) return 'leaves-folder'
-    if (cds.some((d) => !inside(P.resolve(d), folder))) return 'leaves-folder'
-    cwds = cds
+    if (cds === null || cds.length) return 'leaves-folder' // (a cd anywhere: the later words point elsewhere)
   }
-  // (a cd inside the folder moves where the later relative words point; the first word that leaves wins either way)
-  let cwd = folder
-  let cdAt = 0
   for (const words of commands) {
+    if (runsInlineCode(words)) return 'form'
+    if (removesAll(words)) return 'critical-remove'
     const prog = base(words[0] ?? '')
-    if (/^(cd|pushd|chdir|set-location|sl|push-location)$/.test(prog) && cwds[cdAt]) cwd = P.resolve(cwds[cdAt++]!)
-    let walksHome = false
-    let removesCritical = false
+    if (/^(cd|pushd|chdir|set-location|sl|push-location)$/.test(prog)) return 'leaves-folder'
     for (let i = 0; i < words.length; i++) {
       const raw = words[i]!
-      // the home folder by any name: ~, ~/x, $HOME, ${HOME}, $env:USERPROFILE, %USERPROFILE%
-      if (/^~/.test(raw) || /\$\{?HOME\}?|\$env:(USERPROFILE|HOMEDRIVE|HOMEPATH|HOME)\b|%USERPROFILE%|%HOMEPATH%/i.test(raw)) {
-        if (WALKERS.has(prog) && (raw === '~' || raw === '~/' || /^\$\{?HOME\}?\/?$/.test(raw) || /^\$env:USERPROFILE\\?$/i.test(raw))) walksHome = true
-        if (REMOVERS.has(prog)) removesCritical = true
-        if (!walksHome && !removesCritical) return 'leaves-folder'
-        continue
+      if (i === 0 && SYSTEM_BINS.some((b) => raw.startsWith(b)) && !raw.includes('..')) continue
+      if (leavesByLetters(raw, i, prog, ps, win)) {
+        if (WALKERS.has(prog) && (/^~[\\/]?$/.test(raw) || /^\$\{?HOME\}?[\\/]?$/.test(raw) || /^\$env:USERPROFILE\\?$/i.test(raw))) return 'home-walk'
+        if (REMOVERS.has(prog) && /^~|HOME|USERPROFILE|^[\\/]$|^[A-Za-z]:[\\/]?$/i.test(raw)) return 'critical-remove'
+        return 'leaves-folder'
       }
-      if (raw.includes('://')) continue
-      const v = valueOf(raw)
-      if (i === 0 && SYSTEM_BINS.some((b) => v.startsWith(b))) continue
-      if (DEVICES.has(v) || (win && /^\$null$/i.test(v))) continue
-      const absolute = P.isAbsolute(v) || (win && /^[A-Za-z]:/.test(v))
-      const dots = v.split(/[\\/]/).includes('..')
-      if (!absolute && !dots) {
-        // all of the folder: `rm -rf *`, `rm -rf .`, `rm -rf ./`
-        if (REMOVERS.has(prog) && i > 0 && /^(\*|\.\*|\.|\.\/|\.\\|\.\/\*|\*\.\*)$/.test(v) && cwd === folder) removesCritical = true
-        continue
-      }
-      const abs = P.resolve(cwd, v)
-      if (REMOVERS.has(prog) && i > 0 && (abs === P.parse(abs).root || inside(folder, abs))) { removesCritical = true; continue }
-      if (WALKERS.has(prog) && i > 0 && inside(home, abs)) { walksHome = true; continue }
-      if (!inside(abs, folder)) return 'leaves-folder'
-      if (REMOVERS.has(prog) && i > 0 && abs === folder) removesCritical = true
+      if (i === 0 || WEB_URL.test(raw) || DEVICES.has(raw)) continue
+      // a plain relative word: what it names now, through any link on the way, must stay inside the folder
+      const v = raw.replace(/^--?[A-Za-z][\w-]*=/, '')
+      if (!v || v.startsWith('-')) continue
+      // (on this computer's own file system only: a test of another platform's paths has no such files)
+      if (platform !== process.platform) continue
+      const real = realPrefix(P.resolve(folder, v), P)
+      if (real === null || !inside(real, realFolder)) return 'leaves-folder'
+      if (REMOVERS.has(prog) && fold(real) === fold(realFolder) && fold(P.resolve(folder, v)) === fold(folder)) return 'critical-remove'
     }
-    if (removesCritical) return 'critical-remove'
-    if (walksHome) return 'home-walk'
   }
   return null
 }
@@ -153,15 +203,65 @@ export function remotesOf(config: string): string[] {
   return out
 }
 
-/** Why a terminal_write is refused before any question (outside the folder, a link, a name the sync never writes), or
- * null. `rel` is relative to the chat's folder. */
+/** a path segment as Claude Code compares it (2.1.337's protected-path check): lower case, dotless ı and long ſ folded,
+ * zero-width and bidi characters taken out, trailing dots and spaces trimmed (Windows drops them) */
+export function foldSegment(seg: string): string {
+  return seg.toLowerCase().replace(/\u0131/g, 'i').replace(/\u017f/g, 's').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '').replace(/[. ]+$/, '')
+}
+
+/** folders a write never goes into (any letter case): git's own and the packages' */
+const NEVER_DIRS = new Set(['.git', 'node_modules'])
+/**
+ * Protected folders and files: Claude Code's Edit protected list (2.1.337: its protected config folders and files,
+ * read from the binary) and the CI, hook and wrapper files that run on someone else's computer or the next build.
+ * Matched on the folded segments. In 자동 a write here is never made on a verdict: it waits for the person's click in
+ * the run card (main/terminal.ts aiWrite).
+ */
+const PROTECTED_DIRS = new Set(['.githooks', '.husky', '.vscode', '.idea', '.claude', '.claude-science', '.cargo', '.devcontainer', '.yarn', '.mvn', '.docker', '.circleci', '.buildkite', '.gitlab', '.github', 'hooks'])
+const PROTECTED_FILES = new Set(['.gitconfig', '.gitmodules', '.gitattributes', '.gitignore', '.lfsconfig', '.mailmap', '.bashrc', '.bash_profile', '.zshrc', '.zprofile',
+  '.profile', '.zshenv', '.zlogin', '.zlogout', '.bash_login', '.bash_aliases', '.bash_logout', '.envrc', '.ripgreprc', '.mcp.json', '.claude.json', '.npmrc',
+  '.pnp.cjs', '.pnp.loader.mjs', '.pnp.js', '.pnp.data.json', '.pnpmfile.cjs', 'bunfig.toml', '.bunfig.toml', '.bazelrc', '.bazelversion', '.bazeliskrc',
+  '.pre-commit-config.yaml', 'lefthook.yml', '.lefthook.yml', 'lefthook.yaml', '.lefthook.yaml', 'lefthook-local.yml', '.huskyrc', '.huskyrc.json', '.huskyrc.js',
+  'gradle-wrapper.properties', 'maven-wrapper.properties', '.devcontainer.json', 'pyrightconfig.json', 'gradlew', 'gradlew.bat', 'mvnw', 'mvnw.cmd',
+  '.gitlab-ci.yml', '.travis.yml', 'azure-pipelines.yml', 'bitbucket-pipelines.yml', 'jenkinsfile', 'appveyor.yml', '.drone.yml', 'cloudbuild.yaml', 'buildkite.yml'])
+const PROTECTED_FILE_RE = /^(\.yarnrc.*|\.lintstagedrc.*|lint-staged\.config\..*|\.huskyrc\..*|lefthook\..*|\.pre-commit-hooks\.yaml)$/
+/** `.config/git` and `.docker/config.json` style pairs (Claude Code's list) */
+const PROTECTED_PAIRS = [['.config', 'git'], ['.docker', 'config.json']]
+
+/** Is `rel` (relative to the chat's folder) a protected path (any letter case)? */
+export function writeProtected(rel: string): boolean {
+  const segs = rel.split(/[\\/]/).filter(Boolean).map(foldSegment)
+  if (segs.slice(0, -1).some((s) => PROTECTED_DIRS.has(s)) || PROTECTED_DIRS.has(segs.at(-1) ?? '')) return true
+  const last = segs.at(-1) ?? ''
+  if (PROTECTED_FILES.has(last) || PROTECTED_FILE_RE.test(last)) return true
+  return PROTECTED_PAIRS.some(([a, b]) => segs.some((s, i) => s === a && segs[i + 1] === b))
+}
+
+/** Why a terminal_write is refused before any question (outside the folder, git's or the packages' folders in any
+ * letter case, a Windows name that can stand for another file), or null. `rel` is relative to the chat's folder. */
 export function writeRefused(rel: string, folder: string, home: string, platform: NodeJS.Platform = process.platform): string | null {
   const P = platform === 'win32' ? win32 : posix
   if (folder === home || homeOrAbove(folder, home)) return 'this chat has no folder on the computer, only the home folder'
   if (!rel || rel.length > 1000 || /[\u0000-\u001f\u007f]/.test(rel)) return 'not a file name'
-  if (P.isAbsolute(rel) || (platform === 'win32' && /^[A-Za-z]:/.test(rel)) || rel.startsWith('~')) return 'the path must be relative to the chat\'s folder'
+  if (P.isAbsolute(rel) || /^[A-Za-z]:/.test(rel) || rel.startsWith('~') || rel.startsWith('/') || rel.startsWith('\\')) return 'the path must be relative to the chat\'s folder'
   const parts = rel.split(/[\\/]/)
-  if (parts.some((p) => p === '..' || p === '')) return 'the path leaves the chat\'s folder'
-  if (parts.some((p) => p === '.git' || p === 'node_modules')) return 'files inside .git and node_modules are not written'
+  if (parts.some((p) => p === '..' || p === '' || p === '.')) return 'the path leaves the chat\'s folder'
+  // Windows (and any file system that folds like it): a ':' (another drive, an alternate data stream), a short 8.3 name
+  // (GIT~1), a name with trailing dots or spaces, a reserved device name
+  if (parts.some((p) => p.includes(':') || /~\d/.test(p) || /[. ]$/.test(p) || /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(p) || /[<>"|?*]/.test(p))) return 'not a file name this app writes'
+  if (parts.map(foldSegment).some((p) => NEVER_DIRS.has(p))) return 'files inside .git and node_modules are not written'
   return null
+}
+
+/** Does writing `rel` in `folder` go through the folder's own .git (any name a case-folding or 8.3 file system maps to
+ * it)? By device and inode of each existing parent against lstat(<folder>/.git). */
+export function throughGitDir(folder: string, rel: string, P: typeof posix = posix): boolean {
+  let git: { dev: number; ino: number }
+  try { const st = lstatSync(P.join(folder, '.git')); git = { dev: st.dev, ino: st.ino } } catch { return false }
+  let cur = folder
+  for (const seg of rel.split(/[\\/]/).filter(Boolean)) {
+    cur = P.join(cur, seg)
+    try { const st = lstatSync(cur); if (st.dev === git.dev && st.ino === git.ino) return true } catch { return false }
+  }
+  return false
 }

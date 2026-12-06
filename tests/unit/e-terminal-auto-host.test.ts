@@ -155,6 +155,16 @@ describe('terminal_write', () => {
     for (const p of ['../x.txt', '/etc/x', '.git/hooks/pre-commit', 'node_modules/x.js', 'out/x.txt']) expect([p, write(t, p).terminal?.outcome]).toEqual([p, 'guard'])
     expect(existsSync(join(outside, 'x.txt'))).toBe(false)
   })
+  test('b2: .git in any letter case never, a protected file waits for the person (not on a verdict)', () => {
+    const { t, folder } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    expect(write(t, '.GIT/config', '[alias]\n x = !sh\n').terminal?.outcome).toBe('guard')
+    expect(readFileSync(join(folder, '.git', 'config'), 'utf8')).not.toContain('alias')
+    for (const p of ['.husky/pre-commit', '.github/workflows/ci.yml', '.npmrc', '.vscode/tasks.json']) {
+      expect([p, write(t, p).terminal?.outcome]).toEqual([p, 'refused'])
+      expect(existsSync(join(folder, p))).toBe(false)
+    }
+  })
   test('another person: refused', () => {
     const { t } = setup()
     t.setAutoMode('team', 'A', 'auto')

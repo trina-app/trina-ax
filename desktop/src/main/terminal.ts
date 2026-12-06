@@ -22,8 +22,8 @@ import { runningShells } from './sync/running'
 import { SyncStore } from './sync/state'
 import { dropOldFallback, type TrashFn } from './sync/write'
 import { folderEmpty, GitHubFolders, type GitHubFolderState, type GitHubInfo } from './sync/github'
-import { cloneLine, commitOnly, movesCode, pullsThenRuns } from '../common/github-mode'
-import { autoFloor, exactOnly, remotesOf, verdictRuns, writeRefused, type TermAutoMode } from '../common/terminal-auto'
+import { cloneLine, commitOnly, movesCodeStrict, pullsThenRuns } from '../common/github-mode'
+import { autoFloor, exactOnly, remotesOf, throughGitDir, verdictRuns, writeProtected, writeRefused, type TermAutoMode } from '../common/terminal-auto'
 import { safeWrite } from './sync/write'
 import { TerminalWriteInput, TERMINAL_WRITE_MAX_BYTES } from '@mycel/shared/terminal-tools'
 import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api/browser-app'
@@ -349,7 +349,7 @@ export class TerminalHost {
     const home = realFolder(homedir())
     const cds = cdTargets(command, folder, home)
     if (this.flagsFor([folder, ...(cds ?? [])], cds === null)) return answer(false)
-    if (pullsThenRuns(command) || movesCode(command)) return answer(false)
+    if (pullsThenRuns(command) || movesCodeStrict(command)) return answer(false)
     const shell = shellKind(this.shellArgv('ai')[0] ?? '')
     const decision = decide({ command, folder, home, platform: process.platform, shell, rules: call.alwaysOff ? [] : exactOnly(this.rules(team, me)) })
     if (decision.kind !== 'allow') return answer(false)
@@ -380,6 +380,11 @@ export class TerminalHost {
     const bytes = Buffer.from(input.data.content, 'utf8')
     if (bytes.length > TERMINAL_WRITE_MAX_BYTES) return result('Not written: the text is larger than 1 MB.', false, 'guard')
     if (this.autoMode(team, me) !== 'auto' || call.auto?.verdict !== 'allowed') return result('Not written: on this computer files are written this way only while Auto mode is on. Use terminal_run, or ask the user.', false, 'refused')
+    // the folder's own .git by any name the file system maps to it (.GIT, GIT~1): by device and inode of each parent
+    if (throughGitDir(folder, rel)) return result('Not written: files inside .git are not written.', false, 'guard')
+    // a protected file or folder (Claude Code's Edit protected list: hooks, CI, editor and package-manager settings, …):
+    // never on a verdict; it waits for the person's click in the run card, which comes after the pane's removal
+    if (writeProtected(rel)) return result(`Not written: ${rel} is a protected file (it can run code on this computer or another one), so the user has to approve it. Ask the user to make this change, or write another file.`, false, 'refused')
     try {
       safeWrite(folder, rel, bytes)
     } catch (e) {
@@ -1300,7 +1305,8 @@ export class TerminalHost {
     // GitHub mode: a line that brings commits or their files in is received code once it ran, whatever HEAD says (H1)
     // (and in a folder Trina's sync keeps: a git repository there brings commits in the same ways; Auto mode plan,
     // Decisions 3: fetch then merge, pull, rebase, switch or checkout of a fetched ref, stash pop/apply, am, submodule)
-    const moves = (!!github || !!sync) && movesCode(command)
+    // (b2: any git subcommand not known to leave the commits alone counts: aliases, `-c alias.…`, jj, a ref written out)
+    const moves = (!!github || !!sync) && movesCodeStrict(command)
     // GitHub mode and synced folders: a line that brings in commits and then runs something never runs on a rule and
     // gets no Always
     const gitLine = (!!github || !!sync) && pullsThenRuns(command)
