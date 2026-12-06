@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 10:00
 - Branch: `fix/flaky-toctou-race`
-- Status: in progress
+- Status: done
 - Where: tests/security. Why: a fixed iteration count of a 6 s race failed on a busy CI runner (16 uses, wanted > 20) and dropped a PR from the merge queue (see docs/REPOSITORY-RULES.md).
 - Version impact: none, tests only.
 
@@ -36,4 +36,4 @@ The two changed test files, 10 runs each, idle and under load; `bun run check:pr
 
 ## Result
 
-(filled at the end)
+Added tests/lib/race-budget.ts and used it in files-toctou-race (min 20 ok, 3 refused) and files-search-race (min 6 ok; Linux only, skipped on macOS). With each use slowed by 300 ms the old check failed (6 uses), the new one passes (35 s).
