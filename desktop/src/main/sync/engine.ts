@@ -698,7 +698,14 @@ export class FolderSync {
       const had = localKeys.get(pathKey(f.path))
       if (had === undefined || had === f.path || !gone.has(had) || !scan.files.has(had) || online.has(had) || this.waiting.has(f.path)) continue
       if (had.slice(0, had.lastIndexOf('/') + 1) !== f.path.slice(0, f.path.lastIndexOf('/') + 1) || edited(had)) continue
+      // a case-sensitive disk can hold both spellings: a file here under the new one is never renamed over (the old
+      // behaviour then: the received name is refused next to it, nothing here is lost). On a Mac or Windows the new
+      // spelling finds the old file itself (the same file id), which is the rename this is for
+      if (scan.files.has(f.path) || online.has(f.path)) continue
       try {
+        const oldSt = fs.lstatSync(path.join(this.o.root, ...had.split('/')))
+        const there = (() => { try { return fs.lstatSync(path.join(this.o.root, ...f.path.split('/'))) } catch { return null } })()
+        if (there && (there.ino !== oldSt.ino || there.dev !== oldSt.dev)) continue
         fs.renameSync(path.join(this.o.root, ...had.split('/')), path.join(this.o.root, ...f.path.split('/')))
         const st = fs.lstatSync(path.join(this.o.root, ...f.path.split('/')))
         scan.files.delete(had)

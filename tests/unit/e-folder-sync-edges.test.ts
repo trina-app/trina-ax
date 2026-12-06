@@ -10,6 +10,7 @@
 // (502/503/504 retried while retryMs lasts); the two-look stable check; Windows paths over 260 characters; empty, CRLF
 // and BOM files both ways. (A reshare of a solo chat is not reachable here: a chat without a project has no folder sync.)
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -23,7 +24,7 @@ import { loadPrincipal, RuleSet } from '../../server/src/policy/access'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
 import { SyncStore } from '../../desktop/src/main/sync/state'
 import { onlineOnly, scanFolder } from '../../desktop/src/main/sync/read'
-import { FolderSync, type FolderSyncOptions, type SyncAsk, type SyncHttp } from '../../desktop/src/main/sync/engine'
+import { FolderSync, type FolderSyncOptions, type SyncAsk, type SyncHttp, type SyncReport } from '../../desktop/src/main/sync/engine'
 import { cloudFolder, TerminalHost } from '../../desktop/src/main/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
 import { tr } from '../../server/src/chat/i18n'
@@ -38,6 +39,25 @@ afterAll(() => {
   open(base)
   fs.rmSync(base, { recursive: true, force: true })
 })
+/** A folder on a case-sensitive disk (Linux: the temp folder itself; a Mac: a small case-sensitive disk image made
+ * for the test), or null where none can be made. Detached at the end. */
+const mounts: string[] = []
+afterAll(() => { for (const m of mounts) { spawnSync('hdiutil', ['detach', m, '-force'], { stdio: 'ignore' }); fs.rmSync(path.dirname(m), { recursive: true, force: true }) } })
+function caseSensitiveDir(name: string): string | null {
+  const probe = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-'))
+  fs.writeFileSync(path.join(probe, 'a'), '')
+  if (!fs.existsSync(path.join(probe, 'A'))) { const d = path.join(probe, name); fs.mkdirSync(d); return d }
+  if (process.platform !== 'darwin') return null
+  const img = path.join(probe, `cs${++n}.sparseimage`)
+  const at = path.join(probe, `mount${n}`)
+  fs.mkdirSync(at)
+  if (spawnSync('hdiutil', ['create', '-quiet', '-size', '32m', '-fs', 'Case-sensitive APFS', '-volname', `cs${n}`, '-type', 'SPARSE', img.replace(/\.sparseimage$/, '')], { stdio: 'ignore' }).status !== 0) return null
+  if (spawnSync('hdiutil', ['attach', '-quiet', '-nobrowse', '-mountpoint', at, img], { stdio: 'ignore' }).status !== 0) return null
+  mounts.push(at)
+  const d = path.join(fs.realpathSync(at), name)
+  fs.mkdirSync(d)
+  return d
+}
 let n = 0
 const fresh = (name = 'Edges') => { const d = path.join(base, `c${++n}`, name); fs.mkdirSync(d, { recursive: true }); return d }
 const put = (root: string, rel: string, data: string | Buffer) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data) }
@@ -261,6 +281,37 @@ describe('names, cloud files, the file cap, limited subfolders', () => {
     expect(fs.readdirSync(path.join(a.root, 'Docs')).sort()).toEqual(['GUIDE.md', 'README.md'])
     expect(read(a.root, 'Docs/README.md')).toBe('# Read me\n')
     expect(read(a.root, 'Docs/GUIDE.md')).toBe('# Guide, longer\n')
+  })
+
+  test('a case-sensitive computer holding both spellings: a team case-only rename never overwrites its own file (review of #1117)', async () => {
+    const root = caseSensitiveDir('Edges')
+    if (!root) { console.warn('no case-sensitive disk here: skipped'); return }
+    const d = computer(dave, 'dave')
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    // both directions, so whichever spelling the disk lists first is the one already synced in one of them
+    const pairs = [['One', 'README.md', 'Readme.md'], ['Two', 'Readme.md', 'README.md']] as const
+    for (const [dir, synced] of pairs) put(d.root, `${dir}/${synced}`, `# team ${dir}\n`)
+    await run(d, daveChat)
+    // alice's computer: a case-sensitive disk with the first spelling synced
+    const store = new SyncStore(path.join(base, `ud${++n}`, 'folder-sync'))
+    const a = computer(alice, 'alice', { root, store })
+    expect((await run(a, aliceChat)).outcome).toBe('synced')
+    // her own file under the other spelling beside it, not sent yet
+    for (const [dir, , mine] of pairs) put(root, `${dir}/${mine}`, `# my own ${dir}\n`)
+    // dave renames each to the other spelling in case only, with the same bytes
+    for (const [dir, synced, mine] of pairs) fs.renameSync(path.join(d.root, dir, synced), path.join(d.root, dir, mine))
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    // alice's receive alone (before her own send, which the team refuses as two names that are one on a Mac or
+    // Windows): her own file is never written over or renamed onto
+    const r = { outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], held: 0, unsent: 0, trashed: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] } as unknown as SyncReport
+    const eng = a.sync as unknown as { locked<T>(fn: () => Promise<T>): Promise<T>; receive(chatId: string, until: number, r: SyncReport): Promise<void> }
+    await eng.locked(() => eng.receive(aliceChat, 0, r))
+    for (const [dir, , mine] of pairs) {
+      expect(read(root, `${dir}/${mine}`)).toBe(`# my own ${dir}\n`)
+      // the team's bytes are not lost: on the team under the new name (the old name here, unedited, may follow the
+      // team's delete to the trash, as any unedited file does)
+      expect(fs.readFileSync(teamFile(`${dir}/${mine}`), 'utf8')).toBe(`# team ${dir}\n`)
+    }
   })
 
   test('a case-sensitive team disk (Linux) takes the rename too: the old spelling is no look-alike of the new one; the delete goes first', () => {

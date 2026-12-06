@@ -21,6 +21,8 @@ import { HttpError } from '../http/errors'
 import { tr } from '../chat/i18n'
 import { personLocale } from '../files/media-text'
 import { integrationsOf } from '../integrations/connections/service'
+import { activeUser } from '../integrations/connections/store'
+import { getTeamSettings } from '../admin/settings'
 import type { SyncService } from './service'
 
 export const SYNC_GITHUB_RATE = { reposPerMinute: 10, setPerMinute: 10 }
@@ -79,14 +81,16 @@ export class SyncGitHubService {
 
   /** Is the project's repository still one its linker's own GitHub connection reaches? Cheap: the connection's list is
    * kept a minute (Integrations.githubReposOf). 'gone' when GitHub listed the linker's repositories without it (renamed,
-   * moved, deleted, access taken away); 'signed_out' when the linker's GitHub connection is gone or needs a new sign-in
-   * (the repository may be fine: the linker connects GitHub again); 'ok' when it is there or cannot be told now (GitHub
-   * did not answer, a list cut short, the linker's account is gone). */
+   * moved, deleted, access taken away); 'signed_out' when the linker is an active person, the team allows personal
+   * connections, and their own GitHub connection is gone or needs a new sign-in (the repository may be fine: they
+   * connect GitHub again); 'ok' when it is there or cannot be told now (GitHub did not answer, a list cut short, the
+   * linker's account is deactivated or deleted, or the team switched personal connections off: no sign-in of theirs
+   * would help, and the repository may be fine). */
   async stillReachable(gh: { owner: string; repo: string; linked_by: string | null }): Promise<Reach> {
     if (!gh.linked_by) return 'ok'
     try {
       const r = await integrationsOf(this.sync.ctx).githubReposOf(gh.linked_by)
-      if (r === 'not_connected') return 'signed_out'
+      if (r === 'not_connected') return activeUser(this.db, gh.linked_by) && getTeamSettings(this.db).personalIntegrations ? 'signed_out' : 'ok'
       if (r.repos.some((x) => x.owner.toLowerCase() === gh.owner.toLowerCase() && x.name.toLowerCase() === gh.repo.toLowerCase())) return 'ok'
       return r.more ? 'ok' : 'gone'
     } catch { return 'ok' }

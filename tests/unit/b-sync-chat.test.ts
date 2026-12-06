@@ -112,6 +112,14 @@ describe('a solo chat', () => {
     expect(never.body.error.params.reason).toBe('not_in_chat')
     expect(never.body.error.message).toBe(said(ids.alice, 'syncNotInChat'))
     expect((await changes(alice, syncId, chatId)).body.error.params.reason).toBe('not_in_chat')
+    // a chat that does not exist, or one deleted, answers the same: the reply never tells whether a chat exists
+    const missing = await link(alice, '01900000-0000-7000-8000-00000000dead')
+    expect(missing.status).toBe(404)
+    expect(missing.body.error).toMatchObject({ params: { reason: 'not_in_chat' }, message: said(ids.alice, 'syncNotInChat') })
+    const gone = await soloChat(carl, 'Deleted soon')
+    expect((await carl.try('DELETE', `/api/chats/${gone}`)).status).toBeLessThan(300)
+    const del = await link(alice, gone)
+    expect(del.body.error).toMatchObject({ params: { reason: 'not_in_chat' }, message: said(ids.alice, 'syncNotInChat') })
     expect(access(ids.alice, r.body.folder)).toBe('none')
     expect(access(ids.carl, r.body.folder)).toBe('write')
     // nothing manages a folder in someone's own files

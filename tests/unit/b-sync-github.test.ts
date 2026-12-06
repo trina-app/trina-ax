@@ -18,6 +18,7 @@ import { githubAppFile } from '../../server/src/integrations/github/app'
 import { tr } from '../../server/src/chat/i18n'
 import { personLocale } from '../../server/src/files/media-text'
 import { errorMessage } from '@mycel/shared/api'
+import { updateTeamSettings } from '../../server/src/admin/settings'
 
 const MCP = 'https://api.githubcopilot.com/mcp/'
 const TOKEN = 'https://github.com/login/oauth/access_token'
@@ -312,6 +313,20 @@ describe('a lapsed sign-in is not a gone repository; the way back is offered to 
       const cut = (await mode(bob, p.b)).body
       expect(cut.gone).toBeUndefined()
       expect(cut.signedOut).toBeUndefined()
+      // "not connected" for a linker whose account is deactivated, or while the team has personal connections off: no
+      // sign-in of theirs would help and the repository may be fine, so neither line
+      ig.githubReposOf = async () => 'not_connected'
+      h.ctx.db.query("UPDATE users SET status = 'disabled' WHERE id = ?").run(ids.alice)
+      const off = (await mode(bob, p.b)).body
+      expect(off.signedOut).toBeUndefined()
+      expect(off.gone).toBeUndefined()
+      h.ctx.db.query("UPDATE users SET status = 'active' WHERE id = ?").run(ids.alice)
+      updateTeamSettings(h.ctx.db, { personalIntegrations: false })
+      const teamOff = (await mode(bob, p.b)).body
+      expect(teamOff.signedOut).toBeUndefined()
+      expect(teamOff.gone).toBeUndefined()
+      updateTeamSettings(h.ctx.db, { personalIntegrations: true })
+      expect((await mode(bob, p.b)).body.signedOut).toBe(true)
     } finally { ig.githubReposOf = real }
     // the pane's "Switch back to normal sync": admins and the owner only, never the linker or a reader
     expect((await mode(adam, adamHere)).body.canReset).toBe(true)

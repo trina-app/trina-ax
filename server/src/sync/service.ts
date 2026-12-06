@@ -152,17 +152,13 @@ export class SyncService {
     try { chat = chatFor(rt, userId, chatId, 'view', { locale }) } catch (e) {
       // a chat the person cannot open: never the bare 404 an older server gives for a missing route (the app would read
       // it as "no folder sync here" and say nothing). Taken out of the chat (its people changed, or made private again):
-      // the chat's own reason with the folder's sentence; never in it: not_in_chat, with its sentence (a deleted or
-      // missing chat: no_access, the app's own line). A project's own reasons (no longer a member, in the trash) pass
-      // as they are.
+      // the chat's own reason with the folder's sentence; any other chat it cannot see (never in it, deleted, missing):
+      // one reason and one sentence for all of them, so the answer never tells whether a chat exists. A project's own
+      // reasons (no longer a member, in the trash) pass as they are.
       if (e instanceof HttpError && e.code === 'not_found') {
         const reason = e.extra.params?.reason
         if (reason === 'no_longer_shared') throw new HttpError('not_found', tr('syncNoLongerInChat', locale), { params: { reason } })
-        if (reason === undefined) {
-          const row = rt.store.chatRow(chatId)
-          if (row && !row.deleted_at && !row.room_id) refuse('not_found', 'not_in_chat', tr('syncNotInChat', locale))
-          refuse('not_found', 'no_access')
-        }
+        if (reason === undefined) refuse('not_found', 'not_in_chat', tr('syncNotInChat', locale))
       }
       throw e
     }
