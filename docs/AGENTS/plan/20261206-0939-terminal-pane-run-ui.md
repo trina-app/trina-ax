@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 09:39
 - Branch: `fix/terminal-pane-run-ui`
-- Status: draft (for plan review and the owner's OK; nothing below is built yet except step 9)
+- Status: draft, direction approved by the owner 2026-12-06 ("괜찮은데?"); waiting for the plan review before building
 - Where: desktop/ (main process, its own trusted views), shared/ (terminal tool input, step words, bridge), server/
   (step label, prompt lines), web/ (steps, folder chip). Why: the run and the folder are the desktop app's; the step
   list and the composer are the web app's, which the phone shell shows too (docs/REPOSITORY-RULES.md)
@@ -31,7 +31,7 @@ What changes for the person:
   (when offered) / Run. The command itself is in the card's "자세히".
 - A chat with no folder asks once, in the same place, "어느 폴더에서 할까요?" before the AI's first run, with recent
   and suggested folders, "다른 폴더 고르기" and "새 폴더 만들기". The AI no longer searches the home folder by itself.
-- The folder of a chat is one quiet chip by the composer. It opens a small panel: change or unlink the folder, the
+- The folder of a chat is one quiet chip in the chat header. It opens a small panel: change or unlink the folder, the
   folder sync's state and its few buttons, and the programs the AI left running, each with Stop.
 - Redirects that only throw output away (`2>/dev/null`, `| Out-Null`, …) no longer make a command "asked every time"
   (step 9).
@@ -116,7 +116,7 @@ The choices, with why:
 5. **Once linked, the folder is the default.** Every run starts there (as today for a linked folder). A run whose words
    leave the folder (`~`, `cd ..`, an absolute path outside) is never auto-allowed and its card says the place in plain
    words ("홈 폴더 전체에서"), so the person sees it; the prompt tells the AI to go outside only when the person asked.
-6. **The chip.** Shown in the composer row of the desktop app only, when the chat has a folder, the chat's project can
+6. **The chip.** Shown in the chat header (next to the chat's title, where the project name sits) of the desktop app only, when the chat has a folder, the chat's project can
    link one, or the AI left a program running in this chat. It shows the folder's name and a small dot only when
    something needs the person (sync off with a reason, files waiting, media to get). Clicking opens the app's own
    panel (the same trusted view, anchored to the chip's box the page reports): the folder's name and full path
@@ -154,10 +154,10 @@ The choices, with why:
    remove xterm.js from the renderer bundle and the page's inline-style CSP exception.
 6. server: prompt lines (folder first, no home roaming, description), step label; audit unchanged.
 7. web: run step's "자세히" (command, output from the app, the web/phone note, "확인을 기다리는 중"); the folder chip
-   in the composer row; report the composer box; 6 locales.
+   in the chat header (on a narrow window folded into the header's menu); report the composer box; 6 locales.
 8. Docs: decision files, docs/CONNECTIONS.md (no mode change, checked), user guides that mention the pane, ASKS rows,
    changes/terminal-pane-removed.md.
-9. Discard redirects (built, on this branch): POSIX `2>/dev/null`, `>/dev/null`, `&>/dev/null`, `>/dev/null 2>&1`;
+9. Discard redirects (being built, first after the plan): POSIX `2>/dev/null`, `>/dev/null`, `&>/dev/null`, `>/dev/null 2>&1`;
    PowerShell `2>$null`, `>$null`, `| Out-Null`. Only discards; the rest of the line must qualify on its own; every
    other redirect stays always-ask; tests include `>/dev/null/../x`, `2>/dev/nullx`, `>/dev/tcp/…`, `> file`,
    `>> file`, `2> file` and quoting tricks.
