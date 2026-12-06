@@ -206,6 +206,8 @@ export const FREE_ROAM_REFUSED_TOOLS: Readonly<Record<string, string>> = {
   // (docs/decisions/20261130-past-chat-search.md) a public demo is one shared fake team: one visitor's chats are not
   // another's to search
   search_chats: 'other visitors\' past chats on the shared demo team',
+  // (docs/decisions/20261206-terminal-auto-mode.md) a file on the computer of the person who asks, in Auto mode only
+  terminal_write: 'it writes on the computer of the person who asks',
 }
 /**
  * The turn tools a free-roam demo may offer: an allow-list, so a tool added later is closed here until someone decides
