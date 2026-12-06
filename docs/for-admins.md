@@ -31,7 +31,7 @@ By default one answer may use tools up to 150 times (tools the AI uses together 
 | Role-account Mac | [Detailed installation](INSTALL.md) | Separate accounts and LaunchDaemons; operator-maintained source bundle, not a released desktop DMG |
 | Fictional local evaluation | [Quick try](QUICKSTART.md) | AI disabled, loopback only, not a production isolation test |
 
-After owner creation: **permissions → AI connection → invite the team → first skill → first backup**. Managed connections prefer eligible personal credentials. New teams start with a company API key (recommended); subscription sharing (one plan for the whole team) is off until the owner turns it on. Existing choices and connection-level consent remain. Provider authorization is separate.
+After owner creation: **permissions → AI connection → invite the team → first skill → first backup**. Managed connections prefer eligible personal credentials. New teams start with a company API key (recommended); subscription sharing (one plan for the whole team) is off until the owner or an admin turns it on (owners are told when an admin does). Existing choices and connection-level consent remain. Provider authorization is separate.
 
 The team folder's real folder names (`shared/`, `groups/`, `projects/`, `skills/`, `users/`), the API paths and the
 paths the AI sees are unchanged; the Files screen shows them as Company-wide, Groups, Projects, Team skills and Personal
