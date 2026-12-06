@@ -2849,6 +2849,16 @@ export class TurnExec {
       }
       case 'tool_end': {
         const tool = this.toolNames.get(e.id) ?? ''
+        // the engine refused the call before any tool ran (a name it does not have, input it rejected): the AI's own
+        // slip, which it tries again, never a failed step (demo.trina.app 2026-12-06: "rooms" for mcp__team__rooms
+        // showed a red "Find in conversations" before a right answer). A call our tool server answered (its audit row)
+        // ran, whatever its words say, and keeps its step.
+        if (e.notRun && tool !== 'agent' && !this.reachedTools(e.id)) {
+          this.engineToolIds.delete(e.id)
+          this.searchQueries.delete(e.id)
+          this.dropStep(e.id)
+          return
+        }
         // the engine's own tools (web search, sub-agents): their output is what auto memory's copy check reads (the
         // server's tools give theirs whole: chat/tools.ts noteOutside)
         // (no output, or output cut short: what came in is not all recorded, so auto memory keeps only the person's own
@@ -3183,6 +3193,25 @@ export class TurnExec {
     this.sign()
     this.publishStep(step)
     return step
+  }
+
+  /** Did our tool server get this call (its audit row, written before the result went back)? */
+  private reachedTools(toolUseId: string): boolean {
+    try { return !!this.rt.db.query('SELECT 1 FROM tool_events WHERE turn_id = ? AND tool_use_id = ? LIMIT 1').get(this.id, toolUseId.slice(0, 200)) }
+    catch { return true }
+  }
+
+  /** A step that should not have been shown (a call that never ran): out of the answer and its record. Viewers have it
+   * running: they see it end (no failure), and the answer's end (message.done) carries the steps without it. */
+  private dropStep(id: string) {
+    id = stepId(id)
+    const i = this.steps.findIndex((x) => x.id === id)
+    if (i < 0) return
+    this.updateStep(id, { status: 'ok', endedAt: new Date().toISOString() })
+    this.steps.splice(i, 1)
+    delete this.stepNotes[id]
+    this.patched.delete(id)
+    this.dirty = true
   }
 
   updateStep(id: string, patch: Partial<StoredStep>) {

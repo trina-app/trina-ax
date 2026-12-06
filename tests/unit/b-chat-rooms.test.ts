@@ -506,6 +506,25 @@ describe('in a chat', () => {
     expect(hidden).toBe('agent general-purpose done: (a description of 38 characters) (3 tool uses)')
   })
 
+  test('a call the engine refused before it ran (a wrong tool name, input it rejected) leaves no step; a real error stays red', async () => {
+    // demo.trina.app 2026-12-06: the model called "rooms" (no mcp__team__ prefix) first, Claude Code said "No such tool
+    // available", and the answer showed a red "Find in conversations · Everyone" before the right call and answer
+    const tag = uuidv7().slice(-6)
+    const roomId = await teamRoom(['alice', 'erin'], `everyone${tag}`)
+    put(roomId, 'erin', `salary ${tag}`)
+    const chat = await newChat('alice')
+    const r = await turn('alice', chat, fake({ wrongTool: 'rooms', args: { query: 'salary', room: `everyone${tag}` } }, { wrongTool: 'Read', invalid: true, args: {} }, { tool: 'rooms', args: { query: `salary ${tag}` } }, { tool: 'room_read', args: { room: 'no such room at all' } }, { tool: 'read', args: { file_path: 'shared/no-such-file-here.md' } }, { say: 'ok' }))
+    const steps = r.done.steps!.filter((s) => s.kind === 'tool')
+    expect(steps.map((s) => [s.tool, s.status])).toEqual([['rooms', 'ok'], ['room_read', 'ok'], ['read', 'error']])
+    // the saved answer and its record of the calls agree
+    const row = h.ctx.db.query('SELECT steps, step_notes FROM messages WHERE id = ?').get(r.done.id) as { steps: string; step_notes: string | null }
+    expect((JSON.parse(row.steps) as { tool?: string }[]).filter((s) => s.tool).map((s) => s.tool)).toEqual(['rooms', 'room_read', 'read'])
+    expect(Object.keys(JSON.parse(row.step_notes ?? '{}'))).toHaveLength(3)
+    // only the calls that reached our tool server are in its audit
+    const lines = h.ctx.db.query("SELECT tool FROM tool_events WHERE turn_id = ? AND tool <> '(connect)'").all(r.started.turnId) as { tool: string }[]
+    expect(lines.map((l) => l.tool)).toEqual(['rooms', 'room_read', 'read'])
+  })
+
   test('the audit names no room, person, word or file; no audit_log row at all', async () => {
     const tag = uuidv7().slice(-6)
     const withBob = await dm('alice', 'bob')
