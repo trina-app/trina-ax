@@ -120,7 +120,9 @@ describe('the list (scripts/system/packages.json)', () => {
     expect(packagesFor(LIST, 'debian-13', 'arm64', ['docrun'])).toEqual(expect.arrayContaining(['socat', 'ripgrep', 'xz-utils', 'python3-venv', 'python3-docx', 'python3-openpyxl']))
     for (const g of ['image', 'srt']) expect(LIST.groups[g]!.install).toBe('on-request')
     expect(LIST.groups.browser!.artifacts).toEqual(['chrome-headless-shell'])
-    expect(LIST.groups.srt!.artifacts).toEqual(['node', 'srt'])
+    expect(LIST.groups.srt!.artifacts).toEqual(['node', 'srt', 'uv'])
+    expect(LIST.groups['srt-mac']!.artifacts).toEqual(['node', 'srt', 'cpython', 'uv'])
+    expect(LIST.artifacts.uv!.version).toBe('0.13.9')
     // no SSH server on a team VM (D15)
     expect(LIST.groups.image!.remove).toEqual(['openssh-server', 'openssh-sftp-server'])
   })
@@ -201,7 +203,7 @@ pk_artifacts default; pk_artifacts minimal; pk_artifacts srt`, { PK_BUN: process
     expect(r.out.trim().split('\n')).toEqual([
       `linux-amd64 ${v} chrome-headless-shell-linux64`, `linux-arm64 ${v} chrome-headless-shell-linux-arm64`,
       `darwin-arm64 ${v} chrome-headless-shell-mac-arm64`, `darwin-amd64 ${v} chrome-headless-shell-mac-x64`,
-      'none', 'darwin-arm64', 'linux-amd64', 'linux-arm64', 'chrome-headless-shell', 'node', 'hyperframes', 'node', 'srt',
+      'none', 'darwin-arm64', 'linux-amd64', 'linux-arm64', 'chrome-headless-shell', 'node', 'hyperframes', 'node', 'srt', 'uv',
     ])
     // the list's systems by /etc/os-release names; another release is refused
     expect(lib('pk_load; pk_distro debian 13; pk_distro ubuntu 24.04; pk_distro debian 11 || echo refused', { PK_BUN: process.execPath }).out.trim().split('\n')).toEqual(['debian-13', 'ubuntu-24.04', 'refused'])
