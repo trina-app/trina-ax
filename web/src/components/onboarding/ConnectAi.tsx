@@ -35,6 +35,10 @@ async function waysOf(personal: boolean): Promise<Ways> {
     const r = await api.call(API.myCredentials)
     return { allowedKinds: r.allowedKinds, gateway: r.anthropicGateway, sharedSubscriptions: false }
   }
+  // the team's ways come with the person's AI access (no admin read, so the Welcome's AI step never asks for the
+  // step-up); an older server without them: Admin's list
+  const a = await api.call(API.getAiAccess)
+  if (a.teamWays) return { allowedKinds: a.teamWays.allowedKinds, gateway: a.teamWays.anthropicGateway, sharedSubscriptions: a.teamWays.sharedSubscriptions }
   const r = await api.call(API.listCredentials)
   return { allowedKinds: r.allowedKinds, gateway: r.anthropicGateway, sharedSubscriptions: r.sharedSubscriptions }
 }

@@ -1308,6 +1308,9 @@ export function notifyResetLink(ctx: AppContext, userId: string, resetId: string
 export type SignInChangeAction = 'signin_google_connected' | 'signin_google_replaced' | 'signin_google_disconnected' | 'signin_password_set'
   /** two-step sign-in (auth/mfa.ts): an authenticator was added, new recovery codes made, or the authenticator removed */
   | 'signin_mfa_enrolled' | 'signin_mfa_codes_renewed' | 'signin_mfa_reset'
+  /** a text-message number for the step-up (auth/sms.ts) was added, changed or removed: a SIM swap or a hijacked admin
+   * is seen */
+  | 'signin_sms_added' | 'signin_sms_changed' | 'signin_sms_removed'
   /** many wrong sign-in codes (routes/auth.ts withCodeLimit): someone may hold the password */
   | 'signin_mfa_failures'
 /**

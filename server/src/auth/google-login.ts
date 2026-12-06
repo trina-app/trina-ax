@@ -30,7 +30,7 @@
 // a session in the system browser (auth/google-login-apps.ts, docs/decisions/20261122-google-login-apps.md).
 import crypto, { createHmac } from 'node:crypto'
 import type { Context } from 'hono'
-import type { MyGoogle } from '@mycel/shared/api'
+import type { MyGoogle, Role } from '@mycel/shared/api'
 import { isFreeRoam } from '../app-config'
 import type { AppContext } from '../context'
 import { newId } from '../db'
@@ -57,6 +57,7 @@ import { hasNoPassword, reauthState, requireReauth, REAUTH_CONFIRMED_MS } from '
 import { authOf } from './service'
 import { getUser } from './users'
 import { googleAppReturn, googleSignInRefusal, holdGoogleCode, type GoogleAppClient } from './google-login-apps'
+import { forgetTrustedDevices, GOOGLE_MFA_SIGN_IN_MAX_MS, hasStepUpMethod, markSessionVerified, mfaDeviceCookie, mfaEligible, revokeStepUp, TRUSTED_DEVICE_MS, trustDevice } from './mfa'
 import { signUpPage, signUpReturn, type SignUpExtra } from './google-signup'
 
 export const GOOGLE_FLOW_TTL_MS = 10 * 60_000
@@ -87,8 +88,9 @@ export type GoogleResult = 'connected' | 'not_connected' | 'account_off'
   // sign-up (auth/google-signup.ts): the username was taken meanwhile, the invite, link or setup no longer works, every
   // seat is taken
   | 'username_taken' | 'gone' | 'full'
-  // a re-check (intent 'reauth'): confirmed for the person's connected Google account, or another Google account
-  | 'confirmed' | 'wrong_account'
+  // a re-check (intent 'reauth'): confirmed for the person's connected Google account, or another Google account;
+  // Confirm with Google (the step-up): Google did not say its own 2-Step Verification was used just now
+  | 'confirmed' | 'wrong_account' | 'not_mfa'
   // the team lets in only Google Workspace accounts of some domains (google-login-admin.ts googleDomainAllowed), and
   // Google's `hd` is not one of them
   | 'wrong_domain'
@@ -97,6 +99,14 @@ export type GoogleResult = 'connected' | 'not_connected' | 'account_off'
  * return signs nobody in and connects nothing; it says which Google account answered (google-login.ts tryPage). No new
  * intent: migration 131's CHECK has none for it. */
 export const TRY_NEXT = '/admin/sign-in'
+
+/** Confirm with Google (the step-up of the administrative interface, auth/mfa.ts; review 2 finding 5): a re-check flow
+ * (intent 'reauth', bound to the sign-in and the browser that started it, max_age=0 and the amr + auth_time claims)
+ * whose `next` is this mark. Its return steps that sign-in up only when the Google account is the one linked to the
+ * person and Google's id_token says its own 2-Step Verification was used just now. For people with a password too. No new
+ * intent value: migration 131's CHECK has none for it. */
+export const STEP_UP_NEXT = '/settings/two-step#google'
+const isStepUp = (row: Pick<FlowRow, 'intent' | 'next'>) => row.intent === 'reauth' && row.next === STEP_UP_NEXT
 
 /** binding_hash: the browser's binding cookie's hash ('web'), or the hash of the secret the app keeps ('desktop',
  * 'mobile': auth/google-login-apps.ts, migration 133) */
@@ -107,7 +117,25 @@ interface FlowRow {
 }
 /** `name`: Google's `name` claim (the first owner made with Google is named so, auth/google-signup.ts); absent when Google
  * sends none */
-export interface GoogleClaims { sub: string; email: string | null; hd: string | null; name?: string; iat?: number; authTime?: number }
+export interface GoogleClaims { sub: string; email: string | null; hd: string | null; name?: string; iat?: number; authTime?: number
+  /** Google's authentication methods (`amr`), where the client has "Authentication strength claims" on: "mfa" when its own
+   * 2-Step Verification was used (googleMfa) */
+  amr?: string[] }
+
+/** What a sign-in asks Google for in its id_token, beside the scopes: when the person last signed in at Google
+ * (`auth_time`) and how (`amr`). Google sends them only where the client has "Session age claims" and "Authentication
+ * strength claims" on (Google Auth Platform › Settings › Advanced; a release gate, docs/CASA-ADMIN-MFA.md); a client
+ * without them sends neither, and Google's 2-Step Verification then never counts (googleMfa). */
+export const GOOGLE_ID_TOKEN_CLAIMS = JSON.stringify({ id_token: { auth_time: { essential: true }, amr: { essential: true } } })
+
+/** Google vouched in this id_token that its own 2-Step Verification was used (amr has "mfa"; review 2 finding 13: hwk and
+ * swk alone do not count until a real-account test shows "mfa" with them), at a sign-in at Google no older than `maxMs`
+ * (`auth_time` required: without it this is no MFA, review 2 finding 4). */
+export function googleMfa(g: Pick<GoogleClaims, 'amr' | 'authTime'>, now: number, maxMs: number): boolean {
+  if (!g.amr?.includes('mfa') || g.authTime === undefined) return false
+  const at = g.authTime * 1000
+  return now - at <= maxMs && at - now <= REAUTH_TOKEN_MAX_AGE_MS
+}
 /** How a return ended: a result for the page, a web sign-in's address to open, or an app's one-time code */
 type Settled = { row: FlowRow | null; result: GoogleResult } | { row: FlowRow; next: string } | { row: FlowRow; code: string; who: { name: string; username: string } }
   // a "Try it" (TRY_NEXT): the Google account that answered and whether the domain list lets it in
@@ -257,6 +285,7 @@ export async function begin(c: Context<AppEnv>, ctx: AppContext, intent: FlowRow
     const url = new URL(GOOGLE_AUTH)
     for (const [k, v] of Object.entries({ client_id: cfg.clientId, redirect_uri: cfg.redirectUri, response_type: 'code', scope: SCOPES, state, nonce, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account' })) url.searchParams.set(k, v)
     if (intent === 'reauth') freshSignIn(url)
+    else if (intent === 'signin' || intent === 'connect') url.searchParams.set('claims', GOOGLE_ID_TOKEN_CLAIMS)
     googleUrl = url.href
   } else {
     // the hosting service's client: our state comes back on GOOGLE_SIGNIN_TEAM_RETURN_PATH, our nonce is in Google's
@@ -267,6 +296,7 @@ export async function begin(c: Context<AppEnv>, ctx: AppContext, intent: FlowRow
     // a re-check asks Google for a new sign-in here too: Google's page, checked above, with two more questions
     const url = new URL(r.url)
     if (intent === 'reauth') freshSignIn(url)
+    else if (intent === 'signin' || intent === 'connect') url.searchParams.set('claims', GOOGLE_ID_TOKEN_CLAIMS)
     googleUrl = url.href
   }
   const now = a.now()
@@ -294,7 +324,7 @@ export function flowIpHash(ctx: AppContext, ip: string): string {
  * Google sends where the client has it turned on. settle checks both answers (freshEnough). */
 function freshSignIn(url: URL): void {
   url.searchParams.set('max_age', '0')
-  url.searchParams.set('claims', JSON.stringify({ id_token: { auth_time: { essential: true } } }))
+  url.searchParams.set('claims', GOOGLE_ID_TOKEN_CLAIMS)
 }
 
 /** A re-check's id_token is new (`iat` within REAUTH_TOKEN_MAX_AGE_MS either way of now) and, when Google says when the
@@ -335,7 +365,30 @@ export async function startGoogleConnect(c: Context<AppEnv>, ctx: AppContext, bo
   // (a borrowed laptop, a stolen cookie) must not add a way in that outlives it. Wrong tries count per person
   // (auth/reauth.ts)
   await requireReauth(c, ctx, body)
+  // an owner's or admin's Google login is a way to pass the step-up (auth/mfa.ts): with a method already, linking or
+  // replacing one needs a stepped-up sign-in, so the password alone cannot link someone else's Google and step up with
+  // it. With no method at all (their first: trust on first use) it goes on, and the owners are told (connect)
+  googleLinkChangeAllowed(ctx, auth)
   return begin(c, ctx, 'connect', { userId: auth.user.id, sessionId: auth.session.id }, null)
+}
+
+/** Linking, replacing or removing the Google login of an owner or admin where the step-up applies: from a stepped-up
+ * sign-in, unless the person has no step-up method at all (their first, trust on first use). Refused 403
+ * step_up_required. Members, guests and servers with the step-up off: no check. */
+export function googleLinkChangeAllowed(ctx: AppContext, auth: { user: { id: string; role: Role }; session: { stepUpNeeded?: boolean } }): void {
+  if (!mfaEligible(ctx, auth.user.role) || !auth.session.stepUpNeeded) return
+  if (hasStepUpMethod(ctx.db, auth.user.id)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+}
+
+/** The person's Google login changed (linked, replaced or removed): Google's earlier vouching no longer counts, their
+ * trusted devices end and so does the step-up of every sign-in of theirs (auth/mfa.ts). An owner's or admin's change
+ * made without a step-up (no method yet: trust on first use) is told to the owners. */
+function googleLinkChanged(ctx: AppContext, userId: string, o: { tofu: boolean; change: 'new' | 'replaced' | 'removed' }): void {
+  ctx.db.query('UPDATE users SET google_mfa_seen_at = NULL WHERE id = ?').run(userId)
+  forgetTrustedDevices(ctx.db, userId)
+  revokeStepUp(ctx.db, [userId])
+  // the owners hear what happened: a Google sign-in linked, replaced or removed (never "replaced" for a first link)
+  if (o.tofu) notifySignInChange(ctx, userId, userId, o.change === 'new' ? 'signin_google_connected' : o.change === 'replaced' ? 'signin_google_replaced' : 'signin_google_disconnected', { alsoTarget: true, owners: true })
 }
 
 /**
@@ -466,6 +519,7 @@ async function settle(c: Context<AppEnv>, ctx: AppContext, mode: 'direct' | 'bro
     }
   } catch { claims = null }
   if (!claims) return end('failed')
+  if (isStepUp(row)) return end(stepUpWith(c, ctx, row, claims))
   if (row.intent === 'reauth') return end(reauthWith(c, ctx, row, claims))
   if (isTry(row)) return tryWith(c, ctx, row, claims)
   // only Google Workspace accounts of the team's domains, by Google's `hd` (never the e-mail address): a sign-in, a
@@ -503,7 +557,9 @@ export function googleClaims(idToken: unknown, clientId: string, nonce: string, 
   const name = clean(p.name, 200)
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined
   const iat = num(p.iat), authTime = num(p.auth_time)
-  return { sub: p.sub, email: clean(p.email, 320), hd: clean(p.hd, 255), ...(name ? { name } : {}), ...(iat !== undefined ? { iat } : {}), ...(authTime !== undefined ? { authTime } : {}) }
+  // `amr`: a short list of short method names; anything else is read as none
+  const amr = Array.isArray(p.amr) && p.amr.length <= 16 && p.amr.every((m) => typeof m === 'string' && /^[a-z0-9_-]{1,32}$/i.test(m)) ? (p.amr as string[]) : undefined
+  return { sub: p.sub, email: clean(p.email, 320), hd: clean(p.hd, 255), ...(name ? { name } : {}), ...(iat !== undefined ? { iat } : {}), ...(authTime !== undefined ? { authTime } : {}), ...(amr ? { amr } : {}) }
 }
 
 /** a hosted team with no account yet (the setup report's setupNeeded: cloud-tenant.ts): the hosting service makes its
@@ -539,11 +595,13 @@ export function signInWith(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g:
   if (row.client !== 'web') {
     // the e-mail as Google says it now; last used is the app's redeem
     ctx.db.query("UPDATE login_identities SET email = ?, hd = ? WHERE user_id = ? AND provider = 'google'").run(g.email, g.hd, u.id)
-    return { row, code: holdGoogleCode(ctx, { client: row.client, secretHash: row.binding_hash, subject: g.sub }), who: { name: u.name, username: u.username } }
+    return { row, code: holdGoogleCode(ctx, { client: row.client, secretHash: row.binding_hash, subject: g.sub, googleMfa: googleMfa(g, a.now(), GOOGLE_MFA_SIGN_IN_MAX_MS), authTime: g.authTime ?? null }), who: { name: u.name, username: u.username } }
   }
   ctx.db.query("UPDATE login_identities SET email = ?, hd = ?, last_used_at = ? WHERE user_id = ? AND provider = 'google'").run(g.email, g.hd, new Date(a.now()).toISOString(), u.id)
   audit(ctx.db, { actor: u.id, action: 'auth.login', target: u.id, detail: { ...detail, client: 'web' } })
-  a.signIn(c, u.id, 'web', 'cookie')
+  const signed = a.signIn(c, u.id, 'web', 'cookie')
+  // Google's own 2-Step Verification at this sign-in steps it up (auth/mfa.ts): an owner or admin goes into Admin
+  if (googleMfa(g, a.now(), GOOGLE_MFA_SIGN_IN_MAX_MS)) googleSteppedUp(c, ctx, u.id, signed.me.session.id, 'sign-in')
   // `next` of a sign-up is the page it started from (google-signup.ts), never where a sign-in goes
   return { row, next: (row.intent === 'signin' ? row.next : null) ?? '/' }
 }
@@ -581,6 +639,9 @@ function connect(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g: GoogleCla
   if (!auth || auth.session.id !== row.session_id || auth.user.id !== row.user_id) return 'expired'
   const u = getUser(ctx.db, auth.user.id)
   if (!u || u.deleted_at || u.status !== 'active' || u.role === 'guest' || u.must_change_password) return 'expired'
+  // checked again at Google's return: the sign-in may have lost its step-up meanwhile (startGoogleConnect)
+  try { googleLinkChangeAllowed(ctx, auth) } catch { return 'failed' }
+  const tofu = mfaEligible(ctx, u.role) && !!auth.session.stepUpNeeded
   const now = new Date(authOf(ctx).now()).toISOString()
   const done = ctx.db.transaction(() => {
     const taken = ctx.db.query("SELECT user_id FROM login_identities WHERE provider = 'google' AND subject = ?").get(g.sub) as { user_id: string } | null
@@ -607,6 +668,10 @@ function connect(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g: GoogleCla
   // a new way in: the person's Inbox says so (if someone else did it with their password, they learn of it; part A2),
   // and the owners and admins learn of it too
   if (done === 'new' || done === 'replaced') {
+    googleLinkChanged(ctx, u.id, { tofu, change: done })
+    // the new link itself proved Google's own 2-Step Verification just now (amr "mfa" with a fresh auth_time from this
+    // same connect flow): the sign-in keeps (or gets) its step-up, with Google as one of the person's methods
+    if (googleMfa(g, authOf(ctx).now(), REAUTH_SIGN_IN_MAX_MS)) googleSteppedUp(c, ctx, u.id, auth.session.id, 'confirm')
     notifyGoogleConnected(ctx, u.id, now)
     notifySignInChange(ctx, u.id, u.id, done === 'new' ? 'signin_google_connected' : 'signin_google_replaced')
   }
@@ -650,13 +715,71 @@ function reauthWith(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g: Google
   return 'confirmed'
 }
 
+/**
+ * Google vouched for its own 2-Step Verification (googleMfa) for this person's sign-in `sessionId`: where the step-up
+ * applies to them (an owner or admin, not off), that sign-in is stepped up, this device trusted (its cookie on this
+ * response), and users.google_mfa_seen_at says Google is one of their methods (auth/mfa.ts methodsOf). Audited. The
+ * person's recovery codes are made by the web app right after, when they have none (review 2 finding 9).
+ */
+export function googleSteppedUp(c: Context<AppEnv>, ctx: AppContext, userId: string, sessionId: string, at: 'sign-in' | 'confirm'): void {
+  const u = getUser(ctx.db, userId)
+  if (!u || !mfaEligible(ctx, u.role)) return
+  const a = authOf(ctx)
+  const now = a.now()
+  markSessionVerified(ctx.db, sessionId, now)
+  ctx.db.query('UPDATE users SET google_mfa_seen_at = ? WHERE id = ?').run(new Date(now).toISOString(), userId)
+  const client = (ctx.db.query('SELECT client FROM sessions WHERE id = ?').get(sessionId) as { client: 'web' | 'desktop' | 'mobile' } | null)?.client ?? 'web'
+  const d = trustDevice(ctx.db, userId, { client, userAgent: c.req.header('user-agent') ?? null }, now)
+  c.header('Set-Cookie', mfaDeviceCookie(c.req.url, d.token, Math.floor(TRUSTED_DEVICE_MS / 1000), isFreeRoam(ctx.config)), { append: true })
+  audit(ctx.db, { actor: userId, action: 'auth.mfa_verified', target: userId, detail: { method: 'google', at, device: d.id } })
+}
+
+/**
+ * POST /api/me/mfa/google: Confirm with Google (STEP_UP_NEXT). Only from a browser's cookie session (the window at Google
+ * comes back with this session's cookie), for an owner or admin with a Google login linked, while their step-up is not
+ * locked. Google's address opens in a new window; the page that comes back says how it went, and /api/me shows it.
+ */
+export async function startGoogleStepUp(c: Context<AppEnv>, ctx: AppContext): Promise<{ url: string }> {
+  const auth = c.get('auth')!
+  const locale = c.get('locale')
+  if (auth.via !== 'cookie') fail('forbidden', msg('reauthInBrowser', locale))
+  if (!ctx.db.query("SELECT 1 FROM login_identities WHERE user_id = ? AND provider = 'google'").get(auth.user.id)) fail('conflict', msg('reauthNoGoogle', locale), { params: { reason: 'no_google' } })
+  // a lock after wrong authenticator codes does not stop this: Google's 2-Step Verification is another factor (review 2)
+  return begin(c, ctx, 'reauth', { userId: auth.user.id, sessionId: auth.session.id }, STEP_UP_NEXT)
+}
+
+/** The return of Confirm with Google: the same sign-in and person that started it, the Google account linked to them,
+ * an id_token from a sign-in at Google just now (freshEnough: `iat` and `auth_time` within REAUTH_SIGN_IN_MAX_MS) that
+ * says Google's own 2-Step Verification was used (googleMfa). Anything else steps nothing up. */
+function stepUpWith(c: Context<AppEnv>, ctx: AppContext, row: FlowRow, g: GoogleClaims): GoogleResult {
+  const a = authOf(ctx)
+  const auth = c.get('auth')
+  if (!auth || auth.session.id !== row.session_id || auth.user.id !== row.user_id) return 'expired'
+  const u = getUser(ctx.db, auth.user.id)
+  if (!u || u.deleted_at || u.status !== 'active' || !mfaEligible(ctx, u.role)) return 'failed'
+  const linked = ctx.db.query("SELECT subject FROM login_identities WHERE user_id = ? AND provider = 'google'").get(u.id) as { subject: string } | null
+  if (!linked || !safeEqual(linked.subject, g.sub)) {
+    audit(ctx.db, { actor: u.id, action: 'auth.mfa_failed', target: u.id, detail: { at: 'step-up', method: 'google', reason: 'wrong_account' } })
+    return 'wrong_account'
+  }
+  const now = a.now()
+  if (g.authTime === undefined || !freshEnough(g, now) || !googleMfa(g, now, REAUTH_SIGN_IN_MAX_MS)) {
+    audit(ctx.db, { actor: u.id, action: 'auth.mfa_failed', target: u.id, detail: { at: 'step-up', method: 'google', reason: 'not_mfa' } })
+    return 'not_mfa'
+  }
+  ctx.db.query("UPDATE google_signin_flows SET status = 'confirmed', confirmed_at = ?, subject = ?, expires_at = ? WHERE id = ? AND status = 'used'")
+    .run(new Date(now).toISOString(), g.sub, new Date(now + REAUTH_CONFIRMED_MS).toISOString(), row.id)
+  googleSteppedUp(c, ctx, u.id, auth.session.id, 'confirm')
+  return 'confirmed'
+}
+
 /** The window at Google after a re-check: says how it went in words; a confirmed one closes itself (the tab that opened
  * it goes on by itself), a refused one stays open so the person reads why. */
 function reauthPage(c: Context<AppEnv>, result: GoogleResult): Response {
   const L = c.get('locale')
   returnHeaders(c)
   const ok = result === 'confirmed'
-  const text = ok ? 'reauthDone' : result === 'wrong_account' ? 'reauthWrongAccount' : result === 'cancelled' ? 'reauthCancelled' : 'reauthNotDone'
+  const text = ok ? 'reauthDone' : result === 'wrong_account' ? 'reauthWrongAccount' : result === 'cancelled' ? 'reauthCancelled' : result === 'not_mfa' ? 'stepUpGoogleNotMfa' : 'reauthNotDone'
   return c.html(returnPage(L, { title: msg(ok ? 'reauthDoneTitle' : 'reauthNotTitle', L), text: msg(text, L), tail: ok ? CLOSE_SCRIPT : '' }), ok ? 200 : 400)
 }
 
@@ -674,6 +797,10 @@ export function myGoogle(c: Context<AppEnv>, ctx: AppContext, userId: string): M
  * The person's other sessions end (one made with that Google account must not outlive it, like a password change), this
  * one stays; the owners and admins are told. */
 export function disconnectGoogle(c: Context<AppEnv>, ctx: AppContext, userId: string): void {
+  // removing an owner's or admin's Google login may remove their only step-up method: from a stepped-up sign-in
+  const auth = c.get('auth')
+  if (auth) googleLinkChangeAllowed(ctx, auth)
+  const tofu = !!auth && mfaEligible(ctx, auth.user.role) && !!auth.session.stepUpNeeded
   const gone = ctx.db.transaction(() => {
     if (hasNoPassword(ctx.db, userId)) fail('conflict', msg('googlePasswordFirst', c.get('locale')), { params: { reason: 'no_password' } })
     if (!forgetLoginIdentities(ctx.db, userId)) return false
@@ -681,6 +808,7 @@ export function disconnectGoogle(c: Context<AppEnv>, ctx: AppContext, userId: st
     return true
   }).immediate()
   if (!gone) return
+  googleLinkChanged(ctx, userId, { tofu, change: 'removed' })
   authOf(ctx).endUserSessions(userId, 'revoked', c.get('auth')?.session.id)
   notifySignInChange(ctx, userId, userId, 'signin_google_disconnected')
 }

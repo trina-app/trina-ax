@@ -1007,14 +1007,15 @@ export class ChatRuntime {
       if (this.activeTurn(q.chat_id) || this.endingUnconfirmed(q.chat_id)) continue
       const ready = readyAnswers(this.db, q.message_id, q.user_id)
       if (!ready) continue
-      const t = this.db.query('SELECT window_id, client_kind, engine, model, effort FROM turns WHERE id = ?').get(q.turn_id) as { window_id: string | null; client_kind: string | null; engine: EngineId; model: string | null; effort: string | null } | null
+      const t = this.db.query('SELECT window_id, client_kind, engine, model, effort, session_id FROM turns WHERE id = ?').get(q.turn_id) as { window_id: string | null; client_kind: string | null; engine: EngineId; model: string | null; effort: string | null; session_id: string | null } | null
       const chat = this.store.chatRow(q.chat_id)
       try {
         if (!chat || chat.deleted_at || !t) throw new Error('the chat is gone')
         const locale = this.userLocale(q.user_id)
         const hidden = labelsHidden(this.db, isSharedRow(chat), q.message_id)
         // a browser site's call runs again in the window whose browser it was for
-        this.createTurn({ chat, userId: q.user_id, locale, windowId: ready.window ?? t.window_id, clientKind: t.client_kind, engine: t.engine, model: t.model, effort: effortOf(t.effort),
+        // the answer goes on as the sign-in that asked the first turn (its step-up read live at each tool call)
+        this.createTurn({ chat, userId: q.user_id, locale, windowId: ready.window ?? t.window_id, clientKind: t.client_kind, sessionId: t.session_id, engine: t.engine, model: t.model, effort: effortOf(t.effort),
           user: { parentId: (chat) => pressParent(this.db, chat.active_leaf_id, q.message_id), content: answerWords(ready.answers, ready.requests, locale, hidden), attachments: [], clientMessageId: `answer-${ready.requests.at(-1)!.requestId}` },
           answered: answersToSave(ready.answers, ready.requests, locale, hidden), ...(recovered ? { recovered: true as const } : {}) })
       } catch (e) {
@@ -1124,6 +1125,8 @@ export class ChatRuntime {
   createTurn(o: {
     /** Scheduled runs create their chat inside the admission transaction, after the capacity check. */
     chat: ChatRow | (() => ChatRow); userId: string; locale: Locale; windowId: string | null; clientKind: string | null
+    /** the sign-in that asks (TurnSpec.sessionId): none for a scheduled run, Slack or a turn the server starts */
+    sessionId?: string | null
     /** sent from a linked profile's side panel (its link: chrome/panel.ts) */
     panelLink?: string | null
     engine: EngineId; model: string | null
@@ -1212,8 +1215,8 @@ export class ChatRuntime {
       // claim, turns.ts create) or ends it without running it. A queued turn an older build picks up after a rollback
       // runs without the shared chats' gates and keeps 0, so the rollback guards see it (chat/shared.ts
       // unshareUncheckedChats, chat/people-guard.ts unsharePeopleChecked; they pass turns still queued)
-      this.db.query(`INSERT INTO turns (id, chat_id, user_id, engine, model, effort, status, started_at, queued_at, message_id, user_message_id, window_id, client_kind, queue_seq, schedule_id, scheduled_for, shared_checked, people_checked)
-        VALUES (?,?,?,?,?,?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`).run(turnId, chat.id, o.userId, engine, model, effort, now, now, assistantId, userMessageId, o.windowId, o.clientKind, queueSeq, o.scheduled?.id ?? null, o.scheduled?.dueAt ?? null)
+      this.db.query(`INSERT INTO turns (id, chat_id, user_id, engine, model, effort, status, started_at, queued_at, message_id, user_message_id, window_id, client_kind, queue_seq, schedule_id, scheduled_for, shared_checked, people_checked, session_id)
+        VALUES (?,?,?,?,?,?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`).run(turnId, chat.id, o.userId, engine, model, effort, now, now, assistantId, userMessageId, o.windowId, o.clientKind, queueSeq, o.scheduled?.id ?? null, o.scheduled?.dueAt ?? null, o.scheduled ? null : o.sessionId ?? null)
       // a chat without a title gets a placeholder from this message (title.ts); the AI may name it later (set_title)
       // never a stored connection secret of this person in it (QA INT-13, B-W5-1). A continuation's "<original>
       // (이어서)" (title_source 'fork', chat/fork.ts) is replaced by its first new message's placeholder the same way and
@@ -1233,7 +1236,7 @@ export class ChatRuntime {
       if (o.origin === 'search' && o.user) this.db.query('UPDATE chats SET from_search = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id AND role = \'user\' AND id <> ?)').run(chat.id, userMessageId)
       o.scheduled?.commit(chat.id)
     })()
-    const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
+    const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.sessionId && !o.scheduled ? { sessionId: o.sessionId } : {}), ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
       queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}), ...(o.origin ? { origin: o.origin } : {}), ...(o.recovered ? { recovered: true as const } : {}) }
     // a shared chat: other people's questions this message closed before they answered (QA S-125; turn.ts names them).
     // Not for a scheduled run (nobody watches it to choose) or a regenerate (no new message)

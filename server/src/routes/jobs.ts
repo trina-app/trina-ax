@@ -8,6 +8,8 @@ import { MeetingGone, MeetingInFlight, PieceTooFast } from '../jobs/meeting-piec
 import { mapErrors } from '../team-files/errors'
 import { componentC, startComponentC } from '../team-files/component'
 import type { RouteModule } from './module'
+import { canManage } from '../auth/mfa'
+import type { AuthInfo } from '../services'
 
 export const jobsRoutes: RouteModule = {
   name: 'jobs',
@@ -17,9 +19,10 @@ export const jobsRoutes: RouteModule = {
     const C = componentC(ctx)
     /** own jobs only (design tab 4 "본인 작업만": a transcription result is that person's words); jobs that belong to
      * nobody (system backups, updates) are the owner's */
-    const visible = (id: string, auth: { user: { id: string; role: string } }) => {
+    const visible = (id: string, auth: AuthInfo) => {
       const owner = C.jobs.ownerOf(id)
-      if (owner === undefined || (owner === null ? auth.user.role !== 'owner' : owner !== auth.user.id)) throw new HttpError('not_found')
+      // the system's jobs are the owner's, from a sign-in that passed its step-up (auth/mfa.ts: they are management)
+      if (owner === undefined || (owner === null ? auth.user.role !== 'owner' || !canManage(auth) : owner !== auth.user.id)) throw new HttpError('not_found')
     }
     kit.handle(API.getJob, ({ params, auth }) => {
       visible(params.id, auth)
