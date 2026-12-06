@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 05:01
 - Branch: `feat/chrome-welcome-tab`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/. Why: the first screen after an install lives in the extension (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (extension only: one tab on first install, no new permission, no protocol change)
 
@@ -53,4 +53,15 @@ A tab nobody asked for: once only, install only, never on update, and only when 
 
 ## Result
 
-(filled in at the end)
+Built as planned: `welcome.ts` (pure pick, address, once rule), `welcome-tab.ts` (open once; "Connected" waits for a
+tab being opened and takes it), a quiet native probe in `app-hello.ts`, the screen in `popup.ts` (`?in=tab`), words
+in six languages, `docs/CONNECTIONS.md` rows. Extension 0.12.12.
+
+Added after the independent review: a welcome tab left for another page is never overwritten by "Connected" (its id
+is dropped on `pagehide`); a failed first link attempt still opens the tab; Korean wording; an e2e case where the
+app links after the tab opened (the same tab turns into "Connected").
+
+Real runs, each a throwaway user data folder and an unpacked build with the fixed dev key (the store's private key is
+not in the repo; the helpers' manifests list the dev id): Mac (Chromium for Testing, `tests/e2e/chrome-welcome-tab.test.ts`,
+6/6), Linux (GitHub runner, Xvfb, same test, 6/6), Windows QA PC (Chrome for Testing,
+`tests/e2e/chrome-welcome-tab-windows.ts`, all passed; the real Chrome keys kept and put back, checked).
