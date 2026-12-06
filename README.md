@@ -1,8 +1,10 @@
 # Trina AX
 
-For teams that share one Claude Code or Codex bot: run the real CLIs on one server. Every tool call runs as the person who asked, so a prompt injection in one person's PDF can't use anyone else's access.
+Trina AX runs the real Claude Code or Codex CLI on one server for a whole team. Every tool call runs as the person who asked, so a prompt injection in one person's PDF can't use anyone else's access.
 
 **[Live demo, AI on, no sign-up](https://demo.trina.app)** · [Video (80 s)](https://youtu.be/-Nd5EiLh6z8) · [Install](#install) · [Threat model](#threat-model) · [Design write-up](docs/how-permissions-work.md) · AGPL-3.0, no CLA, self-hosting free, no seat limit
+
+**Try it first:** [demo.trina.app](https://demo.trina.app), AI on, no sign-up, on your own copy of a made-up company. The CEO names a salary file in #Everyone. As Mina in Marketing, ask for it directly or hide the request in a pasted review. Either way, Mina's AI can't open the file, and the Leadership folder isn't in her file list. Click **Switch person** to become Daniel, the CEO, and the same question gets the salary bands.
 
 **Tested as if the injection already won.** On every merge that touches code, CI acts as a hijacked engine signed in as Alice, on amd64 and arm64 ([a recent run](https://github.com/trina-app/trina-ax/actions/runs/47526348600)):
 
@@ -22,8 +24,6 @@ For teams that share one Claude Code or Codex bot: run the real CLIs on one serv
 5. **We don't try to detect prompt injection.** It can misuse the asker's own access, but through Trina's tools it can't reach anyone else's. On Linux the engine also runs as its own account in bubblewrap, Landlock and seccomp and can reach only the model proxy.
 
 ## Install
-
-**Try it first:** [demo.trina.app](https://demo.trina.app), AI on, no sign-up, on your own copy of a made-up company. The CEO names a salary file in #Everyone. As Mina in Marketing, ask for it directly or hide the request in a pasted review. Either way, Mina's AI can't open the file, and the Leadership folder isn't in her file list. Click **Switch person** to become Daniel, the CEO, and the same question gets the salary bands.
 
 **Self-host with Docker** (Linux, or a Mac with OrbStack):
 
