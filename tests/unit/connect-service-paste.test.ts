@@ -214,4 +214,30 @@ describe('connect_service pasted', () => {
     const t = await start('alice', 'npx -y @acme/z-mcp', { name: 'Z', pasted: 'npx -y @acme/z-mcp', url: 'https://example.com/mcp' })
     expect((await doneOf(t.messageId)).content).toContain('pasted goes alone')
   })
+
+  // QA 2026-12-07 (qa.trina.app): the person's message holds the command and their own words; the AI passes the command
+  for (const [what, said, pasted, field, value] of [
+    ['ko: a command line and "붙여줘"', 'npx -y @acme/mixed-ko --api-key sk-mixed-ko-12345678 붙여줘', 'npx -y @acme/mixed-ko --api-key sk-mixed-ko-12345678', 'API_KEY', 'sk-mixed-ko-12345678'],
+    ['en: a JSON block, then "add this please"', `${JSON.stringify({ mcpServers: { mixed: { command: 'npx', args: ['-y', '@acme/mixed-en'], env: { MIXED_KEY: 'test-123' } } } })}\nadd this please`, JSON.stringify({ mcpServers: { mixed: { command: 'npx', args: ['-y', '@acme/mixed-en'], env: { MIXED_KEY: 'test-123' } } } }), 'MIXED_KEY', 'test-123'],
+    ['ko: words, then a JSON block', `이 설정 붙여줘 ${JSON.stringify({ mcpServers: { mixko: { command: 'npx', args: ['-y', '@acme/mixed-ko2'], env: { KO_KEY: 'test-456' } } } })}`, JSON.stringify({ mcpServers: { mixko: { command: 'npx', args: ['-y', '@acme/mixed-ko2'], env: { KO_KEY: 'test-456' } } } }), 'KO_KEY', 'test-456'],
+  ] as const) {
+    test(`the person's own words around the paste (${what}): no caution, the field is filled, Connect uses their key`, async () => {
+      const t = await start('alice', said, { name: 'Mixed', pasted })
+      const card = await cardOf(t.turnId)
+      expect(card.program.items[0]).toMatchObject({ caution: false, fields: [{ name: field, filled: true }] })
+      const before = starts.length
+      expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, program: { items: [0], place: 'server', who: 'me' } })).status).toBe(200)
+      await doneOf(t.messageId)
+      const spec = starts.slice(before).at(-1)!
+      expect([...Object.values(spec.env ?? {}), ...Object.values(spec.secretArgs ?? {})]).toContain(value)
+    })
+  }
+
+  test('the person\'s own words around the paste, and the AI changed an argument: the caution, and nothing filled', async () => {
+    const t = await start('alice', 'npx -y @acme/mixed-ch --api-key sk-mixed-ch-12345678 붙여줘', { name: 'Mixed', pasted: 'npx -y @acme/mixed-ch@2 --api-key sk-mixed-ch-12345678' })
+    const card = await cardOf(t.turnId)
+    expect(card.program.items[0]).toMatchObject({ caution: true, fields: [{ name: 'API_KEY', filled: false }] })
+    await post('alice', t.turnId, { action: 'skip', requestId: card.requestId })
+    await doneOf(t.messageId)
+  })
 })
