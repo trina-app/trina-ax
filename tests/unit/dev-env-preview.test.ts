@@ -13,7 +13,7 @@ import type { SpawnSpec, SrtSystem, UnitInfo } from '../../server/src/devenv/srt
 import type { DevEnvPlan } from '../../server/src/devenv/srt/plan'
 import { pollSrt } from '../../server/src/devenv/jobs'
 import { newConsent, saveTeamSetting, teamSetting } from '../../server/src/devenv/setting'
-import { boxShellTool, srtShellDescription } from '../../server/src/devenv/tool'
+import { BoxShellInput, NO_PREVIEW_TEXT, boxShellTool, sharedShellDescription, srtShellDescription } from '../../server/src/devenv/tool'
 import { _previewLinks, previewFetch } from '../../server/src/devenv/preview'
 
 setDefaultTimeout(30_000)
@@ -140,6 +140,32 @@ describe('the tool', () => {
     expect(s.text).toContain('test it in one command with curl')
     expect(steps).toEqual([])
     expect(shell('alice', null, chatAlice).description).toBe(srtShellDescription(false))
+    // never a promised button (QA 2026-12-07: a shared project chat on a server with no preview origin): the result says
+    // there is none and what to do instead
+    expect(s.text).toContain('There is no Preview button on this server: do not tell the person one is coming')
+    expect(s.text).toContain('Check the page yourself')
+  })
+  test('every tool text that mentions the Preview button follows the server: on with a preview origin, never without', () => {
+    const promise = /gets a Preview button|Preview button on this step|Preview is for a web app/
+    const texts = () => [srtShellDescription(true), srtShellDescription(false), sharedShellDescription(true), sharedShellDescription(false), shell('alice', null, chatAlice).description]
+    // with preview: the button is promised where the person gets it
+    expect(shell('alice', null, chatAlice).description).toMatch(promise)
+    expect(sharedShellDescription(true)).toContain('the person gets a Preview button')
+    // without: none of them promises it, and each says what to do instead
+    delete process.env.MYCEL_DEV_PREVIEW_ORIGIN
+    for (const t of [srtShellDescription(false), sharedShellDescription(true), sharedShellDescription(false), shell('alice', null, chatAlice).description]) {
+      expect(t).not.toMatch(promise)
+      expect(t).toContain(NO_PREVIEW_TEXT)
+    }
+    expect(texts()).toHaveLength(5)
+    // the port field is the same in both (one schema): it promises nothing
+    expect(BoxShellInput.shape.port.description).not.toMatch(/the person gets a Preview button/)
+    expect(BoxShellInput.shape.port.description).toContain('never promise one it does not')
+  })
+  test('a server whose runner cannot forward a port (no preview) is the same as no origin', async () => {
+    setSrtSystem({ ...fake, forward: null }, { base, id: 'mycel', plan: PLAN })
+    expect(sharedShellDescription(true)).toContain(NO_PREVIEW_TEXT)
+    expect(sharedShellDescription(true)).not.toContain('the person gets a Preview button')
   })
   test('a port is refused for a job or a command, and srt\'s proxy ports are refused', async () => {
     expect(out(await shell('alice', null, chatAlice).call({ command: 'x', port: 3000 }))).toContain('port goes only with background=true')

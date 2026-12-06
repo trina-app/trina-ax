@@ -112,7 +112,7 @@ DISTRO=$(pk_distro) || die "$OS is not in the list of packages"
 PLATFORM=$(pk_platform) || die "unknown machine $(uname -m)"
 NODE_VERSION=$(pk_art node "$PLATFORM" version) || die "the list has no node for $PLATFORM"
 [[ "$NODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the list's node version $NODE_VERSION is not a version"
-for f in "$HERE/package.json" "$HERE/package-lock.json" "$HERE/run-wrap" "$HERE/stdio-bridge.mjs" "$HERE/srt-full.mjs" "$HERE/devenv.rules.in" "$HERE/devenv.slice.in" "$HERE/devenv-run.service.in"; do
+for f in "$HERE/package.json" "$HERE/package-lock.json" "$HERE/run-wrap" "$HERE/stdio-bridge.mjs" "$HERE/put-unit-helper.sh" "$HERE/srt-full.mjs" "$HERE/devenv.rules.in" "$HERE/devenv.slice.in" "$HERE/devenv-run.service.in"; do
   [ -f "$f" ] || die "$f is missing"
 done
 grep -q "\"@anthropic-ai/sandbox-runtime\": \"$SRT_VERSION\"" "$HERE/package.json" || die "package.json does not pin srt $SRT_VERSION"
@@ -267,11 +267,13 @@ T=$(mktemp); cp "$HERE/stdio-bridge.mjs" "$T"; put_changed "$T" 644 "$OPT/devenv
 # server/src/devenv/srt/config.ts SRT_PATHS.unitHelper). Never root/'s own copy: the run template hides $BASE/root from a
 # run (InaccessiblePaths), and a unit that runs it ends with exit 126 (QA 2026-12-06). mycel-ctl update runs this script
 # again when an update brings a new root/mycel-sandbox, so the copy follows it
-if [ -f "$BASE/root/mycel-sandbox" ]; then
-  T=$(mktemp); cp "$BASE/root/mycel-sandbox" "$T"; put_changed "$T" 755 "$OPT/devenv/mycel-sandbox" || true
-elif [ "$IMAGE_MODE" = 0 ]; then
-  say "warning: no $BASE/root/mycel-sandbox: previews and programs on the team server cannot start until an update brings it"
-fi
+# (put-unit-helper.sh: a fresh install places it, an update with a new helper replaces it by rename; tests/unit run it)
+HELPER_DID=$(bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox") || true
+case "$HELPER_DID" in
+  placed|updated) say "the run units' helper: $HELPER_DID $OPT/devenv/mycel-sandbox" ;;
+  same) ;;
+  *) [ "$IMAGE_MODE" = 1 ] || say "warning: no $BASE/root/mycel-sandbox: previews and programs on the team server cannot start until an update brings it" ;;
+esac
 if [ "$IMAGE_MODE" = 1 ]; then
   say "image mode done: srt $SRT_VERSION, node $NODE_VERSION, run-wrap. The dev environment is not turned on"
   exit 0
