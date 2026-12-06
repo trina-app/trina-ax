@@ -1,8 +1,8 @@
 // QA 12-04 (docs/AGENTS/plan/20261203-2002-final-qa-a-1204.md):
-//   NEW-C-5 on the English code screen a wrong code answered in Korean: a signed-in request took the account's language
-//           even on the sign-in steps the screen still shows in the sign-in page's language. On those steps (the code,
-//           adding an authenticator, a forced password change) messages follow the screen's language header; once the
-//           app is open, the account's language as before.
+//   NEW-C-5 on the English screen of a forced password change, a wrong current password answered in the account's
+//           Korean: on that sign-in step messages follow the screen's language header. The step-up of owners and
+//           admins (docs/decisions/20261205-admin-step-up-mfa.md) is no sign-in step any more: it happens in the open
+//           app, so its messages are in the account's language, like the rest of the app.
 //   NEW-C-6 a wrong recovery code answered "enter the 6-digit code your app shows": a wrong recovery code is named as one.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { base32Decode, stepOf, totpAt } from '../../server/src/auth/mfa'
@@ -16,52 +16,37 @@ const wrongCode = (secret: string, ms: number) => {
 }
 const hangul = /[가-힣]/
 
-describe('the code step speaks the screen\'s language', () => {
+describe('the step-up speaks the account\'s language', () => {
   let h: Harness
   let secret = ''
   beforeAll(async () => {
     // the team (and so the owner's account) is Korean
     h = await harness('qa1204-signin-lang', {}, { mfa: true })
     const owner = await withOwner(h)
-    const e = await owner.call('POST', '/api/me/mfa/enrol')
+    const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
     secret = e.secret
     await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(secret, h.auth.now()) })
   })
   afterAll(() => h.close())
 
-  test('a wrong authenticator code on an English screen: English, naming the app\'s 6 digits', async () => {
+  test('a wrong authenticator code: the account\'s Korean, whatever the header says', async () => {
     h.advance(60_000)
     const c = h.client({ ip: '10.0.9.1' })
     await c.login('olga', OWNER_PW)
-    const r = await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now()) }, { [LOCALE_HEADER]: 'en' })
-    expect(r.status).toBe(400)
-    expect(r.body.error.message).toMatch(/6-digit code your authenticator app/)
-    expect(r.body.error.message).not.toMatch(hangul)
-    // the Korean screen still gets Korean
-    const k = await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now()) }, { [LOCALE_HEADER]: 'ko' })
-    expect(k.body.error.message).toMatch(hangul)
+    for (const header of ['en', 'ko']) {
+      const r = await c.try('POST', '/api/me/mfa/verify', { code: wrongCode(secret, h.auth.now()) }, { [LOCALE_HEADER]: header })
+      expect(r.status).toBe(400)
+      expect(r.body.error.message).toMatch(hangul)
+    }
   })
 
-  test('a wrong recovery code is named as a recovery code (en and ko)', async () => {
+  test('a wrong recovery code is named as a recovery code', async () => {
     h.advance(3600_000)
     const c = h.client({ ip: '10.0.9.2' })
     await c.login('olga', OWNER_PW)
-    const r = await c.try('POST', '/api/me/mfa/verify', { code: 'ZZZZZ-ZZZZZ' }, { [LOCALE_HEADER]: 'en' })
-    expect(r.status).toBe(400)
-    expect(r.body.error.message).toMatch(/^The recovery code is wrong/)
-    const k = await c.try('POST', '/api/me/mfa/verify', { code: 'zzzzzzzzzz' }, { [LOCALE_HEADER]: 'ko' })
+    const k = await c.try('POST', '/api/me/mfa/verify', { code: 'zzzzzzzzzz' }, { [LOCALE_HEADER]: 'en' })
+    expect(k.status).toBe(400)
     expect(k.body.error.message).toMatch(/^복구 코드가 맞지 않아요/)
-  })
-
-  test('once the code is in, the account\'s language answers again (the header no longer decides)', async () => {
-    h.advance(3600_000)
-    const c = h.client({ ip: '10.0.9.3' })
-    await c.login('olga', OWNER_PW)
-    await c.call('POST', '/api/me/mfa/verify', { code: codeFor(secret, h.auth.now()) }, { [LOCALE_HEADER]: 'en' })
-    // a wrong password re-check in the open app: the account's Korean, whatever the header says
-    const r = await c.try('POST', '/api/me/mfa/recovery-codes', { password: 'not-the-password' }, { [LOCALE_HEADER]: 'en' })
-    expect(r.status).toBeGreaterThanOrEqual(400)
-    expect(r.body.error.message).toMatch(hangul)
   })
 })
 

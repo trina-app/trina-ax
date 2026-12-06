@@ -601,3 +601,70 @@ describe('google-signin contract', () => {
     expect(googleSigninAuthorizeUrl(42, o)).toBeNull()
   })
 })
+
+// Confirm with Google through the hosting service (docs/decisions/20261205-admin-step-up-mfa.md, review 2 findings 4, 5
+// and 3): the team server adds max_age=0 and the amr + auth_time claims to the console's Google address itself; the
+// console hands back Google's raw id_token; only amr "mfa" with a fresh auth_time steps the sign-in up. A lock after wrong
+// authenticator codes does not stop it (another factor).
+describe('Confirm with Google through the hosting service (the admin step-up)', () => {
+  let h: Harness
+  let owner: Client
+  const cp = new FakeConsole()
+  const now = () => h.auth.now()
+  beforeAll(async () => {
+    h = await harness('google-step-up-broker', { deployment: 'hosted', publicOrigins: [TEAM] } as Partial<AppConfig>, { mfa: 'default' })
+    await withOwner(h)
+    h.auth.limiter.limits = { ...DEFAULT_LIMITS, perGoogleStart: 1000 }
+    owner = h.client({ base: TEAM })
+    await owner.login('olga', OWNER_PW)
+    cp.now = () => h.auth.now()
+    googleDriveOf(h.ctx, { config: null, broker: null, fetch: cp.fetch })
+    const broker = googleSigninBrokerOf(h.ctx, { origin: ORIGIN, identity: () => ({ key: cp.key, publicKey: cp.publicKey }), fetch: cp.fetch, now: () => h.auth.now() })!
+    await broker.check()
+    // the owner links their Google account (a connect through the console)
+    const res = await owner.raw('POST', '/api/me/google/connect', { password: OWNER_PW })
+    const { url } = await res.json() as { url: string }
+    const gsi = res.headers.getSetCookie().find((c) => c.startsWith(`${GSI}=`))!.split(';')[0]!
+    const u = new URL(cp.browserReturn(url))
+    expect((await h.fetch(u.pathname + u.search, { base: TEAM, headers: { cookie: `${owner.cookie}; ${gsi}` } })).status).toBe(302)
+  })
+  afterAll(() => h.close())
+
+  const confirm = async (claims: Record<string, unknown>) => {
+    const res = await owner.raw('POST', '/api/me/mfa/google', {})
+    expect(res.status).toBe(200)
+    const { url } = await res.json() as { url: string }
+    const google = new URL(url)
+    // asked of Google by the team server on the console's address: a fresh sign-in, amr and auth_time
+    expect(google.searchParams.get('max_age')).toBe('0')
+    expect(JSON.parse(google.searchParams.get('claims')!)).toEqual({ id_token: { auth_time: { essential: true }, amr: { essential: true } } })
+    const gsi = res.headers.getSetCookie().find((c) => c.startsWith(`${GSI}=`))!.split(';')[0]!
+    cp.tamper = (c) => ({ ...c, ...claims })
+    try {
+      const back = new URL(cp.browserReturn(url))
+      return await h.fetch(back.pathname + back.search, { base: TEAM, headers: { cookie: `${owner.cookie}; ${gsi}` } })
+    } finally { cp.tamper = null }
+  }
+  const verified = async () => (await owner.call('GET', '/api/me')).session.stepUp.verified as boolean
+
+  test('without amr "mfa", or without auth_time: nothing stepped up; with both: the sign-in is, the device trusted', async () => {
+    expect(await verified()).toBe(false)
+    expect((await confirm({ auth_time: Math.floor(now() / 1000) })).status).toBe(400)
+    expect(await verified()).toBe(false)
+    expect((await confirm({ amr: ['mfa'] })).status).toBe(400)
+    expect(await verified()).toBe(false)
+    const ok = await confirm({ amr: ['pwd', 'mfa'], auth_time: Math.floor(now() / 1000) })
+    expect(ok.status).toBe(200)
+    expect(ok.headers.getSetCookie().some((c) => c.startsWith('__Host-mfa_device=') && !c.startsWith('__Host-mfa_device=;'))).toBe(true)
+    expect(await verified()).toBe(true)
+    expect((await owner.try('GET', '/api/admin/audit')).status).toBe(200)
+  })
+
+  test('a lock after wrong authenticator codes does not stop Confirm with Google', async () => {
+    const c = h.client({ base: TEAM })
+    await c.login('olga', OWNER_PW)
+    h.ctx.db.query("UPDATE users SET step_up_locked_until = ? WHERE id = 'olga'").run(new Date(now() + 15 * 60_000).toISOString())
+    // Google's own 2-Step Verification still starts
+    expect((await c.raw('POST', '/api/me/mfa/google', {})).status).toBe(200)
+  })
+})

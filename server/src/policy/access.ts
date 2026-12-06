@@ -7,12 +7,20 @@
 import type { Database } from 'bun:sqlite'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { PRODUCT } from '@mycel/shared'
+import { manageFor } from '../auth/manage-context'
 
 export type Access = 'none' | 'read' | 'write'
 export type Role = 'owner' | 'admin' | 'member' | 'guest'
 /** `system`: the server's own principal (admin/folders.ts resolveFolderPath): write everywhere outside users/ and
  * .system/, never inferred from a role (docs/DECISIONS.md "Project contents only for members"). */
-export interface Principal { id: string; name: string; role: Role; groups: string[]; system?: true }
+export interface Principal { id: string; name: string; role: Role; groups: string[]; system?: true
+  /** may manage now (an owner or admin whose sign-in passed its step-up: server/src/auth/manage-context.ts, set by the
+   * files service when it builds the principal); absent or false: management is refused (isManager) */
+  manage?: boolean }
+
+/** Management (the administrative interface, server/src/auth/mfa.ts): the server's own principal, or an owner or admin
+ * whose principal says it may manage now. Data reach is isStaff, never this. */
+export const isManager = (p: Pick<Principal, 'role' | 'manage' | 'system'>): boolean => !!p.system || ((p.role === 'owner' || p.role === 'admin') && p.manage === true)
 
 // Whether the team folder's disk ignores letter case (files/service.ts sets it from detectCaseInsensitive; one team
 // folder per server process). Until then it folds, which fails closed.
@@ -159,7 +167,8 @@ export function loadPrincipal(db: Database, userId: string): Principal | null {
   const u = db.query("SELECT id, name, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role, status FROM users WHERE id = ?").get(userId) as any
   if (!u || u.status !== 'active') return null
   const groups = (db.query('SELECT group_id FROM group_members WHERE user_id = ?').all(userId) as any[]).map((r) => r.group_id)
-  return { id: u.id, name: u.name, role: u.role, groups }
+  // management (isManager): an owner or admin in work done for a stepped-up sign-in of theirs (auth/manage-context.ts)
+  return { id: u.id, name: u.name, role: u.role, groups, ...(u.role === 'owner' || u.role === 'admin' ? { manage: manageFor(db, u.id) } : {}) }
 }
 
 /** One stored rule row with its folder's path. `origin`: set only on a person rule the one-time conversion wrote. */

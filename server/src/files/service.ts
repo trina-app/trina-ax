@@ -606,6 +606,10 @@ export class FileService {
     this.transcripts = new media.TranscriptCache(path.join(cfg.dataDir, 'mediacache'))
   }
   rules() { return RuleSet.load(this.db) }
+  /** Whether a principal built outside any request or turn of its person may manage (auth/manage-context.ts
+   * setManageDefault, read by loadPrincipal): the app sets it to "the step-up is off on this server" (auth/mfa.ts mfaOff) */
+  manageDefault: () => boolean = () => false
+  /** The person as they are now (`manage` set by loadPrincipal from the work being done for them) */
   principal(userId: string) { const p = loadPrincipal(this.db, userId); if (!p) throw new Denied('unknown or disabled user'); return p }
   /** May this call list and read inside folders shared with the person (files/shared-folder-reads.ts)? Where a file
    * shared one by one may be read (TurnFiles.grantReads: never a scheduled run), and never in a sub-agent. */

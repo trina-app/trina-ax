@@ -69,6 +69,8 @@ import { actionOff, askerText, attachedPaths, guestInShared, namedInFull, namesF
 import { quietRun } from './explicit-send'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
+import { isManager } from '../policy/access'
+import { needsStepUp, STEP_UP_REASON, STEP_UP_TOOL_TEXT } from './step-up'
 
 export const FOLDER_ACCESS_TOOL = 'change_folder_access'
 
@@ -257,6 +259,8 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
     let me: Principal
     try { me = exec.livePrincipal() } catch { return refused('account_disabled', 'Access denied: this account is disabled.') }
     if (me.role === 'guest') return refused('guest', refusal({ done: NONE, why: { kind: 'mode', mode: 'a guest\'s chat' }, next: 'a team admin can change it' }))
+    // an owner or admin whose sign-in has not passed its step-up: changing access is management (auth/manage-context.ts)
+    if (needsStepUp(me)) return refused(STEP_UP_REASON, STEP_UP_TOOL_TEXT)
     if (list.length > 1) return runMany(list, me, refused, auditCall)
     const input = list[0]!
 
@@ -339,7 +343,9 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
     }
     let again: Principal
     try { again = exec.livePrincipal() } catch { auditCall({ ...base, outcome: 'refused', reason: 'account_disabled' }, path); return result('Access denied: this account is disabled.', 'denied: account disabled') }
-    if (!isStaff(again) || again.role === 'guest') return changed('the user\'s role')
+    // the step-up ended while the card waited: the one step-up answer (chat/step-up.ts)
+    if (needsStepUp(again)) { auditCall({ ...base, outcome: 'refused', reason: STEP_UP_REASON }, path); return result(STEP_UP_TOOL_TEXT, `refused: ${STEP_UP_REASON}`) }
+    if (!isManager(again) || again.role === 'guest') return changed('the user\'s role or two-step verification')
     if (folderAsSeen(again, path) !== path) return changed('the folder')
     const second = planFor(path, subject, input.action, input.access, L)
     if ('text' in second) return changed('the folder\'s access')
@@ -475,7 +481,9 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
     }
     let again: Principal
     try { again = exec.livePrincipal() } catch { auditCall({ ...base, outcome: 'refused', reason: 'account_disabled' }, todo[0]!.path); return result('Access denied: this account is disabled.', 'denied: account disabled') }
-    if (!isStaff(again) || again.role === 'guest') return changed('the user\'s role')
+    // the step-up ended while the card waited: the one step-up answer (chat/step-up.ts)
+    if (needsStepUp(again)) { auditCall({ ...base, outcome: 'refused', reason: STEP_UP_REASON }, todo[0]!.path); return result(STEP_UP_TOOL_TEXT, `refused: ${STEP_UP_REASON}`) }
+    if (!isManager(again) || again.role === 'guest') return changed('the user\'s role or two-step verification')
     for (const g of todo) {
       if (folderAsSeen(again, g.path) !== g.path) return changed('the folder')
       let rules: FolderRuleInput[] | undefined

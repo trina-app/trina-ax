@@ -168,7 +168,8 @@ export class RemoteTools {
       }
       if (name === 'share_skills') {
         // a proposal only: nothing reaches the team before the person confirms it in the app (skills/share.ts)
-        const out = shareSkills(this.ctx, oauth, user, args)
+        // proposing to the team's skills is management: this connection's own step-up (oauth.ts adminScopeVerified)
+        const out = shareSkills(this.ctx, oauth, { ...user, manage: adminScopeVerified(this.ctx, fresh) }, args)
         // counts and the proposal's id, never a skill's name or content
         audit(this.ctx.db, { actor: user.id, action: 'remote_mcp.tool', target: fresh.id, detail: { tool: name, ok: !out.isError, via: 'connector', ...out.audit } })
         return result(out.text, out.isError)

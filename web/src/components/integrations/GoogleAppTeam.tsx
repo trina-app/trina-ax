@@ -25,7 +25,6 @@ import { SignInSteps } from './GoogleAppConnector'
 import { DialogSignInActions } from './GoogleAccount'
 import { useAdminGroups, useAdminUsers } from '../../store/adminPeople'
 import { googleStartBody } from '../../lib/driveSignIn'
-import { GoogleMfaNote } from './GoogleMfaNote'
 
 const NOBODY: IntegrationAccess = { everyone: false, groups: [], users: [] }
 const accountLine = (a: GoogleAppTeam['account']) => a.email ?? a.name ?? ''
@@ -132,7 +131,6 @@ export function GoogleAppTeamDialog({ app, team, step: first, isNew, onStatus, o
       <div className="space-y-4" data-testid="gapp-team-dialog" data-step={step}>
         {step === 'connect' && <>
           <p className="text-sm text-muted">{t('gapps.team.intro')}</p>
-          {!f.inProgress && <GoogleMfaNote />}
           {!f.inProgress && <Button variant="primary" busy={f.busy} onClick={() => void f.start()} data-testid="gapp-team-google">{t('drive.openGoogle')}</Button>}
           <SignInSteps d={f} testId="gapp-team" failed={t(signInFailedKey(f.reason))} inDialog question={t('drive.confirmTeamAccount')} />
         </>}

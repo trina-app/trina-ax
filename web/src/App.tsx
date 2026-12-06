@@ -55,8 +55,8 @@ import { ChunkErrorBoundary } from './components/ChunkErrorBoundary'
 import { AnnounceProvider, Button, DialogHost, Spinner, Toaster } from './components/ui'
 import { useShownRecoveryCodes } from './components/RecoveryCodes'
 import { StatusDialogHost } from './components/StatusMessage'
-import { AcceptInvite, ForcedPassword, MfaGate, RecoveryCodesStep, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
-import type { Me } from '@mycel/shared/api'
+import { StepUpDialogHost } from './components/stepup/StepUpDialog'
+import { AcceptInvite, ForcedPassword, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
 import { AppSetup, AppSignIn, OpenApp } from './pages/OpenApp'
 import { ConnectChrome, ConnectChromeDone } from './pages/ConnectChrome'
 import Home from './pages/Home'
@@ -225,7 +225,8 @@ const restoreUploadsOf = (s: ReturnType<typeof useSession.getState>) => {
 }
 restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
-// recovery codes on screen belong to the sign-in that made them: a sign-out takes them off (never shown to the next)
+// recovery codes on screen (the admin step-up's setup, components/stepup/StepUp.tsx) belong to the sign-in that made
+// them: a sign-out takes them off (never shown to the next)
 // (and another person's sign-in over this one: they belong to the person who made them). A server that does not
 // answer (status error, a network blip on the re-read right after the codes were made) says nothing about who is
 // here: the codes stay, as the server already saved them and they are shown only once
@@ -234,10 +235,6 @@ useSession.subscribe((s) => {
   if (!shown.codes || s.status.kind === 'loading' || s.status.kind === 'error') return
   if (s.status.kind !== 'signed-in' || s.status.me.user.id !== shown.userId) shown.clear()
 })
-
-/** An owner's or admin's sign-in that has not entered its second factor yet (server/src/auth/mfa.ts): the app shows
- * only the code step until it has. */
-export const mfaPending = (me: Me): boolean => !!me.session.mfa && !me.session.mfa.verified
 
 /** The page load after another person signed in over the signed-in one (tests replace it). */
 export const personSwitch = { reload: () => location.reload() }
@@ -248,7 +245,7 @@ export const personSwitch = { reload: () => location.reload() }
  * person's data stays either. Returns whether signed in. */
 export function useSessionLifecycle(): boolean {
   const status = useSession((s) => s.status)
-  const signedIn = status.kind === 'signed-in' && !status.me.user.mustChangePassword && !mfaPending(status.me)
+  const signedIn = status.kind === 'signed-in' && !status.me.user.mustChangePassword
   const userId = status.kind === 'signed-in' ? status.me.user.id : null
   /** the person this window last had signed in (also while changing a forced password) */
   const lastUser = useRef<string | null>(null)
@@ -339,8 +336,6 @@ function Gate() {
   }, [load])
 
   useSessionLifecycle()
-  // recovery codes just made at the code step: shown above everything until saved (pages/Auth.tsx RecoveryCodesStep)
-  const shownCodes = useShownRecoveryCodes((s) => s.codes)
   // a demo server (components/demo/Demo.tsx): known before the app's screens, so a free-roam demo never shows a
   // screen it hides (the AI's accounts, the engine choice) for a moment first. Only a server that may be one is asked
   const demo = useDemoInfo()
@@ -354,7 +349,7 @@ function Gate() {
   // the desktop app restarted for Full Disk Access ("Restart <product>" on Find work files): it starts on Home, so the
   // page the person was on opens again, where that dialog opens by itself (lib/workFiles.ts saveResume)
   const navigate = useNavigate()
-  const signedInId = status.kind === 'signed-in' && !status.me.user.mustChangePassword && !mfaPending(status.me) ? status.me.user.id : null
+  const signedInId = status.kind === 'signed-in' && !status.me.user.mustChangePassword ? status.me.user.id : null
   // the desktop app links browser profiles of this computer through this page (lib/chromeAppLink.ts)
   useChromeAppLinking(signedInId)
   useEffect(() => {
@@ -414,18 +409,6 @@ function Gate() {
       <Routes>
         <Route path="/password" element={<ForcedPassword />} />
         <Route path="*" element={<Navigate to={`/password${heading ? `?next=${encodeURIComponent(heading)}` : ''}`} replace />} />
-      </Routes>
-    )
-  }
-  if (shownCodes) return <RecoveryCodesStep />
-  if (mfaPending(status.me)) {
-    // an owner or admin before this sign-in's second factor (server/src/auth/mfa.ts): only the code step, then where
-    // the person was heading
-    const heading = location.pathname !== '/' && location.pathname !== '/mfa' && location.pathname !== '/login' ? location.pathname + location.search : null
-    return (
-      <Routes>
-        <Route path="/mfa" element={<MfaGate />} />
-        <Route path="*" element={<Navigate to={`/mfa${heading ? `?next=${encodeURIComponent(heading)}` : ''}`} replace />} />
       </Routes>
     )
   }
@@ -504,7 +487,7 @@ function Gate() {
         <Route path="/setup" element={<AfterSetup />} />
         {/* right after the forced password change: where a sign-in lands (a phone: the 대화 list) */}
         <Route path="/password" element={<AfterSignIn />} />
-        {/* the code step's address once the code is in (a reload, Back): where it was heading, never "Page not found" */}
+        {/* the old sign-in code step's address (a bookmark, an older page): where a sign-in lands, never "Page not found" */}
         <Route path="/mfa" element={<AfterSignIn />} />
         {/* an invite opened while someone is signed in: say who, offer to sign out and accept it (QA TC-134, TC-174) */}
         <Route path="/invite/:token" element={<InviteWhileSignedIn />} />
@@ -569,6 +552,7 @@ export default function App() {
         <FileShareHost />
         <WideningDraftHost />
         <StatusDialogHost />
+        <StepUpDialogHost />
         <ImageViewerHost />
         <Toaster />
       </AnnounceProvider>
