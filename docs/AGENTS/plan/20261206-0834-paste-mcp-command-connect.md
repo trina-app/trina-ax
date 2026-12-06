@@ -1,10 +1,10 @@
 # Paste an MCP command, config or CLI line into a chat and Trina connects it
 
-- Date (UTC): 2026-12-06 08:34
-- Branch: `feat/paste-mcp-command-connect` (plan only; the build goes in PR-1 to PR-5 below, each its own branch)
+- Date (UTC): 2026-12-06 08:34 (revised after review, same day)
+- Branch: `feat/paste-mcp-command-connect` (plan only; the build goes in PR-1 to PR-7 below, each its own branch)
 - Status: draft
-- Where: `shared/` (parser), `server/` (runner, tool, store), `web/` (card, Settings), `desktop/` (confirm). Why: the
-  owner's ask of 2026-12-06 (see docs/REPOSITORY-RULES.md)
+- Where: `shared/` (parser), `server/` (runner, tool, store), `scripts/dev-env/srt/` (stdio bridge), `web/` (card,
+  Settings), `desktop/` (confirm). Why: the owner's ask of 2026-12-06 (see docs/REPOSITORY-RULES.md)
 - Version impact: minor. A new way to connect: programs that run on the team server, team-wide programs, and a
   `pasted` input for `connect_service`. Nothing is removed.
 
@@ -12,8 +12,8 @@
 
 A person pastes `npx -y @playwright/mcp`, a `claude mcp add …` line, a Claude Desktop `mcpServers` block or an
 `npm i -g` line into a chat and says "add this" ("붙여줘"). The AI shows one card and the person presses Connect. The
-tools work in the same answer, the way `claude mcp add` works in Claude Code (the floor). An admin can add it for the
-whole team. A member adds it for themselves.
+tools work in the same answer, the way `claude mcp add` works in Claude Code (the floor). An admin can add a program
+for the whole team. A member adds it for themselves.
 
 Today `connect_service` takes only a remote https address. Programs (stdio) exist only on the desktop, added by hand,
 and the AI's card may never create one (docs/decisions/20261118-local-app-connectors.md rule 1). Hosted and Docker
@@ -22,12 +22,12 @@ teams have no stdio MCP at all.
 ## Scope
 
 In: one parser for every pasted form. `connect_service` gets `pasted`. One card. stdio servers run on the person's
-computer (desktop) or on the team server (srt). Team scope for admins. Per-person and team-wide `npm`/`pip` CLI
-installs on hosted. Settings rows. The decision file and the docs.
+computer (desktop) or on the team server (srt). Team scope for admins. Personal `npm -g` and `pip --user` installs on
+hosted. Settings rows. The decision file and the docs.
 
-Out (later): per-member keys for one team program (a template of a program); team folders inside a connector's
-sandbox (filesystem MCP servers see only their own home in v1); `docker run` on a team server; `brew` on a team
-server; Claude Code's `--scope project` `.mcp.json` files.
+Out (later): team-wide CLI installs; per-member keys for one team program (a template of a program); team folders
+inside a connector's sandbox (filesystem MCP servers see only their own home in v1); `docker run` on a team server;
+`brew` on a team server; Claude Code's `--scope project` `.mcp.json` files.
 
 ## Decisions (the plan's answers)
 
@@ -55,11 +55,19 @@ the web Settings box and the desktop all use it.
 | a bare `https://…` | remote (today's `url` path) |
 | `npm i/install -g`, `pip install`, `pipx install`, `uv tool install`, `brew install` | cli |
 
+- **The Windows `cmd /c` wrapper is unwrapped.** `"command":"cmd"` (or `cmd.exe`) with `"args":["/c", X, …rest]` (also
+  `/C`, `/k`) becomes command `X` with args `rest`. Desktop Windows already starts npm's `.cmd` shims without cmd.exe
+  (docs/decisions/20261124-windows-local-apps.md). A `cmd /c` whose rest holds any `COMMAND_REFUSED.windows`
+  character, or a `powershell -Command …` line, is refused with the reason "this runs through a shell; paste the
+  program and its arguments instead".
+- **Reserved env names are refused**, item by item, with the name in the reason: `HOME`, `TMPDIR`, `PATH`, `SHELL`,
+  `NODE_OPTIONS`, `LD_*`, `DYLD_*`, every `*_PROXY` and `NO_PROXY` in any case. The runner sets them, and a paste must
+  not move the sandbox's home, path or proxy.
 - **Secrets.** Every env value and header value is a secret. So is an argument that `findSecrets` flags, or one that
   follows a flag named `*key*|*token*|*secret*|*password*`: it becomes `{secret: NAME}` and is passed in env, never in
   argv. A `${VAR}`, `$VAR` or `<your-key>` placeholder becomes an empty secret field that the card asks for.
-- **Hostile input** never hangs and never throws. The input is capped at 64 KB, with at most 20 items. The unit fuzz
-  test reuses the codexToml rules.
+- **Hostile input** never hangs and never throws. The input is capped at 64 KB, with at most 20 items. A case is added
+  to `tests/fuzz/cases.ts`.
 
 ### D2. One tool, `connect_service`, with `pasted`
 
@@ -85,8 +93,11 @@ The card is the existing `ConnectCard` with a `program` body. It shows:
   when Connect is pressed (as `connect-service.ts` does today)
 - each secret as its own sealed field, filled from the message where D2 found it
 - one line on what it can reach. Team server: "Runs on the team server, can reach the internet, cannot see team files."
-- **Caution, one line.** It is shown when the command is not in the person's own messages (for example the AI got it
-  from a web page): "You didn't paste this. Trina found it on a page."
+- **Caution, one line.** "You didn't paste this. Trina found it on a page." It is shown for every card item that has
+  no exact twin among the items parsed (with the same parser) from the person's own recent messages.
+  - **The twin rule.** Exact twins have the same type, command and args (secret parts compared as positions, not
+    values), the same env and header names (as sets), and the same URL (`normUrl`).
+  - It is never a substring check. One changed argument or one extra env name shows the line.
 
 A JSON block with several servers gives one card with one row per server and a tick box on each. Values are sealed
 in the browser for `'integration.secret'` and go to `POST /api/turns/:id/connect`, never through `/answer`. After
@@ -107,10 +118,17 @@ Connect, `tools/list` runs and the tools come in the same answer (`refreshTools`
 | Install type | Personal (any member) | Team (owner or admin) |
 |---|---|---|
 | Desktop app turn | **This computer** by default (today's local app: the relay, safeStorage, works only from that window). The card also offers **Team server** when the server can run programs | **Team server** only (a program on one computer cannot serve the team) |
-| Web or phone turn, hosted or self-host with srt | Team server | Team server |
-| Server without srt (Docker image built without `--srt`, `srtProblem()` is not empty) | Computer only, from the desktop app. Elsewhere the AI says, without a card: "This server can't run programs; connect it from the desktop app, or ask whoever runs the server to install the dev environment" | refused with that reason |
+| Web or phone turn, hosted (systemd template), office Mac (srt on Seatbelt), or self-host Docker (`MYCEL_DEV_ENV_SRT_DIRECT=1`) | Team server | Team server |
+| Server with no srt installed (`srtProblem()` is not empty) | Computer only, from the desktop app. Elsewhere the AI says, without a card: "This server can't run programs; connect it from the desktop app, or ask whoever runs the server to install the dev environment" | refused with that reason |
 | `docker run …` | Computer only (srt has no Docker and none is planned) | refused: "needs Docker; add it from the desktop app as your own" |
 
+- **Self-host Docker (direct path): allowed.**
+  - The direct system (`system.ts` `directSystem`) already holds each run's limits: nice and SCHED_IDLE, RLIMIT_NPROC,
+    and a memory watch against the run's cap and the container's own limit. It also kills the whole tree when a run
+    ends or goes over a limit.
+  - The container is the outer boundary.
+  - Refusing would leave self-hosters with no server programs, which is the most common self-host need. The only
+    difference is the lower count cap in D6.
 - **Desktop handover.** The card's Connect, pressed in the desktop window, opens the desktop app's existing "Connect
   this program?" window. That window gains the secret fields. The values are sealed with safeStorage and never go to
   the server, so the computer's own confirm stays the trust boundary (11-18 rule 4).
@@ -120,48 +138,88 @@ Connect, `tools/list` runs and the tools come in the same answer (`refreshTools`
 
 ### D6. The team server runs it in srt, as a long-lived connector run
 
-The transport is `server/src/integrations/connections/stdio-srt.ts`. It is a `send` for `McpClient`
-(`connections/mcp.ts:127`), the same hook Google apps use. It pipes JSON-RPC lines into an srt process's stdin and
-out of its stdout. It reuses `devenv/srt/runner.ts`, `config.ts` and the systemd scope, and does not add a new
-sandbox.
+**The transport (new; PR-2).** srt runs today send stdout and stderr to files only ("never a pipe", `system.ts:24`),
+with stdin ignored (`system.ts:202,254,470`). A connector run therefore talks over a socket bridge:
 
-- **Files.** Its only writable folder is `<base>/connectors/<integrationId>/home` (HOME and TMPDIR; the npx and uv
-  caches and any login state survive). It can read `/usr`, `/opt/trina` and `/etc`. The rest of the base is denied as
-  for box runs: team folders, the DB, `secrets`, other connectors' homes. The same `settingsProblems` check runs
-  before each spawn.
-- **Network.**
-  - It gets the public internet through srt's proxy, using the box runs' `deniedDomains` (the team's host, other
-    Trina hosts) and `deniedResolvedAddresses` (private, CGNAT, link-local and metadata `169.254.0.0/16`, ULA, this
-    VM's public IPs) with `strictAllowlist: false`.
-  - The team's dev-environment network switch is for the AI's commands and does not apply here.
-  - PR-2 checks this srt mode first. If it does not exist, the fallback is the package registries, the hosts named in
-    the paste, and an "Allowed sites" line on the card.
-- **Secrets.** They are unsealed at spawn and passed only in the explicit environment the runner builds (never in
-  argv, a file or `process.env`). srt's own pid namespace keeps them out of the AI's box runs.
-  - stderr goes through the connection's redactor (`hide.ts`, `redact.ts`) into a log tail of 64 KB at most.
-- **Lifecycle.**
-  - **Start:** on Connect (for `tools/list`), then at the first call after a stop.
-  - **Stop:** after 15 minutes with no call, on Turn off or Remove, and when the team's switch goes off.
-  - **Crash:** the server starts it again at the next call. Three crashes in 10 minutes set the row to "needs a look",
-    with the redacted stderr tail.
-  - **Server restart:** the processes are gone and come back lazily. A start-up sweep stops any leftover
-    `trina-conn-*` scope.
-- **Limits.** It runs in its own scope in the devenv slice: `MemoryMax` 512 MB, `TasksMax` 128 and a low CPU weight,
-  with no time limit. At most 8 live connector processes per team (config `MYCEL_CONNECTOR_MAX`). Past that, the
-  least recently used one stops.
-- **Concurrency.** There is one process per connection. Calls from several members of a team connection share it,
-  with JSON-RPC ids multiplexed and at most 4 calls running at once per process.
-- **Engines.** The API engine, the Claude Code login engine and Codex all see it with no per-engine work. A connection
-  becomes `my_<slug>__*` / `team_<slug>__*` tools (`connections/tools.ts`), and those already reach Claude Code
-  through `--mcp-config` (`engine/claude.ts`) and Codex through `mcp_servers.team` (`engine/codex.ts:204`). The
-  desktop local engine keeps refusing the person's own Claude Code servers (`local-engine.ts:184`) and gets these
-  through the team MCP.
-- **Who gets it.**
-  - A team program follows its access list (everyone, groups or people) like any team MCP connection: every allowed
-    member's turns, scheduled runs, sub-agents, and shared or project chats under today's shared-chat card rules.
-  - A personal program on the server behaves like any personal MCP connection, including the owner's scheduled runs,
-    phone and web.
-  - The desktop-window-only rule stays for "This computer" programs.
+- **Inside the sandbox**, `/opt/trina/devenv/stdio-bridge` (a small Node script that `install-srt.sh` and
+  `install-srt-mac.sh` install next to run-wrap; it runs on the node srt already uses) starts the program with pipes and listens on `127.0.0.1:<port>` in the
+  run's own network.
+  - It takes exactly one connection.
+  - The first line on that connection must be a 32-byte token. A wrong token closes the connection, and the bridge
+    exits.
+  - After that it passes newline-delimited JSON-RPC both ways. The program's stderr goes to the run's stderr file.
+- **Linux, systemd template:** the server reaches the port through the existing `mycel-sandbox port-forward` to a unix
+  socket under `<base>/devenv/run/` (`system.ts:100-130`, the preview path). Port-forward already refuses srt's relay
+  ports. No new root helper is added.
+- **Office Mac / Mac team server (`system-mac.ts`, one localhost):** the bridge listens on the run slot's own port
+  (`portBase + i + 1`), which srt-mac.mjs already allows. The server connects to `127.0.0.1:<that port>`, and the token
+  keeps other runs and local users out.
+- **Direct path (Docker):** the bridge is the same, and so is the token. The server connects to the run's port through
+  the same forwarder where it works there, else straight to `127.0.0.1:<port>` in the container. PR-2 tests which one
+  applies. srt's own network namespace on Linux makes the forwarder the expected one.
+- **Who owns the files.** The run account (`devenv-run.service.in:21`) gets
+  `<base>/connectors/<integrationId>/home` through `mycel-ctl devenv-acl`, which gains that folder kind (Linux ACLs;
+  on macOS the slot accounts' ACL, as `writable` does today). The server account keeps ownership, so Remove deletes
+  it.
+
+**Files.** The connector's only writable folder is `<base>/connectors/<integrationId>/home` (HOME and TMPDIR; the npx
+and uv caches and any login state survive). It can read `/usr`, `/opt/trina` and `/etc`. The rest of the base is
+denied as for box runs: team folders, the DB, `secrets`, other connectors' homes. The same `settingsProblems` check
+runs before each spawn.
+
+**Network: the existing Full internet mode, as the owner decided.** It uses `SRT_PATHS.cliFull` (`full.mjs`,
+`config.ts:22`) and `strictAllowlist: false` (`config.ts:312-320`). The box runs' `deniedDomains` (the team's own
+host, other Trina hosts) and `deniedResolvedAddresses` (private, CGNAT, link-local and metadata `169.254.0.0/16`, ULA,
+this VM's public IPs) still apply before the allow-all callback. The team's dev-environment network switch is for the
+AI's commands and does not apply here.
+
+**Secrets, stated as they are.**
+
+- They are unsealed at spawn into the run's environment and never placed in argv.
+- On the systemd path that environment goes through run-wrap's arguments file, `<base>/devenv/run/<runId>.args`
+  (`unitArgs`, `config.ts:609-618`; written in `system.ts:196-198`). That file is mode 0600, inside the denied base,
+  and deleted by run-wrap as soon as it has read it. On the direct and Mac paths the environment goes to the spawn.
+- The program's raw stderr lands in the run's stderr file (0600, in the denied base). The server reads it only
+  through the connection's redactor (`hide.ts`, `redact.ts`) and keeps a tail of 64 KB at most. The file is removed
+  when the run ends, on Remove, and at the start-up sweep.
+- srt's own pid namespace keeps the environment out of the AI's box runs. The attack suite checks the args file is
+  gone once the program is up (PR-2).
+
+**Lifecycle.**
+
+- **Start:** on Connect (for `tools/list`), then at the first call after a stop.
+- **Stop:** after 15 minutes with no call, on Turn off or Remove, and when the team's switch goes off.
+- **Crash:** the server starts it again at the next call. Three crashes in 10 minutes set the row to "needs a look",
+  with the redacted stderr tail.
+- **Server restart:** the processes are gone and come back lazily. A start-up sweep stops any leftover
+  `trina-dev-conn-*` unit and removes its run files.
+
+**Limits.** Connector runs share the devenv slice with the AI's box runs, so they get a share of that slice, not a
+fixed sum.
+
+- **Memory.** Each program gets 256 MB (`MemoryMax`), with `TasksMax` 64 and `CPUQuota` 50 %. All connector runs
+  together may use at most 25 % of the slice's memory (the plan's slice cap; on the direct path, of the container's
+  limit; with neither, of the VM's).
+- **Count.** The cap is `floor(that budget / 256 MB)`, with at least 1 and at most 6. On a Starter-size slice that is
+  about 2 to 3 programs. The direct path is capped at 2.
+- **When the cap is reached,** the least recently used program with **no call in flight** is stopped. If every one has
+  a call in flight, the new start is refused for now: "too many programs are working; try again in a minute".
+- An admin may raise the per-program memory in Team settings › Programs as connectors, within the same 25 % budget.
+
+**Concurrency.** There is one process per connection. Calls from several members of a team connection share it,
+with JSON-RPC ids multiplexed and at most 4 calls running at once per process.
+
+**Engines.** The API engine, the Claude Code login engine and Codex all see it with no per-engine work. A connection
+becomes `my_<slug>__*` / `team_<slug>__*` tools (`connections/tools.ts`), and those already reach Claude Code through
+`--mcp-config` (`engine/claude.ts`) and Codex through `mcp_servers.team` (`engine/codex.ts:204`).
+
+**Who gets it.**
+
+- A team program follows its access list (everyone, groups or people) like any team MCP connection: every allowed
+  member's turns, scheduled runs, sub-agents, and shared or project chats under today's shared-chat card rules.
+- A personal program on the server behaves like any personal MCP connection, including the owner's scheduled runs,
+  phone and web.
+- The desktop-window-only rule stays for "This computer" programs.
 
 ### D7. Storage, with no migration planned
 
@@ -169,130 +227,183 @@ sandbox.
   `{secret: NAME}` argument parts.
   - The spec stays in the JSON column `local_app`.
   - For the server, values are a sealed JSON map in `secret_enc`.
-- `store.ts mayUse` and `offByTeam` allow `scope = 'team'` only when `runsOn = 'server'`. A computer program stays
-  personal-only.
-- If PR-2 does need a column, it takes the next free number in `server/migrations/` on dev at that time (today the
+- `store.ts` changes in three places:
+  - `offByTeam` (`:208`) also turns off team rows with `runsOn = 'server'` when the switch is off.
+  - `mayUse` (`:224`) allows `scope = 'team'` with access-list rules only when `runsOn = 'server'`; a computer program
+    stays owner-only.
+  - The team-row filter at `:313` (`!r.local_app`) becomes "not a computer program".
+- If a PR does need a column, it takes the next free number in `server/migrations/` on dev at that time (today the
   highest is `708`, so `709`).
 
-### D8. CLI installs on hosted
+### D8. CLI installs on hosted: personal only
 
-This is kept small: no new connector kind, and it runs in a box run with the registry network.
+This is kept small: no new connector kind, no team-wide install, and it runs in a box run with the registry network.
 
-- **Personal (any member).** `npm i -g` installs with `npm_config_prefix=$HOME/.local`, and `pip`, `pipx` and
-  `uv tool` use `--user` (or `UV_TOOL_DIR`) under the person's existing `<base>/devenv/home/<id>`. PR-5 adds
-  `$HOME/.local/bin` to the box run's PATH (`srt/config.ts:539`), so the program works in the next command.
-  - It needs the dev environment for that person (`mayUseDevEnv`).
-  - Running it is a normal `box_shell` command, with no card. The card from D3 appears only when the paste came
-    through `connect_service`.
-- **Team (admin).** The card installs into `<base>/devenv/team-tools/{npm,pip}`, which is mounted read-only in every
-  run and comes last on PATH. Only this card's install run may write there.
+- `npm i -g` installs with `npm_config_prefix=$HOME/.local`, and `pip`, `pipx` and `uv tool` use `--user` (or
+  `UV_TOOL_DIR`) under the person's existing `<base>/devenv/home/<id>`.
+- **PATH order.** `$HOME/.local/bin` is added at the **end** of the box run's PATH (`srt/config.ts:539`). It comes
+  after the devenv bin (the git-guard wrapper), node and python, so nothing a person installs can shadow `git` or
+  the runtimes.
+- It needs the dev environment for that person (`mayUseDevEnv`). Through `connect_service` the card from D3 shows the
+  install line, "Just me" only. Typed as a command, it is a normal `box_shell` call.
 - **`brew` and apt** on a team server get the answer "system programs come from the server's package list; ask whoever
   runs the server". `scripts/system/packages.json` stays the only list. On the desktop, `brew install` runs in the
   person's own terminal, with today's terminal Always allow.
-- **PR-2 adds `uv`** (pinned, with a sha256 per platform) to `packages.json`'s srt group, so `uvx` servers run. This
-  is a root update and goes in its own commit.
 
-### D9. Settings
+### D9. Settings, and what members see
 
 - **Settings › Connectors** lists the new entries as connector rows like any other. The badge reads "On this
   computer" or "On the team server". The row shows the command line, its state words (connected, needs a look,
   stopped), **Turn off** (the existing per-connection switch: stops the process and offers no tools) and **Remove**
   (stops it, deletes its home and its sealed values).
-- **Admin › Connected apps** lists team programs with the same row.
+- **What a member sees for a team program:** its name, its tools, the badge "On the team server", and the command line
+  with every secret as `••••`. They get no Turn off for the team and no Remove, as for other team connections; their
+  own tool switches work as for any team connection.
+- **Admin › Connected apps** lists team programs with the same row, including Stop/Restart and the redacted stderr
+  tail when the row says "needs a look".
 - **Add custom connector** gets a third choice, "On the team server", and a "Paste a command or config" box that uses
   the same parser and opens the same card.
-- **The existing team switch.** "Apps on your computer" (`localApps`) is renamed "Programs as connectors" and covers
-  both places, so there is one switch.
+- **One team switch, renamed (owner decision).** "Apps on your computer" (`localApps`) becomes **"Programs as
+  connectors"** and covers both places: the setting key stays, and only the label and its help change in every app
+  language.
 - The settled names do not change: "AI providers" and "Trina AX MCP" are not touched.
 
 ### D10. The decision file
 
-PR-2 adds `docs/decisions/<YYYYMMDD>-paste-connect.md` with the title "Paste a command and Trina connects it: the AI's
+PR-3 adds `docs/decisions/<YYYYMMDD>-paste-connect.md` with the title "Paste a command and Trina connects it: the AI's
 card may add a program, on the computer or the team server". Its header lines:
 
 - `Status: accepted`
 - `Supersedes: [Apps on your own computer as connectors](20261118-local-app-connectors.md)`, rule 1 ("the AI's
   connect card can never create one") and rule 3 ("personal only") for server programs
 
-It records D1 to D9. The same PR changes the 11-18 file's `- Status:` line to "accepted (rules 1 and 3 superseded by
-…paste-connect.md for the AI card and team-server programs)". `docs/DECISIONS.md` is not edited.
+It records D1 to D9 and the owner's two calls of 2026-12-06: open internet minus private, metadata and own-host
+addresses; one switch named "Programs as connectors". The same PR changes the 11-18 file's `- Status:` line to
+"accepted (rules 1 and 3 superseded by …paste-connect.md for the AI card and team-server programs)".
+`docs/DECISIONS.md` is not edited.
 
 ## Steps (PR split, in order)
 
-1. **PR-1: the parser** (patch, no behaviour yet).
+1. **PR-1: the parser** (semver none; no behaviour yet).
    - Files: `shared/src/connect/paste.ts`; `codexToml.ts` moved to `shared/src/connect/codex-toml.ts` with a
      re-export from `web/src/lib`.
+   - Tests: `tests/unit/paste-parse.test.ts` covers
+     - every form in D1 and flag orders
+     - Windows paths, and `cmd /c npx …` unwrapped, `cmd /c … & …` and `powershell -Command` refused
+     - reserved env names refused
+     - a secret lifted out of argv
+     - `${VAR}`
+     - a multi-server JSON block
+     - refused shell syntax
+
+     Also a case in `tests/fuzz/cases.ts`, and the codex-toml tests stay green.
+2. **PR-2: the stdio bridge for srt runs** (patch; nothing uses it yet).
+   - Files:
+     - `scripts/dev-env/srt/stdio-bridge.mjs` and its install line in `install-srt.sh` / `install-srt-mac.sh`
+     - `server/src/devenv/srt/stdio.ts` (start a run in connector profile, connect through the forwarder or the Mac
+       port, the token handshake, line framing)
+     - a connector profile in `config.ts` (Full internet, own home, no team folders, limits)
+     - `mycel-ctl devenv-acl` for `connectors/<id>/home` (`native/cmd/mycel-ctl`)
+     - the start-up sweep
    - Tests:
-     - `tests/unit/paste-parse.test.ts`: every form in D1, flag orders, Windows paths, a secret lifted out of argv,
-       `${VAR}`, a multi-server JSON block, refused shell syntax
-     - a case in `tests/fuzz/cases.ts`
-     - the codex-toml tests still green
-2. **PR-2: programs on the team server** (minor).
-   - Files: `server/src/integrations/connections/stdio-srt.ts`; changes to `local.ts`, `store.ts` and `service.ts`;
-     `shared/src/api/local-apps.ts` (`runsOn`, secret arguments); `devenv/srt/config.ts` (the connector profile);
-     `uv` in `packages.json`; the decision file; INTEGRATIONS.md "Programs on the team server"; the CONNECTIONS.md
-     row; `changes/paste-connect-server.md`.
-   - Unit tests: `tests/unit/connector-srt.test.ts`, with a fake srt system: start, idle stop, crash and restart,
-     needs-a-look after 3 crashes, the cap of 8, team access, secrets only in env.
-   - Security tests: `tests/security/connector-srt.test.ts`. A member's team scope is refused at Connect time. A
-     secret is absent from argv, the step, the audit, the log tail and the realtime events. A personal program is not
-     usable by another member.
-   - Linux attack suite: `tests/linux/srt-attack.ts` gets new lines. A connector run cannot read team folders, the
-     DB or another connector's home, and cannot reach `169.254.169.254`, the server's loopback or a private address.
-3. **PR-3: the card** (minor).
-   - Files: `connect-service.ts` (`pasted`); `prompt.ts` `CONNECT_RULE`; the web connect card's program body;
-     `desktop/src/main/local-apps.ts` (the confirm window with secret fields, the handover); i18n in every app
-     language, with `en.ts` as the source; `changes/paste-connect.md`; INTEGRATIONS.md "Connecting from a chat".
-   - Tests: `tests/unit/connect-service-paste.test.ts` (the secret source rule, the caution line, admin re-check,
-     outcome shape); `tests/security/connect-paste-secrets.test.ts`; `desktop/e2e/local-apps.spec.ts` (paste →
-     card → confirm with a value → tool runs).
-4. **PR-4: Settings** (patch).
-   - Files: Connectors rows, Admin › Connected apps, the "Paste a command or config" box, the renamed switch,
-     CONNECTIONS.md "Where the surfaces are".
-   - Tests: web e2e for add, turn off and remove, at 1440 and 390 px, both themes, owner and member.
-5. **PR-5: CLI installs** (patch).
-   - Files: `srt/config.ts` (PATH, `team-tools` mount); `cli` items in `connect-service.ts`; INTEGRATIONS.md.
-   - Tests: `tests/unit/dev-env-srt.test.ts` (PATH, read-only team-tools), plus one attack line: a box run cannot
-     write `team-tools`.
+     - `tests/unit/srt-stdio.test.ts`, with fake systems for the template, Mac and direct paths: handshake, wrong token
+       closes, framing of 1 MB lines, stop, crash
+     - `tests/linux/srt-attack.ts`, new lines: a connector run cannot read team folders, the DB, `secrets` or another
+       connector's home; cannot reach `169.254.169.254`, the server's loopback or a private address; can reach a
+       public host; another run cannot connect to its bridge without the token; the `.args` file is gone once the
+       program is up
+     - `native/cmd/mycel-ctl` Go test for the new ACL kind
+     - the Mac check in `tests/macos/` on the office-Mac runner
+3. **PR-3: programs on the team server, store and scope** (minor).
+   - Files:
+     - `server/src/integrations/connections/stdio-srt.ts` (the `McpClient` `send` over PR-2, process registry, idle
+       stop, crash rule, budget cap)
+     - `local.ts` and `service.ts`
+     - `store.ts`: `offByTeam` and `mayUse` (`:208-224`) and the `:313` local_app filter
+     - `shared/src/api/local-apps.ts` (`runsOn`, secret arguments)
+     - the decision file, INTEGRATIONS.md "Programs on the team server", the CONNECTIONS.md row,
+       `changes/paste-connect-server.md`
+   - Back-pressure (review N3 of #1157): PR-2's `ConnectorRun.send()` writes to the socket with no bound; the client
+     caps what waits (at most 4 calls running per process, a bounded queue behind them, `sock.write`'s return and
+     `drain` respected), so a stuck program cannot make the server buffer without limit.
+   - Unit tests: `tests/unit/connector-srt.test.ts`: start, idle stop, crash and restart, needs-a-look after 3
+     crashes, the budget cap, no stop while a call is in flight, team access, a stuck program's queue stays bounded.
+   - Security tests: `tests/security/connector-srt.test.ts`:
+     - a member's team scope is refused at Connect time
+     - a secret is absent from argv, the step, the audit, the stderr tail and the realtime events
+     - a personal program is not usable by another member
+     - Turn off and switch off stop the process
+4. **PR-4: `uv` in `packages.json`** (patch; root update, its own PR).
+   - Files: a pinned `uv` artifact with a sha256 per platform, in the srt group (Linux) and the Mac srt group.
+   - Tests: `tests/unit/system-packages.test.ts`, plus the image build in CI.
+5. **PR-5: the card** (minor).
+   - Files:
+     - `connect-service.ts` (`pasted`, the twin rule)
+     - `prompt.ts` `CONNECT_RULE`
+     - the web connect card's program body
+     - `desktop/src/main/local-apps.ts` (the confirm window with secret fields, the handover)
+     - i18n in every app language, with `en.ts` as the source
+     - `changes/paste-connect.md`, INTEGRATIONS.md "Connecting from a chat"
+   - Tests:
+     - `tests/unit/connect-service-paste.test.ts`: the secret source rule; the twin rule (an exact twin shows no
+       caution, one changed arg or one extra env name shows it); the admin re-check; the outcome shape
+     - `tests/security/connect-paste-secrets.test.ts`
+     - `desktop/e2e/local-apps.spec.ts`: paste → card → confirm with a value → tool runs
+6. **PR-6: Settings** (patch).
+   - Files: the Connectors rows and the member view of team programs; Admin › Connected apps with Stop/Restart and the
+     stderr tail; the "Paste a command or config" box; the switch label "Programs as connectors"; CONNECTIONS.md
+     "Where the surfaces are".
+   - Tests: web e2e for add, turn off and remove, and for a member's view of a team program, at 1440 and 390 px, both
+     themes, owner and member; `bun run check:i18n`.
+7. **PR-7: personal CLI installs** (patch).
+   - Files: `srt/config.ts` (`npm_config_prefix`, `$HOME/.local/bin` last on PATH); `cli` items in
+     `connect-service.ts`; INTEGRATIONS.md.
+   - Tests: `tests/unit/dev-env-srt.test.ts` (PATH order: devenv bin first, `.local/bin` last), and one attack line: a
+     program named `git` in `.local/bin` does not run in place of the wrapper.
 
 **End to end, on real installs, walking the exact click path.**
 
 - **macOS desktop:** in a desktop chat, paste `npx -y @playwright/mcp@latest` with "붙여줘". Card, then confirm, then
   `browser_navigate` works in the same answer.
-- **Windows desktop** (the QA PC): the same, plus a pasted JSON block with `npx.cmd`.
+- **Windows desktop** (the QA PC): the same, plus a pasted JSON block with `"command":"cmd","args":["/c","npx",…]`.
 - **Linux desktop** (AppImage): the same.
 - **Hosted Linux** (qa.trina.app, test data only), from the web with a test key:
   - a member pastes `{"mcpServers":{"everything":{"command":"npx","args":["-y","@modelcontextprotocol/server-everything"],"env":{"K":"v"}}}}`
-  - an admin adds the same for the team, and a second member uses it
+  - an admin adds the same for the team, and a second member uses it and sees the command with `••••`
   - each once on the Claude Code login engine, once on the API engine and once on Codex
   - a scheduled run uses the team program
   - `npm i -g cowsay` works in the next command
-- **Office Mac team server** (srt on Seatbelt, `system-office.ts`): the hosted case, once.
+- **Office Mac team server** (srt on Seatbelt, `system-mac.ts`): the hosted case, once.
+- **Self-host Docker** (`MYCEL_DEV_ENV_SRT_DIRECT=1`): the hosted case, once, in the CI Docker job.
 
 ## Risks
 
 - **A malicious pasted command.** This is handled by one clear card that shows the exact command, where it runs and
-  what it reaches, plus the caution line when it did not come from the person. Behind that:
+  what it reaches, plus the caution line under the exact twin rule. Behind that:
   - nothing runs without that press
   - no shell
-  - on the server, srt with no team files and no private network, so the worst case is the team's own secrets for
-    that program and outbound internet access
+  - on the server, srt with no team files and no private, metadata or own-host network, so the worst case is the
+    team's own secrets for that program and outbound internet access
   - nothing more is added
 - **A member pasting into team scope.** "Everyone" is not offered, and the role is re-read when Connect is pressed (a
   409 otherwise), as remote team cards work today.
-- **Secret leaks.** Values come only from the person's messages or the card's sealed fields. They join the turn's
-  redactor before any step is written, never go into argv or `pasted`-derived step labels, and are redacted from
-  stderr. The PR-2 and PR-3 security tests check every sink by name.
-- **Load on small team servers.** The 512 MB per process, the cap of 8 and the idle stop handle it. A team on Starter
-  size with many programs sees older ones stop, not the server swap.
-- **srt's open network mode might not exist.** PR-2 checks it first, and the fallback is in D6.
+- **Secret leaks.**
+  - Values come only from the person's messages or the card's sealed fields, and join the turn's redactor before any
+    step is written. They never go into argv.
+  - Two files hold them for a moment: the `.args` file (0600, deleted by run-wrap on read) and raw stderr (0600, read
+    only through the redactor, removed at the end).
+  - The PR-3 and PR-5 security tests check every sink by name, and PR-2's attack line checks the `.args` file is gone.
+- **Load on small team servers.** Connector runs get 25 % of the devenv slice at most, are capped by count, stop when
+  idle, and are never stopped with a call in flight. The AI's box runs keep the rest.
+- **A new socket into the sandbox.** It is token-gated, takes one connection only, and uses the same forwarder as
+  preview.
 - **Migration:** none planned (D7).
 
 ## Tests
 
 `bun run typecheck`, `bun run check:i18n`, `bun run check:docs` (decisions, changes), `bun run check:prepush`, the
-area unit tests above, `tests/security`, the Linux srt attack suite in CI's Docker job, the web e2e for PR-3 and PR-4,
-desktop e2e, and the end-to-end list above.
+area unit tests above, `tests/security`, the Linux srt attack suite in CI's Docker job, the macOS srt check, desktop
+e2e, the web e2e for PR-5 and PR-6, and the end-to-end list above.
 
 ## Result
 
