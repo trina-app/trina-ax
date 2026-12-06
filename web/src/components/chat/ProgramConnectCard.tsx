@@ -12,6 +12,9 @@ import type { ConnectProgram, ProgramPlace } from '@mycel/shared/api'
 import { errorText } from '../../lib/api'
 import { connectProgram, skipConnect, type ConnectAccess, type ConnectServiceRequest } from '../../lib/connectCard'
 import { canSeal } from '../../lib/seal'
+import { stepUpPending } from '../../lib/stepUp'
+import { useMe } from '../../store/session'
+import { openStepUp } from '../stepup/StepUpDialog'
 import { useLocale, useT } from '../../i18n'
 import { toast } from '../../store/ui'
 import { Badge, Button, inputCls } from '../ui'
@@ -58,6 +61,9 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
   const secure = canSeal()
+  // an owner or admin whose sign-in has not confirmed it's them: "Everyone" is offered with the way to confirm (Connect
+  // for everyone is refused until then, and that refusal opens the same step)
+  const confirmFirst = stepUpPending(useMe())
   // a program for everyone runs on the team server (a computer serves only its owner)
   const places: ProgramPlace[] = who === 'everyone' ? p.places.filter((x) => x === 'server') : p.places
   const place: ProgramPlace = places.includes(chosen) ? chosen : places[0] ?? 'server'
@@ -194,6 +200,13 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
               ))}
             </div>
           </fieldset>
+        )}
+        {/* for everyone (chosen, or a team card), from a sign-in not confirmed yet: confirm first, here */}
+        {who === 'everyone' && confirmFirst && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="connect-access-step-up">
+            <p className="text-xs text-muted">{t('programs.everyoneStepUp')}</p>
+            <Button size="sm" type="button" disabled={working} onClick={() => openStepUp('action')} data-testid="connect-access-step-up-open">{t('stepUp.confirm')}</Button>
+          </div>
         )}
 
         {busy === 'connect' && (

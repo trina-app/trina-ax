@@ -6057,12 +6057,12 @@ export class MockServer {
     controlIntegrationProgram: (c) => {
       const x = this.manageableIntegration(c.user, c.params.id)
       if (x.local?.adapter !== 'mcp' || x.local.runsOn !== 'server') return fail('not_found', 404)
+      // Stop changes nothing of the connection itself (service.ts controlProgram): not even its updatedAt
       if (c.body.action === 'stop') this.programs.set(x.id, { running: false, log: null })
       else {
         this.programs.set(x.id, { running: true, log: null })
         Object.assign(x, { status: 'connected', lastError: null, lastErrorReason: null, tools: FAKE_MCP_TOOLS.slice(0, 2).map((t) => ({ ...t, enabled: !x.disabledTools.includes(t.name) })), toolsUpdatedAt: now(), updatedAt: now() })
       }
-      x.updatedAt = now()
       return this.integrationView(x, c.user)
     },
     // like server/src/integrations/connections/requests.ts: only the member asked sees or answers a request; no key in it

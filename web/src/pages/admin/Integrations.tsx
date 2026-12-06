@@ -27,7 +27,7 @@ import { SLACK, type DriveAdminStatus, type GoogleAppAdminStatus, type GoogleApp
 import { api, API } from '../../lib/api'
 import { connectionIconUrl } from '../../lib/connectionLogo'
 import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector } from '../../lib/connectors'
-import { connectionRowStatus, covers, isEmptyAccess, NOBODY, type RequestForm } from '../../lib/integrations'
+import { connectionRowStatus, covers, isEmptyAccess, NOBODY, onTeamServer, type RequestForm } from '../../lib/integrations'
 import { builtInLogo, builtInName, BUILT_IN_ORDER, fits, isGoogleApp, type BuiltInId } from '../../lib/googleApps'
 import { useT } from '../../i18n'
 import { isOwner, useMeStrict } from '../../store/session'
@@ -197,7 +197,7 @@ export default function AdminIntegrations() {
           /** a team connection's page: ⋯ (check again, edit, delete), its tools, and Team settings with who may use it */
           const teamPage = (i: Integration) => (
             <ConnectionPage list={adminList} i={i} actions={actions} onEdit={() => setDialog({ existing: i })}
-              about={t('connectors.mcp.aboutTeam', { name: i.name })}>
+              about={t(onTeamServer(i) ? 'programs.aboutTeam' : 'connectors.mcp.aboutTeam', { name: i.name })}>
               <div className="border-t border-line" data-testid="team-settings">
                 <SettingsSection title={t('connectors.teamSettings')}>
                   <SettingRow heading title={t('connectors.whoCanUse')} testId="team-who"
