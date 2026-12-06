@@ -53,8 +53,10 @@ async function upload(user: string, chatId: string, name: string, content: strin
 describe('a fork of my own chat', () => {
   test('everything on the branch, in its project, under the chat in my list; my session resumes once; the original unchanged', async () => {
     const a = await own()
-    await ask('alice', a.id, `Plan the launch\n${fake({ say: 'PLAN-1' })}`)
-    await ask('alice', a.id, `Add a budget\n${fake({ say: 'BUDGET-2' })}`)
+    // each answer as it ended (merge queue 2026-12-05 once copied an empty first answer: a failure names its status and error)
+    const ended = (d: Message) => ({ status: d.status, content: d.content, error: d.error })
+    expect(ended((await ask('alice', a.id, `Plan the launch\n${fake({ say: 'PLAN-1' })}`)).done)).toEqual({ status: 'done', content: 'PLAN-1', error: null })
+    expect(ended((await ask('alice', a.id, `Add a budget\n${fake({ say: 'BUDGET-2' })}`)).done)).toEqual({ status: 'done', content: 'BUDGET-2', error: null })
     const before = db().query('SELECT id, content FROM messages WHERE chat_id = ? ORDER BY rowid').all(a.id)
     const f = await fork('alice', a.id)
     expect(f.projectId).toBe(projectId)

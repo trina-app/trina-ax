@@ -27,6 +27,7 @@ import { isParkedRow, isTeamDefaultFolder } from './folder-keep'
 import { raiseToAbove } from './access-edit'
 import { linkPeopleIn, narrowsWithLinks, removeLinksIn } from '../files/shares'
 import { FILE_LINKS_DECIDE } from '../files/share-text'
+import { managingChat } from '../sync/chat-folder'
 
 /** The folder row the admin API may change: not a row parked with a trashed folder (404). */
 export function editableRow(ctx: AppContext, id: string): FolderRow {
@@ -55,6 +56,14 @@ export function onlyGrants(rules: readonly { subjectType: string; access: string
  * would undo that unseen. Checked inside the save's transaction. Without the field: replaced as before. */
 export function sameRules(now: string, expected: string | undefined, locale: Locale): void {
   if (expected !== undefined && expected !== now) fail('conflict', msg('rulesChanged', locale), { params: { reason: 'rules_changed' } })
+}
+
+/** A chat's synced folder whose access the chat manages (sync/chat-folder.ts): only a change of the chat's people
+ * changes it, never this dialog or the AI's change_folder_access (409 managed_by_chat, with the chat's title). */
+export function notManagedByChat(ctx: AppContext, folderId: string | undefined, locale: Locale): void {
+  if (!folderId) return
+  const m = managingChat(ctx.db, folderId)
+  if (m) fail('conflict', msg('managedByChat', locale).replace('{chat}', m.title), { params: { reason: 'managed_by_chat', chatId: m.chatId } })
 }
 
 /** Which folder: an existing row by its id (PUT /api/admin/folders/:id/rules), or a path that may have no row yet (POST
@@ -95,6 +104,7 @@ function saveAt(ctx: AppContext, actor: string, path: string, create: boolean, b
   if (body.expectedHash !== undefined && typed !== null) sameRules(rulesHashAt(ctx.db, typed), body.expectedHash, locale)
   const { path: p, created } = resolveFolderPath(ctx, path, { create, locale })
   const existing = getFolderByPath(ctx.db, p)
+  notManagedByChat(ctx, existing?.id, locale)
   if (body.expectedHash !== undefined) sameRules(rulesHashAt(ctx.db, p), body.expectedHash, locale)
   // a row with rules made meanwhile (a screen that read the folder list before it): told apart from a bare conflict
   if (existing && (rulesOf(ctx.db, existing.id).length || existing.limited === 1)) fail('conflict', msg('folderExists', locale), { params: { reason: 'folder_exists' } })
@@ -118,6 +128,7 @@ function saveAt(ctx: AppContext, actor: string, path: string, create: boolean, b
 function saveRow(ctx: AppContext, actor: string, id: string, body: FolderSave, locale: Locale, via: Record<string, string>): FolderRow {
   const f = editableRow(ctx, id)
   assertNotInProject(f.path, locale, 'params.id')
+  notManagedByChat(ctx, f.id, locale)
   // a folder moved into users/ keeps its row; rules there are ignored, so refuse to edit them as if they worked
   if (f.path === 'users' || f.path.startsWith('users/')) fail('validation', msg('rulesInUsers', locale), { fields: { 'params.id': 'users/ cannot carry rules' } })
   onlyGrants(body.rules, locale)

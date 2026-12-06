@@ -1154,6 +1154,32 @@ export function ruleHoldsIn(rule: Pick<TermRule, 'folder'>, folder: string, home
   return within(folder, rule.folder)
 }
 
+/** The folders a line moves to with `cd` (or `pushd`, `chdir`, PowerShell's `Set-Location`, `sl`, `Push-Location`),
+ * as absolute paths from `cwd`: what the folder sync's received-code check looks at besides the start folder (review of
+ * #1028 H3). Null when it cannot be told for certain (a line this does not read, a `cd` with no word, `-`, a variable, a
+ * glob or more than one word): the caller then counts every synced folder. */
+export function cdTargets(command: string, cwd: string, home: string): string[] | null {
+  const toks = tokenize(command)
+  if (!toks) return null
+  const parts = partsOf(toks)
+  if (!parts) return null
+  const out: string[] = []
+  let here = cwd
+  for (const p of parts) {
+    const n = normalize(p)
+    const c = n.words[0]
+    if (!c) continue
+    if (!/^(cd|pushd|popd|chdir|set-location|sl|push-location|pop-location)$/i.test(c.value)) continue
+    const args = n.words.slice(1).filter((w) => !/^-(L|P|e|@|LiteralPath|Path)$/i.test(w.value))
+    if (args.length !== 1) return null
+    const a = args[0]!
+    if (a.glob || a.value === '-' || a.raw.includes('$') || a.raw.includes('`') || /^~[^/]/.test(a.value)) return null
+    here = absOf(a.value, here, home)
+    out.push(here)
+  }
+  return out
+}
+
 /** What happens to one command line that passed the guard (terminal-guard.ts checkCommand). */
 export function decide(i: MatchInput): Decision {
   if (i.platform === 'win32' && i.shell === 'powershell') return decidePowerShell(i)
@@ -1292,4 +1318,12 @@ function decidePowerShell(i: MatchInput): Decision {
 export function folderName(folder: string, home: string): string {
   if (folder === home) return '~'
   return folder.split(/[\\/]/).filter(Boolean).pop() || folder
+}
+
+/** A line's parts as the rules read them (wrappers and nothing else stripped), or null when the line is not one this
+ * file reads (decide then asks with no Always). For checks of their own on top of decide (common/github-mode.ts). */
+export function lineParts(command: string): Normal[] | null {
+  const toks = tokenize(command)
+  const parts = toks ? partsOf(toks) : null
+  return parts ? parts.map(normalize) : null
 }

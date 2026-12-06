@@ -10,7 +10,7 @@ import { addGuest } from './guest-lib'
 import { rawZip } from '../lib/sync-zip'
 import { componentC } from '../../server/src/team-files/component'
 import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
-import { configureSyncGit } from '../../server/src/sync/git'
+import { configureSyncGit, syncGit } from '../../server/src/sync/git'
 import { syncHooks, syncOf } from '../../server/src/sync/service'
 import { recoverJournals } from '../../server/src/sync/journal'
 import { readSendZip } from '../../server/src/sync/zip'
@@ -83,17 +83,18 @@ describe('the tables', () => {
   test('migration 704 made the sync tables', () => {
     for (const t of ['sync_roots', 'sync_pending', 'sync_journal', 'sync_idmap']) expect(h.ctx.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)).toBeTruthy()
     const cols = (h.ctx.db.query('PRAGMA table_info(sync_roots)').all() as { name: string }[]).map((c) => c.name)
-    expect(cols).toEqual(['id', 'kind', 'project_id', 'folder_id', 'mode', 'linked_by', 'head', 'bytes', 'purge_due', 'created_at'])
+    expect(cols).toEqual(['id', 'kind', 'project_id', 'folder_id', 'mode', 'linked_by', 'head', 'bytes', 'purge_due', 'created_at', 'purged_at', 'purged_paths'])
   })
 })
 
 describe('link', () => {
-  test('refused: someone who cannot see the chat, a chat with no project, a guest, a bad subfolder; sync off without git', async () => {
+  test('refused: someone who cannot see the chat, a subfolder of a chat with no project, a guest, a bad subfolder; sync off without git', async () => {
     expect((await link(carl, aliceChat)).status).toBe(404)
+    // a chat with no project has a folder of its own (b-sync-chat.test.ts), linked whole
     const solo = (await carl.call('POST', '/api/chats', {})).id
-    const r = await link(carl, solo)
-    expect(r.status).toBe(403)
-    expect(r.body.error.params.reason).toBe('no_project')
+    const r = await link(carl, solo, 'sub')
+    expect(r.status).toBe(400)
+    expect(r.body.error.params.reason).toBe('bad_subfolder')
     for (const sub of ['..', '/etc', 'a/../b', '']) expect((await link(alice, aliceChat, sub)).status).toBe(400)
     expect((await link(alice, aliceChat, 'missing')).status).toBe(404)
     const bad = await link(alice, aliceChat, 'node_modules')
@@ -426,7 +427,10 @@ describe('git missing', () => {
     expect((await line())).toMatchObject({ status: 'ok' })
     expect((await line())!.detail).toContain('2.40.1')
     configureSyncGit(undefined)
-    expect(await line()).toBeUndefined()
+    // the system's own git: no line from 2.43 on, an ok line naming the version below it (ops.ts)
+    const sys = syncGit()
+    if (sys.state === 'ok' && sys.attrTree) expect(await line()).toBeUndefined()
+    else if (sys.state === 'ok') expect(await line()).toMatchObject({ status: 'ok', detail: expect.stringContaining(sys.version) })
   }, 60_000)
 })
 

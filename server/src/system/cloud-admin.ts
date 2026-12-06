@@ -95,7 +95,7 @@ export function lastUploadedLocalId(dataDir: string): string | null {
  * Pick (or make) the local backup to take off-site and stage what is not a plain file yet (the DB copy, zstd).
  * manual / final: a new full backup now. daily / pre-update: `localId` if given (the control plane walks a chain),
  * else the newest local backup. Files: db.sqlite.zst, meta.json and, when the backup has the team folder,
- * team.tar.zst, manifest.json, deleted.json, dirs.json.
+ * team.tar.zst, manifest.json, deleted.json, dirs.json, and git.tar when it has folder sync histories.
  */
 export async function cloudBackupPrepare(o: { db: Database; dbFile: string; layout: InstallLayout; dataDir: string; version: string; log: Logger }, kind: 'daily' | 'manual' | 'pre-update' | 'final', localId: string | null): Promise<BackupPrepareResult & { totals: { files: number; bytes: number; schemaVersion: number } | null }> {
   const mgr = new BackupManager({ db: o.db, dbFile: o.dbFile, layout: o.layout, log: o.log, version: o.version })
@@ -126,6 +126,15 @@ export async function cloudBackupPrepare(o: { db: Database; dbFile: string; layo
   if (meta.team) {
     const dir = mgr.teamDir(meta.id)
     for (const n of ['team.tar.zst', 'manifest.json', 'deleted.json', 'dirs.json']) if (fs.existsSync(path.join(dir, n))) files[n] = path.join(dir, n)
+    // the folder sync histories (git bundles and refs.json in git/: system/backup.ts) as one plain tar: the bundles are
+    // packed already; a restore reads git.tar (sync/bundle.ts unbundleChain)
+    const git = path.join(dir, 'git')
+    let gitFiles: string[] = []
+    try { gitFiles = fs.readdirSync(git).filter((n) => fs.statSync(path.join(git, n)).isFile() && !n.endsWith('.partial')).sort() } catch { /* none */ }
+    if (gitFiles.length) {
+      files['git.tar'] = path.join(stage, 'git.tar')
+      if (!fs.existsSync(files['git.tar'])) await writeAtomic(tarStream([{ name: 'git', type: 'dir' as const }, ...gitFiles.map((n) => ({ name: `git/${n}`, type: 'file' as const, source: path.join(git, n) }))]), files['git.tar'])
+    }
     const manifest = JSON.parse(await fsp.readFile(path.join(dir, 'manifest.json'), 'utf8')) as Record<string, { s: number }>
     totals = { files: Object.keys(manifest).length, bytes: Object.values(manifest).reduce((a, e) => a + Math.max(0, e.s), 0), schemaVersion: meta.schemaVersion }
   }

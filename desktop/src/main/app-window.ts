@@ -9,6 +9,7 @@
 import { app as electronApp, BaseWindow, dialog, Menu, nativeTheme, net, Notification, powerMonitor, session, WebContentsView, type Session, type WebContents } from 'electron'
 import { COMPUTER_REPORT_PATH, ComputerReporter, readSystemActivity, SYSTEM_ACTIVITY_EVERY_MS, type SystemActivity } from '../common/system-activity'
 import { join } from 'node:path'
+import { closeSync, openSync, writeSync } from 'node:fs'
 import { applyMePolicy } from '../common/me-policy'
 import { PRODUCT } from '@mycel/shared/product'
 import { WEB_ALLOW_ALL_RISK } from '@mycel/shared/web-allow-all'
@@ -47,6 +48,7 @@ import { PAGE_BUSY_GLOBAL, resumePage, type Resume, type ResumeWindow } from '..
 import { findTarget } from '../common/find-bar'
 import { FindBar } from './find-bar'
 import type { TeamIo, TerminalHost, TermProject } from './terminal'
+import type { SyncHttp } from './sync/engine'
 import { chatOfUrl, termHeight, termWidth, TERM_HEIGHT, TERM_WIDTH, type TermPlace } from '../common/terminal'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
@@ -1368,6 +1370,59 @@ export class AppWindow {
     }
   }
 
+  /** The team server for the folder sync (main/sync/engine.ts), through the team page's own session at the address the
+   * page is on now: the sync routes, the upload sessions and the file download. Only `/api/` paths; a change carries
+   * the CSRF header; never a redirect. The address is the team window's own, never one a call or a page names. */
+  syncHttp(): SyncHttp | undefined {
+    const at = () => {
+      const app = this.app, origin = this.currentOrigin
+      if (!app || !origin) throw new Error('no team page')
+      return { session: app.webContents.session, origin }
+    }
+    const req = async (method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}, ms = 120_000) => {
+      if (!path.startsWith('/api/')) throw new Error('not an api path')
+      const t = at()
+      return t.session.fetch(t.origin + path, { method, ...(body !== undefined ? { body } : {}), redirect: 'error', cache: 'no-store', headers: { accept: 'application/json', ...(method === 'GET' ? {} : { [CSRF_HEADER]: '1' }), ...headers }, signal: AbortSignal.timeout(ms) })
+    }
+    const json = async (res: Response) => { try { return await res.json() } catch { return null } }
+    return {
+      json: async (method, path, body) => {
+        const res = await req(method, path, body === undefined ? undefined : JSON.stringify(body), body === undefined ? {} : { 'content-type': 'application/json' })
+        return { status: res.status, body: await json(res) }
+      },
+      download: async (path, file, max) => {
+        const res = await req('GET', path, undefined, { accept: 'application/zip, application/octet-stream, application/json' }, 600_000)
+        const fd = openSync(file, 'wx', 0o600)
+        try {
+          let n = 0
+          const reader = res.body?.getReader()
+          for (;;) {
+            if (!reader) break
+            const { done, value } = await reader.read()
+            if (done) break
+            n += value.byteLength
+            if (n > max) { void reader.cancel(); throw new Error('too large') }
+            writeSync(fd, value)
+          }
+        } finally {
+          closeSync(fd)
+        }
+        return res.status
+      },
+      form: async (path, fields, file) => {
+        const form = new FormData()
+        for (const [k, v] of Object.entries(fields)) form.set(k, v)
+        form.set('file', new Blob([new Uint8Array(file)]), 'send.zip')
+        const res = await req('POST', path, form, {}, 600_000)
+        return { status: res.status, body: await json(res) }
+      },
+      put: async (path, bytes) => {
+        const res = await req('PUT', path, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) as unknown as BodyInit, { 'content-type': 'application/octet-stream' }, 600_000)
+        return { status: res.status, body: await json(res) }
+      },
+    }
+  }
+
   /** The person the app itself checked is signed in to the open team now (a fresh check), for the terminal's AI calls
    * and its rules; null when nobody is or the check failed. Never a value a page or a call sends. */
   async terminalPerson(): Promise<string | null> {
@@ -1937,7 +1992,12 @@ export class AppWindow {
     }
     const c = await get(`/api/chats/${encodeURIComponent(chat)}`)
     const id = typeof c?.projectId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(c.projectId) ? c.projectId : null
-    if (!id) return null
+    // a chat with no project links a folder of its own (docs/decisions/20261205-folder-sync-solo.md); never a
+    // room's side chat (the server refuses it too)
+    if (!id) {
+      if (!c || c.projectId !== null || typeof c.sideRoomId === 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(chat)) return null
+      return { id: `chat-${chat}`, name: typeof c.title === 'string' ? c.title.slice(0, 200) : '', chat: true }
+    }
     const p = await get(`/api/projects/${encodeURIComponent(id)}`)
     return { id, name: typeof p?.name === 'string' ? p.name.slice(0, 200) : '' }
   }

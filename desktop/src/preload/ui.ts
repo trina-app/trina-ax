@@ -100,6 +100,15 @@ contextBridge.exposeInMainWorld('mycelUi', {
     /** `shown`: the exact line the bar showed (main takes the answer only for that line); `always`: the rules the bar
      * showed under Always allow, exactly */
     answer: (id: string, yes: boolean, shown: string, always?: string[]) => ipcRenderer.send('ui:term-answer', String(id), yes === true, String(shown), ...(Array.isArray(always) ? [always.map(String)] : [])),
+    /** the sync-both question's "Use the team's files" */
+    answerAlt: (id: string, shown: string) => ipcRenderer.send('ui:term-answer-alt', String(id), String(shown)),
     removeRule: (id: string) => ipcRenderer.send('ui:term-remove-rule', String(id)),
+    syncMedia: () => ipcRenderer.send('ui:term-sync-media'),
+    /** GitHub mode: the repository picked on the bar ("owner/name"), with the line the bar showed */
+    pickRepo: (id: string, shown: string, full: string) => ipcRenderer.send('ui:term-pick-repo', String(id), String(shown), String(full)),
+    /** GitHub mode: the synced line's quiet "use a GitHub repository instead" */
+    useGitHub: () => ipcRenderer.send('ui:term-use-github'),
+    /** GitHub mode: an admin's "Switch back to normal sync" */
+    resetGitHub: () => ipcRenderer.send('ui:term-reset-github'),
   },
 })

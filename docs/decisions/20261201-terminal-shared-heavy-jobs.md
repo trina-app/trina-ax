@@ -69,8 +69,10 @@
     person's own folder otherwise. A taken name gets " (2)". An answer that already read the terminal in a chat shared
     with people is a k answer and carries no chat file (the existing rule): the AI says so and the next answer can.
   - The audit row `ai.terminal` names the tool, the result, the direction, the file count and the names, never bytes.
-- **Left out:** routing from a phone or the web to the desktop, device specs in the prompt, scheduled runs, folder
-  sync.
+- **Left out:** routing from a phone or the web to the desktop, device specs in the prompt, scheduled runs. Folder
+  sync for linked project folders moved to docs/decisions/20261202-folder-sync.md (PR 2, the desktop app): the
+  heavy-jobs line now says that a synced folder already has the project's files and terminal_files is for other files;
+  Rule A is narrowed for received code (decision 12 there).
 - **Tests:** tests/unit/b-terminal-shared.test.ts, tests/unit/b-terminal-files.test.ts,
   tests/unit/b-terminal-audit.test.ts, desktop/e2e/terminal-ai.spec.ts (the shared chat label, files in and out).
 - **Version impact:** minor (a new place for the terminal tools and a new tool).
