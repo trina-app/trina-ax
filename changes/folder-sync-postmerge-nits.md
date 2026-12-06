@@ -1,3 +1,0 @@
-- Renaming the team's `shared` folder to `Shared` now says the folder can't be moved, instead of naming one chat's synced folder inside it.
-- A chat's synced folder shows the same count on its badge for members and admins, in every language: everyone who can open it, admins included.
-- A computer's first send of a large folder, sent in parts, shows as one row in Version history: "sent the folder for the first time" with the total number of files.

@@ -1,2 +1,0 @@
-- Desktop app: a Run question after the team changed code in the folder says "'Always allow' can't be used this time" only for a command that normally gets Always allow. For other commands it says only what came in (Windows QA).
-- Desktop app: in a chat with no project, the folder picker asks for the folder to link to this chat. It showed an empty project name.
