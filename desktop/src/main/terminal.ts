@@ -647,7 +647,7 @@ export class TerminalHost {
     const s = [...this.syncs.values()].find((x) => x.root === real)
     if (!s) return undefined
     const r = this.syncReports.get(real)
-    const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), badNames: (r?.badNames ?? []).slice(0, 5), caseClash: (r?.caseClash ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? 0, notDeleted: r?.notDeleted ?? 0, localOnly: r?.localOnly ?? 0, onlineOnly: (r?.onlineOnly ?? []).slice(0, 5), limitedHere: (r?.limitedHere ?? []).slice(0, 5), ...(r?.full ? { full: r.full } : {}) }
+    const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), badNames: (r?.badNames ?? []).slice(0, 5), caseClash: (r?.caseClash ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? s.combineWaiting.length, notDeleted: r?.notDeleted ?? 0, localOnly: r?.localOnly ?? 0, onlineOnly: (r?.onlineOnly ?? []).slice(0, 5), limitedHere: (r?.limitedHere ?? []).slice(0, 5), ...(r?.full ? { full: r.full } : {}) }
     if (r?.outcome === 'off' && r.off) view.off = r.off
     if (r?.outcome === 'off' && r.message) view.message = r.message
     if (r?.outcome === 'off' && r.off === 'not_linked') view.state = 'waiting'
@@ -1262,7 +1262,9 @@ export class TerminalHost {
       }
       break
     }
-    const off = process.platform === 'win32' && !this.o.testShell ? null : historyOffLine(tab.argv0)
+    // a sealed tab turned history expansion off in its seal script (common/terminal-ai-shell.ts), so no setup line shows
+    // in the tab; typed only where the seal did not run (another shell, a startup file that skipped it)
+    const off = (process.platform === 'win32' && !this.o.testShell) || tab.sealed ? null : historyOffLine(tab.argv0)
     if (off) {
       tab.proc?.stdin.write(encodeFrame('d', Buffer.from(off + '\r', 'utf8')))
       await settle(tab, 200, 2000)

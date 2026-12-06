@@ -114,7 +114,10 @@ export function aiSealScript(shell: 'zsh' | 'bash', folder: string, git: Record<
   const f = q(folder)
   // the shell started in an empty folder of ours (its startup files ran there, not in the project: a DEBUG trap or a
   // plugin that runs git at startup reads nothing of it); it goes into the folder at the end, once the seal checked
-  const lines: string[] = []
+  // history expansion off here, so `!` and `^` in an approved line run as shown and nothing is typed into the tab for
+  // it (the typed line showed in the tab before every AI command: Linux app QA of 0.40.0, LOW 1); main/terminal.ts types
+  // historyOffLine only into a tab whose seal did not run
+  const lines: string[] = [shell === 'zsh' ? 'builtin setopt no_bang_hist' : 'builtin set +H']
   if (shell === 'zsh') {
     // (by code point: a folder name with an emoji is one character to zsh)
     const pat = folder.replace(/[^A-Za-z0-9_/.-]/gu, (c) => `\\${c}`)
