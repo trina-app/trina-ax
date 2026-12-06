@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 00:07
 - Branch: `fix/diagnosis-setup-not-fail`
-- Status: in progress
+- Status: done
 - Where: server/src/system/ops.ts (the diagnosis), system-packages.ts, shared/src/api/system.ts (DiagnosticCheck),
   web/src/pages/admin/System.tsx + overview.tsx (Health card, Home). Why: the diagnosis is built there, the web shows it
 - Version impact: patch, a status fix with one optional field added to DiagnosticCheck (older clients ignore it)
@@ -52,3 +52,7 @@ line as "Not checked" (web ships with the server, so only for minutes during an 
 `bun run typecheck`, `bun run check:prepush`, tests/unit for ops diagnostics, fresh-team-failing-checks, system packages.
 
 ## Result
+`DiagnosticCheck.pending` (shared/src/api/system.ts); `ahead()` in server/src/system/ops.ts for the engine setup reasons and
+the scheduled system packages line (`systemPackagesDiagnostic` returns `scheduled`); Health card "To set up" rows with
+a "Connect an AI" link (web/src/pages/admin/System.tsx); Home says "Connect an AI to start"; FRESH_TEAM_FAILING_CHECKS
+is empty. Tests: tests/unit/fresh-team-failing-checks.test.ts, tests/unit/system-packages.test.ts.

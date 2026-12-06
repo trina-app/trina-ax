@@ -31,6 +31,11 @@ export const DiagnosticCheck = z.object({
   status: CheckStatus,
   /** what to do about it, in the user's language */
   detail: z.string().nullable(),
+  /** Not a problem, a step that is still ahead (status is then `unknown`, so it counts toward no overall status, no
+   * "Needs attention" and no "to fix" count). setup: nothing is set up yet and the first step is an admin's (a team
+   * that has not connected an AI); scheduled: the server does it by itself soon (the next update brings the system
+   * packages to this version's list). Absent: an ordinary check (and on older servers). */
+  pending: z.enum(['setup', 'scheduled']).optional(),
 })
 export type DiagnosticCheck = z.infer<typeof DiagnosticCheck>
 export const Diagnostics = z.object({
