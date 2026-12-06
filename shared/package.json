@@ -18,6 +18,8 @@
     "./sensitive-sites": "./src/sensitive-sites.ts",
     "./file-scan": "./src/file-scan.ts",
     "./api": "./src/api/index.ts",
+    "./connect/paste": "./src/connect/paste.ts",
+    "./connect/codex-toml": "./src/connect/codex-toml.ts",
     "./relay-protocol": "./src/relay-protocol/index.ts",
     "./install": "./src/install.ts",
     "./service-hosts": "./src/service-hosts.ts",
