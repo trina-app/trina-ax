@@ -644,6 +644,11 @@ export class MockServer {
   /** External services (like server/src/integrations): personal and team connections. Keys and tokens are kept apart
    * and never go back out (only `hasSecret`). */
   integrations: MockIntegration[] = []
+  /** programs on the team server (like integrations/connections/stdio-srt.ts): whether each runs now and its error log
+   * while it needs a look; `programsReady`: this server runs programs (POST /__test/program {ready: true}; off until a
+   * test turns it on, so Settings' Add custom connector stays as before for every other spec) */
+  programs = new Map<string, { running: boolean; log: string | null }>()
+  programsReady = false
   plugins = new MockPlugins()
   /** Gmail, Google Calendar, Google Docs, Google Sheets (test/mock/googleApps.ts): nothing set up until a test does */
   googleApps = new MockGoogleApps()
@@ -880,6 +885,8 @@ export class MockServer {
     this.credLogins.clear()
     this.busyOnce.clear()
     this.integrations = []
+    this.programs.clear()
+    this.programsReady = false
     this.plugins.reset()
     this.googleApps.reset()
     this.afterDismissed = []
@@ -5937,6 +5944,8 @@ export class MockServer {
     listIntegrations: (c) => ({
       items: this.integrations.filter((x) => this.integrationAllows(x, c.user)).map((x) => this.integrationView(x, c.user)),
       personalAllowed: this.settings.personalIntegrations,
+      // like service.ts list: members' own apps and programs (the team's "Programs as connectors" switch)
+      localAllowed: this.settings.personalIntegrations && this.settings.localApps !== false,
       // like server/src/integrations/connections/service.ts: the tools the team recommends ("팀 추천")
       recommendedTools: this.settings.recommendedTools ?? [],
     }),
@@ -6026,6 +6035,36 @@ export class MockServer {
       return f.flow
     },
     listTeamIntegrations: (c) => ({ items: this.integrations.filter((x) => x.scope === 'team').map((x) => this.integrationView(x, c.user)) }),
+    // programs on the team server (like routes/integrations.ts and service.ts createProgram / programState / controlProgram)
+    programsReady: () => ({ ready: this.programsReady && this.settings.localApps !== false }),
+    createProgramIntegration: async (c) => {
+      if (c.body.scope === 'team' && c.user.role === 'member') fail('forbidden', 403, '팀 전체가 쓰는 프로그램은 소유자나 관리자만 추가할 수 있어요.')
+      if (c.body.scope === 'personal' && !this.settings.personalIntegrations) fail('forbidden', 403, '팀에서 개인 연결을 꺼 두었어요.')
+      if (this.settings.localApps === false) fail('forbidden', 403, "팀에서 '프로그램을 커넥터로'를 꺼 두었어요. 관리자에게 알려 주세요.")
+      if (!this.programsReady) fail('unavailable', 503, '이 서버는 프로그램을 실행할 수 없어요.')
+      const names = [...new Set([...c.body.spec.env, ...c.body.spec.args.flatMap((a: string | { secret: string }) => (typeof a === 'string' ? [] : [a.secret]))])]
+      const values: Record<string, string> = {}
+      for (const v of c.body.values) values[v.name] = (await this.sealer.unseal(v.sealed, 'integration.secret').catch(() => fail('validation', 400, '보낸 값을 열 수 없어요.'))).trim()
+      const missing = names.filter((n) => !values[n])
+      if (missing.length) fail('validation', 400, `값이 필요해요: ${missing.join(', ')}`, { 'body.values': 'empty' })
+      return { status: 201, body: this.addProgram(c.user, { name: c.body.name, scope: c.body.scope, spec: { ...c.body.spec, runsOn: 'server' }, secret: names.length ? JSON.stringify(values) : null }) }
+    },
+    integrationProgram: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id)
+      if (x.local?.adapter !== 'mcp' || x.local.runsOn !== 'server') return fail('not_found', 404)
+      return this.programs.get(x.id) ?? { running: false, log: null }
+    },
+    controlIntegrationProgram: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id)
+      if (x.local?.adapter !== 'mcp' || x.local.runsOn !== 'server') return fail('not_found', 404)
+      if (c.body.action === 'stop') this.programs.set(x.id, { running: false, log: null })
+      else {
+        this.programs.set(x.id, { running: true, log: null })
+        Object.assign(x, { status: 'connected', lastError: null, lastErrorReason: null, tools: FAKE_MCP_TOOLS.slice(0, 2).map((t) => ({ ...t, enabled: !x.disabledTools.includes(t.name) })), toolsUpdatedAt: now(), updatedAt: now() })
+      }
+      x.updatedAt = now()
+      return this.integrationView(x, c.user)
+    },
     // like server/src/integrations/connections/requests.ts: only the member asked sees or answers a request; no key in it
     // a member's own view never names the admin who asked (requests.ts view forMember)
     listIntegrationRequests: (c) => ({ items: this.integrationRequests.filter((r) => r.user.id === c.user.id && this.requestState(r) === 'waiting').map((r) => ({ ...this.requestView(r), requestedBy: null })) }),
@@ -6722,6 +6761,23 @@ export class MockServer {
     this.checkIntegration(x)
     return this.integrationView(x, u)
   }
+  /** a program on the team server, started and checked (like service.ts createProgram): two tools, running */
+  addProgram(u: User, o: { name: string; scope: 'personal' | 'team'; spec: Integration['local'] & object; secret: string | null; needsLook?: boolean }): Integration {
+    const slug = o.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'mcp'
+    const x: MockIntegration = {
+      id: uuidv7(), scope: o.scope, kind: 'local', name: o.name, slug, url: '', auth: 'none', authHeader: null, account: null, notes: null, writePolicy: 'ask',
+      status: o.needsLook ? 'error' : 'connected', lastError: o.needsLook ? connectionSay('program_crashed', 'ko') : null, lastErrorReason: o.needsLook ? 'program_crashed' : null,
+      tools: FAKE_MCP_TOOLS.slice(0, 2).map((t) => ({ ...t, enabled: true })), toolsUpdatedAt: now(),
+      access: o.scope === 'team' ? { everyone: true, groups: [], users: [] } : null, createdBy: { id: u.id, name: u.name }, createdAt: now(), updatedAt: now(), lastUsedAt: null,
+      ownerId: o.scope === 'personal' ? u.id : null, checks: 0, disabledTools: [], templateId: null, local: o.spec,
+    }
+    if (o.secret) this.integrationSecrets.set(x.id, o.secret)
+    this.integrations.push(x)
+    this.programs.set(x.id, o.needsLook
+      ? { running: false, log: 'npm warn exec The following package was not found and will be installed: @acme/files-mcp@2.4.1\nError: ACME_API_KEY=[hidden] was refused (401 Unauthorized)\n    at connect (/home/conn/.npm/_npx/acme/files-mcp/dist/index.js:41:11)' }
+      : { running: true, log: null })
+    return this.integrationView(x, u)
+  }
   patchIntegration(u: User, id: string, b: IntegrationPatch): Integration {
     const x = this.manageableIntegration(u, id)
     // made from an admin's template: only the member's key and the write rule are theirs (templates.ts)
@@ -7009,6 +7065,17 @@ export class MockServer {
     else if (p === '/__test/file-rank' && req.method === 'GET') return Response.json(this.fileRankCalls)
     else if (p === '/__test/organize' && req.method === 'GET') return Response.json({ calls: this.organizeCalls, organized: this.filesOrganized, formSkills: this.formSkillCalls })
     else if (p === '/__test/organize') this.organize = { ai: (body.ai as typeof this.organize.ai | undefined) ?? 'done', project: (body.project as typeof this.organize.project | undefined) ?? null }
+    else if (p === '/__test/program') {
+      // a program on the team server (body.scope, body.name, body.needsLook), added by `as` (default the owner);
+      // {ready}: whether this server runs programs
+      if (body.ready !== undefined) this.programsReady = !!body.ready
+      if (typeof body.name === 'string') {
+        const owner = this.users.find((u) => (typeof body.as === 'string' ? u.username === body.as : u.role === 'owner')) ?? this.users[0]!
+        const i = this.addProgram(owner, { name: body.name, scope: body.scope === 'personal' ? 'personal' : 'team', needsLook: !!body.needsLook,
+          spec: { adapter: 'mcp', command: 'npx', args: ['-y', '@acme/files-mcp@2.4.1', '--api-key', { secret: 'API_KEY' }], env: ['ACME_REGION'], runsOn: 'server' }, secret: '{"API_KEY":"k","ACME_REGION":"eu"}' })
+        return Response.json({ id: i.id })
+      }
+    }
     else if (p === '/__test/connector-icon') this.connectorSiteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
     else if (p === '/__test/site-icon') {
       this.siteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null

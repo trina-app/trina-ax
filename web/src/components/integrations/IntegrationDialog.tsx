@@ -18,6 +18,8 @@
 // Settings' "Add custom connector" in the desktop app (`local`) also adds a program on this computer (LocalApp.tsx
 // useLocalProgram): "Where does it run?" On the internet (this form) / On this computer (a command; the desktop app asks
 // once in its own window). A member, who adds no server by its address, gets only the program form (`local: 'only'`).
+// Where this team server runs programs (`programs`) there is also "On the team server": a pasted command or config, then
+// the same card as a chat's paste (PasteProgram.tsx, docs/decisions/20261206-paste-connect.md).
 // In the phone app a new connection of one's own is made on a computer (its sign-in has no way back to the app, and
 // its key and advanced settings are a computer's work): the dialog is then one line that says so, with no form.
 import clsx from 'clsx'
@@ -39,6 +41,7 @@ import { Tooltip } from '../Tooltip'
 import type { OAuthClientView } from '@mycel/shared/api'
 import { reserveSignInWindow } from './IntegrationRow'
 import { useLocalProgram } from './LocalApp'
+import { PasteProgram } from './PasteProgram'
 import { useAdminGroups, useAdminUsers } from '../../store/adminPeople'
 
 const POLICIES: WritePolicy[] = ['ask', 'allow', 'deny']
@@ -48,10 +51,13 @@ const advancedFields = (f: IntegrationForm): FormField[] =>
 /** Admin: a connection for the team with one key, or a template each member connects with their own */
 type Who = 'team' | 'template'
 
+/** Where a new custom connector runs (Settings' Add custom connector). */
+type Place = 'internet' | 'computer' | 'server'
+
 /** Who a new team connection or template is for until the admin chooses: the whole team. */
 export const TEAM_DEFAULT_ACCESS: IntegrationAccess = { everyone: true, groups: [], users: [] }
 
-export function IntegrationDialog({ scope, existing, template, connector, choices, others, startAs, local, onClose, onSaved, onSavedTemplate }: {
+export function IntegrationDialog({ scope, existing, template, connector, choices, others, startAs, local, programs, onClose, onSaved, onSavedTemplate }: {
   scope: 'personal' | 'team'
   existing?: Integration
   /** editing this template (Admin) */
@@ -68,6 +74,10 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   /** a new connection of one's own in the desktop app: also a program on this computer ('choice'), or only that ('only':
    * a member, who adds no server by its address) */
   local?: 'choice' | 'only'
+  /** a new connection of one's own where this team server runs programs (docs/decisions/20261206-paste-connect.md): also
+   * a program on the team server, from a pasted command or config ('choice'), or only that ('only': a member on the web
+   * or the phone, who adds no server by its address) */
+  programs?: 'choice' | 'only'
   onClose: () => void
   /** saved. `signIn`: sign in at the service next, in the window reserved during the click (null: none could open) */
   onSaved: (i: Integration, signIn: { window: Window | null } | null) => void
@@ -99,9 +109,17 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
   const conn = connector ?? picked
   // a listed service that signs in only through the team's own app (Asana, HubSpot, Box): its app up front, not optional
   const teamApp = conn && !fromTeam ? connectorTeamApp(conn) : null
-  // where a new custom connector runs: the internet (this form) or this computer (useLocalProgram)
-  const offerLocal = !!local && scope === 'personal' && !existing && !template && !connector
-  const [where, setWhere] = useState<'internet' | 'computer'>(local === 'only' ? 'computer' : 'internet')
+  // where a new custom connector runs: the internet (this form), this computer (useLocalProgram) or the team server (a
+  // pasted command or config, PasteProgram.tsx)
+  const fresh = scope === 'personal' && !existing && !template && !connector
+  const offerLocal = !!local && fresh
+  const offerServer = !!programs && fresh
+  const places: Place[] = [
+    ...(local !== 'only' && programs !== 'only' ? ['internet' as const] : []),
+    ...(offerLocal ? ['computer' as const] : []),
+    ...(offerServer ? ['server' as const] : []),
+  ]
+  const [where, setWhere] = useState<Place>(places[0] ?? 'internet')
   const program = useLocalProgram()
   // the list and the form share one dialog, so the keyboard moves on by hand: to the search after Back, to the form's
   // first field (or, for a listed app with no field, the dialog itself, which reads its title) after a pick
@@ -267,13 +285,25 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
         </div>
       </Modal>
     )
-  const whereChoice = offerLocal && local === 'choice' ? (
-    <Choices<'internet' | 'computer'> legend={t('localApps.where')} value={where} onChange={setWhere}
-      options={[
-        { value: 'internet', label: t('localApps.internet'), desc: t('localApps.internetHint'), testId: 'integration-source-internet' },
-        { value: 'computer', label: t('localApps.program'), desc: t('localApps.otherHint'), testId: 'integration-source-local' },
-      ]} />
+  const whereChoice = (offerLocal || offerServer) && places.length > 1 ? (
+    <Choices<Place> legend={t('localApps.where')} value={where} onChange={setWhere}
+      options={places.map((p) => p === 'internet' ? { value: p, label: t('localApps.internet'), desc: t('localApps.internetHint'), testId: 'integration-source-internet' }
+        : p === 'computer' ? { value: p, label: t('localApps.program'), desc: t('localApps.otherHint'), testId: 'integration-source-local' }
+        : { value: p, label: t('programs.onServer'), desc: t('programs.where.serverHint'), testId: 'integration-source-server' })} />
   ) : null
+  // a member adds no server by its address: where to ask, under the program forms
+  const askAddress = !places.includes('internet') ? <p className="text-xs text-faint" data-testid="local-app-address-ask-admin">{t('localApps.addressAskAdmin')}</p> : null
+  // a program on the team server: a pasted command or config, then the same card as a chat's paste (PasteProgram.tsx)
+  if (offerServer && where === 'server')
+    return (
+      <Modal open onClose={onClose} width={600} title={t('connectorsPage.addCustom')}>
+        <div className="space-y-4" data-testid="program-paste-dialog">
+          {whereChoice}
+          <PasteProgram onAdded={(i) => onSaved(i, null)} />
+          {askAddress}
+        </div>
+      </Modal>
+    )
   // a program on this computer: its command, name and settings, and Connect (the desktop app asks next in its own window)
   if (offerLocal && where === 'computer')
     return (
@@ -286,7 +316,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
           {whereChoice}
           {local === 'only' && <p className="text-sm text-muted">{t('localApps.intro')}</p>}
           {program.fields}
-          {local === 'only' && <p className="text-xs text-faint" data-testid="local-app-address-ask-admin">{t('localApps.addressAskAdmin')}</p>}
+          {askAddress}
         </div>
       </Modal>
     )
@@ -298,7 +328,7 @@ export function IntegrationDialog({ scope, existing, template, connector, choice
           <span className="min-w-0 break-words">{t('integrations.discover.add', { name: conn.name })}</span>
         </span>
       )
-        : team ? t('integrations.addTeamTitle') : offerLocal ? t('connectorsPage.addCustom') : t('integrations.addTitle')
+        : team ? t('integrations.addTeamTitle') : offerLocal || offerServer ? t('connectorsPage.addCustom') : t('integrations.addTitle')
   // the list of apps (Admin's Add): a search, the apps with their icons, a custom app by its address last
   if (picking) {
     const q = query.trim().toLowerCase()

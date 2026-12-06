@@ -103,6 +103,7 @@ const SAME: Record<string, string> = {
   'web:system.exportWhat.chats': 'es',
   'web:system.host': 'id',
   'web:system.row.status': 'id',
+  'web:programs.state': 'id',
   'web:tabs.chats': 'es',
   'web:teamLink.skill': 'id',
   'web:teamSettings.section.general': 'es',

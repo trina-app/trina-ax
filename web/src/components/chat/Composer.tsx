@@ -71,6 +71,7 @@ import { composerHint } from '../composer/hint'
 import type { Unsent } from '../composer/ComposerNotices'
 import { AutoModePill } from './AutoModePill'
 import { useDemoOut } from '../../store/demo'
+import { desktop } from '../../lib/desktop'
 
 /** effort: the depth (빠르게 · 보통 · 꼼꼼하게); undefined / null = not chosen (the person's or the team's default) */
 export interface EngineChoice { engine: EngineId | undefined; model: string | null | undefined; effort?: Effort | null }
@@ -109,6 +110,7 @@ export default function Composer({
   card,
   tools,
   aiBand = false,
+  reportBox = false,
 }: {
   ref?: Ref<ComposerHandle>
   /** chat id, or "new" / "project:<id>" for a chat not created yet */
@@ -174,6 +176,8 @@ export default function Composer({
   tools?: ReactNode
   /** "no usable AI" above the box (chat/AiAccessBanner.tsx) */
   aiBand?: boolean
+  /** the desktop app puts its run card just above this box: tell it where the box is (an AI chat's box only) */
+  reportBox?: boolean
 }) {
   const t = useT()
   const locale = useLocale()
@@ -236,6 +240,27 @@ export default function Composer({
   const drag = dragOver && !dropRefused
   const [engineMenu, setEngineMenu] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  // the desktop app's run card goes just above the box (docs/decisions/20261206-terminal-pane-removed.md): where the
+  // box is, whenever it moves or changes size; none once the box is gone. The app takes only part of it
+  // (desktop/src/common/run-card-place.ts): a wrong box can only put the card elsewhere near the bottom
+  useEffect(() => {
+    const bridge = desktop()?.terminalChat
+    const el = rootRef.current
+    if (!reportBox || !bridge || !el) return
+    let last = ''
+    const send = () => {
+      const r = el.getBoundingClientRect()
+      const box = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }
+      const key = JSON.stringify(box)
+      if (key !== last) { last = key; bridge.composerBox(box) }
+    }
+    send()
+    const ro = new ResizeObserver(send)
+    ro.observe(el)
+    ro.observe(document.documentElement)
+    window.addEventListener('resize', send)
+    return () => { ro.disconnect(); window.removeEventListener('resize', send); bridge.composerBox(null) }
+  }, [reportBox])
   // a computer's engine list: a click outside it or Escape closes it (a phone's is a sheet: EngineSheet)
   const engineButtonRef = useRef<HTMLButtonElement>(null)
   const engineListRef = useRef<HTMLUListElement>(null)

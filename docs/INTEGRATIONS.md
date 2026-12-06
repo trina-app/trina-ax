@@ -1034,14 +1034,33 @@ the 11-18 decision for these programs).
   program started again.
 - **Lifecycle.** Started at the first call (or the check when it is added); stopped after 15 minutes with no call, on
   Remove (its home folder goes too) and when the switch goes off (checked every minute). Three crashes within 10
-  minutes: the connection needs a look (`program_crashed`) until Check again.
+  minutes: the connection needs a look (`program_crashed`) until Check again or Restart.
 - **Limits.** 768 MB, 128 tasks and 50 % CPU each (the whole run: srt, the bridge and the program); all programs together at most 25 % of the devenv slice's memory (the
   container's on the Docker direct path, else the machine's): at most 6 programs (2 on the direct path). At the cap the
   least recently used program with no call in flight stops; when every one has a call in flight the new start is
   refused for now. A server whose quarter holds no program (under 3 GB) still runs one, bounded by its own 768 MB
   limit; a second waits while that one works ("this server has memory for only one program at a time").
-- **Adding one.** `Integrations.createProgram` (the card in PR-5 and Settings in PR-6 call it); a member asking for
-  team scope gets 403.
+- **Adding one.** `Integrations.createProgram` (the chat's paste card and Settings call it); a member asking for team
+  scope gets 403.
+- **In Settings** (`web/src/components/integrations/PasteProgram.tsx`, `ProgramOnServer.tsx`):
+  - Settings › Connectors › Add custom connector offers "On the team server" when `GET /api/integrations/programs/ready`
+    says this server runs programs and the switch is on (a member, who adds no server by its address, gets only that,
+    and in the desktop app also "On this computer"). Its one box takes a pasted command or config, read in the browser
+    by the same parser (`shared/src/connect/paste.ts`, `program.ts`), and opens the same card as a chat's paste
+    (`ProgramCard`): the exact command with secrets as `••••`, each secret as a field filled in from the paste (it is
+    the person's own, so no caution line), "Everyone" only for an owner or admin whose sign-in may manage. Connect
+    sends `POST /api/integrations/programs` with each value sealed in the browser for `integration.secret`, never a
+    plain value; the server opens them and calls `createProgram`, which checks everything again.
+  - Its page (Settings, and Admin › Connected apps for a team program) reads "On the team server" under its name and
+    what runs (the command with secrets as `••••`), for everyone who sees it. Whoever manages it (its owner, or an
+    owner or admin in Admin for a team program) also sees whether it runs now (`GET /api/integrations/:id/program`)
+    with Stop while it does (`POST …/program` `{action: 'stop'}`: it starts again at the next call), and, when it does
+    not work, the reason with Restart (`{action: 'restart'}`: stopped, "needs a look" cleared, started and checked) and,
+    while it needs a look, its error log: the end of its stderr (at most 8 KB), already through the connection's
+    redactor, kept in memory only (a server restart forgets it). Stop and Restart are audited
+    (`integration.update`, `changed: ["program"]`). Delete stays in ⋯. A member of a team program reads its name, its
+    tools, "On the team server" and the command, with nothing to manage.
+  - The list row is the ordinary connector row; one that needs a look reads "Needs attention".
 
 ## Audit
 

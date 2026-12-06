@@ -34,6 +34,7 @@ const FIELDS: Record<string, string> = {
   'components/FilePanel.tsx': "a text file's editor",
   'components/integrations/IntegrationDialog.tsx': "a connection's notes",
   'components/integrations/LocalApp.tsx': "a local app's settings",
+  'components/integrations/PasteProgram.tsx': "a program's pasted command or config",
   'components/integrations/RequestDialog.tsx': "a connection request's notes",
   'components/LinkAskAccess.tsx': 'the note of an access request',
   'components/onboarding/ProfileStep.tsx': 'profile fields',

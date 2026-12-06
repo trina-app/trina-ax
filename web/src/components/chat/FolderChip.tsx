@@ -1,0 +1,45 @@
+// The chat's folder on this computer, one quiet chip in the chat's header (desktop app only;
+// docs/decisions/20261206-terminal-pane-removed.md and 20261206-chat-folder-first.md). It shows the folder's name (never
+// its path), a dot when something needs the person (the folder is gone, sync stopped for a reason, a first-link question
+// waits, a run waits for input) and how many programs the AI left running. A press opens the desktop app's own folder
+// panel under it: change or unlink the folder, its sync, GitHub mode, Stop. Nothing when the chat has no folder, nothing
+// to link one to and nothing running.
+import { Folder } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import type { DesktopFolderChip } from '@mycel/shared'
+import { desktop } from '../../lib/desktop'
+import { useT } from '../../i18n'
+import { Tooltip } from '../Tooltip'
+
+export function FolderChip({ compact }: { compact?: boolean }) {
+  const t = useT()
+  const bridge = desktop()?.terminalChat
+  const [chip, setChip] = useState<DesktopFolderChip | null>(null)
+  const ref = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!bridge) return
+    let live = true
+    void bridge.chip().then((c) => live && setChip(c), () => {})
+    const off = bridge.onChip((c) => setChip(c))
+    return () => { live = false; off() }
+  }, [bridge])
+  if (!bridge || !chip || (!chip.name && !chip.canLink && !chip.running)) return null
+  const label = chip.name ?? (chip.canLink ? t('chat.folder.choose') : t('chat.folder.running'))
+  const tip = [chip.name ? t('chat.folder.tip', { name: chip.name }) : t('chat.folder.tipNone'), chip.running ? t('chat.folder.runningCount', { n: chip.running }) : '', chip.dot ? t('chat.folder.attention') : ''].filter(Boolean).join(' · ')
+  const open = () => {
+    const r = ref.current?.getBoundingClientRect()
+    if (r) bridge.openFolder({ x: r.left, y: r.top, width: r.width, height: r.height })
+  }
+  return (
+    <Tooltip label={tip}>
+      <button ref={ref} type="button" onClick={open} aria-label={tip} aria-haspopup="dialog"
+        className="relative inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-ink pointer-coarse:min-h-11"
+        data-testid="chat-folder-chip">
+        <Folder size={14} aria-hidden className="shrink-0" />
+        {!compact && <span className="truncate" data-testid="chat-folder-name">{label}</span>}
+        {chip.running > 0 && <span className="rounded-full bg-hover px-1.5 text-micro tabular-nums text-ink" data-testid="chat-folder-running">{chip.running}</span>}
+        {chip.dot && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden data-testid="chat-folder-dot" />}
+      </button>
+    </Tooltip>
+  )
+}

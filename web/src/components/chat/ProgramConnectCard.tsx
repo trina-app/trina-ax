@@ -8,7 +8,7 @@
 import clsx from 'clsx'
 import { Lock, Monitor, Plug, Server, TriangleAlert } from 'lucide-react'
 import { useId, useState } from 'react'
-import type { ProgramPlace, TurnConnectResult } from '@mycel/shared/api'
+import type { ConnectProgram, ProgramPlace } from '@mycel/shared/api'
 import { errorText } from '../../lib/api'
 import { connectProgram, skipConnect, type ConnectAccess, type ConnectServiceRequest } from '../../lib/connectCard'
 import { canSeal } from '../../lib/seal'
@@ -18,17 +18,43 @@ import { Badge, Button, inputCls } from '../ui'
 
 type Busy = 'connect' | 'skip' | null
 
+/** What Connect sends: the ticked programs by index, where they run, who uses them, and each value typed (or filled in
+ * from the paste) on the card. */
+export interface ProgramChoice { items: number[]; place: ProgramPlace; who: ConnectAccess; values: { item: number; name: string; value: string }[] }
+
+/** a field's key in `values` (and in ProgramCard's `initialValues`) */
+export const programFieldKey = (item: number, name: string) => `${item}\u0000${name}`
+
+/** The chat's paste card: Connect and Not now answer the AI's card (POST /api/turns/:id/connect). */
 export default function ProgramConnectCard({ request: r }: { request: ConnectServiceRequest }) {
+  return (
+    <ProgramCard program={r.program!} team={r.scope === 'team'} why={r.why}
+      onConnect={async (o) => (await connectProgram(r, o))?.state === 'connected'}
+      onSkip={() => skipConnect(r).then(() => {})} />
+  )
+}
+
+/** The one paste card, wherever the programs come from: the AI's card in a chat (above), or Settings › Connectors'
+ * "Paste a command or config" (components/integrations/PasteProgram.tsx), which fills in the values the paste held
+ * (`initialValues`, by programFieldKey) and says Back instead of Not now (`skipLabel`). `onConnect` resolves true when
+ * the card should say they were added (Settings' resolves false: its list says how each one's check went). */
+export function ProgramCard({ program: p, team, why, initialValues, skipLabel, onConnect, onSkip }: {
+  program: ConnectProgram
+  team: boolean
+  why?: string
+  initialValues?: Record<string, string>
+  skipLabel?: string
+  onConnect: (o: ProgramChoice) => Promise<boolean>
+  onSkip: () => Promise<void>
+}) {
   const t = useT()
   const locale = useLocale()
   const id = useId()
-  const p = r.program!
   const many = p.items.length > 1
-  const team = r.scope === 'team'
   const [ticked, setTicked] = useState<boolean[]>(() => p.items.map(() => true))
   const [who, setWho] = useState<ConnectAccess>(team ? 'everyone' : 'me')
   const [chosen, setChosen] = useState<ProgramPlace>(p.places[0]!)
-  const [values, setValues] = useState<Record<string, string>>({})
+  const [values, setValues] = useState<Record<string, string>>(() => ({ ...initialValues }))
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
   const secure = canSeal()
@@ -36,7 +62,7 @@ export default function ProgramConnectCard({ request: r }: { request: ConnectSer
   const places: ProgramPlace[] = who === 'everyone' ? p.places.filter((x) => x === 'server') : p.places
   const place: ProgramPlace = places.includes(chosen) ? chosen : places[0] ?? 'server'
   const picked = p.items.map((_, i) => i).filter((i) => ticked[i] && !(place === 'server' && p.items[i]!.computerOnly))
-  const fieldKey = (i: number, name: string) => `${i}\u0000${name}`
+  const fieldKey = programFieldKey
   const fields = place === 'server' ? picked.flatMap((i) => p.items[i]!.fields.map((f) => ({ item: i, ...f }))) : []
   const needsKeysHere = place === 'computer' && picked.some((i) => p.items[i]!.fields.length)
   const missing = fields.some((f) => !f.filled && !values[fieldKey(f.item, f.name)]?.trim())
@@ -45,15 +71,13 @@ export default function ProgramConnectCard({ request: r }: { request: ConnectSer
   const working = busy !== null
   const title = many ? t('connect.programsTitle', { n: p.items.length }) : t('connect.programTitle', { name: p.items[0]!.name })
 
-  const outcome = (res: TurnConnectResult | null) => {
-    if (res?.state === 'connected') toast({ level: 'success', text: t('connect.programAdded', { name: many ? p.items.filter((_, i) => picked.includes(i)).map((x) => x.name).join(', ') : p.items[0]!.name }) })
-  }
   const connect = async () => {
     if (working || !picked.length || missing || (typed && !secure)) return
     setBusy('connect')
     setError(null)
     try {
-      outcome(await connectProgram(r, { items: picked, place, who, values: fields.map((f) => ({ item: f.item, name: f.name, value: values[fieldKey(f.item, f.name)] ?? '' })) }))
+      const ok = await onConnect({ items: picked, place, who, values: fields.map((f) => ({ item: f.item, name: f.name, value: values[fieldKey(f.item, f.name)] ?? '' })) })
+      if (ok) toast({ level: 'success', text: t('connect.programAdded', { name: many ? p.items.filter((_, i) => picked.includes(i)).map((x) => x.name).join(', ') : p.items[0]!.name }) })
       setValues({})
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))
@@ -64,7 +88,7 @@ export default function ProgramConnectCard({ request: r }: { request: ConnectSer
   const skip = async () => {
     setBusy('skip')
     setError(null)
-    try { await skipConnect(r) } catch (e) { setError(errorText(e, locale, t('error.network'))) } finally { setBusy(null) }
+    try { await onSkip() } catch (e) { setError(errorText(e, locale, t('error.network'))) } finally { setBusy(null) }
   }
 
   return (
@@ -90,7 +114,7 @@ export default function ProgramConnectCard({ request: r }: { request: ConnectSer
             <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.programCaution')}</span>
           </p>
         )}
-        {r.why && <p className="whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{r.why}</p>}
+        {why && <p className="whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{why}</p>}
         <div className="space-y-2" data-testid="connect-program-items">
           {p.items.map((it, i) => {
             const off = place === 'server' && !!it.computerOnly
@@ -185,7 +209,7 @@ export default function ProgramConnectCard({ request: r }: { request: ConnectSer
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-2.5">
         <Button size="sm" variant="ghost" disabled={working} busy={busy === 'skip'} onClick={() => void skip()} data-testid="connect-skip">
-          {t('connect.notNow')}
+          {skipLabel ?? t('connect.notNow')}
         </Button>
         <Button size="sm" variant="primary" type="submit" disabled={working || !picked.length || missing || (typed && !secure)} busy={busy === 'connect'} data-testid="connect-submit">
           {t('connect.connect')}
