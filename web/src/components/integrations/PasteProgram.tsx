@@ -11,9 +11,8 @@ import { parsePasted, PASTE_MAX_BYTES } from '@mycel/shared/connect/paste'
 import { programComputerOnly, programFields, programLine, programSpec, programValues, type PastedProgram } from '@mycel/shared/connect/program'
 import { api, API } from '../../lib/api'
 import { sealSecret } from '../../lib/seal'
-import { canManage } from '../../lib/stepUp'
 import { useT } from '../../i18n'
-import { useMe } from '../../store/session'
+import { isAdmin, useMe } from '../../store/session'
 import { Button, Field, inputCls } from '../ui'
 import { ProgramCard, programFieldKey, type ProgramChoice } from '../chat/ProgramConnectCard'
 
@@ -56,8 +55,9 @@ export function PasteProgram({ onAdded }: { onAdded: (i: Integration) => void })
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [read, setRead] = useState<ReturnType<typeof readPaste>>(null)
-  // "Everyone": an owner or admin whose sign-in may manage now (the server reads it again on Connect)
-  const everyone = canManage(me)
+  // "Everyone": an owner or admin (one whose sign-in has not confirmed it's them yet sees the way to confirm on the card;
+  // the server reads the role and the confirmation again on Connect)
+  const everyone = isAdmin(me)
 
   const next = () => {
     const r = text.trim() ? readPaste(text) : null

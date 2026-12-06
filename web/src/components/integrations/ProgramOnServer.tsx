@@ -15,23 +15,25 @@ import type { IntegrationActions } from './IntegrationRow'
 /** It stopped three times in 10 minutes (server text.ts program_crashed): "Needs attention", with Restart and its log. */
 export const programNeedsLook = (i: Pick<Integration, 'lastErrorReason'>) => i.lastErrorReason === 'program_crashed'
 
-/** What it does now, read again whenever the connection changes (a Stop, a Restart, a check). null: not known (yet). */
-function useProgramState(i: Integration, manage: boolean): ProgramState | null {
+/** What it does now, read again whenever the connection changes (a Restart, a check) and on `reload` (a Stop changes
+ * nothing of the connection itself: QA 2026-12-07 saw "Running" stay after Stop until a reload). null: not known (yet). */
+function useProgramState(i: Integration, manage: boolean): [ProgramState | null, () => void] {
   const [s, setS] = useState<ProgramState | null>(null)
+  const [tick, setTick] = useState(0)
   useEffect(() => {
     if (!manage) return
     let live = true
     api.call(API.integrationProgram, { params: { id: i.id } }).then((x) => { if (live) setS(x) }, () => { if (live) setS(null) })
     return () => { live = false }
-  }, [i.id, i.updatedAt, i.status, i.lastErrorReason, manage])
-  return s
+  }, [i.id, i.updatedAt, i.status, i.lastErrorReason, manage, tick])
+  return [s, () => setTick((n) => n + 1)]
 }
 
 /** Under the header, while it does not work: why, in one line (the line under its name already says where it runs),
  * and for whoever manages it Restart by the words and, while it needs a look, its error log. */
 export function ProgramStatus({ i, manage, actions, trouble }: { i: Integration; manage: boolean; actions: IntegrationActions; trouble: string | null }) {
   const t = useT()
-  const s = useProgramState(i, manage && programNeedsLook(i))
+  const [s] = useProgramState(i, manage && programNeedsLook(i))
   const busy = actions.checking === i.id
   return (
     <>
@@ -51,17 +53,23 @@ export function ProgramStatus({ i, manage, actions, trouble }: { i: Integration;
   )
 }
 
-/** In its details: what runs (each secret as ••••), and for whoever manages it whether it runs now, with Stop while it
- * does. */
+/** In its details: what runs (each secret as ••••) and the settings it reads (each by its name, its value as ••••), and
+ * for whoever manages it whether it runs now, with Stop while it does. */
 export function ProgramDetails({ i, manage, actions }: { i: Integration; manage: boolean; actions: IntegrationActions }) {
   const t = useT()
-  const s = useProgramState(i, manage)
+  const [s, reload] = useProgramState(i, manage)
   const busy = actions.checking === i.id
+  const env = i.local?.adapter === 'mcp' ? i.local.env : []
   return (
     <>
       {i.local && (
         <Detail label={t('localApps.runs')} testId="program-command">
-          <span className="font-mono text-xs break-all">{localCommandLines(i.local).map((l) => <span key={l} className="block">{l}</span>)}</span>
+          <span className="font-mono text-xs [overflow-wrap:anywhere]">{localCommandLines(i.local).map((l) => <span key={l} className="block">{l}</span>)}</span>
+        </Detail>
+      )}
+      {env.length > 0 && (
+        <Detail label={t('programs.values')} testId="program-values">
+          <span className="font-mono text-xs [overflow-wrap:anywhere]">{env.map((n) => <span key={n} className="block" data-name={n}>{`${n}=••••`}</span>)}</span>
         </Detail>
       )}
       {manage && s && !programNeedsLook(i) && (
@@ -69,7 +77,7 @@ export function ProgramDetails({ i, manage, actions }: { i: Integration; manage:
           <span className="flex flex-wrap items-center gap-2">
             <span data-state={s.running ? 'running' : 'stopped'}>{t(s.running ? 'localApps.running' : 'localApps.stopped')}</span>
             {/* stopped: nothing to press, it starts again at the AI's next call */}
-            {s.running && <Button size="sm" busy={busy} onClick={() => void actions.program(i, 'stop')} data-testid="program-stop">{t('localApps.stop')}</Button>}
+            {s.running && <Button size="sm" busy={busy} onClick={() => void actions.program(i, 'stop').then(reload)} data-testid="program-stop">{t('localApps.stop')}</Button>}
           </span>
         </Detail>
       )}

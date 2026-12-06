@@ -1048,13 +1048,18 @@ the 11-18 decision for these programs).
     and in the desktop app also "On this computer"). Its one box takes a pasted command or config, read in the browser
     by the same parser (`shared/src/connect/paste.ts`, `program.ts`), and opens the same card as a chat's paste
     (`ProgramCard`): the exact command with secrets as `••••`, each secret as a field filled in from the paste (it is
-    the person's own, so no caution line), "Everyone" only for an owner or admin whose sign-in may manage. Connect
+    the person's own, so no caution line), "Everyone" for an owner or admin (and in a chat's card too): chosen from a
+    sign-in that has not confirmed it's them yet, it says so with "Confirm it's you" (Connect for everyone is refused
+    with `step_up_required` until then, which opens the same step). Connect
     sends `POST /api/integrations/programs` with each value sealed in the browser for `integration.secret`, never a
     plain value; the server opens them and calls `createProgram`, which checks everything again.
-  - Its page (Settings, and Admin › Connected apps for a team program) reads "On the team server" under its name and
-    what runs (the command with secrets as `••••`), for everyone who sees it. Whoever manages it (its owner, or an
-    owner or admin in Admin for a team program) also sees whether it runs now (`GET /api/integrations/:id/program`)
-    with Stop while it does (`POST …/program` `{action: 'stop'}`: it starts again at the next call), and, when it does
+  - Its page (Settings, and Admin › Connected apps for a team program) reads "On the team server" under its name, a
+    line in program words (one for the person's own, one for the team's; never an account's), what runs (the command
+    with secrets as `••••`) and the settings it reads (each env name, its value as `••••`), for everyone who sees it.
+    In Settings a team program's page says "Set up by the team" over it (not "Just for you"), and its privacy line
+    says its keys are shown to nobody again. Whoever manages it (its owner; for a team program an owner or admin, in
+    Settings as in Admin) also sees its Status (`GET /api/integrations/:id/program`, read again after Stop)
+    with Stop while it runs (`POST …/program` `{action: 'stop'}`: it starts again at the next call), and, when it does
     not work, the reason with Restart (`{action: 'restart'}`: stopped, "needs a look" cleared, started and checked) and,
     while it needs a look, its error log: the end of its stderr (at most 8 KB), already through the connection's
     redactor, kept in memory only (a server restart forgets it). Stop and Restart are audited

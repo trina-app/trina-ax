@@ -148,7 +148,9 @@ export async function pastedCard(exec: TurnExec, viewer: Viewer, input: { pasted
   const server = !serverProblem
   const desktop = !!exec.appWindow
   const admin = isAdmin(viewer.role)
-  const everyone = admin && server && mayManageNow(rt.ctx, viewer.id, viewer.role)
+  // offered by role: an owner or admin whose sign-in has not confirmed it's them yet sees it with the way to confirm (the
+  // card); createProgram reads the role and the confirmation again on Connect (QA 2026-12-07: it was silently left out)
+  const everyone = admin && server
   // members' own connections off: an owner or admin may still add it for everyone (the card is a team card then)
   const forTeam = scope === 'team' || (!personalOk && everyone)
   const places: ProgramPlace[] = forTeam ? (server ? ['server'] : []) : [...(desktop ? ['computer' as const] : []), ...(server ? ['server' as const] : [])]

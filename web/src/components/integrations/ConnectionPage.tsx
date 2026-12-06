@@ -196,6 +196,9 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   // (ProgramOnServer.tsx) take the computer's places on this page
   const server = onTeamServer(i)
   const computerApp = i.kind === 'local' && !server
+  // its status, Stop, Restart and log: for whoever manages it, in Settings as in Admin (a team program in Settings too;
+  // QA 2026-12-07); its other management (Check again, Delete) stays where the connection is managed
+  const programManage = server && i.canManage
   const signInHere = signInOffered(i, { readOnly, phone, computer })
   // a connection that is not a listed service or an app with a logo of its own: whoever manages it may choose its icon
   // (one was looked for on the service's website when it was saved)
@@ -238,7 +241,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   // what happened and the one thing to do, in one line: whoever manages it here checks, edits or signs in again; an
   // admin reading a team connection in Settings manages it in Admin; anyone else asks an admin
   // (a sign-in Settings offers on a team connection is done here, not in Admin)
-  const trouble = failing ? errorLine(t, i, { manage: manage || signInHere, elsewhere: !!readOnly && i.canManage && !signInHere, phone, signIn: signInHere, computer }) : null
+  const trouble = failing ? errorLine(t, i, { manage: manage || signInHere || programManage, elsewhere: !!readOnly && i.canManage && !signInHere && !programManage, phone, signIn: signInHere, computer }) : null
   const signInLine = i.auth === 'oauth'
     ? (i.hasSecret ? (i.account ? t('integrations.account', { account: i.account }) : t('integrations.signedIn')) : t('connectors.page.notSignedIn'))
     : i.auth === 'none' ? t('connectors.page.signInNone') : t(i.hasSecret ? 'integrations.keySaved' : 'integrations.keyMissing')
@@ -301,7 +304,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
             {computerApp && <LocalAppWhere />}
             {computerApp && <LocalAppDevices i={i} />}
             {/* a program on the team server: its trouble, with Restart and the log for whoever manages it */}
-            {server && <ProgramStatus i={i} manage={manage} actions={actions} trouble={trouble && !flow ? trouble : null} />}
+            {server && <ProgramStatus i={i} manage={programManage} actions={actions} trouble={trouble && !flow ? trouble : null} />}
             {teamOff && <Note tone="warn" testId="integration-personal-off">{t('connectors.page.personalOff')}</Note>}
             {flow && <SignInPanel flow={flow} name={i.name} url={i.url} onRetry={() => void actions.signIn.start(i.id)} onCancel={actions.signIn.cancel} />}
             {trouble && !flow && !elsewhereOnly && !server && (checkAgainFixes(i, manage) ? (
@@ -339,7 +342,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
           )}
           {!c && i.kind !== 'local' && <Detail label={t('connectors.page.address')} testId="connector-address"><span className="break-all">{i.url}</span></Detail>}
           {computerApp && <LocalAppDetails i={i} onChanged={() => void actions.refresh(i)} />}
-          {server && <ProgramDetails i={i} manage={manage} actions={actions} />}
+          {server && <ProgramDetails i={i} manage={programManage} actions={actions} />}
         </>}
         tools={(allChips ? i.tools : i.tools.slice(0, LISTED_TOOLS)).map((x) => ({ name: x.name, title: x.title || x.name, description: x.description || undefined, changes: !x.readOnly, off: x.enabled === false }))}
         toolsNote={toolsNote}>

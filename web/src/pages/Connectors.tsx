@@ -48,7 +48,7 @@ import { AppDetail } from '../components/integrations/AppDetail'
 import { GoogleAppDetail, Note, useGoogleApps } from '../components/integrations/GoogleAppConnector'
 import { useDriveConnection } from '../components/settings/DriveConnection'
 import { SlackAccount } from '../components/settings/SlackAccount'
-import { SettingsHold } from '../components/settings/SettingsBar'
+import { SettingsHold, useSettingsTeamPage } from '../components/settings/SettingsBar'
 import { MyRequests } from '../components/integrations/AnswerDialog'
 import { IntegrationDialog } from '../components/integrations/IntegrationDialog'
 import { reserveSignInWindow, useIntegrationActions } from '../components/integrations/IntegrationRow'
@@ -693,8 +693,9 @@ function CustomConnectorPage() {
   return (
     // an app on the computer keeps no key or sign-in on the server (its settings stay on that computer): no privacy note;
     // a program on the team server keeps its values there, sealed, as a key is
-    <McpShell privacy={i.kind !== 'local' || server}>
-      <MinePage i={i} about={t(i.scope === 'team' ? 'connectors.mcp.aboutTeam' : 'connectors.mcp.about', { name: i.name })} />
+    <McpShell privacy={i.kind !== 'local' || server} team={i.scope === 'team'}>
+      {/* a program on the team server: program words, not an account's (QA 2026-12-07) */}
+      <MinePage i={i} about={t(server ? (i.scope === 'team' ? 'programs.aboutTeam' : 'programs.about') : i.scope === 'team' ? 'connectors.mcp.aboutTeam' : 'connectors.mcp.about', { name: i.name })} />
     </McpShell>
   )
 }
@@ -704,16 +705,19 @@ function CustomConnectorPage() {
  * (the listed service's page, or the list). */
 function MinePage({ i, about, children }: { i: Integration; about: string; children?: ReactNode }) {
   const { actions, setDialog } = useConnectors()
+  // the team's connection: the line over the page says the team set it up
+  useSettingsTeamPage(i.scope === 'team')
   return <ConnectionPage inSettings i={i} actions={actions} readOnly={i.scope === 'team'} onEdit={() => setDialog({ existing: i })} about={about}>{children}</ConnectionPage>
 }
 
-/** A connection's page (inside Settings' column, which scrolls it); the privacy note (moved off the list) at its end. */
-function McpShell({ children, privacy = true }: { children: ReactNode; privacy?: boolean }) {
+/** A connection's page (inside Settings' column, which scrolls it); the privacy note (moved off the list) at its end: a
+ * team connection's keys are the team's, not "yours", so its note says nobody sees them again. */
+function McpShell({ children, privacy = true, team = false }: { children: ReactNode; privacy?: boolean; team?: boolean }) {
   const t = useT()
   return (
     <div className="pb-6">
       {children}
-      {privacy && <p className="max-w-3xl text-xs text-faint" data-testid="connector-privacy">{t('integrations.privacy')}</p>}
+      {privacy && <p className="max-w-3xl text-xs text-faint" data-testid="connector-privacy">{t(team ? 'integrations.privacyTeam' : 'integrations.privacy')}</p>}
     </div>
   )
 }
