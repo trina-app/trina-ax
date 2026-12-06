@@ -34,7 +34,7 @@ Cada cuenta tiene un equipo gratuito. Si la suya ya tiene un equipo, la app ofre
 
 :::steps
 #### Conexión de IA (solo si todavía no responde ninguna IA)
-Conecte una suscripción de Claude o ChatGPT, o una clave de API. Sin IA no se puede leer el perfil de la empresa, por eso este paso va primero. **Hacerlo más tarde** sale de los pasos; la fila de configuración muestra entonces **Conectar IA**.
+Conecte una clave de API (la forma recomendada, la primera). Una suscripción de Claude o ChatGPT para todo el equipo es una opción: el propietario activa compartir suscripciones tras un aviso sobre los términos, y solo si el plan permite el uso en equipo. Sin IA no se puede leer el perfil de la empresa, por eso este paso va primero. **Hacerlo más tarde** sale de los pasos; la fila de configuración muestra entonces **Conectar IA**.
 
 #### Perfil de la empresa
 Escriba el sitio web de la empresa. La IA lo lee y escribe una línea sobre la empresa ("Esto es lo que entendimos: … · Editar"). Con **Añadir un archivo de presentación si lo tiene** puede añadir un archivo de presentación o una presentación de la empresa. Mientras la IA lee, no hay nada que pulsar. Si tarda más de 90 segundos, **No esperar, continuar** pasa al paso siguiente y la lectura sigue; vuelva a este paso en la misma ventana para verlo.

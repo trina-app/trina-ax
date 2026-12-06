@@ -34,7 +34,7 @@ Each account has one free team. If yours already has a team, the app offers **Op
 
 :::steps
 #### AI connection (only when no AI answers yet)
-Connect a Claude or ChatGPT subscription, or an API key. Without AI the company profile cannot be read, so this step comes first. **Do this later** leaves the steps; the setup row then says **Connect AI**.
+Connect an API key (the recommended way, shown first). A Claude or ChatGPT subscription for the whole team is an option: the owner turns subscription sharing on after a terms warning, and only where the plan allows team use. Without AI the company profile cannot be read, so this step comes first. **Do this later** leaves the steps; the setup row then says **Connect AI**.
 
 #### Company profile
 Type the company website. The AI reads it and writes one line about the company ("Here's what we found: … · Edit"). You can add an intro file or a company deck with **Add an intro file if you have one**. While the AI reads, there is nothing to press. If it takes more than 90 seconds, **Don't wait, go on** moves to the next step and the reading carries on; come back to this step in the same window to see it.

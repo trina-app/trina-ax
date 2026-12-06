@@ -3840,7 +3840,7 @@ export const en: Record<MessageKey, string> = {
   'credentials.dragCancelled': "Order not changed. {label} stays at position {n}.",
   "credentials.sharedSubscriptions": "Allow shared subscriptions",
   "credentials.sharedRiskTitle": "Enable subscription sharing?",
-  "credentials.sharedRiskWarning": "Sharing is on for new teams; saved choices are kept. This setting does not grant permission under provider terms. Use only authorized accounts and plans. Connection-level consent is still required; shared use consumes the same limits and may be restricted by the provider.",
+  "credentials.sharedRiskWarning": "This setting does not grant permission under provider terms. Use only authorized accounts and plans. Connection-level consent is still required; shared use consumes the same limits and may be restricted by the provider.",
   "credentials.sharedRiskConfirm": "Enable sharing",
   "credentials.sharedSubscriptionsOff": "Shared subscriptions are off. Use a personal connection or a company API key.",
   "credentials.state.sharing_off": "Sharing off",
