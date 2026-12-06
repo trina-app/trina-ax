@@ -55,10 +55,13 @@ export interface SyncState {
   /** files here the team no longer has after its history started again (a receive counted from the start): kept on this
    * computer, never sent as new, never deleted (docs/decisions/20261204-r2-sync-followup.md) */
   localOnly: string[]
+  /** paths the team refused by their names (a send's bad_path naming them), with the sha256 refused: not sent again
+   * until they change, listed meanwhile */
+  refusedNames: Record<string, string>
   lastSync: number | null
 }
 
-export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, held: [], heldDeletes: [], receiving: [], again: [], leftOut: [], media: [], localOnly: [], lastSync: null })
+export const emptyState = (root: string): SyncState => ({ v: 1, syncId: null, folder: '', root, head: null, canSend: true, linked: false, files: {}, sent: {}, held: [], heldDeletes: [], receiving: [], again: [], leftOut: [], media: [], localOnly: [], refusedNames: {}, lastSync: null })
 
 /** The store of one person's synced folders in one team (`dir`: <user data>/folder-sync). */
 export class SyncStore {
