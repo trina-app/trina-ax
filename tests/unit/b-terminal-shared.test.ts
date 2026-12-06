@@ -169,9 +169,9 @@ describe('a shared chat: the notice, the step, the read record', () => {
     const call = got[ALICE_DESK]!.at(-1)!
     expect(call.tool).toBe('terminal_run')
     expect(call.shared).toEqual({ chat: 'Launch video' })
-    // the step everyone sees: "Ran on Alice Kim's computer · npm run build", no output on it
+    // the step everyone sees: whose computer and the plain words, then the command (the web app opens it), no output on it
     const step = r.done.steps!.find((s) => s.tool === 'terminal_run')!
-    expect(step.label).toBe("Ran on Alice Kim's computer · npm run build")
+    expect(step.label).toBe("Ran on Alice Kim's computer: Make the result · npm run build")
     expect(step.detail ?? '').not.toContain('TAB-CANARY')
     const stored = (db().query('SELECT steps, step_notes FROM messages WHERE id = ?').get(r.done.id) as { steps: string; step_notes: string | null })
     expect(stored.steps).not.toContain('TAB-CANARY')
