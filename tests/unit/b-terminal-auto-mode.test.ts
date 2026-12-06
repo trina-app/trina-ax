@@ -15,8 +15,7 @@ import {
   takeAsked, terminalAutoConnectionOff, terminalAutoServerOff, terminalCheckTool, terminalTurnReport, trustedRemote,
 } from '../../server/src/chat/terminal-auto'
 import { terminalTool } from '../../server/src/chat/terminal-tools'
-import { getSetting, getTeamSettings, updateTeamSettings } from '../../server/src/admin/settings'
-import { settleNewTeamAutoMode } from '../../server/src/chat/auto-mode'
+import { updateTeamSettings } from '../../server/src/admin/settings'
 
 const env = makeEnv('b-terminal-auto-mode')
 afterAll(() => env.db.close())
@@ -274,17 +273,5 @@ describe('the verdict on a run, and its audit row', () => {
     expect(AppBrowserCall.safeParse({ callId: 'c', turnId: '01900000-0000-7000-8000-000000000000', chatId: '01900000-0000-7000-8000-000000000001', tool: TERMINAL_TURN_CALL, args: {}, deadline: 1 }).success).toBe(true)
     expect(AppBrowserResult.safeParse({ callId: 'c', ok: true, content: [], turn: { mode: 'auto' }, check: { allow: true, by: 'read-only' }, terminal: { outcome: 'ran', by: 'verdict' } }).success).toBe(true)
     expect(AppBrowserResult.safeParse({ callId: 'c', ok: true, content: [], turn: { mode: 'yes' } }).success).toBe(false)
-  })
-})
-
-describe('the team value covers commands too; its default', () => {
-  test('a team whose admin never set it reads allowed; a new team stores default; a value an admin set stays', () => {
-    db.query("DELETE FROM settings WHERE key = 'autoMode'").run()
-    expect(getTeamSettings(db).autoMode).toBe('allowed')
-    settleNewTeamAutoMode(db)
-    expect(getSetting<string>(db, 'autoMode')).toBe('default')
-    updateTeamSettings(db, { autoMode: 'off' })
-    settleNewTeamAutoMode(db)
-    expect(getTeamSettings(db).autoMode).toBe('off')
   })
 })

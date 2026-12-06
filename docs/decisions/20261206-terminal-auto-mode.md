@@ -3,7 +3,7 @@
 - Date: 2026-12-06
 - Status: accepted
 - Supersedes: the "Why not Claude Code's own auto mode" line of [20261125-auto-mode](20261125-auto-mode.md), for the
-  AI's commands only (its card rules stay), and its D4 (the team default `off`)
+  AI's commands only (its card rules stay)
 - Branch: feat/terminal-auto-mode-engine (PR a: engine and server), then the desktop (PR b) and web (PR c) parts. Plan:
   [20261206-0947-terminal-auto-mode.md](../AGENTS/plan/20261206-0947-terminal-auto-mode.md) and its "Spike result"
 - Owner, 2026-12-06: "클로드 코드랑 똑같이 가야해.. 안그럼 ux나쁘다는 말이 나올거야"; "감수해야하는거 아니야? 클코도 그렇게
@@ -66,10 +66,10 @@
   Claude Code counts per process and Trina starts one process per answer (spike check 6), so the count is per answer,
   never per chat. Card auto mode keeps its own 20-a-day pause per chat.
 - **Rule, one pill, one team value:** the team value (Admin › Team AI settings `autoMode`) covers cards and commands.
-  `off`: no auto mode anywhere (no Auto turn). A team whose admin never set it reads `allowed` (the pill shows, each
-  person chooses; was `off`); a new team stores `default` at setup (on for everyone who has not chosen), as Claude Code's
-  auto mode is available by default on Team plans; a value an admin set stays. The person's `users.auto_mode` stays the
-  one person value; on the desktop the pill opens the app's own mode sheet (PR b), which sets the computer's mode.
+  `off`: no auto mode anywhere (no Auto turn). The person's `users.auto_mode` stays the one person value; on the desktop
+  the pill opens the app's own mode sheet, which sets the computer's mode. **The default stays `off` until the ask-once
+  flow ships** (coordinator, 2026-12-06: no pill for everyone before it): then a team whose admin never set it reads
+  `allowed` with its people asked once, and a new team starts at `default` (PR c).
 - **Rule, record:** `ai.terminal` rows get `by` (`rule`, `read-only`, `hook`, `classifier`, `person`), `hookMs`,
   `classifierMs`, and for a refused run `result: 'blocked'` with its category in `reason`. Never output. The review's
   own tokens are not in the answer's usage, so Admin › Usage cannot show them: the help says so, no number is made up.
@@ -77,9 +77,9 @@
   floors and the verdict order on the app, the mode sheet behind the pill, the first-run notice and question, "앞으로
   자동으로" in the run card, the block card with 실행, received code through every git way, `terminal_write`,
   `--permission-prompt-tool` (until the app's run card answers it, a prompt is refused: the pause's 20th block stays
-  blocked). Codex and the API engine (plan path B) later, behind the 95 % agreement check.
+  blocked), the team default's change with the ask-once flow (PR c). Codex and the API engine (plan path B) later, behind the 95 % agreement check.
 - **Tests:** `tests/unit/b-terminal-auto-mode.test.ts` (launch, refusals, environment, pause, where, hook tool, verdict,
-  audit, team default); `tests/engine/lockdown-claude.ts` "an Auto turn: only our hook ran"; the spike harness
+  audit); `tests/engine/lockdown-claude.ts` "an Auto turn: only our hook ran"; the spike harness
   `tests/engine/auto-mode-spike/` (`mcp-hook`, `intent-sys` scenarios added).
-- **Version impact:** minor. Auto mode reaches the AI's commands behind the app's own switch, a new hook tool, one
-  changed team default; no protocol break (an older app or server keeps today's behaviour).
+- **Version impact:** minor. Auto mode reaches the AI's commands behind the app's own switch, a new hook tool; no
+  protocol break (an older app or server keeps today's behaviour).

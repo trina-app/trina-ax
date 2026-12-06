@@ -1,7 +1,6 @@
 // Account flows: first-owner setup, sign-in, password change, invites, one-time reset links.
 import { takePersonalGoogle } from '../integrations/account-cleanup'
 import { settleNewTeamMemberChoice } from '../admin/engine-choice'
-import { settleNewTeamAutoMode } from '../chat/auto-mode'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
@@ -195,9 +194,6 @@ export async function bootstrapOwner(ctx: AppContext, o: OwnerInput): Promise<st
     // a new team lets everyone pick the AI model and depth (docs/decisions/20261126-model-effort-choice.md); a team
     // from before keeps its setting (no key = off)
     settleNewTeamMemberChoice(ctx)
-    // a new team starts with auto mode on for everyone who has not chosen (docs/decisions/20261206-terminal-auto-mode.md);
-    // a team from before keeps its value (unset: 'allowed')
-    settleNewTeamAutoMode(ctx.db)
     // with Google: that it was Google, never the address; from the hosting console (desktop app): 'console'
     audit(ctx.db, { actor: id, action: 'setup', target: id, detail: { teamName: o.teamName, ...(o.method ? { method: o.method } : 'google' in cred ? { method: 'google' } : {}) } })
     return true
