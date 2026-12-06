@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 08:05
 - Branch: `fix/folder-sync-team-edit-combine`
-- Status: in progress
+- Status: done
 - Where: server/src/sync, desktop/src/main/sync, desktop/src/main/terminal.ts, desktop/src/common. Why: Linux app QA
   of 0.40.0 on qa.trina.app (item 6 FAIL, LOW 1, LOW 2)
 - Version impact: patch: fixes of the folder sync and the AI tab; an optional field in the changes list
@@ -53,4 +53,8 @@ No migration. The new field is optional (an older app ignores it; a newer app wi
 
 ## Result
 
-(filled in at the end)
+Built as planned. Root cause of item 6: `r.combine` came only from the `conflicts` of the send that made the conflict;
+the turn-start sync made it, and the run's own sync sent nothing new, so it reported "synced" and the run was typed.
+The record on the server (`sync_pending`) was right all along (the AI's prompt read it). LOW 1: both zsh and bash echo
+the typed setup line in a pty (checked in a test before the fix); now nothing is typed in a sealed tab. Strings: ja and
+zh use the ICU plural form for "N more" (check:i18n).
