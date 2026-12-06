@@ -108,5 +108,7 @@ contextBridge.exposeInMainWorld('mycelUi', {
     pickRepo: (id: string, shown: string, full: string) => ipcRenderer.send('ui:term-pick-repo', String(id), String(shown), String(full)),
     /** GitHub mode: the synced line's quiet "use a GitHub repository instead" */
     useGitHub: () => ipcRenderer.send('ui:term-use-github'),
+    /** GitHub mode: an admin's "Switch back to normal sync" */
+    resetGitHub: () => ipcRenderer.send('ui:term-reset-github'),
   },
 })

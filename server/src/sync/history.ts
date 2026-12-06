@@ -11,7 +11,8 @@
 //   to be removed for good (`sync_roots.purge_due`).
 // - What made a point is read from the commit: its parents (two or more: a merge), its trailer `Sync-kind:` (restore,
 //   restart: this module writes them; removed: a point whose files were all deleted for good, rewrite.ts), else its
-//   fixed message ("... changed on a computer", "... changed on the team").
+//   fixed message ("... changed on a computer", "... changed on the team"). A computer's point with no parent is the
+//   folder's first send (`first`).
 // - After content was deleted for good and left the history (rewrite.ts), the list carries `removedAt` (one plain line).
 import type { SyncFolder, SyncHistory, SyncPerson, SyncPoint, SyncPointFiles, SyncPointKind } from '@mycel/shared/api'
 import { SYNC_REPO_MAX } from '@mycel/shared/api'
@@ -180,7 +181,9 @@ export class SyncHistoryService {
       const kind = pointKind(c.parents.length, c.message)
       const people: SyncPerson[] = ids[i]!.map((id) => ({ id, name: names.get(id) ?? null }))
       const restoredTo = kind === 'restore' ? trailers(c.message).get(TRAILER.restoredToTime) : undefined
-      points.push({ commit: c.commit, kind, people, files, at: new Date(c.at).toISOString(), ...(restoredTo ? { restoredTo } : {}) })
+      // a computer's send with no point before it: the folder's first send
+      const first = kind === 'computer' && c.parents.length === 0
+      points.push({ commit: c.commit, kind, people, files, at: new Date(c.at).toISOString(), ...(restoredTo ? { restoredTo } : {}), ...(first ? { first: true as const } : {}) })
     }
     const bytes = repo.bytes()
     // content deleted for good left this history (rewrite.ts): the dialog says so in one line

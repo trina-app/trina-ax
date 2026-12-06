@@ -39,6 +39,10 @@ export const SYNC_REFUSALS = [
   'guest',
   // the person cannot open the folder (or it is in the trash)
   'no_access',
+  // the chat of the call is one the person cannot see (never in it, deleted, or no such chat: one answer for all, so it
+  // never tells whether a chat exists). A person taken out of a people chat gets the chat's own reason,
+  // 'no_longer_shared', instead. Both carry a plain sentence
+  'not_in_chat',
   // the person can read but not change the folder (send only)
   'read_only',
   // the subfolder is not a folder in the project

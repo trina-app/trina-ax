@@ -624,7 +624,7 @@ export class TeamFiles {
     if (!isDir) checkRegular(fr.abs)
     const typedSegs = segsOf(composedPath(to))
     refuseKept(typedSegs.at(-1), 'to')
-    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs })
+    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs, renaming: fr.segs })
     let target: string[]
     if (tr.exists && tr.rel === fr.rel) {
       // same entry: case-only / Unicode-form rename on a case-insensitive volume

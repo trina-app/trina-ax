@@ -30,6 +30,12 @@
     the repository and who set it): the row goes; Trina's sync comes back as it was (dormant rows) or the project has no
     choice yet. Computers forget the folder's GitHub state at their next look. This is also the way to another
     repository: reset, then set again (a new `setAt`, so each computer starts again and flags the folder).
+    Since QA 2026-12-06 the owner's and admins' terminal pane offers it on the GitHub line ("Switch back to normal
+    sync", `SyncMode.canReset`), asked on the bar first; there is still no web screen for it.
+  - **A lapsed sign-in is not a gone repository** (QA 2026-12-06): `SyncMode.gone` only when the linker's own GitHub
+    connection lists their repositories without it; when that connection is gone or needs a new sign-in,
+    `SyncMode.signedOut` instead, and the pane asks the linker to connect GitHub again. Each refusal of a set
+    (`not_connected`, `mode_set`, `other_repo`, `not_reachable`) carries its own sentence in the person's language.
   - **The repository list uses only the requester's own personal GitHub connection** (`Integrations.githubReposOf`):
     scope `personal`, owner = the requester, signed in through the server's GitHub App (one made from a team template
     counts: it is the person's own sign-in). Never a team connection, never another person's, whatever the person may
@@ -80,4 +86,5 @@
   types in their own tab are seen the same way (the app reads no keystrokes). A repository without a reflog
   (`core.logAllRefUpdates=false`) never gets the own-commit exception: its commits ask once.
 - **Left out:** "Export a Trina project to GitHub". Holding pulled code while a process runs (PR 2's C2) has no
-  equivalent: git writes the files, not the app. An admin screen for the reset (API only in this version).
+  equivalent: git writes the files, not the app. A web admin screen for the reset (the terminal pane's line is the only
+  screen for it).

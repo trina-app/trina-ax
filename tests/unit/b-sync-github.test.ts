@@ -15,6 +15,10 @@ import { configureSyncGit } from '../../server/src/sync/git'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
 import { githubAppFile } from '../../server/src/integrations/github/app'
+import { tr } from '../../server/src/chat/i18n'
+import { personLocale } from '../../server/src/files/media-text'
+import { errorMessage } from '@mycel/shared/api'
+import { updateTeamSettings } from '../../server/src/admin/settings'
 
 const MCP = 'https://api.githubcopilot.com/mcp/'
 const TOKEN = 'https://github.com/login/oauth/access_token'
@@ -207,7 +211,7 @@ describe('setting the mode', () => {
     // L12: only the linker and admins get the repository's name; others get whom to ask
     expect((await mode(bob, bobChat)).body).toEqual({ mode: 'github', linker: 'ALICE', setAt, mine: false, canChoose: false })
     expect((await mode(dave, daveChat)).body).toEqual({ mode: 'github', linker: 'ALICE', setAt, mine: false, canChoose: false })
-    expect((await mode(adam, adamChat)).body).toEqual({ mode: 'github', repo: { owner: 'alice-gh', name: 'site' }, linker: 'ALICE', setAt, mine: false, canChoose: false })
+    expect((await mode(adam, adamChat)).body).toEqual({ mode: 'github', repo: { owner: 'alice-gh', name: 'site' }, linker: 'ALICE', setAt, mine: false, canChoose: false, canReset: true })
     expect((await setRepo(alice, aliceChat, 'alice-gh', 'site')).status).toBe(200)
     expect((await setRepo(alice, aliceChat, 'acme', 'web.app')).body.error.params.reason).toBe('other_repo')
     const audit = h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'sync.github'").all() as { detail: string }[]
@@ -259,6 +263,75 @@ describe('setting the mode', () => {
     const r = await bob.try('POST', '/api/sync/link', { chatId: p.b, subfolder: 'drafts' })
     expect(r.body.error.params.reason).toBe('read_only')
     expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM sync_roots WHERE project_id = ?').get(p.id)).toEqual({ n: 0 })
+  })
+})
+
+describe('each refusal says its own plain sentence (QA 2026-12-06)', () => {
+  test('not_connected, mode_set and other_repo: their own words in the person\'s language, never "changed meanwhile"', async () => {
+    const p = await readerProject('Said')
+    const said = (who: string, key: Parameters<typeof tr>[0]) => tr(key, personLocale(h.ctx.db, who))
+    const generic = errorMessage('conflict', personLocale(h.ctx.db, ids.alice) as never)
+    // adam (an editor here) has no GitHub connection of his own
+    const adamHere = (await adam.call('POST', '/api/chats', { projectId: p.id })).id as string
+    const nc = await setRepo(adam, adamHere, 'alice-gh', 'site')
+    expect(nc.body.error.params.reason).toBe('not_connected')
+    expect(nc.body.error.message).toBe(said(ids.adam, 'syncGitHubNotConnected'))
+    // Trina's sync keeps the folder: confirm first
+    expect((await alice.try('POST', '/api/sync/link', { chatId: p.a })).status).toBe(200)
+    const ms = await setRepo(alice, p.a, 'alice-gh', 'site')
+    expect(ms.body.error.params.reason).toBe('mode_set')
+    expect(ms.body.error.message).toBe(said(ids.alice, 'syncGitHubModeSet'))
+    // another repository set already
+    expect((await setRepo(alice, p.a, 'alice-gh', 'site', true)).status).toBe(200)
+    const or = await setRepo(alice, p.a, 'acme', 'web.app')
+    expect(or.body.error.params.reason).toBe('other_repo')
+    expect(or.body.error.message).toBe(said(ids.alice, 'syncGitHubOtherRepo'))
+    for (const r of [nc, ms, or]) expect(r.body.error.message).not.toBe(generic)
+  })
+})
+
+describe('a lapsed sign-in is not a gone repository; the way back is offered to admins (QA 2026-12-06)', () => {
+  test('signedOut when the linker\'s GitHub sign-in lapsed, gone only when the repository left the list; canReset only for the owner and admins', async () => {
+    const p = await readerProject('Reach')
+    expect((await setRepo(alice, p.a, 'alice-gh', 'site')).status).toBe(200)
+    const adamHere = (await adam.call('POST', '/api/chats', { projectId: p.id })).id as string
+    const ig = integrationsOf(h.ctx)
+    const real = ig.githubReposOf.bind(ig)
+    try {
+      // the linker's connection needs a new sign-in: the repository may be fine
+      ig.githubReposOf = async () => 'not_connected'
+      const so = (await mode(bob, p.b)).body
+      expect(so.signedOut).toBe(true)
+      expect(so.gone).toBeUndefined()
+      // GitHub listed her repositories without it: really gone
+      ig.githubReposOf = async () => ({ repos: [{ owner: 'alice-gh', name: 'other', private: true }], more: false, installUrl: null })
+      const g = (await mode(bob, p.b)).body
+      expect(g.gone).toBe(true)
+      expect(g.signedOut).toBeUndefined()
+      // a list cut short cannot tell: neither
+      ig.githubReposOf = async () => ({ repos: [], more: true, installUrl: null })
+      const cut = (await mode(bob, p.b)).body
+      expect(cut.gone).toBeUndefined()
+      expect(cut.signedOut).toBeUndefined()
+      // "not connected" for a linker whose account is deactivated, or while the team has personal connections off: no
+      // sign-in of theirs would help and the repository may be fine, so neither line
+      ig.githubReposOf = async () => 'not_connected'
+      h.ctx.db.query("UPDATE users SET status = 'disabled' WHERE id = ?").run(ids.alice)
+      const off = (await mode(bob, p.b)).body
+      expect(off.signedOut).toBeUndefined()
+      expect(off.gone).toBeUndefined()
+      h.ctx.db.query("UPDATE users SET status = 'active' WHERE id = ?").run(ids.alice)
+      updateTeamSettings(h.ctx.db, { personalIntegrations: false })
+      const teamOff = (await mode(bob, p.b)).body
+      expect(teamOff.signedOut).toBeUndefined()
+      expect(teamOff.gone).toBeUndefined()
+      updateTeamSettings(h.ctx.db, { personalIntegrations: true })
+      expect((await mode(bob, p.b)).body.signedOut).toBe(true)
+    } finally { ig.githubReposOf = real }
+    // the pane's "Switch back to normal sync": admins and the owner only, never the linker or a reader
+    expect((await mode(adam, adamHere)).body.canReset).toBe(true)
+    expect((await mode(alice, p.a)).body.canReset).toBeUndefined()
+    expect((await mode(bob, p.b)).body.canReset).toBeUndefined()
   })
 })
 

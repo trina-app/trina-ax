@@ -30,7 +30,7 @@ import { UPLOAD_CHUNK_SIZE } from '@mycel/shared/api/common'
 import { foldCollisions, judgePath, pathKey } from '@mycel/shared/manifest/exclude'
 import { sameStat } from '@mycel/shared/manifest/walk'
 import { mediaKind } from '@mycel/shared/manifest/media'
-import { hashOneLink, readChunk, readOneLink, realFolderOf, scanFolder, type LocalFile } from './read'
+import { hashOneLink, readChunk, readOneLink, realFolderOf, scanFolder, statOf, type LocalFile } from './read'
 import { safeRename, safeTrash, safeWrite, UnsafePath, type TrashFn } from './write'
 import { SyncStore, type FileMark, type SyncState } from './state'
 import { BadReceive, readZipFile, storedZip, storedZipSize, type ZipIn } from './zip'
@@ -38,7 +38,7 @@ import { BadReceive, readZipFile, storedZip, storedZipSize, type ZipIn } from '.
 /** The team server through the team page's own session (main/app-window.ts teamIo). */
 export interface SyncHttp {
   /** JSON; a POST carries the CSRF header */
-  json(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; body: any }>
+  json(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; body: any }>
   /** GET into a new file (mode 0600), at most `max` bytes; the status */
   download(path: string, file: string, max: number): Promise<number>
   /** multipart POST: text fields and one file part named "file" */
@@ -57,7 +57,7 @@ export type SyncAsk =
 export type SyncAnswer = 'yes' | 'team' | 'no' | 'none'
 
 /** Why the folder is not kept in step (the pane's line). */
-export type SyncOff = 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
+export type SyncOff = 'busy' | 'bad_path' | 'read_only' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other'
 
 export interface SyncReport {
   /** synced; off (see `off`); offline (the server could not be reached); combine (text conflicts wait for the AI) */
@@ -287,9 +287,21 @@ export class FolderSync {
     // the team's own sentence (in the person's language), kept to show as it is
     const m = res.body?.error?.message
     const said = typeof m === 'string' && m.trim() ? m.trim().slice(0, 300) : undefined
-    // removed from the chat or the project: no access any more, with the server's plain sentence (never "tries again")
-    if (reason === 'no_longer_member' || reason === 'not_member') throw new Off('no_access', said)
-    throw new Off(known.includes(reason as SyncOff) ? (reason as SyncOff) : 'other')
+    // removed from the chat (its people changed: no_longer_shared) or the project, or never in the chat (not_in_chat):
+    // no access any more, with the server's plain sentence (never "tries again")
+    if (reason === 'no_longer_member' || reason === 'not_member' || reason === 'no_longer_shared' || reason === 'not_in_chat') throw new Off('no_access', said)
+    if (known.includes(reason as SyncOff)) throw new Off(reason as SyncOff)
+    // a name the team folder cannot keep (a character or name another computer cannot use, two names that are one on a
+    // Mac or Windows): the pane's own sentence (the server's words here are for developers)
+    if (reason === 'bad_path') throw new Off('bad_path')
+    // the person may read the folder but not change it any more: their changes stay here
+    if (reason === 'read_only') throw new Off('read_only')
+    // a refusal of the team folder itself with plain words of its own (a look-alike name, a name it cannot take: its
+    // fields say which), or any other reason with the server's sentence: shown as it is
+    if (said && (reason || res.body?.error?.fields)) throw new Off('other', said)
+    // the team changed the folder at the same moment (a 409 with nothing more): the next run tries again
+    if (res.status === 409) throw new Off('busy')
+    throw new Off('other')
   }
 
   private async link(chatId: string, until: number) {
@@ -677,6 +689,34 @@ export class FolderSync {
     // received names this computer cannot write because another name here is the same file (a case-only rename): the
     // old name is not trashed by the delete that comes with the rename
     const refusedKeys = new Set<string>()
+    // a case-only rename from the team (Readme.md deleted, README.md received, the same folder): the file here takes the
+    // new name first when it has no edit of its own here, so the delete that comes with it never removes it (on a Mac
+    // or Windows both names are one file) and the new spelling arrives. An edited file keeps its old name (above).
+    const respelt = new Set<string>()
+    const gone = new Set(list.deletes)
+    for (const f of list.files) {
+      const had = localKeys.get(pathKey(f.path))
+      if (had === undefined || had === f.path || !gone.has(had) || !scan.files.has(had) || online.has(had) || this.waiting.has(f.path)) continue
+      if (had.slice(0, had.lastIndexOf('/') + 1) !== f.path.slice(0, f.path.lastIndexOf('/') + 1) || edited(had)) continue
+      // a case-sensitive disk can hold both spellings: a file here under the new one is never renamed over (the old
+      // behaviour then: the received name is refused next to it, nothing here is lost). On a Mac or Windows the new
+      // spelling finds the old file itself (the same file id), which is the rename this is for
+      if (scan.files.has(f.path) || online.has(f.path)) continue
+      try {
+        const oldSt = fs.lstatSync(path.join(this.o.root, ...had.split('/')))
+        const there = (() => { try { return fs.lstatSync(path.join(this.o.root, ...f.path.split('/'))) } catch { return null } })()
+        if (there && (there.ino !== oldSt.ino || there.dev !== oldSt.dev)) continue
+        fs.renameSync(path.join(this.o.root, ...had.split('/')), path.join(this.o.root, ...f.path.split('/')))
+        const st = fs.lstatSync(path.join(this.o.root, ...f.path.split('/')))
+        scan.files.delete(had)
+        scan.files.set(f.path, statOf(st))
+        localKeys.set(pathKey(f.path), f.path)
+        const m = this.state.files[had]
+        delete this.state.files[had]
+        if (m) this.state.files[f.path] = m
+        respelt.add(had)
+      } catch { /* left as it was: the old name stays (refused below) */ }
+    }
     for (const f of list.files) {
       if (this.waiting.has(f.path) || online.has(f.path)) continue
       const data = bytes.get(f.path)
@@ -729,7 +769,7 @@ export class FolderSync {
       const back = new Set(list.files.map((f) => f.path))
       this.state.localOnly = this.state.localOnly.filter((p) => !back.has(p))
     }
-    let deletes = list.deletes.filter((p) => !this.waiting.has(p) && judgePath(p).kind === 'ok')
+    let deletes = list.deletes.filter((p) => !this.waiting.has(p) && !respelt.has(p) && judgePath(p).kind === 'ok')
     // the old name of a case-only rename this computer could not take, and an online-only file: kept here, never sent
     // again as the team's file (on this computer only)
     const keepHere = deletes.filter((p) => refusedKeys.has(pathKey(p)) || online.has(p))
