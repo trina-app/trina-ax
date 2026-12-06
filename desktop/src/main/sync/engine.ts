@@ -564,6 +564,10 @@ export class FolderSync {
       const cur = parts.at(-1)!
       cur.dels.push(p); cur.cost += cost
     }
+    // a send in more than one part: every part carries one id. The server keeps it on a person's first send only, so the
+    // folder's history shows those parts as one first send with the total count (server/src/sync/history.ts); an older
+    // server ignores the field
+    const sendId = parts.length > 1 ? crypto.randomUUID() : null
     for (const part of parts) {
       const entries: (ZipIn & { st: LocalFile; sha256: string })[] = []
       for (const f of part.files) {
@@ -589,7 +593,7 @@ export class FolderSync {
         const bases = [...entries.map((e) => e.name), ...dels].map((p) => ({ path: p, baseSha256: this.baseSha(p) }))
         const meta = { chatId: o.chatId, ...(o.turnId ? { turnId: o.turnId } : {}), base: this.state.head, deletes: dels, media: media.map((m) => ({ path: m.path, uploadId: m.uploadId, baseSha256: m.baseSha256 })), bases }
         const zip = entries.length ? storedZip(entries) : new Uint8Array(0)
-        res = await this.call(until, () => this.o.http.form(`/api/sync/${this.state.syncId}/send`, { meta: JSON.stringify(meta) }, zip))
+        res = await this.call(until, () => this.o.http.form(`/api/sync/${this.state.syncId}/send`, { meta: JSON.stringify(meta), ...(sendId ? { sendId } : {}) }, zip))
         if (res.status === 200) break
         const named = new Set(reasonOf(res.body) === 'bad_path' ? refusedPathsOf(res.body) : [])
         const inSend = [...entries.map((e) => e.name), ...media.map((m) => m.path), ...dels].filter((p) => named.has(p))
