@@ -43,8 +43,9 @@ export type PasteStyle = CommandStyle
 
 /** One value the card seals: an env variable's, a header's or an argument's. */
 export interface SecretField {
-  /** where it goes: the program's environment, a request header, or an argument of the program */
-  to: 'env' | 'header' | 'arg'
+  /** where it goes: the program's environment, a request header, an argument of the program, or a query parameter of
+   * the address (the item's url keeps the parameter with an empty value; `name` is the parameter) */
+  to: 'env' | 'header' | 'arg' | 'url'
   /** the variable's name (API_KEY), the header's name (Authorization) or, for an argument, a name made from its flag */
   name: string
   /** the value as pasted; null when it was empty or a placeholder: the card asks for it */
@@ -66,12 +67,13 @@ export type PastedItem =
 export type PasteReason =
   | 'empty' | 'too-long' | 'too-many' | 'shell' | 'reserved-env' | 'bad-env-name' | 'bad-header' | 'bad-url'
   | 'not-https' | 'bad-json' | 'not-a-command' | 'no-command' | 'unsupported-flag' | 'not-a-package' | 'not-global'
-  | 'disabled'
+  | 'disabled' | 'secret-in-command' | 'dropped-env'
 
 /** Why a part of the paste gave no item. `message` is fixed words (and a name that passed a name check), never a value. */
 export interface PasteRefusal { reason: PasteReason; message: string }
 
-export interface PasteResult { items: PastedItem[]; refused: PasteRefusal[] }
+/** `notes`: something left out of an item that was still made (a PATH setting); fixed words, never a value. */
+export interface PasteResult { items: PastedItem[]; refused: PasteRefusal[]; notes: PasteRefusal[] }
 
 // ---- small rules
 
@@ -117,6 +119,7 @@ const headerField = (name: string, raw: string): SecretField => {
 
 /** An env name check: a refusal, or null when the name may be used. */
 function envRefusal(name: string): PasteRefusal | null {
+  if (hasSecret(name)) return { reason: 'bad-env-name', message: 'A setting name looks like a key; a key goes in the value.' }
   if (!ENV_NAME.test(name) || !LocalEnvName.safeParse(name).success) {
     const n = sayName(name)
     return { reason: 'bad-env-name', message: n ? `"${n}" is not a setting name (letters, digits and _ only).` : 'A setting name has characters a setting name cannot have.' }
@@ -195,7 +198,16 @@ function isSecretFlag(f: string): boolean {
   return words.some((w) => SECRET_WORD.test(w)) && !NOT_SECRET_WORD.test(words[words.length - 1]!) && !/^(monkey|turkey|hockey|jockey)$/.test(words[words.length - 1]!)
 }
 
-const flagFieldName = (flag: string) => flag.replace(/^-+/, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'SECRET'
+/** an option rather than a value: --word, --word=…, or -x (a value such as -abcd1234 is not one) */
+const looksFlag = (a: string) => /^--[A-Za-z][A-Za-z0-9-]*(=.*)?$/s.test(a) || /^-[A-Za-z]$/.test(a)
+
+/** text that holds a key (findSecrets) */
+const hasSecret = (v: string) => findSecrets(v).length > 0
+
+const flagFieldName = (flag: string) => {
+  const n = flag.replace(/^-+/, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60)
+  return n && !hasSecret(n) && !hasSecret(flag) ? n : 'SECRET'
+}
 
 /** Arguments with their keys taken out into fields (names unique against `taken`). */
 function liftArgs(args: string[], taken: Set<string>, secrets: SecretField[]): PastedArg[] {
@@ -209,6 +221,8 @@ function liftArgs(args: string[], taken: Set<string>, secrets: SecretField[]): P
     return n
   }
   const lift = (base: string, raw: string, prefix?: string): PastedArg => {
+    // a prefix that itself reads as a key: the whole argument is the field
+    if (prefix && hasSecret(prefix)) return lift('SECRET', prefix + raw)
     const name = unique(base)
     secrets.push(field('arg', name, raw))
     return prefix ? { secret: name, prefix } : { secret: name }
@@ -216,8 +230,8 @@ function liftArgs(args: string[], taken: Set<string>, secrets: SecretField[]): P
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
     const eq = /^(--?[A-Za-z0-9][A-Za-z0-9-_]*)=(.*)$/s.exec(a)
-    if (eq && isSecretFlag(eq[1]!)) { out.push(lift(flagFieldName(eq[1]!), eq[2]!, `${eq[1]}=`)); continue }
-    if (isSecretFlag(a) && i + 1 < args.length && !args[i + 1]!.startsWith('-')) {
+    if (eq && isSecretFlag(eq[1]!) && !hasSecret(eq[1]!)) { out.push(lift(flagFieldName(eq[1]!), eq[2]!, `${eq[1]}=`)); continue }
+    if (isSecretFlag(a) && !hasSecret(a) && i + 1 < args.length && !looksFlag(args[i + 1]!)) {
       out.push(a)
       out.push(lift(flagFieldName(a), args[++i]!))
       continue
@@ -232,7 +246,17 @@ function liftArgs(args: string[], taken: Set<string>, secrets: SecretField[]): P
     }
     out.push(a)
   }
-  return out
+  // a value that is a secret in one place is a secret everywhere in the item: the same text left as a plain argument
+  // (written twice, or also set as a setting) goes through the same field
+  const known = secrets.filter((f) => f.value && f.value.length >= 8)
+  return out.map((a) => {
+    if (typeof a !== 'string') return a
+    const f = known.find((x) => a.includes(x.value!))
+    if (!f) return a
+    if (a === f.value) return f.to === 'arg' ? { secret: f.name } : lift(f.name, a)
+    if (a.endsWith(f.value!) && f.to === 'arg') return { secret: f.name, prefix: a.slice(0, -f.value!.length) }
+    return lift('SECRET', a)
+  })
 }
 
 // ---- building items
@@ -242,13 +266,19 @@ interface Draft { name?: string; command: string; args: string[]; env: [string, 
 class Builder {
   readonly items: PastedItem[] = []
   readonly refused: PasteRefusal[] = []
+  readonly notes: PasteRefusal[] = []
   private names = new Set<string>()
+
+  note(reason: PasteReason, message: string): void {
+    if (this.notes.length < MAX_REFUSALS && !this.notes.some((r) => r.message === message)) this.notes.push({ reason, message })
+  }
 
   refuse(reason: PasteReason, message: string): void {
     if (this.refused.length < MAX_REFUSALS && !this.refused.some((r) => r.reason === reason && r.message === message)) this.refused.push({ reason, message })
   }
 
-  private uniqueName(n: string): string {
+  private uniqueName(raw: string): string {
+    const n = hasSecret(raw) ? 'server' : raw
     let name = n, k = 2
     while (this.names.has(name)) name = `${n.slice(0, 36)}-${k++}`
     this.names.add(name)
@@ -286,6 +316,8 @@ class Builder {
     const secrets: SecretField[] = []
     const names: string[] = []
     for (const [k, v] of env) {
+      // nvm-style configs set PATH so the program finds node: Trina sets PATH itself, so it is left out, not refused
+      if (k.toUpperCase() === 'PATH') { this.note('dropped-env', 'A PATH setting was left out: Trina sets PATH for the program.'); continue }
       const r = envRefusal(k)
       if (r) { this.refuse(r.reason, r.message); return }
       if (names.includes(k)) continue
@@ -293,19 +325,27 @@ class Builder {
       secrets.push(field('env', k, v))
     }
     if (names.length > MAX_ENV) { this.refuse('too-long', `A program may have at most ${MAX_ENV} settings.`); return }
+    if (hasSecret(command) || (d.cwd && hasSecret(d.cwd))) { this.refuse('secret-in-command', 'The program or its folder looks like a key; paste the key as a setting instead.'); return }
     const lifted = liftArgs(args, new Set(names), secrets)
-    const item: PastedItem = { type: 'stdio', name: this.uniqueName(d.name ? givenName(d.name) : nameFrom(guessPackage(command, args))), command, args: lifted, env: names, secrets }
+    // named after the arguments with their keys taken out (a key's place reads as an option, which is skipped)
+    const plain = lifted.map((a) => (typeof a === 'string' ? a : '-'))
+    const item: PastedItem = { type: 'stdio', name: this.uniqueName(d.name ? givenName(d.name) : nameFrom(guessPackage(command, plain))), command, args: lifted, env: names, secrets }
     if (d.cwd?.trim()) item.cwd = d.cwd.trim()
     this.push(item)
   }
 
   remote(rawName: string | undefined, rawUrl: string, transport: string | undefined, headers: [string, string][]): void {
-    const url = readUrl(rawUrl)
-    if (typeof url !== 'string') { this.refuse(url.reason, url.message); return }
+    const read = readUrl(rawUrl)
+    if (typeof read !== 'string') { this.refuse(read.reason, read.message); return }
     const secrets: SecretField[] = []
+    const lifted = liftUrl(read, secrets)
+    if (typeof lifted !== 'string') { this.refuse(lifted.reason, lifted.message); return }
+    const url = lifted
+    for (const [, v] of headers) if (v.trim().length >= 8 && url.includes(v.trim())) { this.refuse('bad-url', 'The address holds the same key as a header; Trina cannot keep one there.'); return }
+    for (const f of secrets) if (f.value && f.value.length >= 8 && url.includes(f.value)) { this.refuse('bad-url', 'The address holds a key twice; Trina cannot keep one there.'); return }
     const names: string[] = []
     for (const [k, v] of headers) {
-      if (!HEADER_NAME.test(k)) { this.refuse('bad-header', 'A header name has characters a header name cannot have.'); return }
+      if (!HEADER_NAME.test(k) || hasSecret(k)) { this.refuse('bad-header', 'A header name has characters a header name cannot have.'); return }
       if (names.some((n) => n.toLowerCase() === k.toLowerCase())) continue
       names.push(k)
       secrets.push(headerField(k, v))
@@ -321,7 +361,19 @@ class Builder {
 }
 
 /** docker's own options that take a value (the image is the first word that is neither an option nor its value) */
-const DOCKER_VALUED = /^(-e|--env|-v|--volume|--name|-p|--publish|--network|--net|-w|--workdir|--mount|--user|-u|--env-file|--entrypoint|--platform|-l|--label|-m|--memory|--cpus|-h|--hostname|--add-host|--cap-add|--cap-drop|--device|--pull|--restart|--runtime|--security-opt|--shm-size|--ulimit|--tmpfs)$/
+const DOCKER_VALUED = new RegExp('^(' + [
+  '-e', '--env', '--env-file', '-v', '--volume', '--volumes-from', '--volume-driver', '--mount', '--tmpfs', '--name', '-p', '--publish', '--expose',
+  '--network', '--net', '--network-alias', '--net-alias', '--ip', '--ip6', '--link', '--link-local-ip', '--mac-address', '--dns', '--dns-search',
+  '--dns-option', '--dns-opt', '--add-host', '-h', '--hostname', '--domainname', '-w', '--workdir', '-u', '--user', '--group-add', '--userns',
+  '--entrypoint', '--platform', '-l', '--label', '--label-file', '--annotation', '-a', '--attach', '-m', '--memory', '--memory-swap',
+  '--memory-reservation', '--memory-swappiness', '--kernel-memory', '-c', '--cpu-shares', '--cpus', '--cpuset-cpus', '--cpuset-mems',
+  '--cpu-period', '--cpu-quota', '--cpu-rt-period', '--cpu-rt-runtime', '--blkio-weight', '--blkio-weight-device', '--device-read-bps',
+  '--device-write-bps', '--device-read-iops', '--device-write-iops', '--device', '--device-cgroup-rule', '--gpus', '--cap-add', '--cap-drop',
+  '--security-opt', '--pid', '--ipc', '--uts', '--cgroupns', '--cgroup-parent', '--cidfile', '--isolation', '--runtime', '--pull', '--restart',
+  '--shm-size', '--ulimit', '--sysctl', '--storage-opt', '--stop-signal', '--stop-timeout', '--oom-score-adj', '--pids-limit', '--log-driver',
+  '--log-opt', '--health-cmd', '--health-interval', '--health-retries', '--health-timeout', '--health-start-period', '--health-start-interval',
+  '--detach-keys', '--init-path', '--io-maxbandwidth', '--io-maxiops',
+].join('|') + ')$')
 
 /** -e K=V / --env K=V / --env=K=V → -e K, with K=V in env; -e K alone: a field to fill. Only docker's own options,
  * before the image: what follows the image is the container program's arguments. */
@@ -338,7 +390,8 @@ function dockerEnv(args: string[], env: [string, string][]): string[] {
     const eq = kv.indexOf('=')
     const k = eq === -1 ? kv : kv.slice(0, eq)
     if (!env.some(([n]) => n === k)) env.push([k, eq === -1 ? '' : kv.slice(eq + 1)])
-    out.push('-e', k)
+    // PATH is left out (Builder.stdio says so): docker must not pass it on either
+    if (k.toUpperCase() !== 'PATH') out.push('-e', k)
   }
   return out
 }
@@ -352,7 +405,8 @@ function guessPackage(command: string, args: string[]): string {
       if (a.startsWith('-')) { if (valued.test(a) && !a.includes('=')) i++; continue }
       return a
     }
-    return command
+    // a launcher with nothing to name it after (its package was a key): "server"
+    return LAUNCHERS.has(base) ? '' : command
   }
   if (base === 'docker' || base === 'podman') {
     const run = args.indexOf('run')
@@ -368,6 +422,31 @@ function guessPackage(command: string, args: string[]): string {
   if (base === 'java') { const j = args.indexOf('-jar'); if (j !== -1 && args[j + 1]) return args[j + 1]! }
   if (base === 'npx' || base === 'bunx' || base === 'uvx' || base === 'pnpx') return firstPlain(0, /^(-p|--package|--from|--with|--python)$/)
   return LAUNCHERS.has(base) ? firstPlain(0) : command
+}
+
+/**
+ * An address with its keys taken out: a query parameter named like a key (api_key, apiKey, token, access_token, …) or
+ * whose value findSecrets flags becomes a 'url' field, and the address keeps that parameter with an empty value. A user
+ * or password in the address, or a key elsewhere in it (a path segment, a host label), is refused with fixed words:
+ * there is no parameter to put it back into.
+ */
+function liftUrl(href: string, secrets: SecretField[]): UrlRead {
+  const u = new URL(href)
+  if (u.username || u.password) return { reason: 'bad-url', message: 'The address has a user name or password in it; Trina cannot keep one there. Use a header for the key instead.' }
+  if (u.hash && hasSecret(u.hash)) return { reason: 'bad-url', message: 'The address has a key after its #; Trina cannot keep one there.' }
+  const names: string[] = []
+  for (const [k, v] of [...u.searchParams]) {
+    if (!(isSecretFlag(`--${k}`) || /^(apikey|api_key|key|token|access_token|auth|sig|signature|code)$/i.test(k) || hasSecret(v))) continue
+    if (names.includes(k)) continue
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(k) || hasSecret(k)) return { reason: 'bad-url', message: 'The address has a key in a parameter name; Trina cannot keep one there.' }
+    names.push(k)
+    secrets.push(field('url', k, v))
+    u.searchParams.set(k, '')
+  }
+  // the rest of the query was read value by value above (findSecrets reads "key=&b=c" as an assignment)
+  const out = u.href
+  if (hasSecret(`${u.protocol}//${u.host}${u.pathname}`) || [...u.searchParams.keys()].some(hasSecret)) return { reason: 'bad-url', message: 'The address has a key in its path or host; Trina cannot keep one there.' }
+  return out
 }
 
 type UrlRead = string | PasteRefusal
@@ -500,7 +579,7 @@ function install(manager: CliManager, words: string[], allowed: RegExp, pkg: Reg
       b.refuse('unsupported-flag', n ? `The install option ${n} is not one Trina runs.` : 'The install line has an option Trina does not run.')
       return
     }
-    if (!pkg.test(w)) { b.refuse('not-a-package', 'An install line names something that is not a package name (a file, a folder or an address).'); return }
+    if (!pkg.test(w) || hasSecret(w)) { b.refuse('not-a-package', 'An install line names something that is not a package name (a file, a folder or an address).'); return }
     if (!packages.includes(w)) packages.push(w)
   }
   if (!packages.length) { b.refuse('not-a-package', 'The install line names no package.'); return }
@@ -702,6 +781,8 @@ export function parsePasted(text: string, style: PasteStyle = 'posix'): PasteRes
     for (const line of commandLines(unfenced)) {
       if (++lines > PASTE_MAX_ITEMS * 4) break
       // a line that is JSON on its own (after a "claude mcp add-json" line would have it quoted)
+      // an address on its own line, & and all (a query string is not shell syntax here: nothing is split)
+      if (/^https?:\/\/\S+$/i.test(line)) { b.remote(undefined, line, undefined, []); continue }
       const argv = splitCommand(line, style)
       if (!argv) { b.refuse('shell', SHELL_MESSAGE); continue }
       commandLine(argv, b, style)
@@ -713,7 +794,7 @@ export function parsePasted(text: string, style: PasteStyle = 'posix'): PasteRes
   return out(b)
 }
 
-const out = (b: Builder): PasteResult => ({ items: b.items, refused: b.refused })
+const out = (b: Builder): PasteResult => ({ items: b.items, refused: b.refused, notes: b.notes })
 
 // ---- exact compare
 

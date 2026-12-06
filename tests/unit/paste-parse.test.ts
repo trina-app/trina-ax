@@ -3,8 +3,9 @@
 // secrets taken out of the command, refusals that never hold a value, the exact-compare helper, and a fuzz run.
 import { describe, expect, test } from 'bun:test'
 import { codexServers } from '../../shared/src/connect/codex-toml'
+import { findSecrets } from '../../shared/src/secrets'
 import {
-  PASTE_MAX_BYTES, PASTE_MAX_ITEMS, fieldsToFill, isPlaceholder, nameFrom, parsePasted, reservedEnvName, samePasted, samePasteResult,
+  PASTE_MAX_BYTES, PASTE_MAX_ITEMS, fieldsToFill, isPlaceholder, nameFrom, parsePasted, pastedKey, reservedEnvName, samePasted, samePasteResult,
   type PasteResult, type PastedItem,
 } from '../../shared/src/connect/paste'
 
@@ -316,13 +317,14 @@ describe('refusals', () => {
   })
 
   test('reserved env names in every form, any case', () => {
-    for (const n of ['HOME', 'TMPDIR', 'PATH', 'HTTP_PROXY', 'https_proxy', 'ALL_PROXY', 'NO_PROXY', 'no_proxy', 'Path']) {
+    for (const n of ['HOME', 'TMPDIR', 'HTTP_PROXY', 'https_proxy', 'ALL_PROXY', 'NO_PROXY', 'no_proxy', 'home']) {
       for (const text of [`${n}=x npx foo`, `claude mcp add s -e ${n}=x -- npx foo`, `codex mcp add s --env ${n}=x -- npx foo`, `docker run -i -e ${n}=x img`,
         JSON.stringify({ s: { command: 'npx', env: { [n]: 'x' } } }), `[mcp_servers.s]\ncommand = "npx"\nenv = { ${n} = "x" }`]) {
         const r = refusedOnly(text)
         expect([text, r[0]!.reason]).toEqual([text, 'reserved-env'])
       }
     }
+    expect(reservedEnvName('PATH')).toBe(true)
     expect(reservedEnvName('MY_PROXY')).toBe(true)
     expect(reservedEnvName('PROXYMAN')).toBe(false)
     expect(reservedEnvName('HOMEPAGE')).toBe(false)
@@ -339,6 +341,22 @@ describe('refusals', () => {
       expect(r.refused.length).toBeGreaterThan(0)
       expect([t, JSON.stringify(r.refused)]).not.toContain(KEY)
       expect(JSON.stringify(r.refused)).not.toContain(KEY)
+    }
+  })
+
+  test('PATH is left out with a note, not refused (nvm configs set it), in every form', () => {
+    for (const text of [
+      JSON.stringify({ mcpServers: { s: { command: 'npx', args: ['-y', 'x-mcp'], env: { PATH: '/Users/me/.nvm/versions/node/v22/bin:/usr/bin', K: 'v' } } } }),
+      'PATH=/x npx -y x-mcp K=v', 'claude mcp add s -e Path=/x -- npx -y x-mcp', '[mcp_servers.s]\ncommand = "npx"\nenv = { PATH = "/x" }', 'docker run -i -e PATH=/x img',
+    ]) {
+      const r = parsePasted(text)
+      expect([text, r.refused]).toEqual([text, []])
+      expect(r.items).toHaveLength(1)
+      const it = r.items[0]!
+      if (it.type !== 'stdio') throw new Error()
+      expect(it.env.map((n) => n.toUpperCase())).not.toContain('PATH')
+      expect(JSON.stringify(it.args)).not.toContain('PATH')
+      expect(r.notes.map((n) => n.reason)).toEqual(['dropped-env'])
     }
   })
 
@@ -422,6 +440,69 @@ describe('secrets', () => {
   })
 })
 
+describe('review of #1153', () => {
+  test('a name is never a key: secret-flag values and findSecrets words are skipped', () => {
+    expect(one('npx --token supersecretvalue123 pkg-mcp')).toMatchObject({ name: 'pkg' })
+    expect(one(`npx --api-key ${KEY} -y pkg-mcp`)).toMatchObject({ name: 'pkg' })
+    expect(one('uvx --api-key abcdef123456 mcp-pkg')).toMatchObject({ name: 'pkg' })
+    expect(one(`npx -y ${GHP}`)).toMatchObject({ name: 'server' })
+    expect(one(`{"${GHP}":{"command":"npx","args":["x-mcp"]}}`)).toMatchObject({ name: 'server' })
+    for (const t of ['npx --token supersecretvalue123 pkg', `npx --api-key ${KEY} -y pkg`, 'uvx --api-key abcdef123456 mcp-pkg', `npx -y ${GHP}`]) {
+      const it = one(t)
+      if (it.type === 'cli') throw new Error()
+      for (const f of it.secrets) expect(it.name.toLowerCase()).not.toContain(f.value!.toLowerCase())
+    }
+  })
+
+  test('a key flag\'s value that starts with - is still a key', () => {
+    const it = one('npx -y x-mcp --token -abcd1234')
+    expect(it).toMatchObject({ args: ['-y', 'x-mcp', '--token', { secret: 'TOKEN' }], secrets: [{ to: 'arg', name: 'TOKEN', value: '-abcd1234' }] })
+    expect(one('npx -y x-mcp --token --verbose')).toMatchObject({ args: ['-y', 'x-mcp', '--token', '--verbose'], secrets: [] })
+  })
+
+  test('a key in an address query becomes a url field; the url keeps the parameter empty', () => {
+    for (const text of [
+      `https://mcp.example.com/mcp?api_key=${KEY}&team=acme`,
+      `claude mcp add -t http x "https://mcp.example.com/mcp?api_key=${KEY}&team=acme"`,
+      JSON.stringify({ x: { url: `https://mcp.example.com/mcp?api_key=${KEY}&team=acme` } }),
+      `[mcp_servers.x]\nurl = "https://mcp.example.com/mcp?api_key=${KEY}&team=acme"`,
+    ]) {
+      const it = one(text)
+      expect(it).toMatchObject({ type: 'remote', url: 'https://mcp.example.com/mcp?api_key=&team=acme', secrets: [{ to: 'url', name: 'api_key', value: KEY }] })
+      expect(pastedKey(it)).not.toContain(KEY)
+    }
+    expect(one('https://a.example.com/mcp?apiKey=<YOUR_KEY>')).toMatchObject({ url: 'https://a.example.com/mcp?apiKey=', secrets: [{ to: 'url', name: 'apiKey', value: null }] })
+    expect(one(`https://a.example.com/mcp?x=${GHP}`)).toMatchObject({ secrets: [{ to: 'url', name: 'x', value: GHP }] })
+  })
+
+  test('a user or password, or a key in a path, is refused with fixed words', () => {
+    for (const text of ['https://user:pw@mcp.example.com/mcp', JSON.stringify({ x: { url: 'https://user:pw@mcp.example.com/mcp' } }), `[mcp_servers.x]\nurl = "https://u:${KEY}@h.example.com/mcp"`, `https://mcp.example.com/s/${GHP}/mcp`]) {
+      const r = refusedOnly(text)
+      expect(r[0]!.reason).toBe('bad-url')
+      expect(JSON.stringify(r)).not.toContain('pw')
+      expect(JSON.stringify(r)).not.toContain(KEY)
+      expect(JSON.stringify(r)).not.toContain(GHP)
+    }
+  })
+
+  test('a bare address with & is an address, not shell syntax', () => {
+    expect(one('https://mcp.example.com/mcp?a=1&b=2')).toMatchObject({ type: 'remote', url: 'https://mcp.example.com/mcp?a=1&b=2', secrets: [] })
+    expect(one('  https://mcp.example.com/sse?x=1&y=2  ')).toMatchObject({ transport: 'sse' })
+  })
+
+  test('docker options that take a value are skipped when naming the image', () => {
+    expect(one('docker run -i --gpus all --pid host --ipc host --log-driver none --log-opt max-size=1m --cpus 1 img/srv-mcp:1')).toMatchObject({ name: 'srv' })
+  })
+
+  test('a key in the program, its folder, a setting name, a header name or a package is refused', () => {
+    expect(refusedOnly(`{"x":{"command":"${GHP}"}}`)[0]!.reason).toBe('secret-in-command')
+    expect(refusedOnly(`{"x":{"command":"npx","cwd":"/srv/${GHP}"}}`)[0]!.reason).toBe('secret-in-command')
+    expect(refusedOnly(`{"x":{"command":"npx","env":{"${GHP}":"1"}}}`)[0]!.reason).toBe('bad-env-name')
+    expect(refusedOnly(`{"x":{"url":"https://a.example.com","headers":{"${GHP}":"1"}}}`)[0]!.reason).toBe('bad-header')
+    expect(refusedOnly(`pip install ${GHP}`)[0]!.reason).toBe('not-a-package')
+  })
+})
+
 describe('exact compare', () => {
   test('the same connector in two forms is the same; values and names do not count', () => {
     const a = parsePasted(`claude mcp add gh -e GITHUB_TOKEN=${GHP} -- npx -y @modelcontextprotocol/server-github`)
@@ -440,7 +521,7 @@ describe('exact compare', () => {
     expect(samePasted(one('claude mcp add -t http a https://a.example.com/mcp -H "X: 1"'), one('https://a.example.com/mcp'))).toBe(false)
     expect(samePasted(one('npm i -g cowsay'), one('pip install cowsay'))).toBe(false)
     expect(samePasted(one('npx -y x-mcp --token abc'), one('npx -y x-mcp --token=abc'))).toBe(false)
-    const r: PasteResult = { items: [], refused: [] }
+    const r: PasteResult = { items: [], refused: [], notes: [] }
     expect(samePasteResult(r, parsePasted('npx -y x-mcp'))).toBe(false)
   })
 })
@@ -502,6 +583,35 @@ describe('fuzz: no input throws or reaches the last-resort catch', () => {
   test('mutated samples', () => {
     for (let i = 0; i < 2500; i++) check(mutate(pick(samples)), rnd() < 0.5 ? 'posix' : 'windows')
   })
+  // keys findSecrets reads as keys, put in every place a key can go; mutations move, cut and copy them around
+  const KEYS = ['ghp_FUZZ0001notreal2222abcdEFGH3333ijkl', 'sk-ant-api03-FuZz9q8W7e6R5t4Y3u2I1oPaSdFgHjKl', ['xo', 'xb-1234567890-0987654321-FuZzAbCdEfGhIjKlMnOpQr'].join(''), 'AKIAFUZZ1234NOTREAL5']
+  const templates = [
+    (k: string) => `npx -y some-mcp --api-key ${k}`, (k: string) => `npx --token ${k} pkg-mcp`, (k: string) => `npx -y ${k}`, (k: string) => `uvx --api-key=${k} mcp-pkg`,
+    (k: string) => `claude mcp add s -e K=${k} -- npx -y x-mcp`, (k: string) => `claude mcp add -t http s https://a.example.com/mcp -H "Authorization: Bearer ${k}"`,
+    (k: string) => `codex mcp add s --env K=${k} -- npx y-mcp`, (k: string) => `docker run -i -e K=${k} img`, (k: string) => `https://a.example.com/mcp?api_key=${k}&b=2`,
+    (k: string) => JSON.stringify({ mcpServers: { s: { command: 'npx', args: ['x-mcp', '--secret', k], env: { K: k } }, r: { url: `https://a.example.com/mcp?token=${k}`, headers: { 'X-Key': k } } } }),
+    (k: string) => `[mcp_servers.s]\ncommand = "npx"\nargs = ["--token", "${k}"]\nenv = { K = "${k}" }\n[mcp_servers.r]\nurl = "https://a.example.com/mcp?key=${k}"`,
+  ]
+  test('no key appears in a name, a url, an argument or pastedKey; a lifted value is nowhere else', () => {
+    for (let i = 0; i < 3000; i++) {
+      const k = pick(KEYS)
+      const t = rnd() < 0.3 ? pick(templates)(k) : mutate(pick(templates)(k))
+      const style = rnd() < 0.5 ? 'posix' : 'windows'
+      check(t, style)
+      for (const it of parsePasted(t, style).items) {
+        const plain = [it.type === 'cli' ? '' : it.name, it.type === 'remote' ? it.url : '', ...(it.type === 'stdio' ? it.args.filter((a): a is string => typeof a === 'string') : []), pastedKey(it)]
+        // every string pastedKey is made of, one by one: none holds what findSecrets reads as a key (the url by its parts:
+        // findSecrets reads "a=&b=c" as an assignment)
+        const parts: string[] = it.type === 'stdio' ? [it.name, it.command, it.cwd ?? '', ...it.env, ...it.args.filter((a): a is string => typeof a === 'string'), ...it.args.flatMap((a) => (typeof a === 'string' ? [] : [a.secret, a.prefix ?? '']))]
+          : it.type === 'remote' ? (() => { const u = new URL(it.url); return [it.name, `${u.protocol}//${u.host}${u.pathname}`, ...[...u.searchParams].flat(), ...it.headers] })()
+          : it.packages
+        for (const p of parts) if (findSecrets(p).length) throw new Error(`key left in ${JSON.stringify(p).slice(0, 120)} from ${JSON.stringify(t).slice(0, 200)}`)
+        // and the values the parser did lift stay out of those places too
+        for (const f of it.secrets) if (f.value && f.value.length >= 12) for (const p of plain) if (p.includes(f.value)) throw new Error(`lifted value left in ${JSON.stringify(p).slice(0, 160)} from ${JSON.stringify(t).slice(0, 300)}`)
+      }
+    }
+  })
+
   test('large hostile input stays fast', () => {
     const t0 = performance.now()
     parsePasted('{'.repeat(30000))
