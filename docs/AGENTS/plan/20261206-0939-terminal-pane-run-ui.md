@@ -2,7 +2,8 @@
 
 - Date (UTC): 2026-12-06 09:39
 - Branch: `fix/terminal-pane-run-ui`
-- Status: draft, direction approved by the owner 2026-12-06 ("괜찮은데?"); waiting for the plan review before building
+- Status: in progress. Direction approved by the owner 2026-12-06 ("괜찮은데?"); plan review passed with 8 blockers,
+  folded in below ("Plan review"); where the review and the text above differ, the review wins
 - Where: desktop/ (main process, its own trusted views), shared/ (terminal tool input, step words, bridge), server/
   (step label, prompt lines), web/ (steps, folder chip). Why: the run and the folder are the desktop app's; the step
   list and the composer are the web app's, which the phone shell shows too (docs/REPOSITORY-RULES.md)
@@ -210,6 +211,88 @@ The choices, with why:
   | 14 | Menu and keys | No terminal item, Ctrl+` does nothing |
 
 - Screenshots before (0.40.0 pane) and after, every row above, into the PR.
+
+## Plan review (2026-12-06): what changes
+
+An independent review passed the direction with eight blockers. They are part of the plan; where they differ from the
+Decisions above, they win.
+
+- **B1. The card's headline is the app's own words, never the AI's.** The server, or text the AI read, controls the
+  description. Title: the app's words for the command (`shellWorkWords` / `SHELL_KIND_WORDS` and the rules'
+  classification), e.g. "파일 이름을 찾아요", "패키지를 설치해요". The command is always visible as one mono line, cut in
+  the middle when long, the whole line under 자세히. The AI's note is a muted second line through `shellDescription()`.
+  A risky kind (deletes, installs, network uploads, sudo, writes outside the folder, whole-home walks) gets one
+  seal-coloured line from the app's own classification. `RunQuestion.risk` is required and set by the app only.
+- **B2. The page cannot move the card freely.** The card is pinned to the bottom of the page column, just above the
+  composer; it takes only x and width from `composerBox` (clamped, at least 360 px). Its place is frozen while a
+  question shows; only a window resize moves it. `shownAt` is set when main has actually placed the view and reset on
+  every move, resize, focus or visibility change; the 1-second lock covers the keyboard too. First focus is on 실행 안 함;
+  Esc = 실행 안 함; after it the keyboard goes back to the composer. The card stays the top view.
+- **B3. A question for another chat uses that chat's folder.** `aiCall` uses `homedir()` when the asking chat is not the
+  shown one (main/terminal.ts around 1071 and 1143). The folder comes from the asking chat's own link; with none, the
+  folder question. Never the home folder as a fallback.
+- **B4. A linked folder that is gone is "folder missing", not home.** `folder()` falls back to `homedir()` (around 346).
+  Instead: a dot on the chip, and the next run shows the folder question with the old name. "or their home folder" goes
+  out of the `terminal_run` description.
+- **B5. Commands that wait for input.** The AI's shell gets `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=true`,
+  `npm_config_yes=true`, `PIP_NO_INPUT=1`, `DEBIAN_FRONTEND=noninteractive`; `CI` is not set (it changes how many tools
+  behave and print, more than it helps). A prompt line: use `--yes`/`-y`, never `sudo` without `-n`. A run that is idle
+  and ends in a prompt pattern ("password:", "[y/N]", "(yes/no)", "Press any key", "?" at the end of the last line) is
+  "waiting for input": the step says so and `terminal_read` says so. Stop: Ctrl-C, then after 2 s the whole process
+  group is killed (Windows: `taskkill /T /F`). No card ever asks for a password.
+- **B6. A newer app with an older server has no chip.** The app menu gets "폴더와 실행 중인 프로그램…", which opens the
+  same trusted panel, listing the running programs of every chat.
+- **B7. No "홈 폴더에서 실행" button.** The home folder is reachable only through the system picker, for that one run,
+  never saved. A whole-home walk (`find ~`, `du ~`, `grep -r ~`, `ls -R ~`) is never auto-allowed and its card title is
+  "홈 폴더 전체를 살펴봐요".
+- **B8. Output to the page is limited.** `terminal.output(callId)` answers only calls this window relayed, for the
+  current team; the same size cap the AI got; seal and setup lines out; secrets masked (`maskSecrets`); plain text only.
+
+Should-fix, also in:
+
+- The card sits above the composer, not over it.
+- A question for another chat says "다른 채팅 '…'에서 요청" with a link to that chat.
+- Several questions queue: the card says "질문 1개 더 있어요"; each has its own 3-minute timeout.
+- From the folder question straight to the run question. "Both sides hold files" is no longer a card in the way of the
+  run: it becomes the chip's dot and its panel question, and the folder's sync waits until it is answered (the run
+  goes on in the folder as it is).
+- Folder suggestions scan only places that need no permission: ~/Projects, ~/projects, ~/dev, ~/code, ~/work, ~/src,
+  ~/GitHub, ~/github, ~/source/repos, and Desktop and Documents only where access already exists (macOS). readdir with
+  file types, no links or junctions followed, same device only, hidden folders, node_modules, Library and AppData
+  skipped, about 300 ms at most, cached. On Linux the localized names come from `~/.config/user-dirs.dirs`.
+- "새 폴더 만들기" makes `~/Trina/<name>`. `cloudFolder()` is checked before any folder is offered.
+- A folder with `.git` (a folder or a file, as worktrees have) suggests GitHub mode instead of Trina's sync by default;
+  SSH alias remotes (`git@github-x:owner/repo`) count when the alias's host is github.com in `~/.ssh/config`, else the
+  person picks.
+- Shared chats: the step words merge with `SHARED_LABEL`; on web and phone the step says "<이름>님의 컴퓨터에서
+  실행됐어요". The one-time shared notice stays.
+- While a program runs, 자세히 shows its last lines live. A localhost address in the output gets 열기, on that computer
+  only. Team switch, sign-out and chat delete: the person's programs stop as tabs do today (setPerson / closeAll); a
+  deleted chat's programs stop.
+- A prompt line for a turn sent from the phone or the web: runs happen only in the desktop app; if it is not open, say so.
+  The app quitting mid-run: the step says "앱이 닫혀서 멈췄어요".
+- The card's view reloads if its renderer crashes (the question shows again).
+- Plain error words everywhere (no "pty", "exit code 127": "이 컴퓨터에 'x' 프로그램이 없어요").
+- Accessibility: a shortcut to the card (Cmd/Ctrl+Shift+Enter focuses it), Tab order, Enter = the focused button,
+  Esc = 실행 안 함, a live region on the waiting step.
+- Migration: the pane's saved settings (open, place, size, window bounds) are dropped; links and rules stay. Settings ›
+  Allowed renames its section to "이 컴퓨터에서 실행하는 명령". terminal_read / run / stop descriptions are rewritten (no
+  tabs the user sees). Docs: tests/ai-scenarios/feature-scope.ts, docs/OFFICE.md, docs/install/guide.html,
+  desktop/README.md, docs/ASKS.md, docs/CONNECTIONS.md, the folder-sync decisions.
+- Reuse: `localizeStep` (the box_shell path), `steps.cardWaiting`, the existing expandable step row.
+- Auto mode: a separate plan (PR #1159) builds on `RunQuestion`; `risk` and the question object stay reusable, and the
+  card never decides anything itself.
+
+**Split into four PRs**, each with this plan linked, each queued when it is ready (after review):
+
+1. Discard redirects (step 9): `desktop/src/common/terminal-rules*.ts`, tests, decision. Note for the security
+   review: the owner's line got Always through `find *` (its quoted `*` could not be an exact rule), not through the
+   redirect, which POSIX already read as no write. Also in it: a redirect to or from a file is asked every time, with
+   no Always and no rule covering it (the owner's brief: "every other redirect stays always-ask"), and descriptors
+   above 2 are refused.
+2. shared/ and server/: `description`, the step label merge, prompt lines, tool descriptions.
+3. desktop main and the trusted view: B1–B7, the pane's removal, the migration, e2e.
+4. web with bridge version 5: the chip, `composerBox`, step output (B8), locales.
 
 ## Result
 
