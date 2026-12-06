@@ -933,9 +933,12 @@ export class Integrations {
     const L = locale
     const me = activeUser(this.db, viewer.id)
     if (!me || isGuestUser(this.db, viewer.id)) return fail('forbidden')
-    if (input.scope === 'team' && !isAdmin(me.role)) fail('forbidden', say('programTeamAdmin', L))
-    // a team program is added from a stepped-up sign-in, like managing a team connection (manageable)
-    if (input.scope === 'team' && !mayManageNow(this.ctx, viewer.id, me.role)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+    // a team program is added by an owner or admin from a stepped-up sign-in, like managing a team connection
+    // (manageable); the role only picks which refusal they read
+    if (input.scope === 'team' && !mayManageNow(this.ctx, viewer.id, me.role)) {
+      if (isAdmin(me.role)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      fail('forbidden', say('programTeamAdmin', L))
+    }
     if (input.scope === 'personal' && !getTeamSettings(this.db).personalIntegrations) fail('forbidden', say('personalOff', L))
     if (!localOn(this.db)) fail('forbidden', say('localOff', L))
     if (input.scope === 'personal' && input.access) fieldError(L, 'access', 'accessTeamOnly')
