@@ -16,6 +16,7 @@ import { installPanelPorts } from './panel-targets'
 import { answerAsk as answerLocalAsk, askProfiles, askView, autoLocal, noticeOff, checkLocal, enableLocal, probeHelper, renameLocal, setAllProfiles, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, markSetupStarted, setupApps, skipProfile, turnOffLocal, uninstallLocal, watchSetup, type LocalStatus } from './local'
 import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
 import { armAutoPair, autoPair, tellApp } from './app-hello'
+import { openWelcome, showLinkedTab } from './welcome-tab'
 
 export interface PopupStatus {
   linked: boolean
@@ -81,17 +82,20 @@ chrome.runtime.onInstalled.addListener((d) => {
   void autoLocal()
   // added to this profile: the desktop app links it now, no click (docs/decisions/20261205-chrome-install-connects-itself.md);
   // updated: the app learns which link this profile holds
-  if (d?.reason === 'install') void armAutoPair().then(appLink)
+  // not linked by the app (added from the store on its own): one tab with the ways to use it, once
+  if (d?.reason === 'install') void armAutoPair().then(appLink).catch(() => false).then((ok) => { if (!ok) return openWelcome(d.reason) })
   else void tellApp()
 })
 
 /** A fresh install linked by the desktop app in the background: connect now, tell the app which profile holds the link,
- * and say so in one tab ("Connected to <team>") where the person is (the store page) */
-async function appLink(): Promise<void> {
-  if ((await autoPair()) !== 'linked') return
+ * and say so in one tab ("Connected to <team>") where the person is (the store page): the welcome tab when it is open
+ * (never two tabs). True when linked now. */
+async function appLink(): Promise<boolean> {
+  if ((await autoPair()) !== 'linked') return false
   await linked()
   void tellApp()
-  void chrome.tabs.create({ url: chrome.runtime.getURL('pair.html#linked'), active: true }).catch(() => {})
+  await showLinkedTab()
+  return true
 }
 void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
