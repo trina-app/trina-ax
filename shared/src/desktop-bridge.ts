@@ -148,7 +148,9 @@ export const TERMINAL_BRIDGE_VERSION_SYNC = 4
  * it answers the turn-start report (TERMINAL_TURN_CALL: its own mode, the folder's facts) and the rule check
  * (TERMINAL_CHECK_CALL), and honours BrowserCall.auto only while its own mode is Auto. The server runs a turn in Auto
  * only for such a window. */
-export const TERMINAL_BRIDGE_VERSION_AUTO = 5
+// (5 is TERMINAL_BRIDGE_VERSION_INLINE of the pane's removal, plan 20261206-0939-terminal-pane-run-ui.md: an app of 6 has
+// both, so Auto's sheet and block card sit in that app's trusted run card)
+export const TERMINAL_BRIDGE_VERSION_AUTO = 6
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */

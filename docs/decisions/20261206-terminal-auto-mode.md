@@ -34,7 +34,7 @@
   terminal tools are offered (`terminalOff`: never Slack, a scheduled or recovered run, a guest, a confidential, template
   or restricted run, a sub-agent); auto mode is on for the person (`autoModeOn`); not a shared or project chat, nor a
   chat other people wrote in (below); the engine is Claude Code; the connection passes the review; the window's app has
-  Auto mode (pane version 5) on an open WebSocket; and the app answers the turn-start report with its own mode on that
+  Auto mode (pane version 6; 5 is the pane's removal, `TERMINAL_BRIDGE_VERSION_INLINE`) on an open WebSocket; and the app answers the turn-start report with its own mode on that
   computer set to 자동.
 - **Rule, connections:** only a Claude subscription through the model proxy. Not an Anthropic-compatible gateway (it
   drops the review: every reviewed run is refused for the whole session), not an Anthropic API key and not the office
