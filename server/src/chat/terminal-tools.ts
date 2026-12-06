@@ -179,7 +179,9 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       // what it allows), and a run the person approved on the prompt card is the app's own approval (security review of
       // #1179, blocking 1 and item 4)
       const prompted = autoState ? autoState.prompted.delete(command) : false
-      const verdict = autoState && !autoState.paused && !hook && !prompted ? { verdict: 'allowed' as const, by: 'classifier' as const } : undefined
+      // and only for a line the hook passed on to the review: anything else (no hook answer, another line) has no verdict
+      const passedOn = autoState ? autoState.passed.delete(command) : false
+      const verdict = autoState && !autoState.paused && !hook && !prompted && passedOn ? { verdict: 'allowed' as const, by: 'classifier' as const } : undefined
       let callId: string | null = null
       const prepare = plan ? (id: string, deadline: number) => { callId = id; return plan.prepare(id, deadline, win) } : undefined
       let r: BrowserResult

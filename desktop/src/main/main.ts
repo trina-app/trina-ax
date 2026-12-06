@@ -555,7 +555,7 @@ const fromChrome = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.se
 const fromHostbar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.hostbar.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 /** Auto mode's facts for the sheet, from the team server through the app's own request (GET /api/me): the team value
  * and why the AI's connection cannot use Auto. null: no answer (no sheet). */
-async function autoFactsOf(http: SyncHttp | undefined): Promise<{ team: 'allowed' | 'default' | null; off: 'engine' | 'gateway' | 'office-login' | 'connection' | null } | null> {
+async function autoFactsOf(http: SyncHttp | undefined): Promise<{ team: 'allowed' | 'default' | null; off: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' | null } | null> {
   if (!http) return null
   try {
     const r = await http.json('GET', '/api/me')
@@ -563,7 +563,9 @@ async function autoFactsOf(http: SyncHttp | undefined): Promise<{ team: 'allowed
     if (!me) return null
     const t = me.team?.autoMode
     const off = me.user?.terminalAutoOff
-    return { team: t === 'allowed' || t === 'default' ? t : null, off: off === 'engine' || off === 'gateway' || off === 'office-login' || off === 'connection' ? off : null }
+    // (Me.team.autoMode is absent while the team value is off, or for someone who may not use it: the sheet says so)
+    if (t !== 'allowed' && t !== 'default') return { team: null, off: 'team' }
+    return { team: t, off: off === 'engine' || off === 'gateway' || off === 'office-login' || off === 'connection' ? off : null }
   } catch { return null }
 }
 

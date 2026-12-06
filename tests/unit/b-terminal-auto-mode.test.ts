@@ -249,13 +249,15 @@ describe("the hook's tool (Rule A)", () => {
 })
 
 describe('the verdict on a run, and its audit row', () => {
-  const runExec = (o: { autoAttempt: boolean; paused?: boolean; hook?: boolean }) => {
+  const runExec = (o: { autoAttempt: boolean; paused?: boolean; hook?: boolean; notPassed?: boolean }) => {
     const calls: { tool: string; terminal?: { auto?: unknown } }[] = []
     const e = exec({ calls })
     Object.assign(e, { autoAttempt: o.autoAttempt, terminalAuto: newAutoState([]), redact: (s: string) => s, livePrincipal: () => ({}), files: {}, confirmSharedTerminal: async () => null, patchToolStep: () => {} })
     e.terminalAuto.paused = !!o.paused
     if (o.hook) e.terminalAuto.hook.set('npm test', { by: 'rule', ms: 12 })
     e.terminalAuto.asked.set('npm test', [Date.now() - 900])
+    // the hook passed the line on to the review (HOOK_PASS), as it does before the review lets a run through
+    if (!o.hook && !o.notPassed) e.terminalAuto.passed.add('npm test')
     return { e, calls }
   }
   const lastAudit = () => JSON.parse((db.query("SELECT detail FROM audit_log WHERE action = 'ai.terminal' ORDER BY id DESC LIMIT 1").get() as { detail: string }).detail)
@@ -400,5 +402,32 @@ describe('the security review of #1179', () => {
     expect(getTeamSettings(db).autoMode).toBe('allowed')
     const accounts = readFileSync(join(import.meta.dir, '../../server/src/auth/accounts.ts'), 'utf8')
     expect(accounts).not.toContain('settleNewTeamAutoMode')
+  })
+})
+
+describe('the re-review of #1179', () => {
+  test('a verdict only for a line the hook passed on to the review: no hook answer, or another line, goes with none', async () => {
+    const calls: { tool: string; terminal?: { auto?: unknown } }[] = []
+    const e = exec({ calls })
+    Object.assign(e, { autoAttempt: true, terminalAuto: newAutoState([]), redact: (x: string) => x, livePrincipal: () => ({}), files: {}, confirmSharedTerminal: async () => null, patchToolStep: () => {} })
+    await terminalTool(e, 'terminal_run').call({ command: 'npm test' }, e.files)
+    expect(calls.at(-1)?.terminal?.auto).toBeUndefined()
+    e.terminalAuto.passed.add('npm run build')
+    await terminalTool(e, 'terminal_run').call({ command: 'npm test' }, e.files)
+    expect(calls.at(-1)?.terminal?.auto).toBeUndefined()
+    e.terminalAuto.passed.add('npm test')
+    await terminalTool(e, 'terminal_run').call({ command: 'npm test' }, e.files)
+    expect(calls.at(-1)?.terminal?.auto).toEqual({ verdict: 'allowed', by: 'classifier' })
+    // once: the same line again needs the hook again
+    await terminalTool(e, 'terminal_run').call({ command: 'npm test' }, e.files)
+    expect(calls.at(-1)?.terminal?.auto).toBeUndefined()
+  })
+  test('the hook tool records what it passes on (no rule, no answer, an error), never what it allows', async () => {
+    const pass = exec({ check: { allow: false } }); pass.terminalAuto = newAutoState([])
+    await terminalCheckTool(pass).call({ command: 'npm test' }, {} as never)
+    expect(pass.terminalAuto.passed.has('npm test')).toBe(true)
+    const allow = exec({ check: { allow: true, by: 'rule' } }); allow.terminalAuto = newAutoState([])
+    await terminalCheckTool(allow).call({ command: 'npm test' }, {} as never)
+    expect(allow.terminalAuto.passed.has('npm test')).toBe(false)
   })
 })

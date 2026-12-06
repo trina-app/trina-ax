@@ -27,7 +27,7 @@ import { SyncStore } from './sync/state'
 import { dropOldFallback, type TrashFn } from './sync/write'
 import { folderEmpty, GitHubFolders, type GitHubFolderState, type GitHubInfo } from './sync/github'
 import { cloneLine, commitOnly, movesCodeStrict, pullsThenRuns } from '../common/github-mode'
-import { autoFloor, exactOnly, remotesOf, throughGitDir, verdictRuns, writeProtected, writeRefused, type TermAutoMode } from '../common/terminal-auto'
+import { autoFloor, exactOnly, throughGitDir, verdictRuns, writeProtected, writeRefused, type TermAutoMode } from '../common/terminal-auto'
 import { safeWrite } from './sync/write'
 import { TerminalWriteInput, TERMINAL_WRITE_MAX_BYTES } from '@mycel/shared/terminal-tools'
 import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api/browser-app'
@@ -368,7 +368,7 @@ export class TerminalHost {
    * the team value, for its words; `off`: why the AI's connection cannot use Auto (the sheet says so and offers no 자동).
    * Returns the mode chosen (null: no answer), which the page then saves as the person's own value.
    */
-  async openAutoMode(team: string, me: string, o: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
+  async openAutoMode(team: string, me: string, o: { first?: boolean; team?: 'allowed' | 'default'; off?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
     if (!this.available) return null
     // one sheet at a time: a page that opens it again and again queues nothing (security review of #1179, item 8)
     if (this.asks.some((a) => a.kind === 'auto-mode')) return null
@@ -397,13 +397,8 @@ export class TerminalHost {
     const f = this.folder()
     if (!f.chosen || !f.path) return answer(mode)
     const folder = realFolder(f.path)
-    let remotes: string[] = []
-    try {
-      const cfg = join(folder, '.git', 'config')
-      // the folder's own .git folder only (a .git file pointing elsewhere, or a link, is not read)
-      if (lstatSync(join(folder, '.git')).isDirectory() && lstatSync(cfg).isFile()) remotes = remotesOf(readOneLink(cfg, 256 * 1024).toString('utf8'))
-    } catch { remotes = [] }
-    return answer(mode, { name: folderName(folder, realFolder(homedir())).slice(0, 200) || 'folder', remotes, visibility: 'unknown' })
+    // the folder's name only: the server does not use remotes from this report (it comes through the page)
+    return answer(mode, { name: folderName(folder, realFolder(homedir())).slice(0, 200) || 'folder', remotes: [], visibility: 'unknown' })
   }
 
   /**

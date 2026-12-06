@@ -158,7 +158,7 @@ function blockedWhy(reason: string | undefined): UiKey {
 function autoCard(q: RunQuestion): HTMLElement {
   buttons.length = 0
   const title = q.autoFirst === 'default' ? tr('auto.firstDefault') : q.autoFirst ? tr('auto.firstAllowed') : tr('auto.title')
-  const off = q.autoOff ? h('div', { class: 'rc-why', 'data-testid': 'auto-off' }, tr(q.autoOff === 'engine' ? 'auto.offEngine' : 'auto.offConnection')) : null
+  const off = q.autoOff ? h('div', { class: 'rc-why', 'data-testid': 'auto-off' }, tr(q.autoOff === 'team' ? 'auto.offTeam' : q.autoOff === 'engine' ? 'auto.offEngine' : 'auto.offConnection')) : null
   const choice = (key: UiKey, note: UiKey, on: boolean) => h('div', { class: 'rc-sub', 'data-testid': on ? 'auto-now' : undefined }, `${tr(key)}${on ? ' ✓' : ''} · ${tr(note)}`)
   const row = q.autoOff
     ? h('div', { class: 'rc-actions' }, btn(tr('auto.close'), 'auto-close', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true, primary: true }))

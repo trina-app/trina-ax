@@ -166,8 +166,11 @@ export interface TerminalAutoState {
   notes: string[]
   /** lines the person approved on the prompt card: their run goes with no verdict (the app keeps its own approval) */
   prompted: Set<string>
+  /** lines Trina's hook explicitly passed on to the review (HOOK_PASS): only such a line can carry the review's verdict;
+   * anything else (no hook answer, a mismatch) goes without one and the app asks (re-review of #1179) */
+  passed: Set<string>
 }
-export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false, notes: [], prompted: new Set() })
+export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false, notes: [], prompted: new Set(), passed: new Set() })
 
 /** Claude Code's answer from the prompt tool (--permission-prompt-tool): the input unchanged on a yes (never another
  * line: the line shown is the line run), the reason on a no */
@@ -255,16 +258,17 @@ export function terminalCheckTool(exec: TurnExec): Tool {
       const command = rawArgs && typeof rawArgs === 'object' && typeof (rawArgs as { command?: unknown }).command === 'string' ? (rawArgs as { command: string }).command : ''
       const s = exec.terminalAuto
       const pass = { content: [{ type: 'text' as const, text: HOOK_PASS }], summary: `${TERMINAL_CHECK_TOOL} -> review` }
-      if (!s || !command || command.length > 4000 || !exec.appWindow) return pass
+      if (!s || !command || command.length > 4000 || !exec.appWindow) { if (s && command) s.passed.add(command); return pass }
       const t0 = Date.now()
       const signal = AbortSignal.any([exec.abort.signal, AbortSignal.timeout(TERMINAL_CHECK_WAIT_MS)])
       try {
         const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_CHECK_CALL, args: { command }, signal, terminal: { user: exec.spec.userId } })
-        if (!r.ok || !r.check?.allow) return pass
+        if (!r.ok || !r.check?.allow) { s.passed.add(command); return pass }
         const by = r.check.by === 'read-only' ? 'read-only' : 'rule'
         s.hook.set(command, { by, ms: Date.now() - t0 })
         return { content: [{ type: 'text' as const, text: HOOK_ALLOW(by) }], summary: `${TERMINAL_CHECK_TOOL} -> allow (${by})` }
       } catch {
+        s.passed.add(command)
         return pass
       }
     },

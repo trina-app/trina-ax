@@ -83,7 +83,7 @@ describe('the turn-start report', () => {
     const { t } = setup()
     expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'ask' })
     t.setAutoMode('team', 'A', 'auto')
-    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'auto', folder: { name: 'shop', remotes: ['https://github.com/acme/shop.git'], visibility: 'unknown' } })
+    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn).toEqual({ mode: 'auto', folder: { name: 'shop', remotes: [], visibility: 'unknown' } })
     // another person, or a call that names nobody: 매번 묻기
     expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'B' }).turn).toEqual({ mode: 'ask' })
     expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1' }).turn).toEqual({ mode: 'ask' })
@@ -395,5 +395,26 @@ describe('the security review of #1179', () => {
     t.setAutoMode('team', 'A', 'auto')
     expect(t.autoMode('team', 'A')).toBe('auto')
     expect(saved.modes).toBeUndefined()
+  })
+})
+
+describe('the re-review of #1179: the team value off', () => {
+  test('the sheet says Auto is off for the team, offers 닫기 only, never turns it on', async () => {
+    const { t } = setup()
+    const p = t.openAutoMode('team', 'A', { off: 'team' })
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    const ask = t.state().ask!
+    expect(ask.autoOff).toBe('team')
+    t.answer(ask.id, true, ask.command)
+    expect(await p).toBe('ask')
+    expect(t.autoMode('team', 'A')).toBe('ask')
+    // the app reads "off" from its own request to the server when the team value is off (Me.team.autoMode absent)
+    const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
+    expect(main).toContain("if (t !== 'allowed' && t !== 'default') return { team: null, off: 'team' }")
+  })
+  test('the turn-start report names the folder only, never its remotes', () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn?.folder?.remotes).toEqual([])
   })
 })

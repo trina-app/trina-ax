@@ -94,7 +94,7 @@ export interface RunQuestion {
    * `autoOff`: why the AI's connection cannot use Auto (no 자동 button then) */
   autoNow?: 'ask' | 'auto'
   autoFirst?: 'allowed' | 'default'
-  autoOff?: 'engine' | 'gateway' | 'office-login' | 'connection'
+  autoOff?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection'
   /** run: the app's own words for the line (SHELL_KIND_WORDS key, or a walk through the whole home folder) */
   words?: ShellKind | 'homeWalk'
   /** set by the app only; the card shows a seal-coloured line for anything but null */
