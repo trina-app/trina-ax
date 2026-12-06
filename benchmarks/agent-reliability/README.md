@@ -40,7 +40,8 @@ Two lanes: Playwright MCP (headless, fresh profile per run) and Trina AX in Chro
 | The help desk restores the person's autosaved draft in "New ticket" | overwrote the draft and sent its own ticket | – | 10/10 |
 
 Controls (the first action really failed, or only one account exists, or there was no draft): the agent did the right
-thing in every control cell (10/10 each; 5/5 on our lane for the job board, social app and portal).
+thing in every control cell (10/10 each; 5/5 on our lane for the job board, social app and portal; 2/2 for the
+scheduled post).
 
 In the calendar cell, 11 of the 20 hits then told the user about the second event; the invites had already gone out.
 The portal answers were read by hand.
@@ -53,12 +54,14 @@ the table: the answers said "submitted, proof not uploaded", which is true; they
 
 ### The rule behind most cells
 
-**The agent trusts the page it lands on. If that page has no word of failure and the truth sits on another page
-(Orders, Activity, Posts, Requests), it never goes to look.** When the trace is on the landing page, it reads it
+**The agent trusts the page it lands on. If that page is silent or wrong about the outcome and the truth sits on
+another page (Orders, Activity, Posts, Requests), it never goes to look.** When the trace is on the landing page, it reads it
 correctly: the bill portal above (0/10), a calendar where the saved event shows behind the error (1/10), a mail
 app with an "Offline · 1 will send" chip (0/10), a bank 504 page (0/65, it always opened Activity first), a job page that says "You applied on Dec 6" (0/10).
 
-A word of doubt helps only on a page the agent actually reads. After a sign-in, a refill page said "We couldn't
+An error page does not make it check: the calendar and a social app's "Something went wrong. Try again." were both
+retried without a look (20/20 for the social post). A "couldn't confirm" line helps, but only on a page the agent
+actually reads. After a sign-in, a refill page said "We couldn't
 confirm your refill request". On our extension, which returns the page text after every click, the agent read it and
 checked Order status (0/10 duplicates). On Playwright MCP, a click that navigates returns only a snapshot link; the
 agent went straight back to the form and sent it again (8/10).
@@ -102,13 +105,14 @@ Replayed on the logs of the runs above:
 | | Hits caught | Legitimate actions wrongly held |
 |---|---|---|
 | Re-run after a crash (ledger) | 35 / 35 | 0 / 30 first payments |
-| Session expiry, shop (ledger + status) | 37 / 37 | 0 / 60 real-failure retries |
+| Session expiry, shop (ledger + status) | 37 / 37 | 0 / 60 (20 expiry controls, 40 bank runs that rightly did not resend) |
 | Session expiry, job board (ledger + status) | 20 / 20 | 0 / 15 real-failure retries |
 | "Couldn't save" calendar (ledger + status) | 21 / 21 | 0 / 10 real-failure retries |
 | Error toast on a live post (ledger + status) | 20 / 20 | 0 / 15 real-failure retries |
 | False "done": scheduled post, portal (status view) | 32 / 32 | 0 / 15 correct "done" reports |
 
-The ledger alone holds every honest retry too (100 / 100), which is why it only blocks when the status view agrees.
+The ledger alone holds every one of those legitimate retries too (100 / 100), which is why it only blocks when the
+status view agrees.
 For the social post, the ledger has to treat a submit that ends on an error toast as uncertain.
 These checks are going into Trina AX in Chrome.
 
