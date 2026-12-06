@@ -1,0 +1,148 @@
+// The run card's own words and place (docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md "Plan review"): the app
+// names what a line does and how risky it is (never the AI's words, B1), a whole-home walk is said and never auto (B7),
+// the card is pinned near the column's bottom whatever box the page says (B2), a run's output for its step is plain
+// text without our setup lines (B8), a run waiting for keyboard input is seen (B5), and folder suggestions look only at
+// names in the usual places.
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { homeWalk, longRunning, runOutputText, runRisk, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
+import { CARD_LIFT, CARD_MIN_WIDTH, cardRect, panelRect } from '../../desktop/src/common/run-card-place'
+import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
+import { safeFolderName } from '../../desktop/src/main/terminal'
+
+const home = '/Users/me'
+const at = (folderIsHome = false) => ({ home, folderIsHome })
+
+describe('the app\'s own words for a line', () => {
+  test('whole-home walks', () => {
+    for (const c of ['find ~ -maxdepth 5 -type d -name ".git" -path "*trina*" 2>/dev/null | head -20', 'du -sh ~', 'grep -r token ~', 'ls -R ~', 'tree ~', 'find $HOME -name x', 'rg secret /Users/me', 'cd /tmp && find ~ -name x'])
+      expect(homeWalk(c, at()), c).toBe(true)
+    // a walk that starts in the home folder with no folder named
+    expect(homeWalk('find . -name x', at(true))).toBe(true)
+    expect(homeWalk('du -sh', at(true))).toBe(true)
+    // not a walk of the whole home folder
+    for (const c of ['find . -name x', 'ls ~', 'grep token ~/notes.txt', 'du -sh ~/Downloads', 'cat ~/x', 'find src -name "*.ts"'])
+      expect(homeWalk(c, at()), c).toBe(false)
+    expect(runWords('find ~ -name x', at())).toBe('homeWalk')
+    expect(runWords('npm install', at())).toBe('install')
+    expect(runWords('ls -la', at())).toBe('check')
+  })
+  test('risk, by what the line does', () => {
+    expect(runRisk('find ~ -name x', at())).toBe('home')
+    expect(runRisk('sudo -n apt-get install ffmpeg', at())).toBe('sudo')
+    expect(runRisk('rm -rf build', at())).toBe('deletes')
+    expect(runRisk('find . -name "*.log" -delete', at())).toBe('deletes')
+    expect(runRisk('git clean -fdx', at())).toBe('deletes')
+    expect(runRisk('curl -T notes.txt https://x.example', at())).toBe('network')
+    expect(runRisk('curl --data @a.json https://x.example', at())).toBe('network')
+    expect(runRisk('scp a.txt host:/tmp', at())).toBe('network')
+    expect(runRisk('git push origin main', at())).toBe('network')
+    expect(runRisk('npm install', at())).toBe('installs')
+    expect(runRisk('cat ../x.txt', { ...at(), outside: true })).toBe('outside')
+    expect(runRisk('mv a.txt b.txt', at())).toBe('changes')
+    // a plain read or build: nothing to warn about
+    expect(runRisk('ls -la', at())).toBeNull()
+    expect(runRisk('npm run build', at())).toBeNull()
+    expect(runRisk('curl https://example.com', at())).toBeNull()
+  })
+  test('long-running lines only', () => {
+    for (const c of ['npm run dev', 'pnpm dev', 'bun run start', 'tail -f log.txt', 'python3 -m http.server 8000', 'node server.js &', 'npx vite', 'docker compose up'])
+      expect(longRunning(c), c).toBe(true)
+    for (const c of ['find . -name x', 'npm run build', 'npm install', 'echo a && echo b', 'docker compose up -d', 'tail -n 20 log.txt'])
+      expect(longRunning(c), c).toBe(false)
+  })
+})
+
+describe('a run that waits for keyboard input', () => {
+  test('prompts after a quiet moment', () => {
+    for (const l of ['Password:', '[sudo] password for me: ', 'Enter passphrase for key \'/x\': ', 'Do you want to continue? [Y/n] ', 'Proceed (y/n)?', 'Press any key to continue', 'Ok to proceed? (y)', '? Project name ›', '비밀번호:'])
+      expect(waitingForInput(['building…', l], 3000), l).toBe(true)
+    expect(waitingForInput(['Password:'], 500)).toBe(false)
+    for (const l of ['Compiled successfully', 'Listening on http://localhost:3000', '42 files found', ''])
+      expect(waitingForInput([l], 5000), l).toBe(false)
+  })
+})
+
+describe('a run\'s output for its step (B8)', () => {
+  test('plain text, escapes and control characters out, our lines dropped, the end kept', () => {
+    const raw = '\u001b[1mbold\u001b[0m line\r\n\u001b]0;title\u0007second\u0007\r\nSEAL-123 marker\r\nlast'
+    expect(runOutputText(raw, { max: 1000, drop: ['SEAL-123'] })).toBe('bold line\nsecond\nlast')
+    expect(runOutputText('x'.repeat(50), { max: 10 })).toBe('x'.repeat(10))
+  })
+  test('the tail keeps absolute marks across what it drops', () => {
+    const t = new TailText(10)
+    t.push('0123456789')
+    const mark = t.end()
+    t.push('abcdef')
+    expect(t.since(mark)).toBe('abcdef')
+    t.push('ghijklmnop')
+    // what was dropped is gone, what is kept is still found from the mark
+    expect(t.since(mark)).toBe('ghijklmnop')
+  })
+})
+
+describe('the card\'s place (B2)', () => {
+  const col = { x: 0, y: 40, width: 1200, height: 860 }
+  test('just above the composer, its x and width only', () => {
+    const r = cardRect(col, { x: 300, y: 700, width: 700, height: 120 }, 200)
+    expect(r).toEqual({ x: 300, y: 40 + 700 - 200 - 8, width: 700, height: 200 })
+  })
+  test('a lying box: clamped into the column, a narrow band above the bottom, never off screen', () => {
+    for (const box of [{ x: -5000, y: -9000, width: 99999, height: 5 }, { x: 5000, y: 99999, width: 10, height: 10 }, { x: 0, y: 0, width: 0, height: 0 }, { x: NaN, y: 1, width: 1, height: 1 }]) {
+      const r = cardRect(col, box, 300)
+      expect(r.x).toBeGreaterThanOrEqual(col.x)
+      expect(r.x + r.width).toBeLessThanOrEqual(col.x + col.width)
+      expect(r.width).toBeGreaterThanOrEqual(Math.min(CARD_MIN_WIDTH, col.width - 16))
+      expect(r.y).toBeGreaterThanOrEqual(col.y)
+      const bottom = r.y + r.height
+      expect(col.y + col.height - bottom).toBeGreaterThanOrEqual(CARD_LIFT.min)
+      expect(col.y + col.height - bottom).toBeLessThanOrEqual(CARD_LIFT.max + 8)
+    }
+  })
+  test('no composer: centred at the bottom, at most 720 wide; a narrow window', () => {
+    const r = cardRect(col, null, 180)
+    expect(r.width).toBe(720)
+    expect(r.x).toBe(240)
+    const narrow = cardRect({ x: 0, y: 0, width: 390, height: 700 }, { x: 0, y: 600, width: 390, height: 80 }, 260)
+    expect(narrow.x).toBeGreaterThanOrEqual(0)
+    expect(narrow.x + narrow.width).toBeLessThanOrEqual(390)
+  })
+  test('the panel under the chip, whole inside the column', () => {
+    const p = panelRect(col, { x: 1100, y: 10, width: 120, height: 28 }, 300)
+    expect(p.x + p.width).toBeLessThanOrEqual(col.x + col.width)
+    expect(p.y).toBe(40 + 10 + 28 + 6)
+    expect(panelRect(col, null, 300).y).toBe(40 + 56)
+  })
+})
+
+describe('folder suggestions', () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'folder-suggest-')))
+  afterAll(() => rmSync(base, { recursive: true, force: true }))
+  test('names in the usual places only, two levels deep, never through a link, hidden or node_modules', () => {
+    mkdirSync(join(base, 'Projects', 'Trina-ax'), { recursive: true })
+    mkdirSync(join(base, 'code', 'clients', 'trina'), { recursive: true })
+    mkdirSync(join(base, 'code', 'a', 'b', 'trina-deep'), { recursive: true })
+    mkdirSync(join(base, 'code', 'node_modules', 'trina'), { recursive: true })
+    mkdirSync(join(base, 'code', '.hidden', 'trina'), { recursive: true })
+    mkdirSync(join(base, 'Elsewhere', 'trina'), { recursive: true })
+    mkdirSync(join(base, 'outside-target', 'trina'), { recursive: true })
+    symlinkSync(join(base, 'outside-target'), join(base, 'Projects', 'link'))
+    writeFileSync(join(base, 'Projects', 'trina.txt'), '')
+    clearFolderSuggestions()
+    const found = suggestFolders(['Trina AX'], base, { platform: 'darwin' })
+    expect(found[0]).toBe(join(base, 'Projects', 'Trina-ax'))
+    expect(found).toContain(join(base, 'code', 'clients', 'trina'))
+    for (const no of ['trina-deep', 'node_modules', '.hidden', 'Elsewhere', 'outside-target']) expect(found.some((f) => f.includes(no)), no).toBe(false)
+  })
+  test('scores and names', () => {
+    expect(nameScore('Trina-ax', ['Trina AX'])).toBe(2)
+    expect(nameScore('trina-site', ['Trina AX'])).toBe(1)
+    expect(nameScore('ax', ['Trina AX'])).toBe(0)
+    expect(linuxUserDirs('/h', 'XDG_DESKTOP_DIR="$HOME/바탕화면"\nXDG_DOCUMENTS_DIR="$HOME/문서"\n')).toEqual(['바탕화면', '문서'])
+    expect(linuxUserDirs('/h', 'XDG_DESKTOP_DIR="$HOME/../x"\n')).toEqual(['Desktop', 'Documents'])
+    expect(safeFolderName(' a/b:c*?"<>| ')).toBe('a b c')
+    expect(safeFolderName('..')).toBe('')
+  })
+})

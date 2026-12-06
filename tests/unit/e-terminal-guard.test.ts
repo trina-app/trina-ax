@@ -103,9 +103,14 @@ describe('where the server offers the tools', () => {
     expect(mcp).toContain('BrowserToolName.options')
     expect(mcp).not.toContain('TerminalToolName')
   })
-  test('the desktop answers the run only from the terminal pane', () => {
+  test('the desktop answers the run only from its own run card', () => {
     const main = readFileSync(join(root, 'desktop/src/main/main.ts'), 'utf8')
     expect(main).toMatch(/ipcMain\.on\('ui:term-answer', \(e, id: unknown, yes: unknown, shown: unknown, always\?: unknown\) => fromTerm\(e\)/)
-    expect(main.match(/bridge:term[\w-]*/g)?.sort()).toEqual(['bridge:terminal-remove-rule', 'bridge:terminal-rules'])
+    for (const ch of ['ui:term-folder-choice', 'ui:term-folder-new', 'ui:term-pick-repo']) expect(main).toMatch(new RegExp(`ipcMain\\.on\\('${ch}', \\(e[^)]*\\) => fromTerm\\(e\\)`))
+    // the page's bridge: rules (list, remove), the chip, the composer's place, the panel and a run's output; none answers
+    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-chip', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
+    const bridge = main.slice(main.indexOf("ipcMain.handle('bridge:terminal-rules'"), main.indexOf("ipcMain.handle('bridge:chrome-profiles-list'"))
+    expect(bridge.length).toBeGreaterThan(0)
+    for (const call of ['terminal.answer', 'terminal.pickRepo', 'terminal.newForFolder', 'terminal.pickForFolder', 'terminal.answerLink', 'markShown']) expect(bridge).not.toContain(call)
   })
 })

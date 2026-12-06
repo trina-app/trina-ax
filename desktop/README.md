@@ -19,14 +19,16 @@ desktop/
     file-chooser.ts        the store build's own open dialog for the team page's file input (multiple, folder, accept)
     i18n.ts                ko / en / id / ja / es / zh strings of the desktop's own screens
     find-bar.ts            Cmd/Ctrl+F: which view the find bar searches, where it sits, its keys and count
-    terminal.ts            the terminal dock: the chat of a page, the shell and its environment, helper frames
+    terminal.ts            the AI's runs: the shell and its environment, helper frames, the run card's words and risk
+    run-card-place.ts      where the run card and the folder panel sit over the team page (the page may lie)
   src/main/
     main.ts                lifecycle, mycel-ui:// protocol, IPC (sender checks), menu
     app-window.ts          window layout (the browser's edge: drag, keys, window.json), teams, team page view,
                            direct-connection switching, file chooser (store build)
     security.ts            webPreferences, navigation / frame guards, permissions, WebRTC, RTCPeerConnection removal
     find-bar.ts            the find bar's own view over the searched view (findInPage, found-in-page)
-    terminal.ts            the terminal pane's tabs per AI chat, one mycel-term helper per tab, project folders
+    terminal.ts            the AI's runs per chat (one mycel-term helper each), the run card's questions, chat folders
+    folder-suggest.ts      folders named like a chat's project, for the folder question (names only, usual places)
     direct.ts              /api/connect-info, pinned LAN probe, certificate pinning, session cookie mirroring
     pane/pane.ts           BrowserPane: tabs (WebContentsView), CDP tools, prompts, typed password and card values kept out of results, cancel
     pane/net-guard.ts      office-network guard on the pane session (prompts, blocks, DNS rebinding stop)
@@ -34,7 +36,7 @@ desktop/
     pane/page-script.js    refs / read_page / find / form helpers injected into pages
   src/preload/app.ts       window.mycelDesktop for the team page (shared/src/desktop-bridge.ts)
   src/preload/ui.ts        window.mycelUi for the desktop's own screens
-  src/ui/                  welcome / team list, pane toolbar, terminal dock (plain TS + CSS, CSP 'self')
+  src/ui/                  welcome / team list, pane toolbar, run card and folder panel (plain TS + CSS, CSP 'self')
   native/term/             mycel-term: the terminal's pty helper (Go; build.sh host|mac|win|linux)
   e2e/                     Playwright-Electron tests, fake team servers, fixture site
 ```
@@ -115,12 +117,17 @@ app never takes Cmd/Ctrl+G (Find Next). The bar closes when its view leaves the 
 
 ## Terminal
 
-View › Terminal (Ctrl+`) opens the terminal pane (docs/decisions/20261130-desktop-terminal.md): under the team page, on
-its right or in its own window (its place menu), with the person's login shell (Windows: PowerShell). Each AI chat
-(`/c/<id>`) has its own tabs; a chat of a project opens them in the folder linked to the project on this computer, else
-the home folder. Switching chats stops nothing; closing a tab or quitting the app ends every process of it. Place,
-sizes and open or closed are kept in `<user data>/terminal.json`; tabs are not. The pty is `mycel-term` (`native/term/`,
-Go, one process per tab), next to the app's program in a packaged build and in `native-build/term/<os>-<arch>/` for dev
-runs (`bun build.ts` builds it when Go is there). Only the pane's own page (`terminal.html`, `fromTerm` in main.ts)
-reaches it. Off in the store builds. `MYCEL_DESKTOP_TEST_SHELL` (unpackaged builds only) sets the shell for e2e. Tests:
-`tests/unit/e-terminal.test.ts`, `e2e/terminal.spec.ts`, `cd native/term && go test ./...`.
+There is no terminal pane (docs/decisions/20261206-terminal-pane-removed.md; the pane of
+docs/decisions/20261130-desktop-terminal.md is gone): the people who use the app are not developers. The AI's runs
+(`terminal_run`, `terminal_read`, `terminal_stop`, `terminal_files`) show as steps in the chat. A run that needs an OK
+asks on the run card, the app's own view (`terminal.html`, `fromTerm` in main.ts) just above the team page's composer:
+the app's words for the line, the folder, the line itself, a risk line, Details, and Don't run / Always allow / Run. A
+chat with no folder asks which folder first (folders linked before, folders named like the project, the picker, a new
+folder under `~/Trina`); the home folder only through the picker, for one run. The chat's folder chip (the team page,
+through `terminalChat` of the bridge) and View › Folder and Running Programs… open the folder panel: the folder, its
+sync, the first-link question, GitHub mode, and the programs the AI left running with Stop. Project links and rules are
+kept in `<user data>/terminal.json`; runs are not. The pty is `mycel-term` (`native/term/`, Go, one process per run),
+next to the app's program in a packaged build and in `native-build/term/<os>-<arch>/` for dev runs (`bun build.ts`
+builds it when Go is there). Off in the store builds. `MYCEL_DESKTOP_TEST_SHELL` (unpackaged builds only) sets the shell
+for e2e. Tests: `tests/unit/e-terminal*.test.ts`, `tests/unit/e-run-card.test.ts`, `e2e/terminal-ai.spec.ts`,
+`e2e/terminal.spec.ts`, `cd native/term && go test ./...`.

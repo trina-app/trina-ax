@@ -63,7 +63,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'projects.update-notice': { reach: 'none', why: 'a one-time update notice' },
   'projects.dev-env': { reach: 'acts', tools: ['box_shell'] },
   'projects.folder-sync': { reach: 'none', why: 'the server part only: no app links a folder yet (the desktop app turns it on in a later version)' },
-  'projects.folder-sync-github': { reach: 'none', why: 'the person picks GitHub and its repository on the desktop terminal pane\'s bar; the AI cannot set or change a project folder\'s mode (it only uses git in the terminal under the person\'s rules)' },
+  'projects.folder-sync-github': { reach: 'none', why: 'the person picks GitHub and its repository in the desktop app\'s folder panel and run card; the AI cannot set or change a project folder\'s mode (it only uses git in the terminal under the person\'s rules)' },
   'projects.folder-history': { reach: 'none', why: 'a Files screen dialog the person uses; the AI cannot list, restore or restart a synced folder\'s history (an AI tool for it is under "Later" in the plan)' },
   'projects.dev-env-sites': { reach: 'acts', tools: ['box_shell'], why: 'the site card of a command' },
   // Files
