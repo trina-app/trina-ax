@@ -114,7 +114,7 @@ function useTeamWays(onConnected?: () => void) {
       try {
         const r = await api.call(API.updateCredentialSettings, { body: { sharedSubscriptions: true, acknowledgedSharedSubscriptionRisk: true } })
         setWays({ ...ways, sharedSubscriptions: r.sharedSubscriptions })
-        if (!r.sharedSubscriptions) return
+        if (!r.sharedSubscriptions) { setError(t('credentials.sharedSubscriptionsOff')); return }
       } catch (e) {
         setError(errorText(e, locale, t('error.network')))
         return
