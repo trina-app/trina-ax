@@ -13,7 +13,11 @@ package main
 //	    the server made since the last pass gets the axrun entry and a mask that lets it through.
 //	mycel-ctl devenv-acl done <runId> --base B ...     (the template's ExecStopPost=+, as root)
 //	    every entry the run made (owned by axrun) in the folders it could write goes back to the server account, so the
-//	    server can read, replace, move and delete it, whatever mode the run gave it.
+//	    server can read, replace, move and delete it, whatever mode the run gave it. In the run's own devenv folders (a
+//	    home, work) a file the run gave more than one name stays the run account's, with the server's entry (stripLinked:
+//	    a later pass never grants on such a file); under team/ it goes back like everything else.
+//	A pass also takes a settings path that names one file: the access pass of what the server made while a run lives
+//	(server/src/devenv/srt/system.ts refreshAccess, a run of /bin/true).
 //	mycel-ctl devenv-acl giveback-all --base B ...     (uninstall-srt.sh): the same for team/ and devenv/ as a whole.
 //
 // Root never follows a link here (review finding 1: a run that is still the server account, before the switch, can
@@ -204,6 +208,16 @@ var (
 // starts), devenv/connectors/<integrationId>/run holds its output and exit files (run-wrap writes them; the sandbox does
 // not see the folder). Nothing else under a connector's folder, and never the kind or a connector's folder whole.
 const devenvConnectors = "connectors"
+
+// runOwnDevenv: segs (from <base>) is inside one of a run's own devenv folders (a home, hp, chat-home, rt, work, work-shared,
+// a connector's home): never under team/, never logs, bin or the run files. A file there with more than one name that
+// the run made stays the run account's after its done pass (stripLinked).
+func runOwnDevenv(segs []string) bool {
+	if len(segs) < 3 || segs[0] != "devenv" {
+		return false
+	}
+	return devenvOwn[segs[1]] || connectorPart(segs) == "home"
+}
 
 // connectorPart: the part of devenv/connectors/<id>/<part>... a run gets ("home" or "run"), or "" for anything else.
 // segs start with "devenv".

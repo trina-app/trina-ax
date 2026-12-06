@@ -620,7 +620,7 @@ describe('the srt settings file', () => {
   test('the environment: only the listed keys; HOME and the logs per person; the work folder only for a chat with no project', () => {
     const e = runEnv({ base: BASE, userId: 'alice', teamRoot: TEAM, work: null, browser: null, nodeLibs: null })
     // (and git's, npm's and Python's settings that run nothing by themselves: git-guard.ts gitEnv, QA TC-4939)
-    expect(Object.keys(e).filter((k) => !(k in gitEnv())).sort()).toEqual(['CI', 'CLAUDE_CODE_TMPDIR', 'HOME', 'LANG', 'NODE_USE_ENV_PROXY', 'PATH', 'PIP_CACHE_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'SHELL', 'TERM', 'TMPDIR', 'TRINA_LOGS', 'TRINA_TEAM', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'npm_config_cache', 'npm_config_prefix'])
+    expect(Object.keys(e).filter((k) => !(k in gitEnv())).sort()).toEqual(['CI', 'CLAUDE_CODE_TMPDIR', 'HOME', 'LANG', 'NODE_USE_ENV_PROXY', 'PATH', 'PIP_CACHE_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'SHELL', 'TERM', 'TMPDIR', 'TRINA_LOGS', 'TRINA_TEAM', 'UV_LINK_MODE', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'npm_config_cache', 'npm_config_prefix'])
     for (const [k, v] of Object.entries(gitEnv())) expect(e[k]).toBe(v)
     expect(e.HOME).toBe(personHome(BASE, 'alice'))
     expect(e.TMPDIR).toBe(`${BASE}/devenv/home/alice/tmp`)
@@ -663,6 +663,8 @@ describe('the srt settings file', () => {
       expect(e.npm_config_prefix).toBe(`${home}/.local`)
       expect(e.UV_TOOL_BIN_DIR).toBe(`${home}/.local/bin`)
       expect(e.UV_TOOL_DIR).toBe(`${home}/.local/share/uv/tools`)
+      // no hard links from uv's cache (a second name is never opened to the run account again: QA 2026-12-07)
+      expect(e.UV_LINK_MODE).toBe('copy')
       const dirs = e.PATH!.split(':')
       // the git wrapper first; node, Python, uv and the system's folders before the person's programs, which come last, once
       expect(dirs[0]).toBe(`${BASE}/devenv/bin`)

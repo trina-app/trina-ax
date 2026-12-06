@@ -258,6 +258,10 @@ if [ -f "$HERE/node-libs.package-lock.json" ] && [ -f "$HERE/node-libs.package.j
   fi
 fi
 
+# the run account may give a second name only to its own files when this is 1 (the default): the ACL passes never open a
+# file with more than one name, the kernel's limit is the first wall (security review of #1187)
+[ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 1 ] || say "warning: fs.protected_hardlinks is not 1: set it (sysctl -w fs.protected_hardlinks=1 and in /etc/sysctl.d), the dev environment's run account should link only its own files"
+
 # ---- run-wrap, then (not in image mode) the polkit rule, the slice and the run template ----
 install -d -o root -g root -m 755 "$OPT/devenv"
 T=$(mktemp); cp "$HERE/run-wrap" "$T"; put_changed "$T" 755 "$OPT/devenv/run-wrap" || true

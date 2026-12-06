@@ -262,17 +262,26 @@ func (w *aclWalker) file(dfd int, n string, segs []string, r rule) {
 		// maybe a hard link to a file outside the team folder (data/app.db) that a run of the server account made: it
 		// never gains a right here, but it loses the run account's entry and, given back, the run account's ownership
 		// (review of 2ebf3988 MEDIUM-2: taking rights away is safe on any inode)
-		w.stripLinked(fd, &st, "/"+joinSegs(segs))
+		w.stripLinked(fd, &st, segs, "/"+joinSegs(segs))
 		w.skipped++
 		return
 	}
 	w.apply(fd, &st, false, r, procXattr(fd), "/"+joinSegs(segs))
 }
 
-// stripLinked: a file with more than one name keeps no entry of the run account, and one the run account owns goes to
-// the server account in a done pass (fchownat clears set-id bits)
-func (w *aclWalker) stripLinked(fd int, st *unix.Stat_t, where string) {
-	if w.giveback && int(st.Uid) == w.ids.run {
+// stripLinked: a file with more than one name keeps no named entry of the run account. In a done pass, one the run
+// account owns goes back to the server account (fchownat clears set-id bits), as every entry the run made, except in
+// the run's own devenv folders (a home, hp, chat-home, rt, work, a connector's home): there it stays the run account's
+// and the server gets a named entry and a mask that lets it through, so the server still reads, replaces and removes
+// it. uv links its cache into a tool's folder in the home: given back, no later pass would grant on it again (a pass
+// never grants on a file with more than one name) and the tool could never run again (QA 2026-12-07; uv also copies
+// now: UV_LINK_MODE=copy). Never under team/: a name there can be moved anywhere later (a private folder, skills/)
+// while the run keeps its other name in its home (security review of #1187). The run account owns every file it
+// made, and an owner may always give a file a second name (fs.protected_hardlinks only limits files of others), so the
+// second name of such a file may be anywhere the run could write; under team/ the inode is the server's after the pass.
+func (w *aclWalker) stripLinked(fd int, st *unix.Stat_t, segs []string, where string) {
+	x := procXattr(fd)
+	if w.giveback && int(st.Uid) == w.ids.run && !runOwnDevenv(segs) {
 		if err := unix.Fchownat(fd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH); err != nil {
 			w.note("%s: give back: %v", where, err)
 		} else {
@@ -280,7 +289,29 @@ func (w *aclWalker) stripLinked(fd int, st *unix.Stat_t, where string) {
 			_ = unix.Fstat(fd, st)
 		}
 	}
-	x := procXattr(fd)
+	if w.giveback && int(st.Uid) == w.ids.run {
+		cur, err := getACL(x.get, xattrAccess)
+		if err != nil {
+			w.note("%s: acl: %v", where, err)
+			return
+		}
+		kept := cur[:0:0]
+		for _, e := range cur {
+			if !(e.tag == aclUser && (e.id == uint32(w.ids.run) || e.id == uint32(w.ids.srv))) {
+				kept = append(kept, e)
+			}
+		}
+		srv := uint16(6)
+		if st.Mode&0o111 != 0 {
+			srv = 7
+		}
+		if err := x.set(xattrAccess, encodeACL(accessACL(kept, st.Mode&0o777, map[uint32]uint16{uint32(w.ids.srv): srv}))); err != nil {
+			w.note("%s: give back: %v", where, err)
+		} else {
+			w.given++
+		}
+		return
+	}
 	cur, err := getACL(x.get, xattrAccess)
 	if err != nil || cur == nil {
 		return
@@ -401,6 +432,12 @@ func (w *aclWalker) doGrant(g grant) {
 	}
 	for i := 0; i <= last; i++ {
 		next, err := unix.Openat(cur, g.segs[i], dirFlags, 0)
+		if err != nil && i == len(g.segs)-1 && !g.file && errors.Is(err, unix.ENOTDIR) {
+			// the path is a file, not a folder: a settings path that names one file (the access pass of a file the
+			// server made while a run lives, SrtSystem.refreshAccess); file() takes only a regular file, never a link
+			w.file(cur, g.segs[i], g.segs, g.r)
+			return
+		}
 		if err != nil {
 			if !errors.Is(err, unix.ENOENT) {
 				w.note("/%s: %v", joinSegs(g.segs[:i+1]), err)
