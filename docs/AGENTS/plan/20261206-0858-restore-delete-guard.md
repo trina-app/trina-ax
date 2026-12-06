@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 08:58
 - Branch: `fix/restore-delete-guard`
-- Status: in progress
+- Status: done
 - Where: server/src/sync (folder sync, public). Why: a follow-up of the folder history PR (#1012) (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a bug fix in an existing feature with no new API
 
@@ -56,4 +56,9 @@ the screen needs no change in this PR. Server only: phone and desktop do not cha
 
 ## Result
 
-Filled in at the end.
+Built as planned. restore.ts step 5 hashes each file it would remove between two lstat calls and keeps a file that
+changed, became a folder or a link, or could not be read; it is listed in `skipped` and keeps main's entry, so the next
+sync call records the edit. A file already gone counts as done. Step 4 uses `assertSyncRoom`. service.ts exports
+`assertSyncRoom` and `lstatOrNull`; `restoreHooks.afterHash` is a new test seam. The new test in
+tests/unit/b-sync-history.test.ts failed on dev (the edit went to the trash) and passes now. PR: see the branch
+`fix/restore-delete-guard`.

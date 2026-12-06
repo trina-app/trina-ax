@@ -249,6 +249,23 @@ describe('restore', () => {
     } finally { h.ctx.db.query('UPDATE sync_roots SET purge_due = NULL WHERE id = ?').run(syncId) }
     expect(start).toBeTruthy()
   })
+
+  test('a file the restore would remove but someone changed meanwhile stays (an edit wins over the delete)', async () => {
+    const before = (await head())!
+    files().save(ids.alice, `${folder}/draft.txt`, 'v1\n', null)
+    await receive()
+    // the point has no draft.txt, so the restore removes it; the Files screen does not take the folder's lock, so an
+    // edit can land after the restore's first step (the restore seam)
+    restoreHooks.afterJournal = () => { fs.writeFileSync(teamFile('draft.txt'), 'edited meanwhile\n') }
+    const res = await restore(alice, before)
+    expect(res.status).toBe(200)
+    expect(read('draft.txt')).toBe('edited meanwhile\n')
+    expect(res.body.skipped).toContain('draft.txt')
+    expect(files().trash(ids.alice, {}).items.map((i) => i.originalPath)).not.toContain(`${folder}/draft.txt`)
+    // the next sync call records the edit as a point
+    await receive()
+    expect((await repo().run(['show', 'main:draft.txt'])).stdout.toString()).toBe('edited meanwhile\n')
+  })
 })
 
 describe('start the history again', () => {

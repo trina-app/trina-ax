@@ -1395,7 +1395,7 @@ export function pairMoves(deletes: readonly { path: string; sha256: string | nul
 
 /** Room for `bytes` more on the team's disk: the plan's guard (assertStorageRoom); where it does not run (a Mac without
  * a plan) the free-disk floor the AI's writes keep (simpleRoom). */
-function assertSyncRoom(bytes: number): void {
+export function assertSyncRoom(bytes: number): void {
   const r = storageRoom(bytes)
   if (r === null) {
     if (simpleRoom(bytes) === false) throw new HttpError('storage_full', undefined, { params: { reason: 'storage_full', freeBytes: storageSnapshot()?.freeBytes ?? 0 } })
@@ -1440,7 +1440,7 @@ async function restoreDeletes(repo: GitRepo, base: string, main: string): Promis
 }
 
 /** lstat, 'gone' when nothing is there, null when it cannot be read. */
-function lstatOrNull(abs: string): fs.Stats | 'gone' | null {
+export function lstatOrNull(abs: string): fs.Stats | 'gone' | null {
   try { return fs.lstatSync(abs) } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : null }
 }
 
