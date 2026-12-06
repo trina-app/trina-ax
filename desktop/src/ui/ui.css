@@ -1447,357 +1447,430 @@ body.driving .driving-bar {
   word-break: keep-all;
 }
 
-/* The terminal dock (ui/terminal.ts, docs/decisions/20261130-desktop-terminal.md): a bar with the tabs, the terminal under it */
+/* The run card and the folder panel (ui/terminal.ts, docs/decisions/20261206-terminal-pane-removed.md): the app's own
+   view over the team page, just above its composer (main/app-window.ts placeCard). One compact card, the page's own
+   tokens, Claude Code's order of buttons. The view itself is transparent: only the card draws. */
 html:has(> body.term),
 body.term {
   overflow: hidden;
-  background: var(--panel);
+  background: transparent;
 }
 .term #root {
+  /* room for the card's shadow inside the view */
+  padding: 4px 8px 12px;
+}
+.term #root:empty {
+  padding: 0;
+}
+:lang(ko) .rc-card {
+  word-break: keep-all;
+}
+.rc-card {
   display: flex;
   flex-direction: column;
-  height: 100%;
-}
-.term-main {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.term-edge {
-  flex: 0 0 5px;
-  cursor: row-resize;
-  border-top: 1px solid var(--line);
-}
-.term-edge[hidden] {
-  display: none;
-}
-body.term[data-place='right'] #root {
-  flex-direction: row;
-}
-body.term[data-place='right'] .term-edge {
-  cursor: col-resize;
-  border-top: 0;
-  border-left: 1px solid var(--line);
-}
-body.term[data-place='window'] .term-bar {
-  padding-top: 4px;
-}
-.term-edge:hover,
-.term-edge:focus-visible {
-  background: var(--accent);
-  outline: none;
-}
-.term-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 6px 4px;
-  min-width: 0;
-}
-.term-tabs {
-  display: flex;
-  gap: 2px;
-  overflow-x: auto;
-  min-width: 0;
-}
-.term-tab {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  padding: 2px 4px 2px 8px;
-  background: none;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.term-tab[aria-selected='true'] {
-  background: var(--hover);
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--field-border);
+  border-radius: 14px;
+  background: var(--panel);
   color: var(--text);
+  box-shadow: 0 8px 24px -8px rgb(20 17 15 / 0.22), 0 2px 6px -2px rgb(20 17 15 / 0.12);
+  font-size: 13px;
+  line-height: 1.45;
 }
-.term-tab[data-by='ai'] .term-tab-name::before {
-  content: '✦ ';
+.rc-card[data-locked='true'] .rc-btn {
+  cursor: default;
+}
+.rc-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.rc-icon,
+.rc-head-icon,
+.rc-btn-icon,
+.rc-risk-icon,
+.rc-chev,
+.rc-choice-icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rc-head-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
   color: var(--accent-text);
 }
-.term-tab[data-exited='true'] .term-tab-name {
-  text-decoration: line-through;
-}
-.term-x,
-.term-btn {
-  border: 0;
-  background: none;
-  color: var(--muted);
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.term-x:hover,
-.term-btn:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.term-space {
+.rc-titles {
   flex: 1;
+  min-width: 0;
 }
-.term-folder {
-  max-width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.rc-title {
+  font-weight: 600;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.rc-where,
+.rc-note {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rc-note {
+  font-style: italic;
+}
+.rc-queued {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11px;
   white-space: nowrap;
 }
-.term-body {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  padding: 0 0 0 8px;
-}
-.term-screen {
-  position: absolute;
-  inset: 0 0 0 8px;
-}
-.term-screen[hidden] {
-  display: none;
-}
-.term-empty {
-  padding: 16px;
-  color: var(--muted);
-}
-
-.term-ask {
-  flex: 0 0 auto;
-  margin: 0 8px 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--warn-line);
-  border-radius: 8px;
-  background: var(--warn-bg);
-  font-size: 13px;
-}
-.term-ask[hidden] {
-  display: none;
-}
-.term-ask-line {
+.rc-code {
   display: block;
-  margin: 6px 0;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--panel);
-  font: 12px/1.4 Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--chrome);
+  color: var(--text);
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
   white-space: pre-wrap;
   word-break: break-all;
+  user-select: text;
 }
-.term-ask-where {
-  color: var(--muted);
+.rc-line {
+  /* at most 4 lines; the whole line is under Details */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.rc-server {
+  font-style: italic;
+}
+.rc-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--danger);
   font-size: 12px;
 }
-.term-ask-buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+.rc-risk-icon {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+}
+.rc-sub,
+.rc-why,
+.rc-empty {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rc-details {
+  font-size: 12px;
+  color: var(--muted);
+}
+.rc-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 6px;
+  padding: 1px 4px 1px 0;
+}
+.rc-details summary::-webkit-details-marker {
+  display: none;
+}
+.rc-details summary:hover {
+  color: var(--text);
+}
+.rc-chev {
+  width: 13px;
+  height: 13px;
+  transition: transform 120ms ease-out;
+}
+.rc-details[open] > summary .rc-chev {
+  transform: rotate(90deg);
+}
+.rc-details > :not(summary) {
   margin-top: 6px;
 }
-.term-ask-btn {
+.rc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+.rc-foot .rc-why {
+  flex: 1 1 220px;
+}
+.rc-foot-split {
+  justify-content: space-between;
+}
+.rc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.rc-actions-start {
+  justify-content: flex-start;
+}
+.rc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
   border: 1px solid var(--field-border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--panel);
   color: var(--text);
-  padding: 4px 12px;
+  font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
 }
-.term-ask-run {
+.rc-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.rc-btn:disabled {
+  opacity: 0.55;
+}
+.rc-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
+  font-weight: 600;
 }
-.term-ask-btn[hidden],
-.term-ask-rule[hidden],
-.term-ask-note[hidden],
-.term-ask-details[hidden],
-.term-ask-why[hidden],
-.term-ask-shared[hidden],
-.term-rules[hidden],
-.term-rules-btn[hidden],
-.term-ask-line[hidden],
-.term-ask-where[hidden],
-.term-sync[hidden] {
-  display: none;
+.rc-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
-/* "Always allow": the plain sentence, a quieter note, the exact rules behind Details */
-.term-ask-rule {
-  margin-top: 6px;
+.rc-quiet {
+  border-color: transparent;
+  color: var(--muted);
+}
+.rc-small {
+  min-height: 26px;
+  padding: 2px 10px;
   font-size: 12px;
-  text-align: right;
-  overflow-wrap: anywhere;
 }
-.term-ask-note,
-.term-ask-why {
-  margin-top: 2px;
+.rc-btn-icon {
+  width: 14px;
+  height: 14px;
+}
+.rc-icon-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
   color: var(--muted);
-  font-size: 11px;
-  text-align: right;
-}
-/* the folder sync's lines on the bar: sentences read from the left, one idea per line */
-.term-ask-sync {
-  text-align: left;
-  white-space: pre-line;
-}
-.term-ask-details {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--muted);
-  text-align: right;
-}
-.term-ask-details summary {
   cursor: pointer;
 }
-.term-ask-patterns {
-  display: block;
-  margin-top: 4px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--panel);
+.rc-icon-btn:hover {
+  background: var(--hover);
   color: var(--text);
-  text-align: left;
-  font: 11px/1.4 Menlo, Consolas, 'DejaVu Sans Mono', monospace;
-  white-space: pre-wrap;
-  word-break: break-all;
 }
-/* a tab the AI's run opened without a question (the person's rule or the read-only set) */
-.term-tab-rule {
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 10px;
+.rc-icon-btn .rc-icon {
+  width: 16px;
+  height: 16px;
 }
-/* the folder sync's line under the bar (main/terminal.ts syncView): line 1 (status and the most urgent item), the
-   rest behind Details */
-.term-sync {
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--field-border);
-  color: var(--muted);
-  font-size: 11px;
-}
-.term-sync-head,
-.term-sync-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.term-sync-text {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.term-sync-item {
-  margin-top: 3px;
-  justify-content: space-between;
-}
-.term-sync-item > span {
-  overflow-wrap: anywhere;
-}
-.term-sync-btn {
-  flex: none;
-}
-.term-sync-more[hidden] {
-  display: none;
-}
-.term-sync-more summary {
-  cursor: pointer;
-  margin-top: 2px;
-}
-/* GitHub mode (main/terminal.ts githubView): the line, and the clone line to copy while the folder is empty */
-.term-github-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.term-github-clone {
-  display: block;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--text);
-  font: 12px/1.4 Menlo, Consolas, 'DejaVu Sans Mono', monospace;
-  white-space: pre-wrap;
-  word-break: break-all;
-  user-select: all;
-}
-/* GitHub mode: the synced line's quiet "use a GitHub repository instead" (a plain link, not a button) */
-.term-sync-link {
-  flex: none;
+.rc-link {
   padding: 0;
   border: 0;
   background: none;
   color: var(--muted);
   font: inherit;
+  font-size: 12px;
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
+  text-align: left;
 }
-.term-sync-link:hover,
-.term-sync-link:focus-visible {
+.rc-link:hover {
   color: var(--text);
 }
-.term-github-clone[hidden],
-.term-sync-link[hidden],
-.term-ask-repos[hidden] {
-  display: none;
-}
-/* GitHub mode's repository list on the bar */
-.term-ask-repos {
-  display: block;
-  width: 100%;
-  max-width: 420px;
-  margin: 6px 0;
-  padding: 4px 8px;
-  border: 1px solid var(--field-border);
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-}
-/* the person's rules on this computer */
-.term-rules {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--field-border);
-  max-height: 40%;
-  overflow: auto;
-  font-size: 12px;
-}
-.term-rules-note {
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-.term-rule {
+.rc-choices {
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rc-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  padding: 3px 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
 }
-.term-rule-pattern {
-  font: 12px/1.4 Menlo, Consolas, 'DejaVu Sans Mono', monospace;
-  overflow-wrap: anywhere;
+.rc-choice:hover:not(:disabled) {
+  border-color: var(--field-border);
+  background: var(--hover);
 }
-.term-rule-folder {
-  flex: 1;
-  min-width: 0;
+.rc-choice-icon {
+  width: 16px;
+  height: 16px;
   color: var(--muted);
+}
+.rc-choice-name {
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* a shared chat's question: which chat asked */
-.term-ask-shared {
+.rc-choice-path {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.rc-select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+/* the folder panel */
+.rc-panel {
+  /* the view is as tall as the panel up to the window's room (main/app-window.ts panelRect); beyond that it scrolls */
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
+.rc-path {
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--chrome);
+  color: var(--muted);
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.rc-section {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.rc-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.rc-block-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rc-sync-head,
+.rc-sync-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rc-sync-item {
+  justify-content: space-between;
+  margin-top: 3px;
+}
+.rc-sync-text {
+  flex: 1;
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.rc-run {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rc-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.rc-dot-wait {
+  background: var(--warn);
+}
+.rc-run-text {
+  flex: 1;
+  min-width: 0;
+}
+.rc-run-words {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.rc-run-cmd {
+  display: block;
+  color: var(--muted);
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rc-tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.rc-wait {
+  color: var(--warn);
+}
+::selection {
+  background: var(--accent-soft);
+}
+@media (max-width: 520px) {
+  .rc-actions,
+  .rc-foot {
+    justify-content: stretch;
+  }
+  .rc-actions > .rc-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .rc-choice {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .rc-choice-path {
+    grid-column: 2;
+    text-align: left;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rc-chev {
+    transition: none;
+  }
 }

@@ -259,6 +259,20 @@ export type DesktopDictationEvent =
   | { id: number; event: 'done' }
   | { id: number; event: 'error'; code: string }
 
+/** DesktopBridge.terminalChat's version (the chat's folder chip, the run card over the composer, a run's output) */
+export const TERMINAL_CHAT_BRIDGE_VERSION = 1
+export interface DesktopBox { x: number; y: number; width: number; height: number }
+/** The chat's folder chip (desktop common/terminal.ts FolderChip): the folder's name only, never its path */
+export interface DesktopFolderChip {
+  /** null: nothing linked (the chip says "Choose a folder" when canLink, or shows only running programs) */
+  name: string | null
+  /** something needs the person (the folder is gone, sync is off for a reason, a first-link question waits, a run waits
+   * for input) */
+  dot: boolean
+  running: number
+  canLink: boolean
+}
+
 /** One "Always allow" rule of the terminal (DesktopBridge.terminalRules): a command pattern in Claude Code's form
  * (`npm run *`, `ffmpeg *`, an exact line) for the runs that start in `folder` or a folder under it. */
 export interface DesktopTerminalRule {
@@ -543,12 +557,31 @@ export interface DesktopBridge {
   /**
    * The terminal's "Always allow" rules of the person signed in to this team on this computer
    * (docs/decisions/20261201-terminal-always-allow.md): Settings › Allowed for <app> lists them and can remove one. There
-   * is no way to add one from a page: only the terminal pane's own bar does. Optional: store builds, browsers and
-   * desktop apps before this addition do not have it.
+   * is no way to add one from a page: only the app's own run card does. Optional: store builds, browsers and desktop
+   * apps before this addition do not have it.
    */
   terminalRules?: {
     list(): Promise<DesktopTerminalRule[]>
     remove(id: string): Promise<boolean>
+  }
+  /**
+   * The AI's runs in the chat, with no terminal pane (docs/decisions/20261206-terminal-pane-removed.md): the chat's
+   * folder chip, where the page's composer is (the app's own run card goes just above it), the app's folder panel, and a
+   * run's output for its step. The page never answers a run; the card is the app's. Optional: browsers, store builds and
+   * desktop apps before this addition (version TERMINAL_CHAT_BRIDGE_VERSION) do not have it.
+   */
+  terminalChat?: {
+    version: number
+    /** the composer's box in the page's CSS pixels (null: none on screen); sent when it moves or changes size */
+    composerBox(box: DesktopBox | null): void
+    /** open (or close) the app's folder panel under the chip (its box) */
+    openFolder(box: DesktopBox): void
+    /** the chat's folder chip: now and on every change */
+    chip(): Promise<DesktopFolderChip | null>
+    onChip(cb: (chip: DesktopFolderChip) => void): () => void
+    /** a run's output for its step's Details (the call id the page relayed): plain text, secrets masked; null when this
+     * app does not have it (another computer's run, an older one, after a restart) */
+    output(callId: string): Promise<{ text: string; running: boolean; waiting: boolean } | null>
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>

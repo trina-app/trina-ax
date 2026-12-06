@@ -1,13 +1,17 @@
-// The terminal dock's tabs (docs/decisions/20261130-desktop-terminal.md): one mycel-term helper per tab
-// (desktop/native/term), tabs grouped by AI chat. Only the dock's own page reaches this (main.ts fromTerm); nothing
-// here is sent to the team server.
+// The AI's runs on the person's computer (docs/decisions/20261130-desktop-terminal-ai.md): one mycel-term helper per
+// run (desktop/native/term), grouped by AI chat. There is no terminal pane (docs/decisions/20261206-terminal-pane-removed.md):
+// the person sees each run as a step in the chat, answers its question on the app's own run card (ui/terminal.ts; main.ts
+// fromTerm, never the team page) and finds the chat's folder and the programs still running in the folder panel.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermGitHubView, type TermState, type TermSyncView, type TermTabView } from '../common/terminal'
+import { askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, runOutputText, runRisk, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
+import { shellDescription } from '@mycel/shared/shell-words'
+import { maskSecrets } from '@mycel/shared/secrets'
+import { suggestFolders } from './folder-suggest'
 import { debug } from './debug'
 import { aiSealScript, aiShellKind, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
@@ -15,7 +19,7 @@ import { BROWSER_UPLOAD_PATH, TERMINAL_FILES_OUT_MAX_BYTES, TERMINAL_FILES_PATH,
 import type { AppBrowserResult as BrowserResult } from '@mycel/shared/api/browser-app'
 import { asTerminalData, checkCommand } from '../common/terminal-guard'
 import { TermScreen } from './term-screen'
-import { cdTargets, decide, folderName, gitSeal, gitSealedBase, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
+import { cdTargets, decide, folderName, gitSeal, gitSealedBase, homeOrAbove, insideFolder, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
 import { FolderSync, type SyncAnswer, type SyncAsk, type SyncHttp, type SyncReport } from './sync/engine'
 import { readOneLink } from './sync/read'
 import { runningShells } from './sync/running'
@@ -40,7 +44,7 @@ interface Tab {
   proc: ChildProcessWithoutNullStreams | null
   pid: number | null
   decoder: StringDecoder
-  /** the raw output, for a dock that (re)loads */
+  /** the raw output, for the step's output (runOutput) */
   tail: TailText
   /** the screen as the person sees it: what the AI reads (main/term-screen.ts) */
   screen: TermScreen
@@ -52,6 +56,12 @@ interface Tab {
   rule?: string
   /** the folder the tab started in (the folder sync holds received code while a tab of the folder runs something) */
   cwd: string
+  /** the run's line, its call, and where its output starts in `tail` (the step's Details: runOutput) */
+  command?: string
+  callId?: string
+  mark?: number
+  /** a program still runs in it (the folder panel's Running list), as last looked at */
+  busy?: boolean
   /** after an AI run in a synced folder: send once the tab is back at its prompt (or ends) */
   sendWhenIdle?: { sync: FolderSync; chatId: string; turnId?: string }
   /** after an AI run in a GitHub-mode folder whose line only adds and commits: once the tab is back at its prompt */
@@ -65,48 +75,18 @@ interface Tab {
   sealFile?: string
 }
 
-/** a question on the pane's bar: the AI asks to run one line */
-interface Ask {
-  id: string
+/** a question on the run card (common/terminal.ts RunQuestion, plus what only the main process keeps) */
+interface Ask extends Omit<RunQuestion, 'otherChat' | 'otherChatTitle' | 'otherChatId'> {
   callId: string
   key: string
   person: string
-  command: string
-  /** the folder, shortened (~/work/Site) */
-  folder: string
-  /** its last name ("Site"), for the plain sentence under Always allow */
-  name: string
-  /** the rules Always allow would add (none: no Always button) */
-  offer: string[]
-  /** why there is no Always button */
-  why?: NoAlways | 'off' | 'pulled' | 'github'
-  /** run a line, or copy files into the folder (in) or out of it to the team (out), or a folder sync question; GitHub
-   * mode (main/sync/github.ts), opened from the pane's quiet "use a GitHub repository instead" line: sync-github (pick
-   * the repository; connect GitHub first; let the app see a repository) */
-  kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-github'
-  /** sync-github: what the bar shows (the person's repositories to pick from, Connect GitHub, none seen yet, a step that
-   * failed with Try again, or an admin's "Switch back to normal sync" confirm) */
-  github?: 'pick' | 'connect' | 'empty' | 'error' | 'reset'
-  /** sync-github error: the team server's own sentence (absent: the app's "couldn't reach the team server") */
-  said?: string
-  /** sync-github pick: Trina's sync keeps the project now, and the bar says it stops for everyone */
-  replace?: boolean
-  /** sync-github pick: "owner/name" of each repository, and the one the person picked */
-  repos?: string[]
+  /** the chat it is for, and its title when it is not the shown one */
+  chatId?: string
+  chatTitle?: string
+  /** GitHub mode's pick, and the folder question's answer (a path) */
   picked?: string
-  /** the received-code line is about new commits in a GitHub-mode folder */
-  pulledGit?: boolean
-  /** a sync question's numbers and names */
-  sync?: { count?: number; bytes?: number; folder: string; name?: string }
-  /** received code since the person's last run (the line on every Run question while the flag is set) */
-  pulled?: string[]
-  /** with `pulled`: what this run would have been without the received code. allow: it ran with no click (so it is
-   * asked once now); offer: it was asked with an Always allow (so the bar says Always can't be used this time); ask:
-   * it was asked with no Always anyway (the bar only says what came in) */
-  pulledWas?: 'allow' | 'offer' | 'ask'
-  /** the call is for a shared chat: its name (the bar says so) */
-  shared?: string
-  /** when it became the question on the bar (a press before ASK_SETTLE_MS after it is not taken) */
+  /** when the card was placed on the screen with this question (app-window.ts markShown; again when it moves): a press
+   * sooner than ASK_SETTLE_MS after it is not taken */
   shownAt?: number
   always?: boolean
   answer: (a: Answer) => void
@@ -117,14 +97,8 @@ interface Saved {
   v: 3
   /** `<team>/<project id>` → the folder linked to that project on this computer */
   projects: Record<string, string>
-  /** the pane: open or closed, where, its height under the page, its width on the right, its own window's place */
-  open?: boolean
-  place?: TermPlace
-  height?: number
-  width?: number
-  bounds?: { x: number; y: number; width: number; height: number }
   /** the AI's runs the person allowed for good ("Always allow", docs/decisions/20261201-terminal-always-allow.md), per
-   * `<team>/<user id>`: only the pane's own bar adds one; nothing a call or a page sends can */
+   * `<team>/<user id>`: only the run card adds one; nothing a call or a page sends can */
   rules?: Record<string, TermRule[]>
 }
 
@@ -139,11 +113,17 @@ export interface TerminalHostOptions {
   /** the program name and version for TERM_PROGRAM */
   program: string
   version: string
-  /** the dock's page: state and output */
+  /** the run card's page: its state */
   send(channel: string, payload: unknown): void
+  /** the page's folder chip changed (main.ts sends it to the team page) */
+  chip?: (chip: FolderChip) => void
+  /** the project and title of a chat that is not the one shown (the team server through the page's session) */
+  projectOf?: (chatId: string) => Promise<{ project: TermProject; title: string | null }>
+  /** the system's folder picker (title, the folder it opens in); null: cancelled */
+  pickFolder?: (title: string, at: string) => Promise<string | null>
   /** a test shell (unpackaged builds only) */
   testShell?: string | null
-  /** an AI run waits for the person's answer on the pane's bar: bring the window forward */
+  /** an AI run waits for the person's answer on the run card: show it and bring the window forward */
   asking?: () => void
   /** the system trash for the folder sync's received deletes (Electron shell.trashItem); absent: the app's own folder */
   trash?: TrashFn
@@ -165,17 +145,15 @@ const NOBODY = '?'
 const projectKey = (team: string, project: string) => `${team}/${project}`
 
 export class TerminalHost {
-  open = false
-  place: TermPlace = 'bottom'
   private tabs = new Map<string, Tab>()
   private seq = 0
   private team = ''
   private chat = ''
   private project: TermProject = null
-  /** the pane was open when the app quit: it opens again (with a new tab; tabs are not kept) once a team page shows */
-  private reopen = false
-  /** the tab shown, per chat */
+  /** the latest run, per chat (terminal_read with no tab reads it) */
   private active = new Map<string, string>()
+  /** the folder panel is open, and whether for every chat (the app menu) */
+  panelOpen: false | 'chat' | 'all' = false
   private saved: Saved
   private file: string
   private ended = false
@@ -186,8 +164,6 @@ export class TerminalHost {
     this.github = new GitHubFolders(join(o.userData, 'folder-sync', 'github'), this.syncStore.flags)
     try { dropOldFallback(this.syncStore.fallbackTrash) } catch {}
     this.saved = this.read()
-    this.place = asTermPlace(this.saved.place) ?? 'bottom'
-    this.reopen = this.saved.open === true
   }
 
   get available(): boolean {
@@ -197,7 +173,8 @@ export class TerminalHost {
   private read(): Saved {
     try {
       const v = JSON.parse(readFileSync(this.file, 'utf8'))
-      if (v && (v.v === 2 || v.v === 3) && v.projects && typeof v.projects === 'object') return { ...v, v: 3, rules: cleanRules(v.rules) } as Saved
+      // (an older version's pane settings, open, place, height, width and bounds, are dropped)
+      if (v && (v.v === 2 || v.v === 3) && v.projects && typeof v.projects === 'object') return { v: 3, projects: v.projects, rules: cleanRules(v.rules) }
     } catch {}
     return { v: 3, projects: {}, rules: {} }
   }
@@ -209,32 +186,6 @@ export class TerminalHost {
     } catch {
       /* read-only user data: kept until the app quits */
     }
-  }
-
-  get savedHeight(): number | null {
-    return typeof this.saved.height === 'number' ? this.saved.height : null
-  }
-  get savedWidth(): number | null {
-    return typeof this.saved.width === 'number' ? this.saved.width : null
-  }
-  get savedBounds(): Saved['bounds'] | null {
-    const b = this.saved.bounds
-    return b && [b.x, b.y, b.width, b.height].every((n) => typeof n === 'number' && Number.isFinite(n)) ? b : null
-  }
-  saveSize(o: { height?: number; width?: number; bounds?: Saved['bounds'] }) {
-    if (o.height !== undefined) this.saved.height = Math.round(o.height)
-    if (o.width !== undefined) this.saved.width = Math.round(o.width)
-    if (o.bounds) this.saved.bounds = o.bounds
-    this.write()
-  }
-
-  /** Move the pane: under the page, on its right, or to a window of its own (remembered). */
-  setPlace(place: TermPlace) {
-    if (this.place === place) return
-    this.place = place
-    this.saved.place = place
-    this.write()
-    this.tell()
   }
 
   private get key(): string {
@@ -280,12 +231,12 @@ export class TerminalHost {
 
   // ------------------------------------------------------------ the person's rules ("Always allow")
 
-  /** The rules of one person on this computer (Settings through the bridge, the pane's Allowed commands). */
+  /** The rules of one person on this computer (Settings through the bridge, Settings › Allowed). */
   rules(team: string, userId: string): TermRule[] {
     return [...(this.saved.rules?.[personKey(team, userId)] ?? [])]
   }
 
-  /** Remove a rule (the pane's list or Settings through the bridge; removing only narrows). It goes into the team's
+  /** Remove a rule (Settings through the bridge; removing only narrows). It goes into the team's
    * audit log with that person's next terminal result. */
   removeRule(team: string, userId: string, id: string): boolean {
     const k = personKey(team, userId)
@@ -331,35 +282,32 @@ export class TerminalHost {
     if (project !== undefined) this.project = project
     this.team = t
     this.chat = c
-    // the pane was open at the last quit: open again with a tab, now that a team page shows
-    if (this.reopen && t) {
-      this.reopen = false
-      this.open = false
-      this.setOpen(true)
-      return
-    }
     this.tell()
   }
 
-  /** The folder new tabs of the shown chat open in: the folder linked to its project on this computer if it is still
-   * there, else the home folder (a chat without a project too). */
-  folder(): { path: string; chosen: boolean } {
-    const p = this.project
-    const f = p ? this.saved.projects[projectKey(this.team, p.id)] : undefined
-    try {
-      if (f && statSync(f).isDirectory()) return { path: f, chosen: true }
-    } catch {}
-    return { path: homedir(), chosen: false }
+  /** The folder linked to the shown chat's project on this computer: `chosen` when it is there; `missing` when one was
+   * linked and is gone (moved, deleted, a drive unplugged). Never the home folder in its place (plan review B4). */
+  folder(): { path: string | null; chosen: boolean; missing: boolean } {
+    return this.linkOf(this.team, this.project)
   }
 
-  /** the shown chat's project (the folder button links a folder to it) */
+  private linkOf(team: string, p: TermProject): { path: string | null; chosen: boolean; missing: boolean } {
+    const f = p ? this.saved.projects[projectKey(team, p.id)] : undefined
+    if (!f) return { path: null, chosen: false, missing: false }
+    try {
+      if (statSync(f).isDirectory()) return { path: f, chosen: true, missing: false }
+    } catch {}
+    return { path: f, chosen: false, missing: true }
+  }
+
+  /** the shown chat's project (the folder panel links a folder to it) */
   get shownProject(): TermProject {
     return this.project
   }
 
-  /** Link a folder to the shown chat's project on this computer (null: unlink, back to the home folder). A folder that
-   * is another project's linked folder, inside it or holds it is refused (two syncs would write the same files): the
-   * other folder is returned, nothing changes and the pane's sync line says so (with Choose folder). */
+  /** Link a folder to the shown chat's project on this computer (null: unlink; the next run asks for a folder again). A
+   * folder that is another project's linked folder, inside it or holds it is refused (two syncs would write the same
+   * files): the other folder is returned, nothing changes and the folder panel says so (with Choose folder). */
   setProjectFolder(path: string | null): { overlap: string } | null {
     const p = this.project
     if (!p) return null
@@ -371,12 +319,143 @@ export class TerminalHost {
     this.pickRefused = null
     if (path) this.saved.projects[projectKey(this.team, p.id)] = path
     else delete this.saved.projects[projectKey(this.team, p.id)]
+    // a link question of the folder before waits no more
+    this.linkAsks.clear()
     this.write()
     this.tell()
     return null
   }
 
-  /** the project whose last folder pick was refused as overlapping (the pane's sync line says so until the next pick) */
+  // ------------------------------------------------------------ the folder question (plan "Decisions" 3, review B3/B7)
+
+  /** The folders the folder question offers: folders linked before on this computer (the latest first), then folders
+   * named like the project or the chat that the app finds itself in the usual places (folder-suggest.ts); never the
+   * home folder, a folder above it, the app's data or a cloud app's folder. At most 4. */
+  private async folderChoices(names: (string | null | undefined)[]): Promise<{ id: string; name: string; path: string }[]> {
+    const home = realFolder(homedir())
+    const ok = (p: string) => !syncRefusedFolder(p, { home, userData: this.o.userData }) && !cloudFolder(p, home)
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const f of Object.values(this.saved.projects).reverse()) {
+      if (typeof f !== 'string' || out.length >= 3) continue
+      let real = ''
+      try { if (!statSync(f).isDirectory()) continue; real = realFolder(f) } catch { continue }
+      if (seen.has(real) || !ok(real)) continue
+      seen.add(real)
+      out.push(real)
+    }
+    for (const real of await suggestFolders(names.filter((n): n is string => !!n), home, { skip: (p) => !ok(p) })) {
+      if (out.length >= 4) break
+      if (seen.has(real) || !ok(real)) continue
+      seen.add(real)
+      out.push(real)
+    }
+    return out.map((path, i) => ({ id: `c${i}`, name: folderName(path, home), path: shortFolder(path, homedir()) }))
+  }
+
+  /** the real paths behind the choices of the folder question on the card (by question id) */
+  private choicePaths = new Map<string, string[]>()
+
+  /**
+   * Where a call's run starts: the asking chat's own linked folder (the shown chat's, or another chat's through the
+   * team server: review B3). With none, or one that is gone (B4), the person is asked which folder first, on the card;
+   * the answer is linked to the chat's project (or the chat's own folder), except the home folder or a folder above it
+   * (only through the system picker, for this run only, never kept: B7) and a chat with nothing to link to (this run
+   * only). Never the home folder by itself.
+   */
+  private async runFolder(team: string, me: string, call: AiCall, key: string): Promise<{ folder: string } | { no: Answer }> {
+    const shown = key === this.key
+    let project: TermProject = shown ? this.project : undefined
+    let title: string | null = null
+    if (!shown || project === undefined) {
+      const r = await this.o.projectOf?.(call.chatId).catch(() => null)
+      project = r?.project ?? null
+      title = r?.title ?? null
+    }
+    if (!shown && title) this.titles.set(call.callId, title)
+    const link = this.linkOf(team, project)
+    if (link.chosen) return { folder: realFolder(link.path!) }
+    const home = realFolder(homedir())
+    const id = `a${++this.seq}`
+    const names = [project?.name, title]
+    const all = await this.folderChoices(names)
+    // the real paths stay here; the card gets the shortened ones
+    const reals: string[] = []
+    for (const c of all) reals.push(c.path.startsWith('~') ? join(homedir(), c.path.slice(1)) : c.path)
+    this.choicePaths.set(id, reals)
+    const ask: Ask = {
+      id, callId: call.callId, key, person: me, kind: 'folder', command: `folder:${key}`, folder: '', name: project?.name ?? title ?? '', home: false, offer: [], risk: null, choices: all,
+      ...(link.missing && link.path ? { missing: folderName(link.path, home) } : {}), ...(project ? {} : { once: true }), chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
+      ...(call.shared?.chat ? { shared: call.shared.chat } : {}), answer: () => {},
+    }
+    let said: Answer
+    try { said = await this.ask(ask) } finally { this.choicePaths.delete(id) }
+    if (said !== 'ran' || !ask.picked) return { no: said }
+    const picked = realFolder(ask.picked)
+    // the home folder or above, the app's own data, or nothing to link to: this run only
+    if (!project || homeOrAboveOf(picked, home) || underAppData(picked)) return { folder: picked }
+    if (!this.overlapOf(team, project.id, picked)) {
+      this.saved.projects[projectKey(team, project.id)] = picked
+      if (shown) this.pickRefused = null
+      this.write()
+      this.tell()
+    }
+    return { folder: picked }
+  }
+
+  /** The person picked one of the folder question's choices (its id), on the card only. Taken as answer() takes a press. */
+  answerFolder(id: string, shown: unknown, choice: unknown) {
+    const a = this.asks[0]
+    if (!a || a.kind !== 'folder' || typeof choice !== 'string' || !this.settledHead(id, shown)) return
+    const i = a.choices?.findIndex((c) => c.id === choice) ?? -1
+    const real = i >= 0 ? this.choicePaths.get(a.id)?.[i] : undefined
+    if (!real) return
+    a.picked = real
+    a.answer('ran')
+  }
+
+  /** "Choose another folder" on the folder question: the system's picker; the folder it gives answers the question. */
+  async pickForFolder(id: string, shown: unknown, title: string) {
+    const a = this.asks[0]
+    if (!a || a.kind !== 'folder' || !this.settledHead(id, shown) || !this.o.pickFolder) return
+    const path = await this.o.pickFolder(title, homedir())
+    if (!path || this.asks[0] !== a) return
+    a.picked = path
+    a.answer('ran')
+  }
+
+  /** "New folder" on the folder question: ~/Trina/<the project's or chat's name> (" (2)" when that is taken by a folder
+   * that holds files), made and linked. */
+  newForFolder(id: string, shown: unknown) {
+    const a = this.asks[0]
+    if (!a || a.kind !== 'folder' || !this.settledHead(id, shown)) return
+    const base = safeFolderName(a.name) || 'Trina'
+    const root = join(homedir(), 'Trina')
+    let path = join(root, base)
+    for (let n = 2; n < 100; n++) {
+      let taken = false
+      try { taken = readdirSync(path).length > 0 } catch { taken = false }
+      if (!taken) break
+      path = join(root, `${base} (${n})`)
+    }
+    try { mkdirSync(path, { recursive: true }) } catch { return }
+    a.picked = path
+    a.answer('ran')
+  }
+
+  /** the head question, its id and line as the card showed them, shown long enough (ASK_SETTLE_MS) */
+  private settledHead(id: string, shown: unknown): boolean {
+    const a = this.asks[0]
+    return !!a && askAnswerable(a, id, shown, Date.now()) && !!a.shownAt && Date.now() - a.shownAt >= ASK_SETTLE_MS
+  }
+
+  /** the titles of other chats whose calls asked (the card's "Asked in the chat '…'"), and the AI's notes on its runs
+   * (its description: the card's muted second line), by call */
+  private titles = new Map<string, string>()
+  private notes = new Map<string, string>()
+
+
+  /** the project whose last folder pick was refused as overlapping (the folder panel's sync line says so until the next pick) */
   private pickRefused: string | null = null
 
   /** Another project's linked folder on this computer (any team) that is `folder`, is inside it or holds it, by real
@@ -397,11 +476,11 @@ export class TerminalHost {
   private syncReports = new Map<string, SyncReport>()
   /** GitHub-mode folders (docs/decisions/20261205-folder-sync-github.md) */
   private github: GitHubFolders
-  /** folders (real paths) whose last server answer let this person switch the project to GitHub (the pane's quiet
-   * line), and folders of a project nobody linked yet that a reader cannot link (the pane says an editor links first) */
+  /** folders (real paths) whose last server answer let this person switch the project to GitHub (the folder panel's quiet
+   * line), and folders of a project nobody linked yet that a reader cannot link (the folder panel says an editor links first) */
   private canGitHub = new Set<string>()
   private editorFirst = new Set<string>()
-  /** the pane's GitHub step is on the bar now (one at a time) */
+  /** GitHub mode's step is on the card now (one at a time) */
   private choosingGitHub = false
 
   /** The folder sync of the shown chat's linked folder for this person, or why there is none: no project, no folder
@@ -410,7 +489,7 @@ export class TerminalHost {
   private syncFor(team: string, me: string, http: SyncHttp | undefined): FolderSync | 'refused' | null {
     const p = this.project
     const f = this.folder()
-    if (!p || !f.chosen || !http) return null
+    if (!p || !f.chosen || !f.path || !http) return null
     const real = realFolder(f.path)
     if (syncRefusedFolder(real, { home: homedir(), userData: this.o.userData })) return 'refused'
     // linked before the check at the link (or another project linked it since): never two syncs on one folder
@@ -462,7 +541,7 @@ export class TerminalHost {
     return { roots: hits.map(([r]) => r), files: [...new Set(hits.flatMap(([, f]) => f.files))] }
   }
 
-  /** One sync of the shown chat's folder; the pane's line follows its report. */
+  /** One sync of the shown chat's folder; the folder panel's line follows its report. */
   private async syncRun(s: FolderSync, o: Parameters<FolderSync['sync']>[0]): Promise<SyncReport> {
     const r = await s.sync(o)
     this.syncReports.set(s.root, r)
@@ -470,22 +549,57 @@ export class TerminalHost {
     return r
   }
 
-  /** The sync's questions on the pane's bar (only a run's sync asks; the turn-start sync never does). */
+  /** The sync's questions (only a run's sync asks; the turn-start sync never does). The first link's questions (send
+   * the folder's files; both sides hold files) wait in the folder panel with a dot on the chip, and the folder's sync
+   * waits until they are answered, so the run goes on (plan review); a large delete is asked on the card. */
   private syncAsker(call: { callId: string; shared?: { chat: string } }, key: string, me: string, folder: string): (a: SyncAsk) => Promise<SyncAnswer> {
     return async (a) => {
-      const sync = a.kind === 'sync-first' ? { count: a.count, bytes: a.bytes, folder: a.folder } : a.kind === 'sync-both' ? { folder: a.folder, name: a.name } : { count: a.count, folder: a.folder }
-      const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: a.kind, command: `${a.kind}:${a.folder}:${'count' in a ? a.count : ''}`, folder: shortFolder(folder, homedir()), name: folderName(folder, realFolder(homedir())), offer: [], sync, ...(call.shared ? { shared: call.shared.chat } : {}), answer: () => {} })
-      return said === 'ran' ? 'yes' : said === 'alt' && a.kind === 'sync-both' ? 'team' : said === 'declined' ? 'no' : 'none'
+      if (a.kind === 'sync-first' || a.kind === 'sync-both') {
+        const answer = this.linkAnswers.get(folder)
+        if (answer && answer.kind === a.kind) { this.linkAnswers.delete(folder); this.linkAsks.delete(folder); this.tell(); return answer.choice }
+        this.linkAsks.set(folder, a.kind === 'sync-first' ? { kind: a.kind, count: a.count, bytes: a.bytes, folder: a.folder, git: existsSync(join(folder, '.git')) } : { kind: a.kind, folder: a.folder, name: a.name, git: existsSync(join(folder, '.git')) })
+        this.tell()
+        return 'none'
+      }
+      const sync = { count: a.count, folder: a.folder }
+      const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'sync-deletes', command: `${a.kind}:${a.folder}:${a.count}`, folder: shortFolder(folder, homedir()), name: folderName(folder, realFolder(homedir())), home: false, risk: 'deletes', offer: [], sync, ...(call.shared ? { shared: call.shared.chat } : {}), answer: () => {} })
+      return said === 'ran' ? 'yes' : said === 'declined' ? 'no' : 'none'
     }
   }
 
-  /** The pane's GitHub line for the shown chat's folder (absent: not a GitHub-mode folder here). The repository is
+  /** the first link's questions waiting in the folder panel, and the person's answers there for the next sync, by the
+   * folder's real path */
+  private linkAsks = new Map<string, NonNullable<FolderPanelView['linkAsk']>>()
+  private linkAnswers = new Map<string, { kind: 'sync-first' | 'sync-both'; choice: SyncAnswer }>()
+
+  /**
+   * The folder panel's answer to the first link's question of the shown chat's folder: Send / Combine ('yes'), Use the
+   * team's files ('team'), Not now ('no'), or GitHub mode ('github': the repository step, for a folder that is a git
+   * repository). A yes or team answer syncs at once with it.
+   */
+  async answerLink(team: string, me: string, choice: unknown, http: SyncHttp | undefined): Promise<void> {
+    // a press in the panel's first moment is not taken (review M1)
+    if (!this.panelSettled()) return
+    const s = this.syncFor(team, me, http)
+    if (!s || s === 'refused' || team !== this.team) return
+    const q = this.linkAsks.get(s.root)
+    if (!q) return
+    if (choice === 'github') { this.linkAsks.delete(s.root); this.tell(); return this.useGitHub(team, me, http) }
+    if (choice === 'no') { this.linkAsks.delete(s.root); this.tell(); return }
+    if (choice !== 'yes' && !(choice === 'team' && q.kind === 'sync-both')) return
+    this.linkAnswers.set(s.root, { kind: q.kind, choice: choice === 'team' ? 'team' : 'yes' })
+    await this.syncRun(s, { chatId: this.chat, ask: this.syncAsker({ callId: `panel-${++this.seq}` }, this.key, me, s.root), retryMs: 60_000 }).catch(() => {})
+    this.linkAnswers.delete(s.root)
+    this.tell()
+  }
+
+  /** The folder panel's GitHub line for the shown chat's folder (absent: not a GitHub-mode folder here). The repository is
    * named only for the person who set GitHub mode and for admins (the server sends it to no one else); others are told
    * whom to ask. The clone line shows while the folder is empty and the name is known. */
   private githubView(): TermGitHubView | undefined {
     const p = this.project
     const f = this.folder()
-    if (!p || !f.chosen) return undefined
+    if (!p || !f.chosen || !f.path) return undefined
     const real = realFolder(f.path)
     const g = this.github.read(`${this.team}/${this.personOf(this.team)}/${p.id}`, real)
     if (!g) return undefined
@@ -520,7 +634,7 @@ export class TerminalHost {
     if (!this.github.read(pkey, s.root)?.canReset) return
     this.choosingGitHub = true
     try {
-      const base = { callId: `pane-${++this.seq}`, key: this.key, person: me, folder: shortFolder(s.root, homedir()), name: folderName(s.root, realFolder(homedir())), offer: [] as string[], sync: { folder: project.name }, answer: () => {} }
+      const base = { callId: `panel-${++this.seq}`, key: this.key, person: me, folder: shortFolder(s.root, homedir()), name: folderName(s.root, realFolder(homedir())), home: false, risk: null, offer: [] as string[], sync: { folder: project.name }, answer: () => {} }
       if (await this.ask({ ...base, id: `a${++this.seq}`, kind: 'sync-github', github: 'reset', command: `sync-github:reset:${project.id}` }) !== 'ran') return
       for (;;) {
         const r = await http.json('DELETE', `/api/admin/sync/github/${encodeURIComponent(project.id)}`).catch(() => ({ status: 0, body: null }))
@@ -547,8 +661,8 @@ export class TerminalHost {
   /**
    * How the project keeps the shown chat's folder, asked of the team server at every run and turn start (GitHub mode,
    * docs/decisions/20261205-folder-sync-github.md). Nobody is asked: Trina's sync is the default. GitHub (set by an
-   * editor from the pane's quiet line, useGitHub): Trina's sync never touches the folder and its commit is looked at. A
-   * reader of a project nobody linked yet waits for an editor (no link; the pane says so). A server that does not answer:
+   * editor from the folder panel's quiet line, useGitHub): Trina's sync never touches the folder and its commit is looked at. A
+   * reader of a project nobody linked yet waits for an editor (no link; the folder panel says so). A server that does not answer:
    * a folder this computer knows as GitHub stays GitHub, else Trina's sync goes on as before.
    */
   private async howSynced(team: string, me: string, chatId: string, s: FolderSync, http: SyncHttp): Promise<{ kind: 'trina' | 'skip' } | { kind: 'github'; state: GitHubFolderState }> {
@@ -574,9 +688,9 @@ export class TerminalHost {
   }
 
   /**
-   * The pane's quiet line "Developers can use a GitHub repository instead": the repository step on the bar for the shown
+   * The folder panel's quiet line "Developers can use a GitHub repository instead": the repository step on the card for the shown
    * chat's folder. The person's own GitHub repositories (the server never uses a team connection), Connect GitHub, or
-   * GitHub's page to let the app see one. When Trina's sync keeps the project now, the bar says it stops for everyone
+   * GitHub's page to let the app see one. When Trina's sync keeps the project now, the card says it stops for everyone
    * and the request carries replaceTrina. Then the folder is a GitHub-mode folder on this computer at once.
    */
   async useGitHub(team: string, me: string, http: SyncHttp | undefined): Promise<void> {
@@ -589,8 +703,8 @@ export class TerminalHost {
       const mode = await this.syncModeOf(http, chatId)
       if (!mode?.canChoose) return
       const home = realFolder(homedir())
-      const base = { callId: `pane-${++this.seq}`, key: this.key, person: me, folder: shortFolder(s.root, homedir()), name: folderName(s.root, home), offer: [] as string[], sync: { folder: project.name }, answer: () => {} }
-      // a step that failed says so on the bar, in the server's words when it sent some, with Try again (never a bar
+      const base = { callId: `panel-${++this.seq}`, key: this.key, person: me, folder: shortFolder(s.root, homedir()), name: folderName(s.root, home), home: false, risk: null, offer: [] as string[], sync: { folder: project.name }, answer: () => {} }
+      // a step that failed says so on the card, in the server's words when it sent some, with Try again (never a card
       // that closes or a button that does nothing)
       const failed = async (res: { status: number; body: any }) => {
         const said = TerminalHost.said(res)
@@ -629,7 +743,7 @@ export class TerminalHost {
     }
   }
 
-  /** The pane's folder sync line for the shown chat (absent: no synced folder). */
+  /** The folder panel's sync line for the shown chat (absent: no synced folder). */
   private syncView(): TermSyncView | undefined {
     const p = this.project
     const f = this.folder()
@@ -638,7 +752,7 @@ export class TerminalHost {
     // the folder just chosen overlaps another project's: nothing was linked
     if (this.pickRefused === projectKey(this.team, p.id)) return { ...base0, state: 'off', off: 'overlap' }
     // the folder chosen for this project is gone (moved, deleted, a drive unplugged): said, with Choose folder
-    if (!f.chosen) return this.saved.projects[projectKey(this.team, p.id)] ? { ...base0, state: 'off', off: 'missing' } : undefined
+    if (!f.chosen || !f.path) return f.missing ? { ...base0, state: 'off', off: 'missing' } : undefined
     const real = realFolder(f.path)
     const base = base0
     // a cloud app's folder (iCloud Drive, ~/Library/CloudStorage: Dropbox, OneDrive, Google Drive on a Mac) has its own words
@@ -657,7 +771,7 @@ export class TerminalHost {
     return view
   }
 
-  /** The pane's Get button: fetch the videos, pictures and large files that are only on the team. */
+  /** The folder panel's Get button: fetch the videos, pictures and large files that are only on the team. */
   async syncGetMedia(team: string, me: string, http: SyncHttp | undefined): Promise<number> {
     const s = this.syncFor(team, me, http)
     if (!s || s === 'refused' || !s.linked) return 0
@@ -667,7 +781,7 @@ export class TerminalHost {
   }
 
   /** The turn-start sync (BrowserCall FOLDER_SYNC_CALL): before the AI starts, for the chat the window shows. No
-   * question is put on the bar (a first link or a large delete waits for the run's own sync). */
+   * question is put on the card (a first link or a large delete waits for the run's own sync). */
   async turnSync(team: string, me: string, call: { callId: string; chatId: string; turnId: string; user?: string }, http: SyncHttp | undefined): Promise<BrowserResult> {
     const done = (ok: boolean, text: string): BrowserResult => ({ callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }) })
     if (call.user !== undefined && call.user !== me) return done(false, 'another person')
@@ -692,14 +806,17 @@ export class TerminalHost {
 
   /** The tab printed: a moment later, is it back at its prompt (nothing runs in it)? Then send once. */
   private idleSoon(tab: Tab) {
-    if (!tab.sendWhenIdle && !tab.whenIdle) return
+    if (!tab.sendWhenIdle && !tab.whenIdle && !tab.command) return
     clearTimeout(tab.idleCheck)
     tab.idleCheck = setTimeout(() => {
       const w = tab.sendWhenIdle
       const g = tab.whenIdle
-      if (!w && !g) return
+      if (!w && !g && !tab.command) return
       const idle = tab.exited !== null || !tab.pid ? Promise.resolve(tab.exited !== null) : runningShells([tab.pid]).then((b) => b.size === 0)
       void idle.then((yes) => {
+        // the folder panel's Running list and the page's chip follow (a run that waits for input shows there too)
+        const busy = !yes && tab.exited === null
+        if (tab.command && (busy !== !!tab.busy || busy)) { tab.busy = busy; if (this.tabs.has(tab.id)) this.tell() }
         if (yes && g && tab.whenIdle === g) { tab.whenIdle = undefined; try { g() } catch { /* the next look sees it */ } }
         if (!w || !yes || tab.sendWhenIdle !== w) return
         tab.sendWhenIdle = undefined
@@ -709,54 +826,171 @@ export class TerminalHost {
   }
 
   state(): TermState {
-    const key = this.key
-    // the question on the bar: when it was first shown (an answer that comes sooner is not taken: answer())
-    const tabs: TermTabView[] = [...this.tabs.values()].filter((t) => t.key === key).map((t) => ({ id: t.id, title: t.title, by: t.by, typed: t.typed, exited: t.exited, ...(t.rule ? { rule: t.rule } : {}) }))
     const a = this.asks[0]
-    if (a && a.shownAt === undefined) a.shownAt = Date.now()
-    const person = this.personOf(this.team)
-    const active = this.active.get(key)
+    return { available: this.available, chat: this.chat, ask: a ? this.questionView(a) : null, queued: Math.max(0, this.asks.length - 1), panel: this.panelOpen ? this.panelView(this.panelOpen === 'all') : null }
+  }
+
+  /** what the card shows of a question (never the main process's own fields) */
+  private questionView(a: Ask): RunQuestion {
+    const { callId: _c, key, person: _p, chatId, chatTitle, picked: _k, shownAt: _s, always: _a, answer: _f, ...q } = a
+    const other = key !== this.key
+    return { ...q, otherChat: other, ...(other && chatTitle ? { otherChatTitle: chatTitle } : {}), ...(other && chatId ? { otherChatId: chatId } : {}) }
+  }
+
+  /** The folder panel (the chip in the chat header, or the app menu's "Folder and running programs…"). */
+  private panelView(all: boolean): FolderPanelView {
     const f = this.folder()
+    const home = realFolder(homedir())
+    const g = this.githubView()
+    const v0 = g ? undefined : this.syncView()
+    // a team server too old for the folder sync: nothing to say (the chip says nothing either)
+    const v = v0?.off === 'old_server' ? undefined : v0
+    const root = f.chosen && f.path ? realFolder(f.path) : null
+    const linkAsk = root ? this.linkAsks.get(root) : undefined
     return {
-      open: this.open,
-      place: this.place,
-      available: this.available,
-      chat: this.chat,
-      folder: shortFolder(f.path, homedir()),
+      folder: f.path ? shortFolder(f.path, homedir()) : null,
+      name: f.path ? folderName(f.path, home) : null,
+      chosen: f.chosen,
+      missing: f.missing,
       project: this.project?.name ?? null,
       ...(this.project?.chat ? { chatFolder: true } : {}),
-      chosen: f.chosen,
-      tabs,
-      active: active && this.tabs.has(active) ? active : (tabs.at(-1)?.id ?? null),
-      known: [...this.tabs.keys()],
-      ask: a ? { id: a.id, kind: a.kind, command: a.command, folder: a.folder, name: a.name, otherChat: a.key !== key, offer: a.offer, ...(a.why ? { why: a.why } : {}), ...(a.shared ? { shared: a.shared } : {}), ...(a.sync ? { sync: a.sync } : {}), ...(a.pulled ? { pulled: a.pulled, ...(a.pulledWas ? { pulledWas: a.pulledWas } : {}) } : {}), ...(a.github ? { github: a.github } : {}), ...(a.said ? { said: a.said } : {}), ...(a.repos ? { repos: a.repos } : {}), ...(a.replace ? { replace: true } : {}), ...(a.pulledGit ? { pulledGit: true } : {}) } : null,
-      rules: person === NOBODY ? [] : this.rules(this.team, person).map((r) => ({ id: r.id, pattern: r.pattern, folder: shortFolder(r.folder, homedir()), name: folderName(r.folder, realFolder(homedir())) })),
-      // a GitHub-mode folder has no Trina sync line (main/sync/github.ts)
-      ...(() => { const g = this.githubView(); if (g) return { github: g }; const v = this.syncView(); return v ? { sync: v } : {} })(),
+      ...(linkAsk ? { linkAsk } : {}),
+      ...(g ? { github: g } : {}),
+      ...(v ? { sync: v } : {}),
+      running: this.running(all),
+      all,
     }
   }
 
+  /** The AI's programs that still run: the shown chat's (or every chat's of this person, from the app menu). */
+  private running(all: boolean): RunningView[] {
+    const key = this.key
+    const person = `${this.team}/${this.personOf(this.team)}/`
+    const home = realFolder(homedir())
+    return [...this.tabs.values()].filter((t) => t.busy && t.exited === null && t.command && (all ? t.key.startsWith(person) : t.key === key)).map((t) => ({
+      id: t.id,
+      words: runWords(t.command!, { home, folderIsHome: realFolder(t.cwd) === home }),
+      command: maskSecrets(t.command!),
+      otherChat: t.key !== key,
+      waiting: this.waiting(t),
+    }))
+  }
+
+  /** a run waits for keyboard input nobody can give (review B5) */
+  private waiting(t: Tab): boolean {
+    if (t.exited !== null || !t.busy) return false
+    const lines = t.tail.text().slice(-2000).split(/\r?\n/).slice(-4)
+    return waitingForInput(lines.map((l) => runOutputText(l, { max: 400 })), Date.now() - (t.outputAt ?? 0))
+  }
+
+  /** The page's folder chip for the shown chat (the folder's name only, never its path). */
+  chip(): FolderChip {
+    if (!this.available || !this.chat) return { name: null, dot: false, running: 0, canLink: false }
+    const f = this.folder()
+    const home = realFolder(homedir())
+    const root = f.chosen && f.path ? realFolder(f.path) : null
+    const v = root ? this.syncView() : undefined
+    const off = v?.state === 'off' && v.off && !['not_now', 'not_linked', 'old_server', 'github_mode'].includes(v.off)
+    const running = this.running(false).length
+    return {
+      name: f.path ? folderName(f.path, home) : null,
+      dot: f.missing || (!!root && this.linkAsks.has(root)) || !!off || this.running(false).some((r) => r.waiting),
+      running,
+      canLink: !!this.project,
+    }
+  }
+
+  /** Open the folder panel (the chip: this chat; the app menu: every chat's running programs) or close it. */
+  openPanel(mode: 'chat' | 'all' | false) {
+    if (this.panelOpen === mode) return
+    this.panelOpen = mode
+    // not shown until the app window placed it (markPanelShown)
+    this.panelShownAt = undefined
+    this.tell()
+  }
+
+  /** when the app window last placed or moved the folder panel (review M1): its buttons count only a moment later,
+   * as the card's, so a page that opens it under the pointer cannot have a press land on Send, Combine, Unlink or Stop */
+  private panelShownAt: number | undefined
+  markPanelShown() {
+    if (!this.panelOpen) return
+    this.panelShownAt = Date.now()
+    this.o.send('term:moment', 'panel')
+  }
+  /** the panel is open and has been where it is for ASK_SETTLE_MS */
+  panelSettled(): boolean {
+    return !!this.panelOpen && this.panelShownAt !== undefined && Date.now() - this.panelShownAt >= ASK_SETTLE_MS
+  }
+
+  /** The folder panel's Unlink, taken only once the panel settled (review M1). */
+  unlinkFromPanel(): boolean {
+    if (!this.panelSettled()) return false
+    this.setProjectFolder(null)
+    return true
+  }
+
+  /** The folder panel's Stop, taken only once the panel settled (review M1); terminal_stop calls stopRun itself. */
+  async stopFromPanel(id: string, o: { team: string; me: string }): Promise<'interrupted' | 'closed' | null> {
+    if (!this.panelSettled()) return null
+    return this.stopRun(id, o)
+  }
+
+  /** The card was placed on the screen with the head question (app-window.ts, after the view has its place and is
+   * shown), or moved (resize, focus, visibility): a press counts only a moment after this (review B2). */
+  markShown(id: string | null) {
+    const a = this.asks[0]
+    if (!a || (id !== null && a.id !== id)) return
+    a.shownAt = id === null ? undefined : Date.now()
+    // the card locks its buttons again until a press would count, so a press on a button that looks ready is never
+    // dropped without a sign
+    if (id !== null) this.o.send('term:moment', id)
+  }
+
+  private lastChip = ''
   private tell() {
     this.o.send('term:state', this.state())
+    const c = this.chip()
+    const j = JSON.stringify(c)
+    if (j !== this.lastChip) { this.lastChip = j; this.o.chip?.(c) }
   }
 
-  setOpen(open: boolean, o: { noTab?: boolean } = {}) {
-    if (this.open === open) return
-    this.open = open
-    this.reopen = false
-    this.saved.open = open
-    this.write()
-    // the first open of a chat with no tab: a tab for the person, as a terminal window opens with one
-    if (open && !o.noTab && this.available && !this.state().tabs.length) this.newTab('person')
-    else this.tell()
+  /** The output of one run for its step's Details (review B8): only a run of this team and person, the text after its
+   * line (our own setup lines never), secrets masked, plain text, at most 16,000 characters from the end; whether it
+   * still runs or waits for input. Null: no such run here (an older one, another person's, another computer's). */
+  runOutput(team: string, me: string, callId: string): { text: string; running: boolean; waiting: boolean } | null {
+    const tab = [...this.tabs.values()].find((t) => t.callId === callId && t.key.startsWith(`${team}/${me}/`))
+    if (!tab || tab.mark === undefined) return null
+    const text = runOutputText(tab.tail.since(tab.mark), { max: 16_000 })
+    // the shell's echo of the typed line is the first line: it is the step's command already
+    const lines = text.split('\n')
+    const want = (tab.command ?? '').slice(0, 30)
+    if (want && lines.length && lines[0]!.includes(want)) lines.shift()
+    return { text: maskSecrets(lines.join('\n').replace(/^\n+/, '')), running: !!tab.busy && tab.exited === null, waiting: this.waiting(tab) }
   }
 
-  /** A new tab in the shown chat (`key`: in another chat of the open team; its tabs open in the home folder unless it is
-   * the shown chat, whose project is known). */
-  newTab(by: TermOwner, cols = 80, rows = 24, key = this.key, at?: string, o: { noClick?: boolean } = {}): string | null {
+  /** Stop one of the person's running programs (the folder panel's Stop, terminal_stop): Ctrl-C, and when it still runs
+   * 2 seconds later the tab ends with every process it started (the helper ends the process group; Windows: its job). */
+  async stopRun(id: string, o: { team?: string; me?: string } = {}): Promise<'interrupted' | 'closed' | null> {
+    const tab = this.tabs.get(id)
+    if (!tab || tab.by !== 'ai') return null
+    if (o.team && o.me && !tab.key.startsWith(`${o.team}/${o.me}/`)) return null
+    tab.proc?.stdin.write(encodeFrame('d', Buffer.from('\u0003')))
+    await settle(tab, 600, 2000)
+    const still = tab.exited === null && !!tab.pid && (await runningShells([tab.pid])).size > 0
+    if (still) { this.close(tab.id); return 'closed' }
+    tab.busy = false
+    this.tell()
+    return 'interrupted'
+  }
+
+  /** A new tab for an AI run of a chat (`key`), started in `at` (runFolder: never the home folder by itself). The runs
+   * of a chat that ended or sit idle beyond the last few are closed. */
+  newTab(by: TermOwner, cols: number, rows: number, key: string, at: string, o: { noClick?: boolean } = {}): string | null {
     if (!this.available || !this.o.helper) return null
+    const old = [...this.tabs.values()].filter((t) => t.key === key && !t.busy)
+    for (const t of old.slice(0, Math.max(0, old.length - KEEP_IDLE_RUNS))) this.close(t.id)
     const id = `t${++this.seq}`
-    const cwd = at ?? (key === this.key ? this.folder().path : homedir())
+    const cwd = at
     let argv = this.shellArgv(by)
     let startIn = cwd
     const base = shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version })
@@ -772,8 +1006,7 @@ export class TerminalHost {
     }
     const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), screen: new TermScreen(cols, rows), cols, rows, cwd, ...(seal ? { sealToken: seal.token, sealFile: seal.file, sealed: false, sealTail: '' } : {}) }
     this.tabs.set(id, tab)
-    // a tab the AI opens is not put in front of the person's own tab
-    if (by === 'person' || !this.active.has(key)) this.active.set(key, id)
+    this.active.set(key, id)
     try {
       const proc = spawn(this.o.helper, ['-cols', String(cols), '-rows', String(rows), '-cwd', startIn, '--', ...argv], {
         cwd: startIn,
@@ -878,38 +1111,6 @@ export class TerminalHost {
     this.idleSoon(tab)
   }
 
-  /** What a (re)loaded dock writes into a tab before new output. */
-  replay(id: string): string {
-    return this.tabs.get(id)?.tail.text() ?? ''
-  }
-
-  /** Keys from the person in the dock. */
-  input(id: string, data: string) {
-    const tab = this.tabs.get(id)
-    if (!tab?.proc || !data) return
-    if (!tab.typed) {
-      tab.typed = true
-      this.tell()
-    }
-    tab.proc.stdin.write(encodeFrame('d', Buffer.from(data, 'utf8')))
-  }
-
-  resize(id: string, cols: number, rows: number) {
-    const tab = this.tabs.get(id)
-    if (!tab?.proc || (tab.cols === cols && tab.rows === rows)) return
-    tab.cols = cols
-    tab.screen.resize(cols, rows)
-    tab.rows = rows
-    tab.proc.stdin.write(resizeFrame(cols, rows))
-  }
-
-  select(id: string) {
-    const tab = this.tabs.get(id)
-    if (!tab || tab.key !== this.key) return
-    this.active.set(tab.key, id)
-    this.tell()
-  }
-
   /** Close a tab: every process of it ends (the helper's 'c'; its input closing does the same). */
   close(id: string) {
     const tab = this.tabs.get(id)
@@ -953,18 +1154,20 @@ export class TerminalHost {
   }
 
   /**
-   * The person's answer on the pane's own bar (main.ts fromTerm only). Taken only for the question on the bar, with the
-   * exact line the bar showed (`shown`), once it has been shown for a moment: a double-click on Run cannot answer the next
+   * The person's answer on the run card (main.ts fromTerm only). Taken only for the question on the card, with the
+   * exact line the card showed (`shown`), once it has been shown for a moment: a double-click on Run cannot answer the next
    * queued line that took the first one's place under the pointer (client review D1), and a press within a second of the
-   * question showing is not taken. `always`: the rules the bar showed under "Always allow", exactly; they are kept only
+   * question showing is not taken. `always`: the rules the card showed under "Always allow", exactly; they are kept only
    * when they are the ones this question offers.
    */
   answer(id: string, yes: boolean, shown: unknown, always?: unknown) {
     const a = this.asks[0]
-    if (!askAnswerable(a, id, shown, Date.now()) || !a!.shownAt || Date.now() - a!.shownAt < ASK_SETTLE_MS) {
+    if (!this.settledHead(id, shown)) {
       debug('terminal answer not taken', id)
       return
     }
+    // the folder question is answered with a folder (answerFolder, pickForFolder, newForFolder)
+    if (a!.kind === 'folder' && yes) return
     // GitHub mode's repository list says yes only with the repository picked (pickRepo)
     if (yes && a!.kind === 'sync-github' && a!.github === 'pick') return
     if (always !== undefined) {
@@ -974,24 +1177,17 @@ export class TerminalHost {
     a!.answer(yes ? 'ran' : 'declined')
   }
 
-  /** "Use the team's files" on the sync-both question (its own button; Not now is the bar's No). Taken as answer() is. */
-  answerAlt(id: string, shown: unknown) {
-    const a = this.asks[0]
-    if (!a || a.kind !== 'sync-both' || !askAnswerable(a, id, shown, Date.now()) || !a.shownAt || Date.now() - a.shownAt < ASK_SETTLE_MS) return
-    a.answer('alt')
-  }
-
-  /** GitHub mode's repository list: the person picked one (`full`: "owner/name", one of the list the bar showed) and
+  /** GitHub mode's repository list: the person picked one (`full`: "owner/name", one of the list the card showed) and
    * pressed Use this repository. Taken as answer() takes a press. */
   pickRepo(id: string, shown: unknown, full: unknown) {
     const a = this.asks[0]
     if (!a || a.kind !== 'sync-github' || a.github !== 'pick' || typeof full !== 'string' || !a.repos?.includes(full)) return
-    if (!askAnswerable(a, id, shown, Date.now()) || !a.shownAt || Date.now() - a.shownAt < ASK_SETTLE_MS) return
+    if (!this.settledHead(id, shown)) return
     a.picked = full
     a.answer('ran')
   }
 
-  /** Put a question on the pane's bar and wait for the person's answer (or no answer in ASK_WAIT_MS). */
+  /** Put a question on the run card and wait for the person's answer (or no answer in ASK_WAIT_MS). */
   private ask(ask: Ask): Promise<Answer> {
     return new Promise<Answer>((resolve) => {
       const timer = setTimeout(() => ask.answer('timeout'), ASK_WAIT_MS)
@@ -1004,10 +1200,9 @@ export class TerminalHost {
         resolve(y)
       }
       this.asks.push(ask)
-      // the question is on the pane's bar: the pane opens (without a tab of the person's) and comes to the front
+      // the card shows the question (app-window.ts) and the window asks for attention; each question has its own time
+      this.tell()
       this.o.asking?.()
-      if (!this.open) this.setOpen(true, { noTab: true })
-      else this.tell()
     })
   }
 
@@ -1039,43 +1234,49 @@ export class TerminalHost {
     const list = () => {
       const now = [...this.tabs.values()].filter((t) => t.key === key)
       return now.length
-        ? 'Tabs of this chat: ' + now.map((t) => `${t.id} (${t.title}, ${t.by === 'ai' ? 'opened by you' : 'the user\'s'}${t.typed && t.by === 'ai' ? ', the user typed in it' : ''}, ${t.exited === null ? 'running' : 'ended'})`).join('; ') + '.'
-        : 'This chat has no terminal tab.'
+        ? 'Runs of this chat: ' + now.map((t) => `${t.id} (${t.command ? JSON.stringify(maskSecrets(t.command).slice(0, 120)) : t.title}, ${t.exited !== null ? 'ended' : this.waiting(t) ? 'waiting for keyboard input nobody can give: stop it with terminal_stop and run it with a non-interactive flag' : t.busy ? 'still running' : 'finished'})`).join('; ') + '.'
+        : 'This chat has no run yet.'
     }
     const view = (t: Tab) => ({ id: t.id, title: t.title, by: t.by, running: t.exited === null })
     const c = parsed.call
     if (c.tool === 'terminal_read') {
       const tab = c.input.tab ? tabs.find((t) => t.id === c.input.tab) : (tabs.find((t) => t.id === this.active.get(key)) ?? tabs.at(-1))
-      if (!tab) return c.input.tab ? result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error') : result(list(), true, 'read')
-      return result(`${list()}\n${asTerminalData(view(tab), await tab.screen.lines(c.input.lines ?? 200))}`, true, 'read', { tab: tab.id, tabBy: tab.by })
+      if (!tab) return c.input.tab ? result(`No run ${c.input.tab} in this chat. ${list()}`, false, 'error') : result(list(), true, 'read')
+      // our own setup line (history off) never shows, to the AI either
+      const off = historyOffLine(tab.argv0)
+      const lines = (await tab.screen.lines(c.input.lines ?? 200)).split('\n').filter((l) => !off || !l.includes(off)).join('\n')
+      return result(`${list()}\n${asTerminalData(view(tab), lines)}`, true, 'read', { tab: tab.id, tabBy: tab.by })
     }
     if (c.tool === 'terminal_stop') {
       const tab = tabs.find((t) => t.id === c.input.tab)
-      if (!tab) return result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error', { tab: c.input.tab })
-      if (tab.by !== 'ai') return result('Not done: this is the user\'s own tab. Only tabs you opened with terminal_run can be stopped; ask the user to stop it.', false, 'refused', { tab: tab.id, tabBy: tab.by })
-      if (tab.typed) return result('Not done: the user typed in this tab, so it is theirs now. Ask the user to stop it.', false, 'refused', { tab: tab.id, tabBy: tab.by })
+      if (!tab) return result(`No run ${c.input.tab} in this chat. ${list()}`, false, 'error', { tab: c.input.tab })
+      if (tab.by !== 'ai') return result('Not done: this run was not started by you. Ask the user to stop it.', false, 'refused', { tab: tab.id, tabBy: tab.by })
       if ((c.input.action ?? 'interrupt') === 'close') {
         this.close(tab.id)
-        return result(`Tab ${tab.id} closed; its processes ended.`, true, 'closed', { tab: tab.id, tabBy: tab.by })
+        return result(`Run ${tab.id} ended with the programs it started.`, true, 'closed', { tab: tab.id, tabBy: tab.by })
       }
-      tab.proc?.stdin.write(encodeFrame('d', Buffer.from('\u0003')))
-      await settle(tab, 600, 2000)
-      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), await tab.screen.lines(20))}`, true, 'interrupted', { tab: tab.id, tabBy: tab.by })
+      // Ctrl-C; still running 2 seconds later: it ends with every program it started (review B5)
+      const how = await this.stopRun(tab.id)
+      if (how === 'closed') return result(`Run ${tab.id} did not stop on Ctrl-C, so it was ended with the programs it started.`, true, 'closed', { tab: tab.id, tabBy: tab.by })
+      return result(`Ctrl-C sent to run ${tab.id}; it stopped.\n${asTerminalData(view(tab), await tab.screen.lines(20))}`, true, 'interrupted', { tab: tab.id, tabBy: tab.by })
     }
     if (c.tool === 'terminal_files') {
-      // copies between the team and the chat's folder: asked every time on the pane's bar, never covered by a rule
+      // copies between the team and the chat's folder: asked every time on the run card, never covered by a rule
       // (docs/decisions/20261201-terminal-shared-heavy-jobs.md)
       if (!io) return result('This desktop app window cannot reach the team server for files.', false, 'error')
       // a call that does not name its person cannot be checked: no files (security review of #918)
       if (call.user === undefined) return result('Not copied: this request does not say whom it is for (the team server is older than this app).', false, 'refused')
-      const folder = realFolder(key === this.key ? this.folder().path : homedir())
+      const where = await this.runFolder(team, me, call, key)
+      if ('no' in where) return result(where.no === 'timeout' ? 'The user did not choose a folder within 3 minutes, so nothing was copied.' : where.no === 'cancelled' ? 'The answer was stopped, so nothing was copied.' : 'The user did not choose a folder, so nothing was copied.', false, where.no === 'timeout' ? 'timeout' : where.no === 'cancelled' ? 'cancelled' : 'declined')
+      const folder = where.folder
       const home = realFolder(homedir())
-      // never the home folder (a chat with no folder linked): `out` could send the person's keychains, cookies or keys,
-      // `in` would drop files there (security review of #919; the read-only set stays out of it for the same reason)
-      if (folder === home) return result('Not copied: this chat has no folder on the computer, only the home folder. Ask the user to link a folder first (the folder button of the terminal pane, in a chat of a project), then copy into or out of that folder.', false, 'guard')
+      // never the home folder or a folder above it: `out` could send the person's keychains, cookies or keys, `in` would
+      // drop files there (security review of #919; the read-only set stays out of it for the same reason)
+      if (homeOrAboveOf(folder, home)) return result('Not copied: files are copied only into or out of a project folder, never the home folder. Ask the user to choose a project folder for this chat.', false, 'guard')
       if (underAppData(folder)) return result('Not copied: the folder linked to this chat is inside the apps\' own data on this computer (keychains, cookies, settings). Ask the user to link a project folder instead.', false, 'guard')
       const shared = call.shared?.chat
-      const base = { id: `a${++this.seq}`, callId: call.callId, key, person: me, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer: [] as string[], ...(shared ? { shared } : {}), answer: () => {} }
+      const title = this.titles.get(call.callId)
+      const base = { id: `a${++this.seq}`, callId: call.callId, key, person: me, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: false, risk: null, offer: [] as string[], chatId: call.chatId, ...(title ? { chatTitle: title } : {}), ...(shared ? { shared } : {}), answer: () => {} }
       if ('in' in c.input) {
         const list = c.input.in
         const names = list.map((f) => safeFileName(f.name))
@@ -1135,12 +1336,16 @@ export class TerminalHost {
       }
       return result(`Sent ${sent.length} file${sent.length === 1 ? '' : 's'}: ${sent.join(', ')}.`, true, 'copied')
     }
-    // terminal_run: one line, checked; then the person's rules, else their yes on the pane's own bar
+    // terminal_run: one line, checked; then the person's rules, else their yes on the run card
     const command = c.input.command
     const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
-    // the folder, resolved once: what the rules are matched against, what the bar shows and where the tab starts
-    const folder = realFolder(key === this.key ? this.folder().path : homedir())
+    // the folder, resolved once: what the rules are matched against, what the card shows and where the run starts (the
+    // asking chat's own folder, or the person's answer to the folder question first; never the home folder by itself)
+    const where = await this.runFolder(team, me, call, key)
+    if ('no' in where) return result(where.no === 'timeout' ? 'The user did not choose a folder within 3 minutes, so nothing was typed. Ask the user which folder to work in.' : where.no === 'cancelled' ? 'The answer was stopped, so nothing was typed.' : 'The user did not choose a folder, so nothing was typed. Ask the user which folder to work in.', false, where.no === 'timeout' ? 'timeout' : where.no === 'cancelled' ? 'cancelled' : 'declined')
+    const folder = where.folder
+    if (c.input.description) this.notes.set(call.callId, c.input.description)
     const home = realFolder(homedir())
     const shell = shellKind(this.shellArgv('ai')[0] ?? '')
     // the folder sync, before the Run question and the rule match: send, then receive (the app's own action, never a
@@ -1160,8 +1365,8 @@ export class TerminalHost {
     const repoWords = github?.repo ? `the GitHub repository ${github.repo}` : 'a GitHub repository'
     if (github && folderEmpty(folder)) {
       return result(github.repo
-        ? `Not run: nothing was typed. This folder uses ${repoWords} and is still empty. The user copies the clone line shown in the terminal pane and runs it in their own tab (GitHub's sign-in stays theirs); then call terminal_run again.`
-        : `Not run: nothing was typed. This folder uses a GitHub repository and is still empty. The user asks ${github.linker ?? 'an editor of this project'} for the repository, clones it into this folder in their own tab, then call terminal_run again.`, false, 'guard')
+        ? `Not run: nothing was typed. This folder uses ${repoWords} and is still empty. The user copies the clone line from the folder panel (the chat's folder button) and runs it in their own terminal app (GitHub's sign-in stays theirs); then call terminal_run again.`
+        : `Not run: nothing was typed. This folder uses a GitHub repository and is still empty. The user asks ${github.linker ?? 'an editor of this project'} for the repository, clones it into this folder with their own terminal app, then call terminal_run again.`, false, 'guard')
     }
     let synced: SyncReport | null = null
     if (sync) {
@@ -1206,9 +1411,15 @@ export class TerminalHost {
     // a shell whose prompt cannot be kept plain (not zsh or bash): its prompt could run the folder's git, so nothing
     // runs there with no click (third review of #1035)
     if (decision.kind === 'allow' && !decision.rules.length && !this.aiShellSealed()) decision = { kind: 'ask', offer: [], why: 'platform' }
+    // a walk through the whole home folder is never run with no click, nor kept as a rule (review B7)
+    const homeIs = homeOrAboveOf(folder, home)
+    const words = runWords(command, { home, folderIsHome: homeIs })
+    // a walk through the whole home folder, or any run in the home folder (only ever a one-time pick): asked, and no
+    // Always is offered for it (review B7, L6)
+    if (words === 'homeWalk' || (homeIs && decision.kind === 'ask')) decision = { kind: 'ask', offer: [], why: 'outside' }
     let rule: string | undefined
     let added: TermRule[] | undefined
-    /** the person's click on the bar: Run, or Always allow (with the rules it kept) */
+    /** the person's click on the card: Run, or Always allow (with the rules it kept) */
     let approved: { always: string[] } | undefined
     let tab!: Tab
     // (twice at most: a no-click run whose tab cannot prove its seal is asked, then started again)
@@ -1223,7 +1434,14 @@ export class TerminalHost {
         const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = pulled ? 'pulled' : gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
         // the words under a received-code question: an Always allow is said to be missing only where one is offered
         const pulledWas = !pulled ? undefined : gitLine ? 'ask' : decision.kind === 'allow' ? 'allow' : !call.alwaysOff && decision.offer.length ? 'offer' : 'ask'
-        const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled, pulledWas } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {} }
+        const note = shellDescription(this.notes.get(call.callId))
+        const title = this.titles.get(call.callId)
+        const ask: Ask = {
+          id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: homeIs, offer,
+          words, risk: runRisk(command, { home, folderIsHome: homeIs, outside: why === 'outside' }), ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
+          chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
+          ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled, pulledWas } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {},
+        }
         const said = await this.ask(ask)
         if (said === 'timeout') return result('The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.', false, 'timeout', { sync: synced })
         if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled', { sync: synced })
@@ -1281,6 +1499,13 @@ export class TerminalHost {
       tab.whenIdle = () => this.github.flagNow(githubKey, root)
     }
     const mark = tab.tail.text().length
+    // the run's line and where its output starts, for the step's Details and the folder panel (runOutput, running)
+    tab.command = command
+    tab.callId = call.callId
+    tab.mark = tab.tail.end()
+    tab.busy = true
+    this.notes.delete(call.callId)
+    this.titles.delete(call.callId)
     tab.proc?.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
     // "started" only when the shell read the line (it shows it back); else say what is known (client review D2)
@@ -1429,8 +1654,18 @@ export function outFile(folder: string, rel: string, roots: readonly string[] = 
   }
 }
 
-/** a press on the bar this soon after its question changed is not taken (a click meant for the question before) */
+/** a press on the card this soon after its question changed is not taken (a click meant for the question before) */
 export const ASK_SETTLE_MS = 1000
+/** idle runs of a chat kept for terminal_read; older ones are closed when a new one starts */
+const KEEP_IDLE_RUNS = 5
+
+/** The home folder itself or a folder above it (/Users, /): never a chat's folder, only one run's. */
+const homeOrAboveOf = (real: string, home: string) => homeOrAbove(real, home)
+
+/** A folder name for "New folder": the project's or chat's name with characters no system takes left out. */
+export function safeFolderName(name: string): string {
+  return name.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+|[. ]+$/g, '').slice(0, 80)
+}
 
 /** a folder's real path (symlinks resolved), or the path as it is when it cannot be resolved */
 function realFolder(p: string): string {
@@ -1458,7 +1693,9 @@ export function aiTabEnv(env: Record<string, string>, o: { noClick?: boolean; pl
   const platform = o.platform ?? process.platform
   // a no-click run: none of the person's GIT_* variables, no system or global config, an absolute PATH (gitSealedBase)
   const base = o.noClick ? gitSealedBase(env, platform) : env
-  const out: Record<string, string> = { ...base, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
+  // nobody can type into a run (review B5): git, npm, pip and apt answer their own questions or fail; CI is not set (it
+  // changes how many tools behave and print, more than it helps)
+  const out: Record<string, string> = { ...base, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', npm_config_yes: 'true', PIP_NO_INPUT: '1', DEBIAN_FRONTEND: 'noninteractive' }
   const at = Number.parseInt(base.GIT_CONFIG_COUNT ?? '0', 10)
   let n = Number.isFinite(at) && at > 0 ? at : 0
   // (no `diff.external=` here: an empty one breaks every git diff, "cannot run"; with no click an external diff can come

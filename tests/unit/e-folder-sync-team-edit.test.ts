@@ -109,6 +109,8 @@ function dionTerminal(): TerminalHost {
   t.setPerson(TEAM, 'dion')
   t.setContext(TEAM, chatId, { id: projectId, name: 'Notes' })
   t.setProjectFolder(root)
+  // the folder panel open: its sync line is in state().panel
+  t.openPanel('chat')
   return t
 }
 let seq = 0
@@ -119,6 +121,8 @@ async function aiRun(t: TerminalHost) {
   void p.then(() => { done = true }, () => { done = true })
   for (let i = 0; i < 400 && !done && !(ask = t.state().ask); i++) await Bun.sleep(25)
   if (ask) {
+    // the app window places the card; a press counts a second later
+    t.markShown(ask.id)
     await Bun.sleep(1100)
     t.answer(ask.id, true, ask.command)
   }
@@ -172,8 +176,8 @@ describe('folder sync: a conflict with a team-side edit', () => {
     expect(held.result.ok).toBe(false)
     expect(held.result.terminal?.outcome).toBe('guard')
     expect(resultText(held.result)).toContain('combined first: notes.txt')
-    // the pane: the waiting line, never "Synced just now"
-    expect(t.state().sync?.combine).toBe(1)
+    // the folder panel: the waiting line, never "Synced just now"
+    expect(t.state().panel?.sync?.combine).toBe(1)
     // a send-only sync (after a run) keeps it, and so does the state on disk (an app start)
     expect((await run(engine(), { sendOnly: true })).combine).toEqual(['notes.txt'])
     expect(engine().combineWaiting).toEqual(['notes.txt'])
@@ -192,6 +196,6 @@ describe('folder sync: a conflict with a team-side edit', () => {
     expect(after.result.terminal?.outcome).toBe('ran')
     expect(openPendingOfChat(h.ctx, chatId)).toHaveLength(0)
     expect(read('notes.txt')).toBe(combined)
-    expect(t.state().sync?.combine).toBe(0)
+    expect(t.state().panel?.sync?.combine).toBe(0)
   })
 })

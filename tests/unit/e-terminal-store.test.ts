@@ -1,6 +1,6 @@
 // The terminal's "Always allow" rules on this computer (desktop/src/main/terminal.ts,
 // docs/decisions/20261201-terminal-always-allow.md): kept per team and person in terminal.json (v2 files read as v3),
-// only well-formed ones read back, removed through the pane or the bridge (never added by a call or a page), removals
+// only well-formed ones read back, removed through Settings (the bridge) (never added by a call or a page), removals
 // sent once for the audit log; the AI's tabs get a git environment that runs no program of the repository; the wiring
 // keeps the person the app itself checked.
 import { afterAll, describe, expect, test } from 'bun:test'
@@ -30,7 +30,11 @@ describe('rules on this computer, per team and person', () => {
     const t = host(dir)
     expect(t.rules('team', 'u1')).toEqual([])
     t.setPerson('team', 'u1')
-    expect(t.state().rules).toEqual([])
+    expect(t.rules('team', 'u1')).toEqual([])
+    // the folders stay (the old pane's keys are dropped)
+    t.setContext('team', null, { id: 'p1', name: 'P1' })
+    expect(t.folder().path).toBe('/Users/a/Site')
+    expect((t as unknown as { saved: object }).saved).toEqual({ v: 3, projects: { 'team/p1': '/Users/a/Site' }, rules: {} })
   })
   test('each person sees only their own rules; another team none', () => {
     const dir = userData()
@@ -39,12 +43,10 @@ describe('rules on this computer, per team and person', () => {
     expect(t.rules('team', 'u1').map((r) => r.pattern)).toEqual(['npm run *'])
     expect(t.rules('team', 'u2').map((r) => r.pattern)).toEqual(['ffmpeg *'])
     expect(t.rules('other', 'u1')).toEqual([])
-    // the pane lists the signed-in person's of the team it shows
+    // nothing of the rules is in the window's state (Settings lists them through the bridge, for the person signed in)
     t.setContext('team', null)
     t.setPerson('team', 'u2')
-    expect(t.state().rules.map((r) => r.pattern)).toEqual(['ffmpeg *'])
-    t.setPerson('team', null)
-    expect(t.state().rules).toEqual([])
+    expect(JSON.stringify(t.state())).not.toContain('ffmpeg')
   })
   test('broken rules in the file are dropped', () => {
     const dir = userData()

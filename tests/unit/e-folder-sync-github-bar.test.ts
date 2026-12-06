@@ -1,7 +1,9 @@
-// GitHub mode on the terminal pane's bar (desktop/src/main/terminal.ts useGitHub, resetGitHub; QA 2026-12-06): a step
-// that fails says so in the team server's words (or the app's own when there are none) with Try again, never a bar that
-// closes or a button that does nothing; and the owner's or an admin's "Switch back to normal sync" asks first, says a
-// refusal plainly, and forgets the GitHub state once the server reset it. The team server is faked (SyncHttp).
+// GitHub mode on the run card and the folder panel's GitHub line (desktop/src/main/terminal.ts useGitHub, resetGitHub;
+// QA 2026-12-06): a step that fails says so in the team server's words (or the app's own when there are none) with Try
+// again, never a card that closes or a button that does nothing; and the owner's or an admin's "Switch back to normal
+// sync" asks first, says a refusal plainly, and forgets the GitHub state once the server reset it. The first link's
+// question (send the folder, both sides hold files) waits in the folder panel; a large delete stays on the card. The
+// team server is faked (SyncHttp).
 import { afterAll, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -35,6 +37,8 @@ function setup(answer: (method: string, path: string) => { status: number; body:
   ;(t as unknown as { saved: { projects: Record<string, string> } }).saved.projects[`team/${PROJECT.id}`] = folder
   t.setContext('team', CHAT, PROJECT)
   t.setPerson('team', 'A')
+  // the GitHub line is in the folder panel (open while the person looks at it)
+  t.openPanel('chat')
   const calls: string[] = []
   const http: SyncHttp = {
     json: async (method, path) => { calls.push(`${method} ${path.split('?')[0]}`); return answer(method, path) },
@@ -44,16 +48,23 @@ function setup(answer: (method: string, path: string) => { status: number; body:
   }
   return { t, http, calls, folder, userData }
 }
-/** the bar's question once it shows, answered after the settle time */
+/** the card's question once it shows (the window placed it: markShown) */
 async function bar(t: TerminalHost) {
   for (let i = 0; i < 80 && !t.state().ask; i++) await sleep(25)
   const ask = t.state().ask
   expect(ask).not.toBeNull()
+  t.markShown(ask!.id)
   return ask!
 }
-async function click(t: TerminalHost, yes: boolean) {
+/** the card shows the head question; a press counts only after the settle time */
+async function shown(t: TerminalHost) {
   const ask = t.state().ask!
+  t.markShown(ask.id)
   await sleep(1100)
+  return ask
+}
+async function click(t: TerminalHost, yes: boolean) {
+  const ask = await shown(t)
   t.answer(ask.id, yes, ask.command)
   for (let i = 0; i < 80 && t.state().ask?.id === ask.id; i++) await sleep(25)
 }
@@ -88,18 +99,16 @@ describe('a step that fails says so, with Try again', () => {
     })
     const run = t.useGitHub('team', 'A', http)
     await bar(t)
-    const pick = t.state().ask!
-    await sleep(1100)
+    const pick = await shown(t)
     t.pickRepo(pick.id, pick.command, 'acme/site')
     const err = await bar(t)
     for (let i = 0; i < 80 && t.state().ask?.github !== 'error'; i++) await sleep(25)
     expect(t.state().ask).toMatchObject({ github: 'error', said: 'Connect your GitHub account first, then pick the repository.' })
     expect(err).toBeTruthy()
-    // Try again starts from the list; this time the server does not answer: no `said`, the bar words it itself
+    // Try again starts from the list; this time the server does not answer: no `said`, the card words it itself
     await click(t, true)
     for (let i = 0; i < 80 && t.state().ask?.github !== 'pick'; i++) await sleep(25)
-    const again = t.state().ask!
-    await sleep(1100)
+    const again = await shown(t)
     t.pickRepo(again.id, again.command, 'acme/site')
     for (let i = 0; i < 80 && t.state().ask?.github !== 'error'; i++) await sleep(25)
     expect(t.state().ask?.github).toBe('error')
@@ -107,6 +116,67 @@ describe('a step that fails says so, with Try again', () => {
     await click(t, false)
     await run
     for (const table of Object.values(STRINGS) as Record<string, string>[]) for (const k of ['github.failed', 'github.tryAgain']) expect(table[k]?.length).toBeGreaterThan(0)
+  })
+})
+
+describe('the first link\'s question waits in the folder panel, never on the card', () => {
+  type Asker = (a: { kind: string; count?: number; bytes?: number; folder: string; name?: string }) => Promise<string>
+  const askerOf = (t: TerminalHost, folder: string) => (t as unknown as { syncAsker(c: { callId: string }, k: string, me: string, f: string): Asker }).syncAsker({ callId: 'c1' }, `team/A/${CHAT}`, 'A', folder)
+  test('the sync waits (no answer), the panel holds the question with a dot on the chip; only the panel\'s answer goes to the next sync', async () => {
+    const { t, http, folder } = setup(() => ({ status: 404, body: null }))
+    const ask = askerOf(t, folder)
+    expect(await ask({ kind: 'sync-first', count: 3, bytes: 10, folder: 'Site' })).toBe('none')
+    expect(t.state().ask).toBeNull()
+    expect(t.state().panel?.linkAsk).toMatchObject({ kind: 'sync-first', count: 3, git: false })
+    expect(t.chip().dot).toBe(true)
+    // the sync the panel's answer starts gets that answer, once; the question is gone after it
+    const seen: string[] = []
+    let kind = 'sync-first'
+    ;(t as unknown as { syncRun: unknown }).syncRun = async (_s: unknown, o: { ask: Asker }) => { seen.push(await o.ask({ kind, count: 3, folder: 'Site', name: 'Site' })); return {} }
+    // the panel's first moment (review M1): before the app window placed it, and within a second after, no answer is
+    // taken, nor an Unlink or a Stop (a page could open the panel under the pointer)
+    await t.answerLink('team', 'A', 'yes', http)
+    expect(seen).toEqual([])
+    expect(t.unlinkFromPanel()).toBe(false)
+    expect(await t.stopFromPanel('t1', { team: 'team', me: 'A' })).toBeNull()
+    t.markPanelShown()
+    await t.answerLink('team', 'A', 'yes', http)
+    expect(seen).toEqual([])
+    expect(t.unlinkFromPanel()).toBe(false)
+    // moved again (a resize): the moment starts again
+    await Bun.sleep(600)
+    t.markPanelShown()
+    await Bun.sleep(600)
+    await t.answerLink('team', 'A', 'yes', http)
+    expect(seen).toEqual([])
+    await Bun.sleep(500)
+    expect(t.panelSettled()).toBe(true)
+    // another team, or an answer the question does not have ("team" is only for both sides holding files): nothing
+    await t.answerLink('other', 'A', 'yes', http)
+    await t.answerLink('team', 'A', 'team', http)
+    expect(seen).toEqual([])
+    await t.answerLink('team', 'A', 'yes', http)
+    expect(seen).toEqual(['yes'])
+    expect(t.state().panel?.linkAsk).toBeUndefined()
+    // a later sync asks again (the answer was for that one sync)
+    expect(await ask({ kind: 'sync-first', count: 3, folder: 'Site' })).toBe('none')
+    // Not now: the question goes, nothing syncs
+    await t.answerLink('team', 'A', 'no', http)
+    expect(seen).toEqual(['yes'])
+    expect(t.state().panel?.linkAsk).toBeUndefined()
+    // both sides hold files: "Use the team's files" is an answer there
+    kind = 'sync-both'
+    await ask({ kind, folder: 'Site', name: 'Site' })
+    await t.answerLink('team', 'A', 'team', http)
+    expect(seen.at(-1)).toBe('team')
+  })
+  test('a large delete is still asked on the card, with its risk', async () => {
+    const { t, folder } = setup(() => ({ status: 404, body: null }))
+    const said = askerOf(t, folder)({ kind: 'sync-deletes', count: 60, folder: 'Site' })
+    const q = await bar(t)
+    expect(q).toMatchObject({ kind: 'sync-deletes', risk: 'deletes', sync: { count: 60 } })
+    await click(t, false)
+    expect(await said).toBe('no')
   })
 })
 
@@ -126,11 +196,11 @@ describe('"Switch back to normal sync"', () => {
     await t.resetGitHub('team', 'A', http)
     expect(t.state().ask).toBeNull()
     expect(calls).toEqual([])
-    expect(t.state().github).toMatchObject({ repo: 'acme/site' })
-    expect(t.state().github?.canReset).toBeUndefined()
+    expect(t.state().panel?.github).toMatchObject({ repo: 'acme/site' })
+    expect(t.state().panel?.github?.canReset).toBeUndefined()
     // an admin: the line offers it; Not now sends nothing
     store.observe(key, folder, { id: 'set-1', repo: 'acme/site', mine: false, linker: 'Alice', canReset: true })
-    expect(t.state().github?.canReset).toBe(true)
+    expect(t.state().panel?.github?.canReset).toBe(true)
     let run = t.resetGitHub('team', 'A', http)
     expect(await bar(t)).toMatchObject({ kind: 'sync-github', github: 'reset' })
     await click(t, false)
@@ -145,7 +215,7 @@ describe('"Switch back to normal sync"', () => {
     await click(t, true)
     await run
     expect(deletes).toBe(2)
-    expect(t.state().github).toBeUndefined()
+    expect(t.state().panel?.github).toBeUndefined()
     expect(github(userData).read(key, folder)).toBeNull()
   })
 

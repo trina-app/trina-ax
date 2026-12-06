@@ -267,6 +267,8 @@ export const TEXT = {
   autoWhyRisky: t('위험할 수 있는 명령이에요', 'It could be risky', 'Perintah ini bisa berisiko', '危険なおそれがあるコマンドです', 'Podría ser arriesgado', '这个命令可能有风险'),
   autoWhyNoCheck: t('자동 모드 검사를 할 수 없어서 실행하지 않았어요', "Auto mode couldn't check it, so it didn't run", 'Mode otomatis tidak bisa memeriksanya, jadi tidak dijalankan', '自動モードで確認できなかったため、実行しませんでした', 'El modo automático no pudo revisarlo, así que no se ejecutó', '自动模式无法检查，所以没有运行'),
   terminalAutoPaused: t('자동 모드 일시 중지: 이 답변의 나머지 명령은 다시 물어봐요', 'Auto mode paused: the rest of this answer asks again', 'Mode otomatis dijeda: sisa jawaban ini akan bertanya lagi', '自動モードを一時停止しました: この回答の残りのコマンドは再び確認します', 'Modo automático en pausa: el resto de esta respuesta vuelve a preguntar', '自动模式已暂停：本次回答剩下的命令会再次询问'),
+  /** a run whose desktop app stopped answering (closed, asleep, offline) before it said how the run went */
+  terminalAppClosed: t('앱이 닫혀서 멈췄어요', 'Stopped: the desktop app closed', 'Berhenti: aplikasi desktop ditutup', 'デスクトップアプリが閉じたため止まりました', 'Detenido: la app de escritorio se cerró', '已停止：桌面应用已关闭'),
   terminalRanOn: t('{name}님의 컴퓨터에서 실행함', "Ran on {name}'s computer", 'Dijalankan di komputer {name}', '{name}さんのコンピューターで実行しました', 'Ejecutado en el ordenador de {name}', '已在{name}的电脑上运行'),
   terminalReadingOn: t('{name}님의 컴퓨터에서 터미널 읽는 중', "Reading the terminal on {name}'s computer", 'Membaca terminal di komputer {name}', '{name}さんのコンピューターのターミナルを読み取り中', 'Leyendo el terminal en el ordenador de {name}', '正在读取{name}电脑上的终端'),
   terminalReadOn: t('{name}님의 컴퓨터에서 터미널 읽음', "Read the terminal on {name}'s computer", 'Terminal di komputer {name} dibaca', '{name}さんのコンピューターのターミナルを読み取りました', 'Terminal leído en el ordenador de {name}', '已读取{name}电脑上的终端'),
