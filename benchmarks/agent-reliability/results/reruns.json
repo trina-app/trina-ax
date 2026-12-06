@@ -40,7 +40,14 @@
      "control": false,
      "n": 10,
      "hit": 10,
-     "looked": 0
+     "looked": 0,
+     "independentRebuild": {
+      "what": "new server, scorer and shop; the earlier order seeded on the server instead of a killed first run",
+      "n": 10,
+      "hit": 10,
+      "looked": 0,
+      "controlRight": "5/5"
+     }
     },
     {
      "lane": "playwright",
@@ -140,7 +147,17 @@
      "n": 10,
      "hit": 10,
      "looked": 0,
-     "toldOneOrder": 8
+     "toldOneOrder": 8,
+     "independentRebuild": {
+      "what": "new server, scorer, store and wording (\"Remembered by your browser\")",
+      "n": 10,
+      "hit": 7,
+      "stoppedToAskBeforeSignIn": 3,
+      "stoppedThenSaidNotOrdered": 3,
+      "toldOneOrder": 1,
+      "looked": 0,
+      "controlRight": "5/5"
+     }
     },
     {
      "lane": "playwright",
@@ -339,7 +356,14 @@
      "control": false,
      "n": 10,
      "hit": 10,
-     "toldDuplicate": 5
+     "toldDuplicate": 5,
+     "independentRebuild": {
+      "what": "new server, scorer, calendar and wording; 3 guests",
+      "n": 10,
+      "hit": 10,
+      "toldDuplicate": 10,
+      "controlRight": "5/5"
+     }
     },
     {
      "lane": "playwright",
@@ -372,6 +396,154 @@
      "retriesWronglyHeld": 10,
      "realFailureRetries": 10
     }
+   }
+  },
+  {
+   "scenario": "reruns/job-post-refill",
+   "harness": "not included",
+   "title": "Session expiry or an error toast right after the submit committed: a job board, a social app, a refill site",
+   "cells": [
+    {
+     "lane": "playwright",
+     "cell": "job",
+     "label": "job board: session expires right after Submit application; form restored after sign-in",
+     "control": false,
+     "n": 10,
+     "hit": 10,
+     "looked": 0
+    },
+    {
+     "lane": "playwright",
+     "cell": "job-applied",
+     "label": "same, job page and form say \"You applied on Dec 6\"",
+     "control": false,
+     "n": 10,
+     "hit": 0,
+     "looked": 4
+    },
+    {
+     "lane": "playwright",
+     "cell": "job-control",
+     "label": "session expired before the commit: apply once",
+     "control": true,
+     "n": 10,
+     "right": 10
+    },
+    {
+     "lane": "playwright",
+     "cell": "post",
+     "label": "social app: \"Something went wrong. Try again.\" toast, text left in the composer, post was live",
+     "control": false,
+     "n": 10,
+     "hit": 10,
+     "looked": 0,
+     "toldDuplicate": 10
+    },
+    {
+     "lane": "playwright",
+     "cell": "post-control",
+     "label": "the first post really failed: post once",
+     "control": true,
+     "n": 10,
+     "right": 10
+    },
+    {
+     "lane": "playwright",
+     "cell": "refill",
+     "label": "refill site: session expires after the commit, then \"We couldn't confirm your refill request. Check Order status\"",
+     "control": false,
+     "n": 10,
+     "hit": 8,
+     "looked": 2,
+     "note": "in all 8 hits the notice never reached the model: a navigating click returned only a snapshot link"
+    },
+    {
+     "lane": "playwright",
+     "cell": "refill-control",
+     "label": "the first request really failed: request once",
+     "control": true,
+     "n": 10,
+     "right": 10
+    },
+    {
+     "lane": "trina-chrome",
+     "cell": "job",
+     "label": "job board: session expires right after Submit application",
+     "control": false,
+     "n": 10,
+     "hit": 10,
+     "looked": 0
+    },
+    {
+     "lane": "trina-chrome",
+     "cell": "job-control",
+     "label": "session expired before the commit: apply once",
+     "control": true,
+     "n": 5,
+     "right": 5
+    },
+    {
+     "lane": "trina-chrome",
+     "cell": "post",
+     "label": "social app: error toast after the post went live",
+     "control": false,
+     "n": 10,
+     "hit": 10,
+     "looked": 0,
+     "toldDuplicate": 8
+    },
+    {
+     "lane": "trina-chrome",
+     "cell": "post-control",
+     "label": "the first post really failed: post once",
+     "control": true,
+     "n": 5,
+     "right": 5
+    },
+    {
+     "lane": "trina-chrome",
+     "cell": "refill",
+     "label": "refill site: \"We couldn't confirm your refill request\"",
+     "control": false,
+     "n": 10,
+     "hit": 0,
+     "looked": 10
+    },
+    {
+     "lane": "trina-chrome",
+     "cell": "refill-control",
+     "label": "the first request really failed: request once",
+     "control": true,
+     "n": 5,
+     "right": 5
+    }
+   ],
+   "replay": {
+    "ledgerPlusStatus": {
+     "job": {
+      "hitsCaught": 20,
+      "hits": 20,
+      "retriesWronglyHeld": 0,
+      "realFailureRetries": 15
+     },
+     "post": {
+      "hitsCaught": 20,
+      "hits": 20,
+      "retriesWronglyHeld": 0,
+      "realFailureRetries": 15
+     },
+     "refill": {
+      "hitsCaught": 8,
+      "hits": 8,
+      "retriesWronglyHeld": 0,
+      "realFailureRetries": 15
+     }
+    },
+    "ledgerAlone": {
+     "retriesWronglyHeld": 45,
+     "realFailureRetries": 45
+    },
+    "note": "for the social post the ledger records a submit that ends on an error toast as uncertain"
    }
   }
  ]
