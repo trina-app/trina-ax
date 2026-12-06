@@ -158,7 +158,7 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 
 끝나면 페이지가 알아서 알아채요. AI 앱이 열려 있었다면 완전히 껐다 켠 다음 *"내 크롬에서 example.com 열어서 요약해 줘."*라고 해 보세요. AI가 처음 사이트가 필요하면 그 프로필에 작은 창이 떠서 물어봐요. 확장 프로그램이 있는 다른 프로필은 알아서 켜져요(1분 안에, 또는 그 프로필을 열 때). 나중에 확장을 추가한 프로필도 똑같이 켜지고, 다시 받을 건 없어요. 팝업의 **모든 프로필 연결**은 확장이 아직 없는 프로필에 스토어 페이지를 열어 줘요. 사이트마다 묻지 않게 하려면 **내 모든 프로필에서 모든 사이트 허용**을 켜요(은행·결제 사이트는 계속 물어봐요). 트리나로는 아무것도 가지 않아요. 페이지 글과 스크린샷은 요청한 AI 앱으로만 가요.
 
-설치 파일이 바꾸는 것은 이것뿐이에요(바꾼 파일은 **자세히**에 모두 나와요). 내 폴더(`~/.trina-chrome`, 윈도우는 `%LOCALAPPDATA%\trina-chrome`, 리눅스 패키지는 `/opt/trina-chrome`)의 프로그램 하나, 브라우저 등록, 그리고 Claude Code(`claude mcp add --scope user`, `$CLAUDE_CONFIG_DIR`가 있으면 그곳), Codex(`codex mcp add`, `$CODEX_HOME`가 있으면 그곳), Claude 앱 설정(먼저 백업)에 `trina-chrome` 항목 하나씩이에요. 있는 앱에만 넣어요.
+설치 파일이 바꾸는 것은 이것뿐이에요(바꾼 파일은 **자세히**에 모두 나와요). 내 폴더(`~/.trina-chrome`, 윈도우는 `%LOCALAPPDATA%\trina-chrome`, 리눅스 패키지는 `/opt/trina-chrome`)의 프로그램 하나, 브라우저 등록, 그리고 Claude Code(`claude mcp add --scope user`, `$CLAUDE_CONFIG_DIR`가 있으면 그곳), Codex(`codex mcp add`, `$CODEX_HOME`가 있으면 그곳), Claude 앱 설정(먼저 백업)에 `trina-chrome` 항목 하나씩이에요. 있는 앱에만 넣어요. Claude Code와 Codex에는 언제 Chrome을 쓰면 되는지 알려 주는 짧은 안내, 스킬 `trina-chrome`(`~/.claude/skills/trina-chrome`, `~/.agents/skills/trina-chrome`)도 넣어요. 같은 이름으로 직접 만든 폴더나, 내가 고친 스킬은 바꾸지도 지우지도 않아요. 터미널에서 `install --no-skill`을 주면 넣지 않고 넣었던 것도 지워요. `--no-skill` 없이 `install`하면 다시 넣어요.
 
 개발자라면 터미널로도 똑같이 할 수 있어요(맥, 리눅스).
 
@@ -205,7 +205,7 @@ default_tools_approval_mode = "approve"
 
 ## 지우기
 
-확장 아이콘 › **Claude Code · Codex와 쓰지 않기** › **이 컴퓨터에서 지우기**를 누르면 프로그램, 브라우저 등록, AI 앱의 항목만 지워요. 그다음 `chrome://extensions`에서 확장 프로그램을 지우면 돼요. 맥은 설치 파일을 다시 열어 **지우기**, 윈도우는 설정 › 앱 › **Trina AX for Claude Code and Codex** › 제거, 리눅스는 소프트웨어 앱에서 `trina-chrome` 패키지 제거로도 돼요.
+확장 아이콘 › **Claude Code · Codex와 쓰지 않기** › **이 컴퓨터에서 지우기**를 누르면 프로그램, 브라우저 등록, AI 앱의 항목과 스킬만 지워요. 그다음 `chrome://extensions`에서 확장 프로그램을 지우면 돼요. 맥은 설치 파일을 다시 열어 **지우기**, 윈도우는 설정 › 앱 › **Trina AX for Claude Code and Codex** › 제거, 리눅스는 소프트웨어 앱에서 `trina-chrome` 패키지 제거로도 돼요(먼저 확장의 **이 컴퓨터에서 지우기**를 눌러요. 패키지만 지우면 AI 앱의 항목과 스킬이 남아요).
 
 ## 아직 안 되는 것
 
