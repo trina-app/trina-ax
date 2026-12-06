@@ -441,6 +441,7 @@ export const id: Record<MessageKey, string> = {
   "stepUp.useApp": "Masukkan kode dari aplikasi autentikator",
   "stepUp.useRecovery": "Gunakan kode pemulihan",
   "stepUp.otherWays": "Coba cara lain",
+  "stepUp.lostAll": "Kehilangan ponsel dan kode pemulihan? Minta pemilik tim mengatur ulang verifikasi dua langkah Anda. Jika Anda pemiliknya, minta orang yang mengelola server Trina Anda, atau dukungan hosting jika tim Anda di-host oleh Trina.",
   "stepUp.locked": "Terlalu banyak kode salah. Anda bisa mencoba lagi mulai {time}. Fitur lain di aplikasi tetap berjalan seperti biasa.",
   "stepUp.checkAgain": "Periksa lagi",
   "stepUp.broken": "Server ini tidak bisa lagi memeriksa aplikasi autentikator Anda. Gunakan cara lain, atau minta pemilik tim mengatur ulang verifikasi dua langkah Anda.",

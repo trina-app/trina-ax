@@ -183,7 +183,7 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   // marked: two of the same kind are told apart (QA 2026-12-05: "Web browser, Web browser")
   const trustedNames = (devices ?? []).map((d) => trustedDeviceName(d, t, locale))
   const trustedList = !trustedNames.length ? <span data-testid="two-step-trusted">{t('settings.twoStep.trustedNone')}</span> : (
-    <ul className="space-y-0.5" data-testid="two-step-trusted">{trustedNames.map((n, i) => <li key={devices![i]!.id} className="truncate" data-testid="two-step-trusted-device">{n}</li>)}</ul>
+    <ul className="space-y-0.5" data-testid="two-step-trusted">{trustedNames.map((n, i) => <li key={devices![i]!.id} className="[overflow-wrap:anywhere]" data-testid="two-step-trusted-device">{n}</li>)}</ul>
   )
   const left = s.recoveryLeft
   const low = left <= RECOVERY_LOW

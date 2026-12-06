@@ -1,0 +1,1 @@
+- "Confirm it's you" now says what to do if you lost both your phone and your recovery codes: ask the team owner to reset your two-step verification (owners ask whoever runs the server, or hosting support). In Settings › Security on a phone, each trusted device's line now wraps instead of being cut off.
