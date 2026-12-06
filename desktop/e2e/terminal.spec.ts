@@ -123,6 +123,41 @@ test('open, type, read, tabs per chat, close a tab, quit ends every process', as
   await expect.poll(() => quitPids.filter(alive), { timeout: 10_000 }).toEqual([])
 })
 
+test('the folder button opens one picker at a time; pressing it again while one is open opens no other', async () => {
+  const app = await launch(newUserData(), SHELL)
+  try {
+    const page = await addTeam(app, 'acme.localhost:19151', ACME)
+    await goChat(page, 'chat-pick')
+    await toggle(app)
+    const term = await dock(app)
+    await expect(term.getByTestId('term-folder')).toBeEnabled()
+    // the system's folder picker, held open until the test lets it go (it answers Cancel)
+    await app.evaluate(({ dialog }) => {
+      const g = globalThis as any
+      g.__picks = 0
+      dialog.showOpenDialog = (() => {
+        g.__picks++
+        return new Promise((resolve) => { g.__closePick = () => resolve({ canceled: true, filePaths: [] }) })
+      }) as any
+    })
+    const picks = () => app.evaluate(() => (globalThis as any).__picks as number)
+    const closePick = () => app.evaluate(() => (globalThis as any).__closePick())
+    // Windows QA 2026-12-06 N9: each press stacked another picker
+    for (let i = 0; i < 3; i++) await term.getByTestId('term-folder').click()
+    await expect.poll(picks).toBe(1)
+    await term.waitForTimeout(500)
+    expect(await picks()).toBe(1)
+    // closed: the next press opens it again
+    await closePick()
+    await expect(term.getByTestId('term-folder')).toBeEnabled()
+    await term.getByTestId('term-folder').click()
+    await expect.poll(picks).toBe(2)
+    await closePick()
+  } finally {
+    await close(app)
+  }
+})
+
 test('the dock is off on a page that is not a team', async () => {
   const app = await launch(newUserData(), SHELL)
   try {

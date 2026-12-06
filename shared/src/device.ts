@@ -46,8 +46,10 @@ export function deviceOfUserAgent(ua: string | null | undefined, chMobile?: stri
         : /\bWindows\b/.test(s) ? 'windows'
           : /\b(Macintosh|Mac OS X)\b/.test(s) ? 'mac'
             : /\b(Linux|X11)\b/.test(s) ? 'linux' : null
-  // the desktop app (Electron): "… TrinaAX/0.31.0 Chrome/… Electron/…"
-  const desktop = /\b[A-Za-z][A-Za-z0-9]*\/(\d+\.\d+\.\d+[\w.-]*)\s+Chrome\/[\d.]+\s+Electron\//.exec(s)
+  // the desktop app (Electron): "… TrinaAX/0.31.0 Chrome/… Electron/…". The app's name is any token without spaces or
+  // slashes (Electron drops the spaces): a Windows test copy is "<app> (copy)", so "<App>(copy)/0.40.0"; read as a
+  // web browser, its AI was told nothing there reaches the computer while its terminal ran (Windows QA 2026-12-06 N8)
+  const desktop = /(?:^|\s)[^\s/]+\/(\d+\.\d+\.\d+[\w.-]*)\s+Chrome\/[\d.]+\s+Electron\//.exec(s)
   if (desktop) return { kind: 'desktop', os, appVersion: desktop[1]!.slice(0, 24) }
   // the phone app's WebView: "… TrinaAX-Mobile/1.0.14" (mobile/App.tsx applicationNameForUserAgent)
   const phone = /\b[A-Za-z0-9]+-Mobile\/(\d+\.\d+\.\d+[\w.-]*)/.exec(s)
