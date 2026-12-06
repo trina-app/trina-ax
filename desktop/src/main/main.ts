@@ -632,7 +632,8 @@ function registerIpc() {
     const project = terminal.shownProject
     if (!fromTerm(e) || !win || !project) return
     const L = locale()
-    const pick = t(L, 'term.pickFolder', { project: project.name || '…' })
+    // a chat with no project links a folder of its own: "this chat", never a blank project name
+    const pick = project.chat || !project.name ? t(L, 'term.pickChatFolder') : t(L, 'term.pickFolder', { project: project.name })
     const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
     // another project's linked folder, inside it or around it: refused, said on the pane's sync line (Choose folder)
     if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])

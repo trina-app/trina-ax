@@ -182,7 +182,10 @@ What the installer changes, and only that (each file is listed in its **Details*
 (`~/.trina-chrome`, or `%LOCALAPPDATA%\trina-chrome` on Windows; `/opt/trina-chrome` from the Linux package), its
 registration with your browsers, and an entry named `trina-chrome` in Claude Code (`claude mcp add --scope user`; in
 `$CLAUDE_CONFIG_DIR` when that is set), Codex (`codex mcp add`; in `$CODEX_HOME` when set) and the Claude app's
-settings (a backup first), each only when it is there.
+settings (a backup first), each only when it is there. Claude Code and Codex also get a short guide on when to use your
+Chrome, a skill named `trina-chrome` (`~/.claude/skills/trina-chrome`, `~/.agents/skills/trina-chrome`); a folder of
+that name you made yourself, or the skill once you edit it, is never changed or removed. `install --no-skill` from a
+terminal leaves it out (and takes away the one it added); `install` without it brings it back.
 
 For developers, the same from a terminal (Mac, Linux):
 
@@ -237,10 +240,11 @@ Full policy: [trina.app/privacy](https://trina.app/privacy) (section "Trina AX i
 ## Remove it
 
 Click the extension's icon › **Stop using with Claude Code · Codex** › **Remove from this computer**: it removes the
-program, its registration with your browsers and its entry in your AI apps, and nothing else. Then remove the extension
+program, its registration with your browsers, its entry and skill in your AI apps, and nothing else. Then remove the extension
 in `chrome://extensions`. Also possible: on a Mac, open the installer again and choose **Remove**; on Windows, Settings ›
 Apps › **Trina AX for Claude Code and Codex** › Uninstall; on Linux, remove the package `trina-chrome` in your Software
-app; from a terminal, `~/.trina-chrome/bin/trina-chrome uninstall`.
+app (press **Remove from this computer** in the extension first: removing the package alone leaves the entries and the
+skill in your AI apps); from a terminal, `~/.trina-chrome/bin/trina-chrome uninstall`.
 
 ## For IT teams
 

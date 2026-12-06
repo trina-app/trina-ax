@@ -1,0 +1,159 @@
+--- (file)	2026-12-06 12:55:28
++++ (file)	2026-12-06 13:47:01
+@@ -1,10 +1,16 @@
+ #!/usr/bin/env python3
+ """Run Online-Mind2Web subset tasks with Claude Code (sonnet) on one browser lane. usage: run_cc.py <lane> <task numbers...|all> [--par N]"""
+-import json, os, subprocess, sys, time, concurrent.futures as cf
++import json, os, subprocess, sys, threading, time, concurrent.futures as cf
+ B = os.path.dirname(os.path.abspath(__file__))
+ TASKS = {t['n']: t for t in json.load(open(f'{B}/tasks.json'))}
+ import shutil; CLAUDE = shutil.which('claude')
+ PROMPT = open(f'{B}/prompt.txt').read()
++MODEL = os.environ.get('BENCH_MODEL', 'claude-sonnet-5-5')  # full id, resolved from the stream-json init event (2026-12-06); 11-29 used the alias 'sonnet'
++# Claude subscription only: never an API key in a run's environment, and no parent-session variables
++DROP = ('ANTHROPIC_', 'OPENAI_', 'CLAUDE_CODE_SESSION', 'CLAUDE_CODE_CHILD', 'CLAUDE_CODE_MESSAGING', 'CLAUDE_CODE_PLUGIN_DIRS')
++def clean_env(extra):
++    e = {k: v for k, v in os.environ.items() if not k.startswith(DROP) and k not in ('CLAUDE_API_KEY', 'API_KEY')}
++    e.update(extra); e['MCP_TOOL_TIMEOUT'] = '300000'; return e
+ def lane_args(lane):
+     if lane == 'playwright':
+         return ['--mcp-config', f'{B}/pw-mcp.json', '--strict-mcp-config', '--allowedTools', 'mcp__playwright', '--disallowedTools', 'Bash', 'WebFetch', 'WebSearch', 'Agent', 'Task'], {}
+@@ -14,6 +20,8 @@
+     if lane == 'aside':
+         sp = 'You drive the browser only with the aside repl tool (Aside browser, incognito window). Usage guide:\n\n' + open(f'{B}/aside-repl-guide.md').read()
+         return ['--mcp-config', f'{B}/aside-mcp.json', '--strict-mcp-config', '--allowedTools', 'mcp__aside__repl', 'Read', '--disallowedTools', 'mcp__aside__exec', 'Bash', 'WebFetch', 'WebSearch', 'Agent', 'Task', '--append-system-prompt', sp], {}
++    if lane.startswith('trina-local'):
++        return ['--mcp-config', json.loads(os.environ['TRINA_LOCAL_CFGS'])[lane] if os.environ.get('TRINA_LOCAL_CFGS') else os.environ['TRINA_LOCAL_CFG'], '--strict-mcp-config', '--allowedTools', 'mcp__trina-chrome', '--disallowedTools', 'Bash', 'WebFetch', 'WebSearch', 'Agent', 'Task'], {}
+     if lane.startswith('trina'):
+         return ['--mcp-config', os.environ['TRINA_MCP_CFG'], '--strict-mcp-config', '--allowedTools', 'mcp__trina', '--disallowedTools', 'Bash', 'WebFetch', 'WebSearch', 'Agent', 'Task'], {}
+     raise SystemExit('lane?')
+@@ -21,34 +29,61 @@
+     t = TASKS[n]; out = f'{B}/runs/{lane}/{n:02d}'; os.makedirs(out, exist_ok=True)
+     prompt = PROMPT.format(website=t['website'], task=t['task'])
+     args, env = lane_args(lane)
+-    cmd = [CLAUDE, '-p', prompt, '--model', 'sonnet', '--output-format', 'stream-json', '--verbose', '--setting-sources', 'local', *args]
++    cmd = [CLAUDE, '-p', prompt, '--model', MODEL, '--output-format', 'stream-json', '--verbose', '--setting-sources', 'local', *args]
+     t0 = time.time(); timed_out = False
+     with open(f'{out}/stream.jsonl', 'w') as so, open(f'{out}/stderr.txt', 'w') as se:
+-        p = subprocess.Popen(cmd, stdout=so, stderr=se, cwd=f'{B}/cwd', env={**os.environ, **env, 'MCP_TOOL_TIMEOUT': '300000'})
++        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=se, cwd=f'{B}/cwd', env=clean_env(env), text=True, bufsize=1)
++        def pump():  # copy stdout line by line, adding the arrival time `_t` (seconds since the start) to each JSON event
++            for line in p.stdout:
++                try: e = json.loads(line); e['_t'] = round(time.time() - t0, 3); line = json.dumps(e) + '\n'
++                except Exception: pass
++                so.write(line); so.flush()
++        th = threading.Thread(target=pump, daemon=True); th.start()
+         try: p.wait(timeout=timeout)
+         except subprocess.TimeoutExpired:
+             timed_out = True; p.terminate()
+             try: p.wait(20)
+             except subprocess.TimeoutExpired: p.kill()
++        th.join(10)
+     wall = time.time() - t0
+     json.dump(summarize(f'{out}/stream.jsonl', wall, timed_out), open(f'{out}/summary.json', 'w'), indent=1)
+     return n
++FULL = 'The page now (outline as read_page gives it'
++DELTA = 'The page now: the same page as in the last outline'
++SAME = 'The page now: no change'
++ACTION_CAP_S = 1.5
+ def summarize(path, wall, timed_out):
+-    tools = 0; errs = 0; final = ''; res = {}
++    tools = 0; errs = 0; final = ''; res = {}; model = None
++    sent = {}; c = dict(action_calls=0, action_slow=0, action_timed=0, chars_full=0, chars_delta=0, chars_same=0, chars_other=0, results_full=0, results_delta=0, results_same=0, results_other=0)
+     for line in open(path):
+         try: e = json.loads(line)
+         except Exception: continue
++        if e.get('type') == 'system' and e.get('subtype') == 'init': model = e.get('model')
+         if e.get('type') == 'assistant':
+-            for c in e['message'].get('content', []):
+-                if c.get('type') == 'tool_use': tools += 1
+-                if c.get('type') == 'text': final = c['text']
++            for b in e['message'].get('content', []):
++                if b.get('type') == 'tool_use':
++                    tools += 1; sent[b['id']] = (b['name'], b.get('input') or {}, e.get('_t'))
++                if b.get('type') == 'text': final = b['text']
+         if e.get('type') == 'user':
+-            for c in (e.get('message', {}).get('content') or []):
+-                if isinstance(c, dict) and c.get('type') == 'tool_result' and c.get('is_error'): errs += 1
++            for b in (e.get('message', {}).get('content') or []):
++                if isinstance(b, dict) and b.get('type') == 'tool_result':
++                    if b.get('is_error'): errs += 1
++                    name, inp, t0 = sent.get(b.get('tool_use_id'), ('', {}, None))
++                    if not name.startswith('mcp__trina-chrome__'): continue
++                    cc = b.get('content'); txt = cc if isinstance(cc, str) else ' '.join(x.get('text', '') for x in (cc or []) if isinstance(x, dict) and x.get('type') == 'text')
++                    short = name.split('__')[-1]
++                    if short in ('form_input', 'navigate') or (short == 'computer' and inp.get('action') not in ('screenshot', 'zoom', 'wait', None)):
++                        c['action_calls'] += 1
++                        if t0 is not None and e.get('_t') is not None:
++                            c['action_timed'] += 1; c['action_slow'] += (e['_t'] - t0) >= ACTION_CAP_S
++                    k = 'full' if FULL in txt else 'same' if SAME in txt else 'delta' if DELTA in txt else 'other'
++                    c['chars_' + k] += len(txt); c['results_' + k] += 1
+         if e.get('type') == 'result': res = e
+     u = res.get('usage', {})
+-    return {'wall_s': round(wall, 1), 'timed_out': timed_out, 'tool_calls': tools, 'tool_errors': errs, 'turns': res.get('num_turns'), 'cost_usd': res.get('total_cost_usd'),
++    out = {'model': model, 'wall_s': round(wall, 1), 'timed_out': timed_out, 'tool_calls': tools, 'tool_errors': errs, 'turns': res.get('num_turns'), 'cost_usd': res.get('total_cost_usd'),
+             'input_tokens': (u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)), 'output_tokens': u.get('output_tokens'), 'final': res.get('result') or final, 'is_error': res.get('is_error')}
++    if any(c.values()): out['counters'] = c
++    return out
+ if __name__ == '__main__':
+     lane = sys.argv[1]; par = 1; nums = []
+     a = sys.argv[2:]
+--- (file)	2026-12-06 12:55:28
++++ (file)	2026-12-06 13:12:01
+@@ -1,10 +1,10 @@
+ #!/usr/bin/env python3
+-"""All four lanes at the same time, same task order, 3 at once per lane (12 Claude sessions), 10 min per task."""
++"""The lanes in BENCH_LANES at the same time, same task order, 3 at once per lane (12 Claude sessions), 10 min per task."""
+ import sys, os, threading, queue, time
+ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ import run_cc
+ os.environ['TRINA_MCP_CFG'] = os.environ.get('TRINA_MCP_CFG') or run_cc.B + '/trina-mcp.json'
+-LANES = ['trina', 'aside', 'ego', 'playwright']; PAR = 3
++LANES = os.environ.get('BENCH_LANES', 'trina-local,trina,aside,ego,playwright').split(','); PAR = 3
+ order = sorted(run_cc.TASKS)
+ def lane_worker(lane, q):
+     while True:
+--- (file)	2026-12-06 12:55:28
++++ (file)	2026-12-06 13:12:11
+@@ -4,6 +4,8 @@
+ B = os.path.dirname(os.path.abspath(__file__))
+ TASKS = {t['n']: t for t in json.load(open(f'{B}/tasks.json'))}
+ CLAUDE = shutil.which('claude'); CODEX = shutil.which('codex')
++JUDGE_MODEL = {'claude': os.environ.get('JUDGE_OPUS', 'claude-opus-5-5'), 'sonnet': os.environ.get('JUDGE_SONNET', 'claude-sonnet-5-5')}  # full ids (11-29 used the aliases opus / sonnet)
++ENV = {k: v for k, v in os.environ.items() if not k.startswith(('ANTHROPIC_', 'OPENAI_', 'CLAUDE_CODE_SESSION', 'CLAUDE_CODE_CHILD', 'CLAUDE_CODE_MESSAGING', 'CLAUDE_CODE_PLUGIN_DIRS'))}
+ RUBRIC = """You are an expert evaluator of web agents, following the Online-Mind2Web WebJudge method.
+ Task: {task}
+ Start website: {website}
+@@ -45,7 +47,7 @@
+     return t, final
+ def ask(judge, prompt):
+     if judge in ('claude', 'sonnet'):
+-        r = subprocess.run([CLAUDE, '-p', '--model', 'opus' if judge == 'claude' else 'sonnet', '--setting-sources', 'local', '--strict-mcp-config', '--tools', ''], input=prompt, capture_output=True, text=True, cwd=f'{B}/cwd', timeout=600)
++        r = subprocess.run([CLAUDE, '-p', '--model', JUDGE_MODEL[judge], '--setting-sources', 'local', '--strict-mcp-config', '--tools', ''], input=prompt, capture_output=True, text=True, cwd=f'{B}/cwd', timeout=600, env=ENV)
+         return r.stdout
+     r = subprocess.run([CODEX, 'exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-'], input=prompt, capture_output=True, text=True, cwd=f'{B}/cwd', timeout=600)
+     return r.stdout
+--- (file)	2026-12-06 12:55:28
++++ (file)	2026-12-06 13:47:01
+@@ -2,7 +2,7 @@
+ import json, os, statistics as st
+ B = os.path.dirname(os.path.abspath(__file__))
+ TASKS = {t['n']: t for t in json.load(open(f'{B}/tasks.json'))}
+-LANES = ['trina', 'aside', 'ego', 'playwright']
++LANES = [l for l in os.environ.get('BENCH_LANES', 'trina-local,aside,playwright').split(',') if os.path.isdir(f'{B}/runs/{l}')]
+ def load(lane):
+     R = {}
+     for n in TASKS:
+@@ -28,7 +28,10 @@
+         median_steps=med([s['tool_calls'] for s in R.values() if s.get('tool_calls') is not None]), tool_errors=sum(s.get('tool_errors') or 0 for s in R.values()),
+         timeouts=sum(1 for s in R.values() if s.get('timed_out')), blocked=sum(1 for s in R.values() if (s.get('j_claude') or {}).get('blocked')),
+         cost=round(sum(s.get('cost_usd') or 0 for s in R.values()), 2),
+-        per_task={n: dict(ok=both(s), o=ok(s, 'claude'), s_=ok(s, 'sonnet'), s=s['wall_s'], why=(s.get('j_claude') or {}).get('reason', '')[:200]) for n, s in sorted(R.items())})
+-json.dump(out, open(f'{B}/results.json', 'w'), indent=1)
++        models=sorted({s.get('model') or '?' for s in R.values()}), tool_calls=sum(s.get('tool_calls') or 0 for s in R.values()),
++        input_tokens=sum(s.get('input_tokens') or 0 for s in R.values()), output_tokens=sum(s.get('output_tokens') or 0 for s in R.values()),
++        counters={k: sum((s.get('counters') or {}).get(k, 0) for s in R.values()) for k in ['action_calls', 'action_timed', 'action_slow', 'chars_full', 'chars_delta', 'chars_same', 'chars_other', 'results_full', 'results_delta', 'results_same', 'results_other']} if any(s.get('counters') for s in R.values()) else None,
++        per_task={n: dict(ok=both(s), o=ok(s, 'claude'), s_=ok(s, 'sonnet'), s=s['wall_s'], timed_out=s.get('timed_out'), tool_calls=s.get('tool_calls'), tool_errors=s.get('tool_errors'), input_tokens=s.get('input_tokens'), output_tokens=s.get('output_tokens'), cost_usd=s.get('cost_usd'), model=s.get('model'), why=(s.get('j_claude') or {}).get('reason', '')[:200], why_sonnet=(s.get('j_sonnet') or {}).get('reason', '')[:200]) for n, s in sorted(R.items())})
++json.dump(out, open(os.environ.get('AGG_OUT', f'{B}/results.json'), 'w'), indent=1)
+ print('common solved', len(common))
+ for l in LANES: print(l, {k: v for k, v in out[l].items() if k != 'per_task'})

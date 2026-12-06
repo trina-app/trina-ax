@@ -281,8 +281,11 @@ function render() {
       askPatterns.textContent = `${offer.join('\n')}\n${s.ask.folder}`
     }
     const why = s.ask.why
-    askWhy.hidden = !why
-    askWhy.textContent = !why ? '' : why === 'pulled' ? tr('term.whyPulled') : why === 'off' ? tr('term.whyOff') : why === 'person' ? tr('term.whyPerson') : why === 'platform' ? tr('term.whyPlatform') : why === 'outside' ? tr('term.whyOutside') : tr('term.whyEvery')
+    // received code: "can't use Always allow this time" only where Always is offered for this command; asked anyway with
+    // no Always: the received-code line alone says why
+    const pulledWhy = pulledWhyKey(s.ask.pulledWas, 'term')
+    askWhy.hidden = !why || (why === 'pulled' && !pulledWhy)
+    askWhy.textContent = !why ? '' : why === 'pulled' ? (pulledWhy ? tr(pulledWhy) : '') : why === 'off' ? tr('term.whyOff') : why === 'person' ? tr('term.whyPerson') : why === 'platform' ? tr('term.whyPlatform') : why === 'outside' ? tr('term.whyOutside') : tr('term.whyEvery')
   } else {
     askId = ''
     askShown = ''
@@ -438,6 +441,15 @@ function renderSync(s: TermState) {
   syncMoreList.replaceChildren(...items.map((x) => h('div', { class: 'term-sync-item' }, h('span', {}, x.text), ...(x.get ? [getBtn()] : []))))
 }
 
+/** The line under a received-code Run question, by what the run would have been without the received code: asked
+ * once (it ran with no click), or asked with Always allow not offered this time (it had one); none when it was asked
+ * with no Always anyway (the received-code line says why). */
+function pulledWhyKey(was: 'allow' | 'offer' | 'ask' | undefined, area: 'term' | 'github'): 'term.whyPulled' | 'term.whyPulledOnce' | 'github.whyPulled' | null {
+  if (was === 'allow') return 'term.whyPulledOnce'
+  if (was === 'offer') return area === 'github' ? 'github.whyPulled' : 'term.whyPulled'
+  return null
+}
+
 /** GitHub mode on the bar and the pane (main/terminal.ts howSynced, githubView). Runs after the bar's own render: for
  * the GitHub questions it sets the words, the list and the buttons; on a Run question it words the received-code line
  * for new commits. */
@@ -464,7 +476,8 @@ function renderGitHub(s: TermState) {
     }
   } else if (a && a.pulledGit) {
     askPulled.textContent = tr('github.pulled')
-    if (a.why === 'pulled') askWhy.textContent = tr('github.whyPulled')
+    const pulledWhy = pulledWhyKey(a.pulledWas, 'github')
+    if (a.why === 'pulled' && pulledWhy) askWhy.textContent = tr(pulledWhy)
   }
   if (a && a.why === 'github') { askWhy.hidden = false; askWhy.textContent = tr('github.whyLine') }
   const g = s.github

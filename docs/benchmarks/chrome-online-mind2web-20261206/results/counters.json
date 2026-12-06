@@ -1,0 +1,97 @@
+{
+ "latency_s": {
+  "all actions": {
+   "n": 302,
+   "share_ge_1.5s": 0.705,
+   "share_ge_3s": 0.546,
+   "median_s": 3.45,
+   "p90_s": 18.34
+  },
+  "navigate": {
+   "n": 129,
+   "share_ge_1.5s": 0.829,
+   "share_ge_3s": 0.767,
+   "median_s": 5.87,
+   "p90_s": 24.22
+  },
+  "computer:left_click": {
+   "n": 128,
+   "share_ge_1.5s": 0.609,
+   "share_ge_3s": 0.375,
+   "median_s": 2.12,
+   "p90_s": 17.47
+  },
+  "computer:type": {
+   "n": 15,
+   "share_ge_1.5s": 0.8,
+   "share_ge_3s": 0.6,
+   "median_s": 4.07,
+   "p90_s": 7.76
+  },
+  "form_input": {
+   "n": 14,
+   "share_ge_1.5s": 0.571,
+   "share_ge_3s": 0.286,
+   "median_s": 1.78,
+   "p90_s": 14.06
+  },
+  "computer:key": {
+   "n": 8,
+   "share_ge_1.5s": 0.875,
+   "share_ge_3s": 0.625,
+   "median_s": 7.54,
+   "p90_s": 19.55
+  },
+  "computer:scroll": {
+   "n": 4,
+   "share_ge_1.5s": 0.0,
+   "share_ge_3s": 0.0,
+   "median_s": 0.94,
+   "p90_s": 1.27
+  },
+  "computer:scroll_to": {
+   "n": 4,
+   "share_ge_1.5s": 0.25,
+   "share_ge_3s": 0.0,
+   "median_s": 0.84,
+   "p90_s": 1.92
+  }
+ },
+ "result_chars": {
+  "whole outline (action result)": 3055983,
+  "get_page_text": 93878,
+  "find": 74084,
+  "computer": 31657,
+  "javascript_tool": 7788,
+  "read_page": 6223,
+  "navigate": 789,
+  "tabs_context": 241,
+  "type": 87,
+  "ToolSearch": 0
+ },
+ "result_count": {
+  "ToolSearch": 42,
+  "navigate": 8,
+  "whole outline (action result)": 291,
+  "find": 46,
+  "get_page_text": 35,
+  "computer": 100,
+  "javascript_tool": 9,
+  "type": 1,
+  "tabs_context": 1,
+  "read_page": 1
+ },
+ "total_result_chars": 3270730,
+ "share_of_chars": {
+  "whole outline (action result)": 0.934,
+  "get_page_text": 0.029,
+  "find": 0.023,
+  "computer": 0.01,
+  "javascript_tool": 0.002,
+  "read_page": 0.002,
+  "navigate": 0.0,
+  "tabs_context": 0.0,
+  "type": 0.0,
+  "ToolSearch": 0.0
+ }
+}
