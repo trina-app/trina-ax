@@ -8,7 +8,7 @@ import { live, loadLink, refreshBadge, rememberedLocale, saveLink } from './stat
 /** the popup's last rename could not be kept (offline): it says so once */
 let renameFailed = false
 import { browserLabel } from './ids'
-import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray } from './runs'
+import { installRunListeners, leftTabs, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray } from './runs'
 import { installTabListeners, setUserStopHandler } from './tabs'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
@@ -40,6 +40,8 @@ export interface PopupStatus {
   online: boolean
   /** the tasks working now, each with its own Stop */
   runs: { id: string; title: string; tabs: number }[]
+  /** tabs a task ended with and left open for the person, unsent input in them (runs.ts closeRun) */
+  left: { tabId: number; title: string }[]
   stopped: boolean
   renameFailed: boolean
   pair: Awaited<ReturnType<typeof pairState>>
@@ -124,6 +126,7 @@ async function status(asking = false): Promise<PopupStatus> {
     ...(!l && !asking && (await deniedConnect()) ? { denied: true as const } : {}),
     online: live.online,
     runs: workingRuns(),
+    left: (await leftTabs().catch(() => [])).map((x) => ({ tabId: x.tabId, title: x.title })),
     stopped: live.stoppedAt > 0 && Date.now() - live.stoppedAt < 60_000,
     pair: await pairState(),
     renameFailed: (() => { const f = renameFailed; renameFailed = false; return f })(),
@@ -219,6 +222,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'stop':
         if (typeof msg.runId === 'string') stopRun(msg.runId)
         break
+      case 'showLeft': {
+        // only a tab the extension left for the person: its window comes to the front
+        const x = (await leftTabs()).find((l) => l.tabId === msg.tabId)
+        const tab = x ? await chrome.tabs.update(x.tabId, { active: true }).catch(() => null) : null
+        if (tab?.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {})
+        break
+      }
       case 'secretAllow':
         // "Allow these two sites" on the popup's notice: that secret may go from its site to that site
         await loadTaint()
