@@ -24,8 +24,7 @@ In:
   lstat calls, as in `deleteOne`. A file that changed, or became a folder or a link, is not removed. It keeps main's
   entry in the commit and is listed in `skipped`. A file that is already gone counts as done.
 - restore.ts step 4: `assertSyncRoom` instead of `assertStorageRoom`. service.ts exports `assertSyncRoom` and
-  `lstatOrNull`.
-- A test seam `restoreHooks.afterHash` (like `syncHooks.afterHash`).
+  `whenUnchanged` (the send's own lstat, hash, lstat check), so the restore uses the same code.
 
 Out: no change to restore writes (already `save` / `writeIfUnchanged` with the base sha256), to "Start the history
 again", or to the screen.
@@ -35,7 +34,8 @@ again", or to the screen.
 1. A unit test in tests/unit/b-sync-history.test.ts: a file the restore removes is edited after the journal row (the
    restore seam). The edit stays, the file is in `skipped`, and the next point records the edit. Make sure it fails on
    dev.
-2. The guarded delete and the room check in restore.ts. Export the two helpers from service.ts.
+2. The guarded delete (through `whenUnchanged`) and the room check in restore.ts. Export the two helpers from
+   service.ts.
 3. The restore header comment says what a delete checks.
 
 ## Decisions
@@ -56,9 +56,11 @@ the screen needs no change in this PR. Server only: phone and desktop do not cha
 
 ## Result
 
-Built as planned. restore.ts step 5 hashes each file it would remove between two lstat calls and keeps a file that
-changed, became a folder or a link, or could not be read; it is listed in `skipped` and keeps main's entry, so the next
-sync call records the edit. A file already gone counts as done. Step 4 uses `assertSyncRoom`. service.ts exports
-`assertSyncRoom` and `lstatOrNull`; `restoreHooks.afterHash` is a new test seam. The new test in
-tests/unit/b-sync-history.test.ts failed on dev (the edit went to the trash) and passes now. PR: see the branch
+Built as planned. restore.ts step 5 removes each file through `whenUnchanged` (service.ts, the check a send uses):
+a file that changed, became a folder or a link, could not be read or was refused is kept, listed in `skipped`, and
+keeps main's entry in the restore's commit, so the next sync call records the edit. A file already gone counts as done.
+Step 4 uses `assertSyncRoom`. service.ts exports `assertSyncRoom` and `whenUnchanged`. After an independent review, the
+first version's own copy of the check was replaced by `whenUnchanged`, and the tests check the restore's commit and an
+edit between the hash and the remove (`syncHooks.afterHash`). The first test failed on dev (the edit went to the
+trash) and passes now. PR: see the branch
 `fix/restore-delete-guard`.

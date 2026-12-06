@@ -1417,7 +1417,7 @@ const isDir = (abs: string) => { try { return fs.statSync(abs).isDirectory() } c
  * 'gone': nothing there (act not run); false: a change meanwhile, a folder, a link or a read error (act not run) or act
  * refused; true: done.
  */
-async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
+export async function whenUnchanged(abs: string, based: string, rel: string, act: () => boolean): Promise<'gone' | boolean> {
   const before = lstatOrNull(abs)
   if (before === 'gone') return 'gone'
   if (!before?.isFile()) return false
@@ -1440,7 +1440,7 @@ async function restoreDeletes(repo: GitRepo, base: string, main: string): Promis
 }
 
 /** lstat, 'gone' when nothing is there, null when it cannot be read. */
-export function lstatOrNull(abs: string): fs.Stats | 'gone' | null {
+function lstatOrNull(abs: string): fs.Stats | 'gone' | null {
   try { return fs.lstatSync(abs) } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : null }
 }
 
