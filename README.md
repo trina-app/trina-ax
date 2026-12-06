@@ -13,6 +13,8 @@ Trina AX runs the real Claude Code or Codex CLI on one server for a whole team. 
 | Read, list, grep, glob or write Bob's and Finance's files with path tricks: `../`, %2f, look-alike letters, NFD, null bytes, symlinks, hard links, `/proc/self/root` ([cases](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/tests/fuzz/cases.ts)) | 1,186 | 0 |
 | From inside the sandbox: a stolen turn token, the server API, cloud metadata, DNS, the database file, other chats ([checks](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/tests/linux/driver.ts)) | 53 checks | 0 (53 of 53 passed) |
 
+<img src="docs/images/readme/v10/same-question.png" width="100%" alt="The same question in the demo. Mina in Marketing asks for the salary file and her AI cannot open it. Daniel the CEO asks the same thing and gets the salary bands.">
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
 
 ## How it works

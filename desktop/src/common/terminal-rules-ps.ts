@@ -193,14 +193,24 @@ export const PS_PATH_CMDLETS: ReadonlySet<string> = new Set(['Test-Path', 'Resol
 /** of those, the ones that may come after a pipe: they shape the objects they get and bind no path from them */
 export const PS_PIPE_SHAPERS: ReadonlySet<string> = new Set(['Get-Member', 'Measure-Object', 'Sort-Object', 'Select-Object', 'Get-Unique', 'Group-Object', 'Format-Table', 'Format-List', 'Format-Wide',
   'Out-String', 'Write-Host', 'ConvertTo-Json', 'ConvertFrom-Json', 'ConvertTo-Csv'])
-/** parameters that reach another computer or set a variable (a variable such as $PSDefaultParameterValues changes what
- * later commands do): never in an offered cmdlet. Matched by prefix, as PowerShell binds an abbreviation. */
+/** parameters that reach another computer, set a variable (a variable such as $PSDefaultParameterValues changes what
+ * later commands do) or open a prompt (-Debug, an action preference of Inquire): never in an offered cmdlet. Matched
+ * by prefix, as PowerShell binds an abbreviation. */
 export function psOfferParamRefused(words: readonly PsWord[]): boolean {
   return words.some((w) => {
     if (!w.param || w.value === '--') return false
     const n = w.value.slice(1).toLowerCase()
-    const names = ['computername', 'cn', 'outvariable', 'ov', 'errorvariable', 'ev', 'warningvariable', 'wv', 'informationvariable', 'iv', 'pipelinevariable', 'pv', 'credential', 'session', 'online', 'module', 'includeusername']
+    // -Debug sets $DebugPreference to Inquire in 5.1: a prompt whose Suspend answer opens a nested shell
+    const names = ['computername', 'cn', 'outvariable', 'ov', 'errorvariable', 'ev', 'warningvariable', 'wv', 'informationvariable', 'iv', 'pipelinevariable', 'pv', 'credential', 'session', 'online', 'module', 'includeusername', 'debug', 'db']
     return names.some((x) => x.startsWith(n) || n.startsWith(x))
+  }) || words.some((w, k) => {
+    // an action preference other than these four (Inquire, or its number 3, opens that same prompt; Suspend is for
+    // workflows): refused, and so is one with no value
+    if (!w.param || w.value === '--') return false
+    const n = w.value.slice(1).toLowerCase()
+    if (!['erroraction', 'ea', 'warningaction', 'wa', 'informationaction', 'infa'].some((x) => x.startsWith(n) || n.startsWith(x))) return false
+    const v = words[k + 1]
+    return !v || v.param || !/^(silentlycontinue|stop|continue|ignore|0|1|2|4)$/i.test(v.value)
   })
 }
 
@@ -373,10 +383,15 @@ export const winDriveFolder = (folder: string) => /^[A-Za-z]:\\/.test(folder) &&
 /** reserved device names, with any extension (`nul.txt` is NUL) */
 const DEVICE = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$|clock\$)(\..*)?$/i
 
+/** a web address: `http`, `https` or `ftp`, then a host name (and a port), then nothing or a path, query or fragment
+ * with no `\` */
+const WEB_URL = /^(?:https?|ftp):\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?(?:[/?#][^\\]*)?$/i
+
 /** How a value reads as a Windows path: `outside` for certain (or not read here), `path` (has a separator or a drive:
  * checked by its real path), `name` (a plain name: a path only when something by that name is there), `short` (a
  * plain name with `~`: outside when something by that name is there, as an 8.3 short name `PROGRA~1`; else a word such
- * as git's `HEAD~1`; for a program only), `plain` (an address, not a path). Outside: UNC, `\\?\` and `\\.\` paths, a rooted `\foo` (the
+ * as git's `HEAD~1`; for a program only), `plain` (a web address given to a program, not a path; any other `://`
+ * word is read as a path: `C://x` is `C:\x`, `HKLM://x` a provider path). Outside: UNC, `\\?\` and `\\.\` paths, a rooted `\foo` (the
  * current drive), a drive-relative `C:foo`, any other `:` (provider paths `HKLM:`, `Env:`, `Function:`, `X::`, alternate
  * data streams `a.txt:s`), `~` at the start (the home folder) or in a path (8.3 short names), a `..` step, a part
  * ending in a dot or a space (Windows drops them), a reserved device name (CON, NUL, COM1), and `file:` anywhere.
@@ -384,7 +399,10 @@ const DEVICE = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2
 export function winPathKind(v: string, o: { program?: boolean } = {}): 'outside' | 'path' | 'name' | 'short' | 'plain' {
   if (!v) return 'plain'
   if (/file:/i.test(v)) return 'outside'
-  if (v.includes('://')) return 'plain'
+  // `://` is not an address by itself: PowerShell reads `C://Users/me` as `C:\Users\me` and `HKCU://Software` as the
+  // registry key (Windows QA PC, 5.1.26100, 2026-12-06). Only a web address given to a program is not a path (a
+  // program's `key=https://…` too); a cmdlet does not fetch an address, so its word with `://` is outside below.
+  if (v.includes('://') && o.program && WEB_URL.test(v.replace(/^[A-Za-z0-9_.+-]+=/, ''))) return 'plain'
   if (o.program && /(^|[\\/])\.\.\.$/.test(v)) {
     if (v === '...') return 'plain'
     v = v.slice(0, -3)
