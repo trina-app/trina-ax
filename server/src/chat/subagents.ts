@@ -65,7 +65,8 @@ export interface AgentDefinition {
  * template runs). Claude Code never gives a child a tool its main session lacks; the lists say it a second time.
  */
 export function buildAgentDefinitions(o: { tools: string[]; webSearch: boolean; maxTurns?: number; toolSearch?: boolean }): Record<(typeof SUBAGENT_TYPES)[number], AgentDefinition> {
-  const ours = [...new Set(o.tools)].filter((t) => !PARENT_ONLY_TOOLS.has(t))
+  // (never Auto mode's hook tool: only Claude Code's hook calls it, and --disallowedTools denies it to every agent)
+  const ours = [...new Set(o.tools)].filter((t) => !PARENT_ONLY_TOOLS.has(t) && t !== 'terminal_check')
   // the tools on demand load the same way in a child (engine/claude.ts CLAUDE_TOOL_SEARCH)
   const web = [...(o.webSearch ? ENGINE_BUILTIN_ALLOWED : []), ...(o.toolSearch ? ['ToolSearch'] : [])]
   const denied = ['Agent', ...[...PARENT_ONLY_TOOLS].filter((t) => o.tools.includes(t)).map((t) => TEAM_TOOL_PREFIX + t)]

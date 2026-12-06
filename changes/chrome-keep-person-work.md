@@ -1,4 +1,4 @@
-- **Trina AX in Chrome** (extension 0.12.14): **your unsent work stays.** When a task ends or goes idle, a tab that
+- **Trina AX in Chrome** (extension 0.12.15): **your unsent work stays.** When a task ends or goes idle, a tab that
   still holds a filled-in form nobody sent (for example after "fill it in and leave it open for me") is no longer
   closed with the task's window. The other tabs close, the tab stays in a group named **Left for you**, the AI no longer
   controls it, and the extension's popup lists it with **Show**.
