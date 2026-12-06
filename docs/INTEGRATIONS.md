@@ -979,6 +979,49 @@ Decision: [Apps on your own computer as connectors](decisions/20261118-local-app
   invisible characters, odd spaces and white space at line ends still mean no lines, and the exact JSON stays open.
 - **Turning it off.** The team switch `localApps` (Admin › Team settings › Members can connect apps on their computer) turns it off.
 
+## Programs on the team server
+
+Decision: [Paste a command and Trina connects it](decisions/20261206-paste-connect.md) (supersedes rules 1 and 3 of
+the 11-18 decision for these programs).
+
+- **What it is.** An MCP server that runs as a command (stdio), such as `npx -y @modelcontextprotocol/server-everything`,
+  started on the team server instead of a person's computer. In the database it is a local connection whose spec says
+  `runsOn: 'server'` (`integrations.local_app`, no migration); the API calls it kind `local` too, with that spec.
+- **Who adds it, who uses it.**
+  - A member adds one for themselves; only they use it, in every turn of theirs (web, phone, desktop), their scheduled
+    runs and their sub-agents, like any personal MCP connection.
+  - An owner or admin adds one for the team (the role is read again from the database, never taken from the request).
+    It follows its access rule like any team connection (everyone by default, or groups or people; being an admin is
+    not a rule): the turns, scheduled runs and sub-agents of the people it names, and shared or project chats under the
+    shared-chat card rules.
+  - Members see its name, its tools, that it runs on the team server and its command with every secret as `••••`. They
+    get no Remove.
+  - Both need the team's switch `localApps` ("Programs as connectors") and a server with the dev environment
+    (`srtProblem()`); without it the add is refused in words.
+- **Where it runs** (`server/src/devenv/srt/stdio.ts`, `scripts/dev-env/srt/stdio-bridge.mjs`): a long-lived srt run in
+  the connector profile. Its only writable folder is `<base>/devenv/connectors/<id>/home` (HOME and TMPDIR; npx and uv
+  caches survive). No team folder, database, secrets folder or other program's home. Full internet minus the box runs'
+  deny lists (private, CGNAT, link-local, metadata, ULA, the server's own addresses and hosts).
+- **Secrets.** Each setting the program reads (its env names) and each secret argument (`{secret: NAME}` in its args)
+  has a value sealed in `secret_enc`. At start they are sent over the bridge's token-gated connection, never in an
+  argv or a file of the server's: a secret argument is the word `@trina-secret-arg` in the bridge's argv and the
+  bridge puts the value in place inside the sandbox. The connection's redactor hides the values in every answer, step,
+  audit line and the stderr tail, and the turn's redactor has them for everyone who may use the program.
+- **How calls travel** (`server/src/integrations/connections/stdio-srt.ts`): `McpClient`'s `send` hands each JSON-RPC
+  message to the connection's one process. Calls from several members share it with ids multiplexed; at most 4 run at
+  once and at most 32 wait (one more: "too many calls waiting; try again in a minute"). A write that fills the
+  connection's buffer holds every further write until it drained. The client's first `initialize` is sent again to a
+  program started again.
+- **Lifecycle.** Started at the first call (or the check when it is added); stopped after 15 minutes with no call, on
+  Remove (its home folder goes too) and when the switch goes off (checked every minute). Three crashes within 10
+  minutes: the connection needs a look (`program_crashed`) until Check again.
+- **Limits.** 256 MB, 64 tasks and 50 % CPU each; all programs together at most 25 % of the devenv slice's memory (the
+  container's on the Docker direct path, else the machine's): at most 6 programs (2 on the direct path). At the cap the
+  least recently used program with no call in flight stops; when every one has a call in flight the new start is
+  refused for now.
+- **Adding one.** `Integrations.createProgram` (the card in PR-5 and Settings in PR-6 call it); a member asking for
+  team scope gets 403.
+
 ## Audit
 
 - Admin audit log: `integration.create`, `integration.update` (also access changes, with before/after, a completed

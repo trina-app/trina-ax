@@ -48,7 +48,7 @@ done
 [[ "$SLOTS" =~ ^[0-9]{1,2}$ ]] && [ "$SLOTS" -ge 2 ] && [ "$SLOTS" -le 16 ] || die "--slots must be 2-16"
 [[ "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]{0,40}$ ]] || NAME=$ID
 [ -x /usr/bin/sandbox-exec ] || die "no /usr/bin/sandbox-exec on this Mac"
-for f in package.json package-lock.json srt-full.mjs srt-mac.mjs run-wrap-mac; do [ -f "$HERE/$f" ] || die "$HERE/$f is missing"; done
+for f in package.json package-lock.json srt-full.mjs srt-mac.mjs run-wrap-mac stdio-bridge.mjs; do [ -f "$HERE/$f" ] || die "$HERE/$f is missing"; done
 SRT_VERSION=$(sed -n 's/.*"@anthropic-ai\/sandbox-runtime": "\([0-9.]*\)".*/\1/p' "$HERE/package.json" | head -n 1)
 [[ "$SRT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "package.json does not pin srt"
 SRT_DIR=$OPT/srt/$SRT_VERSION
@@ -144,6 +144,8 @@ for old in "$OPT"/srt/*/; do
   if pgrep -f "$old/" >/dev/null 2>&1; then say "kept $old: a run still uses it"; else rm -rf "$old"; fi
 done
 install -o root -g wheel -m 755 "$HERE/run-wrap-mac" "$OPT/devenv/run-wrap-mac"
+# the stdio bridge of a program that runs as a connector (server/src/devenv/srt/stdio.ts): read by the run's node
+install -o root -g wheel -m 644 "$HERE/stdio-bridge.mjs" "$OPT/devenv/stdio-bridge.mjs"
 
 # ---- Node libraries a run has without npm install (pptxgenjs, docx; NODE_PATH of a run): node-libs.package-lock.json
 # next to this file, npm ci --ignore-scripts into /opt/trina/node-libs/<sha12>. A failure is a note: a run still works ----

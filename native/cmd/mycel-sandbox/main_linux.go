@@ -4,7 +4,7 @@
 //
 //	mycel-sandbox exec   [--landlock MODE] [--exec-allow PATH]... [--allow-listen] [--net-proxy PORT] -- PROG ARGS...
 //	mycel-sandbox cgexec [--cgroup DIR] [--oom-score-adj N] [--rlimit-cpu SEC] [--rlimit-fsize BYTES] [--rlimit-nofile N] -- PROG ARGS...
-//	mycel-sandbox port-forward --cgroup DIR --port N --socket PATH
+//	mycel-sandbox port-forward --cgroup DIR|--pid N --port N --socket PATH
 //	mycel-sandbox port-bridge --cgroup DIR --port N --socket PATH
 //	mycel-sandbox probe
 //

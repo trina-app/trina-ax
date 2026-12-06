@@ -57,7 +57,7 @@ const ALLOWED: Record<string, number> = {
   'files/shares.ts': 5,
   'http/route.ts': 3,
   'integrations/connections/requests.ts': 2,
-  'integrations/connections/service.ts': 4,
+  'integrations/connections/service.ts': 5, // +1 2026-12-06 createProgram: the refusal's wording after mayManageNow (as manageable)
   'integrations/connections/store.ts': 4,
   'integrations/connections/templates.ts': 5,
   'integrations/connections/tools.ts': 1,
