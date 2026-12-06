@@ -46,6 +46,15 @@ function newBase() {
 
 /** A fake system: the command runs with bash (no srt), its output into the run's files, in a process group of its
  * own. `way`: how the server reaches the bridge. */
+/** a port nothing listens on now (the system's pick, given back at once) */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.once('error', reject)
+    srv.listen({ host: '127.0.0.1', port: 0 }, () => { const p = (srv.address() as net.AddressInfo).port; srv.close(() => resolve(p)) })
+  })
+}
+
 function fakeSystem(base: string, way: 'template' | 'mac' | 'direct') {
   const live = new Map<string, { pid: number; port: number | null }>()
   const stops: string[] = []
@@ -59,12 +68,15 @@ function fakeSystem(base: string, way: 'template' | 'mac' | 'direct') {
     const exited = new Promise<void>((r) => { end = r })
     return { socket, stop: () => { srv.close(); end() }, exited }
   }
-  const sys: SrtSystem & { slotOf?: (runId: string) => { account: string; port: number } | null; _stops: string[]; _live: typeof live } = {
+  const sys: SrtSystem & { slotOf?: (runId: string) => { account: string; port: number } | null; _stops: string[]; _live: typeof live; _slotPort: number | null } = {
     _stops: stops, _live: live,
-    spawn(s: SpawnSpec) {
+    // a Mac team server's slot: one port, the same for the next run of the slot (a program started again after a crash
+    // gets it back), found free once (a random port met another listener in CI)
+    _slotPort: null,
+    async spawn(s: SpawnSpec) {
       let port: number | null = null
       const env = { ...s.env }
-      if (way === 'mac') { port = 41000 + Math.floor(Math.random() * 9000); env.TRINA_PREVIEW_PORT = String(port); env.PORT = String(port) }
+      if (way === 'mac') { port = sys._slotPort ??= await freePort(); env.TRINA_PREVIEW_PORT = String(port); env.PORT = String(port) }
       if (way === 'template') fs.writeFileSync(path.join(devenvPaths(base).run, `${s.runId}.args`), `trina-run-1\0${s.cwd}\0`, { mode: 0o600 })
       const out = fs.openSync(s.stdoutFile, 'a'), err = fs.openSync(s.stderrFile, 'a')
       const p = spawnChild('/bin/bash', ['-c', s.command], { cwd: s.cwd, env, stdio: ['ignore', out, err], detached: true })
@@ -170,6 +182,45 @@ for (const way of ['template', 'mac', 'direct'] as const) {
     })
   })
 }
+
+describe('a restart that meets its port still held (CI 2026-12-07: EADDRINUSE on the Mac path\'s restart)', () => {
+  test('the slot port is held when the program starts again: the bridge waits for it, and the start succeeds', async () => {
+    const base = newBase()
+    const sys = fakeSystem(base, 'mac')
+    const ctx = ctxOf(base, sys, 'darwin')
+    const run = await startConnector(ctx, { integrationId: 'conn-race', command: process.execPath, args: [PROGRAM], env: {} })
+    const port = sys.slotOf!(run.runId)!.port
+    run.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'crash' }))
+    expect((await Promise.race([run.exited, Bun.sleep(15_000).then(() => ({ why: 'timeout' }))])).why).toBe('')
+    // something still holds the slot's port (what ended there, for a moment): held for 1.5 s while the program restarts
+    const holder = net.createServer()
+    await new Promise<void>((r) => holder.listen({ host: '127.0.0.1', port }, () => r()))
+    const released = Bun.sleep(1500).then(() => new Promise<void>((r) => holder.close(() => r())))
+    const t0 = Date.now()
+    const again = await startConnector(ctx, { integrationId: 'conn-race', command: process.execPath, args: [PROGRAM], env: {} })
+    await released
+    // it started on the same port, after the holder let go, and it works
+    expect(sys.slotOf!(again.runId)!.port).toBe(port)
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(1400)
+    expect((await call(again, 'echo', { a: 1 })).result).toEqual({ a: 1 })
+    await again.stop()
+  })
+  test('the bridge by itself: a fixed port in use is waited for; given up after the wait with the real reason; --port any never waits', async () => {
+    const { listenWaiting } = await import(BRIDGE) as { listenWaiting(s: net.Server, port: number, fail: (e: Error) => void, waitMs?: number): void }
+    const port = await freePort()
+    const holder = net.createServer()
+    await new Promise<void>((r) => holder.listen({ host: '127.0.0.1', port }, () => r()))
+    // held past the wait: it fails with EADDRINUSE
+    const failed = await new Promise<string>((resolve) => { const s = net.createServer(); listenWaiting(s, port, (e) => resolve((e as NodeJS.ErrnoException).code ?? e.message), 300); s.once('listening', () => { s.close(); resolve('listened') }) })
+    expect(failed).toBe('EADDRINUSE')
+    // let go during the wait: it listens
+    setTimeout(() => holder.close(), 300)
+    const s2 = net.createServer()
+    const got = await new Promise<string>((resolve) => { listenWaiting(s2, port, (e) => resolve(e.message), 5000); s2.once('listening', () => resolve('listened')) })
+    expect(got).toBe('listened')
+    s2.close()
+  })
+})
 
 describe('the bridge', () => {
   /** the bridge by itself on a port, with the hash of `token` */

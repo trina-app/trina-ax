@@ -33,6 +33,10 @@ import { pathToFileURL } from 'node:url'
 
 export const ACCEPT_MS = 60_000
 export const HELLO_MS = 15_000
+/** How long a fixed port (a Mac team server's slot port) that is still in use is waited for: a program started again
+ * after a crash gets the same slot, and the port can still be held for a moment by what ends there (CI 2026-12-07,
+ * EADDRINUSE on the restart). Inside the server's START_MS. --port any never waits (the system picks a free port). */
+export const LISTEN_WAIT_MS = 10_000
 export const MAX_TOKEN_LINE = 256
 export const MAX_START_LINE = 1 << 20
 export const MAX_ENV = 200
@@ -179,8 +183,23 @@ export async function main(argv = process.argv.slice(2)) {
     sock.once('close', lost)
     sock.on('error', () => {})
   })
-  server.on('error', (e) => { console.error(`stdio-bridge: cannot listen on 127.0.0.1:${a.port}: ${e.code ?? e.message}`); process.exit(5) })
-  server.listen({ host: '127.0.0.1', port: a.port, backlog: 1 }, () => console.error(`stdio-bridge: listening on 127.0.0.1:${server.address().port}`))
+  listenWaiting(server, a.port, (e) => { console.error(`stdio-bridge: cannot listen on 127.0.0.1:${a.port}: ${e.code ?? e.message}`); process.exit(5) })
+}
+
+/** Listen on 127.0.0.1:port; a fixed port still in use (EADDRINUSE) is tried again, 50 ms then doubling up to 1 s, for at
+ * most `waitMs`. Says once on stderr that it waits, then the listening line (the server waits for it). */
+export function listenWaiting(server, port, fail, waitMs = LISTEN_WAIT_MS) {
+  const until = Date.now() + waitMs
+  let delay = 50, said = false
+  const onError = (e) => {
+    if (e.code !== 'EADDRINUSE' || port === 0 || Date.now() + delay > until) { server.off('error', onError); fail(e); return }
+    if (!said) { said = true; console.error(`stdio-bridge: port ${port} is still in use, waiting for it`) }
+    setTimeout(() => server.listen({ host: '127.0.0.1', port, backlog: 1 }), delay)
+    delay = Math.min(delay * 2, 1000)
+  }
+  server.on('error', onError)
+  server.once('listening', () => { server.off('error', onError); server.on('error', (e) => fail(e)); console.error(`stdio-bridge: listening on 127.0.0.1:${server.address().port}`) })
+  server.listen({ host: '127.0.0.1', port, backlog: 1 })
 }
 
 const isMain = (() => { try { return import.meta.url === pathToFileURL(realpathSync(process.argv[1] ?? '')).href } catch { return false } })()
