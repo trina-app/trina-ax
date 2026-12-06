@@ -90,6 +90,13 @@ test('read, folder question, run with approval; the guard; decline; Running list
     await expect(term.getByTestId('term-ask-title')).toHaveText('어느 폴더에서 할까요?')
     await expect(term.getByTestId('term-ask-deny')).toHaveText('취소')
     expect(await cardShown(app)).toBe(true)
+    // the first focus is Cancel, never a folder (review M2: an Enter meant for something else picks nothing)
+    await expect(term.getByTestId('term-ask-deny')).toBeFocused()
+    // while a question shows, the page cannot open the folder panel over it (review M2)
+    await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
+    await term.waitForTimeout(300)
+    await expect(term.getByTestId('term-panel')).toHaveCount(0)
+    await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
     await press(term, 'term-folder-pick')
     // the chat's folder is kept (this chat links a folder of its own)
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
@@ -462,9 +469,8 @@ test('a whole-home walk; a question for another chat; a long line; queued questi
     const first = await call(ACME, 'terminal_run', { command: long }, { chatId: elsewhere })
     await expect(term.getByTestId('term-ask-where')).toContainText(`다른 채팅 '${elsewhere}'에서 요청`)
     await expect(term.getByTestId('term-ask-open-chat')).toBeVisible()
-    const shownLine = await term.getByTestId('term-ask-line').textContent()
-    expect(shownLine).toContain('…')
-    expect(shownLine!.length).toBeLessThanOrEqual(96)
+    // a long line wraps (at most 4 lines, review L5): nothing is cut out of it
+    await expect(term.getByTestId('term-ask-line')).toHaveText(long)
     await expect(term.getByTestId('term-ask-line')).toHaveAttribute('title', long)
     await expect(term.getByTestId('term-ask-full')).toHaveText(long)
     const second = await call(ACME, 'terminal_run', { command: 'printf second' }, { chatId: shown })
@@ -482,6 +488,18 @@ test('a whole-home walk; a question for another chat; a long line; queued questi
     await term.keyboard.press('Escape')
     expect(outcome(await result(ACME, second.callId))?.outcome).toBe('declined')
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
+
+    // two questions of the same size at the same place (review M3): the one that waited is marked shown when it comes
+    // up, so its press counts a moment later
+    const qa = await call(ACME, 'terminal_run', { command: 'printf qa' }, { chatId: shown })
+    await expect(term.getByTestId('term-ask-line')).toHaveText('printf qa')
+    const qb = await call(ACME, 'terminal_run', { command: 'printf qb' }, { chatId: shown })
+    await expect(term.getByTestId('term-ask-queued')).toBeVisible()
+    await press(term, 'term-ask-deny')
+    expect(outcome(await result(ACME, qa.callId))?.outcome).toBe('declined')
+    await expect(term.getByTestId('term-ask-line')).toHaveText('printf qb')
+    await press(term, 'term-ask-run-confirm')
+    expect(outcome(await result(ACME, qb.callId))?.outcome).toBe('ran')
 
     // Open the chat: the team page goes to the chat that asked
     // (the app gives the path to the page's router, as a notification's click: the fake page goes there itself)

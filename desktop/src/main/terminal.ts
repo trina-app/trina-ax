@@ -331,7 +331,7 @@ export class TerminalHost {
   /** The folders the folder question offers: folders linked before on this computer (the latest first), then folders
    * named like the project or the chat that the app finds itself in the usual places (folder-suggest.ts); never the
    * home folder, a folder above it, the app's data or a cloud app's folder. At most 4. */
-  private folderChoices(names: (string | null | undefined)[]): { id: string; name: string; path: string }[] {
+  private async folderChoices(names: (string | null | undefined)[]): Promise<{ id: string; name: string; path: string }[]> {
     const home = realFolder(homedir())
     const ok = (p: string) => !syncRefusedFolder(p, { home, userData: this.o.userData }) && !cloudFolder(p, home)
     const seen = new Set<string>()
@@ -344,7 +344,7 @@ export class TerminalHost {
       seen.add(real)
       out.push(real)
     }
-    for (const real of suggestFolders(names.filter((n): n is string => !!n), home)) {
+    for (const real of await suggestFolders(names.filter((n): n is string => !!n), home, { skip: (p) => !ok(p) })) {
       if (out.length >= 4) break
       if (seen.has(real) || !ok(real)) continue
       seen.add(real)
@@ -378,7 +378,7 @@ export class TerminalHost {
     const home = realFolder(homedir())
     const id = `a${++this.seq}`
     const names = [project?.name, title]
-    const all = this.folderChoices(names)
+    const all = await this.folderChoices(names)
     // the real paths stay here; the card gets the shortened ones
     const reals: string[] = []
     for (const c of all) reals.push(c.path.startsWith('~') ? join(homedir(), c.path.slice(1)) : c.path)
@@ -578,6 +578,8 @@ export class TerminalHost {
    * repository). A yes or team answer syncs at once with it.
    */
   async answerLink(team: string, me: string, choice: unknown, http: SyncHttp | undefined): Promise<void> {
+    // a press in the panel's first moment is not taken (review M1)
+    if (!this.panelSettled()) return
     const s = this.syncFor(team, me, http)
     if (!s || s === 'refused' || team !== this.team) return
     const q = this.linkAsks.get(s.root)
@@ -902,7 +904,35 @@ export class TerminalHost {
   openPanel(mode: 'chat' | 'all' | false) {
     if (this.panelOpen === mode) return
     this.panelOpen = mode
+    // not shown until the app window placed it (markPanelShown)
+    this.panelShownAt = undefined
     this.tell()
+  }
+
+  /** when the app window last placed or moved the folder panel (review M1): its buttons count only a moment later,
+   * as the card's, so a page that opens it under the pointer cannot have a press land on Send, Combine, Unlink or Stop */
+  private panelShownAt: number | undefined
+  markPanelShown() {
+    if (!this.panelOpen) return
+    this.panelShownAt = Date.now()
+    this.o.send('term:moment', 'panel')
+  }
+  /** the panel is open and has been where it is for ASK_SETTLE_MS */
+  panelSettled(): boolean {
+    return !!this.panelOpen && this.panelShownAt !== undefined && Date.now() - this.panelShownAt >= ASK_SETTLE_MS
+  }
+
+  /** The folder panel's Unlink, taken only once the panel settled (review M1). */
+  unlinkFromPanel(): boolean {
+    if (!this.panelSettled()) return false
+    this.setProjectFolder(null)
+    return true
+  }
+
+  /** The folder panel's Stop, taken only once the panel settled (review M1); terminal_stop calls stopRun itself. */
+  async stopFromPanel(id: string, o: { team: string; me: string }): Promise<'interrupted' | 'closed' | null> {
+    if (!this.panelSettled()) return null
+    return this.stopRun(id, o)
   }
 
   /** The card was placed on the screen with the head question (app-window.ts, after the view has its place and is
@@ -1382,9 +1412,11 @@ export class TerminalHost {
     // runs there with no click (third review of #1035)
     if (decision.kind === 'allow' && !decision.rules.length && !this.aiShellSealed()) decision = { kind: 'ask', offer: [], why: 'platform' }
     // a walk through the whole home folder is never run with no click, nor kept as a rule (review B7)
-    const homeIs = folder === home
+    const homeIs = homeOrAboveOf(folder, home)
     const words = runWords(command, { home, folderIsHome: homeIs })
-    if (words === 'homeWalk') decision = { kind: 'ask', offer: [], why: 'outside' }
+    // a walk through the whole home folder, or any run in the home folder (only ever a one-time pick): asked, and no
+    // Always is offered for it (review B7, L6)
+    if (words === 'homeWalk' || (homeIs && decision.kind === 'ask')) decision = { kind: 'ask', offer: [], why: 'outside' }
     let rule: string | undefined
     let added: TermRule[] | undefined
     /** the person's click on the card: Run, or Always allow (with the rules it kept) */

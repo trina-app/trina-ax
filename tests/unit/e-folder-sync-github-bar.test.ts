@@ -133,6 +133,24 @@ describe('the first link\'s question waits in the folder panel, never on the car
     const seen: string[] = []
     let kind = 'sync-first'
     ;(t as unknown as { syncRun: unknown }).syncRun = async (_s: unknown, o: { ask: Asker }) => { seen.push(await o.ask({ kind, count: 3, folder: 'Site', name: 'Site' })); return {} }
+    // the panel's first moment (review M1): before the app window placed it, and within a second after, no answer is
+    // taken, nor an Unlink or a Stop (a page could open the panel under the pointer)
+    await t.answerLink('team', 'A', 'yes', http)
+    expect(seen).toEqual([])
+    expect(t.unlinkFromPanel()).toBe(false)
+    expect(await t.stopFromPanel('t1', { team: 'team', me: 'A' })).toBeNull()
+    t.markPanelShown()
+    await t.answerLink('team', 'A', 'yes', http)
+    expect(seen).toEqual([])
+    expect(t.unlinkFromPanel()).toBe(false)
+    // moved again (a resize): the moment starts again
+    await Bun.sleep(600)
+    t.markPanelShown()
+    await Bun.sleep(600)
+    await t.answerLink('team', 'A', 'yes', http)
+    expect(seen).toEqual([])
+    await Bun.sleep(500)
+    expect(t.panelSettled()).toBe(true)
     // another team, or an answer the question does not have ("team" is only for both sides holding files): nothing
     await t.answerLink('other', 'A', 'yes', http)
     await t.answerLink('team', 'A', 'team', http)

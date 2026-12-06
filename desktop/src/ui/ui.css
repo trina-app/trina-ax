@@ -1545,9 +1545,14 @@ body.term {
   user-select: text;
 }
 .rc-line {
-  white-space: nowrap;
+  /* at most 4 lines; the whole line is under Details */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+.rc-server {
+  font-style: italic;
 }
 .rc-risk {
   display: flex;

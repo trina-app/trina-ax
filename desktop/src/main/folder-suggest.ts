@@ -5,9 +5,12 @@
 // lower-case forms). Desktop and Documents only on Windows and Linux: on a Mac reading them asks for permission. On Linux
 // the Desktop and Documents names come from ~/.config/user-dirs.dirs (they are in the person's language). Each place is
 // read two levels deep with file types (no stat per entry), never following a link or a junction, staying on the
-// place's own device; hidden folders, node_modules, Library and AppData are skipped. About 300 ms in all, cached a minute.
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+// place's own device; hidden folders, node_modules, Library and AppData are skipped. A place whose real path leaves the
+// home folder (a link to another disk) or is a cloud app's folder is skipped too. Read without blocking the main process
+// (review L7), about 300 ms in all, cached a minute.
+import { readFileSync } from 'node:fs'
+import { readdir, realpath, stat } from 'node:fs/promises'
+import { join, sep } from 'node:path'
 
 const PLACES = ['Projects', 'projects', 'dev', 'Dev', 'code', 'Code', 'work', 'Work', 'src', 'GitHub', 'github', 'Developer', join('source', 'repos')]
 const SKIP = new Set(['node_modules', 'Library', 'AppData', 'Applications', 'Pictures', 'Music', 'Movies', 'Videos', 'vendor', 'dist', 'build', 'target'])
@@ -46,8 +49,9 @@ export function nameScore(folder: string, names: string[]): number {
   return best
 }
 
-/** The folders (absolute paths) whose names fit `names`, best first, at most `max`. */
-export function suggestFolders(names: string[], home: string, o: { platform?: NodeJS.Platform; budgetMs?: number; max?: number; now?: () => number } = {}): string[] {
+/** The folders (absolute paths) whose names fit `names`, best first, at most `max`. `skip`: places and folders never
+ * offered (a cloud app's folder, the app's data: main/terminal.ts). */
+export async function suggestFolders(names: string[], home: string, o: { platform?: NodeJS.Platform; budgetMs?: number; max?: number; now?: () => number; skip?: (path: string) => boolean } = {}): Promise<string[]> {
   const clean = names.map((n) => n.trim()).filter(Boolean)
   if (!clean.length) return []
   const platform = o.platform ?? process.platform
@@ -59,32 +63,34 @@ export function suggestFolders(names: string[], home: string, o: { platform?: No
   const until = now() + (o.budgetMs ?? 300)
   const hits: { path: string; score: number; depth: number }[] = []
   const seen = new Set<string>()
-  const walk = (dir: string, dev: number, depth: number) => {
+  const inHome = (p: string) => p === home || p.startsWith(home.endsWith(sep) ? home : home + sep)
+  const walk = async (dir: string, dev: number, depth: number): Promise<void> => {
     if (depth > 2 || now() > until) return
     let entries
-    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    try { entries = await readdir(dir, { withFileTypes: true }) } catch { return }
     for (const d of entries) {
       if (now() > until) return
       // a link or a junction is never followed (Node reports a junction as a link)
       if (!d.isDirectory() || d.isSymbolicLink() || d.name.startsWith('.') || SKIP.has(d.name)) continue
       const path = join(dir, d.name)
       let st
-      try { st = statSync(path) } catch { continue }
-      if (st.dev !== dev || seen.has(path)) continue
+      try { st = await stat(path) } catch { continue }
+      if (st.dev !== dev || seen.has(path) || o.skip?.(path)) continue
       seen.add(path)
       const score = nameScore(d.name, clean)
       if (score) hits.push({ path, score, depth })
-      walk(path, dev, depth + 1)
+      await walk(path, dev, depth + 1)
     }
   }
   for (const p of places) {
-    // its real path, in the folder's own case (Projects and projects are one folder on a Mac or Windows)
+    // its real path, in the folder's own case (Projects and projects are one folder on a Mac or Windows); a place that
+    // is a link out of the home folder or a cloud app's folder is not looked at
     let dir: string
     let st
-    try { dir = realpathSync.native(join(home, p)); st = statSync(dir) } catch { continue }
-    if (!st.isDirectory() || seen.has(dir)) continue
+    try { dir = await realpath(join(home, p)); st = await stat(dir) } catch { continue }
+    if (!st.isDirectory() || seen.has(dir) || !inHome(dir) || o.skip?.(dir)) continue
     seen.add(dir)
-    walk(dir, st.dev, 1)
+    await walk(dir, st.dev, 1)
   }
   const found = hits.sort((a, b) => b.score - a.score || a.depth - b.depth || a.path.localeCompare(b.path)).slice(0, o.max ?? 4).map((h) => h.path)
   cache.set(key, { at: now(), found })

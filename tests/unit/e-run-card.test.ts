@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { homeWalk, longRunning, runOutputText, runRisk, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
-import { CARD_LIFT, CARD_MIN_WIDTH, cardRect, panelRect } from '../../desktop/src/common/run-card-place'
+import { CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, panelRect } from '../../desktop/src/common/run-card-place'
 import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
 import { safeFolderName } from '../../desktop/src/main/terminal'
 
@@ -109,6 +109,12 @@ describe('the card\'s place (B2)', () => {
     expect(narrow.x).toBeGreaterThanOrEqual(0)
     expect(narrow.x + narrow.width).toBeLessThanOrEqual(390)
   })
+  test('the card\'s own height changes keep its left edge, width and bottom (review L1)', () => {
+    const r = cardRect(col, { x: 300, y: 700, width: 700, height: 120 }, 200)
+    const taller = cardResized(r, col, 320)
+    expect(taller).toEqual({ x: r.x, y: r.y + r.height - 320, width: r.width, height: 320 })
+    expect(cardResized(r, col, 5000).y).toBeGreaterThanOrEqual(col.y)
+  })
   test('the panel under the chip, whole inside the column', () => {
     const p = panelRect(col, { x: 1100, y: 10, width: 120, height: 28 }, 300)
     expect(p.x + p.width).toBeLessThanOrEqual(col.x + col.width)
@@ -120,7 +126,7 @@ describe('the card\'s place (B2)', () => {
 describe('folder suggestions', () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'folder-suggest-')))
   afterAll(() => rmSync(base, { recursive: true, force: true }))
-  test('names in the usual places only, two levels deep, never through a link, hidden or node_modules', () => {
+  test('names in the usual places only, two levels deep, never through a link, hidden or node_modules', async () => {
     mkdirSync(join(base, 'Projects', 'Trina-ax'), { recursive: true })
     mkdirSync(join(base, 'code', 'clients', 'trina'), { recursive: true })
     mkdirSync(join(base, 'code', 'a', 'b', 'trina-deep'), { recursive: true })
@@ -131,10 +137,22 @@ describe('folder suggestions', () => {
     symlinkSync(join(base, 'outside-target'), join(base, 'Projects', 'link'))
     writeFileSync(join(base, 'Projects', 'trina.txt'), '')
     clearFolderSuggestions()
-    const found = suggestFolders(['Trina AX'], base, { platform: 'darwin' })
+    const found = await suggestFolders(['Trina AX'], base, { platform: 'darwin' })
     expect(found[0]).toBe(join(base, 'Projects', 'Trina-ax'))
     expect(found).toContain(join(base, 'code', 'clients', 'trina'))
     for (const no of ['trina-deep', 'node_modules', '.hidden', 'Elsewhere', 'outside-target']) expect(found.some((f) => f.includes(no)), no).toBe(false)
+  })
+  test('a place that leaves the home folder or is skipped (a cloud folder) is not looked at (review L7)', async () => {
+    const home = join(base, 'h2')
+    const away = join(base, 'away-disk')
+    mkdirSync(join(away, 'trina-x'), { recursive: true })
+    mkdirSync(join(home, 'dev', 'trina-dev'), { recursive: true })
+    mkdirSync(join(home, 'work', 'trina-cloud'), { recursive: true })
+    // ~/Projects is a link to another place: never looked at
+    symlinkSync(away, join(home, 'Projects'))
+    clearFolderSuggestions()
+    const found = await suggestFolders(['trina'], home, { platform: 'darwin', skip: (p) => p.endsWith(`${'/'}work`) })
+    expect(found).toEqual([join(home, 'dev', 'trina-dev')])
   })
   test('scores and names', () => {
     expect(nameScore('Trina-ax', ['Trina AX'])).toBe(2)

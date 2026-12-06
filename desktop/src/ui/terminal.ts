@@ -40,6 +40,13 @@ function icon(name: keyof typeof ICONS, cls = 'rc-icon'): SVGSVGElement {
   return svg
 }
 
+/** Text the team server sent (a chat's title, a shared chat's name, a refusal): one line, at most `max` characters, so
+ * it never takes over the card (L4) */
+function serverText(s: string, max = 40): string {
+  const one = s.replace(/\s+/g, ' ').trim()
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one
+}
+
 /** A long line cut in the middle (its start and its end are what a person checks); the whole line is under Details. */
 function middle(s: string, max = 96): string {
   const one = s.replace(/\s+/g, ' ')
@@ -98,9 +105,9 @@ const WORDS_KEY: Record<NonNullable<RunQuestion['words']>, UiKey> = {
 /** "In the Site folder" / "In your home folder", the shared chat or the other chat that asked */
 function whereLine(q: RunQuestion): HTMLElement {
   const parts: (Node | string)[] = [q.home ? tr('run.whereHome') : tr('run.where', { folder: q.name })]
-  if (q.shared) parts.push(' · ', tr('run.sharedChat', { chat: q.shared }))
+  if (q.shared) parts.push(' · ', tr('run.sharedChat', { chat: serverText(q.shared) }))
   else if (q.otherChat) {
-    parts.push(' · ', q.otherChatTitle ? tr('run.otherChat', { chat: q.otherChatTitle }) : tr('run.otherChatAny'))
+    parts.push(' · ', q.otherChatTitle ? tr('run.otherChat', { chat: serverText(q.otherChatTitle) }) : tr('run.otherChatAny'))
     const id = q.otherChatId
     if (id) parts.push(' ', h('button', { type: 'button', class: 'rc-link', 'data-testid': 'term-ask-open-chat', onclick: () => ui.term.openChat(id) }, tr('run.openChat')))
   }
@@ -139,7 +146,8 @@ function alwaysTitle(q: RunQuestion): string {
 
 function runCard(q: RunQuestion): HTMLElement {
   const title = q.kind === 'run' ? tr(WORDS_KEY[q.words ?? 'run']) : q.kind === 'in' ? tr('term.filesIn') : q.kind === 'out' ? tr('term.filesOut') : tr('sync.deletesAsk', { count: String(q.sync?.count ?? 0), place: q.sync?.folder ?? '' })
-  const line = q.kind === 'sync-deletes' ? null : h('code', { class: 'rc-code rc-line', 'data-testid': 'term-ask-line', title: q.command }, q.kind === 'run' ? middle(q.command) : q.command)
+  // the line wraps (at most 4 lines; review L5), nothing is cut out of its middle; the whole line is under Details
+  const line = q.kind === 'sync-deletes' ? null : h('code', { class: 'rc-code rc-line', 'data-testid': 'term-ask-line', title: q.command }, q.command)
   const yes = q.kind === 'in' ? tr('term.copy') : q.kind === 'out' ? tr('term.send') : q.kind === 'sync-deletes' ? tr('sync.delete') : tr('term.askRun')
   const no = q.kind === 'run' ? tr('term.askDeny') : q.kind === 'sync-deletes' ? tr('sync.keepTeam') : tr('term.dontCopy')
   buttons.length = 0
@@ -173,22 +181,23 @@ function queuedLabel(): HTMLElement | null {
 /** the folder question: which folder first (recent and matching folders, the picker, a new folder) */
 function folderCard(q: RunQuestion): HTMLElement {
   buttons.length = 0
-  const rows = (q.choices ?? []).map((c, i) => {
-    const b = h('button', { type: 'button', class: 'rc-choice', 'data-testid': 'term-folder-choice', 'data-choice': c.id, ...(i === 0 ? { 'data-first': true } : {}) }, icon('folder', 'rc-choice-icon'), h('span', { class: 'rc-choice-name' }, c.name), h('span', { class: 'rc-choice-path', title: c.path }, middle(c.path, 44))) as HTMLButtonElement
+  const rows = (q.choices ?? []).map((c) => {
+    const b = h('button', { type: 'button', class: 'rc-choice', 'data-testid': 'term-folder-choice', 'data-choice': c.id }, icon('folder', 'rc-choice-icon'), h('span', { class: 'rc-choice-name' }, c.name), h('span', { class: 'rc-choice-path', title: c.path }, middle(c.path, 44))) as HTMLButtonElement
     b.addEventListener('click', () => can(b) && ui.term.folderChoice(askId, askShown, c.id))
     buttons.push(b)
     return b
   })
-  const pick = btn(tr('folder.pick'), 'term-folder-pick', (b) => can(b) && ui.term.folderPick(askId, askShown), { iconName: 'pick', ...(rows.length ? {} : { first: true }) })
+  const pick = btn(tr('folder.pick'), 'term-folder-pick', (b) => can(b) && ui.term.folderPick(askId, askShown), { iconName: 'pick' })
   const make = btn(tr('folder.new'), 'term-folder-new', (b) => can(b) && ui.term.folderNew(askId, askShown), { iconName: 'plus', title: tr('folder.newNote', { name: q.name || 'Trina' }) })
-  const cancel = btn(tr('folder.cancel'), 'term-ask-deny', (b) => can(b) && ui.term.answer(askId, false, askShown))
+  // the first focus is Cancel (review M2): an Enter meant for something else never picks a folder
+  const cancel = btn(tr('folder.cancel'), 'term-ask-deny', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true })
   return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-ask', 'data-kind': 'folder' },
     h('div', { class: 'rc-head' },
       icon('folder', 'rc-head-icon'),
       h('div', { class: 'rc-titles' },
         h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, tr('folder.ask')),
         h('div', { class: 'rc-where' }, q.missing ? tr('folder.missing', { name: q.missing }) : q.once ? tr('folder.onceNote') : tr('folder.note'),
-          q.otherChat ? ` · ${q.otherChatTitle ? tr('run.otherChat', { chat: q.otherChatTitle }) : tr('run.otherChatAny')}` : '')),
+          q.otherChat ? ` · ${q.otherChatTitle ? tr('run.otherChat', { chat: serverText(q.otherChatTitle) }) : tr('run.otherChatAny')}` : '')),
       queuedLabel()),
     rows.length ? h('div', { class: 'rc-choices', role: 'group', 'aria-label': tr('folder.ask') }, ...rows) : null,
     h('div', { class: 'rc-foot rc-foot-split' }, h('div', { class: 'rc-actions rc-actions-start' }, pick, make), h('div', { class: 'rc-actions' }, cancel)),
@@ -199,7 +208,8 @@ function folderCard(q: RunQuestion): HTMLElement {
 function githubCard(q: RunQuestion): HTMLElement {
   buttons.length = 0
   const project = q.sync?.folder ?? ''
-  const title = q.github === 'pick' ? tr('github.pickAsk', { project }) : q.github === 'empty' ? tr('github.emptyAsk') : q.github === 'error' ? q.said || tr('github.failed') : q.github === 'reset' ? tr('github.resetAsk', { project }) : tr('github.connectAsk')
+  // the headline is the app's own words; a refusal's sentence from the team server is a quieter line under it (L4)
+  const title = q.github === 'pick' ? tr('github.pickAsk', { project: serverText(project) }) : q.github === 'empty' ? tr('github.emptyAsk') : q.github === 'error' ? tr('github.failed') : q.github === 'reset' ? tr('github.resetAsk', { project: serverText(project) }) : tr('github.connectAsk')
   const yes = q.github === 'pick' ? tr('github.useRepo') : q.github === 'empty' ? tr('github.chooseOnGitHub') : q.github === 'error' ? tr('github.tryAgain') : q.github === 'reset' ? tr('github.resetConfirm') : tr('github.connect')
   let select: HTMLSelectElement | null = null
   if (q.github === 'pick') {
@@ -211,6 +221,7 @@ function githubCard(q: RunQuestion): HTMLElement {
   }, { primary: true })
   return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-ask', 'data-kind': 'sync-github' },
     h('div', { class: 'rc-head' }, icon('folder', 'rc-head-icon'), h('div', { class: 'rc-titles' }, h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, title)), queuedLabel()),
+    q.github === 'error' && q.said ? h('div', { class: 'rc-sub rc-server', 'data-testid': 'term-ask-said' }, serverText(q.said, 200)) : null,
     select,
     q.github === 'pick' && q.replace ? h('div', { class: 'rc-sub' }, tr('github.replaceNote')) : null,
     h('div', { class: 'rc-foot' }, h('div', { class: 'rc-actions' }, btn(tr('sync.notNow'), 'term-ask-deny', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true }), run)),
@@ -379,6 +390,7 @@ function render() {
   } else {
     askId = ''
     root.replaceChildren(panel(s.panel!))
+    if (panelLocked) panelButtons(false)
   }
   reportSize()
 }
@@ -397,9 +409,23 @@ window.addEventListener('focus', () => {
 })
 
 ui.term.onMoment((id) => {
+  if (id === 'panel') return lockPanel()
   const card = root.querySelector<HTMLElement>('[data-testid="term-ask"]')
   if (card && id === askId) lockAsk(card)
 })
+
+/** the folder panel's buttons are off for its first moment (review M1; the main process takes no press then either) */
+let panelLocked = false
+let panelLock: ReturnType<typeof setTimeout> | undefined
+function panelButtons(on: boolean) {
+  for (const b of root.querySelectorAll<HTMLButtonElement>('[data-testid="term-panel"] button:not([data-testid="term-panel-close"])')) b.disabled = !on
+}
+function lockPanel() {
+  clearTimeout(panelLock)
+  panelLocked = true
+  panelButtons(false)
+  panelLock = setTimeout(() => { panelLocked = false; panelButtons(true) }, 1050)
+}
 ui.term.onState((s) => {
   state = s
   render()

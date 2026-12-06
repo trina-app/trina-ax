@@ -629,7 +629,7 @@ function registerIpc() {
   // the folder panel's Stop (Ctrl-C, then the run ends with what it started), for the person signed in now
   ipcMain.on('ui:term-stop', (e, id: unknown) => {
     if (!fromTerm(e) || typeof id !== 'string' || !win) return
-    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.stopRun(id, { team, me }) })
+    void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.stopFromPanel(id, { team, me }) })
   })
   // the folder panel: the first link's question (send / combine, the team's files, not now, GitHub mode)
   ipcMain.on('ui:term-link-answer', (e, choice: unknown) => {
@@ -637,7 +637,7 @@ function registerIpc() {
     void win.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) void terminal.answerLink(team, me, choice, win!.syncHttp()).catch(() => {}) })
   })
   // the folder panel: unlink the chat's folder (the next run asks for one again; nothing on the computer changes)
-  ipcMain.on('ui:term-unlink', (e) => fromTerm(e) && terminal.setProjectFolder(null))
+  ipcMain.on('ui:term-unlink', (e) => fromTerm(e) && terminal.unlinkFromPanel())
   // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
   ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
   // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar

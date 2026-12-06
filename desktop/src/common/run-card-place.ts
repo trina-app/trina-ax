@@ -37,6 +37,15 @@ export function cardRect(column: Box, composer: Box | null, want: number): Box {
   return whole({ x: column.x + x, y: column.y + column.height - lift - height - 8, width, height })
 }
 
+/** The card's new height for its own content (review L1): its left edge, width and bottom stay where they are; only
+ * the height follows, within the column. */
+export function cardResized(rect: Box, column: Box, want: number): Box {
+  const bottom = rect.y + rect.height
+  const maxH = Math.max(0, bottom - column.y - 8)
+  const height = clamp(want || 120, Math.min(80, maxH), Math.min(560, maxH))
+  return whole({ x: rect.x, y: bottom - height, width: rect.width, height })
+}
+
 /** The folder panel's rectangle: under the chip (its box in window pixels), or near the column's top right when it came
  * from the app menu (null). Whole inside the column. */
 export function panelRect(column: Box, chip: Box | null, want: number): Box {
