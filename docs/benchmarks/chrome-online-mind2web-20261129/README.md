@@ -55,7 +55,8 @@ Success is the same within run-to-run noise (that day some sites failed for ever
 blocks). On the same set Aside cost $8.52 in its one run (30/40; [results/diagnosis-results-before-810.json](results/diagnosis-results-before-810.json)).
 That file is the first, separate run of all four tools on the diagnosis set (Trina there: 27/40, $7.50, an older build);
 the four before/after runs in the table are the ones in PR #810.
-We have not re-run the final set after #810.
+The final set was re-run on 2026-12-06 with the new local lane (Claude Code through the local program):
+[chrome-online-mind2web-20261206](../chrome-online-mind2web-20261206/README.md).
 
 ## How we kept it honest
 
