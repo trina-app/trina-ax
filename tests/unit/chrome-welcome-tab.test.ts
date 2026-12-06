@@ -67,7 +67,7 @@ const session = new Map<string, unknown>()
 const created: string[] = []
 const updated: { id: number; url?: string }[] = []
 /** which native helpers Chrome finds: present (it starts and waits), missing (not found), blocked (forbidden) */
-const helpers: Record<string, 'present' | 'missing' | 'blocked'> = {}
+const helpers: Record<string, 'present' | 'missing' | 'blocked' | 'quiet'> = {}
 let nextTab = 10
 let closedTabs = new Set<number>()
 let beforeChrome: unknown
@@ -97,8 +97,9 @@ describe("the worker's side (welcome-tab.ts)", () => {
           const listeners: (() => void)[] = []
           const seen = helpers[host] ?? 'missing'
           // Chrome says "not found" or "forbidden" at once; a helper that is there runs until the port closes
-          if (seen !== 'present') setTimeout(() => { g.chrome.runtime.lastError = { message: seen === 'missing' ? 'Specified native messaging host not found.' : 'Access to the specified native messaging host is forbidden.' }; for (const f of listeners) f(); g.chrome.runtime.lastError = undefined }, 5)
-          else setTimeout(() => { g.chrome.runtime.lastError = { message: 'Native host has exited.' }; for (const f of listeners) f(); g.chrome.runtime.lastError = undefined }, 5)
+          if (seen === 'missing' || seen === 'blocked') setTimeout(() => { g.chrome.runtime.lastError = { message: seen === 'missing' ? 'Specified native messaging host not found.' : 'Access to the specified native messaging host is forbidden.' }; for (const f of listeners) f(); g.chrome.runtime.lastError = undefined }, 5)
+          // 'quiet': it runs and waits for a message until the port closes (the look counts it as there after PROBE_MS)
+          else if (seen === 'present') setTimeout(() => { g.chrome.runtime.lastError = { message: 'Native host has exited.' }; for (const f of listeners) f(); g.chrome.runtime.lastError = undefined }, 5)
           return { onDisconnect: { addListener: (f: () => void) => listeners.push(f) }, onMessage: { addListener: () => {} }, disconnect: () => {}, postMessage: () => {} }
         },
       },
@@ -122,6 +123,20 @@ describe("the worker's side (welcome-tab.ts)", () => {
     helpers[CHROME_LOCAL_HOST] = 'present'
     await tab.openWelcome('install')
     expect(created.map(pickOf)).toEqual(['team'])
+  })
+
+  test('a helper that starts and waits quietly (the real ones read a message first) counts as there', async () => {
+    helpers[CHROME_NATIVE_HOST] = 'quiet'
+    await tab.openWelcome('install')
+    expect(created.map(pickOf)).toEqual(['team'])
+  })
+
+  test('the app links while the tab is being opened: "Connected" waits for it and takes it (one tab)', async () => {
+    const opening = tab.openWelcome('install')
+    const linked = tab.showLinkedTab()
+    await Promise.all([opening, linked])
+    expect(created.length).toBe(1)
+    expect(updated.map((u) => u.url)).toEqual([`${ORIGIN}pair.html#linked`])
   })
 
   test('only the Claude Code / Codex connector: Claude Code is the big button', async () => {

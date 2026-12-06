@@ -7,6 +7,8 @@ import { shouldWelcome, WELCOME_KEY, WELCOME_TAB_KEY, welcomePath, welcomePick }
 
 /** "Connected to <team>" where the person is: in the welcome tab when it is still open, else a new tab */
 export async function showLinkedTab(): Promise<void> {
+  // the welcome tab being opened right now: wait for it, then take it (never a second tab beside it)
+  await opening
   const url = chrome.runtime.getURL('pair.html#linked')
   const open = (await chrome.storage.session.get(WELCOME_TAB_KEY).catch(() => ({} as Record<string, unknown>)))[WELCOME_TAB_KEY]
   if (typeof open === 'number') {
@@ -18,11 +20,15 @@ export async function showLinkedTab(): Promise<void> {
 }
 
 /** The first install's one tab: the choice, with the big button for what is on this computer. Once ever: the mark is
- * written before Chrome is asked anything (the alarm may link meanwhile: then "Connected" only). */
-let welcoming = false
-export async function openWelcome(reason: string | undefined): Promise<void> {
-  if (welcoming) return
-  welcoming = true
+ * written before Chrome is asked anything (the alarm may link meanwhile: then "Connected" only, in this tab). */
+let opening: Promise<void> | null = null
+export function openWelcome(reason: string | undefined): Promise<void> {
+  if (opening) return opening
+  opening = open(reason).finally(() => { opening = null })
+  return opening
+}
+
+async function open(reason: string | undefined): Promise<void> {
   try {
     const shown = Boolean((await chrome.storage.local.get(WELCOME_KEY))[WELCOME_KEY])
     if (!shouldWelcome({ reason, shown, linked: Boolean(await loadLink()) })) return
@@ -34,7 +40,5 @@ export async function openWelcome(reason: string | undefined): Promise<void> {
     if (tab?.id !== undefined) await chrome.storage.session.set({ [WELCOME_TAB_KEY]: tab.id })
   } catch {
     // no tab: the toolbar icon has the same choice
-  } finally {
-    welcoming = false
   }
 }

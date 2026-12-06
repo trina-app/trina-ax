@@ -45,6 +45,16 @@ console.log(`kept: ${JSON.stringify(before)}`)
 const regExe = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe')
 const clear = (k: string) => { if (real.get(k) != null) spawnSync(regExe, ['delete', k, '/f'], { stdio: 'ignore' }) }
 const clearAll = () => { for (const k of KEYS) clear(k) }
+/** the keys as they were: also written down first, to put back by hand if this run is killed */
+fs.writeFileSync(path.join(work, 'kept-keys.json'), JSON.stringify(before, null, 2))
+function restore() {
+  for (const k of KEYS) {
+    const v = before[k]
+    if (v == null) clear(k)
+    else real.set(k, v)
+  }
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) process.on(sig, () => { restore(); process.exit(130) })
 
 // ------------------------------------------------------------------ the browser over DevTools
 let browser: ChildProcess | undefined
@@ -130,6 +140,8 @@ const team = Bun.serve({
   },
 })
 const origin = `http://127.0.0.1:${team.port}`
+/** the app's pair module of the case running now (stopped in finally whatever happens) */
+let current: ChromeProfilesHost | undefined
 function appHost(name: string, storeOpened: boolean): ChromeProfilesHost {
   const userData = path.join(work, `app-${name}`)
   fs.rmSync(userData, { recursive: true, force: true })
@@ -149,6 +161,7 @@ function appHost(name: string, storeOpened: boolean): ChromeProfilesHost {
   const hello = host.hello.bind(host)
   host.hello = async (h) => { const r = await hello(h); console.log(`  hello ${Object.keys(h).join(',')} -> ${r.type}${r.type === 'error' ? ` ${r.reason}` : ''}`); return r }
   host.start()
+  current = host
   process.env.MYCEL_CHROME_PAIR_SOCKET = host.socket!
   process.env.MYCEL_CHROME_PAIR_KEY = path.join(userData, 'chrome', 'pair.key')
   host.register()
@@ -230,6 +243,7 @@ try {
   check(redeemed.length === 0, 'nothing linked')
   await stop()
   host.stop()
+  current = undefined
   clearAll()
 
   console.log("=== 4. the app's Add to Chrome")
@@ -248,16 +262,14 @@ try {
   check(redeemed.length === 1, 'linked once, by itself')
   await stop()
   host.stop()
+  current = undefined
 } catch (e) {
   check(false, `stopped: ${(e as Error).stack ?? e}`)
 } finally {
   await stop().catch(() => {})
+  current?.stop()
   team.stop(true)
-  for (const k of KEYS) {
-    const v = before[k]
-    if (v == null) clear(k)
-    else real.set(k, v)
-  }
+  restore()
 }
 check(KEYS.every((k) => real.get(k) === before[k]), `the keys are as they were: ${JSON.stringify(KEYS.map((k) => real.get(k)))}`)
 console.log(failures ? `${failures} FAILED` : 'ALL PASSED')

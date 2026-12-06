@@ -9,7 +9,7 @@ import { appLinksOn, PANEL_COMMAND, shortcutText } from './platform'
 import { plainHost, probeTeam } from './pairing'
 import { guideOs, guideState, helperCanSetUp, setupDownload } from './setup-guide'
 import { profileText, type LocalStatus } from './local'
-import { parsePick, type WelcomePick } from './welcome'
+import { parsePick, WELCOME_TAB_KEY, type WelcomePick } from './welcome'
 const app = document.getElementById('app')!
 /** the page in front's origin, only once it answered as a team (probeTeam): never just any site (the owner's 0.9.3
  * report: Connect on a non-team tab opened <site>/connect-chrome, a 404) */
@@ -457,7 +457,11 @@ async function start() {
   // shown inside the side panel (its ⋯, or its Connect screen): as wide as the panel
   if (new URLSearchParams(location.search).get('in') === 'panel') document.body.classList.add('in-panel')
   // the first install's tab (welcome.ts): a page, not a popup
-  if (new URLSearchParams(location.search).get('in') === 'tab') document.body.classList.add('in-tab')
+  if (new URLSearchParams(location.search).get('in') === 'tab') {
+    document.body.classList.add('in-tab')
+    // left for another page (typed an address, closed): a later "Connected" opens its own tab, never over that page
+    addEventListener('pagehide', () => { void chrome.storage.session.remove(WELCOME_TAB_KEY).catch(() => {}) })
+  }
   // activeTab: the address of the page in front, given for this click only
   appLinks = appLinksOn((await chrome.runtime.getPlatformInfo().catch(() => null))?.os)
   panelKey = shortcutText((await chrome.commands.getAll().catch(() => [])).find((c) => c.name === PANEL_COMMAND)?.shortcut)

@@ -231,3 +231,30 @@ test("4. the app's Add to Chrome: it links by itself and shows only the Connecte
     host.stop()
   }
 })
+
+test('5. the app links later (its Add to Chrome after the welcome tab opened): "Connected" takes the same tab, one tab only', async () => {
+  const { ud, home } = fresh('later')
+  const host = appHost(ud, false)
+  try {
+    const before = (await h.api('alice').call(API.chromeLinks, {})).links.length
+    await startBrowser(ud, home)
+    const p = await welcomeTab()
+    expect(new URL(p.url()).searchParams.get('pick')).toBe('team')
+    // the app opens the store page for this profile now; the extension's 1-minute ask comes next (brought forward
+    // here to Chrome's shortest alarm, 30 s)
+    host.noteStoreOpened('chrome', 'Default')
+    const sw = await until(() => browser!.serviceWorkers().find((w) => w.url().startsWith(EXT)), 'the worker')
+    await sw.evaluate(() => (globalThis as any).chrome.alarms.create('reconnect', { delayInMinutes: 0.5, periodInMinutes: 1 }))
+    await until(async () => (await h.api('alice').call(API.chromeLinks, {})).links.length === before + 1, 'linked by the app', 120_000)
+    const done = await until(() => extPages('pair.html')[0], 'the Connected tab', 30_000)
+    await until(async () => /Connected to/.test(await text(done)), 'Connected to <team>')
+    // the welcome tab became "Connected": still exactly one tab of ours
+    expect(extPages('popup.html').length).toBe(0)
+    expect(extPages('').length).toBe(1)
+    expect(done).toBe(p)
+    await shot(done, '5-app-links-later-same-tab')
+  } finally {
+    await stopBrowser()
+    host.stop()
+  }
+})

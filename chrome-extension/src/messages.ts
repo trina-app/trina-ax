@@ -495,14 +495,14 @@ const ko: Record<MessageKey, string> = {
   panelStarter1: "이 페이지 요약해 줘",
   panelStarter2: "이 페이지의 핵심 내용을 표로 정리해 줘",
   panelStarter3: "이 페이지에서 확인할 점을 알려 줘",
-  welcomeTitle: "이제 Chrome에서 {app}을(를) 쓸 수 있어요",
+  welcomeTitle: "이제 Chrome에서 {app}를 쓸 수 있어요",
   welcomeTeamBody: "이 컴퓨터에 {app} 앱이 있어요. 이 브라우저를 팀에 연결하면, 요청할 때 팀의 AI가 이 브라우저의 탭을 써요.",
   welcomeLocalBody: "이 컴퓨터는 Claude Code · Codex와 쓸 준비가 됐어요. 요청하면 이 브라우저의 탭을 써요.",
   welcomeAskTitle: "{app} 팀이 있나요?",
-  welcomeAskBody: "팀 초대나 팀 주소를 받았다면 팀에 연결해요. 없다면 Claude Code · Codex와 이 브라우저를 써요.",
+  welcomeAskBody: "팀 초대나 팀 주소를 받았다면 팀에 연결해 주세요. 없다면 Claude Code · Codex와 함께 이 브라우저를 쓰면 돼요.",
   welcomeHaveTeam: "팀 초대나 주소를 받았어요",
   welcomeNotNow: "나중에",
-  welcomeLater: "나중에 다시 열려면 Chrome 오른쪽 위의 퍼즐 조각 아이콘을 누르고 {app}을(를) 눌러요.",
+  welcomeLater: "나중에 다시 열려면 Chrome 오른쪽 위의 퍼즐 조각 아이콘을 누르고 {app}를 눌러 주세요.",
 }
 
 const ja: Record<MessageKey, string> = {

@@ -83,7 +83,7 @@ chrome.runtime.onInstalled.addListener((d) => {
   // added to this profile: the desktop app links it now, no click (docs/decisions/20261205-chrome-install-connects-itself.md);
   // updated: the app learns which link this profile holds
   // not linked by the app (added from the store on its own): one tab with the ways to use it, once
-  if (d?.reason === 'install') void armAutoPair().then(appLink).then((ok) => { if (!ok) return openWelcome(d.reason) })
+  if (d?.reason === 'install') void armAutoPair().then(appLink).catch(() => false).then((ok) => { if (!ok) return openWelcome(d.reason) })
   else void tellApp()
 })
 
