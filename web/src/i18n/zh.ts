@@ -437,6 +437,7 @@ export const zh: Record<MessageKey, string> = {
   "stepUp.useApp": "输入身份验证器应用中的验证码",
   "stepUp.useRecovery": "使用恢复码",
   "stepUp.otherWays": "换一种方式",
+  "stepUp.lostAll": "手机和恢复码都丢了？请团队所有者为你重置两步验证。如果你就是所有者，请联系管理 Trina 服务器的人；如果团队由 Trina 托管，请联系托管支持。",
   "stepUp.locked": "错误的验证码太多了。你可以从 {time} 起再试。应用的其他功能照常可用。",
   "stepUp.checkAgain": "再次检查",
   "stepUp.broken": "此服务器已无法检查你的身份验证器应用。请使用其他方式，或请团队所有者为你重置两步验证。",

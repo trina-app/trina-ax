@@ -437,6 +437,7 @@ export const ja: Record<MessageKey, string> = {
   "stepUp.useApp": "認証アプリのコードを入力",
   "stepUp.useRecovery": "復旧コードを使う",
   "stepUp.otherWays": "別の方法で確認",
+  "stepUp.lostAll": "スマートフォンも復旧コードもなくした場合は、オーナーに2段階認証のリセットを依頼してください。あなたがオーナーなら、Trina サーバーを管理している人に、Trina のホスティングを使っているチームならホスティングのサポートに連絡してください。",
   "stepUp.locked": "間違ったコードの入力が多すぎます。{time}から再試行できます。アプリのほかの機能はそのまま使えます。",
   "stepUp.checkAgain": "もう一度確認",
   "stepUp.broken": "このサーバーでは認証アプリを確認できなくなりました。別の方法を使うか、オーナーに2段階認証のリセットを依頼してください。",

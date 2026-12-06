@@ -244,10 +244,12 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
           <MfaCodeForm mode="recovery" testId="step-up-recovery" onDone={done('recovery')} />
         </div>
       )}
-      {others.length > 0 && !(view === 'sms' && smsHelp) && (
+      {!(view === 'sms' && smsHelp) && (
         <div className="border-t border-line pt-3" data-testid="step-up-other-ways">
-          <p className="mb-1 text-xs text-faint">{t('stepUp.otherWays')}</p>
+          {others.length > 0 && <p className="mb-1 text-xs text-faint">{t('stepUp.otherWays')}</p>}
           {otherButtons}
+          {/* every way lost: the reset paths docs/MFA-RESET.md has (the owner, the server's operator, hosting support) */}
+          <p className={`text-xs text-muted ${others.length > 0 ? 'mt-2' : ''}`} data-testid="step-up-lost-all">{t('stepUp.lostAll')}</p>
         </div>
       )}
     </div>
