@@ -301,6 +301,14 @@ export async function pastedCard(exec: TurnExec, viewer: Viewer, input: { pasted
   return programsResult(exec, k, answer, installed, why())
 }
 
+/** The answer to a pasted `brew install …`: commands run on the team server, which has no Homebrew. `appOs`: the system
+ * of the desktop app's window this turn came from (null for a web window, a phone, a scheduled run): only the desktop
+ * app on a Mac gets the Mac's own terminal as the way; every other place gets the team server's ways (npm, pip, uv, or
+ * the admin's package list), never "this Mac" or the browser's name. */
+export function brewRefusal(appOs: string | null, L: Locale): string {
+  return `brew install is not run: commands run on the team server, which has no Homebrew (its system programs come from the server's package list). Tell the person this, in their language, and add nothing about their computer or browser: "${tr(appOs === 'mac' ? 'pasteBrewMac' : 'pasteBrewServer', L)}"`
+}
+
 /** The install lines of a paste this card may offer: none for the team (each person installs their own), brew never
  * (system programs come from the server's list), and only where this person's commands run in a dev environment of
  * their own (box_shell offered here, not documents mode, not a shared chat, whose runs get a fresh home each). Each
@@ -311,7 +319,10 @@ function installsHere(exec: TurnExec, cli: Cli[], scope: 'personal' | 'team', re
   const out: Cli[] = []
   for (const i of cli) {
     if (i.manager === 'brew') {
-      say(`brew install is not run here: system programs on a team server come from the server's package list, so tell the person to ask whoever runs the server.${exec.appWindow ? ' On their own computer they can run brew install in their own terminal.' : ''}`)
+      // where the turn came from decides the words: the desktop app on the person's own Mac may run brew there itself;
+      // anywhere else (a web window, even a browser on a Mac) the place is the team server, and the answer never says
+      // "this Mac" or names the browser (QA 2026-12-07)
+      say(brewRefusal(exec.appWindow ? exec.rt.hub.deviceOfWindow(exec.spec.userId, exec.appWindow)?.os ?? null : null, exec.spec.locale))
       continue
     }
     if (scope === 'team') { say('An install line is never added for the whole team: each person installs a command-line program for themselves (scope personal), and it works in their own commands.'); continue }

@@ -6,7 +6,7 @@
 //   - the card row: the exact command (package names only, quoted), "Just me", the twin rule's caution;
 //   - the run: npm's prefix and uv's tools in the run's home, their bin LAST on PATH after the git wrapper;
 //   - what the AI hears: installed and the programs it added, or not installed with the command's end;
-//   - refused with the reason, no card: brew, team scope, the dev environment off; "Everyone" with an install line.
+//   - refused with the reason, no card: brew (the team server's words, the Mac's only from the desktop app on a Mac), team scope, the dev environment off; "Everyone" with an install line.
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -19,7 +19,7 @@ import { devenvPaths, personHome, unitName } from '../../server/src/devenv/srt/c
 import type { SrtSystem, SpawnSpec, UnitInfo } from '../../server/src/devenv/srt/system'
 import type { DevEnvPlan } from '../../server/src/devenv/srt/plan'
 import { newConsent, saveTeamSetting, teamSetting } from '../../server/src/devenv/setting'
-import { installCommand, installLine, installOutcome } from '../../server/src/chat/connect-paste'
+import { brewRefusal, installCommand, installLine, installOutcome } from '../../server/src/chat/connect-paste'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { fakeRun } from '../lib/connector-fakes'
 
@@ -102,6 +102,24 @@ describe('install lines, pure parts', () => {
     expect(installLine({ type: 'cli', manager: 'pipx', packages: ['ruff'], secrets: [] })).toBe("uv tool install 'ruff'")
     expect(installLine({ type: 'cli', manager: 'uv', packages: ['ruff'], secrets: [] })).toBe("uv tool install 'ruff'")
     expect(installLine({ type: 'cli', manager: 'brew', packages: ['jq'], secrets: [] })).toBeNull()
+  })
+
+  test('brew: the team server\'s words everywhere except the desktop app on a Mac, in every app language', () => {
+    for (const L of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {
+      const server = brewRefusal(null, L), mac = brewRefusal('mac', L)
+      expect(server).toContain('commands run on the team server')
+      expect(server).not.toBe(mac)
+      for (const os of ['windows', 'linux', 'ios', 'android']) expect(brewRefusal(os, L)).toBe(server)
+      // the person's words: npm, pip and uv as the way on the server; the Mac's own terminal only on a Mac
+      expect(server).toContain('npm i -g')
+      expect(server).toContain('uv tool install')
+      expect(server).not.toContain('Mac')
+      expect(mac).toContain('Mac')
+      expect(mac).toContain('brew install')
+      for (const t of [server, mac]) expect(t).not.toMatch(/Safari|Chrome/)
+    }
+    expect(brewRefusal(null, 'en')).toContain("brew isn't available on the team server. If the tool has an npm, pip or uv package")
+    expect(brewRefusal('mac', 'en')).toContain('On this Mac, run brew install in your own terminal')
   })
 
   test('the command keeps the exit code of the install and lists the new names; the outcome reads them back', () => {
@@ -206,6 +224,10 @@ describe('install lines on the paste card', () => {
     const brew = await start('alice', 'brew install jq', { name: 'jq', pasted: 'brew install jq' })
     const said = (await doneOf(brew.messageId)).content
     expect(said).toContain("server's package list")
+    // a web window (even a browser on a Mac): the team server's words, never "this Mac" or a browser
+    expect(said).toContain("brew isn't available on the team server")
+    expect(said).toContain('npm i -g')
+    expect(said).not.toMatch(/this Mac|Safari|Chrome|your computer/i)
     expect(cards(brew.turnId)).toHaveLength(0)
 
     const team = await start('carol', 'npm i -g cowsay', { name: 'cowsay', pasted: 'npm i -g cowsay', scope: 'team' })
