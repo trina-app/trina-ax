@@ -24,7 +24,7 @@ export function personalConnectionsAllowed(db: Database, userId: string): boolea
 }
 
 /** Only an absent setting gets the edition's fresh-install default (PRODUCT.sharedSubscriptionsDefault: off; a team that
- * existed before that default changed has "on" saved by migration 140). An explicit false or a corrupt row stays
+ * existed before that default changed has "on" saved by migration 142). An explicit false or a corrupt row stays
  * closed: the owner's choice is never overridden, and imported rows never flip it. */
 export function sharedSubscriptionsAllowed(db: Database): boolean {
   const row = db.query('SELECT value FROM settings WHERE key = ?').get(SHARED_SUBSCRIPTIONS_KEY) as { value: string } | null

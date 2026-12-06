@@ -19,7 +19,7 @@ today keep working exactly as before.
 
 In:
 - `PRODUCT.sharedSubscriptionsDefault` becomes `false` (absent setting = off for new installs).
-- Migration `140_a_shared_subscriptions_keep.sql`: on a database that already has people (`users` not empty) and no
+- Migration `142_a_shared_subscriptions_keep.sql`: on a database that already has people (`users` not empty) and no
   saved `credentials.sharedSubscriptions` row, write `true`, so every existing team keeps the value it had (absent
   meant on). A fresh database runs the migration before any person exists and gets no row, so it follows the new
   default. An explicit saved value (on or off) is never touched.
@@ -53,7 +53,7 @@ Out:
 
 ## Risks
 
-- Migration number: highest A migration on dev is 139 → 140.
+- Migration number: highest A migration on dev is 139 → 142 (140 and 141 are taken by open PRs #1094, #1103, #1106, #1113).
 - Hosted teams created before the update have people → keep sharing on. Teams created after → off.
 - A restored old backup has people → migration writes true (its old effective value).
 - Tests that build a team and add a team subscription without turning sharing on must now turn it on.

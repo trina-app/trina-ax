@@ -1,5 +1,5 @@
 // New teams start with an API key; subscription sharing is an opt-in (docs/decisions/20261206-api-key-first-default.md).
-// A fresh database has no saved `credentials.sharedSubscriptions` and so follows PRODUCT's default (off); migration 140
+// A fresh database has no saved `credentials.sharedSubscriptions` and so follows PRODUCT's default (off); migration 142
 // saves "on" for a team that already existed (people, nothing saved: absent meant on before), and never touches a
 // saved choice.
 import { describe, expect, test } from 'bun:test'
@@ -12,11 +12,11 @@ import { PRODUCT } from '../../shared/src/product'
 
 const saved = (db: ReturnType<typeof openDb>) => (db.query('SELECT value FROM settings WHERE key = ?').get(SHARED_SUBSCRIPTIONS_KEY) as { value: string } | null)?.value ?? null
 
-/** a database as a build before migration 140 left it (every other migration applied), `seed` run on it, then the update */
+/** a database as a build before migration 142 left it (every other migration applied), `seed` run on it, then the update */
 function updated(name: string, seed: (db: ReturnType<typeof openDb>) => void) {
   const dir = path.join(WORK, `shared-subscriptions-${name}`), part = path.join(dir, 'before')
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(part, { recursive: true })
-  for (const m of readMigrations().filter((m) => m.version !== 140)) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
+  for (const m of readMigrations().filter((m) => m.version !== 142)) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
   const db = openDb(path.join(dir, 'app.db'), { migrationsDir: part })
   seed(db)
   migrate(db, { backupDir: path.join(dir, 'backups') })
@@ -42,7 +42,7 @@ describe('the shared-subscription default', () => {
   })
 })
 
-describe('migration 140', () => {
+describe('migration 142', () => {
   test('a team that already exists and saved nothing keeps sharing on', () => {
     const db = updated('existing', (d) => d.query("INSERT INTO users (id, username, name, role) VALUES ('olga','olga','Olga','owner')").run())
     try {

@@ -37,7 +37,7 @@ export const PRODUCT = {
   /** fresh-install value of the team setting `credentials.sharedSubscriptions` (one Claude / ChatGPT subscription
    *  answering for the whole team). Off: a new team starts with an API key and turns sharing on itself, with the terms
    *  warning (docs/decisions/20261206-api-key-first-default.md, superseding the 2026-10-29 "on"). Teams that existed
-   *  before keep their value (migration 140 saved it). An owner's explicit choice always wins. */
+   *  before keep their value (migration 142 saved it). An owner's explicit choice always wins. */
   sharedSubscriptionsDefault: false,
 } as const
 

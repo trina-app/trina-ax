@@ -10,7 +10,7 @@
 - **Rule:**
   - `PRODUCT.sharedSubscriptionsDefault` is `false`: a team with no saved `credentials.sharedSubscriptions` does not share
     a subscription. An explicit saved value (on or off) always wins, as before.
-  - Existing teams keep what they had. Migration `140_a_shared_subscriptions_keep.sql` saves `true` where people exist
+  - Existing teams keep what they had. Migration `142_a_shared_subscriptions_keep.sql` saves `true` where people exist
     (`users` not empty) and nothing was saved: before this change an absent setting meant on. A fresh database runs the
     migration before anyone exists and saves nothing, so a team set up after the update starts off. A restored old
     backup has people and gets `true` (its old value). Chosen over "only where a shared subscription connection exists":
