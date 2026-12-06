@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiError, ERROR_MESSAGES, type Me } from '@mycel/shared/api'
 import { canManage, firstStepUpView, needsRecoveryCodes, stepUpMethods, stepUpPending, type StepUpState } from '../../src/lib/stepUp'
-import { lockedUntil } from '../../src/components/stepup/StepUp'
+import { lockedUntil, stepsOutOfAdmin } from '../../src/components/stepup/StepUp'
 import { keyBlocks, storesFor } from '../../src/components/stepup/AuthenticatorSetup'
 import { trustedDeviceName } from '../../src/components/settings/TwoStepSignIn'
 import { translate } from '../../src/i18n'
@@ -136,4 +136,16 @@ test('trusted devices are told apart: browser, system and when last used, this d
   expect(a).toBe('Chrome on macOS · used 2 hours ago (this device)')
   expect(b).toBe('Web browser · used 2 days ago')
   expect(a).not.toBe(b)
+})
+
+test('"Back to the app" leaves Admin: a phone skips every Admin entry of its stack (QA 2026-12-06: one step back showed the page again)', () => {
+  const trail = (...p: string[]) => ({ idx: p.length - 1, scr: { trail: p.map((x, i) => ({ k: String(i), p: x })) } })
+  expect(stepsOutOfAdmin(trail('/settings', '/admin', '/admin/members'))).toBe(2)
+  expect(stepsOutOfAdmin(trail('/', '/admin'))).toBe(1)
+  // nothing outside Admin behind it: the link's own "/"
+  expect(stepsOutOfAdmin(trail('/admin', '/admin/members'))).toBe(0)
+  // a computer: the entry before, else the link
+  expect(stepsOutOfAdmin({ idx: 3 })).toBe(1)
+  expect(stepsOutOfAdmin({ idx: 0 })).toBe(0)
+  expect(stepsOutOfAdmin(null)).toBe(0)
 })

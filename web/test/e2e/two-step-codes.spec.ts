@@ -52,6 +52,16 @@ test('signing in asks nothing; Admin shows the first-time setup, then the codes 
   await page.goto('/admin/members')
   await expect(page.getByTestId('step-up-title')).toHaveText(t['stepUp.setup.title'])
   await expect(page.getByTestId('step-up-back')).toBeVisible()
+  // the ways first: the authenticator app (recommended), text messages greyed with the reason (this server sends none)
+  await expect(page.getByTestId('step-up-setup-use-google')).toHaveCount(0)
+  await expect(page.getByTestId('step-up-setup-use-app')).toContainText(t['stepUp.setup.recommended'])
+  await expect(page.getByTestId('step-up-setup-use-sms')).toBeDisabled()
+  await expect(page.getByTestId('step-up-setup-use-sms-desc')).toHaveText(/./)
+  await page.getByTestId('step-up-setup-use-app').click()
+  // the steps, all named, the first one current; the "why" line only over the list
+  await expect(page.getByTestId('step-up-sub')).toHaveCount(0)
+  await expect(page.getByTestId('step-up-setup-app-steps').locator('li')).toHaveText([t['stepUp.setup.step1'], t['stepUp.setup.step2'], t['stepUp.setup.step3']])
+  await expect(page.getByTestId('step-up-setup-app-steps').locator('li').first()).toHaveAttribute('aria-current', 'step')
   // 1. get an app: both store links on a computer, as words
   await expect(page.getByTestId('step-up-setup-app-appStore')).toHaveText(new RegExp(t['stepUp.setup.appStore']))
   await expect(page.getByTestId('step-up-setup-app-googlePlay')).toHaveText(new RegExp(t['stepUp.setup.googlePlay']))
@@ -60,6 +70,9 @@ test('signing in asks nothing; Admin shows the first-time setup, then the codes 
   await page.getByTestId('reauth-password').fill(OWNER.password)
   await page.getByTestId('reauth-confirm').click()
   await expect(page.getByTestId('mfa-secret')).toBeVisible()
+  await expect(page.getByTestId('step-up-setup-app-steps')).toHaveAttribute('data-at', '1')
+  await page.getByTestId('step-up-setup-app-next').click()
+  await expect(page.getByTestId('step-up-setup-app-steps')).toHaveAttribute('data-at', '2')
   // 3. a 5-digit code is answered here, in words, without asking the server
   await page.getByTestId('mfa-code').fill('12345')
   await page.getByTestId('mfa-submit').click()

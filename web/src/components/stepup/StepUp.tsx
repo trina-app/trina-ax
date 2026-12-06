@@ -7,14 +7,19 @@
 //   (useGoogleStepUp.ts), a code from the authenticator app, or one recovery code ("Use a recovery code").
 // - Wrong codes lock the step-up for 15 minutes (Me.session.stepUp.lockedUntil): the screen says until when, and that
 //   the rest of the app works as usual.
-// - No method yet: the first-time setup. With a Google login linked, Google's own 2-Step Verification (Confirm with
-//   Google), or an authenticator app instead; without one, the authenticator app (AuthenticatorSetup.tsx). On a hosted
-//   server where texts are on, text messages are the third choice (Sms.tsx), never the first.
+// - No method yet: the first-time setup (Setup below) opens on the list of ways, one framed list of rows: Google's own
+//   2-Step Verification (with a Google login linked; greyed in the desktop and phone apps, which can't open Google's
+//   check), an authenticator app (AuthenticatorSetup.tsx), text messages (Sms.tsx). Text messages are never missing:
+//   greyed with "coming soon" on a hosted server whose hosting service doesn't send texts yet (Me.server.deployment
+//   hosted, stepUp.smsAvailable false), with "only on hosted teams" on a self-installed one. The first way that works
+//   is marked Recommended (Google, else the app: never texts). A picked way shows its steps (StepFlow.tsx) and
+//   "Choose another way"; the "why" line shows only over the list.
 // - A text-message code (Sms.tsx SmsStepUp): sent only when asked; "Didn't get it?" after 30 s.
 // - The recovery codes: shown once at the setup (kept in RecoveryCodes.tsx useShownRecoveryCodes, so the next read of
 //   the account cannot take them off screen), and made right after any step-up that left the person with none (the
 //   first one through Google): "I saved them" before Continue.
-import { ArrowLeft, KeyRound, LifeBuoy, MessageSquare, ShieldCheck, Smartphone } from 'lucide-react'
+import { ArrowLeft, ChevronRight, KeyRound, LifeBuoy, MessageSquare, ShieldCheck, Smartphone } from 'lucide-react'
+import clsx from 'clsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PRODUCT } from '@mycel/shared'
@@ -26,13 +31,17 @@ import { useLocale, useT } from '../../i18n'
 import { readMeForStepUp, useMe, useSession } from '../../store/session'
 import { RecoveryCodes, useShownRecoveryCodes } from '../RecoveryCodes'
 import { MfaCodeForm } from '../MfaCodeForm'
-import { Button, Spinner } from '../ui'
+import { Badge, Button, Spinner } from '../ui'
+import { ListIcon } from '../list/List'
+import { settingDesc, settingName } from '../settings/SettingRow'
 import { AuthenticatorSetup } from './AuthenticatorSetup'
 import { masked, SmsSetup, SmsStepUp } from './Sms'
 import { SharedComputer } from './SharedComputer'
 import { useGoogleStepUp } from './useGoogleStepUp'
 
-type View = StepUpMethod | 'setup' | 'setup-app' | 'setup-sms'
+type View = StepUpMethod | 'setup'
+/** the way picked in the first-time setup */
+type SetupPick = 'google' | 'app' | 'sms'
 
 /** The step-up is locked now (too many wrong codes): until when, else null. */
 export function lockedUntil(s: StepUpState | undefined, now = Date.now()): string | null {
@@ -70,6 +79,7 @@ export function StepUp({ embedded = false, onDone, lead }: {
   // finish it at once and retry the refused change in a loop: review of fix/admin-step-up-qa S4), and tells whether it
   // saw this sign-in go from not confirmed to confirmed itself
   const [fresh, setFresh] = useState(!embedded)
+  const [pick, setPick] = useState<SetupPick | null>(null)
   const sawPending = useRef(false)
   useEffect(() => {
     if (!embedded) return
@@ -91,11 +101,13 @@ export function StepUp({ embedded = false, onDone, lead }: {
   if (codes) body = <SaveCodes codes={codes} />
   else if (!s || (verified && !owe)) body = <Spinner />
   else if (owe) body = <MakeCodes session={me.session.id} userId={me.user.id} />
+  else if (hasNoMethod(s)) body = <Setup s={s} userId={me.user.id} hosted={me.server.deployment === 'hosted'} pick={pick} onPick={setPick} />
   else body = <Confirm s={s} userId={me.user.id} />
 
+  const setup = !codes && !owe && (!s || hasNoMethod(s))
   return (
-    <Frame embedded={embedded} title={codes || owe ? t('mfa.recoveryTitle') : !s || hasNoMethod(s) ? t('stepUp.setup.title') : t('stepUp.title')}
-      sub={codes || owe ? t(codes ? 'mfa.recoverySub' : 'stepUp.newCodesSub') : !s || hasNoMethod(s) ? lead ?? t('stepUp.setup.why') : lead ?? t('stepUp.why')}>
+    <Frame embedded={embedded} title={codes || owe ? t('mfa.recoveryTitle') : setup ? t('stepUp.setup.title') : t('stepUp.title')}
+      sub={codes || owe ? t(codes ? 'mfa.recoverySub' : 'stepUp.newCodesSub') : setup ? lead ?? (pick ? undefined : t('stepUp.setup.why')) : lead ?? t('stepUp.why')}>
       {body}
     </Frame>
   )
@@ -103,33 +115,139 @@ export function StepUp({ embedded = false, onDone, lead }: {
 
 const hasNoMethod = (s: StepUpState) => firstStepUpView(s, null) === 'setup'
 
-function Frame({ embedded, title, sub, children }: { embedded: boolean; title: string; sub: string; children: ReactNode }) {
+/** How many entries back "Back to the app" goes: to where the person came from outside Admin (the Welcome, a chat), or
+ * 0 (the link's own "/", in place). A phone's history holds the screen's parents (lib/screenHistory.ts: 나 › 설정 ›
+ * 관리자 › 멤버), so one step back stayed in Admin and showed this page again (QA 2026-12-06): it skips every Admin
+ * entry. A computer's entry before this one is where the person came from. */
+export function stepsOutOfAdmin(state: unknown = typeof window === 'undefined' ? null : window.history?.state): number {
+  const st = state as { idx?: unknown; scr?: { trail?: { p?: unknown }[] } } | null | undefined
+  const trail = Array.isArray(st?.scr?.trail) ? st.scr.trail : null
+  if (trail?.length) {
+    let n = 0
+    while (n < trail.length && String(trail[trail.length - 1 - n]?.p ?? '').startsWith('/admin')) n++
+    return n < trail.length ? n : 0
+  }
+  return typeof st?.idx === 'number' && st.idx > 0 ? 1 : 0
+}
+
+/** The page: no frame around it, as the welcome steps (pages/Welcome.tsx Page): the way back, the title and its line,
+ * then the content, in one column. In a dialog: only the line and the content (the dialog has the title). */
+function Frame({ embedded, title, sub, children }: { embedded: boolean; title: string; sub?: string; children: ReactNode }) {
   const t = useT()
   const navigate = useNavigate()
-  // the way back: where the person came from (the Welcome, a chat), else the app's start
-  const cameFrom = () => ((window.history?.state as { idx?: number } | null)?.idx ?? 0) > 0
   if (embedded) {
     return (
       <div className="space-y-4" data-testid="step-up">
-        <p className="text-sm text-muted">{sub}</p>
+        {sub && <p className="text-sm text-muted">{sub}</p>}
         {children}
       </div>
     )
   }
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="step-up">
-      <div className="mx-auto w-full max-w-md px-4 py-8 sm:py-12">
-        <Link to="/" onClick={(e) => { if (cameFrom()) { e.preventDefault(); navigate(-1) } }} className="mb-6 inline-flex min-h-10 items-center gap-1.5 text-sm text-muted hover:text-ink" data-testid="step-up-back">
-          <ArrowLeft size={15} aria-hidden /> {t('stepUp.back')}
+      <div className="mx-auto w-full max-w-[560px] px-4 pt-4 pb-10 sm:px-6 sm:pt-8 max-md:pb-[calc(2.5rem+var(--safe-bottom))]">
+        <Link to="/" onClick={(e) => { const n = stepsOutOfAdmin(); if (n > 0) { e.preventDefault(); navigate(-n) } }} className="-ml-2 mb-4 inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm text-muted transition hover:bg-hover hover:text-ink max-md:min-h-11 sm:mb-6" data-testid="step-up-back">
+          <ArrowLeft size={16} aria-hidden /> {t('stepUp.back')}
         </Link>
-        <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
-          <ShieldCheck size={22} className="mb-3 text-accent-text" aria-hidden />
-          <h1 className="text-title font-semibold text-balance text-ink" data-testid="step-up-title">{title}</h1>
-          <p className="mt-1 mb-5 text-sm text-balance text-muted">{sub}</p>
-          {children}
-        </div>
+        <h1 className="text-display font-semibold text-ink" data-testid="step-up-title">{title}</h1>
+        {sub && <p className="mt-1 text-sm text-muted" data-testid="step-up-sub">{sub}</p>}
+        <div className="mt-6">{children}</div>
       </div>
     </div>
+  )
+}
+
+/** Confirm with Google: the button and what happens, or, in the desktop and phone apps, that it needs the browser. */
+function GoogleCheck({ google, testId }: { google: ReturnType<typeof useGoogleStepUp>; testId: string }) {
+  const t = useT()
+  return (
+    <div className="space-y-2" data-testid={testId}>
+      {canGoogleCheck() ? (
+        <>
+          <Button variant="primary" className="w-full" busy={google.state === 'waiting'} onClick={google.start} data-testid="step-up-google">{t('stepUp.google')}</Button>
+          <p className="text-xs text-muted">{t(google.state === 'waiting' ? 'stepUp.googleWaiting' : 'stepUp.googleHint')}</p>
+          {google.state === 'not-counted' && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert" data-testid="step-up-google-not-counted">{t('stepUp.googleNotCounted')}</p>}
+          {google.error && <p className="text-sm text-danger" role="alert" data-testid="step-up-google-error">{google.error}</p>}
+          <p className="text-xs text-muted" data-testid="step-up-remembered">{t('stepUp.remembered')}</p>
+        </>
+      ) : (
+        <p className="text-sm text-muted" data-testid="step-up-google-in-browser">{t('stepUp.googleInBrowser')}</p>
+      )}
+    </div>
+  )
+}
+
+/** One way in the setup's list: its icon, name and one line; greyed with the reason in that line when it can't be used
+ * here. */
+function MethodRow({ icon, name, desc, recommended, disabled, onClick, testId }: { icon: ReactNode; name: string; desc: string; recommended?: boolean; disabled?: boolean; onClick: () => void; testId: string }) {
+  const t = useT()
+  return (
+    <li>
+      <button type="button" disabled={disabled} onClick={onClick}
+        className="flex min-h-row-page w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:hover:bg-transparent"
+        data-testid={testId} data-disabled={disabled ? 'true' : undefined}>
+        <ListIcon className={disabled ? 'opacity-60' : undefined}>{icon}</ListIcon>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className={clsx(settingName, disabled && 'text-muted')}>{name}</span>
+            {recommended && <Badge tone="accent">{t('stepUp.setup.recommended')}</Badge>}
+          </span>
+          <span className={clsx('mt-0.5 block', settingDesc)} data-testid={`${testId}-desc`}>{desc}</span>
+        </span>
+        {!disabled && <ChevronRight size={16} className="shrink-0 text-faint" aria-hidden />}
+      </button>
+    </li>
+  )
+}
+
+/** No method yet: the list of ways, then the picked one's steps with "Choose another way". */
+function Setup({ s, userId, hosted, pick, onPick }: { s: StepUpState; userId: string; hosted: boolean; pick: SetupPick | null; onPick: (p: SetupPick | null) => void }) {
+  const t = useT()
+  const refreshMe = useSession((x) => x.refreshMe)
+  const google = useGoogleStepUp(() => rememberStepUpMethod(userId, 'google'))
+  const inBrowser = canGoogleCheck()
+  const back = (
+    <div className="border-t border-line pt-3">
+      <OtherWay icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.setup.otherWay')} onClick={() => { google.cancel(); onPick(null) }} testId="step-up-setup-back" />
+    </div>
+  )
+  if (pick === 'google' && s.googleLinked) {
+    return (
+      <div className="space-y-5" data-testid="step-up-setup" data-pick="google">
+        <p className="text-sm text-muted">{t('stepUp.setup.googleDesc')}</p>
+        <GoogleCheck google={google} testId="step-up-setup-google" />
+        {back}
+      </div>
+    )
+  }
+  if (pick === 'app') {
+    return (
+      <div className="space-y-5" data-pick="app">
+        <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
+        {back}
+      </div>
+    )
+  }
+  if (pick === 'sms' && s.smsAvailable) {
+    return (
+      <div className="space-y-5" data-pick="sms">
+        <SmsSetup testId="step-up-setup-sms" onCodes={(c) => savedOrDone(c, userId, refreshMe, 'sms')} />
+        {back}
+      </div>
+    )
+  }
+  const googleWorks = s.googleLinked && inBrowser
+  return (
+    <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface" data-testid="step-up-setup-methods">
+      {s.googleLinked && (
+        <MethodRow icon={<ShieldCheck aria-hidden />} name={t('settings.twoStep.google')} recommended={googleWorks} disabled={!inBrowser}
+          desc={inBrowser ? t('stepUp.setup.googleDesc') : t('stepUp.setup.googleInApp')} onClick={() => onPick('google')} testId="step-up-setup-use-google" />
+      )}
+      <MethodRow icon={<Smartphone aria-hidden />} name={t('settings.twoStep.app')} recommended={!googleWorks} desc={t('stepUp.setup.appDesc')} onClick={() => onPick('app')} testId="step-up-setup-use-app" />
+      <MethodRow icon={<MessageSquare aria-hidden />} name={t('settings.twoStep.sms')} disabled={!s.smsAvailable}
+        desc={s.smsAvailable ? t('settings.twoStep.smsDesc') : hosted ? t('stepUp.setup.smsSoon') : t('stepUp.setup.smsHostedOnly', { product: PRODUCT.displayName })}
+        onClick={() => onPick('sms')} testId="step-up-setup-use-sms" />
+    </ul>
   )
 }
 
@@ -143,77 +261,13 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   const google = useGoogleStepUp(() => rememberStepUpMethod(userId, 'google'))
   // "Didn't get it?" shows the other ways itself
   const [smsHelp, setSmsHelp] = useState(false)
-  // the person gained a method meanwhile (another window): from the setup to the code
-  useEffect(() => {
-    if ((view === 'setup' || view === 'setup-app' || view === 'setup-sms') && firstStepUpView(s, null) !== 'setup') setView(firstStepUpView(s, lastStepUpMethod(userId)))
-  }, [s, view, userId])
   // wrong codes locked the authenticator (never a recovery code or Google): its view says until when; the other ways
   // that still work stay right under it (QA 2026-12-05: the lock offered only "Check again")
   const locked = lockedUntil(s)
   const methods = stepUpMethods(s)
-  const inBrowser = canGoogleCheck()
   const done = (m: StepUpMethod) => async () => {
     rememberStepUpMethod(userId, m)
     await refreshMe()
-  }
-
-  const googleBlock = (testId: string) => (
-    <div className="space-y-2" data-testid={testId}>
-      {inBrowser ? (
-        <>
-          <Button variant="primary" className="w-full" busy={google.state === 'waiting'} onClick={google.start} data-testid="step-up-google">{t('stepUp.google')}</Button>
-          <p className="text-xs text-muted">{t(google.state === 'waiting' ? 'stepUp.googleWaiting' : 'stepUp.googleHint')}</p>
-          {google.state === 'not-counted' && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert" data-testid="step-up-google-not-counted">{t('stepUp.googleNotCounted')}</p>}
-          {google.error && <p className="text-sm text-danger" role="alert" data-testid="step-up-google-error">{google.error}</p>}
-          <p className="text-xs text-muted" data-testid="step-up-remembered">{t('stepUp.remembered')}</p>
-        </>
-      ) : (
-        <p className="text-sm text-muted" data-testid="step-up-google-in-browser">{t('stepUp.googleInBrowser')}</p>
-      )}
-    </div>
-  )
-
-  // text messages as the last choice of the first-time setup (hosted servers where texts are on)
-  const smsChoice = s.smsAvailable ? <OtherWay icon={<MessageSquare size={15} aria-hidden />} label={t('stepUp.setup.sms')} onClick={() => setView('setup-sms')} testId="step-up-setup-use-sms" /> : null
-  if (view === 'setup-sms') {
-    return (
-      <div className="space-y-4">
-        <SmsSetup testId="step-up-setup-sms" onCodes={(c) => savedOrDone(c, userId, refreshMe, 'sms')} />
-        <OtherWay icon={<ArrowLeft size={15} aria-hidden />} label={t(s.googleLinked ? 'stepUp.google' : 'stepUp.setup.app')} onClick={() => setView(s.googleLinked ? 'setup' : 'setup-app')} testId="step-up-setup-back" />
-      </div>
-    )
-  }
-  if (view === 'setup') {
-    // no method yet: Google's own 2-Step Verification when a Google login is linked, else the authenticator app
-    if (!s.googleLinked) {
-      return (
-        <div className="space-y-4">
-          <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
-          {smsChoice}
-        </div>
-      )
-    }
-    return (
-      <div className="space-y-4" data-testid="step-up-setup">
-        <div className="space-y-2">
-          <h2 className="text-sm font-semibold text-ink">{t('stepUp.setup.google')}</h2>
-          <p className="text-sm text-muted">{t('stepUp.setup.googleDesc')}</p>
-          {googleBlock('step-up-setup-google')}
-          <p className="text-xs text-muted" data-testid="step-up-setup-app-hint">{t('stepUp.setup.googleFirst')}</p>
-        </div>
-        <OtherWay icon={<Smartphone size={15} aria-hidden />} label={t('stepUp.setup.app')} onClick={() => setView('setup-app')} testId="step-up-setup-use-app" />
-        {smsChoice}
-      </div>
-    )
-  }
-  if (view === 'setup-app') {
-    return (
-      <div className="space-y-4">
-        <AuthenticatorSetup testId="step-up-setup-app" onCodes={(c) => savedOrDone(c, userId, refreshMe)} />
-        {s.googleLinked && <OtherWay icon={<ArrowLeft size={15} aria-hidden />} label={t('stepUp.google')} onClick={() => setView('setup')} testId="step-up-setup-back-google" />}
-        {smsChoice}
-      </div>
-    )
   }
 
   const others = methods.filter((m) => m !== view)
@@ -223,7 +277,7 @@ function Confirm({ s, userId }: { s: StepUpState; userId: string }) {
   return (
     <div className="space-y-4" data-testid="step-up-confirm" data-method={view}>
       {s.broken && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="note" data-testid="step-up-broken">{t('stepUp.broken')}</p>}
-      {view === 'google' && googleBlock('step-up-method-google')}
+      {view === 'google' && <GoogleCheck google={google} testId="step-up-method-google" />}
       {view === 'totp' && locked && (
         <div className="space-y-3" data-testid="step-up-locked">
           <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert">{t(others.length ? 'stepUp.lockedOther' : 'stepUp.locked', { time: formatTime(locked, locale) })}</p>

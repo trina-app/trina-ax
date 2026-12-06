@@ -19,6 +19,7 @@ import { passwordRefusal, ReauthDialog, type ReauthProof } from '../../pages/adm
 import { MfaCodeForm } from '../MfaCodeForm'
 import { Button, Field, inputCls } from '../ui'
 import { SharedComputer } from './SharedComputer'
+import { StepFlow } from './StepFlow'
 
 /** "Didn't get it?" shows this long after a send (server/src/auth/sms.ts SMS_DIDNT_GET_IT_SEC) */
 export const DIDNT_GET_IT_SEC = 30
@@ -140,9 +141,11 @@ export function SmsSetup({ onCodes, onStepUpNeeded, testId = 'sms-setup' }: {
     try { took(await api.call(API.sendSmsCode, { body: { purpose: 'enrol' } })) } catch (e) { setError(sendError(e, locale, t)) } finally { setBusy(false) }
   }
 
+  const flow = <StepFlow steps={[t('sms.stepNumber'), t('sms.stepCode')]} at={sent ? 1 : 0} testId={`${testId}-steps`} />
   if (!sent) {
     return (
       <form className="space-y-3" data-testid={testId} data-step="number" noValidate onSubmit={(e) => { e.preventDefault(); void send() }}>
+        <div className="pb-2">{flow}</div>
         <p className="text-xs text-muted" data-testid="sms-warning">{t('settings.twoStep.smsWarning')}</p>
         <Field label={t('sms.number')} hint={t('sms.numberHint')}>
           <div className="flex items-stretch gap-2">
@@ -162,6 +165,7 @@ export function SmsSetup({ onCodes, onStepUpNeeded, testId = 'sms-setup' }: {
   }
   return (
     <div className="space-y-3" data-testid={testId} data-step="code">
+      <div className="pb-2">{flow}</div>
       <p className="text-sm text-muted" data-testid="sms-sent">{t('sms.sentTo', { number: masked(sent.last4) })}</p>
       <MfaCodeForm mode="sms-enrol" shared={shared} testId={`${testId}-code`} onDone={(codes) => onCodes(codes ?? [])} />
       <SharedComputer checked={shared} onChange={setShared} />
