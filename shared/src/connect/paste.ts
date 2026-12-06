@@ -803,8 +803,9 @@ const STARTS = new Set([...LAUNCHERS, 'claude', 'codex', 'pip', 'pip3', 'brew'])
 /** A word that is only letters (any script) with closing punctuation: "붙여줘", "부탁해요.", "please", "thanks!" */
 const WORD = /^[\p{L}\p{M}]+[.!?~…,:;)]*$/u
 const NON_ASCII_LETTER = /[^\x00-\x7F]/
-/** English requests that end a line after a command: "… please", "… add this", "… thanks" */
-const EN_TAIL = /^(please|pls|thanks|thank|thx|add|connect|install|use|set|hook|can|could|would|for)$/i
+/** The English words of a request that ends a line after a command ("… please", "… add this", "… thank you"). Only
+ * these: a word such as use, set or for may be an argument of the command ("use staging", "set readonly") */
+const EN_REQUEST = /^(please|pls|add|connect|install|this|it|thanks|thank|you|thx)$/i
 
 /** The line's command without the person's words around it: what comes before its first command word, and a closing
  * request after it (words only, one of them not ASCII, as "붙여줘" / "추가해 주세요", or an English request such as
@@ -815,11 +816,14 @@ function lineCommand(line: string): string | null {
   const at = words.findIndex(({ w }) => STARTS.has(programBase(open(w))) || /^https?:\/\//i.test(open(w)))
   if (at < 0) return null
   let end = words.length
-  // the longest closing run of plain words that reads as a request
+  // the longest closing run of plain words that is a request: it starts at a request word (one not in ASCII, as
+  // "붙여줘", or an English request word), and each of its ASCII words is an English request word. An ASCII word before
+  // it ("readonly 붙여줘", "Documents 연결해줘") stays an argument
+  const bare = (w: string) => w.replace(/[.!?~…,:;)]+$/, '')
+  const request = (w: string) => NON_ASCII_LETTER.test(w) || EN_REQUEST.test(bare(w))
   for (let i = at + 1; i < words.length; i++) {
     const tail = words.slice(i).map((x) => x.w)
-    if (!tail.every((w) => WORD.test(w))) continue
-    if (tail.some((w) => NON_ASCII_LETTER.test(w)) || EN_TAIL.test(tail[0]!.replace(/[.!?~…,:;)]+$/, ''))) { end = i; break }
+    if (tail.every((w) => WORD.test(w) && request(w))) { end = i; break }
   }
   let cmd = line.slice(words[at]!.at, words[end - 1]!.end)
   // inline code or quotes around the whole command: `npx -y x`

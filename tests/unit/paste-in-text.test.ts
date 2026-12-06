@@ -24,7 +24,8 @@ describe('a command inside the person\'s own words is their paste', () => {
     ['ko, around, inline code', `이 명령 \`npx -y ${PKG}\` 연결해줘`],
     ['ko, on its own line between sentences', `안녕하세요\nnpx -y ${PKG}\n이거 부탁해요`],
     ['en, after', `npx -y ${PKG} please`],
-    ['en, after, a request', `npx -y ${PKG} add this for me`],
+    ['en, after, a request', `npx -y ${PKG} add this please`],
+    ['en, after, thanks', `npx -y ${PKG} thank you!`],
     ['en, before', `add this: npx -y ${PKG}`],
     ['en, around, inline code', `Can you connect \`npx -y ${PKG}\` thanks!`],
     ['en, fenced block between sentences', `Please add this one:\n\`\`\`bash\nnpx -y ${PKG}\n\`\`\`\nThanks`],
@@ -85,6 +86,21 @@ describe('the exact rule stays exact', () => {
     expect(pastedInText('npx -y @acme/files-mcp --root ~/문서 붙여줘').some((o) => JSON.stringify(argv(o)) === JSON.stringify(['npx', '-y', '@acme/files-mcp', '--root', '~/문서']))).toBe(true)
     expect(twin('npx -y @acme/notes "회의 메모" 붙여줘', 'npx -y @acme/notes "회의 메모"')).toBe(true)
     expect(twin('npx -y @acme/notes "회의 메모" 붙여줘', 'npx -y @acme/notes')).toBe(false)
+  })
+
+  test('an argument right before the person\'s request stays an argument (review of #1180)', () => {
+    for (const [message, sent] of [
+      ['npx -y @acme/srv readonly 붙여줘', 'npx -y @acme/srv'],
+      ['npx -y @modelcontextprotocol/server-filesystem Documents 연결해줘', 'npx -y @modelcontextprotocol/server-filesystem'],
+      ['uvx mcp-server-git set readonly', 'uvx mcp-server-git'],
+      ['npx -y @acme/srv use staging', 'npx -y @acme/srv'],
+      ['npx -y @acme/srv for staging please', 'npx -y @acme/srv'],
+      ['npx -y @acme/srv can write 붙여줘', 'npx -y @acme/srv'],
+    ] as const) expect(twin(message, sent)).toBe(false)
+    // and with it, the twin holds
+    expect(twin('npx -y @acme/srv readonly 붙여줘', 'npx -y @acme/srv readonly')).toBe(true)
+    expect(twin('npx -y @modelcontextprotocol/server-filesystem Documents 연결해줘', 'npx -y @modelcontextprotocol/server-filesystem Documents')).toBe(true)
+    expect(twin('npx -y @acme/srv use staging please', 'npx -y @acme/srv use staging')).toBe(true)
   })
 
   test('nothing to find: plain words, an empty message, too much text', () => {
