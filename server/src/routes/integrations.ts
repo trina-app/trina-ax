@@ -65,6 +65,11 @@ export function registerIntegrationRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.setIntegrationTool, ({ c, auth, params, body }) => svc().setTool(viewer(auth), params.id, body.name, body.enabled, c.get('locale')))
   kit.handle(API.stopAlwaysAllow, ({ c, auth, params }) => svc().stopAlwaysAllow(viewer(auth), params.id, c.get('locale')))
   kit.handle(API.githubReach, ({ auth, params, query }) => svc().githubReach(viewer(auth), params.id, query.fresh === '1'))
+  // programs on the team server (docs/decisions/20261206-paste-connect.md): Settings' paste box, Stop and Restart
+  kit.handle(API.programsReady, async () => ({ ready: await svc().programsReady() }))
+  kit.handle(API.createProgramIntegration, async ({ c, auth, body }) => { const i = await svc().createProgramSealed(viewer(auth), body, c.get('locale')); return i })
+  kit.handle(API.integrationProgram, ({ auth, params }) => svc().programState(viewer(auth), params.id))
+  kit.handle(API.controlIntegrationProgram, ({ c, auth, params, body }) => svc().controlProgram(viewer(auth), params.id, body.action, c.get('locale')))
   kit.handle(API.refreshIntegration, ({ c, auth, params }) => svc().refresh(viewer(auth), params.id, c.get('locale'), desktopWindow(c, auth, ctx)))
   kit.handle(API.createLocalIntegration, ({ c, auth, body }) => svc().createLocal(viewer(auth), body, c.get('locale'), desktopWindow(c, auth, ctx)))
   kit.handle(API.updateLocalIntegration, ({ c, auth, params, body }) => svc().updateLocal(viewer(auth), params.id, body.spec, c.get('locale'), desktopWindow(c, auth, ctx)))

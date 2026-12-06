@@ -14,7 +14,7 @@ import type { Integration, IntegrationList } from '@mycel/shared/api'
 import { CONNECTOR_DOCS, connectorFor, connectorLogo, type Connector } from '../../lib/connectors'
 import { connectionIconUrl } from '../../lib/connectionLogo'
 import { formatDateTime } from '../../lib/format'
-import { awayFromComputer, computerSignIn, lastCheckNote, signInOffered, statusWord, toolsShortfall } from '../../lib/integrations'
+import { awayFromComputer, computerSignIn, lastCheckNote, onTeamServer, signInOffered, statusWord, toolsShortfall } from '../../lib/integrations'
 import { signsInOnComputer } from '../../lib/desktop'
 import { mobileApp } from '../../lib/mobile'
 import { useLocale, useT } from '../../i18n'
@@ -28,6 +28,7 @@ import { GitHubReach } from './GitHubReach'
 import { SignInPanel, type IntegrationActions } from './IntegrationRow'
 import { LocalAppDetails, LocalAppDevices, LocalAppWhere, localAppsBridge } from './LocalApp'
 import { localAppLogo, localAppOf } from '../../lib/localApps'
+import { ProgramDetails, ProgramStatus, programNeedsLook } from './ProgramOnServer'
 import { readIntegrations, SHARED, useCachedRead } from '../../store/listCache'
 
 /** Where the page sits: Settings (its h2 under the dialog's title, `inSettings`), Admin (its own way back, `list`). */
@@ -59,6 +60,10 @@ const REASON_KIND: Record<string, 'address' | 'notMcp' | 'redirect' | 'key' | 's
  * phone app (Edit and sign-in are a computer's); `signIn`: Sign in is on this page; `computer`: this window is an app
  * on the computer that a service taking only such an app signs in from (lib/desktop.ts signsInOnComputer). */
 export function errorLine(t: ReturnType<typeof useT>, i: Pick<Integration, 'lastError' | 'lastErrorReason' | 'auth' | 'hasSecret'>, who: { manage: boolean; elsewhere: boolean; phone: boolean; signIn: boolean; computer?: boolean }): string {
+  // a program on the team server that would not start, or stopped three times in 10 minutes: its fix is the command and
+  // Restart, which only whoever manages it has (ProgramOnServer.tsx); anyone else asks an admin
+  if (i.lastErrorReason === 'program_failed' || i.lastErrorReason === 'program_crashed')
+    return `${t(i.lastErrorReason === 'program_crashed' ? 'programs.err.crashed' : 'programs.err.failed')} ${t(who.elsewhere ? 'connectors.step.inAdmin' : who.manage ? 'programs.step.restart' : 'connectors.step.askAdmin')}`
   // a sign-in only an app on the computer can do, read in that app: not signed in yet, and it signs in here (the
   // server's words say to open the desktop app, which is right only elsewhere: QA TC-4794)
   const known = computerSignIn(i, !!who.computer) ? 'notSignedIn' : i.lastErrorReason ? REASON_KIND[i.lastErrorReason] : undefined
@@ -187,6 +192,10 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   // the team has members' own connections off: kept, not used in chats, not signed in again (QA TC-2930)
   const teamOff = !!i.personalOff
   const computer = signsInOnComputer()
+  // a program on the team server (docs/decisions/20261206-paste-connect.md): not an app on a computer; its own parts
+  // (ProgramOnServer.tsx) take the computer's places on this page
+  const server = onTeamServer(i)
+  const computerApp = i.kind === 'local' && !server
   const signInHere = signInOffered(i, { readOnly, phone, computer })
   // a connection that is not a listed service or an app with a logo of its own: whoever manages it may choose its icon
   // (one was looked for on the service's website when it was saved)
@@ -220,6 +229,9 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
     <span className="flex items-center gap-1 text-xs text-ok" data-testid="connection-status" data-state="connected"><Check size={14} aria-hidden />{t('integrations.status.connected')}</span>
   ) : i.status === 'needs_auth' && signInHere ? (
     flow ? null : <Button variant="primary" onClick={() => void actions.signIn.start(i.id)} data-testid="integration-signin-start">{t(i.hasSecret ? 'integrations.signInAgain' : 'integrations.signIn')}</Button>
+  ) : server && programNeedsLook(i) ? (
+    // a program on the team server that stopped three times in 10 minutes: it needs a look (its log is under the header)
+    <span className="text-xs text-danger" data-testid="connection-status" data-state="needs-look">{t('connectors.state.attention')}</span>
   ) : (
     <span className={clsx('text-xs', i.status === 'error' ? 'text-danger' : 'text-warn')} data-testid="connection-status" data-state={i.status}>{t(statusWord(i))}</span>
   )
@@ -236,7 +248,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   const lastUsed = i.lastUsedAt ? formatDateTime(i.lastUsedAt, locale) : t('integrations.neverUsed')
   const name = c?.name ?? i.name
   // Aside or ego lite (lib/localApps.ts): its own logo and line, like a listed service
-  const app = localAppOf(i)
+  const app = server ? undefined : localAppOf(i)
   const { links, help } = docsRows(t, name, c)
   // GitHub: the repositories its app may see are chosen on GitHub, on the app's installation page (an organization's
   // owner installs it there, or a member asks them to); the server knows the page (docs/INTEGRATIONS.md "GitHub")
@@ -271,7 +283,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
       <AppDetail embedded inSettings={place.inSettings} list={place.list} testId="connector-detail" state={flow ? `flow-${flow.state}` : i.status}
         logo={c ? connectorLogo(c) : app ? localAppLogo(app) : connectionIconUrl(i) ?? null} name={i.name}
         byLine={c ? t('connectors.byLine', { name: c.name, line: t(`integrations.catalog.${c.id}`) }) : app ? t('connectors.byLine', { name: app.name, line: t(app.line) })
-          : i.kind === 'local' ? t('localApps.title') : hostOf(i.url)}
+          : server ? t('programs.onServer') : i.kind === 'local' ? t('localApps.title') : hostOf(i.url)}
         actions={(status || items.length > 0) && (
           <>
             {status}
@@ -284,13 +296,15 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
             )}
           </>
         )}
-        status={(flow || failing || unsure || note || alert || teamOff || reach || i.kind === 'local') ? (
+        status={(flow || failing || unsure || note || alert || teamOff || reach || computerApp || (server && !!trouble)) ? (
           <>
-            {i.kind === 'local' && <LocalAppWhere />}
-            {i.kind === 'local' && <LocalAppDevices i={i} />}
+            {computerApp && <LocalAppWhere />}
+            {computerApp && <LocalAppDevices i={i} />}
+            {/* a program on the team server: its trouble, with Restart and the log for whoever manages it */}
+            {server && <ProgramStatus i={i} manage={manage} actions={actions} trouble={trouble && !flow ? trouble : null} />}
             {teamOff && <Note tone="warn" testId="integration-personal-off">{t('connectors.page.personalOff')}</Note>}
             {flow && <SignInPanel flow={flow} name={i.name} url={i.url} onRetry={() => void actions.signIn.start(i.id)} onCancel={actions.signIn.cancel} />}
-            {trouble && !flow && !elsewhereOnly && (checkAgainFixes(i, manage) ? (
+            {trouble && !flow && !elsewhereOnly && !server && (checkAgainFixes(i, manage) ? (
               // its fix is to check again: the button is here, by the words that name it, not only in ⋯ (QA TC-9009)
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <Note tone="warn" testId="integration-error">{trouble}</Note>
@@ -324,7 +338,8 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
             </Detail>
           )}
           {!c && i.kind !== 'local' && <Detail label={t('connectors.page.address')} testId="connector-address"><span className="break-all">{i.url}</span></Detail>}
-          {i.kind === 'local' && <LocalAppDetails i={i} onChanged={() => void actions.refresh(i)} />}
+          {computerApp && <LocalAppDetails i={i} onChanged={() => void actions.refresh(i)} />}
+          {server && <ProgramDetails i={i} manage={manage} actions={actions} />}
         </>}
         tools={(allChips ? i.tools : i.tools.slice(0, LISTED_TOOLS)).map((x) => ({ name: x.name, title: x.title || x.name, description: x.description || undefined, changes: !x.readOnly, off: x.enabled === false }))}
         toolsNote={toolsNote}>

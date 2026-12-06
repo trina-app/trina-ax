@@ -9,7 +9,8 @@ import { RecommendedTools } from './team-tools'
 import { IsoTime } from './common'
 import { binary, endpoint, empty, stream } from './endpoint'
 import { TEAM_ICON_MAX_BYTES, TEAM_ICON_VERSION_RE } from '../team-icon'
-import { LocalAppSpec, LocalIntegrationInput, LocalIntegrationPatch } from './local-apps'
+import { LocalAppSpec, LocalIntegrationInput, LocalIntegrationPatch, LocalMcpSpec } from './local-apps'
+import { SealedSecret } from './credentials'
 
 /** mcp: an MCP server over https; http: a plain HTTP API with a key; local: an app on the person's own computer that the
  * desktop app runs (local-apps.ts; always the person's own connection, never a team one, a template or a request) */
@@ -440,6 +441,23 @@ export type IntegrationTemplateMember = z.infer<typeof IntegrationTemplateMember
 export const IntegrationTemplateAnswer = IntegrationRequestAnswer.extend({ version: z.number().int().positive() }).strict()
 export type IntegrationTemplateAnswer = z.infer<typeof IntegrationTemplateAnswer>
 
+// ---------------- programs on the team server (docs/decisions/20261206-paste-connect.md) ----------------
+/** Settings › Connectors' "Paste a command or config" (web PasteProgram.tsx): one program the browser read with the
+ * shared parser (shared/src/connect/program.ts), its command with each secret argument by name, and each value sealed in
+ * the browser for 'integration.secret' on its own. 'team': an owner or admin from a stepped-up sign-in, for everyone. */
+export const ProgramIntegrationInput = z.object({
+  name: z.string().trim().min(1).max(60),
+  spec: LocalMcpSpec,
+  scope: z.enum(['personal', 'team']),
+  values: z.array(z.object({ name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), sealed: SealedSecret })).max(40),
+}).strict()
+export type ProgramIntegrationInput = z.infer<typeof ProgramIntegrationInput>
+/** What a program on the team server does now, for whoever manages it: running or stopped, and when it needs a look
+ * (it stopped three times in 10 minutes) the end of what it wrote as errors, with every secret hidden. `log` is null
+ * when there is none (it is kept in memory only: a server restart forgets it). */
+export const ProgramState = z.object({ running: z.boolean(), log: z.string().nullable() })
+export type ProgramState = z.infer<typeof ProgramState>
+
 export const INTEGRATIONS = {
   listIntegrations: endpoint({ method: 'GET', path: '/api/integrations', auth: 'user', owner: 'C', response: IntegrationList, summary: 'My personal connections and the team connections I may use. Never a key or token.' }),
   createIntegration: endpoint({ method: 'POST', path: '/api/integrations', auth: 'user', owner: 'C', status: 201, body: IntegrationInput, response: Integration, summary: 'A personal connection (403 when the team turned personal connections off). Checked right away; status says how it went.' }),
@@ -447,6 +465,10 @@ export const INTEGRATIONS = {
   deleteIntegration: endpoint({ method: 'DELETE', path: '/api/integrations/:id', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'Delete a connection (OAuth: revocation is tried, the local tokens go first).' }),
   createLocalIntegration: endpoint({ method: 'POST', path: '/api/integrations/local', auth: 'user', owner: 'C', status: 201, body: LocalIntegrationInput, response: Integration, summary: 'An app on my own computer (docs/decisions/20261118-local-app-connectors.md): the command\'s shape only, never a setting\'s value. Always a personal connection; 403 when the team turned these or personal connections off. Checked right away through this desktop window (x-mycel-window), whose app asks once on the computer before it runs anything.' }),
   updateLocalIntegration: endpoint({ method: 'PATCH', path: '/api/integrations/:id/local', auth: 'user', owner: 'C', body: LocalIntegrationPatch, response: Integration, summary: 'Change what an app on my computer runs (its owner only). A new command asks again on the computer before it runs.' }),
+  programsReady: endpoint({ method: 'GET', path: '/api/integrations/programs/ready', auth: 'user', owner: 'C', response: z.object({ ready: z.boolean() }), summary: 'Whether this team server can run programs as connectors now (its dev environment is installed and the team switch "Programs as connectors" is on). Never says why not.' }),
+  createProgramIntegration: endpoint({ method: 'POST', path: '/api/integrations/programs', auth: 'user', owner: 'C', status: 201, body: ProgramIntegrationInput, response: Integration, summary: 'A program on the team server (an MCP server over stdio in its own sandbox), from Settings\' paste box: its command and each value sealed for integration.secret. personal: mine; team: an owner or admin from a stepped-up sign-in, for everyone. Checked right away (its tools). 403 when the team switch or members\' own connections are off; 503 when this server cannot run programs.' }),
+  integrationProgram: endpoint({ method: 'GET', path: '/api/integrations/:id/program', auth: 'user', owner: 'C', response: ProgramState, summary: 'A program on the team server, for whoever manages it: running or stopped, and its error log (secrets hidden) while it needs a look. 404 for any other connection.' }),
+  controlIntegrationProgram: endpoint({ method: 'POST', path: '/api/integrations/:id/program', auth: 'user', owner: 'C', body: z.object({ action: z.enum(['stop', 'restart']) }).strict(), response: Integration, summary: 'Stop a program on the team server now (it starts again at its next call), or restart it: stopped, "needs a look" cleared, started and checked again. Whoever manages it; audited.' }),
   refreshIntegration: endpoint({ method: 'POST', path: '/api/integrations/:id/refresh', auth: 'user', owner: 'C', body: z.object({}), response: Integration, summary: 'Check the connection now; MCP: save its current tool list.' }),
   // loopbackPort: the desktop app's one-time return address on 127.0.0.1 (DesktopBridge.signInReturn), used only from a
   // desktop session and only for a service that refuses the team's https address (Canva, Intercom, Square); loopback:

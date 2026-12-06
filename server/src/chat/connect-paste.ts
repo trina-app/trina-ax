@@ -17,8 +17,9 @@
 //
 // Adding a program is never covered by Always allow (D4): the card is the person's explicit yes, as typing
 // `claude mcp add` is. Its tools then follow the ordinary rules.
-import { localCommandKey, localCommandLines, LocalMcpSpec, runsOnOf, type Integration, type Locale, type LocalAppSpec, type ProgramPlace, type TurnConnectBody, type TurnConnectResult, type TurnRequest } from '@mycel/shared/api'
+import { localCommandKey, runsOnOf, type Integration, type Locale, type ProgramPlace, type TurnConnectBody, type TurnConnectResult, type TurnRequest } from '@mycel/shared/api'
 import { parsePasted, samePasted, type PastedItem, type PasteStyle } from '@mycel/shared/connect/paste'
+import { programComputerOnly, programFields, programLine, programSpec } from '@mycel/shared/connect/program'
 import { uuidv7 } from '@mycel/shared'
 import type { AppContext } from '../context'
 import type { McpContent } from '../turns'
@@ -63,16 +64,11 @@ const kept = new WeakMap<TurnExec, Map<string, Kept>>()
 const keptOf = (exec: TurnExec) => { let m = kept.get(exec); if (!m) kept.set(exec, (m = new Map())); return m }
 
 /** Programs that only run on a computer: srt has no Docker (D5). */
-const computerOnly = (i: Stdio) => /^(docker|podman)$/i.test(i.command.split(/[\\/]/).pop()!.replace(/\.exe$/i, ''))
-
-/** The stored spec of a pasted program (its secret arguments by name, never a value). null: it does not fit one. */
-export function specOf(i: Stdio, runsOn: ProgramPlace): LocalAppSpec | null {
-  const s = LocalMcpSpec.safeParse({ adapter: 'mcp', command: i.command, args: i.args.map((a) => (typeof a === 'string' ? a : { secret: a.secret, ...(a.prefix ? { prefix: a.prefix } : {}) })), env: i.env, ...(runsOn === 'server' ? { runsOn: 'server' } : {}) })
-  return s.success ? s.data : null
-}
-
+const computerOnly = programComputerOnly
+/** The stored spec of a pasted program (shared/src/connect/program.ts, as Settings' paste box makes it). */
+export const specOf = programSpec
 /** The fields an item asks for: every env value and every secret argument, by name, once each. */
-const fieldNames = (i: Stdio) => [...new Set(i.secrets.filter((f) => f.to === 'env' || f.to === 'arg').map((f) => f.name))]
+const fieldNames = programFields
 
 /** An item's values taken from the person's own twin of it, by field name (an env value or a secret argument): the twin
  * whose value for a field is the one the AI sent, else the newest twin. Empty without a twin. */
@@ -183,7 +179,7 @@ export async function pastedCard(exec: TurnExec, viewer: Viewer, input: { pasted
   // caution case: every field asks)
   const found = fresh.map((i) => valuesFromTwin(i, own.filter((o): o is Stdio => o.type === 'stdio' && samePasted(o, i))))
   exec.addTypedSecrets(found.flatMap((f) => Object.values(f)).filter((v) => v.length >= 4))
-  const lineOf = (i: Stdio) => { const s = specOf(i, 'computer'); return s ? localCommandLines(s)[0]! : '' }
+  const lineOf = programLine
   const shown = fresh.filter((i) => specOf(i, 'computer'))
   if (!shown.length) return early('The pasted program is too long to keep (at most 100 arguments of 4000 characters and 20 settings).', 'too long')
   const foundShown = shown.map((i) => found[fresh.indexOf(i)]!)
