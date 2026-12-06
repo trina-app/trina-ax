@@ -44,11 +44,20 @@
     `2>&1`, `> NUL` (a device name through the FileSystem provider: not read here), any file, `<`, a redirect in the
     middle of a command, `| Out-Null -InputObject x` or `Out-Null` before another command, `Out-File`, `Set-Content`,
     `Tee-Object`, `Out-Default`, `Out-Host`.
-- **Rule, a redirect to or from a file (POSIX), owner's brief "every other redirect stays always-ask":** a part with a
-  redirect whose target is anything but `/dev/null` (`> out.txt`, `>> log`, `2> err`, `< in.txt`) is asked every time,
-  with no Always, and no rule covers it. Before, a ` *` rule covered a redirect to a file inside the folder (20261201:
-  `npm run *` covered `npm run build > out/log.txt`); with `find *` new, that would have let `find . > notes.md` run
-  with no click. PowerShell already refused every file redirect.
+- **Rule, a redirect to or from a file inside the folder (POSIX), owner's brief "every other redirect stays
+  always-ask":** a part with a redirect whose target is anything but `/dev/null` (`> out.txt`, `>> log`, `2> err`,
+  `< in.txt`; a target outside the folder was already asked) is never covered by a ` *` rule. Always allow offers the
+  exact part with its redirects (`npm run build >out/log.txt 2>&1`), and only such an exact rule covers it; an exact
+  rule of the command alone (`npm run build`) no longer covers it with a redirect added. Before, a ` *` rule covered a
+  redirect to a file inside the folder (20261201: `npm run *` covered `npm run build > out/log.txt`); with `find *` new,
+  that would have let `find . > notes.md` run with no click. PowerShell already refused every file redirect.
+- **Rule, unquoted globs (security review of #1161):** a ` *` rule never covers a part with an unquoted glob argument
+  (`*`, `?`, `[`), and no rule is offered for one: the shell expands it to the folder's file names, which may be options
+  (`find . -de*` with a file named `-delete`, `find . -ex* sh -c id {} +` with one named `-exec`, `make build*` with one
+  named `--eval=…`; through `nice` and `command` too). For find, an unquoted glob word that starts with `-` is never
+  covered, also by an exact rule. The read-only set already refused them. Quoted patterns (`-name "*.ts"`, the owner's
+  `-path "*trina*"`) are not globs to the shell and keep `find *`. PowerShell passes globs to a program as written, so
+  this is POSIX only.
 - **Tests:** `tests/unit/e-terminal-rules.test.ts` and `tests/unit/e-terminal-rules-ps.test.ts`, "redirects that only
   throw output away": the owner's line, each allowed form, and each form that must still ask.
 - **Version impact:** patch. A fix to which lines get Always allow (wider for discards and find, narrower for file
