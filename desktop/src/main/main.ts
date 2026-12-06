@@ -82,7 +82,7 @@ import { DictationHost } from './dictation'
 import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
 import { ChromeProfilesHost } from './chrome-profiles'
 import { LocalEngines } from './local-engines'
-import { findTermHelper, TerminalHost } from './terminal'
+import { findTermHelper, pickedFolder, TerminalHost } from './terminal'
 
 // the folder of the bundled main.cjs (Bun inlines __dirname at build time, so look for it at run time):
 // packaged = <app.asar>/dist, `electron .` = desktop/dist, `electron dist/main.cjs` = that file's folder
@@ -406,7 +406,7 @@ const terminal = new TerminalHost({
   // the team page's folder chip for the chat it shows (bridge terminalChat.onChip)
   chip: (c) => win?.sendChip(c),
   // another chat's project and title, through the team page's own session (the folder that chat's run starts in)
-  projectOf: async (chatId) => (win ? win.chatInfo(chatId) : { project: null, title: null }),
+  projectOf: async (chatId) => (win ? win.chatInfo(chatId) : { project: null, title: null, named: false }),
   pickFolder: async (title, at) => {
     if (!win) return null
     const r = await dialog.showOpenDialog(win.win, { title, message: title, buttonLabel: t(locale(), 'term.pickButton'), defaultPath: at, properties: ['openDirectory', 'createDirectory'] })
@@ -427,6 +427,8 @@ const terminal = new TerminalHost({
   // see more repositories (docs/decisions/20261205-folder-sync-github.md)
   openPage: (path) => { void win?.openPage(path) },
   openExternal: (url) => { if (url.startsWith('https://github.com/')) openExternal(url) },
+  // a call's deadline is in the team server's time (the run card's questions end before it)
+  clockOffset: () => win?.clockOffset ?? 0,
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -685,7 +687,9 @@ function registerIpc() {
       const pick = project.chat || !project.name ? t(L, 'term.pickChatFolder') : t(L, 'term.pickFolder', { project: project.name })
       const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path ?? homedir(), properties: ['openDirectory', 'createDirectory'] })
       // another project's linked folder, inside it or around it: refused, said in the folder panel (Choose folder)
-      if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])
+      // the picker's answer cleaned as the folder question's is (a trailing "/", a file: its folder; terminal.ts pickedFolder)
+      const picked = r.canceled ? null : pickedFolder(r.filePaths[0])
+      if (picked && terminal.shownProject?.id === project.id) terminal.setProjectFolder(picked)
     } finally {
       folderPicking = false
     }

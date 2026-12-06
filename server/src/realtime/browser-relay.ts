@@ -36,6 +36,10 @@ export const CHROME_NOT_PICKED_UP = (seconds: number) => `browser_unavailable: t
 
 const fail = (callId: string, error: string): BrowserResult => ({ callId, ok: false, content: [], error })
 
+/** The error of a call whose wait on the server ran out (CallRelay's timeout): the terminal step tells it apart from an
+ * app that went away (chat/terminal-tools.ts). */
+export const relayTimeoutError = (tool: string) => `browser tool ${tool} timed out`
+
 export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
   /** file_upload's single-use tickets (browser-uploads.ts) */
   readonly uploads = new BrowserUploads()
@@ -118,7 +122,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
     }
     // a linked Chrome acks a call the moment it gets it: one that has not after a while is asleep or gone quiet
     const pickUp = isChromeWindow(o.windowId) ? { slowMs: this.chromeSlowMs, ...(o.onSlow ? { onSlow: o.onSlow } : {}), failMs: this.chromePickUpMs, error: CHROME_NOT_PICKED_UP(Math.round(this.chromePickUpMs / 1000)) } : undefined
-    const r = await this.open({ userId: o.userId, windowId: o.windowId, call, timeoutError: `browser tool ${o.tool} timed out`, signal: o.signal, ...(pickUp ? { pickUp } : {}) })
+    const r = await this.open({ userId: o.userId, windowId: o.windowId, call, timeoutError: relayTimeoutError(o.tool), signal: o.signal, ...(pickUp ? { pickUp } : {}) })
     return { ...r, callId }
   }
 }

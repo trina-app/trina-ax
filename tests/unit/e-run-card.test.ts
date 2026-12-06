@@ -4,13 +4,13 @@
 // text without our setup lines (B8), a run waiting for keyboard input is seen (B5), and folder suggestions look only at
 // names in the usual places.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { homeWalk, longRunning, runOutputText, runRisk, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
 import { CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, panelRect } from '../../desktop/src/common/run-card-place'
 import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
-import { newFolderName, safeFolderName } from '../../desktop/src/main/terminal'
+import { newFolderName, newFolderSource, pickedFolder, safeFolderName } from '../../desktop/src/main/terminal'
 
 const home = '/Users/me'
 const at = (folderIsHome = false) => ({ home, folderIsHome })
@@ -175,5 +175,41 @@ describe('"New folder" names (final QA 12-07 F2)', () => {
     expect(newFolderName('…')).toBe('')
     expect(newFolderName('')).toBe('')
     expect(newFolderName('Q3 plan: budget / review?')).toBe('Q3 plan budget review')
+  })
+})
+
+describe('what "New folder" is named after (re-check of #1184, item 8)', () => {
+  test("a project's name; a chat's title only when the person named it; else nothing (the plain numbered name)", () => {
+    expect(newFolderSource({ id: 'p1', name: 'Launch' }, 'Use the terminal tool to run', false)).toBe('Launch')
+    // a chat with no project: its title is the prompt's opening words until the person names it
+    expect(newFolderSource({ id: 'chat-1', name: 'Use the terminal tool to run', chat: true }, null, false)).toBe('')
+    expect(newFolderSource({ id: 'chat-1', name: 'Q3 budget', chat: true, named: true }, null, false)).toBe('Q3 budget')
+    // nothing known of a project: the chat's title only when named
+    expect(newFolderSource(null, 'Use the terminal tool to run', false)).toBe('')
+    expect(newFolderSource(null, 'Q3 budget', true)).toBe('Q3 budget')
+    expect(newFolderSource(undefined, null, true)).toBe('')
+  })
+})
+
+describe('the folder the system picker gave (re-check of #1184, item 7)', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'picked-')))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  test('a trailing slash is dropped, a file gives its folder, a new name in a folder that is there is made', () => {
+    const repo = join(root, 'repoB')
+    mkdirSync(repo)
+    writeFileSync(join(repo, 'notes.txt'), 'x')
+    expect(pickedFolder(repo)).toBe(repo)
+    expect(pickedFolder(repo + '/')).toBe(repo)
+    expect(pickedFolder(repo + '//')).toBe(repo)
+    expect(pickedFolder(join(repo, 'notes.txt'))).toBe(repo)
+    // typed in GTK's location bar with Open: a new folder name (the dialog offers to make folders)
+    expect(pickedFolder(join(root, 'newdir'))).toBe(join(root, 'newdir'))
+    expect(existsSync(join(root, 'newdir'))).toBe(true)
+    expect(pickedFolder(join(root, 'no', 'such', 'place'))).toBe(null)
+    expect(existsSync(join(root, 'no'))).toBe(false)
+    expect(pickedFolder('relative/path')).toBe(null)
+    expect(pickedFolder('/')).toBe('/')
+    expect(pickedFolder('')).toBe(null)
+    expect(pickedFolder(undefined)).toBe(null)
   })
 })
