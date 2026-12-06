@@ -75,6 +75,10 @@ export interface SrtSystem {
    * the unix socket `socket` (another run's forwarder): `mycel-sandbox port-bridge` (native/cmd/mycel-sandbox
    * portfwd_linux.go). A later command of a chat reaches the chat's own dev server this way. null: not on this server */
   bridge?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | { error: string }>) | null
+  /** A connector run's stdio bridge (srt/stdio.ts) on a unix socket, where `forward` is not the way: the direct path
+   * (no unit cgroup) finds the run by its first process, `mycel-sandbox port-forward --pid`. Not a preview: the direct
+   * path still has none. Absent: use `forward`. */
+  connectorForward?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | { error: string }>) | null
 }
 
 /** A running port forwarder of one run and port. stop() ends it (its stdin closes); exited resolves when it ended. */
@@ -529,6 +533,14 @@ export function directSystem(o: { watchMs?: number; base?: string; memory?: { di
     // no unit cgroup: port-forward cannot tell this run's processes from others, so there is no preview here
     forward: null,
     bridge: null,
+    // a connector run's bridge (srt/stdio.ts): the tree below the run's first process, which this server started and
+    // watches (live); srt's network namespace is inside it. Only for a run of this process
+    connectorForward: sandboxHelper() ? async ({ runId, port, socket }) => {
+      const helper = sandboxHelper(), pid = live.get(runId)
+      if (!helper) return { error: 'no MYCEL_SANDBOX_HELPER on this server' }
+      if (!pid) return { error: 'the run is not running' }
+      return startForwarder([helper, 'port-forward', '--pid', String(pid), '--port', String(port), '--socket', socket], socket)
+    } : null,
   }
 }
 

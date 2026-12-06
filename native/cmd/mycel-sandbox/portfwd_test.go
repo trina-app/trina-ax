@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -296,5 +297,37 @@ func TestPortForwardRealNamespaces(t *testing.T) {
 				t.Error("the forwarder did not end when its stdin closed")
 			}
 		})
+	}
+}
+
+// A direct run's processes are the tree below its first process, and only this account's (procTree).
+func TestProcTree(t *testing.T) {
+	root := t.TempDir()
+	uid := os.Getuid()
+	proc := func(pid, ppid int, comm string) {
+		d := filepath.Join(root, strconv.Itoa(pid))
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "stat"), []byte(fmt.Sprintf("%d (%s) S %d 1 1 0 -1\n", pid, comm, ppid)), 0o644)
+	}
+	proc(1, 0, "init")
+	proc(100, 1, "bun")        // the server
+	proc(200, 100, "setsid")   // the run's first process
+	proc(201, 200, "run-wrap") // below it
+	proc(202, 201, "node (srt) ) x")
+	proc(203, 202, "bwrap")
+	proc(300, 100, "setsid") // another run
+	proc(301, 300, "bash")
+	proc(400, 1, "orphan") // a process that left a run: under init, in no run's tree
+	os.WriteFile(filepath.Join(root, "self"), nil, 0o644)
+	got := procTree(root, 200, uid)
+	sort.Ints(got)
+	if fmt.Sprint(got) != "[200 201 202 203]" {
+		t.Fatalf("tree of 200: %v", got)
+	}
+	if got := procTree(root, 999, uid); got != nil {
+		t.Fatalf("no such process: %v", got)
+	}
+	if got := procTree(root, 200, uid+1); got != nil {
+		t.Fatalf("another account's process: %v", got)
 	}
 }

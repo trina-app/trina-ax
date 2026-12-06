@@ -458,10 +458,10 @@ func (w *aclWalker) closeAfter(base string, s *runSettings, a *runArgs, id strin
 		w.doGrant(grant{segs: segs, r: r})
 	}
 	for _, g := range runGrants(base, id, s, a) {
-		if len(g.segs) < 3 || g.segs[0] != "devenv" || !devenvOwn[g.segs[1]] {
+		if len(g.segs) < 3 || g.segs[0] != "devenv" || !(devenvOwn[g.segs[1]] || connectorPart(g.segs) != "") {
 			continue
 		}
-		top := append([]string{}, g.segs[:3]...)
+		top := append([]string{}, devenvTop(g.segs)...)
 		k := joinSegs(top)
 		if still[k] || done[k] {
 			continue
@@ -481,7 +481,7 @@ func (w *aclWalker) liveOthers(base, id string) map[string]bool {
 	add := func(other string, s *runSettings, a *runArgs) {
 		for _, g := range runGrants(base, other, s, a) {
 			if len(g.segs) >= 3 && g.segs[0] == "devenv" {
-				still[joinSegs(g.segs[:3])] = true
+				still[joinSegs(devenvTop(g.segs))] = true
 			}
 		}
 		for _, segs := range writtenAreaFolders(base, s) {

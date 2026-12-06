@@ -63,6 +63,7 @@ import { directSystem, systemdSystem, type Forwarder, type SrtSystem } from './s
 import { macConfig, macSystem } from './system-mac'
 import { END_NOTE, endRow, type EndReason } from './end'
 import { forgetCopiedIn, readCopiedIn, type CopiedGroup } from './copied-in'
+import { liveConnectorRuns, sweepConnectorRuns } from './stdio'
 
 export const MAX_WAITING_PER_PERSON = 3
 export const MAX_WAITING_SERVER = 10
@@ -1522,6 +1523,10 @@ export async function reconcile(ctx: AppContext): Promise<void> {
   try { for (const f of fs.readdirSync(devenvPaths(c.base).run)) if (PREVIEW_SOCK_RE.test(f) && ![...forwarders.keys()].some((k) => f === sockName(k))) rm(path.join(devenvPaths(c.base).run, f)) } catch {}
   const known = new Set((ctx.db.query("SELECT unit FROM dev_env_runs WHERE ended_at IS NULL AND unit != ''").all() as { unit: string }[]).map((r) => r.unit))
   for (const a of active.values()) known.add(unitName(a.runId))
+  // connector programs (stdio.ts): what an earlier server left is stopped and its files go; this process's stay
+  const conns = liveConnectorRuns()
+  for (const r of conns) known.add(unitName(r))
+  await sweepConnectorRuns(c.base, c.system, conns).catch((e: Error) => ctx.log?.warn?.('devenv: connector runs could not be swept', { error: e.message }))
   for (const u of await c.system.units()) {
     if (known.has(u)) continue
     const runId = runIdOf(u)
