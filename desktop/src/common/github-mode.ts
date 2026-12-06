@@ -29,8 +29,11 @@ const KNOWN_STILL = new Set(['status', 'diff', 'log', 'show', 'add', 'commit', '
   'show-ref', 'for-each-ref', 'verify-commit', 'verify-tag', 'config', 'credential', 'maintenance', 'prune', 'repack', ''])
 /** git's options before the subcommand that make it run something else (an alias defined right there, another git) */
 const GIT_RUNS_OTHER = /^(-c|--config-env|--exec-path|--namespace|--git-dir|--work-tree|--super-prefix)(=|$)/
-/** jj (Jujutsu) commands that only read */
-const JJ_STILL = new Set(['status', 'st', 'log', 'diff', 'show', 'help', 'version', 'op', 'files', 'file', 'root', 'config'])
+/** git subcommands that print a ref's content: with a ref other than HEAD and their output to a file or a program, they
+ * bring that ref's files in (`git show origin/x:a.js > a.js`, `git diff main origin/x | patch`, `git log -p … > f`) */
+const REF_READERS = new Set(['show', 'cat-file', 'archive', 'grep', 'log', 'blame', 'diff', 'format-patch', 'whatchanged', 'range-diff', 'shortlog', 'annotate', 'difftool'])
+/** git config keys that make a later git line run code (a synced folder's .git/config holding them is received code) */
+const RUNS_CODE_KEY = /^(alias\.|core\.(hookspath|fsmonitor|sshcommand|pager|editor|askpass)|include\.|includeif\.)/i
 /** `git stash` moves files in only when it puts a stash back */
 const STASH_IN = new Set(['pop', 'apply', 'branch'])
 /** git subcommands a commit-only line may hold (the AI's own commit: nothing comes from anyone else) */
@@ -70,12 +73,16 @@ function wordsMove(words: string[], strict = false): boolean {
     const [sub = '', next = ''] = afterOptions(words, GIT_VALUED)
     if (sub === 'stash') return STASH_IN.has(next)
     if (sub === 'pr') return next === 'checkout'
-    if (strict) return !KNOWN_STILL.has(sub) || words.slice(1).some((w) => GIT_RUNS_OTHER.test(w))
+    if (strict) {
+      if (sub === 'config' && words.slice(1).some((w) => RUNS_CODE_KEY.test(w))) return true
+      return !KNOWN_STILL.has(sub) || words.slice(1).some((w) => GIT_RUNS_OTHER.test(w))
+    }
     return MOVES.has(sub)
   }
   if (prog === 'jj' && strict) {
-    const sub = words.slice(1).find((w) => !w.startsWith('-')) ?? ''
-    return !JJ_STILL.has(sub)
+    // only its operation log reads alone (`jj op log`, `jj op show`); every other jj command counts
+    const [sub = '', next = ''] = words.slice(1).filter((w) => !w.startsWith('-'))
+    return !(sub === 'op' && (next === 'log' || next === 'show'))
   }
   if (prog === 'gh') {
     const [cmd = '', sub = ''] = afterOptions(words, GH_VALUED)
@@ -95,10 +102,28 @@ function textMoves(text: string, strict = false): boolean {
   return false
 }
 
-/** `git show`, `cat-file` or `archive` whose output goes to a file or another program: a ref's content written out is
- * received code too (b2) */
+/** A line whose output goes to a file or another program (`>`, `|`, `-o`, `--output`, `--output-file`) */
+const writesOut = (command: string) => /[>|]/.test(command) || /(^|\s)(-o|--output|--output-file)(=|\s|$)/.test(command)
+/**
+ * A ref's content written out (b2): a git reader of REF_READERS that names a ref or a path other than HEAD, `gh pr diff`,
+ * or any jj command, in a line whose output goes to a file or another program. Counts as received code: the bytes of
+ * someone else's commit land in the folder or run.
+ */
 function writesRefOut(command: string): boolean {
-  return /\b(?:git|hub)\b[^|;&]*\b(?:show|cat-file|archive)\b/.test(command) && (/[>|]/.test(command) || /(^|\s)(-o|--output)(=|\s)/.test(command))
+  if (!writesOut(command)) return false
+  const parts = lineParts(command)
+  if (!parts) return /\b(git|hub|gh|jj)\b/.test(command)
+  return parts.some((n) => {
+    const words = n.words.map((x) => x.value)
+    if (!words.length) return false
+    const prog = base(words[0]!)
+    if (prog === 'jj') return true
+    if (prog === 'gh') { const [cmd = '', sub = ''] = afterOptions(words, GH_VALUED); return cmd === 'pr' && sub === 'diff' }
+    if (prog !== 'git' && prog !== 'hub') return false
+    const after = afterOptions(words, GIT_VALUED)
+    if (!REF_READERS.has(after[0] ?? '')) return false
+    return after.slice(1).some((w) => !w.startsWith('-') && w !== 'HEAD' && w !== '--') || after.includes('-p') || after.includes('--patch')
+  })
 }
 
 /**

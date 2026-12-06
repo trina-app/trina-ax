@@ -1590,7 +1590,8 @@ export function aiTabEnv(env: Record<string, string>, o: { noClick?: boolean; pl
   const platform = o.platform ?? process.platform
   // a no-click run: none of the person's GIT_* variables, no system or global config, an absolute PATH (gitSealedBase)
   const base = o.noClick ? gitSealedBase(env, platform) : env
-  const out: Record<string, string> = { ...base, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
+  // CDPATH empty: a `cd sub` always goes to the folder's own `sub` (Auto mode's floors follow it there; b2 review)
+  const out: Record<string, string> = { ...base, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', CDPATH: '' }
   const at = Number.parseInt(base.GIT_CONFIG_COUNT ?? '0', 10)
   let n = Number.isFinite(at) && at > 0 ? at : 0
   // (no `diff.external=` here: an empty one breaks every git diff, "cannot run"; with no click an external diff can come

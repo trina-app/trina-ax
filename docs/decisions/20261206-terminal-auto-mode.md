@@ -72,16 +72,31 @@
   visible to them), and it can attach a verdict to any run. What still holds: nothing runs with no click on a computer
   in 매번 묻기 (the default; only the app's own views turn 자동 on), and a guest, a scheduled run, Slack, a confidential
   chat or another person's computer never gets a run.
-- **What the floors are for (b2):** the review's mistakes and prompt injection on a healthy team server: a line that
-  leaves the folder, walks the home folder, removes all of it, runs code the line does not show (`sh -c`, `eval`,
-  `python -c`, `node -e`, `awk`, `xargs`, `find -exec`, `Invoke-Expression`, `cmd /c`, `powershell -Command`) or that
-  the reader cannot take. They are strict against real escapes and ask rather than guess: a home `~` (at the start of a
-  word or after `=` or `:`), a home name, an absolute path anywhere in a word, a glob that can match `..`, a PowerShell
-  drive or provider, a `..` path segment or a relative path that resolves (through links, `..` taken as the system
-  takes it) outside the folder, and a `cd` (pushd, Set-Location) that does. They do not trip on the common dev lines,
-  as Claude Code does not (owner: Auto must feel like Claude Code): a `cd` into a folder inside is followed and the rest
-  of the line read from there (`cd src && npm test`), git revisions and ranges are not paths (`HEAD~3`, `main..feature`,
-  `origin/main..HEAD`, `a...b`), nor are option values inside the folder (`--outDir=dist`). They are not a defence against a broken-into team server.
+- **What the floors are (b2, after its security review):** a best-effort net, not the judge. The review decides, as
+  Claude Code's classifier does in Claude Code: a line the floors do not catch goes to the review and nowhere else, so
+  a gap in the floors is Claude Code's own behaviour, never a run that skips the review. The floors only ever make a run
+  ask; they never let one through. They read only a line's words, so a script in the folder, a package's install step,
+  a program's own options (`vim -c`, `sed e`, `npx -c`, `git -c core.pager`, a pager, ssh, crontab, launchctl, open,
+  hg) and many word tricks are the review's to judge, as in Claude Code. What they catch, when they can read it: a word
+  that may reach outside the folder (a home `~` at a word's start or after `=` or `:`, a home name, an absolute path
+  anywhere in a word, a glob at a path segment's start that can match `..`: `.?`, `.[`, `.*`, a PowerShell drive or
+  provider, a `..` path or a relative path that resolves outside through links); a whole-home walk; removing the folder
+  or all of it (`rm` with a glob that matches everything there, `git clean` after git's own options, `find -delete`,
+  `rsync --delete`, a piped `Remove-Item`, `Clear-Content *`); code the line does not show (a shell or interpreter with
+  `-c`/`-e`, reading its code from a pipe or a `<` file, `bash -s`, `.`/`source`, `eval`, `awk`, `xargs`, `find -exec`,
+  `Invoke-Expression`, `cmd /c`, PowerShell started from a line), after taking the common wrappers off (env, timeout,
+  nice, nohup, sudo, stdbuf, command, builtin, exec, time); an assignment to a variable that changes where programs,
+  folders or code come from (CDPATH, HOME, PATH, LD_*, DYLD_*, BASH_ENV, ENV, GIT_*, …); and a line the reader cannot
+  take. A `cd` is followed only as the line's first command, joined by `&&` (not backgrounded), to an existing real
+  folder inside the chat's folder named with no `..` and through no link (the AI's tab runs with CDPATH empty); any
+  other folder change counts as leaving. So the common dev lines do not ask, as in Claude Code (owner: Auto must feel
+  like Claude Code): `cd src && npm test`, `git log HEAD~3`, `git diff main..feature`, `git log origin/main..HEAD`,
+  `npm run build -- --outDir=dist`. Wrappers, globs and `cd` are read the common ways, not every way a shell allows;
+  the floors are no defence against a broken-into team server (Accepted risk).
+- **Gates for PR c (security review of #1175):** 자동 is not turned on by any view until all of these hold: the verdict
+  is bound to the call by the app's main process or arrives over the app's own channel (below); the run card exists for
+  protected writes; every item of the review has a test (tests/unit/e-terminal-auto.test.ts "the security review of
+  #1175" and "6. received code").
 - **Gating item for PR c (b2):** the verdict field on a call is not signed. The team page relays `browser.call` to the
   app, so script running in the team page (an XSS) could add `auto` to a terminal_run it forwards. Before the mode
   sheet or the first-run card can turn 자동 on, the verdict must come over a channel the page cannot write (the app's
@@ -117,8 +132,12 @@
   (`common/github-mode.ts` movesCodeStrict): only git subcommands known never to bring commits or their files in (status,
   diff, log, show, add, commit, fetch, push, branch, tag, …) are left alone; anything else counts (a user's alias, a
   `-c alias.…` or `-c core.hooksPath` option, a new subcommand, `jj` other than its read commands), and so does `git
-  show`, `cat-file` or `archive` whose output goes to a file or another program. A shell alias of the person's own is
-  not visible in a line; in 자동 it never runs on a rule either (exact rules only, and its program is not git).
+  show`, `cat-file` or `archive` whose output goes to a file or another program. After its security review: a git reader
+  (`grep`, `log -p`, `blame`, `diff`, `show`, …) that names a ref or path other than HEAD with its output to a file or a
+  program, `gh pr diff` into a program, every `jj` command but `jj op log`/`jj op show`, and `git config` of a key that
+  runs code (`alias.*`, `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, …) count too. A shell alias of the
+  person's own is not visible in a line; in 자동 it never runs on a rule either (exact rules only, and its program is not
+  git).
 - **Rule, terminal_write (PR b, b2):** an app-only call (never in browser.ts, so no Chrome extension release). One text
   file of at most 1 MB in the chat's folder, written with the folder sync's safe writes (parents checked by device and
   inode, a temp file and a rename, never through a link); refused outside the folder, in `.git` or `node_modules` in any
@@ -128,8 +147,10 @@
   `.idea`, `.claude`, `.cargo`, `.devcontainer`, `.yarn`, `.mvn`, `.docker`, `.mcp.json`, `.gitmodules`, `.npmrc`,
   `.yarnrc*`, `.envrc`, `.pnpmfile.cjs`, `bunfig.toml`, the shell rc files, lefthook, husky and lint-staged configs,
   `.pre-commit-config.yaml`, the wrapper properties; plus `.gitattributes`, `.lfsconfig`, CI files and `gradlew`/`mvnw`)
-  is never written on a verdict: it waits for the person's click in the run card. Offered only in an Auto turn; the app writes only on the verdict in its own 자동. Asking in 매번 묻기
-  ("이 폴더의 파일 수정") comes with the run card after the pane's removal.
+  is never written on a verdict, and is refused until the run card ships (then it asks the person). Git's own names
+  at any depth (`config`, `HEAD`, `objects`, `refs`, `hooks`) count as protected too, as in Claude Code's list.
+  Offered only in an Auto turn; the app writes only on the verdict in its own 자동. Asking in 매번 묻기 ("이 폴더의 파일
+  수정") comes with the run card after the pane's removal.
 - **Left out of PR a (desktop and web, PRs b and c):** the app's side of the turn-start report and the rule check, the
   floors and the verdict order on the app, the mode sheet behind the pill, the first-run notice and question, "앞으로
   자동으로" in the run card, the block card with 실행, received code through every git way, `terminal_write`,
