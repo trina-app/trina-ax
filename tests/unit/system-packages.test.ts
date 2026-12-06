@@ -568,7 +568,8 @@ pk_fetch https://example.com/x "" "" "${d}/x" || echo no-hash-refused`, { PK_BUN
       return systemPackagesDiagnostic(root, { by: 'hosted', when: (x) => x, os: { osRelease: env.PK_OS_RELEASE, machineId: env.PK_MACHINE_ID } })?.status
     }
     expect(diag(want)).toBe('ok')
-    expect(diag('debian-13/ffffffffffffffffffffffffffffffff')).toBe('warn')
+    // the hosting service's next update syncs it: a step ahead, not a warning (QA 0.38.3 on new hosted teams)
+    expect(diag('debian-13/ffffffffffffffffffffffffffffffff')).toBe('scheduled')
     fs.rmSync(d, { recursive: true, force: true })
   })
 
@@ -1318,12 +1319,16 @@ describe('updates carry the list', () => {
     fs.writeFileSync(path.join(root, 'packages.json'), list)
     const sum = new Bun.CryptoHasher('sha256').update(list).digest('hex')
     const at = (r: Record<string, string>, by: SyncBy = 'timer') => { fs.writeFileSync(path.join(root, 'packages.synced'), JSON.stringify({ format: 1, list: sum, at: '2026-11-07T03:12:00Z', ...r })); return systemPackagesDiagnostic(root, { by, when, os: noOs })! }
-    expect(systemPackagesDiagnostic(root, o)).toEqual({ status: 'warn', text: SYSTEM_PACKAGES_TEXT.pending('timer') }) // never synced
+    // never synced: the update timer does it by itself, so a step ahead, not a warning (a fresh server)
+    expect(systemPackagesDiagnostic(root, o)).toEqual({ status: 'scheduled', text: SYSTEM_PACKAGES_TEXT.pending('timer') })
     expect(at({ result: 'ok', browser: '157.0.8103.38' })).toEqual({ status: 'ok', text: SYSTEM_PACKAGES_TEXT.ok('[2026-11-07T03:12:00Z]', '157.0.8103.38') })
     expect(at({ result: 'ok', list: 'other' }).text).toEqual(SYSTEM_PACKAGES_TEXT.pending('timer'))
     expect(at({ result: 'blocked', detail: 'missing: socat' })).toEqual({ status: 'warn', text: SYSTEM_PACKAGES_TEXT.blocked('missing: socat') })
     expect(at({ result: 'incomplete', detail: 'download' }).text.en).toBe('The try at [2026-11-07T03:12:00Z] did not finish: download. The update timer tries again after some hours; now: sudo mycel-ctl update')
     // no "the update timer does it" where there is no timer: automatic updates off, a hosted team VM
+    // with automatic updates off nothing does it by itself: a warning for an administrator
+    expect(at({ result: 'ok', list: 'other' }, 'admin').status).toBe('warn')
+    expect(at({ result: 'ok', list: 'other' }, 'hosted').status).toBe('scheduled')
     expect(at({ result: 'ok', list: 'other' }, 'admin').text.en).toBe('Not yet brought to this version\'s list. Automatic updates are off, so nothing does it by itself: sudo mycel-ctl update')
     expect(at({ result: 'ok', list: 'other' }, 'hosted').text.en).toBe('Not yet brought to this version\'s list. The hosting service\'s next update does it.')
     expect(at({ result: 'incomplete', detail: 'download' }, 'hosted').text.en).not.toContain('timer')
