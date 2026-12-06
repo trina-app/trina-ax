@@ -80,6 +80,24 @@
 - **Rule, record:** `ai.terminal` rows get `by` (`rule`, `read-only`, `hook`, `classifier`, `person`), `hookMs`,
   `classifierMs`, and for a refused run `result: 'blocked'` with its category in `reason`. Never output. The review's
   own tokens are not in the answer's usage, so Admin › Usage cannot show them: the help says so, no number is made up.
+- **Rule, the app (PR b, desktop/src/common/terminal-auto.ts, main/terminal.ts):** one order on Mac, Windows and
+  Linux: the guard; the person's rules and the read-only set, in 자동 exact rules only (every ` *` rule goes to the
+  review); the floors (no folder; a word that leaves the folder: `~`, `$HOME`, `..`, an absolute path outside, a `cd`
+  out, or a line the reader cannot take; a whole-home walk; removing the folder, a folder above it, the home folder, a
+  disk root or all of the folder); then the verdict, only in this computer's own 자동 (`terminal.json` per team and
+  person, set only by the app's own views); else the run card. The rule check answers yes only in 자동, for an exact
+  rule or the read-only set, never with received code or a line that pulls. The turn-start report gives the mode and,
+  in 자동, the folder's name and its `.git/config` remotes (read as text, credentials out). The app reports no pane
+  version that asks for any of this until its mode sheet ships after the pane's removal (version 6 needs 5).
+- **Rule, received code through every git way (PR b):** in a folder Trina's sync keeps, a line that brings commits in
+  (pull, merge, rebase, reset, checkout or switch, cherry-pick, revert, am, apply, stash pop/apply, submodule, ...; the
+  GitHub-mode list, `common/github-mode.ts` movesCode) sets the folder's received-code flag when it starts and when its
+  tab is idle, and a line that pulls then runs never runs on a rule and gets no Always, as in GitHub-mode folders.
+- **Rule, terminal_write (PR b):** an app-only call (never in browser.ts, so no Chrome extension release). One text
+  file of at most 1 MB in the chat's folder, written with the folder sync's safe writes (parents checked by device and
+  inode, a temp file and a rename, never through a link); refused outside the folder, in `.git` or `node_modules`, or
+  with no folder. Offered only in an Auto turn; the app writes only on the verdict in its own 자동. Asking in 매번 묻기
+  ("이 폴더의 파일 수정") comes with the run card after the pane's removal.
 - **Left out of PR a (desktop and web, PRs b and c):** the app's side of the turn-start report and the rule check, the
   floors and the verdict order on the app, the mode sheet behind the pill, the first-run notice and question, "앞으로
   자동으로" in the run card, the block card with 실행, received code through every git way, `terminal_write`,

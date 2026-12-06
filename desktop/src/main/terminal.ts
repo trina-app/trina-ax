@@ -23,6 +23,10 @@ import { SyncStore } from './sync/state'
 import { dropOldFallback, type TrashFn } from './sync/write'
 import { folderEmpty, GitHubFolders, type GitHubFolderState, type GitHubInfo } from './sync/github'
 import { cloneLine, commitOnly, movesCode, pullsThenRuns } from '../common/github-mode'
+import { autoFloor, exactOnly, remotesOf, verdictRuns, writeRefused, type TermAutoMode } from '../common/terminal-auto'
+import { safeWrite } from './sync/write'
+import { TerminalWriteInput, TERMINAL_WRITE_MAX_BYTES } from '@mycel/shared/terminal-tools'
+import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api/browser-app'
 import { SyncGitHubRepos, SyncMode } from '@mycel/shared/api/sync-github'
 
 export { readOneLink } from './sync/read'
@@ -126,6 +130,9 @@ interface Saved {
   /** the AI's runs the person allowed for good ("Always allow", docs/decisions/20261201-terminal-always-allow.md), per
    * `<team>/<user id>`: only the pane's own bar adds one; nothing a call or a page sends can */
   rules?: Record<string, TermRule[]>
+  /** this computer's own mode for the AI's commands (Auto mode, docs/decisions/20261206-terminal-auto-mode.md), per
+   * `<team>/<user id>`: '매번 묻기' (absent) or '자동'. Only the app's own views set it; a call or a page never can */
+  modes?: Record<string, TermAutoMode>
 }
 
 /** the chat's project, as the team server says (null: none; undefined: not known yet). `chat`: a chat with no project,
@@ -283,6 +290,103 @@ export class TerminalHost {
   /** The rules of one person on this computer (Settings through the bridge, the pane's Allowed commands). */
   rules(team: string, userId: string): TermRule[] {
     return [...(this.saved.rules?.[personKey(team, userId)] ?? [])]
+  }
+
+  /** This computer's own mode for the AI's commands, for one person (Auto mode): 'ask' unless the app's own view set
+   * 'auto'. A team page, a call or the server can never turn it on (the bridge only reads it). */
+  autoMode(team: string, userId: string): TermAutoMode {
+    return this.saved.modes?.[personKey(team, userId)] === 'auto' ? 'auto' : 'ask'
+  }
+
+  /** Set this computer's mode for one person: only from the app's own views (the mode sheet and the first-run card, in
+   * the run card after the pane's removal), never from a page or a call. */
+  setAutoMode(team: string, userId: string, mode: TermAutoMode) {
+    this.saved.modes ??= {}
+    if (mode === 'auto') this.saved.modes[personKey(team, userId)] = 'auto'
+    else delete this.saved.modes[personKey(team, userId)]
+    this.write()
+    this.tell()
+  }
+
+  /**
+   * Auto mode's turn-start report (TERMINAL_TURN_CALL): this computer's own mode for the person, and the chat folder's
+   * facts for the review (its name, the remotes in its .git/config read as text, never a git run; visibility unknown).
+   * Read-only; another person, or a chat not shown here: 'ask'.
+   */
+  autoTurn(team: string, me: string, call: { callId: string; chatId: string; user?: string }): BrowserResult {
+    const answer = (mode: TermAutoMode, folder?: TerminalFolderFacts): BrowserResult => ({ callId: call.callId, ok: true, content: [], turn: { mode, ...(folder ? { folder } : {}) } })
+    if (!this.available || call.user === undefined || call.user !== me) return answer('ask')
+    const mode = this.autoMode(team, me)
+    if (mode !== 'auto' || team !== this.team || call.chatId !== this.chat) return answer(mode)
+    const f = this.folder()
+    if (!f.chosen) return answer(mode)
+    const folder = realFolder(f.path)
+    let remotes: string[] = []
+    try {
+      const cfg = join(folder, '.git', 'config')
+      // the folder's own .git folder only (a .git file pointing elsewhere, or a link, is not read)
+      if (lstatSync(join(folder, '.git')).isDirectory() && lstatSync(cfg).isFile()) remotes = remotesOf(readOneLink(cfg, 256 * 1024).toString('utf8'))
+    } catch { remotes = [] }
+    return answer(mode, { name: folderName(folder, realFolder(homedir())).slice(0, 200) || 'folder', remotes, visibility: 'unknown' })
+  }
+
+  /**
+   * Auto mode's rule check (TERMINAL_CHECK_CALL, Rule A): does an EXACT rule of the person, or the read-only set, cover
+   * this line in the chat's folder, with no received code and no pull-then-run in the way? Yes: Claude Code's hook skips
+   * the review (the run comes back and is checked again here). Read-only: it never types anything. Only in this
+   * computer's own 자동; any doubt is no (the review decides).
+   */
+  autoCheck(team: string, me: string, call: { callId: string; chatId: string; user?: string; args: unknown; alwaysOff?: boolean }): BrowserResult {
+    const answer = (allow: boolean, by?: 'rule' | 'read-only'): BrowserResult => ({ callId: call.callId, ok: true, content: [], check: { allow, ...(by ? { by } : {}) } })
+    if (!this.available || call.user === undefined || call.user !== me || this.autoMode(team, me) !== 'auto') return answer(false)
+    const a = call.args as { command?: unknown } | null
+    const command = typeof a?.command === 'string' && a.command.length <= 4000 ? a.command : ''
+    if (!command) return answer(false)
+    const shellIs = process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix'
+    if (!checkCommand(command, { shell: shellIs }).ok) return answer(false)
+    const key = chatKey(team, me, call.chatId)
+    const folder = realFolder(key === this.key ? this.folder().path : homedir())
+    const home = realFolder(homedir())
+    const cds = cdTargets(command, folder, home)
+    if (this.flagsFor([folder, ...(cds ?? [])], cds === null)) return answer(false)
+    if (pullsThenRuns(command) || movesCode(command)) return answer(false)
+    const shell = shellKind(this.shellArgv('ai')[0] ?? '')
+    const decision = decide({ command, folder, home, platform: process.platform, shell, rules: call.alwaysOff ? [] : exactOnly(this.rules(team, me)) })
+    if (decision.kind !== 'allow') return answer(false)
+    if (decision.rules.length) return answer(true, 'rule')
+    return this.aiShellSealed() ? answer(true, 'read-only') : answer(false)
+  }
+
+  /**
+   * Auto mode's file write (TERMINAL_WRITE_CALL): one text file in the chat's folder, with the folder sync's safe writes
+   * (every parent a real folder on the same drive, checked by device and inode, a temp file, then a rename; never through
+   * a link). Written with no click only on an "allowed" verdict in this computer's own 자동; refused outside the folder,
+   * through a link, in .git or node_modules, or with no folder. In 매번 묻기 it is not offered yet (it asks in the run card
+   * after the pane's removal). A write the app made itself goes to the team as a local edit: never received code.
+   */
+  aiWrite(team: string, me: string, call: AiCall): BrowserResult {
+    const result = (text: string, ok: boolean, outcome: TerminalOutcome, by?: 'verdict'): BrowserResult => ({ callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }), terminal: { outcome, ...(by ? { by } : {}) } })
+    if (call.user === undefined || call.user !== me) return result('Not written: this request does not say whom it is for, or this computer is signed in as another person.', false, 'refused')
+    if (!this.available) return result('There is no terminal in this desktop app (a store build).', false, 'error')
+    const input = TerminalWriteInput.safeParse(call.args ?? {})
+    if (!input.success) return result(`Invalid input for terminal_write: ${input.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, false, 'error')
+    const key = chatKey(team, me, call.chatId)
+    const f = key === this.key ? this.folder() : { path: homedir(), chosen: false }
+    const home = realFolder(homedir())
+    const folder = f.chosen ? realFolder(f.path) : home
+    const rel = input.data.path.replace(/\\/g, '/')
+    const why = writeRefused(rel, folder, home)
+    if (why) return result(`Not written: ${why}.`, false, 'guard')
+    const bytes = Buffer.from(input.data.content, 'utf8')
+    if (bytes.length > TERMINAL_WRITE_MAX_BYTES) return result('Not written: the text is larger than 1 MB.', false, 'guard')
+    if (this.autoMode(team, me) !== 'auto' || call.auto?.verdict !== 'allowed') return result('Not written: on this computer files are written this way only while Auto mode is on. Use terminal_run, or ask the user.', false, 'refused')
+    try {
+      safeWrite(folder, rel, bytes)
+    } catch (e) {
+      return result((e as Error)?.name === 'UnsafePath' ? `Not written: ${rel} is through a link, not a regular file, or on another drive.` : `Not written: ${String((e as Error)?.message ?? e).slice(0, 200)}`, false, (e as Error)?.name === 'UnsafePath' ? 'guard' : 'error')
+    }
+    this.tell()
+    return result(`Wrote ${bytes.length} bytes to ${rel} in ${shortFolder(folder, homedir())} (Auto mode: the review allowed it).`, true, 'ran', 'verdict')
   }
 
   /** Remove a rule (the pane's list or Settings through the bridge; removing only narrows). It goes into the team's
@@ -1015,13 +1119,13 @@ export class TerminalHost {
     const k = personKey(team, me)
     // what happened goes back with the text, for the team's audit log (never the tab's output); rules removed since this
     // person's last result go once with it
-    const result = (text: string, ok: boolean, outcome: TerminalOutcome, extra: { tab?: string; tabBy?: TermOwner; rule?: string; added?: TermRule[]; sync?: SyncReport | null } = {}): BrowserResult => {
+    const result = (text: string, ok: boolean, outcome: TerminalOutcome, extra: { tab?: string; tabBy?: TermOwner; rule?: string; added?: TermRule[]; sync?: SyncReport | null; by?: 'rule' | 'read-only' | 'verdict' | 'person' } = {}): BrowserResult => {
       const removed = this.removed.get(k)
       this.removed.delete(k)
       return {
         callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }),
         terminal: {
-          outcome, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.tabBy ? { tabBy: extra.tabBy } : {}), ...(extra.rule ? { rule: extra.rule.slice(0, 1000) } : {}),
+          outcome, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.tabBy ? { tabBy: extra.tabBy } : {}), ...(extra.rule ? { rule: extra.rule.slice(0, 1000) } : {}), ...(extra.by ? { by: extra.by } : {}),
           ...(extra.added?.length ? { added: extra.added.map((r) => ({ pattern: r.pattern, folder: shortFolder(r.folder, homedir()) })) } : {}),
           ...(removed?.length ? { removed: removed.map((r) => ({ pattern: r.pattern, folder: shortFolder(r.folder, homedir()) })) } : {}),
           ...(extra.sync ? { sync: { got: extra.sync.received, sent: extra.sync.sent, ...(extra.sync.outcome === 'offline' ? { offline: true as const } : {}), ...(extra.sync.combine.length ? { combine: extra.sync.combine.slice(0, 20) } : {}) } } : {}),
@@ -1185,7 +1289,7 @@ export class TerminalHost {
   }
 
   /** terminal_run after the sync: the received-code check, the rules or the person's click, the line typed. */
-  private async runChecked(team: string, me: string, call: AiCall, key: string, command: string, folder: string, home: string, shell: ReturnType<typeof shellKind>, sync: FolderSync | null, synced: SyncReport | null, pending: { dirs: string[]; all: boolean }, gh: { state: GitHubFolderState; key: string; words: string } | null, result: (text: string, ok: boolean, outcome: TerminalOutcome, extra?: { tab?: string; tabBy?: TermOwner; rule?: string; added?: TermRule[]; sync?: SyncReport | null }) => BrowserResult): Promise<BrowserResult> {
+  private async runChecked(team: string, me: string, call: AiCall, key: string, command: string, folder: string, home: string, shell: ReturnType<typeof shellKind>, sync: FolderSync | null, synced: SyncReport | null, pending: { dirs: string[]; all: boolean }, gh: { state: GitHubFolderState; key: string; words: string } | null, result: (text: string, ok: boolean, outcome: TerminalOutcome, extra?: { tab?: string; tabBy?: TermOwner; rule?: string; added?: TermRule[]; sync?: SyncReport | null; by?: 'rule' | 'read-only' | 'verdict' | 'person' }) => BrowserResult): Promise<BrowserResult> {
     const github = gh?.state ?? null
     const githubKey = gh?.key ?? ''
     // a GitHub-mode folder's received commits are a flag in the same store, by its real path (main/sync/github.ts)
@@ -1194,20 +1298,31 @@ export class TerminalHost {
     // the question says "new commits" when the GitHub-mode folder of this chat is one of the flagged folders
     const pulledGit = !!github && !!flagged?.roots.includes(github.root)
     // GitHub mode: a line that brings commits or their files in is received code once it ran, whatever HEAD says (H1)
-    const moves = !!github && movesCode(command)
-    // GitHub mode: a line that brings in commits and then runs something never runs on a rule and gets no Always
-    const gitLine = !!github && pullsThenRuns(command)
+    // (and in a folder Trina's sync keeps: a git repository there brings commits in the same ways; Auto mode plan,
+    // Decisions 3: fetch then merge, pull, rebase, switch or checkout of a fetched ref, stash pop/apply, am, submodule)
+    const moves = (!!github || !!sync) && movesCode(command)
+    // GitHub mode and synced folders: a line that brings in commits and then runs something never runs on a rule and
+    // gets no Always
+    const gitLine = (!!github || !!sync) && pullsThenRuns(command)
     // the team's Always switch off: no rule of the person's holds (Claude Code's read-only set still does)
     // a call that does not say whom it is for (a server before this version): the person check cannot be made, so
     // nothing runs without a click, no rule and no read-only set, and no Always is offered (security review of #918)
     const unchecked = call.user === undefined
-    const rules = call.alwaysOff || unchecked ? [] : this.rules(team, me)
+    // Auto mode (common/terminal-auto.ts): in this computer's own 자동 only exact rules count (every ` *` rule goes to the
+    // review); a verdict runs with no click only below the floors
+    const mode = unchecked ? 'ask' : this.autoMode(team, me)
+    const allRules = call.alwaysOff || unchecked ? [] : this.rules(team, me)
+    const rules = mode === 'auto' ? exactOnly(allRules) : allRules
     let decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
+    const floor = mode === 'auto' && call.auto ? autoFloor(command, folder, home, shell) : null
+    const onVerdict = verdictRuns({ mode, verdict: call.auto?.verdict === 'allowed', floor, pulled: !!pulled, gitLine, unchecked })
     // a shell whose prompt cannot be kept plain (not zsh or bash): its prompt could run the folder's git, so nothing
     // runs there with no click (third review of #1035)
     if (decision.kind === 'allow' && !decision.rules.length && !this.aiShellSealed()) decision = { kind: 'ask', offer: [], why: 'platform' }
     let rule: string | undefined
     let added: TermRule[] | undefined
+    /** Auto mode's verdict let it run with no click */
+    let byVerdict = false
     /** the person's click on the bar: Run, or Always allow (with the rules it kept) */
     let approved: { always: string[] } | undefined
     let tab!: Tab
@@ -1215,6 +1330,11 @@ export class TerminalHost {
     for (;;) {
       if (decision.kind === 'allow' && !pulled && !gitLine) {
         rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
+      } else if (onVerdict && !byVerdict) {
+        // step 4: the review let it through, this computer is in 자동, no floor: no click (a clicked or Always-allowed
+        // run's hooks stay on, as in Claude Code: it is not a read-only no-click run)
+        rule = undefined
+        byVerdict = true
       } else {
         rule = undefined
         // while received code waits for a click: no Always on any question (a rule made now would let the next pulled
@@ -1279,6 +1399,11 @@ export class TerminalHost {
       const root = github.root
       this.github.flagNow(githubKey, root)
       tab.whenIdle = () => this.github.flagNow(githubKey, root)
+    } else if (sync && moves) {
+      // a synced folder: the line brought (or may bring) commits in: received code, asked once at the next run
+      const root = sync.root
+      this.syncStore.flags.set(root, ['*'])
+      tab.whenIdle = () => this.syncStore.flags.set(root, ['*'])
     }
     const mark = tab.tail.text().length
     tab.proc?.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
@@ -1304,6 +1429,7 @@ export class TerminalHost {
     // how it came to run, said plainly (a clicked run read as "no question" to the AI: Windows run of 2026-12-03)
     const by = rule
       ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`)
+      : byVerdict ? ' It ran without a question: Auto mode is on on the user\'s computer and the review allowed it.'
       : approved?.always.length ? ` The user approved it and allowed it for good (${approved.always.join(' | ')}).`
       : approved ? ' The user approved it (this time only).' : ''
     const lead = seen
@@ -1312,7 +1438,7 @@ export class TerminalHost {
     // the run returned: send what it changed, and again when the tab is back at its prompt (a render that ran for minutes)
     if (sync) this.sendAfterRun(tab, sync, call.chatId, call.turnId)
     const syncLine = github ? `\nThis folder uses ${gh!.words}; Trina does not sync it. Use git in the terminal as usual (pull, push, checkout): each line is checked against the user's rules.` : !synced ? '' : synced.outcome === 'offline' ? '\nNot synced: the team server could not be reached; changes are sent at the next run.' : synced.outcome === 'synced' ? `\nThe chat's folder is in step with the team (got ${synced.received} changes, sent ${synced.sent}).${synced.held ? ` ${synced.held} team changes wait until the process in the folder stops.` : ''}` : ''
-    return result(`${lead}${syncLine}\n${asTerminalData({ id: tab.id, title: tab.title, by: tab.by, running: tab.exited === null }, await tab.screen.lines(60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added, sync: synced })
+    return result(`${lead}${syncLine}\n${asTerminalData({ id: tab.id, title: tab.title, by: tab.by, running: tab.exited === null }, await tab.screen.lines(60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added, sync: synced, by: rule ? (rule === 'read-only' ? 'read-only' : 'rule') : byVerdict ? 'verdict' : 'person' })
   }
 
   /** The app quits: every tab ends. The helpers finish ending their processes after the app is gone. */
@@ -1334,7 +1460,7 @@ type Answer = 'ran' | 'declined' | 'alt' | 'timeout' | 'cancelled'
 
 /** a terminal tool call as the app gets it (BrowserCall): the person it is for, the team's Always switch, a shared
  * chat's name */
-type AiCall = { callId: string; chatId: string; turnId?: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean; shared?: { chat: string }; window?: string }
+type AiCall = { callId: string; chatId: string; turnId?: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean; shared?: { chat: string }; window?: string; auto?: TerminalAutoVerdict }
 
 /** the team server through the team page's own session (main.ts): terminal_files' tickets */
 export interface TeamIo {

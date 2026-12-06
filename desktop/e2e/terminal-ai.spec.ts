@@ -87,7 +87,7 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
     expect(ran.result.ok).toBe(true)
     expect(text(ran)).toContain('ai-42')
     const aiTab = /new tab (t\d+)/.exec(text(ran))![1]
-    expect(outcome(ran)).toEqual({ outcome: 'ran', tab: aiTab, tabBy: 'ai' })
+    expect(outcome(ran)).toEqual({ outcome: 'ran', tab: aiTab, tabBy: 'ai', by: 'person' })
     await expect(term.getByTestId('term-tab')).toHaveCount(2)
     await expect(term.locator(`[data-testid="term-tab"][data-tab="${aiTab}"]`)).toHaveAttribute('data-by', 'ai')
     await expect(term.getByTestId('term-ask')).toBeHidden()

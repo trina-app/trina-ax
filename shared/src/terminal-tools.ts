@@ -81,6 +81,19 @@ export const TERMINAL_TOOLS: Record<TerminalToolName, TerminalToolSpec> = {
   },
 }
 
+/** terminal_write (Auto mode, docs/decisions/20261206-terminal-auto-mode.md): one text file in the chat's folder on the
+ * person's computer. Kept out of TerminalToolName (browser.ts, which the Chrome extension bundles): an app-only call
+ * (api/browser-app.ts TERMINAL_WRITE_CALL). At most 1 MB of UTF-8. */
+export const TERMINAL_WRITE_MAX_BYTES = 1_000_000
+export const TerminalWriteInput = z.object({
+  path: z.string().min(1).max(1000).describe('The file\'s path relative to this chat\'s folder on the user\'s computer, e.g. "src/app.ts". Never an absolute path, never .. .'),
+  content: z.string().max(TERMINAL_WRITE_MAX_BYTES).describe('The whole new text of the file (UTF-8). It replaces the file, or makes it.'),
+})
+export const TERMINAL_WRITE_DESCRIPTION =
+  "Write one text file in this chat's folder on the user's computer (the folder terminal_run works in): the path relative to that folder, " +
+  'the whole new text (up to 1 MB). It makes the file or replaces it, never through a link and never outside the folder; .git and ' +
+  "node_modules are refused. Offered while Auto mode is on, where the review checks each write. Use it to edit files there instead of the team's file tools."
+
 /** What the desktop app runs (parseTerminalToolInput): terminal_files in its wire form */
 export type TerminalToolInput = { terminal_read: z.infer<typeof TerminalReadInput>; terminal_run: z.infer<typeof TerminalRunInput>; terminal_stop: z.infer<typeof TerminalStopInput>; terminal_files: TerminalFilesCall }
 export type ParsedTerminalCall = { [T in TerminalToolName]: { tool: T; input: TerminalToolInput[T] } }[TerminalToolName]
