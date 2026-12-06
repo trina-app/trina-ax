@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-05 23:51
 - Branch: `feat/api-key-first-default`
-- Status: in progress
+- Status: done
 - Where: server (credentials policy, migration), shared (product default), web (welcome AI step, Home no-AI line),
   docs. Why: owner decision 2026-12-06 "당분간은 기본값으로는 api 키 우선을 선택하게 하고 그 구독 공유는 옵션으로만 주자".
 - Version impact: minor. A visible onboarding change (the welcome step recommends the API key) and a changed default
@@ -67,4 +67,9 @@ Out:
 
 ## Result
 
-(to fill in)
+Built as planned, with migration 142 (140 and 141 are taken by open PRs). Onboarding asks the shared terms warning
+through one helper (`web/src/lib/sharedSubscriptions.ts`) that Admin › Team settings uses too (the confirm cap stays at
+70). `shared/src/product.ts` is in the Chrome extension's zip, so the extension went to 0.12.10. Swept every public and
+in-product text that called sharing the default: README (6 languages), FAQ, INSTALL, OFFICE, PERMISSIONS,
+TROUBLESHOOTING, for-admins, for-teams, security-and-permissions, the docs site's team-setup page (6 languages),
+`scripts/office/README.txt`, the warning text in 6 locales. The website copy is a separate PR in trina-ax-website.
