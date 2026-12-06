@@ -2,11 +2,11 @@
 
 - Date (UTC): 2026-12-06 23:32
 - Branch: `fix/run-card-timeout-return`
-- Status: in progress
+- Status: done
 - Where: desktop (run card questions, folder question, folder picker), server (terminal step words, call relay),
   shared (Chat.titleNamed). Why: the re-check of PR #1184 on Windows and Linux.
 - Version impact: patch. Bug fixes of features not released yet; `Chat.titleNamed` is a new optional field that older
-  apps ignore.
+  apps ignore (the Chrome extension builds from the shared API, so it goes 0.12.15 -> 0.12.16, patch).
 
 ## Goal
 
@@ -50,11 +50,24 @@ None new. Follows docs/decisions/20261206-terminal-pane-removed.md and 20261201-
 
 ## Tests
 
-- Unit: `tests/unit/e-run-card.test.ts` (folder names, picked path cleaning, the request's deadline across re-placing),
+- Unit: `tests/unit/e-run-card.test.ts` (folder names, picked path cleaning), `tests/unit/e-run-card-deadline.test.ts`
+  (the request's deadline across re-placing, the server deadline, a resent call),
   `tests/unit/b-terminal-shared.test.ts` (step words for a server timeout with the window alive, and the app's
   "no answer").
-- Desktop e2e: `terminal-ai.spec.ts`.
+- Desktop e2e: the whole suite, one worker.
 
 ## Result
 
-(filled in at the end)
+1. Item 10: the app's own wait never restarted on a move (it was set once per question), but each question of a
+   request had its own 3 minutes and started after the sync, so a request could outlive the server's 4-minute wait; and
+   an answer the app sent could be lost on the way (the step then said "app closed"). Now one wait per request from its
+   first arrival, capped by the server's deadline less 20 s; and the server reads its own timeout with the window still
+   connected as "no answer", cancels the call in the app, and the step says "답이 없어서 실행하지 않았어요".
+2. Item 7 is real, not xdotool. Tried with Electron 44.11.6 and the in-process GTK3 chooser in a Linux container:
+   typing a folder path in the location bar and pressing Return closes the dialog with `canceled: true` and no path
+   (with or without a trailing slash, with or without a window manager); plain GTK3 with the same keys accepts, so the
+   loss is in Chromium's handling of that response and cannot be fixed in the app short of replacing the dialog.
+   Clicking Open works. With Open, GTK can return a file, a path that is not there, or (typed with a trailing slash)
+   the folder's first subfolder; the app now takes a file's folder, makes a new typed folder under an existing one, and
+   refuses anything else. The first-subfolder case cannot be told apart from a real pick.
+3. Item 8: "New folder" uses the project's name, or a solo chat's title only when the person named it.
