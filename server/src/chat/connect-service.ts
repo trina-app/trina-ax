@@ -51,6 +51,8 @@ import { egressOf } from '../tools/egress'
 import { turnPerson } from './tools'
 import { existingVault, mayGoTo, namedBy, type CapturedKey } from './captured-keys'
 import { ownRecentMessages } from './typed-secrets'
+import { mayManageNow } from '../auth/manage-context'
+import { STEP_UP_REASON, STEP_UP_TOOL_TEXT } from './step-up'
 
 /** The connections connect_service checks a new one against, as this person may use them now, and how many count
  * toward the limit of `scope` as service.ts create counts them (personalCounts): a member's connection made from an
@@ -410,6 +412,8 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
     const r = getRow(db, a.data.connection)
     const teamFix = !!r && r.scope === 'team' && isAdmin(viewer.role) && !r.google_app
     if (!r || (!teamFix && (r.scope !== 'personal' || r.owner_user_id !== viewer.id))) return early('No card: there is no such connection of this person. Use the id listed under "Connected services".', 'no connection')
+    // fixing a team connection is management: an owner or admin whose sign-in has not stepped up hears the step-up
+    if (teamFix && !mayManageNow(rt.ctx, viewer.id, viewer.role)) return early(STEP_UP_TOOL_TEXT, STEP_UP_REASON)
     // an app on the person's computer has no sign-in or key, and only the person sets its command, in Settings on
     // that computer (docs/decisions/20261118-local-app-connectors.md): never a card
     if (r.local_app) return early(`${r.name} is an app on the person's computer: it has no sign-in or key, and only the person sets it up, in ${SCREEN.connectors(L, r.name)} in the desktop app on that computer. No card was shown.`, 'app on the computer')
@@ -475,6 +479,9 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
     if (scope === 'team' && !isAdmin(viewer.role)) {
       return early(`Only an admin can add a team connection, and this person is not one. ${refusal({ done: 'No card was shown.', why: { kind: 'permission', what: 'team connections are added by admins', grant: ['an admin'], how: SCREEN.adminMcp(L) }, next: 'offer a personal connection instead (scope personal), or tell them an admin can add it for the team' })}`, 'team needs an admin')
     }
+    // an owner or admin whose sign-in has not stepped up: a team connection is management (auth/manage-context.ts), so
+    // no card that its button would refuse; the one step-up answer (chat/step-up.ts)
+    if (scope === 'team' && !mayManageNow(rt.ctx, viewer.id, viewer.role)) return early(STEP_UP_TOOL_TEXT, STEP_UP_REASON)
     // an unlisted MCP address whose kind or sign-in the AI did not know (or guessed as a sign-in): the service is asked
     // first, so the card offers what it really takes (no dead-end sign-in button) or there is no card at all. Not when a
     // connection or a template at that address is already there: its own kind and sign-in, and the checks below decide
@@ -813,7 +820,8 @@ export async function finishCard(ctx: AppContext, exec: TurnExec | undefined, au
     return { state: 'skipped' }
   }
   if (kept.running) return fail('conflict', tr('connectBusy', L))
-  if (card.scope === 'team' && !isAdmin(viewer.role)) return fail('forbidden', tr('connectTeamAdmin', L))
+  // a team connection is management: an owner or admin whose sign-in passed its step-up (auth/manage-context.ts)
+  if (card.scope === 'team' && !mayManageNow(ctx, viewer.id, viewer.role)) return fail('forbidden', tr('connectTeamAdmin', L), isAdmin(viewer.role) ? { params: { reason: 'step_up_required' } } : undefined)
   // set before the first await, so a second button meanwhile sees it; the tool waits for it after the card closed
   const run = body.action === 'done' ? done(ctx, exec, viewer, body.requestId, card, kept, L) : connect(ctx, exec, viewer, body, card, kept, L)
   kept.running = run

@@ -27,7 +27,8 @@ const policy: Record<string, string> = {
 }
 const bookkeeping: Record<string, string> = {
   // auto_mode: the person's auto mode (chat/auto-mode.ts), never used in a confidential chat (always-allow.ts autoHere)
-  users: 'name email locale created_at prefs last_seen_at locale_follows_team password_reset_by password_reset_at temp_password_failures auto_mode',
+  // google_mfa_seen_at, step_up_locked_until: the admin step-up (140_a: auth/mfa.ts), never access to files
+  users: 'name email locale created_at prefs last_seen_at locale_follows_team password_reset_by password_reset_at temp_password_failures auto_mode google_mfa_seen_at step_up_locked_until',
   groups: 'name description', group_members: '', folders: 'created_at', folder_rules: 'updated_by updated_at',
   // tools_total, tools_total_more, tools_dropped: how many tools the service offers, and how many were too large (counts
   // for Settings and the instructions; tools_json is the policy); tools_rev: moves on with tools_json (the parsed lists in memory, store.ts savedTools)

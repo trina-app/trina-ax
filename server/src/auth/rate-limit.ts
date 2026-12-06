@@ -22,8 +22,11 @@ export interface Limits {
   perAppCode: number
   /** Google sign-ins started per client IP, right or wrong (auth/google-login.ts): each one is a row and a page at Google */
   perGoogleStart: number
-  /** wrong sign-in codes (two-step sign-in, routes/auth.ts) per sign-in session, in `windowMs` */
+  /** wrong authenticator codes (the admin step-up, routes/auth.ts) per sign-in session, in `windowMs` */
   perMfa: number
+  /** wrong recovery codes (and anything that is not 6 digits) per sign-in session, in `windowMs`: their own limit, so
+   * wrong authenticator codes never refuse a recovery code (QA of the admin step-up, 2026-12-05) */
+  perMfaRecovery: number
   /** wrong codes of one person in `mfaDayMs`, across sign-ins and networks: never a refusal of its own (round 2 of the
    * re-audit 2026-12-03: an attacker could fill it and lock the real person out). At it the person is "under attack":
    * the owners are told and each network gets only `perMfaNetDayUnderAttack` wrong authenticator codes */
@@ -48,9 +51,9 @@ export interface Limits {
   mfaDayMs: number
 }
 
-export const DEFAULT_LIMITS: Limits = { windowMs: 15 * 60_000, perAccount: 10, perIp: 30, perNetIp: 300, perReauth: 5, perTokenIp: 30, perLink: 30, perAppCode: 10, perGoogleStart: 30, perMfa: 5, perMfaDay: 20, perMfaNetDay: 10, perMfaNetDayUnderAttack: 1, perMfaUnknownDay: 100, perMfaIpDay: 50, perMfaRecoveryNetDay: 20, perMfaRecoveryIpDay: 50, perMfaRecoveryUnknownDay: 100, mfaDayMs: 24 * 3600_000 }
+export const DEFAULT_LIMITS: Limits = { windowMs: 15 * 60_000, perAccount: 10, perIp: 30, perNetIp: 300, perReauth: 5, perTokenIp: 30, perLink: 30, perAppCode: 10, perGoogleStart: 30, perMfa: 5, perMfaRecovery: 5, perMfaDay: 20, perMfaNetDay: 10, perMfaNetDayUnderAttack: 1, perMfaUnknownDay: 100, perMfaIpDay: 50, perMfaRecoveryNetDay: 20, perMfaRecoveryIpDay: 50, perMfaRecoveryUnknownDay: 100, mfaDayMs: 24 * 3600_000 }
 
-export type LimitKind = 'account' | 'ip' | 'net-ip' | 'reauth' | 'token-ip' | 'link' | 'app-code' | 'google-start' | 'mfa' | 'mfa-day' | 'mfa-net' | 'mfa-unknown-day' | 'mfa-ip' | 'mfa-recovery-net' | 'mfa-recovery-ip' | 'mfa-recovery-unknown-day'
+export type LimitKind = 'account' | 'ip' | 'net-ip' | 'reauth' | 'token-ip' | 'link' | 'app-code' | 'google-start' | 'mfa' | 'mfa-recovery' | 'mfa-day' | 'mfa-net' | 'mfa-unknown-day' | 'mfa-ip' | 'mfa-recovery-net' | 'mfa-recovery-ip' | 'mfa-recovery-unknown-day'
 /** `limit`: this key's limit instead of its kind's (the code step tightens a network's while the person is under attack) */
 export interface LimitKey { kind: LimitKind; id: string; limit?: number }
 
@@ -101,6 +104,8 @@ export const appCodeKey = (userId: string): LimitKey => ({ kind: 'app-code', id:
 /** wrong sign-in codes of one sign-in session (re-audit 2026-12-03 P2: no longer the person's re-check counter, so a
  * password holder guessing codes in their own sign-in neither locks the real person's code step nor their re-checks) */
 export const mfaKey = (sessionId: string): LimitKey => ({ kind: 'mfa', id: sessionId })
+/** wrong recovery codes (and strings that are no 6-digit code) of one sign-in session (Limits.perMfaRecovery) */
+export const mfaRecoveryKey = (sessionId: string): LimitKey => ({ kind: 'mfa-recovery', id: sessionId })
 /**
  * The network a code-step try counts under (round 2 of the re-audit 2026-12-03): an IPv4 /24, an IPv6 /48, one bucket
  * when the IP is unknown. Coarser than limitIp, so one attacker's neighbouring addresses (a cloud range, the /64s of
@@ -154,6 +159,7 @@ export class RateLimiter {
       case 'app-code': return this.limits.perAppCode
       case 'google-start': return this.limits.perGoogleStart
       case 'mfa': return this.limits.perMfa
+      case 'mfa-recovery': return this.limits.perMfaRecovery
       case 'mfa-day': return this.limits.perMfaDay
       case 'mfa-net': return this.limits.perMfaNetDay
       case 'mfa-unknown-day': return this.limits.perMfaUnknownDay

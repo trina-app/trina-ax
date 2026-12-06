@@ -248,20 +248,33 @@ export const SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: an authenticator was confirmed with a made-up code: ${r.text}`) } },
   verifyMfa: { skipPositive: true, build: (c) => c.post('/api/me/mfa/verify', { code: '000000' }), scope: 'self',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up code: ${r.text}`) } },
+  // text-message codes (auth/sms.ts): hosted servers only, each person's own; this world is self-installed with the
+  // step-up off, so nobody adds a number, gets a code texted, confirms or removes one
+  startSmsEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/enrol', { phone: '01012345678', consent: true, password: 'Not-the-password-0000' }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: added a text-message number where none is offered: ${r.text}`) } },
+  confirmSmsEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/enrol/confirm', { code: '000000' }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a number was confirmed with a made-up code: ${r.text}`) } },
+  sendSmsCode: { skipPositive: true, build: (c) => c.post('/api/me/mfa/sms/send', {}), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: had a code texted where none is offered: ${r.text}`) } },
+  removeSms: { skipPositive: true, build: (c) => c.del('/api/me/mfa/sms'), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: removed a number nobody added: ${r.text}`) } },
   // trusted devices (auth/mfa.ts): only the caller's own, nothing in the request names anyone; forgetting ends only theirs
   myTrustedDevices: { build: (c) => c.get('/api/me/mfa/trusted-devices'), scope: 'self' },
   forgetTrustedDevices: { build: (c) => c.del('/api/me/mfa/trusted-devices'), scope: 'self' },
-  // new recovery codes: an owner's or admin's own, verified sign-in and the password again; a wrong one never mints codes
-  renewMfaRecoveryCodes: { skipPositive: true, build: (c) => c.post('/api/me/mfa/recovery-codes', { password: 'Not-the-password-0000' }), scope: 'byLevel',
-    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: made recovery codes with a wrong password: ${r.text}`) } },
+  // new recovery codes: an owner's or admin's own, from a stepped-up sign-in (an admin endpoint, no body); where the
+  // step-up is off (this world) nobody gets any, and never a member
+  renewMfaRecoveryCodes: { skipPositive: true, build: (c) => c.post('/api/me/mfa/recovery-codes'), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: made recovery codes where the step-up is off: ${r.text}`) } },
+  // removing my authenticator: an owner's or admin's own, from a stepped-up sign-in; nobody here has one
+  removeMfaAuthenticator: { skipPositive: true, build: (c) => c.del('/api/me/mfa/totp'), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: removed an authenticator nobody set up: ${r.text}`) } },
+  // Confirm with Google: an owner's or admin's own sign-in only, with a linked Google login; never a member, and never
+  // where the step-up is off (this world)
+  startGoogleStepUp: { skipPositive: true, build: (c) => c.post('/api/me/mfa/google'), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: started a Google step-up where none applies: ${r.text}`) } },
   // an owner resets someone's authenticator: owners only, with the password again
   resetUserMfa: { skipPositive: true, build: (c) => c.post('/api/admin/users/bob/mfa-reset', { password: 'Not-the-password-0000' }), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: reset an authenticator with a wrong password: ${r.text}`) } },
-  // two-step sign-in for every owner and admin (auth/mfa.ts mfaPolicy): the owner reads it; changing it needs the
-  // owner's password again, so a wrong one never changes it
-  adminMfa: { build: (c) => c.get('/api/admin/admin-mfa'), scope: 'byLevel' },
-  setAdminMfa: { skipPositive: true, build: (c) => c.put('/api/admin/admin-mfa', { password: 'Not-the-password-0000', on: true }), scope: 'byLevel',
-    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: changed the two-step rule with a wrong password: ${r.text}`) } },
   completePasswordReset: { skipPositive: true, build: (c, w) => c.post(`/api/password-resets/${w.ids.resetToken}`, { password: 'Changed-pass-Fox-9087-qq' }), scope: 'byLevel',
     todo: {}, },
 

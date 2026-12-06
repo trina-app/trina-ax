@@ -71,14 +71,15 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
 - My setup card, "Connect your tools" (`MyToolsRow.tsx`, `myTools.ts`): every member, phone too.
 - Admin: `/admin/connectors/<id>` (label "Connected apps"). Personal: `/settings/connectors/<id>` (label "Connectors").
 - Mobile apps are a wrapper around the web app (`mobile/README.md`): no connection screen of their own.
-- Google and two-step sign-in (decisions [20261203-admin-mfa-google](decisions/20261203-admin-mfa-google.md),
-  [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)): while the team has Google
-  connected for the whole team (a Drive shared with the team, or a team Gmail, Calendar, Docs or Sheets, with stored
-  tokens whatever its status) every owner and admin must use two-step sign-in. A person's own Drive or Google app, Sign
-  in with Google and generic team MCP connections do not count. An owner or admin without an authenticator sees one
-  line about it before Google opens in the team Drive and team Google app dialogs (`GoogleMfaNote.tsx`); members and
-  the personal rows show nothing. An owner's or admin's password reset or reset link for a person (when made and when
-  used) drops that person's own Google tokens (Drive removed, Google apps "Reconnect").
+- Google and two-step verification (decision [20261205-admin-step-up-mfa](decisions/20261205-admin-step-up-mfa.md)): no
+  connection, personal or team, changes who is asked. Owners and admins confirm with a second factor when they open
+  the admin pages; signing in with Google counts as that confirmation when Google says its own 2-Step Verification was
+  used (the id_token's `amr`). Making a team connection is management: an owner or admin whose sign-in has not
+  confirmed gets the confirmation step on the click. An owner's or admin's password reset or reset link for a person
+  (when made and when used) drops that person's own Google tokens (Drive removed, Google apps "Reconnect";
+  [20261204-admin-mfa-team-google-only](decisions/20261204-admin-mfa-team-google-only.md)). On a hosted team an owner or
+  admin may also confirm with a texted code; the text is sent through the hosting service, never a connection, and a
+  self-installed server offers none ([20261205-admin-step-up-sms](decisions/20261205-admin-step-up-sms.md)).
 - The desktop terminal (`terminal_*` tools; not a connection, the person's own computer): desktop app only, never the
   web or a phone. It works in shared and project chats behind the person's once-per-person notice, as their own
   connections do (docs/decisions/20261201-terminal-shared-heavy-jobs.md). Its "Always allow" rules are kept by the
