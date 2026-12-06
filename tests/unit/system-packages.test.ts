@@ -1201,6 +1201,18 @@ describe('every install path reads the list', () => {
     expect(read('scripts/dev-env/srt/uninstall-srt.sh')).toContain('[ -d /opt/trina/hyperframes ] || rm -rf /opt/trina/node /opt/trina/node-v*')
   })
 
+  test('uv and uvx: both installers fetch the list\'s pin by sha256 into /opt/trina/uv, and a run has it on PATH', () => {
+    for (const f of ['scripts/dev-env/srt/install-srt.sh', 'scripts/dev-env/srt/install-srt-mac.sh']) {
+      const t = read(f)
+      expect(t).toContain('pk_art uv "$PLATFORM" version')
+      expect(t).toContain('pk_fetch "$(pk_art uv "$PLATFORM" url)" "$(pk_art uv "$PLATFORM" sha256)" "$(pk_art uv "$PLATFORM" size)"')
+      expect(t).toContain('ln -sfn "uv-$UV_VERSION" "$OPT/uv"')
+      expect(t).toContain('"$OPT/uv/uvx" --version')
+    }
+    expect(read('server/src/devenv/srt/config.ts')).toContain("BOX_UV_BIN = '/opt/trina/uv'")
+    expect(read('scripts/dev-env/srt/uninstall-srt.sh')).toContain('/opt/trina/uv /opt/trina/uv-*')
+  })
+
   test('srt: one version in the list, the server, package.json and the lockfile', () => {
     const srt = LIST.artifacts.srt!
     expect(srt.version).toBe(SRT_VERSION)

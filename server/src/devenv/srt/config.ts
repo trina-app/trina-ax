@@ -458,6 +458,8 @@ export function resolveRunCwd(root: string, rel: string): string | null {
  * other packages go into a venv of the folder (python3 -m venv .venv). */
 export const BOX_PYTHON_BIN = '/opt/trina/python/python-pptx/current/bin'
 /** Node libraries of a run (pptxgenjs, docx: scripts/dev-env/srt/node-libs.package-lock.json), on NODE_PATH */
+/** uv and uvx (the list's uv: install-srt.sh, install-srt-mac.sh), on a run's PATH after node and Python */
+export const BOX_UV_BIN = '/opt/trina/uv'
 export const BOX_NODE_LIBS = '/opt/trina/node-libs/current/node_modules'
 /** The document skills' folder in the server's read-only bin folder (devenv/doc-skills.ts) */
 export const DOC_SKILLS_DIR = 'doc-skills'
@@ -536,7 +538,7 @@ export function runEnv(i: EnvInput): Record<string, string> {
     // run xcrun, which needs the developer folder that xcode-select names), Homebrew's programs when the Mac has them
     // (MAC_SYSTEM_READ_PATHS); /usr/local is not readable there
     // the git wrapper first (git-guard.ts): every git call checks the repository's settings
-    PATH: mac ? `${devenvPaths(i.base).bin}:${node}:${boxPython ?? '/opt/trina/python3/bin'}:/Library/Developer/CommandLineTools/usr/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${devenvPaths(i.base).bin}:${node}:${boxPython ? `${boxPython}:` : ''}/usr/local/bin:/usr/bin:/bin`,
+    PATH: mac ? `${devenvPaths(i.base).bin}:${node}:${boxPython ?? '/opt/trina/python3/bin'}:${BOX_UV_BIN}:/Library/Developer/CommandLineTools/usr/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${devenvPaths(i.base).bin}:${node}:${boxPython ? `${boxPython}:` : ''}${BOX_UV_BIN}:/usr/local/bin:/usr/bin:/bin`,
     ...(nodeLibs ? { NODE_PATH: nodeLibs } : {}),
     // Korean, Japanese and Chinese in what a command draws (ffmpeg drawtext, matplotlib, LibreOffice): QA TC-7043
     ...(fonts ? { FONTCONFIG_FILE: path.join(fonts, 'fonts.conf'), MATPLOTLIBRC: path.join(fonts, 'matplotlibrc') } : {}),
