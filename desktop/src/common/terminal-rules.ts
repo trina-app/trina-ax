@@ -496,10 +496,12 @@ function existsIn(value: string, cwd: string): boolean {
   try { return value.length < 256 && !value.includes('\0') && !!lstatSync(join(cwd, value)) } catch { return false }
 }
 
-/** a word that names a path: absolute, from the home folder, with a `..` step, with a slash (not an address), or an
- * existing file or folder under the working folder */
+/** a word that names a path: absolute, from the home folder, with a `..` step, with a slash, or an existing file or
+ * folder under the working folder. An address (`https://h/x`) is one too: to a program it is the relative path
+ * `https:/h/x` when it opens it as a file, and a symlink named `https:` in the folder would make that a path outside.
+ * It is read by its real path, so with no `https:` there it stays in the folder and `curl https://…` is unchanged. */
 function pathLike(value: string, cwd: string): boolean {
-  if (!value || value.includes('://')) return false
+  if (!value) return false
   if (value.startsWith('/') || value === '~' || value.startsWith('~/')) return true
   if (value.split('/').includes('..') || value === '..') return true
   if (value.includes('/')) return true
@@ -508,8 +510,8 @@ function pathLike(value: string, cwd: string): boolean {
 
 /** Paths written inside a word (security reviews of #918): a short option's value (`-f/tmp/x`, `-f./link/x.mk`),
  * what follows `=`, `:` or `,` (`movie=link/s.png`, `x:/etc/passwd`), a `file:` URL anywhere in the word
- * (`async:file:///Users/…`), and any `~/` or `..` step. Every one is checked by its real path, relative ones too; a
- * network address (`//host/…` after a scheme) is not a path here. */
+ * (`async:file:///Users/…`), and any `~/` or `..` step. Every one is checked by its real path, relative ones too; an
+ * address after `=` (`OUT=https://h/x`) is checked whole, as the relative path it is to the shell. */
 function embedded(value: string): { paths: string[]; unsure: boolean } {
   const paths: string[] = []
   if (/(^|[\/=:,])\.\.([\/,:]|$)/.test(value) || value.includes('~/') || /[=:,]~/.test(value)) return { paths, unsure: true }
@@ -527,6 +529,8 @@ function embedded(value: string): { paths: string[]; unsure: boolean } {
     if (v.startsWith('//')) continue
     paths.push(v)
   }
+  // an address after = , ( [ and the like (`OUT=https://h/x`), whole: a relative path when opened as a file (pathLike)
+  for (const m of value.matchAll(/[=,;(\[{'"@]([^\s=:,;'"\])}]+:\/\/[^\s,;'"\])}]*)/g)) paths.push(m[1]!)
   return { paths, unsure: false }
 }
 
@@ -1367,6 +1371,9 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
     // after a pipe only the ones that shape objects and bind no path from them (Test-Path would bind a file's path)
     if (at.piped && !PS_PIPE_SHAPERS.has(cmd.name)) return { kind: 'ask', why: 'form', cmdlet: true }
     if (PS_PATH_CMDLETS.has(cmd.name) && !winPathsInside(words, i.folder, i.folder, fs)) return { kind: 'ask', why: 'outside', cmdlet: true }
+    // a wildcard in a path cmdlet's word (`Get-FileHash ?`, `Test-Path -Path ?`): it may match a junction that points
+    // outside the folder, and an exact rule would cover whatever it matches later
+    if (PS_PATH_CMDLETS.has(cmd.name) && words.slice(1).some((w) => !w.param && w.glob)) return { kind: 'ask', why: 'outside', cmdlet: true }
     const hit = rules.find((r) => !r.pattern.includes('*') && r.pattern === text)
     if (hit) return { kind: 'rule', rule: hit, cmdlet: true }
     return text.includes('*') ? { kind: 'ask', why: 'unshowable', cmdlet: true } : { kind: 'offer', text, cmdlet: true }
@@ -1385,6 +1392,12 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
       if (!bound || bound.some((b) => b.param.kind === 'path' || b.param.kind === 'wildpath')) return { kind: 'ask', why: 'form', cmdlet: true }
     }
     if (!winPathsInside(words, i.folder, i.folder, fs)) return { kind: 'ask', why: 'outside', cmdlet: true }
+    // a wildcard in a word bound as a path (`gc ?`, `gci -Path ?`), or in any word this cannot bind: it may match a
+    // junction that points outside the folder; asked with no Always (a -Filter name pattern stays)
+    if (words.slice(1).some((w) => w.glob)) {
+      const bound = bindReadOnly(cmd.name, words.slice(1))
+      if (!bound || bound.some((b) => (b.param.kind === 'wildpath' || b.param.kind === 'path') && b.word.glob)) return { kind: 'ask', why: 'outside', cmdlet: true }
+    }
     // the paths were checked before the line runs: after a command that is not read-only (a build may turn `out` into
     // a junction outside the folder) a cmdlet with a path is not a no-click read; it needs its own exact rule (security
     // review of #1141)

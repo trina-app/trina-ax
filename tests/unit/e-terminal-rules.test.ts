@@ -403,6 +403,22 @@ describe('security review of #918: every exploit line is asked', () => {
     // an address on the network is not a path here
     expect(d('curl -O https://x.example/a/b.mp4', r).kind).toBe('allow')
   })
+  test('B2. an address word is a relative path: a symlink named `https:` in the folder makes it outside (2026-12-06)', () => {
+    const dir = join(home, 'work', 'UrlSite')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(outside, 'passwd'), 'x')
+    symlinkSync(outside, join(dir, 'https:'))
+    symlinkSync(outside, join(dir, 'x:'))
+    const at = (c: string, rules: TermRule[] = []) => decide({ command: c, folder: dir, home, platform: 'darwin', shell: 'posix', rules })
+    const r = [rule('cat *', dir), rule('curl *', dir), rule('make *', dir), rule('node a.js *', dir)]
+    for (const c of ['cat https://passwd', 'cat x://passwd', 'curl -o https://passwd x', 'node a.js OUT=https://passwd', 'node a.js --in=x://passwd', 'node a.js -ihttps://passwd', 'cat https://passwd https://passwd'])
+      expect(at(c, r), c).toEqual({ kind: 'ask', offer: [], why: 'outside' })
+    for (const c of ['cat https://passwd', 'head x://passwd']) expect(at(c).kind, c).toBe('ask')
+    // with no such symlink, an address stays as before
+    expect(d('curl -O https://x.example/a/b.mp4', [rule('curl *')]).kind).toBe('allow')
+    expect(d('node a.js URL=https://x.example/a', [rule('node a.js *')]).kind).toBe('allow')
+    expect(d('node a.js --url=s3://bucket/x', [rule('node a.js *')]).kind).toBe('allow')
+  })
   test('C. an unquoted glob with a slash (through a symlink)', () => {
     asked('cat lin*/.zshrc', [rule('cat *')])
     asked('cat lin?/x', [rule('cat *')])
