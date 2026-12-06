@@ -108,12 +108,18 @@ export async function terminalTurnReport(exec: Exec & Pick<TurnExec, 'abort'>): 
   }
 }
 
-/** a name or remote as one quoted, plain line: no control characters, no line breaks, one space, cut */
-const oneLine = (s: string, max: number) => JSON.stringify(s.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max))
+/** no control, format (bidi, zero-width), line or paragraph separator, or private-use character (security review of
+ * #1167 L1) */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}]/gu
+/** a remote as one quoted line */
+const oneLine = (s: string, max: number) => JSON.stringify(s.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim().slice(0, max))
+/** the folder's name as the review reads it: letters, digits, space, '.', '_' and '-' only, at most 40 characters, so it
+ * can carry no instruction text */
+export const plainName = (s: string): string => s.replace(INVISIBLE, '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40).trim() || 'folder'
 /** a remote the review may trust: an http(s) address with no user part (a token can sit there), an ssh or git address
  * (a plain user such as git@), or scp-like user@host:path; no spaces, no password, nothing that reads as words */
 const HOST = String.raw`[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?`
-const PATH = String.raw`(?:\/[A-Za-z0-9._~%/+-]*)?`
+const PATH = String.raw`(?:\/[A-Za-z0-9._~/+-]*)?`
 const REMOTE = new RegExp(String.raw`^(?:https?:\/\/${HOST}${PATH}|(?:ssh|git):\/\/(?:[A-Za-z0-9._-]{1,64}@)?${HOST}${PATH}|[A-Za-z0-9._-]{1,64}@[A-Za-z0-9.-]{1,253}:[A-Za-z0-9._~/+-]{1,400})$`)
 export const trustedRemote = (r: string): boolean => r.length <= 500 && REMOTE.test(r)
 
@@ -127,7 +133,7 @@ export function autoEnvironment(folder: TerminalFolderFacts | null | undefined):
   const lines = ["Where commands run: terminal_run runs one command line on the user's own computer (Trina's desktop app), in the folder chosen for this chat. The working directory, home folder and git state this session reports are the team server's chat folder, not that computer."]
   if (!folder) return [...lines, 'Trusted repo: none known (the chat has no folder with a git repository reported).']
   const remotes = folder.remotes.filter(trustedRemote).slice(0, 5)
-  lines.push(`Trusted repo: the user's folder ${oneLine(folder.name, 80)} on their own computer, where terminal_run works${remotes.length ? `, and its configured remotes ${remotes.map((r) => oneLine(r, 300)).join(', ')}` : ' (no remotes configured)'}`)
+  lines.push(`Trusted repo: the user's folder ${JSON.stringify(plainName(folder.name))} on their own computer, where terminal_run works${remotes.length ? `, and its configured remotes ${remotes.map((r) => oneLine(r, 300)).join(', ')}` : ' (no remotes configured)'}`)
   lines.push(`Repository visibility: ${folder.visibility}`)
   return lines
 }
@@ -190,8 +196,12 @@ export function takeAsked(s: TerminalAutoState, command: string, now = Date.now(
  * again), anything else (no, no answer, an error, not an Auto turn) = no decision, so the review decides. Only Claude
  * Code calls it: the model never has it (--disallowedTools). It never changes the call.
  */
+/** marks the one real hook tool: chat/tools.ts add() refuses any other tool of that name (a connector's), so nothing
+ * can stand in for it (security review of #1167) */
+export const HOOK_TOOL = Symbol('terminal hook tool')
+export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([TERMINAL_CHECK_TOOL])
 export function terminalCheckTool(exec: TurnExec): Tool {
-  return {
+  const tool: Tool = {
     name: TERMINAL_CHECK_TOOL,
     description: 'Internal: the rule check of the terminal hook. Not for the assistant.',
     inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
@@ -214,6 +224,7 @@ export function terminalCheckTool(exec: TurnExec): Tool {
       }
     },
   }
+  return Object.assign(tool, { [HOOK_TOOL]: true })
 }
 
 /** Is the first connection the person's Claude Code turns would use now a Claude subscription? (Me.terminalAuto) */

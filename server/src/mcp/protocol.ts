@@ -63,7 +63,8 @@ export function makeHandler(files: FileService, db: Database, ctx: ToolCtx, extr
     const toolUseId = toolUseIdOf(params)
     // (Auto mode's rule check is Claude Code's hook calling, never a model's tool call: no agent to wait for, and its
     // tool does nothing with files; chat/terminal-auto.ts)
-    const call = owner ?? (name === TERMINAL_CHECK_TOOL && extra?.has(name) ? { files: ctx.files, agent: null, known: false } : await ctx.files.forCall(toolUseId, { signal: ctx.signal }))
+    // (the audit row says it was the hook; chat/tools.ts add() keeps the name for Trina's own tool alone)
+    const call = owner ?? (name === TERMINAL_CHECK_TOOL && extra?.has(name) ? { files: ctx.files, agent: 'hook', known: true } : await ctx.files.forCall(toolUseId, { signal: ctx.signal }))
     const audit = { run: (turnId: string | null, userId: string, tool: string, summary: string, ok: number) => insert.run(turnId, userId, tool, summary, ok, toolUseId, call.agent) }
     // the person as they are now (tab 2 "권한 회수": access that shrank applies from the next tool call): role and
     // groups are loaded again for every call, and a disabled or deleted account gets nothing

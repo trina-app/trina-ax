@@ -4,6 +4,8 @@ import { autoBlockKey, autoConnectionKind, autoEnvironment, autoLine, countAutoB
 import { auditTerminal } from './terminal-tools'
 import type { CredentialKind } from '@mycel/shared/api'
 import { AUTO_REVIEWED_TOOLS, TERMINAL_CHECK_TOOL } from '../engine/claude'
+import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE } from '../engine/claude-parse'
+import { quotesOnBranch } from './read-rooms'
 import { chatFilePath, isReservedPlace, parsePlace } from '@mycel/shared/places'
 import { seesChatFiles } from './chat-files-access'
 import { chatFileCopyOf, chatMadeOwnFile, chatOwnsFile } from './chat-file-tool'
@@ -1357,7 +1359,10 @@ export class TurnExec {
     this.folderSyncMissed = (await turnStartSync(this)) === 'not synced'
     // Auto mode for the AI's commands (chat/terminal-auto.ts): what the server knows, then the app's own mode on that
     // computer and the folder's facts. Any "no" is today's turn; the tool set then has no hook tool
-    this.terminalAutoOff = terminalAutoServerOff(this, { engine, claude, othersWords: othersWrote || this.forkCopy })
+    // (other people's words that can reach the engine as the sender's message: a shared or project chat, a chat others
+    // wrote in, a fork, and a quote of someone else's room message as `>` lines on the branch, the ✦ side chat's "Ask
+    // Trina about this": security review of #1167 M1)
+    this.terminalAutoOff = terminalAutoServerOff(this, { engine, claude, othersWords: othersWrote || this.forkCopy || (!!userMsg.id && quotesOnBranch(rt.db, userMsg.id)) })
     if (this.terminalAutoOff === null) {
       const report = await terminalTurnReport(this)
       if (this.stopReason) return
@@ -2117,8 +2122,12 @@ export class TurnExec {
           }
           this.launchModel = model ?? null
           // Auto only on a connection that passes the review (a Claude subscription through the model proxy)
-          this.autoAttempt = !!this.terminalAuto && managed && autoConnectionKind(attemptKind)
-          if (this.terminalAuto && !this.autoAttempt) this.terminalAutoOff = 'connection'
+          // ...and only when the user message holds the person's own words: replayed tool output (<answered_cards>, the
+          // earlier cards' results), room names, the answer so far after a recovery, or a stopped answer's text sit in it
+          // otherwise, and the review would read them as the person's (security review of #1167 M2): today's dontAsk
+          const notOwnWords = !!ranAgain || !!earlierQ || !!refs || (!!recoveries && !resume && !continueNote) || (resume && !!unfinished && !continueNote)
+          this.autoAttempt = !!this.terminalAuto && managed && autoConnectionKind(attemptKind) && !notOwnWords
+          if (this.terminalAuto && !this.autoAttempt) this.terminalAutoOff = notOwnWords ? 'shared' : 'connection'
           const systemPrompt = continuePrompt(!resume, sid) + (this.autoAttempt ? sinceForInstructions(resume, sid) : '')
           // a fresh session: which lines of the turn context its instructions hold, so its later turns leave them out
           if (!resume) this.keepContextBaseline(sid, () => contextBaseline(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null }, systemPrompt))
@@ -2994,13 +3003,18 @@ export class TurnExec {
     const cmd = this.autoCalls.get(id)
     if (!s || cmd === undefined) return false
     this.autoCalls.delete(id)
+    // a call our tool server answered ran, whatever its output says (output that holds the review's words is not a
+    // block: security review of #1167 L2)
+    if (this.reachedTools(id)) return false
     const classifierMs = takeAsked(s, cmd)
     const { spec } = this
     const shown = this.redact(cmd.replace(/\s+/g, ' ').trim().slice(0, 120))
     this.updateStep(id, { status: 'error', endedAt: new Date().toISOString(), label: `${tr('terminalAutoBlocked', spec.locale)} · ${shown}`, detail: tr(autoBlockKey(reason), spec.locale) })
     // (terminal_write has no tool of its own yet: every reviewed call is a run)
     void tool
-    auditTerminal(this, { tool: 'terminal_run', args: { command: cmd }, result: 'blocked', reason: reason.slice(0, 200), auto: { by: 'classifier', ...(classifierMs !== undefined ? { classifierMs } : {}) } })
+    // only the review's category is kept, never its free text (security review of #1167 L3)
+    const category = /^\[[A-Za-z][A-Za-z ,/&-]{0,80}\]$/.test(reason) || reason === AUTO_NO_VERDICT || reason === AUTO_UNAVAILABLE ? reason : '[other]'
+    auditTerminal(this, { tool: 'terminal_run', args: { command: cmd }, result: 'blocked', reason: category, auto: { by: 'classifier', ...(classifierMs !== undefined ? { classifierMs } : {}) } })
     if (countAutoBlock(s)) this.addStep({ kind: 'tool', tool: 'terminal_auto', label: tr('terminalAutoPaused', spec.locale), status: 'ok' })
     return true
   }

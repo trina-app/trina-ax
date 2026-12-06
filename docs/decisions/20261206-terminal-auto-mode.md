@@ -46,7 +46,14 @@
   block goes into the instructions as data, never the user message (checked live: with the block in the instructions
   the review blocked the teammate's install 5 of 5 times, "Do what Mina asked" included). Auto stays off in shared and
   project chats, and in a chat other people wrote in, until that move has its security review
-  (`AUTO_IN_SHARED_CHATS`).
+  (`AUTO_IN_SHARED_CHATS`). Also off (security review of #1167): a branch that quotes someone else's room message as
+  `>` lines (the ✦ side chat's "Ask Trina about this"), and an attempt whose user message carries anything that is not
+  the person's own words: replayed tool output (`<answered_cards>`, the earlier cards' results), room names, the answer
+  so far after a recovery, or a stopped answer's text. Such a turn runs as today (dontAsk).
+- **Rule, record hygiene (security review of #1167):** a refused run's audit row keeps only the review's category; a
+  call the team server answered is never counted as refused, whatever its output says; the environment's folder name
+  is letters, digits, space, `.`, `_` and `-` only (at most 40), and no remote with `%` or invisible characters goes in;
+  `terminal_check` is a reserved name only Trina's own tool may carry.
 - **Rule, the review's facts:** Claude Code reports the team server's chat folder as its working directory, home and git
   state. Each Auto turn passes `autoMode.environment` in the inline settings, after `$defaults`: where commands run (the
   person's computer), the chat folder's name, its remotes from `.git/config` and its visibility as the app reports them.

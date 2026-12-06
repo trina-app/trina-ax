@@ -107,7 +107,7 @@ import { lookingAtOff, lookingAtTool } from './looking-at'
 import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
 import { historyOff, historyTool } from './browser-history'
 import { TERMINAL_TOOL_NAMES, terminalOff, terminalTool } from './terminal-tools'
-import { terminalCheckTool } from './terminal-auto'
+import { HOOK_TOOL, RESERVED_TOOL_NAMES, terminalCheckTool } from './terminal-auto'
 import { pastChatsOff, pastChatsTool } from './past-chats'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
@@ -312,6 +312,8 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     // (the asker's own in-app browser too, each call behind their one notice: docs/decisions/20261126-shared-chat-own-tools.md)
     if (exec.shared && !SHARED_TOOLS.has(t.name) && !o.connection && !o.browser) return false
     if (t.name in FILE_TOOLS || tools.has(t.name)) { exec.rt.log.warn('turn tool name taken, skipped', { tool: t.name }); return false }
+    // the hook's tool name is reserved: only Trina's own (chat/terminal-auto.ts), never a connector's tool of that name
+    if (RESERVED_TOOL_NAMES.has(t.name) && !(t as unknown as Record<symbol, unknown>)[HOOK_TOOL]) { exec.rt.log.warn('reserved tool name, skipped', { tool: t.name }); return false }
     tools.set(t.name, t)
     if (t.label) labels.set(t.name, t.label.bind(t))
     return true
