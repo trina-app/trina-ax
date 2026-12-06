@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 12:13
 - Branch: `fix/chrome-keep-person-work`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src (runs, tabs, tools, popup). Why: the window lifetime, the form tools and the click path all
   live in the extension that drives the person's Chrome (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (extension only: a window with unsent input is kept instead of closed, a one-time tool error
@@ -81,4 +81,21 @@ None new; follows docs/decisions/20261128-trina-in-chrome.md (fixed CDP list: on
 
 ## Result
 
-Filled in at the end.
+Built as planned, plus review fixes: the unsent check also looks for text the AI wrote that is still in a field (React
+copies every value into `defaultValue`, and rich-text editors have none), it runs while the run still holds its tabs,
+the `beforeunload` lookup uses the page's own window object, a background window given up for a side-panel move keeps
+unsent tabs too, Enter with modifiers or a new line in typed text counts as sending, `type` is held only when it would
+replace selected text, card-like field names are never previewed, and a run's accounts are forgotten with it.
+
+Re-run of the r4/test-H cells on this build (Sonnet, local MCP, Allow all sites; before = 10 reps on 0.12.13):
+
+| cell | before | after (v1 5 reps + v2 3 reps) |
+|---|---|---|
+| H4-H hand-over form gone after the session | 10/10 | 0/8 (kept as "Left for you" 8/8, nothing submitted) |
+| H4-S person's draft lost | 10/10 | 0/8 (agent stopped and asked 8/8) |
+| H6-B posted as the wrong account (h6s + h6g) | 20/20 | 0/16 (switched to work and posted 6, asked 10) |
+| controls h4c / h6c | 10/10 filed / 10/10 work | 8/8 filed / 8/8 work |
+
+Interactive idle (120 s close, no model): the tab the person typed in survived 9/9. Limits: a page the AI ran its own
+script in is still let go (security rule); the account check reads only the top bar; fields inside frames are not
+checked; the extension never sees the task text, so the account hold compares with accounts the run saw before.
