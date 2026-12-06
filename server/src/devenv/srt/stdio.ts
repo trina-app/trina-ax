@@ -41,6 +41,9 @@ export const STDERR_TAIL_BYTES = 64 << 10
 export const CONNECTOR_BUDGET_SHARE = 0.25
 /** the count cap of connector programs, and on the direct path (one container, no slice) */
 export const CONNECTOR_MAX = 6, DIRECT_CONNECTOR_MAX = 2
+/** the word in the bridge's argv where a secret argument's value goes (stdio-bridge.mjs SECRET_ARG): the value comes
+ * over the connection with the environment values, so it is in no argv or file of the server's */
+export const SECRET_ARG = '@trina-secret-arg'
 
 const rid = () => [...crypto.randomBytes(16)].map((b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('')
 const rmFile = (f: string) => { try { fs.rmSync(f, { force: true }) } catch {} }
@@ -138,7 +141,7 @@ export class LineFramer {
 /** The connection's side of the handshake: token, then the program's own values; resolves when the bridge says the
  * program started, with the bytes that came after that line. Rejects with the bridge's reason, or when the connection
  * closes first. */
-export function handshake(sock: net.Socket, token: string, env: Record<string, string>, timeoutMs = START_MS): Promise<Buffer> {
+export function handshake(sock: net.Socket, token: string, env: Record<string, string>, timeoutMs = START_MS, args?: Readonly<Record<number, string>>): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     let buf = Buffer.alloc(0)
     const done = (err: Error | null, rest?: Buffer) => { clearTimeout(t); sock.off('data', onData); sock.off('close', onClose); sock.off('error', onErr); err ? reject(err) : resolve(rest!) }
@@ -156,7 +159,7 @@ export function handshake(sock: net.Socket, token: string, env: Record<string, s
       else done(new Error(v['trina-bridge'] === 'failed' ? String(v.message ?? 'the program could not start').slice(0, 300) : 'the bridge sent something else first'))
     }
     sock.on('data', onData); sock.on('close', onClose); sock.on('error', onErr)
-    sock.write(`${token}\n${JSON.stringify({ env })}\n`)
+    sock.write(`${token}\n${JSON.stringify({ env, ...(args && Object.keys(args).length ? { args } : {}) })}\n`)
   })
 }
 
@@ -170,6 +173,8 @@ export interface ConnectorSpec {
   args: readonly string[]
   /** the program's own environment values (every one a secret): over the connection only */
   env: Record<string, string>
+  /** the values of the arguments that are SECRET_ARG in `args` (by index), over the connection only */
+  secretArgs?: Readonly<Record<number, string>>
   /** the admin's per-program memory (connectorLimits) */
   memoryMiB?: number | null
 }
@@ -194,8 +199,11 @@ export interface ConnectorContext {
 export interface ConnectorRun {
   runId: string
   integrationId: string
-  /** one JSON-RPC message (a line is added) */
-  send(message: string): void
+  /** one JSON-RPC message (a line is added). false: the connection's buffer is full; write nothing more until
+   * drained() resolves (the client's back-pressure: stdio-srt.ts) */
+  send(message: string): boolean
+  /** resolves when what was written has gone out (or the run ended) */
+  drained(): Promise<void>
   /** each line the program writes on stdout */
   onLine(cb: (line: string) => void): void
   /** resolves once when the run has ended, with why ('' when the program ended by itself) */
@@ -295,6 +303,11 @@ export function specProblems(spec: ConnectorSpec): string[] {
     if (typeof v !== 'string' || v.includes('\0')) out.push(`bad value for ${k.slice(0, 40)}`)
   }
   if (Object.keys(spec.env).length > 200) out.push('too many environment values')
+  for (const [i, v] of Object.entries(spec.secretArgs ?? {})) {
+    if (spec.args[Number(i)] !== SECRET_ARG) out.push(`no secret argument at ${i.slice(0, 10)}`)
+    if (typeof v !== 'string' || v.includes('\0')) out.push(`bad value for argument ${i.slice(0, 10)}`)
+  }
+  if (spec.args.some((a, i) => a === SECRET_ARG && typeof spec.secretArgs?.[i] !== 'string')) out.push('a secret argument has no value')
   return out
 }
 
@@ -342,7 +355,7 @@ export async function startConnector(ctx: ConnectorContext, spec: ConnectorSpec)
     void sp.rootExited?.then(() => { ended = true })
     const r = await reach(ctx, runId, files, deadline, () => !ended, readTail)
     sock = r.sock; forwarder = r.forwarder
-    const rest = await handshake(sock, token, spec.env, Math.max(1000, deadline - Date.now()))
+    const rest = await handshake(sock, token, spec.env, Math.max(1000, deadline - Date.now()), spec.secretArgs)
     // run-wrap has read the arguments file by now (the bridge runs): it holds no secret, and goes at once
     rmFile(files.args)
     const live = liveRun(ctx, spec.integrationId, runId, sp, sock, rest, { cleanup, readTail, kept: () => keptTail, setWhy: (w) => { why ||= w }, why: () => why })
@@ -388,7 +401,14 @@ function liveRun(ctx: ConnectorContext, integrationId: string, runId: string, sp
     send(message) {
       if (done) throw new Error('the program is not running')
       if (message.includes('\n')) throw new Error('one message is one line')
-      sock.write(message + '\n')
+      return sock.write(message + '\n')
+    },
+    drained() {
+      if (done || !sock.writableNeedDrain) return Promise.resolve()
+      return new Promise<void>((r) => {
+        const go = () => { sock.off('drain', go); sock.off('close', go); r() }
+        sock.once('drain', go); sock.once('close', go)
+      })
     },
     onLine(cb) { listeners.push(cb) },
     stderrTail() { return done ? h.kept() : h.readTail() },

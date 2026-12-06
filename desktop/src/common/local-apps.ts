@@ -634,10 +634,13 @@ export class LocalApps {
     // the main program with a new command (settings changed): the ones beside it ran the old one
     if (!pool && cur && cur.key !== key) this.killAsidePools(ck)
     const spec = call.spec as Extract<LocalAppSpec, { adapter: 'mcp' }>
+    // an argument that holds a secret (a program on the team server has them; the server sends none here yet): refused
+    if (spec.args.some((a) => typeof a !== 'string')) return { failure: 'start_failed', error: 'this program takes a secret as an argument, which this computer does not run yet' }
+    const plainArgs = spec.args as string[]
     const dirs = this.dirs()
     // the listed Aside with the account found to have profiles: the same program and command, one account chosen
     const account = pool ?? (isListedAside(spec) ? this.asideAccount.get(ck) : undefined)
-    const l = this.launch(spec, account ? [...spec.args, '--account', account] : spec.args)
+    const l = this.launch(spec, account ? [...plainArgs, '--account', account] : plainArgs)
     if ('failure' in l) return l
     if ('refused' in l) return { failure: 'start_failed', error: l.error, cause: l.refused }
     let child: ChildProcessWithoutNullStreams

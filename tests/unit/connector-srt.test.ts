@@ -1,0 +1,335 @@
+// Programs on the team server as connectors (server/src/integrations/connections/stdio-srt.ts; docs/decisions/
+// 20261206-paste-connect.md; the plan docs/AGENTS/plan/20261206-0834-paste-mcp-command-connect.md PR-3): the registry
+// (start, idle stop, crash and restart, needs-a-look after three crashes, the count cap, no stop while a call is in
+// flight, a stuck program's queue stays bounded and the connection's buffer is respected), and the connection on the
+// server: team access, the member's view, and the three engines (API, Claude Code, Codex) seeing its tools.
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { LocalAppSpec, localCommandLines, runsOnOf, secretArgNames, type Integration } from '@mycel/shared/api'
+import { CRASH_LIMIT, IDLE_MS, MAX_IN_FLIGHT, MAX_WAITING, ProgramError, Programs, type ProgramStart } from '../../server/src/integrations/connections/stdio-srt'
+import { integrationsOf, type Integrations } from '../../server/src/integrations/connections/service'
+import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
+import { getRow, mayUse, offByTeam, usable, view } from '../../server/src/integrations/connections/store'
+import { onComputer, onServer } from '../../server/src/integrations/connections/local'
+import { setSetting } from '../../server/src/admin/settings'
+import { apiToolsOf } from '../../server/src/engine/api-agent'
+import { buildClaudeLaunch } from '../../server/src/engine/claude'
+import { codexArgs } from '../../server/src/engine/codex'
+import { TEAM_TOOL_PREFIX } from '@mycel/shared'
+import { makeCApp, type CApp, type Person } from '../lib/c-app'
+import { BRIDGE, fakeRun, type FakeRun } from '../lib/connector-fakes'
+
+setDefaultTimeout(30_000)
+
+const spec = (id: string): ProgramStart => ({ key: 'k1', name: `P-${id}`, spec: { integrationId: id, command: 'npx', args: ['-y', 'x'], env: {} }, hide: (s) => s })
+const init = { jsonrpc: '2.0', id: 'c1', method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }
+const list = (id: unknown = 'l1') => ({ jsonrpc: '2.0', id, method: 'tools/list' })
+const call = (id: unknown, text = 'hi') => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'echo', arguments: { text } } })
+const soon = () => ({ deadline: Date.now() + 5_000 })
+
+function registry(o: { cap?: number; now?: () => number; stuck?: boolean } = {}) {
+  const runs: FakeRun[] = []
+  const looks: string[] = []
+  let allowed = true
+  const p = new Programs({
+    start: async () => { const r = fakeRun({ stuck: o.stuck, stderr: 'boom: it fell over' }); runs.push(r); return r },
+    cap: () => o.cap ?? 6, now: o.now, sweepMs: 3_600_000,
+    onNeedsLook: (id) => looks.push(id), allowed: () => allowed,
+  })
+  return { p, runs, looks, setAllowed: (v: boolean) => { allowed = v } }
+}
+
+describe('the shared shape: runsOn and secret arguments', () => {
+  test('a server program\'s command shows each secret as ••••; old rows are computer programs', () => {
+    const s = LocalAppSpec.parse({ adapter: 'mcp', command: 'npx', args: ['-y', 'srv', '--api-key', { secret: 'API_KEY' }, { secret: 'TOKEN', prefix: '--token=' }], env: ['OTHER'], runsOn: 'server' })
+    expect(localCommandLines(s)).toEqual(['npx -y srv --api-key •••• --token=••••'])
+    expect(secretArgNames(s)).toEqual(['API_KEY', 'TOKEN'])
+    expect(runsOnOf(s)).toBe('server')
+    expect(runsOnOf({ adapter: 'mcp', command: 'aside', args: ['mcp'], env: [] })).toBe('computer')
+    expect(onServer({ local_app: JSON.stringify(s) })).toBe(true)
+    expect(onComputer({ local_app: JSON.stringify(s) })).toBe(false)
+    expect(onComputer({ local_app: JSON.stringify({ adapter: 'mcp', command: 'aside', args: ['mcp'], env: [] }) })).toBe(true)
+    // a spec that does not parse is no server program (used by nobody as a team row)
+    expect(onServer({ local_app: '{"runsOn":"server"}' })).toBe(false)
+    expect(LocalAppSpec.safeParse({ ...s, runsOn: 'elsewhere' }).success).toBe(false)
+    expect(LocalAppSpec.safeParse({ ...s, args: [{ secret: 'bad name' }] }).success).toBe(false)
+  })
+})
+
+describe('the bridge: secret arguments', () => {
+  test('a value goes only where the argv holds the placeholder, each one filled; anything else is refused', async () => {
+    const { fillArgs, SECRET_ARG } = await import(BRIDGE) as { fillArgs(a: string[], g: unknown): string[]; SECRET_ARG: string }
+    expect(SECRET_ARG).toBe('@trina-secret-arg')
+    expect(fillArgs(['-y', 'x', '--token', SECRET_ARG], { 3: 'v' })).toEqual(['-y', 'x', '--token', 'v'])
+    expect(fillArgs(['a'], undefined)).toEqual(['a'])
+    expect(() => fillArgs(['a', SECRET_ARG], undefined)).toThrow('no value')
+    expect(() => fillArgs(['a', 'b'], { 1: 'v' })).toThrow('no secret argument')
+    expect(() => fillArgs(['a', SECRET_ARG], { 5: 'v' })).toThrow('no secret argument')
+    expect(() => fillArgs(['a', SECRET_ARG], { 1: 'a\0b' })).toThrow('bad value')
+    expect(() => fillArgs(['a', SECRET_ARG], [])).toThrow('not an object')
+  })
+})
+
+describe('the registry', () => {
+  test('the first call starts the program; initialize, tools/list and a call go through under their own ids', async () => {
+    const { p, runs } = registry()
+    const a = await p.request('c1', () => spec('c1'), init, soon())
+    expect(a).toMatchObject({ id: 'c1', result: { serverInfo: { name: 'fake' } } })
+    await p.request('c1', () => spec('c1'), { jsonrpc: '2.0', method: 'notifications/initialized' }, soon())
+    const l = await p.request('c1', () => spec('c1'), list('L'), soon())
+    expect(l).toMatchObject({ id: 'L', result: { tools: [{ name: 'echo' }, { name: 'key' }] } })
+    // two callers with the same id at once: each gets its own answer (the registry's own ids on the wire)
+    const [x, y] = await Promise.all([p.request('c1', () => spec('c1'), call(7, 'one'), soon()), p.request('c1', () => spec('c1'), call(7, 'two'), soon())])
+    expect([x!.id, y!.id]).toEqual([7, 7])
+    expect([(x as any).result.content[0].text, (y as any).result.content[0].text].sort()).toEqual(['echo: one', 'echo: two'])
+    expect(runs.length).toBe(1)
+    const ids = runs[0]!.written.map((w) => JSON.parse(w).id).filter((i) => i !== undefined)
+    expect(new Set(ids).size).toBe(ids.length)
+    // a second client's initialize is answered from the run's own answer: the program gets one
+    const again = await p.request('c1', () => spec('c1'), { ...init, id: 'second' }, soon())
+    expect(again).toMatchObject({ id: 'second', result: { serverInfo: { name: 'fake' } } })
+    expect(runs[0]!.written.filter((w) => JSON.parse(w).method === 'initialize').length).toBe(1)
+    await p.close()
+  })
+
+  test('idle: stopped after 15 minutes with no call, never while a call is in flight; the next call starts it again with initialize', async () => {
+    let now = Date.now()
+    const { p, runs } = registry({ now: () => now })
+    await p.request('i1', () => spec('i1'), init, { deadline: now + 5000 })
+    await p.request('i1', () => spec('i1'), { jsonrpc: '2.0', method: 'notifications/initialized' }, { deadline: now + 5000 })
+    // a call in flight (the program answers late): the sweep leaves it
+    runs[0]!.stuck = true
+    const slow = p.request('i1', () => spec('i1'), call(1), { deadline: Date.now() + 60_000 })
+    await Bun.sleep(10)
+    now += IDLE_MS + 1
+    expect(await p.sweep()).toEqual([])
+    expect(p.state('i1')).toMatchObject({ running: true, inFlight: 1 })
+    // the program never answers that call: stopped by hand, the call fails
+    await p.stop('i1', 'test')
+    await expect(slow).rejects.toThrow()
+    // next call: a new process, initialize sent again before the call (the program refuses a call before it)
+    const r = await p.request('i1', () => spec('i1'), call(2, 'back'), { deadline: Date.now() + 5000 })
+    expect((r as any).result.content[0].text).toBe('echo: back')
+    expect(runs.length).toBe(2)
+    expect(runs[1]!.written.map((w) => JSON.parse(w).method)).toEqual(['initialize', 'notifications/initialized', 'tools/call'])
+    now += IDLE_MS + 1
+    expect(await p.sweep()).toEqual(['i1'])
+    expect(runs[1]!.stopped).toBe('idle')
+    await p.close()
+  })
+
+  test('a crash: the calls in flight fail, the next call starts it again; three crashes in ten minutes need a look until checked again', async () => {
+    const { p, runs, looks } = registry()
+    await p.request('k1', () => spec('k1'), init, soon())
+    for (let i = 0; i < CRASH_LIMIT; i++) {
+      if (i > 0) await p.request('k1', () => spec('k1'), list(), soon())
+      runs.at(-1)!.stuck = true
+      const inFlight = p.request('k1', () => spec('k1'), call(i), soon())
+      await Bun.sleep(5)
+      runs.at(-1)!.crash()
+      const e = await inFlight.catch((x) => x)
+      expect(e).toBeInstanceOf(ProgramError)
+      expect((e as ProgramError).code).toBe('stopped')
+    }
+    expect(looks).toEqual(['k1'])
+    const e = await p.request('k1', () => spec('k1'), list(), soon()).catch((x) => x) as ProgramError
+    expect(e.code).toBe('needs_look')
+    expect(e.message).toContain('boom: it fell over')
+    expect(runs.length).toBe(CRASH_LIMIT)
+    p.reset('k1')
+    expect((await p.request('k1', () => spec('k1'), list(), soon()))!.result).toBeDefined()
+    await p.close()
+  })
+
+  test('the count cap: the least recently used program with no call in flight makes room; when every one is busy the start is refused for now', async () => {
+    const { p, runs } = registry({ cap: 2 })
+    await p.request('a', () => spec('a'), init, soon())
+    await Bun.sleep(2)
+    await p.request('b', () => spec('b'), init, soon())
+    // c: a (used longest ago, idle) makes room
+    await p.request('c', () => spec('c'), init, soon())
+    expect(runs[0]!.stopped).toBe('made room for another program')
+    expect(p.running().sort()).toEqual(['b', 'c'])
+    // b and c each with a call in flight: d is refused, nothing stopped
+    runs[1]!.stuck = true; runs[2]!.stuck = true
+    const hold = [p.request('b', () => spec('b'), list(), { deadline: Date.now() + 3000 }), p.request('c', () => spec('c'), list(), { deadline: Date.now() + 3000 })]
+    await Bun.sleep(5)
+    const e = await p.request('d', () => spec('d'), init, soon()).catch((x) => x) as ProgramError
+    expect(e.code).toBe('busy')
+    expect(e.message).toBe('too many programs are working; try again in a minute')
+    expect(p.running().sort()).toEqual(['b', 'c'])
+    expect(runs.length).toBe(3)
+    await p.close()
+    await Promise.allSettled(hold)
+  })
+
+  test('a stuck program: at most 4 calls run, 32 wait, the next is refused; a full buffer holds every write until it drained', async () => {
+    const { p, runs } = registry()
+    await p.request('s', () => spec('s'), init, soon())
+    await p.request('s', () => spec('s'), { jsonrpc: '2.0', method: 'notifications/initialized' }, soon())
+    const run = runs[0]!
+    run.stuck = true
+    const before = run.written.length
+    const calls = Array.from({ length: MAX_IN_FLIGHT + MAX_WAITING }, (_, i) => p.request('s', () => spec('s'), call(i), { deadline: Date.now() + 20_000 }).catch((e) => e))
+    await Bun.sleep(20)
+    expect(p.state('s')).toMatchObject({ inFlight: MAX_IN_FLIGHT, waiting: MAX_WAITING })
+    expect(run.written.length - before).toBe(MAX_IN_FLIGHT)
+    const over = await p.request('s', () => spec('s'), call('x'), soon()).catch((e) => e) as ProgramError
+    expect(over.code).toBe('full')
+    // stopped: the calls in flight fail, the ones waiting start it again (a new process, initialize first)
+    await p.stop('s', 'test')
+    const ended = await Promise.all(calls)
+    expect(ended.filter((e) => e instanceof ProgramError && e.code === 'stopped').length).toBe(MAX_IN_FLIGHT)
+    expect(ended.filter((e) => !(e instanceof Error)).length).toBe(MAX_WAITING)
+    expect(runs.length).toBe(2)
+    // the buffer is full: after the next write nothing more is written until it drained
+    const r2 = runs[1]!
+    r2.full = true
+    r2.stuck = true
+    const w0 = r2.written.length
+    const more = Array.from({ length: 3 }, (_, i) => p.request('s', () => spec('s'), call(100 + i), { deadline: Date.now() + 20_000 }).catch((e) => e))
+    await Bun.sleep(20)
+    expect(r2.written.length - w0).toBe(1)
+    r2.full = false
+    r2.drain()
+    await Bun.sleep(20)
+    expect(r2.written.length - w0).toBe(3)
+    await p.close()
+    await Promise.all(more)
+  })
+
+  test('a connection no longer allowed (removed, switched off): the sweep stops its program', async () => {
+    const { p, runs, setAllowed } = registry()
+    await p.request('o', () => spec('o'), init, soon())
+    setAllowed(false)
+    expect(await p.sweep()).toEqual(['o'])
+    expect(runs[0]!.stopped).toBe('turned off')
+    await p.close()
+  })
+
+  test('a new command (another key): the old process stops, a new one starts', async () => {
+    const { p, runs } = registry()
+    await p.request('n', () => spec('n'), init, soon())
+    await p.request('n', () => ({ ...spec('n'), key: 'k2' }), list(), soon())
+    expect(runs.length).toBe(2)
+    expect(runs[0]!.stopped).toBe('its command changed')
+    await p.close()
+  })
+})
+
+// ---------------- the connection on the server ----------------
+let A: CApp
+let svc: Integrations
+const starts: ProgramStart[] = []
+const SPEC = { adapter: 'mcp' as const, command: 'npx', args: ['-y', '@modelcontextprotocol/server-everything', '--token', { secret: 'TOKEN' }], env: ['API_KEY'], runsOn: 'server' as const }
+const VALUES = { API_KEY: 'sk-unit-0123456789abcdef', TOKEN: 'tok-unit-fedcba9876543210' }
+beforeAll(async () => {
+  A = await makeCApp('connector-srt')
+  svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+})
+afterAll(async () => { await svc?.programs.close(); await A?.close() })
+const viewer = (id: Person) => ({ id, role: (A.ctx.db.query('SELECT role FROM users WHERE id = ?').get(id) as { role: any }).role })
+
+describe('a team program on the team server', () => {
+  let team: Integration
+  test('an admin adds it for everyone: started, its tools listed; the values never in its spec', async () => {
+    team = await svc.createProgram(viewer('carol'), { name: 'Everything', spec: SPEC, scope: 'team', values: VALUES }, 'en')
+    expect(team).toMatchObject({ kind: 'local', scope: 'team', status: 'connected', url: '', auth: 'none', hasSecret: true })
+    expect(team.tools.map((t) => t.name)).toEqual(['echo', 'key'])
+    expect(team.access).toEqual({ everyone: true, groups: [], users: [] })
+    const st = starts.at(-1)!
+    // the secret argument goes as SECRET_ARG with its value beside it (over the bridge's connection), never in args
+    expect(st.spec.args).toEqual(['-y', '@modelcontextprotocol/server-everything', '--token', '@trina-secret-arg'])
+    expect(st.spec.secretArgs).toEqual({ 3: VALUES.TOKEN })
+    expect(st.spec.env).toEqual({ API_KEY: VALUES.API_KEY })
+    expect(getRow(A.ctx.db, team.id)!.local_app).not.toContain(VALUES.API_KEY)
+  })
+
+  test('a member sees its name, its tools, "on the team server" and the command with ••••; no Remove', () => {
+    const v = view(A.ctx.db, getRow(A.ctx.db, team.id)!, viewer('bob'), 'en')
+    expect(v.canManage).toBe(false)
+    expect(v.local).toMatchObject({ runsOn: 'server' })
+    expect(localCommandLines(v.local!)).toEqual(['npx -y @modelcontextprotocol/server-everything --token ••••'])
+    expect(JSON.stringify(v)).not.toContain(VALUES.TOKEN)
+    expect(v.tools.map((t) => t.name)).toEqual(['echo', 'key'])
+  })
+
+  test('every member may use it, in their own turns, scheduled runs too; the switch turns it off for the team', () => {
+    for (const u of ['alice', 'bob', 'dana'] as const) expect(mayUse(A.ctx.db, getRow(A.ctx.db, team.id)!, u)).toBe(true)
+    expect(usable(A.ctx.db, 'bob').map((r) => r.id)).toContain(team.id)
+    for (const scheduled of [false, true]) {
+      const chat = A.chat('bob')
+      const built = integrationToolProvider(A.ctx).build({ userId: 'bob', chatId: chat, turnId: A.turn('bob', chat), browser: false, scheduled })
+      expect(built.tools.map((t) => t.name)).toContain('team_everything__echo')
+      expect(built.prompt).toContain('a program that runs on the team server')
+      expect(built.prompt).not.toContain('not a sub-agent')
+    }
+    setSetting(A.ctx.db, 'localApps', false)
+    try {
+      expect(offByTeam(A.ctx.db, getRow(A.ctx.db, team.id)!)).toBe(true)
+      expect(mayUse(A.ctx.db, getRow(A.ctx.db, team.id)!, 'bob')).toBe(false)
+    } finally { setSetting(A.ctx.db, 'localApps', true) }
+  })
+
+  test('the API engine, Claude Code and Codex all get its tools (the turn\'s tool set, extraTools)', () => {
+    const chat = A.chat('alice')
+    const built = integrationToolProvider(A.ctx).build({ userId: 'alice', chatId: chat, turnId: A.turn('alice', chat), browser: false, scheduled: false })
+    const names = built.tools.map((t) => t.name)
+    expect(names).toContain('team_everything__echo')
+    // the API engine: its tool list is the tool set's (chat/turn.ts apiToolsOf(listedTools(toolSet)))
+    expect(apiToolsOf(built.tools).map((t) => t.function.name)).toContain('team_everything__echo')
+    // Claude Code: allowed through --mcp-config's team server
+    const claude = buildClaudeLaunch({ turnId: 't', chatDir: '/tmp/c-conn-srt', token: 'k', systemPrompt: 's', message: 'm', sessionId: '11111111-1111-4111-8111-111111111111', resume: false, stash: null, maxTurns: 1, timeoutMs: 1, extraTools: names }, { bin: '/fake/claude-conn-srt', authMode: 'local-login', agentHome: '/a' }).args
+    expect(claude[claude.indexOf('--allowedTools') + 1]!.split(',')).toContain(TEAM_TOOL_PREFIX + 'team_everything__echo')
+    // Codex: enabled on mcp_servers.team
+    const codex = codexArgs({ bin: '/x/codex', codexHome: '/x/h', agentHome: '/x/a', catalog: '/x/c.json', model: 'm', auth: 'managed' }, { extraTools: names })
+    const enabled = codex.find((a) => a.startsWith('mcp_servers.team.enabled_tools='))!
+    expect(JSON.parse(enabled.slice('mcp_servers.team.enabled_tools='.length))).toContain('team_everything__echo')
+  })
+
+  test('access for one person: only they (and nobody else, admins neither) use it', async () => {
+    await svc.update(viewer('carol'), team.id, { access: { everyone: false, groups: [], users: ['bob'] } }, 'en')
+    expect(mayUse(A.ctx.db, getRow(A.ctx.db, team.id)!, 'bob')).toBe(true)
+    for (const u of ['alice', 'carol', 'dana'] as const) expect(mayUse(A.ctx.db, getRow(A.ctx.db, team.id)!, u)).toBe(false)
+    await svc.update(viewer('carol'), team.id, { access: { everyone: true, groups: [], users: [] } }, 'en')
+  })
+
+  test('Remove: the process stops and the connection goes', async () => {
+    const chat = A.chat('alice')
+    await svc.callTool(getRow(A.ctx.db, team.id)!, 'echo', { text: 'x' })
+    expect(svc.programs.state(team.id).running).toBe(true)
+    await svc.remove(viewer('carol'), team.id)
+    expect(svc.programs.state(team.id).running).toBe(false)
+    expect(getRow(A.ctx.db, team.id)).toBeNull()
+    void chat
+  })
+})
+
+describe('a member\'s own program on the team server', () => {
+  test('only its owner uses it; a team program needs an owner or admin; a computer program is still the computer\'s', async () => {
+    const mine = await svc.createProgram(viewer('alice'), { name: 'Mine', spec: { ...SPEC, args: ['-y', 'pkg'], env: [] }, scope: 'personal', values: {} }, 'en')
+    expect(mine).toMatchObject({ scope: 'personal', status: 'connected', hasSecret: false })
+    const row = getRow(A.ctx.db, mine.id)!
+    expect(mayUse(A.ctx.db, row, 'alice')).toBe(true)
+    for (const u of ['bob', 'carol', 'dana'] as const) expect(mayUse(A.ctx.db, row, u)).toBe(false)
+    expect(usable(A.ctx.db, 'bob').map((r) => r.id)).not.toContain(mine.id)
+    // a member asking for the team: refused (the role read from the database, not the caller's word)
+    const e = await svc.createProgram({ id: 'alice', role: 'admin' }, { name: 'T', spec: SPEC, scope: 'team', values: VALUES }, 'en').catch((x) => x)
+    expect(e.status ?? e.code).toBeDefined()
+    expect(String(e.message)).toContain('Only an owner or admin')
+    // a value missing: refused before anything starts
+    const n = starts.length
+    const missing = await svc.createProgram(viewer('alice'), { name: 'M', spec: SPEC, scope: 'personal', values: { API_KEY: 'x' } }, 'en').catch((x) => x)
+    expect(JSON.stringify(missing)).toContain('TOKEN')
+    expect(starts.length).toBe(n)
+    await svc.remove(viewer('alice'), mine.id)
+  })
+
+  test('a server that cannot run programs refuses the program in words, with no row', async () => {
+    const other = integrationsOf(A.ctx, { programs: { start: async () => fakeRun(), cap: () => 6, problem: async () => 'bwrap is missing' } })
+    const before = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
+    const e = await other.createProgram(viewer('alice'), { name: 'X', spec: { ...SPEC, args: [], env: [] }, scope: 'personal', values: {} }, 'en').catch((x) => x)
+    expect(String(e.message)).toContain("This server can't run programs")
+    expect((A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n).toBe(before)
+    svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+  })
+})

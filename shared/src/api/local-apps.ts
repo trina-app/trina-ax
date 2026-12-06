@@ -51,11 +51,25 @@ export const LocalCliTool = z.object({
 })
 export type LocalCliTool = z.infer<typeof LocalCliTool>
 
+/** An argument that holds a secret (a key after --api-key, a token the parser found: shared/src/connect/paste.ts): only
+ * its name is kept here, with the text before the value (`--key=`). A program on the team server gets the value from
+ * the connection's sealed values, inside its own sandbox (never in an argv or a file of the server's: the stdio bridge
+ * puts it in place, server/src/devenv/srt/stdio.ts); a line people read shows it as •••• (localCommandLines). */
+export const LocalSecretArg = z.object({ secret: LocalEnvName, prefix: z.string().max(200).regex(/^[^\0\r\n]*$/, 'one line').optional() }).strict()
+export type LocalSecretArg = z.infer<typeof LocalSecretArg>
+export const LocalMcpArg = z.union([Arg, LocalSecretArg])
+export type LocalMcpArg = z.infer<typeof LocalMcpArg>
+/** Where a program runs: on the person's computer (the desktop app starts it; every row before 2026-12-06), or on the
+ * team server in its own sandbox (srt; docs/decisions/20261206-paste-connect.md). Missing: 'computer'. */
+export const LocalRunsOn = z.enum(['computer', 'server'])
+export type LocalRunsOn = z.infer<typeof LocalRunsOn>
+
 export const LocalMcpSpec = z.object({
   adapter: z.literal('mcp'),
   command: Program,
-  args: z.array(Arg).max(100),
+  args: z.array(LocalMcpArg).max(100),
   env: z.array(LocalEnvName).max(20),
+  runsOn: LocalRunsOn.optional(),
 }).strict()
 export const LocalCliSpec = z.object({
   adapter: z.literal('cli'),
@@ -63,9 +77,17 @@ export const LocalCliSpec = z.object({
   env: z.array(LocalEnvName).max(20),
   tools: z.array(LocalCliTool).min(1).max(20),
 }).strict().refine((s) => new Set(s.tools.map((t) => t.name)).size === s.tools.length, { message: 'two tools have the same name', path: ['tools'] })
-/** What runs on the computer: never a setting's value, never a shell line. */
+/** What runs on the computer (or the team server): never a setting's value, never a shell line. */
 export const LocalAppSpec = z.discriminatedUnion('adapter', [LocalMcpSpec, LocalCliSpec])
 export type LocalAppSpec = z.infer<typeof LocalAppSpec>
+
+/** Where this spec's program runs ('computer' unless it says 'server'; a CLI adapter is always the computer's). */
+export const runsOnOf = (s: LocalAppSpec | null | undefined): LocalRunsOn => (s?.adapter === 'mcp' && s.runsOn === 'server' ? 'server' : 'computer')
+/** The secret names a spec's arguments hold (LocalSecretArg), in order, once each. */
+export const secretArgNames = (s: LocalAppSpec): string[] =>
+  s.adapter === 'mcp' ? [...new Set(s.args.flatMap((a) => (typeof a === 'string' ? [] : [a.secret])))] : []
+/** what a line people read shows in place of a secret value */
+export const SECRET_SHOWN = '••••'
 
 /** The part of a spec the computer's one-time confirm covers: the program, its arguments, and for a CLI each tool's
  * argument template and stdin. A change here asks again on the computer; a new description, title or setting name does
@@ -94,7 +116,7 @@ export function quoteArg(a: string, style: CommandStyle = 'posix'): string {
  * script"). `style`: the computer's (the desktop app passes its own); left out, a Windows path is written Windows' way. */
 export function localCommandLines(s: LocalAppSpec, style: CommandStyle = looksWindows(s.command) ? 'windows' : 'posix'): string[] {
   const q = (a: string) => quoteArg(a, style)
-  if (s.adapter === 'mcp') return [[s.command, ...s.args].map(q).join(' ')]
+  if (s.adapter === 'mcp') return [[q(s.command), ...s.args.map((a) => (typeof a === 'string' ? q(a) : `${a.prefix ? q(a.prefix) : ''}${SECRET_SHOWN}`))].join(' ')]
   return s.tools.map((t) => [q(s.command), ...t.args.map((a) => (typeof a === 'string' ? q(a) : `<${a.slot}>`))].join(' ') + (t.stdin ? ` < ${t.stdin}` : ''))
 }
 

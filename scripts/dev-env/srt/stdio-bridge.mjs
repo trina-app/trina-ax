@@ -14,8 +14,11 @@
 // The connection:
 //   1. The bridge takes exactly one connection, then stops listening. None within ACCEPT_MS: it exits.
 //   2. The first line must be the 32-byte token (64 hex). A wrong token closes the connection and the bridge exits.
-//   3. The second line is {"env":{NAME:value,...}}: the program's own values (its keys and tokens). They reach the
-//      program's environment only; the runner's names (HOME, PATH, the proxies ...) are refused.
+//   3. The second line is {"env":{NAME:value,...},"args":{"<i>":value,...}}: the program's own values (its keys and
+//      tokens). env reaches the program's environment only; the runner's names (HOME, PATH, the proxies ...) are
+//      refused. args fills argument i of the program (counted from 0 after the program), which must be the word
+//      SECRET_ARG in this argv: a key the program takes as an argument (--api-key <key>) reaches its argv inside this
+//      sandbox only, never the server's argv or the run's arguments file.
 //   4. The bridge starts the program with pipes (no shell) and answers {"trina-bridge":"started"}, or
 //      {"trina-bridge":"failed","message":...} and exits. From then on it passes bytes both ways: newline-delimited
 //      JSON-RPC from the server to the program's stdin, and the program's stdout back. Its stderr is the run's stderr
@@ -33,6 +36,8 @@ export const HELLO_MS = 15_000
 export const MAX_TOKEN_LINE = 256
 export const MAX_START_LINE = 1 << 20
 export const MAX_ENV = 200
+/** the word in this argv where the start line's `args` puts a secret value (server/src/devenv/srt/stdio.ts SECRET_ARG) */
+export const SECRET_ARG = '@trina-secret-arg'
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** Names the program's own values may never set (server/src/devenv/srt/config.ts connectorEnvReserved; a unit test
@@ -62,6 +67,24 @@ export function tokenOk(line, hash) {
   if (!/^[0-9a-f]{64}$/.test(line)) return false
   const a = createHash('sha256').update(Buffer.from(line, 'hex')).digest()
   return timingSafeEqual(a, Buffer.from(hash, 'hex'))
+}
+
+/** The start line's argument values: { index: value } for arguments that are SECRET_ARG in `args`, each one exactly
+ * once. Returns the program's arguments with them in place. Throws with the reason. */
+export function fillArgs(args, given) {
+  if (given === undefined || given === null) {
+    if (args.includes(SECRET_ARG)) throw new Error('an argument has no value')
+    return args
+  }
+  if (typeof given !== 'object' || Array.isArray(given)) throw new Error('the start line\'s args is not an object')
+  const out = [...args]
+  for (const [k, v] of Object.entries(given)) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(k) || Number(k) >= args.length || args[Number(k)] !== SECRET_ARG) throw new Error(`no secret argument at ${String(k).slice(0, 10)}`)
+    if (typeof v !== 'string' || v.includes('\0') || v.length > 65536) throw new Error(`bad value for argument ${k}`)
+    out[Number(k)] = v
+  }
+  if (out.includes(SECRET_ARG)) throw new Error('an argument has no value')
+  return out
 }
 
 /** The start line: the program's own environment values, checked. Throws with the reason. */
@@ -118,12 +141,12 @@ export async function main(argv = process.argv.slice(2)) {
     let hello
     try { hello = await readLines(sock, 2, [MAX_TOKEN_LINE, MAX_START_LINE], HELLO_MS) } catch (e) { console.error(`stdio-bridge: ${e.message}`); sock.destroy(); process.exit(3) }
     if (!tokenOk(hello.lines[0], a.hash)) { console.error('stdio-bridge: wrong token'); sock.destroy(); process.exit(3) }
-    let own
-    try { own = parseStart(hello.lines[1]) } catch (e) {
+    let own, args
+    try { own = parseStart(hello.lines[1]); args = fillArgs(a.args, JSON.parse(hello.lines[1]).args) } catch (e) {
       sock.end(JSON.stringify({ 'trina-bridge': 'failed', message: e.message }) + '\n'); console.error(`stdio-bridge: ${e.message}`); setTimeout(() => process.exit(3), 200)
       return
     }
-    const child = spawn(a.command, a.args, { env: { ...process.env, ...own }, stdio: ['pipe', 'pipe', 'inherit'], detached: true, shell: false })
+    const child = spawn(a.command, args, { env: { ...process.env, ...own }, stdio: ['pipe', 'pipe', 'inherit'], detached: true, shell: false })
     let started = false, ending = false
     const killGroup = (sig) => { try { process.kill(-child.pid, sig) } catch { try { child.kill(sig) } catch {} } }
     child.once('error', (e) => {

@@ -6,7 +6,7 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
 import net from 'node:net'
-import type { GitHubReach, Integration, IntegrationAccess, IntegrationFlow, IntegrationInput, IntegrationKind, IntegrationList, IntegrationPatch, LocalAppSpec, LocalIntegrationInput, Locale, OAuthClientInput } from '@mycel/shared/api'
+import { runsOnOf, secretArgNames, type GitHubReach, type Integration, type IntegrationAccess, type IntegrationFlow, type IntegrationInput, type IntegrationKind, type IntegrationList, type IntegrationPatch, type LocalAppSpec, type LocalIntegrationInput, type Locale, type OAuthClientInput } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
 import { newId } from '../../db'
 import { audit } from '../../admin/audit'
@@ -45,7 +45,12 @@ import type { DeviceFacts } from '@mycel/shared/device'
 import { isGuestUser } from '../../credentials/guest-ai'
 import { connectorIconsOf, iconFromUpload, readIcon, saveChoice, wantsIcon } from './icon'
 import { TEXT as ICON_TEXT } from '../../admin/team-icon'
-import { kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, offlineWords, type LocalVia } from './local'
+import { kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, offlineWords, onServer, type LocalVia } from './local'
+import { ProgramError, Programs, type ProgramsDeps, type ProgramStart } from './stdio-srt'
+import { SECRET_ARG, startConnector, type ConnectorContext } from '../../devenv/srt/stdio'
+import { connectorContextFor, connectorCapNow, srtConfig, srtProblem } from '../../devenv/srt/runner'
+import { connectorPaths } from '../../devenv/srt/config'
+import { rmTreeHeld } from '../../devenv/srt/held'
 import { mayManageNow } from '../../auth/manage-context'
 
 export const MAX_PERSONAL = 20
@@ -97,7 +102,9 @@ const RESERVED_HEADERS = new Set(['host', 'content-length', 'content-type', 'tra
   'accept-encoding', 'user-agent', 'cookie', 'mcp-session-id', 'mcp-protocol-version', 'proxy-authorization', 'keep-alive'])
 
 type KeySecret = { type: 'key'; key: string }
-type Secret = KeySecret | OAuthSecret
+/** a program on the team server: the values of its settings and secret arguments, by name (never in its spec) */
+type ProgramSecret = { type: 'program'; values: Record<string, string> }
+type Secret = KeySecret | OAuthSecret | ProgramSecret
 /** pinOnto: the own app as read when the sign-in started, when it has a client secret, finds its addresses and has no
  * token address remembered yet: the one this sign-in uses is remembered onto it once the sign-in worked (pinFound).
  * appVersion: for a member's connection made from a template with an app, the template's version then (callback).
@@ -165,7 +172,23 @@ export class CallError extends Error {
 }
 class NeedsAuth extends Error { constructor(readonly reason: Reason) { super(reason) } }
 
-export interface IntegrationDeps { net?: NetOptions; now?: () => number }
+/** `programs`: tests only: how a program on the team server starts (a fake system's run), the cap, whether this server
+ * can run programs (srtProblem), and parts of the run's context (the bridge script) */
+export interface IntegrationDeps {
+  net?: NetOptions; now?: () => number
+  programs?: Partial<Pick<ProgramsDeps, 'start' | 'cap' | 'sweepMs'>> & { problem?: () => Promise<string>; context?: Partial<ConnectorContext> }
+}
+
+/** A new program on the team server (docs/decisions/20261206-paste-connect.md): its name, its command (an MCP server
+ * over stdio), the values of the settings it names (env) and of its secret arguments, who uses it ('personal': the
+ * person; 'team': an owner or admin adds it, its access rule says who; everyone by default). The card (PR-5) and
+ * Settings (PR-6) come here. */
+export interface ProgramInput {
+  name: string; slug?: string; spec: LocalAppSpec; scope: 'personal' | 'team'
+  values: Record<string, string>; access?: IntegrationAccess; writePolicy?: 'ask' | 'allow' | 'deny'
+}
+/** at most this long, one value of a program's settings */
+export const MAX_PROGRAM_VALUE = 64 * 1024
 
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -258,9 +281,26 @@ export class Integrations {
    * callback but took one for 127.0.0.1 (Canva, Intercom, Square), 'none' when it refused that too (Figma); with the time
    * it was learned. Kept LOOPBACK_VERDICT_MS so repeated web Connects do not probe again and again (clientFor). */
   private loopbackSeen = new Map<string, { verdict: 'desktop' | 'none'; at: number }>()
+  /** programs on the team server that run now, one process per connection (stdio-srt.ts) */
+  readonly programs: Programs
+  private programProblem: () => Promise<string>
 
   constructor(readonly ctx: AppContext, deps: IntegrationDeps = {}) {
     this.now = deps.now ?? Date.now
+    const pd = deps.programs ?? {}
+    this.programProblem = pd.problem ?? (() => srtProblem())
+    this.programs = new Programs({
+      start: pd.start ?? (async (s: ProgramStart) => startConnector({ ...await connectorContextFor(ctx, s.hide), ...pd.context }, s.spec)),
+      cap: pd.cap ?? (() => connectorCapNow()),
+      sweepMs: pd.sweepMs,
+      log: ctx.log,
+      allowed: (id) => this.programAllowed(id),
+      onNeedsLook: (id) => {
+        const row = getRow(this.db, id)
+        if (row) this.setStatus(row, 'error', 'program_crashed')
+        this.ctx.log.warn('connector program needs a look', { id })
+      },
+    })
     this.box = new SecretBox(path.join(resolveLayout(ctx.config).secretsDir, 'integrations', 'connections'))
     // a demo server with fakes: Higgsfield is answered in this process, anything else is refused (server/src/demo/fakes/)
     const fakes = demoFakesOf(ctx)
@@ -410,8 +450,9 @@ export class Integrations {
       for (const k of ['name', 'url', 'auth', 'authHeader', 'notes', 'access', 'oauthClient'] as const) if (patch[k] !== undefined) fieldError(L, k, 'fromTemplate')
     }
     // an app on the computer has no address, key or sign-in: its command changes through updateLocal only
+    // (a team program on the team server keeps its access rule, which an admin changes like any team connection's)
     if (row.local_app) {
-      for (const k of ['url', 'auth', 'authHeader', 'secret', 'clearSecret', 'oauthClient', 'access'] as const) if (patch[k] !== undefined) fieldError(L, k, 'localFixed')
+      for (const k of ['url', 'auth', 'authHeader', 'secret', 'clearSecret', 'oauthClient', 'access'] as const) if (patch[k] !== undefined && !(k === 'access' && onServer(row) && row.scope === 'team')) fieldError(L, k, 'localFixed')
     }
     const next: Row = { ...row }
     const changed: string[] = []
@@ -669,7 +710,15 @@ export class Integrations {
     // local first: the tokens are gone even when the service cannot be told
     this.drop(row, viewer.id)
     this.forget(id)
+    // a program on the team server: its process stops, and its home folder (caches, its own sign-ins) goes; its sealed
+    // values went with the row
+    if (onServer(row)) await this.removeProgram(id)
     if (old?.type === 'oauth') await this.revokeTokens(old)
+  }
+
+  private async removeProgram(id: string) {
+    await this.programs.remove(id).catch((err) => this.ctx.log.warn('connector program not stopped', { id, err: errorForLog(err) }))
+    try { rmTreeHeld(connectorPaths(srtConfig().base, id).home) } catch (err) { this.ctx.log.warn('connector program home not removed', { id, err: errorForLog(err) }) }
   }
 
   /** A connection gone from the database (Delete, or makeRoom inside a write's transaction): its sign-in flows go with
@@ -811,6 +860,8 @@ export class Integrations {
     const row = this.manageable(viewer, id)
     this.stillCovered(row, viewer, locale)
     if (row.local_app && offByTeam(this.db, row)) fail('forbidden', say(localOn(this.db) ? 'personalOff' : 'localOff', locale))
+    // a program on the team server that needed a look: checked again from the start
+    if (onServer(row)) this.programs.reset(row.id)
     return view(this.db, await this.check(row, undefined, via), viewer, locale)
   }
 
@@ -827,6 +878,8 @@ export class Integrations {
     if (!localOn(this.db)) fail('forbidden', say('localOff', L))
     // sending without asking comes only from a write card (Always allow), as for every connection of a person's own
     if (input.writePolicy === 'allow') fieldError(L, 'writePolicy', 'allowTeamOnly')
+    // a program on the team server, or one with secret arguments, comes with its values (createProgram), never here
+    if (runsOnOf(input.spec) === 'server' || secretArgNames(input.spec).length) fail('validation')
     this.checkLocalSpec(input.spec, L)
     if (hiddenText(input.name)) fieldError(L, 'name', 'localHidden')
     this.roomOrFail(viewer.id, 'none', L)
@@ -854,6 +907,8 @@ export class Integrations {
     const L = locale
     const row = this.manageable(viewer, id)
     if (!row.local_app) fail('not_found')
+    // a program on the team server is not changed in place (its values go with its command): removed and added again
+    if (onServer(row) || runsOnOf(spec) === 'server' || secretArgNames(spec).length) fail('validation')
     if (offByTeam(this.db, row)) fail('forbidden', say(localOn(this.db) ? 'personalOff' : 'localOff', L))
     this.checkLocalSpec(spec, L)
     const json = JSON.stringify(spec)
@@ -867,10 +922,111 @@ export class Integrations {
     return view(this.db, await this.check(getRow(this.db, id)!, undefined, via), viewer, L)
   }
 
+  // ---------------- programs on the team server (stdio-srt.ts) ----------------
+  /** A new program on the team server, with the values of the settings it names (docs/decisions/
+   * 20261206-paste-connect.md). Personal: any member, while the team allows members' own connections. Team: only an
+   * owner or admin, the role read again from the database now (never the caller's word); its access rule says who uses
+   * it (everyone unless given). Both need the team's "Programs as connectors" switch and a server that runs programs
+   * (srtProblem). The values are sealed at once (secret_enc) and never logged or audited; it is checked (started, its
+   * tools listed) right away. */
+  async createProgram(viewer: Viewer, input: ProgramInput, locale: Locale): Promise<Integration> {
+    const L = locale
+    const me = activeUser(this.db, viewer.id)
+    if (!me || isGuestUser(this.db, viewer.id)) return fail('forbidden')
+    if (input.scope === 'team' && !isAdmin(me.role)) fail('forbidden', say('programTeamAdmin', L))
+    if (input.scope === 'personal' && !getTeamSettings(this.db).personalIntegrations) fail('forbidden', say('personalOff', L))
+    if (!localOn(this.db)) fail('forbidden', say('localOff', L))
+    if (input.scope === 'personal' && input.access) fieldError(L, 'access', 'accessTeamOnly')
+    if (input.scope === 'personal' && input.writePolicy === 'allow') fieldError(L, 'writePolicy', 'allowTeamOnly')
+    const given = input.spec
+    if (given.adapter !== 'mcp') return fail('validation')
+    const spec: LocalAppSpec = { ...given, runsOn: 'server' }
+    this.checkLocalSpec(spec, L)
+    if (hiddenText(input.name)) fieldError(L, 'name', 'localHidden')
+    // every name it reads needs its value; values for names it does not read are dropped
+    const names = [...new Set([...spec.env, ...secretArgNames(spec)])]
+    const missing = names.filter((n) => typeof input.values[n] !== 'string' || !input.values[n])
+    if (missing.length) fieldError(L, 'values', 'programSecretMissing', { names: missing.join(', ') })
+    for (const n of names) if (input.values[n]!.length > MAX_PROGRAM_VALUE || /[\0\r\n]/.test(input.values[n]!)) fieldError(L, 'values', 'keyLineBreak')
+    const problem = await this.programProblem()
+    if (problem) {
+      this.ctx.log.warn('a program on the team server was refused: the dev environment cannot run it', { problem })
+      fail('unavailable', say('program_unavailable', L))
+    }
+    if (input.scope === 'personal') this.roomOrFail(viewer.id, 'none', L)
+    else if ((this.db.query("SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL").get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
+    if (input.access) this.checkAccess(input.access, L)
+    const id = newId()
+    const owner = input.scope === 'personal' ? viewer.id : null
+    const slug = this.freeSlug(input.scope, owner, input.slug ?? null, input.name, 'mcp', L)
+    const now = iso(this.now())
+    const row: Row = {
+      id, scope: input.scope, owner_user_id: owner, created_by: viewer.id, kind: 'mcp', name: oneLine(input.name), slug, url: localUrl(id), auth: 'none', auth_header: null,
+      secret_enc: null, key_version: 1, account: null, notes: null, write_policy: input.writePolicy ?? 'ask', status: 'error', last_error: 'program_failed', tools_rev: 0,
+      tools_updated_at: null, last_used_at: null, version: 1, created_at: now, updated_at: now, disabled_tools: '[]', template_id: null, local_app: JSON.stringify(spec),
+    }
+    if (names.length) {
+      const sealed = this.sealFor(row, { type: 'program', values: Object.fromEntries(names.map((n) => [n, input.values[n]!])) } satisfies ProgramSecret, L)
+      row.secret_enc = sealed.enc; row.key_version = sealed.keyVersion
+    }
+    this.db.transaction(() => {
+      this.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, auth_header, secret_enc, key_version, account, notes,
+        write_policy, status, last_error, tools_json, tools_updated_at, last_used_at, version, created_at, updated_at, template_id, local_app)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?,?,?,?)`)
+        .run(row.id, row.scope, row.owner_user_id, row.created_by, row.kind, row.name, row.slug, row.url, row.auth, row.auth_header, row.secret_enc, row.key_version,
+          row.account, row.notes, row.write_policy, row.status, row.last_error, row.tools_updated_at, row.last_used_at, row.version, row.created_at, row.updated_at, null, row.local_app!)
+      if (input.scope === 'team') setAccess(this.db, id, input.access ?? { everyone: true, groups: [], users: [] })
+    })()
+    // the command and its values are not in the activity log (only that it is a program on the team server)
+    audit(this.db, { actor: viewer.id, action: 'integration.create', target: id, detail: auditDetail(row, { slug, writePolicy: row.write_policy, adapter: 'mcp', runsOn: 'server', ...(input.scope === 'team' ? { access: accessOf(this.db, id) } : {}) }) })
+    return view(this.db, await this.check(getRow(this.db, id)!), viewer, L)
+  }
+
+  /** Stop a program on the team server now (Admin's Stop; it starts again at its next call). Whoever manages it. */
+  async stopProgram(viewer: Viewer, id: string): Promise<void> {
+    const row = this.manageable(viewer, id)
+    if (!onServer(row)) fail('not_found')
+    await this.programs.stop(id, 'stopped by whoever manages it')
+  }
+
+  /** May this connection's program still run (the registry's sweep stops one that may not): it is there, a program on
+   * the team server, not off by the team's switches, and a personal one's owner is still active. */
+  private programAllowed(id: string): boolean {
+    const row = getRow(this.db, id)
+    if (!row || !onServer(row) || offByTeam(this.db, row) || !localOn(this.db)) return false
+    if (row.scope === 'personal') return !!row.owner_user_id && !!activeUser(this.db, row.owner_user_id)
+    return true
+  }
+
+  /** What starts the connection's program now: its command with each secret argument as SECRET_ARG and the values
+   * over the bridge's connection (never in an argv or a file of the server's), its settings by name. */
+  private programStart(id: string): ProgramStart {
+    const row = getRow(this.db, id)
+    const spec = row ? localSpecOf(row) : null
+    if (!row || !spec || spec.adapter !== 'mcp' || !onServer(row)) throw new ProgramError('stopped', 'this connection is not a program on the team server any more')
+    const s = row.secret_enc ? this.secretOf(row) : null
+    const values = s?.type === 'program' ? s.values : {}
+    const secretArgs: Record<number, string> = {}
+    const args = spec.args.map((a, i) => {
+      if (typeof a === 'string') return a
+      const v = values[a.secret]
+      if (typeof v !== 'string') throw new NeedsAuth('no_secret')
+      secretArgs[i] = `${a.prefix ?? ''}${v}`
+      return SECRET_ARG
+    })
+    const env: Record<string, string> = {}
+    for (const n of spec.env) { const v = values[n]; if (typeof v !== 'string') throw new NeedsAuth('no_secret'); env[n] = v }
+    return {
+      key: `${row.version}:${hash(row.local_app!)}`, name: row.name,
+      spec: { integrationId: row.id, command: spec.command, args, env, secretArgs },
+      hide: (text) => this.hider([getRow(this.db, id) ?? row])(text),
+    }
+  }
+
   /** What a person types for an app on the computer: nothing a person cannot see in the confirm (hiddenText), which
    * would let the line on the computer read differently from what runs. */
   private checkLocalSpec(spec: LocalAppSpec, L: Locale) {
-    const parts = [spec.command, ...(spec.adapter === 'mcp' ? spec.args : spec.tools.flatMap((t) => [t.name, t.title ?? '', t.description, ...t.args.map((a) => (typeof a === 'string' ? a : a.slot)), ...t.slots.map((x) => x.description)]))]
+    const parts = [spec.command, ...(spec.adapter === 'mcp' ? spec.args.map((a) => (typeof a === 'string' ? a : `${a.prefix ?? ''}${a.secret}`)) : spec.tools.flatMap((t) => [t.name, t.title ?? '', t.description, ...t.args.map((a) => (typeof a === 'string' ? a : a.slot)), ...t.slots.map((x) => x.description)]))]
     if (parts.some((p) => hiddenText(p) || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(p))) fieldError(L, 'spec', 'localHidden')
   }
 
@@ -1208,7 +1364,7 @@ export class Integrations {
       if (!r?.secret_enc) continue
       const s = this.tryOpen(r)
       if (!s) { unreadable = true; continue }
-      for (const v of s.type === 'key' ? [s.key] : [s.tokens.accessToken, s.tokens.refreshToken, s.client.clientSecret]) if (v) seen.add(v)
+      for (const v of s.type === 'key' ? [s.key] : s.type === 'program' ? Object.values(s.values) : [s.tokens.accessToken, s.tokens.refreshToken, s.client.clientSecret]) if (v) seen.add(v)
     }
     // the key parts of its address too (a service may repeat the address it was called at)
     // (as written in the address and decoded: a service may repeat either)
@@ -1333,7 +1489,7 @@ export class Integrations {
   async check(row: Row, signal?: AbortSignal, via: LocalVia | null = null): Promise<Row> {
     // an app on the computer is checked only through a desktop window of its owner; from anywhere else nothing about it
     // is known, and nothing changes
-    if (row.local_app && !via) return getRow(this.db, row.id) ?? row
+    if (row.local_app && !onServer(row) && !via) return getRow(this.db, row.id) ?? row
     if (row.local_app && !localSpecOf(row)) { this.setStatus(row, 'error', 'local_failed', {}, via); return getRow(this.db, row.id) ?? row }
     try {
       if (row.kind === 'mcp') {
@@ -1444,6 +1600,7 @@ export class Integrations {
 
   // ---------------- calls ----------------
   private client(row: Row, via: LocalVia | null = null): McpClient {
+    if (onServer(row)) return this.programClient(row)
     if (row.local_app) return this.localClient(row, via)
     // a Google app: the library on this machine, at the address it listens on now (google-apps/transport.ts); its
     // connection's own address is a placeholder that is never used
@@ -1480,6 +1637,17 @@ export class Integrations {
     const client = new McpClient(row.url, async () => [], this.net, () => this.hider([row]), localTransport({ relay: getChatRuntime(this.ctx).localRelay, userId: row.owner_user_id, via, row, spec }))
     this.localClients.set(row.id, { key, client })
     return client
+  }
+  /** A program on the team server: a client whose requests go to its process there (stdio-srt.ts), one per version of
+   * the connection; every member of a team program shares the process. */
+  private programClient(row: Row): McpClient {
+    const key = `${row.id}:${row.version}`
+    const c = this.clients.get(key)
+    if (c) return c
+    this.dropClient(row.id)
+    const fresh = new McpClient(row.url, async () => [], this.net, () => this.hider([row]), this.programs.transport(row.id, () => this.programStart(row.id)))
+    this.clients.set(key, fresh)
+    return fresh
   }
   private dropClient(id: string) { for (const k of [...this.clients.keys()]) if (k.startsWith(id + ':')) this.clients.delete(k); this.localClients.delete(id) }
   /** A connection deleted elsewhere (google-apps/service.ts disconnect): its client, remembered secrets and tool list go. */
@@ -2045,6 +2213,8 @@ function statusOf(e: unknown): { status: Row['status']; reason: string } | null 
   if (e instanceof NetError) return { status: 'error', reason: e.status ? `${e.reason}:${e.status}` : e.reason }
   if (e instanceof StoreError) return { status: 'error', reason: 'key_unsafe' }
   if (e instanceof LocalError) return { status: 'error', reason: e.reason }
+  // a program on the team server: "busy" is only for now; a start that failed or a crash is stored
+  if (e instanceof ProgramError) return e.reason ? { status: 'error', reason: e.reason } : null
   return null
 }
 
@@ -2063,13 +2233,14 @@ function kindOf(e: unknown): string {
   if (e instanceof McpError) return e.code === 'rpc' ? 'error answer' : e.status ? `HTTP ${e.status}` : e.code
   if (e instanceof NetError) return e.reason
   if (e instanceof LocalError) return `on the computer: ${e.failure}`
+  if (e instanceof ProgramError) return `on the team server: ${e.code}`
   return 'error'
 }
 
 /** A failed call in words for the AI: our own words and status codes, plus a JSON-RPC error's message (the tool's answer). */
 // (exported for its unit test: connect-lifecycle.test.ts)
 export function callMessage(e: unknown, row: Pick<Row, 'auth' | 'name' | 'id' | 'google_app' | 'scope' | 'template_id'>): string {
-  if (e instanceof CallError || e instanceof LocalError) return e.message
+  if (e instanceof CallError || e instanceof LocalError || e instanceof ProgramError) return e.message
   if (e instanceof NeedsAuth) return `${row.name} needs ${e.reason === 'sign_in' ? 'a new sign-in' : 'its key'}; the user can fix it in ${fixWhere(row)}`
   if (e instanceof McpError) {
     if (e.code === 'rpc') return `${row.name} answered with an error: ${e.detail}`
@@ -2117,6 +2288,10 @@ const instances = new WeakMap<AppContext, Integrations>()
 /** Dependencies come only from offline tests, never from HTTP or model input. */
 export function integrationsOf(ctx: AppContext, deps?: IntegrationDeps): Integrations {
   let svc = instances.get(ctx)
-  if (!svc || deps) { svc = new Integrations(ctx, deps); instances.set(ctx, svc) }
+  if (!svc || deps) {
+    // (tests: a new instance; the programs of the one before stop)
+    if (svc) void svc.programs.close().catch(() => {})
+    svc = new Integrations(ctx, deps); instances.set(ctx, svc)
+  }
   return svc
 }

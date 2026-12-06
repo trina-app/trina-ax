@@ -34,6 +34,7 @@ import { activeUser, disabledTools, getRow, isAdmin, mayUse, offByTeam, savedToo
 import type { Database } from 'bun:sqlite'
 import { methodOf, needsWhat, reasonText, say } from '../integrations/connections/text'
 import { codeOnly } from '../integrations/connections/refusal'
+import { onServer } from '../integrations/connections/local'
 import { googleDriveOf } from '../integrations/google-drive/oauth'
 import { googleAppsOf } from '../integrations/google-apps/service'
 import { APP_NAMES } from '../integrations/google-apps/catalog'
@@ -416,6 +417,7 @@ async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut
     if (teamFix && !mayManageNow(rt.ctx, viewer.id, viewer.role)) return early(STEP_UP_TOOL_TEXT, STEP_UP_REASON)
     // an app on the person's computer has no sign-in or key, and only the person sets its command, in Settings on
     // that computer (docs/decisions/20261118-local-app-connectors.md): never a card
+    if (r.local_app && onServer(r)) return early(`${r.name} is a program on the team server: it has no sign-in or key to give here; whoever manages it checks it again or removes and adds it in ${SCREEN.connectors(L, r.name)}. No card was shown.`, 'program on the team server')
     if (r.local_app) return early(`${r.name} is an app on the person's computer: it has no sign-in or key, and only the person sets it up, in ${SCREEN.connectors(L, r.name)} in the desktop app on that computer. No card was shown.`, 'app on the computer')
     // the person's own Gmail, Calendar, Docs or Sheets: the same card as asking for it by name (a new sign-in when it
     // needs one, the words of its state otherwise)

@@ -2639,5 +2639,6 @@ function captureKeyTool(exec: TurnExec, browserSchema: ((t: { inputSchema: unkno
 
 /** the person has an app on their computer connected (it may drive their browser) */
 function hasLocalApp(db: import('bun:sqlite').Database, userId: string): boolean {
-  try { return !!db.query("SELECT 1 FROM integrations WHERE local_app IS NOT NULL AND scope = 'personal' AND owner_user_id = ? LIMIT 1").get(userId) } catch { return false }
+  // (a program on the team server never drives their browser: only the computer's)
+  try { return !!db.query("SELECT 1 FROM integrations WHERE local_app IS NOT NULL AND json_extract(local_app, '$.runsOn') IS NOT 'server' AND scope = 'personal' AND owner_user_id = ? LIMIT 1").get(userId) } catch { return false }
 }
