@@ -1,1 +1,0 @@
-- Server operators can reset an owner's or admin's two-step verification on a Linux server with `sudo mycel-ctl mfa-reset --username <name>` (also how the hosting service's reset reaches a hosted team's server).
