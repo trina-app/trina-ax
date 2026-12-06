@@ -3,7 +3,7 @@
 - Date (UTC): 2026-12-06 06:00
 - Branch: `feat/chrome-agent-skill-and-page-change` (shared with
   [20261206-0601-chrome-page-change-measure](20261206-0601-chrome-page-change-measure.md))
-- Status: in progress (approved 2026-12-06 with all six recommendations)
+- Status: done (approved 2026-12-06 with all six recommendations)
 - Where: `chrome-extension/local/` (the local program: helper, MCP server, installer). Why: the installer already adds
   our MCP server to Claude Code and Codex; the skill is one more file it adds and removes the same way.
 - Version impact: **minor** for the local program (the installer adds a new thing to the person's AI apps); none for the
@@ -198,4 +198,16 @@ check that the Mind2Web lane with the Skill tool allowed is not worse (see the o
 
 ## Result
 
-(filled in at the end)
+- Built as planned, with the changes above; independent review twice (no P1; its P2/P3 fixed: the marker is written
+  first with the old version and both sums, temp files cleaned, `--no-skill` removes and `install` restores, forward-only
+  refresh, recorded folders removed, a deleted SKILL.md is not brought back).
+- Real runs: Mac (this Mac, throwaway HOME, real `claude`/`codex` commands, the real osascript windows), Windows (the QA
+  PC, the real exe, Windows Forms windows, real HKCU keys; Claude Code/Codex stand-ins, not installed there) and Linux
+  (arm64 Ubuntu 24.04 container, the .deb layout; stand-ins): install → both skills → edit by hand → install again leaves
+  it (same sha256) → Remove keeps the edited one, removes the other, the program and the keys → `install --no-skill`
+  writes none. All passed.
+- Tool-choice check ([chrome-agent-skill-routing-20261206](../../benchmarks/chrome-agent-skill-routing-20261206/README.md),
+  144 runs): Codex used the person's browser first on 15/18 signed-in prompts with the skill against 6/18 without; Claude
+  Code 18/18 in both arms (already at the ceiling); no public prompt was pulled onto our tools (0/72).
+- Found outside this work (not changed): a Linux terminal `install` by the package's program writes a per-person helper
+  manifest that its `uninstall` leaves behind.

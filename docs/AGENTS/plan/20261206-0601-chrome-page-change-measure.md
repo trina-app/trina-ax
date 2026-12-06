@@ -3,7 +3,7 @@
 - Date (UTC): 2026-12-06 06:01
 - Branch: `feat/chrome-agent-skill-and-page-change` (shared with
   [20261206-0600-chrome-agent-skill](20261206-0600-chrome-agent-skill.md))
-- Status: draft (phase 1: plan only; build after the owner's OK)
+- Status: done
 - Where: `chrome-extension/src/tools.ts`, `chrome-extension/src/outline.ts` (the extension's browser tools, used by the
   team MCP and the local MCP alike), the benchmark folder. Why: the page reading and waiting live there.
 - Version impact: **none** for step B0 (a benchmark run and its write-up). **patch** for B1 if it is built (a tool result
@@ -128,4 +128,17 @@ counts as on the Mac within noise) — no new platform code.
 
 ## Result
 
-(filled in at the end)
+- **B0** ([chrome-online-mind2web-20261206](../../benchmarks/chrome-online-mind2web-20261206/README.md), dev
+  `c6c4af4c61`, `claude-sonnet-5-5`, real Chrome): Aside 22/40, Trina local (new lane) 19/40, Playwright MCP 18/40; median
+  time on all 40 44 s / 72 s / 48 s; cost $5.90 / $9.97 / $10.26. Every lane fell 8–10 tasks against 11-29 (sites, model id).
+  The team lane was skipped (no QA team token on the Mac). Counter (b): 93 % of the local lane's result text was whole
+  outlines and **0 change lists**: the local MCP sent a new `turnId` per call, and the extension keys its outline memory by
+  run and turn, so #810 never reached the local lane. Counter (a) (late answers) is only a proxy and gated nothing.
+- **B1** (gate 2 met in an unplanned way: the cause was the turn, not navigations): the local MCP now has one `turnId` per
+  session, as the team MCP (`chrome-extension/local/src/mcp.ts`). Measured A (dev) against B (branch) in two paired rounds:
+  change lists appear (about 10 % of result text, whole outlines 93 % → 74 %), total tokens −22 % / −18 % and cost −20 % /
+  −24 %, but by the rule written before the run there is **no measurable change** in success (18/16, 23/19 against A's own
+  gap of 5), time (−3 to −4 %, n.s.) or per-task tokens (14 % and 4 %, no sign test p < 0.05); round 2 used more tool calls
+  (p = 0.02). Kept as a parity fix (it also stops the session's last-tab memory from growing one entry per call), not
+  claimed as a win. Candidates 1 and 3 were not built (no gate met).
+- Version impact: patch (the local program's MCP results are shorter; no new tool or permission).
