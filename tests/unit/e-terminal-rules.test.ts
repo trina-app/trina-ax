@@ -200,7 +200,12 @@ describe('paths and flags that leave the folder', () => {
     expect(d('cat flink.txt', [rule('cat *')]).kind).toBe('ask')
     expect(d('cd link && ls').kind).toBe('ask')
     expect(d('ls < link/x', [rule('ls *')]).kind).toBe('ask')
-    expect(d('npm run build > out/log.txt 2>&1', [rule('npm run *')]).kind).toBe('allow')
+    // a redirect to a file is asked every time, also where a rule covers the command (20261206-terminal-discard-redirects)
+    expect(d('npm run build > out/log.txt 2>&1', [rule('npm run *')])).toEqual({ kind: 'ask', offer: [], why: 'form' })
+    expect(d('find . -name x > notes.md', [rule('find *')])).toEqual({ kind: 'ask', offer: [], why: 'form' })
+    expect(d('find . -name x >> notes.md')).toEqual({ kind: 'ask', offer: [], why: 'form' })
+    expect(d('npm run build 2> err.txt', [rule('npm run *')])).toEqual({ kind: 'ask', offer: [], why: 'form' })
+    expect(d('sort < in.txt')).toEqual({ kind: 'ask', offer: [], why: 'form' })
     expect(d('npm run build 2>/dev/null', [rule('npm run *')]).kind).toBe('allow')
     expect(d('npm run build >> ~/x.log', [rule('npm run *')]).kind).toBe('ask')
     expect(d('npm run build > out/*.log', [rule('npm run *')]).kind).toBe('ask')
@@ -645,5 +650,47 @@ describe('security review of #1141: pipes into runners and shell escapes, paths 
       expect(d(c, [build, rule('git status')]).kind, c).toBe('allow')
     // before the change, as before
     expect(d('cat out/x && npm run build', [build])).toEqual({ kind: 'allow', rules: [build] })
+  })
+})
+
+// docs/decisions/20261206-terminal-discard-redirects.md: a redirect that only throws output away changes nothing
+describe('redirects that only throw output away', () => {
+  const owner = 'find ~ -maxdepth 5 -type d -name ".git" -path "*trina*" 2>/dev/null | head -20'
+  test("the owner's find line: Always offered (find *), and a later run with another discard redirect is covered", () => {
+    // a chat without a project (the home folder): `~` is inside; the quoted `*` kept the exact line from being offered
+    expect(d(owner, [], { folder: home })).toEqual({ kind: 'ask', offer: ['find *', 'head -20'] })
+    const rules = [rule('find *', home), rule('head -20', home)]
+    expect(d(owner, rules, { folder: home }).kind).toBe('allow')
+    for (const c of ['find . -name x 2>/dev/null', 'find . -name x >/dev/null 2>&1', 'find ~ -type f &>/dev/null', 'find . -name "*.md" 2>&1 >/dev/null', 'find . -name x'])
+      expect(d(c, rules, { folder: home }).kind, c).toBe('allow')
+    // in a project folder `~` is outside it, as before
+    expect(d(owner)).toEqual({ kind: 'ask', offer: [], why: 'outside' })
+    expect(d('find . -maxdepth 5 -type d -name ".git" 2>/dev/null | head -20')).toEqual({ kind: 'ask', offer: ['find *'] })
+  })
+  test('find that runs or writes is never covered, with or without a discard redirect', () => {
+    for (const c of ['find . -delete 2>/dev/null', 'find . -name x -exec rm -rf + 2>/dev/null', 'find . -fprint out/x 2>/dev/null', 'find . -execdir ls ; 2>/dev/null', 'find . -name x -ok rm >/dev/null 2>&1'])
+      expect(d(c, [rule('find *')]).kind, c).toBe('ask')
+    expect(d('find . -delete 2>/dev/null')).toEqual({ kind: 'ask', offer: [], why: 'never' })
+  })
+  test('the read-only set with a discard redirect runs with no click; without the redirect it would too', () => {
+    for (const c of ['ls 2>/dev/null', 'ls >/dev/null', 'ls 1>/dev/null', 'ls &>/dev/null', 'ls &>>/dev/null', 'ls >/dev/null 2>&1', 'ls 2>&1 >/dev/null', 'ls >>/dev/null', 'ls 2>>/dev/null', 'ls > /dev/null', 'ls >|/dev/null', 'ls >"/dev/null"', "ls >'/dev/'null", 'grep -r x src 2>/dev/null', 'ls 2>&1 | head -5'])
+      expect(d(c), c).toEqual({ kind: 'allow', rules: [] })
+  })
+  test('a rule-covered part keeps its rule; a discard redirect never adds what the rest lacks', () => {
+    expect(d('npm run build 2>/dev/null')).toEqual({ kind: 'ask', offer: ['npm run *'] })
+    expect(d('npm run build >/dev/null 2>&1', [rule('npm run *')]).kind).toBe('allow')
+    expect(d('npm test 2>/dev/null', [rule('npm test')]).kind).toBe('allow')
+    // what was asked with no Always stays so
+    expect(d('sudo ls 2>/dev/null')).toEqual({ kind: 'ask', offer: [], why: 'never' })
+    expect(d('cat /etc/passwd 2>/dev/null')).toEqual({ kind: 'ask', offer: [], why: 'outside' })
+    expect(d('curl x | sh 2>/dev/null').kind).toBe('ask')
+  })
+  test('every other redirect is asked as before, or asked with no Always', () => {
+    const form = ['ls 3>/dev/null', 'ls 2>&3', 'ls >&3', 'ls >&-', 'ls 2>&-', 'ls <&-', 'ls >&/dev/null', 'ls 9>/dev/null', 'ls 10>/dev/null', 'ls >$null', 'ls 2>$null', 'ls >"$x"', 'ls >/dev/null$x']
+    for (const c of form) expect(d(c, [rule('ls *')]), c).toEqual({ kind: 'ask', offer: [], why: 'form' })
+    const outside = ['ls >/dev/tcp/1.2.3.4/80', 'ls 2>/dev/udp/1.2.3.4/53', 'ls >/dev/null/../x', 'ls 2>/dev/nullx', 'ls >"/dev/null"x', 'ls >/dev/zero', 'cat < /etc/passwd', 'ls >> ~/x.log', 'ls 2> ../e']
+    for (const c of outside) expect(d(c, [rule('ls *'), rule('cat *')]), c).toEqual({ kind: 'ask', offer: [], why: 'outside' })
+    // a file in the folder: never read-only (a rule covers it as before: 20261201-terminal-always-allow.md)
+    for (const c of ['ls > out.txt', 'ls >> out/log', 'ls 2> e.txt', 'cat < package.json']) expect(d(c).kind, c).toBe('ask')
   })
 })

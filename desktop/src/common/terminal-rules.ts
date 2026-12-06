@@ -227,11 +227,19 @@ function partsOf(toks: Tok[]): Part[] | null {
     }
     if (t.t === 'redir') {
       const next = toks[i + 1]
-      // `>&1`, `2>&1`, `<&-`: a descriptor, not a file
-      if ((t.op === '>&' || t.op === '<&') && next?.t === 'w' && /^(\d+|-)$/.test(next.w.value) && !next.w.quoted) {
-        cur.redirects.push({ op: t.op, fd: t.fd, target: null })
-        i++
-        continue
+      // only stdin, stdout and stderr (docs/decisions/20261206-terminal-discard-redirects.md): a descriptor above 2
+      // (`3>x`, `2>&3`) may be one the shell inherited, open on a file the line does not show
+      if (t.fd !== '' && !/^[012]$/.test(t.fd)) return null
+      if (t.op === '>&' || t.op === '<&') {
+        // `>&1`, `2>&1`: a copy of stdin, stdout or stderr (into the pipe or the terminal), not a file
+        if (next?.t === 'w' && /^[012]$/.test(next.w.value) && !next.w.quoted) {
+          cur.redirects.push({ op: t.op, fd: t.fd, target: null })
+          i++
+          continue
+        }
+        // `>&-` closes a descriptor (the next file the program opens takes its number, and its output goes there),
+        // `>&3`, `>&word` (a file in bash and zsh): not read here
+        return null
       }
       if (next?.t !== 'w') return null
       cur.redirects.push({ op: t.op, fd: t.fd, target: next.w })
@@ -1037,8 +1045,11 @@ export function validPattern(p: unknown): p is string {
   return typeof p === 'string' && p.trim() === p && p.length > 0 && p.length <= 1000 && !/[\u0000-\u001f\u007f-\u009f]/.test(p) && !ODD_CHAR.test(p)
 }
 
-/** programs whose whole use may get `<program> *` */
-const PROGRAM_STAR = new Set(['ffmpeg', 'ffprobe', 'magick', 'make'])
+/** programs whose whole use may get `<program> *`. find (docs/decisions/20261206-terminal-discard-redirects.md): it
+ * only lists names; what runs or writes (-exec, -delete, -fprint, ...) is never covered (FIND_ACTIONS), and its start
+ * paths are checked like every path. Its exact line often holds a quoted `*` (`-name "*.ts"`), which an exact rule
+ * cannot show, so it had no Always at all. */
+const PROGRAM_STAR = new Set(['ffmpeg', 'ffprobe', 'magick', 'make', 'find'])
 /** program + subcommand that may get `<program> <subcommand> *` (everything else: the exact part) */
 const SUB_STAR: Record<string, Set<string>> = {
   // the plan's list (security review of #918: nothing more)
@@ -1238,6 +1249,9 @@ export function decide(i: MatchInput): Decision {
     // (grep, rg and diff use -C for lines of context)
     if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(c.value)))) { allCovered = false; why ??= 'outside'; continue }
     if (!pathsInside(n, p, cwd, i.folder, i.home)) { allCovered = false; why ??= 'outside'; continue }
+    // a redirect to or from a file (anything but /dev/null) is asked every time, with no Always and no rule covering it
+    // (owner 2026-12-06, docs/decisions/20261206-terminal-discard-redirects.md): only throwing output away is harmless
+    if (p.redirects.some((r) => r.target && r.target.value !== '/dev/null')) { allCovered = false; why ??= 'form'; continue }
     const isGit = c.value === 'git' && !c.quoted
     // git after a cd: its repository is the folder's (checked there) when the cd stayed inside the folder and no
     // repository sits on the way between (third review of #1035: `cd src && git status`)
@@ -1306,7 +1320,7 @@ function decidePowerShell(i: MatchInput): Decision {
   const fs = i.winFs ?? realWinFs(gitRunsPrograms)
   // a share or a device as the folder: no rule is kept or matched there
   if (!winDriveFolder(i.folder)) return { kind: 'ask', offer: [], why: 'outside' }
-  const statements = psLine(i.command)
+  const statements = psLine(i.command, { discard: true })
   if (!statements) return { kind: 'ask', offer: [], why: 'form' }
   const several = statements.length > 1 || statements[0]!.length > 1
   const rules = i.rules.filter((r) => ruleHoldsIn(r, i.folder, i.home, 'win32'))
