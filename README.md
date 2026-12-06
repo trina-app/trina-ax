@@ -4,7 +4,7 @@ For teams that share one Claude Code or Codex bot: run the real CLIs on one serv
 
 **[Live demo, AI on, no sign-up](https://demo.trina.app)** · [Video (80 s)](https://youtu.be/-Nd5EiLh6z8) · [Install](#install) · [Threat model](#threat-model) · [Design write-up](docs/how-permissions-work.md) · AGPL-3.0, no CLA, self-hosting free, no seat limit
 
-**Tested as if the injection already won.** On every merge that touches code, CI acts as a hijacked engine signed in as Alice, on amd64 and arm64 ([last run](https://github.com/trina-app/trina-ax/actions/runs/47526348600)):
+**Tested as if the injection already won.** On every merge that touches code, CI acts as a hijacked engine signed in as Alice, on amd64 and arm64 ([a recent run](https://github.com/trina-app/trina-ax/actions/runs/47526348600)):
 
 | What the hijacked engine tries | Tries | Got through |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ For teams that share one Claude Code or Codex bot: run the real CLIs on one serv
 1. **Claude Code's permission rules cover tools and paths, not people.** On a shared server every allowed Bash, Read or Edit call runs as the server's OS account, whoever asked.
 2. **Turning tools off takes more than a flag.** Deny Bash alone and Claude Code turns Glob and Grep back on as default tools ([`claude.ts:41-45`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/server/src/engine/claude.ts#L41-L45)). Codex's server-side model catalog gave the model an exec tool despite our feature flags. The model ran `id` and read a file outside the team folder ([`codex.ts:4-7`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/server/src/engine/codex.ts#L4-L7)).
 3. **So both CLIs run with their shell and file tools off** and act only through Trina's tools on an MCP socket. A model proxy re-checks the tool names in every model request from either CLI, sub-agents included.
-4. **The server, not the model, says who asked.** Each answer runs in a fresh engine process with a random token the model never sees. The socket maps every call to the person using that token plus the kernel's peer credentials. No tool takes the asker as an argument, and one function decides every file access through the tools (the optional `box_shell` gets sandbox mounts built from the same rules).
+4. **The server, not the model, says who asked.** Each answer runs in a fresh engine process with a random token the model never sees. The socket maps every call to the person who asked, using that token plus the kernel's peer credentials. No tool takes the asker as an argument, and one function decides every file access through the tools.
 5. **We don't try to detect prompt injection.** It can misuse the asker's own access, but through Trina's tools it can't reach anyone else's. On Linux the engine also runs as its own account in bubblewrap, Landlock and seccomp and can reach only the model proxy.
 
 ## Install
@@ -30,14 +30,15 @@ For teams that share one Claude Code or Codex bot: run the real CLIs on one serv
 ```sh
 git clone https://github.com/trina-app/trina-ax.git && cd trina-ax/docker
 cp env.example .env && docker compose up -d --build
+# the first start downloads the AI engine; wait until `docker compose ps` shows healthy
 docker compose exec trina-ax trina-ax-setup-link   # open the link and create the owner
 ```
 
-Docker is newer and less tested than the Linux install. On an Ubuntu 24.04 host, Docker needs one host setting first (the native Linux install does not).
+Docker is newer and less tested than the Linux install. On a remote server, open the link through `ssh -L 47820:127.0.0.1:47820 <server>`. On an Ubuntu 24.04 host, Docker needs [one host setting](docs/INSTALL-DOCKER.md#ubuntu-2404-hosts) first (the native Linux install does not).
 
 **Linux server** (the main install; Docker and a Windows PC's WSL2 run the same sandbox): Debian 12/13 or Ubuntu 24.04, systemd with cgroup v2, amd64 or arm64, 4 GB RAM, 20 GB disk. [Linux guide](docs/INSTALL-LINUX.en.md) · [Docker guide](docs/INSTALL-DOCKER.md) · [Windows PC](docs/INSTALL-WINDOWS.md) · [Office Mac](docs/OFFICE.en.md)
 
-The team connects one API key (Anthropic or OpenAI), and everyone asks with it, with token limits per person, group or team. Use a Claude or ChatGPT plan only where its terms allow team use.
+The team connects one API key (Anthropic or OpenAI) that everyone's questions use, with token limits per person, group or team. Use a Claude or ChatGPT plan only where its terms allow team use.
 
 ## What we found locking the CLIs down
 
@@ -82,7 +83,7 @@ async authenticate(token: unknown, peer: Peer, waitMs = 3000, seen?: (t: Turn) =
 }
 ```
 
-Every later call on that connection runs as the person who started the turn. No tool input says who is calling. One function decides every file access through the tools (the optional `box_shell` gets sandbox mounts built from the same rules), and a path the person can't open returns "not found or no access", the same as one that doesn't exist, so the AI can't probe for hidden folders ([`authorize.ts:77-84`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/server/src/policy/authorize.ts#L77-L84), [test](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/tests/unit/policy.test.ts#L59)).
+Every later call on that connection runs as the person who started the turn. No tool input says who is calling. One function decides every file access through the tools (the optional `box_shell` command tool gets sandbox mounts built from the same rules), and a path the person can't open returns "not found or no access", the same as one that doesn't exist, so the AI can't probe for hidden folders ([`authorize.ts:77-84`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/server/src/policy/authorize.ts#L77-L84), [test](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/tests/unit/policy.test.ts#L59)).
 
 ## Threat model
 
@@ -104,7 +105,7 @@ CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as
 - The engine account and the bubblewrap, Landlock and seccomp sandbox are Linux-only (Docker and a Windows PC's WSL2 included). An office Mac runs the engine as the logged-in user, in a macOS sandbox profile.
 - Whoever runs the server can read stored files and chats. On teams Trina hosts, that includes Trina's operators.
 - Self-hosting is not offline: what a request needs goes to the AI provider you connect. The server also asks `updates.trina.app` for its own public address every 30 minutes (`MYCEL_EXIT_ADDRESS_CHECK=off` turns that off).
-- New Trina teams start with a company API key (recommended): subscription sharing is off until the owner turns it on. Turn it on (one Claude or ChatGPT plan answering for the whole team) only where that plan's terms allow team use; this software setting does not grant permission under Anthropic's or OpenAI's terms. [Connection details](docs/FAQ.md)
+- New Trina teams start with a company API key (recommended): subscription sharing is off until the owner turns it on, or an admin does (owners are told). Turn it on (one Claude or ChatGPT plan answering for the whole team) only where that plan's terms allow team use; this software setting does not grant permission under Anthropic's or OpenAI's terms. [Connection details](docs/FAQ.md)
 - The checks decide what may be read and saved where. They do not filter what the model writes in its answer.
 - Trina AX has no security certification and is in heavy development.
 
@@ -113,7 +114,7 @@ CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as
 - **One team drive.** Company-wide, group, project and personal folders, shared like Google Drive. Everyone's AI starts from the team's files and opens only what that person may open.
 - **Team skills.** Write a `SKILL.md`, or bring the skills in your `.claude` or `.codex` folder. A skill never gives extra access.
 - **Pick up where a teammate left off.** Open a teammate's AI session in a team project to see what they asked and how the AI did it, and keep going from there. Each new answer runs in your own engine session with your own access. Theirs is never resumed.
-- **Connected apps.** Google, Slack, Notion, Linear, Figma, or any MCP server by its address.
+- **Connected apps.** Google, Slack, GitHub, Notion, Linear, or any MCP server by its address.
 - **Every device.** Browser, Mac, Windows, Linux, iPhone and Android.
 
 ## License
