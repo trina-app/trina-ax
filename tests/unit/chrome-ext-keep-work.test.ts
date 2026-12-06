@@ -20,7 +20,7 @@ let nextWin = 100, nextTab = 1000, nextGroup = 1
 const wins = new Set<number>()
 const tabs = new Map<number, { id: number; windowId: number; groupId: number; active: boolean; url: string }>()
 /** what each tab's page answers to the unsent-input check */
-const pages = new Map<number, { fields: number; active: boolean; text?: boolean; beforeunload?: boolean }>()
+const pages = new Map<number, { fields: number; active: boolean; text?: boolean; beforeunload?: boolean; hang?: boolean }>()
 /** what each check was asked to look for (the AI's written values) */
 const asked: string[] = []
 const noop = { addListener() {} }
@@ -56,6 +56,7 @@ const area = {
     onEvent: noop, onDetach: noop,
     sendCommand: async (t: { tabId: number }, m: string, p?: { expression?: string; returnByValue?: boolean }) => {
       const pg = pages.get(t.tabId)
+      if (pg?.hang) await new Promise(() => {})
       if (m === 'Page.getFrameTree') return { frameTree: { frame: { id: 'f', url: 'about:blank' } } }
       if (m === 'Page.createIsolatedWorld') return { executionContextId: 7 }
       if (m === 'Runtime.evaluate' && p?.expression === 'window') return { result: { objectId: 'win' } }
@@ -128,6 +129,18 @@ describe('a task window with unsent input stays (H4-H)', () => {
     expect(writtenOn(5, 'https://a.test/form')).toEqual(['unit 4B'])
     expect(writtenOn(5, 'https://a.test/thanks')).toEqual([])
   })
+
+  test('a page that does not answer in time is kept when the AI wrote into it, closed when it did not', async () => {
+    const a = await runWithTabs('mcp:slow-wrote', 1)
+    pages.set(a.ids[0]!, { fields: 0, active: false, hang: true })
+    noteWritten(a.ids[0]!, 'https://a.test/form', 'The kitchen sink is leaking')
+    await runs.finishRun('mcp:slow-wrote', true)
+    expect(removedWindows).not.toContain(a.w)
+    const b = await runWithTabs('mcp:slow-clean', 1)
+    pages.set(b.ids[0]!, { fields: 0, active: false, hang: true })
+    await runs.finishRun('mcp:slow-clean', true)
+    expect(removedWindows).toContain(b.w)
+  }, 30_000)
 
   test('nothing unsent: the window closes as before', async () => {
     const { w } = await runWithTabs('mcp:clean', 2)

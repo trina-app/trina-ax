@@ -64,6 +64,9 @@ export const writtenOn = (tabId: number, url: string): string[] => {
 
 export const forgetWritten = (tabId: number) => { written.delete(tabId) }
 
+/** the AI wrote into this tab's last page it knows (the check's answer when the page cannot be asked) */
+export const wroteInTab = (tabId: number): boolean => (written.get(tabId)?.values.length ?? 0) > 0
+
 /** The text field a write goes to (a ref, or the focused element for typing): its ref, name and current text. null:
  * no text field (a checkbox, a select, a password or card field: never shown). */
 export const FIELD_EXPR = `((r) => {

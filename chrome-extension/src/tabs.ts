@@ -9,7 +9,7 @@ import { aiTabId } from './ids'
 import { runOfTab } from './runs'
 import { applyFetch, checkDocumentSource, onRequestPaused } from './guard'
 import type { SiteRules } from './sites'
-import { forgetWritten, holdsUnsent, UNSENT_EXPR, writtenOn } from './keep-work'
+import { forgetWritten, holdsUnsent, UNSENT_EXPR, wroteInTab, writtenOn } from './keep-work'
 
 export interface ConsoleEntry { level: string; text: string; host: string }
 export interface NetworkEntry { id: string; method: string; url: string; type: string; status?: number | string }
@@ -275,6 +275,8 @@ export async function sweepDebugger(inRun: (tabId: number) => Promise<boolean>, 
   }
 }
 
+/** how long the unsent check waits for a page (a throttled background tab may take seconds) */
+const CHECK_MS = 5000
 /** tabs unsentInput attached to for its one check (no sweep lets go of them meanwhile) */
 const checking = new Set<number>()
 
@@ -282,7 +284,8 @@ const checking = new Set<number>()
  * The tab holds input nobody sent (keep-work.ts): changed form fields, or a "Leave site?" handler on a page someone
  * acted in. Asked before a task's window closes; a tab this worker no longer holds is attached for this check only. A
  * page the AI ran its own script in is never kept (letting go of it sends it to about:blank: its script must not run
- * on unguarded). False when the page cannot be asked in time.
+ * on unguarded). A page that does not answer in time (a background tab Chrome throttles, a busy computer) counts as
+ * unsent when the AI wrote into that tab: a spare window is better than lost work.
  */
 export async function unsentInput(tabId: number): Promise<boolean> {
   const st = states.get(tabId)
@@ -291,10 +294,10 @@ export async function unsentInput(tabId: number): Promise<boolean> {
   const mine = !st?.attached
   if (mine) {
     checking.add(tabId)
-    if (!(await within(chrome.debugger.attach({ tabId }, '1.3').then(() => true, () => false)))) { checking.delete(tabId); return false }
+    if (!(await within(chrome.debugger.attach({ tabId }, '1.3').then(() => true, () => false), CHECK_MS))) { checking.delete(tabId); return wroteInTab(tabId) }
   }
   try {
-    return (await within((async () => {
+    const answer = await within((async () => {
       const tree = await cdp<{ frameTree: { frame: { id: string; url: string } } }>(target, 'Page.getFrameTree')
       const w = await cdp<{ executionContextId: number }>(target, 'Page.createIsolatedWorld', { frameId: tree.frameTree.frame.id, worldName: 'ai-browser-keep', grantUniveralAccess: false })
       const wrote = JSON.stringify(writtenOn(tabId, tree.frameTree.frame.url))
@@ -308,7 +311,8 @@ export async function unsentInput(tabId: number): Promise<boolean> {
       const l = await cdp<{ listeners?: { type: string }[] }>(target, 'DOMDebugger.getEventListeners', { objectId }).catch(() => ({ listeners: [] }))
       await cdp(target, 'Runtime.releaseObject', { objectId }).catch(() => {})
       return holdsUnsent(v, !!l.listeners?.some((x) => x.type === 'beforeunload'))
-    })().catch(() => false))) === true
+    })().catch(() => undefined), CHECK_MS)
+    return answer === undefined ? wroteInTab(tabId) : answer
   } finally {
     if (mine) {
       await within(chrome.debugger.detach({ tabId }).catch(() => {}))
