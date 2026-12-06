@@ -11,7 +11,9 @@
 // invisible character but the plain space. So there is never a redirect, an expansion or a script block to follow.
 // `% ^ !` are refused for cmd.exe: a `.cmd` program (npm.cmd) gets its words through cmd.exe, which reads them.
 // psLine (docs/decisions/20261206-terminal-always-allow-windows.md) cuts a line at every `;` and `|` and reads each
-// part with psWords, so a line of several commands is matched command by command, as on POSIX.
+// part with psWords, so a line of several commands is matched command by command, as on POSIX. For decide() it first
+// takes off what only throws output away (20261206-terminal-discard-redirects.md): a trailing `2>$null`, `>$null`,
+// `*>$null` on a command, and a bare `| Out-Null` at the end of a pipe.
 // Pure but for the file system checks, which go through `WinFs` (tests give their own).
 import { lstatSync, realpathSync } from 'node:fs'
 import { win32 } from 'node:path'
@@ -95,21 +97,40 @@ export const PS_PARTS_MAX = 16
  * inside a quote keeps an unclosed quote, which psWords refuses, so a quoted `;` or `|` makes the whole line asked (as
  * it did before). `&&` and `||` are not split: Windows PowerShell 5.1 cannot parse them (`&` is refused by psWords,
  * `||` leaves an empty part). An empty part (`a;;b`, a leading or trailing `;` or `|`) is refused. */
-export function psLine(line: string): PsWord[][][] | null {
+export function psLine(line: string, o: { discard?: boolean } = {}): PsWord[][][] | null {
   if (typeof line !== 'string' || !line.trim()) return null
   const out: PsWord[][][] = []
   let count = 0
   for (const statement of line.split(';')) {
     const pipe: PsWord[][] = []
     for (const part of statement.split('|')) {
-      const words = psWords(part)
+      const words = psWords(o.discard ? psDropDiscards(part) : part)
       if (!words) return null
       if (++count > PS_PARTS_MAX) return null
       pipe.push(words)
     }
+    // `| Out-Null` at the end of a pipe, with no word of its own: the output is thrown away
+    if (o.discard && pipe.length > 1) {
+      const last = pipe[pipe.length - 1]!
+      if (last.length === 1 && !last[0]!.quoted && last[0]!.value.toLowerCase() === 'out-null') pipe.pop()
+    }
     out.push(pipe)
   }
   return out
+}
+
+/** a redirect at the end of a command that only throws output away: `>$null`, `1>$null`, `2>$null`, `*>$null` (with
+ * or without a space before `$null`; PowerShell's variables are not case-sensitive) */
+const PS_DISCARD = / +[12*]?> *\$null$/i
+
+/** One command of a line with its trailing discard redirects taken off (docs/decisions/
+ * 20261206-terminal-discard-redirects.md). Only at the very end: inside a quote the line would have to end in the
+ * closing quote, and a quote left open is refused by psWords. Anything else (`2>$null2`, `>$env:x`, `> NUL`, `>> x`,
+ * `2>&1`) stays in the command, where psWords refuses its `>`, `$` or `&`. */
+export function psDropDiscards(part: string): string {
+  let s = part.replace(/ +$/, '')
+  for (let k = 0; k < 4 && PS_DISCARD.test(s); k++) s = s.replace(PS_DISCARD, '')
+  return s
 }
 
 // ------------------------------------------------------------------ names
