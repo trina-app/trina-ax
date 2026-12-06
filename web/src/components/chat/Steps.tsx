@@ -39,6 +39,7 @@ import { chatPlaceWords, enginePrepTool, localizeStep, mediaStepKind, READ_ONLY_
 import type { Message, Step } from '@mycel/shared/api'
 import { useSkillTitle } from '../../lib/skillTitles'
 import { StepUndo } from './stepUndo'
+import { TerminalRunDetail } from './TerminalRunDetail'
 import { useLocale, useT } from '../../i18n'
 import { openExternal, safeHref } from '../../lib/safeLinks'
 import { aiName } from '../../lib/tabs'
@@ -290,6 +291,8 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
   // chat file by its inner path: in words, never its file id (QA TC-7048)
   // a card's answer is in view under the row (Step.answer): its detail would say it again
   const detail = unanswered || step.memory || step.skill || step.answer || !words.detail || words.detail.startsWith('memory:') ? undefined : thinking ? words.detail : chatPlaceWords(words.detail, locale)
+  // a run on the person's computer (terminal_run): the command and, in the desktop app that ran it, its output
+  const terminalRun = step.kind === 'tool' && step.tool === 'terminal_run' && !!detail
   const expandable = !!(detail || step.sources?.length || step.images?.length || (subtask && (kids.length || hidden)))
   const running = mark === 'running'
   // a failure the AI went on past: "안 됐지만 트리나가 다른 방법으로 이어 갔어요" ("…찾고 있어요" while it answers and
@@ -421,7 +424,11 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
       )}
       {open && !subtask && (
         <div className="mt-1 mb-2 ml-6 space-y-1.5 border-l border-line pl-3">
-          {detail && <p className="text-xs whitespace-pre-wrap text-muted" {...(thinking ? { 'data-testid': 'step-thinking-text' } : {})}>{detail}</p>}
+          {terminalRun ? <>
+              <TerminalRunDetail command={detail!.split('\n\n')[0]!} running={running} />
+              {detail!.includes('\n\n') && <p className="text-xs whitespace-pre-wrap text-muted">{detail!.slice(detail!.indexOf('\n\n') + 2)}</p>}
+            </>
+            : detail && <p className="text-xs whitespace-pre-wrap text-muted" {...(thinking ? { 'data-testid': 'step-thinking-text' } : {})}>{detail}</p>}
           {step.sources && (
             <ul className="space-y-1" data-testid="search-sources">
               {step.sources.map((s, i) => (
