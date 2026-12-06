@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { bindReadOnly, psCommand, psLine, psReadOnly, psTakesPath, realWinFs, winDriveFolder, winPathsInside, winWithin, type PsWord, type WinFs } from './terminal-rules-ps'
+import { bindReadOnly, PS_OFFER_CMDLETS, PS_PATH_CMDLETS, PS_PIPE_SHAPERS, psCommand, psLine, psOfferParamRefused, psReadOnly, psTakesPath, realWinFs, winDriveFolder, winPathsInside, winWithin, type PsWord, type WinFs } from './terminal-rules-ps'
 export { ruleStart } from './terminal'
 
 /** a rule: a Claude Code style pattern for the runs that start in `folder` (a real path) or a folder under it */
@@ -1360,6 +1360,17 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
   const head: Word = { raw: cmd.name, value: cmd.name, quoted: false, glob: false }
   const n: Normal = { words: [head, ...words.slice(1)], unsafeEnv: null, wrapperArgs: [], wrappers: [] }
   const text = textOf(n)
+  if (cmd.kind === 'cmdlet' && PS_OFFER_CMDLETS.has(cmd.name)) {
+    // a cmdlet that only reads, computes or prints (Get-Date, Test-Path, Sort-Object, ...): never no-click, its exact
+    // line offered and covered by that exact rule, as a program's
+    if (psOfferParamRefused(words)) return { kind: 'ask', why: 'never', cmdlet: true }
+    // after a pipe only the ones that shape objects and bind no path from them (Test-Path would bind a file's path)
+    if (at.piped && !PS_PIPE_SHAPERS.has(cmd.name)) return { kind: 'ask', why: 'form', cmdlet: true }
+    if (PS_PATH_CMDLETS.has(cmd.name) && !winPathsInside(words, i.folder, i.folder, fs)) return { kind: 'ask', why: 'outside', cmdlet: true }
+    const hit = rules.find((r) => !r.pattern.includes('*') && r.pattern === text)
+    if (hit) return { kind: 'rule', rule: hit, cmdlet: true }
+    return text.includes('*') ? { kind: 'ask', why: 'unshowable', cmdlet: true } : { kind: 'offer', text, cmdlet: true }
+  }
   if (cmd.kind === 'cmdlet') {
     // only the read-only cmdlets; any other one (Invoke-*, Start-Process, Add-Type, Set-*, New-*, Remove-*, ...) never
     if (!['Get-ChildItem', 'Get-Content', 'Select-String', 'Get-Location', 'Set-Location', 'Write-Output', 'Get-Item'].includes(cmd.name)) return { kind: 'ask', why: 'never', cmdlet: true }

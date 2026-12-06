@@ -174,7 +174,34 @@ export function psCommand(word: string): PsCommand {
 
 function canonicalCmdlet(name: string): string {
   const lower = name.toLowerCase()
-  return Object.keys(RO_CMDLETS).find((k) => k.toLowerCase() === lower) ?? name
+  return Object.keys(RO_CMDLETS).find((k) => k.toLowerCase() === lower) ?? [...PS_OFFER_CMDLETS].find((k) => k.toLowerCase() === lower) ?? name
+}
+
+/** Cmdlets of PowerShell's own core modules (Management, Utility, Security) that only read, compute or print, with no
+ * parameter that runs code, writes, loads a module or reaches another computer (docs/decisions/
+ * 20261206-terminal-always-allow-windows.md, Windows QA of 0.40.0: `Get-Date` was asked every time with no Always). They
+ * never run with no click; Always allow offers their exact line, as for a program. A script block, a variable or a
+ * redirect is refused before this by psWords. */
+export const PS_OFFER_CMDLETS: ReadonlySet<string> = new Set([
+  'Get-Date', 'Test-Path', 'Resolve-Path', 'Split-Path', 'Join-Path', 'Get-FileHash', 'Get-Acl', 'Get-ItemProperty', 'Get-ItemPropertyValue', 'Get-Process', 'Get-Service',
+  'Get-Host', 'Get-Culture', 'Get-UICulture', 'Get-TimeZone', 'Get-Random', 'Get-ComputerInfo', 'Get-PSDrive', 'Get-PSProvider', 'Get-Alias', 'Get-Variable', 'Get-ExecutionPolicy',
+  'Get-Member', 'Measure-Object', 'Sort-Object', 'Select-Object', 'Get-Unique', 'Group-Object', 'Format-Table', 'Format-List', 'Format-Wide', 'Out-String', 'Write-Host', 'Start-Sleep',
+  'ConvertTo-Json', 'ConvertFrom-Json', 'ConvertTo-Csv',
+])
+/** of those, the ones whose words are paths (checked as paths: inside the folder) */
+export const PS_PATH_CMDLETS: ReadonlySet<string> = new Set(['Test-Path', 'Resolve-Path', 'Split-Path', 'Join-Path', 'Get-FileHash', 'Get-Acl', 'Get-ItemProperty', 'Get-ItemPropertyValue'])
+/** of those, the ones that may come after a pipe: they shape the objects they get and bind no path from them */
+export const PS_PIPE_SHAPERS: ReadonlySet<string> = new Set(['Get-Member', 'Measure-Object', 'Sort-Object', 'Select-Object', 'Get-Unique', 'Group-Object', 'Format-Table', 'Format-List', 'Format-Wide',
+  'Out-String', 'Write-Host', 'ConvertTo-Json', 'ConvertFrom-Json', 'ConvertTo-Csv'])
+/** parameters that reach another computer or set a variable (a variable such as $PSDefaultParameterValues changes what
+ * later commands do): never in an offered cmdlet. Matched by prefix, as PowerShell binds an abbreviation. */
+export function psOfferParamRefused(words: readonly PsWord[]): boolean {
+  return words.some((w) => {
+    if (!w.param || w.value === '--') return false
+    const n = w.value.slice(1).toLowerCase()
+    const names = ['computername', 'cn', 'outvariable', 'ov', 'errorvariable', 'ev', 'warningvariable', 'wv', 'informationvariable', 'iv', 'pipelinevariable', 'pv', 'credential', 'session', 'online', 'module', 'includeusername']
+    return names.some((x) => x.startsWith(n) || n.startsWith(x))
+  })
 }
 
 // ------------------------------------------------------------------ the read-only cmdlets

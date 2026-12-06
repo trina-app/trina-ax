@@ -50,6 +50,21 @@
   read-only command that names a path (`gc out\id_rsa`, `cat out/x`, `ls out`, `grep err out/log`, `cd out`) is no
   longer a no-click read: it needs its own exact rule, and the card offers that line. Read-only commands with no path
   (`ls`, `pwd`, `echo`, `| sls err`, `| grep err`, `| head -n 20`) and git reads are unchanged.
+- **Rule, harmless cmdlets get an exact Always (Windows QA of 0.40.0):** `Get-Date` was asked every time with no Always
+  ("이런 명령은 매번 물어봐요"): every cmdlet but the 7 read-only ones was never covered, also by an exact rule, while
+  Claude Code takes a rule for any command. Now cmdlets of PowerShell's own core modules that only read, compute or
+  print (`PS_OFFER_CMDLETS`: Get-Date, Test-Path, Resolve-Path, Split-Path, Join-Path, Get-FileHash, Get-Acl,
+  Get-ItemProperty(Value), Get-Process, Get-Service, Get-Host, Get-Culture, Get-TimeZone, Get-Random, Get-ComputerInfo,
+  Get-PSDrive, Get-Alias, Get-Variable, Get-ExecutionPolicy, Get-Member, Measure/Sort/Select/Group-Object, Get-Unique,
+  Format-Table/List/Wide, Out-String, Write-Host, Start-Sleep, ConvertTo/From-Json, ConvertTo-Csv) get their exact line
+  offered under the cmdlet's name (`ps` offers `Get-Process`), and that exact rule covers them; never a ` *` rule and
+  never with no click. Their path words are checked as paths (inside the folder; `HKLM:` and other drives are outside).
+  After a pipe only the ones that shape objects (Sort-Object, Select-Object, Measure-Object, Format-*, ...) are taken:
+  Test-Path, Get-FileHash and the like would bind a piped file's path. A parameter that reaches another computer
+  (`-ComputerName`), takes a credential or a session, or sets a variable (`-OutVariable`, `-PipelineVariable`, ...: a
+  variable such as `$PSDefaultParameterValues` changes later commands) makes them never covered. Cmdlets that change,
+  start, load or prompt (Stop-Process, Set-*, Remove-*, New-*, Start-Process, Invoke-*, Import-Module, Get-Command,
+  Get-Clipboard, Get-Credential, Out-File, Export-*, module cmdlets such as Get-NetIPAddress) stay never covered.
 - **Rule, a folder change:** `cd`/`Set-Location` in a line of several commands asks with no Always (the later commands
   would run in another folder; not followed on Windows). On its own it is unchanged.
 - **Rule, git hooks:** a git read next to a command a rule covers needs a rule of its own, as on POSIX (such a run is

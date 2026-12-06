@@ -148,7 +148,7 @@ describe('aliases', () => {
   })
   test('every alias of a cmdlet that is not read-only is never covered, also with an exact rule', () => {
     for (const c of ['curl http://example.com', 'wget http://example.com', 'iwr http://example.com', 'irm http://example.com', 'sc a.txt x', 'r 1', 'ii a.exe', 'iex calc', "iex 'calc'", 'icm -ScriptBlock calc',
-      'saps calc', 'start calc', 'where x', 'diff a.txt b.txt', 'rm -r x', 'del x', 'ni x', 'sal ls calc', 'ipmo x', 'kill 1', 'ps', 'tee x', 'cp a.txt b.txt', 'mv a.txt b.txt', 'gcm calc', 'gv', 'h', 'ghy', 'ihy 1',
+      'saps calc', 'start calc', 'where x', 'diff a.txt b.txt', 'rm -r x', 'del x', 'ni x', 'sal ls calc', 'ipmo x', 'kill 1', 'tee x', 'cp a.txt b.txt', 'mv a.txt b.txt', 'gcm calc', 'h', 'ghy', 'ihy 1',
       'man ls', 'md x', 'tnc example.com', 'gip', 'inmo x'])
       ask(c, 'never', [rule(c)])
   })
@@ -159,7 +159,7 @@ describe('never covered on Windows: asked every time, no Always', () => {
     for (const c of ['Invoke-Expression calc', 'Invoke-Command -ScriptBlock calc', 'Invoke-Item a.exe', 'Invoke-WebRequest http://x -OutFile y', 'Invoke-RestMethod http://x', 'Start-Process calc', 'Start-Job calc',
       'Add-Type -TypeDefinition x', 'Set-Content a.txt x', 'Set-Alias ls calc', 'Set-Item function:ls x', 'Set-ExecutionPolicy Bypass', 'New-Item x', 'New-Alias x calc', 'New-Object x', 'Remove-Item x',
       'Import-Module x', 'Enter-PSSession x', 'Register-ScheduledTask x', 'Out-File x', 'Tee-Object x', 'Copy-Item a b', 'Move-Item a b', 'Rename-Item a b', 'Expand-Archive a.zip', 'Get-Command calc',
-      'Get-Process', 'Stop-Process -Id 1', 'Get-Variable', 'Test-Path x', 'Resolve-Path x', 'Get-ChildItem2', 'docker-compose up', 'invoke-expression calc', 'START-PROCESS calc'])
+      'Stop-Process -Id 1', 'Get-ChildItem2', 'docker-compose up', 'invoke-expression calc', 'START-PROCESS calc'])
       ask(c, 'never', [rule(c)])
   })
   test('shells, script hosts, loaders and installers, with any -EncodedCommand abbreviation', () => {
@@ -510,5 +510,67 @@ describe('security review of #1141 (Windows): pipes into runners and shell escap
       expect(d(c, [build]), c).toEqual({ kind: 'allow', rules: [build] })
     // before the change, as before
     expect(d('gc a.txt; npm run build', [build])).toEqual({ kind: 'allow', rules: [build] })
+  })
+})
+
+describe('cmdlets that only read, compute or print: Always allow offers their exact line (Windows QA of 0.40.0)', () => {
+  test('each is offered as written, under its cmdlet name, never with no click', () => {
+    offers('Get-Date', ['Get-Date'])
+    offers('get-date -Format yyyy-MM-dd', ['Get-Date -Format yyyy-MM-dd'])
+    offers('Get-Date -Format HH:mm', ['Get-Date -Format HH:mm'])
+    offers('Test-Path package.json', ['Test-Path package.json'])
+    offers('Test-Path src\\a.ts -PathType Leaf', ['Test-Path src\\a.ts -PathType Leaf'])
+    offers('Resolve-Path src', ['Resolve-Path src'])
+    offers('Get-FileHash in.mp4', ['Get-FileHash in.mp4'])
+    offers('Get-Process', ['Get-Process'])
+    offers('ps', ['Get-Process'])
+    offers('gps node', ['Get-Process node'])
+    offers('Get-Service', ['Get-Service'])
+    offers('Get-Host', ['Get-Host'])
+    offers('Get-Variable', ['Get-Variable'])
+    offers('Start-Sleep 2', ['Start-Sleep 2'])
+    offers('sleep 2', ['Start-Sleep 2'])
+    offers('Write-Host done', ['Write-Host done'])
+    offers('Get-ComputerInfo', ['Get-ComputerInfo'])
+    // in the home folder too (a chat with no project)
+    expect(d('Get-Date', [], { folder: home })).toEqual({ kind: 'ask', offer: ['Get-Date'] })
+  })
+  test('the exact rule covers it, case-insensitively by name; another line is not covered', () => {
+    const r = [rule('Get-Date')]
+    expect(d('Get-Date', r)).toEqual({ kind: 'allow', rules: r })
+    expect(d('GET-DATE', r)).toEqual({ kind: 'allow', rules: r })
+    expect(d('Get-Date -Format o', r)).toEqual({ kind: 'ask', offer: ['Get-Date -Format o'] })
+    const t = [rule('Test-Path package.json')]
+    expect(d('test-path package.json', t)).toEqual({ kind: 'allow', rules: t })
+    expect(d('Test-Path a.txt', t).kind).toBe('ask')
+    // never a ` *` rule: a star pattern does not cover it
+    expect(d('Get-Date -Format o', [rule('Get-Date *')]).kind).toBe('ask')
+  })
+  test('in a line of several commands, with programs and the read-only cmdlets', () => {
+    const r = [rule('npm test *'), rule('Get-Date')]
+    expect(d('Get-Date; npm test; ls', r)).toEqual({ kind: 'allow', rules: [r[1], r[0]] })
+    offers('npm test; Get-Date', ['Get-Date'], [r[0]!])
+    // after a pipe: the ones that shape objects
+    offers('gci | Sort-Object Length', ['Sort-Object Length'])
+    offers('git log | Select-Object -First 5', ['Select-Object -First 5'])
+    offers('gci | Measure-Object', ['Measure-Object'])
+    offers('Get-Process | Format-Table', ['Get-Process', 'Format-Table'])
+    expect(d('gci | sort Length', [rule('Sort-Object Length')])).toEqual({ kind: 'allow', rules: [expect.objectContaining({ pattern: 'Sort-Object Length' })] })
+  })
+  test('refused: paths outside the folder, path cmdlets after a pipe, other computers, variables', () => {
+    for (const [c, why] of [
+      ['Test-Path C:\\Users\\me\\secret\\id_rsa', 'outside'], ['Test-Path ..\\..\\secret', 'outside'], ['Get-FileHash link\\id_rsa', 'outside'], ['Get-ItemProperty HKLM:\\Software\\x', 'outside'],
+      ['Test-Path \\\\server\\share', 'outside'], ['Resolve-Path ~', 'outside'],
+      ['gci | Test-Path', 'form'], ['git ls-files | Get-FileHash', 'form'], ['gci | Get-Acl', 'form'], ['gci | Resolve-Path', 'form'], ['git log | Get-Date', 'form'],
+      ['Get-Process -ComputerName x', 'never'], ['Get-Service -cn x', 'never'], ['Get-Date -OutVariable PSDefaultParameterValues', 'never'], ['Get-Date -ov x', 'never'],
+      ['Get-Process -pv x', 'never'], ['Get-Date -ErrorVariable x', 'never'],
+      ['Get-Date $(calc)', 'form'], ['Get-Date; iex calc', 'never'], ['Get-Date | iex', 'never'], ['Get-Date > out.txt', 'form'], ['Select-Object {calc}', 'form'], ['Sort-Object @{e={calc}}', 'form'],
+    ] as [string, NoAlways][])
+      ask(c, why, [rule(c)])
+  })
+  test('cmdlets that change things, start things or load modules stay never covered', () => {
+    for (const c of ['Stop-Process -Id 1', 'kill 1', 'Set-Content a.txt x', 'Remove-Item x', 'New-Item x', 'Start-Process calc', 'Invoke-Item a.txt', 'Get-Command calc', 'Import-Module x', 'Get-Clipboard',
+      'Get-Credential', 'Set-Date -Adjust x', 'Stop-Service x', 'Restart-Computer', 'Clear-Content a.txt', 'Out-File x', 'Export-Csv x', 'Get-NetIPAddress', 'Get-Help ls -Online'])
+      expect(d(c, [rule(c)]), c).toEqual({ kind: 'ask', offer: [], why: 'never' })
   })
 })

@@ -5,3 +5,6 @@
 - Desktop terminal, on every computer: a line that pipes into a program that runs code (`… | python -m …`, `… | node …`)
   or into a database or debugger shell (`… | sqlite3`, `… | psql`) now asks every time, and a file read right after a
   build or install step in the same line (`npm run build && cat out/log.txt`) needs its own Always allow.
+- Desktop terminal on Windows: harmless PowerShell commands that only read or print, such as `Get-Date`, `Test-Path` or
+  `Get-Process`, now offer **Always allow** for that exact line. They asked every time before. Commands that change or
+  start things still ask every time.
