@@ -34,7 +34,7 @@ Setiap akun punya satu tim gratis. Jika akun Anda sudah punya tim, aplikasi mena
 
 :::steps
 #### Koneksi AI (hanya jika belum ada AI yang menjawab)
-Hubungkan langganan Claude atau ChatGPT, atau kunci API. Tanpa AI, profil perusahaan tidak bisa dibaca, jadi langkah ini datang lebih dulu. **Nanti saja** keluar dari langkah-langkah ini; baris penyiapan lalu bertuliskan **Hubungkan AI**.
+Hubungkan kunci API (cara yang disarankan, ada paling atas). Langganan Claude atau ChatGPT untuk seluruh tim adalah pilihan: owner menyalakan berbagi langganan setelah peringatan ketentuan, dan hanya jika paketnya mengizinkan pemakaian tim. Tanpa AI, profil perusahaan tidak bisa dibaca, jadi langkah ini datang lebih dulu. **Nanti saja** keluar dari langkah-langkah ini; baris penyiapan lalu bertuliskan **Hubungkan AI**.
 
 #### Profil perusahaan
 Ketik alamat situs web perusahaan. AI membacanya dan menulis satu baris tentang perusahaan ("Ini yang kami pahami: … · Ubah"). Anda bisa menambahkan file perkenalan atau deck perusahaan dengan **Tambahkan berkas profil jika ada**. Selama AI membaca, tidak ada yang perlu ditekan. Jika lebih dari 90 detik, **Jangan tunggu, lanjutkan** pindah ke langkah berikutnya dan pembacaan tetap berjalan; kembali ke langkah ini di jendela yang sama untuk melihatnya.

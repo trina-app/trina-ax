@@ -75,7 +75,7 @@ centang **Saya sudah membaca pemberitahuan di atas**.
 
 Untuk tim (di Admin), langganan hanya bisa dipilih setelah owner menyalakan **Izinkan langganan bersama** di
 **Admin › Pengaturan tim**, di bagian **Akun milik anggota**. Sampai saat itu dialognya menampilkan "Berbagi langganan
-dinonaktifkan."
+dinonaktifkan." Tim baru mulai dengan pengaturan ini mati: untuk tim, kunci API yang disarankan, dan berbagi satu langganan adalah pilihan yang dinyalakan owner setelah peringatan tentang ketentuan penyedia (juga dari langkah AI pertama, dengan memilih langganan). Nyalakan hanya jika ketentuan paketnya mengizinkan pemakaian tim.
 
 #### Setujui di Claude
 1. Pilih **Hubungkan langganan Claude**. Setelah beberapa detik, dialog menampilkan **Buka Claude untuk menyetujui**,
