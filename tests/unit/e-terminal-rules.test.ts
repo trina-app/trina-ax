@@ -588,3 +588,46 @@ describe('review of #918 (2026-12-02)', () => {
     expect(tokenize("git log 'HEAD^'")).not.toBeNull()
   })
 })
+
+describe('security review of #1141: pipes into runners and shell escapes, paths after a change', () => {
+  const never = (c: string, rules: TermRule[] = []) => expect(d(c, [...rules, rule(c)]), c).toEqual({ kind: 'ask', offer: [], why: 'never' })
+  test('a runner after a pipe is never covered, even by an exact rule (a flag value looks like a script)', () => {
+    for (const c of ['cat a.txt | python -m code', 'cat a.txt | python -X utf8', 'cat a.txt | python -W ignore', 'cat a.txt | python3 -m code', 'cat a.txt | python3.12 -m code',
+      'cat a.txt | node -r x', 'cat a.txt | node --require ./a.txt', 'cat a.txt | ruby -I x', 'cat a.txt | ruby -r mod', 'cat a.txt | perl -I src', 'cat a.txt | lua -l x',
+      'cat a.txt | Rscript', 'cat a.txt | rscript x', 'cat a.txt | Python -m code', 'cat a.txt | NODE x.js', 'cat a.txt | deno run x.ts', 'cat a.txt | bun x.ts', 'cat a.txt | php x.php',
+      'cat a.txt | osascript x.scpt', 'cat a.txt | node x.js', 'ls | nohup python x.py', 'ls | time node x.js', 'make | python x.py', 'ls |& node x.js'])
+      never(c)
+  })
+  test('programs with a shell escape of their own, reading commands from a pipe, are never covered', () => {
+    for (const c of ['cat a.txt | sqlite3 db.sqlite', 'cat a.txt | psql', 'cat a.txt | mysql -u me', 'cat a.txt | sqlcmd', 'cat a.txt | duckdb', 'cat a.txt | gdb x', 'cat a.txt | ed x',
+      'cat a.txt | ftp', 'cat a.txt | m4', 'cat a.txt | gnuplot', 'cat a.txt | SQLite3 db'])
+      never(c)
+    // with no pipe they are what they were (an exact line offered)
+    expect(d('sqlite3 db.sqlite .tables').kind).toBe('ask')
+    expect(d('sqlite3 db.sqlite .tables', [rule('sqlite3 db.sqlite .tables')]).kind).toBe('allow')
+  })
+  test('text tools after a pipe still run as before (their program is on the line)', () => {
+    expect(d('git log | grep fix').kind).toBe('allow')
+    expect(d('git log | head -n 20').kind).toBe('allow')
+    expect(d("ls | sed -n '1,5p'", [rule("sed -n '1,5p'")]).kind).toBe('allow')
+    // a runner not after a pipe: an exact rule still covers it
+    expect(d('python x.py', [rule('python x.py')]).kind).toBe('allow')
+    expect(d('python -m code', [rule('python -m code')]).kind).toBe('allow')
+  })
+  test('after a part that is not read-only, a read-only command with a path needs its own rule', () => {
+    const build = rule('npm run build')
+    // (the build could turn out/ into a link outside the folder before cat runs)
+    expect(d('npm run build && cat out/id_rsa', [build])).toEqual({ kind: 'ask', offer: ['cat out/id_rsa'] })
+    expect(d('npm run build; ls out', [build]).kind).toBe('ask')
+    expect(d('npm run build | grep err out/log.txt', [build]).kind).toBe('ask')
+    expect(d('npm run build && cd out', [build]).kind).toBe('ask')
+    // its own exact rule covers it, as the person chose
+    const cat = rule('cat out/id_rsa')
+    expect(d('npm run build && cat out/id_rsa', [build, cat])).toEqual({ kind: 'allow', rules: [build, cat] })
+    // no path: still no click
+    for (const c of ['npm run build && ls', 'npm run build | grep err', 'npm run build | head -n 20', 'npm run build && pwd', 'npm run build && echo done', 'npm run build && git status'])
+      expect(d(c, [build, rule('git status')]).kind, c).toBe('allow')
+    // before the change, as before
+    expect(d('cat out/x && npm run build', [build])).toEqual({ kind: 'allow', rules: [build] })
+  })
+})

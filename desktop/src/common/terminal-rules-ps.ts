@@ -4,13 +4,14 @@
 // tests/unit/e-terminal-rules-ps.test.ts, and against PowerShell's own parser in
 // tests/unit/e-terminal-rules-ps-parser.test.ts (fixtures from a real Windows PowerShell 5.1).
 //
-// It reads ONE plain command with constant words and nothing else. Anything it cannot read for certain is asked with
-// no Always, as before: any character with a meaning of its own anywhere in the line, quoted or not (` $ @ # ; , & |
-// < > ( ) { } [ ] % ^ !), `::`, a word with a quote in its middle, a doubled quote, an empty quoted word, a number
-// PowerShell would rewrite (1kb, 0x10), a parameter with `:` or `.`, a leading `.`, a keyword, and any space or
-// invisible character but the plain space. So there is never a pipe, a redirect, a second command, an expansion or a
-// script block to follow. `% ^ !` are refused for cmd.exe: a `.cmd` program (npm.cmd) gets its words through cmd.exe,
-// which reads them.
+// psWords reads ONE plain command with constant words and nothing else. Anything it cannot read for certain is asked
+// with no Always, as before: any character with a meaning of its own anywhere in the command, quoted or not (` $ @ # ;
+// , & | < > ( ) { } [ ] % ^ !), `::`, a word with a quote in its middle, a doubled quote, an empty quoted word, a
+// number PowerShell would rewrite (1kb, 0x10), a parameter with `:` or `.`, a leading `.`, a keyword, and any space or
+// invisible character but the plain space. So there is never a redirect, an expansion or a script block to follow.
+// `% ^ !` are refused for cmd.exe: a `.cmd` program (npm.cmd) gets its words through cmd.exe, which reads them.
+// psLine (docs/decisions/20261206-terminal-always-allow-windows.md) cuts a line at every `;` and `|` and reads each
+// part with psWords, so a line of several commands is matched command by command, as on POSIX.
 // Pure but for the file system checks, which go through `WinFs` (tests give their own).
 import { lstatSync, realpathSync } from 'node:fs'
 import { win32 } from 'node:path'
@@ -85,6 +86,32 @@ export function psWords(line: string): PsWord[] | null {
   return out
 }
 
+/** at most this many commands in one line (a longer line is asked with no Always) */
+export const PS_PARTS_MAX = 16
+
+/** Split one line into its statements (`;`) and each statement into the commands of its pipe (`|`), each read by
+ * psWords; null when any part is not one plain command with constant words (docs/decisions/
+ * 20261206-terminal-always-allow-windows.md). It cuts at EVERY `;` and `|` character, quoted or not: a part cut
+ * inside a quote keeps an unclosed quote, which psWords refuses, so a quoted `;` or `|` makes the whole line asked (as
+ * it did before). `&&` and `||` are not split: Windows PowerShell 5.1 cannot parse them (`&` is refused by psWords,
+ * `||` leaves an empty part). An empty part (`a;;b`, a leading or trailing `;` or `|`) is refused. */
+export function psLine(line: string): PsWord[][][] | null {
+  if (typeof line !== 'string' || !line.trim()) return null
+  const out: PsWord[][][] = []
+  let count = 0
+  for (const statement of line.split(';')) {
+    const pipe: PsWord[][] = []
+    for (const part of statement.split('|')) {
+      const words = psWords(part)
+      if (!words) return null
+      if (++count > PS_PARTS_MAX) return null
+      pipe.push(words)
+    }
+    out.push(pipe)
+  }
+  return out
+}
+
 // ------------------------------------------------------------------ names
 
 /** Windows PowerShell 5.1's default aliases (`Get-Alias` with -NoProfile, 5.1.26100) */
@@ -147,7 +174,34 @@ export function psCommand(word: string): PsCommand {
 
 function canonicalCmdlet(name: string): string {
   const lower = name.toLowerCase()
-  return Object.keys(RO_CMDLETS).find((k) => k.toLowerCase() === lower) ?? name
+  return Object.keys(RO_CMDLETS).find((k) => k.toLowerCase() === lower) ?? [...PS_OFFER_CMDLETS].find((k) => k.toLowerCase() === lower) ?? name
+}
+
+/** Cmdlets of PowerShell's own core modules (Management, Utility, Security) that only read, compute or print, with no
+ * parameter that runs code, writes, loads a module or reaches another computer (docs/decisions/
+ * 20261206-terminal-always-allow-windows.md, Windows QA of 0.40.0: `Get-Date` was asked every time with no Always). They
+ * never run with no click; Always allow offers their exact line, as for a program. A script block, a variable or a
+ * redirect is refused before this by psWords. */
+export const PS_OFFER_CMDLETS: ReadonlySet<string> = new Set([
+  'Get-Date', 'Test-Path', 'Resolve-Path', 'Split-Path', 'Join-Path', 'Get-FileHash', 'Get-Acl', 'Get-ItemProperty', 'Get-ItemPropertyValue', 'Get-Process', 'Get-Service',
+  'Get-Host', 'Get-Culture', 'Get-UICulture', 'Get-TimeZone', 'Get-Random', 'Get-ComputerInfo', 'Get-PSDrive', 'Get-PSProvider', 'Get-Alias', 'Get-Variable', 'Get-ExecutionPolicy',
+  'Get-Member', 'Measure-Object', 'Sort-Object', 'Select-Object', 'Get-Unique', 'Group-Object', 'Format-Table', 'Format-List', 'Format-Wide', 'Out-String', 'Write-Host', 'Start-Sleep',
+  'ConvertTo-Json', 'ConvertFrom-Json', 'ConvertTo-Csv',
+])
+/** of those, the ones whose words are paths (checked as paths: inside the folder) */
+export const PS_PATH_CMDLETS: ReadonlySet<string> = new Set(['Test-Path', 'Resolve-Path', 'Split-Path', 'Join-Path', 'Get-FileHash', 'Get-Acl', 'Get-ItemProperty', 'Get-ItemPropertyValue'])
+/** of those, the ones that may come after a pipe: they shape the objects they get and bind no path from them */
+export const PS_PIPE_SHAPERS: ReadonlySet<string> = new Set(['Get-Member', 'Measure-Object', 'Sort-Object', 'Select-Object', 'Get-Unique', 'Group-Object', 'Format-Table', 'Format-List', 'Format-Wide',
+  'Out-String', 'Write-Host', 'ConvertTo-Json', 'ConvertFrom-Json', 'ConvertTo-Csv'])
+/** parameters that reach another computer or set a variable (a variable such as $PSDefaultParameterValues changes what
+ * later commands do): never in an offered cmdlet. Matched by prefix, as PowerShell binds an abbreviation. */
+export function psOfferParamRefused(words: readonly PsWord[]): boolean {
+  return words.some((w) => {
+    if (!w.param || w.value === '--') return false
+    const n = w.value.slice(1).toLowerCase()
+    const names = ['computername', 'cn', 'outvariable', 'ov', 'errorvariable', 'ev', 'warningvariable', 'wv', 'informationvariable', 'iv', 'pipelinevariable', 'pv', 'credential', 'session', 'online', 'module', 'includeusername']
+    return names.some((x) => x.startsWith(n) || n.startsWith(x))
+  })
 }
 
 // ------------------------------------------------------------------ the read-only cmdlets
@@ -251,6 +305,14 @@ export function bindReadOnly(cmdlet: string, words: readonly PsWord[]): { param:
     if (b.param.kind === 'filter' && (/[\\/:~]/.test(v) || v.includes('..'))) return null
   }
   return bound
+}
+
+/** Does this read-only cmdlet's use name a path (a word bound to -Path, -LiteralPath or a positional path), or one this
+ * cannot bind? Write-Output and Get-Location never do; a cmdlet with no path reads the folder itself. */
+export function psTakesPath(cmdlet: string, words: readonly PsWord[]): boolean {
+  if (cmdlet === 'Write-Output' || cmdlet === 'Get-Location') return false
+  const bound = bindReadOnly(cmdlet, words.slice(1))
+  return !bound || bound.some((b) => b.param.kind === 'path' || b.param.kind === 'wildpath')
 }
 
 /** Is this read-only cmdlet's use one that only reads in the folder (its paths were checked by the caller)? */

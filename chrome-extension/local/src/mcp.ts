@@ -80,6 +80,11 @@ export class LocalMcp {
   private name = 'AI app'
   private runId = `${LOCAL_RUN_PREFIX}${randomHex(8)}`
   private chatId = uuidv7()
+  /** one turn for the whole session, as the team MCP has (server remote-mcp/browser.ts `sess.turn`): the extension
+   * compares an action's page with the last outline of the same turn (outline.ts: only what changed) and remembers the
+   * session's last tab by it. A new turn per call meant every action returned the whole outline (benchmark 2026-12-06:
+   * 0 change lists in 291 results). */
+  private turnId = uuidv7()
   private last: string | null = null
   private used = new Set<string>()
   private pending = new Map<string, { resolve: (r: BrowserResult) => void; peer: Peer }>()
@@ -329,7 +334,7 @@ export class LocalMcp {
     const result = await new Promise<BrowserResult>((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(callId); peer.send({ type: 'browser.cancel', callId }); resolve({ callId, ok: false, content: [{ type: 'text', text: 'The browser call took too long and was stopped.' }] }) }, ms + 5000)
       this.pending.set(callId, { resolve: (r) => { clearTimeout(timer); resolve(r) }, peer })
-      peer.send({ type: 'browser.call', call: { callId, turnId: uuidv7(), chatId: this.chatId, tool, args, deadline: this.now() + ms, run: { id: this.runId, title: this.name } } })
+      peer.send({ type: 'browser.call', call: { callId, turnId: this.turnId, chatId: this.chatId, tool, args, deadline: this.now() + ms, run: { id: this.runId, title: this.name } } })
     })
     this.touch(key)
     if (result.stopped) return text(STOPPED_TEXT, true)
