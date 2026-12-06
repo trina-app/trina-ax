@@ -2694,7 +2694,7 @@ export const zh: Record<MessageKey, string> = {
   "adminHome.noAiLimit": "{count, plural, one {#人} other {#人}}已达到 AI 用量上限，直到{time}：{names}",
   "adminHome.engineLimit": "{name}：已达到 AI 用量上限，直到{time}",
   "adminHome.engineLimitNoTime": "{name}：已达到 AI 用量上限",
-  "adminHome.noEngine": "连接 AI 即可开始",
+  "adminHome.noEngine": "还没有连接 AI。连接一个即可开始",
   "adminHome.storage": "存储空间已用{percent}%",
   "adminHome.update.auto": "版本{version} · 将于{when}自动安装",
   "adminHome.update.root": "版本{version} · 服务器的更新定时器会在更新时段内安装",

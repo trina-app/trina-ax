@@ -20,8 +20,9 @@ update (`warn` today) when the next update does it by itself.
 In:
 - DiagnosticCheck gets an optional `pending: 'setup' | 'scheduled'`. Such a check has status `unknown`, so it never
   counts toward `overall` (status file, menubar, TenantStatus), Home's "Needs attention" or the phone's "N to fix".
-- Setup: engine `credential_none` (Claude Code and Codex), `setup_token_missing`, `engine_login_missing`. Real failures
-  stay: not installed, expired/invalid token, unusable connection, not signed in.
+- Setup: engine `credential_none` (Claude Code and Codex: no AI connection in Admin › AI providers). Real failures
+  stay: not installed, missing/expired/invalid token file (a lost token cannot be told from one never stored),
+  missing Codex engine login, unusable connection, not signed in.
 - Scheduled: system packages not yet at this version's list when the update timer or the hosting service does it.
   Automatic updates off (an administrator must run it) stays `warn`.
 - Health card: these lines in their own group "To set up" with a neutral icon; an engine line links to AI providers.
@@ -52,7 +53,7 @@ line as "Not checked" (web ships with the server, so only for minutes during an 
 `bun run typecheck`, `bun run check:prepush`, tests/unit for ops diagnostics, fresh-team-failing-checks, system packages.
 
 ## Result
-`DiagnosticCheck.pending` (shared/src/api/system.ts); `ahead()` in server/src/system/ops.ts for the engine setup reasons and
+`DiagnosticCheck.pending` (shared/src/api/system.ts); `ahead()` in server/src/system/ops.ts for `credential_none` and
 the scheduled system packages line (`systemPackagesDiagnostic` returns `scheduled`); Health card "To set up" rows with
 a "Connect an AI" link (web/src/pages/admin/System.tsx); Home says "Connect an AI to start"; FRESH_TEAM_FAILING_CHECKS
 is empty. Tests: tests/unit/fresh-team-failing-checks.test.ts, tests/unit/system-packages.test.ts.

@@ -626,9 +626,10 @@ export class OpsService {
       else if (e.reason === 'setup_token_expired') add(id, 'engines', label, 'fail', t(M.engineSetupTokenExpired))
       else if (e.reason === 'setup_token_invalid') add(id, 'engines', label, 'fail', t(M.engineSetupTokenInvalid))
       else if (e.reason === 'not_installed') add(id, 'engines', label, e.engine === 'codex' ? 'warn' : 'fail', t(M.engineNotInstalled))
-      // never set up (no token, no engine login, no AI connection yet): a setup step, not a failure
-      else if (e.reason === 'setup_token_missing') ahead(id, 'engines', label, 'setup', t(M.engineSetupToken))
-      else if (e.reason === 'engine_login_missing') ahead(id, 'engines', label, 'setup', t(M.engineCodexLogin))
+      // a lost token file or engine login stays a problem: it cannot tell "never set up" from "gone"
+      else if (e.reason === 'setup_token_missing') add(id, 'engines', label, 'fail', t(M.engineSetupToken))
+      else if (e.reason === 'engine_login_missing') add(id, 'engines', label, 'warn', t(M.engineCodexLogin))
+      // no AI connection in Admin > AI providers (managed): a setup step an admin takes there, not a failure
       else if (e.reason === 'credential_none') ahead(id, 'engines', label, 'setup', t(M.engineCredentialNone))
       else if (e.reason === 'credential_limited') add(id, 'engines', label, 'warn', t(M.engineCredentialLimited))
       else if (e.reason === 'credential_unusable') add(id, 'engines', label, 'fail', t(M.engineCredentialUnusable))

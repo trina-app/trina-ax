@@ -2697,7 +2697,7 @@ export const ja: Record<MessageKey, string> = {
   "adminHome.noAiLimit": "{count, plural, one {#人} other {#人}}がAIの利用上限に達しています（{time}まで）: {names}",
   "adminHome.engineLimit": "{name}: AIの利用上限に達しています（{time}まで）",
   "adminHome.engineLimitNoTime": "{name}: AIの利用上限に達しています",
-  "adminHome.noEngine": "AIを接続して始めましょう",
+  "adminHome.noEngine": "まだAIが接続されていません。接続すると使い始められます",
   "adminHome.storage": "ストレージ {percent}% 使用",
   "adminHome.update.auto": "新バージョン {version} · {when}自動でインストールされます",
   "adminHome.update.root": "新バージョン {version} · サーバーの更新タイマーが更新時間帯にインストールします",

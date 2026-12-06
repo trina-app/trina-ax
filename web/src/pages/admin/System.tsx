@@ -325,7 +325,7 @@ function Health({ rev }: { rev: number }) {
                       the label says so, so the two do not read as two answers to one question */}
                   <span className="block">{c.id === 'disk' ? t('adminux.system.diskCheck') : c.label}</span>
                   {c.detail && <span className="block text-xs text-muted">{c.detail}</span>}
-                  {/* an engine not set up yet: the way to set it up, one link */}
+                  {/* an engine with no AI connection yet (managed): Admin › AI providers, one link */}
                   {c.pending === 'setup' && c.id.startsWith('engine.') && (
                     <Link to="/admin/providers" className="mt-1 inline-block text-xs font-medium text-accent-text underline-offset-2 hover:underline" data-testid={`health-setup-${c.id}`}>{t('system.check.connectAi')}</Link>
                   )}

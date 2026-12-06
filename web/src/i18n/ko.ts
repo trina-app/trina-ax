@@ -2727,7 +2727,7 @@ export const ko = {
   "adminHome.noAiLimit": "{count}명이 AI 사용 한도에 닿았어요({time}까지): {names}",
   "adminHome.engineLimit": "{name}: AI 사용 한도에 닿았어요({time}까지)",
   "adminHome.engineLimitNoTime": "{name}: AI 사용 한도에 닿았어요",
-  "adminHome.noEngine": "AI를 연결하면 시작할 수 있어요",
+  "adminHome.noEngine": "아직 연결된 AI가 없어요. AI를 연결하면 시작할 수 있어요",
   "adminHome.storage": "저장 공간 {percent}% 사용",
   "adminHome.update.auto": "새 버전 {version} · {when} 자동으로 설치돼요",
   "adminHome.update.root": "새 버전 {version} · 서버의 업데이트 타이머가 시간대에 맞춰 설치해요",

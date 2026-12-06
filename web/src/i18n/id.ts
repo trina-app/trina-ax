@@ -2727,7 +2727,7 @@ export const id: Record<MessageKey, string> = {
   "adminHome.noAiLimit": "{count} orang mencapai batas pemakaian AI hingga {time}: {names}",
   "adminHome.engineLimit": "{name}: mencapai batas pemakaian AI hingga {time}",
   "adminHome.engineLimitNoTime": "{name}: mencapai batas pemakaian AI",
-  "adminHome.noEngine": "Hubungkan AI untuk mulai",
+  "adminHome.noEngine": "Belum ada AI yang terhubung. Hubungkan satu untuk mulai",
   "adminHome.storage": "Penyimpanan terpakai {percent}%",
   "adminHome.update.auto": "Versi {version} · akan dipasang otomatis {when}",
   "adminHome.update.root": "Versi {version} · timer pembaruan server memasangnya pada jendela pembaruan",

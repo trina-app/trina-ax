@@ -2697,7 +2697,7 @@ export const es: Record<MessageKey, string> = {
   "adminHome.noAiLimit": "{count, plural, one {# persona llegó} other {# personas llegaron}} al límite de uso de la IA hasta {time}: {names}",
   "adminHome.engineLimit": "{name}: llegó al límite de uso de la IA hasta {time}",
   "adminHome.engineLimitNoTime": "{name}: llegó al límite de uso de la IA",
-  "adminHome.noEngine": "Conecte una IA para empezar",
+  "adminHome.noEngine": "Aún no hay ninguna IA conectada. Conecte una para empezar",
   "adminHome.storage": "Almacenamiento usado: {percent}%",
   "adminHome.update.auto": "Versión {version} · se instalará automáticamente {when}",
   "adminHome.update.root": "Versión {version} · el temporizador de actualización del servidor la instala en la franja de actualización",

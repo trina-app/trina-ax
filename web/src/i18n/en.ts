@@ -2729,7 +2729,7 @@ export const en: Record<MessageKey, string> = {
   "adminHome.noAiLimit": "{count, plural, one {# person is} other {# people are}} at an AI usage limit until {time}: {names}",
   "adminHome.engineLimit": "{name}: at its AI usage limit until {time}",
   "adminHome.engineLimitNoTime": "{name}: at its AI usage limit",
-  "adminHome.noEngine": "Connect an AI to start",
+  "adminHome.noEngine": "No AI connected yet. Connect one to start",
   "adminHome.storage": "Storage {percent}% used",
   "adminHome.update.auto": "Version {version} · installs automatically {when}",
   "adminHome.update.root": "Version {version} · the server's update timer installs it in the update window",
