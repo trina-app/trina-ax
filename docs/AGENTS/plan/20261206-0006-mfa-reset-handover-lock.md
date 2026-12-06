@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 00:06
 - Branch: `fix/mfa-reset-handover-lock`
-- Status: in progress
+- Status: done
 - Where: `server/src/system/cli.ts`, `native/cmd/mycel-ctl/`. Why: the tenant commands live there (docs/REPOSITORY-RULES.md)
 - Version impact: patch. A security fix in a tenant command; no new feature, no contract shape change.
 
@@ -50,4 +50,6 @@ tests/unit/cloud-protocol.test.ts`, `go test ./cmd/mycel-ctl/` in `native/`.
 
 ## Result
 
-Filled in at the end.
+Built as planned. admin.js and mycel-ctl `mfa-reset` exit 3 (`owner_recovery_locked`) for an owner or admin while
+the handover lock is set; the shared `errOwnerRecoveryLocked` message now names both actions. The contract change is a
+doc comment only; trina-cloud re-copies `tenant-commands.ts` at its next sync.
