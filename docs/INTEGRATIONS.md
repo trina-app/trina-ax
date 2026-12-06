@@ -351,10 +351,11 @@ A card always comes with one plain sentence of the AI before it, and the AI says
   command with each secret as ••••, where it runs (this computer, only from the desktop app; or the team server, when
   it has the dev environment), who uses it ("Everyone" offered only to an owner or admin; Connect reads the role again
   and a team program needs a fresh sign-in check), each secret as its own field, and one caution line only when the
-  parsed program is not exactly one parsed from the person's own messages (`samePasted`). A secret value counts as
-  given only when the person's own recent messages hold it whole: its field says "From your message" and may be left
-  empty; any other value (one the AI found on a page) is never used, and the field must be typed (sealed in the
-  browser). Always allow never adds a program: only the card's Connect does. On the team server the program is made
+  parsed program is not exactly one parsed from the person's own messages (`samePasted`). A secret value is taken
+  only from the person's own paste of the same program in their recent messages, for the same field: its field says
+  "From your message" and may be left empty. A value the AI put in is never used (it may come from a page, or be one
+  the person typed for something else), and a program with the caution line fills nothing: every field must be typed
+  (sealed in the browser). Always allow never adds a program: only the card's Connect does. On the team server the program is made
   with `createProgram` and started; on this computer with `createLocal`, and the desktop app's own confirm window asks
   for the values it has none of (`desktop/src/main/local-confirm-window.ts`), kept sealed on that computer only (a
   value from the person's message is not carried there). Several servers in one paste: one row each with a tick box,
