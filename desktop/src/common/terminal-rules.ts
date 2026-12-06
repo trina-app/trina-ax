@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { psCommand, psReadOnly, psWords, realWinFs, winDriveFolder, winPathsInside, winWithin, type WinFs } from './terminal-rules-ps'
+import { bindReadOnly, psCommand, psLine, psReadOnly, realWinFs, winDriveFolder, winPathsInside, winWithin, type PsWord, type WinFs } from './terminal-rules-ps'
 export { ruleStart } from './terminal'
 
 /** a rule: a Claude Code style pattern for the runs that start in `folder` (a real path) or a folder under it */
@@ -1265,51 +1265,110 @@ export function decide(i: MatchInput): Decision {
   return { kind: 'ask', offer: offers }
 }
 
-/** Windows PowerShell (docs/decisions/20261203-terminal-rules-powershell.md): one plain command with constant words
- * (terminal-rules-ps.ts psWords), else asked with no Always. Its name through 5.1's aliases: the read-only cmdlets run
- * with no click in a project's folder (and get their exact line offered elsewhere), every other cmdlet, alias or
- * built-in function is never covered; a program gets what it gets on POSIX (the same never-rules, ` *` table and
- * offers), on the words PowerShell passes it. */
+/** Windows PowerShell (docs/decisions/20261203-terminal-rules-powershell.md; lines of several commands:
+ * 20261206-terminal-always-allow-windows.md): statements (`;`) and pipes (`|`) of plain commands with constant
+ * words (terminal-rules-ps.ts psLine), else asked with no Always. Each command is read on its own, by its name through
+ * 5.1's aliases: the read-only cmdlets run with no click in a project's folder (and get their exact line offered
+ * elsewhere), every other cmdlet, alias or built-in function is never covered; a program gets what it gets on POSIX
+ * (the same never-rules, ` *` table and offers), on the words PowerShell passes it. The commands are combined as POSIX
+ * decide() combines its parts: all covered runs, one never covered takes the Always button away, else the missing
+ * ones are offered. */
 function decidePowerShell(i: MatchInput): Decision {
   const fs = i.winFs ?? realWinFs(gitRunsPrograms)
   // a share or a device as the folder: no rule is kept or matched there
   if (!winDriveFolder(i.folder)) return { kind: 'ask', offer: [], why: 'outside' }
-  const words = psWords(i.command)
-  if (!words) return { kind: 'ask', offer: [], why: 'form' }
+  const statements = psLine(i.command)
+  if (!statements) return { kind: 'ask', offer: [], why: 'form' }
+  const several = statements.length > 1 || statements[0]!.length > 1
+  const rules = i.rules.filter((r) => ruleHoldsIn(r, i.folder, i.home, 'win32'))
+  const roHere = !winWithin(i.home, i.folder)
+  const used: TermRule[] = []
+  const offers: string[] = []
+  let why: NoAlways | undefined
+  let allCovered = true
+  /** git reads the read-only set covered */
+  const roGit: Normal[] = []
+  /** a command before this one was not read-only (it may have changed the folder's files) */
+  let changedBefore = false
+  for (const pipe of statements) {
+    /** a cmdlet earlier in this pipe (its objects may name files a later cmdlet would bind and read) */
+    let cmdletBefore = false
+    for (let k = 0; k < pipe.length; k++) {
+      const r = psPart(pipe[k]!, { piped: k > 0, cmdletBefore, several, changedBefore }, i, rules, roHere, fs)
+      if (r.cmdlet) cmdletBefore = true
+      if (r.kind === 'ro') { if (r.git) roGit.push(r.git); continue }
+      if (r.kind === 'rule') { if (!used.includes(r.rule)) used.push(r.rule); changedBefore = true; continue }
+      allCovered = false
+      changedBefore = true
+      if (r.kind === 'offer') { if (!offers.includes(r.text)) offers.push(r.text); continue }
+      if (r.why === 'never') why = 'never'
+      else why ??= r.why
+    }
+  }
+  // a git read next to a command a rule covered: the run is not a no-click one, so the repository's hooks would run in
+  // it; the git read then needs a rule of its own, as on POSIX (review of #1001)
+  if (allCovered && used.length && roGit.length) {
+    const lacking: string[] = []
+    for (const g of roGit) {
+      const text = textOf(g)
+      const hit = rules.find((r) => patternMatches(r.pattern, text))
+      if (hit) { if (!used.includes(hit)) used.push(hit) } else if (!lacking.includes(text)) lacking.push(text)
+    }
+    if (lacking.length) return lacking.some((t) => t.includes('*')) ? { kind: 'ask', offer: [], why: 'unshowable' } : { kind: 'ask', offer: lacking.slice(0, OFFER_MAX) }
+  }
+  if (allCovered) return { kind: 'allow', rules: used }
+  if (why) return { kind: 'ask', offer: [], why }
+  if (offers.length > OFFER_MAX) return { kind: 'ask', offer: [], why: 'too many' }
+  return { kind: 'ask', offer: offers }
+}
+
+type PsPartResult = ({ kind: 'ro'; git?: Normal } | { kind: 'rule'; rule: TermRule } | { kind: 'offer'; text: string } | { kind: 'ask'; why: NoAlways }) & { cmdlet?: boolean }
+
+/** One command of a PowerShell line: read-only (no click), covered by a rule, the line to offer, or asked with no
+ * Always (and why). `cmdlet` marks a cmdlet, for the pipe check of the commands after it. */
+function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; several: boolean; changedBefore: boolean }, i: MatchInput, rules: TermRule[], roHere: boolean, fs: WinFs): PsPartResult {
   const cmd = psCommand(words[0]!.value)
-  if (cmd.kind === 'keyword') return { kind: 'ask', offer: [], why: 'form' }
-  if (cmd.kind === 'never') return { kind: 'ask', offer: [], why: 'never' }
+  if (cmd.kind === 'keyword') return { kind: 'ask', why: 'form' }
+  if (cmd.kind === 'never') return { kind: 'ask', why: 'never' }
   // the command as PowerShell resolves it (an alias as its cmdlet, a program by its lower-case name): what the rules
   // match and what Always offers
   const head: Word = { raw: cmd.name, value: cmd.name, quoted: false, glob: false }
   const n: Normal = { words: [head, ...words.slice(1)], unsafeEnv: null, wrapperArgs: [], wrappers: [] }
   const text = textOf(n)
-  const rules = i.rules.filter((r) => ruleHoldsIn(r, i.folder, i.home, 'win32'))
-  const roHere = !winWithin(i.home, i.folder)
   if (cmd.kind === 'cmdlet') {
     // only the read-only cmdlets; any other one (Invoke-*, Start-Process, Add-Type, Set-*, New-*, Remove-*, ...) never
-    if (!['Get-ChildItem', 'Get-Content', 'Select-String', 'Get-Location', 'Set-Location', 'Write-Output', 'Get-Item'].includes(cmd.name)) return { kind: 'ask', offer: [], why: 'never' }
-    if (!winPathsInside(words, i.folder, i.folder, fs)) return { kind: 'ask', offer: [], why: 'outside' }
-    if (roHere && psReadOnly(cmd.name, words)) return { kind: 'allow', rules: [] }
+    if (!['Get-ChildItem', 'Get-Content', 'Select-String', 'Get-Location', 'Set-Location', 'Write-Output', 'Get-Item'].includes(cmd.name)) return { kind: 'ask', why: 'never', cmdlet: true }
+    // a folder change in a line of several commands: the later ones would run in another folder (not followed here)
+    if (at.several && cmd.name === 'Set-Location') return { kind: 'ask', why: 'form', cmdlet: true }
+    if (at.piped) {
+      // after a pipe a cmdlet binds its input by property name: a file object, or a line of Get-Content (it carries
+      // PSPath), makes Select-String, Get-Content or Get-Item read the file it names. Only Select-String on the text of
+      // programs, with no path of its own
+      if (cmd.name !== 'Select-String' || at.cmdletBefore) return { kind: 'ask', why: 'form', cmdlet: true }
+      const bound = bindReadOnly(cmd.name, words.slice(1))
+      if (!bound || bound.some((b) => b.param.kind === 'path' || b.param.kind === 'wildpath')) return { kind: 'ask', why: 'form', cmdlet: true }
+    }
+    if (!winPathsInside(words, i.folder, i.folder, fs)) return { kind: 'ask', why: 'outside', cmdlet: true }
+    if (roHere && psReadOnly(cmd.name, words)) return { kind: 'ro', cmdlet: true }
     // anything else of theirs (another flag, the home folder): the exact line, never a ` *` rule
     const hit = rules.find((r) => !r.pattern.includes('*') && r.pattern === text)
-    if (hit) return { kind: 'allow', rules: [hit] }
-    return text.includes('*') ? { kind: 'ask', offer: [], why: 'unshowable' } : { kind: 'ask', offer: [text] }
+    if (hit) return { kind: 'rule', rule: hit, cmdlet: true }
+    return text.includes('*') ? { kind: 'ask', why: 'unshowable', cmdlet: true } : { kind: 'offer', text, cmdlet: true }
   }
-  // a program: POSIX's never-rules (shells with -c, runners reading their input, installs, git's other repositories,
-  // ffmpeg's protocols, ...), on the words as PowerShell passes them
-  if (never(n, false, i.folder)) return { kind: 'ask', offer: [], why: 'never' }
+  // a program: POSIX's never-rules (shells with -c, runners reading their input, a runner with no script after a pipe,
+  // installs, git's other repositories, ffmpeg's protocols, ...), on the words as PowerShell passes them
+  if (never(n, at.piped, i.folder)) return { kind: 'ask', why: 'never' }
   // `py` and `pythonw` (the Python launcher) read their program from the input with no script
-  if ((cmd.name === 'py' || cmd.name === 'pythonw') && (words.length === 1 || words.some((w) => w.value === '-'))) return { kind: 'ask', offer: [], why: 'never' }
-  if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(cmd.name)))) return { kind: 'ask', offer: [], why: 'outside' }
-  if (!winPathsInside(words, i.folder, i.folder, fs, { program: true })) return { kind: 'ask', offer: [], why: 'outside' }
+  if ((cmd.name === 'py' || cmd.name === 'pythonw') && (words.length === 1 || words.some((w) => w.value === '-') || (at.piped && !words.slice(1).some((w) => !w.value.startsWith('-'))))) return { kind: 'ask', why: 'never' }
+  if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(cmd.name)))) return { kind: 'ask', why: 'outside' }
+  if (!winPathsInside(words, i.folder, i.folder, fs, { program: true })) return { kind: 'ask', why: 'outside' }
   // git reads, as on POSIX (PowerShell passes no glob to a program: a `*` goes to git as written; still asked)
-  if (cmd.name === 'git' && roHere && !words.some((w) => w.glob) && gitReadOk(n.words, i.folder, fs.gitRunsPrograms)) return { kind: 'allow', rules: [] }
-  const starOk = !onlyExact(n, i.folder) && starRuleHolds(n, i.folder)
+  if (cmd.name === 'git' && roHere && !words.some((w) => w.glob) && gitReadOk(n.words, i.folder, fs.gitRunsPrograms)) return { kind: 'ro', git: n }
+  const starOk = !onlyExact(n, i.folder, at.changedBefore) && starRuleHolds(n, i.folder)
   const hit = rules.find((r) => (starOk || !r.pattern.includes('*')) && patternMatches(r.pattern, text))
-  if (hit) return { kind: 'allow', rules: [hit] }
-  const offer = offerFor(n, i.folder, i.folder)
-  return offer ? { kind: 'ask', offer: [offer] } : { kind: 'ask', offer: [], why: 'unshowable' }
+  if (hit) return { kind: 'rule', rule: hit }
+  const offer = offerFor(n, i.folder, i.folder, at.changedBefore)
+  return offer ? { kind: 'offer', text: offer } : { kind: 'ask', why: 'unshowable' }
 }
 
 // ------------------------------------------------------------------ the person's words

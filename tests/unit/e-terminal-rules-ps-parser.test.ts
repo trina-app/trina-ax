@@ -8,7 +8,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PS_ALIASES, psCommand, psWords } from '../../desktop/src/common/terminal-rules-ps'
+import { PS_ALIASES, psCommand, psLine, psWords } from '../../desktop/src/common/terminal-rules-ps'
 
 const dir = join(import.meta.dir, '..', 'fixtures', 'powershell-parser')
 interface El { t: string; x: string; v?: string; q?: string; vt?: string; p?: string; arg?: string | null }
@@ -112,5 +112,30 @@ describe('the PowerShell reader against PowerShell 5.1\'s parser', () => {
       if (/^[a-z][a-z0-9_-]*$/.test(name)) expect(psCommand(name).kind, name).not.toBe('program')
     }
     for (const f of names.functions) if (/^[A-Za-z][A-Za-z0-9_-]*$/.test(f)) expect(psCommand(f).kind, f).not.toBe('program')
+  })
+
+  // lines of several commands (docs/decisions/20261206-terminal-always-allow-windows.md)
+  test('every line the split accepts is statements of pipes of plain commands, as many as PowerShell read', () => {
+    let several = 0
+    for (const l of parsed.lines) {
+      const st = psLine(l.line)
+      if (!st) continue
+      const at = `line ${JSON.stringify(l.line)}`
+      expect(l.errors, at).toEqual([])
+      expect(l.blocks, at).toEqual([])
+      expect(l.traps, at).toBe(0)
+      // the statements, and the commands of the first one's pipe (the fixture holds the first statement's details)
+      expect([l.statements, l.statement, l.pipeline, l.element, l.invocation, l.redirections], at).toEqual([st.length, 'PipelineAst', st[0]!.length, 'CommandAst', 'Unknown', 0])
+      expect(l.name, at).toBe(st[0]![0]![0]!.value)
+      if (st.length > 1 || st[0]!.length > 1) several++
+      // a line of one command is read exactly as psWords reads it
+      else expect(st[0]![0], at).toEqual(psWords(l.line)!)
+    }
+    expect(several).toBeGreaterThan(0)
+  })
+
+  test('the split refuses every line PowerShell 5.1 could not parse, and a quoted `;` or `|`', () => {
+    for (const l of parsed.lines) if (l.errors.length) expect(psLine(l.line), JSON.stringify(l.line)).toBeNull()
+    for (const l of parsed.lines) if (l.plain && /[;|]/.test(l.line)) expect(psLine(l.line), JSON.stringify(l.line)).toBeNull()
   })
 })

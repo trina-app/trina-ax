@@ -49,7 +49,7 @@ Out:
 
 ## Decisions
 
-`docs/decisions/20261206-terminal-rules-powershell-compound.md`; it changes the "a pipe: asked every time" and "Left
+`docs/decisions/20261206-terminal-always-allow-windows.md`; it changes the "a pipe: asked every time" and "Left
 out: pipes and `;` lines part by part" lines of
 [20261203-terminal-rules-powershell](../../decisions/20261203-terminal-rules-powershell.md).
 
