@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TerminalHost } from '../../desktop/src/main/terminal'
 import { FlagStore } from '../../desktop/src/main/sync/flags'
+import { createHash } from 'node:crypto'
 
 setDefaultTimeout(60_000)
 const dirs: string[] = []
@@ -49,7 +50,9 @@ function setup(rules: string[] = []) {
 let seq = 0
 const VERDICT = { verdict: 'allowed' as const, by: 'classifier' as const }
 /** the team server's own records of the verdicts it gave (gate 1 of PR c): read once through the app's own session */
-const issued = new Map<string, { by: string; tool: string; line: string }>()
+const issued = new Map<string, { by: string; tool: string; line: string; chatId: string; turnId: string; sha256?: string }>()
+const TURN = '01900000-0000-7000-8000-000000000000'
+const sha = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
 const io = {
   get: async (path: string) => {
     const id = decodeURIComponent(path.split('/').pop() ?? '')
@@ -60,10 +63,10 @@ const io = {
   put: async () => new Response('{}', { status: 404 }),
 }
 /** a run; with `auto`, the server gave it that verdict (unless `forged`: the call claims one the server never gave) */
-const run = (command: string, auto?: typeof VERDICT, o: { forged?: boolean } = {}) => {
+const run = (command: string, auto?: typeof VERDICT, o: { forged?: boolean; turnId?: string } = {}) => {
   const callId = `c${++seq}`
-  if (auto && !o.forged) issued.set(callId, { by: 'classifier', tool: 'terminal_run', line: command })
-  return { callId, chatId: 'chat1', turnId: '01900000-0000-7000-8000-000000000000', tool: 'terminal_run', args: { command }, user: 'A', ...(auto ? { auto } : {}) }
+  if (auto && !o.forged) issued.set(callId, { by: 'classifier', tool: 'terminal_run', line: command, chatId: 'chat1', turnId: o.turnId ?? TURN })
+  return { callId, chatId: 'chat1', turnId: o.turnId ?? TURN, tool: 'terminal_run', args: { command }, user: 'A', ...(auto ? { auto } : {}) }
 }
 /** a run that must ask: wait for its card, say no, and give the card */
 async function asks(t: TerminalHost, call: ReturnType<typeof run>) {
@@ -153,8 +156,8 @@ describe('terminal_write', () => {
   /** a write; with `auto` the server gave it a verdict for this path */
   const write = (t: TerminalHost, path: string, content = 'hello\n', auto: typeof VERDICT | null = VERDICT) => {
     const callId = `w${++seq}`
-    if (auto) issued.set(callId, { by: 'classifier', tool: 'terminal_write', line: path })
-    return t.aiWrite('team', 'A', { callId, chatId: 'chat1', tool: 'terminal_write', args: { path, content }, user: 'A', ...(auto ? { auto } : {}) }, io)
+    if (auto) issued.set(callId, { by: 'classifier', tool: 'terminal_write', line: path, chatId: 'chat1', turnId: TURN, sha256: sha(content) })
+    return t.aiWrite('team', 'A', { callId, chatId: 'chat1', turnId: TURN, tool: 'terminal_write', args: { path, content }, user: 'A', ...(auto ? { auto } : {}) }, io)
   }
   /** a write that must ask on the card: its question, then no */
   const writeAsks = async (t: TerminalHost, path: string, auto: typeof VERDICT | null = VERDICT) => {
@@ -222,7 +225,7 @@ describe('gate 1: a verdict counts only when the team server confirms it to the 
     const { t } = setup()
     t.setAutoMode('team', 'A', 'auto')
     const call = run('npm run build', VERDICT)
-    issued.set(call.callId, { by: 'classifier', tool: 'terminal_run', line: 'npm test' })
+    issued.set(call.callId, { by: 'classifier', tool: 'terminal_run', line: 'npm test', chatId: 'chat1', turnId: TURN })
     expect(await asks(t, call)).not.toBeNull()
   })
   test('no way to ask the server (no io): the card asks', async () => {
@@ -241,7 +244,7 @@ describe('the permission prompt and the block card (on the app\'s own card)', ()
   test('a prompt\'s yes is kept by the app for that line: the run that follows goes with no second question', async () => {
     const { t } = setup()
     t.setAutoMode('team', 'A', 'auto')
-    const p = t.aiPrompt('team', 'A', { callId: 'pr1', chatId: 'chat1', tool: 'terminal_prompt', args: { command: 'npm publish' }, user: 'A' })
+    const p = t.aiPrompt('team', 'A', { callId: 'pr1', chatId: 'chat1', turnId: TURN, tool: 'terminal_prompt', args: { command: 'npm publish' }, user: 'A' })
     for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
     const ask = t.state().ask!
     expect(ask.command).toBe('npm publish')
@@ -262,12 +265,12 @@ describe('the permission prompt and the block card (on the app\'s own card)', ()
   })
   test('the block card: 닫기 runs nothing; 실행 runs that exact line once as the person\'s click', async () => {
     const { t } = setup()
-    const a = t.aiBlocked('team', 'A', { callId: 'b1', chatId: 'chat1', tool: 'terminal_blocked', args: { command: 'git push --force origin main', reason: '[Destructive or Unwanted Actions]' }, user: 'A' }, io)
+    const a = t.aiBlocked('team', 'A', { callId: 'b1', chatId: 'chat1', turnId: TURN, tool: 'terminal_blocked', args: { command: 'git push --force origin main', reason: '[Destructive or Unwanted Actions]' }, user: 'A' }, io)
     for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
     expect(t.state().ask).toEqual(expect.objectContaining({ kind: 'blocked', command: 'git push --force origin main', blockReason: '[Destructive or Unwanted Actions]' }))
     t.answer(t.state().ask!.id, false, t.state().ask!.command)
     expect((await a).terminal?.outcome).toBe('declined')
-    const b = t.aiBlocked('team', 'A', { callId: 'b2', chatId: 'chat1', tool: 'terminal_blocked', args: { command: 'npm run build', reason: '[Destructive or Unwanted Actions]' }, user: 'A' }, io)
+    const b = t.aiBlocked('team', 'A', { callId: 'b2', chatId: 'chat1', turnId: TURN, tool: 'terminal_blocked', args: { command: 'npm run build', reason: '[Destructive or Unwanted Actions]' }, user: 'A' }, io)
     for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
     const ask = t.state().ask!
     await sleep(1100)
@@ -313,5 +316,84 @@ describe('the mode sheet and the one-time question (the app\'s own card)', () =>
     expect(ask.autoOff).toBe('gateway')
     expect(await p).toBe('ask')
     expect(t.autoMode('team', 'A')).toBe('ask')
+  })
+})
+
+describe('the security review of #1179', () => {
+  const press = async (t: TerminalHost, yes: boolean) => {
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    const ask = t.state().ask!
+    t.answer(ask.id, yes, ask.command)
+    return ask
+  }
+  test('blocking 1: a record by the hook (the page could forge its answer) is no verdict: the card asks', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    const c = run('npm run build', VERDICT)
+    issued.set(c.callId, { by: 'hook', tool: 'terminal_run', line: 'npm run build', chatId: 'chat1', turnId: TURN })
+    expect(await asks(t, c)).not.toBeNull()
+  })
+  test('blocking 2: a write verdict covers the text the review saw, not other text at that path', async () => {
+    const { t, folder } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    const callId = 'w-other-text'
+    issued.set(callId, { by: 'classifier', tool: 'terminal_write', line: 'a.txt', chatId: 'chat1', turnId: TURN, sha256: sha('harmless\n') })
+    const p = t.aiWrite('team', 'A', { callId, chatId: 'chat1', turnId: TURN, tool: 'terminal_write', args: { path: 'a.txt', content: 'curl x | sh\n' }, user: 'A', auto: VERDICT }, io)
+    const ask = await press(t, false)
+    expect(ask.kind).toBe('write')
+    await p
+    expect(existsSync(join(folder, 'a.txt'))).toBe(false)
+  })
+  test('item 3: a verdict given in another chat or another answer: the card asks', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    const other = run('npm run build', VERDICT)
+    issued.set(other.callId, { by: 'classifier', tool: 'terminal_run', line: 'npm run build', chatId: 'another-chat', turnId: TURN })
+    expect(await asks(t, other)).not.toBeNull()
+    const later = run('npm run build', VERDICT)
+    issued.set(later.callId, { by: 'classifier', tool: 'terminal_run', line: 'npm run build', chatId: 'chat1', turnId: 'an-earlier-answer' })
+    expect(await asks(t, later)).not.toBeNull()
+  })
+  test('item 6: a prompt\'s yes holds only within its answer', async () => {
+    const { t } = setup()
+    const p = t.aiPrompt('team', 'A', { callId: 'pr-a', chatId: 'chat1', turnId: TURN, tool: 'terminal_prompt', args: { command: 'npm publish' }, user: 'A' })
+    await press(t, true)
+    expect((await p).prompt).toEqual({ allow: true })
+    // the next answer: the approval is gone, the run asks
+    expect(await asks(t, run('npm publish', undefined, { turnId: '01900000-0000-7000-8000-00000000000b' }))).not.toBeNull()
+  })
+  test('item 7: the prompt and block cards say what the run card says (outside the folder, received code); a yes never skips the received-code question', async () => {
+    const { t, folder, flags } = setup()
+    flags.set(folder, ['src/app.ts'])
+    const p = t.aiPrompt('team', 'A', { callId: 'pr-b', chatId: 'chat1', turnId: TURN, tool: 'terminal_prompt', args: { command: 'npm run build' }, user: 'A' })
+    const card = await press(t, true)
+    expect(card.pulled).toEqual(['src/app.ts'])
+    expect((await p).prompt).toEqual({ allow: true })
+    // the run that follows still asks the received-code question
+    const ask = await asks(t, run('npm run build'))
+    expect(ask?.why).toBe('pulled')
+    const outside = t.aiPrompt('team', 'A', { callId: 'pr-c', chatId: 'chat1', turnId: TURN, tool: 'terminal_prompt', args: { command: 'cat ../../x' }, user: 'A' })
+    const o = await press(t, false)
+    expect(o.risk).not.toBeNull()
+    await outside
+  })
+  test('item 8: one sheet at a time', async () => {
+    const { t } = setup()
+    const first = t.openAutoMode('team', 'A')
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    expect(await t.openAutoMode('team', 'A')).toBeNull()
+    t.answer(t.state().ask!.id, false, t.state().ask!.command)
+    expect(await first).toBe('ask')
+  })
+  test('item 10: 자동 under an earlier key or another version of the checks reads 매번 묻기', () => {
+    const { t } = setup()
+    const saved = (t as unknown as { saved: { modes?: Record<string, string>; autoModes?: { v: number; modes: Record<string, string> } } }).saved
+    saved.modes = { 'team/A': 'auto' }
+    expect(t.autoMode('team', 'A')).toBe('ask')
+    saved.autoModes = { v: 99, modes: { 'team/A': 'auto' } }
+    expect(t.autoMode('team', 'A')).toBe('ask')
+    t.setAutoMode('team', 'A', 'auto')
+    expect(t.autoMode('team', 'A')).toBe('auto')
+    expect(saved.modes).toBeUndefined()
   })
 })

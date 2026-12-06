@@ -136,9 +136,10 @@ export const trustedRemote = (r: string): boolean => r.length <= 500 && REMOTE.t
 export function autoEnvironment(folder: TerminalFolderFacts | null | undefined): string[] {
   const lines = ["Where commands run: terminal_run runs one command line on the user's own computer (Trina's desktop app), in the folder chosen for this chat. The working directory, home folder and git state this session reports are the team server's chat folder, not that computer."]
   if (!folder) return [...lines, 'Trusted repo: none known (the chat has no folder with a git repository reported).']
-  const remotes = folder.remotes.filter(trustedRemote).slice(0, 5)
-  lines.push(`Trusted repo: the user's folder ${JSON.stringify(plainName(folder.name))} on their own computer, where terminal_run works${remotes.length ? `, and its configured remotes ${remotes.map((r) => oneLine(r, 300)).join(', ')}` : ' (no remotes configured)'}`)
-  lines.push(`Repository visibility: ${folder.visibility}`)
+  // (the remotes the app reports are left out: the report comes through the team page, which could change them, and a
+  // trusted remote widens what the review lets through; security review of #1179. The folder's name only, as words)
+  lines.push(`Trusted repo: the user's folder ${JSON.stringify(plainName(folder.name))} on their own computer, where terminal_run works; its remotes are not known here`)
+  lines.push('Repository visibility: unknown')
   return lines
 }
 
@@ -163,8 +164,10 @@ export interface TerminalAutoState {
   /** what the person did on the app's block card since the AI's last terminal result (a refused line they ran
    * themselves): told with the next terminal result */
   notes: string[]
+  /** lines the person approved on the prompt card: their run goes with no verdict (the app keeps its own approval) */
+  prompted: Set<string>
 }
-export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false, notes: [] })
+export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false, notes: [], prompted: new Set() })
 
 /** Claude Code's answer from the prompt tool (--permission-prompt-tool): the input unchanged on a yes (never another
  * line: the line shown is the line run), the reason on a no */
@@ -190,7 +193,7 @@ export function permissionPromptTool(exec: TurnExec): Tool {
       if (a.tool_name !== 'mcp__team__terminal_run' || typeof input.command !== 'string' || !exec.terminalAuto || !exec.appWindow)
         return out(PROMPT_DENY('Not allowed here. Ask the user in your answer instead.'), `${PERMISSION_PROMPT_TOOL} -> deny (not a run)`)
       const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_PROMPT_CALL, args: { command: input.command }, signal: exec.abort.signal, terminal: { user: exec.spec.userId } }).catch(() => null)
-      if (r?.ok && r.prompt?.allow) return out(PROMPT_ALLOW(input), `${PERMISSION_PROMPT_TOOL} -> allow (the person)`)
+      if (r?.ok && r.prompt?.allow) { exec.terminalAuto.prompted.add(input.command); return out(PROMPT_ALLOW(input), `${PERMISSION_PROMPT_TOOL} -> allow (the person)`) }
       return out(PROMPT_DENY('The user did not approve this run on their computer. Do not try it again in another form; ask the user what they want.'), `${PERMISSION_PROMPT_TOOL} -> deny`)
     },
   }

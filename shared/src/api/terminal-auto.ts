@@ -10,9 +10,15 @@ import { endpoint } from './endpoint'
 export const TERMINAL_VERDICT_PATH = '/api/terminal/verdicts'
 /** the server's own record of one verdict: who let it through and the exact line (or path for terminal_write) */
 export const TerminalVerdictRecord = z.object({
-  by: z.enum(['hook', 'classifier']),
+  /** only the review's own verdict is ever recorded (a hook's allow is not: its answer passes through the page) */
+  by: z.literal('classifier'),
   tool: z.enum(['terminal_run', 'terminal_write']),
   line: z.string().max(4000),
+  /** the chat and the answer it was given in: never reused in another chat or answer */
+  chatId: z.string().max(100),
+  turnId: z.string().max(100),
+  /** terminal_write: the sha256 (hex) of the text the review saw; a write of other text is not covered */
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 })
 export type TerminalVerdictRecord = z.infer<typeof TerminalVerdictRecord>
 

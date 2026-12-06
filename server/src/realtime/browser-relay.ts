@@ -12,6 +12,7 @@ import { CallRelay, isChromeWindow, type CallRelayOptions, type WindowTransport 
 import { BrowserUploads } from './browser-uploads'
 import { TerminalOutTickets } from './terminal-out'
 import { TerminalVerdicts } from './terminal-verdicts'
+import { createHash } from 'node:crypto'
 import type { ChromeLinks } from '../chrome/links'
 
 /** The relay's windows: the hub's desktop windows, and the person's linked Chrome (`chrome:<linkId>`, chrome/links.ts) */
@@ -110,9 +111,10 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       ...(o.run ? { run: { id: o.run.id.slice(0, 100), title: o.run.title.slice(0, 80), ...(o.run.here ? { here: true as const, ...(o.run.pageSite ? { pageSite: true as const } : {}) } : {}) } } : {}),
     }
     // Auto mode: the verdict this call carries, kept for the app's own check (GET /api/terminal/verdicts/:callId)
-    if (call.auto && (o.tool === 'terminal_run' || o.tool === 'terminal_write')) {
+    if (call.auto && call.auto.by === 'classifier' && (o.tool === 'terminal_run' || o.tool === 'terminal_write')) {
       const line = o.tool === 'terminal_run' ? (typeof args.command === 'string' ? args.command : '') : (typeof args.path === 'string' ? args.path : '')
-      this.verdicts.issue(callId, { userId: o.userId, tool: o.tool, line, by: call.auto.by, expiresAt: deadline })
+      const sha256 = o.tool === 'terminal_write' ? createHash('sha256').update(typeof args.content === 'string' ? args.content : '', 'utf8').digest('hex') : undefined
+      this.verdicts.issue(callId, { userId: o.userId, tool: o.tool, line, chatId: o.chatId, turnId: o.turnId, ...(sha256 ? { sha256 } : {}), expiresAt: deadline })
     }
     // a linked Chrome acks a call the moment it gets it: one that has not after a while is asleep or gone quiet
     const pickUp = isChromeWindow(o.windowId) ? { slowMs: this.chromeSlowMs, ...(o.onSlow ? { onSlow: o.onSlow } : {}), failMs: this.chromePickUpMs, error: CHROME_NOT_PICKED_UP(Math.round(this.chromePickUpMs / 1000)) } : undefined

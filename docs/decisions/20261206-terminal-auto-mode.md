@@ -56,11 +56,11 @@
   `terminal_check` is a reserved name only Trina's own tool may carry.
 - **Rule, the review's facts:** Claude Code reports the team server's chat folder as its working directory, home and git
   state. Each Auto turn passes `autoMode.environment` in the inline settings, after `$defaults`: where commands run (the
-  person's computer), the chat folder's name, its remotes from `.git/config` and its visibility as the app reports them.
+  person's computer), the chat folder's name as the app reports it (since the security review of #1179 not its remotes nor a visibility: the report comes through the team page, which could change them, and a trusted remote widens what the review allows).
   A remote goes in only when it is a plain address (no spaces, no words, no user part on https, no password); a name is
   one quoted line. `autoMode` never comes from a project file.
 - **Rule, the verdict:** a `terminal_run` that reaches the server in an Auto attempt carries `auto: { verdict:
-  'allowed', by: 'hook' | 'classifier' }` to the app. The app runs it with no click only while its own mode on that
+  'allowed', by: 'classifier' }` to the app, and only for a run the review itself let through (since the security review of #1179 never after the hook's allow, whose answer passes through the team page: the app's own rules cover what the hook allows, nor after the person's yes on the prompt card, which the app keeps itself). The app runs it with no click only while its own mode on that
   computer is 자동, and only below its floors (received code asks once, never leaving the folder, never a whole-home
   walk, critical-path removals, no folder: the folder question first). Else, or with no verdict (an older or self-hosted
   server, an error, a time-out): the run card, as today.
@@ -113,7 +113,7 @@
   `off`: no auto mode anywhere (no Auto turn). The person's `users.auto_mode` stays the one person value; on the desktop
   the pill opens the app's own mode sheet, which sets the computer's mode. **The default stays `off` until the ask-once
   flow ships** (coordinator, 2026-12-06: no pill for everyone before it): then a team whose admin never set it reads
-  `allowed` with its people asked once, and a new team starts at `default` (PR c).
+  `allowed` with its people asked once, new teams too (PR c).
 - **Rule, record:** `ai.terminal` rows get `by` (`rule`, `read-only`, `hook`, `classifier`, `person`), `hookMs`,
   `classifierMs`, and for a refused run `result: 'blocked'` with its category in `reason`. Never output. The review's
   own tokens are not in the answer's usage, so Admin › Usage cannot show them: the help says so, no number is made up.
@@ -151,6 +151,27 @@
   at any depth (`config`, `HEAD`, `objects`, `refs`, `hooks`) count as protected too, as in Claude Code's list.
   Offered only in an Auto turn; the app writes only on the verdict in its own 자동. Asking in 매번 묻기 ("이 폴더의 파일
   수정") comes with the run card after the pane's removal.
+- **The security review of #1179 (all fixed before 자동 can be turned on):**
+  - **The verdict is the review's alone.** The server records only `by: 'classifier'` verdicts, bound to the chat, the
+    answer (turn) and, for a write, the sha256 of the text the review saw; the app checks all of them. A hook's allow
+    gets no verdict (its answer passes through the team page, which could forge it); the app's own rules decide those
+    runs. A run the person approved on the prompt card gets no verdict either; the app keeps that approval itself, only
+    within that answer.
+  - **What "the app's own channel" is, plainly:** the verdict check is the app's main process's own request
+    (`GET /api/terminal/verdicts/:callId`), but it is made with the team page's session cookies (the app has no sign-in
+    of its own). It is still safe today: the request only reads, the record is single use and bound to the person, the
+    chat, the answer and the line, and script in the page can neither make a record nor see the main process's answer.
+    If the server ever let a page write such a record, this check would no longer hold.
+  - **The cards say what the run card says:** the prompt and block cards show the real outside check and the
+    received-code warning, and a yes on them never skips the received-code question of the run that follows.
+  - **The mode sheet:** one at a time; its team and connection wording come from the app's own request to the server,
+    never from the page. **The mode is kept under a versioned key** in terminal.json: an older build (without the
+    verdict check) or another version reads 매번 묻기.
+  - **Accepted risk, the second (same rationale as the server's; the owner is told):** script in the team page (an XSS)
+    can send a chat message as the person, and in 자동 the review then reads that message as the person's own intent.
+    Claude Code's users accept that what types into their terminal is them; Trina accepts that the team page is the
+    person's. What still holds: nothing runs with no click on a computer in 매번 묻기; the floors; nothing turns 자동 on
+    but the app's own card.
 - **PR c: how the gates are closed.**
   - **Gate 1, the verdict:** the server keeps each verdict it gives (`realtime/terminal-verdicts.ts`: the person, the
     tool, the exact line or path, until the call's deadline, read once). Before a run or a write goes with no click, the
@@ -170,7 +191,7 @@
 - **Rule, first run (PR c):** while a person has not chosen (`Me.user.autoModeSet` absent) the app asks once per person
   on that computer: "자동 모드로 바꿀까요?" (team `allowed`; 바꾸기 / 그대로 두기) or "자동 모드로 시작할까요?" (team `default`).
   The computer's 자동 still needs that click. The team default now changes: a team whose admin never set the value reads
-  `allowed`, a new team stores `default` at setup, a value an admin set stays.
+  `allowed`, and a new team too (the coordinator's call in the security review of #1179: nobody gets card auto-approval without saying yes); a value an admin set stays. Only an admin's `default` starts people on.
 - **Rule, a block (PR c):** a run the review refused puts the app's block card up ("자동 모드가 막았어요", the plain reason,
   the line; 닫기 / 실행). 실행 runs that exact line once as the person's own click (audited `by: person`), and the AI is told
   with its next terminal result. The turn does not wait for the card.

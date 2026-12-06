@@ -34,6 +34,7 @@ import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, 
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/desktop-bridge'
 import { PRODUCT } from '@mycel/shared/product'
+import type { SyncHttp } from './sync/engine'
 import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL, TERMINAL_BLOCKED_CALL, TERMINAL_CHECK_CALL, TERMINAL_PROMPT_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL } from '@mycel/shared/api/browser-app'
 import { LocalCall, LOCAL_APPS_BRIDGE_VERSION, type LocalResult } from '@mycel/shared/api/local-apps'
 import { errorResult } from '../common/browser-result'
@@ -552,6 +553,20 @@ function serveUi(req: Request): Response {
 const fromShell = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.shell.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromChrome = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.chrome.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromHostbar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.hostbar.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
+/** Auto mode's facts for the sheet, from the team server through the app's own request (GET /api/me): the team value
+ * and why the AI's connection cannot use Auto. null: no answer (no sheet). */
+async function autoFactsOf(http: SyncHttp | undefined): Promise<{ team: 'allowed' | 'default' | null; off: 'engine' | 'gateway' | 'office-login' | 'connection' | null } | null> {
+  if (!http) return null
+  try {
+    const r = await http.json('GET', '/api/me')
+    const me = r.status === 200 && r.body && typeof r.body === 'object' ? r.body as { team?: { autoMode?: unknown }; user?: { terminalAutoOff?: unknown } } : null
+    if (!me) return null
+    const t = me.team?.autoMode
+    const off = me.user?.terminalAutoOff
+    return { team: t === 'allowed' || t === 'default' ? t : null, off: off === 'engine' || off === 'gateway' || off === 'office-login' || off === 'connection' ? off : null }
+  } catch { return null }
+}
+
 const fromTerm = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.term.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromFindBar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.findBar.view.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
@@ -784,11 +799,15 @@ function registerIpc() {
     const team = win.team?.id
     const me = await win.terminalPerson()
     if (!team || !me || win.team?.id !== team) return null
-    const o = (raw && typeof raw === 'object' ? raw : {}) as { first?: unknown; team?: unknown; off?: unknown }
+    // only "the one-time question or the pill" comes from the page; the team value and whether the AI's connection can
+    // use Auto come from the app's own request to the team server (security review of #1179, item 8)
+    const o = (raw && typeof raw === 'object' ? raw : {}) as { first?: unknown }
+    const facts = await autoFactsOf(win.syncHttp())
+    if (!facts) return null
     return terminal.openAutoMode(team, me, {
       ...(o.first === true ? { first: true } : {}),
-      ...(o.team === 'allowed' || o.team === 'default' ? { team: o.team } : {}),
-      ...(o.off === 'engine' || o.off === 'gateway' || o.off === 'office-login' || o.off === 'connection' ? { off: o.off } : {}),
+      ...(facts.team ? { team: facts.team } : {}),
+      ...(facts.off ? { off: facts.off } : {}),
     })
   })
   ipcMain.handle('bridge:terminal-output', async (e, callId: unknown) => {

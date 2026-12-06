@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, runOutputText, runRisk, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
+import { type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, runOutputText, runRisk, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
 import { shellDescription } from '@mycel/shared/shell-words'
 import { maskSecrets } from '@mycel/shared/secrets'
 import { suggestFolders } from './folder-suggest'
@@ -107,7 +107,11 @@ interface Saved {
   rules?: Record<string, TermRule[]>
   /** this computer's own mode for the AI's commands (Auto mode, docs/decisions/20261206-terminal-auto-mode.md), per
    * `<team>/<user id>`: '매번 묻기' (absent) or '자동'. Only the app's own views set it; a call or a page never can */
+  /** (an earlier build's key, never read: a build without the verdict check must not find 자동) */
   modes?: Record<string, TermAutoMode>
+  /** this computer's own mode for the AI's commands, with the version of the checks that guard it (AUTO_MODES_VERSION):
+   * a build that does not know this key, or another version, reads 매번 묻기 (security review of #1179, item 10) */
+  autoModes?: { v: number; modes: Record<string, TermAutoMode> }
   /** the one-time Auto mode question was shown to this person on this computer (`<team>/<user id>`) */
   autoAsked?: Record<string, true>
 }
@@ -249,15 +253,17 @@ export class TerminalHost {
   /** This computer's own mode for the AI's commands, for one person (Auto mode): 'ask' unless the app's own view set
    * 'auto'. A team page, a call or the server can never turn it on (the bridge only reads it). */
   autoMode(team: string, userId: string): TermAutoMode {
-    return this.saved.modes?.[personKey(team, userId)] === 'auto' ? 'auto' : 'ask'
+    const m = this.saved.autoModes
+    return m?.v === AUTO_MODES_VERSION && m.modes?.[personKey(team, userId)] === 'auto' ? 'auto' : 'ask'
   }
 
   /** Set this computer's mode for one person: only from the app's own views (the mode sheet and the first-run card, in
    * the run card after the pane's removal), never from a page or a call. */
   setAutoMode(team: string, userId: string, mode: TermAutoMode) {
-    this.saved.modes ??= {}
-    if (mode === 'auto') this.saved.modes[personKey(team, userId)] = 'auto'
-    else delete this.saved.modes[personKey(team, userId)]
+    if (this.saved.autoModes?.v !== AUTO_MODES_VERSION) this.saved.autoModes = { v: AUTO_MODES_VERSION, modes: {} }
+    delete this.saved.modes
+    if (mode === 'auto') this.saved.autoModes.modes[personKey(team, userId)] = 'auto'
+    else delete this.saved.autoModes.modes[personKey(team, userId)]
     this.write()
     this.tell()
   }
@@ -267,25 +273,45 @@ export class TerminalHost {
    * (the app's own session, GET /api/terminal/verdicts/:callId, single use) and believes it only when the server's record
    * is for this tool and names this exact line.
    */
-  private async verdictConfirmed(callId: string, tool: 'terminal_run' | 'terminal_write', line: string, io?: TeamIo): Promise<boolean> {
-    if (!io) return false
+  private async verdictConfirmed(call: Pick<AiCall, 'callId' | 'chatId' | 'turnId'>, tool: 'terminal_run' | 'terminal_write', line: string, io?: TeamIo, content?: string): Promise<boolean> {
+    if (!io || !call.turnId) return false
     try {
-      const res = await io.get(`${TERMINAL_VERDICT_PATH}/${encodeURIComponent(callId)}`)
+      const res = await io.get(`${TERMINAL_VERDICT_PATH}/${encodeURIComponent(call.callId)}`)
       if (!res.ok) return false
       const v = TerminalVerdictRecord.safeParse(await res.json())
-      return v.success && v.data.tool === tool && v.data.line === line
+      if (!v.success || v.data.by !== 'classifier' || v.data.tool !== tool || v.data.line !== line) return false
+      // the chat and the answer it was given in (never another chat's, never a later answer's)
+      if (v.data.chatId !== call.chatId || v.data.turnId !== call.turnId) return false
+      // a write: the very text the review saw
+      if (tool === 'terminal_write' && v.data.sha256 !== createHash('sha256').update(content ?? '', 'utf8').digest('hex')) return false
+      return true
     } catch { return false }
   }
 
   /** lines the person approved on the app's own card for a run that follows (a permission prompt's yes, the block
    * card's 실행): per chat, single use, for ASK_WAIT_MS */
-  private approvedLines = new Map<string, number>()
-  private approveLine(key: string, line: string) { this.approvedLines.set(`${key}\u0000${line}`, Date.now() + ASK_WAIT_MS) }
-  private takeApproved(key: string, line: string): boolean {
+  private approvedLines = new Map<string, { turnId: string; until: number }>()
+  private approveLine(key: string, turnId: string | undefined, line: string) { if (turnId) this.approvedLines.set(`${key}\u0000${line}`, { turnId, until: Date.now() + ASK_WAIT_MS }) }
+  private takeApproved(key: string, turnId: string | undefined, line: string): boolean {
     const k = `${key}\u0000${line}`
-    const until = this.approvedLines.get(k)
+    const a = this.approvedLines.get(k)
     this.approvedLines.delete(k)
-    return until !== undefined && until >= Date.now()
+    return !!a && !!turnId && a.turnId === turnId && a.until >= Date.now()
+  }
+  /** a call of another answer in this chat: the answers before it are over, and so are their approvals */
+  private endOtherTurns(key: string, turnId: string | undefined) {
+    for (const [k, a] of this.approvedLines) if (k.startsWith(`${key}\u0000`) && a.turnId !== turnId) this.approvedLines.delete(k)
+  }
+
+  /** what the card says of a line the app did not decide on itself (a prompt, a block): the real outside check and the
+   * received-code warning, as the run card's (security review of #1179, item 7) */
+  private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; pulled?: string[] } {
+    const shell = shellKind(this.shellArgv('ai')[0] ?? '')
+    const d = decide({ command, folder, home, platform: process.platform, shell, rules: this.rules(team, me) })
+    const outside = d.kind === 'ask' && d.why === 'outside'
+    const cds = cdTargets(command, folder, home)
+    const pulled = this.flagsFor([folder, ...(cds ?? [])], cds === null)?.files
+    return { risk: runRisk(command, { home, folderIsHome: folder === home, outside }), ...(pulled ? { pulled } : {}) }
   }
 
   /**
@@ -301,10 +327,12 @@ export class TerminalHost {
     const f = key === this.key ? this.folder() : { path: null, chosen: false, missing: false }
     const home = realFolder(homedir())
     const folder = f.chosen && f.path ? realFolder(f.path) : home
+    this.endOtherTurns(key, call.turnId)
+    const facts = this.cardFacts(team, me, command, folder, home)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      risk: runRisk(command, { home, folderIsHome: folder === home, outside: false }), chatId: call.chatId, answer: () => {} })
+      risk: facts.risk, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return answer(false)
-    this.approveLine(key, command)
+    this.approveLine(key, call.turnId, command)
     return answer(true)
   }
 
@@ -324,10 +352,12 @@ export class TerminalHost {
     const f = key === this.key ? this.folder() : { path: null, chosen: false, missing: false }
     const home = realFolder(homedir())
     const folder = f.chosen && f.path ? realFolder(f.path) : home
+    this.endOtherTurns(key, call.turnId)
+    const facts = this.cardFacts(team, me, command, folder, home)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'blocked', command, blockReason: reason, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      risk: runRisk(command, { home, folderIsHome: folder === home, outside: false }), chatId: call.chatId, answer: () => {} })
+      risk: facts.risk, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return done(said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined', 'The user closed the card.')
-    this.approveLine(key, command)
+    this.approveLine(key, call.turnId, command)
     // the run itself, as any run of this chat (a new call id of the app's own: the server never names it)
     return this.aiRun(team, me, { callId: `${call.callId}-run`, chatId: call.chatId, ...(call.turnId ? { turnId: call.turnId } : {}), tool: 'terminal_run', args: { command }, user: me, ...(call.shared ? { shared: call.shared } : {}) }, io, http)
   }
@@ -340,6 +370,8 @@ export class TerminalHost {
    */
   async openAutoMode(team: string, me: string, o: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
     if (!this.available) return null
+    // one sheet at a time: a page that opens it again and again queues nothing (security review of #1179, item 8)
+    if (this.asks.some((a) => a.kind === 'auto-mode')) return null
     const k = personKey(team, me)
     if (o.first && this.saved.autoAsked?.[k]) return null
     if (o.first) { this.saved.autoAsked ??= {}; this.saved.autoAsked[k] = true; this.write() }
@@ -429,7 +461,7 @@ export class TerminalHost {
     // with no click only on a verdict the server confirms to this app (gate 1), in this computer's own 자동, and never for a
     // protected file or folder (Claude Code's Edit protected list: hooks, CI, editor and package-manager settings, …);
     // otherwise the run card asks, with the path and the start of the text
-    const onVerdict = this.autoMode(team, me) === 'auto' && call.auto?.verdict === 'allowed' && !writeProtected(rel) && await this.verdictConfirmed(call.callId, 'terminal_write', input.data.path, io)
+    const onVerdict = this.autoMode(team, me) === 'auto' && call.auto?.verdict === 'allowed' && !writeProtected(rel) && await this.verdictConfirmed(call, 'terminal_write', input.data.path, io, input.data.content)
     let by: 'verdict' | undefined = onVerdict ? 'verdict' : undefined
     if (!onVerdict) {
       const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'write', command: rel, preview: input.data.content.slice(0, 2000), protectedPath: writeProtected(rel),
@@ -1549,7 +1581,8 @@ export class TerminalHost {
     // terminal_run: one line, checked; then the person's rules, else their yes on the run card
     const command = c.input.command
     // Auto mode, gate 1 of PR c: a verdict counts only when the team server confirms it to this app itself
-    if (call.auto && !(this.autoMode(team, me) === 'auto' && await this.verdictConfirmed(call.callId, 'terminal_run', command, io))) call = { ...call, auto: undefined }
+    this.endOtherTurns(key, call.turnId)
+    if (call.auto && !(this.autoMode(team, me) === 'auto' && await this.verdictConfirmed(call, 'terminal_run', command, io))) call = { ...call, auto: undefined }
     const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
     // the folder, resolved once: what the rules are matched against, what the card shows and where the run starts (the
@@ -1650,7 +1683,7 @@ export class TerminalHost {
     for (;;) {
       if (decision.kind === 'allow' && !pulled && !gitLine) {
         rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
-      } else if (!approved && this.takeApproved(key, command)) {
+      } else if (!approved && !pulled && !gitLine && this.takeApproved(key, call.turnId, command)) {
         // the person approved this exact line on the app's own card a moment ago (a permission prompt's yes, the block
         // card's 실행): that click is the approval, no second question
         rule = undefined
@@ -1959,6 +1992,8 @@ export const ECHO_WAIT_MS = 20_000
 
 /** how long a run waits for the person's answer (the server waits 4 minutes for the call) */
 const ASK_WAIT_MS = 3 * 60_000
+/** the version of the checks that guard 자동 in terminal.json (the verdict check of PR c): another value reads 매번 묻기 */
+const AUTO_MODES_VERSION = 1
 
 /** Wait until the tab printed something and then was quiet for `quietMs`, or `maxMs` passed. */
 async function settle(tab: Tab, quietMs: number, maxMs: number) {

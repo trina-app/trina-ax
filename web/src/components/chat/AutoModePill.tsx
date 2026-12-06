@@ -41,7 +41,7 @@ export function AutoModePill({ hidden }: { hidden?: boolean }) {
   useEffect(() => {
     if (hidden || !sheet || !teamValue || chosen || off) return
     let live = true
-    void sheet({ first: true, team: teamValue }).then(async (mode) => { if (live) await save(mode, me?.user?.autoMode === true) }).catch(() => {})
+    void sheet({ first: true }).then(async (mode) => { if (live) await save(mode, me?.user?.autoMode === true) }).catch(() => {})
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hidden, !!sheet, teamValue, chosen, off])
@@ -51,7 +51,7 @@ export function AutoModePill({ hidden }: { hidden?: boolean }) {
     if (busy) return
     if (sheet) {
       setBusy(true)
-      try { await save(await sheet({ ...(off ? { off } : {}) }), on) }
+      try { await save(await sheet(), on) }
       catch (e) { toast({ level: 'error', text: errorText(e, locale, t('error.network')) }) }
       finally { setBusy(false) }
       return

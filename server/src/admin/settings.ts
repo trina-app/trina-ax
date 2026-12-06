@@ -41,8 +41,8 @@ export const DEFAULT_SETTINGS: TeamSettingsT = {
   roomAlwaysAllow: true,
   /** auto mode (chat/auto-mode.ts), for the AI's cards and its commands: a team whose admin never set it is 'allowed'
    * (each person chooses, and the apps ask each person once; docs/decisions/20261206-terminal-auto-mode.md, replacing
-   * 20261125-auto-mode D4's 'off'); a new team stores 'default' at its setup (auth/accounts.ts settleNewTeamAutoMode); a
-   * value an admin set stays */
+   * 20261125-auto-mode D4's 'off'), new teams too: nobody gets auto-approval without saying yes; a value an admin set
+   * stays */
   autoMode: 'allowed',
   /** rooms may add an Email app (rooms/apps/mail): off until an owner or admin turns it on (owner, 2026-11-23) */
   roomEmail: false,

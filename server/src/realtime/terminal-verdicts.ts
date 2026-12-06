@@ -11,9 +11,9 @@ interface Entry extends TerminalVerdictRecord { userId: string; expiresAt: numbe
 export class TerminalVerdicts {
   private byCall = new Map<string, Entry>()
 
-  issue(callId: string, e: { userId: string; tool: TerminalVerdictRecord['tool']; line: string; by: TerminalVerdictRecord['by']; expiresAt: number }) {
+  issue(callId: string, e: { userId: string; tool: TerminalVerdictRecord['tool']; line: string; chatId: string; turnId: string; sha256?: string; expiresAt: number }) {
     this.sweep()
-    this.byCall.set(callId, { userId: e.userId, tool: e.tool, line: e.line.slice(0, 4000), by: e.by, expiresAt: e.expiresAt })
+    this.byCall.set(callId, { userId: e.userId, by: 'classifier', tool: e.tool, line: e.line.slice(0, 4000), chatId: e.chatId, turnId: e.turnId, ...(e.sha256 ? { sha256: e.sha256 } : {}), expiresAt: e.expiresAt })
   }
 
   /** The record of this person's call, once; null for anything else (no such call, another person's, used, expired) */
@@ -22,7 +22,7 @@ export class TerminalVerdicts {
     if (!e || e.userId !== userId) return null
     this.byCall.delete(callId)
     if (e.expiresAt < now) return null
-    return { by: e.by, tool: e.tool, line: e.line }
+    return { by: e.by, tool: e.tool, line: e.line, chatId: e.chatId, turnId: e.turnId, ...(e.sha256 ? { sha256: e.sha256 } : {}) }
   }
 
   revokeCall(callId: string) { this.byCall.delete(callId) }
