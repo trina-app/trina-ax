@@ -649,12 +649,16 @@ export const SLOT_ACCOUNT_RE = /^_[a-z][a-z0-9]{0,30}dev[0-9]{1,2}$/
 // addresses, this VM's public IPs). The team's dev-environment network switch is for the AI's commands and does not
 // apply here. srt/stdio.ts starts it.
 
-/** What one connector program may use: 256 MiB, 128 tasks, half a CPU. Tasks are threads: srt's node, the bridge's
+/** What one connector program may use: 768 MiB, 128 tasks, half a CPU. Memory counts the whole run: srt's node, the
+ * bridge's node and the program; an idle run with a probe program already used about 216 MiB on the Docker path (more
+ * on amd64), so the plan's 256 MiB killed a real `npx <server>` (npx's node and the server's node) mid-call
+ * (2026-12-06). The total of all programs stays at CONNECTOR_BUDGET_SHARE of the slice (stdio.ts connectorCap): a server
+ * too small for one program refuses it in words instead. Tasks are threads: srt's node, the bridge's
  * node and the program's node have about 11 each before the program does anything, so the plan's 64 stopped a program
  * that starts one more node (`npx` does) with pthread_create EAGAIN (Docker attack CN7, 2026-12-06). RuntimeMaxSec:
  * the template's ceiling is the longest kind (8 h 10 min); a program that runs longer is started again at its next
  * call. */
-export const CONNECTOR_LIMITS: ScopeLimits = { cpus: 0.5, memoryMiB: 256, pids: 128, runtimeMaxSec: 8 * 3600 }
+export const CONNECTOR_LIMITS: ScopeLimits = { cpus: 0.5, memoryMiB: 768, pids: 128, runtimeMaxSec: 8 * 3600 }
 
 /** The folders of one connector program: home (HOME: the npx and uv caches and any login state stay between starts)
  * and run (its output and exit files, which the server reads and the sandbox never sees). In devenv/, where the run

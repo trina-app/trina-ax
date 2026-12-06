@@ -48,9 +48,12 @@
   - stopped after 15 minutes with no call, on Remove, and when the team's switch goes off (the registry's sweep, every
     minute); started again at the next call. Three crashes (or failed starts) within 10 minutes set the connection to
     "needs a look" (`program_crashed`) and no start follows until someone presses Check again;
-  - limits: 256 MB, 64 tasks and 50 % CPU each; all programs together at most 25 % of the devenv slice's memory (the
-    container's on the direct path, else the machine's), so `floor(budget / 256 MB)` programs, at least 1, at most 6
-    (2 on the direct path). At the cap the least recently used program with **no call in flight** makes room; when
+  - limits: 768 MB, 128 tasks and 50 % CPU each (256 MB until 2026-12-06: srt, the bridge and an idle probe program
+    already used about 216 MB on the Docker path, so a real `npx <server>` was killed mid-call; the coordinator's call
+    the same day); all programs together at most 25 % of the devenv slice's memory (the container's on the direct path,
+    else the machine's), so `floor(budget / 768 MB)` programs, at most 6 (2 on the direct path). A server whose budget
+    holds none refuses a program in words when it is added and at a start (`program_no_memory`), never one over the
+    budget. At the cap the least recently used program with **no call in flight** makes room; when
     every one has a call in flight the new start is refused: "too many programs are working; try again in a minute".
 - **D7. Storage, no migration.** `LocalAppSpec` gains `runsOn: 'computer' | 'server'` (missing: computer) and
   `{secret: NAME, prefix?}` argument parts; the spec stays in `integrations.local_app`. A server program's values are

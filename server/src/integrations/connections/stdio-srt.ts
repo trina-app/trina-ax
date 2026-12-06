@@ -20,6 +20,9 @@ import { NetError, TIMEOUT_MS, type NetRequest, type NetResponse } from './net'
 import { pickToStop, START_MS, type ConnectorRun, type ConnectorSpec } from '../../devenv/srt/stdio'
 import type { Reason } from './text'
 
+/** what the AI hears when the server has too little memory for one program within the budget */
+export const NO_ROOM = 'this server has too little memory to run programs on it (each may use 768 MB, and all of them together a quarter of the server\'s memory); connect it on a computer from the desktop app, or give the server more memory'
+
 /** at most this many calls of one program run at once (the plan's per-process limit) */
 export const MAX_IN_FLIGHT = 4
 /** at most this many calls wait behind them; one more is refused for now, never buffered */
@@ -39,10 +42,10 @@ export const INIT_MS = 120_000
  * connection changes); the others are stored on the connection (service.ts statusOf). */
 export class ProgramError extends Error {
   name = 'ProgramError'
-  constructor(readonly code: 'busy' | 'full' | 'needs_look' | 'start_failed' | 'stopped', message: string) { super(message) }
+  constructor(readonly code: 'busy' | 'full' | 'needs_look' | 'no_room' | 'start_failed' | 'stopped', message: string) { super(message) }
   /** the reason stored on the connection (text.ts), or null for a refusal that is only for now */
   get reason(): Reason | null {
-    return this.code === 'needs_look' ? 'program_crashed' : this.code === 'start_failed' || this.code === 'stopped' ? 'program_failed' : null
+    return this.code === 'needs_look' ? 'program_crashed' : this.code === 'no_room' ? 'program_no_memory' : this.code === 'start_failed' || this.code === 'stopped' ? 'program_failed' : null
   }
 }
 
@@ -52,7 +55,7 @@ export interface ProgramStart { key: string; name: string; spec: ConnectorSpec; 
 
 export interface ProgramsDeps {
   start(p: ProgramStart): Promise<ConnectorRun>
-  /** how many programs may run at once (stdio.ts connectorCap) */
+  /** how many programs may run at once (stdio.ts connectorCap; 0: none fits, each start is refused) */
   cap(): number
   now?(): number
   /** the program crashed CRASH_LIMIT times within CRASH_WINDOW_MS (`tail`: its stderr, redacted) */
@@ -198,7 +201,10 @@ export class Programs {
     // the count cap: the least recently used program with no call in flight makes room; none: refused for now
     const others = [...this.progs.values()].filter((q) => q !== p && (q.run || q.starting))
       .map((q) => ({ key: q.id, lastUsed: q.lastUsed, inFlight: q.active + q.waiting.length + (q.starting ? 1 : 0) }))
-    const pick = pickToStop(others, Math.max(1, this.deps.cap()))
+    // a server too small for even one program within the budget: refused in words, never started over it
+    const cap = this.deps.cap()
+    if (cap < 1) throw new ProgramError('no_room', NO_ROOM)
+    const pick = pickToStop(others, cap)
     if ('refuse' in pick) throw new ProgramError('busy', pick.refuse)
     if (pick.stop) await this.stop(pick.stop, 'made room for another program')
     let run: ConnectorRun

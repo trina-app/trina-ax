@@ -163,6 +163,17 @@ describe('the registry', () => {
     await Promise.allSettled(hold)
   })
 
+  test('a server too small for one program (cap 0): the start is refused in words and marked, never started', async () => {
+    const { p, runs } = registry({ cap: 0 })
+    const e = await p.request('z', () => spec('z'), init, soon()).catch((x) => x) as ProgramError
+    expect(e).toBeInstanceOf(ProgramError)
+    expect(e.code).toBe('no_room')
+    expect(e.reason).toBe('program_no_memory')
+    expect(e.message).toContain('too little memory')
+    expect(runs.length).toBe(0)
+    await p.close()
+  })
+
   test('a stuck program: at most 4 calls run, 32 wait, the next is refused; a full buffer holds every write until it drained', async () => {
     const { p, runs } = registry()
     await p.request('s', () => spec('s'), init, soon())
@@ -372,6 +383,19 @@ describe('a member\'s own program on the team server', () => {
     expect(JSON.stringify(missing)).toContain('TOKEN')
     expect(starts.length).toBe(n)
     await svc.remove(viewer('alice'), mine.id)
+  })
+
+  test('a server whose budget holds no program refuses it when it is added, in words, with no row and no start', async () => {
+    const small = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 0, problem: async () => '' } })
+    try {
+      const n = starts.length
+      const rowsBefore = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
+      const e = await small.createProgram(viewer('alice'), { name: 'Too big', spec: { ...SPEC, args: ['-y', 'x'], env: [] }, scope: 'personal', values: {} }, 'en').catch((x) => x)
+      expect(e?.status).toBe(503)
+      expect(JSON.stringify(e)).toContain("doesn't have enough memory")
+      expect((A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n).toBe(rowsBefore)
+      expect(starts.length).toBe(n)
+    } finally { await small.programs.close() }
   })
 
   test('a server that cannot run programs refuses the program in words, with no row', async () => {

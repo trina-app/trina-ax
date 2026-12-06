@@ -197,11 +197,14 @@ AI's commands and does not apply here.
 **Limits.** Connector runs share the devenv slice with the AI's box runs, so they get a share of that slice, not a
 fixed sum.
 
-- **Memory.** Each program gets 256 MB (`MemoryMax`), with `TasksMax` 64 and `CPUQuota` 50 %. All connector runs
+- **Memory.** Each program gets 768 MB (`MemoryMax`; 256 MB until 2026-12-06: an idle run of srt, the bridge and a
+  probe program already used about 216 MB on the Docker path, so a real `npx <server>` was killed mid-call), with
+  `TasksMax` 128 and `CPUQuota` 50 %. All connector runs
   together may use at most 25 % of the slice's memory (the plan's slice cap; on the direct path, of the container's
   limit; with neither, of the VM's).
-- **Count.** The cap is `floor(that budget / 256 MB)`, with at least 1 and at most 6. On a Starter-size slice that is
-  about 2 to 3 programs. The direct path is capped at 2.
+- **Count.** The cap is `floor(that budget / 768 MB)`, at most 6; the direct path is capped at 2. A server whose budget
+  holds no program (under 3 GB of slice, container or VM memory) refuses one in words when it is added and at a start:
+  "This server doesn't have enough memory to run programs" (`program_no_memory`), never a program over the budget.
 - **When the cap is reached,** the least recently used program with **no call in flight** is stopped. If every one has
   a call in flight, the new start is refused for now: "too many programs are working; try again in a minute".
 - An admin may raise the per-program memory in Team settings › Programs as connectors, within the same 25 % budget.
