@@ -1029,7 +1029,9 @@ func (u *updater) updateRoot(dir, v string) error {
 		if strings.HasPrefix(rel, "systemd/") {
 			units = true
 		}
-		if strings.HasPrefix(rel, devEnvRootDir+"/") {
+		// install-srt.sh keeps a copy of the helper for the run units (/opt/trina/devenv/mycel-sandbox: the run template
+		// hides root/ from a run), so a new helper runs it again too
+		if strings.HasPrefix(rel, devEnvRootDir+"/") || rel == devEnvHelper {
 			u.devEnvIn = true
 		}
 	}

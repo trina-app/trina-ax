@@ -22,6 +22,10 @@ export const SRT_PATHS = {
    * deny lists and the resolved-address check stay in force; it widens only a settings file with strictAllowlist false */
   cliFull: `/opt/trina/srt/${SRT_VERSION}/full.mjs`,
   runWrap: '/opt/trina/devenv/run-wrap',
+  /** the mycel-sandbox helper that a run unit runs (a preview's port-forward and port-bridge, a connector's bridge
+   * forwarder): install-srt.sh copies root/mycel-sandbox here. Not root/ itself: the run template makes <base>/root
+   * inaccessible to a run (devenv-run.service.in InaccessiblePaths), so a unit cannot run the server's copy */
+  unitHelper: '/opt/trina/devenv/mycel-sandbox',
   systemdRun: '/usr/bin/systemd-run',
   systemctl: '/usr/bin/systemctl',
   /** the run template that install-srt.sh writes (scripts/dev-env/srt/devenv-run.service.in) */

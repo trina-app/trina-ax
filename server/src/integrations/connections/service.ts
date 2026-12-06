@@ -50,7 +50,7 @@ import { TEXT as ICON_TEXT } from '../../admin/team-icon'
 import { kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, offlineWords, onServer, type LocalVia } from './local'
 import { ProgramError, Programs, type ProgramsDeps, type ProgramStart } from './stdio-srt'
 import { SECRET_ARG, startConnector, type ConnectorContext } from '../../devenv/srt/stdio'
-import { connectorContextFor, connectorCapNow, srtConfig, srtProblem } from '../../devenv/srt/runner'
+import { connectorContextFor, connectorCapNow, connectorProblem, srtConfig } from '../../devenv/srt/runner'
 import { connectorPaths } from '../../devenv/srt/config'
 import { rmTreeHeld } from '../../devenv/srt/held'
 import { mayManageNow } from '../../auth/manage-context'
@@ -292,7 +292,7 @@ export class Integrations {
   constructor(readonly ctx: AppContext, deps: IntegrationDeps = {}) {
     this.now = deps.now ?? Date.now
     const pd = deps.programs ?? {}
-    this.programProblem = pd.problem ?? (() => srtProblem())
+    this.programProblem = pd.problem ?? (() => connectorProblem())
     this.programs = new Programs({
       start: pd.start ?? (async (s: ProgramStart) => startConnector({ ...await connectorContextFor(ctx, s.hide), ...pd.context }, s.spec)),
       cap: pd.cap ?? (() => connectorCapNow()),

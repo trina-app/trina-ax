@@ -73,15 +73,18 @@ export interface SrtSystem {
   /** Serve a port of a running run on a unix socket (the preview): `mycel-sandbox port-forward` enters the run's
    * network namespace (docs/DECISIONS.md "Dev environment on srt: preview"). Resolves when the socket accepts, or
    * with why not. null: this system has no preview (no unit cgroup to find the run by). */
-  forward?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | { error: string }>) | null
+  forward?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | ForwardError>) | null
   /** Linux: listen on 127.0.0.1:<port> (and [::1]) in the network namespace of run `runId` and copy each connection to
    * the unix socket `socket` (another run's forwarder): `mycel-sandbox port-bridge` (native/cmd/mycel-sandbox
    * portfwd_linux.go). A later command of a chat reaches the chat's own dev server this way. null: not on this server */
-  bridge?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | { error: string }>) | null
+  bridge?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | ForwardError>) | null
   /** A connector run's stdio bridge (srt/stdio.ts) on a unix socket, where `forward` is not the way: the direct path
    * (no unit cgroup) finds the run by its first process, `mycel-sandbox port-forward --pid`. Not a preview: the direct
    * path still has none. Absent: use `forward`. */
-  connectorForward?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | { error: string }>) | null
+  connectorForward?: ((o: { runId: string; port: number; socket: string }) => Promise<Forwarder | ForwardError>) | null
+  /** Can a run unit run the helper that `forward` and `bridge` start ('' = yes, else why not, in words for the log)?
+   * Absent or '': nothing to check here (the server runs the helper itself) */
+  forwardProblem?(): Promise<string>
 }
 
 /** A running port forwarder of one run and port. stop() ends it (its stdin closes); exited resolves when it ended. */
@@ -90,6 +93,36 @@ export interface Forwarder {
   stop(): void
   exited: Promise<void>
 }
+/** a forwarder that did not start: `server` = the server's own setup is wrong (the helper cannot run, it is missing),
+ * not the run or its program: trying again does not help */
+export type ForwardError = { error: string; server?: true }
+
+/** The run template's paths that a run cannot use: InaccessiblePaths and NoExecPaths (a leading '-' only says "may be
+ * missing"). */
+export function templateHiddenPaths(template: string): string[] {
+  const out: string[] = []
+  for (const line of template.split('\n')) {
+    const m = /^\s*(InaccessiblePaths|NoExecPaths)\s*=\s*(.*)$/.exec(line)
+    if (!m) continue
+    for (const w of m[2]!.trim().split(/\s+/)) { const p = w.replace(/^[-+]+/, ''); if (p.startsWith('/')) out.push(p.replace(/\/+$/, '') || '/') }
+  }
+  return out
+}
+
+/** Programs that a run unit runs but the run template hides (the class of QA 2026-12-06: the helper in <base>/root);
+ * empty = all reachable. A path is hidden when it is one of the template's hidden paths or inside one. */
+export function unitPathProblems(template: string, programs: readonly string[]): string[] {
+  const hidden = templateHiddenPaths(template)
+  const out: string[] = []
+  for (const p of programs) {
+    const h = hidden.find((d) => p === d || p.startsWith(d === '/' ? '/' : `${d}/`))
+    if (h) out.push(`${p} is inside ${h}, which the run template (${SRT_PATHS.template}) hides from a run`)
+  }
+  return out
+}
+
+/** the programs a run unit runs: run-wrap, node, srt's CLIs, the connector bridge, the helper */
+export const UNIT_PROGRAMS = (): string[] => [SRT_PATHS.runWrap, SRT_PATHS.node, SRT_PATHS.cli, SRT_PATHS.cliFull, SRT_PATHS.unitHelper, '/opt/trina/devenv/stdio-bridge.mjs']
 
 /** The account the installed run template runs a run as (its User= line); '' when there is no template. */
 export function templateUser(file: string = SRT_PATHS.template): string {
@@ -223,7 +256,9 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
    * the run account: in its own folder devenv/rt/<id>, which root hands to the run account for the run (mycel-ctl
    * devenv-acl), so the forwarder's socket there is the run account's and the server reaches it through the folder's
    * ACL. Its "ready" line comes through its output file. */
-  async function helperUnit(argv: string[], o: { forwarder: boolean; timeoutMs: number }): Promise<Forwarder | { error: string }> {
+  async function helperUnit(argv: string[], o: { forwarder: boolean; timeoutMs: number }): Promise<Forwarder | ForwardError> {
+    const missing = unitHelperMissing()
+    if (missing) return { error: missing, server: true }
     const hid = helperId()
     const dir = path.join(devenvPaths(base).runTmp, hid)
     const out = path.join(dir, 'out'), exitFile = path.join(dir, 'exit'), socket = path.join(dir, 'p.sock')
@@ -246,7 +281,19 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
     }
     if (!ended) stop()
     const why = text().trim().replace(/^mycel-sandbox: /, '').slice(0, 300)
+    // 126/127: the run account could not run the helper at all (a path the template hides, a missing file): the server's
+    // setup, not the run; the same on every try
+    const code = ended ? readOwnText(exitFile, 64).trim() : ''
+    if (code === '126' || code === '127') return { error: `a run unit cannot run ${argv[0]} (exit ${code}${why ? `: ${why}` : ''}): run install-srt.sh again`, server: true }
     return { error: ended ? why || 'the preview forwarder ended' : 'the preview forwarder did not start in time' }
+  }
+  /** the run units' helper is there and executable ('' = yes) */
+  function unitHelperMissing(): string {
+    try {
+      const st = fs.statSync(SRT_PATHS.unitHelper)
+      if (!st.isFile() || (st.mode & 0o001) === 0 || st.uid !== 0) return `${SRT_PATHS.unitHelper} is not a root-owned program every account may run: run install-srt.sh again`
+      return ''
+    } catch { return `${SRT_PATHS.unitHelper} is missing: run install-srt.sh again (it copies root/mycel-sandbox there for the run units)` }
   }
   return {
     spawn(s) {
@@ -304,10 +351,37 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
       const r = await run([SRT_PATHS.systemdRun, '--scope', '--quiet', '--no-ask-password', `--unit=${unitName(probe, false)}`, `--slice=${installId}-devenv.slice`, '--', '/bin/true']).catch((e) => ({ code: 1, out: '', err: String(e) }))
       return r.code === 0 ? '' : `no run template (${SRT_PATHS.template}: run install-srt.sh again), and cannot start a scope: ${r.err.trim().slice(0, 300)}`
     },
+    // the helper as a run unit of the run account: the same probe as a forwarder (`mycel-sandbox probe`, exit 0). It
+    // would have caught QA 2026-12-06 (the server's copy in <base>/root, which the template hides: exit 126)
+    async forwardProblem() {
+      if (!sandboxHelper() || !template() || !runsAsOwnAccount()) return ''
+      const missing = unitHelperMissing()
+      if (missing) return missing
+      let text = ''
+      try { text = fs.readFileSync(SRT_PATHS.template, 'utf8') } catch { return '' }
+      const hidden = unitPathProblems(text, [SRT_PATHS.unitHelper])
+      if (hidden.length) return hidden.join('; ')
+      const hid = ('fwdprobe' + Math.random().toString(36).slice(2, 10)).padEnd(16, '0').slice(0, 16)
+      const dir = path.join(devenvPaths(base).runTmp, hid)
+      const out = path.join(dir, 'out'), exitFile = path.join(dir, 'exit')
+      try {
+        fs.mkdirSync(devenvPaths(base).runTmp, { recursive: true, mode: 0o700 })
+        fs.mkdirSync(dir, { mode: 0o700 })
+        fs.closeSync(openOut(out))
+        const sp = await startUnit({ runId: hid, cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'C' }, limits: { cpus: 1, memoryMiB: 64, pids: 16, runtimeMaxSec: 30 }, exitFile, stdoutFile: out, stderrFile: out, argv: [SRT_PATHS.unitHelper, 'probe'] })
+        await Promise.race([sp.exited, Bun.sleep(15_000)])
+        const code = readOwnText(exitFile, 64).trim()
+        if (code === '0') return ''
+        const said = readOwnText(out, 4096).trim().split('\n').slice(-2).join(' | ').slice(0, 300)
+        return `a run unit cannot run ${SRT_PATHS.unitHelper} (exit ${code || 'none'}${said ? `: ${said}` : ''}): previews and programs on the team server cannot start; run install-srt.sh again`
+      } catch (e) {
+        return `cannot start a run unit for ${SRT_PATHS.unitHelper}: ${String((e as Error).message ?? e).slice(0, 300)}`
+      } finally { rmTreeHeld(dir) }
+    },
     forward: sandboxHelper() ? async ({ runId, port, socket }) => {
       const helper = sandboxHelper()
       if (!helper) return { error: 'no MYCEL_SANDBOX_HELPER on this server' }
-      if (template() && runsAsOwnAccount()) return helperUnit([helper, 'port-forward', '--cgroup', cgroupDir(id, runId, true), '--port', String(port)], { forwarder: true, timeoutMs: 10_000 })
+      if (template() && runsAsOwnAccount()) return helperUnit([SRT_PATHS.unitHelper, 'port-forward', '--cgroup', cgroupDir(id, runId, true), '--port', String(port)], { forwarder: true, timeoutMs: 10_000 })
       return startForwarder([helper, 'port-forward', '--cgroup', cgroupDir(id, runId, template()), '--port', String(port), '--socket', socket], socket)
     } : null,
     // a later command reaches the chat's dev server (docs/decisions/20261118-devenv-shared-jobs-mac-localhost.md): the
@@ -315,7 +389,7 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
     bridge: sandboxHelper() ? async ({ runId, port, socket }) => {
       const helper = sandboxHelper()
       if (!helper) return { error: 'no MYCEL_SANDBOX_HELPER on this server' }
-      if (template() && runsAsOwnAccount()) return helperUnit([helper, 'port-bridge', '--cgroup', cgroupDir(id, runId, true), '--port', String(port), '--socket', socket], { forwarder: false, timeoutMs: 15_000 })
+      if (template() && runsAsOwnAccount()) return helperUnit([SRT_PATHS.unitHelper, 'port-bridge', '--cgroup', cgroupDir(id, runId, true), '--port', String(port), '--socket', socket], { forwarder: false, timeoutMs: 15_000 })
       return startForwarder([helper, 'port-bridge', '--cgroup', cgroupDir(id, runId, template()), '--port', String(port), '--socket', socket], socket, 15_000)
     } : null,
   }

@@ -11,7 +11,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { CONNECTOR_LIMITS, DENIED_NAMES, DENIED_RANGES, connectorEnv, connectorEnvReserved, connectorPaths, connectorSettings, connectorSettingsProblems, devenvPaths } from '../../server/src/devenv/srt/config'
-import { CONNECTOR_MAX, DIRECT_CONNECTOR_MAX, LineFramer, bridgeCommand, connectorCap, connectorLimits, connectorMemoryBase, connectorRunFiles, listeningPort, liveConnectorRuns, newToken, pickToStop, specProblems, startConnector, sweepConnectorRuns, type ConnectorContext, type ConnectorRun } from '../../server/src/devenv/srt/stdio'
+import { CONNECTOR_MAX, ConnectorServerError, DIRECT_CONNECTOR_MAX, LineFramer, bridgeCommand, connectorCap, connectorLimits, connectorMemoryBase, connectorRunFiles, listeningPort, liveConnectorRuns, newToken, pickToStop, specProblems, startConnector, sweepConnectorRuns, type ConnectorContext, type ConnectorRun } from '../../server/src/devenv/srt/stdio'
 import type { Forwarder, SpawnSpec, SrtSystem } from '../../server/src/devenv/srt/system'
 
 setDefaultTimeout(60_000)
@@ -396,6 +396,26 @@ describe('the parts', () => {
     sys2.spawn = async (s: SpawnSpec) => ({ ...(await spawn2(s)), rootExited: reaped })
     await expect(startConnector({ ...ctxOf(base2, sys2), startMs: 5000 }, { integrationId: 'conn-n1b', command: process.execPath, args: [PROGRAM], env: { API_KEY: SECRET } })).rejects.toThrow(/cannot reach the program's bridge: the run ended/)
     expect(stopped).toBe(1)
+  })
+
+  test('a forwarder the server cannot run (QA 2026-12-06: exit 126 in a run unit) fails at once with its reason, as the server\'s setup', async () => {
+    const base = newBase()
+    const sys = fakeSystem(base, 'template')
+    let tries = 0
+    sys.forward = async () => { tries++; return { error: "a run unit cannot run /opt/trina/devenv/mycel-sandbox (exit 126: env: 'x': Permission denied): run install-srt.sh again", server: true as const } }
+    const t0 = Date.now()
+    const e = await startConnector({ ...ctxOf(base, sys), startMs: 20_000 }, { integrationId: 'conn-fwd', command: process.execPath, args: [PROGRAM], env: {} }).catch((x) => x)
+    expect(e).toBeInstanceOf(ConnectorServerError)
+    expect(e.message).toContain('Permission denied')
+    expect(e.message).toContain('install-srt.sh')
+    // once, not again and again until the deadline
+    expect(tries).toBe(1)
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    expect(fs.readdirSync(devenvPaths(base).run)).toEqual([])
+    // no forwarder at all is the server's too
+    const sys2 = fakeSystem(base, 'template')
+    sys2.forward = null
+    await expect(startConnector({ ...ctxOf(base, sys2), startMs: 5000 }, { integrationId: 'conn-fwd2', command: process.execPath, args: [PROGRAM], env: {} })).rejects.toBeInstanceOf(ConnectorServerError)
   })
 
   test('a start that cannot reach the bridge leaves nothing behind', async () => {

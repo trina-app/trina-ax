@@ -17,7 +17,7 @@
 //     every one has one, the start is refused for now), and the crash rule (CRASH_LIMIT crashes within
 //     CRASH_WINDOW_MS: "needs a look" with the redacted stderr tail, no start again until someone checks it again).
 import { NetError, TIMEOUT_MS, type NetRequest, type NetResponse } from './net'
-import { pickToStop, START_MS, type ConnectorRun, type ConnectorSpec } from '../../devenv/srt/stdio'
+import { ConnectorServerError, pickToStop, START_MS, type ConnectorRun, type ConnectorSpec } from '../../devenv/srt/stdio'
 import type { Reason } from './text'
 
 /** what the AI hears on a server whose budget holds no program (it runs one), when that one is working */
@@ -42,10 +42,11 @@ export const INIT_MS = 120_000
  * connection changes); the others are stored on the connection (service.ts statusOf). */
 export class ProgramError extends Error {
   name = 'ProgramError'
-  constructor(readonly code: 'busy' | 'full' | 'needs_look' | 'no_room' | 'start_failed' | 'stopped', message: string) { super(message) }
-  /** the reason stored on the connection (text.ts), or null for a refusal that is only for now */
+  constructor(readonly code: 'busy' | 'full' | 'needs_look' | 'no_room' | 'start_failed' | 'stopped' | 'server_setup', message: string) { super(message) }
+  /** the reason stored on the connection (text.ts), or null for a refusal that is only for now. server_setup: the
+   * server cannot run programs (not the command's fault) */
   get reason(): Reason | null {
-    return this.code === 'needs_look' ? 'program_crashed' : this.code === 'start_failed' || this.code === 'stopped' ? 'program_failed' : null
+    return this.code === 'needs_look' ? 'program_crashed' : this.code === 'server_setup' ? 'program_unavailable' : this.code === 'start_failed' || this.code === 'stopped' ? 'program_failed' : null
   }
 }
 
@@ -224,8 +225,14 @@ export class Programs {
     await this.makeRoom(p)
     let run: ConnectorRun
     try { run = await this.deps.start(s) } catch (e) {
+      const why = String((e as Error).message ?? e).slice(0, 400)
+      // the reason in the server log too (the message is the connection's redactor's: stdio.ts reads stderr through it)
+      this.deps.log?.warn('connector program did not start on the team server', { name: s.name, why, server: e instanceof ConnectorServerError })
+      if (e instanceof ConnectorServerError) {
+        throw new ProgramError('server_setup', `${s.name} could not start on the team server because of the server's own setup, not the command: ${why}. Tell the user that whoever runs the server needs to fix this (the server log has it); the command itself may be fine.`)
+      }
       this.noteCrash(p, '')
-      throw new ProgramError('start_failed', `${s.name} could not start on the team server: ${String((e as Error).message ?? e).slice(0, 400)}`)
+      throw new ProgramError('start_failed', `${s.name} could not start on the team server: ${why}`)
     }
     p.run = run; p.key = s.key; p.writable = true; p.initResult = undefined; p.initializedSent = false; p.lastUsed = this.now()
     run.onLine((line) => this.fromProgram(p, run, line))

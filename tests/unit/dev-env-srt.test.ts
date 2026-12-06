@@ -22,7 +22,7 @@ import { BOX_BROWSER_ALIASES, BOX_BROWSER_RELAY, browserWrapperSource, writeBoxB
 import { effectiveLimits, parsePlan, sliceValues, type DevEnvPlan } from '../../server/src/devenv/srt/plan'
 import { _active, newRunId, readExit, setSrtSystem, teamHosts, WAIT_MAX_MS } from '../../server/src/devenv/srt/runner'
 import { _held, _heldSkills, holdPlaceholders, holdSkillFolders, SRT_DENY_DIRS, SRT_DENY_FILES } from '../../server/src/devenv/srt/placeholders'
-import { cgroupDir, slicePath, type SpawnSpec, type SrtSystem, type UnitInfo } from '../../server/src/devenv/srt/system'
+import { UNIT_PROGRAMS, cgroupDir, slicePath, templateHiddenPaths, unitPathProblems, type SpawnSpec, type SrtSystem, type UnitInfo } from '../../server/src/devenv/srt/system'
 import { JOB_DONE, JOB_DONE_NO_CHAT, JOB_FAILED, JOB_FAILED_NO_CHAT, JOB_UNKNOWN, pollSrt, REQUEST_DONE, REQUEST_SOURCE, REQUEST_WHY, requestNoticeText, runResultsForAI, tellHeldJobs, type RequestStop } from '../../server/src/devenv/jobs'
 import { closeChatQuestions } from '../../server/src/chat/open-questions'
 import { commandMode, mayUseDevEnv, newConsent, saveTeamSetting, TEAM_SETTING_KEY, teamInForce, teamSetting } from '../../server/src/devenv/setting'
@@ -763,6 +763,27 @@ describe('the argv of a run', () => {
     // the rule's pattern is the runner's
     const re = /\/(\^trina-dev@[^/]+)\//.exec(fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv.rules.in'), 'utf8'))
     expect(new RegExp(re![1]!).source).toBe(TEMPLATE_UNIT_RE.source)
+  })
+  test('every program a run unit runs is outside what the run template hides (QA 2026-12-06: the helper in <base>/root, exit 126)', () => {
+    const tpl = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv-run.service.in'), 'utf8').replaceAll('@BASE@', '/var/lib/mycel').replaceAll('@ID@', 'mycel')
+    // the class: run-wrap, node, srt, the connector bridge and the helper that previews and connectors run as a unit
+    expect(UNIT_PROGRAMS()).toContain(SRT_PATHS.unitHelper)
+    expect(unitPathProblems(tpl, UNIT_PROGRAMS())).toEqual([])
+    // the server's own copy (MYCEL_SANDBOX_HELPER, server.service.in) is hidden from a run: the check sees it
+    expect(templateHiddenPaths(tpl)).toContain('/var/lib/mycel/root')
+    expect(unitPathProblems(tpl, ['/var/lib/mycel/root/mycel-sandbox'])).toEqual([expect.stringContaining('inside /var/lib/mycel/root')])
+    expect(unitPathProblems('NoExecPaths=/opt/x\n', ['/opt/x/y', '/opt/xy'])).toHaveLength(1)
+    const srv = fs.readFileSync(path.join(REPO, 'scripts/linux/systemd/server.service.in'), 'utf8')
+    const helper = /MYCEL_SANDBOX_HELPER=(\S+)/.exec(srv)![1]!.replaceAll('@BASE@', '/var/lib/mycel')
+    expect(unitPathProblems(tpl, [helper])).toHaveLength(1)
+    // install-srt.sh puts root's helper where the runner starts it in a unit, root-owned and 755; mycel-ctl update runs
+    // install-srt.sh again when the helper changes (devenv_test.go "only a new helper")
+    const inst = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/install-srt.sh'), 'utf8')
+    expect(inst).toContain('cp "$BASE/root/mycel-sandbox" "$T"; put_changed "$T" 755 "$OPT/devenv/mycel-sandbox"')
+    expect(`/opt/trina/devenv/mycel-sandbox`).toBe(SRT_PATHS.unitHelper)
+    // the runner starts the unit helper, never the server's copy, in a run unit
+    const sys = fs.readFileSync(path.join(REPO, 'server/src/devenv/srt/system.ts'), 'utf8')
+    expect(sys.match(/helperUnit\(\[([^,]+),/g)).toEqual(['helperUnit([SRT_PATHS.unitHelper,', 'helperUnit([SRT_PATHS.unitHelper,'])
   })
   test('the run template: the run account and slice fixed by root, and the server unit\'s sandbox lines', () => {
     const tpl = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv-run.service.in'), 'utf8')
