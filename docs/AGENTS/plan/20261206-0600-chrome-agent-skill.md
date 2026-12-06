@@ -3,7 +3,7 @@
 - Date (UTC): 2026-12-06 06:00
 - Branch: `feat/chrome-agent-skill-and-page-change` (shared with
   [20261206-0601-chrome-page-change-measure](20261206-0601-chrome-page-change-measure.md))
-- Status: draft (phase 1: plan only; build after the owner's OK)
+- Status: in progress (approved 2026-12-06 with all six recommendations)
 - Where: `chrome-extension/local/` (the local program: helper, MCP server, installer). Why: the installer already adds
   our MCP server to Claude Code and Codex; the skill is one more file it adds and removes the same way.
 - Version impact: **minor** for the local program (the installer adds a new thing to the person's AI apps); none for the
@@ -184,6 +184,17 @@ check that the Mind2Web lane with the Skill tool allowed is not worse (see the o
 - No UI switch to opt out (lean UI); the command line has `--no-skill`, and Remove takes it away.
 - No change to the extension, its permissions, or the team (server) MCP path.
 - No chrome release from this branch.
+
+## Changes while building
+
+- Codex folder checked first with the real Codex 0.162 (throwaway HOME): it lists skills from both `~/.agents/skills`
+  and `$CODEX_HOME/skills`. We write `~/.agents/skills` only.
+- No guide-page line and no `LocalAppResult.skill`: both change the extension's zip (`messages.ts`,
+  `shared/src/chrome-local.ts` are fingerprint inputs), which would force an extension version bump while 0.12.8 is in
+  store review and collide with the welcome-tab branch. The result window, Details, the README and CONNECTIONS.md say
+  it; `InstallResult.skills` carries it inside the local program. The guide-page line can come with the next extension
+  release.
+- `install --no-skill` is remembered in `state.json` (`skill: false`), so Set up again from the extension adds none.
 
 ## Result
 

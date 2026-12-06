@@ -22,6 +22,7 @@ const en = {
   cancel: 'Cancel',
   claudeApp: 'the Claude app',
   and: ' and ',
+  skill: '$1 also got a short guide on when to use your Chrome (a skill named "trina-chrome"; Remove takes it away).',
 }
 type SetupKey = keyof typeof en
 
@@ -43,6 +44,7 @@ const ko: Record<SetupKey, string> = {
   cancel: '취소',
   claudeApp: 'Claude 데스크톱',
   and: ', ',
+  skill: '$1에는 언제 Chrome을 쓰면 되는지 알려 주는 짧은 안내(스킬 "trina-chrome")도 넣었어요. "지우기"를 누르면 같이 지워져요.',
 }
 
 const ja: Record<SetupKey, string> = {
@@ -63,6 +65,7 @@ const ja: Record<SetupKey, string> = {
   cancel: 'キャンセル',
   claudeApp: 'Claude アプリ',
   and: '、',
+  skill: '$1 には、いつ Chrome を使うかを伝える短いガイド(スキル「trina-chrome」)も追加しました。「削除」で一緒に削除されます。',
 }
 
 const zh_CN: Record<SetupKey, string> = {
@@ -83,6 +86,7 @@ const zh_CN: Record<SetupKey, string> = {
   cancel: '取消',
   claudeApp: 'Claude 应用',
   and: '、',
+  skill: '还为 $1 添加了一份简短说明，告诉它们何时使用你的 Chrome(技能“trina-chrome”)。点击“移除”会一并删除。',
 }
 
 const es: Record<SetupKey, string> = {
@@ -103,6 +107,7 @@ const es: Record<SetupKey, string> = {
   cancel: 'Cancelar',
   claudeApp: 'la app de Claude',
   and: ' y ',
+  skill: '$1 también recibió una guía breve sobre cuándo usar tu Chrome (una skill llamada «trina-chrome»; «Eliminar» la quita).',
 }
 
 const id: Record<SetupKey, string> = {
@@ -123,6 +128,7 @@ const id: Record<SetupKey, string> = {
   cancel: 'Batal',
   claudeApp: 'aplikasi Claude',
   and: ' dan ',
+  skill: '$1 juga mendapat panduan singkat kapan memakai Chrome Anda (skill bernama "trina-chrome"; "Hapus" ikut menghapusnya).',
 }
 
 export const SETUP_TEXT: Record<SetupLocale, Record<SetupKey, string>> = { en, ko, ja, zh_CN, es, id }

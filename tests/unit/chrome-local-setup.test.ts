@@ -23,13 +23,27 @@ describe('setup texts', () => {
     expect(setupLocale(undefined)).toBe('en')
   })
   test('the result window: apps set up and the one next step; no paths', () => {
-    const ok = resultText('en', { ok: true, noBrowser: false, noExtension: false, apps: [{ app: 'claude', state: 'added', file: '/Users/kim/.claude.json' }, { app: 'codex', state: 'absent' }, { app: 'claude-desktop', state: 'added', file: '/x' }] })
+    const ok = resultText('en', { ok: true, noBrowser: false, noExtension: false, apps: [{ app: 'claude', state: 'added', file: '/Users/kim/.claude.json' }, { app: 'codex', state: 'absent' }, { app: 'claude-desktop', state: 'added', file: '/x' }], skills: [] })
     expect(ok.ok).toBe(true)
     expect(ok.text).toContain('Claude Code and the Claude app')
     expect(ok.text).not.toContain('/Users/kim')
-    expect(resultText('ko', { ok: true, noBrowser: false, noExtension: false, apps: [{ app: 'codex', state: 'absent' }] })).toEqual({ ok: false, text: SETUP_TEXT.ko.noApp })
-    expect(resultText('en', { ok: false, noBrowser: true, noExtension: false, apps: [] }).text).toBe(SETUP_TEXT.en.noBrowser)
-    expect(resultText('en', { ok: false, noBrowser: false, noExtension: false, apps: [{ app: 'claude', state: 'failed' }] }).text).toBe(SETUP_TEXT.en.failed)
+    expect(resultText('ko', { ok: true, noBrowser: false, noExtension: false, apps: [{ app: 'codex', state: 'absent' }], skills: [] })).toEqual({ ok: false, text: SETUP_TEXT.ko.noApp })
+    expect(resultText('en', { ok: false, noBrowser: true, noExtension: false, apps: [], skills: [] }).text).toBe(SETUP_TEXT.en.noBrowser)
+    expect(resultText('en', { ok: false, noBrowser: false, noExtension: false, apps: [{ app: 'claude', state: 'failed' }], skills: [] }).text).toBe(SETUP_TEXT.en.failed)
+    // no skill written: the window does not mention one
+    expect(ok.text).not.toContain('trina-chrome')
+  })
+  test('the result window names the skill and the apps that got it (docs/decisions/20261206-chrome-agent-skill.md)', () => {
+    const apps = [{ app: 'claude' as const, state: 'added' as const }, { app: 'codex' as const, state: 'added' as const }]
+    const both = resultText('en', { ok: true, noBrowser: false, noExtension: false, apps, skills: [{ app: 'claude', dir: '/h/.claude/skills/trina-chrome', state: 'added' }, { app: 'codex', dir: '/h/.agents/skills/trina-chrome', state: 'current' }] })
+    expect(both.text).toContain('Claude Code and Codex also got a short guide')
+    expect(both.text).toContain('"trina-chrome"')
+    expect(both.text).not.toContain('/h/')
+    // the person's own folder was left: only the app that got ours is named
+    const one = resultText('ko', { ok: true, noBrowser: false, noExtension: false, apps, skills: [{ app: 'claude', dir: '/a', state: 'kept' }, { app: 'codex', dir: '/b', state: 'added' }] })
+    expect(one.text).toContain('Codex에는')
+    expect(one.text).not.toContain('Claude Code, Codex에는')
+    for (const l of SETUP_LOCALES) expect(SETUP_TEXT[l].skill).toContain('$1')
   })
 })
 

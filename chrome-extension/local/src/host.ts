@@ -20,8 +20,8 @@ import { appsSetUp, cleanUpAfterUninstall, lastApps, setupApps, uninstall, type 
 /** what an AI app hears about a profile its person turned off */
 export const OFF_TEXT = 'The user turned this browser profile off for AI apps. Nothing was done there. Ask them to click the Trina AX extension icon in that profile and press "Turn on in this profile", or use another profile.'
 
-export const VERSION = typeof __LOCAL_VERSION__ === 'string' ? __LOCAL_VERSION__ : '0.0.0-dev'
-declare const __LOCAL_VERSION__: string | undefined
+import { VERSION } from './version'
+export { VERSION }
 
 /** the caller Chrome named is one of our extension ids */
 export const allowedCaller = (origin: string | undefined, ids: string[]) => typeof origin === 'string' && ids.some((id) => origin === `chrome-extension://${id}/`)
