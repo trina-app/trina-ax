@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { bindReadOnly, psCommand, psLine, psReadOnly, realWinFs, winDriveFolder, winPathsInside, winWithin, type PsWord, type WinFs } from './terminal-rules-ps'
+import { bindReadOnly, psCommand, psLine, psReadOnly, psTakesPath, realWinFs, winDriveFolder, winPathsInside, winWithin, type PsWord, type WinFs } from './terminal-rules-ps'
 export { ruleStart } from './terminal'
 
 /** a rule: a Claude Code style pattern for the runs that start in `folder` (a real path) or a folder under it */
@@ -327,8 +327,16 @@ function normalize(p: Part): Normal {
 // ------------------------------------------------------------------ what is never covered
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'csh', 'tcsh', 'pwsh', 'powershell'])
-/** runners of code: an exact rule only; with no script at all (reading stdin) asked every time */
-const RUNNERS = new Set(['node', 'python', 'python3', 'ruby', 'perl', 'php', 'deno', 'bun', 'lua', 'Rscript', 'osascript', ...SHELLS])
+/** runners of code: an exact rule only; with no script at all (reading stdin) or after a pipe asked every time.
+ * Lower case: compared case-folded (Windows and the Mac's disk find `Rscript` as `rscript`) */
+const RUNNERS = new Set(['node', 'nodejs', 'python', 'python3', 'python2', 'py', 'pythonw', 'ruby', 'perl', 'php', 'deno', 'bun', 'lua', 'luajit', 'rscript', 'r', 'osascript', 'tclsh', 'wish', 'expect', 'jshell', 'irb', 'julia', ...SHELLS])
+/** a runner by its name: the list, or a versioned python/perl/ruby/lua/php (`python3.12`, `perl5.30`) */
+const isRunner = (c: string) => { const l = c.toLowerCase(); return RUNNERS.has(l) || /^(python|pythonw|perl|ruby|lua|php|node)\d+(\.\d+)*$/.test(l) }
+/** programs that read commands from their input and have a command of their own that runs a shell (sqlite3 `.shell`,
+ * psql `\!`, mysql `system`, sqlcmd `!!`, gdb `shell`, ed `!`, gnuplot `system`, m4 `syscmd`, ...) or that run the code
+ * they read: never after a pipe (security review of #1141). Not here: awk and sed (their program is on the line), pagers
+ * and editors (their commands come from the keyboard, not the pipe). */
+const PIPED_SHELL_ESCAPES = new Set(['sqlite3', 'sqlite', 'psql', 'mysql', 'mariadb', 'sqlcmd', 'osql', 'isql', 'duckdb', 'mongo', 'mongosh', 'cqlsh', 'clickhouse-client', 'gdb', 'lldb', 'ed', 'ex', 'ftp', 'sftp', 'lftp', 'dc', 'm4', 'ghci', 'scala', 'sbcl', 'guile', 'erl', 'iex', 'racket', 'swipl', 'gnuplot', 'octave', 'maxima', 'sage', 'xonsh', 'nu', 'elvish', 'cmd', 'wsl'])
 const NEVER_CMDS = new Set([
   'eval', 'exec', 'source', '.', 'sudo', 'doas', 'su', 'pkexec', 'runas', 'watch', 'setsid', 'flock', 'ionice', 'chroot', 'nsenter', 'unshare',
   'alias', 'unalias', 'export', 'set', 'unset', 'declare', 'typeset', 'readonly', 'local', 'shopt', 'setopt', 'unsetopt', 'emulate', 'enable', 'disable', 'autoload', 'zmodload', 'hash', 'fc', 'history', 'r',
@@ -402,8 +410,12 @@ export function never(n: Normal, piped = false, cwd = ''): boolean {
   if (c === 'command' && w[1] && /^-[vV]/.test(w[1].value)) return false
   // a shell or runner with an inline program (-c, -e, -lc, --command, -Command, -EncodedCommand)
   if (SHELLS.has(c) && w.slice(1).some((x) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x.value) || /^-(-)?command$/i.test(x.value) || /^-e(ncodedcommand)?$/i.test(x.value))) return true
-  // a runner whose program comes from its input (no script at all, `-`, or nothing but flags after a pipe)
-  if (RUNNERS.has(c) && (w.length === 1 || w.slice(1).some((x) => x.value === '-') || (piped && !w.slice(1).some((x) => !x.value.startsWith('-'))))) return true
+  // a runner whose program may come from its input: no script at all, `-`, or any runner after a pipe (a flag that takes
+  // its value as the next word, `python -m code`, `node -r ./x`, `ruby -I lib`, makes that value look like a script:
+  // security review of #1141)
+  if (isRunner(c) && (w.length === 1 || piped || w.slice(1).some((x) => x.value === '-'))) return true
+  // a program with a shell escape of its own, reading its commands from the pipe
+  if (piped && PIPED_SHELL_ESCAPES.has(c.toLowerCase())) return true
   if (c === 'find' && w.slice(1).some((x) => FIND_ACTIONS.test(x.value))) return true
   // options that run a program the line does not show, or read the program from the input (security review of #918)
   const rest = w.slice(1).map((x) => x.value)
@@ -986,6 +998,18 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string, gitFolde
   return true
 }
 
+/** Does a read-only command name a path (an operand that is not a flag or a number; grep's first is its pattern)? Its
+ * paths are checked before the line runs, so after a part that is not read-only (a build may turn `out` into a link
+ * outside the folder) it is not a no-click read (security review of #1141). git keeps its own checks (it does not
+ * follow a link out of its repository); pwd, echo and which name no file. */
+function roTakesPath(n: Normal): boolean {
+  const w = n.words
+  const c = w[0]?.value
+  if (!c || c === 'git' || c === 'pwd' || c === 'echo' || c === 'which') return false
+  const ops = w.slice(1).filter((x) => !x.value.startsWith('-') && !/^\d+$/.test(x.value))
+  return c === 'grep' ? ops.length > 1 : ops.length > 0
+}
+
 // ------------------------------------------------------------------ patterns
 
 /** Does the pattern match the part's text (Claude Code: `*` is any text, a trailing ` *` alone also matches the bare
@@ -1218,7 +1242,8 @@ export function decide(i: MatchInput): Decision {
     // the read-only set holds in a project's folder, never in the home folder (a chat without a project): there it would
     // read the whole home folder (keys, mail, other projects) without a question
     // (nor in a folder above it, such as /Users or /)
-    if (!homeOrAbove(i.folder, i.home) && readOnly(n, p, gitAfterCd, cwd, isGit ? i.folder : cwd)) {
+    // (after a part that is not read-only, a read-only command with a path needs its own rule: roTakesPath)
+    if (!homeOrAbove(i.folder, i.home) && !(changedBefore && roTakesPath(n)) && readOnly(n, p, gitAfterCd, cwd, isGit ? i.folder : cwd)) {
       if (c.value === 'cd') {
         const to = absOf(n.words[1]!.value, cwd, i.home)
         let real = to
@@ -1349,7 +1374,10 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
       if (!bound || bound.some((b) => b.param.kind === 'path' || b.param.kind === 'wildpath')) return { kind: 'ask', why: 'form', cmdlet: true }
     }
     if (!winPathsInside(words, i.folder, i.folder, fs)) return { kind: 'ask', why: 'outside', cmdlet: true }
-    if (roHere && psReadOnly(cmd.name, words)) return { kind: 'ro', cmdlet: true }
+    // the paths were checked before the line runs: after a command that is not read-only (a build may turn `out` into
+    // a junction outside the folder) a cmdlet with a path is not a no-click read; it needs its own exact rule (security
+    // review of #1141)
+    if (roHere && !(at.changedBefore && psTakesPath(cmd.name, words)) && psReadOnly(cmd.name, words)) return { kind: 'ro', cmdlet: true }
     // anything else of theirs (another flag, the home folder): the exact line, never a ` *` rule
     const hit = rules.find((r) => !r.pattern.includes('*') && r.pattern === text)
     if (hit) return { kind: 'rule', rule: hit, cmdlet: true }
@@ -1357,9 +1385,8 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
   }
   // a program: POSIX's never-rules (shells with -c, runners reading their input, a runner with no script after a pipe,
   // installs, git's other repositories, ffmpeg's protocols, ...), on the words as PowerShell passes them
+  // (`py` and `pythonw`, the Python launcher, are runners there too)
   if (never(n, at.piped, i.folder)) return { kind: 'ask', why: 'never' }
-  // `py` and `pythonw` (the Python launcher) read their program from the input with no script
-  if ((cmd.name === 'py' || cmd.name === 'pythonw') && (words.length === 1 || words.some((w) => w.value === '-') || (at.piped && !words.slice(1).some((w) => !w.value.startsWith('-'))))) return { kind: 'ask', why: 'never' }
   if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(cmd.name)))) return { kind: 'ask', why: 'outside' }
   if (!winPathsInside(words, i.folder, i.folder, fs, { program: true })) return { kind: 'ask', why: 'outside' }
   // git reads, as on POSIX (PowerShell passes no glob to a program: a `*` goes to git as written; still asked)

@@ -280,6 +280,14 @@ export function bindReadOnly(cmdlet: string, words: readonly PsWord[]): { param:
   return bound
 }
 
+/** Does this read-only cmdlet's use name a path (a word bound to -Path, -LiteralPath or a positional path), or one this
+ * cannot bind? Write-Output and Get-Location never do; a cmdlet with no path reads the folder itself. */
+export function psTakesPath(cmdlet: string, words: readonly PsWord[]): boolean {
+  if (cmdlet === 'Write-Output' || cmdlet === 'Get-Location') return false
+  const bound = bindReadOnly(cmdlet, words.slice(1))
+  return !bound || bound.some((b) => b.param.kind === 'path' || b.param.kind === 'wildpath')
+}
+
 /** Is this read-only cmdlet's use one that only reads in the folder (its paths were checked by the caller)? */
 export function psReadOnly(cmdlet: string, words: readonly PsWord[]): boolean {
   const bound = bindReadOnly(cmdlet, words.slice(1))

@@ -403,7 +403,7 @@ describe('lines of several commands: what runs, what is offered', () => {
     offers('npm test; calc', ['calc'], [npm])
     offers('npm test; calc; calc', ['calc'], [npm])
     offers('ls | calc', ['calc'])
-    offers('git log | node x.js', ['node x.js'])
+    offers('git log | findstr fix', ['findstr fix'])
     ask('calc; mspaint; notepad; winver; charmap; magnify', 'too many')
   })
   test('a git read next to a command a rule covers needs a rule of its own (hooks run in such a run), as on POSIX', () => {
@@ -480,5 +480,35 @@ describe('lines of several commands: injection attempts are asked with no Always
   })
   test('the guard refuses typographic dashes and Unicode spaces in such lines before the reader sees them', () => {
     for (const c of ['npm test; calc \u2013enc AAAA', 'npm test;\u00a0calc']) expect(checkCommand(c, { shell: 'powershell' }).ok, c).toBe(false)
+  })
+})
+
+describe('security review of #1141 (Windows): pipes into runners and shell escapes, paths after a change', () => {
+  test('a runner after a pipe is never covered, even by an exact rule (a flag value looks like a script)', () => {
+    for (const c of ['gc a.txt | python -m code', 'gc a.txt | python -X utf8', 'gc a.txt | python -W ignore', 'gc a.txt | py -m code', 'gc a.txt | pythonw -m code', 'gc a.txt | python3 -m code',
+      'gc a.txt | node -r x', 'gc a.txt | node --require ./a.txt', 'gc a.txt | ruby -I x', 'gc a.txt | perl -I src', 'gc a.txt | lua -l x', 'gc a.txt | Rscript', 'gc a.txt | RSCRIPT x',
+      'gc a.txt | rscript x', 'gc a.txt | Python -m code', 'gc a.txt | node x.js', 'git log | deno run x.ts', 'npm test | bun x.ts', 'git log | php x.php'])
+      ask(c, 'never', [rule(c), rule(c.split(' | ')[1]!)])
+  })
+  test('programs with a shell escape of their own, reading commands from a pipe, are never covered', () => {
+    for (const c of ['gc a.txt | sqlite3 db', 'gc a.txt | psql', 'gc a.txt | mysql -u me', 'gc a.txt | sqlcmd', 'gc a.txt | SQLCMD -S x', 'gc a.txt | osql', 'git log | duckdb', 'gc a.txt | gdb x'])
+      ask(c, 'never', [rule(c), rule(c.split(' | ')[1]!)])
+    // with no pipe: an exact line, as before
+    expect(d('sqlcmd -S x -Q q', [rule('sqlcmd -S x -Q q')]).kind).toBe('allow')
+  })
+  test('after a command that is not read-only, a read-only cmdlet with a path needs its own exact rule', () => {
+    const build = rule('npm run build')
+    // (the build could turn out into a junction outside the folder before gc runs)
+    expect(d('npm run build; gc out\\id_rsa', [build])).toEqual({ kind: 'ask', offer: ['Get-Content out\\id_rsa'] })
+    expect(d('npm run build; ls out', [build]).kind).toBe('ask')
+    expect(d('npm run build; Get-Item -LiteralPath out\\a', [build]).kind).toBe('ask')
+    expect(d('npm run build; sls err out\\log.txt', [build]).kind).toBe('ask')
+    const gc = rule('Get-Content out\\id_rsa')
+    expect(d('npm run build; gc out\\id_rsa', [build, gc])).toEqual({ kind: 'allow', rules: [build, gc] })
+    // no path: still no click
+    for (const c of ['npm run build; ls', 'npm run build | sls err', 'npm run build; pwd', 'npm run build; echo done', 'npm run build; ls -Force'])
+      expect(d(c, [build]), c).toEqual({ kind: 'allow', rules: [build] })
+    // before the change, as before
+    expect(d('gc a.txt; npm run build', [build])).toEqual({ kind: 'allow', rules: [build] })
   })
 })

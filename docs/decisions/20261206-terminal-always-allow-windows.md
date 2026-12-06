@@ -35,6 +35,21 @@
   a Get-Content line (it carries PSPath), would make Select-String, Get-Content or Get-Item read the file it names.
   `git log | Select-String fix` runs with no click; `gci | sls x`, `gc a.txt | sls x`, `git ls-files | gc` ask with no
   Always.
+- **Rule, runners after a pipe (security review of #1141, Mac and Windows):** a runner of code after `|` (node, python,
+  py, pythonw, ruby, perl, php, deno, bun, lua, Rscript, osascript, julia, irb, tclsh, ..., and versioned names such as
+  `python3.12`) is never covered, not even by an exact rule. Before, a runner after a pipe was refused only with
+  nothing but flags, and a flag that takes its value as the next word made the value look like a script:
+  `gc a.txt | python -m code` with the rule `python -m code` ran the piped file with no click (also `node -r x`,
+  `ruby -I lib`, `perl -I src`, `lua -l x`). Runner names are compared case-folded (Windows and the Mac's disk find
+  `Rscript` as `rscript`). Programs that read commands from the pipe and have a shell escape of their own (sqlite3
+  `.shell`, psql `\!`, mysql `system`, sqlcmd `!!`, gdb, ed, ftp, m4, gnuplot, duckdb, ...) are never covered after a
+  pipe either. awk and sed are not on that list (their program is on the line), nor pagers and editors (their commands
+  come from the keyboard).
+- **Rule, paths after a change (security review of #1141, Mac and Windows):** paths are checked before the line runs.
+  After a command that is not read-only (a build may turn `out` into a junction or link outside the folder), a
+  read-only command that names a path (`gc out\id_rsa`, `cat out/x`, `ls out`, `grep err out/log`, `cd out`) is no
+  longer a no-click read: it needs its own exact rule, and the card offers that line. Read-only commands with no path
+  (`ls`, `pwd`, `echo`, `| sls err`, `| grep err`, `| head -n 20`) and git reads are unchanged.
 - **Rule, a folder change:** `cd`/`Set-Location` in a line of several commands asks with no Always (the later commands
   would run in another folder; not followed on Windows). On its own it is unchanged.
 - **Rule, git hooks:** a git read next to a command a rule covers needs a rule of its own, as on POSIX (such a run is
@@ -50,5 +65,5 @@
 - **Left out:** `&&`/`||` (PowerShell 7 is not the tab's shell); following `cd` across commands; cmdlets after a pipe
   other than Select-String.
 - **Tests:** `tests/unit/e-terminal-rules-ps.test.ts` ("lines of several commands": the split, what runs and what is
-  offered, 92 injection attempts, each asked with no Always), `tests/unit/e-terminal-rules-ps-parser.test.ts`.
+  offered, 92 injection attempts, each asked with no Always; the review's runner, shell-escape and path cases), `tests/unit/e-terminal-rules-ps-parser.test.ts`, `tests/unit/e-terminal-rules.test.ts` (the same review cases on POSIX).
 - **Version impact:** minor (Windows gets Always allow for lines of several commands it always asked about).
