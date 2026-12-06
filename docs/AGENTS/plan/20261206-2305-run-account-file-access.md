@@ -24,17 +24,25 @@ On qa (runs as axrun, the server as axserver):
 ## Scope
 
 In:
-- The done pass: a file with more than one name that the run account owns stays the run account's; the server gets a
-  named entry (rw, x when executable) and a mask that lets it through. The run can give a second name only to a file
-  it owns or may read and write (fs.protected_hardlinks), so every name is one it made. A file with more than one name
-  that the server owns still gets nothing (P2, P15). `returnTop` leaves such a file to the walk.
+- The done pass: a file with more than one name that the run account owns stays the run account's **only in the
+  run's own devenv folders** (a home, hp, chat-home, rt, work, a connector's home); the server gets a named entry (rw,
+  x when executable) and a mask that lets it through. Under team/ it goes back to the server as before: a name there
+  can be moved anywhere later (a private folder, skills/) while the run keeps its other name (security review of
+  #1187). A file with more than one name that the server owns still gets nothing (P2, P15).
+- The server never brings a file with more than one name into the team folder by a rename from outside it: the pinned
+  rename refuses it (EXDEV) and looks again after the rename (a second name made in between: back, refused). The placing
+  code already refused such a file before it renamed or copied.
+- `fs.protected_hardlinks` off: a warning in the server log (once) and from install-srt.sh.
 - Runs and connectors set `UV_LINK_MODE=copy`: uv never links a cache entry an earlier run made and gave back.
 - The access pass: every name the server makes, moves in or chmods in a team folder (`pinned.ts onTeamChange`) that a
   live run sees (inside its allowRead/allowWrite, not inside its denyRead) is opened to the run account within 200 ms:
   `SrtSystem.refreshAccess` starts a run of /bin/true whose settings name only those paths (read-only), so root's pass
   before it applies the same policy as at a run's start, and its done pass closes nothing a live run has. mycel-ctl's
-  pass takes a settings path that names one file.
-- Tests: srt-axrun P19 (a file with two names in a home: the next run reads it) and P20 (the server's 0600 file, 0700
+  pass takes a settings path that names one file. At most one pass at a time (what comes meanwhile goes into the next);
+  more than 64 paths at once: none now, the next run's start opens them (never their folders instead); never the team
+  folder, an area, or a person's, project's or group's folder itself (their own entries are a run's start and end).
+- Tests: srt-axrun P21 (a team file linked into the home, moved into a private folder and into skills/: the home name
+  reaches nothing), P19 (a file with two names in a home: the next run reads it) and P20 (the server's 0600 file, 0700
   folder and renamed-in file in a live run's project: closed, then open after the access pass; the live run keeps its
   folders; data/ stays closed); P15 updated. Unit: the notifier, the view filter, the batch, the runner's call.
 Out: the server's own writes into devenv/ (homes are made before a run).
@@ -50,7 +58,7 @@ run account's: still inside folders the run account may write, as before.
 
 ## Tests
 
-srt-axrun in Docker (104 probes); against dev's mycel-ctl P15, P19 and P20 fail as on qa. Unit tests of the touched
+srt-axrun in Docker (108 probes); against dev's mycel-ctl P19 and P20 fail as on qa. Unit tests of the touched
 areas, Go tests, `bun run check:prepush`.
 
 ## Result
