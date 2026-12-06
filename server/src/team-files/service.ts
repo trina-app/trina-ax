@@ -624,7 +624,11 @@ export class TeamFiles {
     if (!isDir) checkRegular(fr.abs)
     const typedSegs = segsOf(composedPath(to))
     refuseKept(typedSegs.at(-1), 'to')
-    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs })
+    // `renaming`: a case-only rename on a case-sensitive disk goes through (folder sync: Readme.md -> README.md), except
+    // for shared/ and skills/: there they are kept by their exact name (admin/folder-keep.ts), so `Shared` would lose the
+    // protection; the look-alike refusal stays for them
+    const keptHere = !this.fx.caseInsensitive && isTeamDefaultFolder(fr.rel, false)
+    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs, ...(keptHere ? {} : { renaming: fr.segs }) })
     let target: string[]
     if (tr.exists && tr.rel === fr.rel) {
       // same entry: case-only / Unicode-form rename on a case-insensitive volume

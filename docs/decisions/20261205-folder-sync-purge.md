@@ -80,6 +80,9 @@
     server whose nightly backup does not run still gets the upkeep once a day.
   - **Audit:** `sync.rewrite` (commits, rewritten, paths count, bytes before), `sync.reroot` (reason `purge` or
     `account`); never a file name.
+  - **Unsharing is not a purge** (QA 2026-12-06): a chat's synced folder stays where it is when the chat is unshared
+    (made private again, or someone taken out), so nothing disappears from the team folder or from anyone's computer;
+    only who can open it changes ([20261205-folder-sync-solo](20261205-folder-sync-solo.md) "Afterwards").
 - **Why:** the owner wants deleted content to leave history while every other restore point keeps working. A tree
   rewrite with `commit-tree` keeps binary data exactly (a line filter over `fast-export` does not), and the id map lets
   computers go on without a combine.

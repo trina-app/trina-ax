@@ -37,6 +37,8 @@ import { audit } from '../admin/audit'
 import { ensureFolderRow } from '../admin/folders'
 import { getChatRuntime } from '../chat/runtime'
 import { chatFor } from '../chat/shared'
+import { tr } from '../chat/i18n'
+import { personLocale } from '../files/media-text'
 import { canWrite } from '../chat/projects'
 import { inProjectQueue } from '../devenv/track'
 import { atLeast, loadPrincipal, type Principal } from '../policy/access'
@@ -65,6 +67,7 @@ import { isInternalChat } from '../chat/internal-chats'
 import { dropFolderRow, ensureFolderRow as folderRowFor, getFolder, getFolderByPath, resolveFolderPath, writeFolderAccess } from '../admin/folders'
 import { chatFolderRules, chatRootOf, inPersonalFiles, SYNCED_DIR_NAMES, syncedDirName, titleSegment, writeChatFolderRules } from './chat-folder'
 import { foldKey } from '../policy/names'
+import { newNameProblem } from '@mycel/shared/manifest/names'
 import { rmdirPinned } from '../policy/pinned'
 import { purgedPaths, purgeItems, purgeOids, purgeTest, underItem } from './purge-due'
 
@@ -145,7 +148,21 @@ export class SyncService {
    * name) has a synced folder of its own (sync/chat-folder.ts). Never a room's side chat or the server's own chat. */
   chatPlace(userId: string, chatId: string): ChatPlace {
     const rt = getChatRuntime(this.ctx)
-    const chat = chatFor(rt, userId, chatId, 'view')
+    const locale = personLocale(this.ctx.db, userId)
+    let chat: ReturnType<typeof chatFor>
+    try { chat = chatFor(rt, userId, chatId, 'view', { locale }) } catch (e) {
+      // a chat the person cannot open: never the bare 404 an older server gives for a missing route (the app would read
+      // it as "no folder sync here" and say nothing). Taken out of the chat (its people changed, or made private again):
+      // the chat's own reason with the folder's sentence; any other chat it cannot see (never in it, deleted, missing):
+      // one reason and one sentence for all of them, so the answer never tells whether a chat exists. A project's own
+      // reasons (no longer a member, in the trash) pass as they are.
+      if (e instanceof HttpError && e.code === 'not_found') {
+        const reason = e.extra.params?.reason
+        if (reason === 'no_longer_shared') throw new HttpError('not_found', tr('syncNoLongerInChat', locale), { params: { reason } })
+        if (reason === undefined) refuse('not_found', 'not_in_chat', tr('syncNotInChat', locale))
+      }
+      throw e
+    }
     if (!chat.row.project_id) {
       if (chat.row.side_room_id || chat.row.deleted_at || isInternalChat(this.ctx.db, chat.row.id) || !hasChatTables(this.ctx.db)) refuse('forbidden', 'no_project')
       return { kind: 'chat', chatId: chat.row.id, creator: chat.row.user_id, title: chat.row.title, people: isPeopleRow(chat.row), mine: chat.row.user_id === userId }
@@ -950,11 +967,21 @@ export class SyncService {
     const paths = [...sent.map((f) => f.path), ...meta.deletes, ...meta.media.map((m) => m.path)]
     if (new Set(paths).size !== paths.length) refuse('validation', 'bad_path', 'a path is in the send twice')
     if (new Set(meta.bases.map((b) => b.path)).size !== meta.bases.length) refuse('validation', 'bad_path', 'a path is in bases twice')
+    // Paths refused by their names are all named at once (params.paths: a JSON list; params.path: the first): the
+    // computer leaves them out, lists them and sends the rest in one more try (Windows QA W4). A path the send writes
+    // also gets the rules for a new name (shared/src/manifest/names.ts, the team files' own rules) here, before anything
+    // is committed or written: such a name failed in the write step, after the commit, and stopped the whole send. Not
+    // for deletes: a name already in the team's history may be deleted.
+    const written = new Set([...sent.map((f) => f.path), ...meta.media.map((m) => m.path)])
+    const badNames: { path: string; why: string }[] = []
     for (const p of paths) {
       const v = judgePath(p)
-      if (v.kind !== 'ok') refuse('validation', 'bad_path', v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})`)
-      if (isUnderAny(p, root.limited)) refuse('forbidden', 'left_out', 'a folder with its own access')
+      if (v.kind !== 'ok') { badNames.push({ path: p, why: v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})` }); continue }
+      const n = written.has(p) ? newNameProblem(p, PRODUCT.tmpPrefix) : null
+      if (n) badNames.push({ path: p, why: n.reason })
     }
+    if (badNames.length) throw new HttpError('validation', badNames[0]!.why, { params: { reason: 'bad_path', path: badNames[0]!.path, paths: JSON.stringify(badNames.map((b) => b.path)) } })
+    for (const p of paths) if (isUnderAny(p, root.limited)) refuse('forbidden', 'left_out', 'a folder with its own access')
     // the file type check of every upload (uploads/file-type.ts, CASA 5.2.1): a program or a disguised page is left out
     // and listed (the team-side walk leaves the same files out: state.ts), so one such file never stops the folder's sync
     const refused: SyncSent['refused'] = []
@@ -1093,9 +1120,33 @@ export class SyncService {
     // path, so it has the delete's checks: a known base, and the file moved is the file hashed (else a write and a
     // delete, which the loops below check)
     const moved = new Set<string>()
+    const deleteOne = async (p: string): Promise<void> => {
+      const was = team.state.files.get(p)
+      if (!was) { applied.push(p); return }
+      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); a delete with no known base
+      // never removes a file
+      const based = baseOfPath(p)
+      if (based === null) { notDeleted.push(p); return }
+      // the file hashed is the file removed: a stat before the (yielding) read and again, in the same synchronous step
+      // as the remove, after it. Gone = done; a folder, a link, a read error or a change meanwhile = not done
+      const abs = path.join(this.teamRoot, root.folder, p)
+      const before = lstatOrNull(abs)
+      if (before === 'gone') { applied.push(p); return }
+      if (!before?.isFile()) { notDeleted.push(p); return }
+      const now = await hashFile(abs).catch(() => null)
+      syncHooks.afterHash?.(p)
+      const after = lstatOrNull(abs)
+      if (after === 'gone') { applied.push(p); return }
+      if (now !== based || !after?.isFile() || !sameFile(before, after) || before.ctimeMs !== after.ctimeMs) { notDeleted.push(p); return }
+      try { this.files.remove(userId, rel(p), null); applied.push(p) } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; notDeleted.push(p) }
+      await syncHooks.afterWrite?.(++n)
+    }
     for (const [to, from] of pairMoves(meta.deletes.flatMap((p) => { const b = team.state.files.has(p) ? baseOfPath(p) : null; return b ? [{ path: p, sha256: b }] : [] }), sent.filter((f) => !team.state.files.has(f.path)).map((f) => ({ path: f.path, sha256: next.get(f.path)!.sha256 })))) {
       if (await whenUnchanged(path.join(this.teamRoot, root.folder, from), baseOfPath(from)!, from, () => this.moveFile(userId, root, from, to, by)) === true) { moved.add(from); moved.add(to); applied.push(to, from); await syncHooks.afterWrite?.(++n) }
     }
+    // a delete that frees a name the send writes in another spelling (a case-only rename with new bytes): first
+    const early = foldRenamed(meta.deletes.filter((p) => !moved.has(p)), [...sent, ...media].map((f) => f.path))
+    for (const p of early) await deleteOne(p)
     for (const f of sent) {
       if (moved.has(f.path)) continue
       const baseSha = baseOfPath(f.path)
@@ -1118,26 +1169,8 @@ export class SyncService {
       await syncHooks.afterWrite?.(++n)
     }
     for (const p of meta.deletes) {
-      if (moved.has(p)) continue
-      const was = team.state.files.get(p)
-      if (!was) { applied.push(p); continue }
-      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); a delete with no known base
-      // never removes a file
-      const based = baseOfPath(p)
-      if (based === null) { notDeleted.push(p); continue }
-      // the file hashed is the file removed: a stat before the (yielding) read and again, in the same synchronous step
-      // as the remove, after it. Gone = done; a folder, a link, a read error or a change meanwhile = not done
-      const abs = path.join(this.teamRoot, root.folder, p)
-      const before = lstatOrNull(abs)
-      if (before === 'gone') { applied.push(p); continue }
-      if (!before?.isFile()) { notDeleted.push(p); continue }
-      const now = await hashFile(abs).catch(() => null)
-      syncHooks.afterHash?.(p)
-      const after = lstatOrNull(abs)
-      if (after === 'gone') { applied.push(p); continue }
-      if (now !== based || !after?.isFile() || !sameFile(before, after) || before.ctimeMs !== after.ctimeMs) { notDeleted.push(p); continue }
-      try { this.files.remove(userId, rel(p), null); applied.push(p) } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; notDeleted.push(p) }
-      await syncHooks.afterWrite?.(++n)
+      if (moved.has(p) || early.has(p)) continue
+      await deleteOne(p)
     }
     // 5. main moves to the computer's commit (compare-and-swap). A kept-both file shows on the team in the next
     // team-side commit, so the computer receives it.
@@ -1216,7 +1249,10 @@ export class SyncService {
     if (foldCollisions(T.keys()).length) refuse('validation', 'bad_path', 'two names that are one on a Mac or Windows')
     // a name of the computer's that is another name of the team's on a Mac or Windows (Logo.txt and logo.txt): nothing
     // is written; the computer receives the team's name and reports the clash there (the merge never makes both)
-    const folded = new Set(foldCollisions([...O.keys(), ...T.keys()]).flat())
+    // (a team name the computer deleted, unchanged on the team since its base, is not kept: its other spelling in T is a
+    // case-only rename, not a clash)
+    const kept = [...O.keys()].filter((p) => T.has(p) || O.get(p)?.oid !== B.get(p)?.oid)
+    const folded = new Set(foldCollisions([...kept, ...T.keys()]).flat())
     const clash = [...T.keys()].filter((p) => { const parts = p.split('/'); return parts.some((_, i) => folded.has(parts.slice(0, i + 1).join('/'))) })
     if (clash.length) return { head: main, applied: [], conflicts: [], keptBoth: [], needsCombine: { head: main, paths: clash } }
     const bySent = new Map(sent.map((f) => [blobOid(f.bytes), f.bytes]))
@@ -1284,6 +1320,21 @@ export class SyncService {
     const notDeleted: string[] = []
     // a move removes the old path: the file moved is the file hashed (else a write and a delete, checked below)
     for (const [to, from] of moves) if (await whenUnchanged(path.join(this.teamRoot, root.folder, from), team.state.files.get(from)!.sha256, from, () => this.moveFile(userId, root, from, to, by)) === true) { moved.add(from); moved.add(to); applied.push(to, from); await syncHooks.afterWrite?.(++n) }
+    const removeOne = async (p: string): Promise<void> => {
+      const was = team.state.files.get(p)
+      if (!was) { applied.push(p); return }
+      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); the file hashed is the file
+      // removed (apply's checks): gone = done; a change, a folder, a link or a read error = not done
+      const r = await whenUnchanged(path.join(this.teamRoot, root.folder, p), was.sha256, p, () => {
+        try { this.files.remove(userId, `${root.folder}/${p}`, null); return true } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; return false }
+      })
+      if (r === false) { notDeleted.push(p); return }
+      applied.push(p)
+      if (r === true) await syncHooks.afterWrite?.(++n)
+    }
+    // a removal that frees a name written in another spelling (a case-only rename with new bytes): first
+    const early = foldRenamed(removed.filter((p) => !moved.has(p)), changed.map((e) => e.path))
+    for (const p of early) await removeOne(p)
     for (const e of changed) {
       if (moved.has(e.path)) continue
       const res = await this.writeOne(userId, root, e.path, bytesOf.get(e.oid)!, team.state.files.get(e.path)?.sha256 ?? null, by)
@@ -1292,17 +1343,8 @@ export class SyncService {
       await syncHooks.afterWrite?.(++n)
     }
     for (const p of removed) {
-      if (moved.has(p)) continue
-      const was = team.state.files.get(p)
-      if (!was) { applied.push(p); continue }
-      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); the file hashed is the file
-      // removed (apply's checks): gone = done; a change, a folder, a link or a read error = not done
-      const r = await whenUnchanged(path.join(this.teamRoot, root.folder, p), was.sha256, p, () => {
-        try { this.files.remove(userId, `${root.folder}/${p}`, null); return true } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e; return false }
-      })
-      if (r === false) { notDeleted.push(p); continue }
-      applied.push(p)
-      if (r === true) await syncHooks.afterWrite?.(++n)
+      if (moved.has(p) || early.has(p)) continue
+      await removeOne(p)
     }
     // kept both: the team file stays; the computer's version next to it (TeamFiles names it), or at its copy path
     for (const k of m.keepBoth) {
@@ -1330,6 +1372,15 @@ export class SyncService {
 }
 
 /** Pairs of a delete and a new file with the same sha256 (each used once): new path -> deleted path. */
+/** The deletes of a change whose path is another spelling of a path it writes (Readme.md deleted, README.md written: a
+ * case-only rename the computer sent as a delete and a new file). They go before the writes, so the new spelling never
+ * meets the old one in the team folder (a look-alike name is refused there). */
+export function foldRenamed(deletes: readonly string[], writes: readonly string[]): Set<string> {
+  const fold = (p: string) => p.split('/').map(foldKey).join('/')
+  const written = new Map(writes.map((w) => [fold(w), w]))
+  return new Set(deletes.filter((d) => { const w = written.get(fold(d)); return w !== undefined && w !== d }))
+}
+
 export function pairMoves(deletes: readonly { path: string; sha256: string | null }[], added: readonly { path: string; sha256: string }[]): Map<string, string> {
   const free = new Map<string, string[]>()
   for (const d of deletes) if (d.sha256) free.set(d.sha256, [...(free.get(d.sha256) ?? []), d.path])

@@ -118,7 +118,9 @@ askRun.addEventListener('click', () => {
 const ghText = h('span', { class: 'term-sync-text', 'data-testid': 'term-github-text' })
 const ghClone = h('code', { class: 'term-github-clone', 'data-testid': 'term-github-clone', hidden: true })
 const ghCopy = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-github-copy', hidden: true, onclick: () => { if (ghClone.textContent) ui.term.copy(ghClone.textContent); ghCopy.textContent = tr('github.copied') } })
-const ghLine = h('div', { class: 'term-sync term-github', 'data-testid': 'term-github', hidden: true }, h('div', { class: 'term-github-main' }, ghText, ghClone), ghCopy)
+// the owner and admins only: the way back from GitHub mode (asks on the bar first)
+const ghReset = h('button', { type: 'button', class: 'term-sync-link', 'data-testid': 'term-github-reset', hidden: true, onclick: () => ui.term.resetGitHub() })
+const ghLine = h('div', { class: 'term-sync term-github', 'data-testid': 'term-github', hidden: true }, h('div', { class: 'term-github-main' }, ghText, ghClone), ghCopy, ghReset)
 const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), rulesBtn, folder, placeBtn, hide), askBar, syncLine, ghLine, rulesPanel, body)
 root.replaceChildren(edge, main)
 
@@ -366,8 +368,10 @@ function sizeText(n: number): string {
 }
 
 /** A team folder's path in the words people see, as the Files screen names it: "projects/Spring promo" ->
- * "Projects › Spring promo", "users/<id>/Synced/Promo" -> "My files › Synced › Promo", "shared/Promo" ->
- * "Company-wide › Promo"; anything else with › between its names; never the raw path. */
+ * "Projects › Spring promo", "users/<id>/동기화/Promo" -> "내 파일 › 동기화 › Promo", "shared/Promo" ->
+ * "Company-wide › Promo"; anything else with › between its names; never the raw path. The names after the first are
+ * the folders' real names, as Files shows them (the server names a solo chat's "Synced" folder in its creator's
+ * language when it makes it: server/src/sync/chat-folder.ts SYNCED_DIR_NAMES). */
 function teamPlace(p: string): string {
   const segs = p.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
   if (!segs.length) return p
@@ -390,8 +394,9 @@ function renderSync(s: TermState) {
   else if (v.state === 'waiting') status = tr('sync.waiting')
   else if (v.state === 'off') {
     const off = v.off
-    status = v.message && off === 'no_access' ? v.message : off === 'git_missing' ? tr('sync.offGit') : off === 'github_mode' ? tr('sync.offGitHub') : off === 'repo_gone' ? tr('github.gone') : off === 'left_out' ? tr('sync.offLeftOut') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || s.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'cloud' ? tr('sync.offCloud') : off === 'overlap' ? tr('sync.offOverlap') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther')
-  } else if (v.at) {
+    status = v.message && (off === 'no_access' || off === 'other') ? v.message : off === 'bad_path' ? tr('sync.offBadPath') : off === 'read_only' ? tr('sync.readOnly') : off === 'git_missing' ? tr('sync.offGit') : off === 'github_mode' ? tr('sync.offGitHub') : off === 'repo_gone' ? tr('github.gone') : off === 'left_out' ? tr('sync.offLeftOut') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || s.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'cloud' ? tr('sync.offCloud') : off === 'overlap' ? tr('sync.offOverlap') : off === 'busy' ? tr('sync.offBusy') : off === 'cloud_check' ? tr('sync.offCloudCheck') : off === 'too_large' ? tr('sync.offTooLarge') : tr('sync.offOther')
+  } else if (v.at && !v.combine) {
+    // (files still waiting for the AI to combine them: not "synced", the waiting line comes first instead)
     const min = Math.floor((Date.now() - v.at) / 60_000)
     status = min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) })
   }
@@ -401,6 +406,7 @@ function renderSync(s: TermState) {
   if (v.full && v.state !== 'off') items.push({ text: tr(v.full === 'repo_full' ? 'sync.offFull' : 'sync.offStorage') })
   if (v.combine) items.push({ text: tr('sync.combineWait', { n: String(v.combine) }) })
   if (v.problems.length) items.push({ text: tr('sync.notWritten', { paths: v.problems.join(', ') }) })
+  if (v.badNames?.length) items.push({ text: tr('sync.badNames', { paths: v.badNames.join(', ') }) })
   if (v.held) items.push({ text: tr('sync.held', { n: String(v.held) }) })
   if (v.notDeleted) items.push({ text: tr('sync.notDeleted', { n: String(v.notDeleted) }) })
   if (v.media) items.push({ text: tr('sync.media', { n: String(v.media) }), get: true })
@@ -442,12 +448,12 @@ function renderGitHub(s: TermState) {
   askRepos.hidden = !pick
   if (a && mine) {
     const project = a.sync?.folder ?? s.project ?? ''
-    askText.textContent = a.github === 'pick' ? tr('github.pickAsk', { project }) : a.github === 'empty' ? tr('github.emptyAsk') : tr('github.connectAsk')
+    askText.textContent = a.github === 'pick' ? tr('github.pickAsk', { project }) : a.github === 'empty' ? tr('github.emptyAsk') : a.github === 'error' ? a.said || tr('github.failed') : a.github === 'reset' ? tr('github.resetAsk', { project }) : tr('github.connectAsk')
     askLine.hidden = askWhere.hidden = askAlways.hidden = true
     // switching a project Trina's sync keeps: one line says it stops for everyone
     askSyncNote.hidden = !(pick && a.replace)
     askSyncNote.textContent = pick && a.replace ? tr('github.replaceNote') : ''
-    askRun.textContent = a.github === 'pick' ? tr('github.useRepo') : a.github === 'empty' ? tr('github.chooseOnGitHub') : tr('github.connect')
+    askRun.textContent = a.github === 'pick' ? tr('github.useRepo') : a.github === 'empty' ? tr('github.chooseOnGitHub') : a.github === 'error' ? tr('github.tryAgain') : a.github === 'reset' ? tr('github.resetConfirm') : tr('github.connect')
     askDeny.textContent = tr('sync.notNow')
     if (pick) {
       const list = a.repos ?? []
@@ -466,9 +472,14 @@ function renderGitHub(s: TermState) {
   // the repository's name only for the person who set it and admins; others are told whom to ask for it
   const ask = g.linker ? tr('github.askLinker', { name: g.linker }) : tr('github.askEditor')
   ghText.textContent = g.repo ? [tr('github.uses', { repo: g.repo }), g.clone ? tr('github.cloneHint') : ''].filter(Boolean).join(' · ') : `${tr('github.usesOther')} ${ask}`
-  // the repository moved or is gone: one plain line, the way out is an admin's reset
+  // the repository moved or is gone: one plain line, the way out is an admin's reset. Only the linker's GitHub sign-in
+  // lapsed (the repository may be fine): they connect GitHub again
   if (g.gone) ghText.textContent = tr('github.gone')
-  ghClone.hidden = ghCopy.hidden = !g.clone
+  else if (g.signedOut) ghText.textContent = g.mine ? tr('github.signedOutMine') : g.linker ? tr('github.signedOut', { name: g.linker }) : tr('github.signedOutOther')
+  ghReset.hidden = !g.canReset || s.ask?.kind === 'sync-github'
+  ghReset.textContent = tr('github.resetLink')
+  // a repository that moved or is gone has nothing to clone: no clone line, no Copy
+  ghClone.hidden = ghCopy.hidden = !g.clone || !!g.gone
   if (ghClone.textContent !== (g.clone ?? '')) { ghClone.textContent = g.clone ?? ''; ghCopy.textContent = tr('github.copy') }
   if (!ghCopy.textContent) ghCopy.textContent = tr('github.copy')
 }

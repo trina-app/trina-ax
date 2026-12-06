@@ -84,8 +84,11 @@ interface Ask {
    * mode (main/sync/github.ts), opened from the pane's quiet "use a GitHub repository instead" line: sync-github (pick
    * the repository; connect GitHub first; let the app see a repository) */
   kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-github'
-  /** sync-github: what the bar shows (the person's repositories to pick from, Connect GitHub, or none seen yet) */
-  github?: 'pick' | 'connect' | 'empty'
+  /** sync-github: what the bar shows (the person's repositories to pick from, Connect GitHub, none seen yet, a step that
+   * failed with Try again, or an admin's "Switch back to normal sync" confirm) */
+  github?: 'pick' | 'connect' | 'empty' | 'error' | 'reset'
+  /** sync-github error: the team server's own sentence (absent: the app's "couldn't reach the team server") */
+  said?: string
   /** sync-github pick: Trina's sync keeps the project now, and the bar says it stops for everyone */
   replace?: boolean
   /** sync-github pick: "owner/name" of each repository, and the one the person picked */
@@ -483,7 +486,7 @@ export class TerminalHost {
     const g = this.github.read(`${this.team}/${this.personOf(this.team)}/${p.id}`, real)
     if (!g) return undefined
     const [owner = '', name = ''] = (g.repo ?? '').split('/')
-    return { repo: g.repo, linker: g.linker, clone: g.repo && folderEmpty(real) ? cloneLine(owner, name) : null, ...(g.gone ? { gone: true as const } : {}) }
+    return { repo: g.repo, linker: g.linker, clone: g.repo && folderEmpty(real) ? cloneLine(owner, name) : null, ...(g.gone ? { gone: true as const } : {}), ...(g.signedOut ? { signedOut: true as const } : {}), ...(g.mine ? { mine: true as const } : {}), ...(g.canReset ? { canReset: true as const } : {}) }
   }
 
   /** The server's answer as this computer keeps it (an older server's answer names the repository for everyone). */
@@ -491,7 +494,41 @@ export class TerminalHost {
     if (m.mode !== 'github') return null
     const repo = m.repo ? `${m.repo.owner}/${m.repo.name}` : null
     const id = m.setAt ?? repo
-    return id ? { id, repo, mine: m.mine, linker: m.linker ?? null, ...(m.gone ? { gone: true as const } : {}) } : null
+    return id ? { id, repo, mine: m.mine, linker: m.linker ?? null, ...(m.gone ? { gone: true as const } : {}), ...(m.signedOut ? { signedOut: true as const } : {}), ...(m.canReset ? { canReset: true as const } : {}) } : null
+  }
+
+  /** The team server's own sentence of a refusal (absent: no answer, or a body without one: the app says its own). */
+  private static said(res: { status: number; body: any }): string | undefined {
+    const m = res.status ? res.body?.error?.message : undefined
+    return typeof m === 'string' && m.trim() ? m.trim().slice(0, 300) : undefined
+  }
+
+  /**
+   * "Switch back to normal sync" on the GitHub line, for the owner and admins only (SyncMode.canReset): confirmed on the
+   * bar first, then the admin reset (DELETE /api/admin/sync/github/:projectId; the server checks the role again). The
+   * folder is Trina's sync again at the next run (howSynced forgets the GitHub state). A failure says so, with Try again.
+   */
+  async resetGitHub(team: string, me: string, http: SyncHttp | undefined): Promise<void> {
+    const project = this.project
+    const s = this.syncFor(team, me, http)
+    if (!project || !s || s === 'refused' || !http || this.choosingGitHub || team !== this.team) return
+    const pkey = `${team}/${me}/${project.id}`
+    if (!this.github.read(pkey, s.root)?.canReset) return
+    this.choosingGitHub = true
+    try {
+      const base = { callId: `pane-${++this.seq}`, key: this.key, person: me, folder: shortFolder(s.root, homedir()), name: folderName(s.root, realFolder(homedir())), offer: [] as string[], sync: { folder: project.name }, answer: () => {} }
+      if (await this.ask({ ...base, id: `a${++this.seq}`, kind: 'sync-github', github: 'reset', command: `sync-github:reset:${project.id}` }) !== 'ran') return
+      for (;;) {
+        const r = await http.json('DELETE', `/api/admin/sync/github/${encodeURIComponent(project.id)}`).catch(() => ({ status: 0, body: null }))
+        // 404: nothing to reset any more (another admin did it): the same end
+        if (r.status === 204 || r.status === 200 || r.status === 404) { this.github.forget(pkey, s.root); return }
+        const said = TerminalHost.said(r)
+        if (await this.ask({ ...base, id: `a${++this.seq}`, kind: 'sync-github', github: 'error', ...(said ? { said } : {}), command: `sync-github:error:${project.id}` }) !== 'ran') return
+      }
+    } finally {
+      this.choosingGitHub = false
+      this.tell()
+    }
   }
 
   /** The project's mode on the team server (null: an older server, or it could not be reached now). */
@@ -516,7 +553,11 @@ export class TerminalHost {
     const pkey = `${team}/${me}/${project.id}`
     const known = this.github.read(pkey, s.root)
     const mode = await this.syncModeOf(http, chatId)
-    if (!mode) return known ? { kind: 'github', state: this.github.observe(pkey, s.root, known) } : { kind: 'trina' }
+    // no answer (refused, an older server, not reachable now): no quiet "use GitHub" link from an earlier answer either
+    if (!mode) {
+      this.canGitHub.delete(s.root)
+      return known ? { kind: 'github', state: this.github.observe(pkey, s.root, known) } : { kind: 'trina' }
+    }
     this.editorFirst.delete(s.root)
     if (mode.canChoose) this.canGitHub.add(s.root)
     else this.canGitHub.delete(s.root)
@@ -545,31 +586,39 @@ export class TerminalHost {
       if (!mode?.canChoose) return
       const home = realFolder(homedir())
       const base = { callId: `pane-${++this.seq}`, key: this.key, person: me, folder: shortFolder(s.root, homedir()), name: folderName(s.root, home), offer: [] as string[], sync: { folder: project.name }, answer: () => {} }
-      let list: SyncGitHubRepos | null = null
-      try {
-        const r = await http.json('GET', `/api/sync/github/repos?chatId=${encodeURIComponent(chatId)}`)
+      // a step that failed says so on the bar, in the server's words when it sent some, with Try again (never a bar
+      // that closes or a button that does nothing)
+      const failed = async (res: { status: number; body: any }) => {
+        const said = TerminalHost.said(res)
+        return await this.ask({ ...base, id: `a${++this.seq}`, kind: 'sync-github', github: 'error', ...(said ? { said } : {}), command: `sync-github:error:${project.id}` }) === 'ran'
+      }
+      for (;;) {
+        const r = await http.json('GET', `/api/sync/github/repos?chatId=${encodeURIComponent(chatId)}`).catch(() => ({ status: 0, body: null }))
         const parsed = r.status === 200 ? SyncGitHubRepos.safeParse(r.body) : null
-        if (parsed?.success) list = parsed.data
-      } catch {}
-      if (!list) return
-      if (list.state === 'not_connected' || !list.repos.length) {
-        const empty = list.state === 'ok'
-        const a = await this.ask({ ...base, id: `a${++this.seq}`, kind: 'sync-github', github: empty ? 'empty' : 'connect', command: `sync-github:${empty ? 'empty' : 'connect'}:${project.id}` })
-        if (a !== 'ran') return
-        if (empty) this.o.openExternal?.(list.state === 'ok' && list.installUrl ? list.installUrl : 'https://github.com/settings/installations')
-        else this.o.openPage?.('/settings/connectors/github')
+        const list = parsed?.success ? parsed.data : null
+        if (!list) { if (await failed(r)) continue; return }
+        if (list.state === 'not_connected' || !list.repos.length) {
+          const empty = list.state === 'ok'
+          const a = await this.ask({ ...base, id: `a${++this.seq}`, kind: 'sync-github', github: empty ? 'empty' : 'connect', command: `sync-github:${empty ? 'empty' : 'connect'}:${project.id}` })
+          if (a !== 'ran') return
+          if (empty) this.o.openExternal?.(list.state === 'ok' && list.installUrl ? list.installUrl : 'https://github.com/settings/installations')
+          else this.o.openPage?.('/settings/connectors/github')
+          return
+        }
+        const replace = mode.mode === 'trina'
+        const pick: Ask = { ...base, id: `a${++this.seq}`, kind: 'sync-github', github: 'pick', repos: list.repos.map((x) => `${x.owner}/${x.name}`), ...(replace ? { replace } : {}), command: `sync-github:pick:${project.id}` }
+        if (await this.ask(pick) !== 'ran' || !pick.picked) return
+        const [owner, name] = pick.picked.split('/')
+        const set = await http.json('POST', '/api/sync/github', { chatId, owner, repo: name, ...(replace ? { replaceTrina: true } : {}) }).catch(() => ({ status: 0, body: null }))
+        const m = set.status === 200 ? SyncMode.safeParse(set.body) : null
+        const info = m?.success ? TerminalHost.info(m.data) : null
+        // refused (GitHub sign-in lapsed, another repository set meanwhile, GitHub not answering): said; Try again
+        // starts from the list
+        if (!info) { if (await failed(set)) continue; return }
+        this.canGitHub.delete(s.root)
+        this.github.observe(`${team}/${me}/${project.id}`, s.root, info)
         return
       }
-      const replace = mode.mode === 'trina'
-      const pick: Ask = { ...base, id: `a${++this.seq}`, kind: 'sync-github', github: 'pick', repos: list.repos.map((r) => `${r.owner}/${r.name}`), ...(replace ? { replace } : {}), command: `sync-github:pick:${project.id}` }
-      if (await this.ask(pick) !== 'ran' || !pick.picked) return
-      const [owner, name] = pick.picked.split('/')
-      const set = await http.json('POST', '/api/sync/github', { chatId, owner, repo: name, ...(replace ? { replaceTrina: true } : {}) }).catch(() => ({ status: 0, body: null }))
-      const m = set.status === 200 ? SyncMode.safeParse(set.body) : null
-      const info = m?.success ? TerminalHost.info(m.data) : null
-      if (!info) return
-      this.canGitHub.delete(s.root)
-      this.github.observe(`${team}/${me}/${project.id}`, s.root, info)
     } finally {
       this.choosingGitHub = false
       this.tell()
@@ -581,7 +630,7 @@ export class TerminalHost {
     const p = this.project
     const f = this.folder()
     if (!p) return undefined
-    const base0 = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] }
+    const base0 = { folder: '', at: null, unsent: 0, held: 0, media: 0, problems: [], badNames: [], readOnly: false, leftOut: [], trashed: 0, combine: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] }
     // the folder just chosen overlaps another project's: nothing was linked
     if (this.pickRefused === projectKey(this.team, p.id)) return { ...base0, state: 'off', off: 'overlap' }
     // the folder chosen for this project is gone (moved, deleted, a drive unplugged): said, with Choose folder
@@ -594,7 +643,7 @@ export class TerminalHost {
     const s = [...this.syncs.values()].find((x) => x.root === real)
     if (!s) return undefined
     const r = this.syncReports.get(real)
-    const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? 0, notDeleted: r?.notDeleted ?? 0, localOnly: r?.localOnly ?? 0, onlineOnly: (r?.onlineOnly ?? []).slice(0, 5), limitedHere: (r?.limitedHere ?? []).slice(0, 5), ...(r?.full ? { full: r.full } : {}) }
+    const view: TermSyncView = { ...base, state: !r ? (s.linked ? 'synced' : 'waiting') : r.outcome === 'combine' ? 'synced' : r.outcome, folder: s.teamFolder, at: s.lastSync, unsent: r?.unsent ?? 0, held: s.heldCount, media: s.media.length, problems: (r?.problems ?? []).slice(0, 5), badNames: (r?.badNames ?? []).slice(0, 5), readOnly: !s.canSend, leftOut: s.leftOut.slice(0, 5), trashed: r?.trashed ?? 0, combine: r?.combine.length ?? 0, notDeleted: r?.notDeleted ?? 0, localOnly: r?.localOnly ?? 0, onlineOnly: (r?.onlineOnly ?? []).slice(0, 5), limitedHere: (r?.limitedHere ?? []).slice(0, 5), ...(r?.full ? { full: r.full } : {}) }
     if (r?.outcome === 'off' && r.off) view.off = r.off
     if (r?.outcome === 'off' && r.message) view.message = r.message
     if (r?.outcome === 'off' && r.off === 'not_linked') view.state = 'waiting'
@@ -676,7 +725,7 @@ export class TerminalHost {
       tabs,
       active: active && this.tabs.has(active) ? active : (tabs.at(-1)?.id ?? null),
       known: [...this.tabs.keys()],
-      ask: a ? { id: a.id, kind: a.kind, command: a.command, folder: a.folder, name: a.name, otherChat: a.key !== key, offer: a.offer, ...(a.why ? { why: a.why } : {}), ...(a.shared ? { shared: a.shared } : {}), ...(a.sync ? { sync: a.sync } : {}), ...(a.pulled ? { pulled: a.pulled } : {}), ...(a.github ? { github: a.github } : {}), ...(a.repos ? { repos: a.repos } : {}), ...(a.replace ? { replace: true } : {}), ...(a.pulledGit ? { pulledGit: true } : {}) } : null,
+      ask: a ? { id: a.id, kind: a.kind, command: a.command, folder: a.folder, name: a.name, otherChat: a.key !== key, offer: a.offer, ...(a.why ? { why: a.why } : {}), ...(a.shared ? { shared: a.shared } : {}), ...(a.sync ? { sync: a.sync } : {}), ...(a.pulled ? { pulled: a.pulled } : {}), ...(a.github ? { github: a.github } : {}), ...(a.said ? { said: a.said } : {}), ...(a.repos ? { repos: a.repos } : {}), ...(a.replace ? { replace: true } : {}), ...(a.pulledGit ? { pulledGit: true } : {}) } : null,
       rules: person === NOBODY ? [] : this.rules(this.team, person).map((r) => ({ id: r.id, pattern: r.pattern, folder: shortFolder(r.folder, homedir()), name: folderName(r.folder, realFolder(homedir())) })),
       // a GitHub-mode folder has no Trina sync line (main/sync/github.ts)
       ...(() => { const g = this.githubView(); if (g) return { github: g }; const v = this.syncView(); return v ? { sync: v } : {} })(),

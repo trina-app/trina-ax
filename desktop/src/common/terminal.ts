@@ -27,7 +27,7 @@ export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includ
 export interface TermSyncView {
   /** synced; offline (the team server could not be reached); off (see `off`); waiting (linked at the next run) */
   state: 'synced' | 'offline' | 'off' | 'waiting'
-  off?: 'busy' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'other' | 'cloud' | 'overlap'
+  off?: 'busy' | 'bad_path' | 'read_only' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'cloud_check' | 'too_large' | 'other' | 'cloud' | 'overlap'
   /** the team server's own plain sentence for an off state (a person removed: "You're no longer a member of …") */
   message?: string
   /** the team folder ("Projects/Promo") */
@@ -42,6 +42,9 @@ export interface TermSyncView {
   media: number
   /** paths not written or not sent (at most 5 shown) */
   problems: string[]
+  /** names some computer cannot use (Windows: < > : " | ? *, a trailing dot or space, CON, NUL, …) or the team refused:
+   * not shared (at most 5 shown) */
+  badNames: string[]
   /** read only on the team: changes here stay on this computer */
   readOnly: boolean
   /** subfolders with their own access, not synced */
@@ -74,8 +77,14 @@ export interface TermGitHubView {
   linker?: string | null
   /** the line the person runs in an empty folder (null: the folder holds files) */
   clone: string | null
-  /** the repository is no longer reachable (renamed, moved, deleted, access taken away): ask an admin to reset it */
+  /** the repository is no longer reachable (renamed, moved, deleted, access taken away): an admin switches back */
   gone?: true
+  /** the linker's GitHub sign-in stopped working (the repository may be fine): they connect GitHub again */
+  signedOut?: true
+  /** the person set GitHub mode (for "your sign-in" words) */
+  mine?: true
+  /** the owner or an admin: the line offers "Switch back to normal sync" */
+  canReset?: true
 }
 
 /** what the dock draws */
@@ -110,8 +119,10 @@ export interface TermState {
     kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-github'
     /** sync-github (GitHub mode, docs/decisions/20261205-folder-sync-github.md): pick a repository, connect GitHub first,
      * or let the app see a repository; `repos`: "owner/name" of each to pick from; `replace`: Trina's sync keeps the
-     * project now and stops for everyone */
-    github?: 'pick' | 'connect' | 'empty'
+     * project now and stops for everyone; error: a step failed (`said`: the server's sentence, else the app's own),
+     * Run tries again; reset: an admin confirms "Switch back to normal sync" */
+    github?: 'pick' | 'connect' | 'empty' | 'error' | 'reset'
+    said?: string
     replace?: boolean
     repos?: string[]
     /** the received-code line is about new commits in a GitHub-mode folder */

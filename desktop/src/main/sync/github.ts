@@ -192,6 +192,10 @@ export interface GitHubInfo {
   linker: string | null
   /** the server said the repository is no longer reachable (SyncMode.gone) */
   gone?: true
+  /** the server said the linker's GitHub sign-in stopped working (SyncMode.signedOut) */
+  signedOut?: true
+  /** the server said this person may switch the folder back to normal sync (SyncMode.canReset) */
+  canReset?: true
 }
 
 export interface GitHubFolderState extends GitHubInfo {
@@ -269,6 +273,8 @@ export class GitHubFolders {
     const s: GitHubFolderState = had && had.id === info.id ? { ...had, ...info } : { v: 1, root, ...info, flag: had?.flag ?? this.flags.get(root) !== null }
     // the server's word on a gone repository is today's, never kept from an earlier answer
     if (!info.gone) delete s.gone
+    if (!info.signedOut) delete s.signedOut
+    if (!info.canReset) delete s.canReset
     if (now === 'unknown' || mods === 'unknown') {
       // a repository this cannot read is received code at every look (never compared with the last one)
       s.flag = true
