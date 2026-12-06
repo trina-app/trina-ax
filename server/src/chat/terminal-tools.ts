@@ -6,7 +6,7 @@
 // TERMINAL_BRIDGE_VERSION_SHARED) shared and project-shared chats, behind the person's one notice there, as their own
 // connections. Never Slack, a scheduled run or a turn the server's recovery started, a guest, a confidential, template
 // or restricted run, nor a sub-agent.
-import { TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED, TERMINAL_TOOLS, terminalToolJsonSchema } from '@mycel/shared'
+import { SHELL_KIND_WORDS, shellDescription, shellKind, TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED, TERMINAL_TOOLS, terminalToolJsonSchema } from '@mycel/shared'
 import type { AppBrowserResult as BrowserResult, TerminalOutcome, TerminalToolName } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { isGuestUser } from '../credentials/guest-ai'
@@ -107,15 +107,27 @@ function chatTitle(exec: TurnExec): string {
 }
 
 export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
-  /** the step's words: in a shared chat "Running on Dion's computer · npm run build" ("Ran on ..." when done) */
-  const stepLabel = (args: unknown, locale: Parameters<typeof tr>[1], done: boolean): string => {
-    const a = (args ?? {}) as { command?: unknown; tab?: unknown; in?: unknown; out?: unknown }
+  /** the step's words: in a shared chat "Running on Dion's computer · npm run build" ("Ran on ..." when done). A run
+   * (docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md) is "<plain words> · <command>", as box_shell's step: the
+   * AI's description (shellDescription), else the words for the command's kind; a shared chat's "Running on Dion's
+   * computer: <words>"; the folder sync's counts after " — ". The web app shows the words and the command in the opened
+   * step (localizeStep); an older one shows the whole line. */
+  const stepLabel = (args: unknown, locale: Parameters<typeof tr>[1], done: boolean, extra?: string | null): string => {
+    const a = (args ?? {}) as { command?: unknown; description?: unknown; tab?: unknown; in?: unknown; out?: unknown }
     const files = name === 'terminal_files' ? fileNames(a as Record<string, unknown>) : undefined
     // terminal_files names no team path in its step (someone here may not see it): how many files, which way
     const what = name === 'terminal_run' && typeof a.command === 'string' ? a.command : files ? `${files.dir === 'in' ? '→' : '←'} ${files.names.length}` : typeof a.tab === 'string' || typeof a.tab === 'number' ? String(a.tab) : ''
     const shown = exec.redact(what.replace(/\s+/g, ' ').trim().slice(0, 120))
-    const verb = exec.shared ? tr(SHARED_LABEL[name][done ? 1 : 0], locale, { name: labelName(exec.rt.store, exec.spec.userId) }) : tr(LABEL[name], locale)
-    return shown ? `${verb} · ${shown}` : verb
+    const sharedVerb = exec.shared ? tr(SHARED_LABEL[name][done ? 1 : 0], locale, { name: labelName(exec.rt.store, exec.spec.userId) }) : null
+    if (name === 'terminal_run') {
+      const kind = SHELL_KIND_WORDS[shellKind(typeof a.command === 'string' ? a.command : '')]
+      const words = exec.redact(shellDescription(a.description)) || (kind[locale] ?? kind.en)
+      const head = `${sharedVerb ? `${sharedVerb}: ${words}` : words}${extra ? ` — ${extra}` : ''}`
+      return shown ? `${head} · ${shown}` : head
+    }
+    const verb = sharedVerb ?? tr(LABEL[name], locale)
+    const line = shown ? `${verb} · ${shown}` : verb
+    return extra ? `${line} · ${extra}` : line
   }
   return {
     name,
@@ -192,7 +204,7 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       const combineFiles = (sync?.combine ?? []).map((p) => exec.redact(p.split('/').pop() ?? p).slice(0, 80)).slice(0, 3)
       const combine = combineFiles.length ? tr('terminalSyncCombine', spec.locale, { name: labelName(exec.rt.store, spec.userId), files: combineFiles.join(', ') + ((sync?.combine?.length ?? 0) > 3 ? ', …' : '') }) : null
       const synced = sync ? (combine ?? (sync.offline ? tr('terminalNotSynced', spec.locale, { name: labelName(exec.rt.store, spec.userId) }) : tr('terminalSynced', spec.locale, { got: String(sync.got), sent: String(sync.sent) }))) : null
-      if (exec.shared || synced) exec.patchToolStep(name, () => ({ label: `${exec.shared ? stepLabel(args, spec.locale, true) : stepLabel(args, spec.locale, false)}${synced ? ` · ${synced}` : ''}` }))
+      if (exec.shared || synced) exec.patchToolStep(name, () => ({ label: stepLabel(args, spec.locale, !!exec.shared, synced) }))
       const content = out ? [{ type: 'text' as const, text: out.text }] : r.content.filter((c) => c.type === 'text').map((c) => ({ type: 'text' as const, text: (c as { text: string }).text }))
       const ok = out ? r.ok || out.saved.length > 0 : r.ok
       if (!r.ok) content.push({ type: 'text', text: `Error: ${r.error ?? 'terminal tool failed'}` })
