@@ -18,7 +18,7 @@
 // Adding a program is never covered by Always allow (D4): the card is the person's explicit yes, as typing
 // `claude mcp add` is. Its tools then follow the ordinary rules.
 import { localCommandKey, runsOnOf, type Integration, type Locale, type ProgramPlace, type TurnConnectBody, type TurnConnectResult, type TurnRequest } from '@mycel/shared/api'
-import { parsePasted, samePasted, type PastedItem, type PasteStyle } from '@mycel/shared/connect/paste'
+import { parsePasted, pastedInText, samePasted, type PastedItem, type PasteStyle } from '@mycel/shared/connect/paste'
 import { programComputerOnly, programFields, programLine, programSpec } from '@mycel/shared/connect/program'
 import { uuidv7 } from '@mycel/shared'
 import type { AppContext } from '../context'
@@ -175,7 +175,9 @@ export async function pastedCard(exec: TurnExec, viewer: Viewer, input: { pasted
 
   // the twin rule, against the same parser's items from the person's own messages (newest message first)
   const messages = (() => { try { return ownRecentMessages(db, spec.chatId, spec.userId) } catch { return [] } })()
-  const own = messages.flatMap((m) => { try { return parsePasted(m, style).items } catch { return [] } })
+  // a message may hold the command with the person's own words around it ("npx -y … 붙여줘", a JSON block then "add
+  // this"): pastedInText finds the pasted parts without those words
+  const own = messages.flatMap((m) => pastedInText(m, style))
   // the values: only from the person's own pasted item that is this one's twin, for the same field. Never a value the AI
   // put in (it may be one the person typed for something else, or one from a page), and nothing without a twin (the
   // caution case: every field asks)
