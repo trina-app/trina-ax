@@ -367,3 +367,26 @@ func TestConnectorKind(t *testing.T) {
 		t.Fatalf("top: %s", top)
 	}
 }
+
+// A file with more than one name that the run made stays the run account's only in the run's own devenv folders, never
+// under team/ (a name there can be moved into a private folder or skills/ later: security review of #1187).
+func TestRunOwnDevenv(t *testing.T) {
+	for p, want := range map[string]bool{
+		"devenv/home/alice/.local/share/uv/tools/h/m.py": true,
+		"devenv/work/chat1/out.txt":                      true,
+		"devenv/hp/x/f":                                  true,
+		"devenv/connectors/conn-1/home/.cache/f":         true,
+		"devenv/connectors/conn-1/run/out":               false,
+		"devenv/logs/alice/x.log":                        false,
+		"devenv/bin/git":                                 false,
+		"devenv/run/x.json":                              false,
+		"devenv/home":                                    false,
+		"team/projects/p/report.xlsx":                    false,
+		"team/users/alice/skills/s/SKILL.md":             false,
+		"team/shared/x":                                  false,
+	} {
+		if got := runOwnDevenv(strings.Split(p, "/")); got != want {
+			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+}

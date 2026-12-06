@@ -357,7 +357,14 @@ export function mkdirsPinned(abs: string, perm = 0o700): void {
 
 /** fs.renameSync(from, to): both parents reached without a link (a rename never follows its last names). */
 function renameImpl(from: string, to: string): void {
+  const inFromOutside = !teamPathOf(from) && !!teamPathOf(to)?.segs.length
+  if (inFromOutside) refuseLinkedIn(from)
   renameImplRaw(from, to)
+  if (inFromOutside) {
+    let st: fs.Stats | null = null
+    try { st = lstatPinned(to) } catch { /* gone */ }
+    if (st?.isFile() && st.nlink > 1) { try { renameImplRaw(to, from) } catch { /* left */ } throw linkedIn() }
+  }
   told(to)
 }
 function renameImplRaw(from: string, to: string): void {
@@ -1202,6 +1209,7 @@ export function moveIn(sd: Dir, sname: string, dd: Dir, dname: string, o: { noRe
 export function renameInto(src: string, d: Dir, name: string): void {
   checkName(name)
   const b = be()
+  refuseLinkedIn(src)
   hook('move', d, name)
   d.check()
   if (!b.renameat(null, src, d, name, 'noreplace')) {
@@ -1210,7 +1218,20 @@ export function renameInto(src: string, d: Dir, name: string): void {
     b.renameat(null, src, d, name, 'replace')
   }
   if (!d.here()) { try { b.renameat(d, name, null, src, 'noreplace') } catch { /* left */ } throw new Denied(CHANGED) }
+  // a second name made between the look and the rename: back where it came from, and copied instead
+  const st = b.lstatAt(d, name)
+  if (st && st.isFile() && st.nlink > 1) { try { b.renameat(d, name, null, src, 'noreplace') } catch { /* left */ } throw linkedIn() }
 }
+
+/** A regular file with more than one name never comes into the team folder by a rename from outside it: its other name
+ * (a run's work folder or home) would keep reaching the team file's inode wherever the file is moved later (a private
+ * folder, skills/; security review of #1187). EXDEV: every caller copies then (team-files/place.ts, copy-off-loop.ts). */
+function refuseLinkedIn(src: string): void {
+  let st: fs.Stats
+  try { st = fs.lstatSync(src) } catch { return }
+  if (st.isFile() && st.nlink > 1) throw linkedIn()
+}
+const linkedIn = () => new SysError('EXDEV', os.constants.errno.EXDEV, 'rename (a file with more than one name is copied in)')
 
 /** Rename `name` in `d` out to the server's own path `dst` (back to where an upload came from). */
 export function renameOut(d: Dir, name: string, dst: string): void {

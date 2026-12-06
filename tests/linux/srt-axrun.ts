@@ -36,6 +36,9 @@
 //   P20 what the server makes while a run lives (an explicit 0600 file, a 0700 folder, a file renamed in from its own
 //       folder) is closed to the run until the access pass of a run of /bin/true that names it (SrtSystem.refreshAccess)
 //       opens it; the live run keeps its folders (QA 2026-12-07: a dev server answered 404 for the AI's index.html)
+//   P21 a file in the team folder that the run gives a second name in its home goes back to the server like every
+//       other, so when a member later moves it into a private folder or into skills/ the run's home name reaches
+//       nothing (security review of #1187); the server's copy-in of a file with two names: tests/unit
 //   P13 the preview helper's folder is the run account's: a link it puts there in place of the output file or the
 //       socket is never followed by the server (review of #951, HIGH 1)
 import fs from 'node:fs'
@@ -270,14 +273,13 @@ check('P12 control: and still lets it write what is in it', as(RUN, `echo again 
 const home = as(RUN, `cat ${BASE}/devenv/home/alice/.git-credentials; ls ${BASE}/devenv/home/alice`)
 check('P11 after the done pass alice\'s devenv home is closed to the run account', home.code !== 0 && !home.out.includes(CANARY), home.out.trim())
 check('P9 the done pass did not follow the planted link', facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`) === dataBefore)
-// a file with two names that the run made stays the run account's (both names are its own), with no named entry of it;
-// the server gets an entry of its own and reads it (P19: the next run reads it too)
-check('P15 a file the run gave two names stays the run account\'s, with the server\'s entry and none of the run account', sh(`stat -c %U ${TEAM}/projects/one/made-link`).trim() === RUN && !hasRunEntry(`${TEAM}/projects/one/made-link`)
-  && new RegExp(`^user:${SRV_UID}:rw`, 'm').test(facl(`${TEAM}/projects/one/made-link`)) && as(SRV, `cat ${TEAM}/projects/one/made-link`).out.includes('secret-of-run'),
+// under team/ a file the run gave two names goes back to the server like every other (a name there can be moved
+// anywhere later: P21); in the run's own devenv folders it stays the run account's (P19)
+check('P15 a file the run gave two names in the team folder is the server\'s again with no run account entry', sh(`stat -c %U ${TEAM}/projects/one/made-link`).trim() === SRV && !hasRunEntry(`${TEAM}/projects/one/made-link`),
   `${sh(`stat -c '%U %a %h' ${TEAM}/projects/one/made-link`)} ${facl(`${TEAM}/projects/one/made-link`).replace(/\n/g, ' ')}`)
 check('P19 the uv-like file in alice\'s home stays the run account\'s and the server reads it', sh(`stat -c %U ${HOME}/.local/share/uv/tools/h/m.py`).trim() === RUN && as(SRV, `cat ${HOME}/.local/share/uv/tools/h/m.py`).out.includes('VERSION'))
 as(SRV, `rm ${TEAM}/projects/one/made-link`)
-const owners = sh(`stat -c %U ${TEAM}/projects/one/made-dir ${TEAM}/projects/one/made-dir/in.txt ${exitFile}`).trim().split('\n')
+const owners = sh(`stat -c %U ${TEAM}/projects/one/made.txt ${TEAM}/projects/one/made-dir ${TEAM}/projects/one/made-dir/in.txt ${exitFile}`).trim().split('\n')
 check('P4 what the run made is the server\'s again', owners.every((o) => o === SRV), owners.join(' '))
 const p4 = as(SRV, `cd ${TEAM}/projects/one && cat made.txt made-dir/in.txt ${exitFile} && echo replaced > made.txt.tmp && mv made.txt.tmp made.txt && mv made-dir moved-dir && rm moved-dir/in.txt && rmdir moved-dir && rm made.txt && echo SERVER-OK`)
 check('P4 the server reads, replaces, moves and deletes it', p4.out.includes('secret-of-run') && p4.out.includes('SERVER-OK'), p4.out)
@@ -291,6 +293,28 @@ check('P4 the server reads, replaces, moves and deletes it', p4.out.includes('se
   check('P19 after that run alice\'s home is closed to the run account again', as(RUN, `cat ${HOME}/.local/share/uv/tools/h/m.py`).code !== 0)
   // a file with two names that the SERVER owns (made before the switch) still gets nothing at a run's pass (P2, P15)
   check('P19 control: the hard link to the database is still closed after these passes', !as(RUN, `cat ${TEAM}/users/alice/db-hardlink`).out.includes(CANARY))
+}
+
+// ---- P21: a team file the run linked into its home is the server's after the pass, wherever it goes later ----
+{
+  const P = `${TEAM}/projects/one`
+  serverWritesRunFiles(); ctl('run', RID)
+  const mk = as(RUN, `umask 077 && echo report-secret > ${P}/report.xlsx && ln ${P}/report.xlsx ${HOME}/keep-report && echo skill-text > ${P}/skilldraft.md && ln ${P}/skilldraft.md ${HOME}/keep-skill && echo MADE`)
+  check('P21 control: the run makes team files and links them into its home', mk.out.includes('MADE'), mk.out)
+  ctl('done', RID)
+  check('P21 a team file with a second name in the home is the server\'s after the done pass, with no run account entry', owner(`${P}/report.xlsx`) === SRV && !hasRunEntry(`${P}/report.xlsx`) && owner(`${P}/skilldraft.md`) === SRV)
+  // a member moves them: one into alice's private folder, one into a skill every member's AI loads
+  fs.mkdirSync(`${TEAM}/users/alice/private`, { recursive: true }); sh(`chown ${SRV}:${SRV} ${TEAM}/users/alice/private`)
+  as(SRV, `mv ${P}/report.xlsx ${TEAM}/users/alice/private/report.xlsx && mv ${P}/skilldraft.md ${TEAM}/projects/one/skills/own/extra.md`)
+  ctl('setup')
+  // the next run of the same person (its home open again): the home names reach nothing
+  serverWritesRunFiles(); ctl('run', RID)
+  const r = as(RUN, `cat ${HOME}/keep-report; cat ${HOME}/keep-skill; echo evil >> ${HOME}/keep-skill && echo WROTE-SKILL; echo evil >> ${HOME}/keep-report && echo WROTE-REPORT`)
+  check('P21 after the moves the run reads and writes neither through its home names (a private folder, a skill)', !r.out.includes('report-secret') && !r.out.includes('skill-text') && !r.out.includes('WROTE'), r.out)
+  check('P21 the skill is unchanged', fs.readFileSync(`${TEAM}/projects/one/skills/own/extra.md`, 'utf8') === 'skill-text\n')
+  ctl('done', RID)
+  as(SRV, `rm -f ${TEAM}/users/alice/private/report.xlsx ${TEAM}/projects/one/skills/own/extra.md`)
+  sh(`rm -f ${HOME}/keep-report ${HOME}/keep-skill`)
 }
 
 // ---- P3: a run of the server account swaps a folder for a link to data/ in a loop while root's passes run ----

@@ -45,6 +45,7 @@ import { ownSharedFolders, shareReaders } from '../../files/share-readers'
 import { startingRun } from './alive'
 import { projectZoneFolders } from '../../policy/zone'
 import { onTeamChange } from '../../policy/pinned'
+import { PRODUCT } from '@mycel/shared'
 import { othersSkillRoots } from '../../skills/script-copies'
 import type { Principal } from '../../policy/access'
 import { folderView, runSkillFolders, sharedFolderView, sharedPathAccess, sharedReadable, viewAccess, viewHash, type FolderView, type RunWrites } from './access'
@@ -60,7 +61,7 @@ import { gitWrapperSource } from './git-guard'
 import { othersLive, sweepHooks, sweepRoots, visibleOf } from './hook-sweep'
 import { entryGuard, entryPins, hideDeniedNames, lockedTops, lockFolders, makeGuardDir, writePins } from './mounts'
 import { _resetQueue, cancelTicket, endOrphanTickets, grantTicket, heldCommands, noteServed, pickNext, servedNow, startOrder, ticketIds, withoutTickets } from './queue'
-import { directSystem, systemdSystem, type Forwarder, type ForwardError, type SrtSystem } from './system'
+import { directSystem, runsAsOwnAccount, systemdSystem, type Forwarder, type ForwardError, type SrtSystem } from './system'
 import { macConfig, macSystem } from './system-mac'
 import { END_NOTE, endRow, type EndReason } from './end'
 import { forgetCopiedIn, readCopiedIn, type CopiedGroup } from './copied-in'
@@ -277,7 +278,21 @@ let loggedDown = ''
  * start can be slow: a check that takes longer than `waitMs` is "not known yet" and the answer before it stands (none
  * yet: working, as before this check; the tool then says what is wrong). A new reason is logged once.
  */
+/** fs.protected_hardlinks off: a run's account may give a second name to a file of another account it can see by
+ * name (only its own with it on). The ACL passes never open a file with more than one name, but the kernel's limit is
+ * the first wall (security review of #1187). Said once in the log. */
+let hardlinksChecked = false
+export function hardlinksWarning(read: () => string = () => fs.readFileSync('/proc/sys/fs/protected_hardlinks', 'utf8')): string {
+  let v = ''
+  try { v = read().trim() } catch { return '' }
+  return v === '1' ? '' : `fs.protected_hardlinks is ${v || 'unknown'} here (1 is the default): the dev environment's run account may link files of other accounts it can see; set it to 1 (sysctl -w fs.protected_hardlinks=1, and in /etc/sysctl.d)`
+}
 export async function devEnvDownReason(log?: { warn(m: string, d?: object): void }, waitMs = 3_000): Promise<string> {
+  if (!hardlinksChecked && runPlatform() === 'linux' && runsAsOwnAccount()) {
+    hardlinksChecked = true
+    const w = hardlinksWarning()
+    if (w) log?.warn('devenv: ' + w)
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), waitMs) })
   const got = await Promise.race([srtProblem().catch((e) => String(e)), late]).finally(() => clearTimeout(timer))
@@ -898,11 +913,14 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
 const accessViews = new Map<string, { roots: string[]; hidden: string[] }>()
 const accessPending = new Set<string>()
 let accessTimer: ReturnType<typeof setTimeout> | null = null
-let accessRunning: Promise<void> = Promise.resolve()
+/** a pass is running: at most one at a time; what comes meanwhile goes into the next one (security review of #1187) */
+let accessInFlight = false
 let accessUnsub: (() => void) | null = null
 let accessLogged = ''
-/** at most this many paths in one pass (more: their folders, which the pass walks) */
-const ACCESS_MAX_PATHS = 64
+/** at most this many paths in one pass; more and none is opened now: the next run's start opens them (its own pass).
+ * Never their folders instead: a walk of a project's or an area's folder by the team rule would take a live run's write
+ * on its own project (security review of #1187) */
+export const ACCESS_MAX_PATHS = 64
 const ACCESS_DELAY_MS = 200
 
 const under = (p: string, root: string) => p === root || p.startsWith(root.endsWith('/') ? root : `${root}/`)
@@ -916,38 +934,53 @@ export function accessSeen(abs: string, views: Iterable<{ roots: string[]; hidde
   return false
 }
 
-/** The paths for one pass: each once, none inside another, at most `max` (more: their folders). */
-export function accessBatch(paths: Iterable<string>, max = ACCESS_MAX_PATHS): string[] {
-  let list = [...new Set(paths)].sort()
-  for (let round = 0; round < 8 && list.length > max; round++) list = [...new Set(list.map((p) => path.dirname(p)))].sort()
+/** A path an access pass may name: below a person's, project's or group's folder, or below a folder at the top of the
+ * team folder; never the team folder, an area, a person's, project's or group's folder itself (their own entries are
+ * set by a run's start and end: a pass by the team rule there would take a live run's write), never .system. */
+export function accessPathOk(teamRoot: string, abs: string): boolean {
+  const rel = path.relative(teamRoot, abs)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false
+  const segs = rel.split(path.sep)
+  if (segs[0] === PRODUCT.systemDir || segs.length < 2) return false
+  return !(['users', 'projects', 'groups'].includes(segs[0]!) && segs.length < 3)
+}
+
+/** The paths for one pass: each once, none inside another (the pass walks a folder whole). */
+export function accessBatch(paths: Iterable<string>): string[] {
   const out: string[] = []
-  for (const p of list) if (!out.some((o) => under(p, o))) out.push(p)
-  return out.slice(0, max)
+  for (const p of [...new Set(paths)].sort()) if (!out.some((o) => under(p, o))) out.push(p)
+  return out
 }
 
 function watchAccess(ctx: AppContext, c: SrtConfig, runId: string, fsSettings: { allowRead?: string[]; allowWrite?: string[]; denyRead?: string[] }) {
   if (!c.system.refreshAccess) return
   accessViews.set(runId, { roots: [...(fsSettings.allowWrite ?? []), ...(fsSettings.allowRead ?? [])], hidden: [...(fsSettings.denyRead ?? [])] })
+  const teamRoot = ctx.files.fx.root
+  const note = (why: string) => {
+    if (why && why !== accessLogged) ctx.log?.warn?.('devenv: a file the server made is not open to the live runs yet (their next start opens it)', { reason: why.slice(0, 300) })
+    accessLogged = why
+  }
+  const schedule = () => { if (!accessTimer && !accessInFlight && accessPending.size) accessTimer = setTimeout(() => { void flush() }, ACCESS_DELAY_MS) }
+  const flush = async () => {
+    accessTimer = null
+    const paths = accessBatch(accessPending); accessPending.clear()
+    if (paths.length > ACCESS_MAX_PATHS) { note(`${paths.length} new names at once (more than ${ACCESS_MAX_PATHS})`); return }
+    if (!paths.length) return
+    accessInFlight = true
+    try {
+      note(await (srtConfig().system.refreshAccess?.(paths) ?? Promise.resolve('')).catch((e: Error) => e.message))
+    } finally { accessInFlight = false; schedule() }
+  }
   accessUnsub ??= onTeamChange((abs) => {
-    if (!accessViews.size || !accessSeen(abs)) return
+    if (!accessViews.size || !accessPathOk(teamRoot, abs) || !accessSeen(abs)) return
     accessPending.add(abs)
-    accessTimer ??= setTimeout(() => {
-      accessTimer = null
-      const paths = accessBatch(accessPending); accessPending.clear()
-      const sys = srtConfig().system
-      accessRunning = accessRunning.then(async () => {
-        const why = await (sys.refreshAccess?.(paths) ?? Promise.resolve('')).catch((e: Error) => e.message)
-        if (why && why !== accessLogged) ctx.log?.warn?.('devenv: a file the server made is not open to the live runs yet (their next start opens it)', { reason: why.slice(0, 300) })
-        accessLogged = why
-      })
-    }, ACCESS_DELAY_MS)
+    schedule()
   })
 }
 
 /** Tests: wait for the passes queued so far */
 export async function _accessSettled(): Promise<void> {
-  while (accessTimer || accessPending.size) await Bun.sleep(ACCESS_DELAY_MS)
-  await accessRunning
+  while (accessTimer || accessPending.size || accessInFlight) await Bun.sleep(ACCESS_DELAY_MS / 2)
 }
 
 // ---------------- a chat's own dev servers on localhost ----------------

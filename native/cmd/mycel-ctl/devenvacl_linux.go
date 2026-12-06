@@ -262,23 +262,33 @@ func (w *aclWalker) file(dfd int, n string, segs []string, r rule) {
 		// maybe a hard link to a file outside the team folder (data/app.db) that a run of the server account made: it
 		// never gains a right here, but it loses the run account's entry and, given back, the run account's ownership
 		// (review of 2ebf3988 MEDIUM-2: taking rights away is safe on any inode)
-		w.stripLinked(fd, &st, "/"+joinSegs(segs))
+		w.stripLinked(fd, &st, segs, "/"+joinSegs(segs))
 		w.skipped++
 		return
 	}
 	w.apply(fd, &st, false, r, procXattr(fd), "/"+joinSegs(segs))
 }
 
-// stripLinked: a file with more than one name keeps no named entry of the run account. One the run account owns stays
-// the run account's, and in a done pass the server account gets its entry (read and write) and a mask that lets it
-// through: the server reads, replaces and removes it as what it got back. The run account can give a second name only
-// to a file it owns or may read and write (fs.protected_hardlinks), so every name of such a file is one it made in its
-// own folders, and nothing of the server's is opened by it. Given back to the server, the next run could never read it
-// again (a pass never grants on a file with more than one name): uv links its cache into a tool's folder, and `uv tool
-// install httpie` then failed with Permission denied in the next command (QA 2026-12-07). A file with more than one
-// name that the server account owns (a hard link to data/app.db made before the switch) still gets nothing.
-func (w *aclWalker) stripLinked(fd int, st *unix.Stat_t, where string) {
+// stripLinked: a file with more than one name keeps no named entry of the run account. In a done pass, one the run
+// account owns goes back to the server account (fchownat clears set-id bits), as every entry the run made, except in
+// the run's own devenv folders (a home, hp, chat-home, rt, work, a connector's home): there it stays the run account's
+// and the server gets a named entry and a mask that lets it through, so the server still reads, replaces and removes
+// it. uv links its cache into a tool's folder in the home: given back, no later pass would grant on it again (a pass
+// never grants on a file with more than one name) and the tool could never run again (QA 2026-12-07; uv also copies
+// now: UV_LINK_MODE=copy). Never under team/: a name there can be moved anywhere later (a private folder, skills/)
+// while the run keeps its other name in its home (security review of #1187). The run account owns every file it
+// made, and an owner may always give a file a second name (fs.protected_hardlinks only limits files of others), so the
+// second name of such a file may be anywhere the run could write; under team/ the inode is the server's after the pass.
+func (w *aclWalker) stripLinked(fd int, st *unix.Stat_t, segs []string, where string) {
 	x := procXattr(fd)
+	if w.giveback && int(st.Uid) == w.ids.run && !runOwnDevenv(segs) {
+		if err := unix.Fchownat(fd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH); err != nil {
+			w.note("%s: give back: %v", where, err)
+		} else {
+			w.given++
+			_ = unix.Fstat(fd, st)
+		}
+	}
 	if w.giveback && int(st.Uid) == w.ids.run {
 		cur, err := getACL(x.get, xattrAccess)
 		if err != nil {
@@ -889,9 +899,7 @@ func (w *aclWalker) returnTop(fd int, where string) {
 			continue
 		}
 		var st unix.Stat_t
-		// a file with more than one name that the run made stays the run account's (stripLinked, in the walk after this:
-		// the server gets its entry); lendTop never lends one, so it is never a name of the server's
-		if unix.Fstat(efd, &st) == nil && int(st.Uid) == w.ids.run && !(st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink != 1) {
+		if unix.Fstat(efd, &st) == nil && int(st.Uid) == w.ids.run {
 			if err := unix.Fchownat(efd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				w.note("%s/%s: give back: %v", where, n, err)
 			}
