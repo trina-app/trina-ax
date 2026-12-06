@@ -31,6 +31,7 @@ import { autoFloor, exactOnly, remotesOf, throughGitDir, verdictRuns, writeProte
 import { safeWrite } from './sync/write'
 import { TerminalWriteInput, TERMINAL_WRITE_MAX_BYTES } from '@mycel/shared/terminal-tools'
 import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api/browser-app'
+import { TERMINAL_VERDICT_PATH, TerminalVerdictRecord } from '@mycel/shared/api/terminal-auto'
 import { SyncGitHubRepos, SyncMode } from '@mycel/shared/api/sync-github'
 
 export { readOneLink } from './sync/read'
@@ -107,6 +108,8 @@ interface Saved {
   /** this computer's own mode for the AI's commands (Auto mode, docs/decisions/20261206-terminal-auto-mode.md), per
    * `<team>/<user id>`: '매번 묻기' (absent) or '자동'. Only the app's own views set it; a call or a page never can */
   modes?: Record<string, TermAutoMode>
+  /** the one-time Auto mode question was shown to this person on this computer (`<team>/<user id>`) */
+  autoAsked?: Record<string, true>
 }
 
 /** the chat's project, as the team server says (null: none; undefined: not known yet). `chat`: a chat with no project,
@@ -260,6 +263,96 @@ export class TerminalHost {
   }
 
   /**
+   * Gate 1 of PR c: a verdict on a call is a claim the team page relayed. The main process asks the team server itself
+   * (the app's own session, GET /api/terminal/verdicts/:callId, single use) and believes it only when the server's record
+   * is for this tool and names this exact line.
+   */
+  private async verdictConfirmed(callId: string, tool: 'terminal_run' | 'terminal_write', line: string, io?: TeamIo): Promise<boolean> {
+    if (!io) return false
+    try {
+      const res = await io.get(`${TERMINAL_VERDICT_PATH}/${encodeURIComponent(callId)}`)
+      if (!res.ok) return false
+      const v = TerminalVerdictRecord.safeParse(await res.json())
+      return v.success && v.data.tool === tool && v.data.line === line
+    } catch { return false }
+  }
+
+  /** lines the person approved on the app's own card for a run that follows (a permission prompt's yes, the block
+   * card's 실행): per chat, single use, for ASK_WAIT_MS */
+  private approvedLines = new Map<string, number>()
+  private approveLine(key: string, line: string) { this.approvedLines.set(`${key}\u0000${line}`, Date.now() + ASK_WAIT_MS) }
+  private takeApproved(key: string, line: string): boolean {
+    const k = `${key}\u0000${line}`
+    const until = this.approvedLines.get(k)
+    this.approvedLines.delete(k)
+    return until !== undefined && until >= Date.now()
+  }
+
+  /**
+   * Claude Code's permission prompt in an Auto turn (TERMINAL_PROMPT_CALL): the run card asks about the exact line and
+   * runs nothing; a yes is kept here for that line in that chat, so the run that follows goes with no second question.
+   */
+  async aiPrompt(team: string, me: string, call: AiCall): Promise<BrowserResult> {
+    const answer = (allow: boolean): BrowserResult => ({ callId: call.callId, ok: true, content: [], prompt: { allow } })
+    const command = typeof (call.args as { command?: unknown } | null)?.command === 'string' ? (call.args as { command: string }).command : ''
+    if (!this.available || call.user === undefined || call.user !== me || !command || command.length > 4000) return answer(false)
+    if (!checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' }).ok) return answer(false)
+    const key = chatKey(team, me, call.chatId)
+    const f = key === this.key ? this.folder() : { path: null, chosen: false, missing: false }
+    const home = realFolder(homedir())
+    const folder = f.chosen && f.path ? realFolder(f.path) : home
+    const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
+      risk: runRisk(command, { home, folderIsHome: folder === home, outside: false }), chatId: call.chatId, answer: () => {} })
+    if (said !== 'ran') return answer(false)
+    this.approveLine(key, command)
+    return answer(true)
+  }
+
+  /**
+   * A run Auto mode's review refused (TERMINAL_BLOCKED_CALL): the app's own block card says so, with the reason and the
+   * line, 닫기 and 실행. 실행 runs that exact line once as the person's own click (the usual run, from the run's folder;
+   * the floors and received code do not stop a click). The turn does not wait for it.
+   */
+  async aiBlocked(team: string, me: string, call: AiCall, io?: TeamIo, http?: SyncHttp): Promise<BrowserResult> {
+    const a = (call.args ?? {}) as { command?: unknown; reason?: unknown }
+    const command = typeof a.command === 'string' ? a.command : ''
+    const reason = typeof a.reason === 'string' ? a.reason.slice(0, 120) : ''
+    const done = (outcome: TerminalOutcome, text: string): BrowserResult => ({ callId: call.callId, ok: outcome === 'ran', content: [{ type: 'text', text }], terminal: { outcome } })
+    if (!this.available || call.user === undefined || call.user !== me || !command || command.length > 4000) return done('refused', 'Not shown.')
+    if (!checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' }).ok) return done('guard', 'Not shown.')
+    const key = chatKey(team, me, call.chatId)
+    const f = key === this.key ? this.folder() : { path: null, chosen: false, missing: false }
+    const home = realFolder(homedir())
+    const folder = f.chosen && f.path ? realFolder(f.path) : home
+    const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'blocked', command, blockReason: reason, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
+      risk: runRisk(command, { home, folderIsHome: folder === home, outside: false }), chatId: call.chatId, answer: () => {} })
+    if (said !== 'ran') return done(said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined', 'The user closed the card.')
+    this.approveLine(key, command)
+    // the run itself, as any run of this chat (a new call id of the app's own: the server never names it)
+    return this.aiRun(team, me, { callId: `${call.callId}-run`, chatId: call.chatId, ...(call.turnId ? { turnId: call.turnId } : {}), tool: 'terminal_run', args: { command }, user: me, ...(call.shared ? { shared: call.shared } : {}) }, io, http)
+  }
+
+  /**
+   * The Auto mode sheet (the composer's pill on the desktop, or the one-time question): 매번 묻기 / 자동, on the app's own
+   * card, never the page's. `first`: the one-time question (null when it was already shown to this person here); `team`:
+   * the team value, for its words; `off`: why the AI's connection cannot use Auto (the sheet says so and offers no 자동).
+   * Returns the mode chosen (null: no answer), which the page then saves as the person's own value.
+   */
+  async openAutoMode(team: string, me: string, o: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
+    if (!this.available) return null
+    const k = personKey(team, me)
+    if (o.first && this.saved.autoAsked?.[k]) return null
+    if (o.first) { this.saved.autoAsked ??= {}; this.saved.autoAsked[k] = true; this.write() }
+    const now = this.autoMode(team, me)
+    const said = await this.ask({ id: `a${++this.seq}`, callId: `auto-${this.seq}`, key: this.key, person: me, kind: 'auto-mode', command: '', folder: '', name: '', home: false, offer: [], risk: null,
+      autoNow: now, ...(o.first ? { autoFirst: o.team ?? 'allowed' } : {}), ...(o.off ? { autoOff: o.off } : {}), answer: () => {} })
+    if (said === 'timeout' || said === 'cancelled') return null
+    const mode: TermAutoMode = said === 'ran' && !o.off ? 'auto' : 'ask'
+    this.setAutoMode(team, me, mode)
+    return mode
+  }
+
+  /**
    * Auto mode's turn-start report (TERMINAL_TURN_CALL): this computer's own mode for the person, and the chat folder's
    * facts for the review (its name, the remotes in its .git/config read as text, never a git run; visibility unknown).
    * Read-only; another person, or a chat not shown here: 'ask'.
@@ -316,7 +409,7 @@ export class TerminalHost {
    * through a link, in .git or node_modules, or with no folder. In 매번 묻기 it is not offered yet (it asks in the run card
    * after the pane's removal). A write the app made itself goes to the team as a local edit: never received code.
    */
-  aiWrite(team: string, me: string, call: AiCall): BrowserResult {
+  async aiWrite(team: string, me: string, call: AiCall, io?: TeamIo): Promise<BrowserResult> {
     const result = (text: string, ok: boolean, outcome: TerminalOutcome, by?: 'verdict'): BrowserResult => ({ callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }), terminal: { outcome, ...(by ? { by } : {}) } })
     if (call.user === undefined || call.user !== me) return result('Not written: this request does not say whom it is for, or this computer is signed in as another person.', false, 'refused')
     if (!this.available) return result('There is no terminal in this desktop app (a store build).', false, 'error')
@@ -331,19 +424,26 @@ export class TerminalHost {
     if (why) return result(`Not written: ${why}.`, false, 'guard')
     const bytes = Buffer.from(input.data.content, 'utf8')
     if (bytes.length > TERMINAL_WRITE_MAX_BYTES) return result('Not written: the text is larger than 1 MB.', false, 'guard')
-    if (this.autoMode(team, me) !== 'auto' || call.auto?.verdict !== 'allowed') return result('Not written: on this computer files are written this way only while Auto mode is on. Use terminal_run, or ask the user.', false, 'refused')
     // the folder's own .git by any name the file system maps to it (.GIT, GIT~1): by device and inode of each parent
     if (throughGitDir(folder, rel)) return result('Not written: files inside .git are not written.', false, 'guard')
-    // a protected file or folder (Claude Code's Edit protected list: hooks, CI, editor and package-manager settings, …):
-    // never on a verdict; it waits for the person's click in the run card, which comes after the pane's removal
-    if (writeProtected(rel)) return result(`Not written: ${rel} is a protected file (it can run code on this computer or another one), so the user has to approve it. Ask the user to make this change, or write another file.`, false, 'refused')
+    // with no click only on a verdict the server confirms to this app (gate 1), in this computer's own 자동, and never for a
+    // protected file or folder (Claude Code's Edit protected list: hooks, CI, editor and package-manager settings, …);
+    // otherwise the run card asks, with the path and the start of the text
+    const onVerdict = this.autoMode(team, me) === 'auto' && call.auto?.verdict === 'allowed' && !writeProtected(rel) && await this.verdictConfirmed(call.callId, 'terminal_write', input.data.path, io)
+    let by: 'verdict' | undefined = onVerdict ? 'verdict' : undefined
+    if (!onVerdict) {
+      const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'write', command: rel, preview: input.data.content.slice(0, 2000), protectedPath: writeProtected(rel),
+        folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: false, offer: [], risk: writeProtected(rel) ? 'changes' : null, chatId: call.chatId, answer: () => {} })
+      if (said !== 'ran') return result(said === 'timeout' ? 'The user did not answer within 3 minutes, so nothing was written.' : said === 'cancelled' ? 'The answer was stopped, so nothing was written.' : 'The user did not approve this change, so nothing was written. Ask the user what they want.', false, said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined')
+      by = undefined
+    }
     try {
       safeWrite(folder, rel, bytes)
     } catch (e) {
       return result((e as Error)?.name === 'UnsafePath' ? `Not written: ${rel} is through a link, not a regular file, or on another drive.` : `Not written: ${String((e as Error)?.message ?? e).slice(0, 200)}`, false, (e as Error)?.name === 'UnsafePath' ? 'guard' : 'error')
     }
     this.tell()
-    return result(`Wrote ${bytes.length} bytes to ${rel} in ${shortFolder(folder, homedir())} (Auto mode: the review allowed it).`, true, 'ran', 'verdict')
+    return result(`Wrote ${bytes.length} bytes to ${rel} in ${shortFolder(folder, homedir())}${by ? ' (Auto mode: the review allowed it).' : ' (the user approved it).'}`, true, 'ran', by)
   }
 
   /** Remove a rule (Settings through the bridge; removing only narrows). It goes into the team's
@@ -1448,6 +1548,8 @@ export class TerminalHost {
     }
     // terminal_run: one line, checked; then the person's rules, else their yes on the run card
     const command = c.input.command
+    // Auto mode, gate 1 of PR c: a verdict counts only when the team server confirms it to this app itself
+    if (call.auto && !(this.autoMode(team, me) === 'auto' && await this.verdictConfirmed(call.callId, 'terminal_run', command, io))) call = { ...call, auto: undefined }
     const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
     // the folder, resolved once: what the rules are matched against, what the card shows and where the run starts (the
@@ -1548,6 +1650,11 @@ export class TerminalHost {
     for (;;) {
       if (decision.kind === 'allow' && !pulled && !gitLine) {
         rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
+      } else if (!approved && this.takeApproved(key, command)) {
+        // the person approved this exact line on the app's own card a moment ago (a permission prompt's yes, the block
+        // card's 실행): that click is the approval, no second question
+        rule = undefined
+        approved = { always: [] }
       } else if (onVerdict && !byVerdict) {
         // step 4: the review let it through, this computer is in 자동, no floor: no click (a clicked or Always-allowed
         // run's hooks stay on, as in Claude Code: it is not a read-only no-click run)

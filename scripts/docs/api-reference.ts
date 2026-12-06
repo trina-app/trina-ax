@@ -63,6 +63,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   SYNC: 'Folder sync from the desktop app (a project folder kept in step with the team folder)',
   SYNC_HISTORY: 'A synced folder\'s whole-folder history and restore (Files › Version history)',
   SYNC_GITHUB: 'A project folder kept in step by a GitHub repository instead of folder sync (the desktop app\'s link choice)',
+  TERMINAL_AUTO: 'Auto mode for the AI\'s commands: the desktop app checks a verdict the server gave a terminal call',
 }
 
 const WHO: Record<Endpoint['auth'], string> = {

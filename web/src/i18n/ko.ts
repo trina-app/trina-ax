@@ -3193,6 +3193,7 @@ export const ko = {
   'usage.total': '합계',
   'usage.none': '이 기간에 사용 기록이 없어요.',
   'usage.console.desc': "팀 전체의 답변과 토큰을 기간별로 봐요. 날짜는 팀 시간대({tz}) 기준이고, 데이터는 내 시간으로 {at} 기준이에요.",
+  'usage.autoNote': "자동 모드의 명령 검사는 AI 답변과 함께 처리돼서, 그 사용량은 여기에 따로 보이지 않아요.",
   'usage.pill.all': "전체",
   'usage.pill.range': "기간",
   'usage.range.today': "오늘",

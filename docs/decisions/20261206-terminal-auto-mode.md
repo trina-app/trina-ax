@@ -151,6 +151,35 @@
   at any depth (`config`, `HEAD`, `objects`, `refs`, `hooks`) count as protected too, as in Claude Code's list.
   Offered only in an Auto turn; the app writes only on the verdict in its own 자동. Asking in 매번 묻기 ("이 폴더의 파일
   수정") comes with the run card after the pane's removal.
+- **PR c: how the gates are closed.**
+  - **Gate 1, the verdict:** the server keeps each verdict it gives (`realtime/terminal-verdicts.ts`: the person, the
+    tool, the exact line or path, until the call's deadline, read once). Before a run or a write goes with no click, the
+    app's main process asks `GET /api/terminal/verdicts/:callId` through its own session and believes the verdict only
+    when the record is for this tool and names this exact line. Script in the team page can add `auto` to a call it
+    relays, but it cannot make the server's record. No answer, another line, another person, an older server: the card.
+  - **Gate 2, protected writes:** a write to a protected path (above) never goes on a verdict; it asks on the app's run
+    card ("파일 수정", the path, "설정이나 훅 파일이에요", the start of the text under 자세히; 저장 / 저장 안 함). In 매번
+    묻기 every write asks there.
+  - **Gate 3, tests:** tests/unit/e-terminal-auto-host.test.ts "gate 1", "terminal_write", "the permission prompt and the
+    block card", "the mode sheet and the one-time question"; tests/unit/b-terminal-auto-mode.test.ts "PR c"; and the
+    earlier floor, received-code and review tests.
+- **Rule, the mode sheet (PR c):** on the desktop the composer's pill opens the app's own card: 매번 묻기 / 자동, one line
+  each, "이 컴퓨터의 모든 채팅에 적용돼요". Only a yes there turns this computer's 자동 on; the page only opens it and saves
+  the mode chosen as the person's value. A connection that cannot use Auto (`Me.user.terminalAutoOff`) gets the reason
+  ("이 AI 연결에서는 자동 모드를 쓸 수 없어요") and 닫기 only.
+- **Rule, first run (PR c):** while a person has not chosen (`Me.user.autoModeSet` absent) the app asks once per person
+  on that computer: "자동 모드로 바꿀까요?" (team `allowed`; 바꾸기 / 그대로 두기) or "자동 모드로 시작할까요?" (team `default`).
+  The computer's 자동 still needs that click. The team default now changes: a team whose admin never set the value reads
+  `allowed`, a new team stores `default` at setup, a value an admin set stays.
+- **Rule, a block (PR c):** a run the review refused puts the app's block card up ("자동 모드가 막았어요", the plain reason,
+  the line; 닫기 / 실행). 실행 runs that exact line once as the person's own click (audited `by: person`), and the AI is told
+  with its next terminal result. The turn does not wait for the card.
+- **Rule, the prompt (PR c):** an Auto turn passes `--permission-prompt-tool` (the pause after 20 refused runs in one
+  answer, an ask rule). For terminal_run it asks on the app's run card and runs nothing; a yes is kept by the app itself
+  for that line in that chat (single use, 3 minutes), so the run that follows goes with no second question; the tool
+  answers Claude Code with the input unchanged (the line shown is the line run). Anything else is no.
+- **Version:** the app now reports pane version 6 (`TERMINAL_BRIDGE_VERSION_AUTO`); Admin › Usage says the review's own
+  usage is part of the AI's answers and not shown on its own.
 - **Left out of PR a (desktop and web, PRs b and c):** the app's side of the turn-start report and the rule check, the
   floors and the verdict order on the app, the mode sheet behind the pill, the first-run notice and question, "앞으로
   자동으로" in the run card, the block card with 실행, received code through every git way, `terminal_write`,

@@ -11,6 +11,7 @@ import type { Logger } from '../log'
 import { CallRelay, isChromeWindow, type CallRelayOptions, type WindowTransport } from './call-relay'
 import { BrowserUploads } from './browser-uploads'
 import { TerminalOutTickets } from './terminal-out'
+import { TerminalVerdicts } from './terminal-verdicts'
 import type { ChromeLinks } from '../chrome/links'
 
 /** The relay's windows: the hub's desktop windows, and the person's linked Chrome (`chrome:<linkId>`, chrome/links.ts) */
@@ -39,6 +40,8 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
   readonly uploads = new BrowserUploads()
   /** terminal_files out's single-use upload tickets (terminal-out.ts) */
   readonly terminalOut = new TerminalOutTickets()
+  /** Auto mode's verdicts as the server gave them, for the desktop app's own check (terminal-verdicts.ts) */
+  readonly verdicts = new TerminalVerdicts()
 
   private chromeSlowMs: number
   private chromePickUpMs: number
@@ -83,7 +86,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       if (typeof made === 'string') return { callId, ok: false, content: [], error: made }
       args = made
     }
-    try { return await this.send(o, callId, deadline, args) } finally { this.uploads.revokeCall(callId); this.terminalOut.revokeCall(callId) }
+    try { return await this.send(o, callId, deadline, args) } finally { this.uploads.revokeCall(callId); this.terminalOut.revokeCall(callId); this.verdicts.revokeCall(callId) }
   }
 
   private async send(o: Parameters<BrowserRelay['call']>[0], callId: string, deadline: number, args: Record<string, unknown>): Promise<BrowserResult> {
@@ -105,6 +108,11 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       ...(o.terminal?.auto && (o.tool === 'terminal_run' || o.tool === 'terminal_write') && !isChromeWindow(o.windowId) ? { auto: { verdict: 'allowed' as const, by: o.terminal.auto.by } } : {}),
       ...(o.shared && TerminalToolName.safeParse(o.tool).success ? { shared: { chat: o.shared.chat.slice(0, 120) } } : {}),
       ...(o.run ? { run: { id: o.run.id.slice(0, 100), title: o.run.title.slice(0, 80), ...(o.run.here ? { here: true as const, ...(o.run.pageSite ? { pageSite: true as const } : {}) } : {}) } } : {}),
+    }
+    // Auto mode: the verdict this call carries, kept for the app's own check (GET /api/terminal/verdicts/:callId)
+    if (call.auto && (o.tool === 'terminal_run' || o.tool === 'terminal_write')) {
+      const line = o.tool === 'terminal_run' ? (typeof args.command === 'string' ? args.command : '') : (typeof args.path === 'string' ? args.path : '')
+      this.verdicts.issue(callId, { userId: o.userId, tool: o.tool, line, by: call.auto.by, expiresAt: deadline })
     }
     // a linked Chrome acks a call the moment it gets it: one that has not after a while is asleep or gone quiet
     const pickUp = isChromeWindow(o.windowId) ? { slowMs: this.chromeSlowMs, ...(o.onSlow ? { onSlow: o.onSlow } : {}), failMs: this.chromePickUpMs, error: CHROME_NOT_PICKED_UP(Math.round(this.chromePickUpMs / 1000)) } : undefined

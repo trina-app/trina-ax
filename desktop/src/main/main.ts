@@ -34,7 +34,7 @@ import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, 
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { DESKTOP_BRIDGE_GLOBAL, DESKTOP_BRIDGE_VERSION } from '@mycel/shared/desktop-bridge'
 import { PRODUCT } from '@mycel/shared/product'
-import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL, TERMINAL_CHECK_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL } from '@mycel/shared/api/browser-app'
+import { AppBrowserCall as BrowserCall, FOLDER_SYNC_CALL, TERMINAL_BLOCKED_CALL, TERMINAL_CHECK_CALL, TERMINAL_PROMPT_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL } from '@mycel/shared/api/browser-app'
 import { LocalCall, LOCAL_APPS_BRIDGE_VERSION, type LocalResult } from '@mycel/shared/api/local-apps'
 import { errorResult } from '../common/browser-result'
 import { asUiLocale, DEFAULT_UI_LOCALE, STRINGS, t, type UiKey, type UiLocale } from '../common/i18n'
@@ -54,7 +54,7 @@ import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
-import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SYNC, TERMINAL_CHAT_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_AUTO, TERMINAL_BRIDGE_VERSION_SYNC, TERMINAL_CHAT_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
 import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
 import { AppTray, keepsRunningInTray } from './tray'
@@ -726,7 +726,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SYNC : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), dictationScope: whisperWorker ? 'blocked' : 'all', googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_AUTO : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, terminalChat: terminal.available ? TERMINAL_CHAT_BRIDGE_VERSION : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -777,6 +777,20 @@ function registerIpc() {
   ipcMain.on('bridge:terminal-composer', (e, box: unknown) => fromApp(e) && win?.composerAt(asBox(box)))
   ipcMain.on('bridge:terminal-panel', (e, box: unknown) => fromApp(e) && terminal.available && win?.openFolderPanel(asBox(box) ?? { x: 0, y: 0, width: 0, height: 0 }))
   ipcMain.handle('bridge:terminal-chip', (e) => (fromApp(e) ? terminal.chip() : null))
+  // Auto mode's sheet (docs/decisions/20261206-terminal-auto-mode.md): the page only opens it; the choice is made on the
+  // app's own card and only there can 자동 be turned on. The page gets the mode chosen back (to save the person's value)
+  ipcMain.handle('bridge:terminal-auto-mode', async (e, raw: unknown) => {
+    if (!fromApp(e) || !terminal.available || !win) return null
+    const team = win.team?.id
+    const me = await win.terminalPerson()
+    if (!team || !me || win.team?.id !== team) return null
+    const o = (raw && typeof raw === 'object' ? raw : {}) as { first?: unknown; team?: unknown; off?: unknown }
+    return terminal.openAutoMode(team, me, {
+      ...(o.first === true ? { first: true } : {}),
+      ...(o.team === 'allowed' || o.team === 'default' ? { team: o.team } : {}),
+      ...(o.off === 'engine' || o.off === 'gateway' || o.off === 'office-login' || o.off === 'connection' ? { off: o.off } : {}),
+    })
+  })
   ipcMain.handle('bridge:terminal-output', async (e, callId: unknown) => {
     if (!fromApp(e) || typeof callId !== 'string' || callId.length > 100 || !terminal.available) return null
     const me = await win?.terminalPerson()
@@ -804,7 +818,7 @@ function registerIpc() {
     if (!call.success) return errorResult(callId, 'Malformed browser call.')
     // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
     // on the terminal pane's own bar, never the page's
-    if (isTerminalTool(call.data.tool) || call.data.tool === FOLDER_SYNC_CALL || call.data.tool === TERMINAL_TURN_CALL || call.data.tool === TERMINAL_CHECK_CALL || call.data.tool === TERMINAL_WRITE_CALL) {
+    if (isTerminalTool(call.data.tool) || call.data.tool === FOLDER_SYNC_CALL || call.data.tool === TERMINAL_TURN_CALL || call.data.tool === TERMINAL_CHECK_CALL || call.data.tool === TERMINAL_WRITE_CALL || call.data.tool === TERMINAL_BLOCKED_CALL || call.data.tool === TERMINAL_PROMPT_CALL) {
       const team = win!.team?.id
       if (!team) return errorResult(call.data.callId, 'No team is open in the desktop app.')
       // the person signed in to this team, as the app itself checks it (the tabs and rules are theirs)
@@ -817,7 +831,9 @@ function registerIpc() {
       // for them until its mode sheet ships (TERMINAL_BRIDGE_VERSION_AUTO)
       if (call.data.tool === TERMINAL_TURN_CALL) return terminal.autoTurn(team, me, call.data)
       if (call.data.tool === TERMINAL_CHECK_CALL) return terminal.autoCheck(team, me, call.data)
-      if (call.data.tool === TERMINAL_WRITE_CALL) return terminal.aiWrite(team, me, call.data)
+      if (call.data.tool === TERMINAL_WRITE_CALL) return terminal.aiWrite(team, me, call.data, win!.teamIo())
+      if (call.data.tool === TERMINAL_PROMPT_CALL) return terminal.aiPrompt(team, me, call.data)
+      if (call.data.tool === TERMINAL_BLOCKED_CALL) return terminal.aiBlocked(team, me, call.data, win!.teamIo(), win!.syncHttp())
       return terminal.aiCall(team, me, call.data, win!.teamIo(), win!.syncHttp())
     }
     if (!win!.pane) return errorResult(call.data.callId, 'The browser pane is not available (no team is open).')

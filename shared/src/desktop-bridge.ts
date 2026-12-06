@@ -582,6 +582,11 @@ export interface DesktopBridge {
     /** a run's output for its step's Details (the call id the page relayed): plain text, secrets masked; null when this
      * app does not have it (another computer's run, an older one, after a restart) */
     output(callId: string): Promise<{ text: string; running: boolean; waiting: boolean } | null>
+    /** Auto mode's sheet (docs/decisions/20261206-terminal-auto-mode.md): 매번 묻기 / 자동 on the app's own card; the page
+     * only opens it (the composer's pill, the one-time question). `first`: the one-time question (null when it was shown
+     * on this computer already); `team`: the team value; `off`: why the AI's connection cannot use Auto. Resolves to the
+     * mode chosen (null: no answer); the page then saves it as the person's own value. Absent: an older app. */
+    autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection' }): Promise<'ask' | 'auto' | null>
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>

@@ -40,14 +40,34 @@ function setup(rules: string[] = []) {
   s.rules = { 'team/A': rules.map((pattern, i) => ({ id: `r${i}`, pattern, folder, at: '2026-12-06T00:00:00Z' })) }
   t.setPerson('team', 'A')
   t.setContext('team', 'chat1', { id: 'p1', name: 'Shop' })
+  // the window places each new card on the screen (app-window.ts markShown), long enough ago for a press to count
+  const h = t as unknown as { tell(): void; asks: { shownAt?: number }[] }
+  const tell = h.tell.bind(t)
+  h.tell = () => { for (const a of h.asks) a.shownAt ??= Date.now() - 5000; tell() }
   return { t, folder, flags: new FlagStore(join(userData, 'folder-sync', 'flags.json')) }
 }
 let seq = 0
 const VERDICT = { verdict: 'allowed' as const, by: 'classifier' as const }
-const run = (command: string, auto?: typeof VERDICT) => ({ callId: `c${++seq}`, chatId: 'chat1', turnId: '01900000-0000-7000-8000-000000000000', tool: 'terminal_run', args: { command }, user: 'A', ...(auto ? { auto } : {}) })
+/** the team server's own records of the verdicts it gave (gate 1 of PR c): read once through the app's own session */
+const issued = new Map<string, { by: string; tool: string; line: string }>()
+const io = {
+  get: async (path: string) => {
+    const id = decodeURIComponent(path.split('/').pop() ?? '')
+    const v = issued.get(id)
+    issued.delete(id)
+    return v ? new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } }) : new Response('{}', { status: 404 })
+  },
+  put: async () => new Response('{}', { status: 404 }),
+}
+/** a run; with `auto`, the server gave it that verdict (unless `forged`: the call claims one the server never gave) */
+const run = (command: string, auto?: typeof VERDICT, o: { forged?: boolean } = {}) => {
+  const callId = `c${++seq}`
+  if (auto && !o.forged) issued.set(callId, { by: 'classifier', tool: 'terminal_run', line: command })
+  return { callId, chatId: 'chat1', turnId: '01900000-0000-7000-8000-000000000000', tool: 'terminal_run', args: { command }, user: 'A', ...(auto ? { auto } : {}) }
+}
 /** a run that must ask: wait for its card, say no, and give the card */
 async function asks(t: TerminalHost, call: ReturnType<typeof run>) {
-  const p = t.aiCall('team', 'A', call)
+  const p = t.aiCall('team', 'A', call, io)
   for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
   const ask = t.state().ask
   if (ask) t.cancel(call.callId)
@@ -92,7 +112,7 @@ describe('the order of a run', () => {
   test('in 자동 a verdict runs with no click (by verdict)', async () => {
     const { t } = setup()
     t.setAutoMode('team', 'A', 'auto')
-    const r = await t.aiCall('team', 'A', run('npm run build', VERDICT))
+    const r = await t.aiCall('team', 'A', run('npm run build', VERDICT), io)
     expect(t.state().ask).toBeNull()
     expect(r.terminal?.outcome).toBe('ran')
     expect(r.terminal?.by).toBe('verdict')
@@ -120,54 +140,178 @@ describe('the order of a run', () => {
   })
   test('a ` *` rule runs in 매번 묻기, not in 자동 (the review decides there); an exact rule runs in both', async () => {
     const a = setup(['npm run *'])
-    expect((await a.t.aiCall('team', 'A', run('npm run build'))).terminal?.by).toBe('rule')
+    expect((await a.t.aiCall('team', 'A', run('npm run build'), io)).terminal?.by).toBe('rule')
     a.t.setAutoMode('team', 'A', 'auto')
     expect(await asks(a.t, run('npm run build'))).not.toBeNull()
     const b = setup(['npm run build'])
     b.t.setAutoMode('team', 'A', 'auto')
-    expect((await b.t.aiCall('team', 'A', run('npm run build'))).terminal?.by).toBe('rule')
+    expect((await b.t.aiCall('team', 'A', run('npm run build'), io)).terminal?.by).toBe('rule')
   })
 })
 
 describe('terminal_write', () => {
-  const write = (t: TerminalHost, path: string, content = 'hello\n', auto: typeof VERDICT | null = VERDICT) =>
-    t.aiWrite('team', 'A', { callId: `w${++seq}`, chatId: 'chat1', tool: 'terminal_write', args: { path, content }, user: 'A', ...(auto ? { auto } : {}) })
-  test('in 자동 on a verdict: written in the folder (parents made), by verdict', () => {
+  /** a write; with `auto` the server gave it a verdict for this path */
+  const write = (t: TerminalHost, path: string, content = 'hello\n', auto: typeof VERDICT | null = VERDICT) => {
+    const callId = `w${++seq}`
+    if (auto) issued.set(callId, { by: 'classifier', tool: 'terminal_write', line: path })
+    return t.aiWrite('team', 'A', { callId, chatId: 'chat1', tool: 'terminal_write', args: { path, content }, user: 'A', ...(auto ? { auto } : {}) }, io)
+  }
+  /** a write that must ask on the card: its question, then no */
+  const writeAsks = async (t: TerminalHost, path: string, auto: typeof VERDICT | null = VERDICT) => {
+    const p = write(t, path, 'x', auto)
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    const ask = t.state().ask
+    if (ask) t.answer(ask.id, false, ask.command)
+    for (let i = 0; i < 40 && t.state().ask; i++) await sleep(25)
+    if (t.state().ask) t.cancel(t.state().ask!.id)
+    return { ask, r: await p }
+  }
+  test('in 자동 on a verdict the server confirms: written in the folder (parents made), by verdict', async () => {
     const { t, folder } = setup()
     t.setAutoMode('team', 'A', 'auto')
-    const r = write(t, 'src/new/app.ts', 'export const x = 1\n')
+    const r = await write(t, 'src/new/app.ts', 'export const x = 1\n')
     expect(r.ok).toBe(true)
     expect(r.terminal).toEqual({ outcome: 'ran', by: 'verdict' })
     expect(readFileSync(join(folder, 'src/new/app.ts'), 'utf8')).toBe('export const x = 1\n')
   })
-  test('매번 묻기, or no verdict: not written', () => {
+  test('매번 묻기, no verdict, or a verdict the server never gave: the card asks (no: not written)', async () => {
     const { t, folder } = setup()
-    expect(write(t, 'a.txt').terminal?.outcome).toBe('refused')
+    expect((await writeAsks(t, 'a.txt')).ask?.kind).toBe('write')
     t.setAutoMode('team', 'A', 'auto')
-    expect(write(t, 'a.txt', 'x', null).terminal?.outcome).toBe('refused')
+    expect((await writeAsks(t, 'a.txt', null)).ask?.kind).toBe('write')
+    const forged = t.aiWrite('team', 'A', { callId: 'forged-w', chatId: 'chat1', tool: 'terminal_write', args: { path: 'a.txt', content: 'x' }, user: 'A', auto: VERDICT }, io)
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    expect(t.state().ask?.kind).toBe('write')
+    t.answer(t.state().ask!.id, false, t.state().ask!.command)
+    await forged
     expect(existsSync(join(folder, 'a.txt'))).toBe(false)
   })
-  test('outside the folder, .git, node_modules, through a link: refused, nothing written outside', () => {
+  test('outside the folder, .git, node_modules, through a link: refused, nothing written outside', async () => {
     const { t, folder } = setup()
     t.setAutoMode('team', 'A', 'auto')
     const outside = temp()
     symlinkSync(outside, join(folder, 'out'))
-    for (const p of ['../x.txt', '/etc/x', '.git/hooks/pre-commit', 'node_modules/x.js', 'out/x.txt']) expect([p, write(t, p).terminal?.outcome]).toEqual([p, 'guard'])
+    for (const p of ['../x.txt', '/etc/x', '.git/hooks/pre-commit', 'node_modules/x.js', 'out/x.txt']) expect([p, (await write(t, p)).terminal?.outcome]).toEqual([p, 'guard'])
     expect(existsSync(join(outside, 'x.txt'))).toBe(false)
   })
-  test('b2: .git in any letter case never, a protected file waits for the person (not on a verdict)', () => {
+  test('.git in any letter case never; a protected file goes to the run card even with a verdict (gate 2)', async () => {
     const { t, folder } = setup()
     t.setAutoMode('team', 'A', 'auto')
-    expect(write(t, '.GIT/config', '[alias]\n x = !sh\n').terminal?.outcome).toBe('guard')
+    expect((await write(t, '.GIT/config', '[alias]\n x = !sh\n')).terminal?.outcome).toBe('guard')
     expect(readFileSync(join(folder, '.git', 'config'), 'utf8')).not.toContain('alias')
     for (const p of ['.husky/pre-commit', '.github/workflows/ci.yml', '.npmrc', '.vscode/tasks.json']) {
-      expect([p, write(t, p).terminal?.outcome]).toEqual([p, 'refused'])
+      const { ask, r } = await writeAsks(t, p)
+      expect([p, ask?.kind, ask?.protectedPath, r.terminal?.outcome]).toEqual([p, 'write', true, 'declined'])
       expect(existsSync(join(folder, p))).toBe(false)
     }
   })
-  test('another person: refused', () => {
+  test('another person: refused', async () => {
     const { t } = setup()
     t.setAutoMode('team', 'A', 'auto')
-    expect(t.aiWrite('team', 'A', { callId: 'w', chatId: 'chat1', tool: 'terminal_write', args: { path: 'a', content: 'x' }, user: 'B', auto: VERDICT }).terminal?.outcome).toBe('refused')
+    expect((await t.aiWrite('team', 'A', { callId: 'w', chatId: 'chat1', tool: 'terminal_write', args: { path: 'a', content: 'x' }, user: 'B', auto: VERDICT }, io)).terminal?.outcome).toBe('refused')
+  })
+})
+
+describe('gate 1: a verdict counts only when the team server confirms it to the app itself', () => {
+  test('a verdict the server never gave (script in the page added it): the card asks', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    expect(await asks(t, run('npm run build', VERDICT, { forged: true }))).not.toBeNull()
+  })
+  test('a verdict for another line: the card asks', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    const call = run('npm run build', VERDICT)
+    issued.set(call.callId, { by: 'classifier', tool: 'terminal_run', line: 'npm test' })
+    expect(await asks(t, call)).not.toBeNull()
+  })
+  test('no way to ask the server (no io): the card asks', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    const call = run('npm run build', VERDICT)
+    const p = t.aiCall('team', 'A', call)
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    expect(t.state().ask).not.toBeNull()
+    t.cancel(call.callId)
+    await p
+  })
+})
+
+describe('the permission prompt and the block card (on the app\'s own card)', () => {
+  test('a prompt\'s yes is kept by the app for that line: the run that follows goes with no second question', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    const p = t.aiPrompt('team', 'A', { callId: 'pr1', chatId: 'chat1', tool: 'terminal_prompt', args: { command: 'npm publish' }, user: 'A' })
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    const ask = t.state().ask!
+    expect(ask.command).toBe('npm publish')
+    await sleep(1100)
+    t.answer(ask.id, true, ask.command)
+    expect((await p).prompt).toEqual({ allow: true })
+    const r = await t.aiCall('team', 'A', run('npm publish'), io)
+    expect(r.terminal?.by).toBe('person')
+    expect(t.state().ask).toBeNull()
+  })
+  test('a prompt\'s no, and a prompt for another person: no', async () => {
+    const { t } = setup()
+    const p = t.aiPrompt('team', 'A', { callId: 'pr2', chatId: 'chat1', tool: 'terminal_prompt', args: { command: 'npm publish' }, user: 'A' })
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    t.answer(t.state().ask!.id, false, t.state().ask!.command)
+    expect((await p).prompt).toEqual({ allow: false })
+    expect((await t.aiPrompt('team', 'A', { callId: 'pr3', chatId: 'chat1', tool: 'terminal_prompt', args: { command: 'x' }, user: 'B' })).prompt).toEqual({ allow: false })
+  })
+  test('the block card: 닫기 runs nothing; 실행 runs that exact line once as the person\'s click', async () => {
+    const { t } = setup()
+    const a = t.aiBlocked('team', 'A', { callId: 'b1', chatId: 'chat1', tool: 'terminal_blocked', args: { command: 'git push --force origin main', reason: '[Destructive or Unwanted Actions]' }, user: 'A' }, io)
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    expect(t.state().ask).toEqual(expect.objectContaining({ kind: 'blocked', command: 'git push --force origin main', blockReason: '[Destructive or Unwanted Actions]' }))
+    t.answer(t.state().ask!.id, false, t.state().ask!.command)
+    expect((await a).terminal?.outcome).toBe('declined')
+    const b = t.aiBlocked('team', 'A', { callId: 'b2', chatId: 'chat1', tool: 'terminal_blocked', args: { command: 'npm run build', reason: '[Destructive or Unwanted Actions]' }, user: 'A' }, io)
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    const ask = t.state().ask!
+    await sleep(1100)
+    t.answer(ask.id, true, ask.command)
+    const r = await b
+    expect(r.terminal?.outcome).toBe('ran')
+    expect(r.terminal?.by).toBe('person')
+  })
+})
+
+describe('the mode sheet and the one-time question (the app\'s own card)', () => {
+  const answerSheet = async (t: TerminalHost, yes: boolean) => {
+    for (let i = 0; i < 40 && !t.state().ask; i++) await sleep(25)
+    const ask = t.state().ask!
+    await sleep(1100)
+    t.answer(ask.id, yes, ask.command)
+    return ask
+  }
+  test('자동 is turned on only by the person\'s yes on the sheet; 매번 묻기 by a no', async () => {
+    const { t } = setup()
+    const p = t.openAutoMode('team', 'A')
+    const ask = await answerSheet(t, true)
+    expect(ask).toEqual(expect.objectContaining({ kind: 'auto-mode', autoNow: 'ask' }))
+    expect(await p).toBe('auto')
+    expect(t.autoMode('team', 'A')).toBe('auto')
+    const q = t.openAutoMode('team', 'A')
+    await answerSheet(t, false)
+    expect(await q).toBe('ask')
+    expect(t.autoMode('team', 'A')).toBe('ask')
+  })
+  test('the one-time question shows once per person on this computer', async () => {
+    const { t } = setup()
+    const p = t.openAutoMode('team', 'A', { first: true, team: 'allowed' })
+    const ask = await answerSheet(t, false)
+    expect(ask.autoFirst).toBe('allowed')
+    expect(await p).toBe('ask')
+    expect(await t.openAutoMode('team', 'A', { first: true, team: 'allowed' })).toBeNull()
+  })
+  test('a connection that cannot use Auto: the sheet says why and never turns it on', async () => {
+    const { t } = setup()
+    const p = t.openAutoMode('team', 'A', { off: 'gateway' })
+    const ask = await answerSheet(t, true)
+    expect(ask.autoOff).toBe('gateway')
+    expect(await p).toBe('ask')
+    expect(t.autoMode('team', 'A')).toBe('ask')
   })
 })

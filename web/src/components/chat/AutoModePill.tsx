@@ -3,9 +3,14 @@
 // undo; after a yes there, later taps change it at once. Shown only while the team lets this person use it
 // (Me.team.autoMode: never for a guest, never with the team value off), and not in a confidential chat. The server
 // keeps the value (PUT /api/ai-allowances/auto-mode) and decides every card; this pill only shows and changes it.
+// In the desktop app (docs/decisions/20261206-terminal-auto-mode.md) the pill opens the app's own sheet instead: 매번 묻기 /
+// 자동 for the AI's commands too, chosen on the app's card (the page can never turn the computer's 자동 on); the mode chosen
+// there is saved as the person's value. The app also asks each person once (the one-time question) while they have not
+// chosen (Me.user.autoModeSet).
 import clsx from 'clsx'
 import { Zap } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { desktop } from '../../lib/desktop'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
 import { useMe, useSession } from '../../store/session'
@@ -22,10 +27,35 @@ export function AutoModePill({ hidden }: { hidden?: boolean }) {
   const locale = useLocale()
   const me = useMe()
   const [busy, setBusy] = useState(false)
+  const sheet = desktop()?.terminalChat?.autoMode
+  const teamValue = me?.team?.autoMode
+  const off = me?.user?.terminalAutoOff
+  const chosen = me?.user?.autoModeSet === true
+  /** save what the app's sheet chose as the person's value (only when it differs) */
+  const save = async (mode: 'ask' | 'auto' | null, now: boolean) => {
+    if (mode === null || (mode === 'auto') === now) { if (mode !== null && !chosen) await api.call(API.setAutoMode, { body: { on: mode === 'auto', via: 'pill' } }).catch(() => {}); return }
+    await api.call(API.setAutoMode, { body: { on: mode === 'auto', via: 'pill' } })
+    await useSession.getState().refreshMe()
+  }
+  // the one-time question, on the app's own card (the app shows it once per person on that computer)
+  useEffect(() => {
+    if (hidden || !sheet || !teamValue || chosen || off) return
+    let live = true
+    void sheet({ first: true, team: teamValue }).then(async (mode) => { if (live) await save(mode, me?.user?.autoMode === true) }).catch(() => {})
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidden, !!sheet, teamValue, chosen, off])
   if (hidden || !me?.team?.autoMode) return null
   const on = me.user?.autoMode === true
   const change = async () => {
     if (busy) return
+    if (sheet) {
+      setBusy(true)
+      try { await save(await sheet({ ...(off ? { off } : {}) }), on) }
+      catch (e) { toast({ level: 'error', text: errorText(e, locale, t('error.network')) }) }
+      finally { setBusy(false) }
+      return
+    }
     if (!on && !seen()) {
       const yes = await confirmDialog({
         title: t('autoMode.intro.title'),

@@ -144,12 +144,41 @@ function alwaysTitle(q: RunQuestion): string {
   return starts.length === 1 && starts[0]!.exact ? tr('term.alwaysExact', { folder: q.name }) : tr('term.alwaysStart', { folder: q.name, start: starts.map((x) => x.start).join(tr('term.alwaysOr')) })
 }
 
+/** Auto mode's plain reason for a run the review refused, by its category (the server's words are never shown) */
+function blockedWhy(reason: string | undefined): UiKey {
+  const r = reason ?? ''
+  if (/destructive|unwanted/i.test(r)) return 'blocked.destructive'
+  if (/oversight|untrusted|download/i.test(r)) return 'blocked.download'
+  if (/leak|sensitive|exfil|credential/i.test(r)) return 'blocked.leak'
+  return 'blocked.risky'
+}
+
+/** Auto mode's sheet (the composer's pill on the desktop, or the one-time question): 매번 묻기 / 자동, the app's own card.
+ * A connection that cannot use Auto: the reason and 닫기 only. */
+function autoCard(q: RunQuestion): HTMLElement {
+  buttons.length = 0
+  const title = q.autoFirst === 'default' ? tr('auto.firstDefault') : q.autoFirst ? tr('auto.firstAllowed') : tr('auto.title')
+  const off = q.autoOff ? h('div', { class: 'rc-why', 'data-testid': 'auto-off' }, tr(q.autoOff === 'engine' ? 'auto.offEngine' : 'auto.offConnection')) : null
+  const choice = (key: UiKey, note: UiKey, on: boolean) => h('div', { class: 'rc-sub', 'data-testid': on ? 'auto-now' : undefined }, `${tr(key)}${on ? ' ✓' : ''} · ${tr(note)}`)
+  const row = q.autoOff
+    ? h('div', { class: 'rc-actions' }, btn(tr('auto.close'), 'auto-close', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true, primary: true }))
+    : h('div', { class: 'rc-actions' },
+      btn(q.autoFirst ? tr('auto.keep') : tr('auto.ask'), 'auto-ask', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true }),
+      btn(q.autoFirst ? tr('auto.switch') : tr('auto.auto'), 'auto-auto', (b) => can(b) && ui.term.answer(askId, true, askShown), { primary: true }))
+  return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-ask', 'data-kind': 'auto-mode' },
+    h('div', { class: 'rc-head' }, icon('run', 'rc-head-icon'), h('div', { class: 'rc-titles' }, h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, title), h('div', { class: 'rc-where' }, tr('auto.scope')))),
+    choice('auto.ask', 'auto.askNote', q.autoNow !== 'auto'),
+    choice('auto.auto', 'auto.autoNote', q.autoNow === 'auto'),
+    h('div', { class: 'rc-foot' }, off, row),
+  )
+}
+
 function runCard(q: RunQuestion): HTMLElement {
-  const title = q.kind === 'run' ? tr(WORDS_KEY[q.words ?? 'run']) : q.kind === 'in' ? tr('term.filesIn') : q.kind === 'out' ? tr('term.filesOut') : tr('sync.deletesAsk', { count: String(q.sync?.count ?? 0), place: q.sync?.folder ?? '' })
+  const title = q.kind === 'run' ? tr(WORDS_KEY[q.words ?? 'run']) : q.kind === 'blocked' ? tr('blocked.title') : q.kind === 'write' ? tr('write.title') : q.kind === 'in' ? tr('term.filesIn') : q.kind === 'out' ? tr('term.filesOut') : tr('sync.deletesAsk', { count: String(q.sync?.count ?? 0), place: q.sync?.folder ?? '' })
   // the line wraps (at most 4 lines; review L5), nothing is cut out of its middle; the whole line is under Details
   const line = q.kind === 'sync-deletes' ? null : h('code', { class: 'rc-code rc-line', 'data-testid': 'term-ask-line', title: q.command }, q.command)
-  const yes = q.kind === 'in' ? tr('term.copy') : q.kind === 'out' ? tr('term.send') : q.kind === 'sync-deletes' ? tr('sync.delete') : tr('term.askRun')
-  const no = q.kind === 'run' ? tr('term.askDeny') : q.kind === 'sync-deletes' ? tr('sync.keepTeam') : tr('term.dontCopy')
+  const yes = q.kind === 'in' ? tr('term.copy') : q.kind === 'out' ? tr('term.send') : q.kind === 'sync-deletes' ? tr('sync.delete') : q.kind === 'write' ? tr('write.save') : tr('term.askRun')
+  const no = q.kind === 'run' ? tr('term.askDeny') : q.kind === 'blocked' ? tr('auto.close') : q.kind === 'write' ? tr('write.dont') : q.kind === 'sync-deletes' ? tr('sync.keepTeam') : tr('term.dontCopy')
   buttons.length = 0
   const row = h('div', { class: 'rc-actions' },
     btn(no, 'term-ask-deny', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true }),
@@ -166,11 +195,22 @@ function runCard(q: RunQuestion): HTMLElement {
     line,
     q.kind === 'out' && q.shared ? h('div', { class: 'rc-sub' }, tr('term.filesOutShared')) : null,
     q.kind === 'in' ? h('div', { class: 'rc-sub' }, tr('run.inNote')) : null,
+    q.kind === 'blocked' ? h('div', { class: 'rc-why', 'data-testid': 'term-blocked-why' }, tr(blockedWhy(q.blockReason))) : null,
+    q.kind === 'blocked' ? h('div', { class: 'rc-sub' }, tr('blocked.runNote')) : null,
+    q.kind === 'write' && q.protectedPath ? h('div', { class: 'rc-why', 'data-testid': 'term-write-protected' }, tr('write.protected')) : null,
+    q.kind === 'write' && q.preview !== undefined ? previewDetails(q.preview) : null,
     riskLine(q),
     q.longRunning ? h('div', { class: 'rc-sub', 'data-testid': 'term-ask-long' }, tr('run.long')) : null,
     q.kind === 'run' ? details(q) : null,
     h('div', { class: 'rc-foot' }, whyLine(q), row),
   )
+}
+
+/** a write's new text, under Details (the start of it) */
+function previewDetails(text: string): HTMLElement {
+  const d = h('details', { class: 'rc-details', 'data-testid': 'term-write-preview' }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.details')), h('code', { class: 'rc-code rc-code-full' }, text))
+  d.addEventListener('toggle', () => reportSize())
+  return d
 }
 
 function queuedLabel(): HTMLElement | null {
@@ -383,7 +423,7 @@ function render() {
     askId = q.id
     askShown = q.command
     askOffer = [...q.offer]
-    const card = q.kind === 'folder' ? folderCard(q) : q.kind === 'sync-github' ? githubCard(q) : runCard(q)
+    const card = q.kind === 'folder' ? folderCard(q) : q.kind === 'sync-github' ? githubCard(q) : q.kind === 'auto-mode' ? autoCard(q) : runCard(q)
     root.replaceChildren(card)
     if (changed) lockAsk(card)
     else if (locked) { card.dataset.locked = 'true'; for (const b of buttons) b.disabled = true }

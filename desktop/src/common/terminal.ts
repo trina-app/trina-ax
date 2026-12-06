@@ -84,7 +84,17 @@ export interface RunQuestion {
   id: string
   /** run a line; which folder first (`folder`); copy files into the folder (in: `command` lists the names) or out to the
    * team (out: the paths); a large delete of the folder sync (sync-deletes); GitHub mode's steps (sync-github) */
-  kind: 'run' | 'folder' | 'in' | 'out' | 'sync-deletes' | 'sync-github'
+  kind: 'run' | 'folder' | 'in' | 'out' | 'sync-deletes' | 'sync-github' | 'write' | 'blocked' | 'auto-mode'
+  /** blocked (Auto mode: a run the review refused): the review's category ("[Destructive or Unwanted Actions]") */
+  blockReason?: string
+  /** write (terminal_write): the start of the new text, under Details; the path is a protected one (hooks, CI, settings) */
+  preview?: string
+  protectedPath?: boolean
+  /** auto-mode (the mode sheet): this computer's mode now; `autoFirst`: the one-time question, with the team value;
+   * `autoOff`: why the AI's connection cannot use Auto (no 자동 button then) */
+  autoNow?: 'ask' | 'auto'
+  autoFirst?: 'allowed' | 'default'
+  autoOff?: 'engine' | 'gateway' | 'office-login' | 'connection'
   /** run: the app's own words for the line (SHELL_KIND_WORDS key, or a walk through the whole home folder) */
   words?: ShellKind | 'homeWalk'
   /** set by the app only; the card shows a seal-coloured line for anything but null */

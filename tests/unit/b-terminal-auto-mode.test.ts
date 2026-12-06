@@ -8,16 +8,18 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { TEAM_TOOL_PREFIX, TERMINAL_BRIDGE_VERSION_AUTO, TERMINAL_BRIDGE_VERSION_SYNC } from '@mycel/shared'
-import { AppBrowserCall, AppBrowserResult, TERMINAL_CHECK_CALL, TERMINAL_TURN_CALL } from '@mycel/shared/api'
+import { AppBrowserCall, AppBrowserResult, TERMINAL_CHECK_CALL, TERMINAL_PROMPT_CALL, TERMINAL_TURN_CALL } from '@mycel/shared/api'
 import { makeEnv } from '../lib/env'
-import { AUTO_REVIEWED_TOOLS, buildClaudeLaunch, TERMINAL_CHECK_TOOL, type ClaudeConf } from '../../server/src/engine/claude'
+import { AUTO_REVIEWED_TOOLS, buildClaudeLaunch, PERMISSION_PROMPT_TOOL, TERMINAL_CHECK_TOOL, type ClaudeConf } from '../../server/src/engine/claude'
 import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE, autoBlockReason, ClaudeStreamParser } from '../../server/src/engine/claude-parse'
 import {
-  AUTO_IN_SHARED_CHATS, AUTO_PAUSE_IN_ROW, AUTO_PAUSE_TOTAL, autoBlockKey, autoConnectionKind, autoEnvironment, plainName, RESERVED_TOOL_NAMES, countAutoBlock, countAutoPass, HOOK_ALLOW, HOOK_PASS, newAutoState,
+  AUTO_IN_SHARED_CHATS, AUTO_PAUSE_IN_ROW, AUTO_PAUSE_TOTAL, autoBlockKey, autoConnectionKind, autoEnvironment, permissionPromptTool, plainName, RESERVED_TOOL_NAMES, countAutoBlock, countAutoPass, HOOK_ALLOW, HOOK_PASS, newAutoState,
   takeAsked, terminalAutoConnectionOff, terminalAutoServerOff, terminalCheckTool, terminalTurnReport, trustedRemote,
 } from '../../server/src/chat/terminal-auto'
 import { terminalTool } from '../../server/src/chat/terminal-tools'
-import { updateTeamSettings } from '../../server/src/admin/settings'
+import { getSetting, getTeamSettings, updateTeamSettings } from '../../server/src/admin/settings'
+import { autoModeChosen, settleNewTeamAutoMode } from '../../server/src/chat/auto-mode'
+import { TerminalVerdicts } from '../../server/src/realtime/terminal-verdicts'
 
 const env = makeEnv('b-terminal-auto-mode')
 afterAll(() => env.db.close())
@@ -290,5 +292,72 @@ describe("the hook tool's name is reserved", () => {
     expect(RESERVED_TOOL_NAMES.has(TERMINAL_CHECK_TOOL)).toBe(true)
     const src = readFileSync(join(import.meta.dir, '../../server/src/chat/tools.ts'), 'utf8')
     expect(src).toContain('if (RESERVED_TOOL_NAMES.has(t.name) && !(t as unknown as Record<symbol, unknown>)[HOOK_TOOL])')
+  })
+})
+
+describe('PR c: the gates and the prompt', () => {
+  test('gate 1: the server keeps each verdict it gives, for its person and line, once, until the deadline', () => {
+    const v = new TerminalVerdicts()
+    v.issue('c1', { userId: 'alice', tool: 'terminal_run', line: 'npm test', by: 'classifier', expiresAt: Date.now() + 60_000 })
+    expect(v.take('c1', 'bob')).toBeNull()
+    expect(v.take('c1', 'alice')).toEqual({ by: 'classifier', tool: 'terminal_run', line: 'npm test' })
+    expect(v.take('c1', 'alice')).toBeNull()
+    v.issue('c2', { userId: 'alice', tool: 'terminal_run', line: 'x', by: 'hook', expiresAt: Date.now() - 1 })
+    expect(v.take('c2', 'alice')).toBeNull()
+    v.issue('c3', { userId: 'alice', tool: 'terminal_write', line: 'a.ts', by: 'classifier', expiresAt: Date.now() + 60_000 })
+    v.revokeCall('c3')
+    expect(v.take('c3', 'alice')).toBeNull()
+    // the relay records a verdict only for a call that carries one, and drops it when the call is over
+    const relay = readFileSync(join(import.meta.dir, '../../server/src/realtime/browser-relay.ts'), 'utf8')
+    expect(relay).toContain('this.verdicts.issue(callId')
+    expect(relay).toContain('this.verdicts.revokeCall(callId)')
+    const route = readFileSync(join(import.meta.dir, '../../server/src/routes/browser.ts'), 'utf8')
+    expect(route).toContain('rt.relay.verdicts.take(callId, auth.user.id)')
+  })
+  test('the prompt tool: only in an Auto launch, never offered to the model', () => {
+    const extra = ['terminal_run', TERMINAL_CHECK_TOOL, PERMISSION_PROMPT_TOOL]
+    const a = buildClaudeLaunch({ turnId: 't', chatDir: '/tmp/c', token: 'x', systemPrompt: '', message: 'hi', sessionId: 's', resume: false, stash: null, maxTurns: 5, timeoutMs: 1000, extraTools: extra, auto: { environment: [] } }, CONF).args
+    expect(arg(a, '--permission-prompt-tool')).toBe(TEAM_TOOL_PREFIX + PERMISSION_PROMPT_TOOL)
+    expect(arg(a, '--allowedTools').split(',')).not.toContain(TEAM_TOOL_PREFIX + PERMISSION_PROMPT_TOOL)
+    expect(arg(a, '--disallowedTools').split(',')).toContain(TEAM_TOOL_PREFIX + PERMISSION_PROMPT_TOOL)
+    const d = buildClaudeLaunch({ turnId: 't', chatDir: '/tmp/c', token: 'x', systemPrompt: '', message: 'hi', sessionId: 's', resume: false, stash: null, maxTurns: 5, timeoutMs: 1000, extraTools: extra }, CONF).args
+    expect(d).not.toContain('--permission-prompt-tool')
+    expect(RESERVED_TOOL_NAMES.has(PERMISSION_PROMPT_TOOL)).toBe(true)
+  })
+  test('the prompt tool asks the app for terminal_run only; a yes passes the input unchanged, anything else is no', async () => {
+    const calls: { tool: string; args: unknown }[] = []
+    const mk = (prompt?: { allow: boolean }) => {
+      const e = exec({ calls })
+      e.terminalAuto = newAutoState([])
+      e.rt.relay.call = async (c: { tool: string; args: unknown }) => { calls.push(c); return { callId: 'x', ok: true, content: [], ...(prompt ? { prompt } : {}) } }
+      return permissionPromptTool(e)
+    }
+    const input = { command: 'npm publish' }
+    const yes = await mk({ allow: true }).call({ tool_name: 'mcp__team__terminal_run', input }, {} as never)
+    expect(JSON.parse((yes.content[0] as { text: string }).text)).toEqual({ behavior: 'allow', updatedInput: input })
+    expect(calls.at(-1)).toEqual(expect.objectContaining({ tool: TERMINAL_PROMPT_CALL, args: { command: 'npm publish' } }))
+    const no = await mk({ allow: false }).call({ tool_name: 'mcp__team__terminal_run', input }, {} as never)
+    expect(JSON.parse((no.content[0] as { text: string }).text).behavior).toBe('deny')
+    const other = await mk({ allow: true }).call({ tool_name: 'mcp__team__terminal_write', input: { path: 'a', content: 'x' } }, {} as never)
+    expect(JSON.parse((other.content[0] as { text: string }).text).behavior).toBe('deny')
+  })
+  test('a refused run puts the app\'s block card up; 실행 there is told to the AI with its next result', () => {
+    const turn = readFileSync(join(import.meta.dir, '../../server/src/chat/turn.ts'), 'utf8')
+    expect(turn).toContain('tool: TERMINAL_BLOCKED_CALL, args: { command: cmd, reason: category }')
+    const tools = readFileSync(join(import.meta.dir, '../../server/src/chat/terminal-tools.ts'), 'utf8')
+    expect(tools).toContain('exec.terminalAuto.notes.splice(0)')
+  })
+  test('the team default: unset reads allowed, a new team stores default, a value an admin set stays', () => {
+    db.query("DELETE FROM settings WHERE key = 'autoMode'").run()
+    expect(getTeamSettings(db).autoMode).toBe('allowed')
+    settleNewTeamAutoMode(db)
+    expect(getSetting<string>(db, 'autoMode')).toBe('default')
+    updateTeamSettings(db, { autoMode: 'off' })
+    settleNewTeamAutoMode(db)
+    expect(getTeamSettings(db).autoMode).toBe('off')
+    db.query('UPDATE users SET auto_mode = NULL WHERE id = ?').run('alice')
+    expect(autoModeChosen(db, 'alice')).toBe(false)
+    db.query('UPDATE users SET auto_mode = 0 WHERE id = ?').run('alice')
+    expect(autoModeChosen(db, 'alice')).toBe(true)
   })
 })

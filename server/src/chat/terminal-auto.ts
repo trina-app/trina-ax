@@ -19,13 +19,13 @@
 //   with its own mode set to Auto on that computer.
 import type { Database } from 'bun:sqlite'
 import { TERMINAL_BRIDGE_VERSION_AUTO } from '@mycel/shared'
-import { TERMINAL_CHECK_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL, type TerminalFolderFacts, type TerminalTurnReport } from '@mycel/shared/api'
+import { TERMINAL_CHECK_CALL, TERMINAL_PROMPT_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL, type TerminalFolderFacts, type TerminalTurnReport } from '@mycel/shared/api'
 import { TERMINAL_WRITE_DESCRIPTION, TerminalWriteInput } from '@mycel/shared/terminal-tools'
 import { z } from 'zod'
 import { tr } from './i18n'
 import type { CredentialKind } from '@mycel/shared/api'
 import type { ClaudeConf } from '../engine/claude'
-import { TERMINAL_CHECK_TOOL } from '../engine/claude'
+import { PERMISSION_PROMPT_TOOL, TERMINAL_CHECK_TOOL } from '../engine/claude'
 import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE } from '../engine/claude-parse'
 import { autoModeOn, autoModeTeam } from './auto-mode'
 import { auditTerminal, terminalOff } from './terminal-tools'
@@ -160,8 +160,42 @@ export interface TerminalAutoState {
   total: number
   /** the pause came in this answer: the rest of its runs go without a verdict (the app asks) */
   paused: boolean
+  /** what the person did on the app's block card since the AI's last terminal result (a refused line they ran
+   * themselves): told with the next terminal result */
+  notes: string[]
 }
-export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false })
+export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false, notes: [] })
+
+/** Claude Code's answer from the prompt tool (--permission-prompt-tool): the input unchanged on a yes (never another
+ * line: the line shown is the line run), the reason on a no */
+export const PROMPT_ALLOW = (input: unknown) => JSON.stringify({ behavior: 'allow', updatedInput: input && typeof input === 'object' ? input : {} })
+export const PROMPT_DENY = (message: string) => JSON.stringify({ behavior: 'deny', message })
+
+/**
+ * Claude Code's permission prompt in an Auto turn (the pause after 20 refused runs in one answer, an ask rule): only for
+ * terminal_run, asked on the desktop app's own run card, which runs nothing then and keeps a yes itself for that exact
+ * line, so the run that follows goes with no second question. Anything else, no answer in time, or another app: no.
+ * Only Claude Code calls it (the model never has it).
+ */
+export function permissionPromptTool(exec: TurnExec): Tool {
+  const tool: Tool = {
+    name: PERMISSION_PROMPT_TOOL,
+    description: 'Internal: Claude Code asks the person through this tool. Not for the assistant.',
+    inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' }, tool_use_id: { type: 'string' } }, required: ['tool_name', 'input'] },
+    label() { return '' },
+    async call(rawArgs) {
+      const a = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as { tool_name?: unknown; input?: unknown }
+      const out = (text: string, summary: string) => ({ content: [{ type: 'text' as const, text }], summary })
+      const input = a.input && typeof a.input === 'object' ? a.input as Record<string, unknown> : {}
+      if (a.tool_name !== 'mcp__team__terminal_run' || typeof input.command !== 'string' || !exec.terminalAuto || !exec.appWindow)
+        return out(PROMPT_DENY('Not allowed here. Ask the user in your answer instead.'), `${PERMISSION_PROMPT_TOOL} -> deny (not a run)`)
+      const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_PROMPT_CALL, args: { command: input.command }, signal: exec.abort.signal, terminal: { user: exec.spec.userId } }).catch(() => null)
+      if (r?.ok && r.prompt?.allow) return out(PROMPT_ALLOW(input), `${PERMISSION_PROMPT_TOOL} -> allow (the person)`)
+      return out(PROMPT_DENY('The user did not approve this run on their computer. Do not try it again in another form; ask the user what they want.'), `${PERMISSION_PROMPT_TOOL} -> deny`)
+    },
+  }
+  return Object.assign(tool, { [HOOK_TOOL]: true })
+}
 
 /** A refused run: counts it; true when this one starts the pause */
 export function countAutoBlock(s: TerminalAutoState): boolean {
@@ -207,7 +241,7 @@ export function takeAsked(s: TerminalAutoState, command: string, now = Date.now(
 /** marks the one real hook tool: chat/tools.ts add() refuses any other tool of that name (a connector's), so nothing
  * can stand in for it (security review of #1167) */
 export const HOOK_TOOL = Symbol('terminal hook tool')
-export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([TERMINAL_CHECK_TOOL])
+export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([TERMINAL_CHECK_TOOL, PERMISSION_PROMPT_TOOL])
 export function terminalCheckTool(exec: TurnExec): Tool {
   const tool: Tool = {
     name: TERMINAL_CHECK_TOOL,
