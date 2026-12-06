@@ -1246,6 +1246,8 @@ export const en: Record<MessageKey, string> = {
   "programs.err.crashed": "It stopped three times in 10 minutes on the team server.",
   "programs.err.failed": "It couldn't start on the team server.",
   "programs.step.restart": "Check the command, then press Restart.",
+  "connect.installTitle": "Install {name}",
+  "connect.installNote": "Installs into your own dev environment on the team server, just for you. It works in your next command.",
   "connect.teamConnect": "Connect for the team",
   "connect.teamWay": "Connect it once for the whole team with one shared Google account, or connect your own.",
   "connect.ownConnect": "Connect my own",

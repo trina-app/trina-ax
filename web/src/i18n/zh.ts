@@ -1226,6 +1226,8 @@ export const zh: Record<MessageKey, string> = {
   "programs.err.crashed": "它在团队服务器上 10 分钟内停止了三次。",
   "programs.err.failed": "它无法在团队服务器上启动。",
   "programs.step.restart": "请检查命令，然后按“重新启动”。",
+  "connect.installTitle": "安装 {name}",
+  "connect.installNote": "安装到你自己在团队服务器上的开发环境中，只供你使用。从你的下一条命令起即可使用。",
   "connect.teamConnect": "为团队连接",
   "connect.teamWay": "用一个共享的 Google 账号为整个团队一次连接好，或连接你自己的账号。",
   "connect.ownConnect": "连接我自己的账号",

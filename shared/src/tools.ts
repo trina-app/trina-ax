@@ -530,7 +530,8 @@ export const ConnectServiceOutput = z.union([
   z.object({ saved: z.literal(true), connected: z.literal(false), name: z.string(), status: z.string(), verify: z.string(), next: z.string().optional(), card: ConnectCardShown.optional() }),
   z.object({ skipped: z.literal(true), reason: z.string().optional(), lastProblem: z.string().optional(), switchToKey: z.literal(true).optional(), card: ConnectCardShown.optional() }),
   /** a paste card (pasted): each program the person added, and what it came to */
-  z.object({ programs: z.array(z.object({ name: z.string(), connected: z.boolean(), status: z.string(), happened: z.string(), tools: z.array(z.string()).optional() })), next: z.string().optional(), card: ConnectCardShown.optional() }),
+  /** `installs`: each install line the person ticked, run in their own dev environment, and the programs it added */
+  z.object({ programs: z.array(z.object({ name: z.string(), connected: z.boolean(), status: z.string(), happened: z.string(), tools: z.array(z.string()).optional() })), installs: z.array(z.object({ packages: z.array(z.string()), installed: z.boolean(), programs: z.array(z.string()), happened: z.string() })).optional(), next: z.string().optional(), card: ConnectCardShown.optional() }),
 ])
 
 // Web search is Claude Code's built-in WebSearch (runs on Anthropic's side). We keep only our own fetch.

@@ -15,7 +15,7 @@ import { legacyProjectFolder, oldProject } from '../lib/legacy-project'
 import { CANARIES, EXPECTED } from '../lib/fixtures'
 import { RuleSet, type Access, type Principal } from '../../server/src/policy/access'
 import { folderView, runMayWrite, runSkillFolders, viewAccess, type FolderView } from '../../server/src/devenv/srt/access'
-import { BOX_FONTS_CONF, BOX_MATPLOTLIBRC, boxFontsDir, BOX_NODE_LIBS, BOX_NODE_LIB_NAMES, BOX_PYTHON_BIN, BOX_PYTHON_LIBS, DENIED_NAMES, DENIED_RANGES, DENIED_SYSTEM_PATHS, ETC_SECRETS, RUN_ID_RE, SYSTEM_READ_PATHS, isFull, SRT_PATHS, SRT_VERSION, TEMPLATE_UNIT_RE, UNIT_RE, chatWork, personHome, personLogs, projectHome, runEnv, runIdOfUnit, scopeArgv, serverFilesOutsideBase, settingsProblems, srtArgv, srtSettings, unitArgs, unitLimits, unitName } from '../../server/src/devenv/srt/config'
+import { BOX_FONTS_CONF, BOX_MATPLOTLIBRC, boxFontsDir, BOX_NODE_LIBS, BOX_NODE_LIB_NAMES, BOX_PYTHON_BIN, BOX_PYTHON_LIBS, DENIED_NAMES, DENIED_RANGES, DENIED_SYSTEM_PATHS, ETC_SECRETS, RUN_ID_RE, SYSTEM_READ_PATHS, isFull, SRT_PATHS, SRT_VERSION, TEMPLATE_UNIT_RE, UNIT_RE, chatWork, personHome, personLogs, projectHome, personalBin, personalPrefix, runEnv, runIdOfUnit, scopeArgv, serverFilesOutsideBase, settingsProblems, srtArgv, srtSettings, unitArgs, unitLimits, unitName } from '../../server/src/devenv/srt/config'
 import { BOX_BROWSER, boxBrowser, devenvPaths, runEnv as runEnvForBrowser } from '../../server/src/devenv/srt/config'
 import { PINNED_BROWSER } from '../../server/src/files/html-pdf'
 import { sweepAfterRun, sweepBrowserProfiles, sweepCrashDumps, tmpInUse, type LiveRun } from '../../server/src/devenv/srt/browser-profiles'
@@ -620,7 +620,7 @@ describe('the srt settings file', () => {
   test('the environment: only the listed keys; HOME and the logs per person; the work folder only for a chat with no project', () => {
     const e = runEnv({ base: BASE, userId: 'alice', teamRoot: TEAM, work: null, browser: null, nodeLibs: null })
     // (and git's, npm's and Python's settings that run nothing by themselves: git-guard.ts gitEnv, QA TC-4939)
-    expect(Object.keys(e).filter((k) => !(k in gitEnv())).sort()).toEqual(['CI', 'CLAUDE_CODE_TMPDIR', 'HOME', 'LANG', 'NODE_USE_ENV_PROXY', 'PATH', 'PIP_CACHE_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'SHELL', 'TERM', 'TMPDIR', 'TRINA_LOGS', 'TRINA_TEAM', 'npm_config_cache'])
+    expect(Object.keys(e).filter((k) => !(k in gitEnv())).sort()).toEqual(['CI', 'CLAUDE_CODE_TMPDIR', 'HOME', 'LANG', 'NODE_USE_ENV_PROXY', 'PATH', 'PIP_CACHE_DIR', 'PLAYWRIGHT_BROWSERS_PATH', 'SHELL', 'TERM', 'TMPDIR', 'TRINA_LOGS', 'TRINA_TEAM', 'UV_TOOL_BIN_DIR', 'UV_TOOL_DIR', 'npm_config_cache', 'npm_config_prefix'])
     for (const [k, v] of Object.entries(gitEnv())) expect(e[k]).toBe(v)
     expect(e.HOME).toBe(personHome(BASE, 'alice'))
     expect(e.TMPDIR).toBe(`${BASE}/devenv/home/alice/tmp`)
@@ -653,18 +653,45 @@ describe('the srt settings file', () => {
     expect(Object.keys(list.groups.fonts.packages)).toContain('fonts-noto-cjk')
     expect(list.groups.fonts.install).toBe('default')
   })
+  test('personal CLI installs (docs/decisions/20261206-paste-connect.md D8): npm\'s prefix and uv\'s tools in the home, their bin LAST on PATH', () => {
+    const o = { base: BASE, userId: 'alice', teamRoot: TEAM, work: null, browser: null, nodeLibs: null }
+    const home = personHome(BASE, 'alice')
+    expect(personalPrefix(home)).toBe(`${home}/.local`)
+    expect(personalBin(home)).toBe(`${home}/.local/bin`)
+    for (const platform of ['linux', 'darwin'] as const) {
+      const e = runEnv({ ...o, platform, boxPython: platform === 'linux' ? BOX_PYTHON_BIN : null })
+      expect(e.npm_config_prefix).toBe(`${home}/.local`)
+      expect(e.UV_TOOL_BIN_DIR).toBe(`${home}/.local/bin`)
+      expect(e.UV_TOOL_DIR).toBe(`${home}/.local/share/uv/tools`)
+      const dirs = e.PATH!.split(':')
+      // the git wrapper first; node, Python, uv and the system's folders before the person's programs, which come last, once
+      expect(dirs[0]).toBe(`${BASE}/devenv/bin`)
+      expect(dirs.at(-1)).toBe(`${home}/.local/bin`)
+      expect(dirs.filter((d) => d === `${home}/.local/bin`).length).toBe(1)
+      for (const d of [`${BASE}/devenv/bin`, '/opt/trina/node/bin', '/opt/trina/uv', '/usr/bin', '/bin', platform === 'linux' ? BOX_PYTHON_BIN : '/opt/trina/python3/bin']) {
+        expect(dirs.indexOf(d)).toBeGreaterThanOrEqual(0)
+        expect(dirs.indexOf(d)).toBeLessThan(dirs.length - 1)
+      }
+      // pip --user stays off: the user site would put the person's packages before the box's libraries
+      expect(e.PYTHONNOUSERSITE).toBe('1')
+    }
+    // a project chat's run: its own home's bin (QA TC-4939), never the person's other home
+    const p = runEnv({ ...o, projectFolder: 'projects/falcon' })
+    expect(p.PATH!.split(':').at(-1)).toBe(`${projectHome(BASE, 'alice', 'projects/falcon')}/.local/bin`)
+    expect(p.npm_config_prefix).toBe(`${projectHome(BASE, 'alice', 'projects/falcon')}/.local`)
+  })
   test('the box\'s libraries (docs/decisions/20261121-box-python-libs.md): the Python venv first on PATH, NODE_PATH', () => {
     const o = { base: BASE, userId: 'alice', teamRoot: TEAM, work: null, platform: 'linux' as const }
     const e = runEnv({ ...o, boxPython: BOX_PYTHON_BIN, nodeLibs: BOX_NODE_LIBS })
     // the git wrapper and node first, then the box's Python (python3 there); the user site stays off (planted .pth files)
-    expect(e.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:${BOX_PYTHON_BIN}:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin`)
+    expect(e.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:${BOX_PYTHON_BIN}:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin:${BASE}/devenv/home/alice/.local/bin`)
     expect(e.PYTHONNOUSERSITE).toBe('1')
     // and pip install --user has nowhere to write (PEP 668 does not stop it in a venv)
     expect(e.PYTHONUSERBASE).toBe('/dev/null/python-user')
     expect(e.NODE_PATH).toBe(BOX_NODE_LIBS)
     // a server without them (an older install, --minimal): the system's python3 and no NODE_PATH
     const none = runEnv({ ...o, boxPython: null, nodeLibs: null })
-    expect(none.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin`)
+    expect(none.PATH).toBe(`${BASE}/devenv/bin:/opt/trina/node/bin:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin:${BASE}/devenv/home/alice/.local/bin`)
     expect(none.NODE_PATH).toBeUndefined()
     // the paths are what the list and install-srt.sh make, and readable in a run (SYSTEM_READ_PATHS has /opt/trina)
     const list = JSON.parse(fs.readFileSync(path.join(REPO, 'scripts/system/packages.json'), 'utf8'))

@@ -5,8 +5,10 @@
 // A value found in the person's own message is the server's already (the field says so and may be left empty); one
 // typed here is sealed in this browser (lib/connectCard.ts connectProgram). A program on this computer takes its
 // values in the desktop app's own window, never here. Several programs in one paste: one row each, with a tick box.
+// An install line (npm i -g, pip install: `install`) is a row of its own: it installs into the person's own dev
+// environment on the team server, for them alone, so it is off while "Everyone" is chosen.
 import clsx from 'clsx'
-import { Lock, Monitor, Plug, Server, TriangleAlert } from 'lucide-react'
+import { Lock, Monitor, Plug, Server, Terminal, TriangleAlert } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ConnectProgram, ProgramPlace } from '@mycel/shared/api'
 import { errorText } from '../../lib/api'
@@ -67,7 +69,9 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
   // a program for everyone runs on the team server (a computer serves only its owner)
   const places: ProgramPlace[] = who === 'everyone' ? p.places.filter((x) => x === 'server') : p.places
   const place: ProgramPlace = places.includes(chosen) ? chosen : places[0] ?? 'server'
-  const picked = p.items.map((_, i) => i).filter((i) => ticked[i] && !(place === 'server' && p.items[i]!.computerOnly))
+  const offRow = (i: number) => (p.items[i]!.install ? who === 'everyone' : place === 'server' && !!p.items[i]!.computerOnly)
+  const picked = p.items.map((_, i) => i).filter((i) => ticked[i] && !offRow(i))
+  const programsHere = p.items.some((x) => !x.install)
   const fieldKey = programFieldKey
   const fields = place === 'server' ? picked.flatMap((i) => p.items[i]!.fields.map((f) => ({ item: i, ...f }))) : []
   const needsKeysHere = place === 'computer' && picked.some((i) => p.items[i]!.fields.length)
@@ -75,7 +79,7 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
   const typed = fields.some((f) => values[fieldKey(f.item, f.name)]?.trim())
   const caution = p.items.some((x, i) => x.caution && ticked[i])
   const working = busy !== null
-  const title = many ? t('connect.programsTitle', { n: p.items.length }) : t('connect.programTitle', { name: p.items[0]!.name })
+  const title = many ? t('connect.programsTitle', { n: p.items.length }) : t(p.items[0]!.install ? 'connect.installTitle' : 'connect.programTitle', { name: p.items[0]!.name })
 
   const connect = async () => {
     if (working || !picked.length || missing || (typed && !secure)) return
@@ -123,11 +127,19 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
         {why && <p className="whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">{why}</p>}
         <div className="space-y-2" data-testid="connect-program-items">
           {p.items.map((it, i) => {
-            const off = place === 'server' && !!it.computerOnly
+            const off = offRow(i)
             const command = (
-              <pre className="scroll-thin max-h-28 overflow-auto rounded-lg border border-line bg-subtle px-3 py-2 font-mono text-xs whitespace-pre-wrap text-ink [overflow-wrap:anywhere]" data-testid="connect-program-command">
-                {it.line}
-              </pre>
+              <>
+                <pre className="scroll-thin max-h-28 overflow-auto rounded-lg border border-line bg-subtle px-3 py-2 font-mono text-xs whitespace-pre-wrap text-ink [overflow-wrap:anywhere]" data-testid="connect-program-command">
+                  {it.line}
+                </pre>
+                {it.install && (
+                  <span className="mt-1 flex items-start gap-1.5 text-xs text-muted" data-testid="connect-program-install-note">
+                    <Terminal size={12} className="mt-0.5 shrink-0" aria-hidden />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.installNote')}</span>
+                  </span>
+                )}
+              </>
             )
             if (!many) return <div key={i}>{command}</div>
             return (
@@ -170,7 +182,7 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
           </div>
         )}
 
-        {places.length > 1 && (
+        {places.length > 1 && programsHere && (
           <fieldset>
             <legend className="mb-1.5 text-label font-medium text-ink">{t('connect.programWhere')}</legend>
             <div className="flex flex-wrap gap-2">
@@ -183,10 +195,12 @@ export function ProgramCard({ program: p, team, why, initialValues, skipLabel, o
             </div>
           </fieldset>
         )}
-        <p className="flex items-start gap-1.5 text-xs text-muted" data-testid="connect-program-reach">
-          {place === 'computer' ? <Monitor size={12} className="mt-0.5 shrink-0" aria-hidden /> : <Server size={12} className="mt-0.5 shrink-0" aria-hidden />}
-          <span className="min-w-0 [overflow-wrap:anywhere]">{t(place === 'computer' ? (needsKeysHere ? 'connect.programReachComputerKeys' : 'connect.programReachComputer') : 'connect.programReachServer')}</span>
-        </p>
+        {programsHere && (
+          <p className="flex items-start gap-1.5 text-xs text-muted" data-testid="connect-program-reach">
+            {place === 'computer' ? <Monitor size={12} className="mt-0.5 shrink-0" aria-hidden /> : <Server size={12} className="mt-0.5 shrink-0" aria-hidden />}
+            <span className="min-w-0 [overflow-wrap:anywhere]">{t(place === 'computer' ? (needsKeysHere ? 'connect.programReachComputerKeys' : 'connect.programReachComputer') : 'connect.programReachServer')}</span>
+          </p>
+        )}
 
         {p.everyone && !team && (
           <fieldset>

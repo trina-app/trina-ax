@@ -1227,6 +1227,8 @@ export const ja: Record<MessageKey, string> = {
   "programs.err.crashed": "チームサーバーで10分間に3回止まりました。",
   "programs.err.failed": "チームサーバーで起動できませんでした。",
   "programs.step.restart": "コマンドを確認してから「再起動」を押してください。",
+  "connect.installTitle": "{name} をインストール",
+  "connect.installNote": "チームサーバー上のあなた自身の開発環境に、あなた専用でインストールします。次のコマンドから使えます。",
   "connect.teamConnect": "チームで接続",
   "connect.teamWay": "共有の Google アカウント 1 つでチーム全体にまとめて接続するか、自分のアカウントを接続します。",
   "connect.ownConnect": "自分のアカウントを接続",

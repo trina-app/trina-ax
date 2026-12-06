@@ -99,7 +99,8 @@ export const ConnectOutcome = z.union([
   // switchToKey: the service offers no sign-in for apps and the person pressed 키로 연결하기 on the card
   z.strictObject({ outcome: z.literal('skipped'), switchToKey: z.literal(true).optional() }),
   // a paste card (chat/connect-paste.ts): the programs its Connect added, each with its own state
-  z.strictObject({ outcome: z.literal('programs'), integrationIds: z.array(z.string().min(1)).max(20) }),
+  // and the install lines it ran (their indexes among the card's install lines; they run in the tool, after the card)
+  z.strictObject({ outcome: z.literal('programs'), integrationIds: z.array(z.string().min(1)).max(20), installs: z.array(z.number().int().min(0).max(19)).max(20).optional() }),
 ])
 export type ConnectOutcome = z.infer<typeof ConnectOutcome>
 

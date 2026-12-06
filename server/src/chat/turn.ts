@@ -111,6 +111,7 @@ import { sharedCopyMap } from './chat-files-share'
 import { chatKindOf } from './place-ctx'
 import { BROWSER_TOOL_NAMES } from '../realtime/browser-tools'
 import { buildToolSet, widenOf, type ChatToolSet } from './tools'
+import type { BoxShellHost } from '../devenv/tool'
 import { projectRoomOfChat } from './room-tools'
 import { globFolderPrefix, noSearchPath, PROJECT_SEARCH_NOTE, SKIP_OWN, wholeTeamPath } from './search-path'
 import type { SharedConnections, ToolCard } from '../services'
@@ -613,6 +614,9 @@ export class TurnExec {
   /** the dev environment of this turn (devenv/tool.ts box_shell): off (null), or on with the chat's project (null for a
    * chat with no project, srt runner only) */
   devEnv: { project: { id: string; folderPath: string; name: string } | null; shared?: SharedRun; documents?: boolean } | null = null
+  /** the host box_shell runs this turn's commands with (chat/tools.ts), set only where box_shell is offered: a paste
+   * card's install line runs through it (chat/connect-paste.ts), with every check a box_shell command has */
+  boxShellHost: BoxShellHost | null = null
   /** the dev environment is on for this person but does not work now: no box_shell, the AI is told (prompt.ts devEnvDownRule) */
   devEnvDown: 'staff' | 'member' | null = null
   principal: Principal | null = null
