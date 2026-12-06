@@ -12,7 +12,8 @@
 // - What made a point is read from the commit: its parents (two or more: a merge), its trailer `Sync-kind:` (restore,
 //   restart: this module writes them; removed: a point whose files were all deleted for good, rewrite.ts), else its
 //   fixed message ("... changed on a computer", "... changed on the team"). A computer's point with no parent is the
-//   folder's first send (`first`).
+//   folder's first send (`first`), and so are the parts of a computer's first send that the desktop split by size
+//   (trailer `Sync-first-send:`, one id on every part): they are one point, its newest part's commit, all parts' files.
 // - After content was deleted for good and left the history (rewrite.ts), the list carries `removedAt` (one plain line).
 import type { SyncFolder, SyncHistory, SyncPerson, SyncPoint, SyncPointFiles, SyncPointKind } from '@mycel/shared/api'
 import { SYNC_REPO_MAX } from '@mycel/shared/api'
@@ -30,7 +31,18 @@ import { purgeItems, purgeTest } from './purge-due'
 export const HISTORY_RATE = { listPerMinute: 60, restorePerMinute: 10 }
 
 /** Trailers this version writes (one per line at the end of the message). */
-export const TRAILER = { kind: 'Sync-kind', restoredTo: 'Restored-to', restoredToTime: 'Restored-to-time', changedBy: 'Changed-by' } as const
+export const TRAILER = { kind: 'Sync-kind', restoredTo: 'Restored-to', restoredToTime: 'Restored-to-time', changedBy: 'Changed-by', firstSend: 'Sync-first-send' } as const
+
+/** May a send by `userId` onto `main` carry the first-send id `id` (service.ts, before it tags a part)? The next part
+ * of that send (`main` is one of its parts, by the same person), or the first part: nothing on main yet, or no send
+ * from a computer by this person on it. */
+export async function firstSendPart(repo: GitRepo, main: string | null, userId: string, id: string): Promise<boolean> {
+  if (!main) return true
+  const c = (await firstParents(repo, main, 0, 1))[0]
+  if (c && c.author === userId && trailers(c.message).get(TRAILER.firstSend) === id) return true
+  const mine = (await repo.run(['log', '--first-parent', '-n1', '--format=%H', '-F', `--author=<${userId}@users.invalid>`, '--grep= changed on a computer', '--end-of-options', main])).stdout.toString('utf8').trim()
+  return !mine
+}
 
 
 /** The trailers of a commit message (`Key: value` lines). */
@@ -82,6 +94,27 @@ async function firstParents(repo: GitRepo, head: string, skip: number, n: number
     const [commit, parents, author, at, ...msg] = r.split('\x1f')
     return { commit: commit!, parents: parents ? parents.split(' ').filter(Boolean) : [], author: author!, at: Number(at) * 1000, message: msg.join('\x1f').trim() }
   })
+}
+
+/** The parts of one first send (TRAILER.firstSend), newest first, are one point; any other commit is a point alone. */
+const sameSend = (newer: Commit, older: Commit) => {
+  const id = trailers(newer.message).get(TRAILER.firstSend)
+  return !!id && newer.parents[0] === older.commit && older.author === newer.author && trailers(older.message).get(TRAILER.firstSend) === id
+}
+
+/** main's first-parent line from `from` as points (each a list of commits, newest first), until `want` points are
+ * complete or the line ends. The last one may be cut short: the caller only counts it (`more`). */
+async function pointsFrom(repo: GitRepo, from: string, want: number): Promise<Commit[][]> {
+  const out: Commit[][] = []
+  for (let skip = 0; ; skip += 200) {
+    const batch = await firstParents(repo, from, skip, 200)
+    for (const c of batch) {
+      const last = out.at(-1)
+      if (last && sameSend(last.at(-1)!, c)) last.push(c)
+      else { if (out.length >= want) return out; out.push([c]) }
+    }
+    if (batch.length < 200) return out
+  }
 }
 
 /** Paths changed between a commit and its first parent, with A / M / D. */
@@ -156,16 +189,20 @@ export class SyncHistoryService {
     this.sync.limit(`history:${userId}:${syncId}`, HISTORY_RATE.listPerMinute)
     const repo = this.sync.repo(syncId)
     const head = await repo.ref('refs/heads/main')
-    const commits = head ? await firstParents(repo, head, q.offset, q.limit + 1) : []
-    const more = commits.length > q.limit
-    const page = commits.slice(0, q.limit)
+    // a first send in parts is one point (pointsFrom): `offset` counts points, as the screen does
+    const all = head ? await pointsFrom(repo, head, q.offset + q.limit + 1) : []
+    const more = all.length > q.offset + q.limit
+    const groups = all.slice(q.offset, q.offset + q.limit)
+    // a point's commit is its newest (a restore goes back to the folder after the whole send); its changes run from
+    // the oldest part's parent
+    const page = groups.map((g) => ({ ...g[0]!, parents: [...g.at(-1)!.parents.slice(0, 1), ...g[0]!.parents.slice(1)], parts: g }))
     const hide = this.hidden(root)
     // the people of each point: its author, the Changed-by list, and for a merge the authors of the other parents
     const ids: string[][] = []
     for (const c of page) {
       const set = new Set<string>()
       const a = personId(c.author); if (a) set.add(a)
-      for (const x of (trailers(c.message).get(TRAILER.changedBy) ?? '').split(',')) { const id = personId(x.trim()); if (id) set.add(id) }
+      for (const p of c.parts) for (const x of (trailers(p.message).get(TRAILER.changedBy) ?? '').split(',')) { const id = personId(x.trim()); if (id) set.add(id) }
       if (c.parents.length > 1) {
         for (const p of c.parents.slice(1)) {
           const an = (await repo.run(['log', '-1', '--format=%an', '--end-of-options', p])).stdout.toString('utf8').trim()
@@ -181,8 +218,8 @@ export class SyncHistoryService {
       const kind = pointKind(c.parents.length, c.message)
       const people: SyncPerson[] = ids[i]!.map((id) => ({ id, name: names.get(id) ?? null }))
       const restoredTo = kind === 'restore' ? trailers(c.message).get(TRAILER.restoredToTime) : undefined
-      // a computer's send with no point before it: the folder's first send
-      const first = kind === 'computer' && c.parents.length === 0
+      // a computer's send with no point before it, or the parts of a computer's first send: the folder's first send
+      const first = kind === 'computer' && (c.parents.length === 0 || trailers(c.message).has(TRAILER.firstSend))
       points.push({ commit: c.commit, kind, people, files, at: new Date(c.at).toISOString(), ...(restoredTo ? { restoredTo } : {}), ...(first ? { first: true as const } : {}) })
     }
     const bytes = repo.bytes()
@@ -201,7 +238,9 @@ export class SyncHistoryService {
     const c = await this.onMain(repo, this.sync.mapCommit(syncId, commit))
     if (!c) throw new HttpError('not_found')
     const hide = this.hidden(root)
-    return { files: (await pointChanges(repo, c)).filter((f) => !hide(f.path)) }
+    // a first send in parts: the files of every part (the list shows them as one point)
+    const parts = trailers(c.message).has(TRAILER.firstSend) ? (await pointsFrom(repo, c.commit, 1))[0]! : [c]
+    return { files: (await pointChanges(repo, { commit: c.commit, parents: parts.at(-1)!.parents.slice(0, 1) })).filter((f) => !hide(f.path)) }
   }
 
   /** A commit of main's first-parent line, or null (a pending ref, another repo's id, a gone point). */
