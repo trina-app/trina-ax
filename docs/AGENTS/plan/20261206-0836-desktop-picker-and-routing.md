@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 08:36
 - Branch: `fix/desktop-picker-and-routing`
-- Status: in progress
+- Status: done
 - Where: desktop/src/main, shared/src/device.ts. Why: two leftovers (N8, N9) from the 0.40.0 Windows app QA (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, two bug fixes with no new feature or setting
 
@@ -46,4 +46,8 @@ Device facts are display only, never an access decision. No migration.
 
 ## Result
 
-(filled in at the end)
+Done as planned. Checked with Electron 44.11.6: an app named "Trina AX (copy)" sends
+`TrinaAX(copy)/0.40.0 Chrome/… Electron/…`; the old pattern read it as Chrome, the new unit test fails before the fix
+and passes after. The e2e saw three pickers for three presses before the guard and one after. N8 had no wrong-computer
+delivery: on qa.trina.app every terminal_run of the Windows chats has the Windows window's id (turns.window_id) and an
+audit row in that chat; the MacBook Pro windows were other QA sessions signed in as the same test account.

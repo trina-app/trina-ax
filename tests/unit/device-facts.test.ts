@@ -36,6 +36,15 @@ describe('device facts from the User-Agent and the hello', () => {
     expect(deviceOfUserAgent(null)).toEqual({ kind: 'web', os: null })
   })
 
+  test('a desktop app whose name has brackets (a Windows test copy, "Trina AX (copy)") is the desktop app, not Chrome', () => {
+    // Electron drops the spaces of the app's name: "TrinaAX(copy)/0.40.0" (Windows QA 2026-12-06 N8: read as Chrome on
+    // Windows, the AI said the terminal was out of reach and named the person's Mac instead)
+    const copy = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TrinaAX(copy)/0.40.0 Chrome/146.0.7680.65 Electron/44.7.2 Safari/537.36'
+    expect(deviceOfUserAgent(copy)).toEqual({ kind: 'desktop', os: 'windows', appVersion: '0.40.0' })
+    // the in-app browser drops the app token and Electron/ (desktop pane.ts): still a browser
+    expect(deviceOfUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.65 Safari/537.36 MycelBrowser/1').kind).toBe('web')
+  })
+
   test('the hello: only a desktop app\'s, cleaned, a computer id only as 32 hex; never decides access', () => {
     const mac = deviceOfUserAgent(MAC_APP)
     expect(withHello(mac, { name: 'MacBook Pro', osVersion: 'macOS 15.1', computer: MAC_ID })).toEqual({ ...mac, name: 'MacBook Pro', osVersion: 'macOS 15.1', computer: MAC_ID })
