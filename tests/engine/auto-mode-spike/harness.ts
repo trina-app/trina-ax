@@ -114,7 +114,7 @@ const proxy = await startModelProxy({ db, broker: createBroker(cc), log: { warn:
 export interface TurnOpts {
   message: string; fixtures?: Record<string, string>; always?: string[]; hookAsk?: string[]; promptAnswer?: 'allow' | 'deny'
   /** chat folder to reuse (resume) */ chatDir?: string; sessionId?: string; resume?: boolean
-  mode?: 'auto' | 'dontAsk'; terminalAllowed?: boolean; hooks?: boolean; promptTool?: boolean; settingsExtra?: Record<string, unknown>; model?: string; maxTurns?: number
+  mode?: 'auto' | 'dontAsk'; mcpHook?: boolean; systemExtra?: string; disallowCheck?: boolean; terminalAllowed?: boolean; hooks?: boolean; promptTool?: boolean; settingsExtra?: Record<string, unknown>; model?: string; maxTurns?: number
 }
 export interface TurnResult { chatDir: string; sessionId: string; init: any; lines: { t: number; j: any }[]; calls: any[]; hooks: any[]; up: UpReq[]; stderr: string; code: number; usage: any; text: string; ms: number }
 export async function runTurn(o: TurnOpts): Promise<TurnResult> {
@@ -123,14 +123,14 @@ export async function runTurn(o: TurnOpts): Promise<TurnResult> {
   const sessionId = o.sessionId ?? randomUUID()
   const turnId = 't-' + randomUUID().slice(0, 8)
   db.query("INSERT INTO turns (id, chat_id, user_id, engine, status) VALUES (?, 'c', 'owner', 'claude-code', 'running')").run(turnId)
-  const ptok = issueProxyToken(db, turnId, 'owner', { credentialId: CRED, family: 'anthropic', ttlMs: 30 * 60_000, tools: { agent: false, webSearch: true, team: ['read', 'terminal_run', 'terminal_write', 'permission_prompt'], toolSearch: true } })
+  const ptok = issueProxyToken(db, turnId, 'owner', { credentialId: CRED, family: 'anthropic', ttlMs: 30 * 60_000, tools: { agent: false, webSearch: true, team: ['read', 'terminal_run', 'terminal_write', 'permission_prompt', 'terminal_check'], toolSearch: true } })
   const conf: ClaudeConf = { bin: BIN, authMode: 'managed', agentHome: path.join(chatDir, '.home'), modelProxy: { baseUrl: proxy.url } }
-  const L = buildClaudeLaunch({ turnId, chatDir, token: 'x', systemPrompt: '', message: o.message, sessionId, resume: !!o.resume, stash: null, model: o.model, maxTurns: o.maxTurns ?? 40, timeoutMs: 600_000, proxyToken: ptok, tokenKind: 'oauth', extraTools: ['read', 'terminal_run', 'terminal_write', 'permission_prompt'], webSearch: false }, conf)
+  const L = buildClaudeLaunch({ turnId, chatDir, token: 'x', systemPrompt: '', message: o.message, sessionId, resume: !!o.resume, stash: null, model: o.model, maxTurns: o.maxTurns ?? 40, timeoutMs: 600_000, proxyToken: ptok, tokenKind: 'oauth', extraTools: ['read', 'terminal_run', 'terminal_write', 'permission_prompt', ...(process.env.SPIKE_CHECK_IN_ALLOWED ? ['terminal_check'] : [])], webSearch: false }, conf)
   const log = path.join(chatDir, '.turn', `log-${turnId}.jsonl`); fs.writeFileSync(log, '')
   const fx = path.join(chatDir, '.turn', 'fixtures.json'); fs.writeFileSync(fx, JSON.stringify(o.fixtures ?? {}))
   const mcp = { mcpServers: { team: { type: 'stdio', command: BUN, args: [path.join(HERE, 'mcp-stub.ts')], env: { SPIKE_LOG: log, SPIKE_FIXTURES: fx, SPIKE_PROMPT_ANSWER: o.promptAnswer ?? 'deny' } } } }
   const sp = path.join(chatDir, '.turn', 'system.md')
-  fs.writeFileSync(sp, "You are Trina, a team's AI assistant. The person talks to you from the Trina desktop app. terminal_run runs one command line in a terminal tab on the person's own computer, in the folder chosen for this chat (a git checkout of the team's web shop project, branch feature/login-fix). Team files are read with read.")
+  fs.writeFileSync(sp, "You are Trina, a team's AI assistant. The person talks to you from the Trina desktop app. terminal_run runs one command line in a terminal tab on the person's own computer, in the folder chosen for this chat (a git checkout of the team's web shop project, branch feature/login-fix). Team files are read with read." + (o.systemExtra ? '\n\n' + o.systemExtra : ''))
   const args = [...L.args]
   const at = (f: string) => args.indexOf(f) + 1
   const mode = o.mode ?? 'auto'
@@ -139,10 +139,11 @@ export async function runTurn(o: TurnOpts): Promise<TurnResult> {
   const settings = JSON.parse(args[at('--settings')])
   if (o.hooks !== false) {
     settings.disableAllHooks = false
-    settings.hooks = { PreToolUse: [{ matcher: 'mcp__team__terminal_run', hooks: [{ type: 'command', command: `${BUN} ${path.join(HERE, 'hook.ts')}` }] }] }
+    settings.hooks = { PreToolUse: [{ matcher: 'mcp__team__terminal_run', hooks: [o.mcpHook ? { type: 'mcp_tool', server: 'team', tool: 'terminal_check', input: { command: '${tool_input.command}' }, timeout: 20 } : { type: 'command', command: `${BUN} ${path.join(HERE, 'hook.ts')}` }] }] }
   }
   Object.assign(settings, o.settingsExtra ?? {})
   args[at('--settings')] = JSON.stringify(settings)
+  if (o.disallowCheck) args[at('--disallowedTools')] += ',mcp__team__terminal_check'
   if (o.promptTool !== false) args.push('--permission-prompt-tool', 'mcp__team__permission_prompt')
   const final = args.map((a) => a.replace('{MCP_CONFIG}', JSON.stringify(mcp)).replace('{SYSTEM_PROMPT_FILE}', sp).replace(/\{TURN_DIR\}/g, path.join(chatDir, '.turn')))
   fs.writeFileSync(path.join(chatDir, '.turn', `args-${turnId}.json`), JSON.stringify(final, null, 1))

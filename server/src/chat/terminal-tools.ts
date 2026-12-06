@@ -19,12 +19,18 @@ import { planTerminalFiles, saveTerminalOut } from './terminal-files'
 import { uploadSummary } from './browser-upload'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
+import { countAutoPass, takeAsked } from './terminal-auto'
 
 export const TERMINAL_TOOL_NAMES: readonly TerminalToolName[] = ['terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files']
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }], ...(isError ? { isError: true } : {}) })
 
 type Exec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRun' | 'appWindow' | 'fromSlack'>
+
+/** Auto mode's part of a terminal audit row (docs/decisions/20261206-terminal-auto-mode.md): what let the run go
+ * (`rule`, `read-only`, Trina's hook, the review, the person's click), the hook's and the review's time, and for a run
+ * the review refused its category (`reason`). Never output. */
+export interface TerminalAutoAudit { by: 'rule' | 'read-only' | 'hook' | 'classifier' | 'person'; hookMs?: number; classifierMs?: number }
 
 /** Why the terminal tools (or `tool` of them) are not offered in this turn, or null: they are. */
 export function terminalOff(exec: Exec, tool?: TerminalToolName): string | null {
@@ -49,7 +55,7 @@ export function terminalOff(exec: Exec, tool?: TerminalToolName): string | null 
  * tab's output, never a file's bytes (terminal_files: how many files and their names). `result`: the desktop's outcome,
  * or `server_rule` when the server refused before sending. */
 export const TERMINAL_AUDIT_ACTION = 'ai.terminal'
-export function auditTerminal(exec: Pick<TurnExec, 'rt' | 'spec' | 'redact'>, e: { tool: TerminalToolName; args: Record<string, unknown>; result: TerminalOutcome | 'server_rule'; tab?: string; reason?: string; tabBy?: 'person' | 'ai'; rule?: string; files?: { dir: 'in' | 'out'; names: string[]; saved?: number; from?: string } }) {
+export function auditTerminal(exec: Pick<TurnExec, 'rt' | 'spec' | 'redact'>, e: { tool: TerminalToolName; args: Record<string, unknown>; result: TerminalOutcome | 'server_rule' | 'blocked'; tab?: string; reason?: string; tabBy?: 'person' | 'ai'; rule?: string; files?: { dir: 'in' | 'out'; names: string[]; saved?: number; from?: string }; auto?: TerminalAutoAudit }) {
   const command = e.tool === 'terminal_run' && typeof e.args.command === 'string' ? exec.redact(e.args.command.slice(0, 4000)) : undefined
   const asked = typeof e.args.tab === 'string' || typeof e.args.tab === 'number' ? String(e.args.tab).slice(0, 40) : undefined
   const tab = e.tab ?? asked
@@ -59,7 +65,7 @@ export function auditTerminal(exec: Pick<TurnExec, 'rt' | 'spec' | 'redact'>, e:
       actor: exec.spec.userId,
       action: TERMINAL_AUDIT_ACTION,
       target: exec.spec.chatId,
-      detail: { tool: e.tool, chatId: exec.spec.chatId, turnId: exec.spec.turnId, result: e.result, ...(command !== undefined ? { command } : {}), ...(tab ? { tab } : {}), ...(e.tabBy ? { tabBy: e.tabBy } : {}), ...(e.rule ? { rule: exec.redact(e.rule.slice(0, 1000)) } : {}), ...(e.reason ? { reason: e.reason } : {}), ...(files ? { files } : {}) },
+      detail: { tool: e.tool, chatId: exec.spec.chatId, turnId: exec.spec.turnId, result: e.result, ...(command !== undefined ? { command } : {}), ...(tab ? { tab } : {}), ...(e.tabBy ? { tabBy: e.tabBy } : {}), ...(e.rule ? { rule: exec.redact(e.rule.slice(0, 1000)) } : {}), ...(e.reason ? { reason: e.reason } : {}), ...(files ? { files } : {}), ...(e.auto ? { by: e.auto.by, ...(e.auto.hookMs !== undefined ? { hookMs: e.auto.hookMs } : {}), ...(e.auto.classifierMs !== undefined ? { classifierMs: e.auto.classifierMs } : {}) } : {}) },
     })
   } catch {
     /* the audit write must not break the answer (a read-only database during a backup) */
@@ -147,11 +153,22 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
         return { ...text(plan.refused, true), summary: plan.summary }
       }
       const win = exec.appWindow!
+      // Auto (chat/terminal-auto.ts): a run that reached here in an Auto attempt was let through by Trina's hook or by the
+      // review; the app runs it with no click only in its own Auto mode and below its floors. Not after the pause in
+      // this answer (the app asks again), never for a sub-agent (refused above)
+      const autoState = name === 'terminal_run' && exec.autoAttempt ? exec.terminalAuto : null
+      const command = typeof args.command === 'string' ? args.command : ''
+      const hook = autoState ? autoState.hook.get(command) : undefined
+      if (autoState && hook) autoState.hook.delete(command)
+      const asked = autoState ? takeAsked(autoState, command) : undefined
+      const classifierMs = hook ? undefined : asked
+      if (autoState) countAutoPass(autoState)
+      const verdict = autoState && !autoState.paused ? { verdict: 'allowed' as const, by: hook ? 'hook' as const : 'classifier' as const } : undefined
       let callId: string | null = null
       const prepare = plan ? (id: string, deadline: number) => { callId = id; return plan.prepare(id, deadline, win) } : undefined
       let r: BrowserResult
       try {
-        r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool: name, args, signal: exec.abort.signal, terminal: { user: spec.userId, ...(alwaysOff ? { alwaysOff: true as const } : {}) }, ...(exec.shared ? { shared: { chat: chatTitle(exec) } } : {}), ...(prepare ? { prepare } : {}) })
+        r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool: name, args, signal: exec.abort.signal, terminal: { user: spec.userId, ...(alwaysOff ? { alwaysOff: true as const } : {}), ...(verdict ? { auto: verdict } : {}) }, ...(exec.shared ? { shared: { chat: chatTitle(exec) } } : {}), ...(prepare ? { prepare } : {}) })
       } catch (e) {
         if (plan?.dir === 'out') await saveTerminalOut(exec, callId, plan.folder(), { callId: '', ok: false, content: [] }).catch(() => {})
         throw e
@@ -160,7 +177,10 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       const out = plan?.dir === 'out' ? await saveTerminalOut(exec, callId, plan.folder(), r) : null
       // in: where each file came from, its size and hash, as file_upload's audit line (never its content)
       const from = plan?.dir === 'in' ? uploadSummary(plan.files) : undefined
-      auditTerminal(exec, { tool: name, args, result: r.terminal?.outcome ?? 'error', tab: r.terminal?.tab, tabBy: r.terminal?.tabBy, rule: r.terminal?.rule, ...(named ? { files: { ...named, ...(out ? { saved: out.saved.length } : {}), ...(from ? { from } : {}) } } : {}) })
+      // Auto's part of the row: what let it go, as the app tells it (a rule, the read-only set, the verdict, a click)
+      const by = r.terminal?.by
+      const autoAudit: TerminalAutoAudit | undefined = autoState ? { by: by === 'verdict' ? (hook ? 'hook' : 'classifier') : by === 'rule' || by === 'read-only' ? by : 'person', ...(hook ? { hookMs: hook.ms } : {}), ...(classifierMs !== undefined ? { classifierMs } : {}) } : undefined
+      auditTerminal(exec, { tool: name, args, result: r.terminal?.outcome ?? 'error', tab: r.terminal?.tab, tabBy: r.terminal?.tabBy, rule: r.terminal?.rule, ...(named ? { files: { ...named, ...(out ? { saved: out.saved.length } : {}), ...(from ? { from } : {}) } } : {}), ...(autoAudit ? { auto: autoAudit } : {}) })
       // the rules the person added with this answer's Always allow, and the ones they removed on that computer since
       // their last result: one row each in the team's audit log
       for (const x of r.terminal?.added ?? []) auditRule(exec, 'rule_added', x)

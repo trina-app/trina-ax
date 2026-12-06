@@ -12,8 +12,15 @@ import type { Database } from 'bun:sqlite'
 import type { AutoApproval, AutoModeTeam, AutoRule, CardAlwaysKind } from '@mycel/shared/api'
 import { CARD_ALWAYS_KINDS } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
-import { getTeamSettings } from '../admin/settings'
+import { getSetting, getTeamSettings, setSetting } from '../admin/settings'
 import { isGuestUser } from '../credentials/guest-ai'
+
+/** A new team (auth/accounts.ts bootstrapOwner): auto mode starts on for everyone who has not chosen ('default'), as
+ * Claude Code's auto mode is available by default on Team plans (docs/decisions/20261206-terminal-auto-mode.md). A team
+ * from before keeps what it has: unset reads 'allowed' (DEFAULT_SETTINGS), a value an admin set stays. */
+export function settleNewTeamAutoMode(db: Database): void {
+  if (getSetting(db, 'autoMode') === undefined) setSetting(db, 'autoMode', 'default')
+}
 
 /** The team value as it works now: 'off' also while the team's "Always allow" switch is off. Fails closed. */
 export function autoModeTeam(db: Database): AutoModeTeam {

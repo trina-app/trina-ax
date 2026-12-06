@@ -1,5 +1,9 @@
 import { confidentialChat } from "../safe-ops/confidential"
 import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
+import { autoBlockKey, autoConnectionKind, autoEnvironment, autoLine, countAutoBlock, newAutoState, takeAsked, terminalAutoServerOff, terminalTurnReport, type TerminalAutoOff, type TerminalAutoState } from './terminal-auto'
+import { auditTerminal } from './terminal-tools'
+import type { CredentialKind } from '@mycel/shared/api'
+import { AUTO_REVIEWED_TOOLS, TERMINAL_CHECK_TOOL } from '../engine/claude'
 import { chatFilePath, isReservedPlace, parsePlace } from '@mycel/shared/places'
 import { seesChatFiles } from './chat-files-access'
 import { chatFileCopyOf, chatMadeOwnFile, chatOwnsFile } from './chat-file-tool'
@@ -699,6 +703,14 @@ export class TurnExec {
   private sharedConnPending = new Map<string, { asked: string[]; p: Promise<SharedDecision> }>()
   /** a shared chat: the answers hidden from this person when the turn started (none of them reaches the engine) */
   sharedWithheld: ReadonlySet<string> = new Set()
+  /** Auto mode for the AI's commands in this turn (chat/terminal-auto.ts; docs/decisions/20261206-terminal-auto-mode.md):
+   * set before the tool set when the turn may run in Auto, else null (today's dontAsk turn) */
+  terminalAuto: TerminalAutoState | null = null
+  /** why this turn does not run in Auto (null: it does, or it was never a candidate) */
+  terminalAutoOff: TerminalAutoOff | null = null
+  /** the attempt under way runs in Auto (its connection passes the review): only then does a terminal_run carry the
+   * verdict to the app */
+  autoAttempt = false
   /** someone other than this person wrote in this chat: a shared chat, or one that stopped being shared (a deleted
    * project's, the rollback guard) whose read scope still holds what their turns read */
   private othersWrote = false
@@ -1343,6 +1355,15 @@ export class TurnExec {
     // the folder sync (docs/decisions/20261202-folder-sync.md): the desktop app keeps the chat's folder in step before
     // the AI starts (at most 10 s; then the AI is told it was not synced)
     this.folderSyncMissed = (await turnStartSync(this)) === 'not synced'
+    // Auto mode for the AI's commands (chat/terminal-auto.ts): what the server knows, then the app's own mode on that
+    // computer and the folder's facts. Any "no" is today's turn; the tool set then has no hook tool
+    this.terminalAutoOff = terminalAutoServerOff(this, { engine, claude, othersWords: othersWrote || this.forkCopy })
+    if (this.terminalAutoOff === null) {
+      const report = await terminalTurnReport(this)
+      if (this.stopReason) return
+      this.terminalAutoOff = !report ? 'no-answer' : report.mode !== 'auto' ? 'desktop-ask' : null
+      if (report && this.terminalAutoOff === null) this.terminalAuto = newAutoState(autoEnvironment(report.folder))
+    }
     const toolSet = buildToolSet(this)
     this.toolSet = toolSet
     // let: a service connected on a card during the answer builds the set again (refreshTools, continueAfterConnect)
@@ -1849,11 +1870,15 @@ export class TurnExec {
     const message = (claude ? '' : forkLine(false)) + skillNotShared + scheduled + continued + answered + (refs ? `${refs}\n\n` : '') + (hints ? `${hints}\n\n` : '') + (invokedBlock ? `${invokedBlock}\n\n` : '') + (switched ? `${switched}\n\n` : '') + (pages ? `${pages}\n\n` : '') + composeMessage(pressOnly ? { ...asSent, content: '' } : asSent, atts)
     // a resumed Claude session keeps its first system prompt: what changes per turn travels with the message, with the
     // skills added, changed or removed since that session's instructions listed them
-    const claudeMessage = (resumed: boolean, sessionId: string) => {
+    // Auto (chat/terminal-auto.ts): the review reads the user message as the person's own words, and a teammate's
+    // request there counted as the person's (plan "Spike result" item 6). In an Auto attempt what others wrote since goes
+    // into the instructions instead, as data; the message holds the person's own words
+    const sinceForInstructions = (resumed: boolean, sessionId: string) => (resumed && !this.restricted && ownSince && sessionId === ownSid ? `\n\n${ownSince}` : '')
+    const claudeMessage = (resumed: boolean, sessionId: string, sinceMoved = false) => {
       if (!resumed) return forkLine(false) + message
       if (this.restricted) return unfinished + message
       // this person's own session of a shared chat: what others wrote since its last answer first (sinceOwnBlock)
-      const since = ownSince && sessionId === ownSid ? `${ownSince}\n\n` : ''
+      const since = ownSince && sessionId === ownSid && !sinceMoved ? `${ownSince}\n\n` : ''
       // a fork's first answer on the copied session: the person's whole skill list now (the session's was the shared
       // chat's), recorded for this session so later turns compare with it (skill-list.ts listedFor)
       const forkSkills = forkFirst && (sessionId === ownSid || (forkPlain && sessionId === chat.engine_session_id)) && !guestTurn
@@ -2059,6 +2084,7 @@ export class TurnExec {
           if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
           let proxyToken: string | undefined
           let tokenKind: 'oauth' | 'api-key' = 'oauth'
+          let attemptKind: CredentialKind | null = null
           // a resumed session sends again the tools its transcript recorded on earlier turns, also ones this turn does not
           // list (engine/session-tools.ts): the lockdown takes them too; calling one is still checked (QA 2026-12-01)
           const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
@@ -2066,6 +2092,7 @@ export class TurnExec {
           if (managed) {
             const c = this.pickCredential('claude-code', exclude)
             if (!c) break
+            attemptKind = c.kind
             tokenKind = c.kind === 'anthropic-api-key' ? 'api-key' : 'oauth'
             // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
             // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
@@ -2089,11 +2116,15 @@ export class TurnExec {
             this.files.carriedBytes = carried.bytes
           }
           this.launchModel = model ?? null
-          const systemPrompt = continuePrompt(!resume, sid)
+          // Auto only on a connection that passes the review (a Claude subscription through the model proxy)
+          this.autoAttempt = !!this.terminalAuto && managed && autoConnectionKind(attemptKind)
+          if (this.terminalAuto && !this.autoAttempt) this.terminalAutoOff = 'connection'
+          const systemPrompt = continuePrompt(!resume, sid) + (this.autoAttempt ? sinceForInstructions(resume, sid) : '')
           // a fresh session: which lines of the turn context its instructions hold, so its later turns leave them out
           if (!resume) this.keepContextBaseline(sid, () => contextBaseline(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null }, systemPrompt))
           const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
-            turnId: spec.turnId, chatDir, token, systemPrompt, message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
+            turnId: spec.turnId, chatDir, token, systemPrompt, message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid, this.autoAttempt)}` : claudeMessage(resume, sid, this.autoAttempt)), sessionId: sid, resume,
+            ...(this.autoAttempt && this.terminalAuto ? { auto: { environment: this.terminalAuto.environment } } : {}),
             stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
             // a pick of work files from names or a skill version's line (not the folder plan, which reads files): low effort, quick; else the depth
             // the person chose (보통 and nothing chosen: no flag)
@@ -2294,6 +2325,10 @@ export class TurnExec {
   private async runCodex(core: Running, codex: CodexConf, o: { chatDir: string; token: string; systemPrompt: string; message: string; extraTools: string[]; model: string | undefined }) {
     // the skill tool cuts to the running engine's limit: Codex also after a Claude limit moved the turn here (limitFallback)
     this.engineRunning = 'codex'
+    // Codex has no review (chat/terminal-auto.ts): no Auto, and never the hook's tool (enabled_tools lists what it may call)
+    if (this.terminalAuto) { this.terminalAuto = null; this.terminalAutoOff = 'engine' }
+    this.autoAttempt = false
+    o = { ...o, extraTools: o.extraTools.filter((t) => t !== TERMINAL_CHECK_TOOL) }
     const { rt, spec } = this
     const { chatDir, token, model } = o
     const managed = codex.auth === 'managed'
@@ -2835,6 +2870,11 @@ export class TurnExec {
         // the line's end that is the key input, for a narrow screen's second line (only where the line is shown whole)
         const key = kind === 'tool' && work === null && !shown.sv ? this.keyPart(tool, e.input, label) : ''
         const step = this.addStep({ id: e.id, kind, tool, ...shown, ...(key ? { key } : {}), status: 'running', ...(e.parentId ? { parentId: e.parentId } : {}) })
+        // Auto (chat/terminal-auto.ts): when the engine asked for a reviewed run, for the time the review took
+        if (this.autoAttempt && this.terminalAuto && AUTO_REVIEWED_TOOLS.includes(tool)) {
+          const cmd = autoLine(e.input)
+          if (cmd) { const l = this.terminalAuto.asked.get(cmd) ?? []; l.push(Date.now()); this.terminalAuto.asked.set(cmd, l); this.autoCalls.set(e.id, cmd) }
+        }
         // the call's key arguments, for the next fresh session's record of this answer (chat/step-record.ts); a read
         // of the work folder by the path the step shows, never the server's own
         // (set whole: an engine that numbers its calls again in a relaunch reuses an id, never the old call's note)
@@ -2867,6 +2907,10 @@ export class TurnExec {
           if (e.output && e.output.length < TOOL_OUTPUT_MAX) this.noteOutside(tool, e.output)
           else this.rt.outside.markBlind(this.spec.chatId)
         }
+        // Auto (chat/terminal-auto.ts): a run the review refused never reached the app. Its step says so in plain words;
+        // the AI was told the reason and goes on
+        if (e.autoBlocked !== undefined && AUTO_REVIEWED_TOOLS.includes(tool) && this.noteAutoBlock(e.id, tool, e.autoBlocked)) return
+        this.autoCalls.delete(e.id)
         // a call the person chose not to share in a shared chat did what it should: not a failed step
         const patch: Partial<Step> = { status: e.ok || this.sharedSkipped.has(stepId(e.id)) ? 'ok' : 'error', endedAt: new Date().toISOString() }
         if (ENGINE_TEXT_STEP_KIND(tool) === 'web_search') {
@@ -2939,6 +2983,26 @@ export class TurnExec {
         return
       default:
     }
+  }
+
+  /** Auto: the line of each reviewed call the engine asked for, by its id (the block's step and audit row) */
+  private autoCalls = new Map<string, string>()
+  /** A reviewed run the review refused (or could not check): the step in plain words, the audit row, the pause count.
+   * false: not one of this turn's Auto runs (the step ends as any other). */
+  private noteAutoBlock(id: string, tool: string, reason: string): boolean {
+    const s = this.terminalAuto
+    const cmd = this.autoCalls.get(id)
+    if (!s || cmd === undefined) return false
+    this.autoCalls.delete(id)
+    const classifierMs = takeAsked(s, cmd)
+    const { spec } = this
+    const shown = this.redact(cmd.replace(/\s+/g, ' ').trim().slice(0, 120))
+    this.updateStep(id, { status: 'error', endedAt: new Date().toISOString(), label: `${tr('terminalAutoBlocked', spec.locale)} · ${shown}`, detail: tr(autoBlockKey(reason), spec.locale) })
+    // (terminal_write has no tool of its own yet: every reviewed call is a run)
+    void tool
+    auditTerminal(this, { tool: 'terminal_run', args: { command: cmd }, result: 'blocked', reason: reason.slice(0, 200), auto: { by: 'classifier', ...(classifierMs !== undefined ? { classifierMs } : {}) } })
+    if (countAutoBlock(s)) this.addStep({ kind: 'tool', tool: 'terminal_auto', label: tr('terminalAutoPaused', spec.locale), status: 'ok' })
+    return true
   }
 
   // ---------------- sub-tasks (docs/DECISIONS.md "Sub-agents") ----------------

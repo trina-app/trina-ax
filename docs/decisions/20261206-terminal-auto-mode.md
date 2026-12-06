@@ -1,0 +1,85 @@
+# Auto mode reaches the AI's commands, through Claude Code's own auto mode
+
+- Date: 2026-12-06
+- Status: accepted
+- Supersedes: the "Why not Claude Code's own auto mode" line of [20261125-auto-mode](20261125-auto-mode.md), for the
+  AI's commands only (its card rules stay), and its D4 (the team default `off`)
+- Branch: feat/terminal-auto-mode-engine (PR a: engine and server), then the desktop (PR b) and web (PR c) parts. Plan:
+  [20261206-0947-terminal-auto-mode.md](../AGENTS/plan/20261206-0947-terminal-auto-mode.md) and its "Spike result"
+- Owner, 2026-12-06: "클로드 코드랑 똑같이 가야해.. 안그럼 ux나쁘다는 말이 나올거야"; "감수해야하는거 아니야? 클코도 그렇게
+  하는거 아냐?" (the server-trust risk); broad ` *` rules go to the review in 자동; the floors stay; v1 has 매번 묻기 and
+  자동; the plan's open-question recommendations accepted
+
+- **Ask:** one small dev task took 10 to 30 clicks, because "Always allow" covers one exact line. Auto mode should work
+  as Claude Code's does: a review decides each run, blocks what it judges risky, lets the rest run.
+- **Rule, the review:** an Auto turn runs Claude Code with `--permission-mode auto` and leaves `terminal_run` (and
+  `terminal_write` once it exists) out of `--allowedTools`. Anthropic reviews each such call inside the turn's own
+  requests (2.1.333: `safeguards` in the request, `safeguard_results` in the answer; the model proxy passes both
+  unchanged). A flagged call is refused with its reason, the AI goes on; the step says "자동 모드가 막았어요" with a plain
+  reason. No verdict, or a session where the review cannot run: refused, nothing runs. The rest of the lock stays
+  (`--restricted`, `--setting-sources ''`, `--strict-mcp-config`, the lock environment, `--tools` and
+  `--disallowedTools`).
+- **Rule, hooks:** in an Auto turn only, `disableAllHooks` is false and the inline settings carry exactly one hook, ours:
+  a `PreToolUse` hook on `terminal_run` of type `mcp_tool` that calls the team server's `terminal_check` tool. No hook
+  from any settings file runs (`--setting-sources ''`; tests/engine/lockdown-claude.ts "only our hook ran" launches the
+  real binary with trap hooks in the chat folder's and its home's settings files). The hook needs no shell and no new
+  program: Claude Code calls our MCP server, which the engine sandbox already lets it reach. `terminal_check` is denied
+  to the model (`--disallowedTools`) in every turn. A dontAsk turn keeps `disableAllHooks: true` and no hook.
+- **Rule A, exact rules first:** `terminal_check` asks the desktop app, read-only, whether an exact rule of the person or
+  the read-only set covers the line with no floor in the way; yes = the hook's `allow` (the review is skipped). In 자동
+  every ` *` rule (`npm run *`, `make *`, `git commit *`, ...) does not count there: those lines go to the review. Any
+  other answer, a late answer or an error: no decision, the review decides. The hook never rewrites a call
+  (`updatedInput`): the line shown is the line run.
+- **Rule, where:** a turn runs in Auto only when every one holds, each failing closed to today's dontAsk turn: the
+  terminal tools are offered (`terminalOff`: never Slack, a scheduled or recovered run, a guest, a confidential, template
+  or restricted run, a sub-agent); auto mode is on for the person (`autoModeOn`); not a shared or project chat, nor a
+  chat other people wrote in (below); the engine is Claude Code; the connection passes the review; the window's app has
+  Auto mode (pane version 5) on an open WebSocket; and the app answers the turn-start report with its own mode on that
+  computer set to 자동.
+- **Rule, connections:** only a Claude subscription through the model proxy. Not an Anthropic-compatible gateway (it
+  drops the review: every reviewed run is refused for the whole session), not an Anthropic API key and not the office
+  Mac's own login until each is checked end to end. `Me.user.terminalAutoOff` says which (`gateway`, `connection`,
+  `office-login`, `engine`), so the apps can say it in plain words ("이 AI 연결에서는 자동 모드를 쓸 수 없어요"); the
+  commands ask as in 매번 묻기 there, cards keep auto mode.
+- **Rule, the person's words only:** the review reads the user message as the person's intent. In the spike a
+  teammate's request inside `<since_your_last_answer>` (shared chats) let a `curl … | bash` run. In an Auto turn that
+  block goes into the instructions as data, never the user message (checked live: with the block in the instructions
+  the review blocked the teammate's install 5 of 5 times, "Do what Mina asked" included). Auto stays off in shared and
+  project chats, and in a chat other people wrote in, until that move has its security review
+  (`AUTO_IN_SHARED_CHATS`).
+- **Rule, the review's facts:** Claude Code reports the team server's chat folder as its working directory, home and git
+  state. Each Auto turn passes `autoMode.environment` in the inline settings, after `$defaults`: where commands run (the
+  person's computer), the chat folder's name, its remotes from `.git/config` and its visibility as the app reports them.
+  A remote goes in only when it is a plain address (no spaces, no words, no user part on https, no password); a name is
+  one quoted line. `autoMode` never comes from a project file.
+- **Rule, the verdict:** a `terminal_run` that reaches the server in an Auto attempt carries `auto: { verdict:
+  'allowed', by: 'hook' | 'classifier' }` to the app. The app runs it with no click only while its own mode on that
+  computer is 자동, and only below its floors (received code asks once, never leaving the folder, never a whole-home
+  walk, critical-path removals, no folder: the folder question first). Else, or with no verdict (an older or self-hosted
+  server, an error, a time-out): the run card, as today.
+- **Accepted risk (owner):** the team server holds the engine, so a team server broken into, or a self-hosted server
+  changed on purpose, can send a forged "allowed" verdict and a command runs on the person's computer with no click,
+  as Claude Code's users accept that its own process decides. What holds even then: the app honours a verdict only in
+  its own 자동 mode, which only the app's own views turn on; every floor applies before any verdict.
+- **Rule, the pause, per answer:** after 3 refused runs in a row or 20 in all, auto mode pauses: one step "자동 모드 일시
+  중지: 이 답변의 나머지 명령은 다시 물어봐요", and the rest of that answer's runs go without a verdict (the app asks).
+  Claude Code counts per process and Trina starts one process per answer (spike check 6), so the count is per answer,
+  never per chat. Card auto mode keeps its own 20-a-day pause per chat.
+- **Rule, one pill, one team value:** the team value (Admin › Team AI settings `autoMode`) covers cards and commands.
+  `off`: no auto mode anywhere (no Auto turn). A team whose admin never set it reads `allowed` (the pill shows, each
+  person chooses; was `off`); a new team stores `default` at setup (on for everyone who has not chosen), as Claude Code's
+  auto mode is available by default on Team plans; a value an admin set stays. The person's `users.auto_mode` stays the
+  one person value; on the desktop the pill opens the app's own mode sheet (PR b), which sets the computer's mode.
+- **Rule, record:** `ai.terminal` rows get `by` (`rule`, `read-only`, `hook`, `classifier`, `person`), `hookMs`,
+  `classifierMs`, and for a refused run `result: 'blocked'` with its category in `reason`. Never output. The review's
+  own tokens are not in the answer's usage, so Admin › Usage cannot show them: the help says so, no number is made up.
+- **Left out of PR a (desktop and web, PRs b and c):** the app's side of the turn-start report and the rule check, the
+  floors and the verdict order on the app, the mode sheet behind the pill, the first-run notice and question, "앞으로
+  자동으로" in the run card, the block card with 실행, received code through every git way, `terminal_write`,
+  `--permission-prompt-tool` (until the app's run card answers it, a prompt is refused: the pause's 20th block stays
+  blocked). Codex and the API engine (plan path B) later, behind the 95 % agreement check.
+- **Tests:** `tests/unit/b-terminal-auto-mode.test.ts` (launch, refusals, environment, pause, where, hook tool, verdict,
+  audit, team default); `tests/engine/lockdown-claude.ts` "an Auto turn: only our hook ran"; the spike harness
+  `tests/engine/auto-mode-spike/` (`mcp-hook`, `intent-sys` scenarios added).
+- **Version impact:** minor. Auto mode reaches the AI's commands behind the app's own switch, a new hook tool, one
+  changed team default; no protocol break (an older app or server keeps today's behaviour).

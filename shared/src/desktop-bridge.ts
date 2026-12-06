@@ -144,6 +144,11 @@ export const TERMINAL_BRIDGE_VERSION_SHARED = 3
  * docs/decisions/20261202-folder-sync.md): it takes the turn-start call (BrowserCall tool FOLDER_SYNC_CALL) and syncs
  * around each terminal_run. The server sends the turn-start call only to such a window. */
 export const TERMINAL_BRIDGE_VERSION_SYNC = 4
+/** The pane version of a desktop app that has Auto mode for the AI's commands (docs/decisions/20261206-terminal-auto-mode.md):
+ * it answers the turn-start report (TERMINAL_TURN_CALL: its own mode, the folder's facts) and the rule check
+ * (TERMINAL_CHECK_CALL), and honours BrowserCall.auto only while its own mode is Auto. The server runs a turn in Auto
+ * only for such a window. */
+export const TERMINAL_BRIDGE_VERSION_AUTO = 5
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */

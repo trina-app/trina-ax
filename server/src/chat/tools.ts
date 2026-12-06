@@ -107,6 +107,7 @@ import { lookingAtOff, lookingAtTool } from './looking-at'
 import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
 import { historyOff, historyTool } from './browser-history'
 import { TERMINAL_TOOL_NAMES, terminalOff, terminalTool } from './terminal-tools'
+import { terminalCheckTool } from './terminal-auto'
 import { pastChatsOff, pastChatsTool } from './past-chats'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
@@ -386,6 +387,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the desktop terminal (chat/terminal-tools.ts): a chat the person sends from their desktop app (shared chats from an
   // app of TERMINAL_BRIDGE_VERSION_SHARED, behind their one notice; terminal_files only from such an app)
   for (const n of TERMINAL_TOOL_NAMES) if (!terminalOff(exec, n)) add(terminalTool(exec, n))
+  // Auto mode's rule check (chat/terminal-auto.ts): only in a turn that runs in Auto, for Claude Code's hook alone (the
+  // model never has it: engine/claude.ts denies it)
+  if (exec.terminalAuto && !terminalOff(exec, 'terminal_run')) add(terminalCheckTool(exec))
   // the person's past chats and the shared ones they can open (chat/past-chats.ts): their own chat and a shared one (hits
   // some people there cannot open behind the read card); never a scheduled run, Slack, a template or restricted run, a
   // confidential chat (add())

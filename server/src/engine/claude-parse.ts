@@ -37,6 +37,24 @@ export const TOOL_OUTPUT_MAX = 20_000
 const ENGINE_REFUSED = /^<tool_use_error>(?:Error: No such tool available: |InputValidationError: )/
 export const engineRefusedCall = (text: string): boolean => ENGINE_REFUSED.test(text.trimStart())
 
+/** Claude Code's answers to a call its auto mode review did not let through (2.1.333; plan
+ * 20261206-0947-terminal-auto-mode.md "Spike result"), nothing ran in each:
+ * - flagged: "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Category]. …"
+ * - no verdict: "The server-side auto mode classifier gave no verdict …"
+ * - the review does not run in this session (a proxy or gateway dropped it): "Auto mode is unavailable: its safety check
+ *   does not run for this session …"
+ * Returns the category ("[Destructive or Unwanted Actions]"), AUTO_NO_VERDICT or AUTO_UNAVAILABLE, or null: not one. */
+export const AUTO_NO_VERDICT = 'no_verdict'
+export const AUTO_UNAVAILABLE = 'unavailable'
+export function autoBlockReason(text: string): string | null {
+  const t = text.replace(/^\s*<tool_use_error>/, '').trimStart()
+  const m = /^Permission for this action was denied by the Claude Code auto mode classifier\.\s*(?:Reason:\s*(\[[^\]\n]{1,120}\]|[^.\n]{1,200}))?/.exec(t)
+  if (m) return (m[1] ?? '').trim() || '[blocked]'
+  if (/^The server-side auto mode classifier gave no verdict/.test(t)) return AUTO_NO_VERDICT
+  if (/^Auto mode is unavailable: its safety check does not run/.test(t)) return AUTO_UNAVAILABLE
+  return null
+}
+
 export function toolResultText(c: unknown): string {
   if (typeof c === 'string') return c
   if (Array.isArray(c)) return c.map((x: any) => (x?.type === 'text' && typeof x.text === 'string' ? x.text : '')).filter(Boolean).join('\n')
@@ -196,7 +214,8 @@ export class ClaudeStreamParser {
       const hits = results.length === 1 ? webSearchHits(ev.tool_use_result) : undefined
       for (const b of results) {
         const text = toolResultText(b.content)
-        const end: Extract<EngineEvent, { type: 'tool_end' }> = { type: 'tool_end', id: b.tool_use_id, ok: !b.is_error, summary: text.slice(0, 200) || undefined, output: text.slice(0, TOOL_OUTPUT_MAX), ...(hits ? { sources: hits } : {}), ...(b.is_error && engineRefusedCall(text) ? { notRun: true as const } : {}) }
+        const blocked = b.is_error ? autoBlockReason(text) : null
+        const end: Extract<EngineEvent, { type: 'tool_end' }> = { type: 'tool_end', id: b.tool_use_id, ok: !b.is_error, summary: text.slice(0, 200) || undefined, output: text.slice(0, TOOL_OUTPUT_MAX), ...(hits ? { sources: hits } : {}), ...(b.is_error && engineRefusedCall(text) ? { notRun: true as const } : {}), ...(blocked !== null ? { autoBlocked: blocked } : {}) }
         if (parent) end.parentId = parent
         else if (this.agentCalls.has(b.tool_use_id) && results.length === 1) {
           // the sub-agent's totals; a child that failed (API error, refusal) has a plain string here instead (M2)
