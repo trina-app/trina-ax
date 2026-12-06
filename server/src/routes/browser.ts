@@ -3,7 +3,7 @@
 // GET /api/browser/calls waits for browser.call of this window, POST /api/browser/results answers one.
 // PUT /api/terminal/files/:ticket: one file of a terminal_files out call from the desktop app (realtime/terminal-out.ts).
 // Contract: shared/src/api/browser.ts
-import { API, BrowserUploadTicket, FOLDER_SYNC_CALL, type BrowserCall } from '@mycel/shared/api'
+import { API, APP_ONLY_CALLS, BrowserUploadTicket, type BrowserCall } from '@mycel/shared/api'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import { getChatRuntime } from '../chat/runtime'
@@ -24,7 +24,8 @@ export const browserRoutes: RouteModule = {
       // the turn's folder sync is not offered over the long-poll fallback (its contract is browser.ts's, which the Chrome
       // extension bundles: shared/src/api/browser-app.ts); that turn starts after its 10 s wait with "not synced", and
       // the sync before each terminal_run still runs
-      return { calls: calls.filter((x): x is BrowserCall => x.tool !== FOLDER_SYNC_CALL) }
+      // (nor Auto mode's turn-start report and rule check: no answer means a normal turn and the review decides)
+      return { calls: calls.filter((x): x is BrowserCall => !APP_ONLY_CALLS.includes(x.tool)) }
     })
     // file_upload's files, one ticket each (realtime/browser-uploads.ts): the person's own, once, after the file is
     // checked again; whatever goes wrong is the same 404 (no hint whether a ticket exists or whose it is)

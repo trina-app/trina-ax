@@ -637,3 +637,42 @@ describe('`://` words are paths, not addresses (C://… and provider X://… byp
     offers('ConvertTo-Json -Depth 3', ['ConvertTo-Json -Depth 3'])
   })
 })
+
+// docs/decisions/20261206-terminal-discard-redirects.md: what only throws output away changes nothing
+describe('redirects and Out-Null that only throw output away', () => {
+  test('the read-only set with a discard redirect runs with no click', () => {
+    for (const c of ['ls 2>$null', 'ls >$null', 'ls 1>$null', 'ls *>$null', 'ls 2> $null', 'ls > $null', 'ls 2>$NULL', 'ls 2>$Null ', 'ls src 2>$null', 'git status 2>$null', 'git log 2>$null | sls fix',
+      'ls | Out-Null', 'git status | Out-Null', 'git log | sls fix | out-null', 'ls 2>$null | Out-Null', 'ls >$null 2>$null', 'ls; git status 2>$null'])
+      allow(c)
+  })
+  test('a program keeps what it would get without the redirect: its offer, and a rule covers the run', () => {
+    offers('npm test 2>$null', ['npm test *'])
+    offers('npm test | Out-Null', ['npm test *'])
+    offers('npm test *>$null; Get-Date', ['npm test *', 'Get-Date'])
+    const r = [rule('npm test *')]
+    for (const c of ['npm test 2>$null', 'npm test >$null', 'npm test *>$null', 'npm test | Out-Null', 'npm test 2>$null | Out-Null', 'npm test'])
+      expect(d(c, r), c).toEqual({ kind: 'allow', rules: r })
+    // never covered stays never covered, outside stays outside
+    ask('npm install x 2>$null', 'never')
+    ask('iex calc | Out-Null', 'never')
+    ask('Remove-Item x 2>$null', 'never')
+    ask('cat C:\\Users\\me\\secret\\id_rsa 2>$null', 'outside')
+  })
+  test('every other redirect and sink is asked with no Always', () => {
+    for (const [c, why] of [
+      ['ls 2>$null2', 'form'], ['ls 2>$nullx', 'form'], ['ls >$env:x', 'form'], ['ls >$x', 'form'], ['ls 2>${null}', 'form'], ['ls > NUL', 'form'], ['ls > nul', 'form'],
+      ['ls >> $null', 'form'], ['ls 3>$null', 'form'], ['ls 2>&1', 'form'], ['ls 2>$null 2>&1', 'form'], ['ls > out.txt', 'form'], ['ls 2> e.txt', 'form'], ['ls < in', 'form'],
+      ['ls 2>$null x', 'form'], ['2>$null', 'form'], ["echo '2>$null'", 'form'], ["echo 'a 2>$null", 'form'], ['echo "x 2>$null"', 'form'], ['ls a2>$null', 'form'],
+      ['ls | Out-Null -InputObject x', 'never'], ['ls | Out-Null x', 'never'], ['ls | Out-Null | sls x', 'never'], ['Out-Null', 'never'], ['ls | "Out-Null"', 'form'],
+      ['ls | Out-File x', 'never'], ['ls | Set-Content x', 'never'], ['ls | Out-Default', 'never'], ['ls | Out-Host', 'never'],
+    ] as [string, NoAlways][])
+      ask(c, why, [rule(c), rule('ls *')])
+  })
+  test('the split keeps the commands as written without the option, and takes off only trailing discards with it', () => {
+    expect(psLine('ls 2>$null')).toBeNull()
+    expect(psLine('ls | Out-Null')!.map((p) => p.length)).toEqual([2])
+    const text = (l: string) => psLine(l, { discard: true })!.map((p) => p.map((w) => w.map((x) => x.value).join(' ')))
+    expect(text('ls 2>$null | Out-Null')).toEqual([['ls']])
+    expect(text('ls >$null 2>$null; npm test *>$null')).toEqual([['ls'], ['npm test']])
+  })
+})

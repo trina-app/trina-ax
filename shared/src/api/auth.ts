@@ -51,6 +51,12 @@ export const Me = z.object({
     /** my auto mode is on now (docs/decisions/20261125-auto-mode.md; PUT /api/ai-allowances/auto-mode). Absent: off, not
      * available to me, or an older server. */
     autoMode: z.literal(true).optional(),
+    /** Auto mode cannot review the AI's commands on my AI connection (docs/decisions/20261206-terminal-auto-mode.md):
+     * 'engine' (my engine is not Claude Code), 'gateway' (an Anthropic-compatible gateway drops the review),
+     * 'office-login' (the office Mac's own login, not checked yet), 'connection' (my connection is not a Claude
+     * subscription). The desktop's mode sheet says why in plain words and its commands ask as in 매번 묻기; cards keep
+     * auto mode. Absent: it can, auto mode is not available to me, or an older server. */
+    terminalAutoOff: z.enum(['engine', 'gateway', 'office-login', 'connection']).optional(),
   }),
   groups: z.array(z.object({ id: Uuid7, name: z.string() })),
   team: z.object({

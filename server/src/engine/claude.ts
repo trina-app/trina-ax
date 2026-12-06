@@ -63,6 +63,36 @@ export const CLAUDE_BUILTIN_PLUGINS_OFF = ['cc-plugin-sec-default', 'cc-plugin-a
   'cc-plugin-you-should-know', 'cc-plugin-easel', 'claude-platform', 'cc-plugin-keep-awake'].map((p) => `${p}@builtin`)
 const LOCK_SETTINGS_BASE = { autoMemoryEnabled: false, disableAllHooks: true, includeGitInstructions: false }
 const pluginsOff = (ids: readonly string[]) => Object.fromEntries([...new Set(ids)].sort().map((p) => [p, false]))
+/**
+ * Auto mode for the AI's commands (docs/decisions/20261206-terminal-auto-mode.md; plan
+ * docs/AGENTS/plan/20261206-0947-terminal-auto-mode.md "Spike result"): the turn runs in Claude Code's own auto mode, and
+ * the terminal tools that change the person's computer are left out of --allowedTools, so the review Anthropic runs on
+ * the turn's own requests decides each call. Everything else stays locked as in a dontAsk turn.
+ */
+export const AUTO_REVIEWED_TOOLS: readonly string[] = ['terminal_run', 'terminal_write']
+/** Trina's own rule check (Rule A): an MCP tool of the team server that only Claude Code's PreToolUse hook calls. It is
+ * listed by the server in an Auto turn and always denied to the model (--disallowedTools), so the AI never sees it. */
+export const TERMINAL_CHECK_TOOL = 'terminal_check'
+/** how long the hook waits for the rule check (seconds); the server answers within TERMINAL_CHECK_WAIT_MS. A failed or
+ * late check lets the call go on to the review (onFailure 'continue'): never a run, only a review */
+export const TERMINAL_CHECK_HOOK_TIMEOUT_S = 20
+/** One Auto turn's settings: the review's environment lines (chat/terminal-auto.ts autoEnvironment) */
+export interface ClaudeAuto { environment: string[] }
+/**
+ * The inline --settings of an Auto turn: hooks on (the spike: disableAllHooks true turned ours off too) with exactly one
+ * hook, ours, inline. --setting-sources '' keeps every hook of a settings file out (the user's, the project's, a chat
+ * folder's .claude), and --restricted keeps the rest of the lock (tests/engine/lockdown-claude.ts "only our hook ran").
+ * The hook calls the team server's TERMINAL_CHECK_TOOL with the line; it never rewrites the call (no updatedInput):
+ * the line shown is the line run. autoMode comes from these settings only, never from a project file.
+ */
+export function claudeAutoSettings(base: Record<string, unknown>, auto: ClaudeAuto): Record<string, unknown> {
+  return {
+    ...base,
+    disableAllHooks: false,
+    hooks: { PreToolUse: [{ matcher: TEAM_TOOL_PREFIX + 'terminal_run', hooks: [{ type: 'mcp_tool', server: 'team', tool: TERMINAL_CHECK_TOOL, input: { command: '${tool_input.command}' }, timeout: TERMINAL_CHECK_HOOK_TIMEOUT_S, onFailure: 'continue' }] }] },
+    autoMode: { environment: ['$defaults', ...auto.environment] },
+  }
+}
 /** the locked settings with the known built-in plugins off (claudeLockSettings adds the binary's own list) */
 export const CLAUDE_LOCK_SETTINGS = { ...LOCK_SETTINGS_BASE, enabledPlugins: pluginsOff(CLAUDE_BUILTIN_PLUGINS_OFF) }
 /**
@@ -249,9 +279,17 @@ export function buildClaudeLaunch(i: {
    * low, 꼼꼼하게 high, 보통 none), or low for a quick one-turn pick (Find work files' pick from names; measured
    * 2026-11-15, it cut Haiku's thinking about a third) */
   effort?: 'low' | 'high'
+  /** Auto mode for the AI's commands (chat/terminal-auto.ts decides; never set for a gateway, an API key or the office
+   * login until each passes the review end to end): --permission-mode auto, AUTO_REVIEWED_TOOLS out of --allowedTools,
+   * our one hook and the review's environment in the inline settings */
+  auto?: ClaudeAuto
 }, conf: ClaudeConf): LaunchRequest {
   const web = i.webSearch !== false
   const sub = !!i.subagents
+  const auto = i.auto
+  // the hook's tool goes to the hook only: never offered to the model, in an Auto turn or any other
+  const offered = (i.extraTools ?? []).filter((t) => t !== TERMINAL_CHECK_TOOL && !(auto && AUTO_REVIEWED_TOOLS.includes(t)))
+  const hookTool = (i.extraTools ?? []).includes(TERMINAL_CHECK_TOOL)
   // a gateway has no "Claude Code default": the turn names the gateway's default model
   const gw = conf.authMode !== 'local-login' ? conf.gatewayModels : undefined
   const model = i.model ?? gw?.default
@@ -259,17 +297,19 @@ export function buildClaudeLaunch(i: {
   const args = [
     '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--include-hook-events',
     '--tools', [...(web ? ENGINE_BUILTIN_ALLOWED : []), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
-    '--allowedTools', [...CLAUDE_ALLOWED_TOOLS.filter(t => web || t !== 'WebSearch'), ...(i.extraTools ?? []).map((t) => TEAM_TOOL_PREFIX + t), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
-    '--disallowedTools', [...CLAUDE_BUILTIN_DENIED.filter((t) => !search || t !== CLAUDE_TOOL_SEARCH), ...(web ? [] : ['WebSearch']), ...(sub ? [] : [CLAUDE_AGENT_TOOL])].join(','),
+    '--allowedTools', [...CLAUDE_ALLOWED_TOOLS.filter(t => web || t !== 'WebSearch'), ...offered.map((t) => TEAM_TOOL_PREFIX + t), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
+    '--disallowedTools', [...CLAUDE_BUILTIN_DENIED.filter((t) => !search || t !== CLAUDE_TOOL_SEARCH), ...(web ? [] : ['WebSearch']), ...(sub ? [] : [CLAUDE_AGENT_TOOL]), ...(hookTool ? [TEAM_TOOL_PREFIX + TERMINAL_CHECK_TOOL] : [])].join(','),
     '--strict-mcp-config', '--mcp-config', '{MCP_CONFIG}',
     '--setting-sources', '',
-    '--settings', JSON.stringify(claudeLockSettings(conf.bin)),
+    '--settings', JSON.stringify(auto ? claudeAutoSettings(claudeLockSettings(conf.bin), auto) : claudeLockSettings(conf.bin)),
     // restricted mode (2.1.248+): no command-running tools or WebFetch, no user / project / local settings files, and
     // the Agent tool's isolation "remote" (a cloud session, which a Mac's own login could open through the office
     // tunnel) runs as a local child instead (plan review M4; read from the 2.1.305 code)
     '--restricted',
     '--disable-slash-commands',
-    '--permission-mode', 'dontAsk',
+    // Auto: Claude Code's own auto mode; a call the review flags is refused with its reason and the AI goes on. No
+    // --permission-prompt-tool yet: what would ask (the pause after 20 blocks in one answer) is refused instead
+    '--permission-mode', auto ? 'auto' : 'dontAsk',
     '--append-system-prompt-file', '{SYSTEM_PROMPT_FILE}',
     ...(sub ? ['--agents', '{TURN_DIR}/agents.json', '--append-subagent-system-prompt-file', '{TURN_DIR}/subagent.md'] : []),
     '--max-turns', String(i.maxTurns),
