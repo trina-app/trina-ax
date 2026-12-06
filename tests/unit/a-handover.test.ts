@@ -358,6 +358,39 @@ describe('a hosted team', () => {
       expect(db2.query("SELECT COUNT(*) n FROM audit_log WHERE action = 'owner.recovery_claimed'").get()).toEqual({ n: 1 })
     } finally { db2.close() }
   })
+
+  test('the tenant\'s mfa-reset honors the same lock: owners and admins refused (exit 3, nothing removed), members not', () => {
+    const base = path.join(WORK, `handover-mfa-cli-${process.pid}`)
+    fs.rmSync(base, { recursive: true, force: true })
+    fs.mkdirSync(path.join(base, 'team'), { recursive: true })
+    fs.mkdirSync(path.join(base, 'data'), { recursive: true })
+    const cfgFile = path.join(base, 'server.json')
+    fs.writeFileSync(cfgFile, JSON.stringify({ mode: 'dev', dataDir: path.join(base, 'data'), teamRoot: path.join(base, 'team'), publicOrigins: ['https://acme.example.com'] }))
+    const db = openDb(path.join(base, 'data', 'app.db'))
+    db.query("INSERT INTO users (id, username, name, role) VALUES ('mina', 'mina', 'Mina', 'owner'), ('olga', 'olga', 'Olga', 'admin'), ('kim', 'kim', 'Kim', 'member')").run()
+    db.query("INSERT INTO settings (key, value) VALUES ('handover.recoveryLock', ?)").run(JSON.stringify({ since: new Date().toISOString(), transferId: 't1' }))
+    db.close()
+    const run = (...args: string[]) => {
+      const p = Bun.spawnSync([process.execPath, path.resolve(import.meta.dir, '../../server/src/system/cli.ts'), ...args], { env: { ...process.env, MYCEL_CONFIG: cfgFile, MYCEL_MODE: 'dev' } })
+      return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() }
+    }
+    const owner = run('mfa-reset', '--username', 'mina')
+    expect(owner.code).toBe(3)
+    expect(owner.out).toBe('')
+    expect(owner.err).toContain('owner_recovery_locked')
+    expect(run('mfa-reset', '--username', 'olga').code).toBe(3)
+    expect(run('mfa-reset', '--username', 'kim').code).toBe(0)
+    const auditCount = () => {
+      const d = openDb(path.join(base, 'data', 'app.db'))
+      try { return (d.query("SELECT COUNT(*) n FROM audit_log WHERE action = 'auth.mfa_reset'").get() as { n: number }).n } finally { d.close() }
+    }
+    expect(auditCount()).toBe(1)
+    expect(JSON.parse(run('owner-recovery-claimed').out)).toEqual({ ok: true, cleared: true })
+    const after = run('mfa-reset', '--username', 'olga')
+    expect(after.code).toBe(0)
+    expect(JSON.parse(after.out)).toMatchObject({ ok: true })
+    expect(auditCount()).toBe(2)
+  })
 })
 
 describe('the lead join is pushed to the owner\'s devices, only while the card holds', () => {

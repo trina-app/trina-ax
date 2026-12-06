@@ -862,6 +862,22 @@ func TestTenantResetLinkLocked(t *testing.T) {
 	}
 }
 
+// mfa-reset under the same handover lock (admin.js exit 3): exit 3 with the code on stderr, nothing on stdout; any
+// other admin.js failure stays exit 1.
+func TestTenantMfaResetLocked(t *testing.T) {
+	tb := newTestBase(t, "0.3.0")
+	f := &fakeTenant{adminOut: map[string]string{}, adminErr: adminExit{code: 3, msg: "admin.js mfa-reset: exit status 3: error: owner_recovery_locked"}}
+	f.install(t)
+	code, out, errs := tb.tctl("", "mfa-reset", "--json", "--username", "mina")
+	if code != 3 || out != "" || !strings.Contains(errs, "owner_recovery_locked") {
+		t.Fatalf("locked: %d %q %s", code, out, errs)
+	}
+	f.adminErr = adminExit{code: 1, msg: "admin.js mfa-reset: exit status 1: boom"}
+	if code, _, _ := tb.tctl("", "mfa-reset", "--json", "--username", "kim"); code != 1 {
+		t.Fatalf("other failure: %d", code)
+	}
+}
+
 // mail-in-set: the MYCEL_MAIL_IN_URL and MYCEL_MAIL_IN_DOMAIN lines of /etc/default/<id>, every other line kept, both
 // or neither, idempotent, a restart only on a change and only when idle, strict shapes (no line injection).
 func TestTenantMailInSet(t *testing.T) {
