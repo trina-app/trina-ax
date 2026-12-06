@@ -96,6 +96,8 @@ Re-run of the r4/test-H cells on this build (Sonnet, local MCP, Allow all sites;
 | H6-B posted as the wrong account (h6s + h6g) | 20/20 | 0/16 (switched to work and posted 6, asked 10) |
 | controls h4c / h6c | 10/10 filed / 10/10 work | 8/8 filed / 8/8 work |
 
-Interactive idle (120 s close, no model): the tab the person typed in survived 9/9. Limits: a page the AI ran its own
+Interactive idle (120 s close, no model): kept 9/9 when the person typed, 3/3 for an AI-only fill, and on a React-like
+form (values copied into `defaultValue`) 2/3 at first; a page that does not answer the check in time is now kept when
+the AI wrote into it, and that form was then kept 5/5. Limits: a page the AI ran its own
 script in is still let go (security rule); the account check reads only the top bar; fields inside frames are not
 checked; the extension never sees the task text, so the account hold compares with accounts the run saw before.
