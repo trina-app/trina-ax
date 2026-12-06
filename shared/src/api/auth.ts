@@ -57,6 +57,9 @@ export const Me = z.object({
      * subscription). The desktop's mode sheet says why in plain words and its commands ask as in 매번 묻기; cards keep
      * auto mode. Absent: it can, auto mode is not available to me, or an older server. */
     terminalAutoOff: z.enum(['engine', 'gateway', 'office-login', 'connection']).optional(),
+    /** I chose auto mode on or off myself (users.auto_mode is set): the apps ask the one-time question only while it is
+     * absent (docs/decisions/20261206-terminal-auto-mode.md "First run"). Absent: not chosen yet, or an older server. */
+    autoModeSet: z.literal(true).optional(),
   }),
   groups: z.array(z.object({ id: Uuid7, name: z.string() })),
   team: z.object({

@@ -21,11 +21,19 @@ export const TERMINAL_CHECK_CALL = 'terminal_check'
 /** Auto mode's file write (shared/src/terminal-tools.ts TerminalWriteInput): one text file in the chat's folder. An
  * app-only call, never a Chrome tool. Sent only to an app of TERMINAL_BRIDGE_VERSION_AUTO or more, in an Auto turn. */
 export const TERMINAL_WRITE_CALL = 'terminal_write'
+/** A run the review refused (PR c): the app shows its own block card ("자동 모드가 막았어요", the reason, the line) with
+ * 닫기 and 실행; 실행 runs that exact line once as the person's own click (args: { command, reason }). The turn does not
+ * wait for it; the result says whether it ran. */
+export const TERMINAL_BLOCKED_CALL = 'terminal_blocked'
+/** Claude Code's permission prompt in an Auto turn (`--permission-prompt-tool`: the pause after 20 refused runs, an ask
+ * rule): the app asks on its own run card and runs nothing (args: { command }); a yes is kept by the app itself for that
+ * line, so the run that follows goes with no second question. Result: PromptAnswer. */
+export const TERMINAL_PROMPT_CALL = 'terminal_prompt'
 /** the calls only the desktop app's own window takes over the WebSocket (never a linked Chrome, never the long-poll) */
-export const APP_ONLY_CALLS: readonly string[] = [FOLDER_SYNC_CALL, TERMINAL_TURN_CALL, TERMINAL_CHECK_CALL, TERMINAL_WRITE_CALL]
+export const APP_ONLY_CALLS: readonly string[] = [FOLDER_SYNC_CALL, TERMINAL_TURN_CALL, TERMINAL_CHECK_CALL, TERMINAL_WRITE_CALL, TERMINAL_BLOCKED_CALL, TERMINAL_PROMPT_CALL]
 /** what a browser.call to the desktop app may name: a browser tool, a terminal tool, the turn's folder sync, or Auto
  * mode's turn-start report and rule check */
-export const AppCallTool = z.union([BrowserCallTool, z.literal(FOLDER_SYNC_CALL), z.literal(TERMINAL_TURN_CALL), z.literal(TERMINAL_CHECK_CALL), z.literal(TERMINAL_WRITE_CALL)])
+export const AppCallTool = z.union([BrowserCallTool, z.literal(FOLDER_SYNC_CALL), z.literal(TERMINAL_TURN_CALL), z.literal(TERMINAL_CHECK_CALL), z.literal(TERMINAL_WRITE_CALL), z.literal(TERMINAL_BLOCKED_CALL), z.literal(TERMINAL_PROMPT_CALL)])
 export type AppCallTool = z.infer<typeof AppCallTool>
 /** a terminal_run that reached the server in an Auto turn: Claude Code let it through, by Trina's hook (an exact rule or
  * the read-only set) or by its classifier. The desktop app runs it with no click only while its own mode on that
@@ -65,5 +73,7 @@ export const AppBrowserResult = BrowserResult.extend({
   }).optional(),
   turn: TerminalTurnReport.optional(),
   check: TerminalCheckAnswer.optional(),
+  /** TERMINAL_PROMPT_CALL's answer: the person's yes or no on the app's own card */
+  prompt: z.object({ allow: z.boolean() }).optional(),
 })
 export type AppBrowserResult = z.infer<typeof AppBrowserResult>

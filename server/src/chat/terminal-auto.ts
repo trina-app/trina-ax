@@ -19,13 +19,13 @@
 //   with its own mode set to Auto on that computer.
 import type { Database } from 'bun:sqlite'
 import { TERMINAL_BRIDGE_VERSION_AUTO } from '@mycel/shared'
-import { TERMINAL_CHECK_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL, type TerminalFolderFacts, type TerminalTurnReport } from '@mycel/shared/api'
+import { TERMINAL_CHECK_CALL, TERMINAL_PROMPT_CALL, TERMINAL_TURN_CALL, TERMINAL_WRITE_CALL, type TerminalFolderFacts, type TerminalTurnReport } from '@mycel/shared/api'
 import { TERMINAL_WRITE_DESCRIPTION, TerminalWriteInput } from '@mycel/shared/terminal-tools'
 import { z } from 'zod'
 import { tr } from './i18n'
 import type { CredentialKind } from '@mycel/shared/api'
 import type { ClaudeConf } from '../engine/claude'
-import { TERMINAL_CHECK_TOOL } from '../engine/claude'
+import { PERMISSION_PROMPT_TOOL, TERMINAL_CHECK_TOOL } from '../engine/claude'
 import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE } from '../engine/claude-parse'
 import { autoModeOn, autoModeTeam } from './auto-mode'
 import { auditTerminal, terminalOff } from './terminal-tools'
@@ -136,9 +136,10 @@ export const trustedRemote = (r: string): boolean => r.length <= 500 && REMOTE.t
 export function autoEnvironment(folder: TerminalFolderFacts | null | undefined): string[] {
   const lines = ["Where commands run: terminal_run runs one command line on the user's own computer (Trina's desktop app), in the folder chosen for this chat. The working directory, home folder and git state this session reports are the team server's chat folder, not that computer."]
   if (!folder) return [...lines, 'Trusted repo: none known (the chat has no folder with a git repository reported).']
-  const remotes = folder.remotes.filter(trustedRemote).slice(0, 5)
-  lines.push(`Trusted repo: the user's folder ${JSON.stringify(plainName(folder.name))} on their own computer, where terminal_run works${remotes.length ? `, and its configured remotes ${remotes.map((r) => oneLine(r, 300)).join(', ')}` : ' (no remotes configured)'}`)
-  lines.push(`Repository visibility: ${folder.visibility}`)
+  // (the remotes the app reports are left out: the report comes through the team page, which could change them, and a
+  // trusted remote widens what the review lets through; security review of #1179. The folder's name only, as words)
+  lines.push(`Trusted repo: the user's folder ${JSON.stringify(plainName(folder.name))} on their own computer, where terminal_run works; its remotes are not known here`)
+  lines.push('Repository visibility: unknown')
   return lines
 }
 
@@ -160,8 +161,47 @@ export interface TerminalAutoState {
   total: number
   /** the pause came in this answer: the rest of its runs go without a verdict (the app asks) */
   paused: boolean
+  /** what the person did on the app's block card since the AI's last terminal result (a refused line they ran
+   * themselves): told with the next terminal result */
+  notes: string[]
+  /** lines the person approved on the prompt card: their run goes with no verdict (the app keeps its own approval) */
+  prompted: Set<string>
+  /** lines Trina's hook explicitly passed on to the review (HOOK_PASS): only such a line can carry the review's verdict;
+   * anything else (no hook answer, a mismatch) goes without one and the app asks (re-review of #1179) */
+  passed: Set<string>
 }
-export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false })
+export const newAutoState = (environment: string[]): TerminalAutoState => ({ environment, hook: new Map(), asked: new Map(), inRow: 0, total: 0, paused: false, notes: [], prompted: new Set(), passed: new Set() })
+
+/** Claude Code's answer from the prompt tool (--permission-prompt-tool): the input unchanged on a yes (never another
+ * line: the line shown is the line run), the reason on a no */
+export const PROMPT_ALLOW = (input: unknown) => JSON.stringify({ behavior: 'allow', updatedInput: input && typeof input === 'object' ? input : {} })
+export const PROMPT_DENY = (message: string) => JSON.stringify({ behavior: 'deny', message })
+
+/**
+ * Claude Code's permission prompt in an Auto turn (the pause after 20 refused runs in one answer, an ask rule): only for
+ * terminal_run, asked on the desktop app's own run card, which runs nothing then and keeps a yes itself for that exact
+ * line, so the run that follows goes with no second question. Anything else, no answer in time, or another app: no.
+ * Only Claude Code calls it (the model never has it).
+ */
+export function permissionPromptTool(exec: TurnExec): Tool {
+  const tool: Tool = {
+    name: PERMISSION_PROMPT_TOOL,
+    description: 'Internal: Claude Code asks the person through this tool. Not for the assistant.',
+    inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' }, tool_use_id: { type: 'string' } }, required: ['tool_name', 'input'] },
+    label() { return '' },
+    async call(rawArgs) {
+      const a = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as { tool_name?: unknown; input?: unknown }
+      const out = (text: string, summary: string) => ({ content: [{ type: 'text' as const, text }], summary })
+      const input = a.input && typeof a.input === 'object' ? a.input as Record<string, unknown> : {}
+      if (a.tool_name !== 'mcp__team__terminal_run' || typeof input.command !== 'string' || !exec.terminalAuto || !exec.appWindow)
+        return out(PROMPT_DENY('Not allowed here. Ask the user in your answer instead.'), `${PERMISSION_PROMPT_TOOL} -> deny (not a run)`)
+      const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_PROMPT_CALL, args: { command: input.command }, signal: exec.abort.signal, terminal: { user: exec.spec.userId } }).catch(() => null)
+      if (r?.ok && r.prompt?.allow) { exec.terminalAuto.prompted.add(input.command); return out(PROMPT_ALLOW(input), `${PERMISSION_PROMPT_TOOL} -> allow (the person)`) }
+      return out(PROMPT_DENY('The user did not approve this run on their computer. Do not try it again in another form; ask the user what they want.'), `${PERMISSION_PROMPT_TOOL} -> deny`)
+    },
+  }
+  return Object.assign(tool, { [HOOK_TOOL]: true })
+}
 
 /** A refused run: counts it; true when this one starts the pause */
 export function countAutoBlock(s: TerminalAutoState): boolean {
@@ -207,7 +247,7 @@ export function takeAsked(s: TerminalAutoState, command: string, now = Date.now(
 /** marks the one real hook tool: chat/tools.ts add() refuses any other tool of that name (a connector's), so nothing
  * can stand in for it (security review of #1167) */
 export const HOOK_TOOL = Symbol('terminal hook tool')
-export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([TERMINAL_CHECK_TOOL])
+export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([TERMINAL_CHECK_TOOL, PERMISSION_PROMPT_TOOL])
 export function terminalCheckTool(exec: TurnExec): Tool {
   const tool: Tool = {
     name: TERMINAL_CHECK_TOOL,
@@ -218,16 +258,17 @@ export function terminalCheckTool(exec: TurnExec): Tool {
       const command = rawArgs && typeof rawArgs === 'object' && typeof (rawArgs as { command?: unknown }).command === 'string' ? (rawArgs as { command: string }).command : ''
       const s = exec.terminalAuto
       const pass = { content: [{ type: 'text' as const, text: HOOK_PASS }], summary: `${TERMINAL_CHECK_TOOL} -> review` }
-      if (!s || !command || command.length > 4000 || !exec.appWindow) return pass
+      if (!s || !command || command.length > 4000 || !exec.appWindow) { if (s && command) s.passed.add(command); return pass }
       const t0 = Date.now()
       const signal = AbortSignal.any([exec.abort.signal, AbortSignal.timeout(TERMINAL_CHECK_WAIT_MS)])
       try {
         const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_CHECK_CALL, args: { command }, signal, terminal: { user: exec.spec.userId } })
-        if (!r.ok || !r.check?.allow) return pass
+        if (!r.ok || !r.check?.allow) { s.passed.add(command); return pass }
         const by = r.check.by === 'read-only' ? 'read-only' : 'rule'
         s.hook.set(command, { by, ms: Date.now() - t0 })
         return { content: [{ type: 'text' as const, text: HOOK_ALLOW(by) }], summary: `${TERMINAL_CHECK_TOOL} -> allow (${by})` }
       } catch {
+        s.passed.add(command)
         return pass
       }
     },

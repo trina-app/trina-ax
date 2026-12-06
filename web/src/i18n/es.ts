@@ -3194,6 +3194,7 @@ export const es: Record<MessageKey, string> = {
   'usage.total': "Total",
   'usage.none': "No hay uso en este período.",
   'usage.console.desc': "Respuestas y tokens de todo el equipo a lo largo del tiempo. Los días se cuentan en la zona horaria del equipo ({tz}). Datos de {at}, en su hora.",
+  'usage.autoNote': "La revisión de los comandos de la IA en modo automático se hace dentro de las propias respuestas de la IA, así que su uso no aparece aquí por separado.",
   'usage.pill.all': "Todo",
   'usage.pill.range': "Rango",
   'usage.range.today': "Hoy",

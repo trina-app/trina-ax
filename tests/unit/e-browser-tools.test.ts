@@ -86,9 +86,9 @@ describe('browser tool schemas', () => {
     // the Windows cadence rule ships the Windows app when a *_BRIDGE_VERSION constant changes (scripts/release/windows-inputs.ts)
     expect(fs.readFileSync(new URL('../../shared/src/desktop-bridge.ts', import.meta.url), 'utf8')).toMatch(/^export const BROWSER_BRIDGE_VERSION = 1\b/m)
     const main = fs.readFileSync(new URL('../../desktop/src/main/main.ts', import.meta.url), 'utf8')
-    // an app with the terminal says TERMINAL_BRIDGE_VERSION_SYNC (4: the folder sync; 3: shared chats and terminal_files; 2
-    // before, file_upload included); one without it (a store build) 1
-    expect(main).toContain('paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_SYNC : BROWSER_BRIDGE_VERSION')
+    // an app with the terminal says TERMINAL_BRIDGE_VERSION_AUTO (6: Auto mode's sheet and gates; 4: the folder sync; 3:
+    // shared chats and terminal_files; 2 before, file_upload included); one without it (a store build) 1
+    expect(main).toContain('paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION_AUTO : BROWSER_BRIDGE_VERSION')
     expect(fs.readFileSync(new URL('../../desktop/src/preload/app.ts', import.meta.url), 'utf8')).toContain('version: info?.paneVersion ?? 0')
   })
 })

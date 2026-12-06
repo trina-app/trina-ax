@@ -2,6 +2,8 @@ import { confidentialChat } from "../safe-ops/confidential"
 import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
 import { autoBlockKey, autoConnectionKind, autoEnvironment, autoLine, countAutoBlock, newAutoState, takeAsked, terminalAutoServerOff, terminalTurnReport, type TerminalAutoOff, type TerminalAutoState } from './terminal-auto'
 import { auditTerminal } from './terminal-tools'
+import { TERMINAL_BLOCKED_CALL } from '@mycel/shared/api'
+import { TERMINAL_BRIDGE_VERSION_AUTO } from '@mycel/shared'
 import type { CredentialKind } from '@mycel/shared/api'
 import { AUTO_REVIEWED_TOOLS, TERMINAL_CHECK_TOOL } from '../engine/claude'
 import { AUTO_NO_VERDICT, AUTO_UNAVAILABLE } from '../engine/claude-parse'
@@ -3020,6 +3022,17 @@ export class TurnExec {
     const category = /^\[[A-Za-z][A-Za-z ,/&-]{0,80}\]$/.test(reason) || reason === AUTO_NO_VERDICT || reason === AUTO_UNAVAILABLE ? reason : '[other]'
     auditTerminal(this, { tool: 'terminal_run', args: { command: cmd }, result: 'blocked', reason: category, auto: { by: 'classifier', ...(classifierMs !== undefined ? { classifierMs } : {}) } })
     if (countAutoBlock(s)) this.addStep({ kind: 'tool', tool: 'terminal_auto', label: tr('terminalAutoPaused', spec.locale), status: 'ok' })
+    // the app's own block card ("자동 모드가 막았어요", the reason, the line; 닫기 / 실행): the turn does not wait for it. 실행
+    // runs that exact line once as the person's own click; the AI hears it with its next terminal result
+    if (tool === 'terminal_run' && this.appWindow && this.rt.relay.paneVersion(spec.userId, this.appWindow) >= TERMINAL_BRIDGE_VERSION_AUTO) {
+      void this.rt.relay.call({ userId: spec.userId, windowId: this.appWindow, turnId: spec.turnId, chatId: spec.chatId, tool: TERMINAL_BLOCKED_CALL, args: { command: cmd, reason: category }, signal: this.abort.signal, terminal: { user: spec.userId } })
+        .then((r) => {
+          if (r.terminal?.outcome !== 'ran') return
+          auditTerminal(this, { tool: 'terminal_run', args: { command: cmd }, result: 'ran', tab: r.terminal.tab, tabBy: r.terminal.tabBy, reason: 'run from the block card', auto: { by: 'person' } })
+          const said = r.content.filter((c) => c.type === 'text').map((c) => (c as { text: string }).text).join('\n').slice(0, 4000)
+          s.notes.push(`The user ran a line Auto mode had stopped, themselves, on their computer: ${cmd}\n${said}`)
+        }, () => {})
+    }
     return true
   }
 

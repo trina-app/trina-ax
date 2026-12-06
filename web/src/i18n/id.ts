@@ -3231,6 +3231,7 @@ export const id: Record<MessageKey, string> = {
   'usage.total': 'Total',
   'usage.none': 'Tidak ada pemakaian di periode ini.',
   'usage.console.desc': "Jawaban dan token seluruh tim dari waktu ke waktu. Hari dihitung dalam zona waktu tim ({tz}). Data per {at}, waktu Anda.",
+  'usage.autoNote': "Pemeriksaan perintah AI oleh mode otomatis berjalan di dalam jawaban AI, jadi penggunaannya tidak ditampilkan terpisah di sini.",
   'usage.pill.all': "Semua",
   'usage.pill.range': "Rentang",
   'usage.range.today': "Hari ini",

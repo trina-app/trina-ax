@@ -261,6 +261,7 @@ export const TEXT = {
   /** Auto mode for the AI's commands (chat/terminal-auto.ts; docs/decisions/20261206-terminal-auto-mode.md): a run the
    * review stopped (the step's line, then the command), the plain reason under it, and the pause for the rest of the
    * answer */
+  terminalRanAuto: t('자동으로 실행', 'Ran in Auto mode', 'Dijalankan otomatis', '自動で実行', 'Ejecutado en modo automático', '已自动运行'),
   terminalWrite: t('파일 쓰기', 'Write file', 'Tulis berkas', 'ファイルを書き込み', 'Escribir archivo', '写入文件'),
   terminalAutoBlocked: t('자동 모드가 막았어요', 'Auto mode stopped this', 'Mode otomatis menghentikan ini', '自動モードが止めました', 'El modo automático lo detuvo', '自动模式拦下了这个'),
   autoWhyDestructive: t('되돌리기 어렵게 바꾸거나 지울 수 있는 명령이에요', 'It could change or delete things in a way that is hard to undo', 'Perintah ini bisa mengubah atau menghapus sesuatu yang sulit dikembalikan', '元に戻しにくい形で変更・削除するおそれがあるコマンドです', 'Podría cambiar o borrar cosas de una forma difícil de deshacer', '这个命令可能以难以撤销的方式更改或删除内容'),

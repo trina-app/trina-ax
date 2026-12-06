@@ -3233,6 +3233,7 @@ export const en: Record<MessageKey, string> = {
   'usage.total': 'Total',
   'usage.none': 'No usage in this period.',
   'usage.console.desc': "Answers and tokens across your team over time. Days are counted in the team's time zone ({tz}). Data as of {at}, your time.",
+  'usage.autoNote': "Auto mode's check of the AI's commands runs inside the AI's own answers, so its usage is not shown here on its own.",
   'usage.pill.all': "All",
   'usage.pill.range': "Range",
   'usage.range.today': "Today",

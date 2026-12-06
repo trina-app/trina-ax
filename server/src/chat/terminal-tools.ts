@@ -175,7 +175,13 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       const asked = autoState ? takeAsked(autoState, command) : undefined
       const classifierMs = hook ? undefined : asked
       if (autoState) countAutoPass(autoState)
-      const verdict = autoState && !autoState.paused ? { verdict: 'allowed' as const, by: hook ? 'hook' as const : 'classifier' as const } : undefined
+      // only the review's own verdict goes to the app: a hook's allow came through the page (the app's own rules cover
+      // what it allows), and a run the person approved on the prompt card is the app's own approval (security review of
+      // #1179, blocking 1 and item 4)
+      const prompted = autoState ? autoState.prompted.delete(command) : false
+      // and only for a line the hook passed on to the review: anything else (no hook answer, another line) has no verdict
+      const passedOn = autoState ? autoState.passed.delete(command) : false
+      const verdict = autoState && !autoState.paused && !hook && !prompted && passedOn ? { verdict: 'allowed' as const, by: 'classifier' as const } : undefined
       let callId: string | null = null
       const prepare = plan ? (id: string, deadline: number) => { callId = id; return plan.prepare(id, deadline, win) } : undefined
       let r: BrowserResult
@@ -213,6 +219,10 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       }
       const content = out ? [{ type: 'text' as const, text: out.text }] : r.content.filter((c) => c.type === 'text').map((c) => ({ type: 'text' as const, text: (c as { text: string }).text }))
       const ok = out ? r.ok || out.saved.length > 0 : r.ok
+      // Auto mode: a refused line the person ran themselves from the app's block card since the last result
+      if (name === 'terminal_run' && exec.terminalAuto?.notes.length) content.push(...exec.terminalAuto.notes.splice(0).map((t) => ({ type: 'text' as const, text: t })))
+      // Auto mode: a run on the verdict says so on its step ("자동으로 실행")
+      if (name === 'terminal_run' && r.terminal?.by === 'verdict') exec.patchToolStep(name, () => ({ label: `${tr('terminalRanAuto', spec.locale)} · ${exec.redact(String(args.command ?? '').replace(/\s+/g, ' ').trim().slice(0, 120))}` }))
       if (!r.ok) content.push({ type: 'text', text: `Error: ${r.error ?? 'terminal tool failed'}` })
       if (!content.length) content.push({ type: 'text', text: r.ok ? 'OK' : 'Error' })
       return { content, isError: !ok, summary: `${name} -> ${r.ok ? 'ok' : 'error: ' + (r.error ?? '').slice(0, 200)}${out ? ` (${out.saved.length} saved)` : ''}` }

@@ -52,15 +52,16 @@
   so far after a recovery, or a stopped answer's text. Such a turn runs as today (dontAsk).
 - **Rule, record hygiene (security review of #1167):** a refused run's audit row keeps only the review's category; a
   call the team server answered is never counted as refused, whatever its output says; the environment's folder name
-  is letters, digits, space, `.`, `_` and `-` only (at most 40), and no remote with `%` or invisible characters goes in;
+  is letters, digits, space, `.`, `_` and `-` only (at most 40), and no remote goes in at all (since #1179);
   `terminal_check` is a reserved name only Trina's own tool may carry.
 - **Rule, the review's facts:** Claude Code reports the team server's chat folder as its working directory, home and git
   state. Each Auto turn passes `autoMode.environment` in the inline settings, after `$defaults`: where commands run (the
-  person's computer), the chat folder's name, its remotes from `.git/config` and its visibility as the app reports them.
-  A remote goes in only when it is a plain address (no spaces, no words, no user part on https, no password); a name is
-  one quoted line. `autoMode` never comes from a project file.
+  person's computer) and the chat folder's name only, one quoted line of letters, digits, space, `.`, `_` and `-`.
+  Never its remotes or a visibility (since the security review of #1179: the app's report comes through the team page,
+  which could change them, and a trusted remote widens what the review allows; the app no longer reads them). `autoMode`
+  never comes from a project file.
 - **Rule, the verdict:** a `terminal_run` that reaches the server in an Auto attempt carries `auto: { verdict:
-  'allowed', by: 'hook' | 'classifier' }` to the app. The app runs it with no click only while its own mode on that
+  'allowed', by: 'classifier' }` to the app, and only for a run the review itself let through (since the security review of #1179 never after the hook's allow, whose answer passes through the team page: the app's own rules cover what the hook allows, nor after the person's yes on the prompt card, which the app keeps itself). The app runs it with no click only while its own mode on that
   computer is 자동, and only below its floors (received code asks once, never leaving the folder, never a whole-home
   walk, critical-path removals, no folder: the folder question first). Else, or with no verdict (an older or self-hosted
   server, an error, a time-out): the run card, as today.
@@ -113,7 +114,7 @@
   `off`: no auto mode anywhere (no Auto turn). The person's `users.auto_mode` stays the one person value; on the desktop
   the pill opens the app's own mode sheet, which sets the computer's mode. **The default stays `off` until the ask-once
   flow ships** (coordinator, 2026-12-06: no pill for everyone before it): then a team whose admin never set it reads
-  `allowed` with its people asked once, and a new team starts at `default` (PR c).
+  `allowed` with its people asked once, new teams too (PR c).
 - **Rule, record:** `ai.terminal` rows get `by` (`rule`, `read-only`, `hook`, `classifier`, `person`), `hookMs`,
   `classifierMs`, and for a refused run `result: 'blocked'` with its category in `reason`. Never output. The review's
   own tokens are not in the answer's usage, so Admin › Usage cannot show them: the help says so, no number is made up.
@@ -124,7 +125,7 @@
   disk root or all of the folder); then the verdict, only in this computer's own 자동 (`terminal.json` per team and
   person, set only by the app's own views); else the run card. The rule check answers yes only in 자동, for an exact
   rule or the read-only set, never with received code or a line that pulls. The turn-start report gives the mode and,
-  in 자동, the folder's name and its `.git/config` remotes (read as text, credentials out). The app reports no pane
+  in 자동, the folder's name only (never its remotes). The app reports no pane
   version that asks for any of this until its mode sheet ships after the pane's removal (version 6 needs 5).
 - **Rule, received code through every git way (PR b, widened in b2):** in a folder Trina's sync keeps and in a
   GitHub-mode folder, a line that may bring commits in sets the folder's received-code flag when it starts and when its
@@ -151,6 +152,60 @@
   at any depth (`config`, `HEAD`, `objects`, `refs`, `hooks`) count as protected too, as in Claude Code's list.
   Offered only in an Auto turn; the app writes only on the verdict in its own 자동. Asking in 매번 묻기 ("이 폴더의 파일
   수정") comes with the run card after the pane's removal.
+- **The security review of #1179 (all fixed before 자동 can be turned on):**
+  - **The verdict is the review's alone.** The server records only `by: 'classifier'` verdicts, bound to the chat, the
+    answer (turn) and, for a write, the sha256 of the text the review saw; the app checks all of them. A hook's allow
+    gets no verdict (its answer passes through the team page, which could forge it); the app's own rules decide those
+    runs. A run the person approved on the prompt card gets no verdict either; the app keeps that approval itself, only
+    within that answer.
+  - **What "the app's own channel" is, plainly:** the verdict check is the app's main process's own request
+    (`GET /api/terminal/verdicts/:callId`), but it is made with the team page's session cookies (the app has no sign-in
+    of its own). It is still safe today: the request only reads, the record is single use and bound to the person, the
+    chat, the answer and the line, and script in the page can neither make a record nor see the main process's answer.
+    If the server ever let a page write such a record, this check would no longer hold.
+  - **The cards say what the run card says:** the prompt and block cards show the real outside check and the
+    received-code warning, and a yes on them never skips the received-code question of the run that follows.
+  - **The mode sheet:** one at a time; its team and connection wording come from the app's own request to the server,
+    never from the page. **The mode is kept under a versioned key** in terminal.json: an older build (without the
+    verdict check) or another version reads 매번 묻기.
+  - **Accepted risk, the second (same rationale as the server's; the owner is told):** script in the team page (an XSS)
+    can send a chat message as the person, and in 자동 the review then reads that message as the person's own intent.
+    Claude Code's users accept that what types into their terminal is them; Trina accepts that the team page is the
+    person's. What still holds: nothing runs with no click on a computer in 매번 묻기; the floors; nothing turns 자동 on
+    but the app's own card.
+- **PR c: how the gates are closed.**
+  - **Gate 1, the verdict:** the server keeps each verdict the review gives, and only for a line Trina's hook passed on
+    to the review (`realtime/terminal-verdicts.ts`: the person, the tool, the exact line or path, the chat, the answer
+    (turn) and, for a write, the sha256 of its text; until the call's deadline, read once). Before a run or a write goes
+    with no click, the app's main process asks `GET /api/terminal/verdicts/:callId` (its own request, with the page's
+    session: see below) and believes the verdict only when the record is the review's (`by: 'classifier'`), for this
+    tool, this exact line, this chat and this answer, and for a write this very text. Script in the team page can add
+    `auto` to a call it relays, but it cannot make the server's record. No answer, another line, chat, answer or text,
+    another person, an older server: the card.
+  - **Gate 2, protected writes:** a write to a protected path (above) never goes on a verdict; it asks on the app's run
+    card ("파일 수정", the path, "설정이나 훅 파일이에요", the start of the text under 자세히; 저장 / 저장 안 함). In 매번
+    묻기 every write asks there.
+  - **Gate 3, tests:** tests/unit/e-terminal-auto-host.test.ts "gate 1", "terminal_write", "the permission prompt and the
+    block card", "the mode sheet and the one-time question"; tests/unit/b-terminal-auto-mode.test.ts "PR c"; and the
+    earlier floor, received-code and review tests.
+- **Rule, the mode sheet (PR c):** on the desktop the composer's pill opens the app's own card: 매번 묻기 / 자동, one line
+  each, "이 컴퓨터의 모든 채팅에 적용돼요". Only a yes there turns this computer's 자동 on; the page only opens it and saves
+  the mode chosen as the person's value. A connection that cannot use Auto (`Me.user.terminalAutoOff`) gets the reason
+  ("이 AI 연결에서는 자동 모드를 쓸 수 없어요") and 닫기 only; so does a team whose value is off (`Me.team.autoMode`
+  absent: "팀 설정에서 자동 모드가 꺼져 있어요").
+- **Rule, first run (PR c):** while a person has not chosen (`Me.user.autoModeSet` absent) the app asks once per person
+  on that computer: "자동 모드로 바꿀까요?" (team `allowed`; 바꾸기 / 그대로 두기) or "자동 모드로 시작할까요?" (team `default`).
+  The computer's 자동 still needs that click. The team default now changes: a team whose admin never set the value reads
+  `allowed`, and a new team too (the coordinator's call in the security review of #1179: nobody gets card auto-approval without saying yes); a value an admin set stays. Only an admin's `default` starts people on.
+- **Rule, a block (PR c):** a run the review refused puts the app's block card up ("자동 모드가 막았어요", the plain reason,
+  the line; 닫기 / 실행). 실행 runs that exact line once as the person's own click (audited `by: person`), and the AI is told
+  with its next terminal result. The turn does not wait for the card.
+- **Rule, the prompt (PR c):** an Auto turn passes `--permission-prompt-tool` (the pause after 20 refused runs in one
+  answer, an ask rule). For terminal_run it asks on the app's run card and runs nothing; a yes is kept by the app itself
+  for that line in that chat (single use, 3 minutes), so the run that follows goes with no second question; the tool
+  answers Claude Code with the input unchanged (the line shown is the line run). Anything else is no.
+- **Version:** the app now reports pane version 6 (`TERMINAL_BRIDGE_VERSION_AUTO`); Admin › Usage says the review's own
+  usage is part of the AI's answers and not shown on its own.
 - **Left out of PR a (desktop and web, PRs b and c):** the app's side of the turn-start report and the rule check, the
   floors and the verdict order on the app, the mode sheet behind the pill, the first-run notice and question, "앞으로
   자동으로" in the run card, the block card with 실행, received code through every git way, `terminal_write`,

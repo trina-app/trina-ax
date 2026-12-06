@@ -3190,6 +3190,7 @@ export const zh: Record<MessageKey, string> = {
   "usage.total": "合计",
   "usage.none": "此期间没有用量。",
   "usage.console.desc": "团队一段时间内的回答和token。日期按团队时区（{tz}）计算。数据截至{at}（你的时间）。",
+  'usage.autoNote': "自动模式对 AI 命令的检查在 AI 的回答中进行，所以它的用量不会在这里单独显示。",
   "usage.pill.all": "全部",
   "usage.pill.range": "范围",
   "usage.range.today": "今天",

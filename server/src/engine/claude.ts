@@ -73,6 +73,11 @@ export const AUTO_REVIEWED_TOOLS: readonly string[] = ['terminal_run', 'terminal
 /** Trina's own rule check (Rule A): an MCP tool of the team server that only Claude Code's PreToolUse hook calls. It is
  * listed by the server in an Auto turn and always denied to the model (--disallowedTools), so the AI never sees it. */
 export const TERMINAL_CHECK_TOOL = 'terminal_check'
+/** Claude Code's permission prompt in an Auto turn (--permission-prompt-tool): the team server's tool that asks on the
+ * desktop app's own run card (chat/terminal-auto.ts). Like the hook's tool, never offered to the model. */
+export const PERMISSION_PROMPT_TOOL = 'permission_prompt'
+/** the tools only Claude Code itself calls (hook, prompt): denied to the model in every turn */
+export const ENGINE_ONLY_TOOLS: readonly string[] = [TERMINAL_CHECK_TOOL, PERMISSION_PROMPT_TOOL]
 /** how long the hook waits for the rule check (seconds); the server answers within TERMINAL_CHECK_WAIT_MS. A failed or
  * late check lets the call go on to the review (onFailure 'continue'): never a run, only a review */
 export const TERMINAL_CHECK_HOOK_TIMEOUT_S = 20
@@ -288,8 +293,9 @@ export function buildClaudeLaunch(i: {
   const sub = !!i.subagents
   const auto = i.auto
   // the hook's tool goes to the hook only: never offered to the model, in an Auto turn or any other
-  const offered = (i.extraTools ?? []).filter((t) => t !== TERMINAL_CHECK_TOOL && !(auto && AUTO_REVIEWED_TOOLS.includes(t)))
-  const hookTool = (i.extraTools ?? []).includes(TERMINAL_CHECK_TOOL)
+  const offered = (i.extraTools ?? []).filter((t) => !ENGINE_ONLY_TOOLS.includes(t) && !(auto && AUTO_REVIEWED_TOOLS.includes(t)))
+  const engineOnly = (i.extraTools ?? []).filter((t) => ENGINE_ONLY_TOOLS.includes(t))
+  const promptTool = !!auto && engineOnly.includes(PERMISSION_PROMPT_TOOL)
   // a gateway has no "Claude Code default": the turn names the gateway's default model
   const gw = conf.authMode !== 'local-login' ? conf.gatewayModels : undefined
   const model = i.model ?? gw?.default
@@ -298,7 +304,7 @@ export function buildClaudeLaunch(i: {
     '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--include-hook-events',
     '--tools', [...(web ? ENGINE_BUILTIN_ALLOWED : []), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
     '--allowedTools', [...CLAUDE_ALLOWED_TOOLS.filter(t => web || t !== 'WebSearch'), ...offered.map((t) => TEAM_TOOL_PREFIX + t), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
-    '--disallowedTools', [...CLAUDE_BUILTIN_DENIED.filter((t) => !search || t !== CLAUDE_TOOL_SEARCH), ...(web ? [] : ['WebSearch']), ...(sub ? [] : [CLAUDE_AGENT_TOOL]), ...(hookTool ? [TEAM_TOOL_PREFIX + TERMINAL_CHECK_TOOL] : [])].join(','),
+    '--disallowedTools', [...CLAUDE_BUILTIN_DENIED.filter((t) => !search || t !== CLAUDE_TOOL_SEARCH), ...(web ? [] : ['WebSearch']), ...(sub ? [] : [CLAUDE_AGENT_TOOL]), ...engineOnly.map((t) => TEAM_TOOL_PREFIX + t)].join(','),
     '--strict-mcp-config', '--mcp-config', '{MCP_CONFIG}',
     '--setting-sources', '',
     '--settings', JSON.stringify(auto ? claudeAutoSettings(claudeLockSettings(conf.bin), auto) : claudeLockSettings(conf.bin)),
@@ -307,9 +313,10 @@ export function buildClaudeLaunch(i: {
     // tunnel) runs as a local child instead (plan review M4; read from the 2.1.305 code)
     '--restricted',
     '--disable-slash-commands',
-    // Auto: Claude Code's own auto mode; a call the review flags is refused with its reason and the AI goes on. No
-    // --permission-prompt-tool yet: what would ask (the pause after 20 blocks in one answer) is refused instead
+    // Auto: Claude Code's own auto mode; a call the review flags is refused with its reason and the AI goes on. What
+    // asks (the pause after 20 blocks in one answer, an ask rule) goes to the desktop app's own run card
     '--permission-mode', auto ? 'auto' : 'dontAsk',
+    ...(promptTool ? ['--permission-prompt-tool', TEAM_TOOL_PREFIX + PERMISSION_PROMPT_TOOL] : []),
     '--append-system-prompt-file', '{SYSTEM_PROMPT_FILE}',
     ...(sub ? ['--agents', '{TURN_DIR}/agents.json', '--append-subagent-system-prompt-file', '{TURN_DIR}/subagent.md'] : []),
     '--max-turns', String(i.maxTurns),

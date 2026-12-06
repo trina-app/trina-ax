@@ -3194,6 +3194,7 @@ export const ja: Record<MessageKey, string> = {
   'usage.total': "合計",
   'usage.none': "この期間の使用量はありません。",
   'usage.console.desc': "チーム全体の回答とトークンの推移です。日付はチームのタイムゾーン（{tz}）で数えます。{at}（あなたの時刻）時点のデータです。",
+  'usage.autoNote': "自動モードによる AI のコマンドのチェックは AI の回答の中で行われるため、その使用量はここに別には表示されません。",
   'usage.pill.all': "すべて",
   'usage.pill.range': "期間",
   'usage.range.today': "今日",

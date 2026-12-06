@@ -51,6 +51,13 @@ export const browserRoutes: RouteModule = {
       if (r.why === 'busy') return fail('unavailable')
       return fail('not_found')
     })
+    // Auto mode's verdict check (realtime/terminal-verdicts.ts): the desktop app's main process asks, once per call, for
+    // the verdict the server gave it; anything else (another person's call, used, expired, none) is the same 404
+    kit.handle(API.terminalVerdict, ({ c, auth }) => {
+      const callId = c.req.param('callId') ?? ''
+      const v = /^[A-Za-z0-9_-]{1,100}$/.test(callId) ? rt.relay.verdicts.take(callId, auth.user.id) : null
+      return v ?? fail('not_found')
+    })
     // the result names its window (x-mycel-window), which this sign-in owns; only the window the call went to answers it
     kit.handle(API.postResult, ({ c, body, auth }) => {
       if (!rt.relay.result(auth.user.id, body, windowOf(c, rt.hub, auth) ?? undefined)) fail('not_found')
