@@ -27,6 +27,8 @@ const ALLOWED: Record<string, number> = {
   'chat/access-requests.ts': 1,
   'chat/app-map.ts': 2,
   'chat/connect-service.ts': 16,
+  // a paste card's "Everyone" and team scope: the role read with mayManageNow, as connect-service.ts does
+  'chat/connect-paste.ts': 5,
   'chat/folder-access-tool.ts': 3,
   'chat/old-projects.ts': 2,
   'chat/people-share.ts': 6,

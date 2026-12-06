@@ -286,6 +286,31 @@ export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), re
   /** ...and with it "모든 프로필에 적용" (decision `all_profiles`; docs/decisions/20261130-browser-all-profiles.md); an older
    * server leaves it out and does not take that answer */
   allProfiles: z.literal(true).optional() })
+/** Where a pasted program runs: on the person's computer (the desktop app, after its own confirm there) or on the team
+ * server, in its own sandbox. */
+export const ProgramPlace = z.enum(['computer', 'server'])
+export type ProgramPlace = z.infer<typeof ProgramPlace>
+/** One program of a paste card: its name, the exact command line with each secret shown as •••• (localCommandLines),
+ * and each secret as its own field. `filled`: the value was found in the person's own message in this chat and the
+ * server holds it for this card (never sent here); the person may type another. `caution`: no item parsed from the
+ * person's own recent messages is its exact twin (same command, arguments and setting names): the AI found or changed
+ * it. `computerOnly`: it can only run on a computer (docker). */
+export const ConnectProgramItem = z.object({
+  name: z.string(),
+  line: z.string(),
+  fields: z.array(z.object({ name: z.string(), filled: z.boolean() })).max(40),
+  caution: z.boolean(),
+  computerOnly: z.literal(true).optional(),
+})
+export type ConnectProgramItem = z.infer<typeof ConnectProgramItem>
+/** A paste card's programs, where they may run (the first is the default) and whether "Everyone" is offered (an owner or
+ * admin, on a server that runs programs; the role is read again when Connect is pressed). */
+export const ConnectProgram = z.object({
+  items: z.array(ConnectProgramItem).min(1).max(20),
+  places: z.array(ProgramPlace).min(1).max(2),
+  everyone: z.boolean(),
+})
+export type ConnectProgram = z.infer<typeof ConnectProgram>
 /** The AI filled in a connection for the person to finish (connect_service, docs/INTEGRATIONS.md "Connecting from a chat").
  * The card shows where a key or sign-in goes (`service.host`). The person pastes the key into the card or signs in; the
  * key goes from the card to POST /api/turns/:id/connect sealed in the browser ('integration.secret'), never through
@@ -295,7 +320,7 @@ export const ConnectServiceRequest = z.object({
   requestId: z.string(),
   /** google_app: Gmail, Google Calendar, Docs or Sheets (`googleApp`): their own on its page, and for an owner or admin
    * also for the team (`teamOffer`); older servers send only service and google_drive */
-  target: z.enum(['service', 'google_drive', 'google_app']),
+  target: z.enum(['service', 'google_drive', 'google_app', 'program']),
   /** the service as people call it ("Higgsfield"); "Google Drive" for google_drive, the app's name for google_app */
   name: z.string(),
   /** target google_app: which one */
@@ -338,6 +363,9 @@ export const ConnectServiceRequest = z.object({
   /** the service's address carries its key (shown here with the mark): the person pastes the full address into the
    * sealed field instead of a key; older servers omit it */
   addressKey: z.literal(true).optional(),
+  /** target 'program': programs the person pasted (a command, a config or an install line) to add as connectors
+   * (docs/decisions/20261206-paste-connect.md). Older servers never send it. */
+  program: ConnectProgram.optional(),
   /** when the card closes by itself (the AI then continues without it) */
   expiresAt: z.string().optional(),
 })

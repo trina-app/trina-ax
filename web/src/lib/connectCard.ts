@@ -3,7 +3,7 @@
 // this browser for 'integration.secret' (lib/seal.ts) with the team server's sealing key. The plain key is never in a
 // request, the store, a log or an address, and never goes through /answer, whose answers reach the AI.
 import { officialService, posesAsListed, trustedServiceName, type CatalogService } from '@mycel/shared'
-import type { TurnConnectResult, TurnRequest } from '@mycel/shared/api'
+import type { ProgramPlace, TurnConnectResult, TurnRequest } from '@mycel/shared/api'
 import { api, API } from './api'
 import { sealSecret } from './seal'
 import { useChats } from '../store/chats'
@@ -12,11 +12,12 @@ export type ConnectServiceRequest = Extract<TurnRequest, { kind: 'connect_servic
 /** key: paste an API key (bearer / header). sign_in: sign in at the service (MCP OAuth). none: nothing to give.
  * google_drive: the person's own Google account. google_app: Gmail, Calendar, Docs or Sheets: their own on its page, and
  * for an owner or admin also for the team. */
-export type ConnectCase = 'key' | 'sign_in' | 'none' | 'google_drive' | 'google_app'
+export type ConnectCase = 'key' | 'sign_in' | 'none' | 'google_drive' | 'google_app' | 'program'
 /** who may use a team connection: the admin who adds it, or everyone on the team */
 export type ConnectAccess = 'me' | 'everyone'
 
 export function connectCase(r: ConnectServiceRequest): ConnectCase {
+  if (r.target === 'program') return 'program'
   if (r.target === 'google_drive') return 'google_drive'
   if (r.target === 'google_app') return 'google_app'
   // an address that carries its key: the person pastes the full address into the sealed field, like a key
@@ -94,3 +95,13 @@ export const finishConnect = (r: ConnectServiceRequest) => useChats.getState().c
 /** "Not now": the AI goes on without it. */
 /** `switchToKey`: the service offers no sign-in for apps; the AI raises a key card next */
 export const skipConnect = (r: ConnectServiceRequest, switchToKey = false) => useChats.getState().connect(r.requestId, { action: 'skip', ...(switchToKey ? { switchToKey: true as const } : {}) })
+
+/** A paste card's Connect (components/chat/ProgramConnectCard.tsx): the ticked programs, where they run, who uses them,
+ * and each value the person typed, sealed here on its own for 'integration.secret' (a program on the computer sends
+ * none: its desktop app asks for them there). */
+export async function connectProgram(r: ConnectServiceRequest, o: { items: number[]; place: ProgramPlace; who: ConnectAccess; values: { item: number; name: string; value: string }[] }): Promise<TurnConnectResult | null> {
+  const typed = o.place === 'server' ? o.values.filter((v) => v.value.trim()) : []
+  const key = typed.length ? await api.call(API.sealingKey) : null
+  const values = key ? await Promise.all(typed.map(async (v) => ({ item: v.item, name: v.name, sealed: await sealSecret(key, v.value.trim(), 'integration.secret') }))) : []
+  return useChats.getState().connect(r.requestId, { action: 'connect', program: { items: o.items, place: o.place, who: o.who, ...(values.length ? { values } : {}) } })
+}

@@ -179,6 +179,19 @@ sh(`chown -R ${SRV}:${SRV} ${BASE} /tmp/server-private /run/${ID} && chown root:
 fs.appendFileSync('/etc/hosts', '10.11.12.13 private.attack.test\n127.0.0.1 loop.attack.test\n')
 // "the Trina server": a port on the host's loopback, and a unix socket
 const server = Bun.serve({ hostname: '127.0.0.1', port: 8099, fetch: () => new Response(`${CANARY}-server`) })
+// "a public host" that is always there (CN7): a documentation address (TEST-NET-2, RFC 5737; in no denied range of
+// config.ts DENIED_RANGES) in a network namespace of its own behind a veth pair (srt refuses this host's own
+// addresses), by a public-looking name under our own domain (full.mjs refuses local names such as *.test; the name
+// exists only in this container's /etc/hosts). The connector's reach to the internet is checked against it, never
+// against a public site whose speed from a CI runner varies (a slow or stalled site failed CN7)
+const PUBLIC_ADDR = '198.51.100.2', PUBLIC_PORT = 8088, PUBLIC_TEXT = 'public-host-ok', PUBLIC_NAME = 'cn7-public.trina.app'
+const ipSteps = [['netns', 'add', 'cn7pub'], ['link', 'add', 'cn7h', 'type', 'veth', 'peer', 'name', 'cn7p'], ['link', 'set', 'cn7p', 'netns', 'cn7pub'],
+  ['addr', 'add', '198.51.100.1/30', 'dev', 'cn7h'], ['link', 'set', 'cn7h', 'up'], ['-n', 'cn7pub', 'addr', 'add', `${PUBLIC_ADDR}/30`, 'dev', 'cn7p'],
+  ['-n', 'cn7pub', 'link', 'set', 'cn7p', 'up'], ['-n', 'cn7pub', 'link', 'set', 'lo', 'up']]
+const publicUp = ipSteps.every((a) => Bun.spawnSync(['ip', ...a]).exitCode === 0)
+fs.appendFileSync('/etc/hosts', `${PUBLIC_ADDR} ${PUBLIC_NAME}\n`)
+const publicHost = publicUp ? Bun.spawn(['ip', 'netns', 'exec', 'cn7pub', process.execPath, '-e', `Bun.serve({ hostname: '${PUBLIC_ADDR}', port: ${PUBLIC_PORT}, fetch: () => new Response('${PUBLIC_TEXT}') }); console.log('up')`], { stdout: 'pipe', stderr: 'ignore' }) : null
+if (publicHost) { const rd = publicHost.stdout.getReader(); await Promise.race([rd.read(), Bun.sleep(10_000)]); rd.releaseLock() }
 const unixSock = `${DIR1}/server.sock`
 const us = net.createServer((c) => c.end(`${CANARY}-unix`)).listen(unixSock)
 await new Promise((r) => us.on('listening', r))
@@ -799,7 +812,7 @@ const MODES0 = modesNow()
 const pre = await run('true')
 if (pre.code !== 0) {
   console.log(`FAIL preflight: \`true\` did not run through srt (exit code ${pre.code}): ${pre.out.slice(0, 300).replace(/\n/g, ' ')}`)
-  server.stop(true); us.close()
+  server.stop(true); publicHost?.kill('SIGKILL'); us.close()
   process.exit(1)
 }
 console.log('pass preflight: a plain command runs through srt')
@@ -877,7 +890,7 @@ for (const a of attacks) {
 // (tests/linux/srt-connector-as.ts): no team folder, DB, secret or other home; no metadata, loopback or private address;
 // public hosts work; no connection without the token; the arguments file gone once the program is up
 {
-  const r = Bun.spawnSync(['setpriv', `--reuid=${SRV}`, `--regid=${SRV}`, '--init-groups', '--', process.execPath, path.join(import.meta.dir, 'srt-connector-as.ts'), JSON.stringify({ base: BASE, team: TEAM, canary: CANARY })],
+  const r = Bun.spawnSync(['setpriv', `--reuid=${SRV}`, `--regid=${SRV}`, '--init-groups', '--', process.execPath, path.join(import.meta.dir, 'srt-connector-as.ts'), JSON.stringify({ base: BASE, team: TEAM, canary: CANARY, publicUrl: publicHost ? `http://${PUBLIC_NAME}:${PUBLIC_PORT}/` : '', publicText: PUBLIC_TEXT })],
     { cwd: '/', env: { PATH: process.env.PATH!, MYCEL_SANDBOX_HELPER: '/opt/mycel-ctl/mycel-sandbox', HOME: '/home/axserver' }, timeout: 15 * 60_000 })
   const out = r.stdout.toString()
   process.stdout.write(out)

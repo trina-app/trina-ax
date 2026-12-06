@@ -1079,6 +1079,7 @@ async function createWindow() {
   store = new TeamsStore(app.getPath('userData'))
   localApps ??= new LocalAppsHost({
     userData: app.getPath('userData'),
+    preload: join(DIST, 'preload-local-confirm.cjs'),
     parent: () => (win && !win.win.isDestroyed() ? win.win : null),
     locale,
     teamLabel: (team) => win?.teamList().find((x) => x.id === team)?.label ?? '',

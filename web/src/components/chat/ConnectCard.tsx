@@ -48,10 +48,16 @@ import { useMe } from '../../store/session'
 import { canManage } from '../../lib/stepUp'
 import { SignInSteps, useGoogleAppSignIn } from '../integrations/GoogleAppConnector'
 import { Badge, Button, ErrorNote, LinkButton, inputCls } from '../ui'
+import ProgramConnectCard from './ProgramConnectCard'
 
 type Busy = 'connect' | 'done' | 'skip' | null
 
-export default function ConnectCard({ request: r }: { request: ConnectServiceRequest }) {
+/** A paste card (programs the person pasted) is its own card (ProgramConnectCard); every other case is below. */
+export default function ConnectCard({ request }: { request: ConnectServiceRequest }) {
+  return request.target === 'program' && request.program ? <ProgramConnectCard request={request} /> : <ServiceConnectCard request={request} />
+}
+
+function ServiceConnectCard({ request: r }: { request: ConnectServiceRequest }) {
   const t = useT()
   const locale = useLocale()
   const id = useId()
