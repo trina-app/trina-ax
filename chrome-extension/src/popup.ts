@@ -153,6 +153,7 @@ function render(s: PopupStatus) {
     }
     app.append(el('p', { cls: 'note', textContent: t('stopHint') }))
   } else if (s.stopped) app.append(el('p', { textContent: t('stopped') }))
+  app.append(...secretRows(s))
   app.append(
     el('p', { cls: 'note', textContent: t('groupHint') }),
     // the real key, or where to pick one (QA TC-9634: Chrome had dropped the suggested key on Windows and Linux)
@@ -275,7 +276,7 @@ function localBlock(s: PopupStatus): Node[] {
     else if (l.readyAt && Date.now() - l.readyAt > JOIN_MS) out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
     else out.push(el('p', { cls: 'note', textContent: t('localJoining') }))
   }
-  if (!s.linked) out.push(...runRows(s))
+  if (!s.linked) out.push(...runRows(s), ...secretRows(s))
   // Connect all only while a profile of this computer is not connected (it adds the extension there; the others turn
   // themselves on): never a page with nothing to do
   if (l.profiles && l.profiles.total > l.profiles.live) {
@@ -351,6 +352,15 @@ function localNameRow(l: LocalStatus): Node[] {
 }
 
 /** the tasks working now, each with Stop (the team screen shows the same rows) */
+/** What the secret guard stopped lately (taint.ts): one line each, with "Allow these two sites" for a real copy of a key
+ * from one site into another. No question ever comes up while the AI works; this is after the fact. */
+function secretRows(s: PopupStatus): Node[] {
+  return (s.secrets ?? []).map((n) => el('div', { cls: 'secret-note' },
+    el('p', { textContent: n.allowed ? t('secretAllowed', [n.from, n.to]) : t('secretBlocked', [n.masked, n.from, n.to]) }),
+    ...(n.allowed ? [] : [el('button', { textContent: t('secretAllow'), onclick: async () => render(await ask({ type: 'secretAllow', id: n.id })) })]),
+  ))
+}
+
 function runRows(s: PopupStatus): Node[] {
   if (!s.runs.length) return s.stopped ? [el('p', { textContent: t('stopped') })] : []
   const out: Node[] = [el('p', { textContent: t('workingTitle') })]

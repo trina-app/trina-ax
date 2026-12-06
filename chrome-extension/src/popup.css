@@ -56,3 +56,5 @@ button.link.danger { color: var(--stop); }
 form.rename { display: flex; gap: 8px; align-items: center; }
 form.rename input { flex: 1; min-width: 0; }
 form.rename button.link { align-self: center; }
+.secret-note { border-left: 3px solid var(--stop); padding: 6px 10px; margin: 8px 0; border-radius: 0 10px 10px 0; background: var(--c-hover); }
+.secret-note p { margin: 0 0 6px; }

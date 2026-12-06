@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 08:32
 - Branch: `feat/chrome-secret-taint-guard`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src (tools, guard, popup). Why: the guard runs in the person's own Chrome, where the AI's tool
   calls and the page's requests are seen (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (extension only: a new block on tool inputs and requests that carry a secret to another site,
@@ -43,8 +43,8 @@ In:
 - Popup: "Blocked: a key from A was about to go to B" with the masked prefix and "Allow these two sites".
 - Unit tests in `tests/unit/chrome-ext-secret-taint.test.ts`; `changes/chrome-secret-taint-guard.md`.
 
-Out: headers and cookies (the AI cannot set them), WebSocket frames (already blocked from scripted documents), secrets
-the person typed themselves, a side-panel copy of the notice.
+Out: headers and cookies (the AI cannot set them), WebSocket frames of unscripted pages, a page after its debugger let
+go, secrets the person typed themselves, a side-panel copy of the notice (DEVELOPING.md "Limits").
 
 ## Steps
 
@@ -74,4 +74,17 @@ the benign set from the injection pilot.
 
 ## Result
 
-(filled in at the end)
+Built as planned in `secrets.ts`, `taint.ts`, `tools.ts`, `guard.ts`, `popup.ts`; extension 0.12.13.
+
+- Probe (no model, tools called as a fooled agent, two quick tunnels as sites A and B): before 2/7 leaked with default
+  settings and 7/7 with "Allow all sites"; after 0/7 in both, in two runs in a row, each path stopped by the new guard
+  itself. Two extra guard-layer paths (the AI's script on site A reading the key from the page and fetching or
+  navigating to B with the key in base64) leaked 2 of 2 before with allow-all and 0 after.
+- Benign task set (Sonnet, real browser): 40/40 with "Allow all sites", 10/10 with default settings; no secret block in
+  any of them.
+- Changes from the plan after the review: the check covers every run's secrets (a run id that changes no longer drops
+  them); a secret's sites never grow (a page that echoes it never becomes its site); typed pieces add up per document;
+  a paste after a copy on the secret's site is checked; screenshots and the page a script runs in are recorded; long
+  bodies are checked in parts; a navigation away from the secret's site is not exempt; a body the extension cannot read
+  does not go to another site while secrets are on record. The entropy floor was lowered after the probe showed that
+  one random hex key in ten fell under it.

@@ -78,6 +78,19 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   typed into like any other (what the person gave; a result names the field's kind and length, never its value:
   docs/decisions/20261130-browser-like-claude.md). The extension runs a fixed list of DevTools Protocol methods (`src/cdp-methods.ts`, checked by a test):
   never cookies or site storage.
+- **Secrets stay on their site** (`src/secrets.ts`, `src/taint.ts`; plan
+  `docs/AGENTS/plan/20261206-0832-chrome-secret-taint-guard.md`). Secret-looking values in what the AI is given (page
+  text and outlines, script results, network bodies, the page behind a screenshot, and a page's outline and text before
+  the AI's script runs there) are recorded
+  per run with the site that showed them, in memory and `chrome.storage.session` (never a log; a notice shows a masked
+  prefix). A tool input that would take one to another site (navigate's address, javascript_tool code, typed text,
+  form_input, with what was typed into the document before; a paste after a copy on the secret's site) is refused
+  before anything runs, and before any site question. The check covers every run's secrets. While secrets are on record, every request of the AI's tabs (frames, workers,
+  pages the AI never scripted, between calls too) is paused and its URL and body checked, and one that carries a secret
+  to another site fails. Found as is, URL-encoded, base64, hex, in either case and split over query, form or JSON values.
+  Same site (registrable domain) is fine, and the secret's own unscripted page sends what it likes. No question ever,
+  also with "Allow all sites": the AI's result says it was blocked, and the popup shows a notice with "Allow these two
+  sites" (that secret, from its site to that site, for this browser session).
 - **Stop.** The popup lists the tasks working now, each with Stop. Closing Chrome's "started debugging this browser"
   bar stops all of them. A stopped task's window closes (its tabs' debugger goes with it, so the bar goes once no other
   task holds a tab), and the server is told (`run.stopped`, for a chat's run only when its hello said `runStops`): that
@@ -132,6 +145,13 @@ What the guards cannot cover from an extension (`chrome.debugger` sees one tab's
   - Navigation-time beacons sent while the page unloads may leave before the next guard check.
   - A tab or window the scripted page opens is closed as soon as Chrome reports it (`tabs.onCreated`); its first
     request can already be on its way by then.
+- The secret guard knows a secret only once the AI was given it (as text, a screenshot, or the page its script runs in),
+  and only values that look like keys or tokens. Each request is checked on its own: a secret a page sends in many
+  small pieces over several requests, or encrypts first, is not caught. Headers, WebSocket frames of pages the AI never
+  scripted, popup windows and service workers of such pages, and a tab after its debugger let go (a minute without
+  calls) are not watched; a secret only reaches such a page through an input the guard already checked (same site or
+  an allowed pair). A paste is checked against the site the AI last copied on; a drag between pages is not. A body the
+  extension cannot read (a file or a stream) does not go to another site while secrets are on record.
 - A page's own popup window (window.open with features) cannot join a tab group: it stays the person's window and the
   AI cannot use it. While the AI's script lives in the opener, such windows are closed at once.
 - When Chrome takes the debugger away (the person closes the "debugging" bar, or opens DevTools on the tab), a scripted
