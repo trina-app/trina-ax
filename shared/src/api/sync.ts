@@ -179,6 +179,9 @@ export const SyncChangesList = z.object({
    * oldest first. Each one brings back other people's bytes, so the app counts it as received code for this computer,
    * also for the person who pressed it (plan decision 12 / C1). Absent from an older server. */
   restores: z.array(z.object({ commit: SyncCommit, by: z.string().nullable(), at: z.string(), to: z.string() })).optional(),
+  /** paths whose text conflict waits in this chat for the AI's combine (chat:sync/), as of this call: the app holds its
+   * runs in the folder and says so on the pane until the list is empty. Absent from an older server. */
+  waiting: z.array(z.string()).optional(),
   /** the team folder's latest changes are not recorded yet: the repo is at SYNC_REPO_MAX even after its history started
    * again (the folder's own files are more than the cap), or the team's storage is full (until space is freed). The
    * list is as of `head`; sends are refused (repo_full, storage_full) meanwhile. */

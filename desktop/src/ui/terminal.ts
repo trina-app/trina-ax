@@ -5,8 +5,8 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 // xterm.js's own styles: this page's CSP allows inline styles (xterm.js writes <style> elements itself)
 import xtermCss from '@xterm/xterm/css/xterm.css' with { type: 'text' }
-import { ruleStart, TERM_ASK_LOCK_MS, TERM_SCROLLBACK, type TermState } from '../common/terminal'
-import { h, onLocaleChange, tr, ui } from './dom'
+import { fileListText, ruleStart, TERM_ASK_LOCK_MS, TERM_SCROLLBACK, type TermState } from '../common/terminal'
+import { h, locale, onLocaleChange, tr, ui } from './dom'
 
 const style = document.createElement('style')
 style.textContent = xtermCss
@@ -249,7 +249,7 @@ function render() {
       ? kind === 'sync-first' ? tr('sync.firstAsk', { count: String(sync.count ?? 0), size: sizeText(sync.bytes ?? 0), folder: teamPlace(sync.folder) }) : kind === 'sync-both' ? tr('sync.bothAsk', { folder: teamPlace(sync.folder) }) : tr('sync.deletesAsk', { count: String(sync.count ?? 0), place: teamPlace(sync.folder) })
       : tr(kind === 'in' ? 'term.filesIn' : kind === 'out' ? 'term.filesOut' : s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
     askPulled.hidden = !s.ask.pulled?.length
-    askPulled.textContent = s.ask.pulled?.length ? (s.ask.pulled.includes('*') ? tr('sync.pulledAll') : tr('sync.pulled', { files: s.ask.pulled.slice(0, 5).join(', ') + (s.ask.pulled.length > 5 ? ', …' : '') })) : ''
+    askPulled.textContent = s.ask.pulled?.length ? (s.ask.pulled.includes('*') ? tr('sync.pulledAll') : tr('sync.pulled', { files: fileListText(s.ask.pulled, locale, (name) => tr('sync.fileName', { name }), (n) => tr('sync.pulledMore', { n: String(n) })) })) : ''
     // what each choice does (both sides hold files); the editor line only on the received-code Run card
     const pulledCard = kind === 'run' && !!s.ask.pulled?.length
     askSyncNote.hidden = !(kind === 'sync-both' && sync) && !pulledCard

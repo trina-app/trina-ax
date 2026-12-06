@@ -654,6 +654,18 @@ describe('fourth review of #1035: the AI tab types a no-click line only after it
     expect(r.sealed).toBe(true)
     expect(r.out).toContain('CDP=[]')
   }, 60000)
+  // Linux app QA of 0.40.0, LOW 1: the app typed `builtin set +H` into every new AI tab, and bash showed it. The seal
+  // turns history expansion off itself now: `!!` in an approved line runs as shown, with no setup line typed
+  for (const [name, shell] of [['zsh', zsh], ['bash', bash]] as const) {
+    test.skipIf(!py || !shell)(`${name}: history expansion is off after the seal, with nothing typed for it`, () => {
+      const dir = repo(join(proj, `bang-${name}`))
+      const r = aiTab(shell, name === 'zsh' ? '.zshrc' : '.bash_profile', name === 'zsh' ? 'setopt bang_hist\n' : 'set -H\n', dir, ['true', `printf '%s-%s\\n' "q!!" done`])
+      expect(r.sealed).toBe(true)
+      expect(r.out).toContain('q!!-done')
+      expect(r.out).not.toContain('set +H')
+      expect(r.out).not.toContain('no_bang_hist')
+    }, 60000)
+  }
   test.skipIf(!py || !zsh)('zsh: powerlevel10k-style instant prompt: the output reaches the tab', () => {
     const dir = repo(join(proj, 'p10k4'), { 'visible-file.txt': 'x\n' })
     const rc = 'exec {__fd_0}<&0 {__fd_1}>&1 {__fd_2}>&2 0</dev/null 1>$HOME/instant-out 2>&1\nrestore() { exec 0<&$__fd_0 1>&$__fd_1 2>&$__fd_2; precmd_functions=(${precmd_functions:#restore}) }\nprecmd_functions=(restore $precmd_functions)\n'

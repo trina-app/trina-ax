@@ -56,7 +56,7 @@ import { blobOid, GitRepo, isUnderAny, type Mode, type TreeEntry } from './tree'
 import { BadZip, readSendZip, type SentFile } from './zip'
 import { openJournal, closeJournal, recoverJournals, type JournalWrite } from './journal'
 import { mergeSend, sorted, type Entries } from './merge'
-import { closePendingAsCopy, closeRow, combinedRows, expirePending, openPending, openPendingRows } from './pending'
+import { closePendingAsCopy, closeRow, combinedRows, conflictsOf, expirePending, openPending, openPendingRows } from './pending'
 import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { firstSendPart, restoresBetween, TRAILER } from './history'
@@ -970,7 +970,11 @@ export class SyncService {
       const v = this.ctx.db.query('SELECT COALESCE(MAX(version), 0) AS v FROM file_versions WHERE path = ?').get(`${root.folder}/${p}`) as { v: number }
       media.push({ path: p, size: f.size, sha256: f.sha256, version: v.v })
     }
-    const list: SyncChangesList = { head: r.head, since: r.since, files, deletes: r.d.deleted.filter(keep), media, leftOut: this.leftOutFor(user, root), restores: r.head ? await restoresBetween(repo, r.since, r.head) : [], ...(r.t.full ? { full: r.t.full } : {}) }
+    // the text conflicts of this chat that still wait for the AI's combine (the team-side commit above closed the rows
+    // that were combined or edited): every sync names them, not only the send that made them (Linux app QA item 6: a
+    // conflict made by the turn-start sync was not held at the run right after it)
+    const waiting = [...new Set(openPendingRows(this.ctx, root.row.id).filter((x) => x.chat_id === chatId).flatMap((x) => conflictsOf(x).map((c) => c.path)))].filter(keep).sort()
+    const list: SyncChangesList = { head: r.head, since: r.since, files, deletes: r.d.deleted.filter(keep), media, leftOut: this.leftOutFor(user, root), restores: r.head ? await restoresBetween(repo, r.since, r.head) : [], waiting, ...(r.t.full ? { full: r.t.full } : {}) }
     audit(this.ctx.db, { actor: userId, action: 'sync.receive', target: syncId, detail: { chatId, files: files.length, deletes: list.deletes.length, media: media.length, bytes: files.reduce((n, f) => n + f.size, 0) } })
     return { list, read: (oid) => repo.blob(oid), oids }
   }

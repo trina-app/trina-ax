@@ -5,8 +5,8 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { askAnswerable, asTermPlace, chatOfUrl, echoedLine, historyOffLine, TERM_ASK_LOCK_MS, TERM_ASK_MIN_SHOWN_MS, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
-import { STRINGS } from '../../desktop/src/common/i18n'
+import { askAnswerable, asTermPlace, chatOfUrl, echoedLine, fileListText, historyOffLine, TERM_ASK_LOCK_MS, TERM_ASK_MIN_SHOWN_MS, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
+import { STRINGS, t, type UiLocale } from '../../desktop/src/common/i18n'
 
 const desktop = join(import.meta.dir, '../../desktop')
 
@@ -128,6 +128,23 @@ describe("the AI's run question (D1, D2)", () => {
     expect(historyOffLine('/bin/tcsh')).toBe(' unset histchars')
     expect(historyOffLine('/usr/bin/fish')).toBeNull()
     expect(historyOffLine('/bin/sh')).toBeNull()
+  })
+  // Linux app QA of 0.40.0, LOW 2: "The team changed Chat attachments/clip.mov, hero.mov since your last run." read
+  // as two files in one folder. Each path whole, in the language's quotes, listed as the language lists things
+  test('the received-code line names each file whole and quoted, in every language', () => {
+    const list = (locale: UiLocale, paths: string[]) => fileListText(paths, locale, (name) => t(locale, 'sync.fileName', { name }), (n) => t(locale, 'sync.pulledMore', { n: String(n) }))
+    expect(list('en', ['Chat attachments/clip.mov', 'hero.mov'])).toBe('"Chat attachments/clip.mov" and "hero.mov"')
+    expect(t('en', 'sync.pulled', { files: list('en', ['a.js', 'b/c.js', 'd.js']) })).toBe('The team changed "a.js", "b/c.js", and "d.js" since your last run.')
+    expect(list('en', ['1', '2', '3', '4', '5', '6', '7'])).toBe('"1", "2", "3", "4", "5", and 2 more files')
+    expect(list('en', ['1', '2', '3', '4', '5', '6'])).toEndWith('and 1 more file')
+    for (const locale of Object.keys(STRINGS) as UiLocale[]) {
+      const text = t(locale, 'sync.pulled', { files: list(locale, ['Chat attachments/clip.mov', 'hero.mov', '1', '2', '3', '4', '5']) })
+      expect(text).toContain(t(locale, 'sync.fileName', { name: 'Chat attachments/clip.mov' }))
+      expect(text).toContain(t(locale, 'sync.fileName', { name: 'hero.mov' }))
+      expect(text).not.toContain('clip.mov, hero.mov')
+      expect(text).toContain('2')
+      expect(text).not.toMatch(/\{(name|n|files)\b/)
+    }
   })
   test('"started" only when the shell showed the line back', () => {
     expect(echoedLine('\u001b[1m%\u001b[0m npm \u001b[32mrun\u001b[0m dev\r\n> dev\r\n', 'npm run dev')).toBe(true)

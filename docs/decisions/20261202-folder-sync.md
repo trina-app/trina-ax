@@ -123,6 +123,10 @@
     `needsCombine`: receive, then send again once; text conflicts: nothing is typed, the result says "combine first"
     and points at `chat:sync/`); after the run returns; when that tab is back at its prompt (no child process of its
     shell). Not on terminal_read or terminal_stop. A waking server is waited for up to 60 s (8 s at turn start).
+    "Text conflicts" are every text conflict of the chat that still waits, not only one this sync's send made: the
+    changes list names them (`SyncChangesList.waiting`, 2026-12-06) and the app keeps them in the folder's state, so a
+    conflict the turn-start sync made holds the run right after it and the pane shows the waiting line, never "Synced
+    just now" (Linux app QA of 0.40.0: a team-side edit in Files).
   - **Only a folder the person chose** (`folder().chosen`), never the home fallback. Refused: a drive root, the home
     folder, the apps' data, the app's own user data, or a folder that holds one of those.
   - **Asks** (`docs/ASKS.md`): `desktop.sync.first` (Send / Not now; both sides hold files: Combine / Use the team's
