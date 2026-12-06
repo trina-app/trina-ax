@@ -441,6 +441,7 @@ export const en: Record<MessageKey, string> = {
   "stepUp.useApp": "Enter a code from your authenticator app",
   "stepUp.useRecovery": "Use a recovery code",
   "stepUp.otherWays": "Try another way",
+  "stepUp.lostAll": "Lost your phone and your recovery codes? Ask the team owner to reset your two-step verification. If you're the owner, ask the person who runs your Trina server, or hosting support if Trina hosts your team.",
   "stepUp.locked": "Too many wrong codes. You can try again at {time}. Everything else in the app works as usual.",
   "stepUp.checkAgain": "Check again",
   "stepUp.broken": "Your authenticator app can't be checked on this server any more. Use another way, or ask the team owner to reset your two-step verification.",
