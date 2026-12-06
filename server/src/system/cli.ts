@@ -50,7 +50,8 @@
 //   restore-verify --dir <chain> --expect JSON   the same into a throwaway folder, compared with the backup's totals
 //   cloud-status [--onboarding]                  the app's part of TenantStatus (system/cloud-tenant.ts)
 //   cloud-idle                                   F2 sleep facts from status.json (system/cloud-tenant.ts)
-//   mfa-reset --username U                       remove an owner's or admin's authenticator (lost phone), JSON
+//   mfa-reset --username U                       remove an owner's or admin's authenticator (lost phone), JSON;
+//                                                exit 3 "owner_recovery_locked" like reset-link
 //   reset-link [--username U]                    one-time reset link at publicOrigins[0] (the owner by default), JSON;
 //                                                exit 3 "owner_recovery_locked" for an owner or admin after a hosted
 //                                                handover until owner-recovery-claimed (admin/handover.ts)
@@ -389,8 +390,14 @@ export async function main(argv: string[]): Promise<number> {
       ctx.onClose(() => ctx.db.close())
       installAuth(ctx)
       try {
-        const row = ctx.db.query('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL').get(u) as { id: string } | null
+        const row = ctx.db.query("SELECT id, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE username = ? AND deleted_at IS NULL").get(u) as { id: string; role: string } | null
         if (!row) throw new Error(`no account "${u}"`)
+        // the same lock as reset-link (admin/handover.ts): after a hosted handover, removing an owner's or admin's
+        // authenticator is a second way back into the team, so it waits for owner-recovery-claimed too. Exit 3.
+        if (resetLinkRefused(ctx.db, row)) {
+          console.error('error: owner_recovery_locked: the team changed hands; owners and admins get no reset link or authenticator reset until the new owner claims recovery')
+          return 3
+        }
         const removed = resetMfa(ctx.db, row.id)
         authOf(ctx).endUserSessions(row.id, 'logout')
         audit(ctx.db, { actor: null, action: 'auth.mfa_reset', target: row.id, detail: { via: 'ctl', had: removed } })

@@ -25,7 +25,11 @@ import { audit } from '../admin/audit'
 import { getUserByUsername } from './users'
 import { resetLinkRefused } from '../admin/handover'
 
-export class CliError extends Error {}
+/** `code`: the process exit code (2, a refused request; 3, owner_recovery_locked, as admin.js reset-link/mfa-reset). */
+export class CliError extends Error {
+  constructor(message: string, readonly code = 2) { super(message) }
+}
+const RECOVERY_LOCKED = 'owner_recovery_locked: the team changed hands; owners and admins get no reset link or authenticator reset until the new owner claims recovery'
 
 function arg(argv: string[], name: string): string | undefined {
   const i = argv.indexOf(`--${name}`)
@@ -77,7 +81,7 @@ export async function runCli(argv: string[], o: { config?: AppConfig; stdin?: ()
         if (!user) throw new CliError(u ? `no account "${u}"` : 'no owner yet (run create-owner)')
         if (user.status !== 'active') throw new CliError(`account "${user.username}" is disabled`)
         // a hosted handover's recovery lock (admin/handover.ts): no link for an owner or an admin until the claim
-        if (resetLinkRefused(ctx.db, user)) throw new CliError('owner_recovery_locked: the team changed hands; owners and admins get no reset link until the new owner claims recovery')
+        if (resetLinkRefused(ctx.db, user)) throw new CliError(RECOVERY_LOCKED, 3)
         const base = cfg.publicOrigins[0] ?? `http://localhost:${cfg.listen.port}`
         const link = createResetLink(ctx, user.id, null, base)
         return `one-time password reset link for "${user.username}" (valid until ${link.expiresAt}):\n${link.url}`
@@ -89,6 +93,8 @@ export async function runCli(argv: string[], o: { config?: AppConfig; stdin?: ()
         if (!u) throw new CliError('--username is required')
         const user = getUserByUsername(ctx.db, u)
         if (!user) throw new CliError(`no account "${u}"`)
+        // the same lock as reset-link: removing an owner's or admin's authenticator is a second way back in
+        if (resetLinkRefused(ctx.db, user)) throw new CliError(RECOVERY_LOCKED, 3)
         const had = resetMfa(ctx.db, user.id)
         authOf(ctx).endUserSessions(user.id, 'logout')
         audit(ctx.db, { actor: null, action: 'auth.mfa_reset', target: user.id, detail: { via: 'cli' } })
@@ -117,6 +123,6 @@ if (import.meta.main) {
     console.log(await runCli(process.argv.slice(2)))
   } catch (e) {
     console.error(e instanceof CliError ? e.message : (e as Error).stack ?? String(e))
-    process.exit(e instanceof CliError ? 2 : 1)
+    process.exit(e instanceof CliError ? e.code : 1)
   }
 }
