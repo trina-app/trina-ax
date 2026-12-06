@@ -616,6 +616,13 @@ export class TeamFiles {
   private moveChecks(user: Principal, rules: RuleSet, from: string, to: string, onExists: 'fail' | 'rename', createDirs = false) {
     const fr = authorize(this.fx, rules, user, from, 'write', { mustExist: true })
     this.assertMovable(fr.segs)
+    // shared/ or skills/ itself renamed only in case on a case-sensitive disk: they are kept by their exact name
+    // (admin/folder-keep.ts), so `Shared` would lose the protection. Said as the folder's own reason, before the chat
+    // check below: shared/ holds chats' synced folders, and naming one chat told the person nothing about shared/
+    if (fr.segs.length === 1 && !this.fx.caseInsensitive && isTeamDefaultFolder(fr.rel, false)) {
+      const typed = segsOf(composedPath(to))
+      if (typed.length === 1 && typed[0] !== fr.rel && foldKey(typed[0]!) === foldKey(fr.rel)) fileError('conflict', 'protectedFolder')
+    }
     // a chat's synced folder whose access the chat manages: nobody, said as that (before "admins only")
     if (fr.st!.isDirectory()) this.assertNotChatFolder(fr.rel)
     // a group / project / rule folder (or one holding such a folder): admins and the owner only, renames included

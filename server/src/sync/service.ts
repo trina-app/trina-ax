@@ -59,7 +59,7 @@ import { mergeSend, sorted, type Entries } from './merge'
 import { closePendingAsCopy, closeRow, combinedRows, expirePending, openPending, openPendingRows } from './pending'
 import { conflictCopyName } from '../files/store'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
-import { restoresBetween, TRAILER } from './history'
+import { firstSendPart, restoresBetween, TRAILER } from './history'
 import { deadSyncRoots, dropDeadSyncRoots, dropSyncFiles, markMissing } from './cleanup'
 import { allTables, CHAT_TABLES, hasChatTables, PROJECT_TABLES, tablesOf, type SyncTables } from './tables'
 import { isPeopleRow } from '../chat/chat-audience'
@@ -952,7 +952,7 @@ export class SyncService {
   }
 
   // ---------------- send ----------------
-  async send(userId: string, syncId: string, metaIn: unknown, zip: Uint8Array): Promise<SyncSent> {
+  async send(userId: string, syncId: string, metaIn: unknown, zip: Uint8Array, o: { sendId?: string } = {}): Promise<SyncSent> {
     const parsed = SyncSendMeta.safeParse(metaIn)
     if (!parsed.success) throw new HttpError('validation', undefined, { fields: { 'body.meta': parsed.error.issues[0]?.message ?? 'invalid' } })
     const meta = parsed.data
@@ -997,7 +997,7 @@ export class SyncService {
     })
     const repo = this.repo(syncId)
     try {
-      return { ...(await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media))), refused }
+      return { ...(await this.locked(root, () => this.apply(userId, root, repo, meta, turnId, sent, media, o.sendId))), refused }
     } finally { for (const m of media) fs.rmSync(m.file, { force: true }) }
   }
 
@@ -1021,7 +1021,7 @@ export class SyncService {
     return out
   }
 
-  private async apply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[]): Promise<Omit<SyncSent, 'refused'>> {
+  private async apply(userId: string, root: Root, repo: GitRepo, meta: SyncSendMeta, turnId: string | null, sent: SentFile[], media: { path: string; file: string; sha256: string; size: number; baseSha256: string | null }[], sendId?: string): Promise<Omit<SyncSent, 'refused'>> {
     await repo.init()
     // 1. the team folder's own changes first
     const team = await this.teamCommit(root, repo, userId)
@@ -1092,7 +1092,11 @@ export class SyncService {
       refuse('validation', 'bad_path')
     }
     const changedCount = sent.length + meta.deletes.length + media.length
-    const commit = await repo.commit(tree, main ? [main] : [], who(userId), `${plural(changedCount, 'file', 'files')} changed on a computer`)
+    // a part of a person's first send (the desktop splits a large one by size): its id as a trailer, so the history shows
+    // the parts as one first send (history.ts). Only on the first part (no earlier send by this person) or right after
+    // a part of the same send by the same person
+    const part = sendId && await firstSendPart(repo, main, userId, sendId) ? `\n\n${TRAILER.firstSend}: ${sendId}` : ''
+    const commit = await repo.commit(tree, main ? [main] : [], who(userId), `${plural(changedCount, 'file', 'files')} changed on a computer${part}`)
     // 3. journal first: the commit and every write it needs
     const writes: JournalWrite[] = [
       ...sent.map((f) => ({ path: f.path, sha256: next.get(f.path)!.sha256 })),

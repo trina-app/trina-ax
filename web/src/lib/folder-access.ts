@@ -44,9 +44,10 @@ const people = (n: number, split: AudienceSplit | undefined): Chip =>
  * chip, which says the server's split when there is one; the panel's headline takes the total as before (the panel is
  * redesigned in its own branch). */
 export function chipOf(place: ChipPlace | null, o: { audience?: FolderAudience | null; project?: Project | null; adminsOnly?: boolean; apart?: boolean; chat?: boolean }): Chip | null {
-  const c = chipFor(place, o)
   // a chat's synced folder (who opens it follows the chat): a count says what it counts, the chat's people and admins,
-  // as the folder's line and the chat's line do
+  // as the folder's line and the chat's line do. Always the total, never the owner's and admins' split: the folder's
+  // line names the admins in it, and a member and an admin saw two numbers for one folder (post-merge QA)
+  const c = chipFor(place, o.chat ? { ...o, apart: false } : o)
   return o.chat && c?.kind === 'people' ? { ...c, chat: true } : c
 }
 function chipFor(place: ChipPlace | null, o: { audience?: FolderAudience | null; project?: Project | null; adminsOnly?: boolean; apart?: boolean }): Chip | null {
