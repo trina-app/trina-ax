@@ -9,7 +9,7 @@ import { aiTabId } from './ids'
 import { runOfTab } from './runs'
 import { applyFetch, checkDocumentSource, onRequestPaused } from './guard'
 import type { SiteRules } from './sites'
-import { holdsUnsent, UNSENT_EXPR } from './keep-work'
+import { forgetWritten, holdsUnsent, UNSENT_EXPR, writtenOn } from './keep-work'
 
 export interface ConsoleEntry { level: string; text: string; host: string }
 export interface NetworkEntry { id: string; method: string; url: string; type: string; status?: number | string }
@@ -295,13 +295,14 @@ export async function unsentInput(tabId: number): Promise<boolean> {
   }
   try {
     return (await within((async () => {
-      const tree = await cdp<{ frameTree: { frame: { id: string } } }>(target, 'Page.getFrameTree')
+      const tree = await cdp<{ frameTree: { frame: { id: string; url: string } } }>(target, 'Page.getFrameTree')
       const w = await cdp<{ executionContextId: number }>(target, 'Page.createIsolatedWorld', { frameId: tree.frameTree.frame.id, worldName: 'ai-browser-keep', grantUniveralAccess: false })
-      const r = await cdp<any>(target, 'Runtime.evaluate', { expression: UNSENT_EXPR, contextId: w.executionContextId, returnByValue: true })
+      const wrote = JSON.stringify(writtenOn(tabId, tree.frameTree.frame.url))
+      const r = await cdp<any>(target, 'Runtime.evaluate', { expression: `${UNSENT_EXPR}(${wrote})`, contextId: w.executionContextId, returnByValue: true })
       const v = r?.result?.value
-      if (v?.fields > 0 || v?.active !== true) return holdsUnsent(v, false)
-      // a "Leave site?" handler: the window's listeners (any world's) say whether the page listens for beforeunload
-      const win = await cdp<any>(target, 'Runtime.evaluate', { expression: 'window', contextId: w.executionContextId, returnByValue: false })
+      if (v?.fields > 0 || v?.active !== true || v?.text !== true) return holdsUnsent(v, false)
+      // a "Leave site?" handler: the page's own window object (a reference only, no page code runs) and its listeners
+      const win = await cdp<any>(target, 'Runtime.evaluate', { expression: 'window', returnByValue: false })
       const objectId = win?.result?.objectId
       if (!objectId) return false
       const l = await cdp<{ listeners?: { type: string }[] }>(target, 'DOMDebugger.getEventListeners', { objectId }).catch(() => ({ listeners: [] }))
@@ -567,6 +568,7 @@ export function installTabListeners() {
     void chrome.tabs.remove(tab.id).catch(() => {})
   })
   chrome.tabs.onRemoved.addListener((tabId) => {
+    forgetWritten(tabId)
     const st = states.get(tabId)
     if (st) clearTimeout(st.idle)
     states.delete(tabId)

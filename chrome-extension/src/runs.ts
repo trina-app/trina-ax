@@ -17,6 +17,7 @@ import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
 import { detach, LET_GO_MS, sweepDebugger, tabState, unsentInput } from './tabs'
 import { t } from './i18n'
+import { forgetAccounts } from './keep-work'
 
 export interface Run {
   id: string
@@ -274,7 +275,8 @@ export async function hereRun(r: Run, target: { windowId: number; tabId: number 
   if (r.windowId !== null && (!r.personal || r.windowId !== target.windowId)) {
     // its tabs elsewhere (a background window, or the panel's other window) are let go
     const old = { ...r }
-    if (!r.personal) { closingByUs.add(r.windowId); await chrome.windows.remove(r.windowId).catch(() => closingByUs.delete(old.windowId!)) }
+    // its background window closes, a tab with unsent input left for the person as at a run's end
+    if (!r.personal) await closeWindow(old, r.windowId, false)
     else await ungroupRun(old)
     r.groupId = null
     r.adopted = []
@@ -362,12 +364,24 @@ async function unsentTabs(windowId: number): Promise<number[]> {
  * detaches, so Chrome's "debugging" bar goes); waits a moment at most, as closing the window ends the rest. */
 export async function closeRun(r: Run, letGo = false): Promise<void> {
   const w = r.windowId
+  forgetAccounts(r.id)
+  // a panel run is in the person's own window: only its group goes, never the window
+  if (r.personal || w === null) {
+    runs.delete(r.id)
+    await save()
+    if (r.personal) await ungroupRun(r)
+    return
+  }
+  // asked while the run still holds its tabs (no sweep lets go of them meanwhile), then the run goes
+  const keep = await unsentTabs(w)
   runs.delete(r.id)
   await save()
-  // a panel run is in the person's own window: only its group goes, never the window
-  if (r.personal) { await ungroupRun(r); return }
-  if (w === null) return
-  const keep = await unsentTabs(w)
+  await closeWindow(r, w, letGo, keep)
+}
+
+/** A run's own background window goes (closeRun), except tabs with unsent input (`keep`, asked here when not given). */
+async function closeWindow(r: Run, w: number, letGo: boolean, keep?: number[]): Promise<void> {
+  keep ??= await unsentTabs(w)
   const tabs = (await chrome.tabs.query({ windowId: w }).catch(() => [] as chrome.tabs.Tab[])).flatMap((x) => (x.id !== undefined ? [x.id] : []))
   // a kept tab's debugger goes too (it is nobody's task now); its page stays as it is
   const release = letGo ? tabs : keep

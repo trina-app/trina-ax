@@ -7,7 +7,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { accountHold, accountLine, forgetAccounts, holdsUnsent, OVERWRITE_MIN_CHARS, overwriteHold, sawAccount } from '../../chrome-extension/src/keep-work'
+import { accountHold, accountLine, forgetAccounts, holdsUnsent, isEnterKey, noteWritten, OVERWRITE_MIN_CHARS, overwriteHold, sawAccount, writtenOn } from '../../chrome-extension/src/keep-work'
 import { CDP_METHODS } from '../../chrome-extension/src/cdp-methods'
 
 // ------------------------------------------------------------------ a small stand-in for the chrome.* APIs runs.ts uses
@@ -20,7 +20,9 @@ let nextWin = 100, nextTab = 1000, nextGroup = 1
 const wins = new Set<number>()
 const tabs = new Map<number, { id: number; windowId: number; groupId: number; active: boolean; url: string }>()
 /** what each tab's page answers to the unsent-input check */
-const pages = new Map<number, { fields: number; active: boolean; beforeunload?: boolean }>()
+const pages = new Map<number, { fields: number; active: boolean; text?: boolean; beforeunload?: boolean }>()
+/** what each check was asked to look for (the AI's written values) */
+const asked: string[] = []
 const noop = { addListener() {} }
 const store = new Map<string, unknown>()
 const area = {
@@ -57,7 +59,7 @@ const area = {
       if (m === 'Page.getFrameTree') return { frameTree: { frame: { id: 'f', url: 'about:blank' } } }
       if (m === 'Page.createIsolatedWorld') return { executionContextId: 7 }
       if (m === 'Runtime.evaluate' && p?.expression === 'window') return { result: { objectId: 'win' } }
-      if (m === 'Runtime.evaluate') return pg ? { result: { value: { fields: pg.fields, active: pg.active } } } : {}
+      if (m === 'Runtime.evaluate') { asked.push(String(p?.expression).slice(-80)); return pg ? { result: { value: { fields: pg.fields, active: pg.active, text: pg.text ?? false } } } : {} }
       if (m === 'DOMDebugger.getEventListeners') return { listeners: pg?.beforeunload ? [{ type: 'beforeunload' }] : [{ type: 'click' }] }
       return {}
     },
@@ -99,15 +101,32 @@ describe('a task window with unsent input stays (H4-H)', () => {
     expect(detached).toContain(ids[0]!)
   })
 
-  test('a "Leave site?" handler on a page someone typed in counts; one on a page nobody acted in does not', async () => {
+  test('a "Leave site?" handler on a page someone typed in counts; one on a page nobody acted in, or with no text left, does not', async () => {
     const a = await runWithTabs('mcp:typed', 1)
-    pages.set(a.ids[0]!, { fields: 0, active: true, beforeunload: true })
+    pages.set(a.ids[0]!, { fields: 0, active: true, text: true, beforeunload: true })
     await runs.finishRun('mcp:typed', true)
     expect(removedWindows).not.toContain(a.w)
     const b = await runWithTabs('mcp:idle-handler', 1)
-    pages.set(b.ids[0]!, { fields: 0, active: false, beforeunload: true })
+    pages.set(b.ids[0]!, { fields: 0, active: false, text: true, beforeunload: true })
     await runs.finishRun('mcp:idle-handler', true)
     expect(removedWindows).toContain(b.w)
+    // an analytics library's listener on a page whose fields are empty (the form was sent)
+    const c = await runWithTabs('mcp:sent', 1)
+    pages.set(c.ids[0]!, { fields: 0, active: true, text: false, beforeunload: true })
+    await runs.finishRun('mcp:sent', true)
+    expect(removedWindows).toContain(c.w)
+  })
+
+  test('the check looks for what the AI wrote on that page (React forms copy values into defaultValue)', async () => {
+    const { ids } = await runWithTabs('mcp:react', 1)
+    noteWritten(ids[0]!, 'about:blank', 'The kitchen sink is leaking under the cabinet.')
+    asked.length = 0
+    await runs.finishRun('mcp:react', true)
+    expect(asked.some((e) => e.includes('The kitchen sink is leaking'))).toBe(true)
+    // another page of that tab: nothing of it
+    noteWritten(5, 'https://a.test/form', 'unit 4B')
+    expect(writtenOn(5, 'https://a.test/form')).toEqual(['unit 4B'])
+    expect(writtenOn(5, 'https://a.test/thanks')).toEqual([])
   })
 
   test('nothing unsent: the window closes as before', async () => {
@@ -127,7 +146,8 @@ describe('a task window with unsent input stays (H4-H)', () => {
 
   test('the check is a holdsUnsent rule: changed fields, or a beforeunload handler after user activation', () => {
     expect(holdsUnsent({ fields: 2, active: false }, false)).toBe(true)
-    expect(holdsUnsent({ fields: 0, active: true }, true)).toBe(true)
+    expect(holdsUnsent({ fields: 0, active: true, text: true }, true)).toBe(true)
+    expect(holdsUnsent({ fields: 0, active: true, text: false }, true)).toBe(false)
     expect(holdsUnsent({ fields: 0, active: true }, false)).toBe(false)
     expect(holdsUnsent({ fields: 0, active: false }, true)).toBe(false)
     expect(holdsUnsent(null, true)).toBe(false)
@@ -151,7 +171,9 @@ describe('the first overwrite of text the task did not write is held once (H4-S)
     expect(t).toStartWith('Not set: ref_13 "Describe the problem" already holds 312 characters this task did not write')
     expect(t).toContain('(starts "Hi, my Kettlebrook blender')
     expect(t).toContain('repeat this call')
-    expect(overwriteHold(draft, 'type')).toStartWith('Not typed: the focused field ref_13')
+    // typing adds at the caret: held only when it would replace selected text
+    expect(overwriteHold(draft, 'type')).toBeNull()
+    expect(overwriteHold({ ...draft, selected: 312 }, 'type')).toStartWith('Not typed: the focused field ref_13')
   })
   test('short or empty text is not held (a prefilled name, an empty field)', () => {
     expect(overwriteHold({ ref: 'ref_2', len: OVERWRITE_MIN_CHARS - 1, start: 'Dana Lee' }, 'set')).toBeNull()
@@ -184,6 +206,10 @@ describe('the signed-in account is said and a different one held once (H6-B)', (
     // another run is its own
     sawAccount('r3', 'dana@personal.test')
     expect(accountHold('r3', 'dana@personal.test')).toBeNull()
+  })
+  test('Enter with or without modifiers counts as sending', () => {
+    for (const k of ['Enter', 'Return', 'cmd+Enter', 'ctrl+enter', 'shift+Return']) expect(isEnterKey(k)).toBe(true)
+    for (const k of ['Tab', 'a', 'Escape']) expect(isEnterKey(k)).toBe(false)
   })
   test('no account seen on the page: nothing said, nothing held', () => {
     forgetAccounts()

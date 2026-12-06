@@ -18,7 +18,7 @@ import { maskTokens, SCRIPT_REFUSED, scriptRefused } from './local-rules'
 import { live } from './state'
 import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
 import { forgetTab, pageOutline, rememberRead } from './outline'
-import { ACCOUNT_EXPR, accountHold, accountLine, ACTION_AT_EXPR, ENTER_SENDS_EXPR, FIELD_EXPR, overwriteHold, sawAccount, type FieldNow } from './keep-work'
+import { ACCOUNT_EXPR, accountHold, accountLine, ACTION_AT_EXPR, ENTER_SENDS_EXPR, FIELD_EXPR, isEnterKey, noteWritten, overwriteHold, sawAccount, type FieldNow } from './keep-work'
 import { attach, hold, intercept, netBusy, release, replayConsole, tabInfo, tabState, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
 
 declare const __PAGE_SCRIPT__: string
@@ -724,6 +724,7 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
       if (held) return held
       const r = await page(st, `setValue(${JSON.stringify(ref)}, ${JSON.stringify(value)})`)
       if (!r?.ok) throw new ToolError(String(r?.error ?? `Could not set ${ref}.`).replace('in the browser pane', 'in their browser'))
+      if (typeof value === 'string' && !asSecret(r.secret)) noteWritten(st.tabId, pageUrl, value)
       const secret = asSecret(r.secret)
       return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} ${secret ? `: ${secretTyped(secret, String(value).length)}` : `to ${JSON.stringify(value)}`}`)
     }
@@ -888,10 +889,17 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
     }
     case 'type': {
       if (typeof input.text !== 'string') throw new ToolError('type needs text.')
-      const held = await heldOverwrite(ctx, st, null, 'type', (await tabInfo(st.tabId)).url)
+      const url = (await tabInfo(st.tabId)).url
+      const held = await heldOverwrite(ctx, st, null, 'type', url)
       if (held) return held
+      // a new line in the text presses Enter (a chat box sends on it)
+      if (/[\r\n]/.test(input.text)) {
+        const sends = await heldAccount(ctx, st, 'enter')
+        if (sends) return sends
+      }
       const secret = await passwordFocused(st)
       await typeText(wire(st), (ms) => sleep(ms, ctx.abort.signal), Math.random, input.text)
+      if (!secret) for (const line of input.text.split(/[\r\n]+/)) noteWritten(st.tabId, url, line)
       return ok(secret ? `Typed ${secretTyped(secret, input.text.length)}` : `Typed ${JSON.stringify(input.text)}`)
     }
     case 'key': {
@@ -901,7 +909,7 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
       if (keys.some((k) => /^(cmd|ctrl|meta|control)\+(=|-|0|\+)$/i.test(k))) throw new ToolError('Page zoom shortcuts are not supported; use the zoom action instead.')
       if (keys.length * (input.repeat ?? 1) > MAX_KEY_PRESSES) throw new ToolError(`At most ${MAX_KEY_PRESSES} key presses per call (keys × repeat); use type for text.`)
       for (const k of keys) parseKeyCombo(k) // throws on unknown keys before anything is pressed
-      if (keys.some((k) => /^(enter|return)$/i.test(k))) {
+      if (keys.some(isEnterKey)) {
         const held = await heldAccount(ctx, st, 'enter')
         if (held) return held
       }
