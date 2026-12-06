@@ -11,6 +11,7 @@ import { integrationToolProvider } from '../../server/src/integrations/connectio
 import { getRow, mayUse, offByTeam, usable, view } from '../../server/src/integrations/connections/store'
 import { onComputer, onServer } from '../../server/src/integrations/connections/local'
 import { setSetting } from '../../server/src/admin/settings'
+import { runManaging } from '../../server/src/auth/manage-context'
 import { apiToolsOf } from '../../server/src/engine/api-agent'
 import { buildClaudeLaunch } from '../../server/src/engine/claude'
 import { codexArgs } from '../../server/src/engine/codex'
@@ -26,12 +27,12 @@ const list = (id: unknown = 'l1') => ({ jsonrpc: '2.0', id, method: 'tools/list'
 const call = (id: unknown, text = 'hi') => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'echo', arguments: { text } } })
 const soon = () => ({ deadline: Date.now() + 5_000 })
 
-function registry(o: { cap?: number; now?: () => number; stuck?: boolean } = {}) {
+function registry(o: { cap?: number; now?: () => number; stuck?: boolean; delayMs?: number } = {}) {
   const runs: FakeRun[] = []
   const looks: string[] = []
   let allowed = true
   const p = new Programs({
-    start: async () => { const r = fakeRun({ stuck: o.stuck, stderr: 'boom: it fell over' }); runs.push(r); return r },
+    start: async () => { const r = fakeRun({ stuck: o.stuck, stderr: 'boom: it fell over', delayMs: o.delayMs }); runs.push(r); return r },
     cap: () => o.cap ?? 6, now: o.now, sweepMs: 3_600_000,
     onNeedsLook: (id) => looks.push(id), allowed: () => allowed,
   })
@@ -214,17 +215,37 @@ describe('the registry', () => {
     expect(runs[0]!.stopped).toBe('its command changed')
     await p.close()
   })
+
+  test('a new key while another call is in flight: that call ends on the old process, which is swapped only once quiet', async () => {
+    const { p, runs } = registry({ delayMs: 150 })
+    await p.request('q', () => spec('q'), init, soon())
+    await p.request('q', () => spec('q'), { jsonrpc: '2.0', method: 'notifications/initialized' }, soon())
+    const long = p.request('q', () => spec('q'), call('long', 'slow'), soon())
+    await Bun.sleep(10)
+    // another call under a new key while `long` runs: the old process answers it too, nothing is stopped
+    const other = p.request('q', () => ({ ...spec('q'), key: 'k2' }), call('o', 'other'), soon())
+    expect(((await long) as { result: { content: { text: string }[] } }).result.content[0]!.text).toBe('echo: slow')
+    expect(((await other) as { result: { content: { text: string }[] } }).result.content[0]!.text).toBe('echo: other')
+    expect(runs.length).toBe(1)
+    expect(runs[0]!.stopped).toBeNull()
+    // quiet now: the next call swaps it (initialize again first)
+    await p.request('q', () => ({ ...spec('q'), key: 'k2' }), list(), soon())
+    expect(runs.length).toBe(2)
+    expect(runs[0]!.stopped).toBe('its command changed')
+    await p.close()
+  })
 })
 
 // ---------------- the connection on the server ----------------
 let A: CApp
 let svc: Integrations
 const starts: ProgramStart[] = []
+let delayMs = 0
 const SPEC = { adapter: 'mcp' as const, command: 'npx', args: ['-y', '@modelcontextprotocol/server-everything', '--token', { secret: 'TOKEN' }], env: ['API_KEY'], runsOn: 'server' as const }
 const VALUES = { API_KEY: 'sk-unit-0123456789abcdef', TOKEN: 'tok-unit-fedcba9876543210' }
 beforeAll(async () => {
   A = await makeCApp('connector-srt')
-  svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 6, problem: async () => '' } })
+  svc = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide, delayMs }) }, cap: () => 6, problem: async () => '' } })
 })
 afterAll(async () => { await svc?.programs.close(); await A?.close() })
 const viewer = (id: Person) => ({ id, role: (A.ctx.db.query('SELECT role FROM users WHERE id = ?').get(id) as { role: any }).role })
@@ -293,6 +314,22 @@ describe('a team program on the team server', () => {
     await svc.update(viewer('carol'), team.id, { access: { everyone: true, groups: [], users: [] } }, 'en')
   })
 
+  test('a rename, a tool switch, the write rule or access while a long call runs: the call ends, the process is not restarted', async () => {
+    await svc.callTool(getRow(A.ctx.db, team.id)!, 'echo', { text: 'warm' })
+    const n = starts.length
+    delayMs = 300
+    try {
+      const long = svc.callTool(getRow(A.ctx.db, team.id)!, 'echo', { text: 'long' })
+      await Bun.sleep(30)
+      svc.setTool(viewer('carol'), team.id, 'key', false, 'en')
+      await svc.update(viewer('carol'), team.id, { name: 'Everything again', notes: 'renamed while busy' }, 'en')
+      expect(JSON.stringify(await long)).toContain('echo: long')
+      expect(JSON.stringify(await svc.callTool(getRow(A.ctx.db, team.id)!, 'echo', { text: 'after' }))).toContain('echo: after')
+      expect(starts.length).toBe(n)
+      svc.setTool(viewer('carol'), team.id, 'key', true, 'en')
+    } finally { delayMs = 0 }
+  })
+
   test('Remove: the process stops and the connection goes', async () => {
     const chat = A.chat('alice')
     await svc.callTool(getRow(A.ctx.db, team.id)!, 'echo', { text: 'x' })
@@ -301,6 +338,19 @@ describe('a team program on the team server', () => {
     expect(svc.programs.state(team.id).running).toBe(false)
     expect(getRow(A.ctx.db, team.id)).toBeNull()
     void chat
+  })
+})
+
+describe('a team program needs a stepped-up sign-in', () => {
+  test('an admin without step-up is refused (step_up_required) with no row; with it, added', async () => {
+    const n = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
+    const e = await runManaging({ userId: 'carol', manage: false }, () => svc.createProgram(viewer('carol'), { name: 'No step', spec: { ...SPEC, args: ['-y', 'x'], env: [] }, scope: 'team', values: {} }, 'en')).catch((x) => x)
+    expect(e?.status).toBe(403)
+    expect(JSON.stringify(e)).toContain('step_up_required')
+    expect((A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n).toBe(n)
+    const ok = await runManaging({ userId: 'carol', manage: true }, () => svc.createProgram(viewer('carol'), { name: 'Stepped', spec: { ...SPEC, args: ['-y', 'x'], env: [] }, scope: 'team', values: {} }, 'en'))
+    expect(ok.scope).toBe('team')
+    await runManaging({ userId: 'carol', manage: true }, () => svc.remove(viewer('carol'), ok.id))
   })
 })
 

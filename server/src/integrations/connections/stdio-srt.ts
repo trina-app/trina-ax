@@ -185,6 +185,9 @@ export class Programs {
       p.name = s.name
       if (p.starting) { await p.starting.catch(() => {}); continue }
       if (p.run && p.key === s.key) return p.run
+      // what it starts with changed (its command or its sealed values): swapped only once no other call is in flight
+      // (this call holds one slot); until then every call keeps the process it has (review of #1162)
+      if (p.run && p.active > 1) return p.run
       if (p.run) await this.stopRun(p, p.run, 'its command changed')
       p.starting = this.launch(p, s)
       try { return await p.starting } finally { p.starting = null }

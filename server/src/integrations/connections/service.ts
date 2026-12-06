@@ -934,6 +934,8 @@ export class Integrations {
     const me = activeUser(this.db, viewer.id)
     if (!me || isGuestUser(this.db, viewer.id)) return fail('forbidden')
     if (input.scope === 'team' && !isAdmin(me.role)) fail('forbidden', say('programTeamAdmin', L))
+    // a team program is added from a stepped-up sign-in, like managing a team connection (manageable)
+    if (input.scope === 'team' && !mayManageNow(this.ctx, viewer.id, me.role)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
     if (input.scope === 'personal' && !getTeamSettings(this.db).personalIntegrations) fail('forbidden', say('personalOff', L))
     if (!localOn(this.db)) fail('forbidden', say('localOff', L))
     if (input.scope === 'personal' && input.access) fieldError(L, 'access', 'accessTeamOnly')
@@ -1017,7 +1019,9 @@ export class Integrations {
     const env: Record<string, string> = {}
     for (const n of spec.env) { const v = values[n]; if (typeof v !== 'string') throw new NeedsAuth('no_secret'); env[n] = v }
     return {
-      key: `${row.version}:${hash(row.local_app!)}`, name: row.name,
+      // only what the process starts with: a rename, a tool switch, the write rule or access (row.version) never
+      // restarts it (review of #1162)
+      key: hash(`${row.local_app}\n${row.secret_enc ?? ''}`), name: row.name,
       spec: { integrationId: row.id, command: spec.command, args, env, secretArgs },
       hide: (text) => this.hider([getRow(this.db, id) ?? row])(text),
     }
