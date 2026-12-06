@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-06 07:07
 - Branch: `fix/folder-sync-linux-casefold`
-- Status: in progress
+- Status: done
 - Where: desktop/src/main/sync, desktop/src/common, desktop/src/ui, server/src/sync. Why: Linux QA of folder sync (F1, F2)
 - Version impact: patch, two folder-sync fixes; no new feature
 

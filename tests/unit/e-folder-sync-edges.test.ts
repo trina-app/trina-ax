@@ -829,3 +829,198 @@ describe('the Windows QA of 12-06 and the review of #1118', () => {
   })
 })
 
+describe('the Linux QA of 12-06: a case-sensitive disk, decomposed names', () => {
+  const syncIdOf = () => (h.ctx.db.query("SELECT id FROM sync_roots WHERE project_id = ? AND kind = 'project'").get(projectId) as { id: string }).id
+  /** a computer that counts the sends naming `needle` */
+  const counting = (c: Client, needle: string) => {
+    const plain = httpOf(c)
+    const sends: string[] = []
+    const http: SyncHttp = { ...plain, form: async (p, f, z) => { if ((f.meta ?? '').includes(needle) || Buffer.from(z).includes(Buffer.from(needle))) sends.push(f.meta ?? ''); return plain.form(p, f, z) } }
+    return { http, sends }
+  }
+
+  test('F1 (5b): two case-only spellings on a case-sensitive disk: one is sent, the other is listed with its own line, the rest syncs both ways', async () => {
+    const root = caseSensitiveDir('Edges')
+    if (!root) { console.warn('no case-sensitive disk here: skipped'); return }
+    const a = computer(alice, 'alice', { root, store: new SyncStore(path.join(base, `ud${++n}`, 'folder-sync')) })
+    const d = computer(dave, 'dave')
+    expect((await run(a, aliceChat)).outcome).toBe('synced')
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    put(root, 'f1/dup/Foo.txt', 'U\n')
+    put(root, 'f1/dup/foo.txt', 'l\n')
+    put(root, 'f1/Pics/a.txt', 'folder A\n')
+    put(root, 'f1/pics/b.txt', 'folder b\n')
+    put(root, 'f1/other.txt', 'x\n')
+    const r = await run(a, aliceChat)
+    expect(r.outcome).toBe('synced')
+    expect(r.off).toBeUndefined()
+    // the first by code point stays (capitals first); the others, files under the other folder name too, are listed
+    expect(r.caseClash).toEqual(['f1/dup/foo.txt', 'f1/pics/b.txt'])
+    expect(r.badNames).toEqual([])
+    expect(fs.readFileSync(teamFile('f1/dup/Foo.txt'), 'utf8')).toBe('U\n')
+    expect(fs.readFileSync(teamFile('f1/Pics/a.txt'), 'utf8')).toBe('folder A\n')
+    expect(fs.readFileSync(teamFile('f1/other.txt'), 'utf8')).toBe('x\n')
+    expect(fs.readdirSync(teamFile('f1')).sort()).toEqual(['Pics', 'dup', 'other.txt'])
+    expect(fs.readdirSync(teamFile('f1/dup'))).toEqual(['Foo.txt'])
+    // nothing here is lost or renamed
+    expect(read(root, 'f1/dup/foo.txt')).toBe('l\n')
+    expect(read(root, 'f1/pics/b.txt')).toBe('folder b\n')
+    // the next run: the same one stays (the team knows it now), still listed, nothing sent again
+    put(root, 'f1/after.txt', 'after\n')
+    const r2 = await run(a, aliceChat)
+    expect(r2.outcome).toBe('synced')
+    expect(r2.sent).toBe(1)
+    expect(r2.caseClash).toEqual(['f1/dup/foo.txt', 'f1/pics/b.txt'])
+    // dave gets the rest; his change comes back to alice
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    expect(read(d.root, 'f1/dup/Foo.txt')).toBe('U\n')
+    expect(read(d.root, 'f1/after.txt')).toBe('after\n')
+    put(d.root, 'f1/from-dave.txt', 'dave\n')
+    put(d.root, 'f1/dup/Foo.txt', 'U2\n')
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    const r3 = await run(a, aliceChat)
+    expect(r3.outcome).toBe('synced')
+    expect(read(root, 'f1/from-dave.txt')).toBe('dave\n')
+    expect(read(root, 'f1/dup/Foo.txt')).toBe('U2\n')
+    expect(read(root, 'f1/dup/foo.txt')).toBe('l\n')
+    // renamed by the person: the other file goes too
+    fs.renameSync(path.join(root, 'f1/dup/foo.txt'), path.join(root, 'f1/dup/foo-lower.txt'))
+    const r4 = await run(a, aliceChat)
+    expect(r4.caseClash).toEqual(['f1/pics/b.txt'])
+    expect(fs.readFileSync(teamFile('f1/dup/foo-lower.txt'), 'utf8')).toBe('l\n')
+  })
+
+  test('F1: the team names the sent paths of a case clash (params.clash), with each other or with a team name, and writes nothing', async () => {
+    const http = httpOf(alice)
+    const a = computer(alice, 'alice', { http })
+    put(a.root, 'f1s/Readme.md', 'team\n')
+    expect((await run(a, aliceChat)).outcome).toBe('synced')
+    const head = a.store.read(`team/alice/${projectId}`, a.root).head
+    const send = (files: string[]) => http.form(`/api/sync/${syncIdOf()}/send`, { meta: JSON.stringify({ chatId: aliceChat, base: head, deletes: [], media: [], bases: [] }) }, storedZip(files.map((name) => ({ name, data: Buffer.from(`${name}\n`), exec: false }))))
+    // two in the send: the first by code point stays, the other is named
+    const both = await send(['f1s/dup/foo.txt', 'f1s/dup/Foo.txt', 'f1s/ok.txt'])
+    expect(both.status).toBe(400)
+    const p1 = both.body?.error?.params ?? both.body?.params
+    expect(p1.reason).toBe('bad_path')
+    expect(p1.clash).toBe('case')
+    expect(JSON.parse(p1.paths)).toEqual(['f1s/dup/foo.txt'])
+    // one against the team's name: the sent one is named
+    const team = await send(['f1s/README.md', 'f1s/ok.txt'])
+    const p2 = team.body?.error?.params ?? team.body?.params
+    expect(p2.clash).toBe('case')
+    expect(JSON.parse(p2.paths)).toEqual(['f1s/README.md'])
+    expect(fs.existsSync(teamFile('f1s/ok.txt'))).toBe(false)
+    // the computer drops what the team names in one more try (a stub of a team that refuses one path as a clash), lists
+    // it with the case line, and sends the rest
+    const forms: string[] = []
+    const stub: SyncHttp = {
+      ...http,
+      form: async (p, f, z) => {
+        forms.push(f.meta ?? '')
+        if ((f.meta ?? '').includes('f1s/clash.txt')) return { status: 400, body: { error: { code: 'validation', params: { reason: 'bad_path', clash: 'case', path: 'f1s/clash.txt', paths: JSON.stringify(['f1s/clash.txt']) } } } }
+        return http.form(p, f, z)
+      },
+    }
+    const b = computer(alice, 'alice', { http: stub, root: a.root, store: a.store })
+    put(a.root, 'f1s/ok2.txt', 'ok2\n')
+    put(a.root, 'f1s/clash.txt', 'c\n')
+    const r = await run(b, aliceChat)
+    expect(r.outcome).toBe('synced')
+    expect(r.caseClash).toEqual(['f1s/clash.txt'])
+    expect(r.badNames).toEqual([])
+    expect(fs.readFileSync(teamFile('f1s/ok2.txt'), 'utf8')).toBe('ok2\n')
+    // remembered: listed again, not sent again until it changes
+    const before = forms.length
+    const r2 = await run(b, aliceChat)
+    expect(r2.caseClash).toEqual(['f1s/clash.txt'])
+    expect(forms.slice(before).some((m) => m.includes('f1s/clash.txt'))).toBe(false)
+  })
+
+  test('F1 (5a): a team case-only rename while this case-sensitive disk holds both spellings: nothing of hers is overwritten, nothing is lost, the rest syncs', async () => {
+    const root = caseSensitiveDir('Edges')
+    if (!root) { console.warn('no case-sensitive disk here: skipped'); return }
+    const d = computer(dave, 'dave')
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    put(d.root, 'f5a/Readme.md', '# team\n')
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    const a = computer(alice, 'alice', { root, store: new SyncStore(path.join(base, `ud${++n}`, 'folder-sync')) })
+    expect((await run(a, aliceChat)).outcome).toBe('synced')
+    expect(read(root, 'f5a/Readme.md')).toBe('# team\n')
+    // her own file under the other spelling, not sent yet, and another new file
+    put(root, 'f5a/README.md', '# my own\n')
+    put(root, 'f5a/mine.txt', 'mine\n')
+    // dave renames the team's file in case only and adds a file
+    fs.renameSync(path.join(d.root, 'f5a/Readme.md'), path.join(d.root, 'f5a/README.md'))
+    put(d.root, 'f5a/from-dave.txt', 'dave\n')
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    expect(fs.readdirSync(teamFile('f5a')).sort()).toEqual(['README.md', 'from-dave.txt'])
+    const r = await run(a, aliceChat)
+    expect(r.outcome).toBe('synced')
+    expect(r.off).toBeUndefined()
+    // her own file is never written over or renamed onto
+    expect(read(root, 'f5a/README.md')).toBe('# my own\n')
+    // the rest syncs both ways
+    expect(read(root, 'f5a/from-dave.txt')).toBe('dave\n')
+    expect(fs.readFileSync(teamFile('f5a/mine.txt'), 'utf8')).toBe('mine\n')
+    // the team's bytes are not lost: here (beside her file) and in the team's folder's history
+    const here = fs.readdirSync(path.join(root, 'f5a'))
+    expect(here.some((f) => f !== 'README.md' && fs.readFileSync(path.join(root, 'f5a', f), 'utf8') === '# team\n')).toBe(true)
+    // the sync keeps going on the next run
+    put(d.root, 'f5a/later.txt', 'later\n')
+    expect((await run(d, daveChat)).outcome).toBe('synced')
+    const r2 = await run(a, aliceChat)
+    expect(r2.outcome).toBe('synced')
+    expect(read(root, 'f5a/later.txt')).toBe('later\n')
+    expect(read(root, 'f5a/README.md')).toBe('# my own\n')
+    expect((STRINGS.en as Record<string, string>)['sync.caseClash']).toContain('capital letters')
+    for (const table of Object.values(STRINGS) as Record<string, string>[]) expect(table['sync.caseClash']?.length).toBeGreaterThan(20)
+  })
+
+  for (const disk of ['a Mac-style disk', 'a Linux-style disk'] as const) {
+    test(`F2: a decomposed (NFD) Hangul name on ${disk} is sent once, not at every run; the team's later change is written to the same file`, async () => {
+      const root = disk === 'a Mac-style disk' ? fresh() : caseSensitiveDir('Edges')
+      if (!root) { console.warn('no case-sensitive disk here: skipped'); return }
+      const dir = disk === 'a Mac-style disk' ? 'f2m' : 'f2l'
+      const nfdName = '한글 메모.txt'.normalize('NFD')
+      const nfcName = '한글 메모.txt'.normalize('NFC')
+      const folderNfd = '자료'.normalize('NFD')
+      const folderNfc = '자료'.normalize('NFC')
+      const { http, sends } = counting(alice, dir)
+      const a = computer(alice, 'alice', { root, http, store: new SyncStore(path.join(base, `ud${++n}`, 'folder-sync')) })
+      expect((await run(a, aliceChat)).outcome).toBe('synced')
+      put(root, `${dir}/${nfdName}`, 'x\n')
+      put(root, `${dir}/${folderNfd}/a.txt`, 'a\n')
+      const r = await run(a, aliceChat)
+      expect(r.outcome).toBe('synced')
+      expect(r.sent).toBe(2)
+      expect(fs.readFileSync(teamFile(`${dir}/${nfcName}`), 'utf8')).toBe('x\n')
+      const once = sends.length
+      // the next runs send nothing
+      const r2 = await run(a, aliceChat)
+      expect(r2.outcome).toBe('synced')
+      expect(r2.sent).toBe(0)
+      await run(a, aliceChat)
+      expect(sends.length).toBe(once)
+      // dave changes it and adds a file into the folder: alice gets both under the names on her disk (no second file)
+      const d = computer(dave, 'dave')
+      expect((await run(d, daveChat)).outcome).toBe('synced')
+      expect(read(d.root, `${dir}/${nfcName}`)).toBe('x\n')
+      put(d.root, `${dir}/${nfcName}`, 'y\n')
+      put(d.root, `${dir}/${folderNfc}/b.txt`, 'b\n')
+      expect((await run(d, daveChat)).outcome).toBe('synced')
+      const r3 = await run(a, aliceChat)
+      expect(r3.outcome).toBe('synced')
+      expect(r3.problems).toEqual([])
+      const names = fs.readdirSync(path.join(root, dir))
+      expect(names.filter((x) => x.normalize('NFC') === nfcName)).toHaveLength(1)
+      expect(names.filter((x) => x.normalize('NFC') === folderNfc)).toHaveLength(1)
+      expect(fs.readFileSync(path.join(root, dir, names.find((x) => x.normalize('NFC') === nfcName)!), 'utf8')).toBe('y\n')
+      expect(fs.readdirSync(path.join(root, dir, names.find((x) => x.normalize('NFC') === folderNfc)!)).sort()).toEqual(['a.txt', 'b.txt'])
+      // and that receive is not sent back
+      const before = sends.length
+      expect((await run(a, aliceChat)).sent).toBe(0)
+      expect(sends.length).toBe(before)
+    })
+  }
+})
+

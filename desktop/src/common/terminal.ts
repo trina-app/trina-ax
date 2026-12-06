@@ -45,6 +45,9 @@ export interface TermSyncView {
   /** names some computer cannot use (Windows: < > : " | ? *, a trailing dot or space, CON, NUL, …) or the team refused:
    * not shared (at most 5 shown) */
   badNames: string[]
+  /** files that differ from another file here only in capital letters (a case-sensitive disk): one is shared, these are
+   * left out (at most 5 shown) */
+  caseClash?: string[]
   /** read only on the team: changes here stay on this computer */
   readOnly: boolean
   /** subfolders with their own access, not synced */
