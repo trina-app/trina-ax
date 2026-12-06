@@ -23,7 +23,8 @@ beforeAll(async () => {
 afterAll(async () => { await h?.close() })
 
 // notReadyTold (a member pressed "Told" on the not-ready button) has its own test: b-onboarding-ai-not-ready.test.ts
-const access = async (c: Client) => { const { notReadyTold: _told, ...rest } = await c.call('GET', '/api/me/ai-access'); return rest }
+// teamWays (the ways the team may connect: owners and admins only) has its own check below
+const access = async (c: Client) => { const { notReadyTold: _told, teamWays: _ways, ...rest } = await c.call('GET', '/api/me/ai-access'); return rest }
 const ownerNotices = async () => ((await owner.call('GET', '/api/notifications')).items as any[]).filter((i) => i.eventType === 'onboarding.ai_request')
 
 describe('which button', () => {
@@ -39,6 +40,12 @@ describe('which button', () => {
     expect((await access(mia.client)).action).toBe('ask_owner')
     expect((await access(admin)).action).toBe('connect_team')
     expect((await access(owner)).action).toBe('connect_team')
+  })
+  test('the ways the team may connect (teamWays): the owner and admins only, never a member', async () => {
+    const ways = async (c: Client) => (await c.call('GET', '/api/me/ai-access')).teamWays
+    for (const c of [owner, admin]) expect(await ways(c)).toMatchObject({ allowedKinds: expect.any(Array), sharedSubscriptions: expect.any(Boolean) })
+    expect(await ways(mia.client)).toBeUndefined()
+    expect(await ways(noa.client)).toBeUndefined()
   })
 })
 

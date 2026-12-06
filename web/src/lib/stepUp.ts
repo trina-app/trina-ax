@@ -1,0 +1,71 @@
+// The admin step-up (server/src/auth/mfa.ts, docs/AGENTS/plan/20261205-0035-admin-step-up-mfa.md): signing in never asks
+// for a second factor, but an owner's or admin's sign-in confirms it's them (two-step verification) before the
+// administrative interface answers. Me.session.stepUp says where that stands; absent means nothing is asked (a member, a
+// demo, a server where it is off), so the person may manage as their role allows.
+import type { Me } from '@mycel/shared/api'
+
+export type StepUpState = NonNullable<Me['session']['stepUp']>
+
+/** The ways to confirm: Google's own 2-Step Verification, a code from the authenticator app, a code texted to the
+ * person's phone (hosted servers), one recovery code. */
+export type StepUpMethod = 'google' | 'totp' | 'sms' | 'recovery'
+
+const managerRole = (me: Me | null | undefined): boolean => me?.user.role === 'owner' || me?.user.role === 'admin'
+
+/** An owner or admin whose sign-in may use the administrative interface now: stepped up, or nothing is asked here. */
+export function canManage(me: Me | null | undefined): boolean {
+  if (!me || !managerRole(me)) return false
+  const s = me.session.stepUp
+  return !s || s.verified
+}
+
+/** An owner or admin who must confirm it's them before Admin answers. */
+export function stepUpPending(me: Me | null | undefined): boolean {
+  return managerRole(me) && !!me?.session.stepUp && !me.session.stepUp.verified
+}
+
+/** The person has a method already (an authenticator app, Google's 2-Step Verification that Google vouched for, or a
+ * text-message number, paused or not). */
+export const hasStepUpMethod = (s: StepUpState): boolean => s.methods.totp || s.methods.google || !!s.sms
+
+/** The person's text-message number can be texted now (not paused, and it still opens on this server). */
+export const smsUsable = (s: StepUpState): boolean => !!s.sms && !s.sms.paused && !s.sms.broken
+
+/** The methods this person can confirm with now, in the order they are offered: the stronger ones first (NIST: text
+ * messages are a restricted authenticator). Google needs a linked Google login; the authenticator the app set up; text
+ * messages a number (shown paused when texts are paused); recovery codes a method or codes left. */
+export function stepUpMethods(s: StepUpState): StepUpMethod[] {
+  const out: StepUpMethod[] = []
+  if (s.googleLinked) out.push('google')
+  if (s.methods.totp) out.push('totp')
+  if (s.sms) out.push('sms')
+  if (s.methods.totp || s.sms || s.recoveryLeft > 0) out.push('recovery')
+  return out
+}
+
+/** What the step-up screen opens on: the first-time setup when the person has no method yet; else the method used last
+ * on this device (never a recovery code: those are a fallback), else Google when linked, else the authenticator. */
+export function firstStepUpView(s: StepUpState, last: string | null): StepUpMethod | 'setup' {
+  const methods = stepUpMethods(s)
+  // none, or none usable here (Google vouched once but is no longer linked, no app, no codes): the setup
+  if (!hasStepUpMethod(s) || !methods.length) return 'setup'
+  // a paused text message is never where the screen opens (it would only say "paused")
+  const usable = (m: StepUpMethod) => m !== 'recovery' && (m !== 'sms' || smsUsable(s))
+  if (last && methods.includes(last as StepUpMethod) && usable(last as StepUpMethod)) return last as StepUpMethod
+  return methods.find(usable) ?? 'recovery'
+}
+
+/** After a step-up that left no recovery codes (the first one through Google, say): the person makes them now. */
+export const needsRecoveryCodes = (s: StepUpState | undefined): boolean => !!s && s.verified && s.recoveryLeft === 0
+
+const lastKey = (userId: string) => `mycel.stepUp.last.${userId}`
+
+/** The method this person used last on this device (kept in this browser only). */
+export function lastStepUpMethod(userId: string): string | null {
+  try { return localStorage.getItem(lastKey(userId)) } catch { return null }
+}
+
+export function rememberStepUpMethod(userId: string, m: StepUpMethod) {
+  if (m === 'recovery') return
+  try { localStorage.setItem(lastKey(userId), m) } catch { /* private window: Google or the app first next time */ }
+}

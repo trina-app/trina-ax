@@ -7,6 +7,7 @@ import { uuidv7, type Role, type ServerEventInput } from '@mycel/shared/api'
 import { buildApp } from '../../server/src/app'
 import type { AppConfig } from '../../server/src/app-config'
 import { createContext, type AppContext } from '../../server/src/context'
+import { mfaOffForTests } from '../../server/src/auth/mfa'
 import { openDb } from '../../server/src/db'
 import type { AppEnv } from '../../server/src/http/env'
 import { silentLogger } from '../../server/src/log'
@@ -68,6 +69,8 @@ export async function makeCApp(name: string, extra: RouteModule[] = [], o: { sta
   const db = openDb(path.join(fx.data, 'app.db'))
   seed(db)
   const ctx = createContext({ config: cfg, db, log: silentLogger, ...(o.startCore ? { startCore: o.startCore } : {}) })
+  // the admin step-up (server/src/auth/mfa.ts) is the MFA tests' to check: these tests manage without one
+  mfaOffForTests.add(ctx)
   const hub = new RecordingHub()
   const roles = new Map((db.query('SELECT id, role, name FROM users').all() as { id: string; role: Role; name: string }[]).map((u) => [u.id, u]))
   const sessions: RouteModule = {

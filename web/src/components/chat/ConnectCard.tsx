@@ -44,6 +44,8 @@ import { reserveSignInWindow, useSignIn } from '../integrations/IntegrationRow'
 import { DriveFlowPanel, useDriveFlow } from '../settings/DriveConnection'
 import { CopySignInLink } from '../integrations/CopySignInLink'
 import { GoogleTeamDialog, googleTeamOn, useGoogleTeam } from '../integrations/GoogleTeam'
+import { useMe } from '../../store/session'
+import { canManage } from '../../lib/stepUp'
 import { SignInSteps, useGoogleAppSignIn } from '../integrations/GoogleAppConnector'
 import { Badge, Button, ErrorNote, LinkButton, inputCls } from '../ui'
 
@@ -94,7 +96,10 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const working = busy !== null || gapp.busy || (!!flow && ['starting', 'pending', 'exchanging'].includes(flow.state))
   /** the Google tool of a google_drive or google_app card, and whether it offers Connect for the team */
   const googleId: BuiltInId | null = r.target === 'google_drive' ? 'google-drive' : r.target === 'google_app' && r.googleApp ? r.googleApp : null
-  const teamWay = !!googleId && !!r.teamOffer && !phone
+  // the team way reads and writes admin endpoints: only for a sign-in that may manage now (lib/stepUp.ts); an owner or
+  // admin who has not confirmed it's them sees their own way alone (Admin asks them to confirm)
+  const manage = canManage(useMe())
+  const teamWay = !!googleId && !!r.teamOffer && !phone && manage
 
   const outcome = (res: TurnConnectResult | null) => {
     if (!res) return

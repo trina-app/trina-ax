@@ -20,6 +20,7 @@ import { sharedChatResolver } from '../devenv/shared-chat'
 import { pollSrt, startJobTracker } from '../devenv/jobs'
 import { issuePreview, startPreviewGateway } from '../devenv/preview'
 import { devEnvMsg, siteProblemMessage } from '../devenv/messages'
+import { isManager } from '../policy/access'
 
 const isAdmin = (p: Principal) => p.role === 'owner' || p.role === 'admin'
 
@@ -73,7 +74,7 @@ export const devEnvRoutes: RouteModule = {
 
     kit.handle(API.devEnvStop, async ({ params, auth }) => {
       const { p, ref } = project(params.id, auth.user.id)
-      if (!mayUseDevEnv(ctx.db, ctx.files, p.id) && !isAdmin(p)) fail('forbidden')
+      if (!mayUseDevEnv(ctx.db, ctx.files, p.id) && !isManager(p)) fail('forbidden')
       // every run of the project's chats stops. A command that waits in the queue (a ticket,
       // srt/queue.ts) is cancelled only by its owner, as with the stop of one run: its AI is told "the person cancelled
       // this command"
@@ -91,7 +92,7 @@ export const devEnvRoutes: RouteModule = {
       const own = owner!.userId === p.id
       // a command that waits in the queue (a ticket, srt/queue.ts): only the person whose chat waits for it cancels it
       if (!own && f && 'row' in f && ticketIds(ctx.db).has(f.row.id)) fail('forbidden')
-      if (!own && !(mayUseDevEnv(ctx.db, ctx.files, p.id) && canRead(ctx.files, p, ref.folderPath)) && !isAdmin(p)) fail('forbidden')
+      if (!own && !(mayUseDevEnv(ctx.db, ctx.files, p.id) && canRead(ctx.files, p, ref.folderPath)) && !isManager(p)) fail('forbidden')
       if (!await stopRun(ctx, params.runId, 'stopped')) fail('not_found')
       audit(ctx.db, { actor: p.id, action: 'dev_env.stop', target: ref.id, detail: { run: params.runId, runner: 'srt' } })
       return response(ref.id, ref.folderPath, p)

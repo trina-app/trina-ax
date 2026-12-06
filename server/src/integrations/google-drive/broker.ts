@@ -38,6 +38,7 @@ import { loadOrCreateKey } from '../../relay-client/registration'
 import { loadPrivateKey, publicKeyOf } from '@mycel/shared/relay-protocol'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 import { DriveError } from './store'
+import { stepUpOffHonoured } from '../../auth/step-up-off'
 import type { DriveFetch } from './client'
 
 export interface BrokerIdentity { key: KeyObject; publicKey: string }
@@ -86,10 +87,12 @@ export function driveBrokerFor(ctx: AppContext, ownClient: boolean, clientFromEn
 }
 
 /** A self-installed server's default (variable left out): the edition's console, and its own address to register
- * there. null: the variable is set (also empty or "off"), a hosted or dev server, office or self-installed without a
+ * there. null: the variable is set (also empty or "off"), MYCEL_ADMIN_STEP_UP=off honoured, a hosted or dev server, office or self-installed without a
  * public address, an edition without a hosted service, or NODE_ENV=test (tests pass their own env). */
 export function selfInstalledDefault(ctx: Pick<AppContext, 'config'>, env: Record<string, string | undefined> = process.env): { origin: string; selfOrigin: string } | null {
   if (env.MYCEL_GOOGLE_DRIVE_BROKER_URL !== undefined || env.NODE_ENV === 'test' || !HOSTED_BROKER_ORIGIN) return null
+  // the operator turned the admin step-up off (auth/step-up-off.ts): such a server uses no Trina broker at all
+  if (stepUpOffHonoured(ctx.config, env)) return null
   const kind = runKindOf(ctx.config)
   if (kind !== 'selfhost' && kind !== 'office') return null
   const host = publicHostOf(ctx.config)

@@ -1,6 +1,7 @@
-// An owner's or admin's sign-in that still has to enter its code never looks like an expired sign-in
-// (docs/AGENTS/plan/20261202-2355-mfa-pending-bounce.md): the live link's refusal asks the server first, a page from an
-// older server version loads again, and a request refused with mfa_required reads /api/me so the app shows the step.
+// A sign-in with a step left never looks like an expired sign-in (docs/AGENTS/plan/20261202-2355-mfa-pending-bounce.md):
+// the live link's refusal asks the server first, and a page from an older server version loads again. A request refused
+// with step_up_required (the admin step-up, server/src/auth/mfa.ts) reads /api/me so Admin shows the step-up screen,
+// never a dialog or a sign-out.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { WsClose, type Me } from '@mycel/shared/api'
 import { api, API } from '../../src/lib/api'
@@ -8,10 +9,10 @@ import { notePageServer, pageReload, reloadForServer, resetPageServerForTests } 
 import { afterLinkSignedOut, liveRestart, resetLiveRestartForTests } from '../../src/store/live'
 import { useSession } from '../../src/store/session'
 
-const me = (o: { version?: string; mfa?: { enrolled: boolean; verified: boolean }; mustChange?: boolean } = {}): Me => ({
+const me = (o: { version?: string; mustChange?: boolean } = {}): Me => ({
   user: { id: 'olga', username: 'olga', name: 'Olga', email: null, role: 'owner', locale: 'ko', localeChoice: null, mustChangePassword: !!o.mustChange, prefs: {} },
   groups: [], team: { name: 'Acme', defaultLocale: 'ko' },
-  session: { id: '01900000-0000-7000-8000-00000000000a', client: 'desktop', expiresAt: '2026-12-04T00:00:00.000Z', ...(o.mfa ? { mfa: { ...o.mfa, recoveryLeft: 0 } } : {}) },
+  session: { id: '01900000-0000-7000-8000-00000000000a', client: 'desktop', expiresAt: '2026-12-04T00:00:00.000Z' },
   server: { version: o.version ?? '0.34.0', dev: false, deployment: 'self' },
 } as unknown as Me)
 
@@ -48,16 +49,6 @@ afterEach(() => {
 })
 
 describe('the live link refused the sign-in', () => {
-  test('a sign-in that still needs its code stays signed in (the app shows the code step), never "expired"', async () => {
-    notePageServer('0.34.0')
-    useSession.setState({ status: { kind: 'signed-in', me: me() } })
-    serverSays(me({ mfa: { enrolled: false, verified: false } }))
-    await afterLinkSignedOut()
-    const st = useSession.getState().status
-    expect(st.kind).toBe('signed-in')
-    expect(reloads).toBe(0)
-  })
-
   test('a forced password change is a step too, never "expired"', async () => {
     notePageServer('0.34.0')
     useSession.setState({ status: { kind: 'signed-in', me: me() } })
@@ -81,15 +72,15 @@ describe('the live link refused the sign-in', () => {
   test('a complete sign-in on the same version is still signed out as "expired" (the link said so)', async () => {
     notePageServer('0.34.0')
     useSession.setState({ status: { kind: 'signed-in', me: me() } })
-    serverSays(me({ mfa: { enrolled: true, verified: true } }))
+    serverSays(me())
     await afterLinkSignedOut()
     expect(useSession.getState().status).toEqual({ kind: 'signed-out', reason: 'expired' })
   })
 
-  test('4428, then /api/me says complete (the code was entered meanwhile): still signed in, the link opens again, never "expired"', async () => {
+  test('4428, then /api/me says complete (the step was done meanwhile): still signed in, the link opens again, never "expired"', async () => {
     notePageServer('0.34.0')
-    useSession.setState({ status: { kind: 'signed-in', me: me({ mfa: { enrolled: true, verified: true } }) } })
-    serverSays(me({ mfa: { enrolled: true, verified: true } }))
+    useSession.setState({ status: { kind: 'signed-in', me: me() } })
+    serverSays(me())
     await afterLinkSignedOut(WsClose.signInStep)
     expect(useSession.getState().status.kind).toBe('signed-in')
     expect(restarts).toBe(1)
@@ -130,11 +121,11 @@ describe('the live link refused the sign-in', () => {
   })
 })
 
-describe('a request refused with mfa_required', () => {
-  test('reads /api/me again (the app then shows the code step), not only an error', async () => {
+describe('a request refused with step_up_required', () => {
+  test('reads /api/me again (Admin then shows the step-up screen), not only an error', async () => {
     let reads = 0
     useSession.setState({ status: { kind: 'signed-in', me: me() }, refreshMe: async () => { reads++ } })
-    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: 'forbidden', message: 'no', params: { reason: 'mfa_required' } } }), { status: 403, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: 'forbidden', message: 'no', params: { reason: 'step_up_required' } } }), { status: 403, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch
     await api.call(API.listChats, { query: {} }).catch(() => {})
     await new Promise((r) => setTimeout(r, 10))
     expect(reads).toBe(1)

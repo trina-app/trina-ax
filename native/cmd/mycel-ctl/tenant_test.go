@@ -347,6 +347,7 @@ func TestTenantAdminCommands(t *testing.T) {
 		"reset-link":             `{"url":"https://acme.treesoop.com/reset-password/abc","expiresAt":"2026-10-23T00:00:00.000Z"}`,
 		"setup-token-rotate":     `{"setupToken":"tok_0123456789abcdefghijklmn"}`,
 		"owner-recovery-claimed": `{"ok":true,"cleared":true}`,
+		"mfa-reset":              `{"ok":true,"removed":true}`,
 		"credentials-escrow-out": `{"absent":true}`,
 	}}
 	f.install(t)
@@ -367,6 +368,8 @@ func TestTenantAdminCommands(t *testing.T) {
 		{"", []string{"reset-link", "--json", "--username", "kim.lee@acme"}, []string{"reset-link", "--username", "kim.lee@acme"}, "url"},
 		{"", []string{"setup-token-rotate", "--json"}, []string{"setup-token-rotate"}, "setupToken"},
 		{"", []string{"owner-recovery-claimed", "--json"}, []string{"owner-recovery-claimed"}, "cleared"},
+		{"", []string{"mfa-reset", "--json", "--username", "kim.lee@acme"}, []string{"mfa-reset", "--username", "kim.lee@acme"}, "removed"},
+		{"", []string{"mfa-reset", "--username", "kim"}, []string{"mfa-reset", "--username", "kim"}, "removed"},
 		{"", []string{"credentials-escrow-out", "--json", "--recipient", recip}, []string{"credentials-escrow-out", "--recipient", recip}, "absent"},
 	} {
 		f.adminCalls = nil
@@ -395,6 +398,7 @@ func TestTenantAdminCommands(t *testing.T) {
 		{"reset-link", "--json", "--owner", "--username", "kim"}, {"reset-link", "--json", "--username", "../root"},
 		{"credentials-escrow-out", "--json", "--recipient", "age1nope"}, {"idle-wait", "--json", "--max", "99999"},
 		{"status", "--json", "--path", "/etc/shadow"},
+		{"mfa-reset", "--json"}, {"mfa-reset", "--json", "--username", "../root"}, {"mfa-reset", "kim"},
 	} {
 		if code, out, _ := tb.tctl("", bad...); code == 0 || out != "" {
 			t.Fatalf("accepted %v", bad)

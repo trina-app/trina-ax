@@ -30,8 +30,7 @@ import { platform } from '../lib/pwa'
 import { copyInTap } from '../lib/copy-in-tap'
 import { APP_LINKS } from '@mycel/shared/app-links'
 import { SourceCodeLink } from '../components/SourceCodeLink'
-import { RecoveryCodes, useShownRecoveryCodes } from '../components/RecoveryCodes'
-import { MfaCodeForm } from '../components/MfaCodeForm'
+import { openStepUp } from '../components/stepup/StepUpDialog'
 import { Button, buttonClass, Field, IconButton, inputCls, TextAction } from '../components/ui'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { isSignInPath } from '@mycel/shared/team-link'
@@ -271,7 +270,7 @@ function useSubmit() {
     }
   }
   const error = !shown ? null : 'key' in shown ? t(shown.key) : errorText(shown.e, locale, t('error.network'))
-  return { busy, error, run, setError: (key: MessageKey) => setShown({ key }), setFailure: (e: unknown) => setShown({ e }) }
+  return { busy, error, failure: shown && 'e' in shown ? shown.e : null, run, setError: (key: MessageKey) => setShown({ key }), setFailure: (e: unknown) => setShown({ e }) }
 }
 
 /**
@@ -1514,10 +1513,14 @@ export function ChangePasswordForm({ onDone, forced }: { onDone: () => void; for
   // no password yet (made with Google): nothing current to type, a Google check instead
   const firstPassword = !forced && needsGoogleCheck(me)
   const google = useReauth()
+  const submitRef = useRef<HTMLFormElement>(null)
   const [form, setForm] = useState({ current: '', next: '', next2: '' })
   // typing blind twice: let the person see what they typed, and say when Caps Lock is on
   const reveal = usePasswordReveal()
-  const { busy, error, run, setError } = useSubmit()
+  const { busy, error, failure, run, setError } = useSubmit()
+  // an owner's or admin's password change needs this sign-in to have confirmed it's them (routes/auth.ts passwordStepUp):
+  // said in the password's own words, with "Confirm it's you" right here; once confirmed the change is sent again
+  const stepUp = isApiError(failure, 'forbidden') && failure.body.params?.reason === 'step_up_required'
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }))
   const { errorOf, check } = useFieldChecks({
     current: withoutCurrent || firstPassword || form.current ? null : 'auth.required',
@@ -1543,14 +1546,20 @@ export function ChangePasswordForm({ onDone, forced }: { onDone: () => void; for
       })
       return
     }
-    void run(async () => {
-      await api.call(API.changePassword, { body: withoutCurrent ? { newPassword: form.next } : { currentPassword: form.current, newPassword: form.next } })
+    const change = async () => {
+      try {
+        await api.call(API.changePassword, { body: withoutCurrent ? { newPassword: form.next } : { currentPassword: form.current, newPassword: form.next } })
+      } catch (err) {
+        if (isApiError(err, 'forbidden') && err.body.params?.reason === 'step_up_required') openStepUp('password', () => void run(change))
+        throw err
+      }
       setForm({ current: '', next: '', next2: '' })
       onDone()
-    })
+    }
+    void run(change)
   }
   return (
-    <form onSubmit={submit} noValidate className="space-y-3">
+    <form ref={submitRef} onSubmit={submit} noValidate className="space-y-3">
       {/* lets a password manager file the new password under the right account */}
       {me && <input type="text" name="username" value={me.user.username} autoComplete="username" readOnly hidden />}
       {!withoutCurrent && !firstPassword && (
@@ -1566,10 +1575,16 @@ export function ChangePasswordForm({ onDone, forced }: { onDone: () => void; for
       {/* the forced change is a sign-in style page: its button stays above a phone's keyboard; in Settings it is a plain row,
           and on a phone (Settings › Security & devices › Change password, QA TC-382) one button the form's width */}
       <SubmitBar plain={!forced}>
-        {error && (
+        {error && !stepUp && (
           <p role="alert" className="text-sm text-danger">
             {error}
           </p>
+        )}
+        {stepUp && (
+          <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="password-step-up">
+            <span className="min-w-0 flex-1">{t('settings.password.stepUp')}</span>
+            <Button type="button" size="sm" onClick={() => openStepUp('password', () => submitRef.current?.requestSubmit())} data-testid="password-step-up-open">{t('stepUp.confirm')}</Button>
+          </div>
         )}
         <Button type="submit" variant="primary" busy={busy || google.waiting} disabled={firstPassword && !google.ready} className={forced ? 'w-full' : 'max-md:mt-2 max-md:w-full'} data-testid="password-submit">
           {t(firstPassword ? 'settings.password.setTitle' : 'auth.changePassword')}
@@ -1615,103 +1630,6 @@ export function ForcedPassword() {
       <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="forced-other-account">
         {t('auth.otherAccount')}
       </button>
-    </AuthFrame>
-  )
-}
-
-/**
- * A sign-in before its second factor (server/src/auth/mfa.ts): a person who set up an authenticator app, or an owner or
- * admin where the team, Google data or the server asks every one of them. Not set up yet: add one (a QR code and the
- * key to type, then a code from it, then the ten recovery codes shown once, App.tsx RecoveryCodesStep); after that, the
- * code from the app (or one recovery code), except on a device trusted for 30 days ("Trust this device"). Until then
- * the server answers nothing else, so the app shows nothing else.
- */
-export function MfaGate() {
-  const t = useT()
-  const me = useMe()
-  const load = useSession((s) => s.load)
-  const signedOut = useSession((s) => s.signedOut)
-  const navigate = useNavigate()
-  const next = safeNext(useLocation().search)
-  const enrolled = !!me?.session.mfa?.enrolled
-  // "Trust this device for 30 days" (server/src/auth/mfa.ts): ticked in the phone and desktop apps (one person's own
-  // device), not in a browser (maybe a shared computer). Only an authenticator code trusts it, never a recovery code.
-  const [trust] = useState(() => clientKind() !== 'web')
-  const broken = !!me?.session.mfa?.broken
-  // a sign-in at its code step whose password (or Google) check is older than a few minutes cannot add an
-  // authenticator without proving it is the person again (server/src/routes/auth.ts startMfaEnrolment): a new sign-in
-  // is that proof, for accounts with or without a password
-  const [signInAgain, setSignInAgain] = useState(false)
-
-  const otherAccount = async () => {
-    await api.call(API.logout).catch(() => {})
-    clearLocalData()
-    signedOut()
-    navigate('/login', { replace: true })
-  }
-
-  // the authenticator can no longer be checked on this server (a restore without its key): only a reset helps
-  if (broken) {
-    return (
-      <AuthFrame title={t('mfa.brokenTitle')} sub={t('mfa.brokenSub')}>
-        <button type="button" onClick={() => void otherAccount()} className="mt-2 block text-sm text-accent-text underline" data-testid="mfa-other-account">
-          {t('auth.otherAccount')}
-        </button>
-      </AuthFrame>
-    )
-  }
-  if (signInAgain) {
-    return (
-      <AuthFrame title={t('mfa.enrolTitle')} sub={t('mfa.signInAgain')}>
-        <Button variant="primary" className="w-full" onClick={() => void otherAccount()} data-testid="mfa-sign-in-again">
-          {t('mfa.signInAgainButton')}
-        </Button>
-      </AuthFrame>
-    )
-  }
-  return (
-    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t(me?.session.mfaPolicy === 'google' ? 'mfa.enrolSubGoogle' : 'mfa.enrolSub')}>
-      <MfaCodeForm
-        enrol={!enrolled}
-        onReauthNeeded={() => setSignInAgain(true)}
-        trustDefault={trust}
-        submitBar={(c) => <SubmitBar>{c}</SubmitBar>}
-        onDone={async (codes) => {
-          // the codes first, above the routes: this sign-in is verified now, so the next read of the account ends the
-          // code step (App.tsx)
-          if (codes && me) return useShownRecoveryCodes.getState().show(codes, next, me.user.id)
-          await load()
-          navigate(next ?? signedInHome(), { replace: true })
-        }}
-      />
-      <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="mfa-other-account">
-        {t('auth.otherAccount')}
-      </button>
-    </AuthFrame>
-  )
-}
-
-/** The ten recovery codes just made at the code step (components/RecoveryCodes.tsx useShownRecoveryCodes), whatever
- * the account's state or the address meanwhile (a language pick reads the account again): "I saved them" goes on to
- * where the person was heading. */
-export function RecoveryCodesStep() {
-  const t = useT()
-  const codes = useShownRecoveryCodes((s) => s.codes)
-  const next = useShownRecoveryCodes((s) => s.next)
-  const load = useSession((s) => s.load)
-  const navigate = useNavigate()
-  if (!codes) return null
-  return (
-    <AuthFrame title={t('mfa.recoveryTitle')} sub={t('mfa.recoverySub')}>
-      <RecoveryCodes
-        codes={codes}
-        onDone={async () => {
-          // the account read again first (the code step is over), then away from the codes
-          await load()
-          useShownRecoveryCodes.getState().clear()
-          navigate(next ?? signedInHome(), { replace: true })
-        }}
-      />
     </AuthFrame>
   )
 }

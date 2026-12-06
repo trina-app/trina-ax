@@ -23,6 +23,7 @@
 // before the rename or copy (skills/guard.ts takeSkillAction): anything that differs refuses it. "I" places the bytes
 // the card showed as new files.
 import { inProjectZone } from '../policy/access'
+import { needsStepUp, stepUpWouldAllow } from '../chat/step-up'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -99,7 +100,9 @@ export interface FolderPlan {
   rename: { name: string; entry: string; text: string; oldSha: string } | null
   token: string
 }
-export interface FolderRefused { refused: { why: string; next: string; say?: 'fileMediaNext' } }
+/** `stepUp`: refused only because the person is an owner or admin whose sign-in has not stepped up (chat/step-up.ts):
+ * the tool says the one step-up answer instead of `why` */
+export interface FolderRefused { refused: { why: string; next: string; say?: 'fileMediaNext'; stepUp?: true } }
 
 /** A folder this large is moved on the Files screen. */
 export const FOLDER_MAX_FILES = 500
@@ -341,10 +344,19 @@ function leaving(ctx: AppContext, user: Principal, rules: RuleSet, from: string,
 /** Plan one skill_files call for `user`: what kind it is, everything its card shows, and its token; or why not (in
  * English, for the AI) and what to do instead. Nothing changes. */
 export function planFolderAction(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPlan | FolderRefused {
+  const no = planOnce(ctx, user, a)
+  if (!('refused' in no) || no.refused.stepUp) return no
+  // (an owner or admin whose sign-in has not stepped up: refused for that alone when the stepped-up plan goes further)
+  if (stepUpWouldAllow(user, (q) => { const p = planOnce(ctx, q, a); return !('refused' in p) || p.refused.why !== no.refused.why })) return { refused: { ...no.refused, stepUp: true } }
+  return no
+}
+const liveNeedsStepUp = (ctx: AppContext, id: string) => { try { return needsStepUp(ctx.files.principal(id)) } catch { return false } }
+function planOnce(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPlan | FolderRefused {
   try { return plan(ctx, user, a) } catch (e) {
     if (e instanceof Refuse) return { refused: { why: e.why, next: e.next, ...(e.say ? { say: e.say } : {}) } }
     if (e instanceof FileError) {
-      if (e.key === 'ruleFolder') return { refused: { why: 'only an admin or the owner may move or rename a group\'s or project\'s folder, or a folder with folder permissions (or one holding such a folder)', next: ADMIN } }
+      // (thrown for an owner or admin only when their sign-in has not stepped up: TeamFiles.assertMayChangeManaged)
+      if (e.key === 'ruleFolder') return { refused: { why: 'only an admin or the owner may move or rename a group\'s or project\'s folder, or a folder with folder permissions (or one holding such a folder)', next: ADMIN, ...(liveNeedsStepUp(ctx, user.id) ? { stepUp: true as const } : {}) } }
       if (e.key === 'exists') return { refused: { why: 'something is already at that place; nothing is put next to it under another name', next: 'ask the user for another name or folder' } }
       return { refused: { why: e.message.replace(/\.$/, ''), next: FILES } }
     }

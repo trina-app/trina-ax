@@ -118,21 +118,52 @@ export function onDemoLimit(fn: () => void): () => void {
   demoLimitListeners.add(fn)
   return () => { demoLimitListeners.delete(fn) }
 }
-const mfaRequiredListeners = new Set<() => void>()
-/** Told when a request is refused because this sign-in has not entered its code yet (403, params.reason
- * "mfa_required", server/src/http/route.ts): store/session.ts reads /api/me again and the app shows the code step, never
- * an error or a sign-out (made admin meanwhile; a server that started to ask). Returns the unsubscribe. */
-export function onMfaRequired(fn: () => void): () => void {
-  mfaRequiredListeners.add(fn)
-  return () => { mfaRequiredListeners.delete(fn) }
+const stepUpListeners = new Set<() => void>()
+/** Told when a request is refused because this owner's or admin's sign-in has not confirmed it's them yet (403,
+ * params.reason "step_up_required", server/src/http/route.ts; the admin step-up, server/src/auth/mfa.ts): store/session.ts
+ * reads /api/me again, so Me.session.stepUp says so and Admin shows the step-up screen (components/stepup/StepUp.tsx).
+ * Never a dialog for a read in the background, never a sign-out. Returns the unsubscribe. */
+export function onStepUpRequired(fn: () => void): () => void {
+  stepUpListeners.add(fn)
+  return () => { stepUpListeners.delete(fn) }
 }
-/** a 403's body read once more for its reason (only 403: nothing else carries the demo limit or mfa_required) */
-function noteRefusal(res: Response) {
-  if (res.status !== 403 || (!demoLimitListeners.size && !mfaRequiredListeners.size)) return
+/** Tell the step-up listeners by hand: an admin read that answered member-shaped data (listGroups' `limited`). */
+export function noteStepUpRequired() {
+  for (const fn of stepUpListeners) fn()
+}
+const stepUpActionListeners = new Set<() => void>()
+/** Told when a change the person just asked for (a write sent within GESTURE_MS of a click or key press) is refused
+ * with step_up_required: components/stepup/StepUpDialog.tsx opens "Confirm it's you" right there (outside Admin, which
+ * shows its own step-up screen), so a refusal is never a dead end (QA 2026-12-05). Reads in the background and writes
+ * nobody asked for open nothing. Returns the unsubscribe. */
+export function onStepUpActionRefused(fn: () => void): () => void {
+  stepUpActionListeners.add(fn)
+  return () => { stepUpActionListeners.delete(fn) }
+}
+/** how long after a click or key press a write still counts as the person's own ask */
+export const GESTURE_MS = 10_000
+let lastGesture = 0
+/** a click or key press now (the listeners below; tests call it themselves) */
+export function markGesture() { lastGesture = Date.now() }
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pointerdown', markGesture, { capture: true, passive: true })
+  window.addEventListener('keydown', markGesture, { capture: true, passive: true })
+}
+/** a write the person asked for: not a read, and sent soon after their click or key press */
+const askedWrite = (init?: RequestInit) => {
+  const m = (init?.method ?? 'GET').toUpperCase()
+  return m !== 'GET' && m !== 'HEAD' && Date.now() - lastGesture < GESTURE_MS
+}
+/** a 403's body read once more for its reason (only 403: nothing else carries the demo limit or step_up_required) */
+function noteRefusal(res: Response, asked = false) {
+  if (res.status !== 403 || (!demoLimitListeners.size && !stepUpListeners.size && !stepUpActionListeners.size)) return
   void res.clone().json().then((b: { error?: { params?: { reason?: unknown } } }) => {
     const reason = b?.error?.params?.reason
     if (reason === 'demo_limit') for (const fn of demoLimitListeners) fn()
-    if (reason === 'mfa_required') for (const fn of mfaRequiredListeners) fn()
+    if (reason === 'step_up_required') {
+      noteStepUpRequired()
+      if (asked) for (const fn of stepUpActionListeners) fn()
+    }
   }, () => {})
 }
 
@@ -142,9 +173,10 @@ const fetchWithWindow = (async (input: RequestInfo | URL, init?: RequestInit) =>
   // only in the desktop app, only until the bridge answered: no extra tick for any other call (a browser's sends
   // keep their order)
   if (appReturnReady) await appReturnReady
+  const asked = askedWrite(init)
   const res = await fetch(input, inWindow(init))
   noteAnswer(res)
-  noteRefusal(res)
+  noteRefusal(res, asked)
   return storeSafeError(res)
 })) as typeof fetch
 
@@ -215,6 +247,10 @@ export function errorText(e: unknown, locale: Locale, networkText: string): stri
     if (e.body.params?.reason === 'demo_fenced') return t('demo.free.fenced')
     if (e.body.params?.reason === 'demo_busy') return t('demo.free.busy')
     if (e.body.params?.reason === 'demo_rest') return demoAnswerText(e.body, t, locale) ?? t('demo.free.rest', { repo: SOURCE_CODE.repository })
+    // the admin step-up (server/src/auth/mfa.ts): one plain line each, never a bare "forbidden"
+    if (e.body.params?.reason === 'step_up_required') return translate(locale, inAdmin() ? 'stepUp.required' : 'stepUp.requiredHere')
+    // too many wrong codes: the real wait, never "shortly" (routes/auth.ts waitFail sends it in whole minutes)
+    if (e.body.params?.reason === 'step_up_locked' || e.body.params?.reason === 'step_up_wait') return translate(locale, 'stepUp.wait', { minutes: waitMinutes(e) })
     const known = ERROR_MESSAGES[e.code]
     // handler-specific messages (e.g. "Someone else saved first.") are kept; default ones, older wordings included
     // (a Korean default saved with an answer before 0.2.16), follow the UI language
@@ -233,6 +269,17 @@ export function errorText(e: unknown, locale: Locale, networkText: string): stri
   if (isNetworkError(e)) return networkText
   if (e instanceof Error) return e.message
   return String(e)
+}
+
+/** The admin pages are on screen (their own step-up screen says the rest). */
+const inAdmin = () => typeof location !== 'undefined' && /^\/admin(\/|$)/.test(location.pathname)
+
+/** The wait of a refusal for too many wrong step-up codes, in whole minutes (at least 1). */
+export function waitMinutes(e: ApiError): number {
+  const m = Number(e.body.params?.minutes)
+  if (Number.isFinite(m) && m >= 1) return Math.round(m)
+  const s = Number(e.body.retryAfter)
+  return Number.isFinite(s) && s > 0 ? Math.max(1, Math.ceil(s / 60)) : 15
 }
 
 /** URL of a team file for <img>/<a> (same origin, cookie session). Download responses always carry
