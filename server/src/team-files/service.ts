@@ -34,6 +34,8 @@ import { parseInput, verifyChain } from '../policy/resolve'
 import { CHANGED, listIn, lstatIn, lstatPinned, mkdirAt, mkdirPinned, mkdirsFor, mkdirsPinned, openChild, readdirPinned, readdirTypesPinned, renamePinned, rmdirAt, rmdirPinned, rmTreePinned, segsUnder, statsInPinned, teamFs, withDir, writeAt, type Dir, type DirEntry } from '../policy/pinned'
 import { getTeamSettings } from '../admin/settings'
 import { dropFolderRow, hasAccessSettings, runAccessHooks } from '../admin/folders'
+import { isTeamDefaultFolder } from '../admin/folder-keep'
+import { chatFolderAt } from '../sync/chat-folder-at'
 import { PRODUCT } from '@mycel/shared'
 import { publishChanges } from './changes'
 import { FileError, fileError } from './errors'
@@ -45,6 +47,7 @@ import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
 import { dropPurgedSyncRoots } from '../sync/cleanup'
+import { markPurge } from '../sync/purge-due'
 import { isManager } from '../policy/access'
 
 /** Files the file screen treats as binary (rendered by the client from /download, never edited as text). */
@@ -488,6 +491,18 @@ export class TeamFiles {
     if (why === 'protected') fileError('forbidden', 'protectedFolder')
     if (why === 'plugin') fileError('forbidden', 'pluginManaged', undefined, { reason: 'plugin_managed' })
   }
+  /**
+   * A chat's synced folder (sync/chat-folder.ts chatFolderAt) is `rel` or inside it: refused for everyone, owner
+   * included (409 managed_by_chat, with the chat's title). Its rules are the chat's people, written only where it is:
+   * moved into someone's own files it would be theirs alone (a member who can write it took it from the chat), renamed
+   * or moved elsewhere it would leave the place the chat named in its line, in the trash the chat's people lose it. A
+   * solo chat's folder may move inside its owner's own files (`to` there too), never out of them (it would carry no
+   * rules). Every client goes through here: the Files screen, the AI's file tools, MCP, the HTTP API.
+   */
+  private assertNotChatFolder(rel: string, to?: readonly string[]) {
+    const m = chatFolderAt(this.ctx.db, rel) ?? (to && to[0] !== 'users' ? chatFolderAt(this.ctx.db, rel, 'any') : null)
+    if (m) fileError('conflict', 'managedByChat', undefined, { reason: 'managed_by_chat', chatId: m.chatId, chat: m.title })
+  }
   /** Why assertMovable() refuses `segs` (null: it does not); the file listing's `fixed: 'always'` asks the same. */
   private unmovable(segs: string[]): 'protected' | 'plugin' | null {
     if (segs.length === 0 || (segs[0] === 'users' && segs.length <= 2) || segs[0] === PRODUCT.systemDir) return 'protected'
@@ -505,6 +520,8 @@ export class TeamFiles {
    */
   private fixedFor(user: Principal, rules: RuleSet, rel: string): 'admin' | 'always' | null {
     if (this.unmovable(segsOf(rel))) return 'always'
+    // a chat's synced folder whose access the chat manages: nobody moves, renames or deletes it (assertNotChatFolder)
+    if (chatFolderAt(this.ctx.db, rel)) return 'always'
     if (user.role !== 'owner' && user.role !== 'admin' && this.managedInside(rules, rel)) return 'admin'
     return null
   }
@@ -599,6 +616,8 @@ export class TeamFiles {
   private moveChecks(user: Principal, rules: RuleSet, from: string, to: string, onExists: 'fail' | 'rename', createDirs = false) {
     const fr = authorize(this.fx, rules, user, from, 'write', { mustExist: true })
     this.assertMovable(fr.segs)
+    // a chat's synced folder whose access the chat manages: nobody, said as that (before "admins only")
+    if (fr.st!.isDirectory()) this.assertNotChatFolder(fr.rel)
     // a group / project / rule folder (or one holding such a folder): admins and the owner only, renames included
     const managed = this.assertMayChangeManaged(user, rules, fr.rel)
     const isDir = fr.st!.isDirectory()
@@ -622,6 +641,7 @@ export class TeamFiles {
     }
     if (isDir && (target.join('/') === fr.rel || isUnder(fr.rel, target.join('/')))) fileError('validation', 'intoItself', { to })
     this.assertMovable(target)
+    if (isDir) this.assertNotChatFolder(fr.rel, target)
     if (isDir) this.assertSubtreeWritable(user, rules, fr.segs)
     return { fr, target, isDir, managed, same: false }
   }
@@ -1483,9 +1503,11 @@ export class TeamFiles {
    * database part and the rename in one transaction, so either all of it moved or nothing did and the folder is where
    * it was. `to` keeps its folders row and rules, so the files are the members' alone the moment they arrive. `inTx`
    * runs in that transaction right before the rename (the project's own row). A folder row with rules or a group below
-   * `from` (rules are not read under users/; moved, they would start to count) refuses the move.
+   * `from` (rules are not read under users/; moved, they would start to count) refuses the move. `into: 'shared'`: onto
+   * `shared/<name>` instead, the folder the server made for a chat's synced folder when the chat is shared by name, with
+   * the chat's rules (sync/chat-folder.ts; docs/decisions/20261205-folder-sync-solo.md).
    */
-  moveFolderOnto(userId: string, from: string, to: string, inTx: () => void): { files: number; bytes: number } {
+  moveFolderOnto(userId: string, from: string, to: string, inTx: () => void, o: { into?: 'projects' | 'shared' } = {}): { files: number; bytes: number } {
     const user = this.principal(userId)
     const rules = this.rules()
     const fr = authorize(this.fx, rules, user, from, 'write', { mustExist: true })
@@ -1495,7 +1517,9 @@ export class TeamFiles {
     this.assertSubtreeWritable(user, rules, fr.segs)
     const tr = authorize(this.fx, rules, user, to, 'write', { mustExist: true })
     if (!tr.st!.isDirectory() || tr.st!.isSymbolicLink()) throw new ToolError('not a folder', 'not_folder')
-    if (tr.segs.length !== 2 || !inProjectZone(tr.segs)) throw new Denied('only onto a projects/<name> folder')
+    if (o.into === 'shared') {
+      if (tr.segs.length !== 2 || tr.segs[0]!.normalize('NFC').toLowerCase() !== 'shared' || !isTeamDefaultFolder(tr.segs[0]!, this.fx.caseInsensitive)) throw new Denied('only onto a shared/<name> folder')
+    } else if (tr.segs.length !== 2 || !inProjectZone(tr.segs)) throw new Denied('only onto a projects/<name> folder')
     if (readdirPinned(tr.abs).length) fileError('conflict', 'exists', { to: tr.rel })
     const db = this.ctx.db
     const rows = db.query("SELECT id FROM folders WHERE path = ? OR substr(path, 1, length(?) + 1) = ? || '/'").all(fr.rel, fr.rel, fr.rel) as { id: string }[]
@@ -1503,7 +1527,7 @@ export class TeamFiles {
       if (hasAccessSettings(db, f.id) || db.query('SELECT 1 FROM groups WHERE folder_id = ? LIMIT 1').get(f.id)) fileError('forbidden', 'ruleFolder')
     }
     const size = treeSize(fr.abs)
-    this.relocate(userId, fr, tr.segs, true, { tool: 'project-share', onto: true, inTx })
+    this.relocate(userId, fr, tr.segs, true, { tool: o.into === 'shared' ? 'chat-share' : 'project-share', onto: true, inTx })
     this.publish([{ path: tr.rel, from: fr.rel, action: 'move', by: this.by(userId), turnId: null }], rules)
     return size
   }
@@ -1565,6 +1589,7 @@ export class TeamFiles {
     const rules = this.rules()
     const r = authorize(this.fx, rules, user, rel, 'write', { mustExist: true })
     this.assertMovable(r.segs)
+    if (r.st!.isDirectory()) this.assertNotChatFolder(r.rel)
     if (turnId !== null) {
       if (aiSkillPath(r.rel)) throw new Denied(AI_SKILL_TRASH_REFUSAL)
       // a folder that holds a skill root by its path, whatever it holds now; the reason says what it is
@@ -1732,6 +1757,7 @@ export class TeamFiles {
     if (fold(segs[0]!) === 'users' && segs.length >= 2 && segs[1] !== user.id) return 'another person\'s folder'
     if (isDir && segs.length === 1) return `a top-level folder never goes to the trash from a chat; ${manager ? 'the user deletes' : 'an admin deletes'} it on the Files screen`
     if (aiSkillPath(rel)) return AI_SKILL_TRASH_REFUSAL
+    if (isDir && chatFolderAt(this.ctx.db, rel)) return 'a chat\'s synced folder (or one that holds it): who can open it follows that chat, and it is not moved or deleted by hand'
     // a folder by what it is: a project's, a group's, the person's own, a rule folder, one that holds a skill root
     const folder = isDir ? this.aiFolderRefusal(user, rules, segs) : null
     if (folder) return folder
@@ -2532,9 +2558,12 @@ export class TeamFiles {
     this.purgeRow(t)
     this.ctx.db.query('INSERT INTO audit_log (actor_id, action, target, detail) VALUES (?,?,?,?)').run(byUserId, 'trash.purge', t.original_path, JSON.stringify({ trashId: id, size: t.size, kind: t.kind }))
   }
-  private purgeRow(t: Pick<TrashRow, 'id' | 'storage_path' | 'kind'>) {
+  private purgeRow(t: Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>) {
     const db = this.ctx.db
     const abs = path.join(this.root, ...t.storage_path.split('/'))
+    // deleted for good: a synced folder that held it drops it from its history too, its bytes hashed from the trash
+    // copy before it goes (hidden at once; rewritten at night: server/src/sync/purge-due.ts, rewrite.ts)
+    markPurge(db, t.original_path, 'deleted', { folderId: t.folder_id, bytesAt: abs })
     if (t.storage_path.startsWith(`${PRODUCT.systemDir}/trash/`)) teamFs.rmTree(this.root, abs)
     if (t.kind === 'folder') {
       // the folder's parked rules and the history kept under them go for good as well
@@ -2542,7 +2571,7 @@ export class TeamFiles {
       for (const fid of ids) {
         // what was trashed from inside it earlier goes for good with it (its place is gone; restoring it by its path
         // alone would put it into whatever folder takes the old name)
-        for (const inner of db.query('SELECT id, storage_path, kind FROM trash_items WHERE folder_id = ? AND restored_at IS NULL AND id <> ?').all(fid, t.id) as Pick<TrashRow, 'id' | 'storage_path' | 'kind'>[]) this.purgeRow(inner)
+        for (const inner of db.query('SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE folder_id = ? AND restored_at IS NULL AND id <> ?').all(fid, t.id) as Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>[]) this.purgeRow(inner)
         for (const v of db.query('SELECT id, storage_path FROM file_versions WHERE folder_id = ?').all(fid) as { id: string; storage_path: string | null }[]) {
           if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })
           db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
@@ -2669,8 +2698,8 @@ export class TeamFiles {
    * follow it there). Returns how many trash items went. */
   forgetTrashUnder(prefix: string): number {
     if (!/^users\/[^/]+$/.test(prefix)) throw new Error(`not a personal folder: ${prefix}`)
-    const rows = this.ctx.db.query("SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND (original_path = ? OR substr(original_path, 1, length(?) + 1) = ? || '/')")
-      .all(prefix, prefix, prefix) as Pick<TrashRow, 'id' | 'storage_path' | 'kind'>[]
+    const rows = this.ctx.db.query("SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE restored_at IS NULL AND (original_path = ? OR substr(original_path, 1, length(?) + 1) = ? || '/')")
+      .all(prefix, prefix, prefix) as Pick<TrashRow, 'id' | 'storage_path' | 'kind' | 'original_path' | 'folder_id'>[]
     let n = 0
     for (const t of rows) {
       // a folder purged earlier in this loop took its inner items with it
@@ -2704,7 +2733,7 @@ export class TeamFiles {
     const db = this.ctx.db
     let trash = 0, versions = 0
     // one item that cannot be removed is logged and left; it never stops the clean-up of the others
-    for (const t of db.query('SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) {
+    for (const t of db.query('SELECT id, storage_path, kind, original_path, folder_id FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) {
       try { this.purgeRow(t); trash++ } catch (err) { this.ctx.log.warn('a trash item could not be removed', { id: t.id, err: String((err as Error)?.message ?? err) }) }
     }
     // the value the admin screen shows (stored setting or DEFAULT_SETTINGS): one source, so the two cannot drift

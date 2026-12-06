@@ -79,7 +79,7 @@ import SuggestSkillDialog from '../components/SuggestSkillDialog'
 import { SkillIssues } from '../components/SkillIssues'
 import { isSkillsPath } from '../lib/skillIssues'
 import { nameList, restoreDropouts } from '../lib/restoreDropouts'
-import { FolderHistoryModal, folderHistoryOf, useSyncFolders } from '../components/FolderHistory'
+import { ChatManagedLine, chatManagedOf, FolderHistoryModal, folderHistoryOf, GitHubManagedLine, githubManagedOf, useSyncFolders } from '../components/FolderHistory'
 import { chatItemKey } from '../lib/appWording'
 import { isAdmin, useMeStrict } from '../store/session'
 import { Badge, Button, buttonClass, EmptyState, ErrorNote, IconButton, Modal, Skeleton, TabPanel, Tabs, choiceDialog, confirmDialog, promptDialog, useMediaQuery } from '../components/ui'
@@ -1252,6 +1252,12 @@ function Files() {
                 </span>
               ))}
               {folderNotes}
+              {/* the folder shown is a synced one: its whole-folder Version history, one action in the header */}
+              {((f) => f && (
+                <button type="button" className="ml-auto inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-muted hover:bg-hover hover:text-ink" onClick={() => setFolderHistory({ syncId: f.syncId, path })} data-testid="files-folder-history">
+                  <History size={14} aria-hidden /> {t('files.history')}
+                </button>
+              ))(folderHistoryOf(syncFolders, path))}
               {/* why New folder and Upload are off here (computers: phones hide them) */}
               {tree && !canWrite && (
                 <span className="ml-2 text-xs text-muted max-md:hidden" data-testid="files-cannot-add">{addOff}</span>
@@ -1262,6 +1268,11 @@ function Files() {
           <FileUploads here={path} mine={mineLine} />
           <FolderUploads here={path} />
           <TeamFilesEntry here={path} />
+          {/* a chat's synced folder: who can open it follows the chat (only changed there) */}
+          {((c) => c && <ChatManagedLine chat={c} className="mx-4 mb-2 sm:mx-6" />)(chatManagedOf(syncFolders, path))}
+          {/* a GitHub-mode project folder: changes here reach no computer (the repository is named only for its setter
+              and admins) */}
+          {((g) => g && <GitHubManagedLine folder={g} className="mx-4 mb-2 sm:mx-6" />)(githubManagedOf(syncFolders, path))}
           {/* My files in a Mac or Windows browser: where the app's "Find work files on this computer" would be, one quiet
               line that the app does that (components/onboarding/OpenAppLine.tsx; never a guest, a phone or inside the apps) */}
           {path === `users/${me.user.id}` && <OpenAppLine dismissible className="mx-4 mb-2 px-1.5 max-md:mt-3 sm:mx-6" />}
@@ -1369,6 +1380,9 @@ function Files() {
                           onProject={(a) => navigate(`/projects/${a.project.id}`)}
                           onSuggest={me.user.role !== 'guest' && e.type === 'file' && e.path.startsWith(`users/${me.user.id}/`) && /\.(md|txt)$/i.test(e.name) ? () => setSuggesting(e.path) : null}
                           onAccess={e.type !== 'folder' ? null
+                            // a chat's synced folder: who can open it follows the chat; no Share here (the line inside
+                            // the folder says so: ChatManagedLine)
+                            : syncFolders?.some((f) => f.chat && f.folder.normalize('NFC') === e.path.normalize('NFC')) ? null
                             // a folder in my own files is shared in the file Share dialog, and my personal folder
                             // itself and the places Trina keeps there offer no Share at all
                             : isOwnPath(e.path, me.user.id) ? (offersFolderShare(e.path, me.user.id) ? () => openFileShare(e.path) : null)

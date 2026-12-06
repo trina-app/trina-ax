@@ -7,7 +7,8 @@
 // without the check). An archived room: rooms/service.ts and rooms/project-room.ts unshare its side chats in their write
 // (chat-audience.ts unshareRoomSideChats).
 import type { AppContext } from '../context'
-import { rememberAudience, unshareRoomSideChats } from './chat-audience'
+import { rememberAudience } from './chat-audience'
+import { unshareRoomSideChatsWithFolders } from '../sync/chat-folder-at'
 import { forgetChatNotices } from './message-notices'
 import { getChatRuntime, stopTurnsIn } from './runtime'
 
@@ -26,7 +27,7 @@ export function sideChatsAfterRoomDrop(ctx: AppContext, roomId: string, gone: re
     // its creator left: everyone else in the room loses it too; else only the people who left
     const lost = (left.has(c.user_id) ? [...new Set([...still, ...gone])] : [...left]).filter((id) => id !== c.user_id)
     // its creator left: theirs alone again, even when nobody else saw it (invited back, never shared again unchecked)
-    if (left.has(c.user_id)) unshareRoomSideChats(db, roomId, c.user_id)
+    if (left.has(c.user_id)) db.transaction(() => unshareRoomSideChatsWithFolders(db, roomId, c.user_id))()
     if (!lost.length) continue
     for (const id of lost) stopTurnsIn(ctx, id, [c.id])
     db.transaction(() => {

@@ -702,11 +702,12 @@ describe('second review round', () => {
     const r = searchRooms(h.ctx.db, 'alice', TZ, { query: 'budgetword', limit: 100, budget: 200 })
     // A (150 positions) and the newest 50 of B fill the budget; C and every older room of alice's are not searched
     expect(/(\d+) rooms? (?:was|were) not searched and 1 only in part/.test(r.text)).toBe(true)
-    expect(r.text.includes('budget A 149')).toBe(true)
+    // (the messages' own words: a room's name is "budget B <6 random hex>" and once began "90", merge queue 2026-12-05)
+    expect(r.text.includes('budgetword budget A 149')).toBe(true)
     expect(r.text.includes('budget C')).toBe(false)
     // the room only partly searched: its newest positions only
-    expect(r.text.includes('budget B 149')).toBe(true)
-    expect(r.text.includes('budget B 90')).toBe(false)
+    expect(r.text.includes('budgetword budget B 149')).toBe(true)
+    expect(r.text.includes('budgetword budget B 90')).toBe(false)
     expect(searchRooms(h.ctx.db, 'alice', TZ, { query: 'budgetword', room: rooms[2]!, limit: 5 }).text).toContain('budget C 149')
   })
 

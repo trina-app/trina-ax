@@ -52,6 +52,8 @@ const askDeny = h('button', { type: 'button', class: 'term-ask-btn', 'data-testi
 // rules (Claude Code's patterns) and the full folder are behind Details. The press sends the rules shown, and the main
 // process keeps them only when they are the ones it offered.
 const askAlways = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-ask-always' })
+// the folder sync's "both sides hold files" question: "Use the team's files" is its own choice (the bar's No is Not now)
+const askAlt = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-ask-alt', hidden: true })
 const askRule = h('div', { class: 'term-ask-rule', 'data-testid': 'term-ask-rule' })
 const askPatterns = h('code', { class: 'term-ask-patterns', 'data-testid': 'term-ask-patterns' })
 const askDetails = h('details', { class: 'term-ask-details', 'data-testid': 'term-ask-details' }, h('summary', {}), askPatterns)
@@ -59,7 +61,13 @@ const askNote = h('div', { class: 'term-ask-note' })
 const askWhy = h('div', { class: 'term-ask-why', 'data-testid': 'term-ask-why' })
 // a shared chat's question says which chat asked
 const askShared = h('div', { class: 'term-ask-shared', 'data-testid': 'term-ask-shared' })
-const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askShared, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy)
+// the folder sync (docs/decisions/20261202-folder-sync.md): code from the team changed since the person's last run (on
+// every Run question while it is so), and the sync's own notes (the editor line, what each choice does)
+const askPulled = h('div', { class: 'term-ask-why term-ask-sync', 'data-testid': 'term-ask-pulled' })
+const askSyncNote = h('div', { class: 'term-ask-note term-ask-sync', 'data-testid': 'term-ask-sync-note' })
+// GitHub mode's repository list (renderGitHub)
+const askRepos = h('select', { class: 'term-ask-repos', 'data-testid': 'term-ask-repos', hidden: true }) as HTMLSelectElement
+const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askShared, askPulled, askLine, askWhere, askRepos, h('div', { class: 'term-ask-buttons' }, askDeny, askAlt, askAlways, askRun), askRule, askNote, askDetails, askWhy, askSyncNote)
 let askId = ''
 let askShown = ''
 let askOffer: string[] = []
@@ -73,10 +81,10 @@ const settled = () => Date.now() - askChanged >= 1000
 let askLock: ReturnType<typeof setTimeout> | undefined
 function lockAsk() {
   clearTimeout(askLock)
-  askRun.disabled = askDeny.disabled = askAlways.disabled = true
+  askRun.disabled = askDeny.disabled = askAlways.disabled = askAlt.disabled = true
   askBar.dataset.locked = 'true'
   askLock = setTimeout(() => {
-    askRun.disabled = askDeny.disabled = askAlways.disabled = false
+    askRun.disabled = askDeny.disabled = askAlways.disabled = askAlt.disabled = false
     delete askBar.dataset.locked
   }, TERM_ASK_LOCK_MS)
 }
@@ -86,11 +94,32 @@ const answerAsk = (yes: boolean, always?: string[]) => {
 askRun.addEventListener('click', () => answerAsk(true))
 askDeny.addEventListener('click', () => answerAsk(false))
 askAlways.addEventListener('click', () => askOffer.length && answerAsk(true, askOffer))
+askAlt.addEventListener('click', () => { if (askId && !askAlt.disabled && settled()) ui.term.answerAlt(askId, askShown) })
 // the person's rules on this computer: the list opens under the bar, each with Remove
 const rulesBtn = h('button', { type: 'button', class: 'term-btn term-rules-btn', 'data-testid': 'term-rules-btn', 'aria-expanded': 'false', onclick: () => { rulesOpen = !rulesOpen; render() } })
 const rulesPanel = h('div', { class: 'term-rules', 'data-testid': 'term-rules', hidden: true })
 let rulesOpen = false
-const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), rulesBtn, folder, placeBtn, hide), askBar, rulesPanel, body)
+// the folder sync's line for this chat's folder: when it last synced, what waits, what was not written; never git words
+// line 1: the status and the single most urgent item; the rest behind Details. Get right after the media sentence;
+// Choose folder when the folder is gone or refused
+const syncText = h('span', { class: 'term-sync-text', 'data-testid': 'term-sync-text' })
+// GitHub mode: the quiet line at the end for an editor (docs/decisions/20261205-folder-sync-github.md)
+const syncGitHub = h('button', { type: 'button', class: 'term-sync-link', 'data-testid': 'term-sync-github', hidden: true, onclick: () => ui.term.useGitHub() })
+const syncHead = h('div', { class: 'term-sync-head' }, syncText)
+const syncMoreList = h('div', { class: 'term-sync-list', 'data-testid': 'term-sync-more-list' })
+const syncMore = h('details', { class: 'term-sync-more', 'data-testid': 'term-sync-more', hidden: true }, h('summary', {}), syncMoreList)
+const syncLine = h('div', { class: 'term-sync', 'data-testid': 'term-sync', hidden: true }, syncHead, syncMore)
+// GitHub mode (docs/decisions/20261205-folder-sync-github.md): the bar's repository list, and the pane's line ("Uses
+// GitHub: owner/repo" on the linker's pane; the clone line while the folder is empty, with Copy)
+askRun.addEventListener('click', () => {
+  if (askRepos.hidden || !askId || askRun.disabled || !settled() || !askRepos.value) return
+  ui.term.pickRepo(askId, askShown, askRepos.value)
+})
+const ghText = h('span', { class: 'term-sync-text', 'data-testid': 'term-github-text' })
+const ghClone = h('code', { class: 'term-github-clone', 'data-testid': 'term-github-clone', hidden: true })
+const ghCopy = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-github-copy', hidden: true, onclick: () => { if (ghClone.textContent) ui.term.copy(ghClone.textContent); ghCopy.textContent = tr('github.copied') } })
+const ghLine = h('div', { class: 'term-sync term-github', 'data-testid': 'term-github', hidden: true }, h('div', { class: 'term-github-main' }, ghText, ghClone), ghCopy)
+const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), rulesBtn, folder, placeBtn, hide), askBar, syncLine, ghLine, rulesPanel, body)
 root.replaceChildren(edge, main)
 
 // the edge: drag to change the height (screen coordinates: the view moves under the pointer), double-click: default
@@ -213,14 +242,27 @@ function render() {
     askShown = s.ask.command
     askOffer = [...s.ask.offer]
     const kind = s.ask.kind ?? 'run'
-    askText.textContent = tr(kind === 'in' ? 'term.filesIn' : kind === 'out' ? 'term.filesOut' : s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
+    const sync = kind === 'sync-first' || kind === 'sync-both' || kind === 'sync-deletes' ? s.ask.sync : undefined
+    askText.textContent = sync
+      ? kind === 'sync-first' ? tr('sync.firstAsk', { count: String(sync.count ?? 0), size: sizeText(sync.bytes ?? 0), folder: teamPlace(sync.folder) }) : kind === 'sync-both' ? tr('sync.bothAsk', { folder: teamPlace(sync.folder) }) : tr('sync.deletesAsk', { count: String(sync.count ?? 0), place: teamPlace(sync.folder) })
+      : tr(kind === 'in' ? 'term.filesIn' : kind === 'out' ? 'term.filesOut' : s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
+    askPulled.hidden = !s.ask.pulled?.length
+    askPulled.textContent = s.ask.pulled?.length ? (s.ask.pulled.includes('*') ? tr('sync.pulledAll') : tr('sync.pulled', { files: s.ask.pulled.slice(0, 5).join(', ') + (s.ask.pulled.length > 5 ? ', …' : '') })) : ''
+    // what each choice does (both sides hold files); the editor line only on the received-code Run card
+    const pulledCard = kind === 'run' && !!s.ask.pulled?.length
+    askSyncNote.hidden = !(kind === 'sync-both' && sync) && !pulledCard
+    askSyncNote.textContent = kind === 'sync-both' && sync ? tr('sync.bothNote', { moved: tr('sync.beforeLinking', { name: sync.name ?? '' }) }) : pulledCard ? tr('sync.editorNote') : ''
+    askAlt.hidden = kind !== 'sync-both'
+    askAlt.textContent = tr('sync.useTeam')
     askShared.hidden = !s.ask.shared
     askShared.textContent = s.ask.shared ? tr('term.askShared', { chat: s.ask.shared }) : ''
-    // the line exactly as it will be typed, or the files one per line (text, never markup)
-    askLine.textContent = s.ask.command
-    askWhere.textContent = kind === 'in' ? tr('term.filesWhere', { folder: s.ask.folder }) : kind === 'out' ? `${tr('term.filesOutWhere', { folder: s.ask.folder })}${s.ask.shared ? ` ${tr('term.filesOutShared')}` : ''}` : tr('term.askWhere', { folder: s.ask.folder })
-    askRun.textContent = tr(kind === 'in' ? 'term.copy' : kind === 'out' ? 'term.send' : 'term.askRun')
-    askDeny.textContent = tr(kind === 'run' ? 'term.askDeny' : 'term.dontCopy')
+    // the line exactly as it will be typed, or the files one per line (text, never markup); a sync question has none
+    askLine.textContent = sync ? '' : s.ask.command
+    askLine.hidden = !!sync
+    askWhere.hidden = !!sync
+    askWhere.textContent = sync ? '' : kind === 'in' ? tr('term.filesWhere', { folder: s.ask.folder }) : kind === 'out' ? `${tr('term.filesOutWhere', { folder: s.ask.folder })}${s.ask.shared ? ` ${tr('term.filesOutShared')}` : ''}` : tr('term.askWhere', { folder: s.ask.folder })
+    askRun.textContent = tr(kind === 'in' ? 'term.copy' : kind === 'out' ? 'term.send' : kind === 'sync-first' ? 'sync.send' : kind === 'sync-both' ? 'sync.combine' : kind === 'sync-deletes' ? 'sync.delete' : 'term.askRun')
+    askDeny.textContent = tr(kind === 'run' ? 'term.askDeny' : kind === 'sync-first' || kind === 'sync-both' ? 'sync.notNow' : kind === 'sync-deletes' ? 'sync.keepTeam' : 'term.dontCopy')
     const offer = s.ask.offer
     askAlways.hidden = !offer.length
     askAlways.textContent = tr('term.askAlways')
@@ -238,12 +280,14 @@ function render() {
     }
     const why = s.ask.why
     askWhy.hidden = !why
-    askWhy.textContent = !why ? '' : why === 'off' ? tr('term.whyOff') : why === 'person' ? tr('term.whyPerson') : why === 'platform' ? tr('term.whyPlatform') : why === 'outside' ? tr('term.whyOutside') : tr('term.whyEvery')
+    askWhy.textContent = !why ? '' : why === 'pulled' ? tr('term.whyPulled') : why === 'off' ? tr('term.whyOff') : why === 'person' ? tr('term.whyPerson') : why === 'platform' ? tr('term.whyPlatform') : why === 'outside' ? tr('term.whyOutside') : tr('term.whyEvery')
   } else {
     askId = ''
     askShown = ''
     askOffer = []
   }
+  renderSync(s)
+  renderGitHub(s)
   // the person's rules on this computer
   rulesBtn.textContent = tr('term.rules')
   rulesBtn.hidden = !s.rules.length && !rulesOpen
@@ -260,7 +304,10 @@ function render() {
   edge.setAttribute('aria-orientation', s.place === 'right' ? 'vertical' : 'horizontal')
   edge.hidden = s.place === 'window'
   // a project's chat: the folder linked to the project (the button changes it); a chat without one: the home folder
-  const label = s.project !== null ? (s.chosen ? tr('term.projectFolder', { project: s.project, folder: s.folder }) : tr('term.linkFolder', { project: s.project })) : tr('term.noProject')
+  const label = s.project === null ? tr('term.noProject')
+    // a chat with no project: a folder of its own
+    : s.chatFolder ? (s.chosen ? tr('term.chatFolder', { folder: s.folder }) : tr('term.linkChatFolder'))
+    : s.chosen ? tr('term.projectFolder', { project: s.project, folder: s.folder }) : tr('term.linkFolder', { project: s.project })
   folder.textContent = s.folder
   folder.title = label
   folder.setAttribute('aria-label', label)
@@ -309,6 +356,121 @@ function render() {
     fitActive()
     if (s.open && s.active && document.hasFocus()) screens.get(s.active)?.term.focus()
   })
+}
+
+/** "85 MB", "412 KB" */
+function sizeText(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`
+  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`
+  return `${Math.max(1, Math.round(n / 1e3))} KB`
+}
+
+/** A team folder's path in the words people see, as the Files screen names it: "projects/Spring promo" ->
+ * "Projects › Spring promo", "users/<id>/Synced/Promo" -> "My files › Synced › Promo", "shared/Promo" ->
+ * "Company-wide › Promo"; anything else with › between its names; never the raw path. */
+function teamPlace(p: string): string {
+  const segs = p.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
+  if (!segs.length) return p
+  if (segs[0] === 'projects') return [tr('sync.placeProjects'), ...segs.slice(1)].join(' › ')
+  if (segs[0] === 'users' && segs.length >= 2) return [tr('sync.placeMine'), ...segs.slice(2)].join(' › ')
+  if (segs[0] === 'shared') return [tr('sync.placeShared'), ...segs.slice(1)].join(' › ')
+  return segs.join(' › ')
+}
+
+/** The folder sync's line (main/terminal.ts syncView): the status and the single most urgent item on line 1, the rest
+ * behind Details. Get right after the media sentence; Choose folder when the folder is gone or refused. */
+function renderSync(s: TermState) {
+  const v = s.sync
+  // while the first-link question is on the bar, the line's "not syncing yet" would contradict it: hidden then
+  const linking = s.ask?.kind === 'sync-first' || s.ask?.kind === 'sync-both'
+  syncLine.hidden = !v || v.off === 'old_server' || (linking && (v.state === 'waiting' || v.off === 'not_now' || v.off === 'not_linked'))
+  if (!v || syncLine.hidden) return
+  let status = ''
+  if (v.state === 'offline') status = tr('sync.offline')
+  else if (v.state === 'waiting') status = tr('sync.waiting')
+  else if (v.state === 'off') {
+    const off = v.off
+    status = v.message && off === 'no_access' ? v.message : off === 'git_missing' ? tr('sync.offGit') : off === 'github_mode' ? tr('sync.offGitHub') : off === 'repo_gone' ? tr('github.gone') : off === 'left_out' ? tr('sync.offLeftOut') : off === 'no_project' ? tr('sync.offNoPlace') : off === 'no_access' || off === 'bad_subfolder' ? tr('sync.offAccess', { folder: teamPlace(v.folder || s.project || '') }) : off === 'guest' ? tr('sync.offGuest') : off === 'repo_full' ? tr('sync.offFull') : off === 'storage_full' ? tr('sync.offStorage') : off === 'too_many_roots' || off === 'nested_root' ? tr('sync.offRoots') : off === 'missing' ? tr('sync.offMissing') : off === 'too_many_files' ? tr('sync.offMany') : off === 'not_now' || off === 'not_linked' ? tr('sync.offNotNow') : off === 'refused' ? tr('sync.offRefused') : off === 'cloud' ? tr('sync.offCloud') : off === 'overlap' ? tr('sync.offOverlap') : off === 'busy' ? tr('sync.offBusy') : tr('sync.offOther')
+  } else if (v.at) {
+    const min = Math.floor((Date.now() - v.at) / 60_000)
+    status = min < 1 ? tr('sync.justNow') : min < 60 ? tr('sync.minAgo', { n: String(min) }) : tr('sync.hoursAgo', { n: String(Math.floor(min / 60)) })
+  }
+  // the items, most urgent first
+  const items: { text: string; get?: true }[] = []
+  // receives still work while the team cannot record changes; sends are refused meanwhile
+  if (v.full && v.state !== 'off') items.push({ text: tr(v.full === 'repo_full' ? 'sync.offFull' : 'sync.offStorage') })
+  if (v.combine) items.push({ text: tr('sync.combineWait', { n: String(v.combine) }) })
+  if (v.problems.length) items.push({ text: tr('sync.notWritten', { paths: v.problems.join(', ') }) })
+  if (v.held) items.push({ text: tr('sync.held', { n: String(v.held) }) })
+  if (v.notDeleted) items.push({ text: tr('sync.notDeleted', { n: String(v.notDeleted) }) })
+  if (v.media) items.push({ text: tr('sync.media', { n: String(v.media) }), get: true })
+  if (v.readOnly) items.push({ text: tr('sync.readOnly') })
+  else if (v.unsent) items.push({ text: tr('sync.unsent', { n: String(v.unsent) }) })
+  if (v.trashed) items.push({ text: tr('sync.trashed', { n: String(v.trashed) }) })
+  if (v.localOnly) items.push({ text: tr('sync.localOnly', { n: String(v.localOnly) }) })
+  if (v.onlineOnly.length) items.push({ text: tr('sync.onlineOnly', { paths: v.onlineOnly.join(', ') }) })
+  // a subfolder limited after this computer had its files: one line naming them (the copies here stay)
+  if (v.limitedHere.length) items.push({ text: tr('sync.limitedLater', { folders: v.limitedHere.join(', ') }) })
+  const leftOut = v.leftOut.filter((f) => !v.limitedHere.includes(f))
+  if (leftOut.length) items.push({ text: tr('sync.leftOut', { folders: leftOut.join(', ') }) })
+  const getBtn = () => h('button', { type: 'button', class: 'term-ask-btn term-sync-btn', 'data-testid': 'term-sync-get', onclick: () => ui.term.syncMedia() }, tr('sync.getMedia'))
+  // GitHub mode: a reader of a project nobody linked yet waits for an editor (nothing else to say)
+  if (v.editorFirst) { status = tr('github.readerWaits'); items.length = 0 }
+  const first = items.shift()
+  syncText.textContent = [status, first?.text].filter(Boolean).join(' · ')
+  const head: Node[] = [syncText]
+  if (first?.get) head.push(getBtn())
+  if (v.state === 'off' && (v.off === 'missing' || v.off === 'refused' || v.off === 'cloud' || v.off === 'overlap' || v.off === 'too_many_files')) head.push(h('button', { type: 'button', class: 'term-ask-btn term-sync-btn', 'data-testid': 'term-sync-choose', onclick: () => ui.term.chooseFolder() }, tr('sync.chooseFolder')))
+  // GitHub mode: the quiet line at the end for an editor
+  syncGitHub.hidden = !v.canGitHub || s.ask?.kind === 'sync-github'
+  syncGitHub.textContent = tr('github.switchLink')
+  head.push(syncGitHub)
+  syncHead.replaceChildren(...head)
+  syncMore.hidden = !items.length
+  ;(syncMore.firstElementChild as HTMLElement).textContent = tr('sync.details')
+  syncMoreList.replaceChildren(...items.map((x) => h('div', { class: 'term-sync-item' }, h('span', {}, x.text), ...(x.get ? [getBtn()] : []))))
+}
+
+/** GitHub mode on the bar and the pane (main/terminal.ts howSynced, githubView). Runs after the bar's own render: for
+ * the GitHub questions it sets the words, the list and the buttons; on a Run question it words the received-code line
+ * for new commits. */
+function renderGitHub(s: TermState) {
+  const a = s.ask
+  const kind = a?.kind
+  const mine = kind === 'sync-github'
+  const pick = mine && a?.github === 'pick'
+  askRepos.hidden = !pick
+  if (a && mine) {
+    const project = a.sync?.folder ?? s.project ?? ''
+    askText.textContent = a.github === 'pick' ? tr('github.pickAsk', { project }) : a.github === 'empty' ? tr('github.emptyAsk') : tr('github.connectAsk')
+    askLine.hidden = askWhere.hidden = askAlways.hidden = true
+    // switching a project Trina's sync keeps: one line says it stops for everyone
+    askSyncNote.hidden = !(pick && a.replace)
+    askSyncNote.textContent = pick && a.replace ? tr('github.replaceNote') : ''
+    askRun.textContent = a.github === 'pick' ? tr('github.useRepo') : a.github === 'empty' ? tr('github.chooseOnGitHub') : tr('github.connect')
+    askDeny.textContent = tr('sync.notNow')
+    if (pick) {
+      const list = a.repos ?? []
+      const now = [...askRepos.options].map((o) => o.value)
+      if (now.join('\n') !== list.join('\n')) askRepos.replaceChildren(...list.map((r) => h('option', { value: r }, r)))
+      askRepos.setAttribute('aria-label', tr('github.pickAsk', { project }))
+    }
+  } else if (a && a.pulledGit) {
+    askPulled.textContent = tr('github.pulled')
+    if (a.why === 'pulled') askWhy.textContent = tr('github.whyPulled')
+  }
+  if (a && a.why === 'github') { askWhy.hidden = false; askWhy.textContent = tr('github.whyLine') }
+  const g = s.github
+  ghLine.hidden = !g
+  if (!g) return
+  // the repository's name only for the person who set it and admins; others are told whom to ask for it
+  const ask = g.linker ? tr('github.askLinker', { name: g.linker }) : tr('github.askEditor')
+  ghText.textContent = g.repo ? [tr('github.uses', { repo: g.repo }), g.clone ? tr('github.cloneHint') : ''].filter(Boolean).join(' · ') : `${tr('github.usesOther')} ${ask}`
+  // the repository moved or is gone: one plain line, the way out is an admin's reset
+  if (g.gone) ghText.textContent = tr('github.gone')
+  ghClone.hidden = ghCopy.hidden = !g.clone
+  if (ghClone.textContent !== (g.clone ?? '')) { ghClone.textContent = g.clone ?? ''; ghCopy.textContent = tr('github.copy') }
+  if (!ghCopy.textContent) ghCopy.textContent = tr('github.copy')
 }
 
 ui.term.onState((s) => {

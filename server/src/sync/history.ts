@@ -10,7 +10,9 @@
 // - Counts and file names leave out the limited subfolders inside (as every sync answer does) and the paths that wait
 //   to be removed for good (`sync_roots.purge_due`).
 // - What made a point is read from the commit: its parents (two or more: a merge), its trailer `Sync-kind:` (restore,
-//   restart: this module writes them), else its fixed message ("... changed on a computer", "... changed on the team").
+//   restart: this module writes them; removed: a point whose files were all deleted for good, rewrite.ts), else its
+//   fixed message ("... changed on a computer", "... changed on the team").
+// - After content was deleted for good and left the history (rewrite.ts), the list carries `removedAt` (one plain line).
 import type { SyncFolder, SyncHistory, SyncPerson, SyncPoint, SyncPointFiles, SyncPointKind } from '@mycel/shared/api'
 import { SYNC_REPO_MAX } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
@@ -19,13 +21,16 @@ import { Denied, ToolError } from '../policy/errors'
 import type { Principal } from '../policy/access'
 import type { Root, RootRow, SyncService } from './service'
 import { isUnderAny, type GitRepo } from './tree'
+import { managingChat } from './chat-folder'
+import { tablesOf } from './tables'
+import { SyncGitHubService } from './github'
+import { purgeItems, purgeTest } from './purge-due'
 
 export const HISTORY_RATE = { listPerMinute: 60, restorePerMinute: 10 }
 
 /** Trailers this version writes (one per line at the end of the message). */
 export const TRAILER = { kind: 'Sync-kind', restoredTo: 'Restored-to', restoredToTime: 'Restored-to-time', changedBy: 'Changed-by' } as const
 
-const ROW_SQL = 'SELECT id, kind, project_id, folder_id, head FROM sync_roots'
 
 /** The trailers of a commit message (`Key: value` lines). */
 export function trailers(message: string): Map<string, string> {
@@ -40,7 +45,7 @@ export function trailers(message: string): Map<string, string> {
 /** What made a point (see the header). */
 export function pointKind(parents: number, message: string): SyncPointKind {
   const k = trailers(message).get(TRAILER.kind)
-  if (k === 'restore' || k === 'restart') return k
+  if (k === 'restore' || k === 'restart' || k === 'removed') return k
   if (parents > 1) return 'merge'
   if (/ changed on a computer$/m.test(message.split('\n')[0] ?? '')) return 'computer'
   return 'team'
@@ -49,17 +54,10 @@ export function pointKind(parents: number, message: string): SyncPointKind {
 /** A user id from a commit author (`<userId>`; 'team' is no person). */
 const personId = (s: string) => (s && s !== 'team' && /^[A-Za-z0-9_.-]{1,128}$/.test(s) ? s : null)
 
-/** The paths that wait to be removed for good (purge_due: JSON `[{ path, sha256 }]`; set by the purge, a later
- * version). Left out of every list and of restores at once. */
-export function purgeDuePaths(sync: SyncService, rootId: string): Set<string> {
-  const row = sync.ctx.db.query('SELECT purge_due FROM sync_roots WHERE id = ?').get(rootId) as { purge_due: string | null } | null
-  const out = new Set<string>()
-  if (!row?.purge_due) return out
-  try {
-    const list = JSON.parse(row.purge_due) as unknown
-    if (Array.isArray(list)) for (const x of list) { const p = typeof x === 'string' ? x : (x as { path?: unknown })?.path; if (typeof p === 'string') out.add(p) }
-  } catch { /* not ours to read: nothing left out by it */ }
-  return out
+/** The paths that wait to be removed for good (purge_due; purge-due.ts): a test, by prefix. Left out of every list
+ * and of restores at once, before the nightly rewrite (rewrite.ts). */
+export function purgeDue(sync: SyncService, rootId: string): (p: string) => boolean {
+  return purgeTest(purgeItems(sync.ctx.db, rootId))
 }
 
 /** Names as they are now: null for an account that is gone or deleted. */
@@ -118,7 +116,7 @@ export class SyncHistoryService {
    * person can read (write for a change). */
   rootOf(userId: string, syncId: string, op: 'read' | 'write'): { root: Root; user: Principal } {
     const user = this.sync.person(userId)
-    const row = this.db.query(`${ROW_SQL} WHERE id = ?`).get(syncId) as RootRow | null
+    const row = this.sync.rowById(syncId)
     if (!row) throw new HttpError('not_found', undefined, { params: { reason: 'no_access' } })
     const root = this.sync.where(row)
     this.sync.access(user, root.folder, op)
@@ -131,7 +129,9 @@ export class SyncHistoryService {
   folders(userId: string): SyncFolder[] {
     let user: Principal
     try { user = this.sync.person(userId) } catch { return [] }
-    const rows = this.db.query('SELECT id, kind, project_id, folder_id, head, mode FROM sync_roots').all() as (RootRow & { mode: string })[]
+    // (a project whose folder uses a GitHub repository shows no Version history: GitHub keeps it; server/src/sync/github.ts)
+    const github = new Set((this.db.query('SELECT project_id FROM sync_github').all() as { project_id: string }[]).map((r) => r.project_id))
+    const rows = this.sync.allRows().filter((r) => !r.project_id || !github.has(r.project_id))
     const out: SyncFolder[] = []
     for (const row of rows) {
       let root: Root
@@ -139,8 +139,12 @@ export class SyncHistoryService {
         if (e instanceof HttpError || e instanceof Denied || e instanceof ToolError) continue
         throw e
       }
-      out.push({ syncId: row.id, folder: root.folder, mode: row.mode, canRestore: canWrite(this.sync.ctx.files, user, root.folder) })
+      // a chat's folder whose access the chat manages: the Files screen says so inside it
+      const chat = row.kind === 'chat' && row.folder_id ? managingChat(this.db, row.folder_id) : null
+      out.push({ syncId: row.id, folder: root.folder, mode: row.mode, canRestore: canWrite(this.sync.ctx.files, user, root.folder), ...(chat ? { chat } : {}) })
     }
+    // GitHub-mode project folders: listed with mode 'github' (Files says so inside; no Version history)
+    for (const g of new SyncGitHubService(this.sync).folders(userId)) out.push({ syncId: g.projectId, folder: g.folder, mode: 'github', canRestore: false, github: { repo: g.repo, linker: g.linker } })
     return out.sort((a, b) => (a.folder < b.folder ? -1 : 1))
   }
 
@@ -179,7 +183,9 @@ export class SyncHistoryService {
       points.push({ commit: c.commit, kind, people, files, at: new Date(c.at).toISOString(), ...(restoredTo ? { restoredTo } : {}) })
     }
     const bytes = repo.bytes()
-    return { syncId, folder: root.folder, mode: 'trina', canRestore: canWrite(this.sync.ctx.files, user, root.folder), bytes, maxBytes: SYNC_REPO_MAX, points, more }
+    // content deleted for good left this history (rewrite.ts): the dialog says so in one line
+    const removedAt = (this.db.query(`SELECT purged_at FROM ${tablesOf(this.db, syncId).roots} WHERE id = ?`).get(syncId) as { purged_at: string | null } | null)?.purged_at ?? null
+    return { syncId, folder: root.folder, mode: 'trina', canRestore: canWrite(this.sync.ctx.files, user, root.folder), bytes, maxBytes: SYNC_REPO_MAX, points, more, ...(removedAt ? { removedAt } : {}) }
   }
 
   /** The file names of one point of main's line (another commit is not found). */
@@ -189,7 +195,7 @@ export class SyncHistoryService {
     this.sync.limit(`history:${userId}:${syncId}`, HISTORY_RATE.listPerMinute)
     if (!/^[0-9a-f]{40}$/.test(commit)) throw new HttpError('not_found')
     const repo = this.sync.repo(syncId)
-    const c = await this.onMain(repo, commit)
+    const c = await this.onMain(repo, this.sync.mapCommit(syncId, commit))
     if (!c) throw new HttpError('not_found')
     const hide = this.hidden(root)
     return { files: (await pointChanges(repo, c)).filter((f) => !hide(f.path)) }
@@ -206,7 +212,7 @@ export class SyncHistoryService {
 
   /** Paths never shown: under a limited subfolder, or waiting to be removed for good. */
   hidden(root: Root): (p: string) => boolean {
-    const purge = purgeDuePaths(this.sync, root.row.id)
-    return (p) => isUnderAny(p, root.limited) || purge.has(p)
+    const purge = purgeDue(this.sync, root.row.id)
+    return (p) => isUnderAny(p, root.limited) || purge(p)
   }
 }

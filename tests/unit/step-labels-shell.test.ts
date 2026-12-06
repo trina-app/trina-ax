@@ -223,7 +223,7 @@ describe('globLabel', () => {
     expect(globLabel('파일 찾기', '매출/**/*', '')).toBe('파일 찾기 · 매출')
     expect(globLabel('파일 찾기', '**/*.xlsx', 'shared/매출')).toBe('파일 찾기 .xlsx · shared/매출')
     expect(globLabel('Find files', '**/*.{png,jpg}', undefined)).toBe('Find files .png, .jpg')
-    expect(globLabel('파일 찾기', '*배너*', '')).toBe('파일 찾기 "배너"')
+    expect(globLabel('파일 찾기', '*배너*', '')).toBe('파일 찾기 "…배너…"')
     // QA TC-b4s: alternatives with a comma and a space, the place last
     // a list of names: the AI's keyword list is not shown (re-QA 12-03 #24)
     expect(globLabel('파일 찾기', '**/*{견적,단가,가격}*', 'shared')).toBe('파일 찾기 · shared')
@@ -243,7 +243,7 @@ describe('step lines in plain words (batch 5)', () => {
     expect(searchPatternWords('invoice')).toBe('invoice')
     expect(searchPatternWords('단가표.xlsx')).toBe('단가표.xlsx')
     expect(searchPatternWords('.*')).toBe('')
-    expect(searchPatternWords('\\p{L}+원')).toBe('원')
+    expect(searchPatternWords('\\p{L}+원')).toBe('…원')
     expect(stepLabel('grep', { pattern: '.*', path: 'shared' }, 'en', none)).toBe('Search · shared')
     for (const l of L) expect(stepLabel('grep', { pattern: 'A형.{0,40}(원|단가|가격)', path: 'shared' }, l, none)).not.toMatch(/[|{}\\]|\.\{/)
   })
