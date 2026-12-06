@@ -1,0 +1,132 @@
+// Folder sync, GitHub mode on the computer (docs/decisions/20261205-folder-sync-github.md): the pieces with no file or
+// network access, so they are tested on their own. main/sync/github.ts reads the folder; main/terminal.ts asks.
+import { isGitHubName } from '@mycel/shared/api/sync-github'
+import { lineParts, type Normal } from './terminal-rules'
+
+/**
+ * The line the person runs themselves to put the project's repository into an empty folder. The address carries no
+ * token (GitHub's stays on the server; git asks GitHub for the person's own sign-in) and only GitHub's name characters,
+ * checked again here. Single quotes keep it one word in bash, zsh, fish and PowerShell alike (nothing inside needs an
+ * escape in any of them); `.` clones into the folder the tab is in. Null: a name that is not GitHub's.
+ */
+export function cloneLine(owner: string, repo: string): string | null {
+  if (!isGitHubName(owner) || !isGitHubName(repo)) return null
+  return `git clone 'https://github.com/${owner}/${repo}.git' .`
+}
+
+/** git (and hub, which wraps git) subcommands that move the folder's commit or bring other commits' files into it,
+ * even when the commit stays (a `checkout <commit> -- path`, `restore --source`, `merge --squash`, `cherry-pick -n`,
+ * `stash pop`, `apply`): any of them anywhere in a line counts (main/terminal.ts sets the flag after such a run). `fetch`
+ * alone does not (it writes no file); `fetch` then `merge` is the merge. `hub sync` updates local branches. */
+const MOVES = new Set(['pull', 'merge', 'rebase', 'reset', 'checkout', 'switch', 'cherry-pick', 'revert', 'am', 'apply', 'clone', 'submodule', 'restore', 'worktree', 'bisect', 'read-tree', 'checkout-index', 'update-ref', 'symbolic-ref', 'lfs', 'sync'])
+/** `git stash` moves files in only when it puts a stash back */
+const STASH_IN = new Set(['pop', 'apply', 'branch'])
+/** git subcommands a commit-only line may hold (the AI's own commit: nothing comes from anyone else) */
+const OWN = new Set(['add', 'commit', 'status', 'diff', 'log', 'show'])
+/** git subcommands that only read */
+const READS = new Set(['status', 'diff', 'log', 'show'])
+/** git's options before the subcommand that take the next word as their value (`git -C dir pull`, `git -c k=v pull`,
+ * `git --git-dir x pull`); written `--git-dir=x` they are one word */
+const GIT_VALUED = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env', '--list-cmds', '--attr-source'])
+/** gh's options before the command that take a value (`gh -R owner/repo pr checkout 1`) */
+const GH_VALUED = new Set(['-R', '--repo', '--hostname'])
+
+const base = (w: string) => w.split(/[\\/]/).pop()!.replace(/\.exe$/i, '').toLowerCase()
+
+/** The words after the program and its leading options (values of `valued` options skipped too). */
+function afterOptions(words: string[], valued: Set<string>): string[] {
+  let i = 1
+  while (i < words.length && words[i]!.startsWith('-')) i += valued.has(words[i]!) ? 2 : 1
+  return words.slice(i)
+}
+
+/** the git subcommand of a part (null: not git, nor hub); global options and their values are skipped */
+function gitSub(n: Normal): string | null {
+  const w = n.words
+  if (!w.length || w[0]!.quoted) return null
+  const prog = base(w[0]!.value)
+  if (prog !== 'git' && prog !== 'hub') return null
+  return afterOptions(w.map((x) => x.value), GIT_VALUED)[0] ?? ''
+}
+
+/** Do these words (one command: the program, then its words) bring commits or their files into the folder? */
+function wordsMove(words: string[]): boolean {
+  if (!words.length) return false
+  const prog = base(words[0]!)
+  if (prog === 'git' || prog === 'hub') {
+    const [sub = '', next = ''] = afterOptions(words, GIT_VALUED)
+    if (sub === 'stash') return STASH_IN.has(next)
+    if (sub === 'pr') return next === 'checkout'
+    return MOVES.has(sub)
+  }
+  if (prog === 'gh') {
+    const [cmd = '', sub = ''] = afterOptions(words, GH_VALUED)
+    return (cmd === 'pr' && (sub === 'checkout' || sub === 'co')) || (cmd === 'repo' && (sub === 'sync' || sub === 'clone'))
+  }
+  return false
+}
+
+/** Text a shell may run (a `sh -c '...'` script, an `xargs git pull`, a line the rules cannot read): from each git, hub
+ * or gh word on, the plain words are looked at as one command. Errs on the side of "moves". */
+function textMoves(text: string): boolean {
+  const toks = text.split(/[\s'"`;&|()<>{}$]+/).filter(Boolean)
+  for (let i = 0; i < toks.length; i++) {
+    const p = base(toks[i]!)
+    if ((p === 'git' || p === 'hub' || p === 'gh') && wordsMove(toks.slice(i))) return true
+  }
+  return false
+}
+
+/**
+ * The line has a part that brings commits or their files into the folder (see MOVES), anywhere: also inside a shell's
+ * `-c` script, after `xargs` or `env`, or in a line the rules cannot read. main/terminal.ts sets the received-code flag
+ * for such a run (when it starts and again once its tab is back at its prompt), whether the commit moved or not. A
+ * script that pulls inside itself (`npm run update`) is not seen here: a known limit, caught only when the commit moves.
+ */
+export function movesCode(command: string): boolean {
+  const parts = lineParts(command)
+  return parts ? parts.some(partMoves) : textMoves(command)
+}
+
+function partMoves(n: Normal): boolean {
+  const words = n.words.map((x) => x.value)
+  if (gitSub(n) !== null || (words.length && !n.words[0]!.quoted && base(words[0]!) === 'gh')) return wordsMove(words)
+  // another program: a git, hub or gh inside its words (`sh -c "git pull"`, `xargs git checkout`)
+  return textMoves([...n.wrapperArgs.map((x) => x.value), ...words].join(' '))
+}
+
+/**
+ * A line that brings in commits and then runs something after them (`git pull && npm run build`): in a GitHub-mode folder
+ * it never runs on a rule and never gets Always, even when exact rules cover each part (plan "Later", GitHub mode: the
+ * rules check each part on its own, so the build would run code that arrived a moment before with no click). A part
+ * after the moving one that only reads with git does not count. Unreadable lines: false (decide asks them anyway).
+ */
+export function pullsThenRuns(command: string): boolean {
+  const parts = lineParts(command)
+  if (!parts) return false
+  let moved = false
+  for (const n of parts) {
+    const sub = gitSub(n)
+    if (moved && !(sub !== null && READS.has(sub))) return true
+    if (partMoves(n)) moved = true
+  }
+  return false
+}
+
+/** Every part is a plain `git add|commit|status|diff|log|show`, with at least one commit: a commit made by this run
+ * holds only the folder's own files, so it is not received code (main/sync/github.ts takes it as the folder's own). */
+export function commitOnly(command: string): boolean {
+  const parts = lineParts(command)
+  if (!parts?.length) return false
+  let commit = false
+  for (const n of parts) {
+    if (n.unsafeEnv || n.wrappers?.length) return false
+    // plain `git <sub>` only: no global option (`git -C elsewhere commit`, `git -c core.hooksPath=x commit`), never hub
+    const w = n.words
+    if (w.length < 2 || w[0]!.quoted || w[0]!.value !== 'git' || w[1]!.quoted) return false
+    const sub = w[1]!.value
+    if (!OWN.has(sub)) return false
+    if (sub === 'commit') commit = true
+  }
+  return commit
+}

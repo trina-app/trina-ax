@@ -102,7 +102,8 @@
   could not hold; one quiet line says why.
 - **Rule, Always allow means done (Rule A):** a matching rule runs with no click in every chat the person uses,
   also when another person's message, a page, a file or the terminal's own output led the AI to it. Nothing is added on
-  top of a rule.
+  top of a rule. One exception since 2026-12-03 (docs/decisions/20261202-folder-sync.md, decision 12): while the folder
+  sync brought code this computer did not send, the next run asks once, with no Always on any question.
 - **Rule, security review of #918 (2026-12-01):** each of these was shown to run with no question, and now asks:
   - `xargs` is never stripped and never covered: what it runs comes from its input (`echo '\x2f…' | xargs cat`).
   - Paths written inside a word: after a short option (`-f/tmp/x`), after `=`, `:`, `,` and the like

@@ -39,6 +39,10 @@ export const SYNC_REFUSALS = [
   'guest',
   // the person cannot open the folder (or it is in the trash)
   'no_access',
+  // the chat of the call is one the person cannot see (never in it, deleted, or no such chat: one answer for all, so it
+  // never tells whether a chat exists). A person taken out of a people chat gets the chat's own reason,
+  // 'no_longer_shared', instead. Both carry a plain sentence
+  'not_in_chat',
   // the person can read but not change the folder (send only)
   'read_only',
   // the subfolder is not a folder in the project
@@ -48,7 +52,9 @@ export const SYNC_REFUSALS = [
   // the folder holds more files than one sync reads (20,000)
   'too_many_files',
   // a path in the send is refused by the exclusion table's rules (a name with ':', a control or format character, a
-  // device name, an 8.3 name, '..', an absolute path), or two paths fold to one name
+  // device name, an 8.3 name, '..', an absolute path) or, for a file the send writes, by the rules for a new name
+  // (shared/src/manifest/names.ts), or two paths fold to one name. A refusal by name lists every such path in
+  // params.paths (params.path: the first): the app leaves them out, lists them and sends the rest
   'bad_path',
   // a zip over the caps, damaged, with two entries of one name, or names that differ between its two directories
   'bad_zip',
@@ -59,6 +65,11 @@ export const SYNC_REFUSALS = [
   'too_many_roots',
   // the subfolder is inside or around a subfolder that is linked already
   'nested_root',
+  // the project's folder uses a GitHub repository (shared/src/api/sync-github.ts): Trina's sync never keeps it
+  'github_mode',
+  // a path of the send is in a subfolder that has its own access now (made limited since the computer's last look); no
+  // folder is named (the sender may not be able to read it): the app learns its left-out folders again at the next link
+  'left_out',
 ] as const
 export type SyncRefusal = (typeof SYNC_REFUSALS)[number]
 

@@ -170,7 +170,17 @@ export interface MycelUi {
     /** the person's answer to the AI's command line (Run / Don't run) */
     /** `shown`: the exact line the bar showed; `always`: the rules the bar showed under Always allow, exactly */
     answer(id: string, yes: boolean, shown: string, always?: string[]): void
+    /** the sync-both question's "Use the team's files" (its own button) */
+    answerAlt(id: string, shown: string): void
     removeRule(id: string): void
+    /** the folder sync's Get: fetch the videos, pictures and large files that are only on the team */
+    syncMedia(): void
+    /** GitHub mode's repository list: Use this repository ("owner/name", one the bar showed) */
+    pickRepo(id: string, shown: string, full: string): void
+    /** GitHub mode: the synced line's quiet "use a GitHub repository instead" */
+    useGitHub(): void
+    /** GitHub mode: an admin's "Switch back to normal sync" (asks on the bar first) */
+    resetGitHub(): void
   }
 }
 

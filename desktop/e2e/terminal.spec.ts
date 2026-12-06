@@ -59,11 +59,11 @@ test('open, type, read, tabs per chat, close a tab, quit ends every process', as
     const term = await dock(app)
     await expect.poll(() => dockShown(app)).toBe(true)
     await expect(term.getByTestId('term-tab')).toHaveCount(1)
-    // a chat without a project: the home folder, no folder to link
+    // a chat without a project (#1092): it may link a folder of its own; until it does, new tabs open in the home folder
     await expect(term.getByTestId('term-folder')).toHaveText('~')
-    await expect(term.getByTestId('term-folder')).toBeDisabled()
+    await expect(term.getByTestId('term-folder')).toBeEnabled()
     // the pane's own words in the app's language (Korean here), never a bare key
-    await expect(term.getByTestId('term-folder')).toHaveAttribute('aria-label', '프로젝트가 없는 채팅이라 새 탭은 홈 폴더에서 열려요')
+    await expect(term.getByTestId('term-folder')).toHaveAttribute('aria-label', '이 채팅에 폴더 연결하기')
     await expect(term.getByTestId('term-new')).toHaveAttribute('aria-label', '새 터미널 탭')
 
     // type a line, read its output; the tab opens in the home folder

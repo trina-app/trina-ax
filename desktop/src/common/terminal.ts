@@ -23,6 +23,70 @@ export type TermPlace = 'bottom' | 'right' | 'window'
 export const TERM_PLACES: readonly TermPlace[] = ['bottom', 'right', 'window']
 export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includes(v as TermPlace) ? (v as TermPlace) : null)
 
+/** The pane's folder sync line (main/terminal.ts syncView). Never git words. */
+export interface TermSyncView {
+  /** synced; offline (the team server could not be reached); off (see `off`); waiting (linked at the next run) */
+  state: 'synced' | 'offline' | 'off' | 'waiting'
+  off?: 'busy' | 'bad_path' | 'read_only' | 'old_server' | 'git_missing' | 'github_mode' | 'repo_gone' | 'left_out' | 'no_project' | 'guest' | 'no_access' | 'bad_subfolder' | 'repo_full' | 'storage_full' | 'too_many_roots' | 'nested_root' | 'too_many_files' | 'not_now' | 'not_linked' | 'refused' | 'missing' | 'cloud_check' | 'too_large' | 'other' | 'cloud' | 'overlap'
+  /** the team server's own plain sentence for an off state (a person removed: "You're no longer a member of …") */
+  message?: string
+  /** the team folder ("Projects/Promo") */
+  folder: string
+  /** when it last synced (epoch ms) */
+  at: number | null
+  /** local changes not sent yet */
+  unsent: number
+  /** team changes that wait until the process in the folder stops */
+  held: number
+  /** videos, pictures and large files only on the team (the pane's Get button) */
+  media: number
+  /** paths not written or not sent (at most 5 shown) */
+  problems: string[]
+  /** names some computer cannot use (Windows: < > : " | ? *, a trailing dot or space, CON, NUL, …) or the team refused:
+   * not shared (at most 5 shown) */
+  badNames: string[]
+  /** read only on the team: changes here stay on this computer */
+  readOnly: boolean
+  /** subfolders with their own access, not synced */
+  leftOut: string[]
+  /** received deletes moved to the trash at the last sync */
+  trashed: number
+  /** files whose two versions wait to be combined by the AI (this computer's version is kept on the team meanwhile) */
+  combine: number
+  /** deletes the team did not take at the last sync (its file changed there): they come back */
+  notDeleted: number
+  /** files here the team no longer has after its history started again: kept here, not sent */
+  localOnly: number
+  /** online-only files of a cloud app (OneDrive, Dropbox on Windows): skipped, not downloaded (at most 5 shown) */
+  onlineOnly: string[]
+  /** subfolders that got their own access after this computer had their files: the copies here stay (at most 5) */
+  limitedHere: string[]
+  /** the team cannot record changes now (repo_full: the folder is over the cap; storage_full: the team's disk) */
+  full?: 'repo_full' | 'storage_full'
+  /** an editor may switch the project to a GitHub repository: the quiet line at the end (GitHub mode) */
+  canGitHub?: boolean
+  /** a reader, and nobody linked the project yet: an editor links its folder first */
+  editorFirst?: boolean
+}
+
+/** The pane's GitHub line for a GitHub-mode folder (main/terminal.ts githubView; docs/decisions/20261205-folder-sync-github.md). */
+export interface TermGitHubView {
+  /** "owner/name", only for the person who set GitHub mode and for admins (others: null, they ask `linker`) */
+  repo: string | null
+  /** who set it, for others' "Ask {linker} for the repository" (null: an editor of the project) */
+  linker?: string | null
+  /** the line the person runs in an empty folder (null: the folder holds files) */
+  clone: string | null
+  /** the repository is no longer reachable (renamed, moved, deleted, access taken away): an admin switches back */
+  gone?: true
+  /** the linker's GitHub sign-in stopped working (the repository may be fine): they connect GitHub again */
+  signedOut?: true
+  /** the person set GitHub mode (for "your sign-in" words) */
+  mine?: true
+  /** the owner or an admin: the line offers "Switch back to normal sync" */
+  canReset?: true
+}
+
 /** what the dock draws */
 export interface TermState {
   /** the dock is open */
@@ -37,6 +101,8 @@ export interface TermState {
   /** the chat's project (its name; null: a chat without a project, or not known yet): new tabs open in the folder linked
    * to the project on this computer, else in the home folder */
   project: string | null
+  /** the chat has no project and links a folder of its own (`project` is then its title) */
+  chatFolder?: boolean
   /** a folder is linked to the chat's project on this computer */
   chosen: boolean
   tabs: TermTabView[]
@@ -47,8 +113,25 @@ export interface TermState {
    * the one shown */
   ask: {
     id: string
-    /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths) */
-    kind: 'run' | 'in' | 'out'
+    /** run a line; copy files into the folder (in: `command` lists the names) or out to the team (out: the paths); the
+     * folder sync's questions (sync-first: send the folder's files the first time; sync-both: the folder and the team
+     * both hold files; sync-deletes: a large delete; docs/decisions/20261202-folder-sync.md) */
+    kind: 'run' | 'in' | 'out' | 'sync-first' | 'sync-both' | 'sync-deletes' | 'sync-github'
+    /** sync-github (GitHub mode, docs/decisions/20261205-folder-sync-github.md): pick a repository, connect GitHub first,
+     * or let the app see a repository; `repos`: "owner/name" of each to pick from; `replace`: Trina's sync keeps the
+     * project now and stops for everyone; error: a step failed (`said`: the server's sentence, else the app's own),
+     * Run tries again; reset: an admin confirms "Switch back to normal sync" */
+    github?: 'pick' | 'connect' | 'empty' | 'error' | 'reset'
+    said?: string
+    replace?: boolean
+    repos?: string[]
+    /** the received-code line is about new commits in a GitHub-mode folder */
+    pulledGit?: boolean
+    /** a sync question's numbers and names: how many files, how many bytes, the team folder, the folder's own name */
+    sync?: { count?: number; bytes?: number; folder: string; name?: string }
+    /** the received-code line (decision 12 of the folder sync): code from the team changed since the person's last run
+     * (these files; '*': the whole folder). Shown on every Run question while it is so; no Always then */
+    pulled?: string[]
     /** the call is for this shared chat (its name): the bar says so */
     shared?: string
     command: string
@@ -60,8 +143,12 @@ export interface TermState {
     offer: string[]
     /** why there is no Always button: the platform or shell, a form that is asked every time, a path or flag outside
      * the folder, too many parts, or the team's switch is off */
-    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person'
+    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person' | 'pulled' | 'github'
   } | null
+  /** the folder sync of the shown chat's folder (absent: not synced; docs/decisions/20261202-folder-sync.md) */
+  sync?: TermSyncView
+  /** the shown chat's folder uses a GitHub repository (absent: not here) */
+  github?: TermGitHubView
   /** the signed-in person's rules on this computer (the pane's Allowed commands) */
   rules: { id: string; pattern: string; folder: string; name: string }[]
 }

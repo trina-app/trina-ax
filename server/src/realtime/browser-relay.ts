@@ -4,7 +4,7 @@
 // calls still open when a window reconnects are sent again; a window that stays away 60 s fails the call.
 // Ported from Saram server/src/browser.ts (long-poll only there). The common part is call-relay.ts (shared with the
 // apps on the person's computer, local-relay.ts).
-import { BROWSER_CALL_SITES_MAX, BrowserResult, BrowserSiteKey, TerminalToolName, type BrowserCall, type BrowserCallTool } from '@mycel/shared/api'
+import { AppBrowserResult as BrowserResult, BROWSER_CALL_SITES_MAX, BrowserSiteKey, FOLDER_SYNC_CALL, TerminalToolName, type AppBrowserCall as BrowserCall, type AppCallTool as BrowserCallTool } from '@mycel/shared/api'
 import { uuidv7 } from '@mycel/shared'
 import type { Hub } from './hub'
 import type { Logger } from '../log'
@@ -73,6 +73,8 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
     if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
     // the desktop terminal's tools go to the desktop app's own window only, never to a linked Chrome
     if (isChromeWindow(o.windowId) && TerminalToolName.safeParse(o.tool).success) return { callId, ok: false, content: [], error: 'terminal tools run only in the desktop app' }
+    // the turn's folder sync (docs/decisions/20261202-folder-sync.md): the desktop app's own window only, too
+    if (isChromeWindow(o.windowId) && o.tool === FOLDER_SYNC_CALL) return { callId, ok: false, content: [], error: 'the folder sync runs only in the desktop app' }
     const deadline = Date.now() + this.o.callTimeoutMs
     let args = o.args
     if (o.prepare) {

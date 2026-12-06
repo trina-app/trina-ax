@@ -161,6 +161,9 @@ export const ShareCheck = z.object({
   devAnswers: z.number().int().nonnegative().optional(),
   /** earlier answers that stay hidden from at least one person being added (their records: QA TC-7262) */
   hiddenAnswers: z.number().int().nonnegative().optional(),
+  /** the chat has a synced folder (docs/decisions/20261205-folder-sync-solo.md): the people being added see it and its
+   * earlier versions too (its history stays across the move to shared/): one grey line says so */
+  syncedFolder: z.literal(true).optional(),
 })
 export type ShareCheck = z.infer<typeof ShareCheck>
 
@@ -533,8 +536,13 @@ export const ChatAudience = z.object({
    * docs/decisions/20261122-shared-chat-leave-and-lost-notices.md): "{actor} added {names}", "{actor} removed {names}",
    * "{actor} left", and "{actor} restored {file} to version {n}" (`names`: the file, `version`; chat_file_events, only of
    * a file I may open: docs/decisions/20261122-qa-ux-followups-1122.md). Names read now; people whose account is off only for
-   * its creator and admins. A chat that went back to being only its creator's keeps its lines for them. Absent: none. */
-  events: z.array(z.object({ at: IsoTime, kind: z.enum(['added', 'removed', 'left', 'restored']), actor: z.string(), names: z.array(z.string()), version: z.number().int().positive().optional() })).optional(),
+   * its creator and admins. A chat that went back to being only its creator's keeps its lines for them. `folder`: the
+   * chat's synced folder moved when it was shared ("{actor}'s synced folder moved to {place}. Only the people in this
+   * chat can open it.": `names` holds the folder's path as it is now, shown only to someone who can open it;
+   * docs/decisions/20261205-folder-sync-solo.md; `mine`: I am the actor, "your synced folder"). `folderRestored`: someone
+   * restored the chat's synced folder to an earlier point ("{actor} restored the folder to {time}": `names` holds that
+   * point's time). Absent: none. */
+  events: z.array(z.object({ at: IsoTime, kind: z.enum(['added', 'removed', 'left', 'restored', 'folder', 'folderRestored']), actor: z.string(), names: z.array(z.string()), version: z.number().int().positive().optional(), mine: z.literal(true).optional() })).optional(),
   /** a chat shared with people or a project's shared chat: everyone who sees it now but me (its creator, its people and
    * its groups' people; a project's: its people, as a thread's reply box lists them), sorted by name. The Files screen's
    * restore confirm names them; the message box offers no "@" (docs/decisions/20261122-ai-session-no-main-mention.md) */

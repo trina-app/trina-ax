@@ -1,4 +1,5 @@
 import { confidentialChat } from "../safe-ops/confidential"
+import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
 import { chatFilePath, isReservedPlace, parsePlace } from '@mycel/shared/places'
 import { seesChatFiles } from './chat-files-access'
 import { chatFileCopyOf, chatMadeOwnFile, chatOwnsFile } from './chat-file-tool'
@@ -589,6 +590,8 @@ export class TurnExec {
   /** the device this message came from, the person's others online and a device change (chat/device-line.ts; null: none
    * known, a scheduled run, Slack) */
   devicePrompt: DevicePrompt | null = null
+  /** the turn-start folder sync was asked of the desktop app and did not finish (chat/folder-sync-turn.ts) */
+  folderSyncMissed = false
   /** public sites the person allowed once in this answer on the Chrome site card, per profile (chat/tools.ts) */
   readonly chromeOnce = new Map<string, Set<string>>()
   /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
@@ -1337,6 +1340,9 @@ export class TurnExec {
     // does (no answer records there to check, chat/shared-answers.ts); the checks for this person below still run
     const forkOwn = forkFirst ? forkOfOwn(rt.db, chat.fork_of!, spec.userId, othersWrote || forkHoldsOthers(rt.db, spec.chatId)) : null
     let forkPlain = false
+    // the folder sync (docs/decisions/20261202-folder-sync.md): the desktop app keeps the chat's folder in step before
+    // the AI starts (at most 10 s; then the AI is told it was not synced)
+    this.folderSyncMissed = (await turnStartSync(this)) === 'not synced'
     const toolSet = buildToolSet(this)
     this.toolSet = toolSet
     // let: a service connected on a card during the answer builds the set again (refreshTools, continueAfterConnect)
@@ -1657,6 +1663,10 @@ export class TurnExec {
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
       device: this.devicePrompt,
+      ...(this.folderSyncMissed ? { folderSyncMissed: true } : {}),
+      // the chat's synced folder, on every turn (never a guest's: GUEST_ENVIRONMENT); the web on a Mac or Windows computer
+      // hears that the desktop app could run heavy work on the person's own computer
+      ...((f) => (f ? { folderSync: f } : {}))(guestTurn ? null : folderSyncPrompt(this, { webComputer: spec.clientKind === 'web' && this.devicePrompt?.current.kind === 'web' && (this.devicePrompt.current.os === 'mac' || this.devicePrompt.current.os === 'windows') })),
       // ...from a phone or tablet while browser profiles are linked on a computer: the real reason (prompt.ts phoneBrowserRule)
       ...(this.onPhone && !this.browser ? { browserOnPhone: linksOf(rt.db, spec.userId).map((l) => (this.shared ? sharedChatLabel(l.label) : l.label)) } : {}),
       // a shared chat's transcript says who wrote each message (chat/shared.ts)

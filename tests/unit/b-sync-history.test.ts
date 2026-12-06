@@ -109,6 +109,8 @@ describe('the list', () => {
     await receive()
     const list = (await history(bob)).body
     expect(list.points.map((p: { kind: string }) => p.kind)).toEqual(['team', 'computer', 'team'])
+    // the oldest point is the team folder's own (its files before the first link), not a computer's first send
+    expect(list.points.map((p: { first?: true }) => p.first)).toEqual([undefined, undefined, undefined])
     expect(list.points[1]).toMatchObject({ kind: 'computer', files: 2, people: [{ id: ids.alice, name: nm(ids.alice) }] })
     // the team point changed notes.txt and the limited budget.txt: bob sees one file and no name inside finance
     expect(list.points[0].files).toBe(1)

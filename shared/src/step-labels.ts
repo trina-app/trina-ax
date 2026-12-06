@@ -371,6 +371,41 @@ function caseClassLetter(body: string): string | null {
   return chars.every((c) => c.toLocaleLowerCase() === chars[0]!.toLocaleLowerCase()) ? chars[0]! : null
 }
 
+/** Where a pattern's wildcard stood while its words are read (gapWords turns it into "…" or a space). */
+const GAP = '\u0001'
+/** Where an anchor or a flag stood ("^", "$", "\b", "(?i)"): nothing in words, and no neighbour of a wildcard. */
+const MARK = '\u0002'
+/**
+ * The wildcards of a pattern's words (GAP) said in words: a wildcard against a letter or a digit, with a letter, a digit
+ * or the end of the name on its other side, is part of the name, so it shows as "…" ("*alary*" -> "…alary…": the AI
+ * leaves out the first letter to find "Salary" and "salary" alike, and "alary" alone read as a typo on demo.trina.app,
+ * 12-06); any other wildcard is a space ("*salary*.xlsx" -> "…salary .xlsx", "A형.{0,40}(원|단가)" -> "A형 (원, 단가)").
+ * The end of a name: the end of the words, or a group's opening "(" or a "|" before it, a ")" or a "|" after it;
+ * anchors and flags (MARK) are looked past and then become spaces.
+ */
+function gapWords(text: string): string {
+  const chars = [...text]
+  const word = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c)
+  let out = ''
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i]!
+    if (c !== GAP) { out += c === MARK ? ' ' : c; continue }
+    let j = i
+    while (chars[j + 1] === GAP) j++
+    let b = i - 1
+    while (chars[b] === MARK) b--
+    let a = j + 1
+    while (chars[a] === MARK) a++
+    const before = chars[b]
+    const after = chars[a]
+    const startEdge = before === undefined || before === '(' || before === '|'
+    const endEdge = after === undefined || after === ')' || after === '|'
+    out += (word(before) || word(after)) && (startEdge || word(before)) && (endEdge || word(after)) ? '…' : ' '
+    i = j
+  }
+  return out
+}
+
 /**
  * A pattern's character classes in words: a one-letter class is its letter, any other class a gap (a wildcard). The
  * letter starts a word as written first ("*[Bb]ooth*" -> "*Booth*") and goes on in the word's case ("[Bb][Oo][Oo][Tt][Hh]"
@@ -384,7 +419,7 @@ function classWords(pattern: string, cls: RegExp): string {
     out += pattern.slice(at, m.index)
     at = m.index! + m[0].length
     const letter = !m[2] && caseClassLetter(m[1] ?? '')
-    if (!letter) { out += ' '; continue }
+    if (!letter) { out += GAP; continue }
     const [p1 = '', p2 = ''] = [...out].reverse()
     const isUpper = (c: string) => /\p{Lu}/u.test(c)
     out += !/\p{L}/u.test(p1) ? letter : isUpper(p1) && isUpper(p2) ? letter.toLocaleUpperCase() : letter.toLocaleLowerCase()
@@ -394,21 +429,24 @@ function classWords(pattern: string, cls: RegExp): string {
 
 /** A glob step in words (QA b3s TC-b3s-8: the step showed the pattern itself, 매출 with two wildcard folders): the folder it looks in (its path
  * and the pattern's folders before the first wildcard), then the kind of file by its extension (".xlsx") or the name it
- * looks for without the wildcards ("배너"); no wildcard characters. A pattern with no wildcard is a name and shows as one. */
+ * looks for, a wildcard inside it as "…" ("*배너*" -> "…배너…", gapWords); no wildcard characters. A pattern with no
+ * wildcard is a name and shows as one. */
 export function globLabel(verb: string, pattern: unknown, folder: unknown): string {
-  const p = String(pattern ?? '').trim()
+  // (a regular expression's flags, "(?i)", are no part of a name: a glob has none, and the AI sometimes writes them)
+  const p = String(pattern ?? '').replace(/[\u0001\u0002]/g, ' ').replace(/\(\?[a-z]+\)/gi, '').trim()
   const wild = /[*?[\]{}]/
   if (!wild.test(p)) return `${verb} "${clip(p, 60)}"${folder ? ` · ${clip(folder, 50)}` : ''}`
   const segs = p.split('/').filter(Boolean)
   const fixed: string[] = []
   for (const x of segs) { if (wild.test(x)) break; fixed.push(x) }
   const place = [String(folder ?? '').replace(/\/+$/, ''), ...fixed].filter(Boolean).join('/')
-  const last = segs.length > fixed.length ? segs.at(-1)! : ''
+  // the name it looks for: the last segment with a letter or a digit ("**/*salary*/**": files in folders named so)
+  const last = segs.slice(fixed.length).findLast((x) => /[\p{L}\p{N}]/u.test(x)) ?? ''
   // "*.xlsx", "*.{png,jpg}": the kinds; else the name's own letters ("*배너*" -> 배너)
   const exts = /^\*+\.(?:\{([\w,]+)\}|(\w+))$/.exec(last)
   // ("*{견적,단가}*": the names it looks for, a comma and a space between them)
   const what = exts ? (exts[1] ?? exts[2]!).split(',').filter(Boolean).slice(0, 3).map((e) => `.${e}`).join(', ')
-    : classWords(last, /\[([^\]]*)\]()/g).replace(/[*?[\]{}]/g, ' ').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').trim()
+    : gapWords(classWords(last, /\[([^\]]*)\]()/g).replace(/[*?]/g, GAP).replace(/[[\]{}]/g, ' ')).replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').trim()
   const term = exts ? what : oneSearchTerm(what, /\{[^}]*,[^}]*\}/.test(last))
   const quoted = term && !exts ? `"${clip(term, 40)}"` : term
   // the place last, as every other path line ("파일 찾기 \"단가표\" · 전사 공유"), so the screen says it in words
@@ -416,22 +454,28 @@ export function globLabel(verb: string, pattern: unknown, folder: unknown): stri
   return [quoted ? `${verb} ${quoted}` : verb, place ? clip(place, 60) : ''].filter(Boolean).join(' · ')
 }
 
-/** A search pattern in words (QA TC-b4s: "A형.{0,40}(원|단가|가격)"): a regular expression's alternatives as "a, b", its
- * wildcards, anchors, escapes and repeat counts left out; a plain text as it is. */
+/** A search pattern in words (QA TC-b4s: "A형.{0,40}(원|단가|가격)"): a regular expression's alternatives as "a, b", a
+ * wildcard inside a name as "…" (gapWords), other wildcards, anchors, flags, escapes and repeat counts left out; a plain
+ * text as it is. */
 export function searchPatternWords(pattern: unknown): string {
   const p = String(pattern ?? '')
   if (!/[|\\.^$*+?()[\]{}]/.test(p)) return p
   // (a one-letter class with no repeat is that letter: "[Bb]ooth" -> "Booth", QA TC-9641; any other class a gap)
-  const s = classWords(p, /\[((?:\\.|[^\]\\])*)\]([*+?]?(?:\{\d*,?\d*\})?)/g)
-    .replace(/\\[pP]\{[^}]*\}/g, ' ')
-    .replace(/\\[bBsSdDwWnrt]/g, ' ')
+  // (a wildcard is GAP until gapWords says it: "…" inside a name, else a space)
+  const rep = String.raw`(?:[*+?]|\{\d*,?\d*\})?\??`
+  const words = classWords(p.replace(/[\u0001\u0002]/g, ' '), /\[((?:\\.|[^\]\\])*)\]([*+?]?(?:\{\d*,?\d*\})?)/g)
+    .replace(new RegExp(String.raw`\\[pP]\{[^}]*\}` + rep, 'g'), GAP)
+    .replace(new RegExp(String.raw`\\[dDwWS]` + rep, 'g'), GAP)
+    .replace(/\\[bB]/g, MARK)
+    .replace(/\\[snrt]/g, ' ')
     .replace(/\\(.)/g, '$1')
-    .replace(/\.(?:[*+?]|\{\d*,?\d*\})\??/g, ' ')
+    .replace(/\.(?:[*+?]|\{\d*,?\d*\})\??/g, GAP)
     .replace(/\{\d*,?\d*\}\??/g, '')
-    .replace(/\(\?[a-z]+\)/gi, ' ')
+    .replace(/\(\?[a-z]+\)/gi, MARK)
     .replace(/\(\?[:=!<]+/g, '(')
-    .replace(/[\^$]/g, ' ')
+    .replace(/[\^$]/g, MARK)
     .replace(/[*+?]+/g, ' ')
+  const s = gapWords(words)
     .replace(/\s*\|\s*/g, ', ')
     .replace(/\(\s*,?\s*/g, ' (').replace(/\s*,?\s*\)/g, ')')
     .replace(/\.(?=\s|$|\))/g, ' ')

@@ -79,6 +79,9 @@ describe('chat:sync/', () => {
     // the computer's line holds three backticks: the fence is longer
     expect(read).toContain('````\n')
     expect(fenceFor('a ``` b')).toBe('````')
+    // a part of it (offset or limit) does not count as having seen both versions
+    const part = await run('alice', aliceChat, fake({ tool: 'read', args: { file_path: `chat:sync/${pendingId}/page.html`, limit: 2 }, sayResult: true }))
+    expect(part).toContain('only a whole read counts')
   })
 
   test('another chat of the same project does not read it; write and other tools are refused; a sub-agent has no place', async () => {
@@ -98,10 +101,16 @@ describe('chat:sync/', () => {
   test('the place closes once the combined file is written and the next sync runs', async () => {
     const files = componentC(h.ctx).files
     const abs = path.join(files.root, folder, 'page.html')
-    files.save('alice', `${folder}/page.html`, lines({ 2: 'team and computer' }), crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex'))
+    // one turn: read chat:sync/ (the team's version is in the markers), then write the team file with no second read
+    const said = await run('alice', aliceChat, fake({ tool: 'read', args: { file_path: `chat:sync/${pendingId}/page.html` } }, { tool: 'write', args: { file_path: `${folder}/page.html`, content: lines({ 2: 'team and computer' }) }, sayResult: true }))
+    expect(said).not.toMatch(/not_read|read it first|Read the file/i)
+    expect(fs.readFileSync(abs, 'utf8')).toBe(lines({ 2: 'team and computer' }))
     const syncId = (h.ctx.db.query('SELECT root_id FROM sync_pending WHERE id = ?').get(pendingId) as { root_id: string }).root_id
     await syncOf(h.ctx).changes('alice', syncId, aliceChat, null)
     const list = await run('alice', aliceChat, fake({ tool: 'list', args: { path: 'chat:sync/' }, sayResult: true }))
     expect(list).toContain('Nothing waits to be combined in this chat.')
+    // alice's turn read it before the write: a combine (a merge point), not a conflict copy
+    expect(fs.readdirSync(path.join(files.root, folder)).some((n) => n.startsWith('page ('))).toBe(false)
+    expect(JSON.parse((h.ctx.db.query('SELECT read_json FROM sync_pending WHERE id = ?').get(pendingId) as { read_json: string }).read_json)).toHaveProperty(['page.html'])
   })
 })

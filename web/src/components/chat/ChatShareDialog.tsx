@@ -58,7 +58,7 @@ import { answerHref, WideningList } from '../WideningList'
 import { Button, ErrorNote, IconButton, Modal, Skeleton, confirmDialog, menuOpener, useMediaQuery } from '../ui'
 import { CalmNotice } from '../LoadError'
 import { MoveToProjectDialog } from './ChatProject'
-import { GreyLine, ShareWarning, shareAtStake, shareFilesLine, shareGreyLine, shareWarningSummary, whoNames } from '../ShareWarning'
+import { GreyLine, ShareWarning, shareAtStake, shareFilesLine, shareGreyLine, shareSyncedLine, shareWarningSummary, whoNames } from '../ShareWarning'
 import { openShareChat } from './ShareChat'
 import { useCopyChatLink } from './copyChatLink'
 import { useChatActions } from './chatActions'
@@ -344,6 +344,8 @@ export function ChatShareDialog({ chat, onClose, initial, personal = false, retu
       : stake ? futureGroup : shareGreyLine(t, check, futureGroup)
   // my earlier files from the computer a first share copies: a line of its own whenever there are any
   const filesLine = shareFilesLine(t, check)
+  // the chat's synced folder and its earlier versions reach them too: a plain line of its own
+  const syncedLine = shareSyncedLine(t, check)
   const label = saved.length ? t('common.save') : t('chat.share.share')
   // the files step: while adding people, the check's list; on a chat already shared, the audience's (or the list asked
   // again). Only its creator ever gets one
@@ -410,7 +412,7 @@ export function ChatShareDialog({ chat, onClose, initial, personal = false, retu
       ) : (
         <div className="space-y-3" data-testid="chat-share-dialog">
           {/* what the check found and who keeps access, read out when it appears (the lines below are shown; QA TC-2271) */}
-          <p className="sr-only" role="status" aria-live="polite" data-testid="chat-share-live">{editable ? [warningText, filesLine, grey, ...keepsThrough.map((k) => k.text)].filter(Boolean).join(' ') : ''}</p>
+          <p className="sr-only" role="status" aria-live="polite" data-testid="chat-share-live">{editable ? [warningText, filesLine, syncedLine, grey, ...keepsThrough.map((k) => k.text)].filter(Boolean).join(' ') : ''}</p>
           {loadError ? <ErrorNote onRetry={() => void load()}>{errorText(loadError, locale, t('error.network'))}</ErrorNote> : null}
           {!audience && !loadError && <Skeleton lines={3} />}
           {audience && (
@@ -436,6 +438,7 @@ export function ChatShareDialog({ chat, onClose, initial, personal = false, retu
               )}
               {check && stake && <ShareWarning check={check} names={warnNames} onShow={() => setListing(true)} grey={false} compact testId="chat-share-warning" />}
               {filesLine && <GreyLine text={filesLine} testId="chat-share-files" />}
+              {syncedLine && <GreyLine text={syncedLine} testId="chat-share-synced" />}
               {filesStep && <FilesStep files={stepFiles} already={!adding.length} who={adding.length && !stake ? addedNames : null} changed={!!filesChanged} checked={withFiles} onChange={setWithFiles} />}
               {grey && <GreyLine text={grey} testId="chat-share-grey" />}
               {keepsThrough.map((k) => (

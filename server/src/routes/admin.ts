@@ -10,7 +10,7 @@ import { notifySignInChange } from '../notifications/service'
 import { mailInOf } from '../rooms/apps/mail/service'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
 import { linkPeopleIn } from '../files/shares'
-import { editableRow as editableRowOf, onlyGrants as onlyGrantsOf, saveFolderAccess } from '../admin/folder-save'
+import { editableRow as editableRowOf, onlyGrants as onlyGrantsOf, saveFolderAccess, notManagedByChat } from '../admin/folder-save'
 import { API, EngineId, OWNER_ONLY_SETTINGS, type EngineId as EngineIdT, type Role } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
@@ -256,6 +256,8 @@ export const adminRoutes: RouteModule = {
     kit.handle(API.deleteFolder, ({ c, params, auth }) => {
       const f = editableRow(params.id)
       assertNotInProject(f.path, c.get('locale'), 'params.id')
+      // a chat's synced folder: its access is the chat's (sync/chat-folder.ts)
+      notManagedByChat(ctx, f.id, c.get('locale'))
       const keep = keepOfRow(ctx, f)
       if (keep === 'team') fail('conflict', msg('teamFolderKeepsRules', c.get('locale')))
       if (keep === 'group') fail('conflict', msg('groupFolderKeepsRow', c.get('locale')))

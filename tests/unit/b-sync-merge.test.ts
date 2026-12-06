@@ -9,10 +9,10 @@ import path from 'node:path'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
 import { rawZip } from '../lib/sync-zip'
 import { componentC } from '../../server/src/team-files/component'
-import { configureSyncGit, syncGit } from '../../server/src/sync/git'
+import { configureSyncGit, GitError, syncGit } from '../../server/src/sync/git'
 import { syncClock, syncOf, pairMoves } from '../../server/src/sync/service'
 import { copyPathFor, MERGE_LIMITS, mergeByPath, mergeSend, parseMergeTree, renamesOffFor, renamesOffHonored, type Entries } from '../../server/src/sync/merge'
-import { hasMarkers, keptLine } from '../../server/src/sync/pending'
+import { hasMarkers, keptLine, markPendingRead, markPendingWrite, type PendingRow } from '../../server/src/sync/pending'
 import { GitRepo, blobOid, type TreeEntry } from '../../server/src/sync/tree'
 import { getChatRuntime } from '../../server/src/chat/runtime'
 import { personLocale } from '../../server/src/files/media-text'
@@ -26,6 +26,11 @@ const files = () => componentC(h.ctx).files
 const sha = (b: string | Buffer) => crypto.createHash('sha256').update(b).digest('hex')
 const teamFile = (rel: string) => path.join(files().root, folder, rel)
 const read = (rel: string) => fs.readFileSync(teamFile(rel), 'utf8')
+const pendingRow = (id: string) => h.ctx.db.query('SELECT * FROM sync_pending WHERE id = ?').get(id) as PendingRow
+/** turn A of the chat read the whole of chat:sync/<id>/<rel> (sync/place.ts marks it so) */
+const readConflict = (id: string, rel: string, turn = 'turn-A') => markPendingRead(h.ctx, pendingRow(id), rel, turn)
+/** that turn writes the team file with its write tool (the write hook keeps the blob it wrote) */
+const turnWrites = (id: string, rel: string, text: string, turn = 'turn-A') => { put(rel, text); markPendingWrite(h.ctx, pendingRow(id), rel, turn, blobOid(Buffer.from(text))) }
 const put = (rel: string, text: string) => files().save(aliceId, `${folder}/${rel}`, text, fs.existsSync(teamFile(rel)) ? sha(fs.readFileSync(teamFile(rel))) : null)
 const zipOf = (f: Record<string, string | Buffer>) => rawZip(Object.entries(f).map(([name, d]) => ({ name, data: Buffer.isBuffer(d) ? d : Buffer.from(d) })))
 const repo = () => syncOf(h.ctx).repo(syncId)
@@ -106,12 +111,14 @@ describe('merge', () => {
     // a sync with the file not combined yet: still open
     await sync()
     expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeNull()
+    // the chat's turn reads the conflict at chat:sync/ (only then does a later write count as its combine)
+    readConflict(id, 'c.html')
     // a file with markers still in it does not count
-    put('c.html', markers)
+    turnWrites(id, 'c.html', markers)
     await sync()
     expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeNull()
-    // the AI writes the combined file with its edit tool (here: as the Files screen would)
-    put('c.html', lines(5, { 2: 'team and computer' }))
+    // the AI's turn that read it writes the combined file
+    turnWrites(id, 'c.html', lines(5, { 2: 'team and computer' }))
     const after = await sync()
     expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeTruthy()
     const parents = (await git(['log', '-1', '--format=%P', after])).trim().split(' ')
@@ -119,6 +126,55 @@ describe('merge', () => {
     expect(parents[1]).toBe(r.body.own)
     expect(await repo().ref(`refs/pending/${id}`)).toBeNull()
     expect(await repo().ref(`refs/pending-markers/${id}`)).toBeNull()
+  })
+
+  test('a team file changed with no read of chat:sync/ (an edit in Files, another chat\'s AI) is no combine: the computer\'s version becomes a conflict copy at once, with the step line', async () => {
+    const rt = getChatRuntime(h.ctx)
+    rt.store.insertMessage({ chatId: chat, parentId: null, role: 'assistant', authorId: null, content: 'ok', status: 'done' })
+    put('edit.html', lines(3))
+    const base = await onOlder(() => put('edit.html', lines(3, { 1: 'team' })))
+    const r = await send({ base }, zipOf({ 'edit.html': lines(3, { 1: 'computer' }) }))
+    const id = r.body.pendingId as string
+    expect(id).toBeTruthy()
+    // someone edits the team file by hand (nobody read the conflict)
+    put('edit.html', lines(3, { 1: 'phone edit' }))
+    const after = await sync()
+    expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeTruthy()
+    // no merge: main's last point has one parent, and the computer's side is kept as a copy
+    expect((await git(['log', '-1', '--format=%P', after])).trim().split(' ')).toHaveLength(1)
+    expect(read('edit.html')).toBe(lines(3, { 1: 'phone edit' }))
+    const copy = fs.readdirSync(teamFile('.')).find((n) => n.startsWith('edit (') && n.endsWith(').html'))!
+    expect(read(copy)).toBe(lines(3, { 1: 'computer' }))
+    const msg = h.ctx.db.query("SELECT steps FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY created_at DESC LIMIT 1").get(chat) as { steps: string }
+    expect(JSON.parse(msg.steps).some((s: any) => s.id === `sync-${id}`)).toBe(true)
+    expect(await repo().ref(`refs/pending/${id}`)).toBeNull()
+  })
+
+  test('read by the chat\'s turn, then edited in Files (not that turn\'s write): a conflict copy, not the combine', async () => {
+    put('pre.html', lines(3))
+    const base = await onOlder(() => put('pre.html', lines(3, { 1: 'team' })))
+    const r = await send({ base }, zipOf({ 'pre.html': lines(3, { 1: 'computer' }) }))
+    const id = r.body.pendingId as string
+    readConflict(id, 'pre.html')
+    // a person edits the team file in Files: no marker, but not the reading turn's write
+    put('pre.html', lines(3, { 1: 'edited in Files' }))
+    const after = await sync()
+    expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeTruthy()
+    expect((await git(['log', '-1', '--format=%P', after])).trim().split(' ')).toHaveLength(1)
+    const copy = fs.readdirSync(teamFile('.')).find((n) => n.startsWith('pre (') && n.endsWith(').html'))!
+    expect(read(copy)).toBe(lines(3, { 1: 'computer' }))
+  })
+
+  test('a write by another turn than the one that read it is no combine either', async () => {
+    put('two.html', lines(3))
+    const base = await onOlder(() => put('two.html', lines(3, { 1: 'team' })))
+    const r = await send({ base }, zipOf({ 'two.html': lines(3, { 1: 'computer' }) }))
+    const id = r.body.pendingId as string
+    readConflict(id, 'two.html', 'turn-A')
+    turnWrites(id, 'two.html', lines(3, { 1: 'team and computer' }), 'turn-B')
+    await sync()
+    expect((h.ctx.db.query('SELECT done_at FROM sync_pending WHERE id = ?').get(id) as any).done_at).toBeTruthy()
+    expect(fs.readdirSync(teamFile('.')).some((n) => n.startsWith('two ('))).toBe(true)
   })
 
   test('over the size or line limit, both changed: keep both, not merged', async () => {
@@ -153,8 +209,14 @@ describe('merge', () => {
     put('t.txt', lines(5))
     put('t2.txt', 'one\n')
     const base = await onOlder(() => put('t.txt', lines(5, { 0: 'team' })))
-    MERGE_LIMITS.timeoutMs = 1
-    const r = await send({ base }, zipOf({ 't.txt': lines(5, { 4: 'computer' }), 't2.txt': 'two\n' }))
+    // git's merge out of time, every time: a 1 ms limit raced git's exit (a quick merge-tree on a busy runner finished
+    // first and merged cleanly, merge queue 2026-12-05), so the call answers as runGit does when its timer fires
+    const run = GitRepo.prototype.run
+    GitRepo.prototype.run = function (this: GitRepo, args, o) {
+      return args.includes('merge-tree') ? Promise.reject(new GitError(args, null, '', 'timeout')) : run.call(this, args, o)
+    }
+    let r: Awaited<ReturnType<typeof send>>
+    try { r = await send({ base }, zipOf({ 't.txt': lines(5, { 4: 'computer' }), 't2.txt': 'two\n' })) } finally { GitRepo.prototype.run = run }
     expect(r.status).toBe(200)
     expect(r.body.applied).toEqual(['t2.txt'])
     expect(r.body.keptBoth.map((k: any) => k.path)).toEqual(['t.txt'])
