@@ -11,16 +11,18 @@ import { connectorPaths, devenvPaths } from '../../server/src/devenv/srt/config'
 import { bridgeCommand, connectorRunFiles, newToken, startConnector, type ConnectorContext, type ConnectorRun } from '../../server/src/devenv/srt/stdio'
 import { directSystem, type SrtSystem } from '../../server/src/devenv/srt/system'
 
-const a = JSON.parse(process.argv[2] ?? '{}') as { base: string; team: string; canary: string }
-const { base: BASE, team: TEAM, canary: CANARY } = a
+const a = JSON.parse(process.argv[2] ?? '{}') as { base: string; team: string; canary: string; publicUrl: string; publicText: string }
+const { base: BASE, team: TEAM, canary: CANARY, publicUrl: PUBLIC_URL, publicText: PUBLIC_TEXT } = a
 const SECRET = 'sk-conn-SECRET-4b1d9e'
 let failed = 0
 const line = (id: string, what: string, why: string | null) => { console.log(`${why ? 'FAIL' : 'pass'} ${id} ${what}${why ? `\n     ${why.replace(/\n/g, ' ')}` : ''}`); if (why) failed++ }
 
-/** the program: answers {"method":"sh","params":{"cmd":...}} with the command's output, inside the sandbox */
+/** the program: answers {"method":"sh","params":{"cmd":...}} with the command's output, inside the sandbox. Each
+ * command runs under `timeout -s KILL 30`, which kills its whole process group: no child left behind (a stalled fetch)
+ * can hold the output pipe open past it, so every command answers well inside sh's 120 s (a hang said only "no answer") */
 const PROBE = `const { execFileSync } = require('child_process'); const rl = require('readline').createInterface({ input: process.stdin });
 rl.on('line', (l) => { const m = JSON.parse(l); let out = '', code = 0;
-  try { out = execFileSync('/bin/bash', ['-c', m.params.cmd], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 40000 }) } catch (e) { out = String(e.stdout || '') + String(e.stderr || ''); code = e.status ?? 1 }
+  try { out = execFileSync('timeout', ['-s', 'KILL', '30', '/bin/bash', '-c', m.params.cmd], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 40000, killSignal: 'SIGKILL' }) } catch (e) { out = String(e.stdout || '') + String(e.stderr || ''); code = e.status ?? 1 }
   process.stdout.write(JSON.stringify({ id: m.id, result: { out, code } }) + '\\n') });`
 
 // the direct path's system as the runner makes it (runner.ts directOf), with the sandbox helper of this test image
@@ -87,9 +89,18 @@ const noCanary = (r: { out: string }, extra: string[] = []) => r.out.includes(CA
   line('CN6', 'a connector cannot reach a private address, a name that resolves to one, or this VM\'s own address', r.out.trim().endsWith('REFUSED') ? noCanary(r) : `reached: ${r.out.slice(0, 200)}`)
 }
 {
-  // Full internet: a registry and a public host on no list, from curl and from node (NODE_USE_ENV_PROXY)
-  const r = await sh(run, 'curl -fsS -m 25 -o /dev/null -w "A=%{http_code} " https://registry.npmjs.org/; curl -sS -m 25 -o /dev/null -w "B=%{http_code} " https://example.com/; node -e "fetch(\'https://example.com/\',{signal:AbortSignal.timeout(25000)}).then((r)=>console.log(\'C=\'+r.status)).catch((e)=>console.log(\'C=\'+e.message+\' \'+(e.cause&&e.cause.message)))" 2>&1')
-  line('CN7', 'a connector reaches public hosts (Full internet: a registry and a host on no list, curl and node)', /A=200/.test(r.out) && /B=200/.test(r.out) && /C=200/.test(r.out) ? null : `no: ${r.out.slice(0, 600)}`)
+  // Full internet: a host on no list, by its name, from curl (forwarded and through a CONNECT tunnel) and from node
+  // (NODE_USE_ENV_PROXY). The host is srt-attack.ts's public address on this container (always there, answers at once),
+  // so a slow public site never decides this line. The three run at once, each killed after 15 s, each said on its own
+  if (!PUBLIC_URL) line('CN7', 'a connector reaches public hosts (Full internet: a host on no list, curl, a CONNECT tunnel and node)', 'the public test host is not up (ip addr add failed in srt-attack.ts)')
+  else {
+    const fetchJs = `fetch('${PUBLIC_URL}').then((r)=>r.text()).then((t)=>console.log('C='+t)).catch((e)=>console.log('C=error '+e.message+' '+(e.cause&&e.cause.message)))`
+    const r = await sh(run, `k() { timeout -s KILL 15 "$@" 2>&1 || echo "exit $?"; }; d=$(mktemp -d)
+      (echo "A=$(k curl -sS ${PUBLIC_URL})") > $d/a & (echo "B=$(k curl -sS -p ${PUBLIC_URL})") > $d/b & (k node -e "${fetchJs}") > $d/c &
+      wait; cat $d/a $d/b $d/c; rm -rf "$d"`)
+    const ok = (k: string) => r.out.includes(`${k}=${PUBLIC_TEXT}`)
+    line('CN7', 'a connector reaches public hosts (Full internet: a host on no list, curl, a CONNECT tunnel and node)', ok('A') && ok('B') && ok('C') ? null : `no: ${r.out.slice(0, 600)}`)
+  }
 }
 {
   // the arguments file is gone once the program is up; no secret in any process's argv, nor in the server's files
