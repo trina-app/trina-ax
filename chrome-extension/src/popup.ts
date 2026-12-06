@@ -9,6 +9,7 @@ import { appLinksOn, PANEL_COMMAND, shortcutText } from './platform'
 import { plainHost, probeTeam } from './pairing'
 import { guideOs, guideState, helperCanSetUp, setupDownload } from './setup-guide'
 import { profileText, type LocalStatus } from './local'
+import { parsePick, type WelcomePick } from './welcome'
 const app = document.getElementById('app')!
 /** the page in front's origin, only once it answered as a team (probeTeam): never just any site (the owner's 0.9.3
  * report: Connect on a non-team tab opened <site>/connect-chrome, a 404) */
@@ -51,6 +52,8 @@ let probing = true
 let localRenaming: string | null = null
 /** how long after the program answers the popup waits for a running AI app to join before it says to restart one */
 const JOIN_MS = 8000
+/** opened as the first install's one tab (welcome.ts): the choice with one big button, until the person picks */
+let welcome: WelcomePick | null = parsePick(location.search)
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
@@ -119,6 +122,7 @@ function render(s: PopupStatus) {
     )
     return
   }
+  if (!s.linked && welcome) return renderWelcome(s, welcome)
   const localOn = s.local.state === 'ready' || s.local.state === 'connecting'
   if (!s.linked && localOn) return renderLocal(s)
   if (!s.linked && !teamOpen && s.pair.state === 'none') return renderChoice(s)
@@ -170,6 +174,32 @@ const OS_NAMES: Record<string, string> = { win: 'Windows', linux: 'Linux', cros:
 function renderChoice(s: PopupStatus) {
   app.append(el('h1', { textContent: t('localChoice') }), ...setupBlock(s), el('hr'),
     el('button', { cls: 'link', textContent: t('teamChoice'), onclick: () => ((teamOpen = true), render(s)) }))
+}
+
+/** The first install's tab: one big button for what this computer has (the desktop app: the team; the Claude Code /
+ * Codex connector: that; neither: "Do you have a team?" with the Claude Code path big), the other way as a small link,
+ * and Not now, which closes the tab (it never opens again). Picking a way goes on in this tab as in the popup. */
+function renderWelcome(s: PopupStatus, pick: WelcomePick) {
+  const go = (team: boolean) => { welcome = null; teamOpen = team; render(s) }
+  const team = pick === 'team'
+  const big = el('button', { cls: 'primary big', textContent: t(team ? 'teamChoice' : 'localChoice'), onclick: () => go(team) })
+  big.dataset.testid = 'welcome-big'
+  const other = el('button', { cls: 'link', textContent: t(team ? 'localChoice' : pick === 'ask' ? 'welcomeHaveTeam' : 'teamChoice'), onclick: () => go(!team) })
+  other.dataset.testid = 'welcome-other'
+  const later = el('button', { cls: 'link', textContent: t('welcomeNotNow'), onclick: () => void closeTab() })
+  later.dataset.testid = 'welcome-not-now'
+  document.title = t('extName')
+  app.append(
+    el('h1', { textContent: t(pick === 'ask' ? 'welcomeAskTitle' : 'welcomeTitle') }),
+    el('p', { textContent: t(team ? 'welcomeTeamBody' : pick === 'local' ? 'welcomeLocalBody' : 'welcomeAskBody') }),
+    big, other, el('hr'), later, el('p', { cls: 'note', textContent: t('welcomeLater') }),
+  )
+}
+
+async function closeTab() {
+  const tab = await chrome.tabs.getCurrent().catch(() => undefined)
+  if (tab?.id !== undefined) await chrome.tabs.remove(tab.id).catch(() => {})
+  else window.close()
 }
 
 /** The program is on this computer already (another profile set it up): one button turns it on here; never the
@@ -426,6 +456,8 @@ async function start() {
   document.documentElement.lang = uiLanguage()
   // shown inside the side panel (its ⋯, or its Connect screen): as wide as the panel
   if (new URLSearchParams(location.search).get('in') === 'panel') document.body.classList.add('in-panel')
+  // the first install's tab (welcome.ts): a page, not a popup
+  if (new URLSearchParams(location.search).get('in') === 'tab') document.body.classList.add('in-tab')
   // activeTab: the address of the page in front, given for this click only
   appLinks = appLinksOn((await chrome.runtime.getPlatformInfo().catch(() => null))?.os)
   panelKey = shortcutText((await chrome.commands.getAll().catch(() => [])).find((c) => c.name === PANEL_COMMAND)?.shortcut)

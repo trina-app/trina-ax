@@ -118,3 +118,21 @@ async function tell(sometimes: boolean, now: number): Promise<void> {
     await chrome.storage.local.remove(MARK_KEY).catch(() => {})
   }
 }
+
+/** how long a quiet look waits for Chrome to say "not found" before the helper counts as there */
+const PROBE_MS = 1500
+/** Is a native helper registered for this browser? Chrome starts it and nothing is said to it (the helper reads no
+ * message and ends when the port closes: no app is asked anything). 'blocked': registered, but not for this copy. */
+export function probeNative(host: string = CHROME_NATIVE_HOST): Promise<'present' | 'missing' | 'blocked'> {
+  return new Promise((resolve) => {
+    let p: chrome.runtime.Port
+    try { p = chrome.runtime.connectNative(host) } catch { return resolve('missing') }
+    let done = false
+    const finish = (r: 'present' | 'missing' | 'blocked') => { if (done) return; done = true; clearTimeout(timer); try { p.disconnect() } catch { /* gone */ } resolve(r) }
+    const timer = setTimeout(() => finish('present'), PROBE_MS)
+    p.onDisconnect.addListener(() => {
+      const why = String(chrome.runtime.lastError?.message ?? '')
+      finish(/not found/i.test(why) ? 'missing' : /forbidden/i.test(why) ? 'blocked' : 'present')
+    })
+  })
+}

@@ -244,6 +244,14 @@ const en = {
   panelStarter1: "Summarize this page",
   panelStarter2: "Put the key facts of this page in a table",
   panelStarter3: "What should I check on this page?",
+  welcomeTitle: "{app} is in Chrome now",
+  welcomeTeamBody: "The {app} app is on this computer. Connect this browser to your team, and your team's AI can use its tabs when you ask.",
+  welcomeLocalBody: "This computer is set up for Claude Code and Codex. They can use this browser's tabs when you ask.",
+  welcomeAskTitle: "Do you have a {app} team?",
+  welcomeAskBody: "Got a team invite or a team address? Connect to your team. If not, use this browser with Claude Code or Codex.",
+  welcomeHaveTeam: "I have a team invite or address",
+  welcomeNotNow: "Not now",
+  welcomeLater: "To come back later, click the puzzle piece at the top right of Chrome, then {app}.",
 } as const
 
 export type MessageKey = keyof typeof en
@@ -487,6 +495,14 @@ const ko: Record<MessageKey, string> = {
   panelStarter1: "이 페이지 요약해 줘",
   panelStarter2: "이 페이지의 핵심 내용을 표로 정리해 줘",
   panelStarter3: "이 페이지에서 확인할 점을 알려 줘",
+  welcomeTitle: "이제 Chrome에서 {app}을(를) 쓸 수 있어요",
+  welcomeTeamBody: "이 컴퓨터에 {app} 앱이 있어요. 이 브라우저를 팀에 연결하면, 요청할 때 팀의 AI가 이 브라우저의 탭을 써요.",
+  welcomeLocalBody: "이 컴퓨터는 Claude Code · Codex와 쓸 준비가 됐어요. 요청하면 이 브라우저의 탭을 써요.",
+  welcomeAskTitle: "{app} 팀이 있나요?",
+  welcomeAskBody: "팀 초대나 팀 주소를 받았다면 팀에 연결해요. 없다면 Claude Code · Codex와 이 브라우저를 써요.",
+  welcomeHaveTeam: "팀 초대나 주소를 받았어요",
+  welcomeNotNow: "나중에",
+  welcomeLater: "나중에 다시 열려면 Chrome 오른쪽 위의 퍼즐 조각 아이콘을 누르고 {app}을(를) 눌러요.",
 }
 
 const ja: Record<MessageKey, string> = {
@@ -728,6 +744,14 @@ const ja: Record<MessageKey, string> = {
   panelStarter1: "このページを要約して",
   panelStarter2: "このページの要点を表にまとめて",
   panelStarter3: "このページで確認すべき点は?",
+  welcomeTitle: "Chrome で {app} が使えるようになりました",
+  welcomeTeamBody: "このコンピュータには {app} アプリがあります。このブラウザをチームにつなぐと、頼んだときにチームの AI がこのブラウザのタブを使います。",
+  welcomeLocalBody: "このコンピュータは Claude Code・Codex で使う準備ができています。頼んだときにこのブラウザのタブを使います。",
+  welcomeAskTitle: "{app} のチームはありますか？",
+  welcomeAskBody: "チームの招待やアドレスを受け取っていれば、チームにつなぎます。なければ、Claude Code・Codex でこのブラウザを使います。",
+  welcomeHaveTeam: "チームの招待かアドレスがある",
+  welcomeNotNow: "今はしない",
+  welcomeLater: "あとで開くには、Chrome 右上のパズルのアイコンを押して {app} を選びます。",
 }
 
 const zh_CN: Record<MessageKey, string> = {
@@ -969,6 +993,14 @@ const zh_CN: Record<MessageKey, string> = {
   panelStarter1: "总结此页面",
   panelStarter2: "把此页面的要点整理成表格",
   panelStarter3: "此页面上我该注意什么？",
+  welcomeTitle: "现在可以在 Chrome 中使用 {app} 了",
+  welcomeTeamBody: "这台电脑上装有 {app} 应用。把这个浏览器连接到团队后，你提出要求时，团队的 AI 就能使用这个浏览器的标签页。",
+  welcomeLocalBody: "这台电脑已准备好配合 Claude Code 和 Codex 使用。你提出要求时，它们就能使用这个浏览器的标签页。",
+  welcomeAskTitle: "你有 {app} 团队吗？",
+  welcomeAskBody: "如果收到了团队邀请或团队地址，就连接到团队。如果没有，就配合 Claude Code 或 Codex 使用这个浏览器。",
+  welcomeHaveTeam: "我有团队邀请或地址",
+  welcomeNotNow: "以后再说",
+  welcomeLater: "以后想再打开，请点击 Chrome 右上角的拼图图标，然后选择 {app}。",
 }
 
 const es: Record<MessageKey, string> = {
@@ -1210,6 +1242,14 @@ const es: Record<MessageKey, string> = {
   panelStarter1: "Resume esta página",
   panelStarter2: "Pon los datos clave de esta página en una tabla",
   panelStarter3: "¿Qué debo revisar en esta página?",
+  welcomeTitle: "{app} ya está en Chrome",
+  welcomeTeamBody: "La app de {app} está en este ordenador. Conecta este navegador con tu equipo y la IA de tu equipo podrá usar sus pestañas cuando se lo pidas.",
+  welcomeLocalBody: "Este ordenador está listo para Claude Code y Codex. Podrán usar las pestañas de este navegador cuando se lo pidas.",
+  welcomeAskTitle: "¿Tienes un equipo de {app}?",
+  welcomeAskBody: "¿Te enviaron una invitación o la dirección de un equipo? Conéctate a tu equipo. Si no, usa este navegador con Claude Code o Codex.",
+  welcomeHaveTeam: "Tengo una invitación o una dirección de equipo",
+  welcomeNotNow: "Ahora no",
+  welcomeLater: "Para volver más tarde, haz clic en la pieza de puzle arriba a la derecha de Chrome y luego en {app}.",
 }
 
 const id: Record<MessageKey, string> = {
@@ -1451,6 +1491,14 @@ const id: Record<MessageKey, string> = {
   panelStarter1: "Ringkas halaman ini",
   panelStarter2: "Buat tabel fakta utama halaman ini",
   panelStarter3: "Apa yang perlu saya periksa di halaman ini?",
+  welcomeTitle: "{app} sudah ada di Chrome",
+  welcomeTeamBody: "Aplikasi {app} ada di komputer ini. Hubungkan browser ini ke tim Anda, lalu AI tim Anda dapat memakai tab-tabnya saat Anda memintanya.",
+  welcomeLocalBody: "Komputer ini sudah siap untuk Claude Code dan Codex. Keduanya dapat memakai tab browser ini saat Anda memintanya.",
+  welcomeAskTitle: "Punya tim {app}?",
+  welcomeAskBody: "Dapat undangan atau alamat tim? Hubungkan ke tim Anda. Kalau tidak, pakai browser ini dengan Claude Code atau Codex.",
+  welcomeHaveTeam: "Saya punya undangan atau alamat tim",
+  welcomeNotNow: "Nanti saja",
+  welcomeLater: "Untuk membuka lagi nanti, klik ikon puzzle di kanan atas Chrome, lalu {app}.",
 }
 
 export const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, ko, ja, zh_CN, es, id }
