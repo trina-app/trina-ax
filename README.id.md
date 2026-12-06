@@ -41,7 +41,7 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 | --- | --- | --- |
 | **Akun&nbsp;AI** | Owner atau admin menghubungkan kunci API Claude atau OpenAI, atau paket yang ketentuannya mengizinkan. | Jawaban untuk seluruh tim, dengan batas token per orang, grup, atau tim. |
 | **Google** | Bagikan folder Drive, atau hubungkan satu akun Google tim untuk Gmail, Calendar, Docs, dan Sheets. | Orang yang Anda pilih memakainya di chat; siapa pun bisa menambah akunnya sendiri. |
-| **Aplikasi** | Pilih Higgsfield, Notion, Linear, Figma, dan lainnya, atau tambahkan server MCP apa pun lewat alamatnya. | Alat aplikasi ada di chat semua orang, dengan satu login tim atau login masing-masing. |
+| **Aplikasi** | Pilih Higgsfield, Notion, Linear, GitHub, dan lainnya, atau tambahkan server MCP apa pun lewat alamatnya. | Alat aplikasi ada di chat semua orang, dengan satu login tim atau login masing-masing. |
 | **API perusahaan Anda** | Tambahkan alamat, kunci, dan beberapa catatan. | AI memanggil sistem Anda sendiri, hanya di bawah alamat itu. |
 | **Slack** | Owner atau admin menambahkannya sekali. | Tanya Trina lewat pesan langsung atau di kanal mana pun tempat Trina diundang, dengan akses Anda sendiri. |
 | **Skill** | Tulis `SKILL.md`, atau bawa skill dari folder `.claude` atau `.codex` Anda. | AI semua orang mengikuti langkah yang sama. Ketik `/` untuk memakai salah satunya. |
@@ -163,7 +163,7 @@ Trina AX adalah open source di bawah AGPL-3.0, dan memasang sendiri gratis tanpa
 - Tidak ada sertifikasi keamanan, jawaban sempurna, jaminan penghematan, atau keputusan hukum, keuangan, atau SDM yang otomatis. Tinjau hasilnya dan batas penerapan Anda.
 - Server Linux tidak menjalankan OCR: AI melihat foto dan halaman hasil pindai sebagai gambar, tetapi teksnya tidak bisa dicari. Mac kantor belum bisa membaca video.
 - Teks HWP/HWPX berfungsi untuk setiap tim; [pratinjau dan pembuatan dokumen Hangul](resources/hwp/README.md) memerlukan plugin opsional HWP Preview (macOS, atau Linux dengan glibc 2.39+; bukan Debian 12).
-- Koneksi: koneksi pribadi orang itu yang memenuhi syarat dipakai lebih dulu, lalu koneksi yang ditetapkan untuk orang itu, untuk grup, lalu untuk seluruh tim. Tim Trina yang baru mulai dengan kunci API perusahaan (disarankan): berbagi langganan mati sampai owner menyalakannya. Nyalakan (satu paket Claude atau ChatGPT untuk seluruh tim) hanya jika ketentuan paket itu mengizinkan pemakaian tim; pilihan yang sudah tersimpan tetap berlaku. **Pengaturan perangkat lunak ini tidak memberi izin menurut ketentuan Anthropic atau OpenAI.** [Detail koneksi](docs/FAQ.md)
+- Koneksi: koneksi pribadi orang itu yang memenuhi syarat dipakai lebih dulu, lalu koneksi yang ditetapkan untuk orang itu, untuk grup, lalu untuk seluruh tim. Tim Trina yang baru mulai dengan kunci API perusahaan (disarankan): berbagi langganan mati sampai owner atau admin menyalakannya. Nyalakan (satu paket Claude atau ChatGPT untuk seluruh tim) hanya jika ketentuan paket itu mengizinkan pemakaian tim; pilihan yang sudah tersimpan tetap berlaku. **Pengaturan perangkat lunak ini tidak memberi izin menurut ketentuan Anthropic atau OpenAI.** [Detail koneksi](docs/FAQ.md)
 - Memasang sendiri di Linux memerlukan Debian 12/13 atau Ubuntu 24.04, systemd dengan cgroup v2, amd64 atau arm64, RAM 4 GB, dan disk 20 GB. Tim IT Anda yang memasang, memperbarui, dan memulihkan cadangan.
 
 </details>

@@ -28,7 +28,7 @@ A project is a folder with instructions, for work that keeps coming back to the 
 Choose an owner and a server operator, then create the owner account.
 
 1. **Permissions:** verify allowed and blocked files with two fictional accounts.
-2. **AI connection:** select an authorized provider account and plan. New teams start with a company API key (recommended); subscription sharing (one plan for the whole team) is off until the owner turns it on, and provider permission is separate.
+2. **AI connection:** select an authorized provider account and plan. New teams start with a company API key (recommended); subscription sharing (one plan for the whole team) is off until the owner or an admin turns it on, and provider permission is separate.
 3. **Invite the team:** invite a small pilot group and confirm roles and folder access.
 4. **First skill:** compare figures, dates and owners against source files; a person decides whether to share. Usage costs can be estimates, not invoices.
 5. **First backup:** perform a [restore drill](BACKUP-RESTORE.md) with IT. A backup file alone does not prove recoverability.
