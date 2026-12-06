@@ -47,10 +47,10 @@ export const SYNC_REFUSALS = [
   'repo_full',
   // the folder holds more files than one sync reads (20,000)
   'too_many_files',
-  // a path in the send is refused by the exclusion table's rules (a name with a character Windows cannot store, a
-  // trailing dot or space, a control or format character, a device name, an 8.3 name, '..', an absolute path) or by
-  // the team files' name rules, or two paths fold to one name. A refusal of one path by its name says it in
-  // params.path: the app leaves that path out, lists it and sends the rest
+  // a path in the send is refused by the exclusion table's rules (a name with ':', a control or format character, a
+  // device name, an 8.3 name, '..', an absolute path) or, for a file the send writes, by the rules for a new name
+  // (shared/src/manifest/names.ts), or two paths fold to one name. A refusal by name lists every such path in
+  // params.paths (params.path: the first): the app leaves them out, lists them and sends the rest
   'bad_path',
   // a zip over the caps, damaged, with two entries of one name, or names that differ between its two directories
   'bad_zip',

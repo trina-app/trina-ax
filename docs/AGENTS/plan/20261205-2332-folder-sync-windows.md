@@ -67,13 +67,28 @@ none (follows docs/decisions/20261202-folder-sync.md).
 
 ## Result
 
-Built as planned.
+Built as planned, then changed after the review of #1118 and the Windows QA of its first head (both 12-06):
 
-- W1: read.ts `placeholderCandidate` / `onlineOnly(st, attrs, platform)` / `parseWinAttributes` / `winAttributes` /
-  `PlaceholderCheck`; the engine's scan is async and resolves candidates (seam `attributes` for tests).
+- W1: read.ts `placeholderCandidate` / `onlineOnly(st, attrs, platform)` / `parseWinAttributes` / `winAttributes`
+  (`powershellArgs`, paths in their `\\?\` form) / `PlaceholderCheck`; the engine's scan is async and resolves
+  candidates (seam `attributes` for tests). Changed: both answers (plain and online-only) are remembered by stat, so a
+  big OneDrive folder costs one PowerShell call, not one per scan; and attributes that cannot be read no longer count as
+  online-only (that skipped received updates while the head moved on, and moved team deletes into "local only"): the
+  run stops with off `cloud_check` and a plain line (`sync.offCloudCheck`), before it reads, skips or records anything.
 - W2: `parsePs` takes CRLF, CR, tabs and extra spaces; names keep their last `/` or `\` part.
-- W4: `judgeName` refuses `windows character` and `trailing dot or space` (after the device and 8.3 checks, so their
-  reasons stay). The report and pane gained `badNames` (`sync.badNames`, 6 languages). The server checks `badSegment`
-  on written paths before the commit and names the path in `params.path`; the engine drops that path, remembers it by
-  hash (not sent again until it changes) and sends the rest (at most one retry per path, then the old behaviour).
-- W5: `changes()` returns `unreadable` (EBUSY / EPERM / EACCES …, not ENOENT); counted in unsent and listed in problems.
+- W4: changed. The first head put the new rules in `judgePath`, which also checks the team's history (state.ts,
+  tree.ts validTree, restore, the merge): a team file named before them (`What is RAG?.md`) dropped out of main and a
+  merge send then failed with a pathless `bad_path` forever. Now the exclusion table is unchanged, and the server's name
+  rules (`badSegment`: `< > : " | ? * \ /`, a trailing dot or space, a leading space, more than 255 bytes, look-alike
+  slashes, invisible fillers, all-fullwidth names, the temp prefix) moved to `shared/src/manifest/names.ts`
+  (`badSegment`, `newNameProblem`; server/src/policy/names.ts uses it). They apply only where a name comes in: the
+  desktop's walk (left out, listed in `badNames`), the desktop's receive (a team file with such a name is not written
+  here, listed), and the server's check of the paths a send writes (before the commit). The server names every refused
+  path at once (`params.paths`, a JSON list; `params.path` the first); the engine drops them all in one more try, keeps
+  them in the saved state (`refusedNames`, by hash: not sent again until changed) and sends the rest.
+- W5: `changes()` returns `unreadable` (EBUSY / EPERM / EACCES …, not ENOENT); counted in unsent and listed in problems,
+  once per sync (the send runs twice when the team moved on).
+- F1 (Windows QA of #1118): a first send of about 2000 small files got 413: one `bases` entry per file in the `meta`
+  field passed the server's 64 KB of multipart text. Sends are now split by the meta's size too (at most 40 KB, an
+  estimate per path), uploads and deletes included; a 413 that still comes says so (off `too_large`, `sync.offTooLarge`)
+  instead of "other". The server cap stays (it bounds every multipart route; the app no longer comes near it).

@@ -9,7 +9,9 @@ import { pathToFileURL } from 'node:url'
 import { EXCLUDE_RULES, excludedPath, foldCollisions, judgeName, judgePath, pathKey, segmentKey } from '../../shared/src/manifest/exclude'
 import { foldKey } from '../../shared/src/manifest/fold'
 import { sameStat, SKIP_NAMES, skipName, SNAPSHOT_MAX_FILES, walkFolder } from '../../shared/src/manifest/walk'
-import { foldKey as serverFoldKey } from '../../server/src/policy/names'
+import { badSegment as serverBadSegment, foldKey as serverFoldKey } from '../../server/src/policy/names'
+import { badSegment, newNameProblem, TMP_PREFIX } from '../../shared/src/manifest/names'
+import { PRODUCT } from '../../shared/src/product'
 import * as snapshot from '../../server/src/devenv/snapshot'
 
 const ROOT = path.resolve(import.meta.dir, '../..')
@@ -91,15 +93,28 @@ describe('refused names', () => {
     for (const n of ['console', 'CONTRIBUTING.md', 'null', 'COM10', 'auxiliary']) expect([n, rule(n)]).toEqual([n, 'ok'])
   })
 
-  test('names Windows cannot store are refused on every computer (Windows QA W4): < > " | ? *, a trailing dot or space', () => {
-    for (const n of ['what"ever.txt', 'q?.txt', 'a*b', 'a<b', 'a>b', 'pipe|name']) expect([n, rule(n)]).toEqual([n, 'refuse:windows character'])
-    for (const n of ['trail.', 'notes..', 'space ', 'mixed. ']) expect([n, rule(n)]).toEqual([n, 'refuse:trailing dot or space'])
-    // allowed on Windows: full-width look-alikes, a dot or space inside, a leading dot
-    for (const n of ['q？.txt', 'a ＂b', 'a.b.c', 'two words.txt', '.hidden', 'v1.2']) expect([n, rule(n)]).toEqual([n, 'ok'])
-    expect(judgePath('docs/q?.txt')).toEqual({ kind: 'refuse', reason: 'windows character', segment: 'q?.txt' })
-    expect(judgePath('old./a.txt')).toEqual({ kind: 'refuse', reason: 'trailing dot or space', segment: 'old.' })
-    // the table still wins: an excluded name with a trailing dot is left out quietly
-    expect(judgePath('.env.')).toEqual({ kind: 'exclude', rule: 'env', segment: '.env.' })
+  test('the rules for a new name are not in the table: a name made before them stays in history (review of #1118)', () => {
+    for (const p of ['What is RAG?.md', 'notes./a.txt', 'a"b.txt', ' lead.txt', 'ｆｉｎ', 'aㅤb.txt']) expect([p, judgePath(p).kind]).toEqual([p, 'ok'])
+  })
+
+  test('new names (names.ts): < > " | ? *, a trailing dot or space, a leading space, look-alikes, fillers, length, temp prefix', () => {
+    const why = (n: string) => badSegment(n)
+    for (const n of ['what"ever.txt', 'q?.txt', 'a*b', 'a<b', 'a>b', 'pipe|name']) expect([n, why(n)]).toEqual([n, 'characters < > : " | ? * \\ are not allowed in names'])
+    for (const n of ['trail.', 'notes..', 'space ']) expect([n, why(n)]).toEqual([n, 'names cannot end with a dot or a space'])
+    expect(why(' lead.txt')).toBe('names cannot start with a space')
+    expect(why('a／b')).toBe('look-alike slash characters are not allowed in names')
+    expect(why('aㅤb')).toBe('invisible or direction-changing characters are not allowed in names')
+    expect(why('ｆｉｎ')).toBe('fullwidth look-alike names are not allowed')
+    expect(why('가'.repeat(86))).toBe('name too long')
+    expect(why('가'.repeat(85))).toBeNull()
+    expect(why(`${PRODUCT.tmpPrefix}x`)).toBe('reserved name')
+    expect(TMP_PREFIX).toBe(PRODUCT.tmpPrefix)
+    for (const n of ['q？.txt', 'a.b.c', 'two words.txt', '.hidden', 'v1.2', '한글 메모.txt', '한글 메모.txt'.normalize('NFD'), 'ｆｉｌｅ.txt']) expect([n, why(n)]).toEqual([n, null])
+    expect(newNameProblem('docs/q?.txt')).toEqual({ segment: 'q?.txt', reason: 'characters < > : " | ? * \\ are not allowed in names' })
+    expect(newNameProblem('old./a.txt')?.segment).toBe('old.')
+    expect(newNameProblem('src/index.html')).toBeNull()
+    // the server's rules are these rules
+    for (const n of ['q?.txt', ' lead', 'ok.txt', `${PRODUCT.tmpPrefix}a`, 'CON.txt']) expect([n, serverBadSegment(n)]).toEqual([n, why(n)])
   })
 
   test('the table wins over a refusal: a listed name is left out, not refused', () => {

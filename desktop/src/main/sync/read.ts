@@ -18,16 +18,20 @@
 //   size with no allocated blocks: libuv reports the allocation size as st_blocks), but neither does a tiny file that
 //   NTFS keeps inside its MFT record (Windows QA W1: every file under about 600 bytes looked online-only). So "a size,
 //   no blocks" only makes a candidate, and the candidates' real attributes decide: one PowerShell process per scan for
-//   all of them (winAttributes), never one per file. A file read as "not a placeholder" is remembered by its stat
-//   (PlaceholderCheck); attributes that cannot be read leave the candidate online-only for this scan (never read, so
-//   never downloaded), asked again at the next.
+//   all of them (winAttributes), never one per file, and each answer is remembered by the file's stat
+//   (PlaceholderCheck). Attributes that cannot be read (PowerShell blocked or too slow) stop the sync for this run
+//   (AttributesUnread): a guess either way would read a placeholder or skip a real file's update.
+// - A name no computer may make now (shared/src/manifest/names.ts: < > " | ? *, a trailing dot or space, a leading
+//   space, ...) is left out and listed, as a refused name is.
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { judgePath } from '@mycel/shared/manifest/exclude'
+import { badSegment } from '@mycel/shared/manifest/names'
 import { SNAPSHOT_MAX_FILES, walkFolder } from '@mycel/shared/manifest/walk'
 import { PRODUCT } from '@mycel/shared/product'
+import { powershellArgs } from '../../common/work-index'
 import { winPlaceholder } from '../../common/work-places'
 
 /** The app's temp files in a synced folder (a received file before its rename): never listed, never sent. */
@@ -70,11 +74,21 @@ export function onlineOnly(st: { size: number; blocks: number }, attrs: number |
  * the directory entry only: it never opens the file, so it never recalls one from the cloud. */
 const WIN_ATTR_SCRIPT = [
   '$ErrorActionPreference = "Stop"',
+  // paths over 260 characters come as \\?\ paths (winLongPath); .NET Framework takes them
   '$in = [IO.File]::ReadAllLines($env:MYCEL_ATTR_IN, [Text.Encoding]::UTF8)',
   '$out = New-Object System.Collections.Generic.List[string]',
   'for ($i = 0; $i -lt $in.Length; $i++) { try { $out.Add(("{0}`t{1}" -f $i, [int][IO.File]::GetAttributes($in[$i]))) } catch {} }',
   '[IO.File]::WriteAllLines($env:MYCEL_ATTR_OUT, $out, (New-Object Text.UTF8Encoding $false))',
 ].join('\n')
+
+/** A Windows path in its \\?\ form, so a path over MAX_PATH (260) is read too: C:\a → \\?\C:\a, \\srv\share\a →
+ * \\?\UNC\srv\share\a; a path already in that form, or a relative one, as it is. */
+export function winLongPath(p: string): string {
+  if (p.startsWith('\\\\?\\') || p.startsWith('\\\\.\\')) return p
+  if (/^[A-Za-z]:\\/.test(p)) return `\\\\?\\${p}`
+  if (p.startsWith('\\\\')) return `\\\\?\\UNC\\${p.slice(2)}`
+  return p
+}
 
 /** winAttributes' answer: line index → attributes (an index outside the list is dropped). */
 export function parseWinAttributes(out: string, count: number): Map<number, number> {
@@ -88,8 +102,8 @@ export function parseWinAttributes(out: string, count: number): Map<number, numb
   return res
 }
 
-/** The Windows attributes of these files (absolute paths), one PowerShell process for all of them; a path it could not
- * read is not in the map. Throws when PowerShell does not run. */
+/** The Windows attributes of these files (absolute paths), one PowerShell process for all of them (-EncodedCommand,
+ * paths in their \\?\ form); a path it could not read is not in the map. Throws when PowerShell does not run. */
 export async function winAttributes(abs: readonly string[], tmpDir: string): Promise<Map<string, number>> {
   const res = new Map<string, number>()
   if (!abs.length) return res
@@ -98,9 +112,9 @@ export async function winAttributes(abs: readonly string[], tmpDir: string): Pro
   const inFile = path.join(tmpDir, `attrs-${tag}.in`)
   const outFile = path.join(tmpDir, `attrs-${tag}.out`)
   try {
-    fs.writeFileSync(inFile, abs.join('\r\n'), { mode: 0o600 })
+    fs.writeFileSync(inFile, abs.map(winLongPath).join('\r\n'), { mode: 0o600 })
     await new Promise<void>((ok, fail) => {
-      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_ATTR_SCRIPT], { timeout: 30_000, windowsHide: true, env: { ...process.env, MYCEL_ATTR_IN: inFile, MYCEL_ATTR_OUT: outFile } }, (err) => (err ? fail(err) : ok()))
+      execFile('powershell.exe', powershellArgs(WIN_ATTR_SCRIPT), { timeout: 30_000, windowsHide: true, env: { ...process.env, MYCEL_ATTR_IN: inFile, MYCEL_ATTR_OUT: outFile } }, (err) => (err ? fail(err) : ok()))
     })
     for (const [i, a] of parseWinAttributes(fs.readFileSync(outFile, 'utf8'), abs.length)) res.set(abs[i]!, a)
     return res
@@ -113,34 +127,55 @@ export async function winAttributes(abs: readonly string[], tmpDir: string): Pro
 /** The attributes of a list of files (absolute paths); a path not in the map: not read. */
 export type AttributesOf = (abs: readonly string[]) => Promise<Map<string, number>>
 
+/** The attributes of some candidates could not be read (PowerShell blocked, too slow, or a file it could not read): the
+ * sync stops for this run, so nothing is read, skipped or recorded on a guess (engine.ts: off 'cloud_check'). */
+export class AttributesUnread extends Error {
+  constructor(readonly paths: string[]) { super('file attributes could not be read'); this.name = 'AttributesUnread' }
+}
+
 /**
- * Decides a scan's candidates (LocalScan.maybeOnline) by their attributes, one call for all of them, and moves each into
- * `files` or `online`. A file read as "not a placeholder" is remembered by its stat (inode, size, mtime, ctime: on NTFS
- * a change of attributes moves the ctime, so a file the cloud app frees later is asked again); a placeholder is asked
- * again at every scan (it may have been downloaded meanwhile). One instance per synced folder.
+ * Decides a scan's candidates (LocalScan.maybeOnline) by their attributes, one call for all the candidates not known
+ * yet, and moves each into `files` or `online`. Each answer is remembered by the file's stat (inode, size, mtime,
+ * ctime): on NTFS a change of attributes (the cloud app frees or downloads a file) moves the ctime, so such a file is
+ * asked again; a big online-only folder costs one PowerShell call, not one at every scan. Throws AttributesUnread when
+ * an existing candidate's attributes could not be read (a file gone meanwhile is left out of this scan). One instance
+ * per synced folder.
  */
 export class PlaceholderCheck {
-  private plain = new Map<string, string>()
+  private known = new Map<string, { stamp: string; online: boolean }>()
   constructor(private readonly root: string, private readonly attrsOf: AttributesOf, private readonly platform: NodeJS.Platform = process.platform) {}
 
   async resolve(scan: LocalScan): Promise<LocalScan> {
+    // files that are gone are forgotten
+    const seen = new Set(scan.maybeOnline.map((m) => m.rel))
+    for (const k of [...this.known.keys()]) if (!seen.has(k)) this.known.delete(k)
     if (!scan.maybeOnline.length) return scan
     const stamp = (st: LocalFile) => `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
     const abs = (rel: string) => path.join(this.root, ...rel.split('/'))
-    const ask = scan.maybeOnline.filter((m) => this.plain.get(m.rel) !== stamp(m.st))
-    const attrs = ask.length ? await this.attrsOf(ask.map((m) => abs(m.rel))).catch(() => new Map<string, number>()) : new Map<string, number>()
+    const ask = scan.maybeOnline.filter((m) => this.known.get(m.rel)?.stamp !== stamp(m.st))
+    let attrs = new Map<string, number>()
+    if (ask.length) {
+      try { attrs = await this.attrsOf(ask.map((m) => abs(m.rel))) } catch { throw new AttributesUnread(ask.map((m) => m.rel)) }
+    }
+    const unread = ask.filter((m) => !attrs.has(abs(m.rel)) && fs.existsSync(abs(m.rel))).map((m) => m.rel)
+    if (unread.length) throw new AttributesUnread(unread)
     const files = new Map(scan.files)
     const online = [...scan.online]
     for (const m of scan.maybeOnline) {
       const { blocks: _blocks, ...st } = m.st
-      // remembered as plain: attributes 0 (no cloud bit)
-      const a = this.plain.get(m.rel) === stamp(m.st) ? 0 : attrs.get(abs(m.rel))
-      if (onlineOnly(m.st, a, this.platform)) { online.push(m.rel); this.plain.delete(m.rel) }
-      else { files.set(m.rel, st); this.plain.set(m.rel, stamp(m.st)) }
+      const k = this.known.get(m.rel)
+      let isOnline: boolean
+      if (k && k.stamp === stamp(m.st)) isOnline = k.online
+      else {
+        const a = attrs.get(abs(m.rel))
+        // gone since the walk: in neither list
+        if (a === undefined) continue
+        isOnline = onlineOnly(m.st, a, this.platform)
+        this.known.set(m.rel, { stamp: stamp(m.st), online: isOnline })
+      }
+      if (isOnline) online.push(m.rel)
+      else files.set(m.rel, st)
     }
-    // files that are gone are forgotten
-    const seen = new Set(scan.maybeOnline.map((m) => m.rel))
-    for (const k of [...this.plain.keys()]) if (!seen.has(k)) this.plain.delete(k)
     return { ...scan, files, online, maybeOnline: [] }
   }
 }
@@ -179,7 +214,8 @@ export function scanFolder(root: string, o: { maxFiles?: number; now?: number; o
       if (e.isSymbolicLink()) { links.push(rel); return 'skip' }
       const v = judgePath(rel)
       if (v.kind === 'exclude') return 'skip'
-      if (v.kind === 'refuse') { refused.push(rel); return 'skip' }
+      // a name no computer may make now (names.ts): left out and listed (the parents were checked on the way down)
+      if (v.kind === 'refuse' || badSegment(e.name)) { refused.push(rel); return 'skip' }
       if (e.isDirectory()) {
         // a junction or mount that the folder entry hides: its real path must be the path walked
         try {
