@@ -1,7 +1,8 @@
 // The terminal's AI calls by behaviour (desktop/src/main/terminal.ts, plan 20261201-1543-terminal-always-shared (c)):
-// tabs are kept per team, person and chat; a call for another person than the one signed in is refused; another
-// person signing in ends the tabs of the one before and drops their removal queue; only the pane's own answer adds a
-// rule. The helper is a small script that ends at once (no real shell runs).
+// runs are kept per team, person and chat; a call for another person than the one signed in is refused; another
+// person signing in ends the runs of the one before and drops their removal queue; only the run card's own answer adds
+// a rule. The chat's project is linked to a folder, so no folder question comes first. The helper is a small script
+// that ends at once (no real shell runs).
 import { afterAll, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,6 +34,27 @@ const host = (helper: string | null = fakeHelper()) => {
   hosts.push(h)
   return h
 }
+/** show chat1 of `team`, its project linked to a new folder (the folder a run starts in); the folder */
+const linked = (t: TerminalHost, team = 'team') => {
+  const work = temp()
+  t.setContext(team, 'chat1', { id: 'p1', name: 'Site' })
+  t.setProjectFolder(work)
+  return work
+}
+/** the rule `make *` of that folder for person A: a run of `make build` there goes with no question */
+const makeRule = (t: TerminalHost, folder: string, team = 'team') => {
+  ;(t as unknown as { saved: { rules: Record<string, unknown[]> } }).saved.rules = { [`${team}/A`]: [{ id: 'r1', pattern: 'make *', folder, at: '2026-12-01T00:00:00Z' }] }
+}
+/** the runs this host keeps (ended ones too), by id */
+const tabIds = (t: TerminalHost) => [...(t as unknown as { tabs: Map<string, unknown> }).tabs.keys()]
+/** the head question once the window placed the card (markShown): a press counts 1 s later (ASK_SETTLE_MS) */
+async function shownAsk(t: TerminalHost) {
+  for (let i = 0; i < 80 && !t.state().ask; i++) await sleep(25)
+  const ask = t.state().ask!
+  expect(ask).not.toBeNull()
+  t.markShown(ask.id)
+  return ask
+}
 let seq = 0
 const call = (tool: string, args: unknown, o: { chat?: string; user?: string } = {}) => ({ callId: `c${++seq}`, chatId: o.chat ?? 'chat1', tool, args, ...('user' in o ? { user: o.user } : {}) })
 const text = (r: BrowserResult) => (r.content[0] as { text: string }).text
@@ -49,63 +71,69 @@ describe('the person check', () => {
   })
   test('the same call id for another person is not answered from the first person\'s cache', async () => {
     const t = host()
-    t.setContext('team', 'chat1', null)
+    makeRule(t, linked(t))
     t.setPerson('team', 'A')
-    t.newTab('person')
+    expect((await t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))).terminal?.rule).toBe('make *')
     const c = call('terminal_read', {}, { user: 'A' })
     const a = await t.aiCall('team', 'A', c)
-    expect(text(a)).toContain('Tabs of this chat: t1')
+    expect(text(a)).toContain('Runs of this chat: t1 ("make build"')
     const b = await t.aiCall('team', 'B', { ...c, user: 'B' })
-    expect(text(b)).toBe('This chat has no terminal tab.')
+    expect(text(b)).toBe('This chat has no run yet.')
   })
 })
 
 describe('tabs per team, person and chat', () => {
-  test("person A's tabs are not seen or used by person B; B signing in ends them", async () => {
+  test("person A's runs are not seen or used by person B; B signing in ends them", async () => {
     const t = host()
-    t.setContext('team', 'chat1', null)
+    makeRule(t, linked(t))
     t.setPerson('team', 'A')
-    const id = t.newTab('person')!
-    expect(t.state().tabs.map((x) => x.id)).toEqual([id])
-    // another chat of A: not this chat's tab
-    expect(text(await t.aiCall('team', 'A', call('terminal_read', {}, { chat: 'chat2', user: 'A' })))).toBe('This chat has no terminal tab.')
-    // B's call (B is signed in now): A's tab is gone, B cannot read or stop it
+    const r = await t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))
+    const id = r.terminal!.tab!
+    expect(tabIds(t)).toEqual([id])
+    // another chat of A: not this chat's run
+    expect(text(await t.aiCall('team', 'A', call('terminal_read', {}, { chat: 'chat2', user: 'A' })))).toBe('This chat has no run yet.')
+    // B's call (B is signed in now): A's run is gone, B cannot read or stop it
     const read = await t.aiCall('team', 'B', call('terminal_read', { tab: id }, { user: 'B' }))
     expect(read.ok).toBe(false)
-    expect(text(read)).toContain(`No tab ${id} in this chat`)
+    expect(text(read)).toContain(`No run ${id} in this chat`)
     const stop = await t.aiCall('team', 'B', call('terminal_stop', { tab: id }, { user: 'B' }))
     expect(stop.ok).toBe(false)
-    expect(text(stop)).toContain(`No tab ${id} in this chat`)
-    expect(t.state().tabs).toEqual([])
-    expect(t.state().known).toEqual([])
-    // A signs in again: the tab did not come back
-    expect(text(await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'A' })))).toBe('This chat has no terminal tab.')
+    expect(text(stop)).toContain(`No run ${id} in this chat`)
+    expect(tabIds(t)).toEqual([])
+    // A signs in again: the run did not come back
+    expect(text(await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'A' })))).toBe('This chat has no run yet.')
   })
-  test('a sign-out ends the tabs of that team only', () => {
+  test('a sign-out ends the runs of that team only', async () => {
     const t = host()
     t.setPerson('team', 'A')
     t.setPerson('other', 'A')
-    t.setContext('other', 'chat1', null)
-    const keep = t.newTab('person')!
-    t.setContext('team', 'chat1', null)
-    t.newTab('person')
+    makeRule(t, linked(t, 'other'), 'other')
+    const keep = (await t.aiCall('other', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))).terminal!.tab!
+    makeRule(t, linked(t))
+    const gone = (await t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))).terminal!.tab!
+    expect(tabIds(t).sort()).toEqual([keep, gone].sort())
     t.setPerson('team', null)
-    expect(t.state().known).toEqual([keep])
+    expect(tabIds(t)).toEqual([keep])
   })
 })
 
-describe('rules: only the pane\'s own answer adds one', () => {
-  test('Always allow on the bar, with exactly the offered rules, after the settle time', async () => {
+describe('rules: only the run card\'s own answer adds one', () => {
+  test('Always allow on the run card, with exactly the offered rules, only after the card was shown and the settle time', async () => {
     const t = host()
-    t.setContext('team', 'chat1', null)
+    linked(t)
     t.setPerson('team', 'A')
     // a call cannot carry a rule: its extra fields do nothing
     const run = t.aiCall('team', 'A', call('terminal_run', { command: 'make build', always: ['make *'], rules: ['make *'] }, { user: 'A' }))
-    await sleep(50)
+    for (let i = 0; i < 80 && !t.state().ask; i++) await sleep(25)
     const ask = t.state().ask!
     expect(ask.offer).toEqual(['make *'])
     expect(t.rules('team', 'A')).toEqual([])
-    // a press at once is not taken (a click meant for the question before)
+    // a press before the window placed the card is not taken, however late
+    await sleep(1100)
+    t.answer(ask.id, true, ask.command, ['make *'])
+    expect(t.state().ask?.id).toBe(ask.id)
+    // a press at once after it is shown is not taken (a click meant for the question before)
+    t.markShown(ask.id)
     t.answer(ask.id, true, ask.command, ['make *'])
     expect(t.state().ask?.id).toBe(ask.id)
     await sleep(1100)
@@ -131,11 +159,10 @@ describe('rules: only the pane\'s own answer adds one', () => {
   })
   test('Run without Always adds no rule; a call that does not name its person gets no Always', async () => {
     const t = host()
-    t.setContext('team', 'chat1', null)
+    linked(t)
     t.setPerson('team', 'A')
     const run = t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }))
-    await sleep(50)
-    const ask = t.state().ask!
+    const ask = await shownAsk(t)
     expect(ask.offer).toEqual([])
     expect(ask.why).toBe('person')
     await sleep(1100)
@@ -215,11 +242,10 @@ setTimeout(() => frame('o', 'PS> ' + line.replace(/\\r/g, '') + '\\r\\nbuilt\\r\
 describe('a shell that starts slowly', () => {
   test('the run waits for the line to show and says it started, with its first output', async () => {
     const t = host(slowHelper(12_000))
-    t.setContext('team', 'chat1', null)
+    linked(t)
     t.setPerson('team', 'A')
     const run = t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))
-    await sleep(50)
-    const ask = t.state().ask!
+    const ask = await shownAsk(t)
     await sleep(1100)
     t.answer(ask.id, true, ask.command)
     const r = await run

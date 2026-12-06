@@ -1,7 +1,7 @@
 # The desktop app has a local terminal per AI chat, run by a small Go helper
 
 - Date: 2026-11-30
-- Status: accepted
+- Status: superseded by [20261206-terminal-pane-removed](20261206-terminal-pane-removed.md) (the pane); its helper and folders stay
 - Supersedes: none
 - Branch: feat/desktop-terminal (owner pras, product owner Dion, 2026-11-30)
 
