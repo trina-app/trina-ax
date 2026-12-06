@@ -3911,7 +3911,7 @@ export const id: Record<MessageKey, string> = {
   'credentials.dragCancelled': "Urutan tidak berubah. {label} tetap di posisi {n}.",
   "credentials.sharedSubscriptions": "Izinkan langganan bersama",
   "credentials.sharedRiskTitle": "Aktifkan berbagi langganan?",
-  "credentials.sharedRiskWarning": "Berbagi aktif untuk tim baru; pilihan tersimpan tetap berlaku. Pengaturan ini tidak memberi izin menurut ketentuan penyedia. Gunakan hanya akun dan paket yang diizinkan. Persetujuan per koneksi tetap diperlukan; penggunaan bersama memakai batas yang sama dan dapat dibatasi penyedia.",
+  "credentials.sharedRiskWarning": "Pengaturan ini tidak memberi izin menurut ketentuan penyedia. Gunakan hanya akun dan paket yang diizinkan. Persetujuan per koneksi tetap diperlukan; penggunaan bersama memakai batas yang sama dan dapat dibatasi penyedia.",
   "credentials.sharedRiskConfirm": "Aktifkan berbagi",
   "credentials.sharedSubscriptionsOff": "Berbagi langganan dinonaktifkan. Gunakan koneksi pribadi atau kunci API perusahaan.",
   "credentials.state.sharing_off": "Berbagi nonaktif",

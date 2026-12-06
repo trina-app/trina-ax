@@ -29,6 +29,8 @@ beforeAll(async () => {
   // here, so the answer does not depend on the test machine (no turn runs in this file)
   h.ctx.engineConfig.claudeBin = process.execPath
   owner = await withOwner(h)
+  // team subscriptions here: the team shares them (off for new teams, docs/decisions/20261206-api-key-first-default.md)
+  await owner.call('PATCH', '/api/admin/credential-settings', { sharedSubscriptions: true, acknowledgedSharedSubscriptionRisk: true })
   admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
   mia = await addMember(h, owner, { username: 'mia' })
   nina = await addMember(h, owner, { username: 'nina' })

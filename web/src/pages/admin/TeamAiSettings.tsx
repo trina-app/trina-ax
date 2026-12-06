@@ -18,9 +18,10 @@ import { useLocation } from 'react-router-dom'
 import type { Budget, Effort, EngineId, EnginesResponse, MemberEngineChoice } from '@mycel/shared/api'
 import { EFFORTS, EFFORT_KEY } from '../../components/chat/EngineMenu'
 import { api, API } from '../../lib/api'
+import { confirmSharedSubscriptions } from '../../lib/sharedSubscriptions'
 import { formatNumber, formatUsd } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
-import { Badge, Button, IconButton, Switch, confirmDialog, inputCls, noKeyRepeat, useMediaQuery } from '../../components/ui'
+import { Badge, Button, IconButton, Switch, inputCls, noKeyRepeat, useMediaQuery } from '../../components/ui'
 import { Loadable, OneLine, SettingRow, SettingsSection, useAction, useActionOk, useFocusAfterRemove, useOneAtATime } from './common'
 import { loadTeamCredentials, PersonalCredentialList, useTeamCredentials, type TeamCredentials } from './Credentials'
 import { useKeptDraft } from '../../lib/keptDraft'
@@ -336,7 +337,7 @@ export function MemberAccounts({ tc }: { tc: TeamCredentials }) {
         control={
           <div data-testid="shared-subscriptions-setting">
             <Switch id="ai-shared-subscriptions" external describedBy="ai-shared-subscriptions-desc" checked={d.sharedSubscriptions} disabled={!tc.owner || saving} label={t('credentials.sharedSubscriptions')} testId="shared-subscriptions-switch" onChange={async (v) => {
-              if (v && !(await confirmDialog({ title: t('credentials.sharedRiskTitle'), body: t('credentials.sharedRiskWarning'), confirm: t('credentials.sharedRiskConfirm'), danger: true }))) return
+              if (v && !(await confirmSharedSubscriptions())) return
               setSaving(true)
               try {
                 const r = await tc.act(() => api.call(API.updateCredentialSettings, { body: { sharedSubscriptions: v, ...(v ? { acknowledgedSharedSubscriptionRisk: true } : {}) } }))

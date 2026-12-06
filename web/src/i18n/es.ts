@@ -3870,7 +3870,7 @@ export const es: Record<MessageKey, string> = {
   'credentials.dragCancelled': "El orden no cambió. {label} sigue en la posición {n}.",
   'credentials.sharedSubscriptions': "Permitir compartir suscripciones",
   'credentials.sharedRiskTitle': "¿Activar el uso compartido de suscripciones?",
-  "credentials.sharedRiskWarning": "El uso compartido está activado en equipos nuevos; se conservan las opciones guardadas. Esta opción no concede autorización según los términos del proveedor. Use solo cuentas y planes autorizados. También se requiere el consentimiento de cada conexión; el uso compartido consume los mismos límites y el proveedor puede restringirlo.",
+  "credentials.sharedRiskWarning": "Esta opción no concede autorización según los términos del proveedor. Use solo cuentas y planes autorizados. También se requiere el consentimiento de cada conexión; el uso compartido consume los mismos límites y el proveedor puede restringirlo.",
   'credentials.sharedRiskConfirm': "Activar uso compartido",
   'credentials.sharedSubscriptionsOff': "El uso compartido de suscripciones está desactivado. Use una conexión personal o una clave de API de la empresa.",
   'credentials.state.sharing_off': "Uso compartido desactivado",

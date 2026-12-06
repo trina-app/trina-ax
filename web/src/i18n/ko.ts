@@ -3911,7 +3911,7 @@ export const ko = {
   'credentials.dragCancelled': "순서를 바꾸지 않았어요. {label}: 그대로 {n}번째예요.",
   "credentials.sharedSubscriptions": "구독 공유 허용",
   "credentials.sharedRiskTitle": "구독 공유를 켤까요?",
-  "credentials.sharedRiskWarning": "새 팀은 공유가 켜져 있고 저장한 선택은 유지돼요. 이 설정이 제공사 약관상 허가를 주지는 않아요. 허용된 계정·요금제만 사용하세요. 연결별 동의가 필요하며 함께 쓰면 같은 한도를 사용하고 제공사가 제한할 수 있어요.",
+  "credentials.sharedRiskWarning": "이 설정이 제공사 약관상 허가를 주지는 않아요. 허용된 계정·요금제만 사용하세요. 연결별 동의가 필요하며 함께 쓰면 같은 한도를 사용하고 제공사가 제한할 수 있어요.",
   "credentials.sharedRiskConfirm": "공유 켜기",
   "credentials.sharedSubscriptionsOff": "구독 공유가 꺼져 있어요. 개인 연결이나 회사 API 키를 사용하세요.",
   "credentials.state.sharing_off": "공유 꺼짐",
