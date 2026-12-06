@@ -75,8 +75,9 @@ export function skillOwner(dir: string): { owner: 'none' | 'ours' | 'changed' | 
   if (!m) return { owner: 'theirs' }
   for (const [name, sum] of Object.entries(m.files)) {
     const f = path.join(dir, name)
-    // a file of ours that is not there (yet, or deleted) holds nothing of the person's
-    if (!exists(f)) continue
+    // a file not there while a write of ours was under way (old and new sums): ours; deleted otherwise: the person's
+    // choice (it is not brought back)
+    if (!exists(f)) { if (Array.isArray(sum)) continue; return { owner: 'changed', marker: m } }
     try {
       if (isLink(f) || isLink(path.dirname(f)) || !sums(sum).includes(sha(fs.readFileSync(f)))) return { owner: 'changed', marker: m }
     } catch { return { owner: 'changed', marker: m } }
@@ -107,7 +108,8 @@ export function installSkill(app: SkillApp, dir: string, version: string): Skill
     // the marker first, with the old and the new sums: whatever happens below, the folder stays ours
     const during: Record<string, string[]> = {}
     for (const n of new Set([...Object.keys(marker?.files ?? {}), ...Object.keys(want)])) during[n] = [...new Set([...sums(marker?.files[n] ?? []), ...(want[n] ? [want[n]!] : [])])]
-    writeMarker(dir, { by: 'trina-chrome', version, files: during })
+    // with the version it had (0.0.0 when new): a write cut short is finished by the next MCP start (refreshSkills)
+    writeMarker(dir, { by: 'trina-chrome', version: marker?.version ?? '0.0.0', files: during })
     // a file we wrote before and no longer write goes (only an unchanged one: owner is 'ours' here)
     for (const n of Object.keys(marker?.files ?? {})) if (!(n in files)) fs.rmSync(path.join(dir, n), { force: true })
     for (const [name, text] of Object.entries(files)) {
@@ -142,7 +144,8 @@ export function removeSkill(dir: string): SkillState {
   } catch { return 'failed' }
 }
 
-/** a release version is newer than another (x.y.z; a pre-release or development build never counts as newer) */
+/** a release version is newer than another (x.y.z; a pre-release or development build never counts as newer: chrome-v
+ * releases are plain x.y.z, docs/RELEASE-CI.md) */
 export function newerVersion(a: string, b: string): boolean {
   const pa = /^(\d+)\.(\d+)\.(\d+)$/.exec(a)
   if (!pa) return false

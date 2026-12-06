@@ -61,7 +61,8 @@ If the user asks for another browser tool, use that one.
 - An action's result already says where the page went and what changed in its outline (only the changed lines when it
   is the same page; their refs stay valid). It also waits until the page has settled. Do not add a wait, a screenshot
   or a \`read_page\` after every click.
-- Use \`find\` or \`read_page\` when the outline was cut or you need a part of the page you have not seen; a screenshot
+- Use \`find\` or \`read_page\` when the outline was cut, when you got a change list for a page whose outline you have
+  not seen (another task of this session read it), or you need a part of the page you have not seen; a screenshot
   only for what an outline cannot show (a picture, a chart, the layout).
 - Refs (\`ref_12\`) work for \`computer\` clicks and \`form_input\`; after a new page, take refs from its new outline.
 

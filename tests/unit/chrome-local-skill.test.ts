@@ -229,28 +229,42 @@ describe('never the person\'s own file', () => {
 })
 
 describe('a write cut short', () => {
-  test('SKILL.md written, the final marker not: still ours (updated next time, removed by uninstall); our temp file goes too', () => {
-    expect(installSkill('claude', claudeDir(), '1.0.0')).toBe('added')
-    // as installSkill does for 1.1.0 up to the crash: the marker with both sums, then the new SKILL.md
-    const m = JSON.parse(fs.readFileSync(path.join(claudeDir(), SKILL_MARKER), 'utf8'))
-    const crypto = require('node:crypto') as typeof import('node:crypto')
-    const next = skillMarkdown('1.1.0')
-    m.files['SKILL.md'] = [m.files['SKILL.md'], crypto.createHash('sha256').update(next).digest('hex')]
-    fs.writeFileSync(path.join(claudeDir(), SKILL_MARKER), JSON.stringify(m))
-    fs.writeFileSync(path.join(claudeDir(), 'SKILL.md'), next)
-    fs.writeFileSync(path.join(claudeDir(), 'SKILL.md.123.abcdef.tmp'), 'half')
-    expect(skillOwner(claudeDir()).owner).toBe('ours')
-    expect(installSkill('claude', claudeDir(), '1.1.0')).toBe('added')
-    expect(skillOwner(claudeDir()).marker?.files['SKILL.md']).toBeString()
-    expect(removeSkill(claudeDir())).toBe('removed')
-    expect(fs.existsSync(claudeDir())).toBe(false)
+  test('a real failure after the marker: still ours, finished by the next MCP start, removable; our temp file goes too', () => {
+    expect(installSkill('codex', codexDir(), '1.0.0')).toBe('added')
+    // the update to 1.1.0 fails at agents/openai.yaml (its folder cannot be written), after SKILL.md was written
+    const yaml = path.join(codexDir(), 'agents', 'openai.yaml')
+    fs.writeFileSync(yaml, 'old yaml')
+    // as the 1.0.0 marker had it (an older text of ours)
+    const m0 = JSON.parse(fs.readFileSync(path.join(codexDir(), SKILL_MARKER), 'utf8'))
+    m0.files['agents/openai.yaml'] = require('node:crypto').createHash('sha256').update('old yaml').digest('hex')
+    fs.writeFileSync(path.join(codexDir(), SKILL_MARKER), JSON.stringify(m0))
+    fs.chmodSync(path.join(codexDir(), 'agents'), 0o555)
+    try { expect(installSkill('codex', codexDir(), '1.1.0')).toBe('failed') } finally { fs.chmodSync(path.join(codexDir(), 'agents'), 0o755) }
+    expect(fs.readFileSync(path.join(codexDir(), 'SKILL.md'), 'utf8')).toBe(skillMarkdown('1.1.0'))
+    expect(fs.readdirSync(path.join(codexDir(), 'agents')).filter((n) => n.endsWith('.tmp'))).toEqual([])
+    const m = skillOwner(codexDir())
+    expect(m.owner).toBe('ours')
+    expect(m.marker?.version).toBe('1.0.0')
+    refreshSkills(home, {}, 'darwin', '1.1.0')
+    expect(fs.readFileSync(yaml, 'utf8')).toBe(codexAgentYaml())
+    expect(skillOwner(codexDir()).marker?.version).toBe('1.1.0')
+    fs.writeFileSync(path.join(codexDir(), 'SKILL.md.123.abcdef.tmp'), 'half')
+    expect(removeSkill(codexDir())).toBe('removed')
+    expect(fs.existsSync(codexDir())).toBe(false)
   })
-  test('a fresh install cut short after the marker: ours, not the person\'s', () => {
+  test('a fresh install cut short after the marker: ours, finished by the next MCP start', () => {
     fs.mkdirSync(claudeDir(), { recursive: true })
-    fs.writeFileSync(path.join(claudeDir(), SKILL_MARKER), JSON.stringify({ by: 'trina-chrome', version: '1.0.0', files: { 'SKILL.md': ['x'] } }))
+    fs.writeFileSync(path.join(claudeDir(), SKILL_MARKER), JSON.stringify({ by: 'trina-chrome', version: '0.0.0', files: { 'SKILL.md': ['x'] } }))
     expect(skillOwner(claudeDir()).owner).toBe('ours')
-    expect(installSkill('claude', claudeDir(), '1.0.0')).toBe('added')
+    refreshSkills(home, {}, 'darwin', '1.0.0')
     expect(fs.readFileSync(path.join(claudeDir(), 'SKILL.md'), 'utf8')).toBe(skillMarkdown('1.0.0'))
+  })
+  test('a SKILL.md the person deleted is not brought back', () => {
+    expect(installSkill('claude', claudeDir(), '1.0.0')).toBe('added')
+    fs.rmSync(path.join(claudeDir(), 'SKILL.md'))
+    refreshSkills(home, {}, 'darwin', '1.1.0')
+    expect(fs.existsSync(path.join(claudeDir(), 'SKILL.md'))).toBe(false)
+    expect(installSkill('claude', claudeDir(), '1.1.0')).toBe('kept')
   })
 })
 
