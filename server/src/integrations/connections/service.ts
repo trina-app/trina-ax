@@ -284,16 +284,14 @@ export class Integrations {
   /** programs on the team server that run now, one process per connection (stdio-srt.ts) */
   readonly programs: Programs
   private programProblem: () => Promise<string>
-  private programCap: () => number
 
   constructor(readonly ctx: AppContext, deps: IntegrationDeps = {}) {
     this.now = deps.now ?? Date.now
     const pd = deps.programs ?? {}
     this.programProblem = pd.problem ?? (() => srtProblem())
-    this.programCap = pd.cap ?? (() => connectorCapNow())
     this.programs = new Programs({
       start: pd.start ?? (async (s: ProgramStart) => startConnector({ ...await connectorContextFor(ctx, s.hide), ...pd.context }, s.spec)),
-      cap: () => this.programCap(),
+      cap: pd.cap ?? (() => connectorCapNow()),
       sweepMs: pd.sweepMs,
       log: ctx.log,
       allowed: (id) => this.programAllowed(id),
@@ -960,8 +958,6 @@ export class Integrations {
       this.ctx.log.warn('a program on the team server was refused: the dev environment cannot run it', { problem })
       fail('unavailable', say('program_unavailable', L))
     }
-    // not even one program fits in the budget on this server (stdio.ts connectorCap): refused now, not at its first call
-    if (this.programCap() < 1) fail('unavailable', say('program_no_memory', L))
     if (input.scope === 'personal') this.roomOrFail(viewer.id, 'none', L)
     else if ((this.db.query("SELECT count(*) AS n FROM integrations WHERE scope = 'team' AND google_app IS NULL").get() as { n: number }).n >= MAX_TEAM) fail('conflict', say('tooMany', L, { n: MAX_TEAM }))
     if (input.access) this.checkAccess(input.access, L)

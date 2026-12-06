@@ -163,14 +163,24 @@ describe('the registry', () => {
     await Promise.allSettled(hold)
   })
 
-  test('a server too small for one program (cap 0): the start is refused in words and marked, never started', async () => {
-    const { p, runs } = registry({ cap: 0 })
-    const e = await p.request('z', () => spec('z'), init, soon()).catch((x) => x) as ProgramError
+  test('a server whose budget holds no program (cap 0): one runs; a second waits for it in words while it works, then takes its place', async () => {
+    const { p, runs } = registry({ cap: 0, delayMs: 200 })
+    await p.request('z1', () => spec('z1'), init, soon())
+    expect(runs.length).toBe(1)
+    // z1 is working: z2 is refused for now, with the reason in words, and no mark on the connection
+    const working = p.request('z1', () => spec('z1'), list(), soon())
+    await Bun.sleep(20)
+    const e = await p.request('z2', () => spec('z2'), init, soon()).catch((x) => x) as ProgramError
     expect(e).toBeInstanceOf(ProgramError)
     expect(e.code).toBe('no_room')
-    expect(e.reason).toBe('program_no_memory')
-    expect(e.message).toContain('too little memory')
-    expect(runs.length).toBe(0)
+    expect(e.reason).toBeNull()
+    expect(e.message).toContain('memory for only one program')
+    expect(runs.length).toBe(1)
+    await working
+    // z1 is quiet now: z2 takes its place (z1 stops)
+    await p.request('z2', () => spec('z2'), init, soon())
+    expect(runs.length).toBe(2)
+    expect(runs[0]!.stopped).toBe('made room for another program')
     await p.close()
   })
 
@@ -385,16 +395,12 @@ describe('a member\'s own program on the team server', () => {
     await svc.remove(viewer('alice'), mine.id)
   })
 
-  test('a server whose budget holds no program refuses it when it is added, in words, with no row and no start', async () => {
+  test('a server whose budget holds no program still adds one (it runs one at a time)', async () => {
     const small = integrationsOf(A.ctx, { programs: { start: async (s) => { starts.push(s); return fakeRun({ hide: s.hide }) }, cap: () => 0, problem: async () => '' } })
     try {
-      const n = starts.length
-      const rowsBefore = (A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n
-      const e = await small.createProgram(viewer('alice'), { name: 'Too big', spec: { ...SPEC, args: ['-y', 'x'], env: [] }, scope: 'personal', values: {} }, 'en').catch((x) => x)
-      expect(e?.status).toBe(503)
-      expect(JSON.stringify(e)).toContain("doesn't have enough memory")
-      expect((A.ctx.db.query('SELECT count(*) AS n FROM integrations').get() as { n: number }).n).toBe(rowsBefore)
-      expect(starts.length).toBe(n)
+      const one = await small.createProgram(viewer('alice'), { name: 'Small server', spec: { ...SPEC, args: ['-y', 'x'], env: [] }, scope: 'personal', values: {} }, 'en')
+      expect(one.status).toBe('connected')
+      await small.remove(viewer('alice'), one.id)
     } finally { await small.programs.close() }
   })
 

@@ -202,9 +202,11 @@ fixed sum.
   `TasksMax` 128 and `CPUQuota` 50 %. All connector runs
   together may use at most 25 % of the slice's memory (the plan's slice cap; on the direct path, of the container's
   limit; with neither, of the VM's).
-- **Count.** The cap is `floor(that budget / 768 MB)`, at most 6; the direct path is capped at 2. A server whose budget
-  holds no program (under 3 GB of slice, container or VM memory) refuses one in words when it is added and at a start:
-  "This server doesn't have enough memory to run programs" (`program_no_memory`), never a program over the budget.
+- **Count.** The cap is `floor(that budget / 768 MB)`, with at least 1 and at most 6; the direct path is capped at 2.
+  A server whose budget holds no program (under 3 GB of slice, container or VM memory) still runs one: its own 768 MB
+  limit bounds it and it stops after 15 idle minutes (one program beats none; the coordinator's call of 2026-12-06). A
+  second program starts only when it fits in the 25 % budget; on such a server it waits for the one that is working
+  (`no_room`: "this server has memory for only one program at a time …").
 - **When the cap is reached,** the least recently used program with **no call in flight** is stopped. If every one has
   a call in flight, the new start is refused for now: "too many programs are working; try again in a minute".
 - An admin may raise the per-program memory in Team settings › Programs as connectors, within the same 25 % budget.

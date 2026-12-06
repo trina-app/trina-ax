@@ -287,7 +287,7 @@ describe('the parts', () => {
     expect(connectorCap({ memoryBytes: 6 * GiB })).toBe(2)
     expect(connectorCap({ memoryBytes: 8 * GiB })).toBe(2)
     expect(connectorCap({ memoryBytes: 64 * GiB })).toBe(CONNECTOR_MAX)
-    // a server too small for one program within the budget: 0 (refused in words), never one over the budget
+    // a server too small for one program within the budget: 0 (the registry still runs one, a second waits for it)
     expect(connectorCap({ memoryBytes: 2 * GiB })).toBe(0)
     expect(connectorCap({ memoryBytes: 512 * 1024 ** 2 })).toBe(0)
     expect(connectorCap({ memoryBytes: null })).toBe(1)

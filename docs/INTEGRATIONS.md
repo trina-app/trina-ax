@@ -1018,8 +1018,8 @@ the 11-18 decision for these programs).
 - **Limits.** 768 MB, 128 tasks and 50 % CPU each (the whole run: srt, the bridge and the program); all programs together at most 25 % of the devenv slice's memory (the
   container's on the Docker direct path, else the machine's): at most 6 programs (2 on the direct path). At the cap the
   least recently used program with no call in flight stops; when every one has a call in flight the new start is
-  refused for now. A server whose quarter holds no program (under 3 GB) refuses one in words when it is added and at a
-  start: "This server doesn't have enough memory to run programs" (`program_no_memory`).
+  refused for now. A server whose quarter holds no program (under 3 GB) still runs one, bounded by its own 768 MB
+  limit; a second waits while that one works ("this server has memory for only one program at a time").
 - **Adding one.** `Integrations.createProgram` (the card in PR-5 and Settings in PR-6 call it); a member asking for
   team scope gets 403.
 

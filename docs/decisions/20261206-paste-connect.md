@@ -51,9 +51,9 @@
   - limits: 768 MB, 128 tasks and 50 % CPU each (256 MB until 2026-12-06: srt, the bridge and an idle probe program
     already used about 216 MB on the Docker path, so a real `npx <server>` was killed mid-call; the coordinator's call
     the same day); all programs together at most 25 % of the devenv slice's memory (the container's on the direct path,
-    else the machine's), so `floor(budget / 768 MB)` programs, at most 6 (2 on the direct path). A server whose budget
-    holds none refuses a program in words when it is added and at a start (`program_no_memory`), never one over the
-    budget. At the cap the least recently used program with **no call in flight** makes room; when
+    else the machine's), so `floor(budget / 768 MB)` programs, at least 1, at most 6 (2 on the direct path). A server
+    whose budget holds none (under 3 GB) still runs one, bounded by its own 768 MB limit and stopped after 15 idle
+    minutes (one program beats none); a second waits for it while it works (`no_room`, said in words). At the cap the least recently used program with **no call in flight** makes room; when
     every one has a call in flight the new start is refused: "too many programs are working; try again in a minute".
 - **D7. Storage, no migration.** `LocalAppSpec` gains `runsOn: 'computer' | 'server'` (missing: computer) and
   `{secret: NAME, prefix?}` argument parts; the spec stays in `integrations.local_app`. A server program's values are
