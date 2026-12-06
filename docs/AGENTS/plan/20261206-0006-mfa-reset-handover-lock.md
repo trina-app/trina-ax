@@ -51,5 +51,6 @@ tests/unit/cloud-protocol.test.ts`, `go test ./cmd/mycel-ctl/` in `native/`.
 ## Result
 
 Built as planned. admin.js and mycel-ctl `mfa-reset` exit 3 (`owner_recovery_locked`) for an owner or admin while
-the handover lock is set; the shared `errOwnerRecoveryLocked` message now names both actions. The contract change is a
-doc comment only; trina-cloud re-copies `tenant-commands.ts` at its next sync.
+the handover lock is set; the shared `errOwnerRecoveryLocked` message now names both actions. Review added the account CLI
+(`server/src/auth/cli.ts`, `account.sh`): its `mfa-reset` is refused the same way, and its locked `reset-link` now also
+exits 3 (was 2). The contract change is a doc comment only; trina-cloud re-copies `tenant-commands.ts` at its next sync.
