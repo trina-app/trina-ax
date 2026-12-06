@@ -4,8 +4,9 @@
 // on the node srt already uses: it listens on 127.0.0.1:<port> in the run's own network, and the server reaches that
 // port through the forwarder (Linux: mycel-sandbox port-forward) or the slot's port (a Mac team server).
 //
-//   node stdio-bridge.mjs --port <1024-65535|env> --token-sha256 <64 hex> -- <program> [args...]
+//   node stdio-bridge.mjs --port <1024-65535|env|any> --token-sha256 <64 hex> -- <program> [args...]
 //
+// --port any: a free port the system picks (Linux: the run's own network); the listening line on stderr names it.
 // --port env: the run's slot port (TRINA_PREVIEW_PORT, a Mac team server: srt-mac.mjs lets the run bind only that one).
 // The token itself is never in an argv or a file: the argv holds its SHA-256, and the server sends the token over the
 // connection. install-srt.sh and install-srt-mac.sh put this file in /opt/trina/devenv, owned by root.
@@ -46,12 +47,12 @@ export function parseArgs(argv, env = process.env) {
   for (; i < argv.length && argv[i] !== '--'; i += 2) {
     const [k, v] = [argv[i], argv[i + 1]]
     if (v === undefined) throw new Error(`stdio-bridge: ${k} needs a value`)
-    if (k === '--port') port = v === 'env' ? env.TRINA_PREVIEW_PORT ?? '' : v
+    if (k === '--port') port = v === 'env' ? env.TRINA_PREVIEW_PORT ?? '' : v === 'any' ? '0' : v
     else if (k === '--token-sha256') hash = v
     else throw new Error(`stdio-bridge: unknown option ${String(k).slice(0, 40)}`)
   }
   if (argv[i] !== '--' || i + 1 >= argv.length) throw new Error('stdio-bridge: usage: --port N --token-sha256 H -- program [args...]')
-  if (!/^[0-9]{4,5}$/.test(port ?? '') || Number(port) < 1024 || Number(port) > 65535) throw new Error('stdio-bridge: --port takes 1024-65535 or env')
+  if (port !== '0' && (!/^[0-9]{4,5}$/.test(port ?? '') || Number(port) < 1024 || Number(port) > 65535)) throw new Error('stdio-bridge: --port takes 1024-65535, env or any')
   if (!/^[0-9a-f]{64}$/.test(hash ?? '')) throw new Error('stdio-bridge: --token-sha256 takes 64 lowercase hex')
   return { port: Number(port), hash, command: argv[i + 1], args: argv.slice(i + 2) }
 }
@@ -156,7 +157,7 @@ export async function main(argv = process.argv.slice(2)) {
     sock.on('error', () => {})
   })
   server.on('error', (e) => { console.error(`stdio-bridge: cannot listen on 127.0.0.1:${a.port}: ${e.code ?? e.message}`); process.exit(5) })
-  server.listen({ host: '127.0.0.1', port: a.port, backlog: 1 }, () => console.error(`stdio-bridge: listening on 127.0.0.1:${a.port}`))
+  server.listen({ host: '127.0.0.1', port: a.port, backlog: 1 }, () => console.error(`stdio-bridge: listening on 127.0.0.1:${server.address().port}`))
 }
 
 const isMain = (() => { try { return import.meta.url === pathToFileURL(realpathSync(process.argv[1] ?? '')).href } catch { return false } })()

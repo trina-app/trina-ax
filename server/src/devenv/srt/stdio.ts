@@ -95,7 +95,7 @@ export const shellWord = (w: string) => {
 
 /** The command srt runs for a connector: the bridge, then the program and its arguments as words (no shell syntax of
  * the program's survives: each is one quoted word). `exec`: no shell stays between srt and the bridge. */
-export function bridgeCommand(o: { port: number | 'env'; hash: string; command: string; args: readonly string[]; node?: string; script?: string }): string {
+export function bridgeCommand(o: { port: number | 'env' | 'any'; hash: string; command: string; args: readonly string[]; node?: string; script?: string }): string {
   if (!o.command || o.command.length > 4096) throw new Error('a connector needs its program')
   if (o.args.length > 256) throw new Error('too many arguments')
   if (!/^[0-9a-f]{64}$/.test(o.hash)) throw new Error('not a token hash')
@@ -229,20 +229,27 @@ function tailOf(file: string, max: number): string {
   } catch { return '' } finally { fs.closeSync(fd) }
 }
 
-/** The bridge's port in the run's own network (Linux: any port there is the run's; never srt's relays) */
-const linuxPort = () => 20000 + crypto.randomInt(0, 40000)
+/** the port the bridge listens on, from its first listening line (Linux: `--port any`, a free port of the run's own
+ * network, so it never meets srt's relays or another listener). The bridge writes it before it starts the program */
+export function listeningPort(tail: string): number | null {
+  const m = /^stdio-bridge: listening on 127\.0\.0\.1:([0-9]{1,5})$/m.exec(tail)
+  const n = m ? Number(m[1]) : 0
+  return n >= 1 && n <= 65535 ? n : null
+}
 
 /** what the bridge writes on stderr once it listens (stdio-bridge.mjs) */
 const LISTENING = 'stdio-bridge: listening on 127.0.0.1:'
 
 /** Connect to the bridge: through the forwarder (Linux) or the slot's port (macOS), once the bridge says it listens,
  * trying again a few times while the forwarder or the port is not there yet. */
-async function reach(ctx: ConnectorContext, runId: string, port: number, files: ReturnType<typeof connectorRunFiles>, deadline: number, alive: () => boolean, tail: () => string): Promise<{ sock: net.Socket; forwarder: Forwarder | null }> {
+async function reach(ctx: ConnectorContext, runId: string, files: ReturnType<typeof connectorRunFiles>, deadline: number, alive: () => boolean, tail: () => string): Promise<{ sock: net.Socket; forwarder: Forwarder | null }> {
   const sys = ctx.system as SrtSystem & { slotOf?: (runId: string) => { port: number } | null }
   // srt and the bridge start first (one forwarder per try is a unit of its own with a run account)
   while (Date.now() < deadline && alive() && !tail().includes(LISTENING)) await Bun.sleep(100)
   let last = alive() ? '' : 'the run ended'
-  for (let wait = 100; Date.now() < deadline && alive(); await Bun.sleep(wait), wait = Math.min(wait * 2, 1000)) {
+  const port = listeningPort(tail()) ?? 0
+  if (!sys.slotOf && !port && alive()) last = tail().includes(LISTENING) ? 'the bridge named no port' : 'the bridge did not start listening'
+  for (let wait = 100; Date.now() < deadline && alive() && (sys.slotOf || port); await Bun.sleep(wait), wait = Math.min(wait * 2, 1000)) {
     if (sys.slotOf) {
       const slot = sys.slotOf(runId)
       if (!slot) { last = 'the run has no slot'; continue }
@@ -306,7 +313,7 @@ export async function startConnector(ctx: ConnectorContext, spec: ConnectorSpec)
   if (problems.length) throw new Error(`the connector's sandbox settings are wrong: ${problems.join('; ')}`)
   const { token, hash } = newToken()
   const mac = platform === 'darwin' && !!(ctx.system as { slotOf?: unknown }).slotOf
-  const port = mac ? 'env' as const : linuxPort()
+  const port = mac ? 'env' as const : 'any' as const
   const command = bridgeCommand({ port, hash, command: spec.command, args: spec.args, ...(ctx.bridge ?? {}) })
   let ended = false, why = '', keptTail = ''
   let sp: Spawned | null = null
@@ -333,7 +340,7 @@ export async function startConnector(ctx: ConnectorContext, spec: ConnectorSpec)
     // the direct path says when the run's first process is reaped (before `exited`): from then on nothing is sent to it
     void sp.exited.then(() => { ended = true })
     void sp.rootExited?.then(() => { ended = true })
-    const r = await reach(ctx, runId, typeof port === 'number' ? port : 0, files, deadline, () => !ended, readTail)
+    const r = await reach(ctx, runId, files, deadline, () => !ended, readTail)
     sock = r.sock; forwarder = r.forwarder
     const rest = await handshake(sock, token, spec.env, Math.max(1000, deadline - Date.now()))
     // run-wrap has read the arguments file by now (the bridge runs): it holds no secret, and goes at once

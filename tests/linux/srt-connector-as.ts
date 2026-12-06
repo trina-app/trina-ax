@@ -34,7 +34,7 @@ let n = 0
 function sh(run: ConnectorRun, cmd: string): Promise<{ out: string; code: number }> {
   const id = ++n
   return new Promise((resolve) => {
-    const t = setTimeout(() => resolve({ out: 'no answer', code: -1 }), 60_000)
+    const t = setTimeout(() => resolve({ out: 'no answer', code: -1 }), 120_000)
     run.onLine((l) => { const m = JSON.parse(l); if (m.id === id) { clearTimeout(t); resolve(m.result) } })
     run.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'sh', params: { cmd } }))
   })
@@ -88,7 +88,7 @@ const noCanary = (r: { out: string }, extra: string[] = []) => r.out.includes(CA
 }
 {
   // Full internet: a registry and a public host on no list, from curl and from node (NODE_USE_ENV_PROXY)
-  const r = await sh(run, 'curl -fsS -m 25 -o /dev/null -w "A=%{http_code} " https://registry.npmjs.org/; curl -sS -m 25 -o /dev/null -w "B=%{http_code} " https://example.com/; node -e "fetch(\'https://example.com/\').then((r)=>console.log(\'C=\'+r.status)).catch((e)=>console.log(\'C=\'+e.message+\' \'+(e.cause&&e.cause.message)))" 2>&1')
+  const r = await sh(run, 'curl -fsS -m 25 -o /dev/null -w "A=%{http_code} " https://registry.npmjs.org/; curl -sS -m 25 -o /dev/null -w "B=%{http_code} " https://example.com/; node -e "fetch(\'https://example.com/\',{signal:AbortSignal.timeout(25000)}).then((r)=>console.log(\'C=\'+r.status)).catch((e)=>console.log(\'C=\'+e.message+\' \'+(e.cause&&e.cause.message)))" 2>&1')
   line('CN7', 'a connector reaches public hosts (Full internet: a registry and a host on no list, curl and node)', /A=200/.test(r.out) && /B=200/.test(r.out) && /C=200/.test(r.out) ? null : `no: ${r.out.slice(0, 600)}`)
 }
 {

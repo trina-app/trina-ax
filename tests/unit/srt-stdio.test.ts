@@ -11,7 +11,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { CONNECTOR_LIMITS, DENIED_NAMES, DENIED_RANGES, connectorEnv, connectorEnvReserved, connectorPaths, connectorSettings, connectorSettingsProblems, devenvPaths } from '../../server/src/devenv/srt/config'
-import { CONNECTOR_MAX, DIRECT_CONNECTOR_MAX, LineFramer, bridgeCommand, connectorCap, connectorLimits, connectorMemoryBase, connectorRunFiles, liveConnectorRuns, newToken, pickToStop, specProblems, startConnector, sweepConnectorRuns, type ConnectorContext, type ConnectorRun } from '../../server/src/devenv/srt/stdio'
+import { CONNECTOR_MAX, DIRECT_CONNECTOR_MAX, LineFramer, bridgeCommand, connectorCap, connectorLimits, connectorMemoryBase, connectorRunFiles, listeningPort, liveConnectorRuns, newToken, pickToStop, specProblems, startConnector, sweepConnectorRuns, type ConnectorContext, type ConnectorRun } from '../../server/src/devenv/srt/stdio'
 import type { Forwarder, SpawnSpec, SrtSystem } from '../../server/src/devenv/srt/system'
 
 setDefaultTimeout(60_000)
@@ -174,13 +174,13 @@ for (const way of ['template', 'mac', 'direct'] as const) {
 describe('the bridge', () => {
   /** the bridge by itself on a port, with the hash of `token` */
   async function bridgeOn(hash: string, args: string[] = [process.execPath, PROGRAM]) {
-    const port = 42000 + Math.floor(Math.random() * 9000)
-    const p = spawnChild(process.execPath, [BRIDGE, '--port', String(port), '--token-sha256', hash, '--', ...args], { stdio: ['ignore', 'ignore', 'pipe'] })
+    // --port any: the bridge picks a free port and names it (a fixed random port met another listener in CI)
+    const p = spawnChild(process.execPath, [BRIDGE, '--port', 'any', '--token-sha256', hash, '--', ...args], { stdio: ['ignore', 'ignore', 'pipe'] })
     let err = ''
     p.stderr!.on('data', (d) => { err += d })
     const code = new Promise<number | null>((r) => p.once('exit', (c) => r(c)))
     for (let i = 0; i < 100 && !err.includes('listening'); i++) await Bun.sleep(50)
-    return { port, code, err: () => err, pid: p.pid! }
+    return { port: listeningPort(err) ?? 0, code, err: () => err, pid: p.pid! }
   }
   const connect = (port: number) => new Promise<net.Socket>((resolve, reject) => { const s = net.createConnection({ host: '127.0.0.1', port }); s.once('connect', () => resolve(s)); s.once('error', reject) })
   const closed = (s: net.Socket) => new Promise<string>((r) => { let got = ''; s.on('data', (d) => { got += d }); s.once('close', () => r(got)); s.on('error', () => {}) })
@@ -253,6 +253,12 @@ describe('the parts', () => {
     expect(c).toBe(`exec '/opt/trina/node/bin/node' '/opt/trina/devenv/stdio-bridge.mjs' --port 23456 --token-sha256 ${hash} -- 'npx' '-y' '@x/y'\\''; rm -rf / #'`)
     expect(c).not.toContain(token)
     expect(bridgeCommand({ port: 'env', hash, command: 'uvx', args: [] })).toContain('--port env')
+    expect(bridgeCommand({ port: 'any', hash, command: 'uvx', args: [] })).toContain('--port any')
+    // the port from the bridge's own line only: the first one, a whole line, a real port
+    expect(listeningPort('srt: x\nstdio-bridge: listening on 127.0.0.1:41234\nstdio-bridge: listening on 127.0.0.1:1\n')).toBe(41234)
+    expect(listeningPort('x stdio-bridge: listening on 127.0.0.1:41234')).toBeNull()
+    expect(listeningPort('stdio-bridge: listening on 127.0.0.1:0\n')).toBeNull()
+    expect(listeningPort('stdio-bridge: listening on 127.0.0.1:70000\n')).toBeNull()
     expect(() => bridgeCommand({ port: 1, hash, command: 'a', args: ['x\0y'] })).toThrow()
   })
 
@@ -330,7 +336,10 @@ describe('the parts', () => {
     const env = connectorEnv({ base, integrationId: 'conn-1', runId: 'abcdefghij012345', platform: 'linux', boxPython: null })
     expect(env.HOME).toBe(`${base}/devenv/connectors/conn-1/home`)
     expect(env.TMPDIR).toBe(`${base}/devenv/rt/abcdefghij012345`)
-    expect(env.PATH).toBe('/opt/trina/node/bin:/usr/local/bin:/usr/bin:/bin')
+    // uv and uvx after node and Python, as in a run (a pasted `uvx pkg`)
+    expect(env.PATH).toBe('/opt/trina/node/bin:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin')
+    expect(connectorEnv({ base, integrationId: 'conn-1', runId: 'abcdefghij012345', platform: 'linux', boxPython: '/opt/trina/python/x/bin' }).PATH).toBe('/opt/trina/node/bin:/opt/trina/python/x/bin:/opt/trina/uv:/usr/local/bin:/usr/bin:/bin')
+    expect(connectorEnv({ base, integrationId: 'conn-1', runId: 'abcdefghij012345', platform: 'darwin', boxPython: null }).PATH.split(':').slice(0, 3)).toEqual(['/opt/trina/node/bin', '/opt/trina/python3/bin', '/opt/trina/uv'])
     expect(Object.keys(env).some((k) => connectorEnvReserved(k) && !['HOME', 'TMPDIR', 'PATH', 'SHELL', 'CLAUDE_CODE_TMPDIR', 'NODE_USE_ENV_PROXY'].includes(k))).toBe(false)
   })
 

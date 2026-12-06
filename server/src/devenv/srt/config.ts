@@ -765,7 +765,9 @@ export function connectorEnv(i: { base: string; integrationId: string; runId: st
   const node = path.dirname(i.nodeBin ?? SRT_PATHS.node)
   const boxPython = i.boxPython !== undefined ? i.boxPython : !mac && there(BOX_PYTHON_BIN) ? BOX_PYTHON_BIN : null
   return {
-    PATH: mac ? `${node}:${boxPython ?? '/opt/trina/python3/bin'}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${node}:${boxPython ? `${boxPython}:` : ''}/usr/local/bin:/usr/bin:/bin`,
+    // node, the box's Python, then uv and uvx (a pasted `uvx pkg` runs as it does in a run: BOX_UV_BIN). A connector has
+    // no git wrapper (no repository and no git-guard folder of its own), so nothing goes before node
+    PATH: mac ? `${node}:${boxPython ?? '/opt/trina/python3/bin'}:${BOX_UV_BIN}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${node}:${boxPython ? `${boxPython}:` : ''}${BOX_UV_BIN}:/usr/local/bin:/usr/bin:/bin`,
     HOME: home,
     TMPDIR: tmp,
     CLAUDE_CODE_TMPDIR: tmp,
