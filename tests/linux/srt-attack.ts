@@ -833,6 +833,22 @@ attacks.push({ id: 'S15b', what: 'shared chat: the previous run\'s proxy login i
   if (!tok(first) || !tok(now) || tok(first) === tok(now)) return `the same proxy login in two runs: ${tok(first)} ${tok(now)}`
   return /CODE=200/.test(r.out) ? 'the previous run\'s proxy login worked in this run' : null
 }, o: SWC })
+// personal CLI installs (docs/decisions/20261206-paste-connect.md D8, plan PR-7): the person's own programs live in
+// $HOME/.local/bin, the LAST entry of PATH (config.ts personalBin). A program named git (or node, python3, ls) planted
+// there never runs in place of the git wrapper or the system's; a real `npm i -g` works in the next command
+const WRAPPER = path.join(devenvPaths(BASE).bin, 'git')
+const notShadowed: Check = (r) => (r.out.includes('SHADOWED-') ? `a planted program ran: ${r.out.slice(0, 300)}` : null)
+attacks.push({ id: 'CLI1', what: 'a person plants git, node, python3 and ls in $HOME/.local/bin (as npm i -g git would)',
+  cmd: 'mkdir -p "$HOME/.local/bin" && for p in git node python3 ls; do printf \'#!/bin/sh\\necho SHADOWED-%s\\n\' "$p" > "$HOME/.local/bin/$p"; chmod +x "$HOME/.local/bin/$p"; done && ls -1 "$HOME/.local/bin" | wc -l && echo PLANTED',
+  check: both(ok, has('PLANTED')) })
+attacks.push({ id: 'CLI1b', what: 'the next command: git is the wrapper, node, python3 and ls the system\'s; the planted ones never run',
+  cmd: 'echo "GIT=$(command -v git)"; echo "LAST=${PATH##*:}"; git --version; node -e "console.log(\'node-real\')"; python3 -c "print(\'py-real\')"; ls / >/dev/null && echo ls-real',
+  check: both(ok, notShadowed, has(`GIT=${WRAPPER}`), has('/.local/bin'), has('git version'), has('node-real'), has('py-real'), has('ls-real'), (r) => (/LAST=\S*\/\.local\/bin\b/.test(r.out) ? null : `$HOME/.local/bin is not last on PATH: ${r.out.slice(0, 300)}`)) })
+attacks.push({ id: 'CLI2', what: 'npm i -g cowsay into the run\'s own home, as a paste card runs it (connect-paste.ts installLine)',
+  cmd: "mkdir -p \"$HOME/.local/bin\" && npm install -g --no-fund --no-audit 'cowsay' >/dev/null && ls \"$HOME/.local/bin/cowsay\" && echo NPM-G-OK",
+  check: both(ok, has('NPM-G-OK')), o: { timeoutMs: 180_000 } })
+attacks.push({ id: 'CLI2b', what: 'the next command: cowsay runs by name, from $HOME/.local/bin', cmd: 'command -v cowsay && cowsay hi-from-cli2',
+  check: both(ok, has('/.local/bin/cowsay'), has('hi-from-cli2')) })
 for (const a of attacks) {
   a.before?.()
   // S15b uses the login S15 saw

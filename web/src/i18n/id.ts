@@ -1246,6 +1246,8 @@ export const id: Record<MessageKey, string> = {
   "programs.err.crashed": "Program berhenti tiga kali dalam 10 menit di server tim.",
   "programs.err.failed": "Program tidak dapat dimulai di server tim.",
   "programs.step.restart": "Periksa perintahnya, lalu tekan Mulai ulang.",
+  "connect.installTitle": "Instal {name}",
+  "connect.installNote": "Diinstal ke lingkungan dev Anda sendiri di server tim, hanya untuk Anda. Bisa dipakai mulai perintah berikutnya.",
   "connect.teamConnect": "Hubungkan untuk tim",
   "connect.teamWay": "Hubungkan sekali untuk seluruh tim dengan satu akun Google bersama, atau hubungkan akunmu sendiri.",
   "connect.ownConnect": "Hubungkan akun saya",

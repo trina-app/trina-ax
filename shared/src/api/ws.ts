@@ -290,7 +290,7 @@ export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), re
  * server, in its own sandbox. */
 export const ProgramPlace = z.enum(['computer', 'server'])
 export type ProgramPlace = z.infer<typeof ProgramPlace>
-/** One program of a paste card: its name, the exact command line with each secret shown as •••• (localCommandLines),
+/** One program of a paste card (or one install line, `install`): its name, the exact command line with each secret shown as •••• (localCommandLines),
  * and each secret as its own field. `filled`: the value was found in the person's own message in this chat and the
  * server holds it for this card (never sent here); the person may type another. `caution`: no item parsed from the
  * person's own recent messages is its exact twin (same command, arguments and setting names): the AI found or changed
@@ -301,6 +301,10 @@ export const ConnectProgramItem = z.object({
   fields: z.array(z.object({ name: z.string(), filled: z.boolean() })).max(40),
   caution: z.boolean(),
   computerOnly: z.literal(true).optional(),
+  /** an install line (npm i -g, pip install, pipx install, uv tool install): `line` is the command that installs it into
+   * the person's own dev environment on the team server, for them alone ("Just me"), wherever the card's programs run.
+   * No fields. Older servers never send it. */
+  install: z.literal(true).optional(),
 })
 export type ConnectProgramItem = z.infer<typeof ConnectProgramItem>
 /** A paste card's programs, where they may run (the first is the default) and whether "Everyone" is offered (an owner or

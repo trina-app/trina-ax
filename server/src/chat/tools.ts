@@ -80,7 +80,7 @@ import { recordSkillRead, recordSkillUse } from '../admin/skill-usage'
 import { templateToolRefusal } from './schedule-templates'
 import { cleanAiTitle, graphemes, setAiTitle, titleToolOffered } from './title'
 import { recordSent } from '../tools/connection-urls'
-import { BOX_SHELL_TOOL, boxShellTool, callerOf } from '../devenv/tool'
+import { BOX_SHELL_TOOL, boxShellTool, callerOf, type BoxShellHost } from '../devenv/tool'
 import { mayRunCommands } from '../devenv/setting'
 import { inOldWorkFolder, noteSharedReads, runsInWorkFolder, spaceOf, workFolderAt, workFolderChange } from '../devenv/srt/runner'
 import { NO_WORK_WORDS, workUnavailableText } from '../devenv/work-files'
@@ -417,8 +417,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   if (exec.files) exec.files.placeInput = (value, dest, max, signal) => stagePlaceInput(exec, exec.files, value, dest, max, signal)
   if (exec.devEnv) {
     const person = turnPerson(exec)
-    add(boxShellTool({
-      queueStep: boxShellQueueStep(exec),
+    const host: BoxShellHost = {
       ctx: exec.rt.ctx, project: exec.devEnv.project, userId: exec.spec.userId, turnId: exec.spec.turnId, chatId: exec.spec.chatId, signal: exec.abort.signal,
       ...(exec.devEnv.shared ? { shared: exec.devEnv.shared } : {}),
       ...(exec.devEnv.documents ? { documents: true } : {}),
@@ -443,7 +442,11 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
         const answer = await exec.waitForPerson({ kind: 'dev_env_site', requestId: uuidv7(), host, command, ...(o?.listFull ? { listFull: true as const } : {}), expiresAt: new Date(Date.now() + exec.rt.askUserTimeoutMs()).toISOString() }, { timeoutMs: exec.rt.askUserTimeoutMs() })
         return answer === 'once' || answer === 'always' || answer === 'deny' ? answer : null
       },
-    }))
+    }
+    add(boxShellTool({ ...host, queueStep: boxShellQueueStep(exec) }))
+    // a paste card's install line (chat/connect-paste.ts) runs through the same host, only where box_shell is offered
+    // (not a confidential chat, where add() keeps to the local tools)
+    if (tools.has(BOX_SHELL_TOOL)) exec.boxShellHost = host
   }
   // the chat's work folder (devenv/work-files.ts): read opens what box_shell's commands made there, and
   // save_work_file hands a finished file over. Only where box_shell itself was offered (not a confidential chat, where

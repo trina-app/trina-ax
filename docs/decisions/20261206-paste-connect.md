@@ -63,7 +63,9 @@
     rule); a computer program stays owner-only, and a personal server program is its owner's only;
   - `usable`'s team filter leaves out computer programs only.
 - **D8. CLI installs** on hosted are personal only, into the person's own home, `$HOME/.local/bin` last on PATH
-  (PR-7).
+  (PR-7). npm installs into its global prefix there (`npm_config_prefix=$HOME/.local`); pip, pipx and uv lines install
+  with `uv tool install` (`UV_TOOL_BIN_DIR=$HOME/.local/bin`), because a run's Python is a venv with the user site off
+  (`PYTHONNOUSERSITE`), so `pip install --user` cannot work there. Only the paste's package names run, quoted.
 - **D9. What members see** of a team program: its name, its tools, "On the team server" and the command with every
   secret as `••••` (the API's `local` spec carries names only). No Turn off for the team and no Remove.
 

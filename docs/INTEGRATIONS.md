@@ -359,10 +359,24 @@ A card always comes with one plain sentence of the AI before it, and the AI says
   with `createProgram` and started; on this computer with `createLocal`, and the desktop app's own confirm window asks
   for the values it has none of (`desktop/src/main/local-confirm-window.ts`), kept sealed on that computer only (a
   value from the person's message is not carried there). Several servers in one paste: one row each with a tick box,
-  one Connect, and the AI hears each one's state. One remote address alone goes to the usual address card. A CLI
-  install line is not added yet (PR-7); a Docker program runs only on a computer; one that is already connected gets
-  no second card. Secrets never reach the answer, the steps, the tool events, the activity log or the server log
-  (`tests/security/connect-paste-secrets.test.ts`).
+  one Connect, and the AI hears each one's state. One remote address alone goes to the usual address card. A Docker
+  program runs only on a computer; one that is already connected gets no second card. Secrets never reach the answer,
+  the steps, the tool events, the activity log or the server log (`tests/security/connect-paste-secrets.test.ts`).
+- **A pasted install line** (the same decision, D8; PR-7). `npm i -g x`, `pip install x`, `pipx install x` or
+  `uv tool install x` shows on the same card as a row of its own (`install`), for the person alone: never "Everyone"
+  (the row is off while it is chosen, and Connect refuses it for everyone), never for a team card. After Connect the
+  tool installs it into the person's own dev environment on the team server through the turn's `box_shell` host
+  (every check a command has: the dev environment on for them, the allowed sites, the time limit), and the AI hears
+  `{installed, programs}` per line. npm installs into its global prefix in the run's home (`npm_config_prefix`,
+  `$HOME/.local`); pip, pipx and uv lines install with `uv tool install` (one venv per package: pip `--user` stays off
+  in a run, whose Python is a venv with the user site off). Only the package names of the paste run, quoted; its
+  options never do. The programs land in `$HOME/.local/bin`, the **last** entry of a run's PATH
+  (`server/src/devenv/srt/config.ts` `personalBin`), after the git wrapper, node, Python, uv and the system's folders,
+  so a personal `npm i -g git` never runs in place of the git wrapper (attack line `CLI1`, `tests/linux/srt-attack.ts`).
+  They work from the next command. A project chat's commands have their own home (QA TC-4939), so a program installed
+  there works in that project's commands. Not offered: in a shared chat (each command there starts with a fresh home),
+  in documents mode, without the dev environment, and team-wide. `brew install` (and apt) is refused with the reason:
+  system programs come from `scripts/system/packages.json`; on the desktop it runs in the person's own terminal.
 - **Where it is not offered.** Scheduled runs have nobody to finish a card: the tool answers "skipped" at once.
   Sub-agents never get the tool (`PARENT_ONLY_TOOLS`). Confidential chats (Safe operations) do not offer it: it is not a
   local tool, and connected services are not offered there either.

@@ -1227,6 +1227,8 @@ export const es: Record<MessageKey, string> = {
   "programs.err.crashed": "Se detuvo tres veces en 10 minutos en el servidor del equipo.",
   "programs.err.failed": "No pudo iniciarse en el servidor del equipo.",
   "programs.step.restart": "Revise el comando y pulse Reiniciar.",
+  "connect.installTitle": "Instalar {name}",
+  "connect.installNote": "Se instala en su propio entorno de desarrollo del servidor del equipo, solo para usted. Funciona desde su próximo comando.",
   "connect.teamConnect": "Conectar para el equipo",
   "connect.teamWay": "Conéctelo una vez para todo el equipo con una cuenta de Google compartida, o conecte la suya.",
   "connect.ownConnect": "Conectar la mía",

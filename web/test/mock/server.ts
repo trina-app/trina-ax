@@ -2365,7 +2365,9 @@ export class MockServer {
       const requestId = 'pc-files'
       const caution = /caution/i.test(prompt)
       const two = /\btwo\b/i.test(prompt)
-      const items = two
+      // "installonly": one install line; "install": a program and an install line (PR-7: the person's own, "Just me")
+      const cow = { name: 'cowsay', line: "npm install -g --no-fund --no-audit 'cowsay'", fields: [], caution: false, install: true as const }
+      const items = /installonly/i.test(prompt) ? [cow] : /\binstall\b/i.test(prompt) ? [{ name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1', fields: [], caution: false }, cow] : two
         ? [
             { name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1 --root ~/Documents/Acme', fields: [], caution: false },
             { name: 'acme-crm', line: 'npx -y @acme/crm-mcp --api-key ••••', fields: [{ name: 'API_KEY', filled: false }], caution: true },
@@ -2374,7 +2376,7 @@ export class MockServer {
       const admin = user.role === 'owner' || user.role === 'admin'
       const request: TurnRequest = {
         kind: 'connect_service', requestId, target: 'program', name: items.map((x) => x.name).join(', '), scope: 'personal',
-        program: { items, places: /computer/i.test(prompt) ? ['computer', 'server'] : ['server'], everyone: admin },
+        program: { items, places: /computer/i.test(prompt) ? ['computer', 'server'] : ['server'], everyone: admin && !/installonly/i.test(prompt) },
         why: 'Acme 파일을 AI가 읽을 수 있게 붙여 달라고 하셨어요.', expiresAt: new Date(Date.now() + 60_000).toISOString(),
       }
       this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })

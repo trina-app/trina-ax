@@ -1246,6 +1246,8 @@ export const ko = {
   "programs.err.crashed": "팀 서버에서 10분 안에 세 번 멈췄어요.",
   "programs.err.failed": "팀 서버에서 시작하지 못했어요.",
   "programs.step.restart": "명령을 확인한 뒤 다시 시작을 눌러 주세요.",
+  "connect.installTitle": "{name} 설치",
+  "connect.installNote": "팀 서버에 있는 내 개발 환경에 나만 쓰도록 설치해요. 다음 명령부터 바로 쓸 수 있어요.",
   "connect.teamConnect": "팀으로 연결",
   "connect.teamWay": "공유 Google 계정 하나로 팀 전체에 한 번에 연결하거나, 내 계정을 연결하세요.",
   "connect.ownConnect": "내 계정 연결",

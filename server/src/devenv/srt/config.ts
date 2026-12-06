@@ -525,6 +525,13 @@ export const boxBrowser = (platform: DevPlatform = devPlatform(), file: string =
   try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile() ? file : null } catch { return null }
 }
 
+/** Where a person's own command-line programs install in a run's home (npm's global prefix, uv's tools): `npm i -g x`
+ * and `uv tool install x` there need no root and stay the person's (docs/decisions/20261206-paste-connect.md D8). */
+export const personalPrefix = (home: string) => path.join(home, '.local')
+/** The folder of those programs: the LAST entry of a run's PATH (runEnv), after the git wrapper, node, Python, uv and the
+ * system's folders, so a program installed there never runs in place of one of them. */
+export const personalBin = (home: string) => path.join(personalPrefix(home), 'bin')
+
 /** The whole environment of a run. Nothing comes from the server's own environment (srt passes its caller's
  * environment to the command). srt adds its proxy variables. */
 export function runEnv(i: EnvInput): Record<string, string> {
@@ -541,8 +548,10 @@ export function runEnv(i: EnvInput): Record<string, string> {
     // macOS: Trina's Python 3 (install-srt-mac.sh), git and make of the Command Line Tools directly (the /usr/bin stubs
     // run xcrun, which needs the developer folder that xcode-select names), Homebrew's programs when the Mac has them
     // (MAC_SYSTEM_READ_PATHS); /usr/local is not readable there
-    // the git wrapper first (git-guard.ts): every git call checks the repository's settings
-    PATH: mac ? `${devenvPaths(i.base).bin}:${node}:${boxPython ?? '/opt/trina/python3/bin'}:${BOX_UV_BIN}:/Library/Developer/CommandLineTools/usr/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${devenvPaths(i.base).bin}:${node}:${boxPython ? `${boxPython}:` : ''}${BOX_UV_BIN}:/usr/local/bin:/usr/bin:/bin`,
+    // the git wrapper first (git-guard.ts): every git call checks the repository's settings. The person's own programs
+    // (personalBin: npm i -g, uv tool install) come LAST, so nothing installed there can stand in for git, node, python
+    // or a system program (docs/decisions/20261206-paste-connect.md D8)
+    PATH: (mac ? `${devenvPaths(i.base).bin}:${node}:${boxPython ?? '/opt/trina/python3/bin'}:${BOX_UV_BIN}:/Library/Developer/CommandLineTools/usr/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` : `${devenvPaths(i.base).bin}:${node}:${boxPython ? `${boxPython}:` : ''}${BOX_UV_BIN}:/usr/local/bin:/usr/bin:/bin`) + `:${personalBin(home)}`,
     ...(nodeLibs ? { NODE_PATH: nodeLibs } : {}),
     // Korean, Japanese and Chinese in what a command draws (ffmpeg drawtext, matplotlib, LibreOffice): QA TC-7043
     ...(fonts ? { FONTCONFIG_FILE: path.join(fonts, 'fonts.conf'), MATPLOTLIBRC: path.join(fonts, 'matplotlibrc') } : {}),
@@ -563,6 +572,11 @@ export function runEnv(i: EnvInput): Record<string, string> {
     CI: '1',
     SHELL: '/bin/bash',
     npm_config_cache: path.join(home, '.npm'),
+    // `npm i -g` and `uv tool install` (pip, pipx) install into the run's own home: their programs land in
+    // personalBin, the end of PATH. pip --user stays off (PYTHONNOUSERSITE, git-guard.ts; the box's Python is a venv)
+    npm_config_prefix: personalPrefix(home),
+    UV_TOOL_DIR: path.join(personalPrefix(home), 'share', 'uv', 'tools'),
+    UV_TOOL_BIN_DIR: personalBin(home),
     PIP_CACHE_DIR: path.join(home, '.cache', 'pip'),
     PLAYWRIGHT_BROWSERS_PATH: '0',
     // the browser that starts here, for the tools that read a path from the environment: the command that adds the
