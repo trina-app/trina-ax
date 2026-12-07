@@ -73,6 +73,9 @@ type restoreInfo struct {
 	IdentityAge       string          `json:"identityAge"`
 	CredentialsKeyAge *string         `json:"credentialsKeyAge"`
 	Expect            json.RawMessage `json:"expect"`
+	// KeepSignIns: a server move (the CP's final backup of the stopped server): the restore keeps the sign-ins
+	// (admin.js restore-artifacts --keep-sign-ins). Absent or false: every sign-in ends.
+	KeepSignIns bool `json:"keepSignIns"`
 }
 
 func (e *Enroller) enroll(relay *relayKey, oneTime *oneTimeIdentity) (*enrollResponse, error) {
