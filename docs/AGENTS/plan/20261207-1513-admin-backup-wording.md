@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 15:13
 - Branch: `fix/admin-backup-wording`
-- Status: in progress
+- Status: done
 - Where: web/src/i18n (six languages), server/src/system/messages-linux.ts. Why: the screen must say only what is true
   (launch QA, release 0.44.1)
 - Version impact: patch: wording only, no behaviour change
@@ -52,4 +52,7 @@ tests/unit/g-linux-diag.test.ts`.
 
 ## Result
 
-(filled in at the end)
+Built as planned. `system.backupsDesc` (six web dictionaries) now reads "Saved on this server every night and kept for
+N days"; the Linux/hosted `backupNone` check says "on this server". The web mock answers `retentionDays` (3 in cloud
+mode, else 14) like the real server, so the card's text shows in e2e and walks. Test:
+`tests/unit/g-backup-retention-number.test.ts` checks "this server" in every language and no off-site word.
