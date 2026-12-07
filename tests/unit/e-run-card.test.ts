@@ -7,7 +7,10 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { homeWalk, longRunning, promptBefore, runOutputText, runRisk, runStepText, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
+import { homeWalk, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
+import { runRisks } from '../../desktop/src/common/run-risk'
+
+const runRisk = (c: string, o: { home: string; folderIsHome: boolean; outside?: boolean }) => runRisks(c, o)[0]?.kind ?? null
 import { CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, panelRect } from '../../desktop/src/common/run-card-place'
 import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
 import { newFolderName, newFolderSource, pickedFolder, safeFolderName } from '../../desktop/src/main/terminal'
