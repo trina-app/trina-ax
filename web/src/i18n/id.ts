@@ -852,6 +852,7 @@ export const id: Record<MessageKey, string> = {
   "chat.cardSkipped": "Dilewati",
   "chat.cardAnswerAll": "Memilih {choice} untuk semua {count}",
   "chat.cardAnswered": "Dijawab",
+  "chat.steered": "Dikirim ke jawaban",
   'chat.inTrash': "Chat ini sudah dihapus dan akan hilang permanen pada {date}. Pilih Urungkan untuk melanjutkan.",
   "chat.footer": "AI bisa salah. Cek lagi informasi penting. Hanya Anda yang dapat melihat obrolan baru.",
   "chat.toBottom": "Ke pesan terbaru",

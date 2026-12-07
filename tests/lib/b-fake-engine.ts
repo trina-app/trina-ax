@@ -105,6 +105,13 @@
 //                                            a short pause (the model reads the result before its next call)
 //   @fake {"init": {"tools": [...], "agents": [...], "plugins": [...]}}  what the init event reports (lockdown check tests)
 //   @fake {"echo": "agents" | "subagentPrompt" | "args"}  say the --agents file, the sub-agents' instructions, argv
+// With `--input-format stream-json --replay-user-messages` (a chat turn when the launcher takes input lines, chat/steer.ts)
+// it acts like Claude Code 2.1.333 there: the message is the first stdin line and stdin stays open; it replays each user
+// line it reads (isReplay); a line that arrives while it works is read after its next tool call (replayed right after
+// that tool's result); after its result it waits: another line runs as a second turn (replayed, then "second: <its last
+// line>", a second result with the process's totals), the end of stdin ends it.
+//   @fake {"waitSteer": 1}                   wait (up to 20 s) until that many lines came after the message
+//   @fake {"saySteered": true}               say the last line of each line read so far ("steered=a|b")
 // Every team tool call carries Claude Code's _meta {"claudecode/toolUseId": <the tool_use id>}.
 // Like Claude Code it honours --max-turns: a tool call past that many ends the run with result subtype
 // "error_max_turns" (is_error, exit 1), keeping the session and the answer so far.
@@ -118,15 +125,41 @@ if (argv[0] === '--version') { process.stdout.write('0.0.1 (fake engine)\n'); pr
 if (argv[0] === 'setup-token') { const { fakeSetupToken } = await import('./fake-claude-login'); process.exit(await fakeSetupToken(argv)) }
 const codex = argv[0] === 'exec'
 const arg = (name: string) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined }
-const stdin = await new Response(Bun.stdin.stream()).text()
+// a chat turn that takes the person's next messages (stream-json in, replayed, stdin open): lines read one by one
+const steerMode = !codex && arg('--input-format') === 'stream-json' && argv.includes('--replay-user-messages')
+const inbox: string[] = []
+let stdinEnded = false
+let inboxWake: (() => void) | null = null
+async function readLines(first: (l: string) => void) {
+  const dec = new TextDecoder()
+  let buf = ''
+  let gotFirst = false
+  for await (const c of Bun.stdin.stream() as unknown as AsyncIterable<Uint8Array>) {
+    buf += dec.decode(c, { stream: true })
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i); buf = buf.slice(i + 1)
+      if (!l.trim()) continue
+      if (!gotFirst) { gotFirst = true; first(l) } else { inbox.push(l); inboxWake?.() }
+    }
+  }
+  if (!gotFirst) first(buf)
+  stdinEnded = true
+  inboxWake?.()
+}
+const stdin = steerMode ? await new Promise<string>((res) => { void readLines(res) }) : await new Response(Bun.stdin.stream()).text()
 // stdout is a pipe to the launcher: a big line (a 400 kB tool result) may still be on its way when the run ends, so
 // finish() exits only once every write has been flushed (process.exit right away dropped the answer and the result
-// event on a busy machine). After finish() nothing else is written and no further directive runs.
+// event on a busy machine). After finish() no further directive runs (`stopped`); nothing else is written once it
+// exits (`exiting`), except a second turn of a steer-mode run.
 let stopped = false
+/** a steer-mode run's later turn (afterResult) says its text although the directives have stopped */
+let secondTurn = false
+let exiting = false
 let pendingWrites = 0
 let onDrained: (() => void) | null = null
 const out = (o: unknown) => {
-  if (stopped) return
+  if (exiting) return
   pendingWrites++
   process.stdout.write(JSON.stringify(o) + '\n', () => { if (--pendingWrites === 0) onDrained?.() })
 }
@@ -166,7 +199,7 @@ if (codex) {
     sessionId = arg('--resume')!
     resumed = true
     const restored = path.join(projects, 'restored', `${sessionId}.jsonl`)
-    if (!fs.existsSync(restored) || stdin.includes('"loseSession"')) {
+    if (!fs.existsSync(restored) || message.includes('"loseSession"')) {
       process.stderr.write(`No conversation found with session ID: ${sessionId}\n`)
       out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: `No conversation found with session ID: ${sessionId}`, session_id: sessionId, usage: { input_tokens: 0, output_tokens: 0 } })
       process.exit(1)
@@ -215,6 +248,23 @@ if (codex) out({ type: 'thread.started', thread_id: sessionId })
 else {
   const init = ownWords(message).split('\n').filter((l) => l.startsWith('@fake ')).map((l) => { try { return JSON.parse(l.slice(6)) } catch { return {} } }).find((d) => d.init)?.init
   out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: init?.tools ?? [], ...(init?.agents ? { agents: init.agents } : {}), ...(init?.plugins ? { plugins: init.plugins } : {}) })
+  if (steerMode) out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: message }] }, session_id: sessionId, parent_tool_use_id: null, isReplay: true })
+}
+/** the text of a stream-json user line */
+const lineText = (l: string) => { try { const c = JSON.parse(l)?.message?.content; return Array.isArray(c) ? c.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text)).join('\n') : String(c ?? '') } catch { return '' } }
+/** lines read after the message, as Claude Code reads them at a tool boundary: replayed, then part of the conversation */
+const steered: string[] = []
+function readSteers() {
+  while (inbox.length) {
+    const text = lineText(inbox.shift()!)
+    steered.push(text)
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, session_id: sessionId, parent_tool_use_id: null, isReplay: true })
+  }
+}
+async function waitInbox(n: number, ms = 20_000) {
+  const until = Date.now() + ms
+  while (steered.length + inbox.length < n && !stdinEnded && Date.now() < until) await new Promise<void>((r) => { inboxWake = r; setTimeout(r, 100) })
+  inboxWake = null
 }
 
 // consecutive says form one text block, like one Claude message part (a tool call closes it)
@@ -231,7 +281,7 @@ function closeBlock() {
 const ECHO_DELTAS = 100
 /** `chunk`: characters per delta (each delta is followed by a 2 ms pause) */
 async function say(text: string, chunk = 7) {
-  if (!text || stopped) return
+  if (!text || (stopped && !secondTurn)) return
   if (codex) { codexText += text; return }
   if (!blockOpen) { out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } }); blockOpen = true }
   for (let i = 0; i < text.length; i += chunk) {
@@ -292,6 +342,7 @@ async function tool(name: string, args: unknown, expectImage = false, inspectIma
   const isError = !!r.result?.isError || !!r.error
   if (codex) out({ type: 'item.completed', item: { id, type: 'mcp_tool_call', server: 'team', tool: name, arguments: args, status: 'completed', result: { content, is_error: isError } } })
   else out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] } })
+  if (steerMode) readSteers()
   if(expectImage) {
     const image=content.find((c:any)=>c.type==='image' && c.mimeType==='image/jpeg' && typeof c.data==='string')
     return image ? 'IMAGE_BLOCK_OK:image/jpeg' : 'IMAGE_BLOCK_MISSING'
@@ -320,8 +371,36 @@ function finish(o: { error?: string; refused?: boolean; maxTurns?: boolean } = {
       stop_reason: o.refused ? 'refusal' : 'end_turn', usage: { input_tokens: 100, output_tokens: 20 }, total_cost_usd: 0.001, ...(resultModelUsage ? { modelUsage: resultModelUsage } : {}) })
   }
   stopped = true
-  try { br?.kill() } catch {}
   const code = o.error || o.maxTurns ? 1 : 0
+  // stdin open: like Claude Code, a line that comes now runs as a second turn; the end of stdin ends the process
+  if (steerMode) { void afterResult(code); return }
+  exitWhenDrained(code)
+}
+async function afterResult(code: number) {
+  let results = 1
+  for (;;) {
+    while (!inbox.length && !stdinEnded) await new Promise<void>((r) => { inboxWake = r })
+    inboxWake = null
+    if (!inbox.length) break
+    const text = lineText(inbox.shift()!)
+    steered.push(text)
+    results++
+    out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: [] })
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, session_id: sessionId, parent_tool_use_id: null, isReplay: true })
+    secondTurn = true
+    await say(`second: ${text.trim().split('\n').at(-1) ?? ''}`)
+    closeBlock()
+    secondTurn = false
+    if (sessionFile) fs.writeFileSync(sessionFile, [...history, { role: 'user', text: message }, { role: 'assistant', text: answer }].map((l) => JSON.stringify(l)).join('\n') + '\n')
+    // like 2.1.333: usage is this turn's, total_cost_usd and modelUsage the process's so far
+    out({ type: 'result', subtype: 'success', is_error: false, result: answer, session_id: sessionId, num_turns: 1, stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 20 }, total_cost_usd: 0.001 * results,
+      ...(resultModelUsage ? { modelUsage: Object.fromEntries(Object.entries(resultModelUsage).map(([k, v]: [string, any]) => [k, { ...v, inputTokens: Number(v?.inputTokens ?? 0) * results, outputTokens: Number(v?.outputTokens ?? 0) * results }])) } : {}) })
+  }
+  exitWhenDrained(code)
+}
+function exitWhenDrained(code: number) {
+  exiting = true
+  try { br?.kill() } catch {}
   if (pendingWrites === 0) process.exit(code)
   onDrained = () => process.exit(code)
   setTimeout(() => process.exit(code), 10_000).unref?.() // a reader that never drains the pipe: give up like before
@@ -580,6 +659,8 @@ for (const d of directives) {
   cliAuthText = d.cliAuthText === true
   if (stopped) break
   if (d.say !== undefined) await say(String(d.say))
+  else if (d.waitSteer !== undefined) await waitInbox(Number(d.waitSteer))
+  else if (d.saySteered) await say(`steered=${steered.map((t) => t.trim().split('\n').at(-1)).join('|')}`)
   else if (d.think !== undefined) await think(String(d.think))
   else if (d.sessionNow) {
     // like Claude Code, which writes the person's message into its session file at once and the answer only when a

@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import type { EngineEvent, LaunchRequest } from '@mycel/shared'
+import { launcherTakesInput, type LaunchHandle } from '../../server/src/native'
 import type { Running } from '../../server/src/server'
 import { buildTurnPrompt } from '../../server/src/chat/prompt'
 import { buildClaudeLaunch, type ClaudeConf } from '../../server/src/engine/claude'
@@ -24,12 +25,16 @@ export interface TurnRequest {
   model?: string; fallbackModel?: string
   maxTurns?: number; timeoutMs?: number
   onEvent?: (e: EngineEvent) => void
+  /** Claude: stream-json input with stdin kept open (default: when the launcher takes input lines, as the product) */
+  input?: boolean
 }
 export interface TurnResult {
   turnId: string; text: string; events: EngineEvent[]; sessionId: string | null
   error: { code: string; message: string } | null
   retried: ('refused' | 'resume')[]
   init?: any; result?: any; codexItems?: Map<string, number>; exitCode: number | null; stderr: string
+  /** Claude: the launch had input (stream-json in), and how many of its user lines came back replayed */
+  input?: boolean; replays?: number
 }
 
 export class TurnRunner {
@@ -84,18 +89,18 @@ export class TurnRunner {
   }
 
   /** launch through the launcher; feed stdout lines to `onLine`; bind the engine's process group to the turn */
-  private async launch(turnId: string, lr: LaunchRequest, onLine: (l: string) => void) {
+  private async launch(turnId: string, lr: LaunchRequest, onLine: (l: string, h: LaunchHandle) => void) {
     const h = this.srv.launcher!.launch(lr)
     const out = new Utf8Lines()
     const err = new Utf8Text(20000)
     let exit: any = null
     for await (const e of h.events) {
       if (e.ev === 'started') this.srv.turns.bind(turnId, e.pgid)
-      else if (e.ev === 'stdout') { for (const l of out.push(Buffer.from(e.b64, 'base64'))) if (l.trim()) onLine(l) }
+      else if (e.ev === 'stdout') { for (const l of out.push(Buffer.from(e.b64, 'base64'))) if (l.trim()) onLine(l, h) }
       else if (e.ev === 'stderr') err.push(Buffer.from(e.b64, 'base64'))
       else if (e.ev === 'exit' || e.ev === 'error') exit = e
     }
-    for (const l of out.end()) if (l.trim()) onLine(l)
+    for (const l of out.end()) if (l.trim()) onLine(l, h)
     return { exit, stderr: err.text }
   }
 
@@ -107,12 +112,18 @@ export class TurnRunner {
     let stashFile: string
     let model = req.model
     const proxyToken = conf.modelProxy ? issueProxyToken(this.srv.db, t.turnId, req.userId, { ttlMs: (req.timeoutMs ?? 20 * 60_000) + 60_000 }) : undefined
+    // as the product launches a chat turn (chat/turn.ts): with a launcher that takes input lines, the message is a
+    // stream-json line and stdin stays open (closed at the result here: nothing else is written into it), so the
+    // lockdown runs check the launch the product makes (docs/decisions/20261207-steer-running-answer.md)
+    const input = req.input ?? await launcherTakesInput(this.srv.launcherSock, 2000)
+    res.input = input
     for (let attempt = 0; attempt < 3; attempt++) {
       const parser = new ClaudeStreamParser()
       const events: EngineEvent[] = []
-      const lr = buildClaudeLaunch({ turnId: t.turnId, chatDir: t.chatDir, token: t.token, systemPrompt: t.prompt(!resume), message: req.message, sessionId: sid, resume,
+      const lr = buildClaudeLaunch({ turnId: t.turnId, chatDir: t.chatDir, token: t.token, systemPrompt: t.prompt(!resume), message: req.message, sessionId: sid, resume, input,
         stash: resume ? fs.readFileSync(this.sessionStash(req.chatId, sid)) : null, model, maxTurns: req.maxTurns ?? 12, timeoutMs: req.timeoutMs ?? 20 * 60_000, proxyToken }, conf)
-      const { exit, stderr } = await this.launch(t.turnId, lr, (l) => { for (const e of parser.push(l)) { events.push(e); req.onEvent?.(e) } })
+      const { exit, stderr } = await this.launch(t.turnId, lr, (l, h) => { for (const e of parser.push(l)) { events.push(e); req.onEvent?.(e) } if (input && parser.results) h.closeInput?.() })
+      res.replays = parser.replays
       res.exitCode = exit?.code ?? null; res.stderr = stderr; res.init = parser.init; res.result = parser.result
       const noConv = /No conversation found/i.test(stderr + JSON.stringify(parser.result ?? ''))
       if (resume && noConv && !res.retried.includes('resume')) { // stash lost/unusable -> fresh session from DB history

@@ -852,6 +852,7 @@ export const ko = {
   "chat.cardSkipped": "건너뜀",
   "chat.cardAnswerAll": "{count}개 모두 {choice} 선택함",
   "chat.cardAnswered": "답함",
+  "chat.steered": "답변에 전달했어요",
   "chat.inTrash": "삭제한 채팅이에요. {date}에 완전히 지워져요. 실행 취소를 누르면 이어서 대화할 수 있어요.",
   "chat.footer": "AI는 실수할 수 있어요. 중요한 내용은 확인해 주세요. 새 채팅은 나만 볼 수 있어요.",
   "chat.toBottom": "최신 메시지로 이동",

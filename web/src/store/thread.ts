@@ -73,7 +73,15 @@ export function applyDone(messages: ViewMessage[], final: Message): ViewMessage[
   if (i < 0) return null
   const next = messages.slice()
   next[i] = final
-  return next
+  // a message sent into the answer that it never read went back to the waiting ones (Message.steered): no longer one
+  // of the answer's parents, so it leaves the thread here
+  let parent = final.parentId
+  const gone = new Set<string>()
+  for (let k = i - 1; k >= 0 && next[k]!.role === 'user' && next[k]!.steered; k--) {
+    if (next[k]!.id === parent) parent = next[k]!.parentId
+    else gone.add(next[k]!.id)
+  }
+  return gone.size ? next.filter((m) => !gone.has(m.id)) : next
 }
 
 /**
@@ -94,6 +102,15 @@ export function applyCreated(messages: ViewMessage[], msg: Message): ViewMessage
     if (msg.status === 'streaming' && cur.status !== 'streaming' && !cur.local) return messages
     next[i] = cur.status === 'streaming' && msg.status === 'streaming' && cur.content.length > msg.content.length ? { ...msg, content: cur.content, steps: cur.steps } : msg
     return next
+  }
+  // a message sent into the running answer (Message.steered): it goes between the answer and what the answer followed
+  if (msg.steered && msg.parentId) {
+    const a = messages.findIndex((m) => m.role === 'assistant' && m.parentId === msg.parentId)
+    if (a >= 0) {
+      const next = messages.slice()
+      next.splice(a, 1, msg, { ...messages[a]!, parentId: msg.id })
+      return next
+    }
   }
   // the server's copy of a question this page is sending (the event can come before the POST's answer); a copy whose
   // parent is not known yet (sent before the messages were in) answers under the server's active leaf: not matched

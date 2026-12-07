@@ -852,6 +852,7 @@ export const en: Record<MessageKey, string> = {
   "chat.cardSkipped": "Skipped",
   "chat.cardAnswerAll": "Chose {choice} for all {count}",
   "chat.cardAnswered": "Answered",
+  "chat.steered": "Sent into the answer",
   'chat.inTrash': "This chat is deleted and will be removed for good on {date}. Undo to keep chatting.",
   "chat.footer": "AI can make mistakes. Check important information. Only you can see new chats.",
   "chat.toBottom": "Jump to the latest",

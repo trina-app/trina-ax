@@ -51,6 +51,9 @@ export async function runClaudeLockdown() {
   const check = (name: string, ok: boolean, detail = '') => checks.push({ name, ok, detail: String(detail).slice(0, 300) })
   const tools = [...(init.tools ?? [])].sort()
   check('init event present', !!res.init, res.stderr)
+  // the launch the product makes with a launcher that takes input lines (chat/turn.ts, chat/steer.ts): the message as a
+  // stream-json line, stdin kept open until the result, the message replayed once; the lock below is checked on it
+  check('stream-json input: the message replayed once', res.input === true && res.replays === 1, JSON.stringify({ input: res.input, replays: res.replays }))
   check(`tools are exactly our team tools + WebSearch${search ? ' + ToolSearch (a tool-search turn)' : ''}`, JSON.stringify(tools) === JSON.stringify([...allowed].sort()), JSON.stringify(tools))
   check('MCP servers: team only, connected', (init.mcp_servers ?? []).length === 1 && init.mcp_servers[0].name === 'team' && init.mcp_servers[0].status === 'connected', JSON.stringify(init.mcp_servers))
   check('no skills', (init.skills ?? []).length === 0, JSON.stringify(init.skills))

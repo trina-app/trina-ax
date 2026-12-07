@@ -66,6 +66,7 @@ import { AttachCopyError, copyTeamAttachments, discardCopies } from '../chat/att
 import { editState, restoreTo, saveText, tellChatOnAiVersions } from '../chat/chat-file-edit'
 import { streamFile } from '../team-files/download'
 import { SAFE_OPS_TEXT } from '../safe-ops/strings'
+import { steerable } from '../chat/steer'
 import { Audiences, accountSeesProject, chatFor, memberWhileTrashed, chatPeople, chatView, isSharedRow, liveChat, messageFor, messageView, projectCanShare, projectShare, rulesInPlace, severalAuthors, sharesNewChats, type ChatAccess, type ChatPeople } from '../chat/shared'
 import { AnswerSight } from '../chat/shared-answers'
 import { chatFinder, chatWordPass } from '../chat/chat-search'
@@ -991,11 +992,28 @@ export const chatsRoutes: RouteModule = {
       ...(turnZone(b.timeZone) ? { timeZone: turnZone(b.timeZone) } : {}), ...(b.upload ? { upload: true, ...(b.createdAt ? { createdAt: b.createdAt } : {}) } : {}),
     })
     kit.handle(API.listQueued, ({ c, params, auth }) => rt.sendQueue.view(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id))
+    /** a message of mine that already went into my running answer (the same id again: one more try of that POST) */
+    const steeredRow = (chatId: string, id: string, me: string) => ctx.db.query("SELECT id FROM messages WHERE chat_id = ? AND client_message_id = ? AND role = 'user' AND author_id = ?").get(chatId, id, me) as { id: string } | null
+    const steeredResult = (a: ChatAccess, auth: AuthInfo, id: string, rowId: string, locale: Locale) => {
+      const row = rt.store.messageRow(rowId)
+      return { ...rt.sendQueue.view(a.row.id, auth.user.id), ...(row ? { steered: { id, message: messageFor(rt, a.row, row, auth.user.id, locale) } } : {}) }
+    }
     kit.handle(API.addQueued, async ({ c, params, body, auth }) => {
       const a = chatOf(rt, c, auth, params.id, 'continue')
-      const input = await queuedInput(a, auth, body, c.get('locale'))
+      const locale = c.get('locale')
+      const input = await queuedInput(a, auth, body, locale)
+      const mine = !body.upload && rt.activeTurnUser(a.row.id) === auth.user.id
       // typed while my own answer runs and waits on a card of its call: typing instead is a no, as a send is (askerTyped)
-      if (!body.upload && rt.activeTurnUser(a.row.id) === auth.user.id) rt.askerTyped(a.row.id, auth.user.id)
+      if (mine) rt.askerTyped(a.row.id, auth.user.id)
+      const again = steeredRow(a.row.id, body.id, auth.user.id)
+      if (again) return steeredResult(a, auth, body.id, again.id, locale)
+      // plain text typed while my own answer runs goes into that answer when its engine takes it now (chat/steer.ts;
+      // a shared chat: only the asker's); nothing of mine waits before it, so the order stays; otherwise it waits
+      // (a used-up budget: it waits, as before, and its send says so)
+      if (mine && steerable(body) && !rt.sendQueue.hasWaiting(a.row.id, auth.user.id) && !budgetBlock(ctx.db, auth.user.id, locale)) {
+        const rowId = await rt.steer(a.row.id, auth.user.id, { id: body.id, content: body.content }, queuedFrom(c, auth))
+        if (rowId) return steeredResult(a, auth, body.id, rowId, locale)
+      }
       return rt.sendQueue.add(a.row.id, auth.user.id, input, queuedFrom(c, auth))
     })
     kit.handle(API.editQueued, ({ c, params, body, auth }) => rt.sendQueue.edit(chatOf(rt, c, auth, params.id, 'continue').row.id, auth.user.id, params.itemId, body.content, c.get('locale')))

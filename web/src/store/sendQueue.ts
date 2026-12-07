@@ -144,10 +144,19 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
     const since = heard.get(chatId) ?? 0
     entry.state = 'posting'
     try {
-      const q = await api.call(API.addQueued, { params: { id: chatId }, body: entry.body })
+      const r = await api.call(API.addQueued, { params: { id: chatId }, body: entry.body })
       if (gen !== generation) return false
       dropLocal(chatId, id)
+      const { steered, ...q } = r
       answered(chatId, since, q)
+      // it went into my running answer instead of waiting (docs/decisions/20261207-steer-running-answer.md): the message
+      // it became shows in the thread ("Sent into the answer"); nothing of it waits
+      if (steered) {
+        useChats.getState().messageArrived(chatId, steered.message)
+        cancelled.delete(id)
+        render(chatId)
+        return true
+      }
       // taken back meanwhile, or edited after the POST went: the server's copy follows
       if (cancelled.delete(id)) get().remove(chatId, id)
       else if (entry.edited) get().update(chatId, id, entry.body.content)

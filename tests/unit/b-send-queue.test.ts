@@ -19,6 +19,9 @@ const ws: Record<string, TestSocket> = {}
 let projectId: string
 beforeAll(async () => {
   h = await startHarness({ name: 'b-send-queue', askUserTimeoutMs: 20_000, stallTimeoutMs: 60_000 })
+  // the queue itself, as with an engine that takes no message mid-answer (Codex, an older launcher): the asker's own
+  // plain text goes into a running Claude answer instead (tests/unit/steer.test.ts)
+  h.rt().launcherInputOverride = false
   for (const u of ['alice', 'bob', 'carol']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   const p = await oldProject(h, 'alice', { name: 'Falcon', folderPath: 'projects/falcon', instructions: '' })
   projectId = p.id

@@ -431,7 +431,12 @@ export async function runApiAgent(o: { conf: ApiEngineConf; systemPrompt: string
   images?: boolean
   onImagesRefused?: () => void
   /** a model with a small context: the most estimated tokens the tool list may take (engine/api-tools-fit.ts) */
-  toolBudget?: number }): Promise<void> {
+  toolBudget?: number
+  /** the person's messages sent into this answer since the last round (chat/steer.ts, framed by the server), taken at
+   * each round's end: they go to the model as a user message after the round's tool results, as Claude Code delivers
+   * them at its next tool boundary. A round that answered without tools and has some waiting goes on with them (the
+   * same answer), as Claude Code runs a line read after its result as a second turn. */
+  steers?: () => string[] }): Promise<void> {
   // the hosted cloud: every call's address is checked first (public https only, system/egress.ts)
   const fetchFn = apiEngineFetch(o.fetchFn ?? fetch, { publicCheck: o.conf.setBy === 'admin' })
   // the tools left out for a small model, named in the instructions (engine/api-tools-fit.ts)
@@ -495,6 +500,13 @@ export async function runApiAgent(o: { conf: ApiEngineConf; systemPrompt: string
   const roundEmit = (e: EngineEvent) => { if (e.type === 'error' && e.code === 'context') held.tooLong = e; else o.emit(e) }
   let images = !!o.images
   let pictures = false
+  /** the person's messages sent into the answer, as one user message (links in them are theirs: allowed) */
+  const addSteers = (texts: readonly string[]) => {
+    if (!texts.length) return
+    const text = texts.join('\n\n')
+    guard.allow(text)
+    messages.push({ role: 'user', content: text })
+  }
   for (let step = 0; step < (o.maxSteps ?? MAX_STEPS); step++) {
     if (step > 0 && !held.tooLong) o.beforeRound?.()
     held.tooLong = null
@@ -526,7 +538,22 @@ export async function runApiAgent(o: { conf: ApiEngineConf; systemPrompt: string
     }
     cache.prevLast = messages.length - 1
     if (!r) { showCut(); return }
-    if (!r.calls.length) { finish(r.text); o.emit({ type: 'done' }); return }
+    if (!r.calls.length) {
+      // the person sent more while the model wrote its answer: what it wrote stays, and the answer goes on with their
+      // message (a round of the limit like any other)
+      // (none taken in the last round of the limit: they wait for the next answer instead)
+      const more = o.signal.aborted || step + 1 >= (o.maxSteps ?? MAX_STEPS) ? [] : o.steers?.() ?? []
+      if (!more.length) {
+        finish(r.text)
+        o.emit({ type: 'done' })
+        return
+      }
+      const shown = show(r.text.trim() ? r.text : '')
+      if (shown) { o.emit({ type: 'text', delta: '\n\n' }); lastText = '' }
+      if (r.text.trim()) messages.push({ role: 'assistant', content: r.text })
+      addSteers(more)
+      continue
+    }
     if (r.text.trim()) lastText = r.text
     // stopped while this round answered (Stop, or the budget its usage used up): its tool calls are not run
     if (o.signal.aborted) return
@@ -580,6 +607,9 @@ export async function runApiAgent(o: { conf: ApiEngineConf; systemPrompt: string
       messages.push({ role: 'user', content: [{ type: 'text', text: imagesLabel(shown) }, ...shown.flatMap((x) => x.parts)] })
       pictures = true
     }
+    // the person's messages sent into the answer meanwhile: after this round's results, before the next request
+    // (not after the last round of the limit: no request reads them, they wait for the next answer)
+    if (step + 1 < (o.maxSteps ?? MAX_STEPS)) addSteers(o.steers?.() ?? [])
     if (more) tools = offer()
   }
   // the per-answer limit of tool rounds: the turn records it (stopReason 'tool_limit') and the chat offers "continue"

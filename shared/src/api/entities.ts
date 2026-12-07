@@ -893,6 +893,11 @@ export const Message = z.object({
    * skill (its file's first version), when that is someone else than the person who asked and not a starter pack's
    * text: "김지훈님의 팀 스킬 '견적서 쓰기' · 팀 파일 1개" */
   receipt: z.object({ skill: z.object({ path: z.string(), name: z.string(), by: z.string().optional() }), teamFiles: z.number().int().nonnegative() }).optional(),
+  /** questions only: sent while the answer after it was running and delivered into that answer, which read it at its
+   * next step (docs/decisions/20261207-steer-running-answer.md). Its parent is the question it followed (a user
+   * message), and the answer's parent is it. The apps show one quiet line under it ("Sent into the answer"); it
+   * cannot be edited (an edit would need an answer as its parent). Absent: an ordinary question */
+  steered: z.literal(true).optional(),
   /** a shared project chat's answer hidden from me (docs/DECISIONS.md "People who see a shared chat later"): it used
    * something I cannot open, and I did not see the chat when it did. Shown as one line in its place: content is '' and
    * nothing of it comes (no steps, files, sources, artifacts, model or error); its place in the branch stays. Never on

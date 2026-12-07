@@ -97,6 +97,9 @@ interface ChatsState {
    * skipped card closes right away (the server also closes it with turn.request.closed). */
   connect: (requestId: string, body: ConnectAction) => Promise<TurnConnectResult | null>
   handleEvent: (ev: ServerEvent) => void
+  /** a message the server made that this window learned of from an answer (a message sent into the running answer,
+   * store/sendQueue.ts): as message.created */
+  messageArrived: (chatId: string, message: Message) => void
   reloadAll: () => Promise<void>
   reset: () => void
 }
@@ -966,6 +969,10 @@ export const useChats = create<ChatsState>((set, get) => {
     async reloadAll() {
       const open = Object.keys(get().threads)
       await Promise.allSettled([get().loadChats(true), ...open.map((id) => load(id, true))])
+    },
+
+    messageArrived(chatId, message) {
+      get().handleEvent({ type: 'message.created', seq: 1, at: Date.now(), data: { chatId, message } })
     },
 
     handleEvent(ev) {
