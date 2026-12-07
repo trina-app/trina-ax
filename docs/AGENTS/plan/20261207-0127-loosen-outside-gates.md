@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 01:27
 - Branch: `fix/loosen-outside-gates`
-- Status: in progress
+- Status: done
 - Where: server/src/chat. Why: the owner wants Trina to stop blocking what Claude Code would simply do (Claude Code
   parity; the card or auto mode's own floor is the safeguard)
 - Version impact: patch, two refusals become the normal card / auto-mode path; no API, setting or migration change
@@ -47,4 +47,7 @@ and nobody loses access, so outside content cannot widen anything through them.
 
 ## Result
 
-(filled in at the end)
+Built as planned. Folder access: `mustName` is now a guest in a shared chat, or outside content where no card is seen
+(a scheduled run, or a non-live client without Always); the live app shows the normal card. Auto mode: `auto-if`
+needs only `floorFree` and no other people's words. Neither rule was a fix from the auto mode security review (the
+outside rule was a design choice of its plan, section 11). PR: fix/loosen-outside-gates into dev.
