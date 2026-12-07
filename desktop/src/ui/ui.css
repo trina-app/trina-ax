@@ -1580,6 +1580,10 @@ body.term {
 .rc-note {
   font-style: italic;
 }
+.rc-by {
+  color: var(--muted);
+  font-size: 11px;
+}
 .rc-queued {
   flex: none;
   padding: 1px 8px;

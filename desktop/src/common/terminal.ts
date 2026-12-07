@@ -77,9 +77,8 @@ export interface TermGitHubView {
 /** How risky a run is, by the app's own reading of the line (never the AI's words): the card's seal-coloured line.
  * null: nothing to warn about. Auto mode (docs/AGENTS/plan, PR #1159) reads the same value. */
 /** what a line can do, by the app's own reading (common/run-risk.ts): `network` sends something from this computer,
- * `remote` runs on (or fetches from) another computer, `downloaded` runs a program straight from the internet,
- * `unreadable` runs something the app cannot see (eval, a decoded blob, a program named by a variable) */
-export type RunRisk = 'home' | 'downloaded' | 'unreadable' | 'sudo' | 'deletes' | 'network' | 'remote' | 'installs' | 'outside' | 'changes' | null
+ * `remote` runs on (or fetches from) another computer, `downloaded` runs a program straight from the internet */
+export type RunRisk = 'home' | 'downloaded' | 'sudo' | 'deletes' | 'outside' | 'network' | 'remote' | 'installs' | 'changes' | null
 
 /** the run card shows at most this many risk lines, and at most this many values after one (then "+N") */
 export const RISK_LINES_MAX = 3
@@ -121,6 +120,9 @@ export interface RunQuestion {
   /** set by the app only (common/run-risk.ts runRisks): one seal-coloured line each, most serious first; the card shows
    * the first RISK_LINES_MAX. Absent: an older main process, `risk` alone */
   risks?: RiskLine[]
+  /** set by the app only: false when the app could not check every part of the line as a harmless kind (the card says
+   * so and opens Details; security review of #1210). Absent: an older main process */
+  checked?: boolean
   /** the AI's own short description of the run (shellDescription): the card's headline, as Claude Code's prompt shows
    * the Bash tool's `description`; none: the app's kind words (`words`) */
   note?: string

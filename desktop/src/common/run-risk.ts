@@ -1,18 +1,24 @@
-// The run card's risk lines (docs/decisions/20261207-run-card-follows-claude-code.md; plan
+// The run card's own reading of a line (docs/decisions/20261207-run-card-follows-claude-code.md; plan
 // docs/AGENTS/plan/20261207-0239-run-card-plain-words.md). The card's headline is the AI's own description of the
-// line, as Claude Code's and Codex's approval prompts show it; the description comes from the model, so the app adds
-// its own reading of the exact line: one line per risk category, most serious first. Nothing here decides what runs
-// (that is terminal-rules.ts); this only says what a line can do.
+// line, as Claude Code's and Codex's approval prompts show it, and the line itself is folded under 자세히, so the card's
+// face carries the app's own reading. It fails closed (security review of #1210):
+//   - `checked`: true only when the app positively knows every part of the line as a harmless kind (the rules'
+//     read-only set, an exact Always-allow rule the person saved, the project's build/test/lint/dev scripts, an install
+//     from the lockfile, git status/diff/log/add/commit). Anything else is unchecked: the card says "the app couldn't
+//     check everything this command does" and opens 자세히. The app never tries to list every danger.
+//   - `risks`: the specific dangers it did see, most serious first (deletes, sends data out, runs a program from the
+//     internet, another computer, administrator rights, outside the folder, …), each naming what it read.
+// Nothing here decides what runs (that is terminal-rules.ts).
 //
-// The line is read with the rules' own quote-aware readers (tokenize for POSIX shells, psLine for PowerShell), every
-// stage of a pipe on its own, wrappers (sudo, env, xargs, timeout, …) unwrapped, `sh -c '…'` and `find -exec` read
-// inside. A line the readers refuse is read roughly instead (split at separators, quotes taken off the ends of words),
-// so a risk is never lost because a line could not be read for certain.
+// The line is read with the rules' own quote-aware readers (tokenize for POSIX shells, psLine for PowerShell); every
+// stage of a pipe on its own; wrappers (sudo, env, xargs, timeout, …) unwrapped; `sh -c '…'` and `find -exec` read
+// inside. A line the readers refuse is unchecked, and is still read roughly for its risk lines (split at separators,
+// shell keywords skipped, quotes taken off).
 // Main process only (it imports the rules, which use node:fs); the card gets the result as data.
 import { isAbsolute, relative, resolve, win32 } from 'node:path'
 import { shellKind } from '@mycel/shared/shell-words'
 import { homeWalk, type RiskLine, type RunRisk } from './terminal'
-import { tokenize, type TermShell } from './terminal-rules'
+import { decide, tokenize, type TermRule, type TermShell } from './terminal-rules'
 import { PS_ALIASES, psLine } from './terminal-rules-ps'
 
 export type RiskKind = Exclude<RunRisk, null>
@@ -22,7 +28,7 @@ export type { RiskLine }
 export { RISK_LINES_MAX, RISK_WHAT_MAX } from './terminal'
 
 /** most serious first: the order the card shows them in, and the one `risk` (the first) */
-export const RISK_ORDER: RiskKind[] = ['home', 'downloaded', 'unreadable', 'sudo', 'deletes', 'network', 'remote', 'installs', 'outside', 'changes']
+export const RISK_ORDER: RiskKind[] = ['home', 'downloaded', 'sudo', 'deletes', 'outside', 'network', 'remote', 'installs', 'changes']
 
 /** one program run, after its wrappers: its name (lower case, no folder, no .exe), its words after the name, and the
  * redirects of its stage */
@@ -36,6 +42,16 @@ interface Cmd {
   /** `> file` / `< file` targets of its stage */
   into: string[]
   from: string[]
+}
+
+/** one stage of the line as written (top level only), for the "checked" reading */
+interface Stage {
+  /** the stage as typed (quotes kept), redirects included: what the rules read */
+  raw: string
+  /** its words after quote removal */
+  words: string[]
+  /** redirects: operator and target as written */
+  redirs: { op: string; target: string }[]
 }
 
 // ------------------------------------------------------------------ values
@@ -52,13 +68,25 @@ export function cleanValue(v: string, max = 40): string {
   return `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (keep - head)).join('')}`
 }
 
+/** a host name for the card: ASCII (punycode for an international name), a long one cut from the left so its end (the
+ * registered domain) stays */
+export function hostValue(h: string): string {
+  let s = h.replace(/[\p{Cc}\p{Cf}\p{Z}]/gu, '')
+  try {
+    const u = new URL(`http://${s}`)
+    if (u.hostname) s = u.hostname
+  } catch { /* shown as written, cleaned */ }
+  const chars = [...s]
+  return chars.length > 40 ? `…${chars.slice(chars.length - 39).join('')}` : s
+}
+
 /** the host of a URL-like word, as ASCII (punycode for an international name), or null */
 export function hostOf(word: string): string | null {
   const w = word.replace(/^['"]|['"]$/g, '')
   const tryUrl = (s: string) => {
     try {
       const u = new URL(s)
-      return /^(?:https?|ftp|wss?):$/.test(u.protocol) && u.hostname ? u.hostname : null
+      return /^(?:https?|ftp|wss?):$/.test(u.protocol) && u.hostname ? hostValue(u.hostname) : null
     } catch { return null }
   }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(w)) return tryUrl(w)
@@ -71,6 +99,10 @@ export function hostOf(word: string): string | null {
 // ------------------------------------------------------------------ reading the line
 
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
+/** settings in front of a program that change nothing of what it runs */
+const SAFE_ENV = /^(?:CI|NODE_ENV|FORCE_COLOR|NO_COLOR|LANG|LC_[A-Z]+|TZ|DEBUG)=/
+/** words of the shell's own grammar the rough reading steps over (`if true; then rm -rf src; fi`) */
+const KEYWORD = /^(?:if|then|else|elif|fi|do|done|while|until|case|esac|select|function|coproc|!|\{|\}|\(|\)|\[\[|\]\]|time)$/
 /** wrappers that run the program after them, and how many words their own options take */
 const WRAPPERS: Record<string, { valued?: string[]; leading?: number }> = {
   sudo: { valued: ['-u', '-g', '-C', '-p', '-h', '-r', '-t', '-U', '-D', '-R', '-T'] },
@@ -82,6 +114,8 @@ const WRAPPERS: Record<string, { valued?: string[]; leading?: number }> = {
   exec: { valued: ['-a'] },
   command: {},
   builtin: {},
+  noglob: {},
+  nocorrect: {},
   nice: { valued: ['-n', '--adjustment'] },
   ionice: { valued: ['-c', '-n', '-p', '--class', '--classdata'] },
   stdbuf: { valued: ['-i', '-o', '-e'] },
@@ -92,6 +126,10 @@ const WRAPPERS: Record<string, { valued?: string[]; leading?: number }> = {
   busybox: {},
   chronic: {},
   unbuffer: {},
+  xcrun: {},
+  arch: {},
+  chroot: { leading: 1 },
+  script: { leading: 1 },
   xargs: { valued: ['-I', '-i', '-n', '-P', '-L', '-l', '-s', '-d', '-E', '-a', '--max-args', '--max-procs', '--delimiter', '--arg-file'] },
   parallel: { valued: ['-j', '--jobs'] },
   watch: { valued: ['-n', '--interval', '-d'] },
@@ -101,23 +139,39 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish'])
 /** programs that run what they read (from a pipe or a file) */
 const INTERPRETERS = new Set([...SHELLS, 'python', 'python2', 'python3', 'node', 'nodejs', 'bun', 'deno', 'perl', 'ruby', 'php', 'osascript', 'pwsh', 'powershell', 'cmd', 'iex', 'invoke-expression', 'source', '.', 'tclsh', 'lua', 'r', 'rscript'])
 const WEB = new Set(['curl', 'wget', 'invoke-webrequest', 'invoke-restmethod', 'aria2c', 'http', 'https', 'xh'])
-const DELETERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'srm', 'trash', 'del', 'erase', 'rd', 'remove-item', 'clear-content'])
-const SENDERS = new Set(['sftp', 'ftp', 'nc', 'ncat', 'netcat', 'telnet', 'socat', 'lftp'])
+const DELETERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'srm', 'trash', 'trash-put', 'rimraf', 'del', 'erase', 'rd', 'remove-item', 'clear-content'])
+const SENDERS = new Set(['sftp', 'ftp', 'nc', 'ncat', 'netcat', 'telnet', 'socat', 'lftp', 'mail', 'mailx', 'sendmail', 'mutt', 'ngrok', 'localtunnel', 'lt', 'cloudflared'])
 const REMOTES = new Set(['ssh', 'mosh', 'enter-pssession', 'new-pssession'])
 const SSH_VALUED = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w', '-B', '-P'])
-/** curl / wget / PowerShell flags that send something from this computer */
-const SENDS = /^(?:-T|--upload-file|-d|-F|--form|--form-string|--json|--post-data|--post-file|--body-data|--body-file)$|^--data/
-const CURL_METHOD = /^(?:-X|--request|--method)$/
+/** curl's flags that send something from this computer: short ones alone, in a cluster or with the value attached
+ * (`-d x`, `-dx`, `-sSd x`, `-Ffile=@x`), long ones alone or with `=` */
+const CURL_SENDS_SHORT = /^-[A-Za-z]*[dTF]/
+const SENDS_LONG = /^--(?:upload-file|form|form-string|json|data(?:-[a-z]+)?|post-data|post-file|body-data|body-file)(?:=|$)/
+const METHOD_SENDS = /^(?:post|put|patch)$/i
 
 const base = (w: string) => (w.split(/[\\/]/).pop() || w).toLowerCase().replace(/\.exe$/, '')
+
+/** git's global options before its subcommand (`git -C x -c k=v push`): the subcommand and its own words */
+function gitSub(args: string[]): { sub: string; rest: string[]; global: boolean } {
+  let i = 0
+  let global = false
+  while (i < args.length) {
+    const a = args[i]!
+    if (a === '-C' || a === '-c' || a === '--git-dir' || a === '--work-tree' || a === '--namespace' || a === '--config-env' || a === '--super-prefix') { i += 2; global = true; continue }
+    if (a.startsWith('-')) { i++; global = true; continue }
+    break
+  }
+  return { sub: args[i] ?? '', rest: args.slice(i + 1), global }
+}
 
 /** Unwrap a stage's words into the program it runs (and the programs a wrapper or `sh -c` runs). */
 function unwrap(words: string[], at: { stage: number; pipe: number; into: string[]; from: string[] }, out: Cmd[], depth: number, sudo = false): void {
   let i = 0
-  while (i < words.length && ASSIGN.test(words[i]!)) i++
+  // assignments, the shell's own keywords, a case pattern (`*)`), a function's head (`f()`)
+  while (i < words.length && (ASSIGN.test(words[i]!) || KEYWORD.test(words[i]!) || /^[^\s]*\)$/.test(words[i]!) || /^[\w-]+\(\)$/.test(words[i]!))) i++
   if (i >= words.length) return
   // a program named by a glob (/bin/r?) is one the app cannot name: read as unknown
-  const prog = /[*?[]/.test(words[i]!) ? `$${words[i]}` : base(words[i]!)
+  const prog = /[*?[]/.test(words[i]!) ? `$${words[i]}` : base(words[i]!.replace(/^\\/, ''))
   const rest = words.slice(i + 1)
   const isSudo = sudo || SUDOS.has(prog)
   const w = WRAPPERS[prog]
@@ -129,6 +183,8 @@ function unwrap(words: string[], at: { stage: number; pipe: number; into: string
       if (x === '--') { j++; break }
       if (prog === 'env' && ASSIGN.test(x)) { j++; continue }
       if (x.startsWith('-')) {
+        // env -S 'line': the line is split into words and run
+        if (prog === 'env' && (x === '-S' || x === '--split-string') && rest[j + 1]) { readLine(rest[j + 1]!, 'posix', out, depth + 1, isSudo); return }
         // `-u root` takes the next word; `-uroot` and `--user=root` do not
         j += (w.valued ?? []).includes(x) ? 2 : 1
         continue
@@ -142,12 +198,28 @@ function unwrap(words: string[], at: { stage: number; pipe: number; into: string
     if (j < rest.length) unwrap(rest.slice(j), at, out, depth + 1, isSudo)
     return
   }
-  // su -c 'line', bash -c 'line': the line inside
+  // su -c 'line', bash -c 'line', pwsh -c 'line', cmd /c line: the line inside
   if ((prog === 'su' || SHELLS.has(prog)) && depth < 6) {
     const c = rest.findIndex((x) => /^-[a-z]*c[a-z]*$/i.test(x) && !x.startsWith('--'))
     if (c >= 0 && rest[c + 1] !== undefined) {
       out.push({ prog, args: rest, sudo: isSudo || prog === 'su', ...at })
       readLine(rest[c + 1]!, 'posix', out, depth + 1, isSudo || prog === 'su')
+      return
+    }
+  }
+  if ((prog === 'pwsh' || prog === 'powershell') && depth < 6) {
+    const c = rest.findIndex((x) => /^[-/]c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?$/i.test(x))
+    if (c >= 0 && rest[c + 1] !== undefined) {
+      out.push({ prog, args: rest, sudo: isSudo, ...at })
+      readLine(rest.slice(c + 1).join(' '), 'powershell', out, depth + 1, isSudo)
+      return
+    }
+  }
+  if (prog === 'cmd' && depth < 6) {
+    const c = rest.findIndex((x) => /^\/[ck]$/i.test(x))
+    if (c >= 0 && rest[c + 1] !== undefined) {
+      out.push({ prog, args: rest, sudo: isSudo, ...at })
+      readRough(rest.slice(c + 1).join(' '), out, depth + 1, isSudo)
       return
     }
   }
@@ -162,33 +234,41 @@ function unwrap(words: string[], at: { stage: number; pipe: number; into: string
   }
 }
 
-/** POSIX: the rules' tokenizer; null when it refuses the line */
-function readPosix(line: string, out: Cmd[], depth: number, sudo: boolean): boolean {
+/** POSIX: the rules' tokenizer; false when it refuses the line. `stages`: the top level's stages as written */
+function readPosix(line: string, out: Cmd[], depth: number, sudo: boolean, stages?: Stage[]): boolean {
   const toks = tokenize(line)
   if (!toks) return false
   // a line inside another (sh -c '…') gets pipe numbers of its own
   let pipe = depth ? depth * 100_000 + out.length * 100 : 0
   let stage = 0
   let words: string[] = []
+  let raw: string[] = []
+  let redirs: { op: string; target: string }[] = []
   let into: string[] = []
   let from: string[] = []
-  let redir: string | null = null
+  let redir: { op: string; fd: string } | null = null
   const flush = () => {
     if (words.length) unwrap(words, { stage, pipe, into, from }, out, depth, sudo)
+    if (stages && (words.length || redirs.length)) stages.push({ raw: raw.join(' '), words, redirs })
     words = []
+    raw = []
+    redirs = []
     into = []
     from = []
   }
   for (const t of toks) {
-    if (t.t === 'redir') { redir = t.op; continue }
+    if (t.t === 'redir') { redir = { op: t.op, fd: t.fd }; continue }
     if (t.t === 'w') {
       if (redir) {
-        if (/^>|^<>|^&>/.test(redir) && !/^>&|^<&/.test(redir)) into.push(t.w.value)
-        else if (redir === '<') from.push(t.w.value)
+        if (/^>|^<>|^&>/.test(redir.op) && !/^>&|^<&/.test(redir.op)) into.push(t.w.value)
+        else if (redir.op === '<') from.push(t.w.value)
+        redirs.push({ op: `${redir.fd}${redir.op}`, target: t.w.value })
+        raw.push(`${redir.fd}${redir.op}${t.w.raw}`)
         redir = null
         continue
       }
       words.push(t.w.value)
+      raw.push(t.w.raw)
       continue
     }
     flush()
@@ -199,42 +279,53 @@ function readPosix(line: string, out: Cmd[], depth: number, sudo: boolean): bool
   return true
 }
 
-/** PowerShell: the rules' reader; null when it refuses the line */
-function readPs(line: string, out: Cmd[], sudo: boolean): boolean {
+/** PowerShell: the rules' reader; false when it refuses the line */
+function readPs(line: string, out: Cmd[], sudo: boolean, stages?: Stage[]): boolean {
   const statements = psLine(line, { discard: true })
   if (!statements) return false
   statements.forEach((pipe, p) => pipe.forEach((words, s) => {
     if (!words.length) return
     const name = words[0]!.value
     const prog = (PS_ALIASES[name.toLowerCase()] ?? name)
-    out.push({ prog: base(prog), args: words.slice(1).map((w) => w.value), sudo, stage: s, pipe: p, into: [], from: [] })
+    // unwrapped as any stage (pwsh -c '…', cmd /c …)
+    unwrap([prog, ...words.slice(1).map((w) => w.value)], { stage: s, pipe: p, into: [], from: [] }, out, 0, sudo)
+    stages?.push({ raw: words.map((w) => w.raw).join(' '), words: [base(prog), ...words.slice(1).map((w) => w.value)], redirs: [] })
   }))
   return true
 }
 
-/** The rough reading of a line the readers refuse: split at separators, a stage per `|`, quotes off the ends of words
- * (the run card's reading before this file). Wrappers are still unwrapped. */
+/** The rough reading of a line the readers refuse: split at separators, a stage per `|`, the shell's keywords and quotes
+ * stepped over, a comment dropped. Wrappers are still unwrapped. Only for risk lines: such a line is never checked. */
 function readRough(line: string, out: Cmd[], depth: number, sudo: boolean): void {
-  line.split(/&&|\|\||[;\n]/).forEach((part, p) => {
+  line.replace(/(?:^|\s)#.*$/gm, '').split(/&&|\|\||;;|[;\n&]/).forEach((whole, p) => {
+    // `case x in *) rm …`: the head and the pattern go
+    const part = whole.replace(/^\s*case\s.*?\sin\s/, '').replace(/^\s*[^\s()]*\)\s*/, '')
     part.split(/\|(?!\|)/).forEach((stagePart, s) => {
-      const words = stagePart.trim().split(/\s+/).map((w) => w.replace(/^[('"]+|[)'"]+$/g, '')).filter(Boolean)
-      const into = [...stagePart.matchAll(/(?<![0-9&])>{1,2}\s*([^\s;|&>]+)/g)].map((m) => m[1]!).filter((x) => x !== '/dev/null' && !x.startsWith('&'))
-      const from = [...stagePart.matchAll(/<\s*([^\s;|&<(]+)/g)].map((m) => m[1]!)
-      const clean = words.filter((w, k) => !/^\d?>{1,2}|^</.test(w) && !(k > 0 && /^\d?>{1,2}$|^<$/.test(words[k - 1]!)))
+      const words = stagePart.trim().split(/\s+/).map((w) => w.replace(/['"`]/g, '').replace(/^[({]+|[)}]+$/g, '')).filter(Boolean)
+      const into = [...stagePart.matchAll(/(?<![0-9&<])>{1,2}\|?\s*([^\s;|&>]+)/g)].map((m) => m[1]!.replace(/['"]/g, '')).filter((x) => x !== '/dev/null' && !x.startsWith('&'))
+      const from = [...stagePart.matchAll(/(?<!<)<(?![<(])\s*([^\s;|&<(]+)/g)].map((m) => m[1]!.replace(/['"]/g, ''))
+      const clean = words.filter((w, k) => !/^\d?>{1,2}|^</.test(w) && !(k > 0 && /^\d?>{1,2}\|?$|^<$/.test(words[k - 1]!)))
       if (clean.length) unwrap(clean, { stage: s, pipe: depth * 100_000 + 50_000 + p, into, from }, out, depth, sudo)
+      else if (into.length || from.length) out.push({ prog: ':', args: [], sudo, stage: s, pipe: depth * 100_000 + 50_000 + p, into, from })
     })
   })
 }
 
-function readLine(line: string, shell: TermShell, out: Cmd[], depth: number, sudo: boolean): boolean {
-  if (shell === 'powershell') return readPs(line, out, sudo) || (readRough(line, out, depth, sudo), false)
-  return readPosix(line, out, depth, sudo) || (readRough(line, out, depth, sudo), false)
+function readLine(line: string, shell: TermShell, out: Cmd[], depth: number, sudo: boolean, stages?: Stage[]): boolean {
+  if (shell === 'powershell') return readPs(line, out, sudo, stages) || (readRough(line, out, depth, sudo), false)
+  return readPosix(line, out, depth, sudo, stages) || (readRough(line, out, depth, sudo), false)
 }
 
 // ------------------------------------------------------------------ the risks
 
-/** The paths a line names outside the folder, for the outside risk line: under the home folder as `~/…` (the card
- * names the home folder in words), else as written. Only paths written out (`~/x`, `/x`, `../x`, `C:\x`). */
+/** a path in the home folder written with a variable: `$HOME/x`, `${HOME}/x`, `%USERPROFILE%\x`, `$env:USERPROFILE\x` */
+const HOME_VAR = /^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)(?=[\\/]|$)/i
+/** places outside any folder by their name alone: PowerShell's profile, AppData, the registry */
+const OUTSIDE_VAR = /^(?:\$PROFILE|\$env:(?:APPDATA|LOCALAPPDATA|PROGRAMDATA|TEMP|TMP|WINDIR|SYSTEMROOT)|%(?:APPDATA|LOCALAPPDATA|PROGRAMDATA|TEMP|WINDIR)%|HK(?:CU|LM|CR|U|CC):)/i
+
+/** The paths a line names outside the folder: under the home folder as `~/…` (the card names the home folder in
+ * words), else as written. Only paths written out (`~/x`, `$HOME/x`, `/x`, `../x`, `C:\x`, `\\server\share`,
+ * `$PROFILE`, `$env:APPDATA`). */
 function outsidePaths(cmds: Cmd[], o: { home: string; folder?: string }): string[] {
   if (!o.folder) return []
   const win = /^[A-Za-z]:[\\/]/.test(o.folder)
@@ -242,10 +333,13 @@ function outsidePaths(cmds: Cmd[], o: { home: string; folder?: string }): string
   const inside = (abs: string) => { const r = p.relative(o.folder!, abs); return r === '' || (!r.startsWith('..') && !p.isAbsolute(r)) }
   const out: string[] = []
   for (const c of cmds) {
-    for (const raw of [...c.args, ...c.into, ...c.from]) {
-      const a = raw.replace(/^--?[\w-]+=/, '')
-      if (!/^(?:~(?:[\\/]|$)|\$HOME(?:[\\/]|$)|\$env:USERPROFILE|\/|\.\.(?:[\\/]|$)|[A-Za-z]:[\\/]|\\\\)/.test(a) || /^\/dev\/(?:null|stdin|stdout|stderr)$/.test(a)) continue
-      const abs = /^~|^\$HOME|^\$env:USERPROFILE/i.test(a) ? p.resolve(o.home, '.' + a.replace(/^(?:~|\$HOME|\$env:USERPROFILE)/i, '')) : p.resolve(o.folder, a)
+    for (const w of [...c.args, ...c.into, ...c.from]) {
+      // `--opt=path`, `if=path`, `f=@path`
+      const a = w.replace(/^--?[\w-]+=/, '').replace(/^\w+=@?/, '').replace(/^@/, '')
+      if (OUTSIDE_VAR.test(a) || /^\\\\[^\\]/.test(a)) { out.push(a); continue }
+      if (!(HOME_VAR.test(a) || /^\/|^\.\.(?:[\\/]|$)|^[A-Za-z]:[\\/]/.test(a)) || /^\/dev\/(?:null|stdin|stdout|stderr|zero|u?random)$/.test(a)) continue
+      if (/^\/dev\/(?:tcp|udp)\//.test(a)) continue
+      const abs = HOME_VAR.test(a) ? p.resolve(o.home, '.' + a.replace(HOME_VAR, '')) : p.resolve(o.folder, a)
       if (inside(abs)) continue
       const r = p.relative(o.home, abs)
       out.push(r === '' ? '~' : !r.startsWith('..') && !p.isAbsolute(r) ? `~/${r.replace(/\\/g, '/')}` : abs)
@@ -261,12 +355,12 @@ function sshHost(args: string[]): string | null {
     const a = args[i]!
     if (SSH_VALUED.has(a)) { i++; continue }
     if (a.startsWith('-')) continue
-    return a.replace(/^[^@]*@/, '')
+    return hostValue(a.replace(/^[^@]*@/, ''))
   }
   return null
 }
-/** the host of `host:path` (scp, rsync) */
-const remoteSpec = (a: string) => /^(?:[^@/\s:]+@)?([A-Za-z0-9._-]+):(?!\/\/)/.exec(a)?.[1] ?? null
+/** the host of `host:path` (scp, rsync, git@host:x) */
+const remoteSpec = (a: string) => { const h = /^(?:[^@/\s:]+@)?([\p{L}\p{N}._-]+):(?!\/\/)/u.exec(a)?.[1]; return h && !/^[A-Za-z]$/.test(h) ? hostValue(h) : null }
 /** a PowerShell parameter by its unique prefix (`-Rec` is -Recurse) */
 const psParam = (a: string, name: string, min = 2) => a.startsWith('-') && a.length - 1 >= min && name.startsWith(a.slice(1).toLowerCase())
 
@@ -276,9 +370,12 @@ function hostsIn(args: string[]): string[] {
 
 function webSends(c: Cmd): boolean {
   if (c.prog === 'invoke-webrequest' || c.prog === 'invoke-restmethod') {
-    return c.args.some((a, i) => psParam(a, 'body', 2) || psParam(a, 'infile', 3) || (psParam(a, 'method', 1) && /^(?:post|put|patch)$/i.test(c.args[i + 1] ?? '')))
+    return c.args.some((a, i) => psParam(a, 'body', 2) || psParam(a, 'infile', 3) || (psParam(a, 'method', 1) && METHOD_SENDS.test(c.args[i + 1] ?? '')))
   }
-  return c.args.some((a, i) => SENDS.test(a) || (CURL_METHOD.test(a) && /^(?:post|put|patch)$/i.test(c.args[i + 1] ?? '')) || /^--?(?:request|method)=(?:post|put|patch)$/i.test(a) || /^-X(?:post|put|patch)$/i.test(a))
+  // httpie / xh: a method word, or data items (`@file`, `a=@file`, `a:=x`)
+  if (c.prog === 'http' || c.prog === 'https' || c.prog === 'xh') return METHOD_SENDS.test(c.args[0] ?? '') || c.args.some((a) => /^@|=@|:=/.test(a))
+  return c.args.some((a, i) => (c.prog === 'curl' && CURL_SENDS_SHORT.test(a) && !a.startsWith('--')) || SENDS_LONG.test(a)
+    || (/^(?:-X|--request|--method)$/.test(a) && METHOD_SENDS.test(c.args[i + 1] ?? '')) || /^--?(?:request|method)=(?:post|put|patch)$/i.test(a) || /^-X(?:post|put|patch)$/i.test(a))
 }
 
 /** the files a web download writes (curl -o F, wget -O F, -OutFile F) */
@@ -287,15 +384,32 @@ function downloads(c: Cmd): string[] {
   c.args.forEach((a, i) => {
     if (/^(?:-o|-O|--output|--output-document)$/.test(a) && c.args[i + 1] && c.args[i + 1] !== '-') out.push(c.args[i + 1]!)
     else if (/^--output(?:-document)?=/.test(a)) out.push(a.replace(/^[^=]*=/, ''))
+    else if (/^-[a-zA-Z]*o$/.test(a) && c.prog === 'curl' && c.args[i + 1]) out.push(c.args[i + 1]!)
     else if (psParam(a, 'outfile', 1)) { if (c.args[i + 1]) out.push(c.args[i + 1]!) }
   })
   return out.map((f) => f.replace(/^\.\//, ''))
 }
 
+/** an install of exactly what the lockfile says (npm ci, --frozen-lockfile, --immutable, uv sync --locked) */
+function lockfileInstall(prog: string, args: string[]): boolean {
+  const a0 = (args[0] ?? '').toLowerCase()
+  const flags = args.slice(1)
+  const onlyFlags = (xs: string[]) => xs.every((x) => x.startsWith('-'))
+  if (prog === 'npm' && (a0 === 'ci' || a0 === 'clean-install')) return onlyFlags(flags)
+  if (prog === 'bun' && a0 === 'ci') return onlyFlags(flags)
+  if (['pnpm', 'yarn', 'bun'].includes(prog) && (a0 === 'install' || a0 === 'i' || (prog === 'yarn' && a0.startsWith('-')))) {
+    const all = a0.startsWith('-') ? args : flags
+    return onlyFlags(all) && all.some((x) => x === '--frozen-lockfile' || x === '--immutable')
+  }
+  if (prog === 'uv' && a0 === 'sync') return onlyFlags(flags) && flags.some((x) => x === '--locked' || x === '--frozen')
+  return false
+}
+
 function installs(c: Cmd): boolean {
+  if (lockfileInstall(c.prog, c.args)) return false
   const a0 = (c.args[0] ?? '').toLowerCase()
   const a1 = (c.args[1] ?? '').toLowerCase()
-  if (['npm', 'pnpm', 'yarn', 'bun', 'deno'].includes(c.prog) && ['i', 'install', 'add', 'ci', 'dlx', 'x'].includes(a0)) return true
+  if (['npm', 'pnpm', 'yarn', 'bun', 'deno'].includes(c.prog) && ['i', 'install', 'add', 'ci', 'dlx', 'x', 'exec'].includes(a0)) return true
   if (['npx', 'bunx', 'uvx', 'pnpx'].includes(c.prog)) return true
   if (['pip', 'pip3', 'uv', 'pipx', 'poetry', 'conda', 'mamba'].includes(c.prog) && ['install', 'add', 'sync', 'run'].includes(a0)) return true
   if (/^python[\d.]*$/.test(c.prog) && a0 === '-m' && a1 === 'pip' && c.args.includes('install')) return true
@@ -305,9 +419,75 @@ function installs(c: Cmd): boolean {
   return false
 }
 
-/** what a line can do, by the app's own reading: one line per category, most serious first (the card shows
- * RISK_LINES_MAX). `outside`: the rules found a path or a flag that leaves the folder. */
-export function runRisks(command: string, o: { home: string; folderIsHome: boolean; outside?: boolean; shell?: TermShell; folder?: string }): RiskLine[] {
+// ------------------------------------------------------------------ checked: the allow-list
+
+/** the project's own scripts a person runs every day (`npm run build`, `bun test`, `pnpm lint:fix`) */
+const SCRIPT = /^(?:build|test|tests|lint|dev|start|serve|preview|typecheck|type-check|check|format|fmt|watch|e2e|storybook)(?::[\w:.-]+)?$/
+/** a word that stays inside the folder: a flag, or a relative path with no `..`, no `~`, no variable */
+const insideWord = (a: string) => a.startsWith('-') ? !/=(?:~|\/|\$|\.\.|[A-Za-z]:)/.test(a) : !/^(?:~|\/|\$|%|[A-Za-z]:|\\\\)/.test(a) && !a.split(/[\\/]/).includes('..')
+
+function knownHarmless(words: string[]): boolean {
+  const prog = base(words[0] ?? '')
+  const args = words.slice(1)
+  const a0 = args[0] ?? ''
+  if (!args.every(insideWord)) return false
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(prog)) {
+    if (a0 === 'run' || a0 === 'run-script') return SCRIPT.test(args[1] ?? '')
+    if (['test', 'start'].includes(a0)) return true
+    if (prog !== 'npm' && SCRIPT.test(a0)) return true
+    if (lockfileInstall(prog, args)) return true
+    return false
+  }
+  if (prog === 'git') {
+    const { sub, rest, global } = gitSub(args)
+    if (global) return false
+    if (!['status', 'diff', 'log', 'add', 'commit', 'show', 'branch'].includes(sub)) return false
+    if (sub === 'branch' && rest.some((x) => /^-[a-zA-Z]*[dDmMcC]|^--(?:delete|move|copy|force)/.test(x))) return false
+    return !rest.some((x) => /^--(?:ext-diff|output|exec|upload-pack|receive-pack|textconv)/.test(x))
+  }
+  return false
+}
+
+function stageHarmless(st: Stage, o: CheckInput): boolean {
+  // only output thrown away or copied to another output
+  if (!st.redirs.every((r) => (/^\d?>{1,2}$|^&>{1,2}$/.test(r.op) && r.target === '/dev/null') || (/[<>]&$/.test(r.op) && /^\d$/.test(r.target)))) return false
+  let i = 0
+  while (i < st.words.length && ASSIGN.test(st.words[i]!)) {
+    if (!SAFE_ENV.test(st.words[i]!)) return false
+    i++
+  }
+  const words = st.words.slice(i)
+  if (!words.length) return false
+  if (knownHarmless(words)) return true
+  if (!o.folder || !o.platform) return false
+  const shell: TermShell = o.shell ?? 'posix'
+  // the rules' read-only set (and an exact rule the person saved), for this part alone
+  try {
+    return decide({ command: st.raw, folder: o.folder, home: o.home, platform: o.platform, shell, rules: (o.rules ?? []).filter((r) => !r.pattern.includes('*')) }).kind === 'allow'
+  } catch { return false }
+}
+
+export interface CheckInput {
+  home: string
+  folderIsHome: boolean
+  /** the rules found a path or a flag that leaves the folder */
+  outside?: boolean
+  shell?: TermShell
+  folder?: string
+  platform?: NodeJS.Platform
+  /** the person's saved Always-allow rules: only exact ones count toward "checked" */
+  rules?: readonly TermRule[]
+}
+
+export interface RunCheck {
+  risks: RiskLine[]
+  /** every part of the line is a kind the app knows is harmless */
+  checked: boolean
+}
+
+/** The app's own reading of a line for the run card: the dangers it saw (most serious first) and whether it could
+ * check the whole line. */
+export function runCheck(command: string, o: CheckInput): RunCheck {
   const found = new Map<RiskKind, Set<string>>()
   const add = (k: RiskKind, ...what: (string | null | undefined)[]) => {
     const s = found.get(k) ?? new Set<string>()
@@ -316,14 +496,10 @@ export function runRisks(command: string, o: { home: string; folderIsHome: boole
   }
   const c4 = command.slice(0, 4000)
   const cmds: Cmd[] = []
-  const read = readLine(c4, o.shell ?? 'posix', cmds, 0, false)
+  const stages: Stage[] = []
+  const read = command.length <= 4000 && readLine(c4, o.shell ?? 'posix', cmds, 0, false, stages)
 
   if (homeWalk(c4, o)) add('home')
-
-  // what a line can run that the app cannot see: eval, a decoded blob, a program named by a variable or $(…)
-  if (cmds.some((c) => c.prog === 'eval' || c.prog.startsWith('$') || c.prog.startsWith('`')) || /(?:^|[;&|(]\s*)(?:\$[\w{(]|`)/.test(c4)) add('unreadable')
-  if (/\bbase64\b[^|;&]*\s(?:-d|-D|--decode)\b[^;&]*\|/.test(c4) || /\[(?:System\.)?Convert\]::FromBase64String/i.test(c4)) add('unreadable')
-  if (cmds.some((c) => (c.prog === 'powershell' || c.prog === 'pwsh') && c.args.some((a) => /^[-/]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?$/i.test(a)))) add('unreadable')
 
   // downloads run straight away: a web stage piped into an interpreter; a file downloaded earlier in the line then run;
   // a repository cloned and then built or installed; bash -c "$(curl …)"
@@ -337,57 +513,82 @@ export function runRisks(command: string, o: { home: string; folderIsHome: boole
       const h = hostsIn(c.args)
       webHosts.push(...h)
       const later = (byPipe.get(c.pipe) ?? []).filter((x) => x.stage > c.stage)
-      if (later.some((x) => INTERPRETERS.has(x.prog) || (x.prog === 'sudo' && INTERPRETERS.has(base(x.args[0] ?? ''))))) add('downloaded', ...(h.length ? h : ['?']).filter((x) => x !== '?'))
-      downloaded.push(...downloads(c))
+      if (later.some((x) => INTERPRETERS.has(x.prog) || ((x.prog === 'tee' || x.prog === 'xargs') && later.some((y) => y.stage > x.stage && INTERPRETERS.has(y.prog))))) add('downloaded', ...h)
+      downloaded.push(...downloads(c), ...c.into)
       if (webSends(c)) add('network', ...h)
     }
-    if (c.prog === 'git' && c.args[0] === 'clone') cloned = hostsIn(c.args)[0] ?? remoteSpec(c.args.find((a) => remoteSpec(a)) ?? '') ?? ''
+    if (c.prog === 'git' && gitSub(c.args).sub === 'clone') cloned = hostsIn(c.args)[0] ?? c.args.map(remoteSpec).find(Boolean) ?? ''
     // a file downloaded earlier, run now (bash x.sh, ./x.sh, python x.py, source x)
     const runsFile = (f: string) => c.prog === base(f) || (INTERPRETERS.has(c.prog) && nonFlags(c.args)[0]?.replace(/^\.\//, '') === f)
-    if (downloaded.some((f) => runsFile(f.replace(/^\.\//, '')))) add('downloaded', ...webHosts)
-    if (cloned !== null && (c.prog === 'make' || c.prog === 'cmake' || /^\.\/(?:install|setup|configure|build|bootstrap)/i.test(c.prog) || /^(?:install|setup|configure|bootstrap)(?:\.sh)?$/.test(c.prog) || (SHELLS.has(c.prog) && /install|setup|bootstrap/i.test(nonFlags(c.args)[0] ?? '')))) add('downloaded', cloned)
+    if (!WEB.has(c.prog) && downloaded.some((f) => runsFile(f.replace(/^\.\//, '')))) add('downloaded', ...webHosts)
+    // after a clone: a build or an install, or a script run (make, npm install, ./install.sh, sh run.sh)
+    if (cloned !== null && (INTERPRETERS.has(c.prog) || /\.(?:sh|bash|zsh|py|js|mjs|ts|pl|rb|command|ps1)$/.test(c.prog) || ['make', 'cmake', 'just', 'task', 'ninja', 'meson'].includes(c.prog) || (['npm', 'pnpm', 'yarn', 'bun'].includes(c.prog) && c.args.some((a) => ['i', 'install', 'ci', 'run', 'start', 'test'].includes(a))) || /^(?:install|setup|configure|bootstrap|run)$/.test(c.prog))) add('downloaded', cloned)
   }
-  // inside $(…), which the readers refuse: bash -c "$(curl …)", sh <(curl …), iex (iwr …)
-  if (/\b(?:ba|z|da|k)?sh\b[^|;&]*(?:-c\s*["']?\$\(|<\()\s*(?:curl|wget)\b/.test(c4) || /\b(?:iex|invoke-expression)\b[^;|]*\(\s*(?:iwr|irm|invoke-webrequest|invoke-restmethod|new-object\s+(?:system\.)?net\.webclient)/i.test(c4)
-    || (!read && /\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;&]*\|\s*(?:sudo\s+)?(?:\S*[\\/])?(?:ba|z|da|k)?sh|\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;&]*\|\s*(?:python[\d.]*|node|perl|ruby|php|osascript|pwsh|powershell|cmd|iex|invoke-expression|source)\b/i.test(c4))) {
+  // inside $(…) or <(…), which the readers refuse: bash -c "$(curl …)", sh <(curl …), . <(curl …), iex (iwr …)
+  if (/(?:\$\(|<\(|`)\s*(?:curl|wget)\b/.test(c4) || /\b(?:iex|invoke-expression)\b[^;|]*\(\s*(?:iwr|irm|invoke-webrequest|invoke-restmethod|new-object\s+(?:system\.)?net\.webclient)/i.test(c4)) {
     add('downloaded', ...hostsIn(c4.split(/[\s"'()]+/)))
   }
-  // Invoke-Expression of anything but a download: what it runs is a string the app cannot see
-  if (!found.has('downloaded') && cmds.some((c) => c.prog === 'invoke-expression' || c.prog === 'iex')) add('unreadable')
 
   for (const c of cmds) {
     if (c.sudo || SUDOS.has(c.prog) || (c.prog === 'start-process' && c.args.some((a, i) => psParam(a, 'verb', 1) && /^runas$/i.test(c.args[i + 1] ?? '')))) add('sudo')
     // deletes
-    if (DELETERS.has(c.prog)) add('deletes', ...nonFlags(c.args).filter((a) => !/^-/.test(a)))
+    if (DELETERS.has(c.prog)) add('deletes', ...nonFlags(c.args))
     if (c.prog === 'find' && c.args.includes('-delete')) add('deletes', nonFlags(c.args)[0])
-    if (c.prog === 'git' && (c.args[0] === 'clean' || (c.args[0] === 'reset' && c.args.includes('--hard')))) add('deletes')
     if (c.prog === 'rsync' && c.args.some((a) => a.startsWith('--delete') || a === '--remove-source-files')) add('deletes')
-    // sends: file transfer to another computer, web uploads, git push, a file fed to ssh
-    if (c.prog === 'scp') {
+    if (c.prog === 'git') {
+      const { sub, rest } = gitSub(c.args)
+      if (sub === 'clean' || (sub === 'reset' && rest.includes('--hard')) || (sub === 'checkout' && rest.includes('--')) || sub === 'restore' || sub === 'rm' || (sub === 'stash' && ['drop', 'clear'].includes(rest[0] ?? '')) || (sub === 'branch' && rest.some((x) => /^-[a-zA-Z]*D|^--delete/.test(x)))) add('deletes')
+      if (sub === 'push') {
+        const target = nonFlags(rest)[0] ?? ''
+        add('network', hostOf(target) ?? remoteSpec(target))
+        if (rest.some((x) => /^(?:-f|--force(?:-with-lease)?|--mirror|--delete|-d)$/.test(x) || /^\+/.test(x))) add('deletes')
+      }
+      if (sub === 'send-email' || sub === 'archive' && c.args.includes('--remote')) add('network')
+    }
+    // sends: file transfer to another computer, web uploads, git push, a file fed to ssh or nc
+    if (c.prog === 'scp' || c.prog === 'rsync') {
       const specs = nonFlags(c.args)
       // the last word is where the files go: a remote target sends, a remote source only fetches
-      if (remoteSpec(specs[specs.length - 1] ?? '')) add('network', remoteSpec(specs[specs.length - 1]!))
-      else add('remote', ...specs.map(remoteSpec))
-    } else if (SENDERS.has(c.prog)) add('network', ...c.args.map(remoteSpec), ...hostsIn(c.args))
-    if (c.prog === 'rsync' && c.args.some((a) => remoteSpec(a))) {
-      const specs = nonFlags(c.args)
-      // only the last word is where it goes: a remote target sends, a remote source fetches
-      if (remoteSpec(specs[specs.length - 1] ?? '')) add('network', remoteSpec(specs[specs.length - 1]!))
+      const to = remoteSpec(specs[specs.length - 1] ?? '')
+      if (to) add('network', to)
+      else if (specs.some((x) => remoteSpec(x))) add('remote', ...specs.map(remoteSpec))
+    } else if (SENDERS.has(c.prog)) {
+      const host = c.prog === 'socat' ? c.args.map((a) => /^(?:TCP|UDP|SSL|OPENSSL)[46]?(?:-CONNECT)?:([^:,]+)/i.exec(a)?.[1]).find(Boolean) : nonFlags(c.args).map((a) => hostOf(a) ?? (/^[\w.-]+\.[a-z]{2,}$/i.test(a) ? a : null)).find(Boolean)
+      add('network', host ? hostValue(host) : null)
     }
-    if (c.prog === 'git' && c.args[0] === 'push') add('network')
+    if ((c.prog === 'aws' && c.args[0] === 's3' && /^(?:cp|sync|mv)$/.test(c.args[1] ?? '')) || (c.prog === 'gsutil' && /^(?:cp|rsync|mv)$/.test(c.args[0] ?? '')) || (c.prog === 'rclone' && /^(?:copy|sync|move|copyto)$/.test(c.args[0] ?? '')) || (c.prog === 'gh' && ((c.args[0] === 'gist' && c.args[1] === 'create') || (c.args[0] === 'release' && c.args[1] === 'upload')))) add('network')
+    if (c.prog === 'openssl' && c.args[0] === 's_client') add('network', c.args.map((a, i) => (c.args[i - 1] === '-connect' ? hostValue(a.replace(/:\d+$/, '')) : null)).find(Boolean))
+    if (c.into.some((f) => /^\/dev\/(?:tcp|udp)\//.test(f))) add('network', ...c.into.filter((f) => /^\/dev\/(?:tcp|udp)\//.test(f)).map((f) => hostValue(f.split('/')[3] ?? '')))
     if (REMOTES.has(c.prog) || (c.prog === 'invoke-command' && c.args.some((a) => psParam(a, 'computername', 1)))) {
       const h = c.prog === 'ssh' || c.prog === 'mosh' ? sshHost(c.args) : null
       add('remote', h)
-      if (c.from.length) add('network', h)
+      // a file, or what the stage before gives, fed to the other computer
+      if (c.from.length || c.stage > 0) add('network', h)
     }
     if (installs(c)) add('installs')
   }
-  // (a walk through the whole home folder says more than "outside the folder")
-  if (o.outside && !o.folderIsHome && !found.has('home')) add('outside', ...outsidePaths(cmds, o))
+  // outside the folder, always looked for (not only when the rules said so); a walk through the whole home folder says
+  // more, and in the home folder itself nothing is "outside"
+  const outside = outsidePaths(cmds, o)
+  if ((o.outside || outside.length) && !o.folderIsHome && !found.has('home')) add('outside', ...outside)
+  // a delete's values: the ones outside the folder first
+  const del = found.get('deletes')
+  if (del && outside.length) found.set('deletes', new Set([...del].sort((a, b) => Number(outside.some((x) => b.includes(x.replace(/^~\//, '')))) - Number(outside.some((x) => a.includes(x.replace(/^~\//, '')))))))
   // "changes files in the folder" only when nothing more serious is said (a push or a copy out says more)
   if (!found.size && shellKind(c4) === 'change') add('changes')
-  return RISK_ORDER.filter((k) => found.has(k)).map((k) => {
+
+  // checked: no danger seen beyond "changes files in the folder", and every part a kind the app knows (git add and
+  // commit change files in the folder and are still everyday work: no line for them then)
+  const checked = read && [...found.keys()].every((k) => k === 'changes') && stages.length > 0 && stages.every((st) => stageHarmless(st, o))
+  if (checked) found.delete('changes')
+  const risks = RISK_ORDER.filter((k) => found.has(k)).map((k) => {
     const what = [...found.get(k)!].filter(Boolean)
     return what.length ? { kind: k, what } : { kind: k }
   })
+  return { risks, checked }
+}
+
+/** the risk lines alone */
+export function runRisks(command: string, o: CheckInput): RiskLine[] {
+  return runCheck(command, o).risks
 }

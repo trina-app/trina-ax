@@ -96,7 +96,7 @@ function btn(label: string, testid: string, onclick: (b: HTMLButtonElement) => v
 }
 
 const RISK_KEY: Record<Exclude<RunRisk, null>, UiKey> = {
-  home: 'run.risk.home', downloaded: 'run.risk.downloaded', unreadable: 'run.risk.unreadable', sudo: 'run.risk.sudo', deletes: 'run.risk.deletes', network: 'run.risk.network', remote: 'run.risk.remote', installs: 'run.risk.installs', outside: 'run.risk.outside', changes: 'run.risk.changes',
+  home: 'run.risk.home', downloaded: 'run.risk.downloaded', sudo: 'run.risk.sudo', deletes: 'run.risk.deletes', network: 'run.risk.network', remote: 'run.risk.remote', installs: 'run.risk.installs', outside: 'run.risk.outside', changes: 'run.risk.changes',
 }
 const risksOf = (q: RunQuestion): RiskLine[] => q.risks ?? (q.risk ? [{ kind: q.risk }] : [])
 const WORDS_KEY: Record<NonNullable<RunQuestion['words']>, UiKey> = {
@@ -149,7 +149,7 @@ const folderPath = (folder: string) => folder === '~' ? tr('run.homeFolder') : f
  * could not read all of it: then the line itself is worth a look. */
 function details(q: RunQuestion): HTMLElement {
   const risks = risksOf(q)
-  const autoOpen = risks.length >= 2 || risks.some((r) => r.kind === 'unreadable')
+  const autoOpen = risks.length >= 2 || q.checked === false
   const body: Node[] = [h('code', { class: 'rc-code rc-code-full', 'data-testid': 'term-ask-full' }, q.command)]
   if (q.offer.length) body.push(h('div', { class: 'rc-sub' }, tr('run.alwaysCovers')), h('code', { class: 'rc-code', 'data-testid': 'term-ask-patterns' }, `${q.offer.join('\n')}\n${folderPath(q.folder)}`), h('div', { class: 'rc-sub' }, tr('term.alwaysNote')))
   const d = h('details', { class: 'rc-details', 'data-testid': 'term-ask-details', ...(detailsOpen || autoOpen ? { open: true } : {}), ...(autoOpen ? { 'data-auto-open': true } : {}) }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.details')), ...body)
@@ -213,6 +213,8 @@ function runCard(q: RunQuestion): HTMLElement {
       icon('run', 'rc-head-icon'),
       h('div', { class: 'rc-titles' },
         h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, title),
+        // the headline is the AI's words: said so, in the app's own muted text outside the headline (review of #1210)
+        q.kind === 'run' && q.note ? h('div', { class: 'rc-by', 'data-testid': 'term-ask-by-ai' }, tr('run.byAi')) : null,
         h('div', { id: 'rc-desc' }, whereLine(q), q.kind !== 'run' && q.note ? h('div', { class: 'rc-note', 'data-testid': 'term-ask-note' }, tr('run.note', { note: q.note })) : null)),
       queuedLabel()),
     line,
@@ -223,6 +225,8 @@ function runCard(q: RunQuestion): HTMLElement {
     q.kind === 'write' && q.protectedPath ? h('div', { class: 'rc-why', 'data-testid': 'term-write-protected' }, tr('write.protected')) : null,
     q.kind === 'write' && q.preview !== undefined ? previewDetails(q.preview) : null,
     riskLines(q),
+    // fail closed: a line the app could not check part by part says so (Details opens by itself)
+    folded && q.checked === false ? h('div', { class: 'rc-sub rc-unchecked', 'data-testid': 'term-ask-unchecked' }, tr('run.unchecked')) : null,
     q.longRunning ? h('div', { class: 'rc-sub', 'data-testid': 'term-ask-long' }, tr('run.long')) : null,
     folded ? details(q) : null,
     h('div', { class: 'rc-foot' }, whyLine(q), auto, row),

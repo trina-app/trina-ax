@@ -1,6 +1,6 @@
 # Run card: ask like Claude Code and Codex (the AI's description, the app's risk lines, the command under 자세히)
 
-- Date (UTC): 2026-12-07 02:39, revision 4 (owner decisions the same day)
+- Date (UTC): 2026-12-07 02:39, revision 5 (owner decisions the same day; security review of #1210, round 1)
 - Branch: `fix/run-card-plain-words` (rebased on dev after #1200)
 - Status: in progress
 - Where: desktop/ (the run card is the app's own view: `src/common/run-risk.ts` reads the line, `src/main/terminal.ts`
@@ -121,6 +121,31 @@ last, a line the tokenizer refuses, values and hosts cleaned), `tests/unit/e-run
 that read the card's line now read it under Details, `desktop/e2e/run-card-plain-shots.spec.ts` (6 example cards, ko
 and en, dark and light; `MYCEL_E2E_SHOTS=1` only), `bun run typecheck`, `bun run check:prepush`, desktop e2e with one
 worker.
+
+## Revision 5: fail closed (security review of #1210, round 1)
+
+The review showed that listing dangers can't be complete while the command is folded (compound syntax, interpreter
+one-liners, `pwsh -c`/`cmd /c`, upload flag forms, git's global options, env and alias tricks). So:
+
+1. **Checked, by an allow-list** (`runCheck` in desktop/src/common/run-risk.ts): a line is checked only when every
+   part is the rules' read-only set (`decide` on that part alone), an exact Always rule of the person, the project's
+   build/test/lint/dev scripts, an install of exactly the lockfile (`npm ci`, `--frozen-lockfile`, …), or git
+   status/diff/log/show/add/commit with no global options. Read with tokenize/psLine; only safe assignments in front;
+   redirects only to /dev/null or another output.
+2. **Unchecked lines**: the muted line "앱이 이 명령을 다 확인하지 못했어요" and 자세히 opens by itself; specific risk
+   lines still show on top.
+3. **The label** "AI가 설명한 내용이에요" / "Described by the AI": muted app text under the headline, outside it.
+4. Review fixes: outside paths always looked for (`$HOME`, `${HOME}`, `%USERPROFILE%`, `$PROFILE`, `$env:APPDATA`, UNC,
+   the registry) and listed first; upload flags in their `=` and attached forms; git's global options skipped before
+   the subcommand; the host named for push, nc, socat, ftp, ssh with input; hosts as ASCII, long ones cut from the
+   left; the description cleaned (combining marks, leading symbols/emoji, "[Run]"-like text; invisible-only or a copy
+   of the card's own sentences falls back); the rough reader skips the shell's keywords (`if`, `for`, `{`, `case`),
+   and reads `pwsh -c`, `cmd /c`, `env -S`.
+5. "The app can't read all of it" is no longer a risk line: it is the unchecked line.
+
+Tests: `tests/unit/e-run-card-probes.test.ts` runs every probe line of the review
+(`tests/unit/fixtures/run-card-probes.txt`, 500+ lines): each comes out unchecked (Details opens), with specific risk
+lines where seen; everyday lines (npm test, ls, git commit, npm ci, …) come out calm.
 
 ## Result
 

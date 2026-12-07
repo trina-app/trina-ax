@@ -12,7 +12,8 @@ import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, hi
 import { shellDescription } from '@mycel/shared/shell-words'
 import { maskSecrets } from '@mycel/shared/secrets'
 import { suggestFolders } from './folder-suggest'
-import { runRisks } from '../common/run-risk'
+import { STRINGS } from '../common/i18n'
+import { runCheck } from '../common/run-risk'
 import { debug } from './debug'
 import { aiSealScript, aiShellKind, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
@@ -334,14 +335,14 @@ export class TerminalHost {
 
   /** what the card says of a line the app did not decide on itself (a prompt, a block): the real outside check and the
    * received-code warning, as the run card's (security review of #1179, item 7) */
-  private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; risks: RiskLine[]; pulled?: string[] } {
+  private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; risks: RiskLine[]; checked: boolean; pulled?: string[] } {
     const shell = shellKind(this.shellArgv('ai')[0] ?? '')
     const d = decide({ command, folder, home, platform: process.platform, shell, rules: this.rules(team, me) })
     const outside = d.kind === 'ask' && d.why === 'outside'
     const cds = cdTargets(command, folder, home)
     const pulled = this.flagsFor([folder, ...(cds ?? [])], cds === null)?.files
-    const risks = runRisks(command, { home, folderIsHome: folder === home, outside, shell, folder })
-    return { risk: risks[0]?.kind ?? null, risks, ...(pulled ? { pulled } : {}) }
+    const { risks, checked } = runCheck(command, { home, folderIsHome: folder === home, outside, shell, folder, platform: process.platform, rules: this.rules(team, me) })
+    return { risk: risks[0]?.kind ?? null, risks, checked, ...(pulled ? { pulled } : {}) }
   }
 
   /**
@@ -363,7 +364,7 @@ export class TerminalHost {
     // the run's own description (Claude Code's prompt carries the tool input): the headline, as on any run card
     const note = cardDescription((call.args as { description?: unknown } | null)?.description)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      words: runWords(command, { home, folderIsHome: folder === home }), ...(note ? { note } : {}), risk: facts.risk, risks: facts.risks, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
+      words: runWords(command, { home, folderIsHome: folder === home }), ...(note ? { note } : {}), risk: facts.risk, risks: facts.risks, checked: facts.checked, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return answer(false)
     this.approveLine(key, call.turnId, command)
     return answer(true)
@@ -389,7 +390,7 @@ export class TerminalHost {
     this.endOtherTurns(key, call.turnId)
     const facts = this.cardFacts(team, me, command, folder, home)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'blocked', command, blockReason: reason, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      risk: facts.risk, risks: facts.risks, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
+      risk: facts.risk, risks: facts.risks, checked: facts.checked, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return done(said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined', 'The user closed the card.')
     this.approveLine(key, call.turnId, command)
     // the run itself, as any run of this chat (a new call id of the app's own: the server never names it)
@@ -1853,11 +1854,11 @@ export class TerminalHost {
           }
         }
         // the app's own risk lines (common/run-risk.ts): the headline is the AI's description, so these never are
-        const risks = runRisks(command, { home, folderIsHome: homeIs, outside: why === 'outside', shell, folder })
+        const { risks, checked } = runCheck(command, { home, folderIsHome: homeIs, outside: why === 'outside', shell, folder, platform: process.platform, rules: allRules })
         const ask: Ask = {
           id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: homeIs, offer,
           ...(autoLink ? { autoLink: true as const } : {}), ...(autoSwitched ? { autoSwitched: true as const } : {}),
-          words, risk: risks[0]?.kind ?? null, risks, ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
+          words, risk: risks[0]?.kind ?? null, risks, checked, ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
           chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
           ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled, pulledWas } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {},
         }
@@ -2137,14 +2138,26 @@ export function safeFolderName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+|[. ]+$/g, '').slice(0, 80)
 }
 
+/** the app's own sentences on the run card, in every language: a description that repeats one is not shown (it could
+ * pose as the app's warning or its "checked" calm) */
+const CARD_OWN_WORDS = Object.values(STRINGS).flatMap((t) => Object.entries(t).filter(([k]) => k.startsWith('run.risk.') || k === 'run.unchecked' || k === 'run.byAi').map(([, v]) => String(v).replace(/\{[^}]*\}/g, '').trim().toLowerCase())).filter((v) => v.length >= 6)
+
 /** The AI's description as the run card's headline (plan 20261207-0239): what shellDescription lets through (nothing
- * that reads like a command), with the same cleaning, but up to 100 characters instead of a step line's 60 */
+ * that reads like a command), with the same cleaning, but up to 100 characters instead of a step line's 60; at most two
+ * combining marks in a row; no leading symbols or emoji and no "[Run]"-like button text (review of #1210, F8). None
+ * (the card uses its own words): invisible text only, or one of the card's own sentences. */
 export function cardDescription(v: unknown): string {
   if (!shellDescription(v) || typeof v !== 'string') return ''
-  const s = maskSecrets(v.slice(0, 300))
-    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+  let s = maskSecrets(v.slice(0, 300))
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
     .replace(/\$\{?TRINA_[A-Z_]+\}?(?:\/[^\s"'`]*)?/g, '')
+    .replace(/(\p{M}{2})\p{M}+/gu, '$1')
+    .replace(/\[[^\]\n]{1,24}\]/g, ' ')
     .replace(/\s*·\s*/g, ' ').replace(/\s+/g, ' ').trim()
+  s = s.replace(/^(?:[\p{So}\p{Sk}\p{Extended_Pictographic}‍️\s]|[\u{1F1E6}-\u{1F1FF}])+/u, '').trim()
+  if (!s.replace(/[\p{M}\p{Z}\p{C}\p{P}\p{S}]/gu, '')) return ''
+  const low = s.toLowerCase()
+  if (CARD_OWN_WORDS.some((w) => low.includes(w))) return ''
   return s.length > 100 ? `${s.slice(0, 99)}…` : s
 }
 

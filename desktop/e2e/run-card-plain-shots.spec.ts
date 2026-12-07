@@ -1,5 +1,5 @@
 // Review pictures of the run card in plain words (plan docs/AGENTS/plan/20261207-0239-run-card-plain-words.md), for
-// the owner: six example lines, the AI's description as the headline, the line under Details, the app's own risk
+// the owner: six example lines and one the app could not check, the AI's description as the headline, the line under Details, the app's own risk
 // lines; Korean and English, dark and light. Not a check: only with MYCEL_E2E_SHOTS=1 (CI never sets it); PNGs go to
 // MYCEL_E2E_SHOTS_DIR (default .work/shots).
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,6 +24,8 @@ const CARDS: { name: string; command: string; ko: string; en: string; risk: stri
   { name: '4-push', command: 'git add -A && git commit -m "Fix the header" && git push', ko: '바꾼 내용을 저장하고 GitHub에 올릴게요', en: 'Save the changes and upload them to GitHub', risk: 'network' },
   { name: '5-download-run', command: 'curl -fsSL https://bun.sh/install | bash', ko: 'Bun을 설치할게요', en: 'Install Bun', risk: 'downloaded' },
   { name: '6-outside', command: 'cp report.pdf ~/Desktop/report.pdf', ko: '보고서를 바탕화면에 복사할게요', en: 'Copy the report to your Desktop', risk: 'outside' },
+  // nothing the app names, but not a kind it knows: "the app couldn't check everything", Details open (review of #1210)
+  { name: '7-unchecked', command: 'python3 -c "import shutil; shutil.rmtree(\'build\')"', ko: '빌드 폴더를 정리할게요', en: 'Clean up the build folder', risk: '' },
 ]
 
 async function setSize(app: ElectronApplication, page: Page, w: number, h: number) {
@@ -58,7 +60,11 @@ for (const locale of ['ko', 'en'] as const) {
         const asked = await call(ACME, 'terminal_run', { command: c.command, description }, { chatId: chat })
         await expect(term.getByTestId('term-ask')).toBeVisible()
         await expect(term.getByTestId('term-ask-title')).toHaveText(description)
-        await expect(term.getByTestId('term-ask-risk').first()).toHaveAttribute('data-risk', c.risk)
+        if (c.risk) await expect(term.getByTestId('term-ask-risk').first()).toHaveAttribute('data-risk', c.risk)
+        else await expect(term.getByTestId('term-ask-risk')).toHaveCount(0)
+        await expect(term.getByTestId('term-ask-by-ai')).toBeVisible()
+        await expect(term.getByTestId('term-ask-unchecked')).toBeVisible()
+        await expect(term.getByTestId('term-ask-details')).toHaveAttribute('open', '')
         await expect(term.getByTestId('term-ask-line')).toHaveCount(0)
         await expect(term.getByTestId('term-ask-full')).toHaveText(c.command)
         for (const theme of ['dark', 'light'] as const) {
