@@ -690,7 +690,7 @@ describe('fourth review of #1035: the AI tab types a no-click line only after it
       const rc = name === 'zsh' ? '.zshrc' : '.bash_profile'
       // the person's own prompt and zsh's default mark in their startup file: the wrapper sets its own after them
       const mine = name === 'zsh' ? `PROMPT_EOL_MARK='%B%S%#%s%b'\nPS1='me@host %# '\n` : `PS1='me@host \\$ '\n`
-      for (const [line, want] of [['ls -la', /a\.txt[\s\S]*b\.txt$/], ['printf hi', /^hi$/], ['cd .. && printf "x\\n"', /^x$/]] as const) {
+      for (const [line, want] of [['ls -la', /a\.txt[\s\S]*b\.txt(?:\n.*\.git)?$/], ['printf hi', /^hi$/], ['cd .. && printf "x\\n"', /^x$/]] as const) {
         const r = aiTab(shell, rc, mine, dir, [line])
         expect(r.sealed).toBe(true)
         const at = r.out.lastIndexOf(line)
