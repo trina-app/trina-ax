@@ -1,0 +1,1 @@
+- The demo bar's links on a phone ("Switch person", the practice note, "Start free") have a 44 px tap area instead of 16 px. The bar's height, text and the computer layout are unchanged.

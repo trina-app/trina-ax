@@ -67,10 +67,10 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | Rooms (대화방) | 5 | 4 | 1 | 0 | 0 |
 | AI questions (AI의 질문) | 2 | 0 | 2 | 0 | 0 |
 | When guests are there (게스트가 있을 때) | 4 | 0 | 4 | 0 | 0 |
-| Screen confirm dialogs (화면 확인창) | 106 | 4 | 102 | 0 | 0 |
+| Screen confirm dialogs (화면 확인창) | 107 | 4 | 103 | 0 | 0 |
 | Sign-in, setup and updates (로그인·설정·업데이트) | 17 | 8 | 9 | 0 | 0 |
 | System permissions (시스템 권한) | 22 | 19 | 3 | 0 | 0 |
-| **all** | 220 | 74 | 146 | 0 | 0 |
+| **all** | 221 | 74 | 147 | 0 | 0 |
 
 ## Registry
 
@@ -88,6 +88,7 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | `folder.access` | `server/src/chat/folder-access-tool.ts:298` | `change_folder_access`, one change (owner or admin). | Give {who} view access to {folder}? … Take {who} off {folder}? / '{who}'에게 {folder} 폴더 보기 권한을 줄까요? (`askAddView`, `askRemove` …) | Change / Always allow / Cancel (with file links: Change and remove file shares / Change, keep file shares) | `card:folder_access` | Settings › 트리나에게 허용한 것 | runs under Always (with the owner's or admin's own rights), else refused | a guest's turn is refused | shows-private-to-others | OK (offered in shared chats with this card, a folder everyone there can open, decision 20261126-shared-chat-everything; Always holds in the person's scheduled run, decision 20261123-ask-registry-findings) |
 | `folder.access.many` | `server/src/chat/folder-access-tool.ts:438` | `change_folder_access` with a list of changes. | Change who can open {folder}? / {folder} 폴더를 열 수 있는 사람을 바꿀까요? (`askManyOne`, `askMany`) | as `folder.access` | `card:folder_access` | Settings › 트리나에게 허용한 것 | runs under Always (with the owner's or admin's own rights), else refused | as `folder.access` | shows-private-to-others | OK (offered in shared chats with this card, a folder everyone there can open, decision 20261126-shared-chat-everything; Always holds in the person's scheduled run, decision 20261123-ask-registry-findings) |
 | `files.picture.notown` | `server/src/tools/own-picture.ts:37` | `edit_hwp` image change or `edit_office` `insert_picture` with a signature or seal the person did not upload themselves (`isOwnUpload` on the sha256 of the bytes read). Skipped for their own upload of these exact bytes and for a picture they chose Always for. Lists every picture still to approve. | The AI wants to put {pics} into {doc}. You did not upload this picture yourself. Put it in? / AI가 {pics}을(를) {doc}에 넣으려고 해요. 직접 올린 그림이 아니에요. 넣을까요? | Put it in / Always allow / Don't | per person and exact picture (`picture:t:<team path>` or `picture:c:<chat file id>` in `card_always_allow`); covers exactly the pictures the card lists | Settings › 트리나에게 허용한 것, one row per picture | runs under Always for an approved picture; any other is refused at once, nothing saved | the same card to the person whose turn it is | security | OK: the owner, 2026-11-23, "클로드랑 동일한 기준 ㄱ": scoped to the approved picture as Claude Code scopes "don't ask again" ([decision](decisions/20261123-picture-always-allow.md)) |
+| `files.replace.others` | `server/src/tools/replace-unread.ts:68` | An AI-made file (make_file, the PDF tools, edit_office, save_work_file / copy_files out of the work folder, query_data …) would replace an existing team file this chat never read whose current content someone else (or nobody the file events know) wrote. Skipped for the person's own file (replaced as a new version without a card) and a skill's file (never replaced unread: both kept). | '{file}' was last changed by {who}. The AI wants to replace it with a new version. Its current content stays in its version history. Replace it? / '{file}'은(는) {who} 마지막으로 바꾼 파일이에요. AI가 이 파일을 새 버전으로 바꾸려고 해요. 지금 내용은 버전 기록에 남아요. 바꿀까요? (`REPLACE_TEXT`) | Replace / Don't replace | none: it is about another person's file, and each file is asked once | n/a | no card: both files kept, as before (the new one as "name (2).ext") | the same card to the person whose turn it is | other:another-person's-file | OK: the person's own files never ask ([decision](decisions/20261207-ai-remake-replaces-unread-file.md)) |
 
 ### Sending and sharing (다른 사람에게 보내기·공유)
 
@@ -220,6 +221,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.chat.leave` | `web/src/components/chat/chatActions.ts` (through `web/src/lib/destructive.ts`) | Leave a chat shared with me. | Leave "{title}"? / "{title}"에서 나갈까요? (`chat.leaveTitle`) | Cancel / Leave | none | n/a | n/a | same | irreversible | OK |
 | `ui.chat.shareDiscard` | `web/src/components/chat/ChatShareDialog.tsx:221` | Closing the chat Share dialog with unsaved picks. | Discard changes? / 변경 사항을 버릴까요? (`chat.share.discardTitle`) | Keep editing / Discard | none | n/a | n/a | n/a | other:unsaved | OK |
 | `ui.chat.threadDelete` | `web/src/components/chat/ChatThreadPanel.tsx:300` | Delete my reply in a chat thread. | Delete this reply? / 이 답글을 삭제할까요? (`chat.thread.deleteTitle`) | Cancel / Delete | none | n/a | n/a | same | irreversible | OK |
+| `ui.chat.claudeSession` | `web/src/components/chat/ClaudeSessionReview.tsx:63` | In the desktop app, the person picks a Claude Code session of the chat's folder (the header button or the offer card in a chat with no messages; the person's own private chat only, docs/AGENTS/plan/20261207-0954-continue-claude-session.md). It shows the session's summary as editable text before anything leaves the computer. | Continue a Claude Code session / Claude Code 세션 이어 하기 (`claudeSession.reviewTitle`; note `claudeSession.note`) | Cancel / Continue | none (a one-off review of what is sent) | n/a | n/a | hidden for guests | security (the session can hold keys; the person checks the text before it leaves the computer) | OK |
 | `ui.auto_mode.intro` | `web/src/components/chat/AutoModePill.tsx:13` | The first tap on the composer's auto mode pill that turns it on, once per browser (docs/decisions/20261125-auto-mode.md). Later taps change it at once; turning it off never asks. | Turn on auto mode? / 자동 모드를 켤까요? (`autoMode.intro.title`) | Turn on auto mode / Cancel | none (a one-off notice; the browser keeps that it was shown) | the pill or Settings › 트리나에게 허용한 것 turns auto mode off | n/a | hidden for guests (no auto mode) | other:mode-switch | OK |
 | `ui.file.discardEdit` | `web/src/components/FilePanel.tsx:309` | Closing the file panel with unsaved edits. | Discard your changes? / 고친 내용을 버릴까요? (`preview.discardTitle`) | Cancel / Discard | none | n/a | n/a | n/a | other:unsaved | OK |
 | `ui.share.file` | `web/src/components/FileShareDialog.tsx:84` | The file Share dialog: pick people, then Share (no second confirm). | Share / 공유 (`fileShare.share`) | Share | none | n/a | n/a | guests are never offered | sends-to-others | OK |
@@ -537,6 +539,7 @@ lines than the row fails the test; fewer passes.
 | `server/src/tools/higgsfield.ts` | 2 | `video.make` |
 | `server/src/tools/make-file.ts` | 1 | `save.wider` |
 | `server/src/tools/own-picture.ts` | 1 | `files.picture.notown` |
+| `server/src/tools/replace-unread.ts` | 1 | `files.replace.others` |
 | `server/src/tools/save-connector-file.ts` | 1 | `save.wider` |
 | `server/src/tools/schedules.ts` | 2 | `schedule.create` |
 | `server/src/tools/url-gate.ts` | 5 | `site.web`, `site.web.marked`, `site.web.echo`, `definition` |
@@ -549,6 +552,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/components/chat/ChatShareDialog.tsx` | 1 | `ui.chat.shareDiscard` |
 | `web/src/components/chat/AutoModePill.tsx` | 1 | `ui.auto_mode.intro` |
 | `web/src/components/chat/ChatThreadPanel.tsx` | 1 | `ui.chat.threadDelete` |
+| `web/src/components/chat/ClaudeSessionReview.tsx` | 1 | `ui.chat.claudeSession` |
 | `web/src/components/chat/SideChatShareDialog.tsx` | 1 | `ui.share.sideRoom` |
 | `web/src/components/chat/ShareChat.tsx` | 1 | `ui.share.chatProject` |
 | `web/src/components/chat/ShareToRoom.tsx` | 3 | `ui.share.room`, `definition` |

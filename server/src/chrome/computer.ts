@@ -7,7 +7,7 @@
 // takes the answer only from that window's own WebSocket (`chrome.computer.answer`), once. Nothing here mints a pair
 // code or sees a link token: the page asks for its code with its own cookie session as before.
 import crypto from 'node:crypto'
-import { CHROME_BROWSER_NAMES, ChromeComputerAnswer, ChromeProfileDir, linkOfProfile, type ChromeComputerAsk, type ChromeComputerOutcome, type ChromeComputerProfile, type ClientFrame, type ServerEventInput } from '@mycel/shared/api'
+import { CHROME_BROWSER_NAMES, ChromeComputerAnswer, type ChromeNotConnected,ChromeProfileDir, linkOfProfile, type ChromeComputerAsk, type ChromeComputerOutcome, type ChromeComputerProfile, type ClientFrame, type ServerEventInput } from '@mycel/shared/api'
 import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
 import { PRODUCT } from '@mycel/shared'
 import { DESKTOP_ABILITIES } from '@mycel/shared/device'
@@ -221,11 +221,27 @@ export class ChromeComputers {
     })
   }
 
-  /** A closed link that wake() can open now: it knows its profile and a desktop app of that computer that can open it
-   * (DESKTOP_OPEN_VERSION or later, by the version its window said) is open. */
-  opens(userId: string, appProfile: string | null | undefined): boolean {
+  /** What a closed link can do now (docs/decisions/20261207-browser-two-states.md): `opens` when it knows its profile and
+   * a desktop app of that computer that can open it (DESKTOP_OPEN_VERSION or later, by the version its window said) is
+   * open; else why not: no app of that computer open, only an older one, or the link does not know its computer. The one
+   * rule for wake(), Settings › AI browser (`available`) and the AI's profile list. */
+  reach(userId: string, appProfile: string | null | undefined): 'opens' | ChromeNotConnected {
     const where = parseAppProfile(appProfile)
-    return !!where && this.windowsOfComputer(userId, where.computer).some((w) => versionAtLeast(this.hub.deviceOfWindow?.(userId, w)?.appVersion, DESKTOP_OPEN_VERSION))
+    if (!where) return 'unknown'
+    const wins = this.windowsOfComputer(userId, where.computer)
+    if (!wins.length) return 'no_app'
+    return wins.some((w) => versionAtLeast(this.hub.deviceOfWindow?.(userId, w)?.appVersion, DESKTOP_OPEN_VERSION)) ? 'opens' : 'old_app'
+  }
+
+  /** A closed link's state for the AI's profile list (chrome/profiles.ts ChromeProfile): opens by itself, or why not */
+  closedState(userId: string, appProfile: string | null | undefined): { opens: true } | { notConnected: ChromeNotConnected } {
+    const r = this.reach(userId, appProfile)
+    return r === 'opens' ? { opens: true } : { notConnected: r }
+  }
+
+  /** A closed link that wake() can open now (reach() says `opens`). */
+  opens(userId: string, appProfile: string | null | undefined): boolean {
+    return this.reach(userId, appProfile) === 'opens'
   }
 
   /** the desktop windows of the computer `computer` (its app said that id) */

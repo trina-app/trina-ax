@@ -107,6 +107,7 @@ export default function Composer({
   projectId,
   waitsFor,
   blocked,
+  blockedAction,
   card,
   tools,
   aiBand = false,
@@ -169,6 +170,8 @@ export default function Composer({
   /** nothing can answer yet (Home without AI, QA TC-5447): the text stays unsent, and once something is typed this line
    * under the box says why */
   blocked?: string
+  /** the way out next to `blocked` (Home: "Connect AI"): with it, the line is a notice with this button, not a grey line */
+  blockedAction?: ReactNode
   /** phones: one card (Home's new chat, QA TC-391), the text on top and a row under it inside the box with + · the
    * engine picker · mic · send; no row under the box. Computers and the other boxes keep their layout */
   card?: boolean
@@ -599,7 +602,12 @@ export default function Composer({
           : { kind: 'send', can: canSend, sending, onSend: submit, testId: 'send' }}
       stop={running ? { onStop: stop, onError: (e) => setError(errorText(e, locale, t('error.network'))), testId: 'stop' } : null}
       footer={!status && (footer || who) ? <>{footer}{footer && who ? ' ' : null}{who}</> : null}
-      below={status ? (
+      below={held && blockedAction ? (
+        <div role="status" className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg border border-accent/40 bg-accent-soft px-3 py-2.5 text-center" data-testid="composer-blocked">
+          <p className="text-sm font-medium break-keep text-ink">{status}</p>
+          {blockedAction}
+        </div>
+      ) : status ? (
         <p role="status" className="px-2 pt-1.5 text-center text-micro break-keep text-muted" data-testid={held ? 'composer-blocked' : 'composer-waits'}>{status}</p>
       ) : phone && who ? (
         // with the keyboard up a chat only I see ("나만 봐요") gives the room to the box; a shared one keeps saying who

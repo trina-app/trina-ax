@@ -11,7 +11,7 @@ import { openDb } from '../../server/src/db'
 import type { AppEnv } from '../../server/src/http/env'
 import { silentLogger } from '../../server/src/log'
 import { authOf, type AuthService } from '../../server/src/auth/service'
-import { mfaOffForTests } from '../../server/src/auth/mfa'
+import { mfaOffForTests, mfaOnForTests } from '../../server/src/auth/mfa'
 import type { RealtimeConn, RealtimeHub } from '../../server/src/services'
 import { WORK } from '../lib/env'
 
@@ -65,7 +65,8 @@ export async function harness(name: string, over: Partial<AppConfig> = {}, o: { 
   const cfg = testConfig(name, over, o)
   const db = openDb(path.join(cfg.dataDir, 'app.db'))
   const ctx = createContext({ config: cfg, db, log: o.log ?? silentLogger })
-  if (!o.mfa) mfaOffForTests.add(ctx)
+  // o.mfa: the step-up explicitly ON for this server, as MYCEL_ADMIN_STEP_UP=on does (it is off by default for now)
+  if (!o.mfa) mfaOffForTests.add(ctx); else mfaOnForTests.add(ctx)
   ctx.onClose(() => db.close())
   const hub = new RecordingHub()
   // no presence warm-up in tests: it holds phone pushes for 15 s after a start (notifications/away.ts)

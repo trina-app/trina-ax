@@ -39,7 +39,7 @@ test('the owner\'s Home without AI: one line under the greeting, one button "AI 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   // typed anyway: not sent, a line under the box says why, the text stays
   await page.getByTestId('composer-input').fill('이번 주 회의록 정리해 줘')
-  await expect(page.getByTestId('composer-blocked')).toHaveText('AI를 연결해야 보낼 수 있어요. 쓴 글은 그대로 둘게요.')
+  await expect(page.getByTestId('composer-blocked').locator('p')).toHaveText('AI를 연결해야 보낼 수 있어요. 쓴 글은 그대로 둘게요.')
   await expect(page.getByTestId('send')).toBeDisabled()
   await page.getByTestId('send').click({ force: true })
   await expect(page).toHaveURL(/\/$/)
@@ -80,7 +80,7 @@ test('a member\'s Home without team AI: "아직 쓸 수 있는 AI가 없어요",
   await expect(card.getByTestId('no-ai-line')).toHaveText('아직 쓸 수 있는 AI가 없어요.')
   await expect(card.getByTestId('ai-access-button')).toHaveText('팀장·관리자에게 연결 요청하기')
   await page.getByTestId('composer-input').fill('견적서 만들어 줘')
-  await expect(page.getByTestId('composer-blocked')).toHaveText('AI가 연결되면 보낼 수 있어요. 쓴 글은 그대로 둘게요.')
+  await expect(page.getByTestId('composer-blocked').locator('p')).toHaveText('AI가 연결되면 보낼 수 있어요. 쓴 글은 그대로 둘게요.')
   await page.getByTestId('composer-input').fill('')
   // nothing prepared and no AI: no block (its question would need the AI)
   await expect(page.getByTestId('team-prepared')).toHaveCount(0)
