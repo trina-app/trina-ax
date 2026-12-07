@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 10:19
 - Branch: `fix/url-gate-connector-links`
-- Status: in progress
+- Status: done
 - Where: server/src/tools/url-gate.ts (the address gate), server/src/tools/index.ts (web_fetch). Why: the gate owns
   where an address came from (docs/REPOSITORY-RULES.md: tools/ is the AI's tool surface)
 - Version impact: patch, a fix to when an existing card shows and its wording; no new setting or API
@@ -40,7 +40,9 @@ Out: the long-query card (③) stays for every address; the "Always allow this s
    unknown; an internal address (an IP literal, a local name) and an address that did not come from a connection still
    ask while it is unknown; an echo still asks.
 4. Decision file, changes/url-gate-connector-links.md.
-5. Walk it in the local dev app with the test team: a connector answer with an address opens with no card; an internal
+5. After the security review: a redirect of such an address off its site, to an IP literal or a local name goes through the
+   gate again (connectionHops).
+6. Walk it in the local dev app with the test team: a connector answer with an address opens with no card; an internal
    address still shows the card. Screenshots.
 
 ## Risks
