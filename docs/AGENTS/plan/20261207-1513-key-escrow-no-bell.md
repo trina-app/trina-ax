@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 (see file name)
 - Branch: `fix/key-escrow-no-bell`
-- Status: in progress
+- Status: done
 - Where: trina-ax core (`server/src/system/cli.ts`, migration `143_a_hosting_key_notice_quiet.sql`, `web/src/i18n/`).
   Why: the activity log and the Inbox are core features (docs/REPOSITORY-RULES.md)
 - Version impact: patch — one notice is no longer sent and one activity-log line reads plainer; no new feature
@@ -48,4 +48,6 @@ strings stay (enum and table CHECK list; old clients may still parse it). The co
 
 ## Result
 
-(filled in at the end)
+Built as planned: escrow keeps its audit line and makes no notice; migration 143 suppresses old key notices; audit
+label reworded in six languages; decision docs/decisions/20261207-key-escrow-no-bell.md; changes/key-escrow-no-bell.md.
+Plan review and code review by separate agents (approved). PR: see the branch's pull request.
