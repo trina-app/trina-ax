@@ -82,7 +82,7 @@ import { DictationHost } from './dictation'
 import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
 import { ChromeProfilesHost } from './chrome-profiles'
 import { LocalEngines } from './local-engines'
-import { findTermHelper, pickedFolder, TerminalHost } from './terminal'
+import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
 
 // the folder of the bundled main.cjs (Bun inlines __dirname at build time, so look for it at run time):
 // packaged = <app.asar>/dist, `electron .` = desktop/dist, `electron dist/main.cjs` = that file's folder
@@ -429,6 +429,9 @@ const terminal = new TerminalHost({
   openExternal: (url) => { if (url.startsWith('https://github.com/')) openExternal(url) },
   // a call's deadline is in the team server's time (the run card's questions end before it)
   clockOffset: () => win?.clockOffset ?? 0,
+  // Auto mode's facts and the person's value, through the app's own request (the run card's link, the one-time question)
+  autoFacts: (team) => autoFactsCached(team),
+  autoSave: (team, mode) => autoSaveOf(team, mode),
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -556,19 +559,39 @@ const fromShell = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sen
 const fromChrome = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.chrome.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromHostbar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.hostbar.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 /** Auto mode's facts for the sheet, from the team server through the app's own request (GET /api/me): the team value
- * and why the AI's connection cannot use Auto. null: no answer (no sheet). */
-async function autoFactsOf(http: SyncHttp | undefined): Promise<{ team: 'allowed' | 'default' | null; off: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' | null } | null> {
+ * and why the AI's connection cannot use Auto, and whether the person chose a mode (Me.user.autoModeSet). null: no
+ * answer (no sheet). */
+async function autoFactsOf(http: SyncHttp | undefined): Promise<AutoFacts | null> {
   if (!http) return null
   try {
     const r = await http.json('GET', '/api/me')
-    const me = r.status === 200 && r.body && typeof r.body === 'object' ? r.body as { team?: { autoMode?: unknown }; user?: { terminalAutoOff?: unknown } } : null
+    const me = r.status === 200 && r.body && typeof r.body === 'object' ? r.body as { team?: { autoMode?: unknown }; user?: { terminalAutoOff?: unknown; autoModeSet?: unknown } } : null
     if (!me) return null
     const t = me.team?.autoMode
     const off = me.user?.terminalAutoOff
+    const set = me.user?.autoModeSet === true
     // (Me.team.autoMode is absent while the team value is off, or for someone who may not use it: the sheet says so)
-    if (t !== 'allowed' && t !== 'default') return { team: null, off: 'team' }
-    return { team: t, off: off === 'engine' || off === 'gateway' || off === 'office-login' || off === 'connection' ? off : null }
+    if (t !== 'allowed' && t !== 'default') return { team: null, off: 'team', set }
+    return { team: t, off: off === 'engine' || off === 'gateway' || off === 'office-login' || off === 'connection' ? off : null, set }
   } catch { return null }
+}
+/** autoFactsOf for the run card (its link, the one-time question), kept a minute per team (a run card does not wait for
+ * the team server each time); dropped when the app saves a mode */
+const autoFactsCache = new Map<string, { at: number; facts: AutoFacts }>()
+async function autoFactsCached(team: string): Promise<AutoFacts | null> {
+  if (!win || win.team?.id !== team) return null
+  const had = autoFactsCache.get(team)
+  if (had && Date.now() - had.at < 60_000) return had.facts
+  const facts = await autoFactsOf(win.syncHttp())
+  if (facts && win?.team?.id === team) autoFactsCache.set(team, { at: Date.now(), facts })
+  return facts
+}
+/** the mode the app's own card chose, saved as the person's value (as the page does after the pill's sheet) */
+async function autoSaveOf(team: string, mode: 'ask' | 'auto'): Promise<void> {
+  autoFactsCache.delete(team)
+  const http = win && win.team?.id === team ? win.syncHttp() : undefined
+  if (!http) return
+  await http.json('PUT', '/api/ai-allowances/auto-mode', { on: mode === 'auto', via: 'pill' })
 }
 
 const fromTerm = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.term.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
@@ -632,6 +655,8 @@ function registerIpc() {
   ipcMain.on('ui:term-close', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.close(id))
   // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
+  // the run card's "자동 모드로 바꾸기" (매번 묻기): the app's own mode sheet in front of the card
+  ipcMain.on('ui:term-auto-mode', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && void terminal.autoFromCard(id, shown))
   // the folder question: a folder it offered, the system's picker, or a new folder under ~/Trina
   ipcMain.on('ui:term-folder-choice', (e, id: unknown, shown: unknown, choice: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerFolder(id, shown, choice))
   ipcMain.on('ui:term-folder-pick', (e, id: unknown, shown: unknown) => {

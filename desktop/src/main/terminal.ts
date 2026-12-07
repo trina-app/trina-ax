@@ -157,6 +157,23 @@ export interface TerminalHostOptions {
   clockOffset?: () => number
   /** test seam: how long a request's questions wait for an answer (default ASK_WAIT_MS) */
   askWaitMs?: number
+  /** Auto mode's facts for the team shown, from the app's own request to the team server (main.ts autoFactsOf, cached):
+   * the team value, why the AI's connection cannot use Auto, and whether the person chose a mode (Me.user.autoModeSet).
+   * null: not known (another team, no answer). Never from the page. */
+  autoFacts?: (team: string) => Promise<AutoFacts | null>
+  /** save the mode the app's own card chose as the person's value (PUT /api/ai-allowances/auto-mode), so the team
+   * server's Auto turn and the page's pill follow it */
+  autoSave?: (team: string, mode: TermAutoMode) => Promise<void>
+  /** test seam: how long the one-time question waits before the run card comes (default AUTO_FIRST_WAIT_MS) */
+  autoFirstWaitMs?: number
+}
+
+/** Auto mode's facts the app reads itself (TerminalHostOptions.autoFacts) */
+export interface AutoFacts {
+  team: 'allowed' | 'default' | null
+  off: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' | null
+  /** the person chose a mode already (any computer, the web's pill or Settings) */
+  set: boolean
 }
 
 /** a tab's place: the team, the person signed in to it when the tab was opened, and the chat */
@@ -377,21 +394,52 @@ export class TerminalHost {
    * card, never the page's. `first`: the one-time question (null when it was already shown to this person here); `team`:
    * the team value, for its words; `off`: why the AI's connection cannot use Auto (the sheet says so and offers no 자동).
    * Returns the mode chosen (null: no answer), which the page then saves as the person's own value.
+   * The one-time question (plan review of 20261207-0238, item 7): shown at most once per app start, never over a card
+   * already on screen, and for a short while only (AUTO_FIRST_WAIT_MS: a run card waiting behind it then comes); only an
+   * answer marks it asked (closing it is 그대로 두기), a time-out or a stop leaves it to be asked again. `front`: the run
+   * card's link opens the sheet in front of the card, which comes back when the sheet is answered.
    */
-  async openAutoMode(team: string, me: string, o: { first?: boolean; team?: 'allowed' | 'default'; off?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
+  async openAutoMode(team: string, me: string, o: { first?: boolean; front?: boolean; team?: 'allowed' | 'default'; off?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
     if (!this.available) return null
     // one sheet at a time: a page that opens it again and again queues nothing (security review of #1179, item 8)
     if (this.asks.some((a) => a.kind === 'auto-mode')) return null
     const k = personKey(team, me)
-    if (o.first && this.saved.autoAsked?.[k]) return null
-    if (o.first) { this.saved.autoAsked ??= {}; this.saved.autoAsked[k] = true; this.write() }
+    if (o.first && (this.saved.autoAsked?.[k] || this.firstThisStart.has(k) || this.asks.length > 0)) return null
+    if (o.first) this.firstThisStart.add(k)
     const now = this.autoMode(team, me)
     const said = await this.ask({ id: `a${++this.seq}`, callId: `auto-${this.seq}`, key: this.key, person: me, kind: 'auto-mode', command: '', folder: '', name: '', home: false, offer: [], risk: null,
-      autoNow: now, ...(o.first ? { autoFirst: o.team ?? 'allowed' } : {}), ...(o.off ? { autoOff: o.off } : {}), answer: () => {} })
+      autoNow: now, ...(o.first ? { autoFirst: o.team ?? 'allowed' } : {}), ...(o.off ? { autoOff: o.off } : {}), answer: () => {} },
+    { ...(o.front ? { front: true } : {}), ...(o.first ? { waitMs: this.o.autoFirstWaitMs ?? AUTO_FIRST_WAIT_MS } : {}) })
     if (said === 'timeout' || said === 'cancelled') return null
+    if (o.first) { this.saved.autoAsked ??= {}; this.saved.autoAsked[k] = true; this.write() }
     const mode: TermAutoMode = said === 'ran' && !o.off ? 'auto' : 'ask'
     this.setAutoMode(team, me, mode)
     return mode
+  }
+  /** the one-time question was put up in this app start, per `<team>/<person>` (at most once per start) */
+  private firstThisStart = new Set<string>()
+
+  /** Auto mode's facts for a team, from the app's own request (never the page); null: not known */
+  private async autoFactsFor(team: string): Promise<AutoFacts | null> {
+    if (!this.o.autoFacts) return null
+    try { return await this.o.autoFacts(team) } catch { return null }
+  }
+
+  /**
+   * The run card's "자동 모드로 바꾸기" (매번 묻기): the mode sheet in front of the card, the card back after it with its
+   * buttons locked again (a new moment: app-window marks the head question shown again). The run itself is still asked:
+   * it came without a verdict. Taken only for the head question, a run that offered the link, with the line it showed.
+   */
+  async autoFromCard(id: string, shown: unknown): Promise<void> {
+    const a = this.asks[0]
+    if (!a || a.kind !== 'run' || !a.autoLink || a.autoSwitched || !this.settledHead(id, shown)) return
+    const team = a.key.split('/')[0]!
+    const facts = await this.autoFactsFor(team)
+    if (!facts?.team || facts.off || this.asks[0] !== a) return
+    const mode = await this.openAutoMode(team, a.person, { front: true, team: facts.team })
+    if (mode === null) return
+    if (mode === 'auto' && this.asks.includes(a)) { a.autoSwitched = true; delete a.autoLink; this.tell() }
+    await this.o.autoSave?.(team, mode).catch(() => {})
   }
 
   /**
@@ -1477,9 +1525,11 @@ export class TerminalHost {
   private deadlines = new Map<string, number>()
 
   /** Put a question on the run card and wait for the person's answer, or "no answer" at the end of its request's wait
-   * (arrived: from the request's first arrival, never from when the card shows or moves). */
-  private ask(ask: Ask): Promise<Answer> {
-    const until = this.arrived(ask)
+   * (arrived: from the request's first arrival, never from when the card shows or moves). `front`: before every other
+   * question (the mode sheet over the run card that opened it); `waitMs`: a shorter wait of its own (the one-time
+   * question). */
+  private ask(ask: Ask, o: { front?: boolean; waitMs?: number } = {}): Promise<Answer> {
+    const until = Math.min(this.arrived(ask), o.waitMs !== undefined ? Date.now() + o.waitMs : Infinity)
     return new Promise<Answer>((resolve) => {
       const timer = setTimeout(() => ask.answer('timeout'), Math.max(0, until - Date.now()))
       ask.answer = (y: Answer) => {
@@ -1490,7 +1540,12 @@ export class TerminalHost {
         this.tell()
         resolve(y)
       }
-      this.asks.push(ask)
+      if (o.front) {
+        // the question it covers is shown again afterwards, as a new moment (no press is taken until then)
+        const covered = this.asks[0]
+        if (covered) covered.shownAt = undefined
+        this.asks.unshift(ask)
+      } else this.asks.push(ask)
       // the card shows the question (app-window.ts) and the window asks for attention; each question has its own time
       this.tell()
       this.o.asking?.()
@@ -1752,8 +1807,26 @@ export class TerminalHost {
         const pulledWas = !pulled ? undefined : gitLine ? 'ask' : decision.kind === 'allow' ? 'allow' : !call.alwaysOff && decision.offer.length ? 'offer' : 'ask'
         const note = shellDescription(this.notes.get(call.callId))
         const title = this.titles.get(call.callId)
+        // Auto mode where this person can use it (plan 20261207-0238-auto-outside-to-classifier), in 매번 묻기 only: the
+        // one-time question before the first run card (a short wait of its own; never over a card on screen), then the
+        // card's quiet "자동 모드로 바꾸기". Never on received code, a critical removal, the home folder or a shared chat
+        // (Auto never runs there); the facts are the app's own request, never the page's.
+        let autoLink = false
+        let autoSwitched = false
+        if (mode === 'ask' && !unchecked && !pulled && !gitLine && !homeIs && !call.shared && autoFloor(command, folder, home, shell) === null) {
+          const facts = await this.autoFactsFor(team)
+          if (facts?.team && !facts.off) {
+            autoLink = true
+            if (!facts.set) {
+              const chosen = await this.openAutoMode(team, me, { first: true, team: facts.team })
+              if (chosen !== null) await this.o.autoSave?.(team, chosen).catch(() => {})
+              if (chosen === 'auto') { autoSwitched = true; autoLink = false }
+            }
+          }
+        }
         const ask: Ask = {
           id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: homeIs, offer,
+          ...(autoLink ? { autoLink: true as const } : {}), ...(autoSwitched ? { autoSwitched: true as const } : {}),
           words, risk: runRisk(command, { home, folderIsHome: homeIs, outside: why === 'outside' }), ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
           chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
           ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled, pulledWas } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {},
@@ -2086,6 +2159,8 @@ export const ECHO_WAIT_MS = 20_000
 
 /** how long a run waits for the person's answer (the server waits 4 minutes for the call) */
 const ASK_WAIT_MS = 3 * 60_000
+/** the one-time Auto question waits this long; then the run card behind it comes (plan review of 20261207-0238, item 7) */
+const AUTO_FIRST_WAIT_MS = 30_000
 /** a request's questions end this long before the call's deadline on the team server (the "no answer" must get there) */
 const DEADLINE_MARGIN_MS = 20_000
 /** the version of the checks that guard 자동 in terminal.json (the verdict check of PR c): another value reads 매번 묻기 */

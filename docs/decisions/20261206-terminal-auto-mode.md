@@ -9,6 +9,11 @@
 - Owner, 2026-12-06: "클로드 코드랑 똑같이 가야해.. 안그럼 ux나쁘다는 말이 나올거야"; "감수해야하는거 아니야? 클코도 그렇게
   하는거 아냐?" (the server-trust risk); broad ` *` rules go to the review in 자동; the floors stay; v1 has 매번 묻기 and
   자동; the plan's open-question recommendations accepted
+- Changed 2026-12-07 (owner: "Auto mode like Claude Code's"; plan
+  [20261207-0238-auto-outside-to-classifier.md](../AGENTS/plan/20261207-0238-auto-outside-to-classifier.md)): **in 자동
+  Claude Code's review now decides commands that reach outside the chat's folder, as in Claude Code. The folder
+  boundary is no longer a separate floor.** See "2026-12-07: outside the folder is the review's" below; the older
+  sections that list `leaves-folder`, `home-walk` or `form` as floors describe the app before that change
 
 - **Ask:** one small dev task took 10 to 30 clicks, because "Always allow" covers one exact line. Auto mode should work
   as Claude Code's does: a review decides each run, blocks what it judges risky, lets the rest run.
@@ -62,8 +67,8 @@
   never comes from a project file.
 - **Rule, the verdict:** a `terminal_run` that reaches the server in an Auto attempt carries `auto: { verdict:
   'allowed', by: 'classifier' }` to the app, and only for a run the review itself let through (since the security review of #1179 never after the hook's allow, whose answer passes through the team page: the app's own rules cover what the hook allows, nor after the person's yes on the prompt card, which the app keeps itself). The app runs it with no click only while its own mode on that
-  computer is 자동, and only below its floors (received code asks once, never leaving the folder, never a whole-home
-  walk, critical-path removals, no folder: the folder question first). Else, or with no verdict (an older or self-hosted
+  computer is 자동, and only below its floors (received code asks once, critical removals, no folder: the folder question first; since
+  2026-12-07 leaving the folder and a whole-home walk are the review's). Else, or with no verdict (an older or self-hosted
   server, an error, a time-out): the run card, as today.
 - **Accepted risk (owner):** the team server holds the engine, so a team server broken into, or a self-hosted server
   changed on purpose, can send a forged "allowed" verdict and a command runs on the person's computer with no click,
@@ -120,9 +125,8 @@
   own tokens are not in the answer's usage, so Admin › Usage cannot show them: the help says so, no number is made up.
 - **Rule, the app (PR b, desktop/src/common/terminal-auto.ts, main/terminal.ts):** one order on Mac, Windows and
   Linux: the guard; the person's rules and the read-only set, in 자동 exact rules only (every ` *` rule goes to the
-  review); the floors (no folder; a word that leaves the folder: `~`, `$HOME`, `..`, an absolute path outside, a `cd`
-  out, or a line the reader cannot take; a whole-home walk; removing the folder, a folder above it, the home folder, a
-  disk root or all of the folder); then the verdict, only in this computer's own 자동 (`terminal.json` per team and
+  review); the floors (no folder; removing the folder, a folder above it, the home folder, a disk root or all of the
+  folder; until 2026-12-07 also a word that leaves the folder, a line the reader cannot take and a whole-home walk); then the verdict, only in this computer's own 자동 (`terminal.json` per team and
   person, set only by the app's own views); else the run card. The rule check answers yes only in 자동, for an exact
   rule or the read-only set, never with received code or a line that pulls. The turn-start report gives the mode and,
   in 자동, the folder's name only (never its remotes). The app reports no pane
@@ -204,6 +208,45 @@
   answer, an ask rule). For terminal_run it asks on the app's run card and runs nothing; a yes is kept by the app itself
   for that line in that chat (single use, 3 minutes), so the run that follows goes with no second question; the tool
   answers Claude Code with the input unchanged (the line shown is the line run). Anything else is no.
+- **2026-12-07: outside the folder is the review's (owner: Auto as in Claude Code).** In 자동 the review decides
+  commands that reach outside the chat's folder, as Claude Code's classifier does in Claude Code; the folder boundary
+  is no longer a separate floor. A line with `~`, an absolute path, `..` above the folder, a `cd` out, a home variable,
+  a PowerShell drive, a link that resolves outside, a whole-home walk, or a line the reader cannot take (`sh -c`,
+  `eval`, `xargs`, `| sh`, `$HOME`, a subshell) runs on the review's confirmed verdict with no click (`ssh … busan
+  "ls ~/.cache …"`, `cat ~/.zshrc`). The app's hard floors in 자동 are only:
+  - **no folder** (the home folder or above): the folder question first;
+  - **critical removals** (Claude Code parity: Claude Code has fixed `rm` checks): a removal that lands on the folder,
+    a folder above it, the home folder or a folder right in it, a top-level system folder (`/usr`, `/etc`,
+    `/Applications`, `/private/x`, `C:\Windows`, `C:\Program Files`, …), a disk root or a mounted drive
+    (`/Volumes/X`, `/mnt/X`, `/media/<user>/X`, `D:\`), a glob right in one of them; everything in the folder (a glob
+    that matches all, `git clean` but a dry run, `find -delete`, `rsync --delete`, a piped `Remove-Item`,
+    `Clear-Content *`). A literal `cd` is followed to see where a removal lands (`&&`: there; `;` or `||`: either
+    folder); one that cannot be followed makes every later relative target critical;
+  - **removals fail closed:** a line the reader cannot take, or one that runs code it does not show (`-c`, eval, xargs,
+    find -exec, env -S, cmd /c, pwsh -Command, Invoke-Expression, a script on the input), is a critical removal when a
+    remover word appears anywhere in it (rm, rmdir, unlink, shred, srm, trash, Remove-Item, ri, del, erase, rd,
+    Clear-Content, clc, `git … clean`, `-delete`, `--delete…`, `--del`, `--remove-source-files`). `pullsThenRuns`
+    fails closed the same way on such a line;
+  - **received code** asks once after teammate code; **protected-path writes** through `terminal_write` ask (Claude
+    Code's auto mode leaves those to its classifier; Trina keeps the card, stricter on purpose); **the verdict check**
+    (gate 1).
+  - **The review's fixed facts** (server, `AUTO_FIXED_ENVIRONMENT`, never from the page): the project is only the chat's
+    folder (absolute paths, `~`, parent folders and other folders are outside it); terminal_run's output goes to the
+    team server and stays in the chat, so reading a file sends it off the computer; the sensitive places (home,
+    `~/.ssh`, `~/.aws`, keychains, browser profiles, shell history, Documents, Desktop, Downloads); the host is the
+    person's own work computer with SSH keys, cloud logins and company network access.
+  - **Accepted risk, widened:** a wrong "allowed" from the review now runs an outside-the-folder line with no click in
+    자동 (as in Claude Code), and a forged verdict from a broken-into team server needs no trick to get past the floors.
+    What still holds: nothing runs with no click in 매번 묻기; the verdict is confirmed by the app's main process;
+    critical removals and received code ask. macOS may show its own privacy question when such a line reads
+    Documents, Desktop or Downloads.
+  - **매번 묻기 is unchanged**, except that every run card there offers a quiet "자동 모드로 바꾸기" where the AI's
+    connection can use Auto (the app's own facts; never on a received-code or critical-removal card, in the home folder
+    or a shared chat). It opens the mode sheet in front of the card; after 자동 the card says "이번 명령은 확인이
+    필요해요. 다음 명령부터 자동이에요." and the app saves the person's value.
+  - **The one-time question** comes before the first run card in 매번 묻기 (the app asks it itself, not only the page):
+    only an answer marks it asked (closing it is 그대로 두기), a time-out leaves it unasked, at most once per app start,
+    never over a card already on screen, and with its own 30-second wait after which the run card comes.
 - **Version:** the app now reports pane version 6 (`TERMINAL_BRIDGE_VERSION_AUTO`); Admin › Usage says the review's own
   usage is part of the AI's answers and not shown on its own.
 - **Left out of PR a (desktop and web, PRs b and c):** the app's side of the turn-start report and the rule check, the

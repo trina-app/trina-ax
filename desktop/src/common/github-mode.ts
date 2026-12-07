@@ -181,12 +181,15 @@ function partMoves(n: Normal, strict = false): boolean {
  * A line that brings in commits and then runs something after them (`git pull && npm run build`): in a GitHub-mode folder
  * it never runs on a rule and never gets Always, even when exact rules cover each part (plan "Later", GitHub mode: the
  * rules check each part on its own, so the build would run code that arrived a moment before with no click). A part
- * after the moving one that only reads with git does not count. Unreadable lines: false (decide asks them anyway).
+ * after the moving one that only reads with git does not count. Unreadable lines: any part that may bring commits in
+ * counts (fail closed: in 자동 such a line would otherwise go on a verdict).
  */
 export function pullsThenRuns(command: string): boolean {
   // (a PowerShell discard such as `2>$null` would leave the line unreadable here: taken off first, final QA 12-07)
   const parts = lineParts(withoutDiscards(command))
-  if (!parts) return false
+  // a line the rules cannot read: fail closed, any part that may bring commits in counts (plan review of
+  // 20261207-0238-auto-outside-to-classifier, blocker 1)
+  if (!parts) return textMoves(withoutDiscards(command))
   let moved = false
   for (const n of parts) {
     const sub = gitSub(n)
