@@ -3986,7 +3986,7 @@ export const ko = {
   "credentials.sharedRiskConfirm": "공유 켜기",
   "credentials.sharedSubscriptionsOff": "구독 공유가 꺼져 있어요. 개인 연결이나 회사 API 키를 사용하세요.",
   "credentials.state.sharing_off": "공유 꺼짐",
-  "credentials.personalFirst": "내 구독을 먼저 연결하세요. 내 요청에만 사용되며 회사 API 키도 함께 사용할 수 있어요.",
+  "credentials.personalFirst": "내 API 키나 구독을 연결해요. 내 요청에만 쓰이고, 회사 API 키도 함께 쓸 수 있어요.",
   "credentials.personalFirstGuest": "내 구독이나 내 API 키를 연결하세요. 내 질문에만 쓰여요.",
   'credentials.memberOwn': '팀원이 자기 AI 연결을 추가할 수 있게 하기',
   'credentials.memberOwnHint': '켜면 그 사람의 질문은 자기 연결을 먼저 써요.',
@@ -5960,7 +5960,6 @@ export const ko = {
   "welcome.ai.claude": "Claude 구독 연결",
   "welcome.ai.chatgpt": "ChatGPT 구독 연결",
   "welcome.ai.keys": "API 키로 연결",
-  "welcome.ai.recommended": "추천",
   "welcome.ai.other": "다른 방법",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "AI를 연결하면 바로 시작할 수 있어요.",

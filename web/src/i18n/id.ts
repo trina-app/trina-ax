@@ -3986,7 +3986,7 @@ export const id: Record<MessageKey, string> = {
   "credentials.sharedRiskConfirm": "Aktifkan berbagi",
   "credentials.sharedSubscriptionsOff": "Berbagi langganan dinonaktifkan. Gunakan koneksi pribadi atau kunci API perusahaan.",
   "credentials.state.sharing_off": "Berbagi nonaktif",
-  "credentials.personalFirst": "Hubungkan langganan pribadi terlebih dahulu. Hanya permintaan Anda yang memakainya; kunci API perusahaan juga dapat tersedia.",
+  "credentials.personalFirst": "Hubungkan kunci API atau langganan Anda sendiri. Hanya permintaan Anda yang memakainya; kunci API perusahaan juga dapat tersedia.",
   "credentials.personalFirstGuest": "Hubungkan langganan Anda sendiri atau kunci API Anda sendiri. Hanya pertanyaan Anda yang memakainya.",
   'credentials.memberOwn': 'Izinkan anggota menambah koneksi AI sendiri',
   'credentials.memberOwnHint': 'Jika aktif, koneksi milik anggota dipakai lebih dulu untuk pertanyaannya.',
@@ -5960,7 +5960,6 @@ export const id: Record<MessageKey, string> = {
   "welcome.ai.claude": "Hubungkan langganan Claude",
   "welcome.ai.chatgpt": "Hubungkan langganan ChatGPT",
   "welcome.ai.keys": "Hubungkan dengan kunci API",
-  "welcome.ai.recommended": "Disarankan",
   "welcome.ai.other": "Cara lain",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "Hubungkan AI untuk mulai.",

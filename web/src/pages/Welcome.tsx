@@ -682,8 +682,8 @@ function ProfileLine({ profile, onSaved }: { profile: CompanyProfile; onSaved: (
 /**
  * AI 연결, only while no AI answers the owner (GET /api/me/ai-access; a managed engine or any working connection
  * skips it). One reason line, then the shared way to connect (components/onboarding/ConnectAi.tsx:
- * "Claude 구독 연결" (추천), "ChatGPT 구독 연결" and "API 키로 연결" at once, and a quiet line to the AI engines page;
- * the same panel is Home's card and the same dialog opens from "AI 연결하기" anywhere). When AI answers, the steps move
+ * "API 키로 연결", "Claude 구독 연결" and "ChatGPT 구독 연결" at once, equal buttons, none recommended; the same panel
+ * opens from Home's "AI 연결하기" and from "AI 연결하기" anywhere). When AI answers, the steps move
  * on by themselves (WelcomeSteps). "나중에
  * 하기" leaves the steps: nothing after this works without AI.
  */

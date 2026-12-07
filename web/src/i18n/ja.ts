@@ -5916,7 +5916,6 @@ export const ja: Record<MessageKey, string> = {
   "welcome.ai.claude": "Claudeサブスクリプションを接続",
   "welcome.ai.chatgpt": "ChatGPTサブスクリプションを接続",
   "welcome.ai.keys": "APIキーで接続",
-  "welcome.ai.recommended": "おすすめ",
   "welcome.ai.other": "ほかの方法",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "AIを接続すると、すぐに始められます。",

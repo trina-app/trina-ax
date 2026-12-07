@@ -3988,7 +3988,7 @@ export const en: Record<MessageKey, string> = {
   "credentials.sharedRiskConfirm": "Enable sharing",
   "credentials.sharedSubscriptionsOff": "Shared subscriptions are off. Use a personal connection or a company API key.",
   "credentials.state.sharing_off": "Sharing off",
-  "credentials.personalFirst": "Connect your own subscription first. Only your requests use it; a company API key can also be available.",
+  "credentials.personalFirst": "Connect your own API key or subscription. Only your requests use it; a company API key can also be available.",
   "credentials.personalFirstGuest": "Connect your own subscription or your own API key. Only your questions use it.",
   'credentials.memberOwn': 'Let members add their own AI connection',
   'credentials.memberOwnHint': 'When on, a member\'s own connection answers their questions first.',
@@ -5962,7 +5962,6 @@ export const en: Record<MessageKey, string> = {
   "welcome.ai.claude": "Connect Claude subscription",
   "welcome.ai.chatgpt": "Connect ChatGPT subscription",
   "welcome.ai.keys": "Connect with an API key",
-  "welcome.ai.recommended": "Recommended",
   "welcome.ai.other": "Other ways",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "Connect an AI to get started.",
