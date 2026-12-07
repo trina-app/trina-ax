@@ -18,7 +18,7 @@ import { ApiErrorBody, ErrorCode, RelPath } from './common'
 import { AppBrowserCall, AppBrowserResult } from './browser-app'
 import { LocalCall, LocalResult } from './local-apps'
 import { ChromeComputerAnswer, ChromeComputerAsk } from './chrome-computer'
-import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
+import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatQueue, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
 import { CredentialLogin } from './credentials'
 import { IntegrationAuth, IntegrationScope, RemoteIntegrationKind } from './integrations'
 import { GoogleAppId } from './google-apps'
@@ -379,8 +379,18 @@ export const ConnectServiceRequest = z.object({
 export const DevEnvSiteRequest = z.object({
   kind: z.literal('dev_env_site'),
   requestId: z.string(),
-  /** the host name, checked by the server (no address, no local name, not the team server) */
+  /** the host name, checked by the server (no address, no local name, not the team server); with `hosts`, the first */
   host: z.string(),
+  /** every host this card asks for, checked by the server, at most DEV_ENV_CARD_HOSTS; "only these sites" grants exactly
+   * these (docs/decisions/20261207-devenv-net-one-card.md). Older servers: absent (one host) */
+  hosts: z.array(z.string()).max(8).optional(),
+  /** how many more hosts the command was refused that this card does not list (only "all sites" covers them) */
+  more: z.number().int().min(0).optional(),
+  /** "Allow all sites" (the person's command internet: all sites): yes = offered; team_off = the team's policy is
+   * off (the card says so); absent = not offered (this server cannot, or the team's Always switch is off) */
+  full: z.enum(['yes', 'team_off']).optional(),
+  /** the team's Always switch is off: the card offers "this answer only" and no Always (as the office card) */
+  noAlways: z.literal(true).optional(),
   /** the command that needs it, secrets hidden */
   command: z.string().optional(),
   /** the person's own list of allowed sites is full (DEV_ENV_MAX_USER_SITES): the card offers no Always and says so,
@@ -432,6 +442,9 @@ export const ServerEvent = z.discriminatedUnion('type', [
      * my settings, quiet hours and mute already decided): the desktop app tells it and the room sound rings, unless the
      * chat is on screen. */
     notice: z.object({ messageId: Uuid7 }).optional() })),
+  /** my waiting messages in a chat changed (added, edited, removed, paused, sent): the queue as it is now. Only to me
+   * (every window and device of mine), never to anyone else. An older page ignores it (an unknown event). */
+  ev('chat.queue', z.object({ chatId: Uuid7, queue: ChatQueue })),
   /** the thread under an AI answer of a shared chat changed (docs/decisions/20261116-chat-answer-threads.md), to each
    * person who sees the chat and the answer now, as they see it: a reply came (`reply`), one was deleted (`replyId`), or
    * I read it on another device (`read`: only to me). `thread`: the summary under the answer for me (null: no replies

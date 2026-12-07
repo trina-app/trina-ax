@@ -3,7 +3,7 @@
 // another account without root, so it asks this program over launcher.sock (only the server uid may connect).
 //
 // Protocol (JSON lines): server sends one LaunchRequest (see shared/src/engine.ts) and may later send
-// {"op":"kill"}; closing the connection before the exit event counts as kill. The launcher answers {"ev":"started","pid","pgid"}, then {"ev":"stdout"|"stderr","b64"} chunks,
+// {"op":"kill"} (or, for a turn that asked for it, {"op":"input"} lines: input.go); closing the connection before the exit event counts as kill. The launcher answers {"ev":"started","pid","pgid"}, then {"ev":"stdout"|"stderr","b64"} chunks,
 // then {"ev":"exit","code","signal","session"}. The engine runs in a new session (setsid) so its process group
 // id = session id = engine pid; the whole group is killed when the turn ends.
 //
@@ -181,8 +181,10 @@ type request struct {
 	SessionCollect *sessCollect `json:"sessionCollect"`
 	TimeoutMs      int64        `json:"timeoutMs"`
 	Stdin          string       `json:"stdin"`
-	Files          []fileSpec   `json:"files"`
-	ModelToken     *struct {
+	// keep the engine's stdin open after Stdin for {"op":"input"} lines (input.go); absent: Stdin, then end of file
+	StdinOpen  bool       `json:"stdinOpen"`
+	Files      []fileSpec `json:"files"`
+	ModelToken *struct {
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
 	} `json:"modelToken"`
@@ -797,6 +799,8 @@ func run(req *request, o *out, r *bufio.Reader) error {
 		return fmt.Errorf("bad session collect path")
 	}
 
+	feed := newStdinFeed(req.StdinOpen)
+	defer feed.close()
 	go func() { // control messages from the server
 		for {
 			l, err := r.ReadBytes('\n')
@@ -808,8 +812,24 @@ func run(req *request, o *out, r *bufio.Reader) error {
 				return
 			}
 			var m map[string]any
-			if json.Unmarshal(l, &m) == nil && m["op"] == "kill" {
+			if json.Unmarshal(l, &m) != nil {
+				continue
+			}
+			switch m["op"] {
+			case "kill":
 				stop()
+			case "input": // input.go: one checked line for the running engine
+				line, _ := m["line"].(string)
+				ans := map[string]any{"ev": "input", "ok": true}
+				if id, ok := m["id"].(string); ok && len(id) <= 64 {
+					ans["id"] = id // the server matches the answer to its line
+				}
+				if why := feed.push(line); why != "" {
+					ans["ok"], ans["error"] = false, why
+				}
+				o.send(ans)
+			case "close-input":
+				feed.close()
 			}
 		}
 	}()
@@ -969,7 +989,7 @@ func run(req *request, o *out, r *bufio.Reader) error {
 	te.started(pid, stop) // Linux: disk watch
 	killGroup := func(sig syscall.Signal) { _ = syscall.Kill(-pid, sig) }
 
-	go func() { _, _ = stdin.Write([]byte(req.Stdin)); _ = stdin.Close() }()
+	go feed.run(stdin, req.Stdin) // input.go: the request's text, then (stdinOpen) the server's input lines
 	var once sync.Once
 	var wg sync.WaitGroup
 	pump := func(name string, f interface{ Read([]byte) (int, error) }) {

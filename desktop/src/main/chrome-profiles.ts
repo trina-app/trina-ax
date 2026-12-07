@@ -19,7 +19,7 @@ import type net from 'node:net'
 import { appProfileKey, chromeExtensionIds, chromeProfileLabel, type ChromeNativeReply } from '@mycel/shared/chrome-native'
 import type { DesktopBrowserProfile } from '@mycel/shared/desktop-bridge'
 import { chromePairKeyFile, chromePairSocketPath, listenForPairs, NonceStore, writePairKey, type PairServerDeps } from '../common/chrome-pair'
-import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, copyHelperOut, devHostScript, findMark, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, pairPageUrl, registerWindowsHost, systemReg, writeNativeHostManifests, type ChromeEnv, type Exec, type WinReg } from '../common/chrome-profiles'
+import { BROWSERS, browserBinary, browserDataDirs, browserLabel, browserRunning, chromeStoreUrl, copyHelperOut, devHostScript, findMark, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, pairPageUrl, registerWindowsHost, systemReg, wakePageUrl, writeNativeHostManifests, type ChromeEnv, type Exec, type WinReg } from '../common/chrome-profiles'
 
 /** the team page as this host needs it: Electron's WebContents fits */
 export interface PageLike { send(channel: string, payload: unknown): void; isDestroyed(): boolean }
@@ -49,6 +49,11 @@ export interface ChromeProfilesDeps {
   reg?: WinReg
   /** how many times a `hello`'s mark is looked for (400 ms apart) */
   findTries?: number
+  /** called before the app opens a profile for the AI (open): the returned function gives the app's window its focus
+   * back when it had it (the browser takes focus when it opens a window) */
+  keepFocus?: () => () => void
+  /** how long after opening the focus goes back (tests) */
+  focusBackMs?: number
 }
 
 const ASK_MS = 20_000
@@ -315,6 +320,28 @@ export class ChromeProfilesHost {
     if (!ok && nonce) this.nonces.drop(nonce)
     if (ok && !found.id) this.noteStoreOpened(browser, found.dir)
     return ok ? (found.id ? 'pair' : 'store') : 'failed'
+  }
+
+  /**
+   * Open a linked profile that is closed, so its extension connects and the AI's browser call goes on (docs/decisions/
+   * 20261207-browser-profile-opens-itself.md). Only a profile of this computer with the extension in it. A running
+   * browser opens the extension's wake page in it (`page`: the extension knows it; it minimises its window or closes
+   * itself), else a plain window of the profile; a browser that is not running starts on the profile (its own first
+   * window, no page after it). The app's window takes its focus back. No pair code, no nonce: the link is not renewed.
+   */
+  async open(p: { browser: unknown; dir: unknown; page?: unknown }): Promise<'opened' | 'failed'> {
+    if (typeof p?.browser !== 'string' || typeof p.dir !== 'string' || !BROWSERS.includes(p.browser as never)) return 'failed'
+    const browser = p.browser as DesktopBrowserProfile['browser']
+    const found = listProfiles(this.env, chromeExtensionIds(this.d.dev)).find((x) => x.browser === browser && x.dir === p.dir)
+    const { dirs, overridden } = browserDataDirs(this.env)
+    const binary = browserBinary(browser, this.env)
+    const dataDir = dirs[browser]
+    if (!found?.id || !binary || !dataDir) return 'failed'
+    const back = this.d.keepFocus?.()
+    const running = browserRunning(dataDir, this.env.platform)
+    const ok = await openProfile({ binary, dataDir, passDataDir: overridden, dir: found.dir, running, platform: this.env.platform, coldUrl: false, ...(p.page === true ? { url: wakePageUrl(found.id) } : {}), ...(this.d.exec ? { exec: this.d.exec } : {}) })
+    if (ok && back) setTimeout(back, this.d.focusBackMs ?? 1500).unref?.()
+    return ok ? 'opened' : 'failed'
   }
 
   /** the app opened this profile on the store page: its extension's install links it by itself (hello) for a while */

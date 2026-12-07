@@ -14,7 +14,7 @@ import { ticketIds } from '../devenv/srt/queue'
 import { runIdOfUnit } from '../devenv/srt/config'
 import { devEnvFlag, devEnvUi, documentsModeFlag, documentsOnlyServer, mayUseDevEnv, newConsent, oldTeamOffer, saveTeamSetting, teamInForce, teamSetting } from '../devenv/setting'
 import { DEV_ENV_DEFAULT_DOMAINS, DEV_ENV_FULL_WARNING_VERSION, DEV_ENV_MAX_EXTRA_DOMAINS, DEV_ENV_MAX_USER_SITES, cleanExtraDomains, extraDomainProblem } from '@mycel/shared'
-import { fullInternet, removeUserSite, setFullInternet, userSites } from '../devenv/sites'
+import { fullAllowedByTeam, fullInternet, removeUserSite, setFullInternet, userSites } from '../devenv/sites'
 import { findRun, fullAvailable, networkNow, planState, previewAllowed, previewPortProblem, previewSupported, runsOf, setSharedResolver, srtProblem, stopAll, stopRun, stopWhere, teamHosts } from '../devenv/srt/runner'
 import { sharedChatResolver } from '../devenv/shared-chat'
 import { pollSrt, startJobTracker } from '../devenv/jobs'
@@ -138,7 +138,7 @@ export const devEnvRoutes: RouteModule = {
       if (!mayUseDevEnv(ctx.db, ctx.files, userId)) return { state: 'off', ...base }
       if (networkNow(ctx) === 'offline') return { state: 'no_network', ...base }
       return {
-        ...base, state: 'on', sites: userSites(ctx.db, userId), fullInternet: fullInternet(ctx.db, userId), fullAvailable: fullAvailable(),
+        ...base, state: 'on', sites: userSites(ctx.db, userId), fullInternet: fullInternet(ctx.db, userId), fullAvailable: fullAvailable(), fullTeamOff: !fullAllowedByTeam(ctx.db),
         teamSites: [...DEV_ENV_DEFAULT_DOMAINS, ...teamSetting(ctx.db).extraDomains],
       }
     }
@@ -160,11 +160,13 @@ export const devEnvRoutes: RouteModule = {
         // the person turns it on for herself: no admin step, but the warning first; never with No network
         if (now.state !== 'on') fail('conflict', devEnvMsg('noNetwork', locale), { params: { reason: 'dev_env_no_network' } })
         if (!fullAvailable()) fail('conflict', devEnvMsg('fullUnavailable', locale), { params: { reason: 'dev_env_full_unavailable' } })
+        // the team's "allow all sites" policy covers the AI's commands too (devenv/sites.ts fullInternet)
+        if (!fullAllowedByTeam(ctx.db)) fail('conflict', devEnvMsg('fullTeamOff', locale), { params: { reason: 'dev_env_full_team_off' } })
         if (body.acceptWarning !== DEV_ENV_FULL_WARNING_VERSION) fail('conflict', devEnvMsg('fullWarning', locale), { params: { reason: 'dev_env_full_warning', warningVersion: DEV_ENV_FULL_WARNING_VERSION } })
       }
       const before = fullInternet(ctx.db, auth.user.id)
       setFullInternet(ctx.db, auth.user.id, body.on)
-      if (before !== body.on) audit(ctx.db, { actor: auth.user.id, action: body.on ? 'dev_env.full_on' : 'dev_env.full_off', target: null, detail: body.on ? { warningVersion: DEV_ENV_FULL_WARNING_VERSION } : null })
+      if (before !== body.on) audit(ctx.db, { actor: auth.user.id, action: body.on ? 'dev_env.full_on' : 'dev_env.full_off', target: null, detail: body.on ? { warningVersion: DEV_ENV_FULL_WARNING_VERSION, via: 'settings' } : null })
       if (!body.on) await narrowNow(auth.user.id)
       return mySites(auth.user.id)
     })

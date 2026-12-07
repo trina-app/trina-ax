@@ -51,8 +51,8 @@ import { emptyAnswerText } from './step-record'
 import { Audiences, chatView, chatWriters, liveChat, isSharedRow, labelName, labelledTranscript, peopleFor, messageFor, recordOlderAnswers, severalAuthors, unshareUncheckedChats } from './shared'
 import { publishDoneToOthers } from './live-answer'
 import { newAnswerRecord } from './shared-answers'
-import { OutsideText } from './auto-memory'
 import { SharedWaiting } from './shared-waiting'
+import { SendQueue } from './send-queue'
 import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, questionsSeen, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
 import { saveTypedOnly } from './typed-text'
 
@@ -269,8 +269,21 @@ export class ChatRuntime {
   readonly looking: Looking
   /** who has messages waiting in each shared chat, and since when (shared-waiting.ts): the order they go in */
   readonly sharedWaiting = new SharedWaiting()
-  /** the tool output each chat has seen, in memory only, for auto memory's copy check (chat/auto-memory.ts) */
-  readonly outside = new OutsideText()
+  /** messages people sent while an answer runs, kept and sent by the server (send-queue.ts) */
+  readonly sendQueue: SendQueue = new SendQueue(((rt: ChatRuntime) => ({
+    // read when used: the constructor sets the runtime's own fields after this one
+    get db() { return rt.ctx.db },
+    get log() { return rt.ctx.log },
+    activeTurn: (chatId: string) => rt.activeTurn(chatId),
+    endingUnconfirmed: (chatId: string) => rt.endingUnconfirmed(chatId),
+    publishTo: (userId: string, event: Parameters<Hub['publish']>[1]) => rt.hub.publish(userId, event),
+    chatChanged: (chatId: string) => {
+      // a shared chat: everyone sees how many people wait (Chat.shared.waiting); a chat of one person has no count
+      const r = rt.store.chatRow(chatId)
+      if (r && !r.deleted_at && isSharedRow(r)) rt.publishChat(r.user_id, chatId, 'updated')
+    },
+    legacyAhead: (chatId: string, userId: string) => !!rt.sharedWaiting.ahead(chatId, userId),
+  }))(this))
   readonly engines: EngineProvider
   /** how long an engine that has the turn may produce nothing before the turn ends (STALL_TIMEOUT_MS; a test may
    * change it). One answer has no time limit (docs/DECISIONS.md "No time limit on one answer"). */
@@ -718,6 +731,8 @@ export class ChatRuntime {
       if (why) e.stoppedFor = why
       if (this.stopChat(e.spec.chatId)) n++
     }
+    // their messages waiting in any chat go too (send-queue.ts)
+    this.sendQueue.dropUser(userId, null)
     return n + this.dropQueuedOf(userId, null, why)
   }
 
@@ -737,6 +752,7 @@ export class ChatRuntime {
   stopUserTurnsIn(userId: string, chatIds: readonly string[]): number {
     // their messages waiting there no longer hold a place in line (shared-waiting.ts)
     this.sharedWaiting.dropUser(userId, chatIds)
+    this.sendQueue.dropUser(userId, chatIds)
     const lost = new Set(chatIds)
     // an answer running there for someone else goes on, but its live text no longer reaches them (chat/live-answer.ts)
     for (const e of this.running.values()) if (lost.has(e.spec.chatId)) e.forgetLiveViewers()
@@ -1263,6 +1279,9 @@ export class ChatRuntime {
     const told = o.user && !o.scheduled && !o.answered?.length && o.clientKind !== 'slack' ? noteSharedMessage(this.ctx, chat, userMessageId, o.userId) : undefined
     // Admission is already durable. Notification failure must not leave it outside the live queue.
     this.enqueue(spec)
+    // a pause for an answer that stopped or failed: the person's own new turn (an Edit, a Regenerate) takes it off, they
+    // go after that answer; anyone else's now sits under a conversation that went on (send-queue.ts)
+    try { this.sendQueue.chatWentOn(chat.id, o.userId) } catch (err) { this.log.warn('queue pause update failed', { err, chat: chat.id }) }
     try {
     for (const q of closedQuestions) this.hub.publish(q.userId, { type: 'turn.request.closed', data: { turnId: q.turnId, requestId: q.requestId, reason: q.answered ? 'answered' : 'turn_ended' } })
     // the step under the asking answer stops waiting and says the person went past it ("답하지 않고 넘어가서 하지 않았어요")
@@ -1406,6 +1425,9 @@ export class ChatRuntime {
     if (r?.room_id) return
     // gone, in the trash or no longer shared: nobody's messages wait there any more (shared-waiting.ts)
     if (!r || r.deleted_at || change === 'deleted' || !isSharedRow(r)) this.sharedWaiting.drop(chatId)
+    // and on the server's queue (send-queue.ts): all of them with the chat; a chat no longer shared keeps its creator's
+    if (!r || r.deleted_at || change === 'deleted' || change === 'purged') this.sendQueue.dropChat(chatId)
+    else if (!isSharedRow(r)) this.sendQueue.dropChat(chatId, r.user_id)
     // a shared project chat: everyone who sees it now gets it as they see it (chat/shared.ts); what is worth telling
     // (a card, a long answer) and a window's own change are only for the person whose turn it is (`userId`)
     if (r && isSharedRow(r)) {
@@ -1549,6 +1571,8 @@ export class ChatRuntime {
     this.recovering = false
     this.schedule()
     this.answeredAfterRecovery()
+    // waiting messages kept over the restart go when their chat is free (send-queue.ts)
+    this.sendQueue.start()
   }
 
   /** after start-up recovery: answers given while their answer was ending, cut off by the restart (startAnsweredTurns) */
@@ -1635,6 +1659,7 @@ export class ChatRuntime {
   shutdown(): Promise<void> {
     if (this.shutdownP) return this.shutdownP
     this.closing = true
+    this.sendQueue.stop()
     clearInterval(this.purger)
     clearInterval(this.capacityWatcher)
     if (this.recoveryRetry) clearTimeout(this.recoveryRetry)

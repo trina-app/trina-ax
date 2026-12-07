@@ -35,7 +35,7 @@ import crypto from 'node:crypto'
 import type { Database } from 'bun:sqlite'
 import type { Locale } from '@mycel/shared/api'
 import { ToolError } from '../policy/errors'
-import { extractUrls, normUrl, opaqueParts, siteOf, TEXT as GATE_TEXT, type TurnPerson } from './url-gate'
+import { allowanceCovers, extractUrls, normUrl, opaqueParts, siteOf, TEXT as GATE_TEXT, type TurnPerson } from './url-gate'
 
 /** the window length of a random-looking part (the same as opaqueParts' minimum) */
 export const MARK_WINDOW = 20
@@ -264,8 +264,10 @@ export function rememberConnectionUrls(db: Database, chatId: string, urls: strin
  * its own site (its own input left those marks: http -> https of the same path is no echo), nor what a hop the person
  * allowed carries, on that hop's site. A hop to another site is checked in full: what went to one site is not passed on
  * to another without the person (a page's own link excused by webEcho, /url?q=<the AI's address>, cannot redirect
- * there either). Returns the check to call with each next address before it is requested, and whether the person
- * allowed a hop.
+ * there either). A hop to a site the person's own allowance covers (a site they Always allowed, or their "Allow all
+ * websites": url-gate.ts allowanceCovers, `userId` the turn's person) follows with no card, like any address there
+ * (docs/decisions/20261207-loosen-web-gates.md). Returns the check to call with each next address before it is
+ * requested, and whether the person allowed a hop.
  */
 export function redirectGuard(db: Database, chatId: string | null, start: string, person: TurnPerson | null, words: {
   /** the card's question, {url} for the address */
@@ -273,7 +275,7 @@ export function redirectGuard(db: Database, chatId: string | null, start: string
   /** for the AI: nobody could be asked / the person said no */
   unattended: string
   declined: string
-}): { check: (next: string) => Promise<void>; confirmed: () => boolean } {
+}, o: { userId?: string | null } = {}): { check: (next: string) => Promise<void>; confirmed: () => boolean } {
   // the marks that do not count, by the site they went to
   const own = new Map<string, Set<string>>()
   const excuse = (url: string) => {
@@ -289,6 +291,7 @@ export function redirectGuard(db: Database, chatId: string | null, start: string
     async check(next) {
       const u = normUrl(next)
       if (!chatId || !u || !isEcho(db, chatId, u, own.get(siteKey(u) ?? ''))) return
+      if (allowanceCovers(db, chatId, o.userId, person, u)) return
       if (!person || person.unattended) throw new ToolError(words.unattended)
       const L = person.locale
       const question = words.ask[L].replace('{url}', () => u.length > 2000 ? u.slice(0, 2000) + '…' : u)

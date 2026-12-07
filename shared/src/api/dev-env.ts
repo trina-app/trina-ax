@@ -156,6 +156,9 @@ export const DevEnvMySites = z.object({
   fullInternet: z.boolean(),
   /** this server can run Full internet (full.mjs installed); false: the switch is not shown */
   fullAvailable: z.boolean(),
+  /** the team's "allow all sites" policy is off (Admin › Team settings): the switch is off and cannot be turned on.
+   * Older servers omit it */
+  fullTeamOff: z.boolean().optional(),
   /** the warning version that turning Full internet on needs */
   fullWarningVersion: z.number().int(),
   /** the sites every run of the team may reach: the default list and the team's extra sites */

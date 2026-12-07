@@ -43,8 +43,8 @@ import { BadReceive, readZipFile, storedZip, storedZipSize, type ZipIn } from '.
 
 /** The team server through the team page's own session (main/app-window.ts teamIo). */
 export interface SyncHttp {
-  /** JSON; a POST carries the CSRF header */
-  json(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; body: any }>
+  /** JSON; a POST, PUT or DELETE carries the CSRF header */
+  json(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; body: any }>
   /** GET into a new file (mode 0600), at most `max` bytes; the status */
   download(path: string, file: string, max: number): Promise<number>
   /** multipart POST: text fields and one file part named "file" */

@@ -1,4 +1,6 @@
 // Who has messages waiting in a shared chat, and since when (docs/decisions/20261118-shared-chat-queued-sends.md).
+// Since 2026-12-07 the server keeps waiting messages itself (chat/send-queue.ts); this stays for one release for pages
+// loaded before it (docs/decisions/20261207-server-send-queue.md "Old pages, one release").
 // A person's messages typed while an answer runs wait in their browser (web/src/store/sendQueue.ts), as in a chat of
 // one person; in a shared chat that browser also tells the server how many wait (PUT /api/chats/:id/waiting), so the
 // server, not a race between browsers, decides whose go next when the answer ends: the one who has waited longest.
@@ -111,6 +113,12 @@ export class SharedWaiting {
     let n = 0
     for (const id of this.fresh(chatId, this.now()).keys()) if (id !== viewer) n++
     return n
+  }
+
+  /** Who says they wait there now (pages from before the server queue: docs/decisions/20261207-server-send-queue.md
+   * "Old pages, one release"), for Chat.shared.waiting together with the server's own queue. */
+  people(chatId: string): string[] {
+    return [...this.fresh(chatId, this.now()).keys()]
   }
 
   /** the chat is gone for everyone, or no longer shared (deleted, purged, unshared) */

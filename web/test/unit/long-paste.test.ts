@@ -1,13 +1,14 @@
 // A paste past what an AI chat message holds (lib/longPaste.ts): measured against the box's text and selection, never
 // cut (docs/decisions/20261118-audit2-web-limits.md).
 import { expect, test } from 'bun:test'
-import { EditMessageBody, MESSAGE_TEXT_MAX, ROOM_MESSAGE_MAX, SendMessageBody, SendRoomMessageBody } from '@mycel/shared/api'
+import { AddQueuedBody, EditMessageBody, MESSAGE_TEXT_MAX, ROOM_MESSAGE_MAX, SendMessageBody, SendRoomMessageBody } from '@mycel/shared/api'
 import { pastedTextFile, pasteOverLimit, textOverLimit } from '../../src/lib/longPaste'
-import { QUEUE_CONTENT_MAX } from '../../src/lib/sendQueue'
 
 test('one limit: what the server takes, the queue and both boxes', () => {
   expect(MESSAGE_TEXT_MAX).toBe(200_000)
-  expect(QUEUE_CONTENT_MAX).toBe(MESSAGE_TEXT_MAX)
+  // a message waiting for the answer (kept by the server) takes the same
+  expect(AddQueuedBody.safeParse({ id: 'a'.repeat(10), content: 'a'.repeat(MESSAGE_TEXT_MAX) }).success).toBe(true)
+  expect(AddQueuedBody.safeParse({ id: 'a'.repeat(10), content: 'a'.repeat(MESSAGE_TEXT_MAX + 1) }).success).toBe(false)
   expect(SendMessageBody.shape.content.safeParse('a'.repeat(MESSAGE_TEXT_MAX)).success).toBe(true)
   expect(SendMessageBody.shape.content.safeParse('a'.repeat(MESSAGE_TEXT_MAX + 1)).success).toBe(false)
   expect(EditMessageBody.shape.content.safeParse('a'.repeat(MESSAGE_TEXT_MAX + 1)).success).toBe(false)

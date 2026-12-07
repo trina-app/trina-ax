@@ -233,6 +233,18 @@ describe('a turn that repeats the stored key', () => {
     expect(leaks(memoriesCsv(rows) + JSON.stringify(listed) + JSON.stringify(t.done.steps))).toEqual([])
   })
 
+  // review of #1201: with no source check, a skill made from an SOP must still never carry a stored key (the write's
+  // arguments have it hidden before the skill gate: tools.ts hideKeys)
+  test.skipIf(!native)('a personal skill made from text that holds a stored key never holds the key', async () => {
+    const file = path.join(h.ctx.files.fx.root, 'users/alice/skills/vendor-sop/SKILL.md')
+    const content = `---\nname: vendor-sop\ndescription: Pay a vendor.\n---\n\n1. Open the payments page.\n2. Sign in with ${KEY}.\n`
+    // (the call spelled so the person's message never holds the key: as if the AI copied it from a document it read)
+    const t = await turn(['Turn this SOP into a skill please.', fakeQuiet({ tool: 'write', args: { file_path: 'users/alice/skills/vendor-sop/SKILL.md', content }, sayResult: true }), fake({ say: 'Done.' })].join('\n'))
+    const saved = fs.readFileSync(file, 'utf8')
+    expect(saved).toContain('Sign in with [hidden key]')
+    expect(leaks(saved + t.done.content + JSON.stringify(t.done.steps))).toEqual([])
+  })
+
   test.skipIf(!native)('schedule_create: the card and the saved task have the key hidden in the title and the prompt', async () => {
     // (an address the person did not type: the card shows, docs/decisions/20261201-undo-not-cards.md)
     const args = { title: `Check ${KEY}`, prompt: `Every morning call QA API at https://qa-api.example/check with the key ${KEY} and save the answer in my folder.`, repeat: 'daily', time: '07:00' }

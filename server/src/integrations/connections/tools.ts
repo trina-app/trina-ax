@@ -1554,16 +1554,18 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         // a Gmail attachment: its bytes as text or a picture (the existing readers), never base64 to the model
         const attachment = current.google_app && t.name === ATTACHMENT_TOOL && !isError ? await readAttachment(ctx, tc, { chatId: chat, integrationId: current.id }, h.hide(raw), fileName) : null
         const shown = h.hide(attachment ? attachment.text : raw)
-        // an app on the person's computer (it may drive their browser): a key its page shows reaches the AI as [hidden key]
+        // an app on the person's computer (it may drive their browser): a key its page shows reaches the AI as shown,
         // like the other browsers' results (chat/browser-keys.ts), and capture_key may keep it for a connection
-        // (chat/captured-keys.ts) without the AI seeing it
+        // (chat/captured-keys.ts)
         const text = onComputer(current) ? localPageText(shown, tc.turnId, tc.userId) : shown
         // the addresses the answer names (as the AI sees them) may be saved with save_url without a card
         rememberConnectionUrls(ctx.db, chat, answerUrls(text, links.map(h.hide)), { integrationId: current.id, userId: tc.userId, turnId: tc.turnId })
         const images = [...(attachment?.images ?? []), ...await modelImages(ctx, tc, kept)]
         // beside the step's line: how many items the answer listed, or the service's error in its own first line
         const count = isError ? undefined : answerCount(r.structuredContent, answered)
-        const stepOutcome = isError ? { end: 'failed' as const, ...(errorLine(text) ? { detail: errorLine(text) } : {}) } : count !== undefined ? { count } : undefined
+        // (the step keeps the error line: a key-like value of a local app's page stays hidden there, a record)
+        const line = isError ? errorLine(onComputer(current) ? scanBrowserText(text).text : text) : undefined
+        const stepOutcome = isError ? { end: 'failed' as const, ...(line ? { detail: line } : {}) } : count !== undefined ? { count } : undefined
         return {
           ...(stepOutcome ? { stepOutcome } : {}),
           content: [{ type: 'text', text: wrap(current, `Answer of ${t.name} from ${current.name}${isError ? ' (the service reported an error)' : ''}.${images.length ? ` ${images.length === 1 ? 'Its image is' : 'Its images are'} shown below.` : ''}`, text, { turn: b, tool: t.name }) }, ...images],
@@ -2317,10 +2319,10 @@ export function registerIntegrations(ctx: AppContext): void {
   if (!list.some((p) => p.name === 'integrations')) list.push(integrationToolProvider(ctx))
 }
 
-/** An app on the computer's answer with the key-like values of its page hidden (shared/src/page-keys.ts), noted for
- * capture_key in this answer's vault when it holds one. */
+/** An app on the computer's answer as its page shows it (the person's stored keys are hidden before this, h.hide; a
+ * key-like value of any service passes, as in the other browsers: docs/decisions/20261207-loosen-web-gates.md), noted
+ * for capture_key in this answer's vault when it holds one. */
 function localPageText(text: string, turnId: string, userId: string): string {
-  const s = scanBrowserText(text)
-  if (s.hidden) keyVault(turnId, userId).notePage(text)
-  return s.hidden ? s.text : text
+  if (scanBrowserText(text).hidden) keyVault(turnId, userId).notePage(text)
+  return text
 }

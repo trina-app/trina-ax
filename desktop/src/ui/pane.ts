@@ -162,10 +162,14 @@ function render() {
   // under the toolbar, where the page goes: seen until the tab's first page is drawn (the main process shows the tab
   // only then). A page on its way: a quiet loading line; no tab and the AI not at work: what the pane is for.
   const loading = Boolean(tab?.loading)
+  // a page that did not open in time (the main process stopped it): said in words, not a spinner for ever
+  const failed = tab?.failed
   const stage = h(
     'div',
     { class: 'stage', 'data-testid': 'pane-stage' },
-    loading
+    failed && !loading
+      ? h('p', { class: 'loading failed', role: 'alert', 'data-testid': 'pane-failed' }, tr(failed.why === 'stopped' ? 'pane.openStopped' : 'pane.failed', { host: hostOf(failed.url) }))
+      : loading
       ? h('p', { class: 'loading', role: 'status', 'data-testid': 'pane-loading' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), tr('pane.loading'))
       : !state.tabs.length && !state.driving
         ? h('p', { class: 'empty' }, tr('pane.empty'))
@@ -183,6 +187,15 @@ function render() {
 function tabLabel(t: DesktopPaneState['tabs'][number]): string {
   if (isBlankPage(t.url) && (!t.title || isBlankPage(t.title))) return tr('pane.newTab')
   return t.title || t.url
+}
+
+/** the host of an address for the panel's words (the address itself when it is not one) */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url
+  } catch {
+    return url
+  }
 }
 
 /** a page with a web address is on screen (not an empty tab, not a sign-in popup) */

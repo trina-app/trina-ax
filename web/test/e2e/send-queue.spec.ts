@@ -1,8 +1,10 @@
-// Messages typed while an answer runs: they wait under the conversation ("waiting to send"), can be edited or taken
-// back, go out together when the answer is done, go at once when the person presses Stop (like Claude Code's Esc); an
-// Edit stops the answer without sending them first.
+// Messages typed while an answer runs: they wait under the conversation ("waiting to send"), kept and sent by the
+// server (docs/decisions/20261207-server-send-queue.md; the mock's test/mock/server.ts installSendQueue), can be edited
+// or taken back, go out together when the answer is done, go at once when the person presses Stop (like Claude Code's
+// Esc); an Edit stops the answer without sending them first. Every device of the person shows them, and a queue an older
+// page kept in this browser is uploaded once, paused.
 import path from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page } from '@playwright/test'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
 import { openNewChat } from './nav'
 
@@ -177,3 +179,67 @@ test.describe('phone', () => {
     await expect(page.getByTestId('user-text').last()).toHaveText('from my phone', { timeout: 20_000 })
   })
 })
+
+test('two devices of the same person: a message queued on one waits on the other too, and goes once', async ({ page, browser }) => {
+  await reset(page)
+  await signIn(page)
+  await startSlow(page)
+  const chatPath = new URL(page.url()).pathname
+  const other = await secondDevice(browser)
+  try {
+    await other.goto(chatPath)
+    await expect(lastAnswer(other)).toHaveAttribute('data-status', 'streaming')
+    await page.getByTestId('composer-input').fill('from my laptop')
+    await page.getByTestId('composer-input').press('Enter')
+    // the other device shows it waiting (chat.queue to my own windows), with its own controls
+    await expect(other.getByTestId('outbox-text')).toHaveText('from my laptop')
+    await expect(other.getByTestId('outbox-status')).toHaveText('답이 끝나면 보낼게요.')
+    // the answer ends: the server sends it once, and both devices show the one message
+    await expect(page.getByTestId('user-text').last()).toHaveText('from my laptop', { timeout: 20_000 })
+    await expect(other.getByTestId('user-text').last()).toHaveText('from my laptop', { timeout: 20_000 })
+    await expect(page.getByTestId('outbox')).toHaveCount(0)
+    await expect(other.getByTestId('outbox')).toHaveCount(0)
+    await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
+    await page.reload()
+    await expect(page.getByTestId('user-message')).toHaveCount(2)
+    await expect(page.getByTestId('user-text')).toHaveText([SLOW, 'from my laptop'])
+  } finally {
+    await other.context().close()
+  }
+})
+
+test('a queue an older page kept in this browser is uploaded once, paused: it waits for "Send now"', async ({ page }) => {
+  await reset(page)
+  await signIn(page)
+  await page.getByTestId('composer-input').fill('first question')
+  await page.getByTestId('send').click()
+  await expect(page).toHaveURL(/\/c\/[0-9a-f-]{36}$/)
+  await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
+  const chatId = new URL(page.url()).pathname.split('/').pop()!
+  const me = ((await (await page.request.get('/api/me')).json()) as { user: { id: string } }).user.id
+  const key = `mycel.queue:${me}:${chatId}`
+  // the shape lib/sendQueue.ts serializeQueue wrote before the queue moved to the server
+  const old = JSON.stringify({ v: 1, items: [{ id: crypto.randomUUID(), content: 'typed on the old page', attachments: [], author: { id: me, name: 'Owner' }, createdAt: new Date(Date.now() - 3_600_000).toISOString() }], paused: null, after: null })
+  await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [key, old])
+  await page.reload()
+  const outbox = page.getByTestId('outbox')
+  await expect(outbox.getByTestId('outbox-text')).toHaveText('typed on the old page')
+  await expect(outbox).toHaveAttribute('data-paused', 'away')
+  await expect(outbox.getByTestId('outbox-status')).toHaveText('아직 보내지 않은 메시지예요.')
+  await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key)).toBeNull()
+  // never sent by itself
+  await page.waitForTimeout(1_500)
+  await expect(page.getByTestId('user-message')).toHaveCount(1)
+  await outbox.getByTestId('outbox-send-now').click()
+  await expect(page.getByTestId('user-text').last()).toHaveText('typed on the old page', { timeout: 20_000 })
+  await expect(page.getByTestId('outbox')).toHaveCount(0)
+  await expect(page.getByTestId('user-message')).toHaveCount(2)
+})
+
+/** the same person signed in in a second browser (another device) */
+async function secondDevice(browser: Browser): Promise<Page> {
+  const ctx = await browser.newContext({ locale: 'ko-KR', viewport: { width: 1360, height: 860 }, serviceWorkers: 'block' })
+  const p = await ctx.newPage()
+  await signIn(p)
+  return p
+}

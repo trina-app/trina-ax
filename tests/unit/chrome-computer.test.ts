@@ -43,7 +43,7 @@ function desktopPage(win: TestSocket, profiles: ChromeComputerProfile[], onConne
       asks.push(ask)
       if (ask.op === 'list') win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, profiles } })
       else if (ask.op === 'find') win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, found: null } })
-      else void onConnect(ask).then((outcome) => win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, outcome } }))
+      else if (ask.op === 'connect') void onConnect(ask).then((outcome) => win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, outcome } }))
     }
   }, 10)
   return { asks, stop: () => clearInterval(timer) }

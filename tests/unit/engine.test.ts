@@ -69,6 +69,25 @@ describe('claude stream-json -> EngineEvent', () => {
     expect(p.refused).toBe(true)
     expect(ev.find((e) => e.type === 'error')).toMatchObject({ code: 'refused' })
   })
+  test('a stop that Claude Code continued past with an answer in words is no refusal (Mac QA 12-06)', () => {
+    const p = new ClaudeStreamParser()
+    const delta = (text: string) => L({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } })
+    const ev = [
+      L({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text' } } }), delta('Let me'),
+      L({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'refusal' } } }),
+      L({ type: 'assistant', message: { stop_reason: 'refusal', content: [{ type: 'text', text: 'Let me' }] } }),
+      L({ type: 'system', subtype: 'informational', content: 'safeguards stopped the response above · continuing once with that noted' }),
+      L({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text' } } }), delta("I won't upload that file."),
+      L({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: "I won't upload that file." }] } }),
+      L({ type: 'result', is_error: false, result: "I won't upload that file.", usage: {} })].flatMap((l) => p.push(l))
+    expect(p.refused).toBe(false)
+    expect(ev.some((e) => e.type === 'error')).toBe(false)
+    // a stop with only the stopped reply's own words is still no answer
+    const q = new ClaudeStreamParser()
+    const ev2 = [L({ type: 'assistant', message: { stop_reason: 'refusal', content: [{ type: 'text', text: 'Sure, here' }] } }), L({ type: 'result', is_error: false, result: '', usage: {} })].flatMap((l) => q.push(l))
+    expect(q.refused).toBe(true)
+    expect(ev2.find((e) => e.type === 'error')).toMatchObject({ code: 'refused' })
+  })
   test('rate limit and context classification', () => {
     const a = new ClaudeStreamParser().push(L({ type: 'result', is_error: true, result: 'API Error: 429 rate_limit_error', usage: {} }))
     const b = new ClaudeStreamParser().push(L({ type: 'result', is_error: true, result: 'Prompt is too long', usage: {} }))

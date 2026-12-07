@@ -316,6 +316,17 @@ export const SPECS: Record<string, Spec> = {
   // how many of my messages wait in a shared chat (chat/shared-waiting.ts): Team plan's shared chat, for its members
   // only (everyone else: the 404 of a missing chat); 0, so the place is gone again after each case
   putChatWaiting: { build: (c, w) => c.put(`/api/chats/${w.ids.teamChat}/waiting`, { count: 0 }), scope: 'team-chat' },
+  // my messages waiting for the running answer (chat/send-queue.ts): only in a chat I may continue, only my own. The
+  // allowed caller's probes leave alice's queue as they found it (an upload is paused, then taken back), so nothing is
+  // ever sent into chatA by these cases
+  listQueued: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/queued`), scope: 'own-alice-chat' },
+  addQueued: { build: async (c, w) => { const id = crypto.randomUUID(); const r = await c.post(`/api/chats/${w.ids.chatA}/queued`, { id, content: 'probe', attachmentIds: [], upload: true }); if (r.status < 300) await c.del(`/api/chats/${w.ids.chatA}/queued/${id}`); return r }, scope: 'own-alice-chat' },
+  editQueued: { build: async (c, w) => { const id = crypto.randomUUID(); await c.post(`/api/chats/${w.ids.chatA}/queued`, { id, content: 'probe', attachmentIds: [], upload: true }); const r = await c.patch(`/api/chats/${w.ids.chatA}/queued/${id}`, { content: 'probe 2' }); await c.del(`/api/chats/${w.ids.chatA}/queued/${id}`); return r }, scope: 'own-alice-chat' },
+  removeQueued: { build: async (c, w) => { const id = crypto.randomUUID(); await c.post(`/api/chats/${w.ids.chatA}/queued`, { id, content: 'probe', attachmentIds: [], upload: true }); return c.del(`/api/chats/${w.ids.chatA}/queued/${id}`) }, scope: 'own-alice-chat' },
+  // (alice's queue there is empty: nothing is sent)
+  sendQueuedNow: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/queued/send-now`, {}), scope: 'own-alice-chat' },
+  queueEditing: { build: (c, w) => c.put(`/api/chats/${w.ids.chatA}/queued/editing`, { itemId: null }), scope: 'own-alice-chat' },
+  queueStopSends: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/queued/stop-sends`), scope: 'own-alice-chat' },
   stop: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/stop`), scope: 'own-alice-chat' },
   messageSources: { build: (c, w) => c.get(`/api/chats/${w.ids.chatA}/messages/${w.ids.assistantMsg}/sources`), scope: 'own-alice-chat' },
   // threads on AI answers (chat/threads.ts): alice's chat is private, so it has no thread (a 404 for alice too, after the

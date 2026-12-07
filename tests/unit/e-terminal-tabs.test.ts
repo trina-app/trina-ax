@@ -177,6 +177,58 @@ describe('rules: only the run card\'s own answer adds one', () => {
   })
 })
 
+// e2e terminal-ai.spec "queued questions; Escape is Don't run" failed on slow runners: a second question queued, the card
+// grew, the window placed it again, and that move restarted the moment, so an Escape on a question shown for seconds
+// was dropped. A key does not land where the pointer is: Escape counts a second after the question first showed.
+describe('Escape on the run card (Don\'t run)', () => {
+  test('a move of the card does not hold Escape back; a new question, a hidden card and the line before still do', async () => {
+    const t = host()
+    linked(t)
+    t.setPerson('team', 'A')
+    const first = t.aiCall('team', 'A', call('terminal_run', { command: 'printf first' }, { user: 'A' }))
+    const a = await shownAsk(t)
+    // at once after it first showed: not taken (a key meant for the question before)
+    t.dismiss(a.id, a.command)
+    expect(t.state().ask?.id).toBe(a.id)
+    await sleep(1050)
+    // a second question queues; the card grows and is placed again: the buttons wait their moment again
+    const second = t.aiCall('team', 'A', call('terminal_run', { command: 'printf second' }, { user: 'A' }))
+    for (let i = 0; i < 80 && !t.state().queued; i++) await sleep(25)
+    expect(t.state().queued).toBe(1)
+    t.markShown(a.id)
+    t.answer(a.id, false, a.command)
+    expect(t.state().ask?.id).toBe(a.id)
+    // Escape for another line, or another question: not taken
+    t.dismiss(a.id, 'printf second')
+    t.dismiss('nope', a.command)
+    expect(t.state().ask?.id).toBe(a.id)
+    // Escape on it: Don't run
+    t.dismiss(a.id, a.command)
+    expect((await first).terminal?.outcome).toBe('declined')
+    // the next question: a second after it showed, moves or not
+    const b = await shownAsk(t)
+    expect(b.command).toBe('printf second')
+    t.dismiss(b.id, b.command)
+    expect(t.state().ask?.id).toBe(b.id)
+    await sleep(1050)
+    // hidden (the page left the chat) and placed again: its second starts again
+    t.markShown(null)
+    t.markShown(b.id)
+    t.dismiss(b.id, b.command)
+    expect(t.state().ask?.id).toBe(b.id)
+    // the window was shown or restored: the same
+    await sleep(1050)
+    t.markShown(b.id, { fresh: true })
+    t.dismiss(b.id, b.command)
+    expect(t.state().ask?.id).toBe(b.id)
+    await sleep(1050)
+    t.markShown(b.id)
+    t.dismiss(b.id, b.command)
+    expect((await second).terminal?.outcome).toBe('declined')
+    expect(t.state().ask).toBeNull()
+  }, 15_000)
+})
+
 describe('the removal queue', () => {
   const withRule = () => {
     const t = host(null)

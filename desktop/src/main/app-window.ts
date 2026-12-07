@@ -423,7 +423,7 @@ export class AppWindow {
       setTimeout(() => { if (!this.term.webContents.isDestroyed()) void this.term.webContents.loadURL(`${UI_ORIGIN}/terminal.html`) }, 500)
     })
     // loaded again: the question's moment starts again (review L3)
-    this.term.webContents.on('did-finish-load', () => this.cardMoved())
+    this.term.webContents.on('did-finish-load', () => this.cardMoved(true))
     // the folder panel closes when the person clicks elsewhere (Escape and the chip again close it too)
     this.term.webContents.on('blur', () => { if (this.o.terminal?.panelOpen && !this.o.terminal.state().ask) this.o.terminal.openPanel(false) })
     this.win.on('resize', () => this.layout())
@@ -450,7 +450,8 @@ export class AppWindow {
     })
     this.win.on('focus', () => this.keysBack())
     // the window came back (focus, shown, restored): a press on the card counts only a moment later (review B2)
-    for (const ev of ['focus', 'show', 'restore'] as const) this.win.on(ev as 'focus', () => this.cardMoved())
+    // (shown or restored: the card was not on the screen, so Escape waits its moment too; a focus cannot come from a key)
+    for (const ev of ['focus', 'show', 'restore'] as const) this.win.on(ev as 'focus', () => this.cardMoved(ev !== 'focus'))
     this.layout()
     // after an update restart by itself the window comes back as it was and never takes the focus (quietStart)
     this.shell.webContents.once('did-finish-load', () => {
@@ -1927,10 +1928,11 @@ export class AppWindow {
     this.layout()
   }
 
-  /** The window came back or moved under the card: the question's moment starts again. */
-  private cardMoved() {
+  /** The window came back or moved under the card: the question's moment starts again (`fresh`: the window was shown
+   * or restored, or the card's page loaded again; Escape waits its moment too). */
+  private cardMoved(fresh = false) {
     const id = this.o.terminal?.state().ask?.id
-    if (id) this.o.terminal!.markShown(id)
+    if (id) this.o.terminal!.markShown(id, { fresh })
   }
 
   /** The run card over the page's column, just above the composer, while a question waits; else the folder panel under

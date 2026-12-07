@@ -571,6 +571,22 @@ describe('QA run 3: a profile\'s own tag, the app finds the mark, the Connected 
       { type: 'chrome.computer.answer', answer: { id: 'f3' } },
     ])
   })
+  test('open (a closed profile the AI needs) goes to the app\'s chromeProfiles.open; an older app says unsupported; a replay never opens', async () => {
+    const opened: unknown[] = []
+    const sent: unknown[] = []
+    try {
+      ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: { list: async () => [], connect: async () => 'pair', open: async (p: unknown) => { opened.push(p); return 'opened' }, onPairRequest: () => noop, onLinked: () => noop } }
+      await answerComputerAsk({ id: 'o1', op: 'open', browser: 'chrome', dir: 'Profile 1', page: true }, Date.now(), (f) => sent.push(f))
+      await answerComputerAsk({ id: 'o2', op: 'open', browser: 'chrome', dir: 'Profile 1', page: true }, Date.now(), (f) => sent.push(f), true)
+      ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: { list: async () => [], connect: async () => 'pair', onPairRequest: () => noop, onLinked: () => noop } }
+      await answerComputerAsk({ id: 'o3', op: 'open', browser: 'edge', dir: 'Default', page: false }, Date.now(), (f) => sent.push(f))
+    } finally { delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] }
+    expect(opened).toEqual([{ browser: 'chrome', dir: 'Profile 1', page: true }])
+    expect(sent).toEqual([
+      { type: 'chrome.computer.answer', answer: { id: 'o1', outcome: 'opened' } },
+      { type: 'chrome.computer.answer', answer: { id: 'o3', outcome: 'unsupported' } },
+    ])
+  })
   test('the Connected notice names the browser unless the name already is it', () => {
     expect(linkedNotice('Your Chrome', 'Edge on Mac')).toEqual({ browser: 'Edge on Mac' })
     expect(linkedNotice('Your Chrome', 'Chrome on Mac')).toEqual({ browser: 'Chrome on Mac' })

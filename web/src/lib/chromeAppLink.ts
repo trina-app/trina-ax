@@ -158,7 +158,7 @@ const ASK_STALE_MS = 10 * 60_000
 export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send: (f: ClientFrame) => void, replay = false): Promise<void> {
   // a connect sent again after a reconnect (or a reload) never opens a profile twice: the server says "did not answer"
   // and the app calls again; a list is harmless. (The age check is loose: the server's and this computer's clocks.)
-  if (answeredAsks.has(ask.id) || (replay && ask.op === 'connect') || Date.now() - at > ASK_STALE_MS) return
+  if (answeredAsks.has(ask.id) || (replay && (ask.op === 'connect' || ask.op === 'open')) || Date.now() - at > ASK_STALE_MS) return
   answeredAsks.add(ask.id)
   if (answeredAsks.size > 200) answeredAsks.delete(answeredAsks.values().next().value!)
   const cp = desktop()?.chromeProfiles
@@ -167,9 +167,12 @@ export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send
     // no app bridge here (an older app, Windows and Linux for now): no list at all, so the server gives the by-hand way
     if (ask.op === 'find') { const f = cp?.find ? await cp.find(ask.mark) : undefined; answer = f === undefined ? { id: ask.id } : { id: ask.id, found: f && ChromeAppProfile.safeParse(f).success ? f : null } }
     else if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed, ...(p.key && ChromeAppProfile.safeParse(p.key).success ? { key: p.key } : {}) })) } : { id: ask.id }
+    // a closed linked profile the AI needs (docs/decisions/20261207-browser-profile-opens-itself.md): an app without
+    // `open` says so, and the AI tells the person to open it
+    else if (ask.op === 'open') answer = { id: ask.id, outcome: cp?.open ? await cp.open({ browser: ask.browser, dir: ask.dir, page: ask.page }) : 'unsupported' }
     else answer = { id: ask.id, outcome: cp ? await cp.connect({ browser: ask.browser, dir: ask.dir }) : 'unsupported' }
   } catch {
-    answer = ask.op === 'connect' ? { id: ask.id, outcome: 'failed' } : { id: ask.id }
+    answer = ask.op === 'connect' || ask.op === 'open' ? { id: ask.id, outcome: 'failed' } : { id: ask.id }
   }
   send({ type: 'chrome.computer.answer', answer })
 }

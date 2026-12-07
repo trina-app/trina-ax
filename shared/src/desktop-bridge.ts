@@ -40,6 +40,10 @@ export interface DesktopPaneTab {
   loading: boolean
   /** page-opened popup (sign-in window): only the user may drive it */
   popup?: boolean
+  /** its page was stopped before anything of it came (the address, credentials taken out): 'timeout' it did not answer
+   * in time, 'stopped' the open was stopped (Stop, the call's deadline). The panel says so in place of the loading line.
+   * An older app leaves it out. */
+  failed?: { url: string; why: 'timeout' | 'stopped' }
 }
 export interface DesktopPaneState {
   open: boolean
@@ -615,6 +619,11 @@ export interface DesktopBridge {
      * 'unavailable': the app cannot answer a pair page in this run (its socket or helper is missing; the app's log says
      * which), so nothing was opened; linking from the extension's own icon still works. Older apps never answer it. */
     connect(p: { browser: DesktopBrowserProfile['browser']; dir: string }): Promise<'store' | 'pair' | 'failed' | 'unavailable'>
+    /** Open a linked profile that is closed, so its extension connects (the AI needs it; docs/decisions/
+     * 20261207-browser-profile-opens-itself.md): on the extension's wake page (`page`), else a plain window; a browser
+     * that is not running starts on the profile. The app's window takes focus back. 'failed': not on this computer, no
+     * extension there, or the browser did not start. Older apps lack it. */
+    open?(p: { browser: DesktopBrowserProfile['browser']; dir: string; page: boolean }): Promise<'opened' | 'failed'>
     /** the app needs a one-time pair code for an extension it opened (bound to its PKCE challenge): the page answers
      * with POST /api/chrome/pair as itself (its cookie session), or null when it cannot (a guest, a limit) */
     onPairRequest(cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>): () => void

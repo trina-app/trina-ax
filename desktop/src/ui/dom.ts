@@ -157,10 +157,15 @@ export interface MycelUi {
     /** the person's answer to the AI's question (Run / Don't run); `shown`: the exact line the card showed; `always`:
      * the rules the card showed for Always allow, exactly */
     answer(id: string, yes: boolean, shown: string, always?: string[]): void
+    /** Escape on the card: Don't run, taken once the question has been on the screen a moment (moves of the card do
+     * not hold it back as they hold the buttons) */
+    escape(id: string, shown: string): void
     /** the folder question: one of its folders, the system's picker, or a new folder under ~/Trina */
     folderChoice(id: string, shown: string, choice: string): void
     folderPick(id: string, shown: string): void
     folderNew(id: string, shown: string): void
+    /** the run card's "자동 모드로 바꾸기": the mode sheet in front of the card */
+    autoMode(id: string, shown: string): void
     /** the card's content height (its place over the page follows it) */
     size(height: number): void
     panelClose(): void

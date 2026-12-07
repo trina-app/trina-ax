@@ -515,6 +515,44 @@ export const MESSAGE_ATTACHMENTS_MAX = 100
  * the side chat's, say so before sending, and a longer paste goes in as a text file: web/src/lib/longPaste.ts). */
 export const MESSAGE_TEXT_MAX = 200_000
 
+// ---------------- messages waiting for the running answer (docs/decisions/20261207-server-send-queue.md) ----------------
+/** At most this many waiting messages per person and chat (a new one past it: 409 queue_full). */
+export const QUEUE_ITEMS_MAX = 10
+/** An upload of a browser's stored queue (POST /api/chats/:id/queue with upload) may bring up to this many. */
+export const QUEUE_UPLOAD_MAX = 50
+/** What of a waiting message the app wrote (web lib/provenance.ts): sent as SendMessageBody prefill / notTyped. */
+export const QueuedProvenance = z.union([
+  z.object({ kind: z.literal('typed') }).strict(),
+  z.object({ kind: z.literal('app') }).strict(),
+  z.object({ kind: z.literal('prefilled'), base: z.string().max(MESSAGE_TEXT_MAX) }).strict(),
+])
+export type QueuedProvenance = z.infer<typeof QueuedProvenance>
+/** One of my messages waiting in a chat. `id`: the client's id (uuidv7), also the start of the clientMessageId the
+ * server sends them with; a second POST with the same id is the same message (two devices uploading one queue). */
+export const QueuedMessage = z.object({
+  id: z.string().min(8).max(40),
+  content: z.string(),
+  attachments: z.array(Attachment),
+  createdAt: IsoTime,
+  /** what goes on top of the text when it is sent (a room's side chat: the thread line or the quoted message) */
+  lead: z.string().optional(),
+  provenance: QueuedProvenance.optional(),
+})
+export type QueuedMessage = z.infer<typeof QueuedMessage>
+/** stopped: my answer was stopped; error: my answer or the send failed (`error` says why when the send did); away: the
+ * chat went on without them (or they came from a browser's old stored queue). Each waits for "Send now". */
+export const QueuePause = z.enum(['stopped', 'error', 'away'])
+export type QueuePause = z.infer<typeof QueuePause>
+/** My waiting messages in a chat, oldest first, kept by the server and sent by it when the running answer ends. Only
+ * ever sent to me: the others in a shared chat see how many people wait (Chat.shared.waiting), never what. */
+export const ChatQueue = z.object({
+  chatId: Uuid7,
+  items: z.array(QueuedMessage),
+  paused: QueuePause.nullable(),
+  error: z.string().nullable().optional(),
+})
+export type ChatQueue = z.infer<typeof ChatQueue>
+
 /** A next step under an AI step (Step.fixes): a line the server wrote, and one button that runs
  * POST /api/share-fixes/:id/run as the person. Names are people's display names as the server read them.
  * - let_view: `people` get view access to `file` (the person may share it). The list shown is the list granted.

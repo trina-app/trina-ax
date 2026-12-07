@@ -10,7 +10,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { aiSealScript, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
+import { aiSealScript, aiShellFiles, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../../desktop/src/common/terminal-ai-shell'
 import { decide, gitIndexPathOk, gitProgram, gitRunsPrograms, gitSealedBase, type TermRule } from '../../desktop/src/common/terminal-rules'
 import { psCommand } from '../../desktop/src/common/terminal-rules-ps'
 import { aiTabEnv } from '../../desktop/src/main/terminal'
@@ -65,6 +65,14 @@ function asked(folder: string, label: string) {
   expect(gitRunsPrograms(folder), label).toBe(true)
   for (const c of ['git status', 'git log -p', 'git show HEAD:s.env', 'git diff', 'git branch', 'git rev-parse HEAD']) expect(d(c, folder).kind, `${label}: ${c}`).toBe('ask')
 }
+
+describe('the AI tab\'s zsh', () => {
+  test('no "%" mark after output with no last newline (Mac re-check 12-07: the step\'s output ended with it)', () => {
+    const text = Object.values(aiShellFiles()).join('\n')
+    expect(text).toContain("PROMPT_EOL_MARK=''")
+    expect(text).not.toContain('%B%S%#%s%b')
+  })
+})
 
 describe('P2-A: a git read walks into no other repository', () => {
   test('an embedded repository (gitlink, its .git a folder in its own work tree) with its own clean filter', () => {

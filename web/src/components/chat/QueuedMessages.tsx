@@ -1,5 +1,5 @@
-// Messages waiting for the running answer to end (store/sendQueue.ts), under the conversation: each one can be
-// edited or taken back; a stopped or failed answer pauses them with "Send now". The status line is a polite live
+// Messages waiting for the running answer to end (kept and sent by the server, store/sendQueue.ts), under the
+// conversation: each one can be edited or taken back; a stopped or failed answer pauses them with "Send now". The status line is a polite live
 // region, so a screen reader hears "waiting" and "paused" without the focus moving. A shared chat: a file from the
 // computer in a waiting message keeps the line saying where it was saved and who can see it, and one quiet line says how
 // many other people have messages waiting (never whose or what: docs/decisions/20261118-shared-chat-queued-sends.md).
@@ -7,7 +7,7 @@ import clsx from 'clsx'
 import { Clock, FileText, FolderOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useT } from '../../i18n'
-import type { QueuedMessage } from '../../lib/sendQueue'
+import type { QueuedMessage } from '@mycel/shared/api'
 import { useSendQueue } from '../../store/sendQueue'
 import { Button, IconButton, inputCls, useAnnounce } from '../ui'
 import { SecretWarning, useSecretHold } from './SecretWarning'
@@ -39,7 +39,8 @@ export default function QueuedMessages({ chatId, onFocusComposer, shared }: { ch
   const { remove, update, setEditing, sendNow } = useSendQueue.getState()
 
   const status = q.paused === 'stopped' ? t('outbox.pausedStopped')
-    : q.paused === 'error' ? t('outbox.pausedError')
+    // a send the server could not make says why (a file no longer there, the AI budget used up)
+    : q.paused === 'error' ? (q.error ? t('outbox.pausedErrorWhy', { reason: q.error }) : t('outbox.pausedError'))
     : q.paused === 'away' ? t('outbox.pausedAway')
     : q.items.length > 1 ? t('outbox.waitingMany', { n: q.items.length }) : t('outbox.waitingOne')
 
