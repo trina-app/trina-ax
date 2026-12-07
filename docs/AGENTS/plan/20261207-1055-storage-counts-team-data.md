@@ -47,7 +47,7 @@ Out:
 
 ## Decisions
 
-docs/decisions/20261207-plan-storage-counts-team-data.md: the plan's storage counts the team's data only.
+docs/decisions/20261207-storage-counts-team-data.md: the plan's storage counts the team's data only.
 
 ## Risks
 

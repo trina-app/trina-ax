@@ -29,11 +29,17 @@ import { writeHostedSpeechKey } from '../credentials/speech-key'
 import { audit } from '../admin/audit'
 import type { Logger } from '../log'
 import { tenantOnboarding } from '../onboarding/tenant-status'
+import { getSetting } from '../admin/settings'
+import { teamDataBytesNow, type StatFs } from './storage'
 
 export class CloudTenantError extends Error { name = 'CloudTenantError' }
 
 /** the fields of TenantStatus the app answers; mycel-ctl fills the rest (at, kitVersion, rootVersion, app, resources, update) */
-export type AppTenantStatus = Pick<TenantStatus, 'setupNeeded' | 'activeMembers' | 'queue' | 'relay' | 'lastLocalBackup' | 'lastUploadedLocalId' | 'overall' | 'checks' | 'ai' | 'credentialsKey' | 'onboarding'>
+export type AppTenantStatus = Pick<TenantStatus, 'setupNeeded' | 'activeMembers' | 'queue' | 'relay' | 'lastLocalBackup' | 'lastUploadedLocalId' | 'overall' | 'checks' | 'ai' | 'credentialsKey' | 'onboarding'> & {
+  /** not a TenantStatus field: mycel-ctl reports it as resources.diskUsed, the bytes the plan counts (the team's data,
+   * system/storage.ts); left out until the first measurement and without a plan, and mycel-ctl then reports statfs */
+  teamDataBytes?: number
+}
 
 const LOCAL_ID = /^[0-9]{8}T[0-9]{6}Z-(daily|manual|pre-update|final)(-[0-9]+)?$/
 const CHECK_ID = /^[a-z0-9_.-]{1,64}$/
@@ -43,7 +49,7 @@ const STATUS_FRESH_MS = 3 * 60_000
 
 /** `onboarding`: the reader asked for TenantStatus.onboarding (opt-in: ax-hostd's schema is strict, and a team that
  * is not asked is not counted). */
-export function cloudStatus(o: { db: Database; config: AppConfig; dataDir: string; statusDir: string; secretsDir: string; backups: BackupMeta[]; now?: number; onboarding?: boolean }): AppTenantStatus {
+export function cloudStatus(o: { db: Database; config: AppConfig; dataDir: string; statusDir: string; secretsDir: string; backups: BackupMeta[]; now?: number; onboarding?: boolean; statfs?: (p: string) => StatFs }): AppTenantStatus {
   const now = o.now ?? Date.now()
   let st: StatusFile | null = null
   try {
@@ -64,6 +70,7 @@ export function cloudStatus(o: { db: Database; config: AppConfig; dataDir: strin
   // only when asked; counts only; left out while there is no account (and never fatal to the rest of the status)
   let onboarding: TenantStatus['onboarding']
   if (o.onboarding) try { onboarding = tenantOnboarding(o.db, o.config.teamRoot, now) } catch { onboarding = undefined }
+  const teamDataBytes = teamDataBytesNow({ get: (k) => { const v = getSetting<unknown>(o.db, k); return typeof v === 'string' ? v : null }, teamRoot: o.config.teamRoot, statfs: o.statfs })
   return {
     setupNeeded: users === 0,
     activeMembers: seatsUsed(o.db),
@@ -76,6 +83,7 @@ export function cloudStatus(o: { db: Database; config: AppConfig; dataDir: strin
     ai: { claude: ai('anthropic'), codex: ai('openai') },
     credentialsKey: { present: key.state === 'ok', version: key.state === 'ok' ? vault.version : null },
     ...(onboarding ? { onboarding } : {}),
+    ...(teamDataBytes !== null ? { teamDataBytes } : {}),
   }
 }
 

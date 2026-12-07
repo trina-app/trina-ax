@@ -288,8 +288,9 @@ export const StorageBreakdown = z.object({
   team: Bytes, history: Bytes, trash: Bytes, backups: Bytes, models: Bytes, data: Bytes, app: Bytes, other: Bytes })
 export type StorageBreakdown = z.infer<typeof StorageBreakdown>
 export const StorageStatus = z.object({
-  /** statfs of the team folder's disk. When the plan is smaller than the disk: total = the plan's bytes, used = statfs,
-   * free = what is left of the plan's bytes (0 when over) */
+  /** With a plan: total = the plan's bytes, used = the team's data (not the software on the disk, server/src/system/
+   * storage.ts; statfs until the first measurement), free = what is left of it, at most the real disk's free space.
+   * Without a plan: statfs of the team folder's disk */
   totalBytes: Bytes, usedBytes: Bytes, freeBytes: Bytes,
   /** used / (used + available), or used / the plan's bytes (100 at most), 0–100 */
   percent: z.number().min(0).max(100),

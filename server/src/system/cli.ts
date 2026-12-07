@@ -101,6 +101,7 @@ import { rekeyDrive } from '../integrations/google-drive/rekey'
 import { googleBrokerKey } from '../integrations/google-drive/broker'
 import { rekeyCredentials } from '../credentials/rekey'
 import { cloudIdle, cloudStatus, credentialsEscrowOut, resetLinkBase, setHostedSpeechKey } from './cloud-tenant'
+import { configurePlan } from './limits'
 import { createResetLink } from '../auth/accounts'
 import { clearRecoveryLock, resetLinkRefused } from '../admin/handover'
 import { authOf, installAuth } from '../auth/service'
@@ -347,6 +348,8 @@ export async function main(argv: string[]): Promise<number> {
     // the hosted service's tenant commands that need the app (system/cloud-tenant.ts, run by mycel-ctl)
     case 'cloud-status': {
       const { db, mgr } = backups()
+      // the plan decides whether the team's data or statfs is reported (system/storage.ts teamDataBytesNow)
+      configurePlan({ file: layout.planFile })
       // --onboarding: add the team's first days (mycel-ctl status --json --onboarding; counted only when asked)
       try { out(cloudStatus({ db, config: cfg, dataDir: cfg.dataDir, statusDir: layout.statusDir, secretsDir: layout.secretsDir, backups: mgr.metas(), onboarding: args.includes('--onboarding') })) } finally { db.close() }
       return 0

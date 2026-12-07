@@ -375,7 +375,12 @@ export class OpsService {
       } finally { this.unlock() }
     })()
     this.pruning = run
-    try { return await run } finally { if (this.pruning === run) this.pruning = null }
+    let r: PruneResult | null = null
+    try { return (r = await run) } finally {
+      if (this.pruning === run) this.pruning = null
+      // a removed version leaves the plan's figure now, not at the next hourly measurement (system/storage.ts)
+      if (r?.removed.length) void this.storage.measure().catch((e) => this.ctx.log.warn('storage measurement failed', { err: e }))
+    }
   }
 
   /** The lock for `name`, after a prune that holds it now has finished (it takes seconds; an automatic update that found
