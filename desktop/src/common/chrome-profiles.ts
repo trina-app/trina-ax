@@ -330,6 +330,11 @@ export function writeNativeHostManifests(dirs: string[], helperPath: string, dev
 export function pairPageUrl(id: string, nonce: string): string {
   return `chrome-extension://${id}/${CHROME_PAIR_PAGE}#nonce=${nonce}`
 }
+/** the extension's page the app opens to wake a closed profile for the AI: it minimises its window or closes itself
+ * (docs/decisions/20261207-browser-profile-opens-itself.md) */
+export function wakePageUrl(id: string): string {
+  return `chrome-extension://${id}/${CHROME_PAIR_PAGE}#wake`
+}
 export { chromeStoreUrl }
 
 export type Exec = (file: string, args: string[]) => Promise<boolean>
@@ -374,9 +379,11 @@ export function browserSpawnEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pr
  * Open a profile on a URL. A browser that is not running starts on the profile first, and the URL follows once it is up:
  * on a cold start Chrome opens command-line tabs before it has loaded the profile's extensions and shows
  * ERR_BLOCKED_BY_CLIENT for an extension page (seen with Chromium 1255 on this Mac). A running browser takes the URL at
- * once (its second process hands it over and exits).
+ * once (its second process hands it over and exits). `coldUrl: false`: a browser that had to start gets no URL after
+ * its own first window (waking a profile: that window is enough). No URL: a running browser opens a window of the
+ * profile.
  */
-export async function openProfile(o: { binary: string; dataDir: string; passDataDir: boolean; dir: string; url: string; exec?: Exec; running?: boolean; settleMs?: number; platform?: Platform }): Promise<boolean> {
+export async function openProfile(o: { binary: string; dataDir: string; passDataDir: boolean; dir: string; url?: string; coldUrl?: boolean; exec?: Exec; running?: boolean; settleMs?: number; platform?: Platform }): Promise<boolean> {
   const exec = o.exec ?? execBrowser
   if (!isProfileDir(o.dir)) return false
   // the folder only when it is not the browser's default (tests): an explicit default changes nothing but is not needed
@@ -389,6 +396,7 @@ export async function openProfile(o: { binary: string; dataDir: string; passData
     const end = Date.now() + 10_000
     while (!browserRunning(o.dataDir, platform) && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
     await new Promise((r) => setTimeout(r, o.settleMs ?? 2500))
+    if (!o.url || o.coldUrl === false) return true
   }
-  return exec(o.binary, [...base, o.url])
+  return exec(o.binary, [...base, ...(o.url ? [o.url] : [])])
 }

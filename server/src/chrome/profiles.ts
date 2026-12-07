@@ -17,7 +17,9 @@ export const NOT_LINKED = `A profile the user names that is not among their link
 /** `here`: the profile is on the computer this message came from (true), on another one (false), or it can't be told
  * (null or absent: treated as here, as before devices were known); `device`: that computer's plain name ("MacBook Pro",
  * "Windows PC"), when known (docs/decisions/20261201-device-facts-phase0.md) */
-export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; allSites?: boolean; app?: boolean; here?: boolean | null; device?: string | null }
+/** `opens`: closed now, but the desktop app of the computer that holds it is open: a call that needs it opens it there
+ * (chrome/computer.ts wake, docs/decisions/20261207-browser-profile-opens-itself.md) */
+export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; allSites?: boolean; app?: boolean; here?: boolean | null; device?: string | null; opens?: boolean }
 
 /** "Work" on another computer as a step and the AI say it: "Work · MacBook Pro"; on this computer (or unknown) the name only */
 export const profileWhere = (p: Pick<ChromeProfile, 'label' | 'here' | 'device'>) => (p.here === false && p.device ? `${p.label} · ${p.device}` : p.label)
@@ -43,6 +45,15 @@ export function sharedChatLabel(label: string): string {
  * no card asks for a site the profile would refuse anyway (QA run 2, A-26: a typed address opened, an AI-chosen one
  * got the normal card).
  */
+/** What the AI hears when a closed profile was not opened by the desktop app (after the refusal's own words) */
+export function wakeNote(outcome: 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'stopped'): string {
+  if (outcome === 'timeout') return ` The ${PRODUCT.displayName} desktop app opened it on the user's computer, but its extension has not connected yet: try the call once more in a moment; if it still fails, tell the user to check that browser profile.`
+  if (outcome === 'limited') return ` It was opened several times in the last minutes and did not connect: tell the user to check that browser profile (the ${PRODUCT.displayName} extension's icon there).`
+  if (outcome === 'old_app') return ` The ${PRODUCT.displayName} desktop app on that computer is too old to open it by itself (it updates itself when restarted).`
+  if (outcome === 'failed') return ` The ${PRODUCT.displayName} desktop app could not open it on the user's computer.`
+  return ''
+}
+
 export function ownListRefusal(profile: Pick<ChromeProfile, 'label' | 'sites' | 'onlyListed' | 'app'>, host: string, settings = 'Settings › AI browser'): string | null {
   if (!profile.onlyListed || profile.app) return null
   if (siteCovers(profile.sites, host)) return null
@@ -66,9 +77,10 @@ export function withoutProfile(args: Record<string, unknown>): Record<string, un
  * linked profile is open (the 2026-11-29 benchmark: an older closed profile's Always kept a task from the open one;
  * docs/decisions/20261129-browser-outline-delta.md); with no linked profile open it is refused, as the app's own
  * browser is not signed in as that profile.
- * `ready`: the profile is connected now.
+ * `ready`: the profile is connected now. A refusal for a closed profile names it (`wake`): the caller may open it through
+ * the person's desktop app (chrome/computer.ts wake) and pick again.
  */
-export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: string | null, ready: (p: P) => boolean, tool: string, raw: Record<string, unknown>, ask = 'ask the user once (ask_user)'): { profile: P; args: Record<string, unknown> } | { refused: string; why: string } {
+export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: string | null, ready: (p: P) => boolean, tool: string, raw: Record<string, unknown>, ask = 'ask the user once (ask_user)'): { profile: P; args: Record<string, unknown> } | { refused: string; why: string; wake?: string } {
   const names = ps.map((p) => `"${p.label}"`).join(', ')
   let asked = typeof raw.profile === 'string' ? raw.profile.trim() : ''
   if (!asked && tool === 'browser_batch' && Array.isArray(raw.actions)) {
@@ -83,7 +95,7 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
     if ((!ps.some((x) => x.linkId === asked) || appToo) && byName.length > 1) return { refused: `Several browser profiles are named "${byName[0]!.label}": pass the id of the one you mean (${byName.map((x) => x.linkId).join(', ')}), or ask the user which account to use.`, why: 'same name' }
     const p = ps.find((x) => x.linkId === asked) ?? byName[0] ?? (ps.filter((x) => x.email?.toLowerCase() === k).length === 1 ? ps.find((x) => x.email?.toLowerCase() === k) : undefined)
     if (!p) return { refused: `No browser profile named "${asked.slice(0, 80)}" is linked now. The user's linked profiles: ${names || 'none'}. ${NOT_LINKED}`, why: 'unknown' }
-    if (!ready(p)) return { refused: `The browser profile "${p.label}" is not open now (its browser is closed or offline). Do not use another profile instead; tell the user to open it, or ask which profile to use.`, why: 'offline' }
+    if (!ready(p)) return { refused: `The browser profile "${p.label}" is not open now (its browser is closed or offline). Do not use another profile instead; tell the user to open it, or ask which profile to use.`, why: 'offline', wake: p.linkId }
     return { profile: p, args }
   }
   const last = current ? ps.find((x) => x.linkId === current) : undefined
@@ -103,7 +115,7 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
     if (pinned.length) open = open.filter((p) => !p.onlyListed)
     if (pinned.length && !open.length) {
       const app = ps.some((p) => p.app && ready(p)) ? ' If the user would rather use the app\'s own browser for it (not signed in there as in their profile), call again with profile "app" once they say so.' : ''
-      return { refused: `The address belongs to the browser profile "${pinned[0]!.label}", which is not open now. Do not use another profile instead; tell the user to open it.${app}`, why: 'pinned offline' }
+      return { refused: `The address belongs to the browser profile "${pinned[0]!.label}", which is not open now. Do not use another profile instead; tell the user to open it.${app}`, why: 'pinned offline', wake: pinned[0]!.linkId }
     }
   }
   // the computer the person writes on first (docs/decisions/20261201-device-facts-phase0.md): a profile known to be on
@@ -115,5 +127,8 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
   const app = ps.find((p) => p.app && ready(p))
   if (app) return { profile: app, args }
   if (away.length) return { refused: `No browser profile is open on the computer the user writes from. ${away.map((p) => `"${p.label}"${p.device ? ` is on ${p.device}` : ''}`).join(', ')}: another computer. Do not use it on your own: ${ask} whether to do it there, naming that computer, and pass \`profile\` once they say yes; or they open a browser profile on this computer.`, why: 'other computer' }
-  return { refused: 'None of the user\'s browser profiles is open now. Tell the user to open that browser (Chrome, Edge or Brave with the extension connects by itself), or to check Settings › AI browser.', why: 'none open' }
+  // the one to open: the profile this run used, else the only one on this computer that opens by itself
+  const closed = ps.filter((p) => !p.app && p.here !== false && p.opens && !ready(p))
+  const wake = (last && closed.includes(last) ? last : closed.length === 1 ? closed[0] : undefined)?.linkId
+  return { refused: 'None of the user\'s browser profiles is open now. Tell the user to open that browser (Chrome, Edge or Brave with the extension connects by itself), or to check Settings › AI browser.', why: 'none open', ...(wake ? { wake } : {}) }
 }

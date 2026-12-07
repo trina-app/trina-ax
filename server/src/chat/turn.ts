@@ -155,6 +155,7 @@ import { hasCredentialFor, resolveCredential, SOON_MS, type CredEngine } from '.
 import { connectionRoute } from '../credentials/access'
 import { isGuestUser } from '../credentials/guest-ai'
 import { linkSites, linksOf } from '../chrome/store'
+import { chromeWindowOf } from '../chrome/links'
 import { linkAllowsAll } from '../chrome/all-sites'
 import { APP_PROFILE_ID, sharedChatLabel, type ChromeProfile } from '../chrome/profiles'
 import { mayAttachChatFile, mayWriteChatVersion, resolvePlace } from '../files/places'
@@ -1304,10 +1305,13 @@ export class TurnExec {
     const computerName = (l: { app_profile: string | null; browser: string | null }) => computerNameOf({ appProfile: l.app_profile, browser: l.browser }, devicesOnline.map((d) => d.device))
     this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(rt.db, l, spec.chatId),
       // the panel's own profile is where the person is
-      here: spec.panelLink && l.id === spec.panelLink ? true : profileOnComputer({ appProfile: l.app_profile, browser: l.browser }, here, devicesOnline.map((d) => d.device)), device: computerName(l) }))
-    // profiles are offered when one is open now, or in the desktop app (its own browser is open; a closed profile is
-    // listed as not open, and a call naming it is refused with how to open it)
-    const viaProfiles = this.chromeProfiles.length > 0 && (online.length > 0 || this.desktop)
+      here: spec.panelLink && l.id === spec.panelLink ? true : profileOnComputer({ appProfile: l.app_profile, browser: l.browser }, here, devicesOnline.map((d) => d.device)), device: computerName(l),
+      // closed, but the desktop app of its computer is open: a call that needs it opens it there (chrome/computer.ts wake)
+      ...(!up.has(l.id) && rt.computers.opens(spec.userId, l.app_profile) ? { opens: true } : {}) }))
+    // profiles are offered when one is open now, one opens by itself, or in the desktop app (its own browser is open; a
+    // closed profile is listed as not open, and a call naming it is refused with how to open it)
+    const opens = this.chromeProfiles.filter((p) => p.opens)
+    const viaProfiles = this.chromeProfiles.length > 0 && (online.length > 0 || opens.length > 0 || this.desktop)
     if (viaProfiles && this.desktop) this.chromeProfiles.push({ linkId: APP_PROFILE_ID, label: APP_PROFILE_ID, email: null, online: true, sites: [], onlyListed: false, app: true })
     this.appWindow = this.desktop ? spec.windowId! : null
     // sent from a profile's side panel (its window's session is that link's panel session, chrome/panel.ts): that
@@ -1315,7 +1319,7 @@ export class TurnExec {
     const panelLink = chromeWanted ? spec.panelLink ?? null : null
     const panelOnline = panelLink ? online.find((o) => o.linkId === panelLink) : undefined
     if (panelOnline && viaProfiles) { this.chromePanel = panelLink; this.chromeCurrent = panelLink }
-    this.browserWindow = this.appWindow ?? (viaProfiles ? (panelOnline ?? online[0]!).windowId : null)
+    this.browserWindow = this.appWindow ?? (viaProfiles ? (panelOnline ?? online[0])?.windowId ?? chromeWindowOf(opens[0]!.linkId) : null)
     this.browserVia = viaProfiles ? 'chrome' : this.desktop ? 'app' : null
     this.browser = !!this.browserWindow
     // the device section (chat/device-line.ts): never for a scheduled run or Slack (nobody is at a device); the person's
@@ -1326,7 +1330,8 @@ export class TurnExec {
       this.devicePrompt = { current: nowDevice, others: this.shared ? [] : otherDevices(devicesOnline.map((d) => d.device), nowDevice), changedFrom: changedFrom(prev, nowDevice), appBrowser: !!this.appWindow }
     }
     // file_upload where any of this turn's browsers runs it (an older desktop app's own browser refuses it per call)
-    this.browserUpload = this.browser && [this.browserWindow, ...online.map((o) => o.windowId)].some((w) => rt.relay.paneVersion(spec.userId, w) >= BROWSER_BRIDGE_VERSION)
+    // (a profile that opens by itself is a linked browser too: it runs every tool of the current contract)
+    this.browserUpload = this.browser && (opens.length > 0 || [this.browserWindow, ...online.map((o) => o.windowId)].some((w) => rt.relay.paneVersion(spec.userId, w) >= BROWSER_BRIDGE_VERSION))
     if (this.stopReason) return
     // the dev environment (devenv/setting.ts), never in a scheduled run (nobody there answers the credential card), an
     // approved template run (its scope is fixed) or a company profile draft (web_fetch only). Any chat of a person in
@@ -1698,7 +1703,7 @@ export class TurnExec {
       user: this.principal!, groupNames: rt.groupNames(this.principal!), locale: spec.locale, timeZone: rt.timeZone, personTimeZone: spec.timeZone,
       // a shared chat: only the asker's memories kept in this very chat (their words are in its transcript), never their
       // private ones; a guest's none (docs/decisions/20261125-auto-memory-shared-chats.md; prompt.ts promptMemories)
-      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(p.device ? { device: p.device } : {}), ...(p.here !== undefined ? { here: p.here } : {}), ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
+      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(p.opens ? { opens: true } : {}), ...(p.device ? { device: p.device } : {}), ...(p.here !== undefined ? { here: p.here } : {}), ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
       device: this.devicePrompt,

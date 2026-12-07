@@ -166,6 +166,42 @@ describe('opening a profile', () => {
     expect(calls).toEqual([[`--user-data-dir=${d}`, '--profile-directory=Default', '--no-first-run', '--no-default-browser-check'], [`--user-data-dir=${d}`, '--profile-directory=Default', 'U']])
   })
 
+  test('no URL: a running browser opens a window of the profile; a browser that had to start gets no URL after it (coldUrl: false)', async () => {
+    const calls: string[][] = []
+    expect(await openProfile({ binary: '/b', dataDir: '/d', passDataDir: false, dir: 'Profile 1', running: true, exec: async (_f, a) => { calls.push(a); return true } })).toBe(true)
+    expect(calls).toEqual([['--profile-directory=Profile 1']])
+    const d = tmp()
+    const cold: string[][] = []
+    expect(await openProfile({ binary: '/b', dataDir: d, passDataDir: false, dir: 'Default', url: 'W', coldUrl: false, settleMs: 0, exec: async (_f, a) => { cold.push(a); fs.symlinkSync('x-1', path.join(d, 'SingletonLock')); return true } })).toBe(true)
+    expect(cold).toEqual([['--profile-directory=Default', '--no-first-run', '--no-default-browser-check']])
+  })
+
+  test('open (the AI needs a closed linked profile): the wake page in a running browser, no nonce; focus goes back; only a profile with the extension', async () => {
+    const chrome = browserDir({ 'Profile 1': { name: 'Work', ext: [DEV] }, 'Profile 2': { name: 'Home' } })
+    fs.symlinkSync('x-1', path.join(chrome, 'SingletonLock'))
+    const bin = path.join(tmp(), 'chrome')
+    fs.writeFileSync(bin, '')
+    const calls: string[][] = []
+    let focused = 0
+    const ud = tmp()
+    const host = new ChromeProfilesHost({ userData: ud, dataDirName: 'Team AX', dev: true, execPath: '/x', tempDir: () => ud, team: () => null, env: env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome}`, MYCEL_CHROME_BINARIES: `chrome=${bin}` }), exec: async (_f, a) => { calls.push(a); return true }, keepFocus: () => () => { focused++ }, focusBackMs: 10 })
+    expect(await host.open({ browser: 'chrome', dir: 'Profile 1', page: true })).toBe('opened')
+    expect(calls.at(-1)).toEqual([`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', `chrome-extension://${DEV}/pair.html#wake`])
+    await Bun.sleep(30)
+    expect(focused).toBe(1)
+    // an older extension: a plain window of the profile
+    expect(await host.open({ browser: 'chrome', dir: 'Profile 1', page: false })).toBe('opened')
+    expect(calls.at(-1)).toEqual([`--user-data-dir=${chrome}`, '--profile-directory=Profile 1'])
+    // no extension there, no such profile, not a browser: nothing opened
+    const n = calls.length
+    expect(await host.open({ browser: 'chrome', dir: 'Profile 2', page: true })).toBe('failed')
+    expect(await host.open({ browser: 'chrome', dir: 'Profile 9', page: true })).toBe('failed')
+    expect(await host.open({ browser: 'safari', dir: 'Default' })).toBe('failed')
+    expect(calls.length).toBe(n)
+    expect((host.nonces as unknown as { m: Map<string, unknown> }).m.size).toBe(0)
+    host.stop()
+  })
+
   test('connect: the pair page with a fresh nonce bound to that profile; the store page without the extension', async () => {
     const chrome = browserDir({ Default: { name: 'Person 1', user_name: 'me@acme.test', ext: [DEV] }, 'Profile 2': { name: 'Home' } })
     fs.symlinkSync('x-1', path.join(chrome, 'SingletonLock'))
