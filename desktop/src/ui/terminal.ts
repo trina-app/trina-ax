@@ -403,8 +403,23 @@ function reportSize() {
     const card = root.firstElementChild as HTMLElement | null
     // (nothing on the card: the last height stays, so the next question is placed once, at about its size)
     if (card) ui.term.size(Math.ceil(card.scrollHeight + 18))
+    if (card) watchSize(card)
   })
 }
+
+/** Content that grows or shrinks after a render with no new state (a font that loads late, text that wraps again when
+ * the view takes the panel's width) asks for its height again: the folder panel was cut off under its lower edge,
+ * hiding a running program's Stop (Mac QA 12-06). The card's rows are watched, since a capped card's own box stays. */
+const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => reportSize()) : null
+let watched: HTMLElement | null = null
+function watchSize(card: HTMLElement) {
+  if (!sizes || watched === card) return
+  sizes.disconnect()
+  watched = card
+  sizes.observe(card)
+  for (const c of card.children) sizes.observe(c)
+}
+window.addEventListener('resize', () => reportSize())
 
 function render() {
   const s = state

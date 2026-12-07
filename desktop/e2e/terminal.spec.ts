@@ -6,7 +6,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { ACME, addTeam, bindWindow, close, launch, newUserData, run, signIn, stopLeftoverApps, teamPage, text, uuid7, view } from './helpers'
+import { ACME, addTeam, bindWindow, call, close, launch, newUserData, result, run, signIn, stopLeftoverApps, teamPage, text, uuid7, view } from './helpers'
 
 stopLeftoverApps()
 test.skip(process.platform === 'win32', 'the e2e shell is /bin/sh')
@@ -173,3 +173,80 @@ test('a new chat with no title: the folder the picker gives links at once, and C
     rmSync(folder, { recursive: true, force: true })
   }
 })
+
+// Mac QA 12-06: in Korean, with the first link's question and a running program both in the panel, the running row and
+// its Stop were half hidden under the panel's lower edge. The panel is as tall as its content up to the window, then
+// scrolls; every row keeps its own height. Every language (Korean, Japanese and Chinese wrap the most).
+for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
+  test(`the folder panel shows the link question and a running program whole, then scrolls in a short window (${locale})`, async () => {
+    test.setTimeout(120_000)
+    const fake = (path: string, body: unknown) => fetch(`http://127.0.0.1:19151${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json())
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'teamax-panel-spring-promotion-landing-page-draft-folder-')))
+    writeFileSync(join(folder, 'index.html'), '<h1>x</h1>\n')
+    const userData = newUserData(locale)
+    writeFileSync(join(userData, 'teams.json'), JSON.stringify({ version: 1, lastTeamId: TEAM, teams: [{ id: TEAM, origin: ACME, label: 'acme', addedAt: new Date().toISOString(), lastOpenedAt: null, direct: null }] }))
+    writeFileSync(join(userData, 'terminal.json'), JSON.stringify({ v: 3, projects: { [`${TEAM}/${PROJECT}`]: folder }, rules: {} }))
+    const app = await launch(userData, { ...SHELL, MYCEL_DESKTOP_TEST_SYNC_STABLE_MS: '0', MYCEL_DESKTOP_TEST_NO_TRASH: '1' })
+    const size = (w: number, h: number) => app.evaluate(({ BaseWindow }, [ww, hh]) => { BaseWindow.getAllWindows().find((x) => x.contentView.children.length > 0)!.setSize(ww, hh) }, [w, h] as [number, number])
+    try {
+      const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
+      await size(1280, 860)
+      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.composerBox({ x: 280, y: 700, width: 720, height: 96 }))
+      await fake('/test/sync-on', {})
+      const chat = uuid7()
+      await fake('/test/project-chat', { id: chat })
+      await goChat(page, chat)
+      const term = await card(app)
+      // a program left running (asked on the card, as wide as the composer), then the panel under the chip (narrower)
+      const c = await call(ACME, 'terminal_run', { command: 'sleep 900' }, { chatId: chat })
+      await expect(term.getByTestId('term-ask')).toBeVisible()
+      await term.waitForTimeout(1100)
+      await term.getByTestId('term-ask-run-confirm').click()
+      await result(ACME, c.callId)
+      // the view's last height is a small panel's (another chat's, nothing in it): the big panel is first drawn in it
+      // (Mac re-check 12-07: measured squeezed there, it stayed short)
+      await goChat(page, uuid7())
+      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 10, width: 140, height: 30 }))
+      await expect(term.getByTestId('term-panel')).toBeVisible()
+      await term.waitForTimeout(300)
+      await term.getByTestId('term-panel-close').click()
+      await expect(term.getByTestId('term-panel')).toHaveCount(0)
+      await goChat(page, chat)
+      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 10, width: 140, height: 30 }))
+      await expect(term.getByTestId('term-link-ask')).toBeVisible()
+      await expect(term.getByTestId('term-folder-change')).toBeVisible()
+      await expect(term.getByTestId('term-running')).toHaveCount(1)
+      /** the Stop button against the panel and the view; whether the panel scrolls; the running row at its own height */
+      const fit = () => term.evaluate(() => {
+        const panel = document.querySelector('[data-testid="term-panel"]') as HTMLElement
+        const stop = document.querySelector('[data-testid="term-running-stop"]') as HTMLElement
+        const row = document.querySelector('[data-testid="term-running"]') as HTMLElement
+        const p = panel.getBoundingClientRect()
+        const b = stop.getBoundingClientRect()
+        return { inside: b.top >= p.top && b.bottom <= p.bottom + 0.5 && p.bottom <= window.innerHeight + 0.5, scrolls: panel.scrollHeight > panel.clientHeight + 1, rowWhole: row.scrollHeight <= row.clientHeight + 1 }
+      })
+      // room enough: the whole panel shows, nothing scrolls
+      await expect.poll(fit).toEqual({ inside: true, scrolls: false, rowWhole: true })
+      // the content grows after it was measured with no new state (a font that loads late, the view's width changing
+      // under it): the view follows, the running row and Stop stay whole (Mac QA 12-06: they were cut off)
+      await term.evaluate(() => { (document.querySelector('[data-testid="term-folder"]') as HTMLElement).style.paddingBottom = '80px' })
+      await expect.poll(fit).toEqual({ inside: true, scrolls: false, rowWhole: true })
+      // little room (the smallest window, the chip low on the page): the panel fills the room under the chip and scrolls;
+      // the row keeps its height and Stop is reached
+      await size(1280, 600)
+      await term.getByTestId('term-panel-close').click()
+      await expect(term.getByTestId('term-panel')).toHaveCount(0)
+      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 330, width: 140, height: 30 }))
+      await expect.poll(async () => (await fit()).scrolls).toBe(true)
+      expect((await fit()).rowWhole).toBe(true)
+      await term.getByTestId('term-running-stop').scrollIntoViewIfNeeded()
+      expect((await fit()).inside).toBe(true)
+      await term.getByTestId('term-running-stop').click()
+      await expect(term.getByTestId('term-running')).toHaveCount(0)
+    } finally {
+      await close(app)
+      await fake('/test/sync-off', {})
+      if (folder.startsWith(realpathSync(tmpdir()))) rmSync(folder, { recursive: true, force: true })
+    }
+  })
+}

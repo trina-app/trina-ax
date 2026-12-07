@@ -27,7 +27,9 @@ const markSeen = () => { try { localStorage.setItem(SEEN_KEY, '1') } catch { /* 
 let saving: Promise<unknown> | null = null
 export const autoModeSaved = (): Promise<unknown> => saving ?? Promise.resolve()
 
-export function AutoModePill({ hidden }: { hidden?: boolean }) {
+/** `shared`: a shared or project chat, where the AI's commands never run in Auto (server chat/terminal-auto.ts
+ * AUTO_IN_SHARED_CHATS): in the desktop app the pill says 묻기 there, with why (Mac QA 12-06) */
+export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: boolean }) {
   const t = useT()
   const locale = useLocale()
   const me = useMe()
@@ -70,12 +72,16 @@ export function AutoModePill({ hidden }: { hidden?: boolean }) {
   }, [hidden, !!sheet, teamValue, chosen, off])
   if (hidden || !me?.team?.autoMode) return null
   const saved = me.user?.autoMode === true
-  const on = sheet && appAuto !== null ? appAuto : saved
+  // the desktop app: its commands never run in Auto in a shared or project chat, whatever the mode
+  const sharedOff = !!sheet && !!shared
+  const on = sharedOff ? false : sheet && appAuto !== null ? appAuto : saved
   const change = async () => {
     if (busy) return
+    if (sharedOff) { toast({ level: 'info', text: t('autoMode.pill.sharedOff') }); return }
     if (sheet) {
       setBusy(true)
-      try { await save(await sheet(), saved) }
+      // the pill says the mode chosen at once; the app's chip confirms it (it came seconds later: Mac QA 12-06)
+      try { const mode = await sheet(); if (mode !== null) setAppAuto(mode === 'auto'); await save(mode, saved) }
       catch (e) { toast({ level: 'error', text: errorText(e, locale, t('error.network')) }) }
       finally { setBusy(false) }
       return
@@ -108,8 +114,8 @@ export function AutoModePill({ hidden }: { hidden?: boolean }) {
       type="button"
       onClick={() => void change()}
       aria-pressed={on}
-      aria-label={on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')}
-      title={on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')}
+      aria-label={sharedOff ? t('autoMode.pill.sharedOff') : on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')}
+      title={sharedOff ? t('autoMode.pill.sharedOff') : on ? t('autoMode.pill.onLabel') : t('autoMode.pill.offLabel')}
       disabled={busy}
       className={clsx('touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition',
         on ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:text-ink', busy && 'opacity-60')}

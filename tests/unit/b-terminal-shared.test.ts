@@ -70,7 +70,7 @@ function serve(sock: TestSocket, user: string, window: string) {
           sock.send({ type: 'browser.result', result: { callId: call.callId, ok: false, content: [{ type: 'text', text: 'The user did not answer within 3 minutes, so nothing was typed.' }], error: 'The user did not answer within 3 minutes, so nothing was typed.', terminal: { outcome: 'timeout' } } })
           return
         }
-        sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Tab t1: $ ${String(call.args.command ?? '')}\n${CANARY}` }], terminal: { outcome: call.tool === 'terminal_read' ? 'read' : 'ran', tab: 't1', ...(String(call.args.command ?? '').startsWith('sync-') ? { sync: { got: 3, sent: 5 } } : {}) } } })
+        sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Tab t1: $ ${String(call.args.command ?? '')}\n${CANARY}` }], terminal: { outcome: call.tool === 'terminal_read' ? 'read' : 'ran', tab: 't1', ...(String(call.args.command ?? '').startsWith('sync-') ? { sync: { got: 3, sent: 5 } } : String(call.args.command ?? '').startsWith('nosync-') ? { sync: { got: 0, sent: 0 } } : {}) } } })
       })()
     }
   }, 20)
@@ -171,6 +171,14 @@ describe('a run after a folder sync (final QA 12-07, FAIL-1)', () => {
     expect(step.label).toMatch(/ — Got 3 changes from the team, sent 5 · sync-check --all$/)
     expect(step.runCall).toBe(call.callId)
     expect(localizeStep(step, 'en').detail).toBe('sync-check --all')
+  })
+  test('nothing came or went: no counts on the step (Mac QA 12-06: "Got 0 changes from the team")', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const s = await fromDesk('alice', ALICE_DESK, chat.id, RUN('nosync-check'))
+    const done = await doneOn(aliceDesk, chat.id, s.assistantMessage.id)
+    const step = done.steps!.find((x) => x.tool === 'terminal_run')!
+    expect(step.label).not.toContain('changes from the team')
+    expect(step.label).not.toContain(' — ')
   })
 })
 

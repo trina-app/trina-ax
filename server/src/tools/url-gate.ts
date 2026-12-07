@@ -21,11 +21,11 @@
 //     any more: docs/decisions/20261123-one-always-allow.md, migration 450 emptied chat_allowed_sites): the same
 //     registrable domain (eTLD+1, Public Suffix List with its private
 //     section: news.example.co.kr and example.co.kr are one site, alice.github.io and bob.github.io are two), for this
-//     person, outside the link budget. Never for an address with a long random-looking part (opaqueParts:
-//     it can carry data, so the card shows it highlighted every time) or a long name before the site (longSubdomain:
-//     names have no case to tell random labels by, and they reach the name servers on the way in the clear), never for
-//     one with a user name or password, never in a confidential chat, never for an echo (below). Like Claude Code's
-//     "don't ask again for this domain";
+//     person, outside the link budget. Every address of the site: one with a long random-looking part (opaqueParts),
+//     a long name before the site (longSubdomain), a user name or password, or an echo (below) too, like Claude Code's
+//     "don't ask again for this domain" (docs/decisions/20261207-loosen-web-gates.md; before that those always asked).
+//     Never in a confidential chat. With nothing allowed, such an address shows on the card with its parts highlighted
+//     and the card offers no Always;
 //   ①f a site the person typed themselves in a short message of this chat, as a link or a bare name ("ai.jdrtour.com"),
 //     not pasted text (docs/decisions/20261129-connect-for-non-developers.md): its plain addresses (the ①b rules: no
 //     random-looking part, no long name before the site, no user name, never an echo), on that site and its subdomains,
@@ -33,15 +33,17 @@
 //     address (else only the typed address itself: ①); a learned link there still spends the link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
 //     address could be steered); the person's Chrome keeps its own per-chat site answers (chat/tools.ts askChromeSite);
 //   ①d "Allow all websites" for the AI's web reads (tools/web-allow-all.ts; docs/DECISIONS.md "Allow all websites covers
-//     the AI's web reads"): the person's own switch, while the team allows it, opens the same plain addresses as ①b on
-//     any site, with no budget (the owner's call, 2026-11-11: "always allow" means no more cards for plain addresses).
+//     the AI's web reads"): the person's own switch, while the team allows it, opens every address ①b would on any
+//     site, with no budget (the owner's call, 2026-11-11: "always allow" means no more cards for plain addresses).
 //     Always the switch of the person whose turn it is, never another member's; also in a room's AI session, a shared
 //     chat and after a room read (the owner's call, 2026-11-11: "it's a team"), in a turn the person asked from their
 //     app and sees as it runs or in their own scheduled run (Rule A, docs/decisions/20261122-always-allow-holds-
 //     everywhere.md; not a Slack question or a draft), never in a confidential chat;
-//   the order: ① typed or allowed; a plain address (plainAddress: a site, no random-looking part, no long name before
-//     the site, no user name or password, not an echo) on a site allowed here (①b); a learned link within the link
-//     budget; an echo asks; ①d; else the card;
+//   the order: ① typed or allowed; any address on a site the person allowed for good (①b: a marked one, one with a
+//     user name or an echo too, docs/decisions/20261207-loosen-web-gates.md); a plain address (plainAddress: a site, no
+//     random-looking part, no long name before the site, no user name or password, not an echo) on a site the person
+//     typed here (①f); a learned link within the link budget; ①d (any address with a site name, as ①b); an echo asks;
+//     else the card;
 //   ①e web_fetch only (`docs`): a page of the app's own public docs, exactly one the docs tool links to (docs-help/data.ts
 //     isDocsPage: https, no query, no user name; docs/decisions/20261125-docs-no-web-fetch-card.md), opens with no card,
 //     before everything else (also while the exit address is unknown, and in a run nobody watches), except in a
@@ -86,6 +88,7 @@ import type { ResolveOptions } from './web-fetch'
 import { setWebAllowAll, teamAllowsWebAll, webAllowAll } from './web-allow-all'
 import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
+import { siteCovers } from '../chrome/store'
 import { isDocsPage } from '../docs-help/data'
 
 /** ③: a query string this long needs a person, wherever the URL came from, unless the person's own site allowance or
@@ -494,9 +497,10 @@ function sitesForGood(db: Database, person: TurnPerson | null): boolean {
   try { return !!person?.sitesForGood?.() } catch { return false }
 }
 
-/** An address a site allowance (①b) or "Allow all websites" (①d) may cover: it has a site, no long random-looking part
- * and no long name before the site (`marks`), no user name or password, and it is not an echo of what the AI sent (an
- * echo always asks). */
+/** A plain address: it has a site, no long random-looking part and no long name before the site (`marks`), no user name
+ * or password, and it is not an echo of what the AI sent. Only a plain one opens by the chat's own rules (①f, the link
+ * budget, a profile's site card) and gets "Always allow" / "Allow all websites" on its card; the person's allowance
+ * itself (①b, ①d) covers any address of the site (docs/decisions/20261207-loosen-web-gates.md). */
 function plainAddress(site: string | null, marks: readonly string[], userinfo: boolean, from: Origin | null): site is string {
   return !!site && !marks.length && !userinfo && from?.origin !== 'echo'
 }
@@ -559,8 +563,8 @@ function allSitesChat(db: Database, chatId: string | null, userId: string | null
 
 /**
  * Would the person's own scheduled run in `chatId` open `rawUrl` with no card while this server's public exit address is
- * unknown (①d, as gateUrl reads it there): a plain address (a site name, no long random-looking part, no user name)
- * under the person's "Allow all websites", in a chat that is not confidential. A guest among the people changes nothing
+ * unknown (①d, as gateUrl reads it there): an address with a site name and no long query under the person's "Allow
+ * all websites", in a chat that is not confidential. A guest among the people changes nothing
  * (one Always, docs/decisions/20261123-one-always-allow.md). For the schedule card's words (tools/schedules.ts, AB4: the
  * card said "cannot open" and the run then opened it); read again at run time, so the card says "while it is on".
  */
@@ -569,11 +573,19 @@ export function opensUnderAllSites(db: Database, chatId: string | null, userId: 
   if (!url) return false
   if (new URL(url).search.slice(1).length > MAX_UNCONFIRMED_QUERY) return false
   if (chatId && (!db.query('SELECT 1 FROM chats WHERE id = ?').get(chatId) || isConfidentialChat(db, chatId))) return false
-  const site = siteOf(url)
-  const longName = longSubdomain(url, site)
-  const opaque = opaqueParts(decodedUrl(url).replace(/^https?:\/\//i, '')).filter((m) => !longName.some((n) => n.includes(m)))
-  const parsed = new URL(url)
-  return plainAddress(site, [...longName, ...opaque], !!(parsed.username || parsed.password), null) && webAllowAll(db, userId)
+  // (any address with a site name: a marked one too, docs/decisions/20261207-loosen-web-gates.md)
+  return !!siteOf(url) && webAllowAll(db, userId)
+}
+
+/** The person's own allowance covers this address (gateUrl ①b or ①d): a site they Always allowed, or their "Allow all
+ * websites" in a turn it applies to; any address with a site name, a marked one or an echo too
+ * (docs/decisions/20261207-loosen-web-gates.md). For the redirect check (connection-urls.ts redirectGuard). */
+export function allowanceCovers(db: Database, chatId: string | null, userId: string | null | undefined, person: TurnPerson | null, rawUrl: string): boolean {
+  const url = normUrl(rawUrl)
+  const site = url ? siteOf(url) : null
+  if (!site) return false
+  if (allowedSites(db, chatId, userId, person).has(site)) return true
+  return allSitesChat(db, chatId, userId, person) && webAllowAll(db, userId)
 }
 
 /** The sites the person allowed for good (while the team's "Always allow" switch is on and the account is active); none
@@ -922,8 +934,10 @@ export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profi
  * under "Allow all websites" (①d). `offerAll`: the card may offer it (the team allows it, the profile asks per site);
  * `allowAll` turns it on when the person picks it. `siteCard`: the profile decides a plain address by its own site list
  * (GateResult 'profile'): its site card asks for a site it lacks, and a profile limited to its list refuses one outside
- * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. */
-export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; allowAllProfiles?: () => void; siteCard?: boolean }
+ * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. `sites`: the
+ * profile's own allowed sites (chrome_link_sites): any address on one of them is covered like ①b
+ * (docs/decisions/20261207-loosen-web-gates.md). */
+export interface GateProfile { label: string; keepsSites: boolean; sites?: readonly string[]; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; allowAllProfiles?: () => void; siteCard?: boolean }
 
 /**
  * Throws ToolError unless the URL may be fetched. `person` is null outside a chat turn (no one to ask): then only ①
@@ -942,7 +956,8 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   const long = parsed.search.slice(1).length > MAX_UNCONFIRMED_QUERY
   // this server's own public exit address is not known yet (tools/egress.ts): no URL opens without the person
   const noEgress = o.egressKnown === false
-  // long random-looking parts of the address: a site allowance never covers them, the card marks them. Looked for in
+  // long random-looking parts of the address: the card marks them, and only the person's own allowance covers them (a
+  // site they Always allowed, or "Allow all websites": docs/decisions/20261207-loosen-web-gates.md). Looked for in
   // the decoded address, so a Korean path (%ED%95%9C…) is words, not a random string; one that does not decode is
   // checked as written
   const readable = decodedUrl(url)
@@ -952,7 +967,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   const opaque = opaqueParts(readable.replace(/^https?:\/\//i, '')).filter((m) => !longName.some((n) => n.includes(m)))
   const marks = [...longName, ...opaque]
   // a user name or password in the address (the in-app browser takes one; web_fetch refuses it before this) is data
-  // for the site: never covered by a site allowance
+  // for the site: only the person's own allowance covers it (as a marked part)
   const userinfo = !!(parsed.username || parsed.password)
   let why: 'unseen' | 'longQuery' | 'noEgress' | 'budget' | 'echo' | 'echoWeb' = long ? 'longQuery' : noEgress ? 'noEgress' : 'unseen'
   // a scheduled run, or no turn: nobody can be asked, and nobody sees the steps as they happen (the smaller budget)
@@ -961,6 +976,12 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   let here: boolean | undefined
   const allSitesTurn = () => (here ??= allSitesChat(db, chatId, o.userId, person))
   let plain = false
+  // a site the person Always allowed (①b), for any address on it: one with a marked part, a user name or an echo of what
+  // the AI sent too, like Claude Code once a domain is allowed (docs/decisions/20261207-loosen-web-gates.md)
+  // (in one of the person's browser profiles, the profile's own site list too: its Always)
+  const siteAllowed = () => !!site && (allowedSites(db, chatId, o.userId, person).has(site) || (!!o.profile?.sites && !(chatId && isConfidentialChat(db, chatId)) && siteCovers(o.profile.sites, parsed.host)))
+  // ...and "Allow all websites" (①d) in a turn it applies to, for any address with a site name
+  const allAllowed = () => !!site && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)
   if (long && !noEgress && !unattended) {
     // ③ in a turn the person watches: their site allowance (①b) and "Allow all websites" (①d) still cover a plain
     // address with a long query (docs/decisions/20261120-url-gate-camelcase-params.md: "always allow" means done, and a
@@ -968,15 +989,15 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // without the card: not a typed, allowed or learned address, never an echo
     const from = originOf(db, chatId, url, person, o)
     plain = plainAddress(site, marks, userinfo, from)
-    if (plain && allowedSites(db, chatId, o.userId, person).has(site!)) return 'site'
+    if (siteAllowed()) return 'site'
+    if (allAllowed()) return 'all'
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
-    else if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   } else if (!long && !noEgress) {
     const from = originOf(db, chatId, url, person, o)
     if (from?.origin === 'typed' || from?.origin === 'allowed') return 'seen'
     plain = plainAddress(site, marks, userinfo, from)
-    // ①b: a site the person allowed for good, outside the link budget (never for an echo)
-    if (plain && allowedSites(db, chatId, o.userId, person).has(site!)) return 'site'
+    // ①b: a site the person allowed for good, outside the link budget (an echo or a marked address too)
+    if (siteAllowed()) return 'site'
     // ①f: a site the person typed in a short message of this chat, in a turn they watch; a learned link there still
     // spends the link budget below (a page could otherwise lead any number of addresses there)
     if (plain && !unattended && from?.origin !== 'learned' && chatSites(db, chatId, o.userId, { allowed: false }).has(site!)) return 'seen'
@@ -984,18 +1005,20 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
       if (chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'seen'
       why = 'budget'
     }
-    // an echo of what the AI sent: always the person, whatever is left of the budget (a connection's answer, or a web
-    // page / search result: their own wording)
+    // ①d: the "Allow all websites" of the person whose turn it is (no budget: the owner's call, 2026-11-11), any address
+    // with a site name, an echo or a marked one too
+    if (allAllowed()) return 'all'
+    // an echo of what the AI sent, with nothing allowed: the person, whatever is left of the budget (a connection's
+    // answer, or a web page / search result: their own wording)
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
-    // ①d: the "Allow all websites" of the person whose turn it is (no budget: the owner's call, 2026-11-11)
-    else if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   } else if (noEgress && (!long || !unattended)) {
     // the exit address not known yet (tools/egress.ts): only ①d, the person's own switch, opens a plain address without
     // the card (docs/decisions/20261116-always-allow-more-cards.md). A plain address has a site name, never a number
     // (siteOf), and private and local addresses stay refused on every hop after the lookup (web-fetch.ts); what it
     // cannot refuse while the address is unknown is a public name that leads back to this server's own exit address
-    // (the card's "a device inside your network"), which the person's switch accepts as it accepts any site
-    // (an echo is never plain: it keeps the card, with no "Allow all websites" on it)
+    // (the card's "a device inside your network"), which the person's switch accepts as it accepts any site (a marked
+    // address or an echo too, docs/decisions/20261207-loosen-web-gates.md; with the switch off they keep the card, with
+    // no "Allow all websites" on it)
     const from = originOf(db, chatId, url, person, o)
     plain = plainAddress(site, marks, userinfo, from)
     // an address the person typed in this chat themselves, or allowed on a card (their schedule's card for its runs),
@@ -1006,7 +1029,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     if (!long && plain && (from?.origin === 'typed' || from?.origin === 'allowed') && (!unattended || !!person?.scheduledRun?.())) return 'seen'
     // not ①f here: while the exit address is unknown only the exact address the person typed opens, never another
     // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
-    if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
+    if (allAllowed()) return 'all'
   }
   // a call in the person's own browser profile, in a turn they watch: a plain address (as an MCP app's call has it,
   // plainBrowserAddress: no random-looking part, no long query, path or fragment, no user name) is the profile's to
