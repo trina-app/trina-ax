@@ -19,12 +19,15 @@
     the browser's own first window.
   - The page is not on the first command line: Chrome blocks an extension page it opens before the profile's
     extensions have loaded (ERR_BLOCKED_BY_CLIENT, seen on a cold start).
-  - The app's window takes its focus back, only when it had it at the open: 1.5 s after the open, and once more when
-    the opened profile's extension says hello to the app (the profile is up), within 30 s of the open. On a cold start
-    the browser shows its first window late (Windows: about 7 s after chrome.exe), after the first focus-back.
+  - The app's window takes its focus back, only when it had it at the open: a running browser 1.5 s after the open, and
+    when the opened profile's extension says hello to the app (the profile is up), within 30 s of the open. A browser
+    that had to start shows its first window late (Windows: about 7 s after chrome.exe), so its first focus-back waits
+    for the hello (at the latest 10 s after the open).
+  - Not after the person went elsewhere: once a focus-back has run, a focus the window loses after it counts as the
+    person's (another app), and nothing more is taken back. Likewise when a focus-back finds the window focused.
   - Windows lets a program take the foreground only in some cases; else its window only flashes in the taskbar. The
     window is restored when minimised, put on top for a moment (`setAlwaysOnTop(true)`, `show`, `focus`,
-    `setAlwaysOnTop(false)`), and focused. macOS keeps `app.focus({ steal: true })`, Linux `focus()`. Nothing when the
+    `setAlwaysOnTop(false)` in a `finally`), and focused. macOS keeps `app.focus({ steal: true })`, Linux `focus()`. Nothing when the
     window has focus already.
 - **Not:** the cold start's own first window (a "New Tab", or the person's restored tabs) stays; the wake tab in it
   closes itself. Closing blank new tabs from the wake page would need an extension release.

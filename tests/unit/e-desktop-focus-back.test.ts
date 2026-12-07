@@ -2,25 +2,9 @@
 // docs/decisions/20261207-windows-cold-start-wake.md): on Windows too (12-07: Chrome's window kept the foreground),
 // only when the window had focus before, and not when it has it again.
 import { describe, expect, test } from 'bun:test'
-import { keepFocus, type FocusWindow } from '../../desktop/src/main/focus-back'
+import { keepFocus } from '../../desktop/src/main/focus-back'
+import { fakeWindow } from '../lib/fake-focus-window'
 
-function fakeWindow(o: { focused?: boolean; minimized?: boolean } = {}) {
-  const calls: string[] = []
-  let focused = o.focused ?? true
-  let minimized = o.minimized ?? false
-  const w: FocusWindow & { blur(): void; minimize(): void } = {
-    isDestroyed: () => false,
-    isFocused: () => focused,
-    isMinimized: () => minimized,
-    restore: () => { calls.push('restore'); minimized = false },
-    show: () => { calls.push('show') },
-    focus: () => { calls.push('focus') },
-    setAlwaysOnTop: (f) => { calls.push(`top:${f}`) },
-    blur: () => { focused = false },
-    minimize: () => { minimized = true },
-  }
-  return { w, calls }
-}
 const fakeApp = (calls: string[]) => ({ focus: (o?: { steal: boolean }) => { calls.push(`app.focus:${JSON.stringify(o ?? {})}`) } })
 
 describe('focus back', () => {
@@ -28,12 +12,47 @@ describe('focus back', () => {
     const { w, calls } = fakeWindow()
     const back = keepFocus(w, fakeApp(calls), 'win32')
     w.blur()
-    back()
-    expect(calls).toEqual(['top:true', 'show', 'focus', 'top:false'])
-    calls.length = 0
     w.minimize()
     back()
     expect(calls).toEqual(['restore', 'top:true', 'show', 'focus', 'top:false'])
+  })
+
+  test('Windows: a focus call that throws still takes the window off the top (try/finally)', () => {
+    const { w, calls } = fakeWindow({ focusThrows: true })
+    const back = keepFocus(w, fakeApp(calls), 'win32')
+    w.blur()
+    expect(() => back()).toThrow('gone')
+    expect(calls).toEqual(['top:true', 'show', 'focus', 'top:false'])
+  })
+
+  test('the person goes to another app after a focus-back: the next call (the profile\'s hello) does nothing; done once', () => {
+    for (const platform of ['win32', 'darwin', 'linux']) {
+      const { w, calls } = fakeWindow()
+      let done = 0
+      const back = keepFocus(w, fakeApp(calls), platform, () => { done++ })
+      w.blur()
+      back()
+      expect(calls.filter((c) => c === 'focus')).toEqual(['focus'])
+      expect(done).toBe(0)
+      calls.length = 0
+      w.blur()
+      expect(done).toBe(1)
+      back()
+      expect(calls).toEqual([])
+      expect(done).toBe(1)
+    }
+  })
+
+  test('a call that finds the window focused already: nothing more is wanted, even after a later blur', () => {
+    const { w, calls } = fakeWindow()
+    let done = 0
+    const back = keepFocus(w, fakeApp(calls), 'win32', () => { done++ })
+    back()
+    expect(done).toBe(1)
+    w.blur()
+    back()
+    expect(calls).toEqual([])
+    expect(done).toBe(1)
   })
 
   test('macOS: the app steals the focus back as before; Linux: focus()', () => {
