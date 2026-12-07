@@ -26,3 +26,23 @@ export function visibleNotices(items: ManagedNotice[] | null | undefined, dismis
   const hidden = new Set(dismissed)
   return (items ?? []).filter((n) => (!n.dismissible || !hidden.has(n.id)) && (n.until === null || Date.parse(n.until) > now))
 }
+
+/** How often an open page asks for the notices again, besides the moments below. */
+export const NOTICES_RELOAD_MS = 5 * 60_000
+
+type ReloadDeps = {
+  every: (fn: () => void, ms: number) => () => void
+  /** the tab comes back into view */
+  onVisible: (fn: () => void) => () => void
+  /** the server answers again after it said it was being updated or moved (lib/serverUpdating.ts) */
+  onServerBack: (fn: () => void) => () => void
+}
+
+/** Keep an open page's notices current: every NOTICES_RELOAD_MS, when the tab comes back into view, and once the
+ * server is back after an update or a server move (the hosting service changes the notices around those: a move's
+ * "moves in about 5 minutes" heads-up is replaced by "moved", so an open tab must not keep the old one until the next
+ * five-minute read). Returns the stop function. */
+export function keepNoticesCurrent(load: () => void, d: ReloadDeps): () => void {
+  const offs = [d.every(load, NOTICES_RELOAD_MS), d.onVisible(load), d.onServerBack(load)]
+  return () => { for (const off of offs) off() }
+}
