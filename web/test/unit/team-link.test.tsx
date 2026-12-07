@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import type { TeamLinkResponse } from '@mycel/shared/api'
 import { DICTS, LOCALES, translate, useLocaleStore, type MessageKey } from '../../src/i18n'
 import { formatUntil } from '../../src/lib/format'
-import { readJoinToken, teamLinkMessage, withInviteLink } from '../../src/lib/team-link'
+import { inviteNeedsOwnAi, readJoinToken, teamLinkMessage, withInviteLink } from '../../src/lib/team-link'
 import { namedProduct } from '../../src/lib/tabs'
 import { JoinForm, TeamJoin } from '../../src/pages/Auth'
 import { forgetPatched, joinsText, linkDiffers, markPatched, TeamLinkPanel, TeamLinkView } from '../../src/components/onboarding/TeamLinkPanel'
@@ -143,6 +143,11 @@ describe('one skill, and the own-AI clause (docs/DECISIONS.md "W5")', () => {
     expect(message(html)).toContain(`You&#x27;ll need your own AI account.\n${sharedLine}\nJoin with this link:`)
     // a team whose AI answers everyone (or an older server): no clause
     for (const memberAi of ['ready', 'ask_owner', undefined] as const) expect(message(render({ ...data, link: { ...data.link!, memberAi } }))).not.toContain('own AI account')
+    // nothing connected yet (no AI answers the person writing it, launch QA w15): no clause, the team way may still come
+    // (the panel itself: welcome.test.tsx "no AI at the end")
+    expect(inviteNeedsOwnAi('connect_own', true)).toBe(true)
+    expect(inviteNeedsOwnAi('connect_own', false)).toBe(false)
+    expect(inviteNeedsOwnAi('ready', true)).toBe(false)
   })
 })
 

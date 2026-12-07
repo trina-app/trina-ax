@@ -57,6 +57,12 @@ export function forgetJoinToken() {
  * up '{skill}' for us"): people who join land on Home, so there is no "open the link to use it" any more. The person
  * can edit it before copying (TeamLinkPanel; an edit without the link gets it back on copy); nothing is ever sent by
  * itself. */
+/** The invite message's "본인 AI 계정이 필요해요" line: people who join sign in to their own AI (`memberAi` `connect_own`)
+ * AND AI answers the person writing it, so something is connected. With nothing connected yet the team way may still
+ * come (the owner connects AI after inviting), so no line rather than a wrong one (launch QA w15). `aiUsable`: the
+ * writer's GET /api/me/ai-access (a read not answered yet counts as usable, as everywhere). */
+export const inviteNeedsOwnAi = (memberAi: string | undefined, aiUsable: boolean): boolean => memberAi === 'connect_own' && aiUsable
+
 export function teamLinkMessage(t: (key: MessageKey, params?: Params) => string, o: { name: string; team: string; url: string; until: string; skill?: string | null; ownAi?: boolean; about?: string | null }): string {
   const product = namedProduct(t)
   const name = o.name.trim()

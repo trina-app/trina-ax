@@ -18,11 +18,12 @@ import { api, API } from '../../lib/api'
 import { noPurchaseLinks } from '../../lib/desktop'
 import { formatDateTime, formatUntil } from '../../lib/format'
 import { canShareText, shareText, SHARE_PHONE_QUERY } from '../../lib/share'
-import { teamLinkMessage, withInviteLink } from '../../lib/team-link'
+import { inviteNeedsOwnAi, teamLinkMessage, withInviteLink } from '../../lib/team-link'
 import { useTeamPlace } from '../../lib/teamPlace'
 import { loadLocale, localeLoaded, translate, useLocale, useT, type MessageKey, type Params } from '../../i18n'
 import { isAdmin, isOwner, useMe } from '../../store/session'
 import { useWelcome } from '../../store/welcome'
+import { useAiAccess } from '../../store/aiAccess'
 import { toast } from '../../store/ui'
 import QrCode from '../QrCode'
 import type { InviteShared } from './InviteStep'
@@ -283,6 +284,9 @@ export function TeamLinkView({ data, inviter, team, about = null, messageLocale 
   // link) starts from its own words again, so a changed address never stays behind in an old edit
   const [edit, setEdit] = useState<{ from: string; text: string } | null>(null)
   const messageId = useId()
+  // "본인 AI 계정이 필요해요" only while something is connected (lib/team-link.ts inviteNeedsOwnAi)
+  const aiUsable = useAiAccess((s) => s.usable)
+  useEffect(() => { void useAiAccess.getState().load() }, [])
   // copied or sent from the invite step: its "다 했어요" is the primary from now on, so the copy button steps down (one
   // primary on the screen)
   const [sentHere, setSentHere] = useState(false)
@@ -332,7 +336,7 @@ export function TeamLinkView({ data, inviter, team, about = null, messageLocale 
   const mt = messageLocale ? (k: MessageKey, p?: Params) => translate(messageLocale, k, p) : t
   // the link's end as the Expires row writes it, in the message's language
   const until = formatUntil(link.expiresAt, messageLocale ?? locale)
-  const message = teamLinkMessage(mt, { name: inviter, team, url, until, about, skill: skillName, ownAi: link.memberAi === 'connect_own' })
+  const message = teamLinkMessage(mt, { name: inviter, team, url, until, about, skill: skillName, ownAi: inviteNeedsOwnAi(link.memberAi, aiUsable) })
   const text = edit && edit.from === message ? edit.text : message
   // an edit that took the link out gets it back on its own last line when copied or sent
   const sendText = withInviteLink(text, url)

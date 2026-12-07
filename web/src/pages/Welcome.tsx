@@ -142,6 +142,8 @@ function WelcomeSteps() {
   const [loadError, setLoadError] = useState<unknown>(null)
   // 회사 소개's brand materials did not go in (the profile is saved): one note on 내 스킬, once
   const [brandNote, setBrandNote] = useState(false)
+  // the AI step was put off and 회사 소개 with it (laterAi): one line on the step it lands on says why (launch QA w12)
+  const [aiLaterNote, setAiLaterNote] = useState(false)
   const region = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const computer = !useMediaQuery(PHONE_QUERY)
@@ -331,6 +333,7 @@ function WelcomeSteps() {
     const at = atNow()
     if (at && at !== from) { fromDone.current = false; return false }
     setBrandNote(false)
+    setAiLaterNote(false)
     const n = whereNext(p, from)
     fromDone.current = false
     // the end screen or Home: the walk back is over
@@ -385,7 +388,8 @@ function WelcomeSteps() {
     const w = useWelcome.getState()
     let p = w.progress
     if (p && (p.steps.profile ?? null) === null) p = await w.update({ step: { id: 'profile', state: 'skipped' } })
-    if (p) await go(p, 'profile')
+    // the step it lands on says once that 회사 소개 waits for AI (not something the owner chose to put off)
+    if (p) { if (await go(p, 'profile')) setAiLaterNote(true) }
     else leave()
   })
 
@@ -420,12 +424,13 @@ function WelcomeSteps() {
       {step !== 'done' && <Progress progress={progress} step={gate ? 'ai' : step} aiReady={aiReady} computer={computer} />}
       {back && (
         <div className="mt-5 -ml-2.5">
-          <Button size="sm" variant="ghost" onClick={() => { setError(null); setBrandNote(false); walkedBack.current = true; setStep(back) }} disabled={busy} data-testid="welcome-back">
+          <Button size="sm" variant="ghost" onClick={() => { setError(null); setBrandNote(false); setAiLaterNote(false); walkedBack.current = true; setStep(back) }} disabled={busy} data-testid="welcome-back">
             <ArrowLeft size={14} aria-hidden /> {t('welcome.back')}
           </Button>
         </div>
       )}
       <div ref={region} tabIndex={-1} className={back ? 'mt-2 outline-none' : 'mt-8 outline-none max-md:mt-6'} data-step={gate ? 'ai' : step}>
+        {aiLaterNote && !gate && step !== 'done' && <p className="mb-4 text-sm text-muted" role="status" data-testid="welcome-ai-later-note">{t('welcome.aiLater.note')}</p>}
         {gate && <AiStep busy={busy} onLater={computer ? laterAi : undefined} />}
         {!gate && step === 'profile' && <ProfileWizardStep progress={progress} busy={busy} onContinue={(brandFailed) => void leaveProfile('done', brandFailed)} onSkip={() => void leaveProfile('skipped')} />}
         {!gate && step === 'skills' && (
@@ -515,12 +520,15 @@ function Progress({ progress, step, aiReady, computer }: { progress: WelcomeProg
         {counted.map((s, i) => {
           // the AI step is recorded `skipped` once it was shown (docs/DECISIONS.md "W2"): nothing was put off, it is open
           const state = s === 'ai' && progress.steps.ai === 'skipped' ? null : (progress.steps[s] ?? null)
+          // 회사 소개 put off with the AI step (no AI yet): not filled as passed, it waits for AI (launch QA w12)
+          const waitsAi = waitsForAi(progress, s, aiReady)
           return (
-            <li key={s} className="min-w-0" aria-current={i === at ? 'step' : undefined} data-progress-step={s}>
-              <span aria-hidden className={clsx('block h-1.5 rounded-full', i <= at ? 'bg-accent' : 'bg-hover')} />
+            <li key={s} className="min-w-0" aria-current={i === at ? 'step' : undefined} data-progress-step={s} data-waits-ai={waitsAi || undefined}>
+              <span aria-hidden className={clsx('block h-1.5 rounded-full', i <= at && !waitsAi ? 'bg-accent' : 'bg-hover')} />
               <span className={clsx('mt-1.5 block break-words text-xs max-sm:sr-only', i === at ? 'font-medium text-ink' : 'text-faint')}>
                 {t('welcome.progress.item', { n: i + 1, total: counted.length, label: t(STEP_LABEL[s]!) })}
-                {state && <span className="sr-only"> · {t(state === 'done' ? 'common.done' : 'welcome.progress.skipped')}</span>}
+                {waitsAi ? <span className="sr-only"> · {t('welcome.progress.needsAi')}</span>
+                  : state && <span className="sr-only"> · {t(state === 'done' ? 'common.done' : 'welcome.progress.skipped')}</span>}
               </span>
             </li>
           )
@@ -529,6 +537,10 @@ function Progress({ progress, step, aiReady, computer }: { progress: WelcomeProg
     </>
   )
 }
+
+/** A step that needs AI (회사 소개), put off while no AI answers: it waits for AI rather than being one the owner put
+ * off (the AI step's "나중에 하기" records it so: laterAi). */
+const waitsForAi = (p: WelcomeProgress, s: WelcomeStep, aiReady: boolean) => !aiReady && needsAi(s) && p.steps[s] === 'skipped'
 
 const COLS: Record<number, string> = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5', 6: 'grid-cols-6' }
 
@@ -981,9 +993,12 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
   const openStep = (s: WelcomeStep) => onStep(s)
   // out of the steps (on a phone their entries go: Back from where this leads never walks them again)
   const home = () => onExit('/')
+  // "준비 끝났어요" only when every row is done and AI answers; anything left: "거의 다 됐어요" and where the rest is (launch
+  // QA w16: the title said all set over four put-off rows). A row still being checked counts as done meanwhile.
+  const left = !aiReady || SUMMED.some((s) => elsewhereOf(s) || !stepDone(progress, s) || (s === 'skills' && skillsIn === 0))
   return (
-    <div className="space-y-6" data-testid="welcome-done">
-      <StepHead title={t('welcome.done.title')} />
+    <div className="space-y-6" data-testid="welcome-done" data-left={left || undefined}>
+      <StepHead title={t(left ? 'welcome.done.titleLeft' : 'welcome.done.title')} desc={left ? t('welcome.done.leftDesc') : undefined} />
       <ul className="divide-y divide-line rounded-xl border border-line" data-testid="welcome-done-summary">
         {SUMMED.map((s) => {
           // "컴퓨터에서 할 수 있어요", never "나중에 하기로 했어요", and never a ✓ the setup did not earn (QA: a phone's 4
@@ -993,15 +1008,17 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
           // while that is read the row shows no mark yet
           const checking = s === 'skills' && !elsewhere && stepDone(progress, s) && skillsIn === null
           const later = elsewhere || !stepDone(progress, s) || (s === 'skills' && skillsIn === 0)
+          // 회사 소개 waiting for AI: "AI를 연결하면 할 수 있어요", and no 지금 하기 (the page's button connects AI)
+          const waitsAi = !elsewhere && waitsForAi(progress, s, aiReady)
           return (
-            <li key={s} className="flex items-center gap-3 px-4 py-2.5 text-sm" data-testid="welcome-done-row" data-step={s} data-state={elsewhere ? 'elsewhere' : later ? 'later' : checking ? 'checking' : 'done'}>
+            <li key={s} className="flex items-center gap-3 px-4 py-2.5 text-sm" data-testid="welcome-done-row" data-step={s} data-state={elsewhere ? 'elsewhere' : waitsAi ? 'needs-ai' : later ? 'later' : checking ? 'checking' : 'done'}>
               {checking ? <span aria-hidden className="size-4 shrink-0" /> : later ? <span aria-hidden className="size-4 shrink-0 rounded-full border border-line-strong" /> : <Check size={16} className="shrink-0 text-ok" aria-hidden />}
               <span className="min-w-0 flex-1">
                 <span className="font-medium text-ink">{t(STEP_LABEL[s]!)}</span>
-                {later ? <span className="text-muted"> · {t(elsewhere ? 'welcome.done.onComputer' : 'welcome.done.laterRow')}</span>
+                {later ? <span className="text-muted"> · {t(elsewhere ? 'welcome.done.onComputer' : waitsAi ? 'welcome.done.needsAiRow' : 'welcome.done.laterRow')}</span>
                   : facts[s] ? <span className="text-muted" data-testid="welcome-done-fact"> · {facts[s]}</span> : null}
               </span>
-              {later && !elsewhere && <Button size="sm" onClick={() => openStep(s)} data-testid="welcome-done-later-open">{t('welcome.done.laterOpen')}</Button>}
+              {later && !elsewhere && !waitsAi && <Button size="sm" onClick={() => openStep(s)} data-testid="welcome-done-later-open">{t('welcome.done.laterOpen')}</Button>}
             </li>
           )
         })}

@@ -100,7 +100,7 @@ test('회사 소개 saves the profile and puts the brand materials in, starting 
   expect(link.skill).toBeNull()
   await page.getByTestId('invite-step-done').click()
   // 준비 끝났어요: the steps summed up, no first result: 내 설정 시작 the one button
-  await expect(page.getByTestId('welcome-done')).toContainText('준비 끝났어요')
+  await expect(page.getByTestId('welcome-done')).toContainText('거의 다 됐어요')
   await expect(page.getByTestId('welcome-done')).not.toContainText('회사 소개서')
   await expect(page.getByTestId('welcome-done-try')).toHaveCount(0)
   await expect(page.getByTestId('welcome-done-make')).toHaveCount(0)
@@ -158,7 +158,7 @@ test('a phone: 회사 소개 saves; the skills step is put off; 도구 연결 is
   await page.getByTestId('welcome-later').click()
   await expect(page.getByTestId('invite-step')).toBeVisible()
   await page.getByTestId('invite-step-done').click()
-  await expect(page.getByTestId('welcome-done')).toContainText('준비 끝났어요')
+  await expect(page.getByTestId('welcome-done')).toContainText('거의 다 됐어요')
   expect(await brandFiles(page)).toEqual(['회사 소개.md'])
   const progress = (await (await page.request.get('/api/onboarding/welcome')).json()).progress
   expect(progress.steps.tools).toBe('skipped')
