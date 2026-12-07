@@ -45,6 +45,14 @@ export const DriveAdminStatus = z.object({
   configured: z.boolean(), source: z.enum(['app', 'server', 'service', 'none']), canSetUp: z.boolean(),
   blocked: z.enum(['hosted', 'server', 'public_host']).nullable(), redirectUri: z.string().nullable(), connectedMembers: z.number().int(),
   membersCanConnect: z.boolean().optional(), sharesOn: z.number().int().optional(),
+  /** The Drive shared with the team, as the Welcome's tools step and the chat's connect card show it (the first that
+   * works, else the first; null: none): its account, whether it works, how many it reaches and whether its rule reaches
+   * nobody. Never its folders or rule; the list (listDriveShares) is the team's Google data and asks for the step-up
+   * (docs/decisions/20261207-step-up-google-data-only.md). Absent from an older server. */
+  teamShare: z.object({
+    id: z.string(), name: z.string(), account: DriveAccount, status: z.enum(['connected', 'needs_reconnect']),
+    usedBy: z.number().int(), nobody: z.boolean(),
+  }).nullable().optional(),
 })
 export type DriveAdminStatus = z.infer<typeof DriveAdminStatus>
 /** A Drive an admin shares with the team, as admins see it. `reason` while it needs a new sign-in: "owner_gone" the
