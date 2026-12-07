@@ -1084,7 +1084,7 @@ export const id: Record<MessageKey, string> = {
   "claudeSession.label.files": "File yang diubah",
   "claudeSession.label.commands": "Perintah terakhir",
   "claudeSession.label.stopped": "Tempat berhenti",
-  "claudeSession.label.branch": "Branch",
+  "claudeSession.label.branch": "Cabang",
   "claudeSession.label.truncated": "Sesinya panjang, jadi sebagian dihilangkan.",
   "claudeSession.message": "Lanjutkan pekerjaan dari sesi Claude Code saya (ringkasan terlampir).",
   'steps.endUnanswered': "Tidak dijawab",
