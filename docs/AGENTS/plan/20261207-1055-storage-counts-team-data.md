@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 10:55
 - Branch: `fix/storage-counts-team-data`
-- Status: in progress
+- Status: done
 - Where: server/src/system (storage.ts, ops.ts, cloud-tenant.ts, cli.ts), native/cmd/mycel-ctl. Why: the plan's
   "used" figure is statfs of the whole data disk (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. A wrong figure is fixed; no API, schema or setting is added that a client must know.
@@ -62,3 +62,4 @@ docs/decisions/20261207-storage-counts-team-data.md: the plan's storage counts t
 
 ## Result
 
+Built as planned. Review follow-ups: a restore keeps the live measurement (SERVER_OWN_SETTINGS), and the daily backup measures again. Disk sizing (plan + software allowance) left to trina-cloud.
