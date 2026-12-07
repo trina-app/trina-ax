@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 15:13
 - Branch: `fix/welcome-first-run-honest`
-- Status: in progress
+- Status: done
 - Where: web (Welcome steps, team files step, invite message, Home composer). Why: launch QA on 0.44.0 walked a fresh
   team without AI and found four confusing spots.
 - Version impact: patch, wording and small UI fixes in the first-run flow, no API or data change.
@@ -62,4 +62,6 @@ e2e `no-ai.spec.ts` and the welcome specs touched.
 
 ## Result
 
-(at the end)
+Built as planned. The 회사 소개 line says "AI를 연결한 뒤에 할 수 있어요": it does not come back by itself mid-walk, it
+is reached again from the end screen's button after AI, the setup row, or ← 이전. Tests: welcome / team-link /
+home-no-ai unit tests, e2e no-ai (new 1440×900 walk), welcome-skills, welcome-notes, phone-welcome-flow, welcome-tools.
