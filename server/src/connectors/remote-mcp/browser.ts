@@ -306,11 +306,13 @@ export class RemoteBrowser {
     for (const [k, until] of this.historyDenied) if (until <= t) this.historyDenied.delete(k)
     const denied = new Set([...this.historyDenied.keys()].filter((k) => k.startsWith(`${userId}\0`)).map((k) => k.slice(userId.length + 1)))
     const before = new Set(denied)
-    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: [], onlyListed: l.only_listed === 1 }))
+    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: [], onlyListed: l.only_listed === 1, ...(online ? {} : rt.computers.closedState(userId, l.app_profile)) } })
     if (!ps.length) return text(`No browser profile is connected to ${APP} yet. Call ${CONNECT_PROFILE} first, then call this tool again.`, true)
     const r = await runHistorySearch({
       db, chrome: rt.chrome, userId, profiles: ps, tz: rt.timeZone, now: this.now(),
       teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: MCP_HISTORY_WAIT, ...(o.signal ? { signal: o.signal } : {}), denied,
+      // a closed profile it needs opens by itself, as for a browser call (run above)
+      wake: (id) => rt.computers.wake(userId, id, () => rt.chrome.online(id), { via: { kind: 'mcp', grantId: o.grant.id, client: cleanClientName(o.clientName) }, ...(o.signal ? { signal: o.signal } : {}) }),
     }, args)
     // a profile whose history was read: the person allowed it (here, in a chat or in Chrome), so no earlier no holds there
     for (const linkId of r.searched) this.historyDenied.delete(`${userId}\0${linkId}`)
