@@ -44,7 +44,7 @@ import { activePeople } from '../../team-files/service'
 import { ownSharedFolders, shareReaders } from '../../files/share-readers'
 import { startingRun } from './alive'
 import { projectZoneFolders } from '../../policy/zone'
-import { onTeamChange } from '../../policy/pinned'
+import { onTeamChange, setBoundFiles } from '../../policy/pinned'
 import { PRODUCT } from '@mycel/shared'
 import { othersSkillRoots } from '../../skills/script-copies'
 import type { Principal } from '../../policy/access'
@@ -203,7 +203,7 @@ const lastPreview = new Map<string, number>()
 /** The folders each live run may write, by run id (hook-sweep.ts othersLive): kept until its sweep after it ended. */
 const liveSweeps = new Map<string, { userId: string; roots: string[]; rowId?: string }>()
 
-function reset() { liveSweeps.clear(); for (const f of forwarders.values()) void f.then((x) => { if ('stop' in x) x.stop() }); forwarders.clear(); lastPreview.clear(); active.clear(); rootLocks.clear(); idleSince.clear(); imds = null; planCache = null; selfTest = null; selfTestRun = null; selfTestGen++; fwdCheck = null; fwdCheckRun = null; loggedDown = ''; accessViews.clear(); accessPending.clear(); _resetQueue() }
+function reset() { liveSweeps.clear(); for (const f of forwarders.values()) void f.then((x) => { if ('stop' in x) x.stop() }); forwarders.clear(); lastPreview.clear(); active.clear(); rootLocks.clear(); idleSince.clear(); imds = null; planCache = null; selfTest = null; selfTestRun = null; selfTestGen++; fwdCheck = null; fwdCheckRun = null; loggedDown = ''; accessViews.clear(); accessPending.clear(); boundFiles.clear(); setBoundFiles(null); _resetQueue() }
 
 let planCache: { at: number; state: PlanState } | null = null
 let selfTest: { at: number; problem: string } | null = null
@@ -850,6 +850,9 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
   let unsweep = () => {}
   try {
     const { settings, work, pins, places, hash, net } = await settingsFor(ctx, c, s.space, s.runId, s.network, s.once, s.stage)
+    // the files among the pinned entries are bound by their own path: the server writes them in place while this run
+    // lives (a dev server serves what the AI saves after it started)
+    bindFiles(s.runId, pins)
     // the pinned entries and the folders to lock, in the run's own guard folder (made new, read-only in the run, removed
     // when it ends: never the TMPDIR, which an earlier run of the person can swap for a link), done by the command's
     // first line
@@ -892,13 +895,13 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
     })
     const bridges = bridged.length ? startBridges(ctx, c, s.runId, bridged) : null
     return { ...sp, exited: sp.exited.finally(() => {
-      release(); releaseSkills(); dropGuard(); bridges?.stop(); sweepAfter(); accessViews.delete(s.runId)
+      release(); releaseSkills(); dropGuard(); bridges?.stop(); sweepAfter(); accessViews.delete(s.runId); unbindFiles(s.runId)
       // a killed browser's profile in a private chat's TMPDIR (a shared chat's TMPDIR goes as a whole)
       const tmp = runTmp(c.base, own)
       // (runs tracked again after a restart whose row has ended no longer count; if that cannot be read, nothing is removed)
       if (!s.space.shared) try { pruneLive(ctx); sweepAfterRun(tmp, runHome(c.base, own), s.runId, s.space.userId, liveSweeps) } catch { /* a later run's end */ }
     }), hash, net }
-  } catch (e) { release(); releaseSkills(); dropGuard(); unsweep(); accessViews.delete(s.runId); throw e }
+  } catch (e) { release(); releaseSkills(); dropGuard(); unsweep(); accessViews.delete(s.runId); unbindFiles(s.runId); throw e }
 }
 
 // ---------------- what the server makes while a run lives (the run account's access) ----------------
@@ -908,6 +911,23 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
 // answered 404 for the index.html the AI had just saved. So every name the server makes, moves in or chmods in a team
 // folder (policy/pinned.ts onTeamChange) that a live run sees is opened to the run account at once, by the same policy
 // as at a run's start (SrtSystem.refreshAccess: root's pass of a run of /bin/true that names only those paths).
+
+/** The files each live run has bound by their own path (`dev:ino`: a shared chat's entries given one by one, which srt
+ * binds; srt/mounts.ts entryPins). A bind keeps the inode it was made on, so the server writes these in place instead of
+ * replacing them by a rename (policy/pinned.ts placeIn): a dev server serves what the AI saved after it started (QA
+ * 2026-12-07: hello-v1 after hello-v2 was saved). */
+const boundFiles = new Map<string, Set<string>>()
+export function bindFiles(runId: string, pins: Record<string, string>): void {
+  const files = new Set<string>()
+  for (const [abs, id] of Object.entries(pins)) { try { if (fs.lstatSync(abs).isFile()) files.add(id) } catch { /* gone: nothing bound */ } }
+  if (!files.size) return
+  boundFiles.set(runId, files)
+  setBoundFiles((dev, ino) => { const k = `${dev}:${ino}`; for (const f of boundFiles.values()) if (f.has(k)) return true; return false })
+}
+export function unbindFiles(runId: string): void {
+  boundFiles.delete(runId)
+  if (!boundFiles.size) setBoundFiles(null)
+}
 
 /** each live run's folders, from its settings: what it reads or writes, and what is hidden inside them */
 const accessViews = new Map<string, { roots: string[]; hidden: string[] }>()

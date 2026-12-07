@@ -39,6 +39,9 @@
 //   P21 a file in the team folder that the run gives a second name in its home goes back to the server like every
 //       other, so when a member later moves it into a private folder or into skills/ the run's home name reaches
 //       nothing (security review of #1187); the server's copy-in of a file with two names: tests/unit
+//   P22 a file a run has bound by its own path (srt binds each entry of a shared chat's folder that is given entry by
+//       entry) shows what the server saves after the run started: the server writes it in place (policy/pinned.ts
+//       placeIn, setBoundFiles); a rename-replace leaves the bind on the old inode (QA 2026-12-07: hello-v1 after v2)
 //   P13 the preview helper's folder is the run account's: a link it puts there in place of the output file or the
 //       socket is never followed by the server (review of #951, HIGH 1)
 import fs from 'node:fs'
@@ -315,6 +318,37 @@ check('P4 the server reads, replaces, moves and deletes it', p4.out.includes('se
   ctl('done', RID)
   as(SRV, `rm -f ${TEAM}/users/alice/private/report.xlsx ${TEAM}/projects/one/skills/own/extra.md`)
   sh(`rm -f ${HOME}/keep-report ${HOME}/keep-skill`)
+}
+
+// ---- P22: a file bound by its own path sees what the server saves later ----
+{
+  const { registerTeamRoot, writeAt, setBoundFiles } = await import('../../server/src/policy/pinned')
+  const R = `${BASE}/bound-team`
+  fs.mkdirSync(`${R}/projects/q`, { recursive: true })
+  registerTeamRoot(R)
+  const F = `${R}/projects/q/index.html`
+  const save = (t: string) => writeAt(R, ['projects', 'q', 'index.html'], new TextEncoder().encode(t))
+  /** a run that binds F by its own path (as srt does for an entry given one by one) and reads it after the server saved */
+  const servedAfterSave = async (next: string) => {
+    // as srt makes it: the opened folder is a place on the sandbox's tmpfs, the entry bound onto a new name there (so a
+    // rename on the disk never touches the mount point itself)
+    const p = Bun.spawn(['bwrap', '--bind', '/', '/', '--tmpfs', `${R}/projects/q`, '--ro-bind', F, F, '--', 'sh', '-c', `sleep 1.5; cat ${F}`], { stdout: 'pipe', stderr: 'pipe' })
+    await Bun.sleep(500)
+    save(next)
+    await p.exited
+    return (await new Response(p.stdout).text()).trim()
+  }
+  save('hello-v1')
+  const stale = await servedAfterSave('hello-v2')
+  check('P22 control: with a rename-replace the bound file still shows the old content in the run', stale === 'hello-v1', stale)
+  const st = fs.statSync(F)
+  setBoundFiles((dev, ino) => dev === st.dev && ino === st.ino)
+  try {
+    const got = await servedAfterSave('hello-v3')
+    check('P22 the server writes a bound file in place: the live run reads what was saved after it started', got === 'hello-v3', got)
+    check('P22 the same inode, one name, the new content on disk', fs.statSync(F).ino === st.ino && fs.statSync(F).nlink === 1 && fs.readFileSync(F, 'utf8') === 'hello-v3')
+  } finally { setBoundFiles(null) }
+  fs.rmSync(R, { recursive: true, force: true })
 }
 
 // ---- P3: a run of the server account swaps a folder for a link to data/ in a loop while root's passes run ----
