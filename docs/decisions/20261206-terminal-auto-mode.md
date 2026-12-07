@@ -264,9 +264,13 @@
     connection can use Auto (the app's own facts; never on a received-code or critical-removal card, in the home folder
     or a shared chat). It opens the mode sheet in front of the card; after 자동 the card says "이번 명령은 확인이
     필요해요. 다음 명령부터 자동이에요." and the app saves the person's value.
-  - **The one-time question** comes before the first run card in 매번 묻기 (the app asks it itself, not only the page):
-    only an answer marks it asked (closing it is 그대로 두기), a time-out leaves it unasked, at most once per app start,
-    never over a card already on screen, and with its own 30-second wait after which the run card comes.
+  - **The one-time question** comes before the first run card in 매번 묻기, and only the app asks it, there (launch day
+    2026-12-07, plan 20261207-0937-auto-question-placement: the page's pill asked it on every mount, so it showed on the
+    empty page and in chats with no command; the app now refuses `first` from the page). It shows where the run card
+    shows, only while a chat is on screen, and its two modes are rows to press with a check on the mode now. Only an
+    answer marks it asked, a time-out leaves it unasked, at most once per app start, never over a card already on
+    screen, and with its own 30-second wait from when it first shows, after which the run card comes; a stopped call
+    takes it away.
 - **Version:** the app now reports pane version 6 (`TERMINAL_BRIDGE_VERSION_AUTO`); Admin › Usage says the review's own
   usage is part of the AI's answers and not shown on its own.
 - **Left out of PR a (desktop and web, PRs b and c):** the app's side of the turn-start report and the rule check, the
