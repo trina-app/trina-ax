@@ -43,4 +43,10 @@ describe('the invite language', () => {
     const r = await visitor().call('POST', `/api/invites/${inv.token}/accept`, { username: 'jin', name: 'Jin', password: PW, locale: 'ja' })
     expect(r.me.user).toMatchObject({ locale: 'ja', localeChoice: 'ja' })
   })
+
+  test('joining in the team\'s own language sends none (web joinChoice): the account follows the team', async () => {
+    const inv = await owner.call('POST', '/api/admin/invites', {})
+    const r = await visitor().call('POST', `/api/invites/${inv.token}/accept`, { username: 'kai', name: 'Kai', password: PW })
+    expect(r.me.user).toMatchObject({ locale: 'ko', localeChoice: null })
+  })
 })
