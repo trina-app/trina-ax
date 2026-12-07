@@ -313,7 +313,7 @@ function connectionUrl(db: Database, chatId: string, url: string): ConnectionUrl
 type Origin = { origin: 'typed' | 'allowed' | 'learned' | 'echo'; row: SeenRow | null; conn?: ConnectionUrl }
 
 /** Where an address of ① came from: typed by the person, allowed by the person, or learned (search result, link of a
- * fetched page, and with `connection` an address a connection returned: ①c); 'echo': a learned address that carried
+ * fetched page, and an address a connection returned: ①c, unless `connection` is false); 'echo': a learned address that carried
  * what the AI had sent (a page's, a search's or a connection's echo); null = not in the conversation. */
 function originOf(db: Database, chatId: string | null, url: string, person: TurnPerson | null, o: { connection?: boolean; userId?: string | null } = {}): Origin | null {
   const row = chatId ? db.query('SELECT source, free_turn_id, echo FROM chat_seen_urls WHERE chat_id = ? AND url = ?').get(chatId, url) as SeenRow | null : null
@@ -931,7 +931,27 @@ export const TEXT = {
 /** 'seen', 'site', 'all' and 'docs' opened without a card (①, ①b, ①d and ①e), 'confirmed' after one. */
 /** 'profile': a plain address in one of the person's browser profiles that no rule here opens: the profile's own site
  * list decides, and its site card asks for a site it lacks (one card, the site only), never this address card first */
-export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile'
+/** 'conn': a connection's own address opened while the exit address is unknown (①c): its redirects go through
+ * connectionHops */
+export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile' | 'conn'
+
+/**
+ * The redirect check for an address the gate opened as a connection's own while the exit address is unknown ('conn'):
+ * a hop to another site, an address without a site name (an IP literal, a one-word name) or a local name did not come
+ * from the connection's answer, so it goes through the gate again (its card, unless the person's own rules open it).
+ * A hop on the same site follows. For any other result: no check.
+ */
+export function connectionHops(db: Database, chatId: string | null, start: string, how: GateResult, person: TurnPerson | null, o: { turnId?: string | null; userId?: string | null }): (next: string) => Promise<void> {
+  if (how !== 'conn') return async () => {}
+  const site = siteOf(start)
+  return async (next) => {
+    let host = ''
+    try { host = new URL(next).hostname } catch { /* gateUrl refuses it */ }
+    const s = siteOf(next)
+    if (s && s === site && staticPrivateHost(host) !== true) return
+    await gateUrl(db, chatId, next, person, { egressKnown: false, turnId: o.turnId ?? null, userId: o.userId ?? null })
+  }
+}
 
 /** A call in one of the person's own browser profiles (chat/tools.ts): its name for the card, and its site rules.
  * `allSites`: its "Allow all sites in this profile" holds in this chat (chrome/all-sites.ts): a plain address opens as
@@ -1037,7 +1057,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // (staticPrivateHost: localhost, a one-word name, .local, .lan …), never an IP literal or a user name: an address
     // inside the network still asks. Private addresses stay refused on every hop after the lookup (web-fetch.ts)
     if (!long && from?.conn && from.origin === 'learned' && site && !userinfo && staticPrivateHost(parsed.hostname) !== true
-      && (!unattended || !!person?.scheduledRun?.()) && chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'seen'
+      && (!unattended || !!person?.scheduledRun?.()) && chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'conn'
     // not ①f here: while the exit address is unknown only the exact address the person typed opens, never another
     // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
     if (allAllowed()) return 'all'

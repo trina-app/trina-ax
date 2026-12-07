@@ -18,7 +18,10 @@
   address is unknown it opens too when it has a site name that is not a local name (staticPrivateHost: localhost, a
   one-word name, .local, .lan …), has no user name, is not an echo and fits the budget, in a turn the person watches
   or their own scheduled run. An IP literal, a local name, an address no connection returned, an echo and a long query
-  (③) still ask. Private addresses stay refused on every hop after the name lookup (web-fetch.ts).
+  (③) still ask. Private addresses stay refused on every hop after the name lookup (web-fetch.ts). A redirect of
+  such an address (while the exit address is unknown) to another site, an address without a site name or a local name
+  goes through the gate again (url-gate.ts connectionHops: its card unless the person's own rules open it); a hop on
+  the same site follows.
 - **Why:** the address is the service's own answer, not one the AI or a web page chose; the card only made the person
   confirm what they had just asked the service to make. The budget still bounds which of a connection's links the AI
   picks (a mail read through a connection can hold anyone's links), and the echo check still catches an address that

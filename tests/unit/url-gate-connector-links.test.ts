@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { API } from '@mycel/shared/api'
 import { uuidv7 } from '@mycel/shared'
 import { startHarness, type Harness } from '../lib/b-harness'
-import { gateUrl, TEXT, type TurnPerson } from '../../server/src/tools/url-gate'
+import { connectionHops, gateUrl, TEXT, type TurnPerson } from '../../server/src/tools/url-gate'
 import { recordSent, rememberConnectionUrls } from '../../server/src/tools/connection-urls'
 import { egressOf } from '../../server/src/tools/egress'
 import { toolRegistry } from '../../server/src/tools/registry'
@@ -66,7 +66,7 @@ describe("a connected service's result address", () => {
       const s = await chat()
       answered(s, [RESULT])
       const asked: string[] = []
-      expect(await gate(s, RESULT, person(asked), known)).toBe('seen')
+      expect(await gate(s, RESULT, person(asked), known)).toBe(known ? 'seen' : 'conn')
       expect(asked).toEqual([])
     }
     expect(lookups).toEqual([])
@@ -88,7 +88,7 @@ describe("a connected service's result address", () => {
   test("the person's own scheduled run opens it too; another unattended run does not while the exit address is unknown", async () => {
     const s = await chat()
     answered(s, [RESULT])
-    expect(await gate(s, RESULT, person([], { unattended: true, scheduled: true }), false)).toBe('seen')
+    expect(await gate(s, RESULT, person([], { unattended: true, scheduled: true }), false)).toBe('conn')
     const t = await chat()
     answered(t, [RESULT])
     await expect(gate(t, RESULT, person([], { unattended: true }), false)).rejects.toThrow(/does not know its own public internet address/)
@@ -96,8 +96,38 @@ describe("a connected service's result address", () => {
 })
 
 describe('what still asks while the exit address is unknown', () => {
+  test("a redirect of a connection's address off its site, to an IP literal or a local name asks; on its site it follows", async () => {
+    const s = await chat()
+    answered(s, [RESULT, 'https://other-cdn.example.net/b.png'])
+    const asked: string[] = []
+    const p = person(asked)
+    const how = await gate(s, RESULT, p, false)
+    expect(how).toBe('conn')
+    const hops = connectionHops(h.ctx.db, s.chat, RESULT, how, p, { turnId: s.turn, userId: 'alice' })
+    await hops('https://cdn.images.example.org/signed/a.png')
+    // another site the same connection returned: its own address, no card
+    await hops('https://other-cdn.example.net/b.png')
+    expect(asked).toEqual([])
+    for (const u of ['http://203.0.113.9/x', 'http://[fd00::1]/', 'http://router.lan./', 'https://attacker.example.com/p']) await expect(hops(u)).rejects.toThrow(/did not allow/)
+    expect(asked).toHaveLength(4)
+    // the person's other results: no extra check
+    await connectionHops(h.ctx.db, s.chat, RESULT, 'seen', p, {})('http://203.0.113.9/x')
+    expect(asked).toHaveLength(4)
+    expect(lookups).toEqual([])
+  })
+
+  test('over the link budget a connection address asks too', async () => {
+    const s = await chat()
+    const many = Array.from({ length: 31 }, (_, i) => `https://cdn.images.example.org/r/${i}.png`)
+    answered(s, many)
+    const asked: string[] = []
+    // a run of the person's own task has the smaller budget (30)
+    for (const u of many.slice(0, 30)) expect(await gate(s, u, person(asked, { unattended: true, scheduled: true }), false)).toBe('conn')
+    await expect(gate(s, many[30]!, person(asked, { unattended: true, scheduled: true }), false)).rejects.toThrow(/nobody can confirm/)
+  })
+
   test('an address inside the network, also when a connection returned it: an IP literal, a local name, a user name', async () => {
-    const inside = ['http://192.168.0.1/admin', 'https://10.0.0.5/', 'http://printer.local/status', 'http://router.lan/', 'http://nas/share', 'https://admin:pw@cdn.images.example.org/a.png']
+    const inside = ['http://[fd00::1]/', 'http://router.lan./', 'http://192.168.0.1/admin', 'https://10.0.0.5/', 'http://printer.local/status', 'http://router.lan/', 'http://nas/share', 'https://admin:pw@cdn.images.example.org/a.png']
     for (const fromConnection of [true, false]) {
       for (const u of inside) {
         const s = await chat()
