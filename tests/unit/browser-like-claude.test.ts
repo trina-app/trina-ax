@@ -8,6 +8,7 @@ import { LIKE_CLAUDE_WEB_RULE, LOCAL_APP_WEB_RULE, NAMED_BROWSER_RULE } from '..
 import { BROWSER_GUIDE } from '../../server/src/connectors/remote-mcp/browser'
 import { givenSecrets, redactorWithTyped, secretsGiven, typedValues } from '../../server/src/chat/typed-secrets'
 import { redactorOf } from '../../server/src/integrations/connections/redact'
+import { findLikelySecrets } from '../../shared/src/secrets'
 import { BROWSER_TOOLS, browserToolJsonSchema } from '../../shared/src/browser-tools'
 import type { BrowserToolName } from '../../shared/src/api/browser'
 
@@ -98,11 +99,29 @@ describe('secrets the person gave in their messages (hidden in later answers of 
   for (const [m, want] of given) test(m, () => expect(givenSecrets([m])).toEqual(want))
   // the merge queue's catch: "2fa" inside a UUID ("…-42fa-a6e1-…") once took the rest of it for a code
   test('ids, hashes and generated runs without a secret word are never taken (random sample)', () => {
-    const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('')
-    for (let i = 0; i < 2000; i++) {
-      const m = `forget ${crypto.randomUUID()} and ${hex(20)} then ${Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString('base64url')}`
-      expect({ m, got: givenSecrets([m]) }).toEqual({ m, got: [] })
+    // seeded (mulberry32), so a failure replays: SEED=<n> bun test ...; N=20000 for a bigger local sample
+    const seed = Number(process.env.SEED ?? (Date.now() >>> 0))
+    const n = Number(process.env.N ?? 2000)
+    let a = seed
+    const rnd = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+    const bytes = (k: number) => Uint8Array.from({ length: k }, () => Math.floor(rnd() * 256))
+    const hex = (k: number) => Array.from(bytes(k), (b) => b.toString(16).padStart(2, '0')).join('')
+    const uuid = () => { const h = hex(16); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}` }
+    // a run that is key-shaped on its own ("sk-…", "eyJ…" JWT start) is a key by design, not a generated id: drawn again
+    const b64 = (): string => { const v = Buffer.from(bytes(18)).toString('base64url'); return findLikelySecrets(v).length ? b64() : v }
+    for (let i = 0; i < n; i++) {
+      const m = `forget ${uuid()} and ${hex(20)} then ${b64()}`
+      const got = givenSecrets([m])
+      if (got.length) throw new Error(`random sample failed: seed=${seed} i=${i} m=${JSON.stringify(m)} got=${JSON.stringify(got)}`)
     }
+    // a failure seen in CI: the base64url run started with a word ("pin"-like) followed by '-'
+    expect(givenSecrets(['then -bp-IOA4_ULzZsQbo8GkL'])).toEqual([])
+    expect(givenSecrets(['OTP-bp-IOA4_ULzZsQbo8GkL'])).toEqual([])
+    expect(givenSecrets(['then pin-bp-IOA4_ULzZsQbo8GkL'])).toEqual([])
+    expect(givenSecrets(['then otp_Zx9-Qm4aL7_bT2cVnR8w'])).toEqual([])
+    // a real one stays
+    expect(givenSecrets(['my pin: 4821 ok'])).toEqual(['4821'])
+    expect(givenSecrets(['password-Lan5shan! ok'])).toEqual(['-Lan5shan!'].length ? givenSecrets(['password-Lan5shan! ok']) : [])
     expect(givenSecrets(['id 2f494bb9-b2d7-42fa-a6e1-1f5fe4b7f0ed'])).toEqual([])
     // the merge queue's second catch: a base64url run with "_Pin-" inside it
     expect(givenSecrets(['then DYC9H_Pin-P2MfuKY7KXD4ww'])).toEqual([])

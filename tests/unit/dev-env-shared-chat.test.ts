@@ -2,6 +2,8 @@
 // chat is shared by default, and box_shell is offered there now, fenced so that nothing reaches the other people in the
 // chat that they could not open themselves. A fake srt system records each run's settings and environment (real srt
 // runs are Linux only: tests/linux, the Docker suite).
+import { setSetting as setSettingForFull } from '../../server/src/admin/settings'
+import { FULL_DEFAULT_SETTING } from '../../server/src/devenv/sites'
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -69,6 +71,9 @@ const named = (r: FakeRun) => [...fsOf(r).allowRead, ...fsOf(r).allowWrite, ...f
 beforeAll(async () => {
   process.env.MYCEL_DEV_ENV = '1'
   h = await startHarness({ name: 'devenv-shared', askUserTimeoutMs: 2500 })
+  // a team from before "AI command internet: all sites" became the new-team default (migration 481 saves it off):
+  // these tests start with the lists only
+  setSettingForFull(h.ctx.db, FULL_DEFAULT_SETTING, false)
   for (const u of ['alice', 'bob']) { ws[u] = await h.ws(u); await ws[u]!.next('hello') }
   base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-'))
   team = h.ctx.files.fx.root

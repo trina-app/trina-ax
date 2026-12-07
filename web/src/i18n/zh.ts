@@ -2521,6 +2521,7 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.chrome.link": "为 AI 连接了浏览器个人资料",
   "audit.act.chrome.pair_code": "生成了连接浏览器的代码",
   "audit.act.chrome.connect_request": "请求桌面应用连接浏览器配置文件",
+  "audit.act.chrome.profile_open": "桌面应用为 AI 打开了已关闭的浏览器配置文件",
   "audit.act.chrome.unlink": "断开了浏览器个人资料",
   "audit.act.chrome.link_update": "更改了已连接的浏览器个人资料",
   "audit.act.chrome.panel_session": "打开了浏览器侧边栏",

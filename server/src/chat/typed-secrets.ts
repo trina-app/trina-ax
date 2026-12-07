@@ -99,6 +99,17 @@ const SECRET_WORD_G = STRONG_WORD
 const ADDRESS = /^(?:https?:\/\/|www\.)|@|^[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u
 const trimEnd = (t: string) => t.replace(/[.,;:。、)\]」』]+$/u, '')
 
+/** a word that starts a long run of letters, digits, '-' and '_' (a base64url id: "pin-bp-IOA4_ULzZsQbo8GkL") is part of
+ * the run, not a word naming a secret; a real "pin-1234" or "password:x" is shorter or has another character */
+const GENERATED_RUN = 16
+function insideGeneratedRun(m: string, at: number, len: number): boolean {
+  let a = at
+  while (a > 0 && /[A-Za-z0-9_-]/.test(m[a - 1]!)) a--
+  let b = at + len
+  while (b < m.length && /[A-Za-z0-9_-]/.test(m[b]!)) b++
+  return b - a >= GENERATED_RUN && b > at + len && /[-_]/.test(m[at + len]!)
+}
+
 /**
  * The secrets the person gave in their own messages (within a few words after a word naming a secret, the first token
  * with a digit or a symbol that is not an address; or a key-shaped span), each once: the turn's redactor hides them in
@@ -109,6 +120,7 @@ export function givenSecrets(messages: readonly string[]): string[] {
   const out = new Set<string>()
   for (const m of messages) {
     for (const x of m.matchAll(SECRET_WORD_G)) {
+      if (insideGeneratedRun(m, x.index!, x[0].length)) continue
       const rest = m.slice(x.index! + x[0].length, x.index! + x[0].length + 200)
       const tokens = rest.split(/[\s"'“”‘’(<>\[]+/u).filter(Boolean).slice(0, WORDS_AFTER)
       for (const raw of tokens) {

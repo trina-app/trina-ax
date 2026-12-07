@@ -103,10 +103,12 @@ export class ChromeLinks implements WindowTransport {
     return !!s && !s.closed
   }
 
-  /** Close a link's connection now (Disconnect, a new link, the person's sessions ended): the extension forgets its token. */
-  drop(linkId: string) {
+  /** Close a link's connection now (Disconnect, a new link, the person's sessions ended): the extension forgets its token.
+   * `renewed`: the same link got a new token (a relink of that profile): closed as replaced, so the extension keeps the
+   * new token its pair page is saving instead of forgetting the link (2026-12-07). */
+  drop(linkId: string, renewed = false) {
     const s = this.byLink.get(linkId)
-    if (s) this.close(s, ChromeWsClose.revoked, 'link ended')
+    if (s) this.close(s, renewed ? ChromeWsClose.replaced : ChromeWsClose.revoked, renewed ? 'link renewed' : 'link ended')
     // its side panel's sessions and their sockets too (chrome/panel.ts)
     endPanelSessions(this.ctx, linkId)
   }
