@@ -993,7 +993,7 @@ export const chatsRoutes: RouteModule = {
     })
     kit.handle(API.listQueued, ({ c, params, auth }) => rt.sendQueue.view(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id))
     /** a message of mine that already went into my running answer (the same id again: one more try of that POST) */
-    const steeredRow = (chatId: string, id: string) => ctx.db.query("SELECT id FROM messages WHERE chat_id = ? AND client_message_id = ? AND role = 'user'").get(chatId, id) as { id: string } | null
+    const steeredRow = (chatId: string, id: string, me: string) => ctx.db.query("SELECT id FROM messages WHERE chat_id = ? AND client_message_id = ? AND role = 'user' AND author_id = ?").get(chatId, id, me) as { id: string } | null
     const steeredResult = (a: ChatAccess, auth: AuthInfo, id: string, rowId: string, locale: Locale) => {
       const row = rt.store.messageRow(rowId)
       return { ...rt.sendQueue.view(a.row.id, auth.user.id), ...(row ? { steered: { id, message: messageFor(rt, a.row, row, auth.user.id, locale) } } : {}) }
@@ -1005,7 +1005,7 @@ export const chatsRoutes: RouteModule = {
       const mine = !body.upload && rt.activeTurnUser(a.row.id) === auth.user.id
       // typed while my own answer runs and waits on a card of its call: typing instead is a no, as a send is (askerTyped)
       if (mine) rt.askerTyped(a.row.id, auth.user.id)
-      const again = steeredRow(a.row.id, body.id)
+      const again = steeredRow(a.row.id, body.id, auth.user.id)
       if (again) return steeredResult(a, auth, body.id, again.id, locale)
       // plain text typed while my own answer runs goes into that answer when its engine takes it now (chat/steer.ts;
       // a shared chat: only the asker's); nothing of mine waits before it, so the order stays; otherwise it waits

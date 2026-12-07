@@ -2270,6 +2270,7 @@ export class TurnExec {
           let launched: Awaited<ReturnType<TurnExec['launch']>>
           try {
             let results = 0
+            let inputEnded = false
             launched = await this.launch(core, lr, (l) => {
               for (const e of parser.push(l)) this.onEvent(e, errors)
               // a later turn of the process (a message sent into the answer, read after a result) ended well: the answer
@@ -2280,7 +2281,7 @@ export class TurnExec {
               }
               sink?.update(parser.replays, parser.results, parser.resultFailed)
               // a launch with input and nothing written into it: stdin closes at its result, as before (one turn)
-              if (input && !sink && parser.results) endInput(this.handle)
+              if (input && !sink && parser.results && !inputEnded) { inputEnded = true; endInput(this.handle) }
             })
           } finally { this.endSteerSink(sink) }
           const { exit, stderr } = launched
