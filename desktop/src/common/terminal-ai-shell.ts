@@ -55,8 +55,9 @@ builtin unsetopt zle prompt_subst correct correct_all rcs
 builtin unset CDPATH cdpath MAILPATH mailpath MAIL MAILCHECK TMOUT REPORTTIME REPORTMEMORY BASH_ENV ENV
 builtin hash -r
 # a prompt with no named directories (%~ calls zsh_directory_name); no mark after output with no last newline (its
-# "%" ended the step's output: Mac re-check 12-07)
-PROMPT='%/ %# ' PS1='%/ %# ' RPROMPT='' RPS1='' PROMPT2='> ' PS2='> ' PROMPT_EOL_MARK='' SPROMPT='zsh: correct %R to %r [nyae]? '
+# "%" ended the step's output: Mac re-check 12-07); the prompt starts with OSC 133;A, the run's end mark for its step's
+# output (common/terminal.ts runStepText; terminals that do not know it ignore it)
+PROMPT=$'%{\\e]133;A\\a%}%/ %# ' PS1=$'%{\\e]133;A\\a%}%/ %# ' RPROMPT='' RPS1='' PROMPT2='> ' PS2='> ' PROMPT_EOL_MARK='' SPROMPT='zsh: correct %R to %r [nyae]? '
 [[ -n "$_mycel_seal" && -r "$_mycel_seal" ]] && builtin source "$_mycel_seal"
 builtin unset _mycel_seal _mycel_zd _mycel_wrap
 `
@@ -92,7 +93,7 @@ builtin hash -r
 # ble.sh keeps hooks of its own (starship registers there): detached, and no line editor at all (no bind -x)
 if [ -n "\${BLE_VERSION-}" ]; then ble-detach 2>/dev/null; fi
 builtin set +o emacs +o vi
-PS1='\\w \\$ '; PS0=''; PS2='> '
+PS1='\\[\\e]133;A\\a\\]\\w \\$ '; PS0=''; PS2='> '
 if [ -n "$_mycel_seal" ] && [ -r "$_mycel_seal" ]; then builtin source "$_mycel_seal"; fi
 builtin unset _mycel_seal
 `
@@ -182,7 +183,7 @@ function zshVerify(v: string, folder: string, noClick: boolean): string[] {
     `if [[ -n "\${_mycel_seal-}" ]]; then builtin trap >| "\${_mycel_seal}.t"; [[ -s "\${_mycel_seal}.t" ]] && ${v}=; else ${v}=; fi`,
     `for _mycel_n in ${fns.join(' ')}; do (( \${+functions[\$_mycel_n]} )) && ${v}=; done`,
     `[[ -o zle || -o xtrace || -o verbose || -o prompt_subst || -o rcs || -o correct || -o correct_all ]] && ${v}=`,
-    `[[ "\${PROMPT-}" == '%/ %# ' && -z "\${RPROMPT-}" && "\${PS4-}" == '+ ' && "\${PS2-}" == '> ' ]] || ${v}=`,
+    `[[ "\${PROMPT-}" == $'%{\\e]133;A\\a%}%/ %# ' && -z "\${RPROMPT-}" && "\${PS4-}" == '+ ' && "\${PS2-}" == '> ' ]] || ${v}=`,
     `[[ -n "\${MAILPATH-}\${MAIL-}\${CDPATH-}\${TMOUT-}\${REPORTTIME-}" ]] && ${v}=`,
     `(( \${+zsh_scheduled_events} )) && (( \${#zsh_scheduled_events} )) && ${v}=`,
     `(( \${#\${path:#/*}} || \${path[(I)${pat}]} || \${path[(I)${pat}/*]} )) && ${v}=`,
@@ -198,7 +199,7 @@ function bashVerify(v: string, folder: string, noClick: boolean): string[] {
   return [
     `${v}=1`,
     `[[ -z "\${PROMPT_COMMAND[*]-}" ]] || ${v}=`,
-    `[[ "$PS1" == '\\w \\$ ' && "$PS2" == '> ' && "$PS4" == '+ ' && -z "\${PS0-}" ]] || ${v}=`,
+    `[[ "$PS1" == '\\[\\e]133;A\\a\\]\\w \\$ ' && "$PS2" == '> ' && "$PS4" == '+ ' && -z "\${PS0-}" ]] || ${v}=`,
     `[[ -z "\${MAILPATH-}\${MAIL-}\${CDPATH-}\${TMOUT-}\${BASH_ENV-}" ]] || ${v}=`,
     // (trap -p is not reliable in a subshell on bash 3.2: through a file of ours)
     `if [[ -n "\${_mycel_seal-}" ]]; then builtin trap -p > "\${_mycel_seal}.t"; [[ -s "\${_mycel_seal}.t" ]] && ${v}=; else ${v}=; fi`,

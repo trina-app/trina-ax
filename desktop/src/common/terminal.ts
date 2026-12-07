@@ -76,7 +76,19 @@ export interface TermGitHubView {
 
 /** How risky a run is, by the app's own reading of the line (never the AI's words): the card's seal-coloured line.
  * null: nothing to warn about. Auto mode (docs/AGENTS/plan, PR #1159) reads the same value. */
-export type RunRisk = 'home' | 'sudo' | 'deletes' | 'network' | 'installs' | 'outside' | 'changes' | null
+/** what a line can do, by the app's own reading (common/run-risk.ts): `network` sends something from this computer,
+ * `remote` runs on (or fetches from) another computer, `downloaded` runs a program straight from the internet */
+export type RunRisk = 'home' | 'downloaded' | 'sudo' | 'deletes' | 'outside' | 'network' | 'remote' | 'installs' | 'changes' | null
+
+/** the run card shows at most this many risk lines, and at most this many values after one (then "+N") */
+export const RISK_LINES_MAX = 3
+export const RISK_WHAT_MAX = 3
+
+/** one risk line of the run card: its category and what the app read for it (files, a host), cleaned for showing */
+export interface RiskLine {
+  kind: Exclude<RunRisk, null>
+  what?: string[]
+}
 
 /** A question on the run card (docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md "Plan review"): built by the main
  * process for every question, answered run / always / deny (or a folder for `folder`). Auto mode reuses it. */
@@ -103,9 +115,16 @@ export interface RunQuestion {
   autoSwitched?: true
   /** run: the app's own words for the line (SHELL_KIND_WORDS key, or a walk through the whole home folder) */
   words?: ShellKind | 'homeWalk'
-  /** set by the app only; the card shows a seal-coloured line for anything but null */
+  /** set by the app only: the most serious of `risks` (null: none) */
   risk: RunRisk
-  /** the AI's own short note on the run (shellDescription), a muted second line; never the title */
+  /** set by the app only (common/run-risk.ts runRisks): one seal-coloured line each, most serious first; the card shows
+   * the first RISK_LINES_MAX. Absent: an older main process, `risk` alone */
+  risks?: RiskLine[]
+  /** set by the app only: false when the app could not check every part of the line as a harmless kind (the card says
+   * so and opens Details; security review of #1210). Absent: an older main process */
+  checked?: boolean
+  /** the AI's own short description of the run (shellDescription): the card's headline, as Claude Code's prompt shows
+   * the Bash tool's `description`; none: the app's kind words (`words`) */
   note?: string
   /** the line exactly as it will be typed (the card shows it cut in the middle, whole under Details) */
   command: string
@@ -447,26 +466,6 @@ export function runWords(command: string, o: { home: string; folderIsHome: boole
   return homeWalk(command, o) ? 'homeWalk' : shellKind(command)
 }
 
-const DELETERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'del', 'erase', 'rd', 'remove-item', 'ri', 'srm'])
-const REMOTE = new Set(['scp', 'sftp', 'ssh', 'ftp', 'nc', 'ncat', 'netcat', 'telnet'])
-const WEB = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr', 'invoke-restmethod', 'irm'])
-const SENDS = /^(?:-T|--upload-file|-d|-F|--form|-X|--request|--post-data|--post-file|-method|-infile|-body)$|^--data/i
-
-/** How risky a line is, by the app's own reading (B1): the card shows one seal-coloured line for anything but null.
- * `outside`: the rules found a path or flag that leaves the folder. In the order the person most needs to hear it. */
-export function runRisk(command: string, o: { home: string; folderIsHome: boolean; outside?: boolean }): RunRisk {
-  if (homeWalk(command, o)) return 'home'
-  const progs = command.split(/&&|\|\||[;|\n]/).map((p) => lineWords(p.trim())).map((w) => ({ p: (w[0] ?? '').replace(/^.*[\\/]/, '').toLowerCase(), w }))
-  if (progs.some(({ p }) => p === 'sudo' || p === 'doas' || p === 'runas' || p === 'su') || /-verb\s+runas/i.test(command)) return 'sudo'
-  if (progs.some(({ p, w }) => DELETERS.has(p) || (p === 'find' && w.includes('-delete')) || (p === 'xargs' && w.some((x) => DELETERS.has(x))) || (p === 'git' && (w[1] === 'clean' || (w[1] === 'reset' && w.includes('--hard')))))) return 'deletes'
-  if (progs.some(({ p, w }) => REMOTE.has(p) || (p === 'git' && w[1] === 'push') || (p === 'rsync' && w.some((x) => /^[^/\s-][^/\s]*:/.test(x))) || (WEB.has(p) && w.some((x) => SENDS.test(x))))) return 'network'
-  const kind = shellKind(command)
-  if (kind === 'install') return 'installs'
-  if (o.outside) return 'outside'
-  if (kind === 'change') return 'changes'
-  return null
-}
-
 /** Does the line keep running after the answer (a dev server, a watcher, a log tail, a trailing `&`)? Only then does the
  * card say it keeps running. */
 export function longRunning(command: string): boolean {
@@ -496,4 +495,51 @@ export function runOutputText(text: string, o: { max: number; drop?: readonly st
   // a carriage return redraw (a progress bar) keeps its last state; other control characters go
   s = s.split('\n').map((l) => l.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')).filter((l) => !(o.drop ?? []).some((d) => d && l.includes(d))).join('\n')
   return s.length > o.max ? s.slice(s.length - o.max) : s
+}
+
+/** OSC 133;A, "a prompt starts here": the AI tab's wrapped zsh and bash put it at the start of their prompt
+ * (terminal-ai-shell.ts), so a run's output ends exactly there */
+const PROMPT_START = /\u001b\]133;A(?:;[^\u0007\u001b]*)?(?:\u0007|\u001b\\)/
+const SGR = '(?:\\u001b\\[[0-9;]*m)*'
+/** zsh's PROMPT_SP before each prompt: its end-of-line mark (by default `%` or `#` in standout; or none), then spaces up
+ * to the right edge, then `\r \r` (`\r\r` with no line editor) */
+const zshPromptSp = (cols: number) => new RegExp(`${SGR}(?:\\u001b\\[7m[%#]\\u001b\\[27m)?${SGR} {${Math.max(1, cols - 3)},}\\r ?\\r`)
+/** a line shaped like a shell prompt: zsh `… %`/`#`, bash `… $`/`#`, PowerShell `PS …>`, common themes' arrows */
+const PROMPT_SHAPE = /^(?:PS [^\n]*>|[^\n]{0,160}[%#$>❯➜»λ])\s*$/
+
+/** The prompt a tab showed last in `raw` (its output up to a typed line), as plain text: its last line. */
+export function promptBefore(raw: string): string {
+  const s = runOutputText(raw.slice(-4000), { max: 4000 })
+  return (s.split('\n').pop() ?? '').trimEnd()
+}
+
+/** The output of one run for its step (main/terminal.ts runOutput): `raw` is what the tab printed since the line was
+ * typed, cut where the run ended, so the shell's next prompt and zsh's end-of-line mark never show in the step or go on
+ * to the page (Mac QA of #1200: a `%` line and `potenlab@192 … %` after an `ls -la`). The end is the prompt-start mark of
+ * the AI tab's own shells; else zsh's PROMPT_SP; else a last line that is the prompt shown before the line (`prompt`),
+ * or, once the run is idle, a line shaped like one. Plain text, at most `max` characters from the end. */
+export function runStepText(raw: string, o: { max: number; cols: number; prompt?: string; idle: boolean; drop?: readonly string[] }): string {
+  let s = raw
+  let ended = false
+  const at = (m: RegExpExecArray | null) => { if (m) { s = s.slice(0, m.index); ended = true } }
+  at(PROMPT_START.exec(s))
+  at(zshPromptSp(o.cols).exec(s))
+  // (zsh ends the typed line with `\r\r\n`: one line end)
+  let text = runOutputText(s.replace(/\r+\n/g, '\n'), { max: Math.max(o.max * 2, o.max + 4000), ...(o.drop ? { drop: o.drop } : {}) })
+  if (!ended) {
+    const lines = text.split('\n')
+    while (lines.length > 1 && !lines[lines.length - 1]!.trim()) lines.pop()
+    const last = (lines[lines.length - 1] ?? '').trimEnd()
+    const prompt = (o.prompt ?? '').trim()
+    // (a prompt of one or two characters, `$ `, counts only once the run is idle: output can end with it)
+    if (prompt && (prompt.length > 2 || o.idle) && last.endsWith(prompt)) {
+      const rest = last.slice(0, last.length - prompt.length)
+      // bash and PowerShell print the prompt right after output with no last newline: that output stays
+      if (rest.trim()) lines[lines.length - 1] = rest
+      else lines.pop()
+    } else if (o.idle && last.length <= 200 && PROMPT_SHAPE.test(last)) lines.pop()
+    text = lines.join('\n')
+  }
+  text = text.replace(/[ \t]+$/gm, '').replace(/\n+$/, '')
+  return text.length > o.max ? text.slice(text.length - o.max) : text
 }

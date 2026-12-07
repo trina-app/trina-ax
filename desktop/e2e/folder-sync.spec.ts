@@ -44,7 +44,7 @@ test('first send asked in the folder panel; team changes received; pulled code a
 
     // the first run: the first link's question waits in the folder panel (a dot on the chip); the run asks only itself
     const first = await call(ACME, 'terminal_run', { command: 'printf one' }, { chatId: chat })
-    await expect(term.getByTestId('term-ask-line')).toHaveText('printf one')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('printf one')
     await settled(term)
     await term.getByTestId('term-ask-run-confirm').click()
     const r1 = await result(ACME, first.callId)

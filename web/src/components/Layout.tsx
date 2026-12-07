@@ -3,7 +3,7 @@
 // right-hand panel (artifact / file preview / browser), which is a full-screen sheet below 768 px. Also: connection
 // banner, keyboard shortcuts, the new-version reload.
 import clsx from 'clsx'
-import { Loader2, ShieldAlert, WifiOff } from 'lucide-react'
+import { ShieldAlert } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useReportLooking } from './LookingReporter'
@@ -21,6 +21,7 @@ import { useChats } from '../store/chats'
 import { useMe } from '../store/session'
 import { useAttention } from '../store/sessionMarkers'
 import { useUi } from '../store/ui'
+import { ConnectionBanner } from './ConnectionBanner'
 import OfficeUpdateBanner from './OfficeUpdateBanner'
 import ManagedNoticesBanner from './ManagedNoticesBanner'
 import ScheduleReviewBanner from './ScheduleReviewBanner'
@@ -259,23 +260,6 @@ function DevModeBanner() {
     <div role="note" className="flex items-center justify-center gap-2 bg-warn-soft px-3 py-1 text-center text-xs font-medium text-warn" data-testid="dev-banner">
       <ShieldAlert size={14} className="shrink-0" aria-hidden />
       {t('dev.banner')}
-    </div>
-  )
-}
-
-/** "다시 연결하는 중…" while the socket is down; after 30 s "지금 연결이 안 돼요. 계속 다시 연결하고 있어요…" (answers on
- * screen stay). The one place that says it: a list that could not be read meanwhile waits quietly under it
- * (components/LoadError.tsx). The neutral surface, not amber or red: a dropped connection usually passes by itself, and
- * there is nothing to fix on this screen (docs/DECISIONS.md "How we show errors"). */
-function ConnectionBanner() {
-  const t = useT()
-  const conn = useUi((s) => s.conn)
-  if (conn !== 'reconnecting' && conn !== 'offline') return null
-  const offline = conn === 'offline'
-  return (
-    <div role="status" className="flex items-center justify-center gap-2 border-b border-line bg-subtle px-3 py-1.5 text-center text-xs font-medium text-muted" data-testid="conn-banner" data-state={conn}>
-      {offline ? <WifiOff size={14} className="shrink-0" aria-hidden /> : <Loader2 size={14} className="shrink-0 animate-spin" aria-hidden />}
-      {offline ? t('conn.offline') : t('conn.reconnecting')}
     </div>
   )
 }

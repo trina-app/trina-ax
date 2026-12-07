@@ -8,10 +8,12 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, runOutputText, runRisk, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
+import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
 import { shellDescription } from '@mycel/shared/shell-words'
 import { maskSecrets } from '@mycel/shared/secrets'
 import { suggestFolders } from './folder-suggest'
+import { STRINGS } from '../common/i18n'
+import { runCheck } from '../common/run-risk'
 import { debug } from './debug'
 import { aiSealScript, aiShellKind, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
@@ -65,6 +67,8 @@ interface Tab {
   command?: string
   callId?: string
   mark?: number
+  /** the prompt the tab showed when the run's line was typed (plain text): the step's output ends before it again */
+  prompt?: string
   /** a program still runs in it (the folder panel's Running list), as last looked at */
   busy?: boolean
   /** after an AI run in a synced folder: send once the tab is back at its prompt (or ends) */
@@ -98,6 +102,8 @@ interface Ask extends Omit<RunQuestion, 'otherChat' | 'otherChatTitle' | 'otherC
   /** when the card first showed this question since it came up, was hidden or the window was shown again: moves after
    * that do not change it. Escape (Don't run, dismiss) counts ASK_SETTLE_MS after this, not after the last move */
   seenAt?: number
+  /** called each time the card shows it (markShown): the one-time question starts its short wait the first time */
+  onSeen?: () => void
   always?: boolean
   answer: (a: Answer) => void
 }
@@ -333,13 +339,14 @@ export class TerminalHost {
 
   /** what the card says of a line the app did not decide on itself (a prompt, a block): the real outside check and the
    * received-code warning, as the run card's (security review of #1179, item 7) */
-  private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; pulled?: string[] } {
+  private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; risks: RiskLine[]; checked: boolean; pulled?: string[] } {
     const shell = shellKind(this.shellArgv('ai')[0] ?? '')
     const d = decide({ command, folder, home, platform: process.platform, shell, rules: this.rules(team, me) })
     const outside = d.kind === 'ask' && d.why === 'outside'
     const cds = cdTargets(command, folder, home)
     const pulled = this.flagsFor([folder, ...(cds ?? [])], cds === null)?.files
-    return { risk: runRisk(command, { home, folderIsHome: folder === home, outside }), ...(pulled ? { pulled } : {}) }
+    const { risks, checked } = runCheck(command, { home, folderIsHome: folder === home, outside, shell, folder, platform: process.platform, rules: this.rules(team, me) })
+    return { risk: risks[0]?.kind ?? null, risks, checked, ...(pulled ? { pulled } : {}) }
   }
 
   /**
@@ -358,8 +365,10 @@ export class TerminalHost {
     const folder = f.chosen && f.path ? realFolder(f.path) : home
     this.endOtherTurns(key, call.turnId)
     const facts = this.cardFacts(team, me, command, folder, home)
+    // the run's own description (Claude Code's prompt carries the tool input): the headline, as on any run card
+    const note = cardDescription((call.args as { description?: unknown } | null)?.description)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      risk: facts.risk, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
+      words: runWords(command, { home, folderIsHome: folder === home }), ...(note ? { note } : {}), risk: facts.risk, risks: facts.risks, checked: facts.checked, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return answer(false)
     this.approveLine(key, call.turnId, command)
     return answer(true)
@@ -385,7 +394,7 @@ export class TerminalHost {
     this.endOtherTurns(key, call.turnId)
     const facts = this.cardFacts(team, me, command, folder, home)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'blocked', command, blockReason: reason, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      risk: facts.risk, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
+      risk: facts.risk, risks: facts.risks, checked: facts.checked, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return done(said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined', 'The user closed the card.')
     this.approveLine(key, call.turnId, command)
     // the run itself, as any run of this chat (a new call id of the app's own: the server never names it)
@@ -401,8 +410,13 @@ export class TerminalHost {
    * already on screen, and for a short while only (AUTO_FIRST_WAIT_MS: a run card waiting behind it then comes); only an
    * answer marks it asked (closing it is 그대로 두기), a time-out or a stop leaves it to be asked again. `front`: the run
    * card's link opens the sheet in front of the card, which comes back when the sheet is answered.
+   * The one-time question is asked only here, from aiRun, just before the first run card (launch day 12-07: the page's
+   * pill asked it each time its composer mounted, on the empty page and in chats with no command). `run`: the run it
+   * comes before. It carries that run's call id, so it waits no longer than the run may (arrived) and a stopped call
+   * takes it away (`run.cancelled` then says so). Its own short wait starts when it is first on screen (markShown): it
+   * waits hidden, like the run card, while no chat is on screen (app-window placeCard).
    */
-  async openAutoMode(team: string, me: string, o: { first?: boolean; front?: boolean; team?: 'allowed' | 'default'; off?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
+  async openAutoMode(team: string, me: string, o: { first?: boolean; run?: { callId: string; chatId: string; cancelled?: boolean }; front?: boolean; team?: 'allowed' | 'default'; off?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
     if (!this.available) return null
     // one sheet at a time: a page that opens it again and again queues nothing (security review of #1179, item 8)
     if (this.asks.some((a) => a.kind === 'auto-mode')) return null
@@ -410,9 +424,11 @@ export class TerminalHost {
     if (o.first && (this.saved.autoAsked?.[k] || this.firstThisStart.has(k) || this.asks.length > 0)) return null
     if (o.first) this.firstThisStart.add(k)
     const now = this.autoMode(team, me)
-    const said = await this.ask({ id: `a${++this.seq}`, callId: `auto-${this.seq}`, key: this.key, person: me, kind: 'auto-mode', command: '', folder: '', name: '', home: false, offer: [], risk: null,
+    const said = await this.ask({ id: `a${++this.seq}`, callId: o.run?.callId ?? `auto-${this.seq}`, key: this.key, person: me, kind: 'auto-mode', command: '', folder: '', name: '', home: false, offer: [], risk: null,
+      ...(o.run ? { chatId: o.run.chatId } : {}),
       autoNow: now, ...(o.first ? { autoFirst: o.team ?? 'allowed' } : {}), ...(o.off ? { autoOff: o.off } : {}), answer: () => {} },
-    { ...(o.front ? { front: true } : {}), ...(o.first ? { waitMs: this.o.autoFirstWaitMs ?? AUTO_FIRST_WAIT_MS } : {}) })
+    { ...(o.front ? { front: true } : {}), ...(o.first ? { waitMs: this.o.autoFirstWaitMs ?? AUTO_FIRST_WAIT_MS, waitFromSeen: true } : {}) })
+    if (said === 'cancelled' && o.run) o.run.cancelled = true
     if (said === 'timeout' || said === 'cancelled') return null
     if (o.first) { this.saved.autoAsked ??= {}; this.saved.autoAsked[k] = true; this.write() }
     const mode: TermAutoMode = said === 'ran' && !o.off ? 'auto' : 'ask'
@@ -1146,7 +1162,7 @@ export class TerminalHost {
 
   /** what the card shows of a question (never the main process's own fields) */
   private questionView(a: Ask): RunQuestion {
-    const { callId: _c, key, person: _p, chatId, chatTitle, picked: _k, newNumbered: _n, shownAt: _s, always: _a, answer: _f, ...q } = a
+    const { callId: _c, key, person: _p, chatId, chatTitle, picked: _k, newNumbered: _n, shownAt: _s, onSeen: _o, always: _a, answer: _f, ...q } = a
     const other = key !== this.key
     return { ...q, otherChat: other, ...(other && chatTitle ? { otherChatTitle: chatTitle } : {}), ...(other && chatId ? { otherChatId: chatId } : {}) }
   }
@@ -1262,6 +1278,7 @@ export class TerminalHost {
     // a move of a card the person has been looking at keeps when they first saw it (Escape counts from then); hidden,
     // or the window was shown or restored, or the card's page loaded again (o.fresh): seen again from now
     a.seenAt = id === null ? undefined : o.fresh || a.seenAt === undefined ? now : a.seenAt
+    if (id !== null) a.onSeen?.()
     // the card locks its buttons again until a press would count, so a press on a button that looks ready is never
     // dropped without a sign
     if (id !== null) this.o.send('term:moment', id)
@@ -1281,12 +1298,14 @@ export class TerminalHost {
   runOutput(team: string, me: string, callId: string): { text: string; running: boolean; waiting: boolean } | null {
     const tab = [...this.tabs.values()].find((t) => t.callId === callId && t.key.startsWith(`${team}/${me}/`))
     if (!tab || tab.mark === undefined) return null
-    const text = runOutputText(tab.tail.since(tab.mark), { max: 16_000 })
+    // the run's own output: never the shell's next prompt or zsh's end-of-line mark (Mac QA of #1200)
+    const running = !!tab.busy && tab.exited === null
+    const text = runStepText(tab.tail.since(tab.mark), { max: 16_000, cols: tab.cols, ...(tab.prompt ? { prompt: tab.prompt } : {}), idle: !running && tab.exited === null })
     // the shell's echo of the typed line is the first line: it is the step's command already
     const lines = text.split('\n')
     const want = (tab.command ?? '').slice(0, 30)
     if (want && lines.length && lines[0]!.includes(want)) lines.shift()
-    return { text: maskSecrets(lines.join('\n').replace(/^\n+/, '')), running: !!tab.busy && tab.exited === null, waiting: this.waiting(tab) }
+    return { text: maskSecrets(lines.join('\n').replace(/^\n+/, '')), running, waiting: this.waiting(tab) }
   }
 
   /** Stop one of the person's running programs (the folder panel's Stop, terminal_stop): Ctrl-C, and when it still runs
@@ -1551,12 +1570,18 @@ export class TerminalHost {
    * (arrived: from the request's first arrival, never from when the card shows or moves). `front`: before every other
    * question (the mode sheet over the run card that opened it); `waitMs`: a shorter wait of its own (the one-time
    * question). */
-  private ask(ask: Ask, o: { front?: boolean; waitMs?: number } = {}): Promise<Answer> {
-    const until = Math.min(this.arrived(ask), o.waitMs !== undefined ? Date.now() + o.waitMs : Infinity)
+  private ask(ask: Ask, o: { front?: boolean; waitMs?: number; waitFromSeen?: boolean } = {}): Promise<Answer> {
+    const fromSeen = o.waitFromSeen && o.waitMs !== undefined
+    const until = Math.min(this.arrived(ask), o.waitMs !== undefined && !fromSeen ? Date.now() + o.waitMs : Infinity)
     return new Promise<Answer>((resolve) => {
       const timer = setTimeout(() => ask.answer('timeout'), Math.max(0, until - Date.now()))
+      // `waitFromSeen`: the short wait starts when the question is first on screen (markShown), never while it waits
+      // hidden (the one-time question while no chat is on screen)
+      let short: ReturnType<typeof setTimeout> | undefined
+      if (fromSeen) ask.onSeen = () => { short ??= setTimeout(() => ask.answer('timeout'), o.waitMs!) }
       ask.answer = (y: Answer) => {
         clearTimeout(timer)
+        clearTimeout(short)
         const i = this.asks.indexOf(ask)
         if (i < 0) return
         this.asks.splice(i, 1)
@@ -1829,7 +1854,7 @@ export class TerminalHost {
         const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = pulled ? 'pulled' : gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
         // the words under a received-code question: an Always allow is said to be missing only where one is offered
         const pulledWas = !pulled ? undefined : gitLine ? 'ask' : decision.kind === 'allow' ? 'allow' : !call.alwaysOff && decision.offer.length ? 'offer' : 'ask'
-        const note = shellDescription(this.notes.get(call.callId))
+        const note = cardDescription(this.notes.get(call.callId))
         const title = this.titles.get(call.callId)
         // Auto mode where this person can use it (plan 20261207-0238-auto-outside-to-classifier), in 매번 묻기 only: the
         // one-time question before the first run card (a short wait of its own; never over a card on screen), then the
@@ -1842,16 +1867,20 @@ export class TerminalHost {
           if (facts?.team && !facts.off) {
             autoLink = true
             if (!facts.set) {
-              const chosen = await this.openAutoMode(team, me, { first: true, team: facts.team })
+              const before = { callId: call.callId, chatId: call.chatId, cancelled: false }
+              const chosen = await this.openAutoMode(team, me, { first: true, run: before, team: facts.team })
+              if (before.cancelled) return result('The answer was stopped, so nothing was typed.', false, 'cancelled', { sync: synced })
               if (chosen !== null) await this.o.autoSave?.(team, chosen).catch(() => {})
               if (chosen === 'auto') { autoSwitched = true; autoLink = false }
             }
           }
         }
+        // the app's own risk lines (common/run-risk.ts): the headline is the AI's description, so these never are
+        const { risks, checked } = runCheck(command, { home, folderIsHome: homeIs, outside: why === 'outside', shell, folder, platform: process.platform, rules: allRules })
         const ask: Ask = {
           id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: homeIs, offer,
           ...(autoLink ? { autoLink: true as const } : {}), ...(autoSwitched ? { autoSwitched: true as const } : {}),
-          words, risk: runRisk(command, { home, folderIsHome: homeIs, outside: why === 'outside' }), ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
+          words, risk: risks[0]?.kind ?? null, risks, checked, ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
           chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
           ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled, pulledWas } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {},
         }
@@ -1921,6 +1950,7 @@ export class TerminalHost {
     tab.command = command
     tab.callId = call.callId
     tab.mark = tab.tail.end()
+    tab.prompt = promptBefore(tab.tail.text())
     tab.busy = true
     this.notes.delete(call.callId)
     this.titles.delete(call.callId)
@@ -2129,6 +2159,30 @@ export function pickedFolder(path: string | null | undefined): string | null {
 
 export function safeFolderName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+|[. ]+$/g, '').slice(0, 80)
+}
+
+/** the app's own sentences on the run card, in every language: a description that repeats one is not shown (it could
+ * pose as the app's warning or its "checked" calm) */
+const CARD_OWN_WORDS = Object.values(STRINGS).flatMap((t) => Object.entries(t).filter(([k]) => k.startsWith('run.risk.') || k === 'run.unchecked' || k === 'run.byAi').map(([, v]) => String(v).replace(/\{[^}]*\}/g, '').trim().toLowerCase())).filter((v) => v.length >= 6)
+
+/** The AI's description as the run card's headline (plan 20261207-0239): what shellDescription lets through (nothing
+ * that reads like a command), with the same cleaning, but up to 100 characters instead of a step line's 60; at most two
+ * combining marks in a row; no leading symbols or emoji and no "[Run]"-like button text (review of #1210, F8). None
+ * (the card uses its own words): invisible text only, or one of the card's own sentences. */
+export function cardDescription(v: unknown): string {
+  if (!shellDescription(v) || typeof v !== 'string') return ''
+  let s = maskSecrets(v.slice(0, 300))
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/\$\{?TRINA_[A-Z_]+\}?(?:\/[^\s"'`]*)?/g, '')
+    .replace(/(\p{M}{2})\p{M}+/gu, '$1')
+    .replace(/\[[^\]\n]{1,24}\]/g, ' ')
+    .replace(/\s*·\s*/g, ' ').replace(/\s+/g, ' ').trim()
+  s = s.replace(/^(?:[\p{So}\p{Sk}\p{Extended_Pictographic}‍️\s]|[\u{1F1E6}-\u{1F1FF}])+/u, '').trim()
+  // invisible only (the Hangul fillers are letters that show nothing)
+  if (!s.replace(/[\p{M}\p{Z}\p{C}\p{P}\p{S}\u3164\u115f\u1160\uffa0]/gu, '')) return ''
+  const low = s.toLowerCase()
+  if (CARD_OWN_WORDS.some((w) => low.includes(w))) return ''
+  return s.length > 100 ? `${s.slice(0, 99)}…` : s
 }
 
 /** a folder's real path (symlinks resolved), or the path as it is when it cannot be resolved */

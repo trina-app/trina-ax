@@ -19,7 +19,7 @@ export const TerminalReadInput = z.object({
 })
 export const TerminalRunInput = z.object({
   command: z.string().min(1).max(4000).describe('ONE command line, exactly as it is typed into the shell. No line breaks, no here-documents.'),
-  description: z.string().max(200).optional().describe('What this command does, as a short plain phrase for a non-developer in the language the user writes in (for example "Find the project\'s files" or "Install the packages"). Shown in the chat\'s step list next to the command; the approval card on the computer uses its own words for the command.'),
+  description: z.string().max(200).optional().describe('What this command does, as a short plain phrase for a non-developer in the language the user writes in (for example "Find the project\'s files" or "Install the packages"). Always give it: it is the title of the approval card on the computer (as Claude Code\'s Bash description) and the step line in the chat; the card adds its own warnings from the command itself.'),
 })
 export const TerminalStopInput = z.object({
   tab: TabId.describe('The id terminal_run returned for the command.'),
