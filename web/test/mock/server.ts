@@ -6707,16 +6707,21 @@ export class MockServer {
     this.googleApps.signInsEnded()
     this.driveShares = this.driveShares.map((x) => ({ ...x, status: 'needs_reconnect' as const, reason: 'client_changed' as const }))
   }
+  /** the status read's summary of the Drive shared with the team (the first that works, else the first): no folders */
+  driveTeamShare() {
+    const x = this.driveShares.find((y) => y.status === 'connected') ?? this.driveShares[0]
+    return x ? { id: x.id, name: x.name, account: x.account, status: x.status, usedBy: this.driveShareUsers(x), nobody: !x.access.everyone && !x.access.groups.length && !x.access.users.length } : null
+  }
   driveAdminStatus() {
     if (this.googleOwn.hosted) {
       // the hosting service sets it up (blocked "hosted"); with the company's app it is a client.json of the server's
       return { configured: true, source: this.googleOwn.active ? 'server' as const : 'service' as const, canSetUp: false, blocked: 'hosted' as const, redirectUri: null,
-        connectedMembers: 0, membersCanConnect: this.driveMembers, sharesOn: this.driveShares.filter((x) => x.status === 'connected').length }
+        connectedMembers: 0, membersCanConnect: this.driveMembers, sharesOn: this.driveShares.filter((x) => x.status === 'connected').length, teamShare: this.driveTeamShare() }
     }
     const configured = this.driveClient !== 'none'
     return { configured, source: configured ? 'app' as const : 'none' as const, canSetUp: true, blocked: null,
       redirectUri: 'https://team.example.test/api/integrations/google-drive/callback', connectedMembers: 0,
-      membersCanConnect: this.driveMembers, sharesOn: configured ? this.driveShares.filter((x) => x.status === 'connected').length : 0 }
+      membersCanConnect: this.driveMembers, sharesOn: configured ? this.driveShares.filter((x) => x.status === 'connected').length : 0, teamShare: configured ? this.driveTeamShare() : null }
   }
   /** the speech provider the server reads: the admin's choice, else OpenRouter while the team's key is set, else off */
   speechNow(): 'off' | 'openrouter' | 'local' {

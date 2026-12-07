@@ -25,7 +25,7 @@ import { audit } from '../admin/audit'
 import { afterAccessChange, captureState, createDefaultFolders, ensureFolderRow, rulesOf, writeFolderAccess } from '../admin/folders'
 import { createGuestInvite, inviteMakerOk, openGuestLinks, parseGuestAi, guestPlaceOf, placeAlive, renewGuestLink, teamCredentialOk, type GuestInviteFields } from './guest-invites'
 import { assertGuestFree, guestLimit, guestsUsed, placeName, projectFolder } from './guests'
-import { getTeamSettings, updateTeamSettings } from '../admin/settings'
+import { getTeamSettings, teamDefaultLocale, updateTeamSettings } from '../admin/settings'
 import { msg, weakPasswordMessage } from './messages'
 import { addLoginIdentity, forgetLoginIdentities, googleHolder, type GoogleIdentity } from './login-identities'
 import { hasNoPassword, requireReauth } from './reauth'
@@ -558,10 +558,14 @@ export function inviteInfo(c: Context<AppEnv>, ctx: AppContext, token: string): 
   const full = valid && (r!.role === 'guest' ? guestsFull(ctx.db) : seatsFull(ctx.db))
   // a full guest link keeps who sent it: the page says "{inviter} invited you to {team}" over "can't take more guests
   // now" (guest walkthrough M3), never a form that is refused after it was filled in
-  const inviterName = valid && (!full || r!.role === 'guest') && r!.created_by ? getUser(ctx.db, r!.created_by)?.name ?? null : null
+  const inviter = valid && r!.created_by ? getUser(ctx.db, r!.created_by) : null
+  const inviterName = valid && (!full || r!.role === 'guest') && inviter ? inviter.name ?? null : null
+  // the invite's language (the inviter's own, which mirrors the team's when they picked none): the page starts in it when
+  // the visitor's browser reads it (launch walk P8: a Korean teammate of an English-speaking owner read English)
+  const inviteLocale = valid ? (inviter?.locale ?? teamDefaultLocale(ctx.db)) : null
   // a guest invite: the kind and name of the one place, only while the link works (no ids, no people, nothing else)
   const gp = valid && r!.role === 'guest' ? guestPlaceOf(r!) : null
-  return { teamName: getTeamSettings(ctx.db).teamName, role: r!.role, expiresAt: r!.expires_at, valid, ...(dead ? { reason: dead } : {}), inviterName, full, ...(r!.lead_hint && !dead ? { lead: true } : {}), ...(gp ? { guestPlace: { kind: gp.kind, name: placeName(ctx.db, gp) } } : {}), ...(gp && r!.guest_name ? { guestName: r!.guest_name } : {}), ...(gp ? { guestAi: parseGuestAi(r!.guest_ai).mode } : {}) }
+  return { teamName: getTeamSettings(ctx.db).teamName, role: r!.role, expiresAt: r!.expires_at, valid, ...(dead ? { reason: dead } : {}), inviterName, full, ...(r!.lead_hint && !dead ? { lead: true } : {}), ...(gp ? { guestPlace: { kind: gp.kind, name: placeName(ctx.db, gp) } } : {}), ...(gp && r!.guest_name ? { guestName: r!.guest_name } : {}), ...(gp ? { guestAi: parseGuestAi(r!.guest_ai).mode } : {}), ...(inviteLocale ? { locale: inviteLocale } : {}) }
 }
 
 export async function acceptInvite(c: Context<AppEnv>, ctx: AppContext, token: string, b: In<typeof AcceptInviteBody>): Promise<LoginResponse> {

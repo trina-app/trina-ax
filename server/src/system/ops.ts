@@ -616,8 +616,12 @@ export class OpsService {
     }
 
     // engines
-    for (const e of await this.engines()) {
-      if (this.ctx.config.office && e.engine === 'codex') continue // office mode: Claude only (engine.codexBin '')
+    const engines = (await this.engines()).filter((e) => !(this.ctx.config.office && e.engine === 'codex')) // office mode: Claude only (engine.codexBin '')
+    // an engine that works: another one with no AI connection yet is optional, not a step to start (the console's
+    // "AI connection" is the same fact summed up, cloud-tenant.ts)
+    const working = engines.find((e) => e.loggedIn)
+    const engineName = (x: EngineLogin['engine']) => x === 'claude-code' ? 'Claude Code' : 'Codex'
+    for (const e of engines) {
       const label = t(e.engine === 'claude-code' ? M.engineClaude : M.engineCodex)
       const id = `engine.${e.engine}`
       if (e.loggedIn && e.reason === 'setup_token_expiring' && e.expiresAt) add(id, 'engines', label, 'warn', t(M.engineSetupTokenExpiring(new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : locale, { dateStyle: 'medium' }).format(new Date(e.expiresAt)))))
@@ -631,7 +635,7 @@ export class OpsService {
       else if (e.reason === 'setup_token_missing') add(id, 'engines', label, 'fail', t(M.engineSetupToken))
       else if (e.reason === 'engine_login_missing') add(id, 'engines', label, 'warn', t(M.engineCodexLogin))
       // no AI connection in Admin > AI providers (managed): a setup step an admin takes there, not a failure
-      else if (e.reason === 'credential_none') ahead(id, 'engines', label, 'setup', t(M.engineCredentialNone))
+      else if (e.reason === 'credential_none') ahead(id, 'engines', label, 'setup', t(working ? M.engineCredentialOptional(engineName(working.engine)) : M.engineCredentialNone))
       else if (e.reason === 'credential_limited') add(id, 'engines', label, 'warn', t(M.engineCredentialLimited))
       else if (e.reason === 'credential_unusable') add(id, 'engines', label, 'fail', t(M.engineCredentialUnusable))
       else if (e.reason === 'check_failed') add(id, 'engines', label, 'unknown', t(M.engineCheckFailed))

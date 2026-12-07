@@ -174,13 +174,17 @@ export function DriveAdminSettings({ onStatus }: { onStatus: (s: DriveAdminStatu
 /** Connect (Google sign-in, confirm the account), then name, folders and who may use it; or change an existing share,
  * or sign in again for one (`reconnect`). Also opened from the welcome steps' Tools step (onboarding/ToolsStep.tsx). */
 export function DriveShareDialog({ share, reconnect, groups, users, onClose, onSaved }: {
-  share?: DriveShare; reconnect?: boolean; groups: Parameters<typeof AccessPicker>[0]['groups']; users: Parameters<typeof AccessPicker>[0]['users']
+  /** the share to change, or (reconnect) to sign in again: a new sign-in needs only its id and name (the Welcome and
+   * the chat's card have the status read's summary, never the gated share list) */
+  share?: Pick<DriveShare, 'id' | 'name'> & Partial<Pick<DriveShare, 'folders' | 'wholeDrive' | 'access'>>; reconnect?: boolean; groups: Parameters<typeof AccessPicker>[0]['groups']; users: Parameters<typeof AccessPicker>[0]['users']
   onClose: () => void; onSaved: () => void
 }) {
   const t = useT()
   const me = useMeStrict()
   const f = useShareFlow()
-  const [made, setMade] = useState<DriveShare | null>(reconnect ? null : share ?? null)
+  // a share to change (Admin) is the whole share; a reconnect may have only the status read's id and name
+  const full = share && 'account' in share && 'createdAt' in share ? share as DriveShare : null
+  const [made, setMade] = useState<DriveShare | null>(reconnect ? null : full)
   const [name, setName] = useState(share?.name ?? t('driveShare.defaultName'))
   const [chosen, setChosen] = useState<DriveShareFolder[]>(share?.folders ?? [])
   const [whole, setWhole] = useState(share?.wholeDrive ?? false)

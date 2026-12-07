@@ -5,7 +5,7 @@
 // question first in a chat with no folder, then the run's question in the app's own words. terminal_read needs no
 // approval and marks the text as data; the injection guard refuses before anything is asked or typed; the folder panel
 // lists the programs still running, each with Stop; the page's bridge (terminalChat) gives the chip and a run's output.
-import { existsSync, linkSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -634,5 +634,38 @@ test('a folder linked to another project is said on the card and asked again; th
   } finally {
     await close(app)
     cleanup(taken, mine)
+  }
+})
+
+// docs/decisions/20261207-continue-claude-session.md: the page lists the Claude Code sessions of the chat's linked
+// folder ($CLAUDE_CONFIG_DIR/projects/<slug>/<uuid>.jsonl) and gets one's summary; a chat with no folder gets none
+test('the linked folder\'s Claude Code sessions and a summary through the bridge', async () => {
+  const folder = tempFolder('claude')
+  const config = tempFolder('claude-config')
+  const id = '0193c0de-1111-7000-8000-00000000c1a0'
+  const dir = join(config, 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'))
+  mkdirSync(dir, { recursive: true })
+  const at = new Date().toISOString()
+  writeFileSync(join(dir, `${id}.jsonl`), [
+    { type: 'user', cwd: folder, sessionId: id, gitBranch: 'main', entrypoint: 'cli', timestamp: at, message: { role: 'user', content: 'Fix the login page' } },
+    { type: 'assistant', cwd: folder, sessionId: id, timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'The login page is fixed.' }] } },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const chat = uuid7()
+  const app = await launch(savedApp({ [chatLink(chat)]: folder }), { ...SHELL, CLAUDE_CONFIG_DIR: config })
+  try {
+    const page = await openTeam(app)
+    const bridge = () => page.evaluate(() => (window as any).mycelDesktop.terminalChat.claudeSessions())
+    await goChat(page, uuid7())
+    await expect.poll(bridge).toEqual({ folder: null, sessions: [] })
+    await goChat(page, chat)
+    await expect.poll(() => bridge().then((r: { folder: string | null }) => r.folder)).toBe(folder)
+    const list = (await bridge()) as { sessions: { id: string; firstPrompt: string | null }[] }
+    expect(list.sessions.map((s) => [s.id, s.firstPrompt])).toEqual([[id, 'Fix the login page']])
+    const sum = await page.evaluate((i) => (window as any).mycelDesktop.terminalChat.claudeSummary(i), id)
+    expect(sum).toMatchObject({ id, goal: 'Fix the login page', branch: 'main' })
+    expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.claudeSummary('../x'))).toBe(null)
+  } finally {
+    await close(app)
+    cleanup(folder, config)
   }
 })
