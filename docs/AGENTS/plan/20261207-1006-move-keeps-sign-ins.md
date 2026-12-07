@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 10:06
 - Branch: `fix/move-keeps-sign-ins`
-- Status: in progress
+- Status: done
 - Where: server (`system/cloud-admin.ts`, `system/cli.ts`), native (`mycel-enroll` restore), shared
   (`cloud-protocol/enroll.ts`, MIT). Why: the restore step of a hosted move ends every sign-in (see
   docs/REPOSITORY-RULES.md)
@@ -70,4 +70,7 @@ none (a narrow exception to the restore rule, for a backup that is provably curr
 
 ## Result
 
-(filled in at the end)
+`restore-artifacts --keep-sign-ins`, `EnrollRestore.keepSignIns`, mycel-enroll passes the flag. Tests: g-cloud-admin
+(a move's final backup keeps web/phone/desktop sessions and invites; the same backup without the flag ends them),
+cloud-protocol (verify refuses keepSignIns), Go TestRestoreMoveKeepsSignIns. Control plane: trina-cloud
+`fix/move-keeps-sign-ins`.
