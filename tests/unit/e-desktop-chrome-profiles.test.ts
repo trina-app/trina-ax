@@ -4,6 +4,7 @@
 // profile is opened (argument list, the pair page with a nonce or the store page, a cold start first). Only temp
 // folders: never a real browser's.
 import { afterEach, describe, expect, test } from 'bun:test'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -199,6 +200,56 @@ describe('opening a profile', () => {
     expect(await host.open({ browser: 'safari', dir: 'Default' })).toBe('failed')
     expect(calls.length).toBe(n)
     expect((host.nonces as unknown as { m: Map<string, unknown> }).m.size).toBe(0)
+    host.stop()
+  })
+
+  test('open, browser not running (Windows 12-07: online after 30 s): every OS starts on the profile, then hands it the wake page', async () => {
+    for (const platform of ['win32', 'darwin', 'linux'] as const) {
+      const chrome = browserDir({ 'Profile 1': { name: 'Work', ext: [DEV] } })
+      const bin = path.join(tmp(), 'chrome')
+      fs.writeFileSync(bin, '')
+      const calls: string[][] = []
+      let up = false
+      let focused = 0
+      const ud = tmp()
+      const host = new ChromeProfilesHost({ userData: ud, dataDirName: 'Team AX', dev: true, execPath: '/x', tempDir: () => ud, team: () => null, env: env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome}`, MYCEL_CHROME_BINARIES: `chrome=${bin}` }, { platform }), exec: async (_f, a) => { calls.push(a); up = true; return true }, isRunning: () => up, settleMs: 0, keepFocus: () => () => { focused++ }, focusBackMs: 10 })
+      expect(await host.open({ browser: 'chrome', dir: 'Profile 1', page: true })).toBe('opened')
+      // the profile flag first, the extension's page last, one argument list each (no shell): the start, then the page
+      expect(calls).toEqual([[`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', '--no-first-run', '--no-default-browser-check'], [`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', `chrome-extension://${DEV}/pair.html#wake`]])
+      await Bun.sleep(30)
+      expect(focused).toBe(1)
+      // an older extension (no wake page): the browser starts on the profile and nothing more, as before
+      calls.length = 0
+      up = false
+      expect(await host.open({ browser: 'chrome', dir: 'Profile 1', page: false })).toBe('opened')
+      expect(calls).toEqual([[`--user-data-dir=${chrome}`, '--profile-directory=Profile 1', '--no-first-run', '--no-default-browser-check']])
+      host.stop()
+    }
+  })
+
+  test('open: the app takes its focus back once more when the opened profile says hello (it is up), once, not for another profile', async () => {
+    const chrome = browserDir({ 'Profile 1': { name: 'Work', ext: [DEV] }, 'Profile 2': { name: 'Home', ext: [DEV] } })
+    fs.symlinkSync('x-1', path.join(chrome, 'SingletonLock'))
+    const bin = path.join(tmp(), 'chrome')
+    fs.writeFileSync(bin, '')
+    let focused = 0
+    const ud = tmp()
+    const host = new ChromeProfilesHost({ userData: ud, dataDirName: 'Team AX', dev: true, execPath: '/x', tempDir: () => ud, team: () => null, findTries: 1, env: env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome}`, MYCEL_CHROME_BINARIES: `chrome=${bin}` }), exec: async () => true, keepFocus: () => () => { focused++ }, focusBackMs: 60_000 })
+    const markIn = (dir: string) => {
+      const m = crypto.randomBytes(32).toString('base64url')
+      const f = path.join(chrome, dir, 'Local Extension Settings', DEV)
+      fs.mkdirSync(f, { recursive: true })
+      fs.writeFileSync(path.join(f, '000003.log'), `junk appHelloMark"${m}"junk`)
+      return m
+    }
+    expect(await host.open({ browser: 'chrome', dir: 'Profile 1', page: true })).toBe('opened')
+    expect(focused).toBe(0)
+    await host.hello({ mark: markIn('Profile 2'), linkId: 'l2' })
+    expect(focused).toBe(0)
+    await host.hello({ mark: markIn('Profile 1'), linkId: 'l1' })
+    expect(focused).toBe(1)
+    await host.hello({ mark: markIn('Profile 1'), linkId: 'l1' })
+    expect(focused).toBe(1)
     host.stop()
   })
 

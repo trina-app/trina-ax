@@ -80,6 +80,7 @@ const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks
 import { LocalAppsHost } from './local-apps'
 import { DictationHost } from './dictation'
 import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
+import { keepFocus } from './focus-back'
 import { ChromeProfilesHost } from './chrome-profiles'
 import { LocalEngines } from './local-engines'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
@@ -474,16 +475,10 @@ const chromeProfiles = (process.platform === 'darwin' || process.platform === 'w
   ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, keepFocus: () => keepAppFocus(), ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
 /** The app's window had focus before it opened a browser profile for the AI: the returned function gives it back (the
- * browser takes focus when it opens a window; docs/decisions/20261207-browser-profile-opens-itself.md). Nothing when the
- * person was elsewhere. */
+ * browser takes focus when it opens a window; docs/decisions/20261207-browser-profile-opens-itself.md, Windows too:
+ * ./focus-back.ts). Nothing when the person was elsewhere. */
 function keepAppFocus(): () => void {
-  const w = win?.win
-  const had = !!w && !w.isDestroyed() && w.isFocused()
-  return () => {
-    if (!had || !w || w.isDestroyed()) return
-    if (process.platform === 'darwin') app.focus({ steal: true })
-    w.focus()
-  }
+  return keepFocus(win?.win, app, process.platform)
 }
 // Windows and Linux: the app keeps running in the notification area after its window closes (./tray.ts)
 const appTray = primary && keepsRunningInTray(process.platform, process.env)
