@@ -30,6 +30,7 @@ import { usePeople } from './people'
 import { usePresence } from './presence'
 import { useTyping } from './typing'
 import { useRooms } from './rooms'
+import { useSendQueue } from './sendQueue'
 import { chatMessageSound, chatThreadSound, roomMessageSound, startRoomSound, stopRoomSound } from './roomSound'
 import { useSession } from './session'
 import { isGuestMe } from '../lib/guests'
@@ -125,6 +126,10 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
     case 'turn.request.closed':
     case 'artifact.updated':
       useChats.getState().handleEvent(ev)
+      return
+    case 'chat.queue':
+      // my messages waiting in a chat changed, on this device or another (store/sendQueue.ts): the server's queue now
+      useSendQueue.getState().apply(ev.data.chatId, ev.data.queue)
       return
     case 'chat.thread':
       // a thread under an AI answer of a shared chat (store/chatThreads.ts): its replies and the line under the answer;
@@ -428,6 +433,8 @@ export function startLive() {
       activity?.connected()
       // ...and knows nothing of what it shows (lib/lookingAt.ts): the current screen once more
       lookingConnected()
+      // a change of my waiting messages may have been missed while the link was down: read them again
+      useSendQueue.getState().refreshAll()
       serverHello(serverVersion)
     },
   })

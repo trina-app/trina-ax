@@ -323,5 +323,10 @@
   "file": "connectors/remote-mcp/oauth.ts",
   "sql": "SELECT role FROM users WHERE id=?",
   "reason": "adminScopeVerified passes the role to mfaEligible for mcp:admin; a guest has no connector grant (guests never sign in to consent) and read as 'member' is never asked as an admin"
+ },
+ {
+  "file": "routes/chats.ts",
+  "sql": "SELECT id, username, name, role, locale, must_change_password FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL",
+  "reason": "the server's send of a person's own waiting messages (chat/send-queue.ts) builds their AuthInfo with the raw role exactly as auth/service.ts resolve does (a guest stays 'guest'), then runs the same checks as their own POST /messages"
  }
 ]

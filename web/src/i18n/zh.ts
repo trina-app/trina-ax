@@ -848,6 +848,8 @@ export const zh: Record<MessageKey, string> = {
   "outbox.waitingMany": "回答结束后，{n, plural, one {#条消息} other {#条消息}}会合并为一条一起发送。",
   "outbox.pausedStopped": "你停止了回答，所以这条还没有发送。",
   "outbox.pausedError": "回答没有完成，所以这条还没有发送。",
+  "outbox.pausedErrorWhy": "这条还没有发送：{reason}",
+  "outbox.notRestored": "部分等待发送的消息（{n} 条）无法恢复：文件已不存在，或这个对话无法接收它们。",
   "outbox.pausedAway": "这条消息还没有发送。",
   "outbox.sendNow": "立即发送",
   "outbox.edit": "编辑等待中的消息",

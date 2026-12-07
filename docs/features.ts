@@ -56,7 +56,7 @@ export const FEATURES: Feature[] = [
   { id: 'people.directory', name: 'People of the team', area: 'Sign-in & account', endpoints: ['listPeople'] },
 
   // ---------------- AI chat ----------------
-  { id: 'chat.conversation', name: 'Chat with the AI: send, stream, stop', area: 'AI chat', endpoints: ['createChat', 'getChat', 'listMessages', 'sendMessage', 'putChatWaiting', 'stop', 'getChatQueue', 'markChatSeen'], screens: ['/c/:chatId'] },
+  { id: 'chat.conversation', name: 'Chat with the AI: send, stream, stop', area: 'AI chat', endpoints: ['createChat', 'getChat', 'listMessages', 'sendMessage', 'putChatWaiting', 'listQueued', 'addQueued', 'editQueued', 'removeQueued', 'sendQueuedNow', 'queueEditing', 'queueStopSends', 'stop', 'getChatQueue', 'markChatSeen'], screens: ['/c/:chatId'] },
   { id: 'chat.list', name: 'Chat history: rename, pin, delete, restore', area: 'AI chat', endpoints: ['listChats', 'listChatGroups', 'updateChat', 'deleteChat', 'restoreChat', 'pinChat', 'unpinChat'], screens: ['/trash'] },
   { id: 'chat.list-folders', name: 'List folders: my own folders for AI chats, and my sidebar sections for conversations', area: 'AI chat', endpoints: ['*NavFolder*', 'setChatFolder', 'setRoomFolder'] },
   { id: 'rooms.categories', name: 'Conversation categories (team-wide, made by admins): no longer shown in the app since sidebar sections; kept on the server until a cleanup', area: 'AI chat', endpoints: ['*RoomCategor*', 'setRoomCategory'] },

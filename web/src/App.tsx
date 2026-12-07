@@ -15,7 +15,7 @@ import { useLocale, useT } from './i18n'
 import { useChats } from './store/chats'
 import { useChatThreads } from './store/chatThreads'
 import { useDeckBuilds } from './store/deckBuilds'
-import { useSendQueue } from './store/sendQueue'
+import { uploadStoredQueues, useSendQueue } from './store/sendQueue'
 import { useProjects } from './store/projects'
 import { useFileLists } from './store/fileLists'
 import { useListCache } from './store/listCache'
@@ -225,6 +225,14 @@ const restoreUploadsOf = (s: ReturnType<typeof useSession.getState>) => {
 }
 restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
+// messages an older page of this app kept waiting in this browser go to the server once, for the person signed in
+// (store/sendQueue.ts uploadStoredQueues: kept paused there, removed here); not during a forced password change
+const uploadQueuesOf = (s: ReturnType<typeof useSession.getState>) => {
+  const user = s.status.kind === 'signed-in' ? s.status.me?.user : null
+  if (user?.id && !user.mustChangePassword) void uploadStoredQueues(user.id)
+}
+uploadQueuesOf(useSession.getState())
+useSession.subscribe(uploadQueuesOf)
 // recovery codes on screen (the admin step-up's setup, components/stepup/StepUp.tsx) belong to the sign-in that made
 // them: a sign-out takes them off (never shown to the next)
 // (and another person's sign-in over this one: they belong to the person who made them). A server that does not
