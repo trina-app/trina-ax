@@ -7,7 +7,6 @@ import type { AppContext } from '../../context'
 import type { AuthInfo } from '../../services'
 import { audit } from '../../admin/audit'
 import { mfaEligible, mfaOff } from '../../auth/mfa'
-import type { Role } from '@mycel/shared/api'
 import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, resourceMatches, scopes, secret, validOrigin, BROWSER_SCOPE } from './policy'
 import { pruneScopes } from './scope'
 
@@ -137,9 +136,8 @@ export function dropAdminScope(db: Database, userId: string, reason: 'role' | 's
  * reaches no Google data, so it needs no step-up (docs/decisions/20261207-step-up-google-data-only.md; before, the
  * approving sign-in's step-up was needed). Checked when the tools are listed and called (tools.ts), not only at consent.
  */
-export function adminScopeVerified(ctx: AppContext, g: Pick<Grant, 'user_id' | 'session_id'>): boolean {
-  const u = ctx.db.query('SELECT role FROM users WHERE id=?').get(g.user_id) as { role: Role } | null
-  return !!u && (u.role === 'owner' || u.role === 'admin')
+export function adminScopeVerified(ctx: { db: Database }, g: Pick<Grant, 'user_id'>): boolean {
+  return isTeamAdmin(ctx.db, g.user_id)
 }
 
 /**
@@ -343,7 +341,7 @@ export class RemoteOAuth {
   /** mcp:admin (the team's groups, never its Google data): an active owner or admin; no step-up
    * (docs/decisions/20261207-step-up-google-data-only.md) */
   private mayGrantAdmin(auth: AuthInfo): boolean {
-    return isTeamAdmin(this.db, auth.user.id)
+    return adminScopeVerified(this, { user_id: auth.user.id })
   }
   /**
    * `scopes`: what the app asked for (its mcp:write is the write box's starting state). `optional`: the boxes
