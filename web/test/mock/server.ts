@@ -693,13 +693,15 @@ export class MockServer {
   }
   /** the sites a person allowed and her Full internet switch (GET /api/dev-env/sites); per person, like the server */
   devEnvSites = new Map<string, { sites: { host: string; createdAt: string }[]; full: boolean }>()
+  /** POST /__test/dev-env {fullTeamOff: true}: the team's "allow all sites" policy is off until the next reset */
+  devEnvFullTeamOff = false
   devEnvSitesOf(userId: string) {
     if (!this.devEnv?.srt) fail('not_found', 404)
     const mine = this.devEnvSites.get(userId) ?? { sites: [], full: false }
     this.devEnvSites.set(userId, mine)
     const base = { fullAvailable: true, fullWarningVersion: 1, maxSites: 100 }
     if (this.devEnvTeam.network === 'offline') return { state: 'no_network' as const, sites: [], fullInternet: false, teamSites: [], ...base }
-    return { state: 'on' as const, sites: mine.sites, fullInternet: mine.full, teamSites: ['registry.npmjs.org', 'pypi.org', 'github.com', ...this.devEnvTeam.extraDomains], ...base }
+    return { state: 'on' as const, sites: mine.sites, fullInternet: mine.full && !this.devEnvFullTeamOff, fullTeamOff: this.devEnvFullTeamOff, teamSites: ['registry.npmjs.org', 'pypi.org', 'github.com', ...this.devEnvTeam.extraDomains], ...base }
   }
   devEnvTeamView() {
     if (!this.devEnv) fail('not_found', 404)
@@ -795,6 +797,7 @@ export class MockServer {
     this.devEnvTeam = MockServer.devEnvTeamDefault()
     this.notifyPrefs = MockServer.notifyPrefsDefault()
     this.devEnvSites = new Map()
+    this.devEnvFullTeamOff = false
     this.epoch = uuidv7()
     this.seq = 0
     this.buffer = []
@@ -2258,7 +2261,16 @@ export class MockServer {
       const markUrl = 'https://docs.example.co.kr/r/c2fsyxj5ltk4nzy1ndmy'
       // "browsersite": like the in-app browser asking to open an office-network address (once / always / deny)
       const request: TurnRequest = /devenvsite/i.test(prompt)
-        ? { kind: 'dev_env_site', requestId, host: 'api.openweathermap.org', command: 'curl -s https://api.openweathermap.org/data/2.5/weather?q=Seoul' }
+        // (one card for every host the command was refused, docs/decisions/20261207-devenv-net-one-card.md):
+        // "devenvsite": three hosts, "Allow all sites" offered (off with /__test/dev-env fullTeamOff); "devenvsiteone":
+        // one host; "devenvsitenoalways": the team's Always switch is off (this answer only)
+        ? (() => {
+          const one = /devenvsiteone/i.test(prompt), noAlways = /devenvsitenoalways/i.test(prompt)
+          const hosts = one ? ['api.openweathermap.org'] : ['www.reddit.com', 'hn.algolia.com', 'api.github.com']
+          const command = one ? 'curl -s https://api.openweathermap.org/data/2.5/weather?q=Seoul' : 'python3 skills/last30days/scripts/last30days.py "AI agents" --days 30'
+          return { kind: 'dev_env_site' as const, requestId, host: hosts[0]!, hosts, command, ...(one ? {} : { more: 2 }),
+            ...(noAlways ? { noAlways: true as const } : { full: this.devEnvFullTeamOff ? 'team_off' as const : 'yes' as const }) }
+        })()
         : /browsersite/i.test(prompt)
         ? { kind: 'browser_site', requestId, url: 'http://10.0.0.5/intranet/', host: '10.0.0.5', reason: '사내 문서 페이지를 열려고 해요.' }
         // "chromesite": the Chrome site card of a call in the person's browser profile, with "all sites in this profile"
@@ -2310,9 +2322,10 @@ export class MockServer {
       pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
       delete waits.waiting
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits } })
-      if (request.kind === 'dev_env_site' && answer === 'always') {
+      if (request.kind === 'dev_env_site' && (answer === 'always' || answer === 'all')) {
         const mine = this.devEnvSites.get(user.id) ?? { sites: [], full: false }
-        if (!mine.sites.some((x) => x.host === request.host)) mine.sites.push({ host: request.host, createdAt: now() })
+        if (answer === 'all') mine.full = true
+        else for (const host of request.hosts ?? [request.host]) if (!mine.sites.some((x) => x.host === host)) mine.sites.push({ host, createdAt: now() })
         this.devEnvSites.set(user.id, mine)
       }
       prompt += ` answered:${JSON.stringify(answer)}`
@@ -4076,6 +4089,7 @@ export class MockServer {
     setMyDevEnvFullInternet: (c) => {
       const now_ = this.devEnvSitesOf(c.user.id)
       if (c.body.on && (now_.state !== 'on' || c.body.acceptWarning !== 1)) fail('conflict', 409, 'Accept the Full internet warning first.')
+      if (c.body.on && this.devEnvFullTeamOff) fail('conflict', 409, "Your team doesn't allow all sites.")
       this.devEnvSites.get(c.user.id)!.full = c.body.on
       return this.devEnvSitesOf(c.user.id)
     },
@@ -7116,6 +7130,7 @@ export class MockServer {
     else if (p === '/__test/html-pdf') this.htmlPdf = body.on !== false
     else if (p === '/__test/dev-env') {
       if (body.network === 'offline') this.devEnvTeam.network = 'offline'
+      this.devEnvFullTeamOff = body.fullTeamOff === true
       if (Array.isArray(body.sites)) this.devEnvSites.set(this.users[0]!.id, { sites: (body.sites as string[]).map((host) => ({ host, createdAt: now() })), full: false })
       this.devEnv = { srt: { running: [], waiting: [] } }
     }

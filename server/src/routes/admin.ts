@@ -34,6 +34,7 @@ import { oftenAskedSwitched } from '../chat/often-asked'
 import { isGuestUser } from '../credentials/guest-ai'
 import { AUTO_MODE_CHANGED, BROWSER_POLICY_CHANGED, GUEST_FILE_LIMIT_CHANGED, enginesEnabled, getSetting, getTeamSettings, setSetting, LOCALE_CHANGED, setEnginesEnabled, SPEECH_CHANGED, updateTeamSettings, WEB_ACCESS_CHANGED } from '../admin/settings'
 import { teamPolicyOff } from '../tools/web-allow-all'
+import { devEnvFullPolicyOff } from '../devenv/sites'
 import { ROOM_ALERTS_CHANGED } from '../rooms/alerts'
 import { credentialsOf, noticeOwners } from '../credentials/store'
 import { unsealOrFail } from '../credentials/service'
@@ -463,7 +464,12 @@ export const adminRoutes: RouteModule = {
       let turnedOff: string[] = []
       const next = ctx.db.transaction(() => {
         const n = updateTeamSettings(ctx.db, body, auth.user.id)
-        if ((cur.browserAllowAll && cur.webAllowAll) && !(n.browserAllowAll && n.webAllowAll)) turnedOff = teamPolicyOff(ctx.db, auth.user.id)
+        if ((cur.browserAllowAll && cur.webAllowAll) && !(n.browserAllowAll && n.webAllowAll)) {
+          // the same policy covers the AI's commands (devenv/sites.ts): their Full internet goes off first, while the
+          // epoch still says which rows counted
+          devEnvFullPolicyOff(ctx.db, auth.user.id)
+          turnedOff = teamPolicyOff(ctx.db, auth.user.id)
+        }
         // "Show what the team often asks": off, every list goes at once; on, counting starts again from now
         if (n.oftenAsked !== cur.oftenAsked) oftenAskedSwitched(ctx.db, n.oftenAsked)
         return n

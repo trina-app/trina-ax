@@ -137,6 +137,24 @@ export const srtSocketProblems = (tmp: string): string[] => srtSocketPaths(tmp).
 /** the logs of a run: in a shared chat the folder of its people and their view (chat-logs/<chat>/<key>: the logs of the
  * chat's jobs and dev servers, which a later command of the same people reads; another audience, another empty folder),
  * else the person's */
+/** The deny record of one foreground command (srt-full.mjs, docs/decisions/20261207-devenv-net-one-card.md): the hosts
+ * srt refused because they are on no list, next to the run's exit file. The settings hide it from the run itself. */
+export const denyRecordFile = (logs: string, runId: string) => path.join(logs, `${runId}.hosts`)
+/** The environment variable that asks full.mjs for the record (never an argv flag: an older full.mjs passes argv on) */
+export const DENY_RECORD_ENV = 'TRINA_SRT_DENY_RECORD'
+/** The record's contents: one host per line (at most 200), then `#count <n>` (absent: the run was killed). Junk lines
+ * are dropped; the hosts are checked again by the caller before any of them is shown. */
+export function parseDenyRecord(text: string): { hosts: string[]; total: number } {
+  const hosts: string[] = []
+  let total = -1
+  for (const raw of text.slice(0, 64 * 1024).split('\n')) {
+    const line = raw.trim().toLowerCase()
+    const m = /^#count (\d{1,7})$/.exec(line)
+    if (m) { total = Number(m[1]); continue }
+    if (line && line.length <= 253 && /^[a-z0-9_.:-]+$/.test(line) && !hosts.includes(line) && hosts.length < 200) hosts.push(line)
+  }
+  return { hosts, total: Math.max(total, hosts.length) }
+}
 export const runLogs = (base: string, o: RunOwnerPaths) => (o.sharedChat ? sharedLogs(base, o.sharedChat, o.logKey) : personLogs(base, o.userId))
 /** the logs folder of a shared chat's runs for one key (sharedLogKey); a run of a shared chat with no key is refused */
 export const sharedLogs = (base: string, chatId: string, key: string | null | undefined) => {
@@ -602,7 +620,7 @@ export interface ScopeLimits { cpus: number; memoryMiB: number; pids: number; ru
 /** The argv of one run on an older install (no run template yet): systemd-run makes the scope with the limits, run-wrap
  * sets rlimits and the OOM score and writes the exit code, srt runs the command. One argv, no shell. Remove with the
  * scope path when every server has the template. */
-export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; exitFile: string; settingsFile: string; command: string; full?: boolean }): string[] {
+export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
   const m = o.limits.memoryMiB
   return [
     SRT_PATHS.systemdRun, '--scope', '--quiet', '--no-ask-password',
@@ -615,8 +633,10 @@ export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; e
   ]
 }
 /** the command line of srt in a run (after run-wrap's `<exit-file> --`) */
-export function srtArgv(o: { settingsFile: string; command: string; full?: boolean }): string[] {
-  return [SRT_PATHS.node, o.full ? SRT_PATHS.cliFull : SRT_PATHS.cli, '--settings', o.settingsFile, '-c', o.command]
+export function srtArgv(o: { settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
+  // full.mjs for Full internet, and for a run that asks for srt's deny record (it acts as cli.js with a strict list,
+  // keeps the record and takes TRINA_SRT_DENY_RECORD out of the command's environment)
+  return [SRT_PATHS.node, o.full || o.record ? SRT_PATHS.cliFull : SRT_PATHS.cli, '--settings', o.settingsFile, '-c', o.command]
 }
 
 /** The run's cgroup values for `systemctl set-property --runtime` before the start of its unit. The template sets
@@ -642,7 +662,7 @@ export function unitArgs(o: { cwd: string; stdoutFile: string; stderrFile: strin
 }
 
 /** run-wrap and srt, also used with no systemd (MYCEL_DEV_ENV_SRT_DIRECT=1: the Docker attack test). */
-export function wrappedArgv(o: { exitFile: string; settingsFile: string; command: string; full?: boolean }): string[] {
+export function wrappedArgv(o: { exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
   return [SRT_PATHS.runWrap, o.exitFile, '--', ...srtArgv(o)]
 }
 

@@ -9,6 +9,8 @@ export interface RunExit {
   stderr: string
   truncated: boolean
   ms: number
+  /** the hosts srt refused because they are on no list (its deny record, srt-full.mjs), unchecked; absent: no record */
+  blocked?: { hosts: string[]; total: number }
 }
 
 /** A job or dev server as one poll of the runner sees it. code: null while it runs, and when no exit code is known.

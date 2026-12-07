@@ -21,6 +21,9 @@ export interface SpawnSpec {
   command: string
   /** Full internet: run srt through full.mjs (the settings have strictAllowlist false) */
   full?: boolean
+  /** srt's deny record is asked for (env TRINA_SRT_DENY_RECORD): run srt through full.mjs too, which keeps it and takes
+   * the variable out of the command's environment */
+  record?: boolean
   /** stdout and stderr go here (the same file for a job); never a pipe */
   stdoutFile: string
   stderrFile: string
@@ -309,7 +312,7 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
       }
       const out = openOut(s.stdoutFile), err = s.stderrFile === s.stdoutFile ? out : openOut(s.stderrFile)
       try {
-        const p = Bun.spawn(scopeArgv({ runId: s.runId, id: s.id, limits: s.limits, exitFile: s.exitFile, settingsFile: s.settingsFile, command: s.command, full: s.full }), {
+        const p = Bun.spawn(scopeArgv({ runId: s.runId, id: s.id, limits: s.limits, exitFile: s.exitFile, settingsFile: s.settingsFile, command: s.command, full: s.full, record: s.record }), {
           cwd: s.cwd, env: s.env, stdin: 'ignore', stdout: out, stderr: err,
         })
         p.unref()

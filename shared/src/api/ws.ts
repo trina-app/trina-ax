@@ -379,8 +379,18 @@ export const ConnectServiceRequest = z.object({
 export const DevEnvSiteRequest = z.object({
   kind: z.literal('dev_env_site'),
   requestId: z.string(),
-  /** the host name, checked by the server (no address, no local name, not the team server) */
+  /** the host name, checked by the server (no address, no local name, not the team server); with `hosts`, the first */
   host: z.string(),
+  /** every host this card asks for, checked by the server, at most DEV_ENV_CARD_HOSTS; "only these sites" grants exactly
+   * these (docs/decisions/20261207-devenv-net-one-card.md). Older servers: absent (one host) */
+  hosts: z.array(z.string()).max(8).optional(),
+  /** how many more hosts the command was refused that this card does not list (only "all sites" covers them) */
+  more: z.number().int().min(0).optional(),
+  /** "Allow all sites" (the person's command internet: all sites): yes = offered; team_off = the team's policy is
+   * off (the card says so); absent = not offered (this server cannot, or the team's Always switch is off) */
+  full: z.enum(['yes', 'team_off']).optional(),
+  /** the team's Always switch is off: the card offers "this answer only" and no Always (as the office card) */
+  noAlways: z.literal(true).optional(),
   /** the command that needs it, secrets hidden */
   command: z.string().optional(),
   /** the person's own list of allowed sites is full (DEV_ENV_MAX_USER_SITES): the card offers no Always and says so,

@@ -329,6 +329,9 @@ pinned 0.0.81) on the server, and the engine and model token never enter the run
   [`shared/src/dev-env-domains.ts:6-13`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/shared/src/dev-env-domains.ts#L6-L13), plus team and person additions. Private, link-local, loopback and metadata
   ranges are always denied, also with a person's "Full internet" switch [`server/src/devenv/srt/config.ts:213-217`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/server/src/devenv/srt/config.ts#L213-L217),
   [`server/src/devenv/srt/config.ts:311-320`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/server/src/devenv/srt/config.ts#L311-L320).
+  When a command is refused hosts on no list, the person gets one card for all of them: "Allow all sites" turns that
+  switch on (only while the team's "allow all sites" policy is on, checked at every run), "Allow only these sites"
+  allows exactly the hosts listed ([decision](decisions/20261207-devenv-net-one-card.md)).
 - Each run runs as its own system account `axrun`, not the server account: outside srt it still cannot read the
   database, secrets, config, the Codex login or `team/.system`. Root gives it the team folder through POSIX ACLs and
   never follows a link while doing so ([decision](decisions/20261202-devenv-run-account.md); attack suite

@@ -119,7 +119,7 @@ const parse = (s: string): TurnRequest | null => {
   try { const v = JSON.parse(s) as TurnRequest; return v && typeof v.kind === 'string' && typeof v.requestId === 'string' ? v : null } catch { return null }
 }
 /** what a card asks, in words (a browser site card: its reason) */
-const cardWords = (r: TurnRequest): string => (r.kind === 'ask_user' ? r.question : r.kind === 'browser_site' ? r.reason ?? r.host : r.kind === 'dev_env_site' ? r.host : r.name)
+const cardWords = (r: TurnRequest): string => (r.kind === 'ask_user' ? r.question : r.kind === 'browser_site' ? r.reason ?? r.host : r.kind === 'dev_env_site' ? (r.hosts?.length ? r.hosts : [r.host]).join(', ') : r.name)
 const metaOf = (s: string | null | undefined): CallMeta => {
   if (!s) return {}
   try {
