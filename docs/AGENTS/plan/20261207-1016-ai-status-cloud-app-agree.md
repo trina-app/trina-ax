@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 10:16
 - Branch: `fix/ai-status-cloud-app-agree`
-- Status: in progress
+- Status: done
 - Where: server (system diagnostics, `server/src/system/ops.ts` and `messages.ts`). Why: wording of one check state
   (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. Wording of an existing check; no new feature, API, setting or schema value.
@@ -53,4 +53,4 @@ tests/unit/engine-limited-status.test.ts`.
 
 ## Result
 
-(at the end)
+Built as planned: with one engine working, the other engine with no AI connection says "Not connected. Optional: your team already uses <name>." (six languages); with none, the old line stays. Tests: fresh-team-failing-checks (new case, both ways), engine-limited-status, typecheck, check:prepush (guard tests that timed out on a loaded Mac pass alone). Paired console change: trina-cloud #242 names the AI that works.
