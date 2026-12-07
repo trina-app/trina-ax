@@ -13,7 +13,7 @@
   waited in one browser's storage: a message queued on the phone was not on the desktop and went only when the phone
   app ran again, and in shared chats two browsers raced at the answer's end (the server kept places in memory that the
   browsers had to keep saying). This is also the base the steering work needs (D3 of the plan).
-- **Rule:** the waiting messages are kept by the server (`chat_queued_messages`, `chat_queued_state`, migration 480),
+- **Rule:** the waiting messages are kept by the server (`chat_queued_messages`, `chat_queued_state`, migration 482),
   per person and chat, and the server sends them when the answer ends, as one message (the browser's `combine`, moved
   to `server/src/chat/send-queue.ts`: texts joined by a blank line, attachments together, at most 100 attachments and
   200,000 characters; the rest wait for the next answer; messages under another `lead` go in the next one). The send

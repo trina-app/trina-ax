@@ -41,26 +41,28 @@ afterAll(async () => { for (const s of Object.values(ws)) s?.close(); await h.cl
 
 describe('a waiting message is its author\'s alone', () => {
   test('every other person: the list is their own (empty) or the 404 of a missing chat; edit, remove, send-now, editing and stop-sends never touch bob\'s', async () => {
+    const step = async <T>(label: string, p: Promise<T>) => { try { return await p } catch (e) { throw new Error(`${label}: ${(e as ApiError).status}`) } }
     for (const who of ['alice', 'erin'] as const) {
-      const mine = await h.api(who).call(API.listQueued, { params: { id: chatId } })
+      const mine = await step(`${who} list`, h.api(who).call(API.listQueued, { params: { id: chatId } }))
       expect(mine.items).toEqual([])
       expect(JSON.stringify(mine)).not.toContain(CANARY)
       expect((await errOf(h.api(who).call(API.editQueued, { params: { id: chatId, itemId }, body: { content: 'taken over' } }))).status).toBe(404)
-      await h.api(who).call(API.removeQueued, { params: { id: chatId, itemId } })
-      await h.api(who).call(API.queueEditing, { params: { id: chatId }, body: { itemId } })
-      await h.api(who).call(API.sendQueuedNow, { params: { id: chatId }, body: {} })
+      await step(`${who} remove`, h.api(who).call(API.removeQueued, { params: { id: chatId, itemId } }))
+      await step(`${who} editing`, h.api(who).call(API.queueEditing, { params: { id: chatId }, body: { itemId } }))
+      await step(`${who} send-now`, h.api(who).call(API.sendQueuedNow, { params: { id: chatId }, body: {} }))
     }
     for (const who of ['carol', 'dana'] as const) {
-      for (const p of [
-        h.api(who).call(API.listQueued, { params: { id: chatId } }),
-        h.api(who).call(API.addQueued, { params: { id: chatId }, body: { id: crypto.randomUUID(), content: 'x', attachmentIds: [] } }),
-        h.api(who).call(API.editQueued, { params: { id: chatId, itemId }, body: { content: 'x' } }),
-        h.api(who).call(API.removeQueued, { params: { id: chatId, itemId } }),
-        h.api(who).call(API.sendQueuedNow, { params: { id: chatId }, body: {} }),
-        h.api(who).call(API.queueEditing, { params: { id: chatId }, body: { itemId: null } }),
-        h.api(who).call(API.queueStopSends, { params: { id: chatId } }),
+      // one call at a time: a rejected call made ahead of its await would be an unhandled rejection
+      for (const call of [
+        () => h.api(who).call(API.listQueued, { params: { id: chatId } }),
+        () => h.api(who).call(API.addQueued, { params: { id: chatId }, body: { id: crypto.randomUUID(), content: 'x', attachmentIds: [] } }),
+        () => h.api(who).call(API.editQueued, { params: { id: chatId, itemId }, body: { content: 'x' } }),
+        () => h.api(who).call(API.removeQueued, { params: { id: chatId, itemId } }),
+        () => h.api(who).call(API.sendQueuedNow, { params: { id: chatId }, body: {} }),
+        () => h.api(who).call(API.queueEditing, { params: { id: chatId }, body: { itemId: null } }),
+        () => h.api(who).call(API.queueStopSends, { params: { id: chatId } }),
       ]) {
-        const e = await errOf(p)
+        const e = await errOf(call())
         expect(e.status).toBe(404)
         expect(JSON.stringify(e.body)).not.toContain(CANARY)
       }

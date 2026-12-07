@@ -14,7 +14,7 @@ import { parseDenyRecord } from '../../server/src/devenv/srt/config'
 type Db = ReturnType<typeof openDb>
 const addUser = (db: Db, id: string) => db.query("INSERT INTO users (id, username, name, role) VALUES (?, ?, ?, 'member')").run(id, id, id)
 
-/** a database as the build before migration 480 left it (every other migration applied), `seed` run on it, then the
+/** a database as the build before migration 481 left it (every other migration applied), `seed` run on it, then the
  * update */
 function updated(name: string, seed: (db: Db) => void) {
   const dir = path.join(WORK, `dev-env-full-epoch-${name}`), part = path.join(dir, 'before')
@@ -31,7 +31,7 @@ const fresh = (name: string) => {
   return openDb(path.join(dir, 'app.db'))
 }
 
-describe('migration 480', () => {
+describe('migration 481', () => {
   test('a team with epoch 2 that had Full on keeps it after the migration', () => {
     const db = updated('epoch2', (d) => {
       addUser(d, 'alice'); addUser(d, 'bob')

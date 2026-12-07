@@ -10,7 +10,7 @@ import { QUEUE_ITEMS_MAX, type Attachment, type ChatQueue, type MessageStatus } 
 import { HttpError } from '../../server/src/http/errors'
 import { combine, combinedClientId, combinedTyped, SendQueue, type QueueSend } from '../../server/src/chat/send-queue'
 
-const MIGRATION = fs.readFileSync(path.join(import.meta.dir, '../../server/migrations/480_b_chat_send_queue.sql'), 'utf8')
+const MIGRATION = fs.readFileSync(path.join(import.meta.dir, '../../server/migrations/482_b_chat_send_queue.sql'), 'utf8')
 const CHAT = '0190a000-0000-7000-8000-000000000001'
 const OTHER = '0190a000-0000-7000-8000-000000000002'
 const from = { sessionId: 's1', clientKind: 'web', windowId: null }

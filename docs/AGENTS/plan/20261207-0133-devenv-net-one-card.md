@@ -158,7 +158,7 @@ again if it is still needed.` The AI decides. A job or dev server's notice says 
   AI commands)", with its hint saying commands can send files.
   - **Checked when read, not only when written.** `fullInternet()` (`sites.ts:44`) counts the row only while the team
     allows it and the row's epoch is the team's current policy epoch, the way `webAllowAll` does (epoch +
-    `teamAllowsWebAll`). `dev_env_user_net` gets an `epoch` column (migration 480 in B's range, beside 247 that made the table; first planned as 709, number checked on `dev` before
+    `teamAllowsWebAll`). `dev_env_user_net` gets an `epoch` column (migration 481 in B's range, beside 247 that made the table; first planned as 709, number checked on `dev` before
     writing it). **The migration backfills existing rows with the team's current `web.allowAllEpoch`**: a `DEFAULT 0`
     alone would quietly turn Full off for people on a team whose epoch is above 0. A row written under an older policy never counts, so a policy turned off between a read and a write
     cannot leave Full on. Turning the policy off also turns the rows off and stops runs that started with Full
@@ -235,7 +235,7 @@ for the owner's answer and is its own small PR.
   - team policy off → card without the first button, a forged `all` refused, Settings switch refused, an existing Full
     row stops counting at read time (epoch);
   - a killed run (no count line) still raises the card for the hosts it appended;
-  - migration 480: a team with epoch 2 whose member had Full on keeps it after the migration;
+  - migration 481: a team with epoch 2 whose member had Full on keeps it after the migration;
   - team Always off → only 이번만 허용 / 허용 안 함, a forged `always` / `all` refused;
   - record lines with an IP, a local name or junk never reach a card; a 1,000-entry flood keeps the real hosts;
   - an old `full.mjs` (no env support) → runs as today, fallback path;
