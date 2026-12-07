@@ -1,1 +1,0 @@
-- Setup, connecting AI and managing the team no longer stop for an extra verification step.
