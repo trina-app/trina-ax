@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 12:55
 - Branch: `feat/browser-followups`
-- Status: in progress
+- Status: done
 - Where: server/src/chrome (computer.ts, history.ts) and the two history callers (chat/browser-history.ts,
   connectors/remote-mcp/browser.ts). Why: two gaps left after #1234 (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (fixes an existing feature to match the accepted two-state rule; no API, setting or wording
@@ -60,4 +60,7 @@ about history search.
 
 ## Result
 
-Filled in at the end.
+Built as planned, on dev after #1234. `wakeOnce` asks the window `reach` counted; history search opens a connected
+closed profile through the callers' `wake` (named, or the only one on this computer when none is named and none is
+online) and gives a not-connected reason otherwise. Four new tests in tests/unit/chrome-profile-open.test.ts. PR: the
+pull request of `feat/browser-followups` into dev.
