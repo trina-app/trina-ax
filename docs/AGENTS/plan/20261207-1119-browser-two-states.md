@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 11:19
 - Branch: `feat/browser-two-states`
-- Status: in progress
+- Status: done
 - Where: server (chrome/computer.ts, chrome/profiles.ts, routes/chrome.ts, chat/turn.ts, chat/prompt.ts,
   connectors/remote-mcp/browser.ts), shared (api/chrome.ts `ChromeLink`), web (Settings › AI browser). Why: one state
   rule for a linked profile, read by the Settings page and the AI (docs/REPOSITORY-RULES.md).
@@ -60,4 +60,9 @@ removed reads Connected until a call fails (inside the app the computer's profil
 
 ## Result
 
-(filled in at the end)
+Built as planned. Server: `ChromeComputers.reach` / `closedState` (one rule for wake, Settings and the AI);
+`ChromeLink.available` + `notConnected`; `notConnectedFix` gives the AI the one thing to tell the user; a profile that
+cannot open is refused with that reason and never woken; `list_browser_profiles` drops `open` for `state` +
+`whatToDo`. Web: Connected / Not connected with one hint by reason; the `opensItself` prop and the "Closed" keys are
+gone. Tests: chrome-link.test.tsx (41 pass); chrome-profile-open, remote-mcp-browser, chrome-computer,
+chrome-history, chrome-qa-run3 (96 pass); typecheck; check:prepush.

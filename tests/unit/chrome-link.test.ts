@@ -287,7 +287,7 @@ describe('turns', () => {
       const r = await h.api('alice', { window: 'win-web-aaaa3', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'navigate', args: { url: 'https://example.net/' } }, { tool: 'navigate', args: { url: 'https://example.net/', profile: 'Closed one' } }), clientMessageId: cm(), attachmentIds: [] } })
       const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
       expect(done.data.message.content).toContain('Several browser profiles are open')
-      expect(done.data.message.content).toContain('is not open now')
+      expect(done.data.message.content).toContain('is not connected now')
       expect([...ea.calls(), ...eb.calls()].filter((c) => c.turnId === r.turnId).length).toBe(0)
     } finally { win.close(); ea.ws.close(); eb.ws.close() }
   })
@@ -467,9 +467,9 @@ test('the AI\'s profile list names each profile\'s account (only where the turn 
     { name: 'me@home.example', id: 'l2', online: false, email: 'me@home.example' },
     { name: 'Shared', id: 'l3', online: true },
   ] })
-  expect(out).toContain('"Work" (id l1; account ann@work.example); sites allowed there: example.org')
+  expect(out).toContain('"Work" (id l1; account ann@work.example); connected; sites allowed there: example.org')
   // the name is the account already: said once
-  expect(out).toContain('"me@home.example" (id l2) (not open now)')
+  expect(out).toContain('"me@home.example" (id l2); not connected now')
   expect(out).toContain('"Shared" (id l3)')
   expect(out).toContain('(its name, account or id)')
 })
@@ -647,7 +647,7 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
     } finally { s1(); s2(); desk.close(); e.ws.close(); h.ctx.db.query("DELETE FROM user_browser_target WHERE user_id = 'alice'").run() }
   })
 
-  test('a desktop-app turn with the linked profile closed: an unnamed call uses the app\'s browser; naming the closed one is refused with how to open it', async () => {
+  test('a desktop-app turn with the linked profile closed: an unnamed call uses the app\'s browser; naming the closed one is refused with what to do (two states, docs/decisions/20261207-browser-two-states.md)', async () => {
     unlinkAllOf('alice')
     await link('alice', 'Work')
     const desk = await h.ws('alice', { windowId: 'win-desk-dddd2', client: 'desktop', pane: 1 })
@@ -660,9 +660,9 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
       const done = await desk.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
       expect(deskCalls(desk, r.turnId).map((c) => c.tool)).toEqual(['navigate'])
       const out = done.data.message.content as string
-      expect(out).toContain('The browser profile "Work" is not open now')
-      expect(out).toContain('(not open now)')
-      expect(out).toContain('If a profile in the list is not open now (and does not open by itself), say so plainly and how to bring it online')
+      expect(out).toContain('The browser profile "Work" is not connected now: ')
+      expect(out).toContain('; not connected now: ')
+      expect(out).toContain('If the profile they need is not connected, say plainly that it is not connected and the one thing its line says to do')
       // ...and one that is not linked any more is said as such (QA TC-9606)
       expect(out).toContain('opening its browser does not bring it back')
     } finally { s2(); desk.close() }
@@ -681,7 +681,8 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
       expect(tools!.split(',')).not.toContain('navigate')
       expect(sys).toContain("## Browser (the user's own browser profiles)")
       expect(sys).toContain('"Work" (id ')
-      expect(sys).toContain('say plainly that it is not connected right now and how to connect it')
+      expect(sys).toContain('say plainly that it is not connected right now and the one thing its line above says to do')
+      expect(sys).toContain('none of them is connected now')
       expect(sys).not.toContain('There is no browser in this app')
     } finally { win.close() }
   })

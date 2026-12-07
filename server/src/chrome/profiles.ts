@@ -1,6 +1,7 @@
 // Which of the person's linked browser profiles a browser call goes to (docs/decisions/20261128-trina-in-chrome.md).
 // One rule for the in-app AI (chat/tools.ts) and the person's own MCP apps (connectors/remote-mcp/browser.ts).
 import { PRODUCT } from '@mycel/shared'
+import type { ChromeNotConnected } from '@mycel/shared/api'
 import { urlsOf } from '../realtime/browser-tools'
 import { siteCovers } from './store'
 
@@ -19,7 +20,21 @@ export const NOT_LINKED = `A profile the user names that is not among their link
  * "Windows PC"), when known (docs/decisions/20261201-device-facts-phase0.md) */
 /** `opens`: closed now, but the desktop app of the computer that holds it is open: a call that needs it opens it there
  * (chrome/computer.ts wake, docs/decisions/20261207-browser-profile-opens-itself.md) */
-export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; allSites?: boolean; app?: boolean; here?: boolean | null; device?: string | null; opens?: boolean }
+/** `notConnected`: closed and it cannot open by itself now, and why (chrome/computer.ts reach): the AI tells the person
+ * the one thing to do (docs/decisions/20261207-browser-two-states.md) and the server does not try to open it */
+export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; allSites?: boolean; app?: boolean; here?: boolean | null; device?: string | null; opens?: boolean; notConnected?: ChromeNotConnected }
+
+/**
+ * A linked profile has two states for the person and the AI (docs/decisions/20261207-browser-two-states.md): connected
+ * (online, or closed while its computer's desktop app opens it by itself) or not connected. Whether its window is open is
+ * never the person's business. Not connected: the one thing to tell the user, by why (chrome/computer.ts reach).
+ */
+export function notConnectedFix(why: ChromeNotConnected): string {
+  const app = PRODUCT.displayName
+  if (why === 'no_app') return `the ${app} desktop app is not open on the computer that has this profile: tell the user to open the ${app} app on that computer (it then opens the profile by itself whenever you need it)`
+  if (why === 'old_app') return `the ${app} desktop app on the computer that has this profile is too old to open it by itself: tell the user to update the ${app} app on that computer (quit and open it again to update)`
+  return `${app} does not know which computer this profile is on (it was connected from the extension's icon): tell the user to open that browser profile once, or to connect it again from Settings › AI browser in the ${app} desktop app on that computer, so it opens by itself from then on`
+}
 
 /** "Work" on another computer as a step and the AI say it: "Work · MacBook Pro"; on this computer (or unknown) the name only */
 export const profileWhere = (p: Pick<ChromeProfile, 'label' | 'here' | 'device'>) => (p.here === false && p.device ? `${p.label} · ${p.device}` : p.label)
@@ -51,6 +66,8 @@ export function wakeNote(outcome: 'no_app' | 'old_app' | 'failed' | 'limited' | 
   if (outcome === 'limited') return ` It was opened several times in the last minutes and did not connect: tell the user to check that browser profile (the ${PRODUCT.displayName} extension's icon there).`
   if (outcome === 'old_app') return ` The ${PRODUCT.displayName} desktop app on that computer is too old to open it by itself (it updates itself when restarted).`
   if (outcome === 'failed') return ` The ${PRODUCT.displayName} desktop app could not open it on the user's computer.`
+  // its computer's app closed after the list was made
+  if (outcome === 'no_app') return ` Why: ${notConnectedFix('no_app')}.`
   return ''
 }
 
@@ -95,7 +112,8 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
     if ((!ps.some((x) => x.linkId === asked) || appToo) && byName.length > 1) return { refused: `Several browser profiles are named "${byName[0]!.label}": pass the id of the one you mean (${byName.map((x) => x.linkId).join(', ')}), or ask the user which account to use.`, why: 'same name' }
     const p = ps.find((x) => x.linkId === asked) ?? byName[0] ?? (ps.filter((x) => x.email?.toLowerCase() === k).length === 1 ? ps.find((x) => x.email?.toLowerCase() === k) : undefined)
     if (!p) return { refused: `No browser profile named "${asked.slice(0, 80)}" is linked now. The user's linked profiles: ${names || 'none'}. ${NOT_LINKED}`, why: 'unknown' }
-    if (!ready(p)) return { refused: `The browser profile "${p.label}" is not open now (its browser is closed or offline). Do not use another profile instead; tell the user to open it, or ask which profile to use.`, why: 'offline', wake: p.linkId }
+    // not connected, and why: the server opens it by itself when it can (`wake`), else the AI hears what to tell the user
+    if (!ready(p)) return { refused: `The browser profile "${p.label}" is not connected now${p.notConnected ? `: ${notConnectedFix(p.notConnected)}` : ''}. Do not use another profile instead; tell the user it is not connected, or ask which profile to use.`, why: 'offline', ...(p.notConnected ? {} : { wake: p.linkId }) }
     return { profile: p, args }
   }
   const last = current ? ps.find((x) => x.linkId === current) : undefined
@@ -115,7 +133,8 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
     if (pinned.length) open = open.filter((p) => !p.onlyListed)
     if (pinned.length && !open.length) {
       const app = ps.some((p) => p.app && ready(p)) ? ' If the user would rather use the app\'s own browser for it (not signed in there as in their profile), call again with profile "app" once they say so.' : ''
-      return { refused: `The address belongs to the browser profile "${pinned[0]!.label}", which is not open now. Do not use another profile instead; tell the user to open it.${app}`, why: 'pinned offline', wake: pinned[0]!.linkId }
+      const p = pinned[0]!
+      return { refused: `The address belongs to the browser profile "${p.label}", which is not connected now${p.notConnected ? `: ${notConnectedFix(p.notConnected)}` : ''}. Do not use another profile instead; tell the user it is not connected.${app}`, why: 'pinned offline', ...(p.notConnected ? {} : { wake: p.linkId }) }
     }
   }
   // the computer the person writes on first (docs/decisions/20261201-device-facts-phase0.md): a profile known to be on
@@ -130,5 +149,11 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
   // the one to open: the profile this run used, else the only one on this computer that opens by itself
   const closed = ps.filter((p) => !p.app && p.here !== false && p.opens && !ready(p))
   const wake = (last && closed.includes(last) ? last : closed.length === 1 ? closed[0] : undefined)?.linkId
-  return { refused: 'None of the user\'s browser profiles is open now. Tell the user to open that browser (Chrome, Edge or Brave with the extension connects by itself), or to check Settings › AI browser.', why: 'none open', ...(wake ? { wake } : {}) }
+  // ones that open by themselves, but not picked alone (several, or on another computer): they are connected, the AI
+  // names one (never "none is open")
+  const openable = ps.filter((p) => !p.app && p.opens && !ready(p))
+  if (!wake && openable.length) return { refused: `The user's connected browser profiles (${openable.map((p) => `"${profileWhere(p)}"`).join(', ')}) are not in use yet: pass \`profile\` with the one whose account this step needs (it opens by itself). If the task does not say which account, or the profile is on another computer, ${ask}.`, why: 'which one' }
+  // each one's reason, when known (several: at most three, the AI tells the user the one for the profile they need)
+  const why = ps.filter((p) => !p.app && p.notConnected).slice(0, 3).map((p) => ` "${p.label}": ${notConnectedFix(p.notConnected!)}.`).join('')
+  return { refused: `None of the user's browser profiles is connected now.${why || ' Tell the user to check Settings › AI browser.'}`, why: 'none open', ...(wake ? { wake } : {}) }
 }

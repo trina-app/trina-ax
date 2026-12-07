@@ -10,8 +10,8 @@ import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { remoteOAuthOf, type RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { remoteToolsOf } from '../../server/src/connectors/remote-mcp/tools'
 import { COMPUTER_LIMITS, parseAppProfile, versionAtLeast, WAKE_PAGE_VERSION } from '../../server/src/chrome/computer'
-import { pickProfile, type ChromeProfile } from '../../server/src/chrome/profiles'
-import { profilesRule } from '../../server/src/chat/prompt'
+import { notConnectedFix, pickProfile, wakeNote, type ChromeProfile } from '../../server/src/chrome/profiles'
+import { CHROME_ASKED_RULE, profilesOfflineRule, profilesRule } from '../../server/src/chat/prompt'
 import { mcpBrowserKit } from '../lib/mcp-browser-kit'
 
 setDefaultTimeout(40_000)
@@ -76,12 +76,41 @@ describe('picking a profile names the closed one to open', () => {
     // the profile this run used last comes first
     expect(pickProfile(ps.map((p) => ({ ...p, opens: true })), 'l2', ready, 'navigate', { url: 'https://x.example' })).toMatchObject({ wake: 'l2' })
     // several that open by themselves and none used yet: none is guessed (the AI asks)
-    expect('wake' in pickProfile(ps.map((p) => ({ ...p, opens: true })), null, ready, 'navigate', { url: 'https://x.example' })).toBe(false)
+    const both = pickProfile(ps.map((p) => ({ ...p, opens: true })), null, ready, 'navigate', { url: 'https://x.example' })
+    expect('wake' in both).toBe(false)
+    // ...and they are connected, never "none is open" (docs/decisions/20261207-browser-two-states.md)
+    expect((both as { refused: string }).refused).toContain('connected browser profiles ("Work", "Home") are not in use yet')
   })
-  test('the prompt says a closed profile opens by itself instead of "not open now"', () => {
-    const r = profilesRule({ browserProfiles: [{ name: 'Work', id: 'l1', online: false, opens: true }, { name: 'Home', id: 'l2', online: false }] })
-    expect(r).toContain('"Work" (id l1) (closed now: a call to it opens it on its computer by itself)')
-    expect(r).toContain('"Home" (id l2) (not open now)')
+  test('the prompt has two states (docs/decisions/20261207-browser-two-states.md): a profile that opens by itself is connected; one that cannot says why, never "open"/"closed"', () => {
+    const r = profilesRule({ browserProfiles: [{ name: 'Live', id: 'l0', online: true }, { name: 'Work', id: 'l1', online: false, opens: true }, { name: 'Home', id: 'l2', online: false, notConnected: 'no_app' }, { name: 'Old', id: 'l3', online: false, notConnected: 'old_app' }, { name: 'Icon', id: 'l4', online: false, notConnected: 'unknown' }] })
+    expect(r).toContain('"Live" (id l0); connected')
+    expect(r).toContain('"Work" (id l1); connected (a call opens its browser window by itself when needed)')
+    expect(r).toContain(`"Home" (id l2); not connected now: ${notConnectedFix('no_app')}`)
+    expect(r).toContain(`"Old" (id l3); not connected now: ${notConnectedFix('old_app')}`)
+    expect(r).toContain(`"Icon" (id l4); not connected now: ${notConnectedFix('unknown')}`)
+    expect(r).toContain('never tell the user a connected profile is closed, off or must be opened')
+    expect(r).not.toContain('not open now')
+    expect(notConnectedFix('no_app')).toContain('open the Trina AX app on that computer')
+    expect(notConnectedFix('old_app')).toContain('update the Trina AX app on that computer')
+    expect(notConnectedFix('unknown')).toContain('open that browser profile once')
+    // the rule for an explicit ask for the browser, and the one for a turn with no profile connected
+    expect(CHROME_ASKED_RULE).toContain('If the profile they need is not connected')
+    expect(CHROME_ASKED_RULE).not.toContain('not open now')
+    expect(profilesOfflineRule({ browserProfiles: [{ name: 'Home', id: 'l2', online: false, notConnected: 'no_app' }] })).toContain('none of them is connected now')
+  })
+  test('a profile that cannot open by itself is refused with its reason and never woken; one with no known reason is woken', () => {
+    const ps: ChromeProfile[] = [{ linkId: 'l1', label: 'Work', email: null, online: false, sites: ['mail.example'], onlyListed: false, notConnected: 'old_app', here: true }]
+    const named = pickProfile(ps, null, (p) => p.online, 'navigate', { url: 'https://x.example', profile: 'Work' })
+    expect(named).toMatchObject({ why: 'offline' })
+    expect('wake' in named).toBe(false)
+    expect((named as { refused: string }).refused).toContain(`is not connected now: ${notConnectedFix('old_app')}`)
+    const pinned = pickProfile(ps, null, (p) => p.online, 'navigate', { url: 'https://mail.example/' })
+    expect('wake' in pinned).toBe(false)
+    expect((pinned as { refused: string }).refused).toContain(notConnectedFix('old_app'))
+    const none = pickProfile([{ ...ps[0]!, sites: [] }], null, (p) => p.online, 'navigate', { url: 'https://x.example' })
+    expect((none as { refused: string }).refused).toContain(`None of the user's browser profiles is connected now. "Work": ${notConnectedFix('old_app')}`)
+    // its app closed after the list was made: the refusal gets the reason from the wake's outcome
+    expect(wakeNote('no_app')).toContain(notConnectedFix('no_app'))
   })
   test('app keys and versions', () => {
     expect(parseAppProfile(`${MAC_ID}:chrome/Profile 1`)).toEqual({ computer: MAC_ID, browser: 'chrome', dir: 'Profile 1' })
@@ -122,7 +151,7 @@ describe("a person's MCP app", () => {
       const c = kit.connect('alice', true, 'Claude Code')
       const r = await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' })
       expect(r.isError).toBe(true)
-      expect(textOf(r)).toContain('is not open now')
+      expect(textOf(r)).toContain('is not connected now')
       expect(other.asks.length).toBe(0)
     } finally { other.stop() }
   })
@@ -186,6 +215,48 @@ describe('review of #1196', () => {
       expect(h.rt().computers.opens('alice', `${MAC_ID}:chrome/Default`)).toBe(true)
       expect(h.rt().computers.opens('alice', `${OTHER_ID}:chrome/Default`)).toBe(false)
     } finally { now.stop() }
+  })
+})
+
+describe('two states: Settings and the AI read one rule (docs/decisions/20261207-browser-two-states.md)', () => {
+  test('GET /api/chrome/links and list_browser_profiles: connected when online or opened by the computer\'s app; else not connected with why (app not open, too old, computer unknown)', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, l.linkId)
+    const icon = await kit.link('alice', 'Icon')
+    const c = kit.connect('alice', true, 'Claude Code')
+    const links = async () => (await h.api('alice').call(API.chromeLinks, {})).links
+    const of = async (id: string) => (await links()).find((x) => x.id === id)!
+    const listed = async () => JSON.parse(textOf(await call(c.token, 'list_browser_profiles')).split('\n')[0]!) as { name: string; state: string; whatToDo?: string; open?: unknown }[]
+    // no desktop app of that computer open
+    expect(await of(l.linkId)).toMatchObject({ online: false, available: false, notConnected: 'no_app' })
+    expect(await of(icon.linkId)).toMatchObject({ online: false, available: false, notConnected: 'unknown' })
+    let list = await listed()
+    expect(list.find((p) => p.name === 'Work')).toMatchObject({ state: 'not connected', whatToDo: notConnectedFix('no_app') })
+    expect(list.find((p) => p.name === 'Icon')).toMatchObject({ state: 'not connected', whatToDo: notConnectedFix('unknown') })
+    expect(list.every((p) => !('open' in p))).toBe(true)
+    // an app older than 0.43.0 on that computer
+    const old = await desktop('win-two-01', MAC_ID, 'unsupported', async () => {}, MAC_APP.replace('TrinaAX/0.43.0', 'TrinaAX/0.42.0'))
+    try {
+      expect(await of(l.linkId)).toMatchObject({ available: false, notConnected: 'old_app' })
+    } finally { old.stop() }
+    // an app that opens it: Connected, though its window is closed
+    const app = await desktop('win-two-02', MAC_ID, 'opened')
+    try {
+      const w = await of(l.linkId)
+      expect(w).toMatchObject({ online: false, available: true })
+      expect(w.notConnected).toBeUndefined()
+      list = await listed()
+      expect(list.find((p) => p.name === 'Work')).toMatchObject({ state: 'connected' })
+      expect(list.find((p) => p.name === 'Work')!.whatToDo).toBeUndefined()
+      // another computer's app does not make the icon-made link connected
+      expect(await of(icon.linkId)).toMatchObject({ available: false, notConnected: 'unknown' })
+    } finally { app.stop() }
+    // online: connected whatever the app
+    const e = await kit.ext(icon.token)
+    try {
+      for (let i = 0; i < 50 && !(await of(icon.linkId)).online; i++) await Bun.sleep(50)
+      expect(await of(icon.linkId)).toMatchObject({ online: true, available: true })
+    } finally { e.ws.close() }
   })
 })
 
