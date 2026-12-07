@@ -48,3 +48,10 @@ export function writeAppDraft(userId: string, draftId: string, text: string): vo
   writeDraft(userId, draftId, text)
   writeDraft(userId, draftBaseKey(draftId), text)
 }
+
+/** Empty a chat box's draft and its base, as a send does (components/chat/Composer.tsx): for a question sent another way
+ * in place of what was in the box (a demo suggestion, components/demo/FreeRoam.tsx). */
+export function clearDraft(userId: string, draftId: string): void {
+  writeDraft(userId, draftId, '')
+  writeDraft(userId, draftBaseKey(draftId), '')
+}

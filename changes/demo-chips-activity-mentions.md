@@ -1,0 +1,1 @@
+- Activity no longer shows two "@" in front of a mention ("@ @Mina"), and its rows show people's photos also when Activity is the first screen opened.
