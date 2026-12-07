@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 04:00
 - Branch: `fix/given-secrets-random-ids`
-- Status: in progress
+- Status: done
 - Where: server (chat/typed-secrets.ts), tests/unit/browser-like-claude.test.ts
 - Version impact: patch, a bug fix in secret hiding with no new feature
 
