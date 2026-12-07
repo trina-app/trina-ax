@@ -318,7 +318,7 @@ async function queryDataOf(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: Que
         const at = authorize(fx, files.rules(), c.user, target, 'write', { mustExist: false, createDirs: true }).rel
         const over = inputs.find((x) => sameFile(x.rel, at))
         if (over) throw new ToolError(`it would replace '${over.rel}', one of the files the data comes from, which is never changed`)
-        const made = await placeProduced(ctx, files, c, target.split('/'), path.join(work, o.file), 'query_data', undefined, { turnBytes: guest, turnFiles: guest, thisAnswerOnly: true, detail: { from: inputs[0]!.rel, files: inputs.slice(1, 51).map((x) => x.rel) } })
+        const made = await placeProduced(ctx, files, c, target.split('/'), path.join(work, o.file), 'query_data', undefined, { turnBytes: guest, turnFiles: guest, thisAnswerOnly: true, replaceUnread: true, detail: { from: inputs[0]!.rel, files: inputs.slice(1, 51).map((x) => x.rel) } })
         if (!guest) { c.files.dataSavedBytes += made.size; c.files.dataSavedFiles++ }
         result.saved.push({ path: made.path, size: made.size, rows: o.rows, value: o.value, ...(made.conflictCopyOf ? { conflictCopyOf: made.conflictCopyOf } : {}) })
       } catch (e) {
