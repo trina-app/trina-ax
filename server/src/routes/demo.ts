@@ -92,8 +92,9 @@ export const demoRoutes: RouteModule = {
       const info = c.get('info')
       // the new session is the same kind as the one it replaces: inside the desktop app it stays 'desktop', so a
       // connector sign-in started there still finishes through the app's held code (integrations/connections/service.ts
-      // answerReturn; a Higgsfield sign-in on a demo server ended on "link expired"). The body names no kind (strict),
-      // so no page can claim 'desktop'; with no session before (the free-roam gate's first sign-in) it is 'web'.
+      // answerReturn; a Higgsfield sign-in on a demo server ended on "link expired"). This route takes no kind from the
+      // caller (strict body): it only carries over the one the caller's session has; with no session before (the
+      // free-roam gate's first sign-in) it is 'web'.
       const client = auth?.session.client ?? 'web'
       audit(ctx.db, { actor: u!.id, action: 'auth.login', target: u!.id, detail: { ip: info.ip, via: viaOf(info), client, demo: true } })
       const r = authOf(ctx).signIn(c, u!.id, client, 'cookie')

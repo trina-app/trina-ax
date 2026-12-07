@@ -169,6 +169,12 @@ describe('with MYCEL_DEMO on a development server', () => {
     expect((await web.call('GET', API.me.path)).session.client).toBe('web')
     expect(lastLoginClient()).toBe('web')
 
+    // the phone app: mobile stays mobile
+    const phone = h.client()
+    await phone.call('POST', API.login.path, { username: 'newbie', password: PW, client: 'mobile', tokenMode: 'cookie' })
+    await phone.call('POST', API.demoSwitch.path, { key: 'ceo' })
+    expect((await phone.call('GET', API.me.path)).session.client).toBe('mobile')
+
     // signed out (the free-roam gate's first sign-in): web
     const anon = h.client()
     await anon.call('POST', API.demoSwitch.path, { key: 'newHire' })
