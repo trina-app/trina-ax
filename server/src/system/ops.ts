@@ -1035,6 +1035,8 @@ export class OpsService {
       this.backups.run({ kind: 'daily', scope: 'full' }).catch((e) => log.error('daily backup failed', { err: e }))
         // then the folder sync's nightly upkeep: purges from history, repack (sync/rewrite.ts; never throws)
         .finally(() => syncUpkeep(this.ctx))
+        // a new backup (and the old ones it dropped) leaves the plan's figure now, not at the next hourly measurement
+        .finally(() => this.storage.measure().catch((e) => log.warn('storage measurement failed', { err: e })))
     }, 10 * 60_000))
     // storage: what uses the space 5 minutes after start, then hourly; the 80% notice and the grace state of a team over
     // its plan's limit are checked every 10 minutes

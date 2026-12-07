@@ -43,7 +43,7 @@ import { fsyncPath, fsyncTree, readFileChunks, writeAtomic, zstdCompress, zstdDe
 import { extractTar, tarStream, type TarEntryInput } from './tar'
 import { backupRetentionDays } from './limits'
 import { HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING } from '../admin/settings'
-import { GRACE_KEY, GRACE_TOLD_KEY, planFreeBytes } from './storage'
+import { GRACE_KEY, GRACE_TOLD_KEY, planFreeBytes, TEAM_DATA_KEY } from './storage'
 import { bundleAll, readRefs, unbundleChain, type Bundled } from '../sync/bundle'
 
 export const BACKUP_RETENTION_DAYS = 14
@@ -725,7 +725,9 @@ export function endSessions(file: string): void {
  * Whether owners and admins must use two-step sign-in (auth/mfa.ts): only the owner's own switch changes it, never a
  * restore of an older state.
  */
-export const SERVER_OWN_SETTINGS = [HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING, GRACE_KEY, GRACE_TOLD_KEY, ERROR_REPORT_SALT_SETTING, ADMIN_MFA_SETTING] as const
+// TEAM_DATA_KEY: the last measurement of the team's data belongs to this disk; an older copy's would charge the team
+// every disk change since that backup (system/storage.ts)
+export const SERVER_OWN_SETTINGS = [HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING, GRACE_KEY, GRACE_TOLD_KEY, ERROR_REPORT_SALT_SETTING, ADMIN_MFA_SETTING, TEAM_DATA_KEY] as const
 const ownIn = SERVER_OWN_SETTINGS.map(() => '?').join(', ')
 
 /** Put the SERVER_OWN_SETTINGS rows of the database `live` (none when it is missing) into the copy `staged`. */

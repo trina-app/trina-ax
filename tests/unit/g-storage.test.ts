@@ -225,6 +225,8 @@ describe('a plan smaller than the disk', () => {
   test('a restore keeps the grace state of the server', () => {
     expect(SERVER_OWN_SETTINGS).toContain(GRACE_KEY)
     expect(SERVER_OWN_SETTINGS).toContain(GRACE_TOLD_KEY)
+    // and the last measurement of the team's data: an older copy's would charge the team every disk change since
+    expect(SERVER_OWN_SETTINGS).toContain(TEAM_DATA_KEY)
   })
   test('grace cleared after the use drops: going over again gets a new grace period', () => {
     s = disk(80 * GiB, 6 * GiB)
@@ -345,6 +347,10 @@ describe('a plan counts the team\'s data', () => {
     setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 100 * MiB, diskUsedBytes: 4.5 * GiB })
     expect(shownView(real()).percent).toBe(2)
     expect(shownLevel(real())).toBe('high')
+    // and the plan's side when it is the worse one
+    s = disk(80 * GiB, 10 * GiB)
+    setTeamDataMark({ at: '2026-12-07T10:00:00.000Z', teamBytes: 4.9 * GiB, diskUsedBytes: 10 * GiB })
+    expect(shownLevel(real())).toBe('full')
   })
   test('the plan\'s limit on a larger disk counts the team\'s data: 10 GB of software is not over a 5 GB plan', () => {
     setPlanForTests(plan(5))
