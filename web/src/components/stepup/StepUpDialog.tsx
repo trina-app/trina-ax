@@ -1,4 +1,4 @@
-// "Confirm it's you" in a dialog, anywhere outside Admin (the admin step-up, server/src/auth/mfa.ts; QA 2026-12-05): a
+// "Confirm it's you" in a dialog, anywhere (the admin step-up of the team's Google data, server/src/auth/mfa.ts; QA 2026-12-05): a
 // change refused because this owner's or admin's sign-in has not confirmed it's them is never a dead end.
 // - lib/api.ts onStepUpActionRefused: a write the person just asked for (a click, a key press) came back 403
 //   step_up_required: the dialog opens by itself. Reads in the background never open it.
@@ -7,8 +7,8 @@
 // Inside it is the step-up screen itself (StepUp.tsx `embedded`): the way used last on this device, "Try another way", or
 // the first-time setup when the person has no method yet. Cancel (×, Esc, Back) is the way back; Admin shows its own
 // screen, so the dialog never opens over it.
-import { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { create } from 'zustand'
 import { onStepUpActionRefused } from '../../lib/api'
 import { stepUpPending } from '../../lib/stepUp'
@@ -53,24 +53,15 @@ export function openStepUp(why: StepUpWhy, then?: () => void) {
   useStepUpDialog.getState().open(why, then)
 }
 
-const inAdmin = (path: string) => /^\/admin(\/|$)/.test(path)
 
 export function StepUpDialogHost() {
   const t = useT()
   const me = useMe()
-  const { pathname } = useLocation()
   const why = useStepUpDialog((s) => s.why)
   const codes = useShownRecoveryCodes((s) => s.codes)
-  // a refused change the person asked for: open here (Admin has its own screen)
-  const here = useRef(pathname)
-  here.current = pathname
-  useEffect(() => onStepUpActionRefused(() => {
-    if (!inAdmin(here.current)) openStepUp('action')
-  }), [])
-  // Admin opened meanwhile: its own screen takes over
-  useEffect(() => {
-    if (why && inAdmin(pathname) && !codes) useStepUpDialog.getState().close()
-  }, [why, pathname, codes])
+  // a refused change the person asked for (the team's Google data): open here
+  // anywhere, Admin included (it has no step-up screen of its own since only the team's Google data asks)
+  useEffect(() => onStepUpActionRefused(() => openStepUp('action')), [])
   if (!me) return null
   if (!why) return <LostRecoveryCodes userId={me.user.id} />
   // what waited runs only when this dialog saw the sign-in confirm (never on a cached "confirmed" the server refused:
