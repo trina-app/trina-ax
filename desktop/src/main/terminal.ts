@@ -95,6 +95,9 @@ interface Ask extends Omit<RunQuestion, 'otherChat' | 'otherChatTitle' | 'otherC
   /** when the card was placed on the screen with this question (app-window.ts markShown; again when it moves): a press
    * sooner than ASK_SETTLE_MS after it is not taken */
   shownAt?: number
+  /** when the card first showed this question since it came up, was hidden or the window was shown again: moves after
+   * that do not change it. Escape (Don't run, dismiss) counts ASK_SETTLE_MS after this, not after the last move */
+  seenAt?: number
   always?: boolean
   answer: (a: Answer) => void
 }
@@ -1203,10 +1206,14 @@ export class TerminalHost {
 
   /** The card was placed on the screen with the head question (app-window.ts, after the view has its place and is
    * shown), or moved (resize, focus, visibility): a press counts only a moment after this (review B2). */
-  markShown(id: string | null) {
+  markShown(id: string | null, o: { fresh?: boolean } = {}) {
     const a = this.asks[0]
     if (!a || (id !== null && a.id !== id)) return
-    a.shownAt = id === null ? undefined : Date.now()
+    const now = Date.now()
+    a.shownAt = id === null ? undefined : now
+    // a move of a card the person has been looking at keeps when they first saw it (Escape counts from then); hidden,
+    // or the window was shown or restored, or the card's page loaded again (o.fresh): seen again from now
+    a.seenAt = id === null ? undefined : o.fresh || a.seenAt === undefined ? now : a.seenAt
     // the card locks its buttons again until a press would count, so a press on a button that looks ready is never
     // dropped without a sign
     if (id !== null) this.o.send('term:moment', id)
@@ -1442,6 +1449,22 @@ export class TerminalHost {
       a!.always = true
     }
     a!.answer(yes ? 'ran' : 'declined')
+  }
+
+  /**
+   * Escape on the run card: Don't run (no, for every kind of question). A key does not land where the pointer is, so a
+   * move of the card (it grew when a second question queued behind it, the window was resized) does not restart its
+   * moment as it does for the buttons (review B2): it counts once this question, with this line, has been on the
+   * screen for ASK_SETTLE_MS since it came up. An Escape meant for the question before still never dismisses a new one.
+   */
+  dismiss(id: string, shown: unknown) {
+    const a = this.asks[0]
+    const now = Date.now()
+    if (!a || a.seenAt === undefined || !askAnswerable({ ...a, shownAt: a.seenAt }, id, shown, now) || now - a.seenAt < ASK_SETTLE_MS) {
+      debug('terminal escape not taken', id)
+      return
+    }
+    a.answer('declined')
   }
 
   /** GitHub mode's repository list: the person picked one (`full`: "owner/name", one of the list the card showed) and

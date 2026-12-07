@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld('mycelUi', {
     /** `shown`: the exact line the card showed (main takes the answer only for that line); `always`: the rules the card
      * showed for Always allow, exactly */
     answer: (id: string, yes: boolean, shown: string, always?: string[]) => ipcRenderer.send('ui:term-answer', String(id), yes === true, String(shown), ...(Array.isArray(always) ? [always.map(String)] : [])),
+    /** Escape on the card: Don't run (main takes it once the question has been on the screen a moment, moves or not) */
+    escape: (id: string, shown: string) => ipcRenderer.send('ui:term-escape', String(id), String(shown)),
     folderChoice: (id: string, shown: string, choice: string) => ipcRenderer.send('ui:term-folder-choice', String(id), String(shown), String(choice)),
     folderPick: (id: string, shown: string) => ipcRenderer.send('ui:term-folder-pick', String(id), String(shown)),
     folderNew: (id: string, shown: string) => ipcRenderer.send('ui:term-folder-new', String(id), String(shown)),

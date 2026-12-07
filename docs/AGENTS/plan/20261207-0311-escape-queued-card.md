@@ -24,7 +24,7 @@ process, which places the card and sends the moment back); on a slow runner it c
 
 In: Escape (Don't run, the safe answer) is taken once the same question has been on the screen for a second since it
 came up, however often the card moved since. A new question, a card that was hidden (another page than a chat) and a
-window that comes back (focus, shown, restored) or a reloaded card page still start the second again. The pointer's
+window that is shown or restored again, or a reloaded card page still start the second again. The pointer's
 buttons keep the restart on every move (review B2). The e2e test needs no new waits.
 Out: changing how the card moves or how long a button is off.
 
@@ -33,7 +33,7 @@ Out: changing how the card moves or how long a button is off.
 1. main/terminal.ts: the head question keeps `seenAt` (the first placement since it came up or was hidden) next to
    `shownAt`; `markShown(id, { fresh })` sets it; `dismiss(id, shown)` answers no when the head matches and `seenAt` is
    a second old.
-2. app-window.ts: window focus, show, restore and a reloaded card page mark the question fresh.
+2. app-window.ts: a window shown or restored and a reloaded card page mark the question fresh (a focus cannot come from a key).
 3. main.ts + preload: `ui:term-escape`. ui/terminal.ts: Escape sends it (not gated by the buttons' lock).
 4. Unit test in tests/unit/e-terminal-tabs.test.ts; run the e2e spec 30 times with one worker.
 
