@@ -111,6 +111,19 @@ describe('an AI remake of a file the chat never read', () => {
     expect(versions('users/alice/weekly.docx')).toEqual([{ kind: 'edit' }])
   })
 
+  test('a skill\'s file is never replaced unread: both kept, no card', async () => {
+    fs.mkdirSync(path.join(A.team, 'users/alice/skills/s1'), { recursive: true })
+    fs.writeFileSync(path.join(A.team, 'users/alice/skills/s1/ref.docx'), 'not a real docx, someone else\'s')
+    const src = path.join(A.data, 'skill-new.docx')
+    fs.writeFileSync(src, 'new')
+    const asked: string[] = []
+    const tc = A.toolCtx('alice', null)
+    tc.person = person('yes', asked)
+    const { replaceUnreadConsent } = await import('../../server/src/tools/replace-unread')
+    expect(await replaceUnreadConsent(A.ctx, componentC(A.ctx).files, tc, ['users', 'alice', 'skills', 's1', 'ref.docx'], () => undefined)).toBeNull()
+    expect(asked).toEqual([])
+  })
+
   test('the file changes while the card waits: never replaced, both kept', async () => {
     expect((await make('erin', { content: '# Race\nerin\n', format: 'docx', output: 'groups/marketing/race.docx' })).isError).toBe(false)
     const asked: string[] = []

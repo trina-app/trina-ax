@@ -19,7 +19,7 @@
   file this chat never read replaces it in place: the old bytes become a version in its history, the event is an
   `update` (tools/replace-unread.ts, make-file.ts placeProduced).
   - The file's current content was last written by this person (or their AI): no card, also in their own scheduled
-    run (the file is theirs and its old content is a version). A skill's file: the skill card asks already.
+    run (the file is theirs and its old content is a version). A skill's file is never replaced unread: both kept, as before.
   - Written by someone else, or by nobody the file events know: one card before the write, naming the file and the
     person: "'quote.pdf' was last changed by Mina. The AI wants to replace it with a new version. Its current content
     stays in its version history. Replace it?" Yes replaces; no (or no answer) saves nothing and the AI is told to ask

@@ -48,8 +48,9 @@ export async function replaceUnreadConsent(ctx: AppContext, files: TeamFiles, c:
   try { if (seen(rel) !== undefined) return null } catch { return null }
   let cur: string
   try { cur = await hashFile(now.abs) } catch { return null }
-  // a skill's file: the skill card asks before the save already (skills/guard.ts requireSkillApproval, fail closed)
-  if (inAnySkills(rel)) return cur
+  // a skill's file: never replaced unread (the skill check does not cover every such save: no turn, a personal
+  // skill); both kept, as before
+  if (inAnySkills(rel)) return null
   // the person's own file: no card, also in their own scheduled run (it is theirs, and its old content is a version)
   const writer = lastWriterOf(ctx, rel, cur)
   if (writer?.id === c.user.id) return cur
