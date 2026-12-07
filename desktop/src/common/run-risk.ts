@@ -382,7 +382,8 @@ export function runRisks(command: string, o: { home: string; folderIsHome: boole
     }
     if (installs(c)) add('installs')
   }
-  if (o.outside && !o.folderIsHome) add('outside', ...outsidePaths(cmds, o))
+  // (a walk through the whole home folder says more than "outside the folder")
+  if (o.outside && !o.folderIsHome && !found.has('home')) add('outside', ...outsidePaths(cmds, o))
   // "changes files in the folder" only when nothing more serious is said (a push or a copy out says more)
   if (!found.size && shellKind(c4) === 'change') add('changes')
   return RISK_ORDER.filter((k) => found.has(k)).map((k) => {
