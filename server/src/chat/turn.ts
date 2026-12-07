@@ -1,4 +1,5 @@
 import { confidentialChat } from "../safe-ops/confidential"
+import { BrowserGiveUp } from './browser-give-up'
 import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
 import { autoBlockKey, autoConnectionKind, autoEnvironment, autoLine, countAutoBlock, newAutoState, takeAsked, terminalAutoServerOff, terminalTurnReport, type TerminalAutoOff, type TerminalAutoState } from './terminal-auto'
 import { auditTerminal } from './terminal-tools'
@@ -611,6 +612,9 @@ export class TurnExec {
   /** the person stopped this answer in their Chrome (the popup's Stop, the task's window or the debugging bar closed):
    * every further tool call of the answer is refused and the AI asks what to do next (chat/tools.ts CHROME_STOPPED) */
   chromeStopped = false
+  /** pages that did not open and browser steps that kept failing in this answer: the AI gives them up
+   * (chat/browser-give-up.ts) */
+  readonly browserGiveUp = new BrowserGiveUp()
   /** the dev environment of this turn (devenv/tool.ts box_shell): off (null), or on with the chat's project (null for a
    * chat with no project, srt runner only) */
   devEnv: { project: { id: string; folderPath: string; name: string } | null; shared?: SharedRun; documents?: boolean } | null = null

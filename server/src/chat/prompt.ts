@@ -819,6 +819,8 @@ export const GUEST_ENVIRONMENT = [
 /** answers from a web page name only what the page showed (the held-out benchmark of 2026-11-29: answers that skipped a
  * condition the task named) */
 export const BROWSER_VERIFY_RULE = 'Before you answer from a website, check on the page itself that every condition the user named holds (each filter, date, range, sort and count): set what the page offers for it, read the result, and say which ones you could not apply.'
+/** A page that does not open (docs/decisions/20261207-app-browser-open-timeout.md): one more try, then stop and say so */
+export const BROWSER_GIVE_UP_RULE = 'A page that does not open (an error, or nothing within the wait) is tried at most once more. If it fails again, stop using the browser for it: tell the user what failed and what they can do (open the page themselves in their own browser, or try again later). Do not keep trying other ways to reach it.'
 /** a key a page shows reaches the AI as shown (chat/browser-keys.ts; only the person's stored connection keys are hidden):
  * what the AI does with that, without refusing anything */
 const PAGE_KEY_RULE = `You read a page as it is shown, a key or token on it included (only the user's stored connection keys show as [hidden key]); put a key where the user asked (a file, a form). To put a key a page shows into a connection, capture_key keeps it and connect_service takes its handle (capturedKey).`
@@ -828,6 +830,7 @@ const BROWSER_RULES = [
   '- This browser runs on the user\'s own computer (not on the server): pages see the user\'s network and the sites they are logged in to, and the user watches what you do.',
   '- Open a page with preview_start or navigate (url). Read with read_page / find / get_page_text and act through refs (ref_N). Check results with a screenshot. When you can predict several steps, use browser_batch.',
   `- ${BROWSER_VERIFY_RULE}`,
+  `- ${BROWSER_GIVE_UP_RULE}`,
   '- Office-network addresses need the user\'s permission first; if refused, stop and say what you could not do.',
   `- ${LIKE_CLAUDE_WEB_RULE}`,
   `- ${NAMED_BROWSER_RULE}`,
@@ -847,6 +850,7 @@ export const CHROME_BROWSER_RULES = [
   '- A site the user has not allowed yet is asked on a card in this chat when a tool needs it (say "on the card in this chat", never "above" or "below": where it shows is not yours to tell); if they decline, stop and say what you could not do. A few pages are never opened for you (this team\'s own pages, addresses on this computer, extension stores): a result says so.',
   '- Open a page with navigate (url). Read with read_page / find / get_page_text and act through refs (ref_N). Each navigate and action result ends with the page\'s outline (on the same page: only what changed): check the result there (a screenshot for what text does not show). When you can predict several steps, use browser_batch.',
   `- ${BROWSER_VERIFY_RULE}`,
+  `- ${BROWSER_GIVE_UP_RULE}`,
   `- ${LIKE_CLAUDE_WEB_RULE}`,
   `- ${NAMED_BROWSER_RULE}`,
   `- ${WEB_ACTION_CHECK_RULE}`,
