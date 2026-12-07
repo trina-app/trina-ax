@@ -3,6 +3,8 @@
 // team setting, and box_shell, the queue and the tracker against a fake system (no systemd, no srt). The sandbox itself
 // is tested in Docker (tests/linux/srt-attack.ts); systemd, polkit and the memory limits on a VM
 // (docs/research/srt-dev-env.md 10.3).
+import { setSetting as setSettingForFull } from '../../server/src/admin/settings'
+import { FULL_DEFAULT_SETTING } from '../../server/src/devenv/sites'
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -1273,6 +1275,9 @@ beforeAll(async () => {
   process.env.MYCEL_DEV_ENV = '1'
   process.env.MYCEL_TEST_SECRET_FOR_SRT = 'CANARY-ENV'
   h = await startHarness({ name: 'dev-env-srt' })
+  // a team from before "AI command internet: all sites" became the new-team default (migration 481 saves it off):
+  // these tests start with the lists only
+  setSettingForFull(h.ctx.db, FULL_DEFAULT_SETTING, false)
   devBase = fs.mkdtempSync(path.join(os.tmpdir(), 'srt-base-'))
   setSrtSystem(fake, { base: devBase, id: 'mycel', plan: STARTER })
   falconId = (await oldProject(h, 'alice', { name: 'Falcon', folderPath: FALCON, instructions: '' })).id
