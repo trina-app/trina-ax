@@ -1617,6 +1617,35 @@ body.term {
   color: var(--danger);
   font-size: 12px;
 }
+.rc-risks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rc-risk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.rc-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.rc-value {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--chrome);
+  color: var(--text);
+  font: 11.5px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.rc-more {
+  color: var(--muted);
+}
 .rc-risk-icon {
   width: 15px;
   height: 15px;

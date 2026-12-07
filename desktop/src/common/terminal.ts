@@ -76,7 +76,20 @@ export interface TermGitHubView {
 
 /** How risky a run is, by the app's own reading of the line (never the AI's words): the card's seal-coloured line.
  * null: nothing to warn about. Auto mode (docs/AGENTS/plan, PR #1159) reads the same value. */
-export type RunRisk = 'home' | 'sudo' | 'deletes' | 'network' | 'installs' | 'outside' | 'changes' | null
+/** what a line can do, by the app's own reading (common/run-risk.ts): `network` sends something from this computer,
+ * `remote` runs on (or fetches from) another computer, `downloaded` runs a program straight from the internet,
+ * `unreadable` runs something the app cannot see (eval, a decoded blob, a program named by a variable) */
+export type RunRisk = 'home' | 'downloaded' | 'unreadable' | 'sudo' | 'deletes' | 'network' | 'remote' | 'installs' | 'outside' | 'changes' | null
+
+/** the run card shows at most this many risk lines, and at most this many values after one (then "+N") */
+export const RISK_LINES_MAX = 3
+export const RISK_WHAT_MAX = 3
+
+/** one risk line of the run card: its category and what the app read for it (files, a host), cleaned for showing */
+export interface RiskLine {
+  kind: Exclude<RunRisk, null>
+  what?: string[]
+}
 
 /** A question on the run card (docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md "Plan review"): built by the main
  * process for every question, answered run / always / deny (or a folder for `folder`). Auto mode reuses it. */
@@ -103,9 +116,13 @@ export interface RunQuestion {
   autoSwitched?: true
   /** run: the app's own words for the line (SHELL_KIND_WORDS key, or a walk through the whole home folder) */
   words?: ShellKind | 'homeWalk'
-  /** set by the app only; the card shows a seal-coloured line for anything but null */
+  /** set by the app only: the most serious of `risks` (null: none) */
   risk: RunRisk
-  /** the AI's own short note on the run (shellDescription), a muted second line; never the title */
+  /** set by the app only (common/run-risk.ts runRisks): one seal-coloured line each, most serious first; the card shows
+   * the first RISK_LINES_MAX. Absent: an older main process, `risk` alone */
+  risks?: RiskLine[]
+  /** the AI's own short description of the run (shellDescription): the card's headline, as Claude Code's prompt shows
+   * the Bash tool's `description`; none: the app's kind words (`words`) */
   note?: string
   /** the line exactly as it will be typed (the card shows it cut in the middle, whole under Details) */
   command: string
@@ -445,26 +462,6 @@ export function homeWalk(command: string, o: { home: string; folderIsHome: boole
  * whole home folder. Never the AI's description (B1). */
 export function runWords(command: string, o: { home: string; folderIsHome: boolean }): ShellKind | 'homeWalk' {
   return homeWalk(command, o) ? 'homeWalk' : shellKind(command)
-}
-
-const DELETERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'del', 'erase', 'rd', 'remove-item', 'ri', 'srm'])
-const REMOTE = new Set(['scp', 'sftp', 'ssh', 'ftp', 'nc', 'ncat', 'netcat', 'telnet'])
-const WEB = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr', 'invoke-restmethod', 'irm'])
-const SENDS = /^(?:-T|--upload-file|-d|-F|--form|-X|--request|--post-data|--post-file|-method|-infile|-body)$|^--data/i
-
-/** How risky a line is, by the app's own reading (B1): the card shows one seal-coloured line for anything but null.
- * `outside`: the rules found a path or flag that leaves the folder. In the order the person most needs to hear it. */
-export function runRisk(command: string, o: { home: string; folderIsHome: boolean; outside?: boolean }): RunRisk {
-  if (homeWalk(command, o)) return 'home'
-  const progs = command.split(/&&|\|\||[;|\n]/).map((p) => lineWords(p.trim())).map((w) => ({ p: (w[0] ?? '').replace(/^.*[\\/]/, '').toLowerCase(), w }))
-  if (progs.some(({ p }) => p === 'sudo' || p === 'doas' || p === 'runas' || p === 'su') || /-verb\s+runas/i.test(command)) return 'sudo'
-  if (progs.some(({ p, w }) => DELETERS.has(p) || (p === 'find' && w.includes('-delete')) || (p === 'xargs' && w.some((x) => DELETERS.has(x))) || (p === 'git' && (w[1] === 'clean' || (w[1] === 'reset' && w.includes('--hard')))))) return 'deletes'
-  if (progs.some(({ p, w }) => REMOTE.has(p) || (p === 'git' && w[1] === 'push') || (p === 'rsync' && w.some((x) => /^[^/\s-][^/\s]*:/.test(x))) || (WEB.has(p) && w.some((x) => SENDS.test(x))))) return 'network'
-  const kind = shellKind(command)
-  if (kind === 'install') return 'installs'
-  if (o.outside) return 'outside'
-  if (kind === 'change') return 'changes'
-  return null
 }
 
 /** Does the line keep running after the answer (a dev server, a watcher, a log tail, a trailing `&`)? Only then does the

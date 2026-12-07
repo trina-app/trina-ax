@@ -1,6 +1,6 @@
-# Run card: ask like Claude Code and Codex (the AI's description, the command, the app's risk lines)
+# Run card: ask like Claude Code and Codex (the AI's description, the app's risk lines, the command under 자세히)
 
-- Date (UTC): 2026-12-07 02:39, revision 3 (owner decision the same day)
+- Date (UTC): 2026-12-07 02:39, revision 4 (owner decisions the same day)
 - Branch: `fix/run-card-plain-words` (rebased on dev after #1200)
 - Status: in progress
 - Where: desktop/ (the run card is the app's own view: `src/common/run-risk.ts` reads the line, `src/main/terminal.ts`
@@ -46,63 +46,81 @@ our own 37-kind sentence from the line; the owner chose instead to do what Claud
 Both: the model's words in plain language, then the exact command always visible, then Yes / don't-ask-again / No.
 Neither adds a risk line of its own on this prompt.
 
-## What changes
+## What changes (revision 4: the owner, "명령어 보여주는건 별로야. 우리는 비개발자 대상이니깐")
 
-1. **Headline = the AI's description** (`terminal_run`'s `description`, through `shellDescription()`: one line, at
-   most 60 characters, no `$TRINA_*` paths, nothing that reads like a command). No description, or one that reads like
-   a command: the app's short kind words as today ("파일을 살펴봐요", `runWords`). The old muted "AI's note" line goes:
-   the note is the headline now.
-2. **The exact command stays visible** in mono under the headline, as in both tools. A plain line wraps up to 4 lines
-   with the whole line under 자세히 (as today). **A risky line is shown whole**: wrapped, never clamped or cut.
-3. **The app's own risk lines** (our two safety extras, because the description comes from the model): `runRisks()`
-   returns every risk category of the line, most serious first; the card shows one line per category, up to 3, under
-   the command. Categories: whole home folder, runs a program straight from the internet (new), administrator rights,
-   deletes, sends data out, another computer (new, split from "sends"), installs, outside the folder, changes files,
-   and "the app can't read all of it" (new, only for `eval`, base64-decoded input to a program, `-EncodedCommand`, a
-   variable or `$(…)` as the program). A value the reading found (the files deleted, the host, the computer) follows
-   the sentence in its own mono span, cleaned (control/format/separator characters out, spaces collapsed, at most 40
-   characters cut in the middle, at most 3 names then "+N").
-   Reading (from the plan review of revision 1–2, kept): the rules' quote-aware `tokenize()` (POSIX) and `psLine()`
-   (PowerShell), every pipe stage read (a download piped into any interpreter: sh, bash, zsh, python, node, perl,
-   ruby, osascript, pwsh, cmd, iex, `source`), wrappers unwrapped (sudo, env, xargs, timeout, nice, nohup, stdbuf,
-   caffeinate, flock, watch, setsid, busybox, builtin, command, exec), `find -exec` read one level deep, `bash -c '…'`
-   / `ssh host '…'` read inside. A line the readers refuse falls back to today's rough reading, so a risk is never lost
-   to a parse failure. `curl -o x.sh … && bash x.sh` and `git clone … && make`/`./install…` count as "runs a program
-   from the internet".
+We follow Claude Code and Codex for the headline and the buttons. **One difference, for non-developers: the exact
+command is folded under 자세히 for every kind** (a run, a blocked run, Claude Code's own prompt). The app's risk lines
+carry the safety on the card's face instead.
+
+1. **Headline = the AI's description** (`terminal_run`'s `description`, through `shellDescription(…, 100)`: one line,
+   at most 100 characters, no `$TRINA_*` paths, nothing that reads like a command). No description, or one that reads
+   like a command: the app's short kind words as today ("파일을 살펴봐요", `runWords`). The old muted "AI's note" line
+   goes: the note is the headline now. Claude Code's own permission prompt in an Auto turn now passes the run's
+   `description` too (server/src/chat/terminal-auto.ts), so that card has the same headline.
+2. **The command is under 자세히**, closed by default. **자세히 opens by itself** when the line has two or more risk
+   categories, or when the app could not read all of it (`unreadable`).
+3. **The app's own risk lines**: `runRisks()` (desktop/src/common/run-risk.ts) returns every risk category of the
+   line, most serious first; the card shows one line per category, up to 3. Categories, in order: whole home folder,
+   runs a program straight from the internet (new), the app can't read all of it (new: `eval`, a base64-decoded blob,
+   `-EncodedCommand`, `Invoke-Expression`, a program named by a variable, `$(…)` or a glob), administrator rights,
+   deletes, sends data out, another computer (new, split from "sends"), installs, outside the folder, and "changes
+   files in the folder" only when nothing else is said. Each line names the concrete thing the app read, each value
+   in its own mono chip under the sentence: the files deleted, the host a download or upload goes to, the other
+   computer, the paths outside the folder (the home folder named in words, never `~`). Values are cleaned (control,
+   format and line/paragraph separator characters out, spaces collapsed, at most 2 combining marks in a row, at most
+   40 characters cut in the middle so the extension stays, at most 3 then "외 N개"); hosts come from WHATWG `URL`
+   (ASCII/punycode, never the path, user or password).
+   Reading (the reviewed rules from the plan review of revision 1–2): the rules' quote-aware `tokenize()` (POSIX) and
+   `psLine()` (PowerShell, aliases resolved); every pipe stage read on its own (a download piped into any interpreter:
+   sh, bash, zsh, python, node, perl, ruby, php, osascript, pwsh, cmd, iex, `source`; a download only read by `jq`
+   is not); wrappers unwrapped (sudo, doas, pkexec, env, time, nohup, exec, command, builtin, nice, ionice, stdbuf,
+   caffeinate, timeout, flock, setsid, busybox, xargs, parallel, watch); `find -exec` and `sh -c '…'` / `su -c '…'`
+   read inside; `curl -o x.sh … && bash x.sh` and `git clone … && make`/`./install…` count as "runs a program from the
+   internet". A line the readers refuse falls back to a rough reading (split at separators and pipes, quotes off the
+   ends of words, wrappers still unwrapped) plus patterns for `bash -c "$(curl …)"` and `iex (iwr …)`, so a risk is
+   never lost to a parse failure.
 4. **Buttons**: unchanged, Claude Code's order and words (Don't run · Always allow · Run).
-5. **Folder line**: "Site 폴더에서" / "홈 폴더에서" (already); in 자세히 the folder of the Always rule is written with
-   "홈 폴더" in place of `~`. Long-running line: "실행하면 응답이 끝나도 계속 돌아가요." only for long-running lines.
+5. **Folder line**: "Site 폴더에서" / "홈 폴더에서" (already); in 자세히 the Always rule's folder is written with "홈 폴더"
+   in place of `~`. Long-running line: "실행하면 응답이 끝나도 계속 돌아가요." only for long-running lines.
 6. **Why no Always**: a run asked because it touches files outside the folder says so plainly ("폴더 밖을 건드려서
    매번 물어봐요."). The only Auto mention stays #1200's "자동 모드로 바꾸기" link.
-7. **The tool's text**: `terminal_run`'s `description` now says the computer's approval card shows it as its title,
-   so the model should always write it as a short plain phrase in the user's language.
+7. **The tool's text**: `terminal_run`'s `description` now says the computer's approval card shows it as its title, so
+   the model should always write it as a short plain phrase in the user's language.
 
-Dropped from revision 2: the 37-kind sentence builder, bullets, the folded-by-default command, Korean particle rules
-for built sentences.
+Dropped from revision 2: the 37-kind sentence builder and its bullets. Dropped from revision 3: the command always
+visible on the face.
 
 ## Decisions
 
-`docs/decisions/20261207-run-card-follows-claude-code.md`: the card follows Claude Code and Codex. It replaces #1172
-review B1's "the headline is the app's own words, never the AI's" with "the AI's description, plus the app's own risk
-lines, plus the visible command", as Claude Code does. **Changes B1: needs the security reviewer's OK before merge.**
+`docs/decisions/20261207-run-card-follows-claude-code.md`: the card follows Claude Code and Codex (the model's
+description as the headline, their button order), except that the command is folded under 자세히 for non-developers.
+It replaces #1172 review B1 ("the headline is the app's own words, never the AI's" and "the command is always visible
+as one mono line") with "the AI's description, plus the app's own risk lines naming the concrete thing, plus the
+command one click away, opening by itself when risks pile up or the app cannot read the line". **Changes B1: needs the
+security reviewer's OK before merge.**
 
 ## Risks
 
 - B1: the description comes from the model, which the server or an injected prompt can steer; it can say "Show the
-  files" over `rm -rf`. What holds: the exact command is always on the card face (whole for risky lines), and the
-  risk lines come only from the app's own reading of the command, never from the description. This is the same trust
-  model as Claude Code's and Codex's prompts.
+  files" over `rm -rf`. With the command folded, what holds is only the app's own reading: the risk lines never come
+  from the description, name the concrete files/hosts/computers/paths, and 자세히 opens by itself for 2+ categories or
+  an unreadable line. A line with no risk category (a plain read, a build) can carry a misleading headline with
+  nothing on the face to contradict it; the decision file states this trade-off for the security review.
 - `runRisk` output changes: `curl … | sh` and `iwr … | iex` were risk null on dev; now "runs a program from the
-  internet". ssh is "another computer" instead of "sends data". Nothing about what runs without a click changes.
-- Windows parity: PowerShell lines are read with `psLine`; tests cover both.
-- No migration, no protocol change. Phone not affected (desktop-only card).
+  internet". ssh is "another computer" instead of "sends data". "Changes files" is no longer said next to a more
+  serious risk. Nothing about what runs without a click changes (that is the rules').
+- Windows parity: PowerShell lines are read with `psLine`; unit tests cover both.
+- No migration, no protocol change (the prompt call's extra `description` is ignored by older apps). Phone not
+  affected (desktop-only card).
 
 ## Tests
 
 `tests/unit/e-run-risks.test.ts` (the owner's ssh line, common POSIX and PowerShell lines, the review's tricky lines:
-`r''m -rf src`, `find . -exec rm {} \;`, `curl … | bash`, `iwr … | iex`, padded lines with the risk last, values
-cleaned), `tests/unit/e-run-card.test.ts` updated, desktop e2e screenshots of 6 cards in ko and en, `bun run
-typecheck`, `bun run check:prepush`, desktop e2e with one worker.
+`r''m -rf src`, `find . -exec rm {} \;`, `/bin/r?`, `curl … | bash`, `iwr … | iex`, `-ec`, a padded line with the risk
+last, a line the tokenizer refuses, values and hosts cleaned), `tests/unit/e-run-card.test.ts` updated, the desktop e2e
+that read the card's line now read it under Details, `desktop/e2e/run-card-plain-shots.spec.ts` (6 example cards, ko
+and en, dark and light; `MYCEL_E2E_SHOTS=1` only), `bun run typecheck`, `bun run check:prepush`, desktop e2e with one
+worker.
 
 ## Result
 

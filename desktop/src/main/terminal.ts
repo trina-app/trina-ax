@@ -8,10 +8,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, runOutputText, runRisk, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
+import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, runOutputText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
 import { shellDescription } from '@mycel/shared/shell-words'
 import { maskSecrets } from '@mycel/shared/secrets'
 import { suggestFolders } from './folder-suggest'
+import { runRisks } from '../common/run-risk'
 import { debug } from './debug'
 import { aiSealScript, aiShellKind, aiShellStart, sealMark, takeSealMark, writeAiShellFiles } from '../common/terminal-ai-shell'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
@@ -333,13 +334,14 @@ export class TerminalHost {
 
   /** what the card says of a line the app did not decide on itself (a prompt, a block): the real outside check and the
    * received-code warning, as the run card's (security review of #1179, item 7) */
-  private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; pulled?: string[] } {
+  private cardFacts(team: string, me: string, command: string, folder: string, home: string): { risk: RunRisk; risks: RiskLine[]; pulled?: string[] } {
     const shell = shellKind(this.shellArgv('ai')[0] ?? '')
     const d = decide({ command, folder, home, platform: process.platform, shell, rules: this.rules(team, me) })
     const outside = d.kind === 'ask' && d.why === 'outside'
     const cds = cdTargets(command, folder, home)
     const pulled = this.flagsFor([folder, ...(cds ?? [])], cds === null)?.files
-    return { risk: runRisk(command, { home, folderIsHome: folder === home, outside }), ...(pulled ? { pulled } : {}) }
+    const risks = runRisks(command, { home, folderIsHome: folder === home, outside, shell, folder })
+    return { risk: risks[0]?.kind ?? null, risks, ...(pulled ? { pulled } : {}) }
   }
 
   /**
@@ -358,8 +360,10 @@ export class TerminalHost {
     const folder = f.chosen && f.path ? realFolder(f.path) : home
     this.endOtherTurns(key, call.turnId)
     const facts = this.cardFacts(team, me, command, folder, home)
+    // the run's own description (Claude Code's prompt carries the tool input): the headline, as on any run card
+    const note = shellDescription((call.args as { description?: unknown } | null)?.description, 100)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      risk: facts.risk, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
+      words: runWords(command, { home, folderIsHome: folder === home }), ...(note ? { note } : {}), risk: facts.risk, risks: facts.risks, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return answer(false)
     this.approveLine(key, call.turnId, command)
     return answer(true)
@@ -385,7 +389,7 @@ export class TerminalHost {
     this.endOtherTurns(key, call.turnId)
     const facts = this.cardFacts(team, me, command, folder, home)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'blocked', command, blockReason: reason, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
-      risk: facts.risk, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
+      risk: facts.risk, risks: facts.risks, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return done(said === 'timeout' ? 'timeout' : said === 'cancelled' ? 'cancelled' : 'declined', 'The user closed the card.')
     this.approveLine(key, call.turnId, command)
     // the run itself, as any run of this chat (a new call id of the app's own: the server never names it)
@@ -1829,7 +1833,7 @@ export class TerminalHost {
         const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = pulled ? 'pulled' : gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
         // the words under a received-code question: an Always allow is said to be missing only where one is offered
         const pulledWas = !pulled ? undefined : gitLine ? 'ask' : decision.kind === 'allow' ? 'allow' : !call.alwaysOff && decision.offer.length ? 'offer' : 'ask'
-        const note = shellDescription(this.notes.get(call.callId))
+        const note = shellDescription(this.notes.get(call.callId), 100)
         const title = this.titles.get(call.callId)
         // Auto mode where this person can use it (plan 20261207-0238-auto-outside-to-classifier), in 매번 묻기 only: the
         // one-time question before the first run card (a short wait of its own; never over a card on screen), then the
@@ -1848,10 +1852,12 @@ export class TerminalHost {
             }
           }
         }
+        // the app's own risk lines (common/run-risk.ts): the headline is the AI's description, so these never are
+        const risks = runRisks(command, { home, folderIsHome: homeIs, outside: why === 'outside', shell, folder })
         const ask: Ask = {
           id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: homeIs, offer,
           ...(autoLink ? { autoLink: true as const } : {}), ...(autoSwitched ? { autoSwitched: true as const } : {}),
-          words, risk: runRisk(command, { home, folderIsHome: homeIs, outside: why === 'outside' }), ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
+          words, risk: risks[0]?.kind ?? null, risks, ...(note ? { note } : {}), ...(longRunning(command) ? { longRunning: true } : {}),
           chatId: call.chatId, ...(title ? { chatTitle: title } : {}),
           ...(why ? { why } : {}), ...(call.shared?.chat ? { shared: call.shared.chat } : {}), ...(pulled ? { pulled, pulledWas } : {}), ...(pulledGit ? { pulledGit: true } : {}), answer: () => {},
         }
