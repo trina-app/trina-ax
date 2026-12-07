@@ -27,7 +27,12 @@
 - **Why:** whether a profile's window is open is an internal detail since the app opens it. Two states match what the
   person can act on.
 - **Not:** the server cannot see an extension removed from a profile, so outside the app such a profile reads Connected
-  until a call fails. History search still reads only profiles that are open now (it does not open one).
+  until a call fails.
+- **History search (feat/browser-followups):** follows the same rule. A connected profile that is closed opens by
+  itself (the profile it names, or with none named and none online the only one on this computer that opens by
+  itself), then it is searched; one that cannot open gives the AI its not-connected reason. With several that open,
+  the AI names one. A desktop app opens a profile from the window `reach` counted (0.43.0 or later), never from an
+  older window that happens to be listed first.
 - **Tests:** web/test/unit/chrome-link.test.tsx, tests/unit/chrome-profile-open.test.ts,
   tests/unit/remote-mcp-browser.test.ts, tests/unit/chrome-computer.test.ts.
 - **Version impact:** patch (an existing state's meaning and wording; one optional field on an existing response).
