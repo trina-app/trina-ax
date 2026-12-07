@@ -655,8 +655,6 @@ function registerIpc() {
   ipcMain.on('ui:term-close', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.close(id))
   // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
-  // the run card's "자동 모드로 바꾸기" (매번 묻기): the app's own mode sheet in front of the card
-  ipcMain.on('ui:term-auto-mode', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && void terminal.autoFromCard(id, shown))
   // the folder question: a folder it offered, the system's picker, or a new folder under ~/Trina
   ipcMain.on('ui:term-folder-choice', (e, id: unknown, shown: unknown, choice: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerFolder(id, shown, choice))
   ipcMain.on('ui:term-folder-pick', (e, id: unknown, shown: unknown) => {
@@ -665,6 +663,8 @@ function registerIpc() {
     void terminal.pickForFolder(id, shown, t(locale(), 'term.pickAny')).finally(() => { folderPicking = false })
   })
   ipcMain.on('ui:term-folder-new', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.newForFolder(id, shown))
+  // the run card's "자동 모드로 바꾸기" (매번 묻기): the app's own mode sheet in front of the card
+  ipcMain.on('ui:term-auto-mode', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && void terminal.autoFromCard(id, shown))
   // the card's page asks for its height (its content); the panel closes (Escape, its ✕)
   ipcMain.on('ui:term-size', (e, h: unknown) => fromTerm(e) && typeof h === 'number' && win!.cardSize(h))
   ipcMain.on('ui:term-panel-close', (e) => fromTerm(e) && terminal.openPanel(false))
