@@ -83,6 +83,7 @@ import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath }
 import { ChromeProfilesHost } from './chrome-profiles'
 import { LocalEngines } from './local-engines'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
+import { claudeDataDir, listClaudeSessions, summarizeClaudeSession } from '../common/claude-sessions'
 
 // the folder of the bundled main.cjs (Bun inlines __dirname at build time, so look for it at run time):
 // packaged = <app.asar>/dist, `electron .` = desktop/dist, `electron dist/main.cjs` = that file's folder
@@ -617,6 +618,18 @@ const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
       ),
   )
 
+/** The shown chat's linked folder for a Claude Code session call from the team page (claudeSessions, claudeSummary):
+ * undefined when the call does not count (not the app's page, no terminal, nobody signed in, the team or page changed
+ * meanwhile); null when the chat has no linked folder that is there. */
+async function claudeFolderFor(e: IpcMainInvokeEvent): Promise<string | null | undefined> {
+  if (!fromApp(e) || !terminal.available || !win) return undefined
+  const w = win
+  const team = w.team?.id
+  const me = await w.terminalPerson()
+  if (!team || !me || win !== w || w.team?.id !== team || e.sender !== w.app?.webContents) return undefined
+  return terminal.linkedFolder()
+}
+
 function registerIpc() {
   ipcMain.on('ui:strings', (e) => {
     const L = locale()
@@ -859,6 +872,29 @@ function registerIpc() {
     const me = await win?.terminalPerson()
     const team = win?.team?.id
     return me && team ? terminal.runOutput(team, me, callId) : null
+  })
+  // the chat's linked folder's Claude Code sessions, read-only (docs/decisions/20261207-continue-claude-session.md): only
+  // for the window that asked, the person signed in to the team shown, and the folder the chip shows; nothing is sent
+  ipcMain.handle('bridge:terminal-claude-sessions', async (e) => {
+    const folder = await claudeFolderFor(e)
+    if (!folder) return { folder: null, sessions: [] }
+    try {
+      return { folder, sessions: await listClaudeSessions(folder, { dataDir: claudeDataDir({ env: process.env, home: homedir() }) }) }
+    } catch (err) {
+      debug('claude sessions not listed', String(err))
+      return { folder, sessions: [] }
+    }
+  })
+  ipcMain.handle('bridge:terminal-claude-summary', async (e, id: unknown) => {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 100) return null
+    const folder = await claudeFolderFor(e)
+    if (!folder) return null
+    try {
+      return await summarizeClaudeSession(folder, id, { dataDir: claudeDataDir({ env: process.env, home: homedir() }) })
+    } catch (err) {
+      debug('claude session not summarized', String(err))
+      return null
+    }
   })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))

@@ -597,6 +597,14 @@ export class TerminalHost {
     return this.linkOf(this.team, this.project)
   }
 
+  /** The real path of the folder linked to the shown chat (symlinks resolved), only when the terminal is on, a chat is
+   * shown and its folder is there; null otherwise (the same conditions as the chip's folder name). */
+  linkedFolder(): string | null {
+    if (!this.available || !this.chat) return null
+    const f = this.folder()
+    return f.chosen && f.path ? realFolder(f.path) : null
+  }
+
   private linkOf(team: string, p: TermProject): { path: string | null; chosen: boolean; missing: boolean } {
     const f = p ? this.saved.projects[projectKey(team, p.id)] : undefined
     if (!f) return { path: null, chosen: false, missing: false }
