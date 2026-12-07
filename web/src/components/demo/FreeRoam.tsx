@@ -65,7 +65,7 @@ export function FreeRoamBar({ info }: { info: DemoInfo }) {
     // are · the count · practice ……… Start free). A 390 px phone: three short rows, 56 px at most (who you are; the count
     // ……… Start free; practice), measured in all six languages (test/e2e/demo-free-roam.spec.ts): two rows cannot hold
     // the four in es and id, and ", a made-up company" is never cut
-    <div role="note" className="relative flex flex-wrap items-center gap-x-3 bg-accent-soft px-3 py-1 text-xs leading-4 text-accent-text" data-testid="free-roam-bar">
+    <div role="note" className="relative flex flex-wrap items-center gap-x-3 bg-accent-soft px-3 py-1 text-xs leading-4 text-accent-text max-md:py-0" data-testid="free-roam-bar">
       {/* never cut: ", a made-up company" is what keeps the demo from misleading anyone */}
       <span className="min-w-0 font-medium max-md:basis-full" data-testid="free-roam-who">
         {t('demo.free.bar', { name: person?.name ?? '', company: info.company })}
@@ -88,7 +88,7 @@ export function FreeRoamBar({ info }: { info: DemoInfo }) {
         <button
           type="button"
           onClick={() => setSwitching(true)}
-          className="rounded whitespace-nowrap font-medium underline underline-offset-2 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-accent"
+          className="rounded whitespace-nowrap font-medium underline underline-offset-2 outline-none max-md:inline-flex max-md:min-h-11 max-md:items-center hover:text-ink focus-visible:ring-2 focus-visible:ring-accent"
           data-testid="free-roam-switch"
         >
           {t('demo.free.switch')}
@@ -103,7 +103,7 @@ export function FreeRoamBar({ info }: { info: DemoInfo }) {
           href={info.signupUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded font-medium whitespace-nowrap underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent"
+          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded font-medium max-md:min-h-11 whitespace-nowrap underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent"
           data-testid="free-roam-bar-start-free"
         >
           {t('demo.free.limit.start')}
@@ -200,7 +200,7 @@ function PracticeLabel() {
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
-        className="rounded text-left text-muted underline decoration-dotted underline-offset-2 outline-none hover:text-accent-text focus-visible:ring-2 focus-visible:ring-accent"
+        className="rounded text-left text-muted underline decoration-dotted max-md:min-h-11 underline-offset-2 outline-none hover:text-accent-text focus-visible:ring-2 focus-visible:ring-accent"
         data-testid="free-roam-practice"
       >
         {t('demo.free.practice')}

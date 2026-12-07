@@ -135,8 +135,8 @@ for (const width of [1440, 390] as const) {
         const box = (await page.getByTestId('composer-input').boundingBox())!
         expect(b.y + b.height).toBeLessThanOrEqual(box.y)
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-        // one line on a computer, 56 px at most on a phone (it was 120 to 145 px with the chips)
-        expect(b.height).toBeLessThanOrEqual(width === 1440 ? 24 : 56)
+        // one line on a computer, 108 px at most on a phone (its links are 44 px to tap; it was 120 to 145 px with the chips)
+        expect(b.height).toBeLessThanOrEqual(width === 1440 ? 24 : 108)
         // Start free at the end of its line
         const s = (await start.boundingBox())!
         expect(s.x + s.width).toBeGreaterThan(b.x + b.width - 24)
@@ -396,7 +396,7 @@ test.describe('390 px phone, every language', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   const MADE_UP: Record<string, string> = { en: 'a made-up company', ko: '가상 회사', ja: '架空の会社', zh: '虚构公司', es: 'una empresa inventada', id: 'perusahaan rekaan' }
   for (const locale of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {
-    test(`${locale}: the bar is 56 px at most, three short rows; a tap opens the practice sentence`, async ({ page }) => {
+    test(`${locale}: the bar is 108 px at most, three rows, links 44 px to tap; a tap opens the practice sentence`, async ({ page }) => {
       await reset(page, { teamLocale: locale, usersFollowTeam: true })
       await freeRoam(page, { now: 1_000 })
       await signInAsMina(page)
@@ -405,7 +405,7 @@ test.describe('390 px phone, every language', () => {
       await expect(page.getByTestId('free-roam-left')).toBeVisible()
       await expect(page.getByTestId('free-roam-who')).toContainText(MADE_UP[locale]!)
       const b = (await bar.boundingBox())!
-      expect(b.height, `${locale} bar ${b.height}px`).toBeLessThanOrEqual(56)
+      expect(b.height, `${locale} bar ${b.height}px`).toBeLessThanOrEqual(108)
       expect(b.x + b.width).toBeLessThanOrEqual(390.5)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       // who you are on one row of its own; the count and Start free share the next; the practice label the last
@@ -418,7 +418,8 @@ test.describe('390 px phone, every language', () => {
       expect(Math.abs((start.y + start.height / 2) - (left.y + left.height / 2)), locale).toBeLessThan(6)
       expect(start.x + start.width, locale).toBeGreaterThan(390 - 24)
       expect(practice.y, locale).toBeGreaterThan(left.y + 8)
-      expect(practice.height, `${locale} practice`).toBeLessThanOrEqual(17)
+      expect(practice.height, `${locale} practice`).toBeGreaterThanOrEqual(44)
+      expect(start.height, `${locale} start free`).toBeGreaterThanOrEqual(44)
       if (shots && (locale === 'en' || locale === 'ko')) await shot(page, `390-touch-${locale}-bar`)
       await page.getByTestId('free-roam-practice').tap()
       await expect(page.getByTestId('free-roam-practice-tip')).toBeVisible()

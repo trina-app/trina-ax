@@ -1,0 +1,1 @@
+- The demo bar's links on a phone ("Switch person", the practice note, "Start free") are 44 px tall to tap, not 16 px. Their text and the computer layout are unchanged.
