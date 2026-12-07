@@ -237,7 +237,8 @@ type fakeCP struct {
 	teamID   *age.X25519Identity
 	objects  map[string][]byte // name -> stored (encrypted) bytes
 	badSha   bool
-	kinds    any // engine.credentialKinds in the answer (nil = absent)
+	kinds    any  // engine.credentialKinds in the answer (nil = absent)
+	keep     bool // restore.keepSignIns in the answer (a server move)
 	verify   map[string]any
 }
 
@@ -349,6 +350,9 @@ func (cp *fakeCP) enroll(w http.ResponseWriter, r *http.Request) {
 		key := bytes.Repeat([]byte{7}, 32)
 		if mode == "restore" {
 			restore["credentialsKeyAge"] = base64.StdEncoding.EncodeToString(ageEncrypt(cp.t, key, rcpt, false))
+			if cp.keep {
+				restore["keepSignIns"] = true
+			}
 		} else {
 			restore["credentialsKeyAge"] = nil
 			restore["expect"] = map[string]any{"files": 2, "bytes": 10, "schemaVersion": 105}
@@ -612,8 +616,8 @@ func TestRestoreMode(t *testing.T) {
 			t.Fatalf("not run as the server account: %v", args)
 		}
 		i := indexOf(args, "restore-artifacts")
-		if i < 0 || !strings.HasSuffix(args[i-1], "admin.js") || args[i+1] != "--dir" || args[i+3] != "--to" {
-			t.Fatalf("admin args %v", args)
+		if i < 0 || !strings.HasSuffix(args[i-1], "admin.js") || args[i+1] != "--dir" || args[i+3] != "--to" || len(args) != i+5 {
+			t.Fatalf("admin args %v (an ordinary restore ends every sign-in: no --keep-sign-ins)", args)
 		}
 		// as the real command (server/src/system/cloud-admin.ts restoreArtifacts): the target must not exist, and
 		// it holds db/app.sqlite + team/ when it succeeds
@@ -679,6 +683,41 @@ func TestRestoreMode(t *testing.T) {
 	}
 	if h.status().State != "ok" || len(h.run.named("systemctl")) != 1 {
 		t.Fatal("restore did not finish with started units")
+	}
+}
+
+// A server move (the CP's final backup of the stopped server, restore.keepSignIns): restore-artifacts keeps the sign-ins.
+func TestRestoreMoveKeepsSignIns(t *testing.T) {
+	h := newHarness(t)
+	cp := newFakeCP(t)
+	cp.keep = true
+	cp.addObject("meta.json.age", []byte(`{"format":1,"id":"20261126T000000Z-full","kind":"manual","scope":"full"}`))
+	cp.addObject("db.sqlite.age", []byte("SQLITE-DB"))
+	cp.addObject("team.tar.zst.age", []byte("TEAM"))
+	h.useCP(cp)
+	h.writeEnroll("restore", cp.srv.URL)
+	h.mounted = true
+	must(t, os.MkdirAll(filepath.Join(h.e.P.Base, "data"), 0o700))
+	must(t, os.MkdirAll(filepath.Join(h.e.P.Base, "team"), 0o700))
+	var saw []string
+	h.run.adminFn = func(args []string) ([]byte, error) {
+		i := indexOf(args, "restore-artifacts")
+		if i < 0 {
+			t.Fatalf("admin args %v", args)
+		}
+		saw = args[i:]
+		out := args[i+4]
+		must(t, os.MkdirAll(filepath.Join(out, "db"), 0o700))
+		must(t, os.MkdirAll(filepath.Join(out, "team"), 0o700))
+		must(t, os.WriteFile(filepath.Join(out, "db", "app.sqlite"), []byte("RESTORED-DB"), 0o600))
+		return nil, nil
+	}
+	must(t, h.e.Main())
+	if len(saw) != 6 || saw[5] != "--keep-sign-ins" {
+		t.Fatalf("a move must keep the sign-ins: %v", saw)
+	}
+	if h.read("data/app.db") != "RESTORED-DB" || h.status().State != "ok" {
+		t.Fatal("restore did not finish")
 	}
 }
 

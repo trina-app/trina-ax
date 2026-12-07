@@ -9,7 +9,7 @@
 //   cloud-backup upload                      (stdin BackupUploadInput)
 //   archive --passphrase-random --upload     (stdin ExportInput: the whole team, age with a random passphrase; with
 //                                            `zip`, also the plain ZIP for people, age to the control plane's key)
-//   restore-artifacts --dir <downloaded, decrypted chain> --to <new folder>
+//   restore-artifacts --dir <downloaded, decrypted chain> --to <new folder> [--keep-sign-ins]
 //   restore-verify --dir <…> --expect '{"files":N,"bytes":N,"schemaVersion":N}'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -308,8 +308,14 @@ async function chainOf(dir: string): Promise<{ id: string; dir: string; meta: Ba
  * Rebuild `<to>/db/app.sqlite` and `<to>/team/` (the layout of restore-archive) from a downloaded, decrypted chain:
  * the DB of the newest backup (checked, every sign-in ended), the team folder from the full archive and every
  * incremental after it. `to` appears only when everything worked.
+ *
+ * `keepSignIns`: the hosting service's server move only (a paid upgrade off the trial host, an ops host migration;
+ * EnrollRestore.keepSignIns). Its newest backup is the `final` one, made from the stopped server after the freeze:
+ * nothing could sign out, revoke or change a password after it, so its sign-ins are the live ones and endSessions'
+ * reason (an older copy bringing ended sign-ins back) does not apply. Web, desktop, phone and the Chrome extension stay
+ * signed in. Every other restore ends them.
  */
-export async function restoreArtifacts(dir: string, to: string): Promise<{ restoredTo: string; files: number; bytes: number; schemaVersion: number }> {
+export async function restoreArtifacts(dir: string, to: string, o: { keepSignIns?: boolean } = {}): Promise<{ restoredTo: string; files: number; bytes: number; schemaVersion: number }> {
   const target = path.resolve(to)
   if (fs.existsSync(target)) throw new CloudAdminError(`${target} already exists`)
   const chain = await chainOf(dir)
@@ -333,7 +339,7 @@ export async function restoreArtifacts(dir: string, to: string): Promise<{ resto
     const dbFile = path.join(tmp, 'db', 'app.sqlite')
     await writeAtomic(zstdDecompress(readFileChunks(dbz)), dbFile)
     const { schemaVersion } = inspectDbCopy(dbFile)
-    endSessions(dbFile)
+    if (!o.keepSignIns) endSessions(dbFile)
     await restoreTeamChain(teamItems.map((c) => c.dir), path.join(tmp, 'team'))
     const tree = await walkTree(path.join(tmp, 'team'))
     await fsp.rename(tmp, target)
