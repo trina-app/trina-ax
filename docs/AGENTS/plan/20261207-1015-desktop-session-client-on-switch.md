@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07
 - Branch: `fix/desktop-session-client-on-switch`
-- Status: in progress
+- Status: done
 - Where: server (routes/demo.ts). Why: a session minted inside the desktop app recorded the wrong client kind
 - Version impact: patch. A fix; no API, contract or setting change.
 
@@ -54,3 +54,9 @@ Low: one route on development demo servers only. The inherited kind can only be 
 
 `bun run typecheck`, `bun run check:prepush`, `bun test tests/unit/a-demo-mode.test.ts tests/unit/a-demo-free-roam.test.ts`,
 the security suite cases for the demo routes.
+
+## Result
+
+Built as planned. The demo switch now takes `auth.session.client` (or `'web'` with no session) for its session and its
+audit row. The audit of the other session mints found no other place that hard-codes `'web'` for a caller that may be
+the desktop app. Test: a-demo-mode.test.ts "the new session is the same client kind…" (fails on dev, passes here).
