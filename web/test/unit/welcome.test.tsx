@@ -28,7 +28,7 @@ import { InviteStep } from '../../src/components/onboarding/InviteStep'
 import { INVITE_STEP_STATE } from '../../src/components/onboarding/GoalCard'
 import { forgetPatched } from '../../src/components/onboarding/TeamLinkPanel'
 import ProfileStep from '../../src/components/onboarding/ProfileStep'
-import { countedSteps, doneCount, firstResultSkill, setupReturnState, forgetStepsSeen, inviteSkill, isLanding, nextStep, openHere, phoneSkips, prevStep, profileAnswered, readNotesHint, resumeStep, resumesOnLanding, setupRowState, setupRowWords, showResume, skillNameOf, stepPosition, stepsLeft, stepsSeen, stepTotal, teamReach, wantsTeam } from '../../src/lib/welcome'
+import { countedSteps, doneCount, firstResultSkill, setupReturnState, forgetStepsSeen, inviteSkill, isLanding, nextStep, openHere, phoneSkips, prevStep, profileAnswered, readNotesHint, resumeStep, resumesOnLanding, setupRowState, setupRowWords, showResume, skillNameOf, stepPosition, stepsLeft, stepTotal, teamReach, wantsTeam } from '../../src/lib/welcome'
 import { rememberSetupSite, setupSite } from '../../src/lib/setupLink'
 import { useAiAccess } from '../../src/store/aiAccess'
 import { chatActivity } from '../../src/store/live'
@@ -896,7 +896,7 @@ describe('/welcome', () => {
     }
   })
 
-  test('no AI that answers the owner: the AI step comes first (1/6) with the three ways at once; 나중에 leaves the steps', async () => {
+  test('no AI that answers the owner: the AI step comes first (1/6) with the three ways at once; 나중에 puts off it and 회사 소개 only, on to 내 스킬', async () => {
     signIn('owner')
     ai = { usable: false, action: 'connect_team', requested: false }
     progress = fresh()
@@ -915,10 +915,10 @@ describe('/welcome', () => {
       await m.until(() => body().querySelector('[data-testid="kind-anthropic-api-key"]'), 'the API key dialog')
       await m.until(() => progress!.steps.ai === 'skipped', 'the AI step recorded as needed')
       await act(async () => { buttonNamed(translate('ko', 'common.cancel'))?.click() })
+      expect(m.find('welcome-ai-keys-help')).not.toBeNull()
       await m.click('welcome-later')
-      await m.until(() => at(m) === '/', 'Home')
-      expect(progress!.steps.profile).toBeNull()
-      expect(stepsSeen('olga')).toBe(true)
+      await m.until(() => stepOf(m) === 'skills', '내 스킬, not Home')
+      expect(progress!.steps.profile).toBe('skipped')
     } finally { await m.unmount() }
   })
 
@@ -1536,8 +1536,9 @@ describe('the later steps and the end', () => {
       team: { id: 'gt-1', status: 'connected', account: { name: 'Acme Ops', email: 'ops@acme.example' }, access: { everyone: true, groups: [], users: [] }, usedBy: 3, connectedBy: null, connectedAt: '2026-11-20T00:00:00.000Z' } }
     routes['GET /api/integrations/google-drive'] = () => json(200, { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, personalAllowed: true, teamShares: [] })
     routes['GET /api/integrations/google-apps'] = () => json(200, { apps: ['gmail', 'calendar'].map((id) => ({ id, available: true, reason: null, status: 'disconnected', account: null, writePolicy: 'ask', serviceDown: false, tools: [] })) })
-    routes['GET /api/admin/google-drive'] = () => json(200, { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0 })
-    routes['GET /api/admin/google-drive/shares'] = () => json(200, { items: [] })
+    routes['GET /api/admin/google-drive'] = () => json(200, { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0, teamShare: null })
+    // the share list is the team's Google data (stepUp 'google-data'): the step never reads it (a new owner has no step-up)
+    routes['GET /api/admin/google-drive/shares'] = () => json(403, { error: { code: 'forbidden', message: 'forbidden', params: { reason: 'step_up_required' } } })
     routes['GET /api/admin/google-apps'] = () => json(200, { apps: [GMAIL, { ...GMAIL, id: 'calendar', team: null }] })
     routes['GET /api/admin/settings'] = () => json(200, settingsWith([]))
     routes['GET /api/admin/integrations'] = () => json(200, { items: [] })
@@ -1573,6 +1574,7 @@ describe('the later steps and the end', () => {
       await m.until(() => m.find('drive-share-dialog'), 'the Drive share dialog')
       expect(m.get('drive-share-dialog').getAttribute('data-step')).toBe('connect')
       expect(called('POST /api/admin/google-drive/shares/authorize')).toEqual([])
+      expect(called('GET /api/admin/google-drive/shares')).toEqual([])
     } finally {
       await m.unmount()
       for (const k of keys) delete routes[k]
@@ -1602,13 +1604,13 @@ describe('the later steps and the end', () => {
     try {
       await m.until(() => stepOf(m) === 'files', '팀 파일')
       // a phone's four steps (도구 연결 is a computer's): 팀 파일 is 3/4, in the bar
-      expect(m.get('welcome-bar-title').textContent).toBe('3/4 팀 파일')
+      expect(m.get('welcome-bar-title').textContent).toBe('4단계 중 3단계: 팀 파일')
       expect(items(m)).toEqual(['profile', 'skills', 'files', 'invite'])
       await m.click(laterButton())
       await m.until(() => stepOf(m) === 'invite', 'the invite, past 도구 연결')
       expect(progress!.steps.tools).toBe('skipped')
       expect(called('PATCH /api/onboarding/welcome').map((c) => c.body.step).filter(Boolean)).toEqual([{ id: 'files', state: 'skipped' }, { id: 'tools', state: 'skipped' }])
-      expect(m.get('welcome-bar-title').textContent).toBe('4/4 팀원 초대')
+      expect(m.get('welcome-bar-title').textContent).toBe('4단계 중 4단계: 팀원 초대')
       // Back is the bar's ‹, the history's own (each step an entry: phone-welcome-flow e2e); no "← 이전" here
       expect(m.find('welcome-back')).toBeNull()
       expect(m.find('welcome-bar-back')).not.toBeNull()

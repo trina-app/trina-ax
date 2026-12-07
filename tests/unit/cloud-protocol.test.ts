@@ -226,6 +226,12 @@ describe('cloud-protocol: enroll', () => {
     const verify = EnrollResponse.parse({ ...base, server: null, relayRegistration: null, setupToken: null, restore })
     expect(enrollResponseProblem('verify', verify)).toBeNull()
     expect(enrollResponseProblem('restore', verify)).not.toBeNull()
+    // a server move's restore keeps the sign-ins (keepSignIns); a restore test never carries it; older answers lack it
+    const moved = EnrollResponse.parse({ ...base, setupToken: null, restore: { ...restore, credentialsKeyAge: armored, expect: null, keepSignIns: true } })
+    expect(moved.restore?.keepSignIns).toBe(true)
+    expect(enrollResponseProblem('restore', moved)).toBeNull()
+    expect(enrollResponseProblem('verify', EnrollResponse.parse({ ...base, server: null, relayRegistration: null, setupToken: null, restore: { ...restore, keepSignIns: true } }))).toMatch(/keepSignIns/)
+    expect('keepSignIns' in verify.restore!).toBe(false)
   })
 })
 

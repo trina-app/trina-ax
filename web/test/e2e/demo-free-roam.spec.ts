@@ -419,6 +419,11 @@ test.describe('390 px phone, every language', () => {
       expect(start.x + start.width, locale).toBeGreaterThan(390 - 24)
       expect(practice.y, locale).toBeGreaterThan(left.y + 8)
       expect(practice.height, `${locale} practice`).toBeLessThanOrEqual(17)
+      // each link's tap area (its ::before) is 44 px tall
+      for (const id of ['free-roam-practice', 'free-roam-bar-start-free']) {
+        const h = await page.getByTestId(id).evaluate((el) => parseFloat(getComputedStyle(el, '::before').height))
+        expect(h, `${locale} ${id} tap area`).toBeGreaterThanOrEqual(44)
+      }
       if (shots && (locale === 'en' || locale === 'ko')) await shot(page, `390-touch-${locale}-bar`)
       await page.getByTestId('free-roam-practice').tap()
       await expect(page.getByTestId('free-roam-practice-tip')).toBeVisible()

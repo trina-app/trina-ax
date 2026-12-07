@@ -1,7 +1,8 @@
 // The operator's notices on the hosted service (notices.json, GET /api/managed/notices): one line each under the other
 // banners. info and warn can be closed on this browser; critical ones (e.g. "support has access until …") stay.
-// Read again every 5 minutes, when the tab comes back into view and when the server is back after an update or a server
-// move (lib/managedNotices.ts keepNoticesCurrent), so a notice the hosting service took away goes without a refresh.
+// Read again every 2 minutes (with the server-move state, lib/serverMove.ts), when the tab comes back into view and
+// when the server is back after an update or a server move (lib/managedNotices.ts keepNoticesCurrent), so a notice the
+// hosting service took away goes without a refresh.
 // A self-hosted server has no notices file, so nothing shows. lib/managedNotices.ts holds the rules.
 import { AlertTriangle, Info, OctagonAlert, X } from 'lucide-react'
 import clsx from 'clsx'
@@ -11,6 +12,7 @@ import { api, API } from '../lib/api'
 import { dismissNotice, dismissedNotices, keepNoticesCurrent, visibleNotices } from '../lib/managedNotices'
 import { onServerBack } from '../lib/serverUpdating'
 import { safeHref } from '../lib/safeLinks'
+import { noteServerMove } from '../lib/serverMove'
 import { useT } from '../i18n'
 import { useMe } from '../store/session'
 import { Tooltip } from './Tooltip'
@@ -32,7 +34,7 @@ export default function ManagedNoticesBanner() {
     if (!signedIn) return
     let gone = false
     // an older server without the endpoint answers 404: no banner
-    const load = () => api.call(API.managedNotices).then((r) => !gone && setItems(r.items), () => {})
+    const load = () => api.call(API.managedNotices).then((r) => { if (gone) return; setItems(r.items); noteServerMove(r.serverMove) }, () => {})
     void load()
     const stop = keepNoticesCurrent(() => void load(), {
       every: (fn, ms) => { const id = setInterval(fn, ms); return () => clearInterval(id) },

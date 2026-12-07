@@ -75,8 +75,11 @@ describe('profiles', () => {
     const stopW = serve(ew), stopP = serve(ep)
     try {
       const c = connect('alice', true)
-      const list = JSON.parse(textOf(await call(c.token, 'list_browser_profiles')).split('\n')[0]!) as { name: string; id: string; open: boolean }[]
-      expect(list.map((p) => [p.name, p.open])).toEqual([['Work', true], ['Personal', true], ['Closed one', false]])
+      const list = JSON.parse(textOf(await call(c.token, 'list_browser_profiles')).split('\n')[0]!) as { name: string; id: string; state: string; whatToDo?: string }[]
+      expect(list.map((p) => [p.name, p.state])).toEqual([['Work', 'connected'], ['Personal', 'connected'], ['Closed one', 'not connected']])
+      // two states (docs/decisions/20261207-browser-two-states.md): not connected says what to tell the user, never "open"
+      expect(list[2]!.whatToDo).toContain('open that browser profile once')
+      expect(list.every((p) => !('open' in p))).toBe(true)
       const r1 = await call(c.token, 'navigate', { url: 'https://example.com/', profile: 'work' })
       expect(textOf(r1)).toContain('[profile: Work]')
       expect(ew.calls().length).toBe(1)
@@ -97,7 +100,7 @@ describe('profiles', () => {
       expect(textOf(other)).not.toContain('Bob work')
       // B-40: a named profile that is closed is refused, never swapped
       const off = await call(c.token, 'read_page', { profile: 'Closed one' })
-      expect(textOf(off)).toContain('is not open now')
+      expect(textOf(off)).toContain('is not connected now')
       // B-41: a new session, two open, none named
       const which = await call(c.token, 'read_page', {}, 'sess-new')
       expect(textOf(which)).toContain('Several browser profiles are open')
@@ -576,7 +579,7 @@ describe('results', () => {
     const w = await link('alice', 'Gone')
     const c = connect('alice', true)
     const off = await call(c.token, 'navigate', { url: 'https://example.com/', profile: 'Gone' })
-    expect(textOf(off)).toContain('is not open now')
+    expect(textOf(off)).toContain('is not connected now')
     oauth.disconnect(c.grantId, authOf('alice'))
     await expect((async () => call(c.token, 'list_browser_profiles'))()).rejects.toThrow()
     void w

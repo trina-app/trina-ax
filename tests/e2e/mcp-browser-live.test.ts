@@ -314,6 +314,6 @@ describe.skipIf(!LIVE)('live: Claude Code and Codex in the person\'s browser pro
     const fresh = kit().connect('alice', true, 'Claude Code')
     const off = await direct(fresh.token, 'navigate', { url: url('shop-x'), profile: 'Spare' }, 'cl2')
     log('L8-offline.txt', textOf(off))
-    expect(textOf(off)).toContain('is not open now')
+    expect(textOf(off)).toContain('is not connected now')
   })
 })

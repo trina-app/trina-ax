@@ -42,11 +42,17 @@ export const chromeRoutes: RouteModule = {
   register(kit, ctx) {
     const rt = getChatRuntime(ctx)
 
-    const view = (l: LinkRow): ChromeLink => ({
-      id: l.id, label: l.label, email: l.email, browser: l.browser, appProfile: l.app_profile, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online: rt.chrome.online(l.id), version: l.version,
-      sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),
-      history: l.history_off !== 1,
-    })
+    const view = (l: LinkRow): ChromeLink => {
+      const online = rt.chrome.online(l.id)
+      // the person's two states (docs/decisions/20261207-browser-two-states.md): a closed profile whose computer's
+      // desktop app opens it by itself is Connected, by the same rule wake() uses (chrome/computer.ts reach)
+      const reach = online ? 'opens' : rt.computers.reach(l.user_id, l.app_profile)
+      return {
+        id: l.id, label: l.label, email: l.email, browser: l.browser, appProfile: l.app_profile, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online, version: l.version,
+        sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),
+        history: l.history_off !== 1, available: reach === 'opens', ...(reach === 'opens' ? {} : { notConnected: reach }),
+      }
+    }
     const allProfiles = (userId: string) => ({ on: allProfilesOn(ctx.db, userId), offered: teamAllowsProfileAll(ctx.db) })
     kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view), allProfiles: allProfiles(auth.user.id) }))
 

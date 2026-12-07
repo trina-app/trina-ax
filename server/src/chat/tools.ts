@@ -2016,7 +2016,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           if (w === 'online') {
             for (const p of exec.chromeProfiles) if (p.linkId === id) { p.online = true; delete p.opens }
             picked = pickProfile(exec, name, args)
-          } else if (w !== 'no_app' && 'refused' in picked) picked = { ...picked, refused: picked.refused + wakeNote(w) }
+          } else if ('refused' in picked) picked = { ...picked, refused: picked.refused + wakeNote(w) }
         }
         if ('refused' in picked) return { ...text(picked.refused, true), summary: `${name} -> not run (browser profile: ${picked.why})` }
         args = picked.args

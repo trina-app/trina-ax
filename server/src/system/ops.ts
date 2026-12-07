@@ -30,8 +30,9 @@ import { rolloutTurn } from './rollout'
 import { lastPrune, PRUNE_FIRST_MS, pruneVersions, PRUNE_TEXT, type PruneResult } from './prune'
 import { SYSTEM_PACKAGES_TEXT, systemPackagesDiagnostic } from './system-packages'
 import { TEAM_WRITES_TEXT, teamWritesMode } from '../policy/pinned'
+import { diskPlanCheck } from './disk-plan'
 import { configurePlan, currentPlan, effectiveConcurrency, planDiskBytes, planFileProblem } from './limits'
-import { configureNotices, noticesFileProblem } from './managed'
+import { configureNotices, currentNotices, noticesFileProblem } from './managed'
 import { feature, hostKind, isHosted } from './deployment'
 import { pruneOld } from './retention'
 import { errorReports } from './error-reports'
@@ -608,15 +609,19 @@ export class OpsService {
       else add(id, 'disk', label, 'ok', t(M.diskOk(d.free, pct)))
     }
     // Linux: each readable disk by its levels (the team disk by the plan's view), even when the other cannot be read
-    if (this.platform() === 'linux' && prod) this.linuxStorage(add, t, team, data, t(M.diskUnknown))
+    if (this.platform() === 'linux' && prod) this.linuxStorage(add, ahead, t, team, data, t(M.diskUnknown))
     else {
       diskCheck('disk.team', t(M.diskTeam), team)
       diskCheck('disk.data', t(M.diskData), data)
     }
 
     // engines
-    for (const e of await this.engines()) {
-      if (this.ctx.config.office && e.engine === 'codex') continue // office mode: Claude only (engine.codexBin '')
+    const engines = (await this.engines()).filter((e) => !(this.ctx.config.office && e.engine === 'codex')) // office mode: Claude only (engine.codexBin '')
+    // an engine that works: another one with no AI connection yet is optional, not a step to start (the console's
+    // "AI connection" is the same fact summed up, cloud-tenant.ts)
+    const working = engines.find((e) => e.loggedIn)
+    const engineName = (x: EngineLogin['engine']) => x === 'claude-code' ? 'Claude Code' : 'Codex'
+    for (const e of engines) {
       const label = t(e.engine === 'claude-code' ? M.engineClaude : M.engineCodex)
       const id = `engine.${e.engine}`
       if (e.loggedIn && e.reason === 'setup_token_expiring' && e.expiresAt) add(id, 'engines', label, 'warn', t(M.engineSetupTokenExpiring(new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : locale, { dateStyle: 'medium' }).format(new Date(e.expiresAt)))))
@@ -630,7 +635,7 @@ export class OpsService {
       else if (e.reason === 'setup_token_missing') add(id, 'engines', label, 'fail', t(M.engineSetupToken))
       else if (e.reason === 'engine_login_missing') add(id, 'engines', label, 'warn', t(M.engineCodexLogin))
       // no AI connection in Admin > AI providers (managed): a setup step an admin takes there, not a failure
-      else if (e.reason === 'credential_none') ahead(id, 'engines', label, 'setup', t(M.engineCredentialNone))
+      else if (e.reason === 'credential_none') ahead(id, 'engines', label, 'setup', t(working ? M.engineCredentialOptional(engineName(working.engine)) : M.engineCredentialNone))
       else if (e.reason === 'credential_limited') add(id, 'engines', label, 'warn', t(M.engineCredentialLimited))
       else if (e.reason === 'credential_unusable') add(id, 'engines', label, 'fail', t(M.engineCredentialUnusable))
       else if (e.reason === 'check_failed') add(id, 'engines', label, 'unknown', t(M.engineCheckFailed))
@@ -836,7 +841,8 @@ export class OpsService {
   }
 
   /** Linux: the team disk by its levels (system/storage.ts) instead of the Mac's absolute 10 GB rule. */
-  private linuxStorage(add: (id: string, group: string, label: string, status: CheckStatus, detail: string | null) => void, t: (x: Parameters<typeof tr>[1]) => string,
+  private linuxStorage(add: (id: string, group: string, label: string, status: CheckStatus, detail: string | null) => void,
+    ahead: (id: string, group: string, label: string, pending: 'setup' | 'scheduled', detail: string) => void, t: (x: Parameters<typeof tr>[1]) => string,
     team: { free: number; total: number } | null, data: { free: number; total: number } | null, unknownText: string) {
     const one = (id: string, d: { free: number; total: number }) => {
       let real
@@ -868,9 +874,16 @@ export class OpsService {
     else if (!team || data.total !== team.total || data.free !== team.free) one('disk.data', data)
     if (!real) return
     const plan = planDiskBytes()
-    // a disk smaller than the plan means that a grow failed. A larger one is normal after a move to a smaller plan (a
-    // Proxmox disk cannot shrink), and the plan's bytes are enforced in software (system/storage.ts).
-    if (plan && (plan - real.totalBytes) / plan > 0.1) add('disk.plan', 'disk', t(ML.storage), 'warn', t(ML.storagePlanMismatch(real.totalBytes / 1024 ** 3, plan / 1024 ** 3)))
+    // A disk smaller than the plan: the hosting service has not grown or moved the server yet (a team that paid on the
+    // small shared server gets its plan file at once and moves a little later), or a grow failed. A larger one is normal
+    // after a move to a smaller plan (a Proxmox disk cannot shrink), and the plan's bytes are enforced in software
+    // (system/storage.ts). diskPlanCheck says which, from the control plane's own move state (notices.json).
+    if (!plan) return
+    const v = diskPlanCheck({ diskBytes: real.totalBytes, planBytes: plan, move: currentNotices()?.serverMove ?? null, planUpdatedAt: currentPlan()?.updatedAt ?? null, now: this.now().getTime() })
+    const diskGiB = real.totalBytes / 1024 ** 3, planGiB = plan / 1024 ** 3
+    if (v.kind === 'moving') ahead('disk.plan', 'disk', t(ML.storage), 'scheduled', t(ML.storageMoving(planGiB, v.minutesLeft)))
+    else if (v.kind === 'late') add('disk.plan', 'disk', t(ML.storage), 'warn', t(ML.storageMoveLate(diskGiB, planGiB)))
+    else if (v.kind === 'mismatch') add('disk.plan', 'disk', t(ML.storage), 'warn', t(ML.storagePlanMismatch(diskGiB, planGiB)))
   }
 
   /** Linux install: nftables, the launcher (systemd) and its sandbox report, kernel isolation, cron/at. */

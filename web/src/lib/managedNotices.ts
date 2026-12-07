@@ -3,6 +3,7 @@
 // first; here only what this browser hid. info / warn may be hidden (remembered per notice id on this browser);
 // critical ones stay. Pure (web/test/unit/managed-notices.test.ts).
 import type { ManagedNotice } from '@mycel/shared/api'
+import { SERVER_MOVE_POLL_MS } from './serverMove'
 
 const KEY = 'teamax.notices.dismissed'
 /** hidden ids kept at most (the operator's file holds at most 10; old ids fall off) */
@@ -27,8 +28,9 @@ export function visibleNotices(items: ManagedNotice[] | null | undefined, dismis
   return (items ?? []).filter((n) => (!n.dismissible || !hidden.has(n.id)) && (n.until === null || Date.parse(n.until) > now))
 }
 
-/** How often an open page asks for the notices again, besides the moments below. */
-export const NOTICES_RELOAD_MS = 5 * 60_000
+/** How often an open page asks for the notices again, besides the moments below: the server-move poll (lib/serverMove.ts),
+ * which must be shorter than the control plane's 5-minute heads-up before a move stops the server. */
+export const NOTICES_RELOAD_MS = SERVER_MOVE_POLL_MS
 
 type ReloadDeps = {
   every: (fn: () => void, ms: number) => () => void
@@ -41,7 +43,7 @@ type ReloadDeps = {
 /** Keep an open page's notices current: every NOTICES_RELOAD_MS, when the tab comes back into view, and once the
  * server is back after an update or a server move (the hosting service changes the notices around those: a move's
  * "moves in about 5 minutes" heads-up is replaced by "moved", so an open tab must not keep the old one until the next
- * five-minute read). Returns the stop function. */
+ * timed read). Returns the stop function. */
 export function keepNoticesCurrent(load: () => void, d: ReloadDeps): () => void {
   const offs = [d.every(load, NOTICES_RELOAD_MS), d.onVisible(load), d.onServerBack(load)]
   return () => { for (const off of offs) off() }
