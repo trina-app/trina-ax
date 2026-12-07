@@ -553,6 +553,41 @@ test('the AI reads a run as a person would see it (zsh, a redraw, a progress bar
   }
 })
 
+// Mac QA of #1200: a run step's output showed a `%` line and the next prompt (`potenlab@192 … %`) after `ls -la`. A zsh
+// the app does not wrap (the test shell, as in that QA), with the person's own prompt and zsh's default mark.
+test('a run step\'s output ends at the run: no next prompt, no "%" mark (zsh)', async () => {
+  test.skip(!existsSync('/bin/zsh'), 'no zsh here')
+  const zdot = tempFolder('zdot')
+  writeFileSync(join(zdot, '.zshrc'), "PROMPT='me@host %1~ %# '\nPROMPT_EOL_MARK='%B%S%#%s%b'\n")
+  const folder = tempFolder('zsh-out')
+  writeFileSync(join(folder, 'a.txt'), 'one\n')
+  writeFileSync(join(folder, 'b.txt'), 'two\n')
+  const chat = uuid7()
+  const app = await launch(savedApp({ [chatLink(chat)]: folder }), { MYCEL_DESKTOP_TEST_SHELL: '/bin/zsh', ZDOTDIR: zdot })
+  try {
+    const page = await openTeam(app)
+    await goChat(page, chat)
+    const term = await card(app)
+    const line = 'ls -la; printf hi'
+    const c = await call(ACME, 'terminal_run', { command: line }, { chatId: chat })
+    await expect(term.getByTestId('term-ask-full')).toHaveText(line)
+    await press(term, 'term-ask-run-confirm')
+    expect((await result(ACME, c.callId)).result.ok).toBe(true)
+    const output = () => page.evaluate((id) => (window as any).mycelDesktop.terminalChat.output(id), c.callId) as Promise<{ text: string; running: boolean } | null>
+    await expect.poll(async () => (await output())?.running, { timeout: 15_000 }).toBe(false)
+    const out = (await output())!
+    expect(out.text).toContain('a.txt')
+    expect(out.text).toContain('b.txt')
+    // the run's own last output (no last newline) ends it: no mark, no prompt after it
+    expect(out.text.endsWith('hi'), JSON.stringify(out.text)).toBe(true)
+    expect(out.text).not.toContain('me@host')
+    expect(out.text.split('\n').filter((l) => /^\s*[%#]\s*$/.test(l))).toEqual([])
+  } finally {
+    await close(app)
+    cleanup(folder, zdot)
+  }
+})
+
 // final QA 12-07: a chat kept forgetting its folder when the one picked was already another project's (Windows); the
 // card stayed over Home after the person left the chat (Linux F4)
 test('a folder linked to another project is said on the card and asked again; the card waits hidden off a chat', async () => {

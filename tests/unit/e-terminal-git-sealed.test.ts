@@ -14,6 +14,7 @@ import { aiSealScript, aiShellFiles, aiShellStart, sealMark, takeSealMark, write
 import { decide, gitIndexPathOk, gitProgram, gitRunsPrograms, gitSealedBase, type TermRule } from '../../desktop/src/common/terminal-rules'
 import { psCommand } from '../../desktop/src/common/terminal-rules-ps'
 import { aiTabEnv } from '../../desktop/src/main/terminal'
+import { promptBefore, runStepText } from '../../desktop/src/common/terminal'
 
 let base = ''
 let home = ''
@@ -681,6 +682,26 @@ describe('fourth review of #1035: the AI tab types a no-click line only after it
     expect(r.sealed).toBe(true)
     expect(r.out).toContain('visible-file.txt')
   }, 60000)
+  // Mac QA of #1200: the step's output ended with zsh's "%" line and the next prompt. A real AI tab of each shell: the
+  // output since the typed line, cut by runStepText, holds the run's output and nothing of the next prompt.
+  for (const [name, shell] of [['zsh', zsh], ['bash', bash]] as const) {
+    test.skipIf(!py || !shell)(`${name}: a run step's output ends at the run (no prompt, no "%" mark)`, () => {
+      const dir = repo(join(proj, `step-${name}`), { 'a.txt': 'a\n', 'b.txt': 'b\n' })
+      const rc = name === 'zsh' ? '.zshrc' : '.bash_profile'
+      // the person's own prompt and zsh's default mark in their startup file: the wrapper sets its own after them
+      const mine = name === 'zsh' ? `PROMPT_EOL_MARK='%B%S%#%s%b'\nPS1='me@host %# '\n` : `PS1='me@host \\$ '\n`
+      for (const [line, want] of [['ls -la', /a\.txt[\s\S]*b\.txt(?:\n.*\.git)?$/], ['printf hi', /^hi$/], ['cd .. && printf "x\\n"', /^x$/]] as const) {
+        const r = aiTab(shell, rc, mine, dir, [line])
+        expect(r.sealed).toBe(true)
+        const at = r.out.lastIndexOf(line)
+        expect(at, `${name}: the line shows back`).toBeGreaterThan(-1)
+        const text = runStepText(r.out.slice(at), { max: 16_000, cols: 80, prompt: promptBefore(r.out.slice(0, at)), idle: true })
+        const body = text.split('\n').slice(1).join('\n').replace(/^\n+/, '')
+        expect(body, `${name}: ${line}`).toMatch(want)
+        expect(body).not.toMatch(/me@host|%\s*$|\$\s*$/)
+      }
+    }, 60000)
+  }
 })
 
 // Review of the follow-up branch: cleared by category, not by a list of names.

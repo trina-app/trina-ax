@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { isAbsolute, join, parse as parsePath, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, runOutputText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
+import { type RiskLine, type RunRisk, askAnswerable, echoedLine, FrameReader, historyOffLine, longRunning, promptBefore, runOutputText, runStepText, runWords, TailText, encodeFrame, shellCommand, shellEnv, shortFolder, waitingForInput, type FolderChip, type FolderPanelView, type RunningView, type RunQuestion, type TermOwner, type TermGitHubView, type TermState, type TermSyncView } from '../common/terminal'
 import { shellDescription } from '@mycel/shared/shell-words'
 import { maskSecrets } from '@mycel/shared/secrets'
 import { suggestFolders } from './folder-suggest'
@@ -67,6 +67,8 @@ interface Tab {
   command?: string
   callId?: string
   mark?: number
+  /** the prompt the tab showed when the run's line was typed (plain text): the step's output ends before it again */
+  prompt?: string
   /** a program still runs in it (the folder panel's Running list), as last looked at */
   busy?: boolean
   /** after an AI run in a synced folder: send once the tab is back at its prompt (or ends) */
@@ -1286,12 +1288,14 @@ export class TerminalHost {
   runOutput(team: string, me: string, callId: string): { text: string; running: boolean; waiting: boolean } | null {
     const tab = [...this.tabs.values()].find((t) => t.callId === callId && t.key.startsWith(`${team}/${me}/`))
     if (!tab || tab.mark === undefined) return null
-    const text = runOutputText(tab.tail.since(tab.mark), { max: 16_000 })
+    // the run's own output: never the shell's next prompt or zsh's end-of-line mark (Mac QA of #1200)
+    const running = !!tab.busy && tab.exited === null
+    const text = runStepText(tab.tail.since(tab.mark), { max: 16_000, cols: tab.cols, ...(tab.prompt ? { prompt: tab.prompt } : {}), idle: !running && tab.exited === null })
     // the shell's echo of the typed line is the first line: it is the step's command already
     const lines = text.split('\n')
     const want = (tab.command ?? '').slice(0, 30)
     if (want && lines.length && lines[0]!.includes(want)) lines.shift()
-    return { text: maskSecrets(lines.join('\n').replace(/^\n+/, '')), running: !!tab.busy && tab.exited === null, waiting: this.waiting(tab) }
+    return { text: maskSecrets(lines.join('\n').replace(/^\n+/, '')), running, waiting: this.waiting(tab) }
   }
 
   /** Stop one of the person's running programs (the folder panel's Stop, terminal_stop): Ctrl-C, and when it still runs
@@ -1928,6 +1932,7 @@ export class TerminalHost {
     tab.command = command
     tab.callId = call.callId
     tab.mark = tab.tail.end()
+    tab.prompt = promptBefore(tab.tail.text())
     tab.busy = true
     this.notes.delete(call.callId)
     this.titles.delete(call.callId)
