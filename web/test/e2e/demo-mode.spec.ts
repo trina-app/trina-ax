@@ -89,7 +89,7 @@ test('a phone: the bar fits the width and its sheet switches person', async ({ p
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(390)
   const sw = page.getByTestId('demo-switch')
-  expect((await sw.boundingBox())!.height).toBeGreaterThanOrEqual(32)
+  expect(await sw.evaluate((el) => parseFloat(getComputedStyle(el, '::before').height))).toBeGreaterThanOrEqual(44)
   await sw.click()
   await page.getByTestId('demo-persona-ceo').click()
   await expect(page.getByTestId('demo-bar')).toContainText('Eve')

@@ -202,11 +202,11 @@ export const SPECS: Record<string, Spec> = {
   cancelAccountDeletion: { build: (c) => c.del('/api/me/deletion-request?userId=alice'), scope: 'self',
     check: (r, _w, who) => { if (r.status < 300 && r.json?.state !== (who === 'owner' ? 'owner' : 'none')) throw new Error(`${who}'s cancel left a request open: ${r.text}`) } },
   // what the invite is for, for anyone with the token: the team, the role it gives, whether it works and, while it
-  // works, its maker's display name only (misc-cases.ts inviterOnlyByName)
+  // works, its maker's display name only (misc-cases.ts inviterOnlyByName) and the invite's language (a locale code)
   inviteInfo: { build: (c, w) => c.get(`/api/invites/${w.ids.inviteToken}`), scope: 'byLevel',
     check: (r, w, who) => {
       if (r.status !== 200 || r.json?.teamName !== 'Sec Team' || r.json?.valid !== true) throw new Error(`${who}: the invite's info answered ${r.status} ${r.text.slice(0, 160)}`)
-      const extra = Object.keys(r.json).filter((k) => !['teamName', 'role', 'expiresAt', 'valid', 'inviterName', 'full'].includes(k))
+      const extra = Object.keys(r.json).filter((k) => !['teamName', 'role', 'expiresAt', 'valid', 'inviterName', 'full', 'locale'].includes(k))
       if (extra.length) throw new Error(`${who}: the invite's info carries ${extra.join(', ')}`)
       if (typeof r.json.full !== 'boolean') throw new Error(`${who}: the invite's info has no full flag`)
       inviterOnlyByName(r, w, who, "the invite's info")

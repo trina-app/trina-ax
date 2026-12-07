@@ -134,6 +134,19 @@ export function browserLocale(languages: readonly string[] | undefined): Locale 
   return null
 }
 
+/** The language a join page (an invite, the team link) starts in when nobody picked one in this browser (launch walk
+ * P8: a teammate in a Korean browser met an English team): the invite's (the inviter's, else the team's) when the browser
+ * reads it too, at any place in its list; else the browser's first language we have; else the invite's. One rule for
+ * members and guests (guest walkthrough S10 had it for guests only). */
+export function joinPageLocale(invite: Locale | null | undefined, languages: readonly string[] | undefined): Locale | null {
+  if (invite && (languages ?? []).some((l) => asLocale(l) === invite)) return invite
+  return browserLocale(languages) ?? invite ?? null
+}
+
+/** The browser's languages, best first (navigator.languages, else navigator.language; none outside a browser) */
+export const navigatorLanguages = (): readonly string[] =>
+  typeof navigator === 'undefined' ? [] : navigator.languages?.length ? navigator.languages : navigator.language ? [navigator.language] : []
+
 const STORED_KEY = SIGN_IN_LOCALE_KEY
 /** The language picked on the sign-in / invite / reset / setup screens (this browser only), or null. */
 export function storedLocale(): Locale | null {

@@ -63,7 +63,7 @@ export function DemoBar() {
           {t('demo.bar', { company: info.company })}
           {me?.name && <> · {t(ROLE[me.key])} {me.name}</>}
         </span>
-        <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded-md px-2 py-1 underline underline-offset-2 hover:bg-hover max-sm:min-h-8" data-testid="demo-switch">
+        <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded-md px-2 py-1 underline underline-offset-2 hover:bg-hover max-sm:relative max-sm:min-h-8 max-sm:before:absolute max-sm:before:-inset-y-1.5 max-sm:before:inset-x-0 max-sm:before:content-['']" data-testid="demo-switch">
           {t('demo.switch')}
         </button>
       </div>

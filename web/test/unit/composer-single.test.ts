@@ -28,6 +28,7 @@ const FIELDS: Record<string, string> = {
   'components/composer/ComposerField.tsx': 'THE message box field (every box: ComposerShell)',
   'components/TokenTextarea.tsx': 'the mention field itself (used through ComposerField)',
   'components/chat/AskCard.tsx': "an ask card's own answer field",
+  'components/chat/ClaudeSessionReview.tsx': "a Claude Code session summary to check before it is sent (no Enter handler; Continue sends)",
   'components/chat/Messages.tsx': 'editing a sent message in place',
   'components/chat/QueuedMessages.tsx': 'editing a waiting message in place',
   'components/rooms/RoomMessages.tsx': "editing a room message in place (a computer's; a phone edits in the box)",

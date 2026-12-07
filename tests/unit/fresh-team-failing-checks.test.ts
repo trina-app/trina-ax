@@ -81,3 +81,21 @@ test('a fresh hosted team: the engines are a setup step (unknown, pending setup)
   const s = await ops.statusFile()
   expect(s.problems.some((p) => p.startsWith('Claude Code') || p.startsWith('Codex'))).toBe(false)
 })
+
+// The owner (2026-12-07): the Trina Cloud console said the AI was connected while Admin › System said "Codex: Not set up
+// yet ... to start". Both read the team's AI connections; with one engine working, the other is optional, and the line
+// names the AI the team already uses. Claude Code and Codex are peers: the same rule both ways.
+test('one engine connected: the other one with no AI connection is optional and names the working one', async () => {
+  const layout = resolveLayout(ctx.config, { MYCEL_INSTALL_BASE: base, MYCEL_LABEL: 'mycel' }, 'linux')
+  const on = (engine: 'claude-code' | 'codex') => ({ engine, installed: true, loggedIn: true, method: 'AI connections: 1', reason: null })
+  const off = (engine: 'claude-code' | 'codex') => ({ engine, installed: true, loggedIn: false, method: null, reason: 'credential_none' as const })
+  for (const [working, other, name] of [['claude-code', 'codex', 'Claude Code'], ['codex', 'claude-code', 'Codex']] as const) {
+    const ops = new OpsService(ctx, { layout, platform: 'linux', launcherStatus: async () => launcher, procSysDir: procSys, atDir: path.join(root, 'etc'), engines: async () => [on(working), off(other)] })
+    const d = await ops.diagnostics('en')
+    expect(d.checks.find((c) => c.id === `engine.${working}`)).toMatchObject({ status: 'ok' })
+    const line = d.checks.find((c) => c.id === `engine.${other}`)!
+    expect(line).toMatchObject({ status: 'unknown', pending: 'setup' })
+    expect(line.detail).toBe(`Not connected. Optional: your team already uses ${name}.`)
+    expect(line.detail).not.toContain('to start')
+  }
+})

@@ -43,6 +43,11 @@ export const ChromeProfileTag = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 /** A one-time mark the extension writes into its own storage just before it spends a code (from its own icon): the
  * person's desktop app finds which profile holds it (docs/decisions/20261130-browser-relink-and-phone.md) */
 export const ChromeMark = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+/** Why a linked profile is not connected (docs/decisions/20261207-browser-two-states.md): the desktop app of its computer
+ * is not open (`no_app`), only an older one that cannot open it is (`old_app`), or the link does not know its computer
+ * (`unknown`: linked from the extension's own icon) */
+export const ChromeNotConnected = z.enum(['no_app', 'old_app', 'unknown'])
+export type ChromeNotConnected = z.infer<typeof ChromeNotConnected>
 export const ChromeLink = z.object({
   id: z.string(),
   /** the profile's name (the person's, else its account's email, else "Chrome on Mac") */
@@ -71,6 +76,12 @@ export const ChromeLink = z.object({
   /** the AI may search this profile's browsing history (search_browser_history; Chrome still asks the person once).
    * The person turns it off in Settings › AI browser. An older server leaves it out. */
   history: z.boolean().optional(),
+  /** Connected for the person (docs/decisions/20261207-browser-two-states.md): online, or closed while the desktop app
+   * of the computer that holds it (0.43.0 or later) is open, which opens it by itself when the AI needs it. An older
+   * server leaves it out (read `online`). */
+  available: z.boolean().optional(),
+  /** not available: why */
+  notConnected: ChromeNotConnected.optional(),
 })
 export type ChromeLink = z.infer<typeof ChromeLink>
 /** "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's choice for every

@@ -32,7 +32,7 @@ import { isHosted, publicHostOf } from '../../system/deployment'
 import { CALLBACK_PATH, parseDriveConfig, type DriveConfig } from './config'
 import { googleDriveOf } from './oauth'
 import { DriveError } from './store'
-import { shareRows, shareWorks } from './shares'
+import { shareRows, shareView, shareWorks } from './shares'
 import { guardOwnGoogleClient } from '../../auth/google-login-admin'
 
 /** the key of the client set on this page (configKey): a client.json with another key was written by someone else */
@@ -58,8 +58,13 @@ export function driveAdminStatus(ctx: AppContext): DriveAdminStatus {
         WHERE d.config_key=? AND d.status='connected' AND u.status='active' AND u.deleted_at IS NULL`).get(svc.key) as { n: number }).n
     : 0
   // shares work on their own; members connect their own once it is set up (no team switch)
-  const sharesOn = configured ? shareRows(ctx.db).filter((r) => shareWorks(ctx.db, r, svc.key)).length : 0
-  return { configured, source, canSetUp: blocked === null, blocked, redirectUri: blocked === 'hosted' ? null : redirectUri, connectedMembers, membersCanConnect: true, sharesOn }
+  const rows = configured ? shareRows(ctx.db) : []
+  const sharesOn = rows.filter((r) => shareWorks(ctx.db, r, svc.key)).length
+  // the team share's summary for the Welcome and the chat's connect card (no step-up: no folders, no rule)
+  const pick = rows.find((r) => shareWorks(ctx.db, r, svc.key)) ?? rows[0]
+  const v = pick ? shareView(ctx.db, pick, svc.key) : null
+  const teamShare = v ? { id: v.id, name: v.name, account: v.account, status: v.status, usedBy: v.usedBy, nobody: !v.access.everyone && !v.access.groups.length && !v.access.users.length } : null
+  return { configured, source, canSetUp: blocked === null, blocked, redirectUri: blocked === 'hosted' ? null : redirectUri, connectedMembers, membersCanConnect: true, sharesOn, teamShare }
 }
 
 /** The client from the request: Google's downloaded web-client JSON ({"web": {...}}, which must list our redirect URI),
