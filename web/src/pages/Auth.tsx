@@ -9,7 +9,7 @@ import { GUEST_LIMIT, guestPlacePath, inviteDeadReason, inviteGuest, joinLineKey
 import { type InviteInfo, type Locale, type Me, type PasswordResetInfo, type TeamLinkInfo } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
 import { formatUntil } from '../lib/format'
-import { browserLocale, loadLocale, LOCALES, storedLocale, storeLocale, translate, useLocale, useLocaleStore, useT, type MessageKey } from '../i18n'
+import { browserLocale, joinPageLocale, loadLocale, LOCALES, navigatorLanguages, signedOutPick, storedLocale, storeLocale, translate, useLocale, useLocaleStore, useT, type MessageKey } from '../i18n'
 import { removedFrom, removedHow, teamDefaultLocale, useMe, useSession } from '../store/session'
 import { toast } from '../store/ui'
 import { clientKind, desktop } from '../lib/desktop'
@@ -1167,6 +1167,13 @@ export function InviteWhileSignedIn() {
 type DeadReason = NonNullable<InviteInfo['reason']>
 const DEAD_REASONS: readonly DeadReason[] = ['expired', 'used', 'revoked', 'inviter_gone', 'place_gone']
 
+/** The language a new account from a join page keeps as its own: the one picked in this browser, else the page's when it
+ * is not the team's (launch walk P8: a Korean reader of an English team). The team's own language is no choice: the
+ * account follows the team, as before. */
+function joinChoice(pageLocale: Locale): Locale | undefined {
+  return storedLocale() ?? (pageLocale !== teamDefaultLocale() ? pageLocale : undefined)
+}
+
 export function AcceptInvite() {
   const t = useT()
   const locale = useLocale()
@@ -1191,10 +1198,11 @@ export function AcceptInvite() {
     api.call(API.inviteInfo, { params: { token: token! } }).then(
       (i) => {
         if (!live) return
-        // a guest is from outside the team: the page speaks their browser's language (one of ours) unless they picked one
-        // here, not the team's (guest walkthrough S10); the switcher under the card still changes it
-        if (i.role === 'guest' && !storedLocale()) {
-          const l = browserLocale(typeof navigator === 'undefined' ? [] : navigator.languages?.length ? navigator.languages : [navigator.language])
+        // the page speaks the language the person reads (launch walk P8, guest walkthrough S10), unless they picked one
+        // here: the invite's when their browser reads it too, else their browser's (one of ours), else the invite's. A
+        // member and a guest alike; the switcher under the card still changes it
+        if (!signedOutPick()) {
+          const l = joinPageLocale(i.locale, navigatorLanguages())
           // its words first, so the page does not show in the team's language for a moment
           if (l && l !== useLocaleStore.getState().locale) {
             void loadLocale(l).catch(() => {}).finally(() => { if (live) { setLocale(l); setInfo(i) } })
@@ -1228,9 +1236,8 @@ export function AcceptInvite() {
   const submit = (v: JoinValues) =>
     void run(async () => {
       try {
-        // a guest's account keeps the language the page was read in (their browser's, or the one picked here)
-        const guestPage = info && info !== 'missing' && info.role === 'guest'
-        const r = await api.call(API.acceptInvite, { params: { token: token! }, body: { ...v, locale: storedLocale() ?? (guestPage ? locale : undefined), client: clientKind(), tokenMode: 'cookie' } })
+        // the new account keeps the language the page was read in when it is not the team's (joinChoice)
+        const r = await api.call(API.acceptInvite, { params: { token: token! }, body: { ...v, locale: joinChoice(locale), client: clientKind(), tokenMode: 'cookie' } })
         signedIn(r.me)
         // a guest opens straight into their one place (components/GuestView.tsx)
         navigate(guestPlacePath(r.me) ?? '/', { replace: true })
@@ -1242,7 +1249,7 @@ export function AcceptInvite() {
   const startGoogle = () =>
     void run(async () => {
       try {
-        const r = await api.call(API.startGoogleInvite, { body: { token: token!, locale: storedLocale() ?? undefined } })
+        const r = await api.call(API.startGoogleInvite, { body: { token: token!, locale: joinChoice(locale) } })
         keepGoogleSignUp({ page: 'invite', path: `/invite/${token}` })
         setToGoogle(true)
         window.location.assign(r.url)
@@ -1345,6 +1352,7 @@ function GuestJoinLine({ place, ai }: { place: GuestPlaceView | null; ai: 'none'
 export function TeamJoin() {
   const t = useT()
   const locale = useLocale()
+  const setLocale = useLocaleStore((s) => s.setLocale)
   const signedIn = useSession((s) => s.signedIn)
   const navigate = useNavigate()
   const [link] = useState(() => tabJoinToken(window.location))
@@ -1367,6 +1375,13 @@ export function TeamJoin() {
       (i) => {
         if (!live) return
         if (!i.valid) forgetJoinToken()
+        // the language the person reads, as on an invite (launch walk P8): the team's when their browser reads it too,
+        // else their browser's (one of ours); a pick in this browser wins
+        const l = signedOutPick() ? null : joinPageLocale(teamDefaultLocale() ?? useLocaleStore.getState().locale, navigatorLanguages())
+        if (l && l !== useLocaleStore.getState().locale) {
+          void loadLocale(l).catch(() => {}).finally(() => { if (live) { setLocale(l); setInfo(i) } })
+          return
+        }
         setInfo(i)
       },
       (e) => {
@@ -1384,7 +1399,7 @@ export function TeamJoin() {
   }, [link, attempt])
   const submit = (v: JoinValues) =>
     void run(async () => {
-      const r = await api.call(API.joinTeamLink, { body: { token: link.token!, ...v, locale: storedLocale() ?? undefined, client: clientKind(), tokenMode: 'cookie' } })
+      const r = await api.call(API.joinTeamLink, { body: { token: link.token!, ...v, locale: joinChoice(locale), client: clientKind(), tokenMode: 'cookie' } })
       // Home and its welcome card, also when the link names a skill (an older server's `next` is not followed):
       // nothing opens by itself (docs/DECISIONS.md "A new member lands on Home")
       forgetJoinToken()
@@ -1396,7 +1411,7 @@ export function TeamJoin() {
   // Google's return signs in on Home, or comes back here (/join), where this tab still has the link's token
   const startGoogle = () =>
     void run(async () => {
-      const r = await api.call(API.startGoogleJoin, { body: { token: link.token!, locale: storedLocale() ?? undefined } })
+      const r = await api.call(API.startGoogleJoin, { body: { token: link.token!, locale: joinChoice(locale) } })
       keepGoogleSignUp({ page: 'join' })
       setToGoogle(true)
       window.location.assign(r.url)
