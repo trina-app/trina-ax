@@ -5,6 +5,28 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.45.1 — 2026-12-07
+
+- Admin notes: 0.45.1 is a root update: `mycel-ctl` changed (the storage figure counts only the team's data), so on Linux servers the root update timer installs it in its update window (rootSince 0.45.1). One migration, 143_a: data only (a routine hosting notice is hidden, no row deleted); the reader level stays 9, so `sudo mycel-ctl update --version 0.45.0` goes back without a restore (the hidden notices stay hidden). No new Windows installer: the Windows app did not change. The Chrome extension changes (0.13.x) ship with the next Chrome extension release, not with this one.
+- Admin › System › Backups now says where the nightly backup is kept: on this server, for the number of days the plan keeps it. The "No backup yet" check on Linux and hosted servers says the same.
+- Searching your browser history now works for a Connected profile whose browser window is closed: the Trina AX app on that computer opens it, as it does for other browser tasks, instead of the AI asking you to open it. When the profile is Not connected, the AI tells you the one thing to do.
+- With an older and a newer Trina AX app window open on the same computer, the AI now asks the newer one to open a closed browser profile, so the first try no longer fails as "too old".
+- Activity no longer shows two "@" in front of a mention ("@ @Mina"), and its rows show people's photos also when Activity is the first screen opened.
+- **Admin › Trina AX MCP** on a hosted team no longer shows server setup lines (installer flags, `server.json`, an environment variable) while the connector is off. It says in one line that it is not on for the team yet and to contact Trina support. Self-hosted servers keep the setup lines.
+- A new hosted team no longer finds an unread notice about Trina hosting "copying the AI sign-in key" on day one. That backup is routine (it lets a server be moved or restored with its AI connections), so it is now only a line in **Activity log**, in plainer words. Older notices of this kind are hidden.
+- Admin › Plugins no longer shows a "Recommended" badge on HWP Preview. We don't recommend plugins.
+- Admin › Sign-in methods has more room: "Learn more" follows the status line, and the domains field and Try it sit apart from the lines above them.
+- Admin › Usage shows its whole line under the title (time zone and as-of time), wrapped, instead of cutting it to one line.
+- On a hosted team, the "your team server moves in about 5 minutes" notice no longer stays next to the "moved" notice after the move. An open page reads the hosting notices again as soon as the server is back, and when you come back to the tab.
+- Hosted teams: the storage figure counts only your team's data (files, chat files, file versions, the trash and the conversations), not the software Trina AX installs. A new Free team showed about 2 GB of 5 GB used with no files.
+- An address that a connected app just gave back (a generated image, for example) now opens without asking, also on a server that does not know its own internet address yet. Addresses inside your network still ask first.
+- The card that asks before the AI opens an address is shorter: one line about what to check, then the address.
+- Welcome without AI: putting off **Connect AI** now says, on the next step, that the Company step needs AI and can be done once AI is connected. The step bar no longer fills that step as passed, and the end screen's row says "You can do this once AI is connected" instead of "You put this off".
+- The end of the welcome steps says **You're all set** only when every step is done and AI is connected. Otherwise it says **Almost done** and that the rest can be finished from Home anytime.
+- Team files without AI: the step says you pick the files yourself and AI can use them once it is connected. It no longer says AI picks them.
+- The invite message no longer says "You'll need your own AI account" while no AI is connected yet.
+- Home without AI: the notice under the message box scrolls into view as soon as you type, so it is not hidden below the screen on a laptop.
+
 ## 0.45.0 — 2026-12-07
 
 - Admin notes: 0.45.0 is an app update: no root file changed, so it needs no root update (rootSince stays 0.43.0) and servers on 0.43.0 or 0.44.0 install it by themselves in their update window. No migrations; the reader level stays 9, so going back to 0.44.0 needs no restore (`sudo mycel-ctl update --version 0.44.0`). This release has a new Windows installer (continue a Claude Code session in a chat). The Chrome extension changes (0.13.x) ship with the next Chrome extension release, not with this one.
