@@ -1,353 +1,357 @@
 # Background work, wake-up on completion, and steering a running answer
 
-- Date (UTC): 2026-12-07 01:47
+- Date (UTC): 2026-12-07 01:47 (revised after review, same day)
 - Branch: `feat/background-work-and-steer` (this plan); the code lands in the PRs listed under "PR split"
 - Status: draft
-- Where: `server/src/chat/` (runtime, turn, fair-queue, a new `tasks.ts`, a new `send-queue.ts`), `server/src/engine/`
-  (claude, api-agent), `server/src/devenv/jobs.ts`, `native/cmd/mycel-launcher` (stdin input op), `web/src/` (chat
-  task rows, server-held queue, steer chip). Why: the owner's ask (2026-12-07): the AI starts work in the background,
+- Where: `server/src/chat/` (runtime, turn, fair-queue, new `tasks.ts`, `send-queue.ts`, `wake.ts`, `turn-scope.ts`),
+  `server/src/engine/` (claude, api-agent), `server/src/devenv/jobs.ts`, `native/cmd/mycel-launcher` (stdin input op),
+  `web/src/` (task strip, server-held queue). Why: the owner's ask (2026-12-07): the AI starts work in the background,
   ends its answer, keeps talking, and reports when the work is done; a message typed mid-answer reaches the running
   answer. Claude Code is the floor (see docs/REPOSITORY-RULES.md).
 - Version impact: minor. New user-visible behaviour (background tasks, wake-up answers, steering, a queue that follows
-  the person across devices); no API or data removed, older apps keep working.
+  the person across devices); nothing removed, older apps keep working.
 
 ## Goal
 
-Today Trina answers in one closed turn. Sub-agents run inside the answer and die with it, Codex and the API engine have
-none, a finished `box_shell` job waits until the AI happens to call `box_shell` again, and a message typed during an
-answer waits in that browser only and goes after the answer. Claude Code does all of this better: background agents
-and shells keep going after the turn ends, a finished one wakes the session up with a notification, and a message typed
-during a turn reaches the model at the next tool boundary. This plan brings Trina to that floor on all three engines.
+Today Trina answers in one closed turn:
+- Sub-agents run inside the answer and die with it, and Codex and the API engine have none.
+- A finished `box_shell` job waits until the AI happens to call `box_shell` again.
+- A message typed during an answer waits in that browser only, and goes after the answer.
+
+Claude Code does all three better:
+- Background agents and shells keep going after the turn ends.
+- A finished one wakes the session with a notification.
+- A message typed during a turn reaches the model at the next tool boundary.
+
+This plan brings Trina to that floor.
 
 Correction to the brief: the 20- and 45-minute answer limits are gone since 2026-11-14 (docs/DECISIONS.md "No time
-limit on one answer"); only the 15-minute stall guard (`turn.ts STALL_TIMEOUT_MS`) ends an answer by time.
+limit on one answer"). Only the 15-minute stall guard (`turn.ts STALL_TIMEOUT_MS`) ends an answer by time.
 
 ## Scope
 
 In:
 - Trina-native background tasks (`start_task`, `task_status`, `stop_task`) on the Claude Code login engine, the
   managed Claude engine, Codex and the API engine.
-- Wake-up turns when a background task ends, a `box_shell` job ends, or a dev server the AI started crashes.
-- A server-held send queue that replaces the localStorage queue (all engines, all devices, shared chats).
+- Wake-up turns when a background task or a `box_shell` job ends.
+- A server-held send queue that replaces the browser's queue (`web/src/store/sendQueue.ts` storage, rules in
+  `web/src/lib/sendQueue.ts`) for all engines, all devices and shared chats.
 - Steering into the running answer at the next tool boundary on the Claude engines and the API engine.
-- UI: one compact task strip above the composer, the steer chip, the wake line; strings in en, ko, id, ja, es, zh.
+- **Codex: a message sent mid-answer waits until the answer ends** (queue only in v1).
+- UI: one compact task strip above the composer, one quiet "sent into the answer" line, the wake line. Strings in en,
+  ko, id, ja, es, zh.
 
-Out (later plans):
-- Codex mid-turn steering (needs `codex app-server`, see Q4). Codex uses the server queue.
-- Foreground (waiting) sub-agents on Codex and the API engine. They get background tasks; a task the AI waits on is
-  `start_task` then `task_status` with `wait`.
-- Tasks that start tasks (no nesting, as Claude Code), tasks that start jobs or dev servers (`HELPER_NO_JOB` stays).
-- Claude Code's own `run_in_background` and its built-in task tools: they stay locked down.
+Out (later):
+- Codex mid-turn steering through `codex app-server` `turn/steer`.
+- A wake-up when a dev server crashes.
+- Foreground (waiting) sub-agents on Codex and the API engine. They can use `start_task` plus `task_status` with `wait`.
+- Tasks that start tasks, or that start jobs or dev servers (`HELPER_NO_JOB` stays).
+- Claude Code's own `run_in_background` and its task tools: they stay locked down.
+- The desktop side-panel engines (the person's own terminal) and the phone app's native views. The phone's web
+  views get the change as they are.
+- A message stored as part of the answer it steered (`messages.steered_into`). It stays a normal user row for now.
+
+## Owner decisions (recorded, 2026-12-07)
+
+- At most 4 tasks running and 8 waiting per person.
+- At most 3 chained wake-ups without a person's message.
+- In a shared chat only the asker of the running answer steers it; everyone else's messages queue.
+- The answer's Stop leaves background tasks running. Each task has its own Stop.
+- Guests get no background tasks.
+- Codex gets queue-only steering in v1.
+- Tasks raise no cards. When memory has room for only one engine, `start_task` refuses (see D1).
 
 ## Decisions
 
-### D1. Background work: Option A, Trina-native background tasks
+### D1. Background work: Trina-native tasks (Option A)
 
-- **Pick A.** Option B (keep the engine process alive between turns) is rejected:
+- **Pick A.** Option B, keeping the engine process alive between turns, is rejected:
   - It works for Claude only. `codex exec` and the API loop have no process to keep.
-  - It holds a turn slot and up to 768 MiB per idle chat (`TURN_MEMORY_ESTIMATE_MIB`).
+  - It holds a slot and about 768 MiB per idle chat.
   - It breaks the per-launch lockdown: the proxy token, the tool list and the sandbox are all per turn.
-  - It dies on every server update and restart.
-- **A task is a turn.** `start_task({ description, prompt, kind: 'general' | 'explore' })` admits a turn of kind `task`
-  (`turns.kind`: `answer` | `task` | `wake`). It runs with its own engine launch in a hidden task chat, marked by the
-  new table `chat_tasks` (the `internal-chats.ts` pattern: add the table to `MARKS`).
-  - So TurnExec, the gate, `loadPrincipal` per call, audit, usage, cards, Stop, restart recovery and
-    `stopTurnsOf`/`stopTurnsIn` all work unchanged.
-  - The engine is the starter's engine in that chat. The prompt is built like a sub-agent's (`buildSubagentPrompt`):
-    no history, no memories, and the person, folders, team rules and skills included.
-  - `explore` = the read-only tool set of today's Explore definition.
-- **In the chat's context.** The task turn reads its view from the parent chat (`TurnSpec.task = { parentChatId,
-  parentTurnId }`): the shared-chat fence (`SharedRun`, `chatAudienceOf`, `sharedKey`), the confidential flag, the
-  project, Auto mode. Its reads join the parent chat's answer record. A task never sees more than an answer in that
-  chat would.
-- **Its result** is the task's final text, cut to 32 KiB and stored in `chat_tasks.result`. Its steps stay on the task
-  chat's message; the task row opens them read-only.
-- **AI tools, on every engine:**
+  - It dies on every update.
+- **A task is a turn.** This plan **adds** a turn kind: `turns.kind` = `answer` | `task` | `wake`. Today `turns` has
+  only `client_kind`.
+  - `start_task({ description, prompt, kind: 'general' | 'explore' })` admits a `task` turn. It runs with its own
+    engine launch in a hidden task chat, marked by the new table `chat_tasks` (the `internal-chats.ts` pattern: the
+    table goes in `MARKS`).
+  - TurnExec, the gate, `loadPrincipal` per call, audit, usage, Stop and the access-change stops then work unchanged.
+  - The engine is the starter's engine in that chat. The prompt is built like a sub-agent's: no history, no
+    memories, and the person, folders, team rules and skills included. `explore` gets the read-only tool set.
+- **One place decides whose limits apply.** New `chat/turn-scope.ts`: `scopeChatOf(spec)` returns the parent chat for
+  a task or wake turn and the turn's own chat otherwise.
+  - Every place that reads `spec.chatId` for access reads it from there instead: shared-chat audience and fence
+    (`SharedRun`, `chatAudienceOf`, `sharedKey`), the confidential flag, project, Auto mode and the answer record.
+    Today that is 168 uses in 43 files.
+  - Places that mean "where the steps are written" keep `spec.chatId`.
+  - A unit test fails when a new `spec.chatId` access read appears outside `turn-scope.ts`. The existing shared-chat
+    and confidential suites run again with task turns.
+- **Files a task writes** go to the parent chat's work folder (`chat:work/`) and appear in the parent chat's file list
+  (`chatFilesOf(parentChatId)`), never in the hidden task chat.
+- **The result** is the task's final text, cut to 32 KiB and stored in `chat_tasks.result`. Its steps stay on the
+  task chat's message; the task row opens them read-only.
+- **AI tools, on every engine.** All three are main-AI-only (`PARENT_ONLY_TOOLS`) and never offered in a task turn.
   - `start_task` returns at once with the task id.
-  - `task_status({ id?, wait_sec? })` lists this chat's tasks and jobs with status and any result not told yet.
-    `wait_sec` (max 600) blocks until one ends, so the AI can wait when it wants a foreground run.
+  - `task_status({ id?, wait_sec? })` lists this chat's tasks and jobs, with any result not told yet. `wait_sec`
+    (max 600) blocks until one ends.
   - `stop_task({ id })`.
-  - These are main-AI-only (`PARENT_ONLY_TOOLS`), never offered in a task turn.
-  - The Claude `Agent` tool stays as it is (foreground, max 4).
-- **Limits:**
-  - Per person: 4 tasks running and 8 admitted (queued plus running) across chats. Per chat: 4 running.
-  - Over the limit, `start_task` returns a refusal that says to wait (`task_status wait_sec`), like the Agent cap.
-  - Rounds: the team's `answerStepLimit`. No time limit; the stall guard applies as to any answer.
-  - Wait for a slot: at most the time a queued answer would wait.
-- **Fair queue.** Task and wake turns are a background class in `selectFairHead`. An `answer` head of any person goes
-  before any background head. Background turns may hold at most `max(1, concurrency − 1)` slots, so one slot always
-  stays free for a person's typed question. Inside the background class the current least-occupied-person rule holds.
-  `memoryAdmission` applies as to any turn.
-- **Cost and plan limits.** A task's usage is the starter's (proxy count when managed, `modelUsage` for the login
-  engine). The admission budget check is the same as for a send.
-  - A Claude plan limit or a 429 ends the task with the same error an answer gets. Its row says so, and the wake turn
-    tells the person.
-  - No "continue with Codex" fallback for a task.
-- **Admin switch.** The existing sub-agents switch covers background tasks. Off means no `start_task`. Guests get no
-  `start_task` in v1 (Q8).
-- **Cancel and stop:**
-  - Each row has Stop. Only the starter can stop a task (same rule as an answer's Stop). The AI can stop one with
-    `stop_task`.
-  - The main answer's Stop does **not** stop background tasks. Claude Code works the same way: Esc leaves background
-    agents running.
-  - These stop every task of the chat: chat to trash, the person removed or disabled, the person losing access to the
-    project or chat, a change to a shared chat's people (the `devenv/shared-chat.ts` hooks), shutdown.
-  - On a server update a task is requeued like an answer (`interruptForRequeue`).
+  - Claude's `Agent` tool stays as it is (foreground, max 4).
+- **No cards from tasks.** This is the same rule as Claude Code's background agents and Trina's sub-agents
+  (`subagents.ts:24`).
+  - A task uses what the person has already allowed with Always allow.
+  - Any call that would need a card is refused with "say it in your report" and nothing is recorded as the person's
+    no. The main AI then asks in the chat.
+  - So a task never waits for a person. It never counts as an engine waiting for a person under the
+    2-engines-per-slot cap (`LIVE_ENGINES_PER_SLOT`, `runtime.ts:826`); it is always a running engine in a slot.
+- **Capacity: memory decides.**
+  - A typed question (an `answer` turn) must always be able to start. Background turns may start only while
+    `memoryAdmission` (`limits.ts:160-167`: 768 MiB per engine plus 256 MiB headroom) leaves room for at least one
+    more engine after them. Within the concurrency setting, background turns hold at most `room − 1` slots.
+  - When the memory room is 1 slot (a 2 GB box), `start_task` refuses with "run it here instead". The AI then does the
+    work inside the answer as today (its `Agent` tool on Claude, or its own steps).
+  - Where memory is unknown (a Mac, no limits), the concurrency setting minus 1 applies, at least 1.
+- **Fair queue.** This plan **adds** a background class to `selectFairHead` (`fair-queue.ts` has none today):
+  - An `answer` head of any person goes before any background head.
+  - A person's running `task`/`wake` turns do not count toward their weight (`active`) for their `answer` turns.
+    Background heads among themselves use the existing least-occupied rule, counted over background turns only.
+- **Queue room.** Task and wake turns do not count toward the person's 3 waiting questions (`QUEUE_PER_USER`,
+  `runtime.ts:67,1288-1296`). They are limited by the per-person task limits (4 running, 8 waiting), and they count
+  against the team queue room.
+- **Rounds and time.** The team's `answerStepLimit`; no time limit. The stall guard applies as to any answer.
+- **Cost and plan limits.** Usage is the starter's (proxy count when managed, `modelUsage` for the login engine). The
+  same admission budget check as a send. A plan limit or a 429 ends the task with the error an answer gets; the wake
+  turn tells the person. No "continue with Codex" fallback for a task.
+- **Who gets it.** The existing sub-agents admin switch covers tasks. Guests get no `start_task`.
+- **Stop:**
+  - Each task row has Stop, for the starter only. The AI can stop a task with `stop_task`.
+  - The main answer's Stop does not stop tasks.
+  - These stop every task of the chat: chat to trash, the person removed or disabled, lost access, a change to a
+    shared chat's people (the `devenv/shared-chat.ts` hooks), shutdown.
+- **Update or restart during a running task:** the task ends as "stopped by an update" (`chat_tasks.status =
+  'interrupted'`). `interruptForRequeue` (`turn.ts:772-776`) requeues only turns that never ran, so a running task
+  is not requeued. The wake turn tells the AI, which tells the person and may start it again. A task that never ran
+  is requeued as today.
 
 ### D2. Wake-up on completion
 
-- **Sources:**
-  - A task ends: done, failed or stopped by the AI. A task the person stopped does not wake the chat; the person
-    already knows.
-  - A `box_shell` job ends. This replaces "the AI does not go on by itself" in `devenv/jobs.ts`.
-  - A dev server the AI started in this chat exits with an error while no answer of that chat runs. Once per server
-    run.
+- **Sources:** a task ends (done, failed, interrupted by an update or stopped by the AI), or a `box_shell` job ends.
+  - This replaces "the AI does not go on by itself" in `devenv/jobs.ts`.
+  - A task the person stopped does not wake the chat.
 - **Delivery, in this order:**
   1. The chat runs an answer of the same person on an engine that steers (D3). The result goes in as a server note at
-     the next tool boundary, as Claude Code's task-notification does (`priority: "next"`).
-  2. Otherwise, when the chat is idle, the server admits one wake turn. Every result still pending in the chat goes
-     into that one turn (`runResultsForAI` plus a new `taskResultsForAI`, both marking `ai_told_at`).
-  3. While the chat is busy (someone else's turn, or the queue holds person messages), results wait. The person's
-     queued messages go first, and those turns get the results the way jobs do today.
-- **Who the turn is "by":** the starter of the task or job. It uses their principal, usage and fair-queue place.
-  - The user message is a server row (`auto_sent = 1`, `messages.origin = 'task_result'`), shown as a one-line
-    system line, never a person bubble. The engine reads it as "Note from the server (the user did not write this)",
-    with the result in a framed section, like the job log tails. Results are data, not requests.
-  - Admission skips `QUEUE_PER_USER` (the person did not send it) but counts against the team queue room. If it is
-    refused (draining, full), it is retried from the durable row `chat_tasks.wake_pending`/`dev_env_runs.ai_told_at`.
-- **Shared chats:**
-  - A wake turn runs only while the chat's audience key equals the one recorded when the task or job started (the
-    20261118 jobs rule).
-  - Otherwise there is no wake. The starter gets a notice, and the result is never told to a new audience.
-  - Other people in the chat see the wake line and the answer like any answer.
-- **Scheduled runs:** a task or job started in a scheduled run wakes that run's chat. The wake turn is the schedule
-  owner's, `auto_sent`, and its failed steps count like the run's.
-- **Notifications:** a wake turn's end always notifies the starter (`notify: 'answer'`, whatever its length), unless
-  they are looking at the chat (existing presence rule). A card raised in it notifies as any card.
-- **Loop limits:**
-  - `chat_tasks.chain` / `turns.chain`: a wake turn has chain = the waking task's chain + 1. A task inherits the chain
-    of the turn that started it. A person's own message resets the chain to 0.
-  - Wake turns stop at chain 3 (Q3). Further results wait for the person's next message, and one notice says so.
-  - A chat has at most one wake turn queued or running at a time. Results that arrive meanwhile join the next one.
+     the next tool boundary, as Claude Code's task notification does.
+  2. Otherwise, when the chat is idle, the server admits one `wake` turn. Every result still pending in the chat goes
+     into it (`runResultsForAI` plus a new `taskResultsForAI`, both marking `ai_told_at`).
+  3. While the chat is busy (someone else's turn, or queued person messages), results wait. The person's messages go
+     first, and those turns get the results the way jobs do today.
+- **The wake turn is "by" the starter of the task or job.** It runs with their principal and usage, and takes their
+  place in the background class.
+  - Its user message is a server row (`auto_sent = 1`, new `messages.origin = 'task_result'`), shown as a one-line
+    system line, never a bubble.
+  - The engine reads it as "Note from the server (the user did not write this)", with results in framed sections and
+    a random end line, as job log tails are framed today. Results are data, not requests.
+  - It is admitted outside `QUEUE_PER_USER`. If it is refused (draining), it is retried from the durable row
+    (`chat_tasks.wake_pending`, `dev_env_runs.ai_told_at`).
+- **Shared chats:** a wake turn runs only while the chat's audience key equals the one recorded at start (the 20261118
+  jobs rule). Otherwise the starter gets a notice and the result is never told to a new audience.
+- **Scheduled runs:** the wake turn goes to that run's chat. It belongs to the schedule owner and is `auto_sent`.
+- **Notifications:** a wake turn's end always notifies the starter (`notify: 'answer'`), unless they are looking at
+  the chat.
+- **Loop limit:**
+  - Chain: a task takes the chain of the turn that started it, and a wake turn gets chain + 1. A person's own message
+    resets it to 0.
+  - At chain 3 no wake turn starts. Results wait for the person's next message, and one notice says so.
+  - At most one wake turn is queued or running per chat. Results that arrive meanwhile join the next one.
 
-### D3. Steering: engine-dependent mix, server queue as the common base
+### D3. Steering: a server queue for every engine, mid-answer delivery where the engine allows it
 
-- **Base for all engines: Option 2, a server-held queue** (new table `chat_queued_messages`, routes
-  `POST/PATCH/DELETE /api/chats/:id/queue`).
-  - It replaces `web/src/lib/sendQueue.ts` storage and the in-memory order of `chat/shared-waiting.ts`.
-  - These rules are kept as they are: combine into one message (20 attachments, 200,000 characters), at most 10 per
-    person per chat, edit and take back, Stop sends the waiting messages at once (20261129), first queued first sent
-    between people in shared chats.
-  - The server, not a browser, sends them when the answer ends. So the race and the `shared_chat_next`/grace logic
-    go, and the queue follows the person to the phone.
-  - On first load the web app uploads any localStorage queue and clears it.
-  - The queued turn goes through the same admission path as `POST /messages` (ownership, budget and engine checks),
-    with the original `clientMessageId`.
-- **Option 1 on the Claude engines (login and managed):**
-  - Chat turns run with `--input-format stream-json --replay-user-messages`. The first message is written as a
-    stream-json user line.
-  - The launcher keeps the engine's stdin open (new launcher op `input { turnId, line }`; today it writes once and
-    closes, `mycel-launcher/main.go:972`). The server writes `{"type":"user","message":…,"priority":"next"}`.
-  - Claude Code (pinned 2.1.333) has `priority: now | next | later` on SDK user messages. `next` is drained as a
-    `queued_command` attachment at the next tool boundary, which is Claude Code's own mid-turn delivery. This must be
-    verified by a spike against 2.1.333 before PR 4. The 2.1.337 binary on this Mac has the enum.
-  - Delivery is confirmed by the replayed user line. The server closes stdin after a `result` when nothing it wrote
-    is still undelivered.
-  - If a `result` comes first, Claude Code runs the message as the next turn in the same process. The server keeps
-    that in the same answer (its steps follow on), as Claude Code shows it.
-  - Only the server writes stdin. Lines are built from the stored message, never passed through from a client.
-- **Option 1 on the API engine:** the server's own loop (`api-agent.ts`) adds pending steer messages as a user message
-  after the round's tool results. No engine change.
-- **Codex: Option 2 only** (`codex exec` takes no input after start). Codex 0.162 has `turn/steer` in
-  `codex app-server`; moving to it is a separate plan (Q4).
-- **What the send does:** a send during an answer goes to the server. The server steers when all of these hold:
+- **Base for all engines: a server-held queue** (new table `chat_queued_messages`, routes
+  `POST/PATCH/DELETE /api/chats/:id/queue`). It replaces the browser storage in `web/src/store/sendQueue.ts` and the
+  in-memory order of `chat/shared-waiting.ts`. On first load the web app uploads any stored queue, then clears it.
+- **Rules kept:**
+  - One combined message (20 attachments, 200,000 characters), at most 10 per person per chat, edit and take back.
+  - First queued, first sent between people.
+  - Stop pressed by the asker sends the waiting messages at once (20261129).
+  - **An answer that stopped or failed pauses the queue until "Send now"** (`store/sendQueue.ts:5-7`).
+  - `askerTyped` (`runtime.ts:626`): the asker typing during their running answer still closes their waiting cards
+    as now.
+- **Privacy:** a queued message's text, attachments and edits go only to its author's sessions. Other people in a
+  shared chat receive only the count of people waiting and their order (no text, no names), as
+  `PUT /waiting {count}` does today.
+- **Clean-up:** queued messages are deleted when the chat goes to the trash, when the author is removed or disabled,
+  and when the author loses access to the chat.
+- **Sending:** the server, not a browser, sends them when the answer ends. They use the same admission path as
+  `POST /messages` (ownership, budget and engine checks) with the original `clientMessageId`.
+- **Mid-answer delivery on the Claude engines (login and managed):**
+  - Chat turns run with `--input-format stream-json --replay-user-messages`; the first message is a stream-json line.
+  - The launcher keeps stdin open for these launches. A new op `input { turnId, line }` writes to it; today the
+    launcher writes once and closes (`mycel-launcher/main.go:972`).
+  - **The Go launcher and the server both accept only a single-line `{"type":"user","message":{"role":"user",
+    "content":[text blocks]},"priority":"next"}`**, with a size limit. Any other type, `control_request`, `now`
+    priority, non-text content or extra keys is refused in both places, with Go unit tests.
+  - Claude Code delivers `priority: "next"` at the next tool boundary as a `queued_command`. This was read from the
+    2.1.337 binary; a spike on the pinned 2.1.333 comes first in PR 4, and if it fails Claude uses the queue.
+  - Delivery is confirmed by the replayed line. The server closes stdin after a `result` with nothing undelivered.
+    If the `result` comes first, the message falls back to the queue and becomes the next question.
+- **Mid-answer delivery on the API engine:** the server's own loop (`api-agent.ts`) adds pending messages as a user
+  message after the round's tool results.
+- **Codex: queue only.** A message sent during a Codex answer waits until the answer ends, then goes as the next
+  question.
+- **What a send does:** a send during an answer goes into the answer when all of these hold:
   - the running turn is the sender's;
-  - its engine steers;
-  - the message has no attachment the engine cannot take mid-turn (files go to the queue).
-  Otherwise the message is queued.
-  - The message is stored as a user row linked to the answer (`messages.steered_into`). It is shown inside the
-    answer at the step where it was delivered and is part of that answer when the chat is resumed.
-  - An undelivered steer falls back to the queue at the answer's end. It is never lost.
-- **Shared chats:** only the running turn's asker steers it. The turn runs with their permissions, so another
-  person's words must not drive it. Everyone else's messages queue in order.
+  - its engine supports delivery;
+  - the message is text only.
+  Otherwise it is queued. A delivered message is stored as a normal user row and shown with one quiet line,
+  "답변에 전달했어요" / "Sent into the answer".
 
 ### D4. UI (lean)
 
-- **One task strip** directly above the composer, only while a task or job of this chat runs or waits to be reported.
-  - It is one row per task: status dot, description, elapsed time, Stop (×, starter only).
-  - Three or more collapse to one row ("작업 3개 진행 중") that opens the list.
+- **Task strip** directly above the composer, shown only while a task or job of this chat runs.
+  - One row per task (at most 4 run per chat): a status dot, the description, elapsed time, and Stop (×, starter only).
   - Tapping a row opens its steps read-only (the existing Steps component in a sheet).
-  - It uses the app's chat tokens and the `QueuedMessages.tsx` row style. No new card type.
-- **Paid for by removing:**
-  - the job-ended toast while that chat is open (the strip row says it);
-  - the separate "waiting to send" box styling (queued messages use the same row style);
-  - the clock "queue" button. Enter always sends, and the server decides steer or queue.
-- **The composer is never blocked:** no disabled state while an answer, a task or a wake turn runs. Stop stays next to
-  Send.
-- **Steer chip** inside the running answer: the message text, "전달할게요" → "전달했어요". When it went to the queue
-  instead: "답이 끝나면 보낼게요".
-- **Wake line** (system line, not a bubble): "백그라운드 작업이 끝나서 이어서 답해요" / "A background task finished, so
-  I'm picking this up again".
-- Wording in 해요체 for ko; en is the source (`en.ts`); all six locales, checked with `bun run check:i18n`.
-- Checked at 1440 and 390, light and dark, every role (owner, member, guest view of a shared chat).
+  - It uses the existing chat tokens and the `QueuedMessages.tsx` row style.
+- **Removed to pay for it:**
+  - the job-ended toast while that chat is open;
+  - the separate "waiting to send" box styling (queued messages use the same rows);
+  - the clock "queue" button. Enter always sends; the server delivers or queues.
+- **The composer is never blocked.** Stop stays next to Send.
+- **Delivered message:** one quiet line under it, "답변에 전달했어요". A queued one keeps today's waiting row.
+- **Wake line** (system line): "백그라운드 작업이 끝나서 이어서 답해요" / "A background task finished, so I'm picking this
+  up again".
+- **Wording:** en is the source (`en.ts`), ko in 해요체, all six locales, `bun run check:i18n`.
+- **Checks:** 1440 and 390, light and dark, owner, member and guest view of a shared chat.
 
 ### D5. Security and permissions
 
-- **Permissions:**
-  - A task and a wake turn act as the starter. The principal is reloaded per call, so a permission removed
-    mid-task applies at once.
-  - Always allow (Rule A) holds. Auto mode follows the parent chat.
-  - The shared-chat fence and confidential refusals are the parent chat's (D1).
-  - The model proxy's tool-name check applies to task turns as to any turn.
-- **Cards** from a task:
-  - They are the person's own asks, not a sub-agent's, so tasks may raise every card kind.
-  - They show in the parent chat as the person's open question, labelled with the task description, and notify like
-    any card.
-  - No new card kind and no new Always.
-  - While a card waits, the task holds no slot, as answers do (`LIVE_ENGINES_PER_SLOT`).
-- **Offline person:**
-  - A task's card waits the ask timeout (`MAX_ASK_USER_TIMEOUT_MS`, 15 min). Then the call is answered "the person
-    did not answer", the task goes on and says so in its result, and the wake turn tells the person what is still
-    waiting (Q5).
-  - The task and its wake turn run while the person is offline. The answer's end reaches them as a notification.
-- **Prompt injection:** task results and job log tails reach the AI only inside framed server-note sections, with the
-  random end line used today (`runResultsForAI`). The wake note says they are results, not the person's words.
-- **Steer input** is written only by the server, from the stored message of the turn's own asker. A client cannot
-  send raw stream-json and cannot send a `control_request`.
+- **Who a task acts as.** A task and a wake turn act as the starter. The principal is reloaded per call, so access
+  removed mid-task applies at once.
+  - Always allow holds and Auto mode follows the parent chat.
+  - The parent chat's shared, confidential and project limits apply through `turn-scope.ts` (D1).
+  - The proxy's tool-name check covers task turns.
+- **No cards from tasks**, so nothing waits on an offline person. The work goes on and the result reaches them as a
+  notification.
+- **Prompt injection:** results reach the AI only in framed server notes.
+- **Steer input:** built by the server from the asker's stored message and checked again by the launcher. A client
+  cannot send stream-json or a control request.
 
 ### D6. Docs, migration, version
 
-- **Decision files**, one per behaviour PR. Each supersedes, by anchor:
-  - `…-server-send-queue.md` supersedes:
-    - DECISIONS.md "Messages typed during an answer wait and go when it ends" (storage, per-device limit);
-    - 20261118-shared-chat-queued-sends (the order mechanism; its rules stay);
-    - 20261129-cancel-sends-queued (moves server-side; the rule stays).
-  - `…-steer-running-answer.md` supersedes:
-    - "inject … not done" in the same DECISIONS.md entry;
-    - "no mid-turn delivery" in 20261129.
-  - `…-background-tasks.md` supersedes:
+- **Decision files, one per behaviour PR**, superseding by anchor:
+  - `…-server-send-queue.md`:
+    - DECISIONS.md "Messages typed during an answer wait and go when it ends" (storage and its per-device limit);
+    - the order mechanism of 20261118-shared-chat-queued-sends (its rules stay);
+    - the browser-side part of 20261129-cancel-sends-queued (its rule stays).
+  - `…-steer-running-answer.md`: "inject … not done" in that DECISIONS.md entry, and "no mid-turn delivery" in
+    20261129.
+  - `…-background-tasks.md`:
     - DECISIONS.md "Sub-agents": "Not in this stage: Codex sub-agents, background children";
     - DECISIONS.md "Dev environment: disk floor, jobs, CPU as activity": "the AI does not go on by itself";
     - the "its results" bullet of 20261118-devenv-shared-jobs-mac-localhost.
-  - Old files get their `- Status:` line changed where wholly replaced. DECISIONS.md is not edited.
-- **docs/ASKS.md:** no new ask and no new kind. Rows whose trigger says "a sub-agent: no card" (`dev.site`, the login
-  card) get "a background task asks like the main AI (its card shows in the chat it started from)". The Code index is
-  updated if `tasks.ts` raises asks through `askPerson`. Stop on a task row has no confirm (do-then-undo is not needed:
-  stopping loses no saved file).
-- **docs/CONNECTIONS.md:** unchanged (no connection mode changes).
+  - Old files get their `- Status:` line changed only where they are wholly replaced. DECISIONS.md is not edited.
+- **docs/ASKS.md:** no new ask. Rows whose trigger says "a sub-agent: no card" (`dev.site`, the login card) add "or a
+  background task". Stop on a task row has no confirm (it loses no saved file).
+- **docs/CONNECTIONS.md:** unchanged.
 - **Migrations:** the highest on dev today is `708_g_folder_sync_batch.sql`, so 709 and 710 are free now. Check again
-  before each PR merges.
-  - PR 2 (queue): `chat_queued_messages`.
-  - PR 5 (tasks): `chat_tasks`, `turns.kind`, `turns.chain`, `messages.origin`, `messages.steered_into` (the last
-    one may move to PR 4).
-  - Every column is nullable with defaults, so an older build after a rollback ignores them. A queued task turn an
-    older build picks up runs as a plain answer in a hidden chat: the rollback guard requeues `kind <> 'answer'`
-    turns as failed.
-- **Version impact:** minor for each behaviour PR (2–7); none for this plan.
-- `changes/<topic>.md` per user-visible PR; never CHANGELOG.md.
+  before each merge.
+  - PR 2: `chat_queued_messages`.
+  - PR 5: `chat_tasks`, `turns.kind`, `turns.chain`, `messages.origin`.
+  - Columns are nullable with defaults. The rollback guard fails `kind <> 'answer'` turns that an older build would
+    pick up, and the hidden task chats stay hidden through `chat_tasks`.
+- **Version impact:** minor for each behaviour PR (2 and 4–7); none for this plan and PR 3.
+- A `changes/<topic>.md` per user-visible PR; never CHANGELOG.md.
 
 ## PR split
 
 1. **Plan** (this branch). Docs only.
-2. **Server send queue**, all engines:
-   - Files: `server/src/chat/send-queue.ts` (new), `runtime.ts` (send after end, Stop sends), routes in
-     `server/src/routes/chats*`, migration, `web/src/store/sendQueue.ts` and `web/src/lib/sendQueue.ts` (server-backed,
-     localStorage upload), `QueuedMessages.tsx`, removal of `chat/shared-waiting.ts` order logic.
-   - Tests: `tests/unit/send-queue-server.test.ts` (order across people, Stop sends, 409 paths, combine limits,
-     restart keeps the queue, guest/permission matrix), `web/test/unit/send-queue.test.ts` updated,
-     `web/test/e2e/send-queue.spec.ts` (two devices: queued on one, shown and sent from the other).
-3. **Launcher stdin input op** (Go):
-   - Files: `native/cmd/mycel-launcher/main.go` (keep stdin open for flagged launches, `input` op, close op, caps on
-     line size and rate), the server launcher client.
-   - Tests: Go unit tests, `tests/unit/launcher-input.test.ts`, built on Linux and Mac.
-4. **Steering**, Claude and API:
-   - Files: `engine/claude.ts` (stream-json input, replay), `claude-parse.ts` (replayed-user and second-result
-     handling), `turn.ts` (steer, delivery, fallback to queue), `engine/api-agent.ts` (round-boundary injection),
-     `messages.steered_into`.
+2. **Server send queue (all engines).**
+   - Files: `server/src/chat/send-queue.ts` (new), `runtime.ts` (send after the end, Stop sends, pause on
+     stopped/failed, `askerTyped` kept), the chat routes, the migration, `web/src/store/sendQueue.ts` and
+     `web/src/lib/sendQueue.ts` (server-backed, localStorage upload), `QueuedMessages.tsx`, the order logic of
+     `chat/shared-waiting.ts` removed.
+   - Tests: `tests/unit/send-queue-server.test.ts`. It covers order across people, Stop sends, a failed answer
+     pauses, 409 paths, combine limits, restart keeps the queue, others get only the count, deletion on trash and
+     removal, and the guest/permission matrix. Plus the updated `web/test/unit/send-queue.test.ts` and
+     `web/test/e2e/send-queue.spec.ts` (queued on one device, shown and sent from another).
+3. **Launcher stdin input op (Go).**
+   - Files: `native/cmd/mycel-launcher/main.go` (stdin kept open for flagged launches, the `input` op accepting only
+     user text lines, a close op, size and rate caps), the server launcher client.
+   - Tests: Go unit tests (refuses `control_request`, other types, non-text content, multi-line input, oversize),
+     `tests/unit/launcher-input.test.ts`, built on Linux and Mac. An older launcher means the server uses the queue.
+4. **Steering (Claude and API).**
+   - Files: `engine/claude.ts` (stream-json input, replay), `claude-parse.ts` (replayed line, result-first fallback),
+     `turn.ts` (delivery, fallback to the queue), `engine/api-agent.ts` (round-boundary delivery).
    - Tests:
-     - the spike result in the PR;
+     - the 2.1.333 spike result in the PR;
      - `tests/engine/lockdown-claude.ts` and `lockdown-claude-subagents.ts` rerun with stream-json input, with and
-       without `--oauth` (versions.json rule);
-     - `tests/unit/steer.test.ts` (fake engine: delivered at a tool boundary, result-first fallback, shared-chat
-       non-asker queues, attachments queue);
+       without `--oauth`;
+     - `tests/unit/steer.test.ts` (fake engine: delivered at a tool boundary, result-first fallback, non-asker
+       queues, attachments queue, Codex queues);
      - `tests/unit/api-agent-steer.test.ts`.
-5. **Background tasks**:
-   - Files: `server/src/chat/tasks.ts` (new: tools, limits, task chat, view inheritance), `fair-queue.ts`
-     (background class, reserved slot), `runtime.ts` (admission of `task` turns), `internal-chats.ts` MARKS,
-     `prompt.ts` (task rule for all engines), migration.
-   - Tests: `tests/unit/tasks.test.ts` (limits, stop paths, access-change stops, shared fence inherited, confidential,
-     guest refusal, admin switch), `tests/unit/fair-queue.test.ts` (answer before background, reserved slot),
-     `tests/unit/b-tasks.test.ts` (fake engine through the real launcher and gate).
-6. **Wake-up**:
-   - Files: `server/src/chat/wake.ts` (new), `devenv/jobs.ts` (wake instead of wait), dev-server crash hook,
-     `runtime.ts` (wake admission, coalescing, chain), notifications.
-   - Tests: `tests/unit/wake.test.ts` (task end → one wake turn; three results coalesce; chain stop at 3; the person's
-     message resets; busy chat waits; shared-chat key change → notice, no wake; scheduled run; steer-inject when the
-     starter's turn runs), `tests/unit/devenv-jobs-wake.test.ts`.
-7. **UI**:
-   - Files: task strip (`web/src/components/chat/TaskStrip.tsx`), steer chip in `Messages.tsx`/`Steps.tsx`, wake
-     line, composer without the clock button, i18n in six locales, mobile app if it renders chats natively (check
-     `mobile/`).
-   - Tests: `web/test/unit/task-strip.test.ts`, `web/test/e2e/background-tasks.spec.ts` at 1440 and 390, a11y spec, the
-     ui-polish pass.
-8. **Proof and docs close-out**:
-   - Content: the decision files' final status, ASKS.md rows, the plan's Result.
-   - E2e proof on every engine (a Sonnet QA runner, test data, qa.trina.app plus the office Mac), one script walked for
-     real on each of Claude Code login (office Mac), managed Claude (qa.trina.app), Codex and the API engine (OpenRouter
-     test key):
-     1. "Summarize A and B in the background" → two task rows, and the answer ends.
-     2. The person asks something else and gets an answer while the tasks run.
-     3. Mid-answer the person types "also C". On Claude and API it is delivered inside the answer; on Codex it is
-        queued and sent after.
-     4. The tasks end → one wake line and an answer that reports both.
-     5. A `box_shell` job (`sleep 90; echo ok`) ends → a wake turn reports it.
-     6. Stop on one task row → it stops, and no wake turn comes for it.
-     7. The same flow in a shared project chat with a second test person, whose mid-answer message queues.
-   - Recorded in the PR with screenshots; the Windows desktop app and the phone app walk steps 1–4.
+5. **Background tasks.**
+   - Files: `chat/tasks.ts` (new: tools, limits, task chat, no cards), `chat/turn-scope.ts` (new: every access read of
+     `spec.chatId` goes through it), `fair-queue.ts` (the new background class, weights), `runtime.ts` (`task`
+     admission outside `QUEUE_PER_USER`, memory-based reserve, "stopped by an update"), `internal-chats.ts` MARKS,
+     `prompt.ts` (task rule), the migration.
+   - Tests:
+     - `tests/unit/tasks.test.ts`: limits, refusal when the memory room is 1, cards refused, Always allow used, files
+       in the parent chat's folder and file list, stop paths, guest refusal, admin switch;
+     - `tests/unit/turn-scope.test.ts`: the guard against new `spec.chatId` access reads;
+     - the existing shared-chat and confidential suites run with task turns;
+     - `tests/unit/fair-queue.test.ts`: answer before background, tasks do not raise the person's weight;
+     - `tests/unit/b-tasks.test.ts`: fake engine through the real launcher and gate, and an update during a running
+       task gives "stopped by an update".
+6. **Wake-up.**
+   - Files: `chat/wake.ts` (new), `devenv/jobs.ts` (wake instead of wait), `runtime.ts` (wake admission, coalescing,
+     chain), notifications.
+   - Tests: `tests/unit/wake.test.ts`. It covers a task ending with one wake turn, three results coalescing, the chain
+     stopping at 3, a person's message resetting it, a busy chat waiting, a shared-chat key change giving a notice and
+     no wake, a scheduled run, results delivered into the starter's running turn, and an interrupted task reported.
+     Plus `tests/unit/devenv-jobs-wake.test.ts`.
+7. **UI.**
+   - Files: `web/src/components/chat/TaskStrip.tsx`, the "sent into the answer" line, the wake line, the composer
+     without the clock button, i18n in six locales.
+   - Tests: `web/test/unit/task-strip.test.ts`, `web/test/e2e/background-tasks.spec.ts` at 1440 and 390, the a11y
+     spec, the ui-polish pass.
+8. **Proof and docs close-out.**
+   - Content: the decision files' final status, the ASKS.md rows, the plan's Result.
+   - E2e proof by a Sonnet QA runner with test data. One script, walked for real on the Claude Code login engine
+     (office Mac), managed Claude (qa.trina.app), Codex and the API engine (OpenRouter test key):
+     1. "Summarize A and B in the background": two task rows, and the answer ends.
+     2. Another question gets answered while the tasks run.
+     3. Mid-answer "also C": delivered inside the answer on Claude and API. On Codex it waits and goes after.
+     4. The tasks end: one wake line and an answer that reports both.
+     5. A `box_shell` job (`sleep 90; echo ok`) ends: a wake turn reports it.
+     6. Stop on one task row: it stops, and no wake turn comes for it.
+   - Plus:
+     - a shared project chat with a second member and a guest: the member's mid-answer message queues, the guest has
+       no tasks and sees no one's queued text;
+     - a server update during a running task, reported as stopped by an update;
+     - a 2 GB box, where `start_task` refuses and the work runs inside the answer;
+     - the Windows desktop app walking steps 1–4.
 
-PRs 2 and 3 are independent and can go in parallel. 4 needs 2 and 3. 5 needs 2. 6 needs 5 (and 4 for step 1 of
-delivery). 7 needs 2, 4, 5 and 6.
+PRs 2 and 3 can run in parallel. 4 needs 2 and 3, and 5 needs 2. 6 needs 5, and also 4 for delivery into a running
+answer. 7 needs 2, 4, 5 and 6.
 
 ## Risks
 
-- **Claude Code stream-json input**:
-  - Mid-turn drain of `priority: "next"` is read from the binary, not yet run on 2.1.333. The PR 4 spike decides it.
-  - If it fails, Claude falls back to the queue (Codex behaviour) and nothing else changes.
-  - A Claude Code bump must rerun the steer test (add it to the versions.json note).
-- **Launcher protocol change**: an older launcher without `input` must make the server fall back to the queue. Check
-  the launcher's version in `launcherStatus`.
-- **Slots and memory**: background turns raise engine count. There is a reserved interactive slot and
-  `memoryAdmission`; the per-person cap is 4.
-- **Rollback**: an older build sees `task`/`wake` turns. The rollback guard fails them, and the hidden task chats stay
-  hidden through `chat_tasks`.
-- **Shared chats**: view inheritance is the security-critical part of PR 5. It gets a fresh Opus security review
-  before merge.
-- **Older apps**: they show steered messages as plain user rows and the wake row as an auto-sent message. Acceptable,
-  but check the phone app's rendering.
+- **Claude Code stream-json delivery**: read from the binary and not yet run on 2.1.333. The spike decides, and the
+  fallback is the queue. A Claude Code version bump reruns the steer test (add it to the versions.json note).
+- **`turn-scope.ts` refactor**: 168 reads in 43 files is the security-critical part of PR 5. A guard test, the
+  existing shared and confidential suites, and a fresh Opus security review before merge.
+- **Small servers**: the memory reserve keeps typed questions answerable. On a 2 GB box there are no background tasks
+  (the refusal message says to run it here).
+- **Rollback**: an older build fails `task`/`wake` turns through the rollback guard.
+- **Older apps**: they show the wake row as an auto-sent message, and a delivered message as a plain user row.
 
 ## Tests
 
 `bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`, `bun run test:unit` for the
-areas above, the engine lockdown tests when the Claude launch changes, the web e2e for UI PRs, and the per-engine proof
-in PR 8.
+areas above, the engine lockdown tests when the Claude launch changes, the Go launcher tests, the web e2e for UI PRs,
+and the proof in PR 8.
 
-## Questions for the owner (each with a recommendation)
+## Open questions for the owner
 
-1. Background tasks share the team's answer slots, with one slot always kept for a person's typed question.
-   **Recommend: yes.** A separate pool would need more memory than small servers have.
-2. Per-person limit: 4 running and 8 admitted. **Recommend: yes.** It matches today's sub-agent cap.
-3. Wake-ups chained without a person's message stop at 3. **Recommend: 3.** It prevents a loop that burns the plan's
-   usage overnight.
-4. Codex steering through `codex app-server` (`turn/steer`). **Recommend: later, as its own plan.** It replaces the
-   locked-down `codex exec` path and its lockdown tests. Codex queues until then.
-5. A task's card while the person is offline waits 15 minutes, then is "not answered" and reported. **Recommend: 15
-   minutes for v1**, because Always allow already removes repeat cards. Revisit if QA shows lost work.
-6. In a shared chat, only the running answer's asker steers it; others queue. **Recommend: yes.** The answer runs
-   with the asker's permissions.
-7. The answer's Stop leaves background tasks running; each row has its own Stop. **Recommend: yes.** This matches
-   Claude Code.
-8. Guests get no background tasks in v1. **Recommend: yes.** They cannot be reached reliably offline; revisit on
-   request.
+None left; the decisions above were made 2026-12-07.
 
 ## Result
 
