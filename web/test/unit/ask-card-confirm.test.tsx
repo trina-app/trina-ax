@@ -157,7 +157,8 @@ for (const kind of ['browser_site', 'dev_env_site'] as const) {
     const answers: unknown[] = []
     const request: TurnRequest = kind === 'browser_site'
       ? { kind, requestId: 'r-site', host: 'intranet.acme.test', url: 'https://intranet.acme.test/wiki' }
-      : { kind, requestId: 'r-dev', host: 'api.acme.test', command: 'curl -s https://api.acme.test/v1' }
+      // one card for every host of the command, "Allow all sites" first (docs/decisions/20261207-devenv-net-one-card.md)
+      : { kind, requestId: 'r-dev', host: 'api.acme.test', hosts: ['api.acme.test', 'cdn.acme.test'], full: 'yes', command: 'curl -s https://api.acme.test/v1' }
     const m = await mount(<AskCard req={{ request }} onAnswer={async (_id, body) => void answers.push(body)} />)
     try {
       const row = m.get('ask-choices')
@@ -165,7 +166,7 @@ for (const kind of ['browser_site', 'dev_env_site'] as const) {
       expect(buttons.map((b) => (b.className.includes('bg-accent') ? 'primary' : b.className.includes('border-field-border') ? 'secondary' : 'ghost'))).toEqual(['primary', 'secondary', 'ghost'])
       expect(row.className.split(' ')).toContain('sm:flex-row-reverse')
       await m.click(buttons[0]!)
-      expect(answers).toEqual([{ kind, decision: 'once' }])
+      expect(answers).toEqual([{ kind, decision: kind === 'dev_env_site' ? 'all' : 'once' }])
     } finally {
       await m.unmount()
       removeDom()

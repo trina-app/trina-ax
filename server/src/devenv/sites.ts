@@ -9,6 +9,8 @@
 // (srt/config.ts srtSettings). The team server's host names, IP addresses and local names are never allowed
 // (userSiteProblem); the private, link-local and metadata ranges stay denied with every list and with Full internet.
 import type { Database } from 'bun:sqlite'
+import { audit } from '../admin/audit'
+import { policyEpoch, teamAllowsWebAll } from '../tools/web-allow-all'
 import { DEV_ENV_DEFAULT_DOMAINS, DEV_ENV_FULL_WARNING_VERSION, DEV_ENV_MAX_USER_SITES, mergeSites, siteCovers, userSiteProblem } from '@mycel/shared'
 
 export interface UserSite { host: string; createdAt: string }
@@ -40,16 +42,39 @@ export function removeUserSite(db: Database, userId: string, host: string): bool
   return db.query('DELETE FROM dev_env_site_grants WHERE user_id = ? AND host = ?').run(userId, host).changes > 0
 }
 
-/** Is Full internet on for this person, with the current warning accepted? */
+/** Is Full internet on for this person, with the current warning accepted, and does the team allow it now? Read each
+ * time, not only when it was turned on (docs/decisions/20261207-devenv-net-one-card.md): the team's "allow all sites"
+ * policy (browserAllowAll and webAllowAll, Admin › Team settings, tools/web-allow-all.ts) must be on, and the row's
+ * epoch must be the policy's current one, so a row written under an older policy never counts. */
 export function fullInternet(db: Database, userId: string): boolean {
-  const r = db.query('SELECT full_internet, full_warning FROM dev_env_user_net WHERE user_id = ?').get(userId) as { full_internet: number; full_warning: number } | null
-  return !!r && r.full_internet === 1 && r.full_warning === DEV_ENV_FULL_WARNING_VERSION
+  const r = db.query('SELECT full_internet, full_warning, epoch FROM dev_env_user_net WHERE user_id = ?').get(userId) as { full_internet: number; full_warning: number; epoch: number } | null
+  return !!r && r.full_internet === 1 && r.full_warning === DEV_ENV_FULL_WARNING_VERSION && r.epoch === policyEpoch(db) && teamAllowsWebAll(db)
 }
 
-export function setFullInternet(db: Database, userId: string, on: boolean) {
-  db.query(`INSERT INTO dev_env_user_net (user_id, full_internet, full_warning, updated_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET full_internet = excluded.full_internet, full_warning = CASE WHEN excluded.full_internet = 1 THEN excluded.full_warning ELSE full_warning END, updated_at = excluded.updated_at`)
-    .run(userId, on ? 1 : 0, on ? DEV_ENV_FULL_WARNING_VERSION : 0, new Date().toISOString())
+/** May this person turn Full internet on now? 'team_off': the team's policy is off. */
+export const fullAllowedByTeam = (db: Database) => teamAllowsWebAll(db)
+
+/** Turn the person's switch on or off. On only while the team allows it (read in the same transaction as the write,
+ * with the epoch); returns the switch as it works afterwards. */
+export function setFullInternet(db: Database, userId: string, on: boolean): boolean {
+  return db.transaction(() => {
+    if (on && !teamAllowsWebAll(db)) return fullInternet(db, userId)
+    db.query(`INSERT INTO dev_env_user_net (user_id, full_internet, full_warning, epoch, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET full_internet = excluded.full_internet, full_warning = CASE WHEN excluded.full_internet = 1 THEN excluded.full_warning ELSE full_warning END,
+      epoch = CASE WHEN excluded.full_internet = 1 THEN excluded.epoch ELSE epoch END, updated_at = excluded.updated_at`)
+      .run(userId, on ? 1 : 0, on ? DEV_ENV_FULL_WARNING_VERSION : 0, policyEpoch(db), new Date().toISOString())
+    return fullInternet(db, userId)
+  })()
+}
+
+/** The team turned its "allow all sites" policy off (routes/admin.ts, with tools/web-allow-all.ts teamPolicyOff, in
+ * the same transaction): every person's Full internet goes off, each audited. Returns the people it was on for. */
+export function devEnvFullPolicyOff(db: Database, actor: string): string[] {
+  const rows = db.query('SELECT user_id FROM dev_env_user_net WHERE full_internet = 1').all() as { user_id: string }[]
+  const on = rows.map((r) => r.user_id).filter((u) => fullInternet(db, u))
+  db.query('UPDATE dev_env_user_net SET full_internet = 0, updated_at = ? WHERE full_internet = 1').run(new Date().toISOString())
+  for (const u of on) audit(db, { actor, action: 'dev_env.full_off', target: u, detail: { via: 'policy' } })
+  return on
 }
 
 /** The person's network part of a run: her own sites (checked again now: a site that became a team host name is left

@@ -438,9 +438,11 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
       },
       // the site card: a server card for the person who owns the turn, in each of her windows (not only the one that
       // sent the turn); a scheduled run gets no card (waitForPerson answers null = not allowed)
-      askSite: async (host, command, o) => {
-        const answer = await exec.waitForPerson({ kind: 'dev_env_site', requestId: uuidv7(), host, command, ...(o?.listFull ? { listFull: true as const } : {}), expiresAt: new Date(Date.now() + exec.rt.askUserTimeoutMs()).toISOString() }, { timeoutMs: exec.rt.askUserTimeoutMs() })
-        return answer === 'once' || answer === 'always' || answer === 'deny' ? answer : null
+      askSites: async (q) => {
+        const answer = await exec.waitForPerson({ kind: 'dev_env_site', requestId: uuidv7(), host: q.hosts[0]!, hosts: q.hosts, command: q.command, ...(q.more ? { more: q.more } : {}),
+          ...(q.full ? { full: q.full } : {}), ...(q.noAlways ? { noAlways: true as const } : {}), ...(q.listFull ? { listFull: true as const } : {}),
+          expiresAt: new Date(Date.now() + exec.rt.askUserTimeoutMs()).toISOString() }, { timeoutMs: exec.rt.askUserTimeoutMs() })
+        return answer === 'all' || answer === 'once' || answer === 'always' || answer === 'deny' ? answer : null
       },
     }
     add(boxShellTool({ ...host, queueStep: boxShellQueueStep(exec) }))

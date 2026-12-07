@@ -89,7 +89,8 @@ export function cardAnswerLine(request: TurnRequest, value: unknown, L: Locale):
   if (request.kind === 'browser_site' || request.kind === 'dev_env_site') {
     const d = typeof value === 'string' ? value : typeof value === 'object' && value && 'decision' in value ? String((value as { decision: unknown }).decision) : ''
     const key = d === 'once' ? 'cardSiteOnce' : d === 'always' ? 'cardSiteAlways' : d === 'all' || d === 'all_profiles' ? 'cardSiteAll' : d === 'deny' ? 'cardSiteDeny' : null
-    return key ? `${request.host} → ${tr(key, L)}` : null
+    const host = request.kind === 'dev_env_site' && request.hosts?.length ? request.hosts.join(', ') : request.host
+    return key ? `${host} → ${tr(key, L)}` : null
   }
   return null
 }

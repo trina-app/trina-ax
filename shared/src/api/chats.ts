@@ -450,7 +450,8 @@ export const TurnAnswerBody = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('dev_env_site'),
     requestId: z.string().min(1).max(100),
-    decision: z.enum(['once', 'always', 'deny']),
+    /** all: "Allow all sites" (the person's command internet: all sites), only where the card offers it (`full`) */
+    decision: z.enum(['once', 'always', 'all', 'deny']),
   }),
 ])
 export type TurnAnswerBody = z.infer<typeof TurnAnswerBody>

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 01:33 (revised 2026-12-07 after the plan review: CHANGES 1-8)
 - Branch: `fix/devenv-net-one-card`
-- Status: in progress (revision 3: approved after the two re-review fixes)
+- Status: done
 - Where: server (`server/src/devenv/`, `server/src/chat/tools.ts`, the admin team-settings row), shared (card schema),
   web (`AskCard.tsx`, `DevEnvSites.tsx`, team settings row label, i18n), `scripts/dev-env/srt/srt-full.mjs`. Why: the
   dev-environment (srt) network path owns this card (docs/REPOSITORY-RULES.md). `server/src/tools/url-gate.ts` and
@@ -254,4 +254,16 @@ still loops). The default-to-Full for new teams is a second PR after the owner's
 
 ## Result
 
-(Filled in at the end.)
+Built as planned (revision 3). Differences:
+
+- The record holds only hosts srt refused as "host is not on the allow list"; deny-list and resolved-address refusals
+  are not shown on a card (nobody can allow them).
+- The card is raised whatever the command's exit code (a script that catches its errors exits 0).
+- The web-viewing switch keeps its existing labels ("Allow all websites"): this PR does not show it, so it was not
+  renamed. The admin row ("Also for web pages the AI opens and commands it runs") and the command switch ("AI command
+  internet: all sites") are named.
+- Checked by hand with the pinned srt 0.0.81: macOS Seatbelt (the command cannot read or write the record, sees no
+  variable; a SIGKILLed run keeps its hosts) and Linux bwrap in the srt image (the same, plus an allowed host works).
+  Attack case A13r in `tests/linux/srt-attack.ts` runs it in CI.
+- Decision: [20261207-devenv-net-one-card.md](../../decisions/20261207-devenv-net-one-card.md). PR: see the branch's
+  pull request into dev.

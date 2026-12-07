@@ -15,7 +15,7 @@ import { legacyProjectFolder, oldProject } from '../lib/legacy-project'
 import { CANARIES, EXPECTED } from '../lib/fixtures'
 import { RuleSet, type Access, type Principal } from '../../server/src/policy/access'
 import { folderView, runMayWrite, runSkillFolders, viewAccess, type FolderView } from '../../server/src/devenv/srt/access'
-import { BOX_FONTS_CONF, BOX_MATPLOTLIBRC, boxFontsDir, BOX_NODE_LIBS, BOX_NODE_LIB_NAMES, BOX_PYTHON_BIN, BOX_PYTHON_LIBS, DENIED_NAMES, DENIED_RANGES, DENIED_SYSTEM_PATHS, ETC_SECRETS, RUN_ID_RE, SYSTEM_READ_PATHS, isFull, SRT_PATHS, SRT_VERSION, TEMPLATE_UNIT_RE, UNIT_RE, chatWork, personHome, personLogs, projectHome, personalBin, personalPrefix, runEnv, runIdOfUnit, scopeArgv, serverFilesOutsideBase, settingsProblems, srtArgv, srtSettings, unitArgs, unitLimits, unitName } from '../../server/src/devenv/srt/config'
+import { BOX_FONTS_CONF, BOX_MATPLOTLIBRC, boxFontsDir, BOX_NODE_LIBS, BOX_NODE_LIB_NAMES, BOX_PYTHON_BIN, BOX_PYTHON_LIBS, DENIED_NAMES, DENIED_RANGES, DENY_RECORD_ENV, denyRecordFile, DENIED_SYSTEM_PATHS, ETC_SECRETS, RUN_ID_RE, SYSTEM_READ_PATHS, isFull, SRT_PATHS, SRT_VERSION, TEMPLATE_UNIT_RE, UNIT_RE, chatWork, personHome, personLogs, projectHome, personalBin, personalPrefix, runEnv, runIdOfUnit, scopeArgv, serverFilesOutsideBase, settingsProblems, srtArgv, srtSettings, unitArgs, unitLimits, unitName } from '../../server/src/devenv/srt/config'
 import { BOX_BROWSER, boxBrowser, devenvPaths, runEnv as runEnvForBrowser } from '../../server/src/devenv/srt/config'
 import { PINNED_BROWSER } from '../../server/src/files/html-pdf'
 import { sweepAfterRun, sweepBrowserProfiles, sweepCrashDumps, tmpInUse, type LiveRun } from '../../server/src/devenv/srt/browser-profiles'
@@ -27,9 +27,10 @@ import { UNIT_PROGRAMS, cgroupDir, slicePath, templateHiddenPaths, unitPathProbl
 import { JOB_DONE, JOB_DONE_NO_CHAT, JOB_FAILED, JOB_FAILED_NO_CHAT, JOB_UNKNOWN, pollSrt, REQUEST_DONE, REQUEST_SOURCE, REQUEST_WHY, requestNoticeText, runResultsForAI, tellHeldJobs, type RequestStop } from '../../server/src/devenv/jobs'
 import { closeChatQuestions } from '../../server/src/chat/open-questions'
 import { commandMode, mayUseDevEnv, newConsent, saveTeamSetting, TEAM_SETTING_KEY, teamInForce, teamSetting } from '../../server/src/devenv/setting'
-import { BOX_TEXT_KEPT, boxBrowserText, boxLibsText, boxShellTool, documentsLibsText, sharedShellDescription, srtShellDescription } from '../../server/src/devenv/tool'
+import { BOX_TEXT_KEPT, boxBrowserText, boxLibsText, boxShellTool, documentsLibsText, sharedShellDescription, srtShellDescription, type SiteQuestion } from '../../server/src/devenv/tool'
 import { _resetUpdateWait, beginUpdateWait, endUpdateWait } from '../../server/src/system/update-wait'
 import { fullInternet, grantUserSite, setFullInternet, userSites } from '../../server/src/devenv/sites'
+import { updateTeamSettings } from '../../server/src/admin/settings'
 import { configureStorageGuard } from '../../server/src/system/storage'
 import { fileEvent } from '../../server/src/files/store'
 import { componentC } from '../../server/src/team-files/component'
@@ -1217,6 +1218,15 @@ const fake: SrtSystem = {
       if (m) return end(Number(m[1]))
       if (c === 'during') { during?.(); return end(0) }
       if (c === 'blocked') { fs.appendFileSync(spec.stderrFile, 'curl: (56) CONNECT tunnel failed, response 403\n'); return end(56) }
+      // "refused <host>...": srt refused these hosts (on no list) and full.mjs wrote its deny record, then the script
+      // went on and exited 0; "refused-killed <host>...": the run was killed (no count line)
+      m = /^refused(-killed)? (.+)$/.exec(c)
+      if (m) {
+        const hosts = [...new Set(m[2]!.split(' '))], rec = spec.env[DENY_RECORD_ENV]
+        if (rec) fs.writeFileSync(rec, hosts.map((x) => `${x}\n`).join('') + (m[1] ? '' : `#count ${hosts.length}\n`))
+        fs.appendFileSync(spec.stderrFile, 'HTTP 403 blocked-by-allowlist\n')
+        return end(0)
+      }
       m = /^write (\S+) (.*)$/.exec(c)
       if (m) { fs.writeFileSync(path.join(spec.cwd, m[1]!), m[2]!); return end(0) }
       fs.appendFileSync(spec.stderrFile, `unknown: ${c}\n`); end(127)
@@ -1434,7 +1444,11 @@ describe('a command follows the person, not the project', () => {
     for (const p of [...s.filesystem.allowRead, ...s.filesystem.allowWrite]) for (const no of ['groups/marketing', 'users/alice']) expect(p.startsWith(t(no))).toBe(false)
     expect(s.filesystem.denyRead).toEqual(expect.arrayContaining([devBase, h.team, t('users'), t('.system')]))
     // the project's skills folder is made as a mount point for the run (read-only there) and goes again after it
-    expect(s.filesystem.denyWrite).toEqual([t('projects/falcon/public'), t('projects/falcon/skills')])
+    // ...and the command's deny record (srt-full.mjs), hidden from the run: neither readable nor writable there
+    const record = denyRecordFile(personLogs(devBase, 'alice'), run.spec.runId)
+    expect(s.filesystem.denyWrite).toEqual([t('projects/falcon/public'), t('projects/falcon/skills'), record])
+    expect(s.filesystem.denyRead).toContain(record)
+    expect(run.spec.env[DENY_RECORD_ENV]).toBe(record)
     expect(fs.existsSync(t('projects/falcon/skills'))).toBe(false)
     expect(fs.existsSync(t('users/alice/skills'))).toBe(false)
     for (const p of [...s.filesystem.allowRead, ...s.filesystem.allowWrite]) for (const no of ['groups/finance', 'projects/atlas', 'users/bob']) expect(p.startsWith(t(no))).toBe(false)
@@ -1508,7 +1522,8 @@ describe('a command follows the person, not the project', () => {
   test('the environment is the listed keys only: nothing from the server\'s environment', async () => {
     await alice().call({ command: 'echo x' })
     const env = [...runs.values()][0]!.spec.env
-    expect(env).toEqual(runEnv({ base: devBase, userId: 'alice', teamRoot: h.team, work: chatWork(devBase, chatFalcon), platform: 'linux', projectFolder: FALCON }))
+    // the listed keys, and the deny record's file for full.mjs (which takes it out before the command starts)
+    expect(env).toEqual({ ...runEnv({ base: devBase, userId: 'alice', teamRoot: h.team, work: chatWork(devBase, chatFalcon), platform: 'linux', projectFolder: FALCON }), [DENY_RECORD_ENV]: denyRecordFile(personLogs(devBase, 'alice'), [...runs.values()][0]!.spec.runId) })
     expect(JSON.stringify(env)).not.toContain('CANARY-ENV')
     expect(Object.keys(env).some((k) => k.startsWith('MYCEL'))).toBe(false)
   })
@@ -1988,13 +2003,14 @@ describe('the team\'s sites (admins)', () => {
 })
 
 describe('sites a person allows (no admin step)', () => {
-  type Answer = 'once' | 'always' | 'deny' | null
-  /** box_shell with a site card that answers `answer` and records what it was asked */
+  type Answer = 'once' | 'always' | 'all' | 'deny' | null
+  /** box_shell with a site card that answers `answer` and records what it was asked (each host, and each card) */
   const asking = (userId: string, project: ProjectArg, chatId: string, answer: Answer) => {
     const asked: { host: string; command: string }[] = []
+    const cards: SiteQuestion[] = []
     const tool = boxShellTool({ ctx: h.ctx, project, userId, turnId: 'turn-1', chatId, signal: new AbortController().signal, confirm: async () => null, redact: (x) => x,
-      askSite: async (host, command) => { asked.push({ host, command }); return answer } })
-    return { tool, asked }
+      askSites: async (q) => { cards.push(q); for (const host of q.hosts) asked.push({ host, command: q.command }); return answer } })
+    return { tool, asked, cards }
   }
   type Net = { allowedDomains: string[]; deniedDomains: string[]; deniedResolvedAddresses: string[]; strictAllowlist: boolean }
   const net = () => (lastSettings() as unknown as { network: Net }).network
@@ -2043,7 +2059,7 @@ describe('sites a person allows (no admin step)', () => {
       const a = asking('alice', falcon(), chatFalcon, answer)
       const r = await a.tool.call({ command: 'echo hi', request_sites: ['api.example.com'] })
       expect(r.isError).toBe(true)
-      expect(out(r)).toContain('did not allow api.example.com, so the command did not run')
+      expect(out(r)).toContain('did not allow api.example.com. Do not ask for it again in this answer; tell the person what does not work without it. The command did not run.')
     }
     // no card at all (a host with no askSite, as a turn that cannot ask): the same
     expect(out(await alice().call({ command: 'echo hi', request_sites: ['api.example.com'] }))).toContain('did not allow')
@@ -2087,7 +2103,7 @@ describe('sites a person allows (no admin step)', () => {
   test('nobody to ask (a scheduled run): no card, the AI is told why; her "always" sites still work', async () => {
     const asked: string[] = []
     const tool = boxShellTool({ ctx: h.ctx, project: falcon(), userId: 'alice', turnId: 'turn-s', chatId: chatFalcon, signal: new AbortController().signal, confirm: async () => null, redact: (x) => x,
-      unattended: true, askSite: async (host) => { asked.push(host); return 'always' } })
+      unattended: true, askSites: async (q) => { asked.push(...q.hosts); return 'always' } })
     const r = await tool.call({ command: 'echo hi', request_sites: ['api.example.com'] })
     expect(r.isError).toBe(true)
     expect(out(r)).toContain('Nobody can answer a site card in this run')
@@ -2095,6 +2111,107 @@ describe('sites a person allows (no admin step)', () => {
     grantUserSite(h.ctx.db, 'alice', 'api.example.com')
     expect(out(await tool.call({ command: 'echo hi', request_sites: ['api.example.com'] }))).toContain('Exit code 0.')
     expect(asked).toEqual([])
+  })
+  test('one card for a command blocked on several hosts; only the hosts on it are granted; no run again', async () => {
+    const a = asking('alice', falcon(), chatFalcon, 'always')
+    const r = await a.tool.call({ command: 'refused reddit.com hn.algolia.com news.example.org reddit.com' })
+    expect(a.cards).toHaveLength(1)
+    expect(a.cards[0]).toMatchObject({ hosts: ['reddit.com', 'hn.algolia.com', 'news.example.org'], more: 0, full: 'yes', noAlways: false, listFull: false })
+    expect(out(r)).toContain('The command was blocked on reddit.com, hn.algolia.com, news.example.org. The person allowed reddit.com, hn.algolia.com, news.example.org (always).')
+    expect(out(r)).toContain('Run the command again if it is still needed')
+    // the server never runs it again by itself
+    expect(runs.size).toBe(1)
+    expect(userSites(h.ctx.db, 'alice').map((x) => x.host).sort()).toEqual(['hn.algolia.com', 'news.example.org', 'reddit.com'])
+    // the record file goes with the run
+    expect(fs.existsSync(denyRecordFile(personLogs(devBase, 'alice'), [...runs.keys()][0]!))).toBe(false)
+  })
+  test('a long list: 8 hosts on the card, the rest counted and never granted; addresses and local names never shown', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `h${i}.example.org`)
+    const a = asking('alice', falcon(), chatFalcon, 'always')
+    const r = await a.tool.call({ command: `refused 10.0.0.1 localhost printer.local team.trina.test metadata.google.internal ${many.join(' ')}` })
+    expect(a.cards).toHaveLength(1)
+    expect(a.cards[0]!.hosts).toEqual(many.slice(0, 8))
+    expect(a.cards[0]!.more).toBe(4)
+    expect(userSites(h.ctx.db, 'alice').map((x) => x.host).sort()).toEqual(many.slice(0, 8).sort())
+    expect(out(r)).toContain('4 more hosts were not on the card and stay blocked')
+    // "evil" extras the script added are not on the list: the next command blocked there asks again
+    const b = asking('alice', falcon(), chatFalcon, 'deny')
+    await b.tool.call({ command: `refused ${many[9]}` })
+    expect(b.cards.map((q) => q.hosts)).toEqual([[many[9]]])
+  })
+  test('a killed run still raises the card for the hosts it was refused', async () => {
+    const a = asking('alice', falcon(), chatFalcon, 'once')
+    await a.tool.call({ command: 'refused-killed a.example.org b.example.org' })
+    expect(a.cards.map((q) => q.hosts)).toEqual([['a.example.org', 'b.example.org']])
+  })
+  test('"Allow all sites": Full on from the card; no more cards; private, metadata and own host stay denied', async () => {
+    const a = asking('alice', falcon(), chatFalcon, 'all')
+    const r = await a.tool.call({ command: 'refused reddit.com api.example.net' })
+    expect(out(r)).toContain('The person allowed all sites')
+    expect(fullInternet(h.ctx.db, 'alice')).toBe(true)
+    expect(audits('dev_env.full_on')).toMatchObject([{ actor: 'alice', via: 'card', hosts: ['reddit.com', 'api.example.net'] }])
+    // the next command: Full, no deny record asked for, no card
+    const b = asking('alice', falcon(), chatFalcon, 'deny')
+    await b.tool.call({ command: 'refused other.example.org' })
+    expect(b.cards).toEqual([])
+    const last = [...runs.values()].at(-1)!
+    expect(last.spec.env[DENY_RECORD_ENV]).toBeUndefined()
+    expect(last.spec.full).toBe(true)
+    expect(net().strictAllowlist).toBe(false)
+    expect(net().deniedResolvedAddresses).toEqual(expect.arrayContaining([...DENIED_RANGES]))
+    expect(net().deniedResolvedAddresses).toEqual(expect.arrayContaining(['169.254.0.0/16', '10.0.0.0/8', '127.0.0.0/8']))
+    expect(net().deniedDomains).toEqual(expect.arrayContaining(['team.trina.test', ...DENIED_NAMES]))
+    // up front too: no card with Full on
+    const c = asking('alice', falcon(), chatFalcon, 'deny')
+    expect(out(await c.tool.call({ command: 'echo hi', request_sites: ['x.example.org', 'y.example.org'] }))).toContain('Exit code 0.')
+    expect(c.cards).toEqual([])
+  })
+  test('request_sites with several hosts: one card', async () => {
+    const a = asking('alice', falcon(), chatFalcon, 'once')
+    expect(out(await a.tool.call({ command: 'echo hi', request_sites: ['a.example.org', 'b.example.org', 'registry.npmjs.org'] }))).toContain('Exit code 0.')
+    expect(a.cards.map((q) => q.hosts)).toEqual([['a.example.org', 'b.example.org']])
+    expect(net().allowedDomains).toEqual(expect.arrayContaining(['a.example.org', 'b.example.org']))
+  })
+  test('the team\'s policy off: the card says so and offers no "all sites"; a forged "all" allows nothing', async () => {
+    updateTeamSettings(h.ctx.db, { webAllowAll: false })
+    try {
+      const a = asking('alice', falcon(), chatFalcon, 'all')
+      const r = await a.tool.call({ command: 'refused reddit.com' })
+      expect(a.cards[0]).toMatchObject({ hosts: ['reddit.com'], full: 'team_off' })
+      expect(out(r)).toContain('did not allow reddit.com')
+      expect(fullInternet(h.ctx.db, 'alice')).toBe(false)
+      expect(userSites(h.ctx.db, 'alice')).toEqual([])
+      // and her Full from before stops counting at once (read time), with no epoch change
+      updateTeamSettings(h.ctx.db, { webAllowAll: true })
+      setFullInternet(h.ctx.db, 'alice', true)
+      updateTeamSettings(h.ctx.db, { webAllowAll: false })
+      await alice().call({ command: 'echo x' })
+      expect(net().strictAllowlist).toBe(true)
+      // Settings refuses to turn it on, and says why
+      const res = await h.req('alice', '/api/dev-env/full-internet', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on: true, acceptWarning: 1 }) })
+      expect(res.status).toBe(409)
+      expect((await h.api('alice').call(API.myDevEnvSites, {})).fullTeamOff).toBe(true)
+    } finally { updateTeamSettings(h.ctx.db, { webAllowAll: true }) }
+  })
+  test('the team\'s Always switch off: "this answer only" and no Always; a forged "always" allows nothing', async () => {
+    updateTeamSettings(h.ctx.db, { roomAlwaysAllow: false })
+    try {
+      const a = asking('alice', falcon(), chatFalcon, 'always')
+      const r = await a.tool.call({ command: 'refused reddit.com' })
+      expect(a.cards[0]).toMatchObject({ noAlways: true, full: null })
+      expect(out(r)).toContain('did not allow reddit.com')
+      expect(userSites(h.ctx.db, 'alice')).toEqual([])
+      const b = asking('alice', falcon(), chatFalcon, 'once')
+      expect(out(await b.tool.call({ command: 'echo hi', request_sites: ['other.example.org'] }))).toContain('allowed other.example.org for this answer')
+    } finally { updateTeamSettings(h.ctx.db, { roomAlwaysAllow: true }) }
+  })
+  test('a sub-agent and a scheduled run get no card for a blocked command', async () => {
+    const asked: string[] = []
+    const base = { ctx: h.ctx, project: falcon(), userId: 'alice', turnId: 'turn-s', chatId: chatFalcon, signal: new AbortController().signal, confirm: async () => null, redact: (x: string) => x, askSites: async (q: SiteQuestion) => { asked.push(...q.hosts); return 'always' as const } }
+    const sched = boxShellTool({ ...base, unattended: true })
+    expect(out(await sched.call({ command: 'refused reddit.com' }))).toContain('Nobody can answer a site card in this run')
+    expect(asked).toEqual([])
+    expect(userSites(h.ctx.db, 'alice')).toEqual([])
   })
   test('the team\'s No network wins: no card, nothing allowed, and her sites and Full internet do not reach the run', async () => {
     grantUserSite(h.ctx.db, 'alice', 'api.example.com')
@@ -2130,7 +2247,7 @@ describe('sites a person allows (no admin step)', () => {
     expect([...runs.values()].at(-1)!.spec.full).toBeFalsy()
     expect(out(await alice().call({ command: 'blocked' }))).toContain('With Full internet only the team server')
     setFullInternet(h.ctx.db, 'alice', false)
-    expect(out(await alice().call({ command: 'blocked' }))).toContain('request_sites set to the host name')
+    expect(out(await alice().call({ command: 'blocked' }))).toContain('request_sites set to every host name it needs')
   })
   test('a job keeps its once-allowed site when it waits; removing a site she allowed stops her job that started with it', async () => {
     grantUserSite(h.ctx.db, 'alice', 'kept.example.com')

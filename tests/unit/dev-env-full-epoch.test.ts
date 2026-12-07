@@ -1,0 +1,97 @@
+// The AI's command internet: all sites (dev-env Full internet) follows the team's "allow all sites" policy when it is
+// read (docs/decisions/20261207-devenv-net-one-card.md). Migration 709 gives existing rows the team's current policy
+// epoch, so nobody who had it on loses it by the update; the read-time check and the policy-off path are below.
+import { describe, expect, test } from 'bun:test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { WORK } from '../lib/env'
+import { MIGRATIONS_DIR, migrate, openDb, readMigrations } from '../../server/src/db'
+import { devEnvFullPolicyOff, fullInternet, setFullInternet } from '../../server/src/devenv/sites'
+import { WEB_ALL_EPOCH_SETTING, teamPolicyOff } from '../../server/src/tools/web-allow-all'
+import { setSetting, updateTeamSettings } from '../../server/src/admin/settings'
+import { parseDenyRecord } from '../../server/src/devenv/srt/config'
+
+type Db = ReturnType<typeof openDb>
+const addUser = (db: Db, id: string) => db.query("INSERT INTO users (id, username, name, role) VALUES (?, ?, ?, 'member')").run(id, id, id)
+
+/** a database as the build before migration 709 left it, `seed` run on it, then the update */
+function updated(name: string, seed: (db: Db) => void) {
+  const dir = path.join(WORK, `dev-env-full-epoch-${name}`), part = path.join(dir, 'before')
+  fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(part, { recursive: true })
+  for (const m of readMigrations().filter((m) => m.version < 709)) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
+  const db = openDb(path.join(dir, 'app.db'), { migrationsDir: part })
+  seed(db)
+  migrate(db, { backupDir: path.join(dir, 'backups') })
+  return db
+}
+const fresh = (name: string) => {
+  const dir = path.join(WORK, `dev-env-full-epoch-${name}`)
+  fs.rmSync(dir, { recursive: true, force: true })
+  return openDb(path.join(dir, 'app.db'))
+}
+
+describe('migration 709', () => {
+  test('a team with epoch 2 that had Full on keeps it after the migration', () => {
+    const db = updated('epoch2', (d) => {
+      addUser(d, 'alice'); addUser(d, 'bob')
+      d.query('INSERT INTO settings (key, value) VALUES (?, ?)').run(WEB_ALL_EPOCH_SETTING, '2')
+      d.query('INSERT INTO dev_env_user_net (user_id, full_internet, full_warning) VALUES (?, 1, 1), (?, 0, 0)').run('alice', 'bob')
+    })
+    try {
+      expect(db.query('SELECT user_id, epoch FROM dev_env_user_net ORDER BY user_id').all()).toEqual([{ user_id: 'alice', epoch: 2 }, { user_id: 'bob', epoch: 2 }])
+      expect(fullInternet(db, 'alice')).toBe(true)
+      expect(fullInternet(db, 'bob')).toBe(false)
+    } finally { db.close() }
+  })
+  test('a team that never turned the policy off: epoch 0, Full kept', () => {
+    const db = updated('epoch0', (d) => {
+      addUser(d, 'alice')
+      d.query('INSERT INTO dev_env_user_net (user_id, full_internet, full_warning) VALUES (?, 1, 1)').run('alice')
+    })
+    try { expect(fullInternet(db, 'alice')).toBe(true) } finally { db.close() }
+  })
+})
+
+describe('the team policy is checked when Full is read', () => {
+  test('policy off with no epoch change (a direct settings write): Full does not count; back on: it counts again', () => {
+    const db = fresh('read-time')
+    try {
+      addUser(db, 'alice')
+      expect(setFullInternet(db, 'alice', true)).toBe(true)
+      updateTeamSettings(db, { webAllowAll: false })
+      expect(fullInternet(db, 'alice')).toBe(false)
+      // turning it on while the team says no: refused
+      expect(setFullInternet(db, 'alice', true)).toBe(false)
+      updateTeamSettings(db, { webAllowAll: true })
+      expect(fullInternet(db, 'alice')).toBe(true)
+      // a row of an older epoch never counts
+      setSetting(db, WEB_ALL_EPOCH_SETTING, 5)
+      expect(fullInternet(db, 'alice')).toBe(false)
+      expect(setFullInternet(db, 'alice', true)).toBe(true)
+    } finally { db.close() }
+  })
+  test('the admin turns the policy off: every Full goes off, audited once, and an old row never counts again', () => {
+    const db = fresh('policy-off')
+    try {
+      addUser(db, 'alice'); addUser(db, 'bob')
+      setFullInternet(db, 'alice', true)
+      const off = db.transaction(() => { const d = devEnvFullPolicyOff(db, 'carol'); teamPolicyOff(db, 'carol'); return d })()
+      expect(off).toEqual(['alice'])
+      expect(fullInternet(db, 'alice')).toBe(false)
+      expect((db.query("SELECT target FROM audit_log WHERE action = 'dev_env.full_off'").all() as { target: string }[]).map((r) => r.target)).toEqual(['alice'])
+      // the policy allowed again: the old row (an older epoch, turned off) stays off until she turns it on herself
+      expect(fullInternet(db, 'alice')).toBe(false)
+      expect(setFullInternet(db, 'alice', true)).toBe(true)
+    } finally { db.close() }
+  })
+})
+
+describe('the deny record (srt-full.mjs)', () => {
+  test('hosts, each once, junk dropped; a killed run has no count line', () => {
+    expect(parseDenyRecord('reddit.com\nhn.algolia.com\nreddit.com\n#count 3\n')).toEqual({ hosts: ['reddit.com', 'hn.algolia.com'], total: 3 })
+    expect(parseDenyRecord('a.example.org\nb.example.org\n')).toEqual({ hosts: ['a.example.org', 'b.example.org'], total: 2 })
+    expect(parseDenyRecord('bad host\n<script>\nok.example.org\n#count 900\n')).toEqual({ hosts: ['ok.example.org'], total: 900 })
+    const many = Array.from({ length: 250 }, (_, i) => `h${i}.example.org`).join('\n')
+    expect(parseDenyRecord(many).hosts).toHaveLength(200)
+  })
+})

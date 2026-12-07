@@ -137,6 +137,24 @@ export const srtSocketProblems = (tmp: string): string[] => srtSocketPaths(tmp).
 /** the logs of a run: in a shared chat the folder of its people and their view (chat-logs/<chat>/<key>: the logs of the
  * chat's jobs and dev servers, which a later command of the same people reads; another audience, another empty folder),
  * else the person's */
+/** The deny record of one foreground command (srt-full.mjs, docs/decisions/20261207-devenv-net-one-card.md): the hosts
+ * srt refused because they are on no list, next to the run's exit file. The settings hide it from the run itself. */
+export const denyRecordFile = (logs: string, runId: string) => path.join(logs, `${runId}.hosts`)
+/** The environment variable that asks full.mjs for the record (never an argv flag: an older full.mjs passes argv on) */
+export const DENY_RECORD_ENV = 'TRINA_SRT_DENY_RECORD'
+/** The record's contents: one host per line (at most 200), then `#count <n>` (absent: the run was killed). Junk lines
+ * are dropped; the hosts are checked again by the caller before any of them is shown. */
+export function parseDenyRecord(text: string): { hosts: string[]; total: number } {
+  const hosts: string[] = []
+  let total = -1
+  for (const raw of text.slice(0, 64 * 1024).split('\n')) {
+    const line = raw.trim().toLowerCase()
+    const m = /^#count (\d{1,7})$/.exec(line)
+    if (m) { total = Number(m[1]); continue }
+    if (line && line.length <= 253 && /^[a-z0-9_.:-]+$/.test(line) && !hosts.includes(line) && hosts.length < 200) hosts.push(line)
+  }
+  return { hosts, total: Math.max(total, hosts.length) }
+}
 export const runLogs = (base: string, o: RunOwnerPaths) => (o.sharedChat ? sharedLogs(base, o.sharedChat, o.logKey) : personLogs(base, o.userId))
 /** the logs folder of a shared chat's runs for one key (sharedLogKey); a run of a shared chat with no key is refused */
 export const sharedLogs = (base: string, chatId: string, key: string | null | undefined) => {
