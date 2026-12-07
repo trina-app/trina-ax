@@ -110,12 +110,12 @@ import { say as connectionSay } from '../../../server/src/integrations/connectio
 // the address card's words as server/src/tools/url-gate.ts TEXT says them (that module is not imported: it would pull the
 // server's file and connection code into the browser TypeScript program)
 const URL_TEXT = {
-  unseen: { ko: 'AI가 이 대화에 없던 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}' },
+  unseen: { ko: 'AI가 새 주소를 열려고 해요. 주소에 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}' },
   siteAlways: { ko: '항상 허용하면 앞으로 모든 대화에서 {site}의 다른 페이지도 묻지 않고 열어요. 설정 › 트리나에게 허용한 것에서 지울 수 있어요.' },
   all: { ko: '모든 사이트 허용:' },
   /** the same card in English (a person whose app is in English) */
   en: {
-    unseen: "The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\n{url}",
+    unseen: "The AI wants to open a new address. Check that it holds none of your information.\n\n{url}",
     siteAlways: 'Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.',
     all: 'Allow all websites:',
     options: ['Open', 'Always allow this site (example.co.kr)', 'Allow all websites', 'Don’t open'],
