@@ -1943,8 +1943,10 @@ export class AppWindow {
     const s = term?.state()
     // a run's question shows only while the page shows a chat: on any other page (Home, Projects, a new project, Files) it
     // waits hidden and comes back with a chat (final QA 12-07 F4); another chat shows it with "asked in another chat".
-    // The app's own Auto mode sheet is opened from a page's pill and shows wherever it is
-    const away = !!s?.ask && s.ask.kind !== 'auto-mode' && !this.showsChat()
+    // The one-time Auto question comes just before a run card and follows the same rule (launch day 12-07: it showed on
+    // the empty page, two thirds down and attached to nothing); only the mode sheet a tap on the pill opened shows
+    // wherever that pill is
+    const away = !!s?.ask && (s.ask.kind !== 'auto-mode' || !!s.ask.autoFirst) && !this.showsChat()
     if (!term || !s || (!s.ask && !s.panel) || away) {
       this.cardAt = null
       // a hidden question takes no press until it is placed again (its moment starts then)

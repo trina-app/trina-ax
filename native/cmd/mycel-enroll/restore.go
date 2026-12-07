@@ -258,7 +258,7 @@ func (e *Enroller) restore(r *enrollResponse, ot *oneTimeIdentity) error {
 		return err
 	}
 	// restore-artifacts builds <out>/db/app.sqlite + <out>/team into a folder that must not exist yet (the same rule
-	// as restore-verify; it ends sessions in the restored database). The folder is in dataDir. BASE itself is
+	// as restore-verify; it ends sessions in the restored database unless the CP marked the restore a server move). The folder is in dataDir. BASE itself is
 	// root-owned: only this root process can put team/ in place.
 	dataDir, teamRoot, err := e.serverDirs()
 	if err != nil {
@@ -276,7 +276,12 @@ func (e *Enroller) restore(r *enrollResponse, ot *oneTimeIdentity) error {
 	}
 	clean()
 	defer clean()
-	if _, err := e.adminJS("restore-artifacts", "--dir", staging, "--to", out); err != nil {
+	args := []string{"restore-artifacts", "--dir", staging, "--to", out}
+	if ri.KeepSignIns {
+		// a server move: the backup is the stopped server's last state, so its sign-ins are the live ones
+		args = append(args, "--keep-sign-ins")
+	}
+	if _, err := e.adminJS(args...); err != nil {
 		return err
 	}
 	if err := swapInRestored(out, dataDir, teamRoot, time.Now().UTC().Format("20060102T150405Z")); err != nil {

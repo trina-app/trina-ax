@@ -334,8 +334,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'restore-artifacts': {
       const dir = arg(args, '--dir'), to = arg(args, '--to')
-      if (!dir || !to) throw new Error('restore-artifacts needs --dir <downloaded chain> --to <new folder>')
-      out(await restoreArtifacts(path.resolve(dir), path.resolve(to)))
+      if (!dir || !to) throw new Error('restore-artifacts needs --dir <downloaded chain> --to <new folder> [--keep-sign-ins]')
+      // --keep-sign-ins: only mycel-enroll, when the hosting service's answer says the restore is a server move
+      out(await restoreArtifacts(path.resolve(dir), path.resolve(to), { keepSignIns: args.includes('--keep-sign-ins') }))
       return 0
     }
     case 'restore-verify': {

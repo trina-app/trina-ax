@@ -123,6 +123,10 @@ export const EnrollRestore = z.object({
   credentialsKeyAge: AgeArmored.nullable(),
   /** verify only: what the restored copy must hold */
   expect: RestoreExpect.nullable(),
+  /** restore only, true only for a server move (a paid upgrade off the trial host, a host migration) whose newest backup
+   *  is the move's `final` backup of the stopped server: the restore keeps the sign-ins of that backup (admin.js
+   *  restore-artifacts --keep-sign-ins). Absent or false: every sign-in ends, as for any older copy. */
+  keepSignIns: z.boolean().optional(),
 })
 export type EnrollRestore = z.infer<typeof EnrollRestore>
 
@@ -150,7 +154,7 @@ export function enrollResponseProblem(mode: EnrollMode, r: EnrollResponse): stri
       if (!r.server || !r.relayRegistration || r.setupToken || !r.restore || r.restore.expect) return 'restore: server, relayRegistration and restore (without expect), no setupToken'
       break
     case 'verify':
-      if (r.server || r.relayRegistration || r.setupToken || !r.restore?.expect || r.restore.credentialsKeyAge) return 'verify: only restore with expect (no credentials key)'
+      if (r.server || r.relayRegistration || r.setupToken || !r.restore?.expect || r.restore.credentialsKeyAge || r.restore.keepSignIns) return 'verify: only restore with expect (no credentials key, no keepSignIns)'
       break
     case 'reattach':
       if (!r.server || !r.relayRegistration || r.setupToken || r.restore) return 'reattach: server and relayRegistration only'
