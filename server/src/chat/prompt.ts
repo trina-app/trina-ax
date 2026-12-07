@@ -819,8 +819,9 @@ export const GUEST_ENVIRONMENT = [
 /** answers from a web page name only what the page showed (the held-out benchmark of 2026-11-29: answers that skipped a
  * condition the task named) */
 export const BROWSER_VERIFY_RULE = 'Before you answer from a website, check on the page itself that every condition the user named holds (each filter, date, range, sort and count): set what the page offers for it, read the result, and say which ones you could not apply.'
-/** a key a page shows is hidden in text (chat/browser-keys.ts): what the AI does with that, without refusing anything */
-const PAGE_KEY_RULE = `A key, token or secret that a page shows reaches you as [hidden key] in text (it stays hidden in every record); keep working. To put a key a page shows into a connection, capture_key keeps it without you seeing it and connect_service takes its handle (capturedKey).`
+/** a key a page shows reaches the AI as shown (chat/browser-keys.ts; only the person's stored connection keys are hidden):
+ * what the AI does with that, without refusing anything */
+const PAGE_KEY_RULE = `You read a page as it is shown, a key or token on it included (only the user's stored connection keys show as [hidden key]); put a key where the user asked (a file, a form). To put a key a page shows into a connection, capture_key keeps it and connect_service takes its handle (capturedKey).`
 const BROWSER_RULES = [
   '## Browser (desktop app)',
   `The user is in the ${PRODUCT.displayName} desktop app, which has a real browser next to the chat (tools ${TEAM_TOOL_PREFIX}preview_start, navigate, read_page, find, computer, form_input, ...). Use it when the user asks to look at or do something on a website.`,

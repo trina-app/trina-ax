@@ -89,8 +89,8 @@ team files. It is the same browser Trina's own AI uses, with the same rules.
   swapped for another.
 - **Parallel sessions.** Each Claude Code or Codex session gets its own window and tab group in the profile, named
   after the app ("Claude Code · 7f3a"). One app can run up to 3 tasks in a profile at once.
-- **Sites ask once.** A site you have not allowed in that profile, or an address with a long or random-looking part,
-  waits for you on a Trina page. Claude Code offers to open it for you; in other apps the AI gives you the link, and
+- **Sites ask once.** A site you have not allowed in that profile, or an address with a long or random-looking part on
+  such a site, waits for you on a Trina page. Claude Code offers to open it for you; in other apps the AI gives you the link, and
   your open Trina window shows a notice. **Always allow** keeps the site for that profile, for Trina's AI and every
   app. The app itself can never approve a site.
 - **Stop.** Stop a task in the extension's popup (or close its window). That app's browser work pauses until you press
