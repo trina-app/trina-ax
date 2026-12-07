@@ -20,7 +20,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { PRODUCT } from '@mycel/shared'
 import { ChromeLinkLabel, ChromeSite, type ChromeAllProfiles, type ChromeLink } from '@mycel/shared/api'
 import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
-import { computerNameOf, computerOfAppProfile, osOfBrowserLabel } from '@mycel/shared/device'
+import { DESKTOP_ABILITIES, computerNameOf, computerOfAppProfile, osOfBrowserLabel, versionBelow } from '@mycel/shared/device'
 import { linkOfProfile as sharedLinkOfProfile } from '@mycel/shared/api'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { useLocale, useT } from '../../i18n'
@@ -76,6 +76,9 @@ export interface ChromeLinkViewProps {
   linking?: ReadonlySet<string>
   onConnectProfile?(p: DesktopBrowserProfile): void
   onConnectAll?(ps: DesktopBrowserProfile[]): void
+  /** this desktop app opens a closed linked profile of this computer by itself when the AI needs it (0.43.0 or later:
+   * docs/decisions/20261207-browser-profile-opens-itself.md), so its row says so */
+  opensItself?: boolean
   /** "Don't ask for sites in any profile" switched */
   onAllProfiles?(on: boolean): void
 }
@@ -99,7 +102,7 @@ export function linkOfProfile(p: DesktopBrowserProfile, links: ChromeLink[]): Ch
 
 const NONE: ReadonlySet<string> = new Set()
 
-export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, waiting = NONE, linking = NONE, onConnectProfile, onConnectAll, onAllProfiles }: ChromeLinkViewProps) {
+export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, waiting = NONE, linking = NONE, onConnectProfile, onConnectAll, onAllProfiles, opensItself = false }: ChromeLinkViewProps) {
   const t = useT()
   const product = PRODUCT.displayName
   const appLinks = profiles !== undefined
@@ -143,7 +146,7 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
               // computer's, and the app's Connect would not renew an icon-made link)
               const own = l.appProfile ? profiles?.find((p) => p.key === l.appProfile) : undefined
               return <LinkRow key={l.id} link={l} every={everyOn} computers={computers} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
-                {...(own && onConnectProfile ? { profile: own, connecting: connecting === profileKey(own) || connecting === 'all', anyConnecting: !!connecting, onReopen: () => onConnectProfile(own) } : {})} />
+                {...(own && onConnectProfile ? { profile: own, opensItself, connecting: connecting === profileKey(own) || connecting === 'all', anyConnecting: !!connecting, onReopen: () => onConnectProfile(own) } : {})} />
             })}
           </ul>
           {!appLinks && (
@@ -232,7 +235,7 @@ export const siteModePatch = (m: SiteMode, every = false): ChromeLinkPatch => (m
 
 /** One linked profile: its name (renamed in place), its state, Disconnect, its one site choice with the sites under it,
  * and history search. */
-function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen, computers = false }: { link: ChromeLink; every?: boolean; computers?: boolean; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
+function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen, computers = false, opensItself = false }: { link: ChromeLink; every?: boolean; computers?: boolean; opensItself?: boolean; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
   const t = useT()
   const locale = useLocale()
   const [adding, setAdding] = useState(startOpen)
@@ -264,6 +267,13 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
     setSiteError(false)
     if (l.sites.includes(s) || (await onPatch(l, { addSite: s }))) setSite('')
   }
+  // offline, but this computer's profile with the extension in it: its browser is only closed (Chrome runs an
+  // extension only while its profile has a window), which is no failure; "Not reachable" stays for the rest
+  const closed = !l.online && !!profile?.installed
+  const since = l.lastSeenAt ? { when: formatRelative(l.lastSeenAt, locale, now) } : null
+  const state = l.online ? t('settings.chrome.online')
+    : closed ? (since ? t('settings.chrome.closedSince', since) : t('settings.chrome.closed'))
+      : since ? t('settings.chrome.notReachableSince', since) : t('settings.chrome.notReachable')
   const hint = mode === 'all' ? t(every ? 'settings.chrome.allByEvery' : 'settings.chrome.askEachOff') : mode === 'listed' ? t('settings.chrome.onlyListedHint') : t('settings.chrome.askEachOn')
   return (
     <li className="py-3 text-sm md:px-4" data-testid="chrome-link-row">
@@ -295,7 +305,7 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
           <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted">
             <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" data-testid="chrome-link-state">
               <span className={l.online ? 'size-2 shrink-0 rounded-full bg-ok' : 'size-2 shrink-0 rounded-full border border-faint'} aria-hidden />
-              {l.online ? t('settings.chrome.online') : l.lastSeenAt ? t('settings.chrome.notReachableSince', { when: formatRelative(l.lastSeenAt, locale, now) }) : t('settings.chrome.notReachable')}
+              {state}
             </span>
             {extras.length > 0 && <span className="min-w-0 truncate" title={extras.join(' · ')} data-testid="chrome-link-account">· {extras.join(' · ')}</span>}
           </span>
@@ -306,11 +316,12 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
       </div>
       {/* not reachable: what to do, in one line; inside the app, the one button that brings this profile back (its
           extension gone: the store page, then it links by itself; closed: the profile opens and links again). Either way
-          the same link is renewed, its sites kept (docs/decisions/20261130-browser-relink-and-phone.md) */}
+          the same link is renewed, its sites kept (docs/decisions/20261130-browser-relink-and-phone.md). Closed, with an
+          app that opens it for the AI: the line says so (docs/decisions/20261207-browser-profile-opens-itself.md) */}
       {!l.online && (
         <div className="mt-1.5 flex items-center gap-3" data-testid="chrome-link-unreachable">
           <p className="min-w-0 flex-1 text-xs text-muted" data-testid="chrome-link-unreachable-hint">
-            {profile ? (profile.installed ? t('settings.chrome.closedHint') : t('settings.chrome.extensionGone', { product: PRODUCT.displayName })) : t('settings.chrome.notReachableHint', { product: PRODUCT.displayName })}
+            {profile ? (profile.installed ? t(opensItself ? 'settings.chrome.opensItselfHint' : 'settings.chrome.closedHint') : t('settings.chrome.extensionGone', { product: PRODUCT.displayName })) : t('settings.chrome.notReachableHint', { product: PRODUCT.displayName })}
           </p>
           {profile && onReopen && (
             <Button size="sm" variant="secondary" className="shrink-0" busy={connecting} disabled={anyConnecting || !!busy} onClick={onReopen} aria-label={`${profile.installed ? t('settings.chrome.openProfile') : t('settings.chrome.addAgain')} ${l.label}`} data-testid="chrome-link-reopen">
@@ -564,6 +575,7 @@ export function ChromeLinkSettings() {
       window.setTimeout(() => void read(), 3000)
     }
   }
-  return <ChromeLinkView data={data} inApp={isDesktop()} host={window.location.host} busy={busy} now={now} onDisconnect={(l) => void onDisconnect(l)} onPatch={onPatch} onAllProfiles={(on) => void onAllProfiles(on)}
+  const app = desktop()?.appVersion
+  return <ChromeLinkView data={data} inApp={isDesktop()} opensItself={!!app && !versionBelow(app, DESKTOP_ABILITIES.openProfile)} host={window.location.host} busy={busy} now={now} onDisconnect={(l) => void onDisconnect(l)} onPatch={onPatch} onAllProfiles={(on) => void onAllProfiles(on)}
     {...(cp ? { profiles, connecting, waiting, linking: new Set(linking.keys()), onConnectProfile: (p: DesktopBrowserProfile) => void onConnectProfile(p), onConnectAll: (ps: DesktopBrowserProfile[]) => void onConnectAll(ps) } : {})} />
 }
