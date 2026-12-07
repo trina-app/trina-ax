@@ -26,7 +26,7 @@
  },
  {
   "file": "auth/mfa.ts",
-  "sql": "SELECT u.role, u.guest, u.status, u.deleted_at, s.mfa_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?",
+  "sql": "SELECT u.role, u.guest, u.status, u.deleted_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?",
   "reason": "sessionCanManage reads users.guest with the role and refuses a guest (and any role but owner or admin) first"
  },
  {
