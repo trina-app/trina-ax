@@ -14,9 +14,9 @@ import crypto from 'node:crypto'
 import { listEndpoints } from '@mycel/shared/api'
 import { enforceAuth } from '../../server/src/http/route'
 import { HttpError } from '../../server/src/http/errors'
-import { base32Decode, expireCarriedStepUps, mfaOff, revokeStepUp, sessionCanManage, stepOf, STEP_UP_PERSON_TRIES, totpAt, TRUSTED_DEVICE_MS, TRUSTED_DEVICE_RENEW_MS } from '../../server/src/auth/mfa'
+import { base32Decode, expireCarriedStepUps, mfaOff, mfaOnForTests, revokeStepUp, sessionCanManage, stepOf, STEP_UP_PERSON_TRIES, totpAt, TRUSTED_DEVICE_MS, TRUSTED_DEVICE_RENEW_MS } from '../../server/src/auth/mfa'
 import { isManager } from '../../server/src/policy/access'
-import { stepUpOffHonoured, stepUpOffNotice, trinaBrokerReason } from '../../server/src/auth/step-up-off'
+import { stepUpOffHonoured, stepUpOffNotice, stepUpOnAsked, trinaBrokerReason } from '../../server/src/auth/step-up-off'
 import { selfInstalledDefault } from '../../server/src/integrations/google-drive/broker'
 import { GOOGLE_ID_TOKEN_CLAIMS, googleClaims, googleMfa, REAUTH_SIGN_IN_MAX_MS } from '../../server/src/auth/google-login'
 import { GOOGLE_MFA_SIGN_IN_MAX_MS } from '../../server/src/auth/mfa'
@@ -648,13 +648,16 @@ describe('MYCEL_ADMIN_STEP_UP=off', () => {
     expect(stepUpOffHonoured(hosted, OFF)).toBe(false)
     expect(stepUpOffHonoured(self, { ...OFF, MYCEL_GOOGLE_DRIVE_BROKER_URL: 'https://cp.example' })).toBe(false)
     expect(stepUpOffHonoured(self, { ...OFF, MYCEL_SLACK_BROKER_URL: 'https://cp.example' })).toBe(false)
-    expect(stepUpOffNotice(self, {})).toBeNull()
+    expect(stepUpOffNotice(self, {})).toContain('MYCEL_ADMIN_STEP_UP=on turns the step-up on')
     expect(stepUpOffNotice(self, { MYCEL_ADMIN_STEP_UP: 'on' })).toBeNull()
     expect(stepUpOffNotice(self, OFF)).toContain('without a second factor')
-    expect(stepUpOffNotice(hosted, OFF)).toContain('is ignored: this server is hosted')
+    expect(stepUpOffNotice(hosted, OFF)).toContain('this server is hosted')
     expect(stepUpOffNotice(self, { ...OFF, MYCEL_GOOGLE_DRIVE_BROKER_URL: 'https://cp.example' })).toContain('MYCEL_GOOGLE_DRIVE_BROKER_URL')
     expect(stepUpOffNotice(self, { ...OFF, MYCEL_SLACK_BROKER_URL: 'https://cp.example' })).toContain('MYCEL_SLACK_BROKER_URL')
     expect(stepUpOffNotice(self, { MYCEL_ADMIN_STEP_UP: 'maybe' })).toContain('is ignored')
+    expect(stepUpOnAsked({})).toBe(false)
+    expect(stepUpOnAsked({ MYCEL_ADMIN_STEP_UP: ' On \n' })).toBe(true)
+    expect(stepUpOnAsked(OFF)).toBe(false)
   })
 
   test('honoured, it also stops the implicit self-install broker default', () => {
@@ -683,6 +686,60 @@ describe('MYCEL_ADMIN_STEP_UP=off', () => {
       if (prev === undefined) delete process.env.MYCEL_ADMIN_STEP_UP; else process.env.MYCEL_ADMIN_STEP_UP = prev
       await h.close()
     }
+  })
+})
+
+// ---------------- off by default for launch ----------------
+// docs/decisions/20261207-step-up-off-for-launch.md: with MYCEL_ADMIN_STEP_UP unset the step-up is off on every server,
+// hosted included; MYCEL_ADMIN_STEP_UP=on turns it back on. Enrolled methods stay and are never asked for.
+describe('the step-up is off by default (launch)', () => {
+  const withEnv = async (v: string | undefined, fn: () => Promise<void>) => {
+    const prev = process.env.MYCEL_ADMIN_STEP_UP
+    if (v === undefined) delete process.env.MYCEL_ADMIN_STEP_UP; else process.env.MYCEL_ADMIN_STEP_UP = v
+    try { await fn() } finally { if (prev === undefined) delete process.env.MYCEL_ADMIN_STEP_UP; else process.env.MYCEL_ADMIN_STEP_UP = prev }
+  }
+  const askedOf = (r: { status: number; body?: any }) => r.status === 403 && r.body?.error?.params?.reason === 'step_up_required'
+
+  test('a fresh owner (hosted too) and every google-data and method endpoint: no step_up_required, no step-up state', async () => {
+    for (const hostedServer of [false, true]) {
+      await withEnv(undefined, async () => {
+        const h = await harness(`step-up-default-off-${hostedServer ? 'hosted' : 'self'}`, hostedServer ? { deployment: 'hosted' } as never : {}, { mfa: 'default' })
+        mfaOnForTests.delete(h.ctx) // the server as it ships: nothing turns the step-up on
+        try {
+          expect(mfaOff(h.ctx)).toBe(true)
+          const owner = await withOwner(h)
+          expect((await owner.call('GET', '/api/me')).session.stepUp).toBeUndefined()
+          const refused: string[] = []
+          const id = crypto.randomUUID()
+          for (const { name, ep } of listEndpoints()) {
+            if (ep.stepUp !== 'google-data' && ep.stepUp !== 'method') continue
+            const path = ep.path.replace(/:[A-Za-z]+/g, id)
+            const r = await owner.try(ep.method, path, ep.method === 'GET' || ep.method === 'DELETE' ? undefined : {})
+            if (askedOf(r)) refused.push(`${String(name)} ${ep.method} ${path}`)
+          }
+          expect(refused).toEqual([])
+          // turned on again by the one switch: the same sign-in is asked before the team's Google data
+          process.env.MYCEL_ADMIN_STEP_UP = 'on'
+          expect(mfaOff(h.ctx)).toBe(false)
+          expect(askedOf(await owner.try('GET', '/api/admin/google-drive/shares'))).toBe(true)
+        } finally { await h.close() }
+      })
+    }
+  })
+
+  test('an owner who enrolled an authenticator while it was on is not asked once it is off', async () => {
+    await withEnv(undefined, async () => {
+      const h = await harness('step-up-default-off-enrolled', {}, { mfa: 'default' })
+      try {
+        const owner = await withOwner(h)
+        await enrol(h, owner, OWNER_PW)
+        mfaOnForTests.delete(h.ctx)
+        const c = h.client({ ip: '10.0.0.9' })
+        await c.login('olga', OWNER_PW)
+        expect((await c.call('GET', '/api/me')).session.stepUp).toBeUndefined()
+        expect(askedOf(await c.try('GET', '/api/admin/google-drive/shares'))).toBe(false)
+      } finally { await h.close() }
+    })
   })
 })
 
