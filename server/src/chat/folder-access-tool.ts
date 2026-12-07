@@ -27,9 +27,12 @@
 //   after a no, one at a time. Several changes in one call (`changes`: more people, more folders) are one card that
 //   lists them all, planned together per folder (docs/decisions/20261118-api-images-connector-cap-delete-cards.md).
 // - After outside content (a room read, a side chat or quote, content someone else wrote: chats.others_words, which a
-//   file another person wrote, a web page or looking_at sets; a tainted session) the admin's OWN message of this turn
-//   must name the folder (its path, or its name in quotes: M9) and the person or group in full; else refused with a
-//   plain next step.
+//   file another person wrote, a web page or looking_at sets; a tainted session) in the admin's own app: the normal
+//   card asks, and it is the safeguard (docs/decisions/20261207-loosen-outside-gates.md). The admin's OWN message of
+//   this turn must name the folder (its path, or its name in quotes: M9) and the person or group in full, else refused
+//   with a plain next step, only where no card stands in: a shared chat with a guest among its people (also under
+//   Always), and outside content in a scheduled run (under Always; without it the run is refused above) or in a turn
+//   outside the live apps without Always.
 // - The yes is bound to the plan: on yes everything is planned again and must equal the card's (the rules hash, the
 //   rules after, who gains and loses access, the folders below), then saveFolderAccess (admin/folder-save.ts, the
 //   dialog's own save: its checks, the hash inside the transaction, via 'ai' on the audit row).

@@ -38,8 +38,9 @@ outside read rule for `auto-if`) and M8 of the folder access tool.
 ## Risks
 
 Prompt injection from a page or file could ask for a folder change; the admin still sees and answers the card, as in
-Claude Code. Auto mode's `auto-if` kinds only ever move the person's own files where nobody outside the team sees them
-and nobody loses access, so outside content cannot widen anything through them.
+Claude Code. Auto mode's `auto-if` kinds only ever move or save the person's own files to a place open only to teammates, never
+guests or outsiders, and nobody loses access. They can make a file visible to more teammates, as they could without
+the read.
 
 ## Tests
 

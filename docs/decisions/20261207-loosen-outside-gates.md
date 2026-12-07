@@ -22,9 +22,10 @@
   still answers like a missing one; the yes is still bound to the plan.
 - **Rule 2, auto mode after outside content.** `autoHere` no longer drops the `auto-if` kinds (`save_wider`,
   `move_files`, `skill_files`) once the chat read a site, a connection, the browser or a file someone else wrote. Each
-  call still passes its own floor (`floorFree`: only the person's own files or skills as sources, nobody outside the
-  team sees the target, nobody loses access), so content from outside cannot widen anything through them: the same
-  call would be approved without the read. Claude Code's auto mode likewise keeps reviewing each action after a web
+  call still passes its own floor (`floorFree`: only the person's own files or skills as sources, and the target is
+  open only to teammates, never guests or outsiders; nobody loses access). Such a call can still make a file visible
+  to more teammates, exactly as it could without the read; content from outside cannot take anything to a guest or
+  outside the team through these kinds. Claude Code's auto mode likewise keeps reviewing each action after a web
   read instead of switching itself off.
 - **Kept for auto mode:** other people's words in the chat (other authors, a room read, a quote) still stop every kind;
   a guest, a confidential chat, a scheduled run, Slack and a draft still have no auto mode; every floor kind asks.
@@ -33,6 +34,6 @@
   and the bulk rename. None of those rests on the outside read rule; the outside rule was a design choice of the plan
   (section 11), not a fix. The room rule, which the review did tighten, stays.
 - **Tests:** `tests/unit/c-folder-access-tool.test.ts` (after a file someone else wrote and a room read, an ask that does
-  not name them shows the card; a web page read alone shows the card), `tests/unit/b-auto-mode.test.ts` (an `auto-if`
+  not name them shows the card; a web page read alone shows the card; kept: a scheduled run with outside content under Always, and without it, and a guest in a shared chat refuse, with M9's bare common word), `tests/unit/b-auto-mode.test.ts` (an `auto-if`
   kind goes after an outside read with its floor free, and asks when the floor is not free).
 - **Version impact:** patch. Two refusals become the normal card or auto-mode path; no setting, API or migration.

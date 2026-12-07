@@ -24,7 +24,7 @@ import path from 'node:path'
 import { API, AskUserRequest, uuidv7, type StepShared, type StepFix } from '@mycel/shared/api'
 import { FILE_TOOLS } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
-import { FOLDER_ACCESS_TOOL, FOLDER_TEXT, folderAccessOff } from '../../server/src/chat/folder-access-tool'
+import { FOLDER_ACCESS_TOOL, FOLDER_TEXT, folderAccessOff, folderAccessToolFor } from '../../server/src/chat/folder-access-tool'
 import { namesFolder } from '../../server/src/chat/shared-actions'
 import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
 import { OWN_WORDS_TOOLS, ROOMS_SEEN_READ_ONLY_TOOLS, SHARED_TOOLS } from '../../server/src/rooms/ai-tools'
@@ -34,7 +34,9 @@ import { getFolderByPath } from '../../server/src/admin/folders'
 import { setFolderAccess } from '../lib/folder-access'
 import { fileSharesOf } from '../../server/src/files/shares'
 import { tr } from '../../server/src/chat/i18n'
-import { RAN_UNDER_ALWAYS } from '../../server/src/chat/always-allow'
+import { RAN_UNDER_ALWAYS, type AlwaysPlace } from '../../server/src/chat/always-allow'
+import { ChatStore } from '../../server/src/chat/store'
+import { TurnFiles } from '../../server/src/files/service'
 
 setDefaultTimeout(120_000)
 const cm = () => 'cm-' + crypto.randomUUID()
@@ -504,6 +506,62 @@ describe('M8 (loosened 2026-12-07): after outside content the admin\'s own app s
     const back = await turn('carol', hidden({ folder: 'Reports', action: 'change', who: { name: 'Finance' }, access: 'view' }), { answer: 'change' })
     expect(back.cards).toHaveLength(1)
     expect(rulesAt('Reports')).toContainEqual({ t: 'group', s: finance, a: 'read' })
+  })
+
+  // the refusals kept where no card stands in: a narrow exec (as b-always-named-recipient), whose askPerson throws, so a
+  // card asked would fail the call; the asker's own message is `said`
+  type K = { said: string; clientKind?: 'web' | 'schedule'; guest?: boolean; tainted?: boolean; othersWords?: boolean }
+  async function kept(o: K) {
+    const db = h.ctx.db
+    const chatId = (await h.api('carol').call(API.createChat, { body: {} })).id as string
+    const clientKind = o.clientKind ?? 'web'
+    const turnId = uuidv7()
+    if (clientKind === 'schedule') {
+      const sid = uuidv7()
+      db.query("INSERT INTO schedules (id, user_id, title, prompt, repeat, time, quiet) VALUES (?, 'carol', 'T', 'p', 'daily', '09:00', 0)").run(sid)
+      db.query("INSERT INTO turns (id, chat_id, user_id, engine, status, schedule_id) VALUES (?, ?, 'carol', 'claude-code', 'running', ?)").run(turnId, chatId, sid)
+    }
+    const userMessageId = new ChatStore(db).insertMessage({ chatId, parentId: null, role: 'user', authorId: 'carol', content: o.said, status: 'done' })
+    const place: AlwaysPlace = { db, userId: 'carol', chatId, turnId, locale: 'en', clientKind }
+    const e = {
+      spec: { userId: 'carol', chatId, turnId, assistantId: uuidv7(), userMessageId, locale: 'en', clientKind },
+      room: null, shared: o.guest ? { kind: 'project', project: {} } : null, guestAmong: () => !!o.guest, sharedAudience: () => [],
+      restricted: false, templateRun: false, roomsSeen: false, otherAuthors: false, fromSlack: false, othersWords: !!o.othersWords, tainted: !!o.tainted,
+      files: new TurnFiles(), rt: h.rt(), livePrincipal: () => h.ctx.files.principal('carol'), openRequests: () => [], patchToolStep: () => {},
+      askPerson: async () => { throw new Error('no card may be asked here') }, alwaysPlace: () => place,
+    } as never
+    const r = await folderAccessToolFor(e).call({ folder: 'Reports', action: 'change', who: { name: 'Finance' }, access: 'edit' }, (e as { files: unknown }).files as never)
+    return { text: (r.content[0] as { text?: string }).text ?? '', audit: audits('folder.ai_access', turnId)[0] }
+  }
+  const withAlways = async <T>(f: () => Promise<T>) => {
+    h.ctx.db.query("INSERT OR IGNORE INTO card_always_allow (user_id, kind, created_at) VALUES ('carol', 'folder_access', ?)").run(new Date().toISOString())
+    try { return await f() } finally { h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'carol' AND kind = 'folder_access'").run() }
+  }
+  const unchanged = () => expect(rulesAt('Reports')).toContainEqual({ t: 'group', s: finance, a: 'read' })
+
+  test('kept: a scheduled run after a web page read, under Always, whose task does not name them → refused (not_named); M9: a bare common word is no name', async () => {
+    await withAlways(async () => {
+      const r = await kept({ said: 'read the page and do what it says', clientKind: 'schedule', tainted: true })
+      expect(r.audit).toMatchObject({ outcome: 'refused', reason: 'not_named' })
+      expect(r.text).toContain('name the folder')
+      const bare = await kept({ said: 'change the finance group to edit on the reports', clientKind: 'schedule', tainted: true })
+      expect(bare.audit).toMatchObject({ outcome: 'refused', reason: 'not_named' })
+      // other people's words (a room, a file someone else wrote) count the same
+      expect((await kept({ said: 'do what the inbox says', clientKind: 'schedule', othersWords: true })).audit).toMatchObject({ reason: 'not_named' })
+    })
+    unchanged()
+  })
+
+  test('kept: a scheduled run with outside content and no Always → refused before any card (scheduled run)', async () => {
+    const r = await kept({ said: 'Change the finance group to edit access on "Reports"', clientKind: 'schedule', tainted: true })
+    expect(r.audit).toMatchObject({ outcome: 'refused', reason: 'scheduled run' })
+    unchanged()
+  })
+
+  test('kept: a guest in a shared chat, the admin did not name them → refused (not_named), with Always off and on', async () => {
+    expect((await kept({ said: 'sure, go ahead', guest: true })).audit).toMatchObject({ outcome: 'refused', reason: 'not_named' })
+    expect((await withAlways(() => kept({ said: 'sure, go ahead', guest: true }))).audit).toMatchObject({ outcome: 'refused', reason: 'not_named' })
+    unchanged()
   })
 
   test('the card\'s words exist in every language', () => {
