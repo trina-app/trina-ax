@@ -161,18 +161,26 @@ describe('the gate with the owner\'s two addresses', () => {
     expect(asked).toHaveLength(1)
   })
 
-  test('what still asks with a long query: a token in it, a user name, a run nobody watches, a typed address', async () => {
+  test('what asks with a long query: a token in it or a user name with nothing allowed, a run nobody watches, a typed address', async () => {
     expect(setWebAllowAll(db(), 'alice', true, { via: 'settings' })).toBe(true)
     const chat = await chatOf()
-    // a random-looking part: the card, highlighted, no allowance offered
     const leak = `${HN_LONGER}&k=QmFzZTY0IGVuY29kZWQgdGV4dA`
+    const withUser = HN_LONGER.replace('https://', 'https://me:pw@')
+    // the switch on: a random-looking part and a user name are covered in a watched turn
+    // (docs/decisions/20261207-loosen-web-gates.md)
+    const none: Asked[] = []
+    expect(await gate(chat, leak, person(null, none))).toBe('all')
+    expect(await gate(chat, withUser, person(null, none))).toBe('all')
+    expect(none).toHaveLength(0)
+    // nothing allowed: the card, highlighted, no allowance offered
+    setWebAllowAll(db(), 'alice', false, { via: 'settings' })
     const asked: Asked[] = []
     await expect(gate(chat, leak, person(null, asked))).rejects.toThrow(/did not allow/)
     expect(asked[0]!.extra!.details![0]!.marks).toEqual(['QmFzZTY0IGVuY29kZWQgdGV4dA'])
     expect(asked[0]!.options).toBeUndefined()
-    // a user name: never covered
-    await expect(gate(chat, HN_LONGER.replace('https://', 'https://me:pw@'), person(null, asked))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, withUser, person(null, asked))).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(2)
+    expect(setWebAllowAll(db(), 'alice', true, { via: 'settings' })).toBe(true)
     // a scheduled run: never opened, the switch does not reach it
     await expect(gate(chat, HN_LONGER, person(null, asked, { unattended: true }))).rejects.toThrow(/long query part/)
     await expect(gate(chat, HN_LONGER, null)).rejects.toThrow(/long query part/)
@@ -188,12 +196,15 @@ describe('the gate with the owner\'s two addresses', () => {
     expect(lookups).toEqual([])
   })
 
-  test('Allow all websites on: an echoed long plain query still asks, without the site or Allow-all answers', async () => {
+  test('an echoed long plain query: covered by Allow all websites; with it off it asks, without the site or Allow-all answers', async () => {
     expect(setWebAllowAll(db(), 'alice', true, { via: 'settings' })).toBe(true)
     const chat = await chatOf()
     // the AI sent this address to a tool, then a search result repeated it: an echo, however plain it reads
     recordSent(db(), chat, { url: HN_LONGER })
     rememberUrls(db(), chat, [HN_LONGER], 'search', webEcho(db(), chat))
+    // the switch on: no card (docs/decisions/20261207-loosen-web-gates.md)
+    expect(await gate(chat, HN_LONGER, person(null))).toBe('all')
+    setWebAllowAll(db(), 'alice', false, { via: 'settings' })
     const asked: Asked[] = []
     await expect(gate(chat, HN_LONGER, person('site', asked))).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(1)
@@ -202,10 +213,12 @@ describe('the gate with the owner\'s two addresses', () => {
     expect(values(asked[0]) ?? []).not.toContain(ALL_SITES_ANSWER)
   })
 
-  test('Allow all websites on: a long name before the site with a long plain query still asks, without those answers', async () => {
+  test('a long name before the site with a long plain query: covered by Allow all websites; with it off it asks, without those answers', async () => {
     expect(setWebAllowAll(db(), 'alice', true, { via: 'settings' })).toBe(true)
     const chat = await chatOf()
     const url = `https://abcdefghijklmnopqrstu.x.example/?q=${'a'.repeat(201)}`
+    expect(await gate(chat, url, person(null))).toBe('all')
+    setWebAllowAll(db(), 'alice', false, { via: 'settings' })
     const asked: Asked[] = []
     await expect(gate(chat, url, person('site', asked))).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(1)

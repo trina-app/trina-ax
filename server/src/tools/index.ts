@@ -418,7 +418,7 @@ export function registerCTools(ctx: AppContext, o: { fetch?: FetchOptions; saveU
           ask: GATE_TEXT.redirectEcho,
           unattended: 'the address redirected to one that matches what the AI had sent to a tool earlier in this chat (a site may have kept it and given it back, like a link shortener), which needs a person to confirm it, and nobody can confirm it here, so it was not opened',
           declined: 'the user did not allow following the redirect, so the page was not opened. Do not try other addresses to get around this; tell the user what you could not do',
-        })
+        }, { userId: t.user.id })
         // a turn with a narrower scope (a company profile draft) keeps every redirect hop inside it too
         const scope = t.person?.scope
         const onRedirect = scope ? async (next: string) => {
