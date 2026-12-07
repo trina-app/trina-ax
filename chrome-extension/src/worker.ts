@@ -8,7 +8,7 @@ import { live, loadLink, refreshBadge, rememberedLocale, saveLink } from './stat
 /** the popup's last rename could not be kept (offline): it says so once */
 let renameFailed = false
 import { browserLabel } from './ids'
-import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray } from './runs'
+import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray, tasksActive } from './runs'
 import { installTabListeners, setUserStopHandler } from './tabs'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
@@ -72,17 +72,19 @@ setRunClosedHandler((runId) => stopRun(runId, WINDOW_CLOSED, true))
 setBusyRuns(() => new Set(runningCalls().map((c) => c.run.id)))
 
 /** Chrome downloaded a newer version of the extension. It applies it only when the worker stops, which the connection's
- * 20 s ping never lets happen while Chrome runs (a profile kept 0.10.3 for a week): reloaded as soon as no browser call
- * runs, checked again on each alarm. The reloaded worker connects again by itself. */
+ * 20 s ping never lets happen while Chrome runs (a profile kept 0.10.3 for a week): reloaded once no task is going on
+ * (no call running and no run with a call in its last ten minutes: runs.ts tasksActive; a reload clears the tasks'
+ * windows, tab groups and the secret guard), checked again on each alarm. The reloaded worker connects again by itself. */
 let updateWaiting = false
-function updateWhenIdle(): void {
-  if (updateWaiting && runningCalls().length === 0) chrome.runtime.reload()
+async function updateWhenIdle(): Promise<void> {
+  if (!updateWaiting || (await tasksActive(new Set(runningCalls().map((c) => c.run.id))))) return
+  chrome.runtime.reload()
 }
-chrome.runtime.onUpdateAvailable?.addListener(() => { updateWaiting = true; updateWhenIdle() })
+chrome.runtime.onUpdateAvailable?.addListener(() => { updateWaiting = true; void updateWhenIdle() })
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== 'reconnect') return
-  updateWhenIdle()
+  void updateWhenIdle()
   void connect()
   // standalone on here, or a profile added later that turns itself on (local.ts autoLocal)
   void autoLocal()

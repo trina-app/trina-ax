@@ -51,7 +51,8 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   the worker awake; an alarm reconnects within a minute after Chrome put it to sleep. Close code 4401 (the link was
   revoked in Settings) forgets the token. One attempt at a time: a worker that wakes calls `connect()` from several
   events at once, and only the current socket's close changes anything. A downloaded update is applied
-  (`runtime.reload()`) as soon as no browser call runs, since the ping keeps the worker from stopping. `pair.html#wake`:
+  (`runtime.reload()`) once no task is going on (no call, no run with a call in its last ten minutes), since the ping
+  keeps the worker from stopping. `pair.html#wake`:
   the desktop app opened a closed profile for the AI; the page minimises its window or closes itself
   (docs/decisions/20261207-browser-profile-opens-itself.md).
 - **Tasks.** Every call names its run (a chat or a scheduled run). Each run gets its own background window (never

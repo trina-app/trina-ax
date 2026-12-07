@@ -16,7 +16,7 @@ import { mcpBrowserKit } from '../lib/mcp-browser-kit'
 
 setDefaultTimeout(40_000)
 const ORIGIN = 'https://team.example'
-const MAC_APP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) TrinaAX/0.42.0 Chrome/138.0.7204.100 Electron/37.2.0 Safari/537.36'
+const MAC_APP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) TrinaAX/0.43.0 Chrome/138.0.7204.100 Electron/37.2.0 Safari/537.36'
 const MAC_WEB = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const MAC_ID = 'a'.repeat(32)
 const OTHER_ID = 'b'.repeat(32)
@@ -45,8 +45,8 @@ const opens = () => (h.ctx.db.query("SELECT detail FROM audit_log WHERE action =
 
 /** the person's desktop app on computer `computer`: answers `open` with `outcome` and, when it opens, `then` runs (the
  * profile's extension connecting) */
-async function desktop(win: string, computer: string, outcome: ChromeComputerOutcome, then: () => Promise<unknown> = async () => {}) {
-  const sock = await h.ws('alice', { windowId: win, client: 'desktop', pane: 3, userAgent: MAC_APP, query: { dc: computer, dn: 'MacBook Pro' } })
+async function desktop(win: string, computer: string, outcome: ChromeComputerOutcome, then: () => Promise<unknown> = async () => {}, ua = MAC_APP) {
+  const sock = await h.ws('alice', { windowId: win, client: 'desktop', pane: 3, userAgent: ua, query: { dc: computer, dn: 'MacBook Pro' } })
   await sock.next('hello')
   const asks: Extract<ChromeComputerAsk, { op: 'open' }>[] = []
   const done = new Set<string>()
@@ -150,6 +150,42 @@ describe("a person's MCP app", () => {
       expect(silent.asks.length).toBe(1)
       expect(opens().map((o) => o.outcome)).toEqual(['failed', 'unsupported', 'timeout', 'limited'])
     } finally { silent.stop() }
+  })
+})
+
+describe('review of #1196', () => {
+  test('two calls share one opening; one call\'s Stop ends only its own wait, at once, also while the app is still opening it', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, l.linkId)
+    let e: Awaited<ReturnType<typeof kit.ext>> | null = null
+    // the app takes a while to open it, then the extension connects
+    const app = await desktop('win-open-06', MAC_ID, 'opened', async () => { await Bun.sleep(400); e = await kit.ext(l.token) })
+    try {
+      const online = () => h.rt().chrome.online(l.linkId)
+      const stop = new AbortController()
+      const t0 = Date.now()
+      const first = h.rt().computers.wake('alice', l.linkId, online, { signal: stop.signal })
+      const second = h.rt().computers.wake('alice', l.linkId, online, { signal: new AbortController().signal })
+      setTimeout(() => stop.abort(), 50)
+      expect(await first).toBe('stopped')
+      expect(Date.now() - t0).toBeLessThan(300)
+      expect(await second).toBe('online')
+      expect(app.asks.length).toBe(1)
+    } finally { (e as { ws: WebSocket } | null)?.ws.close(); app.stop() }
+  })
+
+  test('a desktop app older than the one that can open profiles is never listed as opening one', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, l.linkId)
+    const old = await desktop('win-open-07', MAC_ID, 'unsupported', async () => {}, MAC_APP.replace('TrinaAX/0.43.0', 'TrinaAX/0.42.0'))
+    try {
+      expect(h.rt().computers.opens('alice', `${MAC_ID}:chrome/Default`)).toBe(false)
+    } finally { old.stop() }
+    const now = await desktop('win-open-08', MAC_ID, 'opened')
+    try {
+      expect(h.rt().computers.opens('alice', `${MAC_ID}:chrome/Default`)).toBe(true)
+      expect(h.rt().computers.opens('alice', `${OTHER_ID}:chrome/Default`)).toBe(false)
+    } finally { now.stop() }
   })
 })
 

@@ -25,8 +25,12 @@ export interface ComputerHub {
   publishTo(userId: string, windowId: string, ev: ServerEventInput): unknown
   onClientFrame(h: (s: { userId: string; windowId: string }, f: ClientFrame) => void): void
   /** the device a window said it is on (its computer id: the desktop app's); absent in an older hub */
-  deviceOfWindow?(userId: string, windowId: string): { computer?: string } | undefined
+  deviceOfWindow?(userId: string, windowId: string): { computer?: string; appVersion?: string } | undefined
 }
+
+/** the desktop app version from which the app opens a closed profile (bridge chromeProfiles.open): an older app is never
+ * listed as opening it (asked anyway when a call names the profile, it answers unsupported and the AI hears so) */
+export const DESKTOP_OPEN_VERSION = '0.43.0'
 
 /** the extension version from which pair.html#wake steps aside by itself (an older one gets a plain window) */
 export const WAKE_PAGE_VERSION = '0.13.0'
@@ -45,7 +49,7 @@ export function parseAppProfile(key: string | null | undefined): { computer: str
 }
 /** why a closed profile was not opened: no desktop app of its computer open (or the link does not know its computer), the
  * app could not (too old, the browser did not start), opened too often lately, or it opened and did not connect in time */
-export type WakeOutcome = 'online' | 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout'
+export type WakeOutcome = 'online' | 'no_app' | 'old_app' | 'failed' | 'limited' | 'timeout' | 'stopped'
 
 /** a profile of the person's computer, and the desktop window that listed it */
 export interface ComputerProfile extends ChromeComputerProfile { windowId: string }
@@ -194,21 +198,32 @@ export class ChromeComputers {
    * waits for its extension to connect (docs/decisions/20261207-browser-profile-opens-itself.md). No question to the
    * person: it is their own link, for their own call. Only a link that knows its profile (`app_profile`: the computer
    * and the folder), only through a desktop window of that same computer. `online`: the link's live connection now.
+   * Two calls for one link share one attempt; each stops waiting on its own `signal` only ('stopped' at once, also
+   * while the app is still opening it), never on the other's.
    */
   wake(userId: string, linkId: string, online: () => boolean, o: { signal?: AbortSignal; waitMs?: number; via?: Via } = {}): Promise<WakeOutcome> {
     if (online()) return Promise.resolve('online')
+    if (o.signal?.aborted) return Promise.resolve('stopped')
     const key = `${userId}\0${linkId}`
-    const going = this.waking.get(key)
-    if (going) return going
-    const p = this.wakeOnce(userId, linkId, online, o).finally(() => this.waking.delete(key))
-    this.waking.set(key, p)
-    return p
+    let shared = this.waking.get(key)
+    if (!shared) {
+      shared = this.wakeOnce(userId, linkId, online, { ...(o.waitMs !== undefined ? { waitMs: o.waitMs } : {}), ...(o.via ? { via: o.via } : {}) }).finally(() => this.waking.delete(key))
+      this.waking.set(key, shared)
+    }
+    const signal = o.signal
+    if (!signal) return shared
+    return new Promise<WakeOutcome>((resolve) => {
+      const stop = () => resolve(online() ? 'online' : 'stopped')
+      signal.addEventListener('abort', stop, { once: true })
+      void shared!.then((r) => { signal.removeEventListener('abort', stop); resolve(r) })
+    })
   }
 
-  /** A closed link that wake() can open now: it knows its profile and a desktop window of that computer is open. */
+  /** A closed link that wake() can open now: it knows its profile and a desktop app of that computer that can open it
+   * (DESKTOP_OPEN_VERSION or later, by the version its window said) is open. */
   opens(userId: string, appProfile: string | null | undefined): boolean {
     const where = parseAppProfile(appProfile)
-    return !!where && this.windowsOfComputer(userId, where.computer).length > 0
+    return !!where && this.windowsOfComputer(userId, where.computer).some((w) => versionAtLeast(this.hub.deviceOfWindow?.(userId, w)?.appVersion, DESKTOP_OPEN_VERSION))
   }
 
   /** the desktop windows of the computer `computer` (its app said that id) */
@@ -216,7 +231,7 @@ export class ChromeComputers {
     return this.desktopWindows(userId).filter((w) => this.hub.deviceOfWindow?.(userId, w)?.computer === computer)
   }
 
-  private async wakeOnce(userId: string, linkId: string, online: () => boolean, o: { signal?: AbortSignal; waitMs?: number; via?: Via }): Promise<WakeOutcome> {
+  private async wakeOnce(userId: string, linkId: string, online: () => boolean, o: { waitMs?: number; via?: Via }): Promise<WakeOutcome> {
     const link = linkOf(this.db, userId, linkId)
     const where = parseAppProfile(link?.app_profile)
     if (!link || !where) return 'no_app'
@@ -228,7 +243,7 @@ export class ChromeComputers {
     const a = await this.ask(userId, win, { op: 'open', browser: where.browser, dir: where.dir, page: versionAtLeast(link.version, WAKE_PAGE_VERSION) }, COMPUTER_LIMITS.openMs)
     if (a?.outcome !== 'opened') { note(a?.outcome ?? 'no_answer'); return online() ? 'online' : a?.outcome === 'unsupported' ? 'old_app' : 'failed' }
     const end = this.now() + (o.waitMs ?? COMPUTER_LIMITS.wakeMs)
-    while (!online() && this.now() < end && !o.signal?.aborted) await sleep(COMPUTER_LIMITS.pollMs / 2)
+    while (!online() && this.now() < end) await sleep(COMPUTER_LIMITS.pollMs / 2)
     const out: WakeOutcome = online() ? 'online' : 'timeout'
     note(out)
     return out

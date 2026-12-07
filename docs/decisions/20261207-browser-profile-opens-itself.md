@@ -26,9 +26,11 @@
     with no window does not run its extension. A browser that is not running starts on the profile and nothing more.
     No pair code, no nonce: the link is not renewed. The app's window takes its focus back when it had it.
   - The server waits up to 25 s for the link to come online, one attempt per link at a time, at most 3 openings per
-    link per 10 minutes (a profile that never connects is not opened again and again). Each opening is in the audit log
+    link per 10 minutes (a profile that never connects is not opened again and again). Two calls for one profile share
+    one opening; each stops waiting on its own Stop at once. Each opening is in the audit log
     (`chrome.profile_open`, with its outcome).
-  - The profile list in the AI's prompt says such a profile "opens by itself", so the AI just calls the tool instead of
+  - The profile list in the AI's prompt says such a profile "opens by itself" (only while a desktop app of that
+    computer that can open it, 0.43.0 or later by its window's version, is open), so the AI just calls the tool instead of
     asking the person to open Chrome. The chat's check reads the live connection, not the turn's start, so a profile
     opened during an answer is usable in that answer.
 - **Root cause of the flapping (fixed with it):** the extension's worker calls `connect()` from its top level and from
@@ -45,6 +47,8 @@
   its storage and connects with it. A link closed as replaced by another install with the same token (a copied profile
   folder) waits 30 s before trying again, so two copies do not take the link from each other every second.
 - **Also:** Chrome applies a downloaded extension update only when the worker stops, which the 20 s ping never allows
-  while Chrome runs (a profile kept 0.10.3 for a week). The worker reloads itself on `onUpdateAvailable` as soon as no
-  browser call runs (checked again on each minute's alarm).
+  while Chrome runs (a profile kept 0.10.3 for a week). The worker reloads itself on `onUpdateAvailable` once no task
+  is going on: no call running and no run with a call in its last ten minutes (the same idle limit that closes a run's
+  window), checked again on each minute's alarm. A reload clears session storage, where a task's window, tab group and
+  the secret guard's state live, so it never lands between two steps of a task.
 - **Not:** no new button or setting. The Settings "Open" button keeps its relink path.

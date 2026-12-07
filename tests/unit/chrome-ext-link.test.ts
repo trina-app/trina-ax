@@ -123,6 +123,21 @@ describe('closes', () => {
     expect(FakeSocket.all[1]!.sent[0]).toMatchObject({ type: 'auth', token: 'R'.repeat(43) })
   })
 
+  test('an update waits for the tasks: a run between two calls counts as going on until its idle limit or its end', async () => {
+    const runs = await import('../../chrome-extension/src/runs')
+    expect(await runs.tasksActive(new Set())).toBe(false)
+    // a call running now
+    expect(await runs.tasksActive(new Set(['r1']))).toBe(true)
+    // the AI between two steps: no call runs, the run is open
+    const r = await runs.runFor('r1', 'Task')
+    expect(await runs.tasksActive(new Set())).toBe(true)
+    // ten minutes without a call: over, as the sweep sees it
+    expect(await runs.tasksActive(new Set(), r.lastCall + runs.RUN_IDLE_MS)).toBe(false)
+    // ended (Stop, the server's run.end with close)
+    await runs.endRun('r1')
+    expect(await runs.tasksActive(new Set())).toBe(false)
+  })
+
   test('4401 for the token it holds: forgotten, as before', async () => {
     await link.connect()
     const a = FakeSocket.all[0]!

@@ -74,6 +74,8 @@ Built as planned. Reproduced the flapping on the dev server with a temp Chromium
 with 0.12.16 every cold start opened two sockets (open, closed 4409, open) and the surviving one sent 0 pings in 65 s;
 with 0.13.0 one socket per start and 3 pings in 65 s. Added after the plan: a relink closes the old socket as
 replaced (4409), not revoked, and the extension keeps a newer token it finds on any close; an app too old for `open`
-is named as such to the AI. The open path wait is 15 s for the app + 20 s for the extension (Codex's 60 s tool
+is named as such to the AI. Review of #1196: the update reload waits until no run had a call in ten minutes; each
+caller of a shared opening stops on its own signal at once; a profile is listed as opening by itself only while a
+desktop app 0.43.0+ of its computer is open. The open path wait is 15 s for the app + 20 s for the extension (Codex's 60 s tool
 timeout). Not run for real on Windows or Linux (unit tests cover the argument lists per platform); the minimised
 window was not checked in headless Chromium (the close-itself path was).
