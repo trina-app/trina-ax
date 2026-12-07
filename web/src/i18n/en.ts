@@ -2555,6 +2555,7 @@ export const en: Record<MessageKey, string> = {
   "audit.act.chrome.link": "Linked a browser profile for the AI",
   "audit.act.chrome.pair_code": "Made a code to link a browser",
   "audit.act.chrome.connect_request": "Asked the desktop app to connect a browser profile",
+  "audit.act.chrome.profile_open": "Opened a closed browser profile through the desktop app for the AI",
   "audit.act.chrome.unlink": "Disconnected a browser profile",
   "audit.act.chrome.link_update": "Changed a linked browser profile",
   "audit.act.chrome.panel_session": "Opened the browser side panel",

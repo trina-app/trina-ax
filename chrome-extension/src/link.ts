@@ -1,6 +1,9 @@
 // The live connection to the team: one WebSocket (CHROME_WS_PATH, subprotocol CHROME_WS_PROTOCOL). The token goes in
 // the first frame, never in the address or a header. A ping every 20 s keeps the MV3 worker awake while Chrome runs;
 // an alarm reconnects within a minute after Chrome put the worker to sleep. A revoked link (close 4401) is forgotten.
+// One attempt at a time: a worker that wakes calls connect() from its top level and from the event that woke it (an
+// alarm, onStartup, onInstalled) in the same moment; two sockets with one token made the server replace the first
+// (4409), whose close then stopped the second one's pings, so the worker slept and the link dropped again (2026-12-07).
 import { CHROME_WS_PATH, CHROME_WS_PROTOCOL, ChromeServerFrame, ChromeWsClose, type ChromeClientFrame } from '../../shared/src/api/chrome'
 import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
 import { LOCAL_RUN_PREFIX } from '../../shared/src/chrome-local'
@@ -24,6 +27,8 @@ let ws: WebSocket | null = null
 let backoff = 1000
 let pingTimer: ReturnType<typeof setInterval> | undefined
 let retryTimer: ReturnType<typeof setTimeout> | undefined
+/** the attempt under way (connect() called again meanwhile waits for it, never opens a second socket) */
+let attempt: Promise<void> | null = null
 
 /** ws(s)://<team>/api/chrome/ws: wss for https, ws only for a developer's own http://localhost. */
 export function socketUrl(origin: string): string | null {
@@ -42,14 +47,24 @@ export function send(frame: ChromeClientFrame): void {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
 }
 
-/** Open the connection when linked and not open yet (alarms and wake-ups call this freely). */
-export async function connect(): Promise<void> {
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return
+const busy = () => !!ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)
+
+/** Open the connection when linked and not open yet (alarms and wake-ups call this freely: one socket at a time). */
+export function connect(): Promise<void> {
+  if (busy()) return Promise.resolve()
+  if (attempt) return attempt
+  attempt = open().finally(() => { attempt = null })
+  return attempt
+}
+
+async function open(): Promise<void> {
   clearTimeout(retryTimer)
-  const link = live.link ?? (await loadLink())
+  const loaded = live.link ?? (await loadLink())
+  // a new link kept while the storage was read (linked()) wins over what was read
+  const link = live.link ?? loaded
   live.link = link
   refreshBadge()
-  if (!link) return
+  if (!link || busy()) return
   const url = socketUrl(link.origin)
   if (!url) return
   const sock = new WebSocket(url, [CHROME_WS_PROTOCOL])
@@ -59,6 +74,8 @@ export async function connect(): Promise<void> {
     sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history'] } satisfies ChromeClientFrame))
   }
   sock.onmessage = (ev) => {
+    // a socket that is no longer the current one (replaced, closed by Disconnect) speaks for nothing
+    if (ws !== sock) return
     let frame: ChromeServerFrame
     try {
       const r = ChromeServerFrame.safeParse(JSON.parse(String(ev.data)))
@@ -80,7 +97,8 @@ export async function connect(): Promise<void> {
         // history search turned off for this profile while this browser was away: drop Chrome's permission now
         if (frame.historyOff !== undefined) void setHistoryAccess(!frame.historyOff)
         clearInterval(pingTimer)
-        pingTimer = setInterval(() => send({ type: 'ping', t: Date.now() }), Math.min(PING_MS, frame.pingIntervalMs))
+        // this socket's own pings (a later socket's timer is never this one's to stop)
+        pingTimer = setInterval(() => { if (ws === sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: 'ping', t: Date.now() } satisfies ChromeClientFrame)) }, Math.min(PING_MS, frame.pingIntervalMs))
         refreshBadge()
         break
       case 'browser.call':
@@ -127,21 +145,40 @@ export async function connect(): Promise<void> {
     }
   }
   sock.onclose = (ev) => {
-    if (ws === sock) ws = null
+    // only the current socket's close changes anything: an older one's (replaced, closed by Disconnect or a new link)
+    // must not stop the current one's pings or mark it offline
+    if (ws !== sock) return
+    ws = null
     clearInterval(pingTimer)
     live.online = false
-    if (ev.code === ChromeWsClose.revoked) {
-      void forgetLocally()
-      return
-    }
-    refreshBadge()
-    if (!live.link) return
-    retryTimer = setTimeout(() => void connect(), backoff)
-    backoff = Math.min(MAX_BACKOFF_MS, backoff * 2)
+    void closed(ev.code, link.token)
   }
   sock.onerror = () => {
     // onclose follows and schedules the retry
   }
+}
+
+/** The current socket closed: forget a revoked link, else try again. A link renewed meanwhile (the app's pair page or
+ * Connect spent a code: the server closed the old token's socket) keeps its new token and connects with it at once. */
+async function closed(code: number, token: string): Promise<void> {
+  const stored = await loadLink().catch(() => null)
+  if (stored && stored.token !== token) {
+    live.link = stored
+    backoff = 1000
+    void connect()
+    return
+  }
+  if (code === ChromeWsClose.revoked) {
+    void forgetLocally()
+    return
+  }
+  refreshBadge()
+  if (!live.link) return
+  clearTimeout(retryTimer)
+  // replaced by another connection with this same token (a copied profile folder): not at once, or the two would take
+  // the link from each other every second
+  retryTimer = setTimeout(() => void connect(), code === ChromeWsClose.replaced ? MAX_BACKOFF_MS : backoff)
+  backoff = Math.min(MAX_BACKOFF_MS, backoff * 2)
 }
 
 /** Rename this profile from the popup (only while connected: the team keeps the name). False when offline. */

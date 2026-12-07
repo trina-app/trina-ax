@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { WORK } from '../lib/env'
 import { MIGRATIONS_DIR, migrate, openDb, readMigrations } from '../../server/src/db'
-import { devEnvFullPolicyOff, fullInternet, setFullInternet } from '../../server/src/devenv/sites'
+import { FULL_DEFAULT_SETTING, devEnvFullPolicyOff, fullInternet, setFullInternet } from '../../server/src/devenv/sites'
 import { WEB_ALL_EPOCH_SETTING, teamPolicyOff } from '../../server/src/tools/web-allow-all'
 import { setSetting, updateTeamSettings } from '../../server/src/admin/settings'
 import { parseDenyRecord } from '../../server/src/devenv/srt/config'
@@ -14,24 +14,27 @@ import { parseDenyRecord } from '../../server/src/devenv/srt/config'
 type Db = ReturnType<typeof openDb>
 const addUser = (db: Db, id: string) => db.query("INSERT INTO users (id, username, name, role) VALUES (?, ?, ?, 'member')").run(id, id, id)
 
-/** a database as the build before migration 481 left it (every other migration applied), `seed` run on it, then the
- * update */
-function updated(name: string, seed: (db: Db) => void) {
+/** a database as the build before migration `skip` (480 by default) left it (every other migration applied), `seed`
+ * run on it, then the update */
+function updated(name: string, seed: (db: Db) => void, skip = 480) {
   const dir = path.join(WORK, `dev-env-full-epoch-${name}`), part = path.join(dir, 'before')
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(part, { recursive: true })
-  for (const m of readMigrations().filter((m) => m.version !== 480)) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
+  for (const m of readMigrations().filter((m) => m.version !== skip)) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
   const db = openDb(path.join(dir, 'app.db'), { migrationsDir: part })
   seed(db)
   migrate(db, { backupDir: path.join(dir, 'backups') })
   return db
 }
-const fresh = (name: string) => {
+/** a fresh database; `existing`: as a team from before the new-team default (its default saved off, as 481 does) */
+const fresh = (name: string, existing = true) => {
   const dir = path.join(WORK, `dev-env-full-epoch-${name}`)
   fs.rmSync(dir, { recursive: true, force: true })
-  return openDb(path.join(dir, 'app.db'))
+  const db = openDb(path.join(dir, 'app.db'))
+  if (existing) setSetting(db, FULL_DEFAULT_SETTING, false)
+  return db
 }
 
-describe('migration 481', () => {
+describe('migration 480', () => {
   test('a team with epoch 2 that had Full on keeps it after the migration', () => {
     const db = updated('epoch2', (d) => {
       addUser(d, 'alice'); addUser(d, 'bob')
@@ -109,5 +112,57 @@ describe('the deny record (srt-full.mjs)', () => {
     expect(parseDenyRecord('bad host\n<script>\nok.example.org\n#count 900\n')).toEqual({ hosts: ['ok.example.org'], total: 900 })
     const many = Array.from({ length: 250 }, (_, i) => `h${i}.example.org`).join('\n')
     expect(parseDenyRecord(many).hosts).toHaveLength(200)
+  })
+})
+
+// New teams start with "AI command internet: all sites" on (docs/decisions/20261207-devenv-full-default-new-teams.md)
+describe('the new-team default', () => {
+  const saved = (db: Db) => (db.query('SELECT value FROM settings WHERE key = ?').get(FULL_DEFAULT_SETTING) as { value: string } | null)?.value ?? null
+  test('a new team (a fresh database): a person who never chose has it on; her own off wins', () => {
+    const db = fresh('new-team', false)
+    try {
+      expect(saved(db)).toBeNull()
+      addUser(db, 'alice'); addUser(db, 'bob')
+      expect(fullInternet(db, 'alice')).toBe(true)
+      expect(setFullInternet(db, 'bob', false)).toBe(false)
+      expect(fullInternet(db, 'bob')).toBe(false)
+      expect(fullInternet(db, 'alice')).toBe(true)
+    } finally { db.close() }
+  })
+  test('migration 481: an existing team keeps it off for everyone who never chose; a saved on stays on', () => {
+    const db = updated('existing-team-481', (d) => {
+      addUser(d, 'alice'); addUser(d, 'bob')
+      d.query('INSERT INTO dev_env_user_net (user_id, full_internet, full_warning, epoch) VALUES (?, 1, 1, 0)').run('bob')
+    }, 481)
+    try {
+      expect(saved(db)).toBe('false')
+      expect(fullInternet(db, 'alice')).toBe(false)
+      expect(fullInternet(db, 'bob')).toBe(true)
+      // someone who joins later is off too: the team existed before the update
+      addUser(db, 'carol')
+      expect(fullInternet(db, 'carol')).toBe(false)
+    } finally { db.close() }
+  })
+  test('migration 481 on a team with nobody yet (made after the update, set up later): it is new', () => {
+    const db = updated('empty-team-481', () => {}, 481)
+    try {
+      expect(saved(db)).toBeNull()
+      addUser(db, 'olga')
+      expect(fullInternet(db, 'olga')).toBe(true)
+    } finally { db.close() }
+  })
+  test('the policy decides: off at read time; turned off by the admin, the default stays off when it comes back', () => {
+    const db = fresh('new-team-policy', false)
+    try {
+      addUser(db, 'alice')
+      updateTeamSettings(db, { webAllowAll: false })
+      expect(fullInternet(db, 'alice')).toBe(false)
+      updateTeamSettings(db, { webAllowAll: true })
+      expect(fullInternet(db, 'alice')).toBe(true)
+      db.transaction(() => { devEnvFullPolicyOff(db, 'carol'); teamPolicyOff(db, 'carol') })()
+      expect(saved(db)).toBe('false')
+      expect(fullInternet(db, 'alice')).toBe(false)
+      expect(db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'dev_env.full_off' AND target IS NULL").get()).toEqual({ n: 1 })
+    } finally { db.close() }
   })
 })

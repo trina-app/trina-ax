@@ -66,7 +66,7 @@ import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
-import { ownListRefusal, pickProfile as pickChromeProfile, profileWhere } from '../chrome/profiles'
+import { ownListRefusal, pickProfile as pickChromeProfile, profileWhere, wakeNote } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
 import { chatVersionPlace, mayReplace, placeArg, placeWriteRefusal, type TurnFiles } from '../files/service'
@@ -2007,7 +2007,17 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
        * at the end (a second patch of one call would land on the tool's next step: turn.ts patchToolStep) */
       let ranIn = ''
       if (chrome) {
-        const picked = pickProfile(exec, name, args)
+        let picked = pickProfile(exec, name, args)
+        // a closed profile this call needs: the person's desktop app on its computer opens it, and the call goes on once
+        // its extension connected (docs/decisions/20261207-browser-profile-opens-itself.md)
+        if ('refused' in picked && picked.wake && !exec.abort.signal.aborted) {
+          const id = picked.wake
+          const w = await rt.computers.wake(spec.userId, id, () => rt.chrome.online(id), { via: { kind: 'chat', chatId: spec.chatId }, signal: exec.abort.signal })
+          if (w === 'online') {
+            for (const p of exec.chromeProfiles) if (p.linkId === id) { p.online = true; delete p.opens }
+            picked = pickProfile(exec, name, args)
+          } else if (w !== 'no_app' && 'refused' in picked) picked = { ...picked, refused: picked.refused + wakeNote(w) }
+        }
         if ('refused' in picked) return { ...text(picked.refused, true), summary: `${name} -> not run (browser profile: ${picked.why})` }
         args = picked.args
         exec.chromeCurrent = picked.profile.linkId
@@ -2384,7 +2394,8 @@ function runTitle(exec: TurnExec): string {
 /** Which of the person's browser profiles a call goes to (chrome/profiles.ts, the same rule as the MCP apps'). */
 function pickProfile(exec: TurnExec, tool: string, raw: Record<string, unknown>) {
   // the app's own browser is ready while the window that sent the turn is (the relay fails a call to a window gone)
-  return pickChromeProfile(exec.chromeProfiles, exec.chromeCurrent, (p) => p.app ? !!exec.appWindow : p.online && exec.rt.chrome.online(p.linkId), tool, raw)
+  // (a profile closed at the turn's start counts once it connected: the person, or the app for the AI, opened it)
+  return pickChromeProfile(exec.chromeProfiles, exec.chromeCurrent, (p) => p.app ? !!exec.appWindow : exec.rt.chrome.online(p.linkId), tool, raw)
 }
 
 /** The name the desktop app hears for an allowed address: the host in lower case without "www." and without its port

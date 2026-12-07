@@ -2554,6 +2554,7 @@ export const id: Record<MessageKey, string> = {
   "audit.act.chrome.link": "Menghubungkan profil browser untuk AI",
   "audit.act.chrome.pair_code": "Membuat kode untuk menghubungkan browser",
   "audit.act.chrome.connect_request": "Meminta aplikasi desktop menghubungkan profil browser",
+  "audit.act.chrome.profile_open": "Aplikasi desktop membuka profil browser yang tertutup untuk AI",
   "audit.act.chrome.unlink": "Memutuskan profil browser",
   "audit.act.chrome.link_update": "Mengubah profil browser yang terhubung",
   "audit.act.chrome.panel_session": "Membuka panel samping browser",
