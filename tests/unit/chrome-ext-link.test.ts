@@ -13,11 +13,14 @@ const store = (m: Map<string, unknown>) => ({
   remove: async (k: string | string[]) => { for (const x of Array.isArray(k) ? k : [k]) m.delete(x) },
 })
 const ev = () => ({ addListener: () => {} })
-;(globalThis as unknown as { chrome: unknown }).chrome = {
+// set in beforeAll and put back in afterAll: other files in the same process (their own chrome, their runs.ts state) run
+// before or after this one in any order
+const realChrome = (globalThis as unknown as { chrome?: unknown }).chrome
+const fakeChrome = {
   storage: { local: store(local), session: store(new Map()) },
   permissions: { contains: async () => false, remove: async () => true, onAdded: ev(), onRemoved: ev() },
   tabs: { query: async () => [], get: async () => ({}), remove: async () => {}, onUpdated: ev(), onRemoved: ev(), onActivated: ev(), onCreated: ev() },
-  windows: { getAll: async () => [], remove: async () => {}, onRemoved: ev() },
+  windows: { get: async () => null, getAll: async () => [], remove: async () => {}, onRemoved: ev() },
   tabGroups: { query: async () => [], onRemoved: ev() },
   debugger: { getTargets: async () => [], detach: async () => {}, onEvent: ev(), onDetach: ev() },
   runtime: { id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0.13.0' }), onMessage: ev(), onConnect: ev() },
@@ -55,6 +58,7 @@ let link: typeof import('../../chrome-extension/src/link')
 let state: typeof import('../../chrome-extension/src/state')
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
 beforeAll(async () => {
+  ;(globalThis as unknown as { chrome: unknown }).chrome = fakeChrome
   ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeSocket
   link = await import('../../chrome-extension/src/link')
   state = await import('../../chrome-extension/src/state')
@@ -62,6 +66,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await link.forgetLocally()
   globalThis.WebSocket = realWebSocket
+  ;(globalThis as unknown as { chrome: unknown }).chrome = realChrome
 })
 beforeEach(async () => {
   await link.forgetLocally()
