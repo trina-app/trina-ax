@@ -19,7 +19,7 @@
 //   (POST /__demo/resume; its start page when that fails).
 // - FreeRoamUnavailable: a page a visitor cannot use here (the admin pages, the dev environment): one line and Back to
 //   Home.
-import { APP } from '../../lib/provenance'
+import { APP, clearDraft } from '../../lib/provenance'
 import clsx from 'clsx'
 import { Check, CirclePause, ExternalLink, Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -220,6 +220,9 @@ function PracticeLabel() {
 }
 
 /** Send a suggestion as a new chat, then open it; `sending`: the one on its way (the others dim, it spins). */
+/** Home's new-chat box (NewChatComposer's draft 'new') emptied: its text and what the app put in it */
+export const clearHomeDraft = (userId: string) => clearDraft(userId, 'new')
+
 function useAskAsNewChat() {
   const me = useMe()
   const navigate = useNavigate()
@@ -243,6 +246,9 @@ function useAskAsNewChat() {
       }
       // a demo's own question, sent as it is: not typed (lib/provenance.ts)
       const r = await send({ chatId: null, content: text, provenance: APP, attachments: [], author: { id: me.user.id, name: me.user.name }, projectId: null })
+      // the suggestion went instead of what was in Home's box (a skill's "/social-posts" put there by Team skills' Use):
+      // that draft is not kept for the next visit to Home (demo QA 12-07)
+      clearHomeDraft(me.user.id)
       navigate(`/c/${r.chatId}`)
     } catch {
       // the chat's own error line says why (a refusal at the limit opens the limit dialog: store/demo.ts)

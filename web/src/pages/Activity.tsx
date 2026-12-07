@@ -35,7 +35,7 @@ import { unreadRooms } from '../components/rail/railBadges'
 import { useUnreadsOnly } from '../lib/unreadsOnly'
 import { Button, EmptyState, ErrorNote, IconButton, Skeleton, inputCls, pageColumn, stickyCls, useMediaQuery } from '../components/ui'
 import { PhoneBarAction } from '../components/phone/PhoneBarAction'
-import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, type RoomNotice } from '../components/settings/RoomNoticeRow'
+import { Face, isRoomRow, roomNoticeLink, roomRowText, RoomRowFile, startsWithMention, type RoomNotice } from '../components/settings/RoomNoticeRow'
 import { chatThreadRowLine, noticeFoldKey, noticeLink, noticeText } from '../components/settings/Notifications'
 import { HandoverNoticeExtras } from '../components/handover/HandoverNotice'
 import { FileRequestExtras } from '../components/FileRequestNotice'
@@ -47,7 +47,7 @@ import { requestableName } from '../lib/googleApps'
 import { Tooltip } from '../components/Tooltip'
 import { rowName } from '../components/list/List'
 import { Avatar } from '../components/Avatar'
-import { useAvatarOf } from '../store/people'
+import { useAvatarOf, usePeopleList } from '../store/people'
 
 /** a reply in a thread under a shared AI chat's answer: a conversation row, as a room thread's */
 export const isChatThreadRow = (item: InboxNotification): boolean => item.code === 'chat.thread_reply'
@@ -554,7 +554,7 @@ function RoomRow({ item, onOpen }: { item: RoomNotice; onOpen: () => void }) {
           iso={item.room.at ?? item.createdAt}
           unread={unread}
           line={<><span className={clsx('line-clamp-2', koreanKeep(line))} data-testid="notification-room-line">
-            {mark && <><span aria-hidden className="mr-1 font-semibold text-accent-text">@</span><span className="sr-only">{mark}: </span></>}
+            {mark && <>{!startsWithMention(line) && <span aria-hidden className="mr-1 font-semibold text-accent-text" data-testid="notification-room-at">@</span>}<span className="sr-only">{mark}: </span></>}
             <bdi>{line}</bdi>
           </span>{file && <RoomRowFile name={file} />}</>}
           context={<><PlaceIcon size={13} aria-hidden className="shrink-0" /><bdi className="truncate" data-testid="notification-room-where">{mark ? t('feed.mentionIn', { where }) : where}</bdi></>}
@@ -575,6 +575,7 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
   const th = item.chatThread
   const unread = !item.readAt
   const link = noticeLink(item)
+  usePeopleList() // the photo's version (components/settings/RoomNoticeRow.tsx Face)
   const user = useAvatarOf(th?.byId && th.name ? { id: th.byId, name: th.name } : null)
   const body = <RowBody
     face={user ? <Avatar user={user} size={36} className="mt-0.5" /> : <span aria-hidden className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-hover text-muted"><MessagesSquare size={16} /></span>}
