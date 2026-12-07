@@ -18,7 +18,7 @@ import { useHandover } from '../../src/store/handover'
 import { useMemberWelcome } from '../../src/store/memberWelcome'
 import { aiName } from '../../src/lib/tabs'
 import { forgetStepsSeen, LANDING_STATE, markStepsSeen, stepsSeen } from '../../src/lib/welcome'
-import { installDom, mount, removeDom } from './dom-host'
+import { FakeElement, installDom, mount, removeDom } from './dom-host'
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const ko = (k: Parameters<typeof translate>[1], p?: Parameters<typeof translate>[2]) => translate('ko', k, p)
@@ -235,8 +235,15 @@ describe('Home without AI', () => {
       try {
         await m.until(() => m.find('no-ai-card') && m.find('composer-input'), 'the line and the box')
         expect(m.find('composer-blocked')).toBeNull()
-        await m.type('composer-input', '이번 주 회의록 정리해 줘')
-        await m.until(() => m.find('composer-blocked'), 'the line under the box')
+        // the line is scrolled into view as it appears (launch QA w18: under the fold at 1440×900)
+        const scrolled: string[] = []
+        const was = FakeElement.prototype.scrollIntoView
+        FakeElement.prototype.scrollIntoView = function (this: FakeElement) { scrolled.push(this.getAttribute('data-testid') ?? '') }
+        try {
+          await m.type('composer-input', '이번 주 회의록 정리해 줘')
+          await m.until(() => m.find('composer-blocked'), 'the line under the box')
+          await m.until(() => scrolled.includes('composer-blocked'), 'the line scrolled into view')
+        } finally { FakeElement.prototype.scrollIntoView = was }
         const line = m.get('composer-blocked'); expect((line.querySelector('p') ?? line).textContent).toBe(ko(key))
         expect((m.get('send') as unknown as { disabled: boolean }).disabled).toBe(true)
         await m.click('send')

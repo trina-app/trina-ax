@@ -89,3 +89,46 @@ test('a member\'s Home without team AI: "아직 쓸 수 있는 AI가 없어요",
   await expect(dialog.getByTestId('kind-anthropic-oauth')).toBeVisible()
   await expect(dialog.getByTestId('credential-password')).toHaveCount(0)
 })
+
+test.describe('a computer (1440×900)', () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test('the welcome steps without AI (launch QA 12-07): AI later says 회사 소개 waits for AI; 팀 파일 says you pick the files; the invite asks for no own AI account; the end is "거의 다 됐어요"; Home\'s no-AI notice is in view once typed', async ({ page }) => {
+    const errors = watchConsole(page)
+    await reset(page)
+    await noAi(page, 'connect_team')
+    await signIn(page)
+    await page.goto('/welcome')
+    await expect(page.getByTestId('welcome-ai')).toBeVisible()
+    await page.getByTestId('welcome-later').click()
+    // on to 스킬, with one line on why 회사 소개 was passed; its bar is not filled as done
+    await expect(page.getByTestId('skills-step')).toBeVisible()
+    await expect(page.getByTestId('welcome-ai-later-note')).toHaveText('회사 소개는 AI가 있어야 해요. AI를 연결한 뒤에 할 수 있어요.')
+    await expect(page.locator('[data-progress-step="profile"]')).toHaveAttribute('data-waits-ai', 'true')
+    await page.getByTestId('skills-later').click()
+    // 팀 파일: the person picks the files; never "AI가 … 골라 드려요"
+    await expect(page.getByTestId('welcome-team-files')).toBeVisible()
+    await expect(page.getByTestId('welcome-ai-later-note')).toHaveCount(0)
+    await expect(page.getByTestId('welcome-team-files-desc')).toHaveText('회사 문서가 있는 폴더를 고르고, 팀에 넣을 파일을 직접 골라 주세요. AI를 연결하면 넣어 둔 파일을 바로 써요. 누르기 전에는 아무것도 올라가지 않아요.')
+    await page.getByTestId('welcome-later').click()
+    await expect(page.getByTestId('welcome-tools')).toBeVisible()
+    await page.getByTestId('welcome-later').click()
+    // the invite: no "본인 AI 계정이 필요해요" while nothing is connected
+    await expect(page.getByTestId('team-link-message')).toBeVisible()
+    await expect(page.getByTestId('team-link-message')).not.toHaveValue(/본인 AI 계정이 필요해요/)
+    await page.getByTestId('invite-step-done').click()
+    const done = page.getByTestId('welcome-done')
+    await expect(done.locator('h2')).toHaveText('거의 다 됐어요')
+    await expect(done).toContainText('나머지는 홈에서 언제든 할 수 있어요.')
+    const profile = page.locator('[data-testid="welcome-done-row"][data-step="profile"]')
+    await expect(profile).toHaveAttribute('data-state', 'needs-ai')
+    await expect(profile).toContainText('AI를 연결하면 할 수 있어요')
+    await expect(profile.getByRole('button')).toHaveCount(0)
+    await page.getByTestId('welcome-done-home').click()
+    await expect(page).toHaveURL(/\/$/)
+    // Home: typed without AI, the notice under the box is on screen at once
+    await page.getByTestId('composer-input').fill('안녕하세요, 우리 팀이 뭘 할 수 있는지 알려줘')
+    await expect(page.getByTestId('composer-blocked')).toBeInViewport({ ratio: 1 })
+    expect(realErrors(errors)).toEqual([])
+  })
+})

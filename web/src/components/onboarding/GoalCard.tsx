@@ -25,12 +25,13 @@ import { api, API, isConnectionError } from '../../lib/api'
 import { useAutoRetry } from '../../lib/autoRetry'
 import { SKILL_CATALOG } from '../../lib/nav'
 import { formatUntil } from '../../lib/format'
-import { teamLinkMessage } from '../../lib/team-link'
+import { inviteNeedsOwnAi, teamLinkMessage } from '../../lib/team-link'
 import { goalNext, goalNextText, goalProgressText, goalTitleSkills, goalTitleText, resendText, runnerNames, skillRunUrl } from '../../lib/teamGoal'
 import { showResume } from '../../lib/welcome'
 import { translate, useLocale, useT, type MessageKey, type Params } from '../../i18n'
 import { isOwner, useMe, useMeStrict } from '../../store/session'
 import { useWelcome } from '../../store/welcome'
+import { useAiAccess } from '../../store/aiAccess'
 import { Button, Modal, useCopy, useMediaQuery } from '../ui'
 import { InviteStep } from './InviteStep'
 import { useMessageWords } from './TeamLinkPanel'
@@ -95,6 +96,9 @@ export function GoalCard({ goal, onDismiss, onHide, link: given, hasSkills: give
   const phone = useMediaQuery('(max-width: 767.98px)')
   const [shown, setShown] = useState(false)
   const nextId = useId()
+  // "본인 AI 계정이 필요해요" only while something is connected (lib/team-link.ts inviteNeedsOwnAi)
+  const aiUsable = useAiAccess((s) => s.usable)
+  useEffect(() => { void useAiAccess.getState().load() }, [])
   // the team's skills, as the owner can run them (personal ones left out); read again as skills change. The title names
   // a few of them, so it is read while the goal is open
   const prepared = useTeamPrepared(goal.state === 'open').data
@@ -154,7 +158,7 @@ export function GoalCard({ goal, onDismiss, onHide, link: given, hasSkills: give
       const wl = words?.locale
       const mt = wl ? (k: MessageKey, p?: Params) => translate(wl, k, p) : t
       const until = formatUntil(open.expiresAt, wl ?? locale)
-      const message = teamLinkMessage(mt, { name: me?.user.name ?? '', team: me?.team.name ?? '', url: open.url!, until, skill: linkName, about: words?.about ?? null, ownAi: open.memberAi === 'connect_own' })
+      const message = teamLinkMessage(mt, { name: me?.user.name ?? '', team: me?.team.name ?? '', url: open.url!, until, skill: linkName, about: words?.about ?? null, ownAi: inviteNeedsOwnAi(open.memberAi, aiUsable) })
       action = <CopyAction text={message} label={t('goal.copyInvite')} testId="team-goal-copy-invite" quiet={noSkills} />
     } else {
       // setup unfinished: the owner's own invite step in the welcome steps, not a second invite dialog; an admin who is
