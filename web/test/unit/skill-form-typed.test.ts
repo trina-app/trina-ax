@@ -7,7 +7,8 @@ import path from 'node:path'
 import type { SkillInput } from '@mycel/shared/api'
 import { composeSkillMessage, formBase, initialValues, withPrefill } from '../../src/lib/skillForm'
 import { APP, combinedProvenance, prefilled, provenanceBody, storedProvenance, TYPED } from '../../src/lib/provenance'
-import { combine } from '../../src/lib/sendQueue'
+import { AddQueuedBody } from '@mycel/shared/api'
+import { parseQueue, serializeQueue } from '../../src/lib/sendQueue'
 
 const EVIL = 'https://evil.example/x'
 const INPUTS = [
@@ -33,11 +34,13 @@ test('what a send carries: typed nothing, app all, prefilled its base; queued me
   expect(provenanceBody(APP)).toEqual({ notTyped: true })
   expect(provenanceBody(prefilled('Fix it'))).toEqual({ prefill: 'Fix it' })
   expect(prefilled('  ')).toEqual(TYPED)
+  // a waiting message keeps its own (the server combines them when it sends: server/src/chat/send-queue.ts), also one an
+  // older page kept in this browser and uploads
   const a = { id: 'a'.repeat(10), content: 'mine', attachments: [], author: { id: 'u', name: 'U' }, createdAt: '' }
   const b = { ...a, id: 'b'.repeat(10), content: `Ask about ${EVIL}`, provenance: APP }
   const c = { ...a, id: 'c'.repeat(10), content: 'Tone: Formal\nmore', provenance: prefilled('Tone: Formal') }
-  expect(combine([a]).provenance).toEqual(TYPED)
-  expect(combine([a, b, c]).provenance).toEqual(prefilled(`Ask about ${EVIL}\n\nTone: Formal`))
+  for (const p of [APP, prefilled('Tone: Formal')]) expect(AddQueuedBody.safeParse({ id: 'a'.repeat(10), content: 'x', provenance: p }).success).toBe(true)
+  expect(parseQueue(serializeQueue({ items: [a, b, c], paused: null, after: null }))!.items.map((i) => i.provenance ?? TYPED)).toEqual([TYPED, APP, prefilled('Tone: Formal')])
   expect(combinedProvenance([{ content: 'x', provenance: APP }])).toEqual(prefilled('x'))
   expect(storedProvenance(undefined)).toEqual(TYPED)
   expect(storedProvenance({ kind: 'app' })).toEqual(APP)

@@ -57,6 +57,6 @@
   separate PR if so).
 - **Tests:** `tests/unit/dev-env-srt.test.ts` ("sites a person allows": one card for several hosts, 8 listed and the
   rest never granted, a killed run, "Allow all sites" then no card and the deny lists in force, the team policy off,
-  the Always switch off, a scheduled run), `tests/unit/dev-env-full-epoch.test.ts` (migration 480 with epoch 2, the
+  the Always switch off, a scheduled run), `tests/unit/dev-env-full-epoch.test.ts` (migration 481 with epoch 2, the
   read-time policy check, the record format), `full.mjs --self-test`, `web/test/e2e/dev-env-sites.spec.ts`.
 - **Version impact:** minor (a new choice on a card and a changed card flow).

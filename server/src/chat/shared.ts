@@ -426,10 +426,12 @@ export function forkParentsOf(db: Database, r: Pick<ChatRow, 'id' | 'fork_parent
   return out
 }
 
-/** Chat.shared.waiting: how many messages of the others wait there (shared-waiting.ts), only when some do */
+/** Chat.shared.waiting: how many other people have messages waiting there that go by themselves, only when some do:
+ * the server's queue (send-queue.ts) and, for one release, pages from before it (shared-waiting.ts). Never who or what. */
 const othersWaiting = (rt: ChatRuntime, chatId: string, viewer: string): { waiting?: number } => {
-  const n = rt.sharedWaiting.othersCount(chatId, viewer)
-  return n > 0 ? { waiting: n } : {}
+  const people = new Set([...rt.sendQueue.waiting(chatId), ...rt.sharedWaiting.people(chatId)])
+  people.delete(viewer)
+  return people.size > 0 ? { waiting: people.size } : {}
 }
 
 /** Chat.waitsFor: the name of the person whose card the AI is stopped on, for everyone else in the chat. Nothing while

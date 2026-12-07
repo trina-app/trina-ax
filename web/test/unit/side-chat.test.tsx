@@ -8,7 +8,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { act } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
-import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, PRODUCT_NAMED_AFTER_AI, SIDE_CHAT_QUICK, SIDE_CHAT_SEND, uuidv7, type Attachment, type Chat, type Me, type Message as MessageT, type ServerEvent } from '@mycel/shared/api'
+import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, PRODUCT_NAMED_AFTER_AI, SIDE_CHAT_QUICK, SIDE_CHAT_SEND, uuidv7, type Attachment, type Chat, type ChatQueue, type Me, type Message as MessageT, type ServerEvent } from '@mycel/shared/api'
 import { AssistantMessage } from '../../src/components/chat/Messages'
 import ShareToRoom from '../../src/components/chat/ShareToRoom'
 import { SideChatPanel, withQuote, withThread } from '../../src/components/rooms/SideChatPanel'
@@ -20,7 +20,7 @@ import RoomPage from '../../src/pages/Room'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { aiName } from '../../src/lib/tabs'
 import { useChats } from '../../src/store/chats'
-import { stopMarkedForTest, useSendQueue } from '../../src/store/sendQueue'
+import { queuedHintKey, useSendQueue } from '../../src/store/sendQueue'
 import { useRooms } from '../../src/store/rooms'
 import { sideChatOf, useSideChats } from '../../src/store/sideChats'
 import { useSession } from '../../src/store/session'
@@ -121,6 +121,8 @@ const signIn = () => useSession.setState({ status: { kind: 'signed-in', me: { us
 function serve(existing: string | null, older: string[] = [], o: { newest?: Partial<Chat>; turns?: boolean } = {}) {
   calls = []
   turns = {}
+  queued = {}
+  serverSent = []
   const made = uuidv7()
   let next = made
   const chat = (id: string): Chat => ({ id, projectId: null, title: '', engine: 'claude-code', model: null, createdAt: at(1), updatedAt: at(1), deletedAt: null, runState: 'idle', sideRoomId: team.id, ...(id === existing ? o.newest : {}) })
@@ -138,6 +140,8 @@ function serve(existing: string | null, older: string[] = [], o: { newest?: Part
       list.unshift(id)
       return json(chat(id))
     }
+    const waits = /^\/api\/chats\/([^/]+)\/queued(?:\/([^/]+))?$/.exec(u.pathname)
+    if (waits) return queueRoute(method, waits[1]!, waits[2], body, json)
     const sent = /^\/api\/chats\/([^/]+)\/messages$/.exec(u.pathname)
     if (method === 'GET' && sent) return json({ items: turns[sent[1]!] ?? [], nextCursor: null, activeLeafId: null })
     if (method === 'POST' && sent && o.turns) {
@@ -158,6 +162,62 @@ function serve(existing: string | null, older: string[] = [], o: { newest?: Part
   }) as typeof fetch
   return { made }
 }
+/** The fake server's queue of my waiting messages (docs/decisions/20261207-server-send-queue.md), per chat: it sends them
+ * when the chat's answer ends (answerEnds) or at once when nothing runs, as one message under their lead. */
+let queued: Record<string, ChatQueue> = {}
+/** what the fake server sent from the queue, by chat */
+let serverSent: { chatId: string; content: string }[] = []
+const queueOf = (chatId: string): ChatQueue => queued[chatId] ?? { chatId, items: [], paused: null, error: null }
+const idle = (chatId: string) => turns[chatId]?.at(-1)?.status !== 'streaming'
+function queueRoute(method: string, chatId: string, sub: string | undefined, body: any, json: (b: unknown, s?: number) => Response): Response {
+  const q = queueOf(chatId)
+  const add = (b: any) => {
+    if (q.items.some((i) => i.id === b.id)) return
+    q.items = [...q.items, { id: b.id, content: b.content, attachments: [], createdAt: b.createdAt ?? at(3), ...(b.lead ? { lead: b.lead } : {}) }]
+  }
+  queued[chatId] = q
+  if (!sub && method === 'GET') return json(q)
+  if (!sub && method === 'POST') {
+    add(body)
+    q.paused = body.upload ? 'away' : null
+    if (idle(chatId) && !q.paused) sendQueued(chatId)
+    return json(queueOf(chatId), 201)
+  }
+  if (sub === 'send-now') {
+    if (body?.extra) add(body.extra)
+    q.paused = null
+    if (idle(chatId)) sendQueued(chatId)
+    return json(queueOf(chatId))
+  }
+  if (sub === 'editing' || sub === 'stop-sends') return new Response(null, { status: 204 })
+  if (method === 'PATCH') q.items = q.items.map((i) => (i.id === sub ? { ...i, content: body.content } : i))
+  if (method === 'DELETE') q.items = q.items.filter((i) => i.id !== sub)
+  return json(q)
+}
+/** the fake server sends the chat's waiting messages under the first one's lead as one message: the question and its
+ * answer reach the page as message.created, the emptied queue as chat.queue */
+function sendQueued(chatId: string) {
+  const q = queueOf(chatId)
+  if (!q.items.length || q.paused) return
+  const lead = q.items[0]!.lead
+  const take = q.items.filter((_i, n) => q.items.slice(0, n + 1).every((x) => x.lead === lead))
+  const text = take.map((i) => i.content).join('\n\n')
+  const content = lead ? `${lead}\n\n${text}` : text
+  queued[chatId] = { ...q, items: q.items.slice(take.length) }
+  serverSent.push({ chatId, content })
+  const userMessage = msg({ chatId, role: 'user', content, parentId: turns[chatId]?.at(-1)?.id ?? null })
+  const assistantMessage = msg({ chatId, role: 'assistant', parentId: userMessage.id, status: 'streaming', turnId: uuidv7() })
+  turns[chatId] = [...(turns[chatId] ?? []), userMessage, assistantMessage]
+  setTimeout(() => act(() => {
+    for (const message of [userMessage, assistantMessage]) useChats.getState().handleEvent({ type: 'message.created', seq: 1, at: 0, data: { chatId, message } } as ServerEvent)
+    useSendQueue.getState().apply(chatId, queueOf(chatId))
+  }), 0)
+}
+/** a reload with messages of mine waiting in the chat on the server (this browser's hint names it) */
+function waitingOnServer(chatId: string, content: string, lead?: string) {
+  queued[chatId] = { chatId, items: [{ id: uuidv7(), content, attachments: [], createdAt: at(2), ...(lead ? { lead } : {}) }], paused: 'away', error: null }
+  localStorage.setItem(queuedHintKey(ME.id), JSON.stringify([chatId]))
+}
 /** the room's newest side chat has an answer I have not seen: a panel opens on it (else on a new chat) */
 const UNSEEN = { newest: { unseen: true } } as const
 /** each side chat's messages on the fake server (`serve` with `turns`), by chat */
@@ -172,6 +232,8 @@ function answerEnds(chatId: string, o: { unseen?: boolean } = {}) {
     const row = useChats.getState().chats.find((c) => c.id === chatId)!
     useChats.getState().handleEvent({ type: 'chat.updated', seq: 2, at: 0, data: { chatId, change: 'updated', chat: { ...row, runState: 'idle', ...(o.unseen ? { unseen: true } : {}) } } } as ServerEvent)
   })
+  // the server sends what waited for that answer
+  sendQueued(chatId)
 }
 const root = message({ roomId: team.id, seq: 1, author: BEN, body: 'logo drafts by Friday?' })
 /** the page's navigate (a link, Back) */
@@ -1144,7 +1206,7 @@ test('after a reload: a side chat with messages kept waiting in this browser ope
   serve(id)
   const q = msg({ chatId: id, role: 'user', content: 'what was decided?' })
   turns[id] = [q, msg({ chatId: id, role: 'assistant', parentId: q.id, status: 'done', content: 'Wednesday.' })]
-  localStorage.setItem(`mycel.queue:${ME.id}:${id}`, JSON.stringify({ v: 1, items: [{ id: uuidv7(), content: 'and who does it?', attachments: [], author: { id: ME.id, name: ME.name }, createdAt: at(2), lead: withThread({ rootId: root.id, author: BEN.name, at: root.createdAt }, '', () => 't').trimEnd() }], paused: null, after: null }))
+  waitingOnServer(id, 'and who does it?', withThread({ rootId: root.id, author: BEN.name, at: root.createdAt }, '', () => 't').trimEnd())
   const m = await mount(<MemoryRouter><SideChatPanel roomId={team.id} roomTitle="Marketing" onClose={() => {}} /></MemoryRouter>)
   try {
     // not a new chat: the one they wait in, the message under it with its thread; it waits for "Send now" (typed long ago)
@@ -1153,8 +1215,8 @@ test('after a reload: a side chat with messages kept waiting in this browser ope
     expect(m.get('outbox-item').querySelector('[data-testid="user-quote-thread"]')).not.toBeNull()
     expect(m.find('outbox-send-now')).not.toBeNull()
     await m.click('outbox-send-now')
-    await m.until(() => !!sentTo(id), 'sent')
-    expect((sentTo(id)!.body as { content: string }).content).toBe(withThread({ rootId: root.id, author: BEN.name, at: root.createdAt }, 'and who does it?', () => 't'))
+    await m.until(() => serverSent.length > 0, 'sent')
+    expect(serverSent[0]!.content).toBe(withThread({ rootId: root.id, author: BEN.name, at: root.createdAt }, 'and who does it?', () => 't'))
   } finally {
     await m.unmount()
     useSendQueue.getState().reset()
@@ -1196,20 +1258,20 @@ test('sent while an answer runs: the message waits under the chat with the threa
     await m.type('outbox-edit-input', 'and who does it by Friday?')
     await m.click('outbox-save')
     await m.until(() => !m.find('outbox-edit-input'), 'the edit saved')
-    // closed and opened again while the answer runs: the same chat, the message still waiting (kept in this browser too)
+    // closed and opened again while the answer runs: the same chat, the message still waiting (kept by the server)
     await m.click('side-chat-close')
     await m.until(() => !m.find('side-chat-panel'), 'the side chat closed')
-    expect(localStorage.getItem(`mycel.queue:${ME.id}:${made}`)).toContain('and who does it by Friday?')
+    await m.until(() => queueOf(made).items[0]?.content === 'and who does it by Friday?', 'the edit on the server')
     await act(async () => { await go(`/rooms/${team.id}`) })
     await openSide(m)
     await m.until(() => !!m.find('outbox-item'), 'the message still waiting')
     expect(sent()).toHaveLength(1)
     // the answer ends: it goes by itself, under the thread it was asked about, though that thread is closed now
     answerEnds(made)
-    await m.until(() => sent().length === 2, 'the waiting message sent')
-    expect(sent()[1]).toBe(withThread(beside, 'and who does it by Friday?', time))
+    await m.until(() => serverSent.length === 1, 'the waiting message sent')
+    expect(serverSent[0]!.content).toBe(withThread(beside, 'and who does it by Friday?', time))
+    expect(sent()).toHaveLength(1)
     await m.until(() => !m.find('outbox-item'), 'nothing waiting')
-    expect(localStorage.getItem(`mycel.queue:${ME.id}:${made}`)).toBeNull()
   } finally {
     await m.unmount()
     useSendQueue.getState().reset()
@@ -1318,7 +1380,7 @@ async function onComputer<T>(fn: () => Promise<T>): Promise<T> {
   Object.assign(window, { matchMedia: (q: string) => ({ matches: q.includes('min-width'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }) })
   try { return await fn() } finally { Object.assign(window, { matchMedia: was }) }
 }
-const queueOne = (chatId: string) => localStorage.setItem(`mycel.queue:${ME.id}:${chatId}`, JSON.stringify({ v: 1, items: [{ id: uuidv7(), content: 'and who does it?', attachments: [], author: { id: ME.id, name: ME.name }, createdAt: at(2) }], paused: null, after: null }))
+const queueOne = (chatId: string) => waitingOnServer(chatId, 'and who does it?')
 
 test('a reload (QA TC-4963): on a computer the side chat opens by itself when a message of mine waits in it, with that message', async () => {
   signIn()
@@ -1435,8 +1497,8 @@ test('while my answer runs, the box has Stop (답변 멈추기) as the full chat
     await m.type('side-chat-input', '')
     await m.click('side-chat-stop')
     await m.until(() => calls.some((c) => c.method === 'POST' && c.path === `/api/chats/${made}/stop`), 'the stop sent')
-    // a Stop pressed here sends what waits once the answer has stopped (store/sendQueue.ts stopAndSendQueued)
-    expect(stopMarkedForTest(made)).toBe(true)
+    // nothing waits: only the stop (with waiting messages the server is told first: store/sendQueue.ts stopAndSendQueued)
+    expect(calls.some((c) => c.path.endsWith('/queued/stop-sends'))).toBe(false)
     // the turn ends as stopped (message.done): Stop goes, send is back
     const a = turns[made]!.at(-1)!
     const stopped = { ...a, status: 'stopped' as const }
@@ -1471,8 +1533,6 @@ test('Stop that fails: the reason as the panel\'s other errors, and Stop stays t
     await m.click('side-chat-stop')
     await m.until(() => useUi.getState().toasts.some((x) => x.text === 'Not yours to stop'), 'the error said')
     await m.until(() => m.get('side-chat-stop').hasAttribute('disabled') === false, 'Stop again')
-    // nothing was stopped: no mark to send what waits
-    expect(stopMarkedForTest(made)).toBe(false)
   } finally {
     await m.unmount()
   }

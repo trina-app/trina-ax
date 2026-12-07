@@ -864,6 +864,8 @@ export const id: Record<MessageKey, string> = {
   "outbox.waitingMany": "{n} pesan akan dikirim bersama sebagai satu pesan setelah jawaban selesai.",
   "outbox.pausedStopped": "Jawaban dihentikan, jadi pesan ini belum dikirim.",
   "outbox.pausedError": "Jawaban tidak selesai, jadi pesan ini belum dikirim.",
+  "outbox.pausedErrorWhy": "Pesan ini belum dikirim: {reason}",
+  "outbox.notRestored": "Beberapa pesan yang menunggu dikirim tidak bisa dipulihkan ({n}): berkasnya sudah tidak ada, atau obrolan ini tidak bisa menerimanya.",
   "outbox.pausedAway": "Pesan ini belum dikirim.",
   "outbox.sendNow": "Kirim sekarang",
   "outbox.edit": "Ubah pesan yang menunggu",

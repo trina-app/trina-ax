@@ -864,6 +864,8 @@ export const en: Record<MessageKey, string> = {
   "outbox.waitingMany": "{n, plural, one {# message goes} other {# messages go}} together as one when the answer is done.",
   "outbox.pausedStopped": "You stopped the answer, so this has not been sent.",
   "outbox.pausedError": "The answer didn't finish, so this has not been sent.",
+  "outbox.pausedErrorWhy": "This has not been sent: {reason}",
+  "outbox.notRestored": "Some messages that were waiting to send couldn't be restored ({n}): a file was no longer there, or the chat could not take them.",
   "outbox.pausedAway": "This message has not been sent yet.",
   "outbox.sendNow": "Send now",
   "outbox.edit": "Edit waiting message",
