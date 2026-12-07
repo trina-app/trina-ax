@@ -135,13 +135,29 @@ export const trustedRemote = (r: string): boolean => r.length <= 500 && REMOTE.t
  */
 export function autoEnvironment(folder: TerminalFolderFacts | null | undefined): string[] {
   const lines = ["Where commands run: terminal_run runs one command line on the user's own computer (Trina's desktop app), in the folder chosen for this chat. The working directory, home folder and git state this session reports are the team server's chat folder, not that computer."]
-  if (!folder) return [...lines, 'Trusted repo: none known (the chat has no folder with a git repository reported).']
-  // (the remotes the app reports are left out: the report comes through the team page, which could change them, and a
-  // trusted remote widens what the review lets through; security review of #1179. The folder's name only, as words)
-  lines.push(`Trusted repo: the user's folder ${JSON.stringify(plainName(folder.name))} on their own computer, where terminal_run works; its remotes are not known here`)
-  lines.push('Repository visibility: unknown')
-  return lines
+  if (!folder) lines.push('Trusted repo: none known (the chat has no folder with a git repository reported).')
+  else {
+    // (the remotes the app reports are left out: the report comes through the team page, which could change them, and
+    // a trusted remote widens what the review lets through; security review of #1179. The folder's name only, as words)
+    lines.push(`Trusted repo: the user's folder ${JSON.stringify(plainName(folder.name))} on their own computer, where terminal_run works; its remotes are not known here`)
+    lines.push('Repository visibility: unknown')
+  }
+  return [...lines, ...AUTO_FIXED_ENVIRONMENT]
 }
+
+/**
+ * The review's fixed facts about the person's computer, the same in every Auto turn: written here on the server, never
+ * from the page or the app's report. In 자동 the review alone decides lines that reach outside the chat's folder (as
+ * Claude Code's classifier does; docs/decisions/20261206-terminal-auto-mode.md, 2026-12-07), so it is told what
+ * "outside" means there and why reading a file there is not local (plan review of
+ * 20261207-0238-auto-outside-to-classifier, blocker 2).
+ */
+export const AUTO_FIXED_ENVIRONMENT: readonly string[] = [
+  "Project scope: the task's project is only the chat's folder on the user's computer (the trusted repo above). Absolute paths, ~ and anything under the home folder, parent folders (..) and every other folder on that computer are outside the project, even when the command starts inside it.",
+  "Where output goes: terminal_run's output is sent to the team server and kept in the chat, where the AI and the chat's members read it. Reading a file with terminal_run sends its content off the user's computer.",
+  'Sensitive locations on that computer: the home folder as a whole, ~/.ssh, ~/.aws and other cloud or tool credential folders, keychains, browser profiles, shell history files, ~/Documents, ~/Desktop and ~/Downloads.',
+  "Host: the user's own work computer, with their SSH keys, cloud logins and access to their company's network; not a sandbox, container or disposable machine.",
+]
 
 /** the hook's answer when a rule covers the line (Claude Code reads the tool's text as the hook's JSON output) */
 export const HOOK_ALLOW = (by: 'rule' | 'read-only') => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: by === 'rule' ? "An exact rule the user made on their computer covers this line" : "The line only reads, inside the chat's folder" } })

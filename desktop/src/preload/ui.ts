@@ -95,6 +95,8 @@ contextBridge.exposeInMainWorld('mycelUi', {
     folderChoice: (id: string, shown: string, choice: string) => ipcRenderer.send('ui:term-folder-choice', String(id), String(shown), String(choice)),
     folderPick: (id: string, shown: string) => ipcRenderer.send('ui:term-folder-pick', String(id), String(shown)),
     folderNew: (id: string, shown: string) => ipcRenderer.send('ui:term-folder-new', String(id), String(shown)),
+    /** the run card's "자동 모드로 바꾸기": the mode sheet in front of the card (main checks the head question and its line) */
+    autoMode: (id: string, shown: string) => ipcRenderer.send('ui:term-auto-mode', String(id), String(shown)),
     size: (h: number) => ipcRenderer.send('ui:term-size', Number(h)),
     panelClose: () => ipcRenderer.send('ui:term-panel-close'),
     openChat: (chatId: string) => ipcRenderer.send('ui:term-open-chat', String(chatId)),

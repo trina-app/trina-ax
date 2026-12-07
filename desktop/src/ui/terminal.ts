@@ -185,6 +185,7 @@ function runCard(q: RunQuestion): HTMLElement {
     ...(askOffer.length ? [btn(tr('term.askAlways'), 'term-ask-always', (b) => can(b) && ui.term.answer(askId, true, askShown, askOffer), { title: alwaysTitle(q) })] : []),
     btn(yes, 'term-ask-run-confirm', (b) => can(b) && ui.term.answer(askId, true, askShown), { primary: true }),
   )
+  const auto = q.kind === 'run' ? autoLine(q) : null
   return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'aria-describedby': 'rc-desc', 'data-testid': 'term-ask', 'data-kind': q.kind },
     h('div', { class: 'rc-head' },
       icon('run', 'rc-head-icon'),
@@ -202,8 +203,20 @@ function runCard(q: RunQuestion): HTMLElement {
     riskLine(q),
     q.longRunning ? h('div', { class: 'rc-sub', 'data-testid': 'term-ask-long' }, tr('run.long')) : null,
     q.kind === 'run' ? details(q) : null,
-    h('div', { class: 'rc-foot' }, whyLine(q), row),
+    h('div', { class: 'rc-foot' }, whyLine(q), auto, row),
   )
+}
+
+/** 매번 묻기 (plan 20261207-0238-auto-outside-to-classifier): the quiet "자동 모드로 바꾸기" that opens the mode sheet in
+ * front of the card (it is one of the card's buttons, so it is locked with them), or, after switching from here or the
+ * one-time question, that this run still asks and the next ones go in 자동 */
+function autoLine(q: RunQuestion): HTMLElement | null {
+  if (q.autoSwitched) return h('div', { class: 'rc-why', 'data-testid': 'term-ask-auto-switched' }, tr('auto.switchedNote'))
+  if (!q.autoLink) return null
+  const b = h('button', { type: 'button', class: 'rc-link', 'data-testid': 'term-ask-auto-link' }, tr('auto.link')) as HTMLButtonElement
+  b.addEventListener('click', () => can(b) && ui.term.autoMode(askId, askShown))
+  buttons.push(b)
+  return h('div', { class: 'rc-sub', 'data-testid': 'term-ask-auto' }, b)
 }
 
 /** a write's new text, under Details (the start of it) */

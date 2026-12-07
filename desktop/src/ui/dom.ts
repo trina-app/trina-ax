@@ -164,6 +164,8 @@ export interface MycelUi {
     folderChoice(id: string, shown: string, choice: string): void
     folderPick(id: string, shown: string): void
     folderNew(id: string, shown: string): void
+    /** the run card's "자동 모드로 바꾸기": the mode sheet in front of the card */
+    autoMode(id: string, shown: string): void
     /** the card's content height (its place over the page follows it) */
     size(height: number): void
     panelClose(): void
