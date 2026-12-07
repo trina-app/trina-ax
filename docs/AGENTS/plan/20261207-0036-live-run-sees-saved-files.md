@@ -19,10 +19,13 @@ always serves the current files.
 
 ## Scope
 
-In: the runner registers, for each live run, the files among its pins (entryPins: `dev:ino` of each entry given one by
-one) and drops them when the run ends; `placeIn` writes the new bytes into the inode of such a file (opened without a
+In: the runner registers, for each live run, the files among its pins (entryPins: the path and `dev:ino` of each entry given
+one by one) and drops them when the run ends; `placeIn` writes the new bytes into the inode of such a file (opened without a
 link, checked to be the same inode with one name, in the folder that was authorized; truncated, written, flushed; the
-temp file removed) instead of renaming over it. Every other save stays a rename. Security as before: the run's entries
+temp file removed) instead of renaming over it, only at the path the run bound AND with the inode it bound (an inode
+moved into a member's own folder, or to the trash and back to another place, is replaced by a rename there: security
+review of #1191); a write that fails after the truncate falls back to the atomic rename, so the new bytes are never
+lost. Every other save stays a rename. Security as before: the run's entries
 stay read-only and pinned (entryGuard checks dev:ino, unchanged by an in-place write), no hidden name shows.
 Out: a new file saved at the top of such a folder after the run started is not in that run (its folder is only a place
 there); the next command or a restarted dev server has it. srt's own read-only binds of shell and editor files
