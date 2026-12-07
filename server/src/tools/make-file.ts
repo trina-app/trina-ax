@@ -58,6 +58,7 @@ import { deckPdf, type DrawnDeck } from '../files/deck-pdf'
 import type { SlidesHtml } from '../files/pptx-html'
 import { encodeHwpxRequest, firstDifference, HWPX_MARKDOWN, hwpxMarkdown, HWPX_TEMPLATE_MAX, HWPX_WRITE_MODE, hwpxExpectedLines, hwpxReadLines } from '../files/hwpx-check'
 import { readForMakeFile, readThisAnswer, type ToolCtx } from '../files/service'
+import { replaceUnreadConsent } from './replace-unread'
 import { conflictCopyName, fileEvent, READ_REGULAR_MAX, readRegular, recordConflictCopy, saveVersion, sha256 } from '../files/store'
 import { sourceOf, widening } from '../chat/read-scope'
 import { authorize } from '../policy/authorize'
@@ -1077,7 +1078,9 @@ export async function printTeamHtml(ctx: AppContext, files: TeamFiles, user: Too
 /**
  * Put a produced file into the team folder (policy checked again) and record it: the AI's new files (make_file, and
  * generated media such as generate_video) and edit_hwp's changed documents. An existing file the AI read in this turn
- * gets a new version (the old bytes in its history); one it has not read, or that changed since, is kept (conflict copy).
+ * gets a new version (the old bytes in its history); one that changed since it was read is kept (conflict copy). One
+ * it never read: an AI-made file replaces it as a new version too, after one ask when someone else wrote it
+ * (tools/replace-unread.ts; `replaceUnread`); a fetched file or a save of a new thing keeps both ("name (2).ext").
  */
 /** tools whose output the AI made itself (tools/stamp-pdf.ts madeThisTurn) */
 const MADE_BY = new Set(['make_file', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'stamp_pdf'])
@@ -1091,11 +1094,14 @@ const MADE_BY = new Set(['make_file', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'st
  * replaced only when this answer read it (a read in an earlier message keeps both, as before); make_file and the
  * tools that change a named file count the chat's earlier reads too (files/service.ts ReadHashes) */
 /** `movedCheck`: a new file where a file was moved away from is said first (make_file, copies out of the work folder) */
+/** `replaceUnread`: a `thisAnswerOnly` save that is still the AI's own remake of a document (save_work_file / copy_files out
+ * of the work folder, query_data's save_as): an existing file it never read is replaced like make_file's
+ * (tools/replace-unread.ts). Without `thisAnswerOnly` and `fetched` it is always on. */
 /** `fetched`: the bytes are a file from outside saved exactly as it came (a web download, a connector's or a mail's
  * attachment, a file a person sent in a room, an entry of a zip or an email), not something the AI built or changed:
  * like a person saving a download, it keeps the earlier behaviour and skips the Office exit check (files/office-exit.ts),
  * which is for what the AI produces. */
-export interface PlaceOptions { turnBytes?: boolean; turnFiles?: boolean; detail?: Record<string, unknown>; thisAnswerOnly?: boolean; movedCheck?: boolean; fetched?: boolean }
+export interface PlaceOptions { turnBytes?: boolean; turnFiles?: boolean; detail?: Record<string, unknown>; thisAnswerOnly?: boolean; movedCheck?: boolean; fetched?: boolean; replaceUnread?: boolean }
 
 export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCtx, segs: string[], produced: string, tool = 'make_file', guard?: () => void, po: PlaceOptions = {}): Promise<MadeFile> {
   // the upload type check, as for a file a person uploads (uploads/file-type.ts): no program or Windows script name,
@@ -1112,6 +1118,13 @@ export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCt
   if (counted && c.files.bytesWritten + size > max.bytes) throw new ToolError(writeLimitText('bytes', max.bytes, segs.join('/')))
   assertStorageRoomForAI(size) // the team disk near full (system/storage.ts; Linux / a plan)
   const fx = files.fx
+  // the read a replace relies on, per tool: make_file replaces a whole file only from a read this session still holds
+  // (readForMakeFile); the in-place tools (edit_hwp, comment_docx, the PDF and image tools) work from the old bytes and
+  // use every unchanged read; a save of a new thing only this answer's reads
+  const seenFor = (rel: string) => po.thisAnswerOnly ? readThisAnswer(c.files, rel) : tool === 'make_file' ? readForMakeFile(c.files, rel) : c.files.readHashes.get(rel)
+  // an AI-made file over one this chat never read: replaced as a new version (asked first when someone else wrote it);
+  // the sha256 of the version the person agreed to replace (tools/replace-unread.ts)
+  const unreadOk = !po.fetched && (!po.thisAnswerOnly || po.replaceUnread) ? await replaceUnreadConsent(ctx, files, c, segs, seenFor) : null
   // the one check of an AI's file going into a team folder, by its content (files/office-exit.ts): only the file it
   // replaces, in the bytes this answer read, vouches for what that file already held
   if (!po.fetched) await assertSafeTeamPath(segs[segs.length - 1] ?? '', produced, () => replacedAsRead(path.join(fx.root, ...segs), c.files.readHashes.get(segs.join('/'))), c.signal, { read: () => readVouchers(fx.root, c.files.readHashes) })
@@ -1131,7 +1144,7 @@ export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCt
     const at = path.join(fx.root, ...segs), key = segs.join('/')
     try {
       const st = fs.lstatSync(at)
-      if (st.isFile() && st.size <= READ_REGULAR_MAX && (c.files.readHashes.get(key) ?? Map.prototype.get.call(c.files.readHashes, key)) !== undefined) kept = await stageVersion(fx.root, at)
+      if (st.isFile() && st.size <= READ_REGULAR_MAX && (unreadOk !== null || (c.files.readHashes.get(key) ?? Map.prototype.get.call(c.files.readHashes, key)) !== undefined)) kept = await stageVersion(fx.root, at)
     } catch { kept = null }
     return placeChecked()
   } finally { if (kept) dropVersion(kept); vol.finish(placed) }
@@ -1163,9 +1176,9 @@ export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCt
       checkRegular(abs)
       const read = readRegular(abs, undefined, now.st)
       const cur = sha256(read.bytes)
-      // make_file replaces a whole file: only from a read this session still holds (readForMakeFile); the in-place tools
-      // (edit_hwp, comment_docx, the PDF and image tools) work from the old bytes and use every unchanged read
-      if ((po.thisAnswerOnly ? readThisAnswer(c.files, rel0) : tool === 'make_file' ? readForMakeFile(c.files, rel0) : c.files.readHashes.get(rel0)) === cur) {
+      // the read this tool relies on (seenFor), or a file it never read that it may replace, still that very version
+      const seen = seenFor(rel0)
+      if (seen === cur || (seen === undefined && unreadOk === cur)) {
         // kept as a version right before the rename below (after the last checks), from the copy made above when it is
         // of this very file, else (changed while it was copied) from the bytes just read; each returns its undo
         const by = { userId: c.user.id, turnId: c.turnId }
@@ -1178,12 +1191,13 @@ export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCt
         action = 'update'
       } else {
         // never overwrite a file the AI has not read in this chat (this answer or, unchanged, an earlier one of the
-        // person's: files/service.ts ReadHashes; changed since then it asks for a new read): keep both. A name already
+        // person's: files/service.ts ReadHashes; changed since then it asks for a new read) unless it may replace it
+        // unread (unreadOk above, that very version): keep both. A name already
         // taken by a file the AI never read is no edit at the same time: the new file is "name (2).ext", as a computer
         // names a second file (QA 12-04 NEW-A-6: "… (edited at the same time - QA Member 2026-12-04 02.57).pdf"); one
         // that changed after the AI read it is the edit-at-the-same-time copy
         const dir = segs.slice(0, -1)
-        const readBefore = (po.thisAnswerOnly ? readThisAnswer(c.files, rel0) : tool === 'make_file' ? readForMakeFile(c.files, rel0) : c.files.readHashes.get(rel0)) !== undefined
+        const readBefore = seen !== undefined
         let name = readBefore ? conflictCopyName(segs[segs.length - 1]!, c.user.name, new Date(), teamDefaultLocale(ctx.db), teamTimeZone(ctx.db)) : segs[segs.length - 1]!
         if (badSegment(name)) name = `copy-${Date.now()}-${segs[segs.length - 1]}`
         name = freeName(path.join(fx.root, ...dir), name)
