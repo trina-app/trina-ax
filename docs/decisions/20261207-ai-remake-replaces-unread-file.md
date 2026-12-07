@@ -15,15 +15,18 @@
   reads its source (the HTML, the Markdown, the data), never the old output, and in a shared chat one person never has
   another's reads, so every remake became "name (2).ext".
 - **Rule:** a file the AI made (make_file in every format, the PDF tools, edit_office, edit_hwp, comment_docx,
-  resize_images, save_work_file / copy_files out of the work folder, query_data's save_as) over an existing regular
+  resize_images, save_work_file / copy_files out of the work folder, query_data's save_as, the demo banner's banner.json) over an existing regular
   file this chat never read replaces it in place: the old bytes become a version in its history, the event is an
   `update` (tools/replace-unread.ts, make-file.ts placeProduced).
-  - The file's current content was last written by this person (or their AI): no card.
+  - The file's current content was last written by this person (or their AI): no card, also in their own scheduled
+    run (the file is theirs and its old content is a version). A skill's file: the skill card asks already.
   - Written by someone else, or by nobody the file events know: one card before the write, naming the file and the
     person: "'quote.pdf' was last changed by Mina. The AI wants to replace it with a new version. Its current content
     stays in its version history. Replace it?" Yes replaces; no (or no answer) saves nothing and the AI is told to ask
-    about another name.
-  - Nobody to ask (a scheduled run, a call outside a chat): both kept, as before.
+    about another name. The card comes after the file's own content check, so a yes is not followed by a refusal of
+    the file itself. Who wrote it is read from the file events (create, update, upload, restore) by the content's
+    sha256; a file that arrived by a move or a copy is named "someone else".
+  - Someone else's file and nobody to ask (a scheduled run, a call outside a chat): both kept, as before.
   - The file changed while the card waited, or the AI read it and it changed since: the copy, as before (a real edit
     at the same time).
 - **Unchanged:** files from outside (`fetched`: downloads, room and connector files, mail attachments) and saves of a

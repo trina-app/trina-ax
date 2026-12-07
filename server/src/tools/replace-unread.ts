@@ -14,18 +14,12 @@ import { ToolError } from '../policy/errors'
 import { cardReason, refusal } from '../policy/refusal'
 import { hashFile } from '../team-files/place'
 import type { TeamFiles } from '../team-files/service'
+import { inAnySkills } from '../skills/guard'
 import { askConfirm } from './url-gate'
 
 const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): Record<Locale, string> => ({ ko, en, id, ja, es, zh })
 export const REPLACE_TEXT = {
-  ask: t(
-    "'{file}'은(는) {who} 마지막으로 바꾼 파일이에요. AI가 이 파일을 새 버전으로 바꾸려고 해요. 지금 내용은 버전 기록에 남아요. 바꿀까요?",
-    "'{file}' was last changed by {who}. The AI wants to replace it with a new version. Its current content stays in its version history. Replace it?",
-    "'{file}' terakhir diubah oleh {who}. AI ingin menggantinya dengan versi baru. Isinya sekarang tetap ada di riwayat versi. Ganti?",
-    "'{file}'を最後に変更したのは{who}です。AIがこのファイルを新しいバージョンに置き換えようとしています。今の内容はバージョン履歴に残ります。置き換えますか？",
-    "'{file}' lo cambió por última vez {who}. La IA quiere reemplazarlo por una versión nueva. Su contenido actual queda en el historial de versiones. ¿Reemplazarlo?",
-    "'{file}'最后由{who}修改。AI 想用新版本替换它。现在的内容会保留在版本历史中。要替换吗？",
-  ),
+  ask: t("'{file}'은(는) {who} 마지막으로 바꾼 파일이에요. AI가 이 파일을 새 버전으로 바꾸려고 해요. 지금 내용은 버전 기록에 남아요. 바꿀까요?", "'{file}' was last changed by {who}. The AI wants to replace it with a new version. Its current content stays in its version history. Replace it?", "'{file}' terakhir diubah oleh {who}. AI ingin menggantinya dengan versi baru. Isinya sekarang tetap ada di riwayat versi. Ganti?", "'{file}'を最後に変更したのは{who}です。AIがこのファイルを新しいバージョンに置き換えようとしています。今の内容はバージョン履歴に残ります。置き換えますか？", "'{file}' lo cambió por última vez {who}. La IA quiere reemplazarlo por una versión nueva. Su contenido actual queda en el historial de versiones. ¿Reemplazarlo?", "'{file}'最后由{who}修改。AI 想用新版本替换它。现在的内容会保留在版本历史中。要替换吗？"),
   /** {name}: the person who wrote the current content */
   who: t('{name}님이', '{name}', '{name}', '{name}さん', '{name}', '{name}'),
   someone: t('다른 사람이', 'someone else', 'orang lain', 'ほかの人', 'otra persona', '其他人'),
@@ -54,6 +48,9 @@ export async function replaceUnreadConsent(ctx: AppContext, files: TeamFiles, c:
   try { if (seen(rel) !== undefined) return null } catch { return null }
   let cur: string
   try { cur = await hashFile(now.abs) } catch { return null }
+  // a skill's file: the skill card asks before the save already (skills/guard.ts requireSkillApproval, fail closed)
+  if (inAnySkills(rel)) return cur
+  // the person's own file: no card, also in their own scheduled run (it is theirs, and its old content is a version)
   const writer = lastWriterOf(ctx, rel, cur)
   if (writer?.id === c.user.id) return cur
   if (!c.person || c.person.unattended) return null

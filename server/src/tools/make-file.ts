@@ -1122,12 +1122,13 @@ export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCt
   // (readForMakeFile); the in-place tools (edit_hwp, comment_docx, the PDF and image tools) work from the old bytes and
   // use every unchanged read; a save of a new thing only this answer's reads
   const seenFor = (rel: string) => po.thisAnswerOnly ? readThisAnswer(c.files, rel) : tool === 'make_file' ? readForMakeFile(c.files, rel) : c.files.readHashes.get(rel)
-  // an AI-made file over one this chat never read: replaced as a new version (asked first when someone else wrote it);
-  // the sha256 of the version the person agreed to replace (tools/replace-unread.ts)
-  const unreadOk = !po.fetched && (!po.thisAnswerOnly || po.replaceUnread) ? await replaceUnreadConsent(ctx, files, c, segs, seenFor) : null
   // the one check of an AI's file going into a team folder, by its content (files/office-exit.ts): only the file it
   // replaces, in the bytes this answer read, vouches for what that file already held
   if (!po.fetched) await assertSafeTeamPath(segs[segs.length - 1] ?? '', produced, () => replacedAsRead(path.join(fx.root, ...segs), c.files.readHashes.get(segs.join('/'))), c.signal, { read: () => readVouchers(fx.root, c.files.readHashes) })
+  // an AI-made file over one this chat never read: replaced as a new version (asked first when someone else wrote it),
+  // after the content check so a yes is not followed by a refusal of the file itself; the sha256 of the version the
+  // person agreed to replace (tools/replace-unread.ts)
+  const unreadOk = !po.fetched && (!po.thisAnswerOnly || po.replaceUnread) ? await replaceUnreadConsent(ctx, files, c, segs, seenFor) : null
   // Finish asynchronous work BEFORE the fresh principal/content/conflict check. The final
   // check-to-install section is synchronous, so server saves and policy mutations cannot interleave.
   const sha = await hashFile(produced)

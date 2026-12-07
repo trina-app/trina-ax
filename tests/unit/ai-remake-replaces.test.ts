@@ -102,6 +102,27 @@ describe('an AI remake of a file the chat never read', () => {
     expect(names('groups/marketing').filter((n) => n.startsWith('notes'))).toEqual(['notes (2).docx', 'notes.docx'])
   })
 
+  test('own file in the person\'s own scheduled run: replaced, no card', async () => {
+    expect((await make('alice', { content: '# Weekly\nv1\n', format: 'docx', output: 'users/alice/weekly.docx' })).isError).toBe(false)
+    const asked: string[] = []
+    expect((await make('alice', { content: '# Weekly\nv2\n', format: 'docx', output: 'users/alice/weekly.docx' }, person('yes', asked, { unattended: true }))).isError).toBe(false)
+    expect(asked).toEqual([])
+    expect(names('users/alice').filter((n) => n.startsWith('weekly'))).toEqual(['weekly.docx'])
+    expect(versions('users/alice/weekly.docx')).toEqual([{ kind: 'edit' }])
+  })
+
+  test('the file changes while the card waits: never replaced, both kept', async () => {
+    expect((await make('erin', { content: '# Race\nerin\n', format: 'docx', output: 'groups/marketing/race.docx' })).isError).toBe(false)
+    const asked: string[] = []
+    const r = await make('alice', { content: '# Race\nalice\n', format: 'docx', output: 'groups/marketing/race.docx' }, person('yes', asked, {
+      confirmWhy: async (q) => { asked.push(q); fs.writeFileSync(path.join(A.team, 'groups/marketing/race.docx'), 'changed by erin meanwhile'); return 'yes' },
+    }))
+    expect(r.isError, r.text).toBe(false)
+    expect(asked.length).toBe(1)
+    expect(fs.readFileSync(path.join(A.team, 'groups/marketing/race.docx'), 'utf8')).toBe('changed by erin meanwhile')
+    expect(names('groups/marketing').filter((n) => n.startsWith('race'))).toEqual(['race (2).docx', 'race.docx'])
+  })
+
   test('a file from outside (fetched) or a save of a new thing still keeps both', async () => {
     expect((await make('alice', { content: '# Dl\n', format: 'docx', output: 'users/alice/dl/a.docx' })).isError).toBe(false)
     const src = path.join(A.data, 'fetched.docx')

@@ -112,6 +112,7 @@ describe('make_file: an .html source becomes a PDF by printing', () => {
     expect(yes.cards.length).toBe(1)
     expect(read('shared/quote/old.pdf').subarray(0, 5).toString()).toBe('%PDF-')
     expect(fs.readdirSync(path.join(h.team, 'shared/quote')).filter((n) => n.startsWith('old'))).toEqual(['old.pdf'])
+    expect(h.ctx.db.query("SELECT kind FROM file_versions WHERE path = 'shared/quote/old.pdf'").all()).toEqual([{ kind: 'edit' }])
   })
 
   test('refused for a page the person cannot read; nothing saved', async () => {
