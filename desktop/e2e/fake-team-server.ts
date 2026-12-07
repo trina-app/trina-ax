@@ -433,7 +433,7 @@ const page = (title: string, body: string) =>
 Bun.serve({
   port: 19153,
   hostname: '127.0.0.1',
-  fetch(req) {
+  fetch(req, server) {
     const url = new URL(req.url)
     const p = url.pathname
     hits.set(p, (hits.get(p) ?? 0) + 1)
@@ -550,6 +550,17 @@ z.addEventListener('drop', (e) => { e.preventDefault(); window.dropped = e.dataT
         'Intranet probe',
         `<p id="out">pending</p><script>fetch('http://nas.lan:19153/data.json').then(() => (document.getElementById('out').textContent = 'reached'), () => (document.getElementById('out').textContent = 'blocked'))</script>`,
       )
+    }
+    // a site that never answers, and one that sends its headers and half a page and then never ends the body (as
+    // www.ecredible.co.kr/athn/login.do did on 2026-12-07): the in-app browser's open gives up on both (pane-open-timeout.spec.ts)
+    if (p === '/never') {
+      server.timeout(req, 0)
+      return new Promise<Response>(() => {})
+    }
+    if (p === '/stall') {
+      server.timeout(req, 0)
+      const head = new TextEncoder().encode(`<!doctype html><html><head><meta charset="utf-8"><title>Half a page</title></head><body><h1 id="half">Half a page</h1><!-- ${'x'.repeat(2048)} -->`)
+      return new Response(new ReadableStream({ start(c) { c.enqueue(head) } }), { headers: { 'content-type': 'text/html; charset=utf-8' } })
     }
     if (p === '/redirect-private') return new Response(null, { status: 302, headers: { location: 'http://nas.lan:19153/index.html' } })
     if (p === '/redirect-team') return new Response(null, { status: 302, headers: { location: 'http://acme.localhost:19151/' } })

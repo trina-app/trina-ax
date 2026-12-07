@@ -1263,6 +1263,13 @@ body.driving .driving-bar {
   color: var(--muted);
   font-size: 13px;
 }
+/* a page that did not open in time: the same quiet line, in words that wrap */
+.loading.failed {
+  max-width: 420px;
+  margin: 0 auto;
+  text-align: center;
+  line-height: 1.5;
+}
 .spinner {
   width: 14px;
   height: 14px;

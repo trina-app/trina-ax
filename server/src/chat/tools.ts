@@ -2086,6 +2086,9 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           return { ...text('Not run: scripts (javascript_tool) are not used in the user\'s own browser during a scheduled run. Use read_page, find, computer and form_input.', true), summary: `${name} -> refused (scheduled run: no script in Chrome)` }
         }
       }
+      // a page that already failed to open twice in this answer: not tried again (chat/browser-give-up.ts)
+      const givenUp = exec.browserGiveUp.refusal(name, args)
+      if (givenUp) return { ...text(givenUp, true), summary: `${name} -> not run (page given up after failed opens)` }
       // a shared chat: the asker's one notice for their browser in this place first, and what its pages bring in joins
       // the answer's read record as theirs (chat/turn.ts confirmSharedBrowser); nothing is opened without it
       if (exec.shared) {
@@ -2292,6 +2295,9 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       }
       if (!r.ok) content.push({ type: 'text', text: `Error: ${r.error ?? 'browser tool failed'}` })
       for (const n of g.notes) content.push({ type: 'text', text: n })
+      // the same page failing again, or steps failing in a row: stop and tell the user (chat/browser-give-up.ts)
+      const giveUp = capture ? null : exec.browserGiveUp.after(name, args, r.ok, !!r.stopped)
+      if (giveUp) content.push({ type: 'text', text: giveUp })
       // the files are in the page: the step says how many and where ("파일 2개 첨부함: mail.daum.net · …")
       const attached = files ? attachedStepLabel(r, files, spec.locale) : null
       const inProfile = ranIn ? ` · ${ranIn}` : ''
