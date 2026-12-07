@@ -10,7 +10,7 @@
 import type { Provenance } from '../../lib/provenance'
 import { GuestNoAi, useGuestNoAi } from '../GuestView'
 import { Lock, Users } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { Attachment, Project } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
@@ -27,7 +27,7 @@ import Composer, { type EngineChoice } from './Composer'
 import { WhoSeesLine, whoSeesText } from './WhoSees'
 import { Tooltip } from '../Tooltip'
 
-export function NewChatComposer({ projectId, folderId = null, project, onMembers, initialText, startPrivate = false, resetKey = 0, autoFocus, focusKey, placeholder, onSent, skill, aiLine = true, waitsFor, blocked, card }: {
+export function NewChatComposer({ projectId, folderId = null, project, onMembers, initialText, startPrivate = false, resetKey = 0, autoFocus, focusKey, placeholder, onSent, skill, aiLine = true, waitsFor, blocked, blockedAction, card }: {
   projectId: string | null
   /** one of my chat folders the new chat goes in (a folder's +; docs/DECISIONS.md "List folders on
    * screen"): filed once it is made, before it opens */
@@ -56,6 +56,8 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
   waitsFor?: { text: string; hint: string }
   /** nothing can answer yet: the text stays unsent, with this line under the box once typed (Composer `blocked`) */
   blocked?: string
+  /** the button beside `blocked` (Composer `blockedAction`) */
+  blockedAction?: ReactNode
   /** phones: the box as one card, its tools in a row inside it (Home, QA TC-391; Composer `card`) */
   card?: boolean
 }) {
@@ -180,6 +182,7 @@ export function NewChatComposer({ projectId, folderId = null, project, onMembers
       projectId={projectId}
       waitsFor={waitsFor}
       blocked={blocked}
+      blockedAction={blockedAction}
       card={card}
       tools={team ? (
         <ChatVisibilityChip

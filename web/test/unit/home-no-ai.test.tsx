@@ -237,7 +237,7 @@ describe('Home without AI', () => {
         expect(m.find('composer-blocked')).toBeNull()
         await m.type('composer-input', '이번 주 회의록 정리해 줘')
         await m.until(() => m.find('composer-blocked'), 'the line under the box')
-        expect(m.get('composer-blocked').textContent).toBe(ko(key))
+        const line = m.get('composer-blocked'); expect((line.querySelector('p') ?? line).textContent).toBe(ko(key))
         expect((m.get('send') as unknown as { disabled: boolean }).disabled).toBe(true)
         await m.click('send')
         await m.settle(20)
