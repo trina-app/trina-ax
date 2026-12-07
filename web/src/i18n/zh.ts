@@ -3940,7 +3940,7 @@ export const zh: Record<MessageKey, string> = {
   "credentials.sharedRiskConfirm": "启用共享",
   "credentials.sharedSubscriptionsOff": "共享订阅已关闭。请使用个人连接或公司API密钥。",
   "credentials.state.sharing_off": "共享已关闭",
-  "credentials.personalFirst": "请先连接你自己的订阅。只有你的请求会使用它；也可以使用公司API密钥。",
+  "credentials.personalFirst": "连接你自己的 API 密钥或订阅。只有你的请求会使用它；也可以使用公司 API 密钥。",
   "credentials.personalFirstGuest": "请连接你自己的订阅或你自己的API密钥。只有你的提问会使用它。",
   "credentials.memberOwn": "允许成员添加自己的AI连接",
   "credentials.memberOwnHint": "开启后，成员自己的连接会优先回答其问题。",
@@ -5901,7 +5901,6 @@ export const zh: Record<MessageKey, string> = {
   "welcome.ai.claude": "连接 Claude 订阅",
   "welcome.ai.chatgpt": "连接 ChatGPT 订阅",
   "welcome.ai.keys": "使用 API 密钥连接",
-  "welcome.ai.recommended": "推荐",
   "welcome.ai.other": "其他方式",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "连接 AI 后即可开始。",

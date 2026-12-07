@@ -5916,7 +5916,6 @@ export const es: Record<MessageKey, string> = {
   "welcome.ai.claude": "Suscripción de Claude",
   "welcome.ai.chatgpt": "Suscripción de ChatGPT",
   "welcome.ai.keys": "Clave de API",
-  "welcome.ai.recommended": "Recomendado",
   "welcome.ai.other": "Otras formas",
   // Home without AI: one line under the greeting (components/onboarding/ConnectAi.tsx NoAiCard, QA TC-5447)
   "home.noAi.connect": "Conecte una IA para empezar.",
