@@ -853,7 +853,7 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
   try {
     const { settings, work, pins, places, hash, net } = await settingsFor(ctx, c, s.space, s.runId, s.network, s.once, s.stage)
     // the deny record of a foreground command with the lists (srt-full.mjs): next to the exit file, hidden from the run
-    const record = s.record && !isFull(settings) && settings.network.allowedDomains.length ? denyRecordFile(p.personLogs, s.runId) : null
+    const record = s.record && !isFull(settings) && settings.network.allowedDomains.length && fullAvailable() ? denyRecordFile(p.personLogs, s.runId) : null
     if (record) { rm(record); settings.filesystem.denyRead.push(record); settings.filesystem.denyWrite.push(record) }
     // the files among the pinned entries are bound by their own path: the server writes them in place while this run
     // lives (a dev server serves what the AI saves after it started)
@@ -895,7 +895,7 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
     const sp = await c.system.spawn({
     runId: s.runId, id: c.id, cwd, env: { ...runEnv({ base: c.base, userId: s.space.userId, teamRoot: ctx.files.fx.root, work, platform: runPlatform(), sharedChat: runOwner(s.space).sharedChat, runId: s.runId, projectFolder: runOwner(s.space, s.runId, ctx.files.fx.root).projectFolder, logKey: runOwner(s.space).logKey, kit: runKit() }), ...(record ? { [DENY_RECORD_ENV]: record } : {}) },
     limits: { cpus: s.limits.cpus, memoryMiB: s.limits.memoryMiB, pids: s.limits.pids, runtimeMaxSec: s.runtimeMaxSec }, exitFile, settingsFile, command: guard ? `${guard}\n${command}` : command,
-    stdoutFile: s.stdoutFile, stderrFile: s.stderrFile, full: isFull(settings), writable: settings.filesystem.allowWrite, ...(s.stage ? { readable: [s.stage] } : {}),
+    stdoutFile: s.stdoutFile, stderrFile: s.stderrFile, full: isFull(settings), ...(record ? { record: true } : {}), writable: settings.filesystem.allowWrite, ...(s.stage ? { readable: [s.stage] } : {}),
     ...(runPlatform() === 'darwin' && reach.length ? { reach: reach.map((t) => ({ runId: t.runId, port: t.port })) } : {}),
     })
     const bridges = bridged.length ? startBridges(ctx, c, s.runId, bridged) : null

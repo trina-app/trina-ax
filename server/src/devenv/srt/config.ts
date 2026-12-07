@@ -620,7 +620,7 @@ export interface ScopeLimits { cpus: number; memoryMiB: number; pids: number; ru
 /** The argv of one run on an older install (no run template yet): systemd-run makes the scope with the limits, run-wrap
  * sets rlimits and the OOM score and writes the exit code, srt runs the command. One argv, no shell. Remove with the
  * scope path when every server has the template. */
-export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; exitFile: string; settingsFile: string; command: string; full?: boolean }): string[] {
+export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
   const m = o.limits.memoryMiB
   return [
     SRT_PATHS.systemdRun, '--scope', '--quiet', '--no-ask-password',
@@ -633,8 +633,10 @@ export function scopeArgv(o: { runId: string; id: string; limits: ScopeLimits; e
   ]
 }
 /** the command line of srt in a run (after run-wrap's `<exit-file> --`) */
-export function srtArgv(o: { settingsFile: string; command: string; full?: boolean }): string[] {
-  return [SRT_PATHS.node, o.full ? SRT_PATHS.cliFull : SRT_PATHS.cli, '--settings', o.settingsFile, '-c', o.command]
+export function srtArgv(o: { settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
+  // full.mjs for Full internet, and for a run that asks for srt's deny record (it acts as cli.js with a strict list,
+  // keeps the record and takes TRINA_SRT_DENY_RECORD out of the command's environment)
+  return [SRT_PATHS.node, o.full || o.record ? SRT_PATHS.cliFull : SRT_PATHS.cli, '--settings', o.settingsFile, '-c', o.command]
 }
 
 /** The run's cgroup values for `systemctl set-property --runtime` before the start of its unit. The template sets
@@ -660,7 +662,7 @@ export function unitArgs(o: { cwd: string; stdoutFile: string; stderrFile: strin
 }
 
 /** run-wrap and srt, also used with no systemd (MYCEL_DEV_ENV_SRT_DIRECT=1: the Docker attack test). */
-export function wrappedArgv(o: { exitFile: string; settingsFile: string; command: string; full?: boolean }): string[] {
+export function wrappedArgv(o: { exitFile: string; settingsFile: string; command: string; full?: boolean; record?: boolean }): string[] {
   return [SRT_PATHS.runWrap, o.exitFile, '--', ...srtArgv(o)]
 }
 

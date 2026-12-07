@@ -1449,6 +1449,10 @@ describe('a command follows the person, not the project', () => {
     expect(s.filesystem.denyWrite).toEqual([t('projects/falcon/public'), t('projects/falcon/skills'), record])
     expect(s.filesystem.denyRead).toContain(record)
     expect(run.spec.env[DENY_RECORD_ENV]).toBe(record)
+    // through full.mjs on every system (systemd unit, scope, direct): it keeps the record and takes the variable out
+    expect(run.spec.record).toBe(true)
+    expect(srtArgv({ settingsFile: '/s.json', command: 'x', record: true })[1]).toBe(SRT_PATHS.cliFull)
+    expect(srtArgv({ settingsFile: '/s.json', command: 'x' })[1]).toBe(SRT_PATHS.cli)
     expect(fs.existsSync(t('projects/falcon/skills'))).toBe(false)
     expect(fs.existsSync(t('users/alice/skills'))).toBe(false)
     for (const p of [...s.filesystem.allowRead, ...s.filesystem.allowWrite]) for (const no of ['groups/finance', 'projects/atlas', 'users/bob']) expect(p.startsWith(t(no))).toBe(false)

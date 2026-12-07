@@ -21,9 +21,11 @@
     environment before `cli.js` loads, subscribes to srt's violation store and appends each new host refused as "not on
     the allow list" to `<runId>.hosts` next to the exit file at once (a run killed by SIGKILL keeps them), at most 200,
     then a `#count` line at exit. The store keeps only its last 100 entries and hands over that tail on each change, so
-    the dedupe set keeps the real hosts behind a flood. The file is in the run's `denyRead` and `denyWrite`: the
-    command can neither read nor write it (checked with the pinned srt under Seatbelt on macOS). Jobs and dev servers
-    get no record.
+    the dedupe set keeps the real hosts behind a flood. A run that asks for a record goes through `full.mjs` on every
+    system (a systemd unit, a scope, a direct run and the Mac's `mac.mjs`; it acts as `cli.js` with a strict list), and
+    only where `full.mjs` is installed. The file is in the run's `denyRead` and `denyWrite`: the command can neither
+    read nor write it (attack case A13r with bwrap; checked under Seatbelt on macOS). Jobs and dev servers get no
+    record.
   - **One card per command.** After a foreground command (whatever its exit code) the hosts in the record, checked
     with `userSiteProblem` and not allowed now, go on ONE `dev_env_site` card (`hosts`, at most 8 listed, `more` for the
     rest). `request_sites` with several hosts is one card too.
@@ -40,7 +42,9 @@
     (`browserAllowAll` and `webAllowAll`, Admin › Team settings; no new switch; the row now says it covers the AI's
     commands too). `fullInternet()` counts a row only while the policy is on and the row's epoch is the policy's current
     epoch (as `webAllowAll`). Turning the policy off turns every row off, audited. Migration 709 adds the epoch and
-    fills it with the team's current `web.allowAllEpoch`, so nobody loses Full by the update. While the policy is off
+    fills it with the team's current `web.allowAllEpoch`, so nobody loses Full by the update; on a team whose policy is
+    off at the update, a row that is on is turned off (audited), so turning the policy on later gives Full to nobody
+    who did not turn it on again. While the policy is off
     the card shows "Your team doesn't allow all sites" and no "Allow all sites"; Settings shows the switch off and
     disabled with the same reason.
   - **Names.** The Settings section is "AI command internet" / AI 명령의 인터넷, its switch "AI command internet: all

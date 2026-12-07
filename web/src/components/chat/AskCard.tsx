@@ -182,11 +182,14 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
           {(hosts.length > 1 || !!r.more) && (
             <ul className="flex flex-wrap gap-1.5" data-testid="dev-env-site-hosts">
               {hosts.map((x) => <li key={x} className="break-all rounded-md bg-subtle px-2 py-0.5 font-mono text-xs">{x}</li>)}
-              {!!r.more && <li className="px-1 py-0.5 text-xs text-muted" data-testid="dev-env-site-more">{t('devEnvSite.more', { count: r.more })}</li>}
+              {/* the rest open only with "Allow all sites": said so only where the card offers it */}
+              {!!r.more && <li className="px-1 py-0.5 text-xs text-muted" data-testid="dev-env-site-more">{t(r.full === 'yes' && !r.noAlways ? 'devEnvSite.more' : 'devEnvSite.moreNotHere', { count: r.more })}</li>}
             </ul>
           )}
           {r.command && <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-subtle px-2 py-1 font-mono text-xs text-muted" data-testid="dev-env-site-command">{r.command}</pre>}
-          <p className="text-xs text-muted" data-testid="dev-env-site-body">{r.full === 'team_off' ? t('devEnvSite.teamOff') : r.full === 'yes' ? t('devEnvSite.bodyAll') : t('devEnvSite.bodyOnly')}</p>
+          <p className="text-xs text-muted" data-testid="dev-env-site-body">{r.full === 'team_off' && !r.noAlways ? t(hosts.length === 1 ? 'devEnvSite.teamOff' : 'devEnvSite.teamOffMany') : r.full === 'yes' && !r.noAlways ? t('devEnvSite.bodyAll') : t('devEnvSite.bodyOnly')}</p>
+          {/* next to "Allow all sites", what the other yes keeps: the sites stay on her list */}
+          {r.full === 'yes' && !r.noAlways && !r.listFull && <p className="text-xs text-muted" data-testid="dev-env-site-keeps">{t('devEnvSite.onlyKeeps', { button: only.label })}</p>}
           {/* the person's own list is full: no Always, and where to make room */}
           {r.listFull && !r.noAlways && <p className="text-xs text-muted" data-testid="dev-env-site-full">{t('devEnvSite.listFull')}</p>}
           <ChoiceRow className="pt-1" busy={busy} error={error} choices={choices} />

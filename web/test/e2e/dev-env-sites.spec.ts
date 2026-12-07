@@ -44,7 +44,9 @@ for (const lang of ['en', 'ko'] as const) {
         await expect(card.getByTestId('dev-env-site-all')).toHaveText('Allow all sites')
         await expect(card.getByTestId('dev-env-site-always')).toHaveText('Allow only these sites')
         await expect(card.getByTestId('dev-env-site-deny')).toHaveText("Don't allow")
+        await expect(card.getByTestId('dev-env-site-keeps')).toHaveText('With "Allow only these sites" the sites stay on your list until you remove them.')
       } else {
+        await expect(card.getByTestId('dev-env-site-keeps')).toHaveText('"이 사이트들만 허용"을 고르면 사이트가 내 목록에 계속 남아요.')
         await expect(card).toContainText('AI 명령이 사이트 5곳에 접속하려고 했어요')
         await expect(card.getByTestId('dev-env-site-all')).toHaveText('모든 사이트 허용')
         await expect(card.getByTestId('dev-env-site-always')).toHaveText('이 사이트들만 허용')
@@ -101,7 +103,10 @@ for (const lang of ['en', 'ko'] as const) {
       const card = page.getByTestId('dev-env-site-card')
       await expect(card).toBeVisible()
       await expect(card.getByTestId('dev-env-site-all')).toHaveCount(0)
-      await expect(card.getByTestId('dev-env-site-body')).toHaveText(en ? "Your team doesn't allow all sites. You can allow only these sites." : '팀에서 모든 사이트 허용을 막아 두었어요. 이 사이트만 허용할 수 있어요.')
+      await expect(card.getByTestId('dev-env-site-body')).toHaveText(en ? "Your team doesn't allow all sites. You can allow only these sites." : '팀에서 모든 사이트 허용을 막아 두었어요. 이 사이트들만 허용할 수 있어요.')
+      // the hosts not listed: never "open with all sites" where that choice is not there
+      await expect(card.getByTestId('dev-env-site-more')).toHaveText(en ? "and 2 more, which this card can't open" : '외 2곳은 이 카드로 열 수 없어요')
+      await expect(card.getByTestId('dev-env-site-keeps')).toHaveCount(0)
       await card.scrollIntoViewIfNeeded()
       await shot(page, `${tag}-6-card-team-off`)
       await card.getByTestId('dev-env-site-deny').click()

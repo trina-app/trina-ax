@@ -43,6 +43,21 @@ describe('migration 709', () => {
       expect(fullInternet(db, 'bob')).toBe(false)
     } finally { db.close() }
   })
+  test('a team whose policy is off now: Full on a row goes off (audited) and the policy turned on later gives no Full', () => {
+    for (const key of ['webAllowAll', 'browserAllowAll']) {
+      const db = updated(`policy-off-${key}`, (d) => {
+        addUser(d, 'alice')
+        d.query('INSERT INTO settings (key, value) VALUES (?, ?), (?, ?)').run(WEB_ALL_EPOCH_SETTING, '1', key, 'false')
+        d.query('INSERT INTO dev_env_user_net (user_id, full_internet, full_warning) VALUES (?, 1, 1)').run('alice')
+      })
+      try {
+        expect(fullInternet(db, 'alice')).toBe(false)
+        expect((db.query("SELECT target FROM audit_log WHERE action = 'dev_env.full_off'").all() as { target: string }[]).map((r) => r.target)).toEqual(['alice'])
+        updateTeamSettings(db, { [key]: true })
+        expect(fullInternet(db, 'alice')).toBe(false)
+      } finally { db.close() }
+    }
+  })
   test('a team that never turned the policy off: epoch 0, Full kept', () => {
     const db = updated('epoch0', (d) => {
       addUser(d, 'alice')
