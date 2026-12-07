@@ -52,3 +52,5 @@
   window), checked again on each minute's alarm. A reload clears session storage, where a task's window, tab group and
   the secret guard's state live, so it never lands between two steps of a task.
 - **Not:** no new button or setting. The Settings "Open" button keeps its relink path.
+- **Later:** [20261207-browser-two-states](20261207-browser-two-states.md): a profile this rule opens reads Connected
+  for people and the AI (no "Closed", no "opens by itself" line); else Not connected with one reason.
