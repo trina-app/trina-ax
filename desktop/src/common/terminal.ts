@@ -497,3 +497,50 @@ export function runOutputText(text: string, o: { max: number; drop?: readonly st
   s = s.split('\n').map((l) => l.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')).filter((l) => !(o.drop ?? []).some((d) => d && l.includes(d))).join('\n')
   return s.length > o.max ? s.slice(s.length - o.max) : s
 }
+
+/** OSC 133;A, "a prompt starts here": the AI tab's wrapped zsh and bash put it at the start of their prompt
+ * (terminal-ai-shell.ts), so a run's output ends exactly there */
+const PROMPT_START = /\u001b\]133;A(?:;[^\u0007\u001b]*)?(?:\u0007|\u001b\\)/
+const SGR = '(?:\\u001b\\[[0-9;]*m)*'
+/** zsh's PROMPT_SP before each prompt: its end-of-line mark (by default `%` or `#` in standout; or none), then spaces up
+ * to the right edge, then `\r \r` (`\r\r` with no line editor) */
+const zshPromptSp = (cols: number) => new RegExp(`${SGR}(?:\\u001b\\[7m[%#]\\u001b\\[27m)?${SGR} {${Math.max(1, cols - 3)},}\\r ?\\r`)
+/** a line shaped like a shell prompt: zsh `… %`/`#`, bash `… $`/`#`, PowerShell `PS …>`, common themes' arrows */
+const PROMPT_SHAPE = /^(?:PS [^\n]*>|[^\n]{0,160}[%#$>❯➜»λ])\s*$/
+
+/** The prompt a tab showed last in `raw` (its output up to a typed line), as plain text: its last line. */
+export function promptBefore(raw: string): string {
+  const s = runOutputText(raw.slice(-4000), { max: 4000 })
+  return (s.split('\n').pop() ?? '').trimEnd()
+}
+
+/** The output of one run for its step (main/terminal.ts runOutput): `raw` is what the tab printed since the line was
+ * typed, cut where the run ended, so the shell's next prompt and zsh's end-of-line mark never show in the step or go on
+ * to the page (Mac QA of #1200: a `%` line and `potenlab@192 … %` after an `ls -la`). The end is the prompt-start mark of
+ * the AI tab's own shells; else zsh's PROMPT_SP; else a last line that is the prompt shown before the line (`prompt`),
+ * or, once the run is idle, a line shaped like one. Plain text, at most `max` characters from the end. */
+export function runStepText(raw: string, o: { max: number; cols: number; prompt?: string; idle: boolean; drop?: readonly string[] }): string {
+  let s = raw
+  let ended = false
+  const at = (m: RegExpExecArray | null) => { if (m) { s = s.slice(0, m.index); ended = true } }
+  at(PROMPT_START.exec(s))
+  at(zshPromptSp(o.cols).exec(s))
+  // (zsh ends the typed line with `\r\r\n`: one line end)
+  let text = runOutputText(s.replace(/\r+\n/g, '\n'), { max: Math.max(o.max * 2, o.max + 4000), ...(o.drop ? { drop: o.drop } : {}) })
+  if (!ended) {
+    const lines = text.split('\n')
+    while (lines.length > 1 && !lines[lines.length - 1]!.trim()) lines.pop()
+    const last = (lines[lines.length - 1] ?? '').trimEnd()
+    const prompt = (o.prompt ?? '').trim()
+    // (a prompt of one or two characters, `$ `, counts only once the run is idle: output can end with it)
+    if (prompt && (prompt.length > 2 || o.idle) && last.endsWith(prompt)) {
+      const rest = last.slice(0, last.length - prompt.length)
+      // bash and PowerShell print the prompt right after output with no last newline: that output stays
+      if (rest.trim()) lines[lines.length - 1] = rest
+      else lines.pop()
+    } else if (o.idle && last.length <= 200 && PROMPT_SHAPE.test(last)) lines.pop()
+    text = lines.join('\n')
+  }
+  text = text.replace(/[ \t]+$/gm, '').replace(/\n+$/, '')
+  return text.length > o.max ? text.slice(text.length - o.max) : text
+}

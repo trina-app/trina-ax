@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 05:27
 - Branch: `fix/step-output-prompt-tail`
-- Status: in progress
+- Status: done
 - Where: desktop (main/terminal.ts runOutput, common/terminal.ts, common/terminal-ai-shell.ts). Why: Mac QA of
   #1200/#1192 (4e FAIL): the step's output still showed a `%` line and the next prompt (`potenlab@192 … %`).
 - Version impact: patch. A bug fix of the step's output; no API change.
@@ -39,4 +39,8 @@ the mode with or without a folder (`chip()` sets `auto` in both branches), so no
 
 ## Result
 
-(filled in at the end)
+Done as planned. `runStepText` / `promptBefore` in common/terminal.ts; `runOutput` uses them with the prompt recorded
+when the line is typed. The wrapped shells' seal checks the new prompts (it compares PS1/PROMPT exactly). Unit tests
+(recorded zsh/bash/PowerShell output; real wrapped zsh and bash through a pty) and a desktop e2e with an unwrapped zsh
+(the QA's setup: person's prompt and default `%` mark) pass; terminal.spec.ts and terminal-ai.spec.ts pass with one
+worker.
