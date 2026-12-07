@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 02:34
 - Branch: `fix/app-browser-open-timeout`
-- Status: in progress
+- Status: done
 - Where: desktop/src/main/pane, desktop/src/ui, shared/src/desktop-bridge.ts, server/src/chat. Why: the owner's report
   (0.41/0.42 desktop app): "페이지를 못 열었으면 좀 있다 포기를 해야하는데 포기를 안하고 계속 저러고 있네"
 - Version impact: patch: a bug fix (bounded waits and a clearer result), no new feature and no contract break
@@ -69,4 +69,7 @@ e2e for the pane, `engine-prompt-pin`, `check:prepush`.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The real page (www.ecredible.co.kr/athn/login.do, public page only, nothing typed) on the desktop dev
+build: the page commits, DOMContentLoaded never comes, and navigate returns at 30.1 s with the partial page readable and
+no loading line. Automated: desktop/e2e/pane-open-timeout.spec.ts (a local page that never answers, one whose body never
+ends), tests/unit/browser-give-up.test.ts (fake engine). PR: see the pull request that links this plan.
