@@ -51,7 +51,6 @@ import { emptyAnswerText } from './step-record'
 import { Audiences, chatView, chatWriters, liveChat, isSharedRow, labelName, labelledTranscript, peopleFor, messageFor, recordOlderAnswers, severalAuthors, unshareUncheckedChats } from './shared'
 import { publishDoneToOthers } from './live-answer'
 import { newAnswerRecord } from './shared-answers'
-import { OutsideText } from './auto-memory'
 import { SharedWaiting } from './shared-waiting'
 import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, questionsSeen, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
 import { saveTypedOnly } from './typed-text'
@@ -269,8 +268,6 @@ export class ChatRuntime {
   readonly looking: Looking
   /** who has messages waiting in each shared chat, and since when (shared-waiting.ts): the order they go in */
   readonly sharedWaiting = new SharedWaiting()
-  /** the tool output each chat has seen, in memory only, for auto memory's copy check (chat/auto-memory.ts) */
-  readonly outside = new OutsideText()
   readonly engines: EngineProvider
   /** how long an engine that has the turn may produce nothing before the turn ends (STALL_TIMEOUT_MS; a test may
    * change it). One answer has no time limit (docs/DECISIONS.md "No time limit on one answer"). */

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 01:17
 - Branch: `fix/memory-no-provenance-gate`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (remember/forget tools, memory prompt lines). Why: the owner's screenshot case (see Goal)
 - Version impact: patch (a refusal is removed; no new screen, setting or API)
 
@@ -29,8 +29,13 @@ In:
 - Tests: replace the gate tests with "kept" tests, add one for a fact read from an attached picture / file.
   Re-record engine-prompt pins if they change.
 
-Out: personal skills' copy checks (chat/personal-skills.ts: skills are instructions the AI runs, a different thing);
-the session taint marks used by sharing and cards (unchanged).
+- Personal skills (coordinator, 2026-12-07, the owner's "없애 ㄱㄱ"): drop ownWordsProblem (a skill from a file, page
+  or picture is saved; secret check stays); the caps (2 per answer, 6 a day) only for saves the AI makes on its own.
+  Skill rule line in prompt.ts. Decision lines of 20261125-auto-personal-skills, 20261201-undo-not-cards and
+  20261201-no-taint-cards marked superseded.
+- The in-memory tool-output record (OutsideText) and the copy/address helpers lose their last reader: removed.
+
+Out: the session taint marks used by sharing and cards (unchanged).
 
 ## Steps
 
@@ -57,4 +62,4 @@ typecheck, tests/unit auto-memory*, b-outside-content, tests/security, web unit,
 
 ## Result
 
-(filled in at the end)
+Built as above; memory and personal skills in one PR (the scope grew mid-task). The PR link is in the PR.
