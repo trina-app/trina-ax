@@ -45,56 +45,30 @@ function mcp(h: Harness) {
   return { connect, names, call, scopes }
 }
 
-describe('P2: mcp:admin needs a stepped-up approving sign-in', () => {
-  test('approved before the owner stepped up: no group tools; one approved from a stepped-up sign-in has them', async () => {
+describe('mcp:admin (the group tools) by the role; no step-up (docs/decisions/20261207-step-up-google-data-only.md)', () => {
+  test('approved before the owner stepped up: the group tools are there', async () => {
     const h = await harness('reaudit-mcp-enrol', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
       const m = mcp(h)
       const before = await m.connect(owner.cookie!)
-      expect(m.scopes(before.grantId)).not.toContain('mcp:admin')
-      expect(m.names(before.token)).not.toContain('groups_list')
-      expect((await m.call(before.token, 'groups_list')).isError).toBe(true)
-      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
-      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
-      // the old grant stays without them; a stepped-up sign-in approves again: the group tools are there
-      expect(m.names(before.token)).not.toContain('groups_list')
-      h.advance(30_000)
-      const v = h.client({ ip: '10.0.3.1' })
-      await v.login('olga', OWNER_PW)
-      await v.call('POST', '/api/me/mfa/verify', { code: codeFor(e.secret, h.auth.now()) })
-      const after = await m.connect(v.cookie!)
-      expect(m.names(after.token)).toContain('groups_list')
-      expect((await m.call(after.token, 'groups_list')).isError).toBeFalsy()
-      // forgetting the trusted devices ends the step-up the connector carried (revokeStepUp): the group tools go
-      await v.call('DELETE', '/api/me/mfa/trusted-devices')
-      expect(m.names(after.token)).not.toContain('groups_list')
-      expect((await m.call(after.token, 'groups_list')).isError).toBe(true)
+      expect(m.scopes(before.grantId)).toContain('mcp:admin')
+      expect(m.names(before.token)).toContain('groups_list')
+      expect((await m.call(before.token, 'groups_list')).isError).toBeFalsy()
     } finally { await h.close() }
   })
 
-  test('an admin\'s connector loses mcp:admin with a role change; a grant an older build left with the scope is refused', async () => {
+  test('an admin\'s connector loses the group tools while they are a member', async () => {
     const h = await harness('reaudit-mcp-role', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
-      const oe = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
-      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(oe.secret, h.auth.now()) })
       const adam = await addMember(h, owner, { username: 'adam', role: 'admin', ip: '10.0.3.2' })
-      const ae = await adam.client.call('POST', '/api/me/mfa/enrol', { password: adam.password })
-      await adam.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae.secret, h.auth.now()) })
       const m = mcp(h)
       const g = await m.connect(adam.client.cookie!)
       expect(m.names(g.token)).toContain('groups_list')
-      // member and admin again: the step-up the connector carried is gone
       await owner.call('PATCH', `/api/admin/users/${adam.id}`, { role: 'member' })
-      await owner.call('PATCH', `/api/admin/users/${adam.id}`, { role: 'admin' })
       expect(m.names(g.token)).not.toContain('groups_list')
-      // a grant an older build left with mcp:admin (a rollback): refused at list and call time, and the scope goes
-      h.ctx.db.query('UPDATE remote_mcp_grants SET scopes = ? WHERE id = ?').run(JSON.stringify(['mcp:read', 'mcp:admin', 'offline_access']), g.grantId)
-      expect(m.names(g.token)).not.toContain('groups_list')
-      const r = await m.call(g.token, 'groups_list')
-      expect(r.isError).toBe(true)
-      expect(m.scopes(g.grantId)).not.toContain('mcp:admin')
+      expect((await m.call(g.token, 'groups_list')).isError).toBe(true)
     } finally { await h.close() }
   })
 })
@@ -166,7 +140,7 @@ describe('P2/P3: the code step', () => {
     // no socket of hers closes (nothing of the app is held back)
     expect((h.hub as RecordingHub).events.filter((e) => e.kind !== 'publish').map((e) => e.target)).not.toContain(sessionOf(h, mia.client))
     expect((await mia.client.try('GET', '/api/chats')).status).toBe(200)
-    expect((await mia.client.try('GET', '/api/admin/audit')).body.error.params).toEqual({ reason: 'step_up_required' })
+    expect((await mia.client.try('GET', '/api/admin/google-drive/shares')).body.error.params).toEqual({ reason: 'step_up_required' })
   })
 })
 

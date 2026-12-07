@@ -5,8 +5,8 @@
 // keeps the value (PUT /api/ai-allowances/auto-mode) and decides every card; this pill only shows and changes it.
 // In the desktop app (docs/decisions/20261206-terminal-auto-mode.md) the pill opens the app's own sheet instead: 매번 묻기 /
 // 자동 for the AI's commands too, chosen on the app's card (the page can never turn the computer's 자동 on); the mode chosen
-// there is saved as the person's value. The app also asks each person once (the one-time question) while they have not
-// chosen (Me.user.autoModeSet).
+// there is saved as the person's value. The app itself asks each person once (the one-time question, just before the first
+// run card) while they have not chosen (Me.user.autoModeSet); the page never asks for it.
 import clsx from 'clsx'
 import { Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -35,8 +35,6 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
   const me = useMe()
   const [busy, setBusy] = useState(false)
   const sheet = desktop()?.terminalChat?.autoMode
-  const teamValue = me?.team?.autoMode
-  const off = me?.user?.terminalAutoOff
   const chosen = me?.user?.autoModeSet === true
   /** save what the app's sheet chose as the person's value (only when it differs) */
   const save = (mode: 'ask' | 'auto' | null, now: boolean) => {
@@ -62,14 +60,9 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
     const off = chat.onChip(take)
     return () => { live = false; off() }
   }, [chat, sheet])
-  // the one-time question, on the app's own card (the app shows it once per person on that computer)
-  useEffect(() => {
-    if (hidden || !sheet || !teamValue || chosen || off) return
-    let live = true
-    void sheet({ first: true }).then(async (mode) => { if (live) await save(mode, me?.user?.autoMode === true) }).catch(() => {})
-    return () => { live = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hidden, !!sheet, teamValue, chosen, off])
+  // (the one-time question is the app's own: it asks just before the first run card and saves the answer itself. The
+  // pill asked for it each time it mounted, so it showed on the empty page and in chats with no command; launch day
+  // 12-07)
   if (hidden || !me?.team?.autoMode) return null
   const saved = me.user?.autoMode === true
   // the desktop app: its commands never run in Auto in a shared or project chat, whatever the mode

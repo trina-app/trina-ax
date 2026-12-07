@@ -530,7 +530,12 @@ describe('plan 20261207-0238: the run card\'s "자동 모드로 바꾸기" and t
     const { t } = withFacts({ ...ALLOWED, set: false }, { autoFirstWaitMs: 150 })
     const call = run('npm run build')
     const p = t.aiCall('team', 'A', call, io)
-    expect((await waitAsk(t))!.kind).toBe('auto-mode')
+    const q = (await waitAsk(t))!
+    expect(q.kind).toBe('auto-mode')
+    // the short wait starts only when the card shows it (no chat on screen: it waits hidden, like the run card)
+    await sleep(300)
+    expect(t.state().ask!.kind).toBe('auto-mode')
+    t.markShown(q.id)
     const card = (await waitAsk(t, 'run'))!
     expect(card.autoLink).toBe(true)
     t.cancel(call.callId)
@@ -538,6 +543,19 @@ describe('plan 20261207-0238: the run card\'s "자동 모드로 바꾸기" and t
     const saved = (t as unknown as { saved: { autoAsked?: Record<string, true> } }).saved
     expect(saved.autoAsked?.['team/A']).toBeUndefined()
     expect((await asks(t, run('npm test --if-present')))?.kind).toBe('run')
+  })
+  test('it belongs to the run it comes before: a stopped call takes it away and no run card follows; the card\'s view carries no function', async () => {
+    const { t, saves } = withFacts({ ...ALLOWED, set: false })
+    const call = run('npm run build')
+    const p = t.aiCall('team', 'A', call, io)
+    const q = (await waitAsk(t, 'auto-mode'))!
+    expect(Object.values(t.state().ask!).some((v) => typeof v === 'function')).toBe(false)
+    t.cancel(call.callId)
+    const r = await p
+    expect(r.terminal?.outcome).toBe('cancelled')
+    expect(t.state().ask).toBeNull()
+    expect(saves).toEqual([])
+    expect(q.autoFirst).toBe('allowed')
   })
   test('never over a card already on screen', async () => {
     const { t } = withFacts(ALLOWED)

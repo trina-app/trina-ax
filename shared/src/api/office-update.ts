@@ -73,7 +73,7 @@ export const OfficeClaudeMcpNotice = z.object({
 export type OfficeClaudeMcpNotice = z.infer<typeof OfficeClaudeMcpNotice>
 
 export const OFFICE_UPDATE = {
-  officeUpdateStatus: endpoint({ method: 'GET', path: '/api/admin/office-update', auth: 'admin', owner: 'G', stepUp: 'member-view', response: OfficeUpdateStatus.nullable(), summary: 'Office mode automatic updates: version, channel, next window, last check (null outside office mode).' }),
+  officeUpdateStatus: endpoint({ method: 'GET', path: '/api/admin/office-update', auth: 'admin', owner: 'G', response: OfficeUpdateStatus.nullable(), summary: 'Office mode automatic updates: version, channel, next window, last check (null outside office mode).' }),
   officeClaudeMcpNotice: endpoint({ method: 'GET', path: '/api/admin/office-claude-mcp-notice', auth: 'owner', owner: 'G', response: OfficeClaudeMcpNotice.nullable(), summary: 'Office mode with the Mac\'s own Claude sign-in: which Claude Code connections the server removed from ~/.claude.json and where the copies are, for the owner\'s one-time notice (null when none were removed).' }),
   officeUpdateAction: endpoint({ method: 'POST', path: '/api/admin/office-update', auth: 'admin', owner: 'G', body: OfficeUpdateAction, response: OfficeUpdateStatus, summary: 'Office mode: update now, or turn automatic updates off / on.' }),
 } as const
