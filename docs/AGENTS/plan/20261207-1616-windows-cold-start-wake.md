@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 16:16
 - Branch: `fix/windows-cold-start-wake`
-- Status: in progress
+- Status: done
 - Where: desktop/ (src/common/chrome-profiles.ts, src/main/chrome-profiles.ts, src/main/main.ts). Why: the desktop
   app opens the profile and gives focus back (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. A bug fix in the desktop app with no new setting, API or data.
@@ -67,4 +67,8 @@ focus-back test. A real Windows run is still needed for the timing and the foreg
 
 ## Result
 
-Filled in at the end.
+Built as planned: `open` no longer passes `coldUrl: false` when the wake page is asked for, so a cold start runs the
+existing two-step path (start on the profile, then the page); `openProfile` takes an injectable running check; the
+focus-back moved to `desktop/src/main/focus-back.ts` with the Windows on-top call, and runs once more on the opened
+profile's hello within 30 s. Mac and Linux: the same as before, plus the wake page after a cold start. Still needs a real
+Windows 11 run for the timing and the foreground. PR: see the branch's pull request into `dev`.
