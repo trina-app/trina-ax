@@ -295,7 +295,7 @@ describe('while this server does not know its exit address (fail-safe, as before
     const r = await call('web_fetch', { url: OTHER }, turnIn(chat), person(null, asked))
     expect(r.isError).toBe(true)
     expect(asked).toHaveLength(1)
-    expect(asked[0]!.question).toContain("doesn't lead to a device inside your network")
+    expect(asked[0]!.question).toContain("isn't a device on your network")
     expect(asked[0]!.question).not.toMatch(/office/i)
     expect(lookups).toEqual([])
     // still asks while it is unknown: a quoted line someone else wrote, an address number, a random-looking part

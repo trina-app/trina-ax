@@ -115,7 +115,7 @@ const URL_TEXT = {
   all: { ko: '모든 사이트 허용:' },
   /** the same card in English (a person whose app is in English) */
   en: {
-    unseen: "The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\n{url}",
+    unseen: "The AI wants to open a new address. Check that it holds none of your information.\n\n{url}",
     siteAlways: 'Always allow: other pages on {site} open without asking in all your chats. Remove it in Settings › Allowed for Trina.',
     all: 'Allow all websites:',
     options: ['Open', 'Always allow this site (example.co.kr)', 'Allow all websites', 'Don’t open'],
