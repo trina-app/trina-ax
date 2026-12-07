@@ -88,6 +88,7 @@ import type { ResolveOptions } from './web-fetch'
 import { setWebAllowAll, teamAllowsWebAll, webAllowAll } from './web-allow-all'
 import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
+import { siteCovers } from '../chrome/store'
 import { isDocsPage } from '../docs-help/data'
 
 /** ③: a query string this long needs a person, wherever the URL came from, unless the person's own site allowance or
@@ -933,8 +934,10 @@ export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profi
  * under "Allow all websites" (①d). `offerAll`: the card may offer it (the team allows it, the profile asks per site);
  * `allowAll` turns it on when the person picks it. `siteCard`: the profile decides a plain address by its own site list
  * (GateResult 'profile'): its site card asks for a site it lacks, and a profile limited to its list refuses one outside
- * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. */
-export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; allowAllProfiles?: () => void; siteCard?: boolean }
+ * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. `sites`: the
+ * profile's own allowed sites (chrome_link_sites): any address on one of them is covered like ①b
+ * (docs/decisions/20261207-loosen-web-gates.md). */
+export interface GateProfile { label: string; keepsSites: boolean; sites?: readonly string[]; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; allowAllProfiles?: () => void; siteCard?: boolean }
 
 /**
  * Throws ToolError unless the URL may be fetched. `person` is null outside a chat turn (no one to ask): then only ①
@@ -975,7 +978,8 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   let plain = false
   // a site the person Always allowed (①b), for any address on it: one with a marked part, a user name or an echo of what
   // the AI sent too, like Claude Code once a domain is allowed (docs/decisions/20261207-loosen-web-gates.md)
-  const siteAllowed = () => !!site && allowedSites(db, chatId, o.userId, person).has(site)
+  // (in one of the person's browser profiles, the profile's own site list too: its Always)
+  const siteAllowed = () => !!site && (allowedSites(db, chatId, o.userId, person).has(site) || (!!o.profile?.sites && !(chatId && isConfidentialChat(db, chatId)) && siteCovers(o.profile.sites, parsed.host)))
   // ...and "Allow all websites" (①d) in a turn it applies to, for any address with a site name
   const allAllowed = () => !!site && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)
   if (long && !noEgress && !unattended) {

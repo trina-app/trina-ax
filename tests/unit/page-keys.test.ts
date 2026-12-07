@@ -381,6 +381,20 @@ describe('the server guard around one browser call', () => {
     expect(plain.calls.map((c) => c.tool)).toEqual(['computer', 'read_page'])
   })
 
+  test('stored keys that cannot be read now (a withholding redactor): every key-like value is hidden from the model, as the person\'s own key could be any of them', async () => {
+    const storedShaped = CANARIES['GitHub classic']!.value
+    const r = modelBrowserText(`Your saved token\n${storedShaped}\nHello`, WITHHOLDING)
+    expect(r.text).not.toContain(storedShaped)
+    expect(r.text).toContain(HIDDEN)
+    expect(r.text).toContain('Hello')
+    expect(r.keyScreen).toBe(true)
+    const w = windowOf(() => `- textbox "Saved key" value="${storedShaped}" [ref_1]`)
+    const g = await guardedBrowserCall('read_page', {}, w.call, 'en', WITHHOLDING)
+    expect(JSON.stringify(g.result)).not.toContain(storedShaped)
+    // a readable redactor: the same page key passes (it is not the person's)
+    expect(modelBrowserText(`x ${storedShaped}`, redactorOf(['another-stored-value-QA'])).text).toBe(`x ${storedShaped}`)
+  })
+
   test('maskBrowserResult hides key shapes in the error (the summary and the audit repeat it), keeps the text as shown and the pictures', () => {
     const v = CANARIES['GitHub classic']!.value
     const m = maskBrowserResult({ callId: 'c', ok: false, content: [{ type: 'text', text: `Your token\n${v}` }, { type: 'image', mime: 'image/png', data: 'AAAA' }], error: `Your token\n${v}` })

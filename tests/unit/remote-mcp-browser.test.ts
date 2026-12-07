@@ -426,7 +426,7 @@ describe('asks', () => {
     } finally { rt.publish = publish; stop(); e.ws.close() }
   })
 
-  test('B-55b: an address that is not plain asks with the full address, and a once covers only that address', async () => {
+  test('B-55b: an address that is not plain, on a site the profile does not allow, asks with the full address, and a once covers only that address; on a site it allows it opens', async () => {
     expect(plainBrowserAddress('https://example.com/search?q=shoes')).toBe(true)
     expect(plainBrowserAddress('https://example.com/?d=' + 'x9Fq2LmZ8kP3rT7wV1yB4nC6'.repeat(10))).toBe(false)
     expect(plainBrowserAddress('https://user:pw@example.com/')).toBe(false)
@@ -438,11 +438,19 @@ describe('asks', () => {
     const asks = remoteBrowserOf(h.ctx).asks
     try {
       const c = connect('alice', true)
-      const long1 = 'https://example.com/?d=' + 'Q7xZ2pL9mK4vB8nR3tW6yH1'.repeat(10)
-      const long2 = 'https://example.com/?d=' + 'A1bC2dE3fG4hJ5kL6mN7pQ8'.repeat(10)
+      // the profile allows example.com: every address there opens, a random-looking one too
+      // (docs/decisions/20261207-loosen-web-gates.md)
+      const listed = 'https://example.com/?d=' + 'Q7xZ2pL9mK4vB8nR3tW6yH1'.repeat(10)
+      const shown = await call(c.token, 'navigate', { url: listed })
+      expect(textOf(shown)).not.toContain('site_needed')
+      expect(shown.isError).toBeFalsy()
+      expect(e.calls().length).toBe(1)
+      // not allowed there: the address ask, as before
+      const long1 = 'https://unlisted.example/?d=' + 'Q7xZ2pL9mK4vB8nR3tW6yH1'.repeat(10)
+      const long2 = 'https://unlisted.example/?d=' + 'A1bC2dE3fG4hJ5kL6mN7pQ8'.repeat(10)
       const r = await call(c.token, 'navigate', { url: long1 })
       expect(textOf(r)).toContain('site_needed')
-      expect(e.calls().length).toBe(0)
+      expect(e.calls().length).toBe(1)
       const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(r))![1]!
       const v = asks.view(id, 'alice')!
       expect(v.kind).toBe('address'); expect(v.url).toBe(long1)

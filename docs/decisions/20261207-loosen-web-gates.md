@@ -27,24 +27,35 @@
     a local app's error line kept on its step hide key shapes; step records never keep a browser result
     (step-record.ts); logs keep secret-scrub.ts. Nothing about the log redactor changes.
   - capture_key stays: it moves a key a page shows into a connection without the AI typing it.
+  - Stored keys that cannot be read now (`redactorFor` returns the withholding redactor): the person's own key could be
+    any key on the page, so the model's view falls back to hiding every key-like value (`scanBrowserText`), as before.
+  - A shared chat resumes its engine session (the owner's 2026-11-23 rule: shared chats keep the session like a private
+    one): a key the AI read on one
+    member's page stays in that session, so another member's turn in the same chat can ask about it. Accepted under the
+    owner's "warn once" rule for shared spaces ([20261123-shared-connector-warning-once.md](20261123-shared-connector-warning-once.md):
+    one "others may see it" warning before the first use there, then no more cards).
 - **Rule, addresses:** the person's own allowance covers every address of the site, like Claude Code once a domain is
   allowed: a site they Always allowed (①b) and "Allow all websites" (①d, in a turn it applies to) open an address with
   a marked part, a long name, a user name or password, or an echo without a card (`gateUrl`), also while this server's
   exit address is unknown (①d only, as for a plain address), and a save_url / web_fetch redirect to such an address on
   a covered site is followed without a card (`redirectGuard` with the turn's person, url-gate.ts `allowanceCovers`).
   With nothing allowed the cards stay as they were: the address highlighted, no Always or "Allow all websites" offered
-  on that card (an AI's first try to send data out raises it). The schedule card's "opens while Allow all websites is
+  on that card (an AI's first try to send data out raises it). In one of the person's browser profiles the profile's
+  own site list (`chrome_link_sites`, its Always) covers every address of its sites the same way (`GateProfile.sites`), and
+  so does the MCP browser connection: a site in the profile's list, or one "Allow all sites in this profile" covers,
+  opens a long or random-looking address with no address ask (connectors/remote-mcp/browser.ts). The schedule card's "opens while Allow all websites is
   on" (`opensUnderAllSites`) follows the same rule.
 - **Kept:** an address with no site name (a number, a local name), the office network, a confidential chat, a long
   query in a run nobody watches, another person's switch or Always, banking/payment sites in the person's Chrome, the
   team's own addresses.
-- **Left out:** the MCP browser connection's own "not plain" address ask (connectors/remote-mcp/browser.ts, B-55b)
-  and a Chrome profile's own site list for marked addresses (chat/tools.ts) are unchanged here.
+- **Left out:** the public docs' ko and zh translations of security-and-permissions (already behind).
 - **Why:** Rule A ([20261116-always-allow-final-rule-a.md](20261116-always-allow-final-rule-a.md)): Always allow is
   final; and [20261130-browser-like-claude.md](20261130-browser-like-claude.md): nothing stricter than Claude.
 - **Tests:** tests/unit/page-keys.test.ts (a page key reaches the model, a stored key does not; the error line hides
   shapes), b-browser-key-guard.test.ts (the page as shown to the model; tool_events, audit, steps and the server log hold
   no canary), remote-mcp-browser.test.ts B-55, site-allow.test.ts and web-allow-all.test.ts (allowed: no card;
   nothing allowed: the highlighted card), url-gate-camelcase.test.ts, web-echo.test.ts (a redirect echo under a site
-  Always / Allow all / nothing allowed), ab4-schedule-card.test.ts.
+  Always / Allow all / nothing allowed; an echo hop from an allowed site to one nobody allowed; the team's Always or
+  Allow-all policy off), ab4-schedule-card.test.ts; page-keys.test.ts also a withholding redactor; site-allow.test.ts a
+  profile's own site list; remote-mcp-browser.test.ts B-55b (listed: opens; not listed: the address ask).
 - **Version impact:** patch (two asks loosened and the model's view of a page unmasked; no API shape, no migration).

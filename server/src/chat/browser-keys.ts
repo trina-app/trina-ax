@@ -39,8 +39,11 @@ export function scanBrowserText(text: string, stored?: Redactor, onKeyScreen = f
 }
 
 /** A page text as the model gets it: only the person's stored keys (every form) replaced by HIDDEN; key-like text of any
- * service passes as the page shows it (docs/decisions/20261207-loosen-web-gates.md), and still marks a key screen. */
+ * service passes as the page shows it (docs/decisions/20261207-loosen-web-gates.md), and still marks a key screen.
+ * Stored keys that cannot be read now (a withholding redactor): the person's own key could be any of the page's keys,
+ * so every key-like value is hidden, as before (scanBrowserText). */
 export function modelBrowserText(text: string, stored?: Redactor): { text: string; hidden: number; keyScreen: boolean } {
+  if (stored?.withheld) return scanBrowserText(text, stored)
   const known = stored && !stored.withheld && !nothingToHide(stored) ? stored.hide(text) : text
   const storedHits = known === text ? 0 : Math.max(1, known.split(HIDDEN).length - text.split(HIDDEN).length)
   return { text: known, hidden: storedHits, keyScreen: storedHits > 0 || scanPageText(known, HIDDEN).keyScreen }

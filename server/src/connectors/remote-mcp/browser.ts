@@ -21,7 +21,7 @@ import { PANE_TOOLS, scriptsOf, urlsOf } from '../../realtime/browser-tools'
 import { BatchResume } from '../../realtime/browser-batch'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/private-net'
 import { chromeWindowOf } from '../../chrome/links'
-import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
+import { addLinkSite, allowAllInLink, linkSites, linksOf, siteCovers } from '../../chrome/store'
 import { ownListRefusal, pickProfile, type ChromeProfile } from '../../chrome/profiles'
 import { coveredByAll, linkAllowsAll, setAllProfiles, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { coversTeam, teamHosts } from '../../chrome/team-hosts'
@@ -133,7 +133,7 @@ export const browserTools = [
 ]
 
 /** The connector's initialize lines for the browser (only with mcp:browser). */
-export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${NAMED_BROWSER_RULE} No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call again after they approved it.`
+export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${NAMED_BROWSER_RULE} No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query on such a site, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call again after they approved it.`
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface BrowserOut { content: Content[]; isError?: boolean }
@@ -515,7 +515,11 @@ export class RemoteBrowser {
       // asked, that is its one question, which shows it in full, not the address card's "long or random-looking part":
       // QA run 2, A-27. An office host already allowed asks no office question, so its address keeps the address card)
       const officeAsks = plainOfficeAddress(url) && !(keep && rt.siteGranted(userId, u.host)) && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', u.host, u.href))
-      if (!plainBrowserAddress(url) && !officeAsks && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
+      // a site the profile allows (its own list, or "Allow all sites" there for a site that covers) covers every address
+      // of it, a long or random-looking one too, like Claude Code once a domain is allowed
+      // (docs/decisions/20261207-loosen-web-gates.md); with nothing allowed the address ask stays
+      const siteAllowed = staticPrivateHost(u.host) !== true && (siteCovers(profile.sites, u.host) || (!!profile.allSites && coveredByAll(u.host)))
+      if (!siteAllowed && !plainBrowserAddress(url) && !officeAsks && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
         const no = await ask('address', u.host, u.href)
         if (no) return done(text(no, true), false, { reason: 'address', host: u.host })
       }

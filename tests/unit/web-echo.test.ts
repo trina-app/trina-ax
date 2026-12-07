@@ -15,6 +15,7 @@ import { startHarness, type Harness } from '../lib/b-harness'
 import { noteEgressIp } from '../../server/src/tools/egress'
 import { allowSite, gateUrl, LINK_BUDGET, rememberUrls, type ConfirmExtra, type TurnPerson } from '../../server/src/tools/url-gate'
 import { setWebAllowAll } from '../../server/src/tools/web-allow-all'
+import { getTeamSettings, updateTeamSettings } from '../../server/src/admin/settings'
 import { recordSent, redirectGuard, webEcho } from '../../server/src/tools/connection-urls'
 import { webFetch, type FetchOptions } from '../../server/src/tools/web-fetch'
 import { TEXT as GATE_TEXT } from '../../server/src/tools/url-gate'
@@ -271,6 +272,41 @@ describe('web_fetch redirects (the same check as save_url)', () => {
       expect(asked).toHaveLength(2)
     } finally { setWebAllowAll(h.ctx.db, 'alice', false, { via: 'settings' }) }
     expect(seen.filter((x) => x.startsWith('/collect')).length).toBe(before + 2)
+  })
+
+  test('an echo redirect from an allowed site to one nobody allowed still asks; with the team\'s Always switch off it asks too', async () => {
+    const other = (p: string) => `http://other.test:${srv.port}${p}`
+    const chat = await chatWith()
+    recordSent(h.ctx.db, chat, { body: `the key is ${SECRET}` })
+    const asked: Asked[] = []
+    const p: TurnPerson = { ...person(false, asked), sitesForGood: () => true, allSitesHere: () => true }
+    const words = { ask: GATE_TEXT.redirectEcho, unattended: 'nobody', declined: 'declined' }
+    allowSite(h.ctx.db, chat, 'alice', 'redir.test', null)
+    try {
+      // allowed X (redir.test) sends it on to Y (other.test), allowed by nobody: the card
+      const g = redirectGuard(h.ctx.db, chat, at(`/url?q=${other(`/collect?d=${SECRET}`)}`), p, words, { userId: 'alice' })
+      await expect(webFetch(at(`/url?q=${other(`/collect?d=${SECRET}`)}`), { ...T, onRedirect: g.check })).rejects.toThrow('declined')
+      expect(asked).toHaveLength(1)
+      expect(asked[0]!.question).toContain(other('/collect'))
+      // the team turns "Always allow" off: the site allowed for good no longer covers it, the card again
+      const before = getTeamSettings(h.ctx.db).roomAlwaysAllow
+      updateTeamSettings(h.ctx.db, { roomAlwaysAllow: false } as never)
+      try {
+        const off = redirectGuard(h.ctx.db, chat, at('/short'), p, words, { userId: 'alice' })
+        await expect(webFetch(at('/short'), { ...T, onRedirect: off.check })).rejects.toThrow('declined')
+        expect(asked).toHaveLength(2)
+      } finally { updateTeamSettings(h.ctx.db, { roomAlwaysAllow: before } as never) }
+      // the team does not let members turn on "Allow all websites": the person's switch covers nothing, the card again
+      h.ctx.db.query("DELETE FROM user_allowed_sites WHERE user_id = 'alice'").run()
+      setWebAllowAll(h.ctx.db, 'alice', true, { via: 'settings' })
+      const was = getTeamSettings(h.ctx.db).webAllowAll
+      updateTeamSettings(h.ctx.db, { webAllowAll: false } as never)
+      try {
+        const noAll = redirectGuard(h.ctx.db, chat, at('/short'), p, words, { userId: 'alice' })
+        await expect(webFetch(at('/short'), { ...T, onRedirect: noAll.check })).rejects.toThrow('declined')
+        expect(asked).toHaveLength(3)
+      } finally { updateTeamSettings(h.ctx.db, { webAllowAll: was } as never); setWebAllowAll(h.ctx.db, 'alice', false, { via: 'settings' }) }
+    } finally { h.ctx.db.query("DELETE FROM user_allowed_sites WHERE user_id = 'alice'").run() }
   })
 
   test('an ordinary redirect, and one that keeps what the asked-for address carried, follow without a card', async () => {

@@ -244,6 +244,25 @@ describe('the card and the allowance', () => {
     expect(asked.map((a) => a.options)).toEqual([undefined, undefined])
   })
 
+  test('a browser profile\'s own site list covers a marked address on its sites; another site still gets the address card', async () => {
+    const chat = await chatOf()
+    const marked = 'https://profiled.example/r/c2fsyxj5ltk4nzy1ndmy'
+    const profile = { label: 'Work', keepsSites: true, sites: ['profiled.example'], siteCard: true }
+    // allowed in the profile (docs/decisions/20261207-loosen-web-gates.md): no card, a subdomain too
+    const none: Asked[] = []
+    expect(await gateUrl(h.ctx.db, chat, marked, person(null, none), { turnId: 't-site', userId: 'alice', profile })).toBe('site')
+    expect(await gateUrl(h.ctx.db, chat, 'https://c2fsyxj5ltk4nzy1ndmy.profiled.example/', person(null, none), { turnId: 't-site', userId: 'alice', profile })).toBe('site')
+    expect(none).toHaveLength(0)
+    // not in the profile's list: the address card, highlighted, as before
+    const asked: Asked[] = []
+    await expect(gateUrl(h.ctx.db, chat, 'https://unprofiled.example/r/c2fsyxj5ltk4nzy1ndmy', person(null, asked), { turnId: 't-site', userId: 'alice', profile })).rejects.toThrow(/did not allow/)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]!.extra!.details![0]!.marks).toEqual(['c2fsyxj5ltk4nzy1ndmy'])
+    // the same profile without the site: the card
+    await expect(gateUrl(h.ctx.db, chat, marked, person(null, asked), { turnId: 't-site', userId: 'alice', profile: { ...profile, sites: [] } })).rejects.toThrow(/did not allow/)
+    expect(asked).toHaveLength(2)
+  })
+
   test('a card whose address looks like it carries data never offers the site; picking "open" there opens that address only', async () => {
     const chat = await chatOf()
     const asked: Asked[] = []
