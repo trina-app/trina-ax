@@ -20,7 +20,6 @@ import { demoGuard, freeRoamBody, freeRoamFence, freeRoamRawFenced } from '../de
 import { spoolMultipart, type SpooledFile } from './multipart'
 import { endConnectionAfter } from './tunnel'
 import { assertUploadType } from '../uploads/file-type'
-import { welcomeDoneWindowOpen, welcomeSetupOpen } from '../onboarding/welcome-open'
 
 /** Default JSON body limit; endpoints that need more set it in BODY_LIMITS below (or via kit.handle options). */
 export const DEFAULT_JSON_LIMIT = 1024 * 1024
@@ -87,13 +86,11 @@ export async function readBoundedText(req: Request, maxBytes: number): Promise<s
 
 /** Voice input: sound and video files only (uploads/file-type.ts) */
 const AUDIO_UPLOADS = new Set<Endpoint>([API.transcribe, API.transcribePiece])
-/** Who may call it, and the step-up of the administrative interface (auth/mfa.ts): an admin or owner endpoint answers an
- * owner's or admin's sign-in only after it passed a step-up (403, params.reason step_up_required: the web app opens the
- * step-up screen on a click, never for a background read), except a 'setup' endpoint while the owner's Welcome is not
- * finished (`setupOpen`), a 'setup' read on its end screen right after (`doneOpen`), a 'member-view' read, whose handler
- * answers what a member would see, and an 'own' endpoint (the owner's own Welcome state). Members, guests and
- * every user-level endpoint are never asked. */
-export function enforceAuth(ep: Endpoint, auth: AuthInfo | null, o: { setupOpen?: () => boolean; doneOpen?: () => boolean } = {}) {
+/** Who may call it, and the admin step-up (auth/mfa.ts, docs/decisions/20261207-step-up-google-data-only.md): an
+ * endpoint tagged stepUp 'google-data' (the team's Google data connections) answers an owner's or admin's sign-in only
+ * after it passed a step-up (403, params.reason step_up_required: the web app opens the step-up dialog on a click, never
+ * for a background read), and so does one tagged 'method' (the person's own step-up methods changed with one already). Every other endpoint, and members and guests everywhere, are never asked. */
+export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
   if (ep.auth === 'public') return
   if (!auth) fail('unauthorized')
   if (auth!.user.mustChangePassword && !ep.allowWhilePasswordChange) fail('password_change_required')
@@ -104,18 +101,7 @@ export function enforceAuth(ep: Endpoint, auth: AuthInfo | null, o: { setupOpen?
   if (auth!.session.panel && !PANEL_ENDPOINTS.has(ep)) fail('forbidden')
   if ((ep.auth === 'admin' || ep.auth === 'admin-reauth') && role !== 'admin' && role !== 'owner') fail('forbidden')
   if ((ep.auth === 'owner' || ep.auth === 'owner-reauth') && role !== 'owner') fail('forbidden')
-  if (ep.auth !== 'user' && auth!.session.stepUpNeeded && !stepUpSkipped(ep, o)) {
-    fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
-  }
-}
-
-/** An admin endpoint that answers a sign-in without a step-up: 'member-view' and 'own' always (their handlers decide
- * what such a sign-in gets), 'setup' while the owner's Welcome is open, and a 'setup' READ in the done window right after
- * it was finished (onboarding/welcome-open.ts). */
-function stepUpSkipped(ep: Endpoint, o: { setupOpen?: () => boolean; doneOpen?: () => boolean }): boolean {
-  if (ep.stepUp === 'member-view' || ep.stepUp === 'own') return true
-  if (ep.stepUp !== 'setup') return false
-  return !!o.setupOpen?.() || (ep.method === 'GET' && !!o.doneOpen?.())
+  if ((ep.stepUp === 'google-data' || ep.stepUp === 'method') && auth!.session.stepUpNeeded) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
 }
 
 export class RouteKit {
@@ -134,8 +120,7 @@ export class RouteKit {
       if (!auth && ep.auth !== 'public') { const why = removedSignIn(this.ctx, c.req.raw); if (why) fail('unauthorized', undefined, { params: { reason: 'account_removed', ...(why.guest ? { guest: why.guest, ...(why.team ? { team: why.team } : {}) } : {}) } }) }
       // a free-roam demo (demo/guard.ts): what it fences is refused whoever asks, before the body is read
       if (this.ctx.config.demo) freeRoamFence(this.ctx, ep, { locale: c.get('locale'), contentLength: c.req.header('content-length') ?? null })
-      const now = () => (this.ctx.services.sessions as { now?: () => number }).now?.() ?? Date.now()
-      enforceAuth(ep, auth, { setupOpen: () => welcomeSetupOpen(this.ctx, auth?.user, now()), doneOpen: () => welcomeDoneWindowOpen(this.ctx, auth?.user, now()) })
+      enforceAuth(ep, auth)
 
       const params = c.req.param() as ParamsOf<E>
       let query = undefined as ParsedQueryOf<E>

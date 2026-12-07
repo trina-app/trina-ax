@@ -26,9 +26,9 @@ describe('canManage', () => {
     expect(canManage(me('owner'))).toBe(true)
     expect(canManage(me('admin'))).toBe(true)
   })
-  test('an owner or admin may manage only once the sign-in is stepped up', () => {
-    expect(canManage(me('owner', state()))).toBe(false)
-    expect(canManage(me('admin', state({ methods: { totp: true, google: false } })))).toBe(false)
+  test('an owner or admin manages stepped up or not (only the team\'s Google data asks)', () => {
+    expect(canManage(me('owner', state()))).toBe(true)
+    expect(canManage(me('admin', state({ methods: { totp: true, google: false } })))).toBe(true)
     expect(canManage(me('admin', state({ verified: true })))).toBe(true)
   })
   test('members, guests and nobody never manage', () => {
