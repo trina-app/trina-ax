@@ -796,6 +796,75 @@ export function parsePasted(text: string, style: PasteStyle = 'posix'): PasteRes
 
 const out = (b: Builder): PasteResult => ({ items: b.items, refused: b.refused, notes: b.notes })
 
+// ---- what a person pasted inside a message with other words
+
+/** Words that start a command line Trina reads (a line's words before the first of them are the person's own). */
+const STARTS = new Set([...LAUNCHERS, 'claude', 'codex', 'pip', 'pip3', 'brew'])
+/** A word that is only letters (any script) with closing punctuation: "붙여줘", "부탁해요.", "please", "thanks!" */
+const WORD = /^[\p{L}\p{M}]+[.!?~…,:;)]*$/u
+const NON_ASCII_LETTER = /[^\x00-\x7F]/
+/** The English words of a request that ends a line after a command ("… please", "… add this", "… thank you"). Only
+ * these: a word such as use, set or for may be an argument of the command ("use staging", "set readonly") */
+const EN_REQUEST = /^(please|pls|add|connect|install|this|it|thanks|thank|you|thx)$/i
+
+/** The line's command without the person's words around it: what comes before its first command word, and a closing
+ * request after it (words only, one of them not ASCII, as "붙여줘" / "추가해 주세요", or an English request such as
+ * "please add it"). A word that is part of a path, a flag, a value or a package is never dropped. */
+function lineCommand(line: string): string | null {
+  const words = [...line.matchAll(/\S+/g)].map((m) => ({ w: m[0], at: m.index!, end: m.index! + m[0].length }))
+  const open = (w: string) => w.replace(/^[`'"(<]+/, '')
+  const at = words.findIndex(({ w }) => STARTS.has(programBase(open(w))) || /^https?:\/\//i.test(open(w)))
+  if (at < 0) return null
+  let end = words.length
+  // the longest closing run of plain words that is a request: it starts at a request word (one not in ASCII, as
+  // "붙여줘", or an English request word), and each of its ASCII words is an English request word. An ASCII word before
+  // it ("readonly 붙여줘", "Documents 연결해줘") stays an argument
+  const bare = (w: string) => w.replace(/[.!?~…,:;)]+$/, '')
+  const request = (w: string) => NON_ASCII_LETTER.test(w) || EN_REQUEST.test(bare(w))
+  for (let i = at + 1; i < words.length; i++) {
+    const tail = words.slice(i).map((x) => x.w)
+    if (tail.every((w) => WORD.test(w) && request(w))) { end = i; break }
+  }
+  let cmd = line.slice(words[at]!.at, words[end - 1]!.end)
+  // inline code or quotes around the whole command: `npx -y x`
+  const q = /^([`'"])([\s\S]*)\1$/.exec(cmd)
+  if (q) cmd = q[2]!
+  else if (/^`/.test(cmd) && !cmd.slice(1).includes('`')) cmd = cmd.slice(1)
+  else if (/`$/.test(cmd) && !cmd.slice(0, -1).includes('`')) cmd = cmd.slice(0, -1)
+  return cmd.trim() || null
+}
+
+/** Top-level {...} spans of the text, strings and escapes respected (a JSON block with words before or after it). */
+function jsonSpans(text: string): string[] {
+  const out: string[] = []
+  let depth = 0, start = -1, inStr = false, esc = false
+  for (let i = 0; i < text.length && out.length < PASTE_MAX_ITEMS * 4; i++) {
+    const c = text[i]!
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue }
+    if (c === '"' && depth > 0) inStr = true
+    else if (c === '{') { if (depth++ === 0) start = i }
+    else if (c === '}' && depth > 0 && --depth === 0) out.push(text.slice(start, i + 1))
+  }
+  return out
+}
+
+/**
+ * The connector items a person pasted inside a message that also holds their own words ("npx -y … 붙여줘", a JSON block
+ * and "add this", a fenced block between sentences), for the twin rule (samePasted against what the AI passed):
+ * the whole message, each fenced block, each top-level JSON object and each command line without the words around it.
+ * Only the person's words are dropped, never a part of a command, so a changed argument still differs. Never throws.
+ */
+export function pastedInText(text: string, style: PasteStyle = 'posix'): PastedItem[] {
+  if (typeof text !== 'string' || !text.trim() || new TextEncoder().encode(text).length > PASTE_MAX_BYTES) return []
+  const parts = new Set<string>([text])
+  for (const m of text.matchAll(/(```|~~~)[A-Za-z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\1/g)) parts.add(m[2]!)
+  for (const j of jsonSpans(text)) parts.add(j)
+  for (const line of commandLines(text)) { const c = lineCommand(line); if (c) parts.add(c) }
+  const items: PastedItem[] = []
+  for (const p of parts) for (const i of parsePasted(p, style).items) if (!items.some((x) => samePasted(x, i) && JSON.stringify(x.secrets) === JSON.stringify(i.secrets))) items.push(i)
+  return items
+}
+
 // ---- exact compare
 
 const argKey = (a: PastedArg) => (typeof a === 'string' ? ['s', a] : ['f', a.secret, a.prefix ?? ''])

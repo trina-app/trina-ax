@@ -665,9 +665,9 @@ export function PersonalIntegrationsSwitch({ value, onChange }: { value: boolean
   return <SwitchRow id="ts-personal-integrations" testId="team-personal-integrations" value={value} onChange={onChange} title={t('teamSettings.personalIntegrations')} desc={t('teamSettings.row.personalIntegrationsDesc')} more={t('teamSettings.personalIntegrationsHint')} />
 }
 
-/** "Apps on your computer" (default on; docs/decisions/20261118-local-app-connectors.md): members may connect a program on
- * their own computer (Aside, ego lite ...) that the desktop app runs for the AI. Off: none can be added, the ones there
- * are not used. */
+/** "Programs as connectors" (once "Apps on your computer"; default on; docs/decisions/20261118-local-app-connectors.md,
+ * 20261206-paste-connect.md): one switch for programs on the person's own computer (Aside, ego lite ...) that the desktop
+ * app runs for the AI, and programs on the team server. Off: none can be added, the ones there are not used. */
 export function LocalAppsSwitch({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   const t = useT()
   return <SwitchRow id="ts-local-apps" testId="team-local-apps" value={value} onChange={onChange} title={t('teamSettings.localApps')} desc={t('teamSettings.row.localAppsDesc')} more={t('teamSettings.localAppsHint')} />

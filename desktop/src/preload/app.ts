@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; dictationScope?: string; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number; terminalChat?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -84,6 +84,22 @@ const bridge: DesktopBridge = {
         terminalRules: {
           list: () => ipcRenderer.invoke('bridge:terminal-rules'),
           remove: (id: string) => ipcRenderer.invoke('bridge:terminal-remove-rule', String(id)),
+        },
+      }
+    : {}),
+  // the chat's folder chip, the run card's place, the folder panel and a run's output (main.ts bridge:terminal-*): the page
+  // never answers a run
+  ...(info?.terminalChat
+    ? {
+        terminalChat: {
+          version: info.terminalChat,
+          composerBox: (box: unknown) => ipcRenderer.send('bridge:terminal-composer', box && typeof box === 'object' ? { ...(box as object) } : null),
+          openFolder: (box: unknown) => ipcRenderer.send('bridge:terminal-panel', box && typeof box === 'object' ? { ...(box as object) } : null),
+          chip: () => ipcRenderer.invoke('bridge:terminal-chip'),
+          onChip: on('bridge:terminal-chip'),
+          output: (callId: string) => ipcRenderer.invoke('bridge:terminal-output', String(callId)),
+          // Auto mode's sheet on the app's own card (the page only opens it; the mode chosen comes back)
+          autoMode: (o?: unknown) => ipcRenderer.invoke('bridge:terminal-auto-mode', o && typeof o === 'object' ? { ...(o as object) } : {}),
         },
       }
     : {}),

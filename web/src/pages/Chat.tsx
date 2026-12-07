@@ -36,6 +36,7 @@ import { api, API, errorText, isApiError } from '../lib/api'
 import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProject, refusalKey, refusalReason, shareBlockOf, shareKindOf, sharedRights } from '../lib/sharedChat'
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
+import { FolderChip } from '../components/chat/FolderChip'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
 import { fromWire } from '../lib/roomRefs'
@@ -881,6 +882,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})}
             extra={latestMine ? <Button size="sm" variant="ghost" onClick={() => setSendingLatest({ id: latestMine.id, content: latestMine.content })} className="shrink-0 pointer-coarse:min-h-11" data-testid="chat-send-latest">{t('chat.shareToRoom')}</Button> : undefined} />
         )}
+        {/* the chat's folder on this computer (the desktop app's own folder panel opens under it) */}
+        {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
         {isDesktop() && <BrowserToggle />}
         {chat && phone && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
         {sendingLatest && <ShareToRoom chatId={chatId} messageId={sendingLatest.id} answer={sendingLatest.content} roomId={sideRoomId ?? undefined} onClose={() => setSendingLatest(null)} />}
@@ -963,6 +966,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             ref={composer}
             // "no usable AI" above the box, unless the newest answer failed for want of AI: its own line has the button
             aiBand={!noAiError(messages.at(-1))}
+            reportBox
             draftId={chatId}
             ensureChat={async () => chatId}
             running={runningMine}

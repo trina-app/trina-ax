@@ -174,6 +174,7 @@ const reasonOf = (body: any): string | undefined => {
 /** Is this a status where a waking or busy server may answer later (retry)? */
 const retryable = (s: number) => s === 0 || s === 502 || s === 503 || s === 504
 
+const uniq = (xs: string[]): string[] => [...new Set(xs)]
 const emptyReport = (): SyncReport => ({ outcome: 'synced', received: 0, sent: 0, combine: [], problems: [], badNames: [], caseClash: [], held: 0, unsent: 0, trashed: 0, notDeleted: 0, localOnly: 0, onlineOnly: [], limitedHere: [] })
 /** `p` is `folder` or inside it (compared in NFC: `folder` may be the team's name of a folder here) */
 const under = (p: string, folder: string) => { const a = nfc(p), b = nfc(folder); return a === b || a.startsWith(`${b}/`) }
@@ -219,6 +220,8 @@ export class FolderSync {
   get heldCount(): number { return this.state.held.length + this.state.heldDeletes.length }
   get media(): SyncState['media'] { return this.state.media }
   get leftOut(): string[] { return this.state.leftOut }
+  /** files that wait for the AI's combine, as the last sync learnt them */
+  get combineWaiting(): string[] { return this.state.combine }
 
   /** The received-code flag of this folder (null: none; flags.ts, by real path). */
   flag(): { files: string[] } | null {
@@ -284,20 +287,29 @@ export class FolderSync {
         // still refused: some folders here have their own access now (the server names none): a plain line, not 'other'
         try { sent = await this.send(o, until, r) } catch (e2) { if (e2 instanceof Limited) throw new Off('left_out'); throw e2 }
       }
+      // the files that wait in this chat for the AI's combine, as the team names them at the last receive (absent: an
+      // older server, which only the send that made a conflict tells)
+      let waiting: string[] | undefined
       if (sent === 'combine') {
         // the team moved on since this computer's point: receive first, then send again once
-        await this.receive(o.chatId, until, r)
+        waiting = await this.receive(o.chatId, until, r)
         const again = await this.send(o, until, r)
         // the team changed the folder again meanwhile: the next moment tries again
         if (again === 'combine') throw new Off('busy')
       }
-      if (!o.sendOnly) await this.receive(o.chatId, until, r)
+      if (!o.sendOnly) waiting = await this.receive(o.chatId, until, r)
+      // every sync reports what still waits, not only the one whose send made the conflict: the turn-start sync makes it
+      // and the run's own sync right after sends nothing new (Linux app QA item 6); a send-only sync keeps what it knew
+      this.state.combine = uniq(waiting ? [...waiting, ...r.combine] : o.sendOnly ? [...this.state.combine, ...r.combine] : r.combine)
+      r.combine = [...this.state.combine]
       if (r.combine.length) r.outcome = 'combine'
       this.state.lastSync = (this.o.now?.() ?? new Date()).getTime()
     } catch (e) {
       if (e instanceof Offline) r.outcome = 'offline'
       else if (e instanceof Off) { r.outcome = 'off'; r.off = e.why; if (e.said) r.message = e.said }
       else { r.outcome = 'off'; r.off = 'other'; r.problems.push(String((e as Error)?.message ?? e).slice(0, 200)) }
+      // a conflict this sync made still waits
+      if (r.combine.length) this.state.combine = uniq([...this.state.combine, ...r.combine])
     }
     return this.finish(r)
   }
@@ -730,9 +742,12 @@ export class FolderSync {
     return { file, list }
   }
 
-  private async receive(chatId: string, until: number, r: SyncReport) {
+  /** The team's changes since this computer's point; the files that wait for the AI's combine in this chat (undefined:
+   * an older server that does not say) */
+  private async receive(chatId: string, until: number, r: SyncReport): Promise<string[] | undefined> {
     const got = await this.fetchChanges(chatId, this.state.head, until)
     try { await this.apply(got.file, got.list, r) } finally { fs.rmSync(got.file, { force: true }) }
+    return Array.isArray(got.list.waiting) ? got.list.waiting.filter((p): p is string => typeof p === 'string') : undefined
   }
 
   /** a name for a copy next to `rel`: "index (Team version 2026-12-03 14.05).html" */

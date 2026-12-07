@@ -28,8 +28,6 @@ const SAME: Record<string, string> = {
   'desktop:pane.title': 'id',
   'desktop:signin.emailLabel': 'id',
   // "Folder" is the Indonesian word too
-  'desktop:term.filesOutWhere': 'id',
-  'desktop:term.window': 'id es',
   'desktop:workFiles.desktop': 'id',
   'web:activity.chip.admin': 'id',
   'web:activity.detail.item': 'id',
@@ -105,6 +103,7 @@ const SAME: Record<string, string> = {
   'web:system.exportWhat.chats': 'es',
   'web:system.host': 'id',
   'web:system.row.status': 'id',
+  'web:programs.state': 'id',
   'web:tabs.chats': 'es',
   'web:teamLink.skill': 'id',
   'web:teamSettings.section.general': 'es',

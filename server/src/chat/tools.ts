@@ -80,7 +80,7 @@ import { recordSkillRead, recordSkillUse } from '../admin/skill-usage'
 import { templateToolRefusal } from './schedule-templates'
 import { cleanAiTitle, graphemes, setAiTitle, titleToolOffered } from './title'
 import { recordSent } from '../tools/connection-urls'
-import { BOX_SHELL_TOOL, boxShellTool, callerOf } from '../devenv/tool'
+import { BOX_SHELL_TOOL, boxShellTool, callerOf, type BoxShellHost } from '../devenv/tool'
 import { mayRunCommands } from '../devenv/setting'
 import { inOldWorkFolder, noteSharedReads, runsInWorkFolder, spaceOf, workFolderAt, workFolderChange } from '../devenv/srt/runner'
 import { NO_WORK_WORDS, workUnavailableText } from '../devenv/work-files'
@@ -107,6 +107,7 @@ import { lookingAtOff, lookingAtTool } from './looking-at'
 import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
 import { historyOff, historyTool } from './browser-history'
 import { TERMINAL_TOOL_NAMES, terminalOff, terminalTool } from './terminal-tools'
+import { HOOK_TOOL, permissionPromptTool, RESERVED_TOOL_NAMES, terminalCheckTool, terminalWriteTool } from './terminal-auto'
 import { pastChatsOff, pastChatsTool } from './past-chats'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
@@ -188,7 +189,7 @@ export const B_TOOL_DESCRIPTIONS = {
   forget: 'Forget one memory by its id (the ids are shown in the memories block of your instructions).',
   ask_user: 'Ask the user on a card, only when a clear request cannot just be done with sensible defaults (see the rule on acting first). Each thing to know is its own item in questions (1-4), with its own short question and options (allowText: a text box too; multiple: pick several); they answer all on one card with one send. Never pack a list of questions into one question\'s text. When more than one thing is unclear (which file, and to whom or where), ask about all of them on this one card rather than guessing the rest. The call waits and returns {"answer": ...}: for one question, an option value or their own text (a list when multiple); for several, one text with each question and its answer (one left blank says so). {"skipped": true}: skipped. In a watched chat, a question still open after a while returns {"asked": true, note} and the card stays open (their answer then comes as their next message); a scheduled run or a question from Slack returns {"skipped": true} when nobody answers in time.',
   todo_write: 'Keep a to-do list for this answer: the user sees it as a checklist under your answer that updates in place. Use it for work of 3 or more steps, or when the user gives several things to do: write the list before you start, mark an item in_progress just before you work on it (one at a time) and completed as soon as it is done, and add items you find on the way. Each call replaces the whole list. content: the task in the imperative ("Read the March invoices"); activeForm: the same while under way ("Reading the March invoices"). Skip it for a single or quick task, or a plain question.',
-  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http. A key you made on the service\'s own site and kept with capture_key goes in as capturedKey: saved and checked with no card (you never see it). Without it the user pastes their key into a card or signs in there (pass the service\'s own page where the key is made as keyPage, or a help page about it as keyHelp). Never ask for a key in the chat. When the user says they already have a key or token, pass method "key": a service that takes one shows a key field. Every result after a card has "card": which one the user saw (kind sign_in, key, address_with_key, nothing_to_give or google_sign_in; reconnect true for one they had that needed a new sign-in or key). Returns {"connected": true, "name", "status", "tools", "note"} once it works; {"saved": true, "connected": false, "verify"} when it is saved but its check was not clear (confirm with one read call); {"connected": false, "reason"} when the service did not take a captured key; {"skipped": true, "reason"} when the user closed the card or it ran out (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why. Say exactly what it returned. The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
+  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http. A key you made on the service\'s own site and kept with capture_key goes in as capturedKey: saved and checked with no card (you never see it). Without it the user pastes their key into a card or signs in there (pass the service\'s own page where the key is made as keyPage, or a help page about it as keyHelp). Never ask for a key in the chat. When the user pastes a command or config to add (npx, uvx, docker run, claude mcp add, codex mcp add, an mcpServers block) and says to add it, pass it as pasted, alone (their text exactly, with a short name): the card shows the exact command, where it runs and who uses it, and takes its keys; never run it yourself. When the user says they already have a key or token, pass method "key": a service that takes one shows a key field. Every result after a card has "card": which one the user saw (kind sign_in, key, address_with_key, nothing_to_give, google_sign_in or program; reconnect true for one they had that needed a new sign-in or key). Returns {"connected": true, "name", "status", "tools", "note"} once it works; for pasted, {"programs": [{"name", "connected", "status", "happened"}]}; {"saved": true, "connected": false, "verify"} when it is saved but its check was not clear (confirm with one read call); {"connected": false, "reason"} when the service did not take a captured key; {"skipped": true, "reason"} when the user closed the card or it ran out (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why. Say exactly what it returned. The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
   set_title: 'Name this new chat: a short title in the user\'s language that says what the person wants (2-60 characters). Call it once, early in your answer. Never put keys, tokens, passwords, personal data or quotes of the message in it.',
   skill: 'Load one of the user\'s skills (a saved team or personal workflow) by its name as listed under Team skills in your instructions, and get its full steps. Call it when a request matches a skill, before you follow it; then follow the steps and say which skill you used. A folder skill\'s other files are read with read, relative to the folder the result names.',
   find_skills: 'Search the skills the user can use by words (their names, descriptions and folders), best first, at most 10; with no word in common it lists the skills the user uses most. Use it when no skill in your instructions\' list clearly fits but the request looks like a saved workflow (the list may be cut). Then load the one that fits with skill.',
@@ -311,6 +312,8 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     // (the asker's own in-app browser too, each call behind their one notice: docs/decisions/20261126-shared-chat-own-tools.md)
     if (exec.shared && !SHARED_TOOLS.has(t.name) && !o.connection && !o.browser) return false
     if (t.name in FILE_TOOLS || tools.has(t.name)) { exec.rt.log.warn('turn tool name taken, skipped', { tool: t.name }); return false }
+    // the hook's tool name is reserved: only Trina's own (chat/terminal-auto.ts), never a connector's tool of that name
+    if (RESERVED_TOOL_NAMES.has(t.name) && !(t as unknown as Record<symbol, unknown>)[HOOK_TOOL]) { exec.rt.log.warn('reserved tool name, skipped', { tool: t.name }); return false }
     tools.set(t.name, t)
     if (t.label) labels.set(t.name, t.label.bind(t))
     return true
@@ -386,6 +389,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the desktop terminal (chat/terminal-tools.ts): a chat the person sends from their desktop app (shared chats from an
   // app of TERMINAL_BRIDGE_VERSION_SHARED, behind their one notice; terminal_files only from such an app)
   for (const n of TERMINAL_TOOL_NAMES) if (!terminalOff(exec, n)) add(terminalTool(exec, n))
+  // Auto mode's rule check (chat/terminal-auto.ts): only in a turn that runs in Auto, for Claude Code's hook alone (the
+  // model never has it: engine/claude.ts denies it)
+  if (exec.terminalAuto && !terminalOff(exec, 'terminal_run')) { add(terminalCheckTool(exec)); add(permissionPromptTool(exec)); add(terminalWriteTool(exec)) }
   // the person's past chats and the shared ones they can open (chat/past-chats.ts): their own chat and a shared one (hits
   // some people there cannot open behind the read card); never a scheduled run, Slack, a template or restricted run, a
   // confidential chat (add())
@@ -411,8 +417,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   if (exec.files) exec.files.placeInput = (value, dest, max, signal) => stagePlaceInput(exec, exec.files, value, dest, max, signal)
   if (exec.devEnv) {
     const person = turnPerson(exec)
-    add(boxShellTool({
-      queueStep: boxShellQueueStep(exec),
+    const host: BoxShellHost = {
       ctx: exec.rt.ctx, project: exec.devEnv.project, userId: exec.spec.userId, turnId: exec.spec.turnId, chatId: exec.spec.chatId, signal: exec.abort.signal,
       ...(exec.devEnv.shared ? { shared: exec.devEnv.shared } : {}),
       ...(exec.devEnv.documents ? { documents: true } : {}),
@@ -437,7 +442,11 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
         const answer = await exec.waitForPerson({ kind: 'dev_env_site', requestId: uuidv7(), host, command, ...(o?.listFull ? { listFull: true as const } : {}), expiresAt: new Date(Date.now() + exec.rt.askUserTimeoutMs()).toISOString() }, { timeoutMs: exec.rt.askUserTimeoutMs() })
         return answer === 'once' || answer === 'always' || answer === 'deny' ? answer : null
       },
-    }))
+    }
+    add(boxShellTool({ ...host, queueStep: boxShellQueueStep(exec) }))
+    // a paste card's install line (chat/connect-paste.ts) runs through the same host, only where box_shell is offered
+    // (not a confidential chat, where add() keeps to the local tools)
+    if (tools.has(BOX_SHELL_TOOL)) exec.boxShellHost = host
   }
   // the chat's work folder (devenv/work-files.ts): read opens what box_shell's commands made there, and
   // save_work_file hands a finished file over. Only where box_shell itself was offered (not a confidential chat, where
@@ -2639,5 +2648,6 @@ function captureKeyTool(exec: TurnExec, browserSchema: ((t: { inputSchema: unkno
 
 /** the person has an app on their computer connected (it may drive their browser) */
 function hasLocalApp(db: import('bun:sqlite').Database, userId: string): boolean {
-  try { return !!db.query("SELECT 1 FROM integrations WHERE local_app IS NOT NULL AND scope = 'personal' AND owner_user_id = ? LIMIT 1").get(userId) } catch { return false }
+  // (a program on the team server never drives their browser: only the computer's)
+  try { return !!db.query("SELECT 1 FROM integrations WHERE local_app IS NOT NULL AND json_extract(local_app, '$.runsOn') IS NOT 'server' AND scope = 'personal' AND owner_user_id = ? LIMIT 1").get(userId) } catch { return false }
 }

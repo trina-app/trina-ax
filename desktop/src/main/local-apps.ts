@@ -8,6 +8,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { LocalApps, sealable, type LocalAppsDeps } from '../common/local-apps'
 import { t, type UiLocale } from '../common/i18n'
+import { localConfirmView, type LocalConfirmView } from '../common/local-confirm'
+import { askLocalConfirm } from './local-confirm-window'
 
 interface Entry { confirmed?: string; settings?: string }
 interface Saved { v: 1; teams: Record<string, Record<string, Entry>> }
@@ -20,7 +22,9 @@ export class LocalAppsHost {
   private file: string
   private data: Saved
 
-  constructor(private o: { userData: string; parent: () => BaseWindow | null; locale: () => UiLocale; teamLabel: (team: string) => string; onChange: (team: string, id: string, running: boolean) => void; onConfirmed?: (team: string, id: string) => void; onAsking?: (team: string, s: { id: string; name: string; asking: boolean }) => void; deps?: Partial<LocalAppsDeps> }) {
+  /** `preload`: the confirm window's preload (dist/preload-local-confirm.cjs), for a program that needs values;
+   * `askValues`: tests only, another way to ask for them */
+  constructor(private o: { userData: string; parent: () => BaseWindow | null; locale: () => UiLocale; teamLabel: (team: string) => string; onChange: (team: string, id: string, running: boolean) => void; onConfirmed?: (team: string, id: string) => void; onAsking?: (team: string, s: { id: string; name: string; asking: boolean }) => void; deps?: Partial<LocalAppsDeps>; preload?: string; askValues?: (parent: BaseWindow, view: LocalConfirmView) => Promise<Record<string, string> | null> }) {
     this.file = path.join(o.userData, 'local-apps.json')
     this.data = this.read()
     this.apps = new LocalApps({
@@ -98,17 +102,35 @@ export class LocalAppsHost {
     return true
   }
 
-  private async confirm(c: { team: string; id: string; name: string; lines: string[]; program: string }): Promise<boolean> {
+  private async confirm(c: { team: string; id: string; name: string; lines: string[]; program: string; fields: string[] }): Promise<boolean> {
     const parent = this.o.parent()
     if (!parent) return false
     // the window comes back from the Dock or the taskbar and draws the eye (a dialog over a hidden window waited
     // unseen while the chat spun: QA on Windows, 2026-11-24); its page says it is asking until it is answered
     try { if (parent.isMinimized()) parent.restore(); parent.flashFrame(true) } catch {}
     this.o.onAsking?.(c.team, { id: c.id, name: c.name, asking: true })
-    try { return await this.ask(parent, c) } finally {
+    try { return c.fields.length ? await this.askWithValues(parent, c) : await this.ask(parent, c) } finally {
       try { parent.flashFrame(false) } catch {}
       this.o.onAsking?.(c.team, { id: c.id, name: c.name, asking: false })
     }
+  }
+
+  /** The program needs values that this computer has none of yet: the app's own window asks for each, with the same
+   * words and command as the message box. A yes keeps them sealed here first (never sent anywhere). Where nothing can
+   * be sealed (no keychain for this app) the values cannot be kept: the message box asks, and the program starts
+   * without them (it says what it misses). */
+  private async askWithValues(parent: BaseWindow, c: { team: string; id: string; name: string; lines: string[]; program: string; fields: string[] }): Promise<boolean> {
+    if (!sealable(process.platform, () => safeStorage.isEncryptionAvailable(), () => safeStorage.getSelectedStorageBackend())) return this.ask(parent, c)
+    const view = localConfirmView(this.o.locale(), { name: c.name, team: this.o.teamLabel(c.team), lines: c.lines, program: c.program, fields: c.fields })
+    const preload = this.o.preload
+    const ask = this.o.askValues ?? (preload ? (p: BaseWindow, v: LocalConfirmView) => askLocalConfirm({ parent: p, preload, view: v }) : null)
+    if (!ask) return this.ask(parent, c)
+    const values = await ask(parent, view)
+    if (!values) return false
+    const clean: Record<string, string> = { ...this.settings(c.team, c.id), ...values }
+    if (Object.keys(clean).length > 20) return false
+    this.put(c.team, c.id, { settings: safeStorage.encryptString(JSON.stringify(clean)).toString('base64') })
+    return true
   }
 
   private async ask(parent: BaseWindow, c: { team: string; name: string; lines: string[]; program: string }): Promise<boolean> {

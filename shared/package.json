@@ -19,6 +19,7 @@
     "./file-scan": "./src/file-scan.ts",
     "./api": "./src/api/index.ts",
     "./connect/paste": "./src/connect/paste.ts",
+    "./connect/program": "./src/connect/program.ts",
     "./connect/codex-toml": "./src/connect/codex-toml.ts",
     "./relay-protocol": "./src/relay-protocol/index.ts",
     "./install": "./src/install.ts",

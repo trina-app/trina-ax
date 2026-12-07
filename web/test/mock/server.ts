@@ -644,6 +644,11 @@ export class MockServer {
   /** External services (like server/src/integrations): personal and team connections. Keys and tokens are kept apart
    * and never go back out (only `hasSecret`). */
   integrations: MockIntegration[] = []
+  /** programs on the team server (like integrations/connections/stdio-srt.ts): whether each runs now and its error log
+   * while it needs a look; `programsReady`: this server runs programs (POST /__test/program {ready: true}; off until a
+   * test turns it on, so Settings' Add custom connector stays as before for every other spec) */
+  programs = new Map<string, { running: boolean; log: string | null }>()
+  programsReady = false
   plugins = new MockPlugins()
   /** Gmail, Google Calendar, Google Docs, Google Sheets (test/mock/googleApps.ts): nothing set up until a test does */
   googleApps = new MockGoogleApps()
@@ -880,6 +885,8 @@ export class MockServer {
     this.credLogins.clear()
     this.busyOnce.clear()
     this.integrations = []
+    this.programs.clear()
+    this.programsReady = false
     this.plugins.reset()
     this.googleApps.reset()
     this.afterDismissed = []
@@ -2344,6 +2351,44 @@ export class MockServer {
         prompt += ' connectcontinued'
       } else prompt += ' connectskipped'
     }
+    if (/pasteconnect/i.test(prompt)) {
+      // like server/src/chat/connect-paste.ts: the person pasted a command and said "add this"; the card shows the exact
+      // command (each secret as ••••), where it runs, who uses it (Everyone for an owner or admin) and a field for each
+      // secret. Variants by word: "caution" (not exactly what was pasted, its key not in the message), "two" (a config
+      // with two servers), "computer" (from the desktop app: this computer or the team server)
+      const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+      const lead = '붙여 넣은 프로그램을 추가할게요. 카드에서 확인하고 연결해 주세요.\n\n'
+      assistant.content += lead
+      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset: 0, text: lead } })
+      const card = step({ id: 'pc1', kind: 'tool', tool: 'connect_service', label: '서비스 연결 · Acme files' })
+      put(card)
+      const requestId = 'pc-files'
+      const caution = /caution/i.test(prompt)
+      const two = /\btwo\b/i.test(prompt)
+      // "installonly": one install line; "install": a program and an install line (PR-7: the person's own, "Just me")
+      const cow = { name: 'cowsay', line: "npm install -g --no-fund --no-audit 'cowsay'", fields: [], caution: false, install: true as const }
+      const items = /installonly/i.test(prompt) ? [cow] : /\binstall\b/i.test(prompt) ? [{ name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1', fields: [], caution: false }, cow] : two
+        ? [
+            { name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1 --root ~/Documents/Acme', fields: [], caution: false },
+            { name: 'acme-crm', line: 'npx -y @acme/crm-mcp --api-key ••••', fields: [{ name: 'API_KEY', filled: false }], caution: true },
+          ]
+        : [{ name: 'acme-files', line: 'npx -y @acme/files-mcp@2.4.1 --workspace marketing-team-shared-folder --api-key ••••', fields: [{ name: 'API_KEY', filled: true }, ...(caution ? [{ name: 'ACME_REGION', filled: false }] : [])], caution }]
+      const admin = user.role === 'owner' || user.role === 'admin'
+      const request: TurnRequest = {
+        kind: 'connect_service', requestId, target: 'program', name: items.map((x) => x.name).join(', '), scope: 'personal',
+        program: { items, places: /computer/i.test(prompt) ? ['computer', 'server'] : ['server'], everyone: admin && !/installonly/i.test(prompt) },
+        why: 'Acme 파일을 AI가 읽을 수 있게 붙여 달라고 하셨어요.', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      }
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request })
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const outcome = await Promise.race([new Promise((r) => this.pendingAsk.set(turnId, r)), sleep(60_000).then(() => ({ outcome: 'skipped' }))]) as { outcome?: string }
+      this.openAsks.delete(turnId)
+      this.pendingAsk.delete(turnId)
+      pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
+      const connected = outcome?.outcome === 'connected'
+      put({ ...card, status: connected ? 'ok' : 'error', detail: connected ? '연결됨' : '연결 안 됨', endedAt: now() })
+      prompt += connected ? ' pasteadded' : ' pasteskipped'
+    }
     if (/connecttemplate/i.test(prompt)) {
       // like server/src/chat/connect-service.ts: the connect card for an admin's template this person has not connected
       // (the person's own key, the template's address); it stays until the turn's time for it runs out
@@ -2858,6 +2903,10 @@ export class MockServer {
         ? '채널별 매출이에요.\n\n| 채널 | 이번 달 매출 | 지난달 매출 | 주문 수 | 메모 |\n|---|---|---|---|---|\n| 온라인 스토어 | 1,234,567,890원 | ₩987,654,321 | 12,345건 | 주말 할인 행사 덕분에 늘었어요 |\n| 오프라인 매장 | 98,765,432원 | ₩87,654,321 | 3,210건 | 비슷해요 |\n'
       : /한 줄로/.test(prompt)
         ? '로고 시안은 수요일까지 2개 받기로 했어요. 피드백은 금요일 회의 전에 이 스레드에 모아요.'
+      : /pasteadded/.test(prompt)
+        ? 'Acme files를 팀 서버에 추가했어요. 이제 파일을 찾아볼게요.'
+      : /pasteskipped/.test(prompt)
+        ? '추가하지 않았어요. 필요하면 다시 말씀해 주세요.'
       : /connectcontinued/.test(prompt)
         ? 'Notion의 「출시 계획」 페이지 요약이에요.\n\n- 출시일: 12월 3일\n- 담당: 영업팀'
       : /connectskipped/.test(prompt)
@@ -3779,6 +3828,8 @@ export class MockServer {
       const open = this.openAsks.get(c.params.id!)
       const r = this.pendingAsk.get(c.params.id!)
       if (!open || open.request.kind !== 'connect_service' || open.request.requestId !== c.body.requestId || !r) fail('conflict', 409, '이 카드는 이미 닫혔어요.')
+      // a paste card: like the server, "Everyone" only for an owner or admin, read again here (403 otherwise)
+      if (c.body.action === 'connect' && c.body.program?.who === 'everyone' && c.user.role !== 'owner' && c.user.role !== 'admin') fail('forbidden', 403, '팀 연결은 관리자만 추가할 수 있어요.')
       this.pendingAsk.delete(c.params.id!)
       if (c.body.action === 'skip') { r!({ outcome: 'skipped' }); return { state: 'skipped' as const } }
       r!({ outcome: 'connected' })
@@ -5895,6 +5946,8 @@ export class MockServer {
     listIntegrations: (c) => ({
       items: this.integrations.filter((x) => this.integrationAllows(x, c.user)).map((x) => this.integrationView(x, c.user)),
       personalAllowed: this.settings.personalIntegrations,
+      // like service.ts list: members' own apps and programs (the team's "Programs as connectors" switch)
+      localAllowed: this.settings.personalIntegrations && this.settings.localApps !== false,
       // like server/src/integrations/connections/service.ts: the tools the team recommends ("팀 추천")
       recommendedTools: this.settings.recommendedTools ?? [],
     }),
@@ -5984,6 +6037,36 @@ export class MockServer {
       return f.flow
     },
     listTeamIntegrations: (c) => ({ items: this.integrations.filter((x) => x.scope === 'team').map((x) => this.integrationView(x, c.user)) }),
+    // programs on the team server (like routes/integrations.ts and service.ts createProgram / programState / controlProgram)
+    programsReady: () => ({ ready: this.programsReady && this.settings.localApps !== false }),
+    createProgramIntegration: async (c) => {
+      if (c.body.scope === 'team' && c.user.role === 'member') fail('forbidden', 403, '팀 전체가 쓰는 프로그램은 소유자나 관리자만 추가할 수 있어요.')
+      if (c.body.scope === 'personal' && !this.settings.personalIntegrations) fail('forbidden', 403, '팀에서 개인 연결을 꺼 두었어요.')
+      if (this.settings.localApps === false) fail('forbidden', 403, "팀에서 '프로그램을 커넥터로'를 꺼 두었어요. 관리자에게 알려 주세요.")
+      if (!this.programsReady) fail('unavailable', 503, '이 서버는 프로그램을 실행할 수 없어요.')
+      const names = [...new Set([...c.body.spec.env, ...c.body.spec.args.flatMap((a: string | { secret: string }) => (typeof a === 'string' ? [] : [a.secret]))])]
+      const values: Record<string, string> = {}
+      for (const v of c.body.values) values[v.name] = (await this.sealer.unseal(v.sealed, 'integration.secret').catch(() => fail('validation', 400, '보낸 값을 열 수 없어요.'))).trim()
+      const missing = names.filter((n) => !values[n])
+      if (missing.length) fail('validation', 400, `값이 필요해요: ${missing.join(', ')}`, { 'body.values': 'empty' })
+      return { status: 201, body: this.addProgram(c.user, { name: c.body.name, scope: c.body.scope, spec: { ...c.body.spec, runsOn: 'server' }, secret: names.length ? JSON.stringify(values) : null }) }
+    },
+    integrationProgram: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id)
+      if (x.local?.adapter !== 'mcp' || x.local.runsOn !== 'server') return fail('not_found', 404)
+      return this.programs.get(x.id) ?? { running: false, log: null }
+    },
+    controlIntegrationProgram: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id)
+      if (x.local?.adapter !== 'mcp' || x.local.runsOn !== 'server') return fail('not_found', 404)
+      // Stop changes nothing of the connection itself (service.ts controlProgram): not even its updatedAt
+      if (c.body.action === 'stop') this.programs.set(x.id, { running: false, log: null })
+      else {
+        this.programs.set(x.id, { running: true, log: null })
+        Object.assign(x, { status: 'connected', lastError: null, lastErrorReason: null, tools: FAKE_MCP_TOOLS.slice(0, 2).map((t) => ({ ...t, enabled: !x.disabledTools.includes(t.name) })), toolsUpdatedAt: now(), updatedAt: now() })
+      }
+      return this.integrationView(x, c.user)
+    },
     // like server/src/integrations/connections/requests.ts: only the member asked sees or answers a request; no key in it
     // a member's own view never names the admin who asked (requests.ts view forMember)
     listIntegrationRequests: (c) => ({ items: this.integrationRequests.filter((r) => r.user.id === c.user.id && this.requestState(r) === 'waiting').map((r) => ({ ...this.requestView(r), requestedBy: null })) }),
@@ -6680,6 +6763,23 @@ export class MockServer {
     this.checkIntegration(x)
     return this.integrationView(x, u)
   }
+  /** a program on the team server, started and checked (like service.ts createProgram): two tools, running */
+  addProgram(u: User, o: { name: string; scope: 'personal' | 'team'; spec: Integration['local'] & object; secret: string | null; needsLook?: boolean }): Integration {
+    const slug = o.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'mcp'
+    const x: MockIntegration = {
+      id: uuidv7(), scope: o.scope, kind: 'local', name: o.name, slug, url: '', auth: 'none', authHeader: null, account: null, notes: null, writePolicy: 'ask',
+      status: o.needsLook ? 'error' : 'connected', lastError: o.needsLook ? connectionSay('program_crashed', 'ko') : null, lastErrorReason: o.needsLook ? 'program_crashed' : null,
+      tools: FAKE_MCP_TOOLS.slice(0, 2).map((t) => ({ ...t, enabled: true })), toolsUpdatedAt: now(),
+      access: o.scope === 'team' ? { everyone: true, groups: [], users: [] } : null, createdBy: { id: u.id, name: u.name }, createdAt: now(), updatedAt: now(), lastUsedAt: null,
+      ownerId: o.scope === 'personal' ? u.id : null, checks: 0, disabledTools: [], templateId: null, local: o.spec,
+    }
+    if (o.secret) this.integrationSecrets.set(x.id, o.secret)
+    this.integrations.push(x)
+    this.programs.set(x.id, o.needsLook
+      ? { running: false, log: 'npm warn exec The following package was not found and will be installed: @acme/files-mcp@2.4.1\nError: ACME_API_KEY=[hidden] was refused (401 Unauthorized)\n    at connect (/home/conn/.npm/_npx/acme/files-mcp/dist/index.js:41:11)' }
+      : { running: true, log: null })
+    return this.integrationView(x, u)
+  }
   patchIntegration(u: User, id: string, b: IntegrationPatch): Integration {
     const x = this.manageableIntegration(u, id)
     // made from an admin's template: only the member's key and the write rule are theirs (templates.ts)
@@ -6967,6 +7067,17 @@ export class MockServer {
     else if (p === '/__test/file-rank' && req.method === 'GET') return Response.json(this.fileRankCalls)
     else if (p === '/__test/organize' && req.method === 'GET') return Response.json({ calls: this.organizeCalls, organized: this.filesOrganized, formSkills: this.formSkillCalls })
     else if (p === '/__test/organize') this.organize = { ai: (body.ai as typeof this.organize.ai | undefined) ?? 'done', project: (body.project as typeof this.organize.project | undefined) ?? null }
+    else if (p === '/__test/program') {
+      // a program on the team server (body.scope, body.name, body.needsLook), added by `as` (default the owner);
+      // {ready}: whether this server runs programs
+      if (body.ready !== undefined) this.programsReady = !!body.ready
+      if (typeof body.name === 'string') {
+        const owner = this.users.find((u) => (typeof body.as === 'string' ? u.username === body.as : u.role === 'owner')) ?? this.users[0]!
+        const i = this.addProgram(owner, { name: body.name, scope: body.scope === 'personal' ? 'personal' : 'team', needsLook: !!body.needsLook,
+          spec: { adapter: 'mcp', command: 'npx', args: ['-y', '@acme/files-mcp@2.4.1', '--api-key', { secret: 'API_KEY' }], env: ['ACME_REGION'], runsOn: 'server' }, secret: '{"API_KEY":"k","ACME_REGION":"eu"}' })
+        return Response.json({ id: i.id })
+      }
+    }
     else if (p === '/__test/connector-icon') this.connectorSiteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
     else if (p === '/__test/site-icon') {
       this.siteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null

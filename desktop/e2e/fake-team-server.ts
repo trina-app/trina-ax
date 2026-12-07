@@ -237,7 +237,7 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
   // the terminal pane asks for the chat's project (terminal.spec.ts): a chat named proj-* is in the project "Demo"
   if (p.startsWith('/api/chats/')) {
     const id = decodeURIComponent(p.slice('/api/chats/'.length))
-    return json({ id, title: id, projectId: id.startsWith('proj-') || projectChats.has(id) ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
+    return json({ id, title: id.startsWith('untitled-') ? '' : id, projectId: id.startsWith('proj-') || projectChats.has(id) ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
   }
   if (p === '/api/projects/0193c0de-0000-7000-8000-00000000d3e0') return json({ id: '0193c0de-0000-7000-8000-00000000d3e0', name: 'Demo' })
   if (p === '/api/me') {

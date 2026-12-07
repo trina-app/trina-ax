@@ -516,18 +516,22 @@ export const ConnectServiceInput = z.strictObject({
   why: z.string().max(200).optional().describe('One short line shown on the card: what the person asked for'),
   template: z.string().max(64).optional().describe('The id of a team template listed under "Connected services" as not connected yet: the card connects the person\'s own key for it (its address and sign-in come from the template; kind, url and auth are not needed)'),
   connection: z.string().max(64).optional().describe('The id of the person\'s own connection listed under "Connected services" as needing a new sign-in or key: the card signs in to it again or takes a new key (its address and sign-in are the saved ones; kind, url and auth are not needed)'),
+  pasted: z.string().max(64 * 1024).optional().describe('What the person pasted to add as a connector, exactly as they pasted it: a command (npx …, uvx …, docker run …), a `claude mcp add …` or `codex mcp add …` line, an mcpServers JSON block, a Codex [mcp_servers] table, or an install line; or such a config you read in a README they pointed to. The card shows the exact command and takes its keys sealed. Instead of url (kind, auth and url are not needed); name: what it is, in a few words'),
   capturedKey: z.string().regex(/^key_[a-z2-7]{16}$/).optional().describe('The handle capture_key returned for the key you made on the service\'s own site in this answer: the connection is saved with it and checked, with no card, when the address is that site\'s own service (or a listed service); otherwise the card asks the person to paste it. Never the key itself'),
 })
 /** Which card connect_service showed, for the AI to describe it from (never guessed before the call): a sign-in at the
  * service, a key field, the full address with its key, nothing to give, or Google's sign-in; `reconnect` for one the
  * person already had that needs a new sign-in or key. */
-export const ConnectCardShown = z.object({ kind: z.enum(['sign_in', 'key', 'address_with_key', 'nothing_to_give', 'google_sign_in']), reconnect: z.boolean() })
+export const ConnectCardShown = z.object({ kind: z.enum(['sign_in', 'key', 'address_with_key', 'nothing_to_give', 'google_sign_in', 'program']), reconnect: z.boolean() })
 export type ConnectCardShown = z.infer<typeof ConnectCardShown>
 export const ConnectServiceOutput = z.union([
   z.object({ connected: z.literal(true), name: z.string(), status: z.string(), tools: z.array(z.string()).optional(), next: z.string().optional(), card: ConnectCardShown.optional() }),
   /** the key was saved but the quick check got no clear answer: the AI confirms it with a real read call (`verify`) */
   z.object({ saved: z.literal(true), connected: z.literal(false), name: z.string(), status: z.string(), verify: z.string(), next: z.string().optional(), card: ConnectCardShown.optional() }),
   z.object({ skipped: z.literal(true), reason: z.string().optional(), lastProblem: z.string().optional(), switchToKey: z.literal(true).optional(), card: ConnectCardShown.optional() }),
+  /** a paste card (pasted): each program the person added, and what it came to */
+  /** `installs`: each install line the person ticked, run in their own dev environment, and the programs it added */
+  z.object({ programs: z.array(z.object({ name: z.string(), connected: z.boolean(), status: z.string(), happened: z.string(), tools: z.array(z.string()).optional() })), installs: z.array(z.object({ packages: z.array(z.string()), installed: z.boolean(), programs: z.array(z.string()), happened: z.string() })).optional(), next: z.string().optional(), card: ConnectCardShown.optional() }),
 ])
 
 // Web search is Claude Code's built-in WebSearch (runs on Anthropic's side). We keep only our own fetch.

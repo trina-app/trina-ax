@@ -203,7 +203,8 @@ export function tokenize(line: string): Tok[] | null {
 
 // ------------------------------------------------------------------ parts
 
-interface Redirect { op: string; fd: string; target: Word | null }
+/** `dup`: the descriptor a copy redirect points at (`2>&1`: '1') */
+interface Redirect { op: string; fd: string; target: Word | null; dup?: string }
 interface Part {
   words: Word[]
   redirects: Redirect[]
@@ -227,11 +228,19 @@ function partsOf(toks: Tok[]): Part[] | null {
     }
     if (t.t === 'redir') {
       const next = toks[i + 1]
-      // `>&1`, `2>&1`, `<&-`: a descriptor, not a file
-      if ((t.op === '>&' || t.op === '<&') && next?.t === 'w' && /^(\d+|-)$/.test(next.w.value) && !next.w.quoted) {
-        cur.redirects.push({ op: t.op, fd: t.fd, target: null })
-        i++
-        continue
+      // only stdin, stdout and stderr (docs/decisions/20261206-terminal-discard-redirects.md): a descriptor above 2
+      // (`3>x`, `2>&3`) may be one the shell inherited, open on a file the line does not show
+      if (t.fd !== '' && !/^[012]$/.test(t.fd)) return null
+      if (t.op === '>&' || t.op === '<&') {
+        // `>&1`, `2>&1`: a copy of stdin, stdout or stderr (into the pipe or the terminal), not a file
+        if (next?.t === 'w' && /^[012]$/.test(next.w.value) && !next.w.quoted) {
+          cur.redirects.push({ op: t.op, fd: t.fd, target: null, dup: next.w.value })
+          i++
+          continue
+        }
+        // `>&-` closes a descriptor (the next file the program opens takes its number, and its output goes there),
+        // `>&3`, `>&word` (a file in bash and zsh): not read here
+        return null
       }
       if (next?.t !== 'w') return null
       cur.redirects.push({ op: t.op, fd: t.fd, target: next.w })
@@ -417,6 +426,9 @@ export function never(n: Normal, piped = false, cwd = ''): boolean {
   // a program with a shell escape of its own, reading its commands from the pipe
   if (piped && PIPED_SHELL_ESCAPES.has(c.toLowerCase())) return true
   if (c === 'find' && w.slice(1).some((x) => FIND_ACTIONS.test(x.value))) return true
+  // an unquoted glob that starts with a dash (`-de*`, `-[d]elete`) may expand to an action through a file of that name
+  // (security review of #1161)
+  if (c === 'find' && w.slice(1).some((x) => x.glob && x.value.startsWith('-'))) return true
   // options that run a program the line does not show, or read the program from the input (security review of #918)
   const rest = w.slice(1).map((x) => x.value)
   if (c === 'git' && rest.some((v) => /^(-c|-x|--exec|--exec-path|--upload-pack|--receive-pack|--config-env|--template)(=|$)/.test(v) || /^-c./.test(v))) return true
@@ -1037,8 +1049,11 @@ export function validPattern(p: unknown): p is string {
   return typeof p === 'string' && p.trim() === p && p.length > 0 && p.length <= 1000 && !/[\u0000-\u001f\u007f-\u009f]/.test(p) && !ODD_CHAR.test(p)
 }
 
-/** programs whose whole use may get `<program> *` */
-const PROGRAM_STAR = new Set(['ffmpeg', 'ffprobe', 'magick', 'make'])
+/** programs whose whole use may get `<program> *`. find (docs/decisions/20261206-terminal-discard-redirects.md): it
+ * only lists names; what runs or writes (-exec, -delete, -fprint, ...) is never covered (FIND_ACTIONS), and its start
+ * paths are checked like every path. Its exact line often holds a quoted `*` (`-name "*.ts"`), which an exact rule
+ * cannot show, so it had no Always at all. */
+const PROGRAM_STAR = new Set(['ffmpeg', 'ffprobe', 'magick', 'make', 'find'])
 /** program + subcommand that may get `<program> <subcommand> *` (everything else: the exact part) */
 const SUB_STAR: Record<string, Set<string>> = {
   // the plan's list (security review of #918: nothing more)
@@ -1056,6 +1071,12 @@ const PKG = /^[a-z0-9][a-z0-9._-]*$/
 
 /** the text a part is matched as: its words as typed, one space apart, after the wrappers and safe variables */
 export const textOf = (n: Normal) => n.words.map((w) => w.raw).join(' ')
+/** A part's words with its redirects after them, as an exact rule of a part that reads or writes a file shows them:
+ * `npm run build > out/log.txt 2>&1` (a discard to /dev/null stays out, as in the text a rule matches without one) */
+function withRedirects(words: string, p: Part): string {
+  const r = p.redirects.filter((x) => !(x.target && x.target.value === '/dev/null')).map((x) => `${x.fd}${x.op}${x.target ? x.target.raw : (x.dup ?? '')}`)
+  return r.length ? `${words} ${r.join(' ')}` : words
+}
 
 /** The rule "Always allow" offers for one part, or null where no rule could cover it safely. */
 /** Build tools and runners: a ` *` rule covers only plain words after it (targets, script names, package paths), never
@@ -1103,7 +1124,8 @@ export function onlyExact(n: Normal, cwd: string, changedBefore = false): boolea
   return false
 }
 
-export function offerFor(n: Normal, folder: string, cwd: string = folder, changedBefore = false): string | null {
+/** `globs`: the shell expands unquoted globs (POSIX); PowerShell passes them to a program as written */
+export function offerFor(n: Normal, folder: string, cwd: string = folder, changedBefore = false, globs = true): string | null {
   const w = n.words
   if (!w.length || n.unsafeEnv || w[0]!.quoted) return null
   // options of a build tool, or a run of something that is not the folder's script: only the exact line
@@ -1111,6 +1133,9 @@ export function offerFor(n: Normal, folder: string, cwd: string = folder, change
     const exact = textOf(n)
     return exact.includes('*') ? null : exact
   }
+  // an unquoted glob argument: what it runs depends on the folder's file names at that moment, so no rule is offered
+  // (no ` *` rule covers it: starRuleHolds)
+  if (globs && [...n.wrapperArgs, ...w.slice(1)].some((x) => x.glob)) return null
   const c = w[0]!.value
   const a = w[1]?.value
   const plain = (x: Word | undefined) => !!x && !x.quoted && PLAIN.test(x.value)
@@ -1153,7 +1178,11 @@ function runnerPkg(n: Normal): string | null {
 /** May a ` *` rule cover this part in `cwd`? Not a package runner whose program is not in `cwd`'s node_modules/.bin now
  * (re-audit 12-03b P3-A: the rule was offered while it was there, but bunx downloads and runs the registry package of
  * that name when it is gone, or in a subfolder with a package.json of its own, with no prompt). */
-export function starRuleHolds(n: Normal, cwd: string): boolean {
+export function starRuleHolds(n: Normal, cwd: string, globs = true): boolean {
+  // an unquoted glob argument: the shell expands it to file names, which may be options (`find . -ex*` with a file
+  // named `-exec`, `make build*` with one named `--eval=…`): only an exact rule covers it, as the read-only set refuses
+  // it (security review of #1161)
+  if (globs && [...n.wrapperArgs, ...n.words.slice(1)].some((x) => x.glob)) return false
   const pkg = runnerPkg(n)
   return pkg === null || (pkg !== '' && localBin(cwd, pkg))
 }
@@ -1238,6 +1267,9 @@ export function decide(i: MatchInput): Decision {
     // (grep, rg and diff use -C for lines of context)
     if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(c.value)))) { allCovered = false; why ??= 'outside'; continue }
     if (!pathsInside(n, p, cwd, i.folder, i.home)) { allCovered = false; why ??= 'outside'; continue }
+    // a redirect to or from a file inside the folder (anything but /dev/null; outside was refused just above): never a
+    // ` *` rule, only an exact rule of the whole part with its redirects (docs/decisions/20261206-terminal-discard-redirects.md)
+    const fileRedirect = p.redirects.some((r) => r.target && r.target.value !== '/dev/null')
     const isGit = c.value === 'git' && !c.quoted
     // git after a cd: its repository is the folder's (checked there) when the cd stayed inside the folder and no
     // repository sits on the way between (third review of #1035: `cd src && git status`)
@@ -1260,8 +1292,8 @@ export function decide(i: MatchInput): Decision {
     }
     // a wrapper that writes (nohup, time -o) never rides on a rule of the command inside it: the whole part, exactly
     const writes = wrapperWrites(n)
-    const text = writes ? p.words.map((x) => x.raw).join(' ') : textOf(n)
-    const starOk = !writes && !onlyExact(n, cwd, changedBefore)
+    const text = fileRedirect ? withRedirects(writes ? p.words.map((x) => x.raw).join(' ') : textOf(n), p) : writes ? p.words.map((x) => x.raw).join(' ') : textOf(n)
+    const starOk = !writes && !fileRedirect && !onlyExact(n, cwd, changedBefore)
     const hit = n.unsafeEnv ? undefined : rules.find((r) => (!r.pattern.includes('*') || (starOk && starRuleHolds(n, cwd))) && patternMatches(r.pattern, text))
     if (hit) {
       if (!used.includes(hit)) used.push(hit)
@@ -1270,7 +1302,7 @@ export function decide(i: MatchInput): Decision {
       continue
     }
     allCovered = false
-    const offer = writes ? (text.includes('*') ? null : text) : offerFor(n, i.folder, cwd, changedBefore)
+    const offer = writes || fileRedirect ? (text.includes('*') ? null : text) : offerFor(n, i.folder, cwd, changedBefore)
     changedBefore = true
     if (!offer) why ??= 'unshowable'
     else if (!offers.includes(offer)) offers.push(offer)
@@ -1306,7 +1338,7 @@ function decidePowerShell(i: MatchInput): Decision {
   const fs = i.winFs ?? realWinFs(gitRunsPrograms)
   // a share or a device as the folder: no rule is kept or matched there
   if (!winDriveFolder(i.folder)) return { kind: 'ask', offer: [], why: 'outside' }
-  const statements = psLine(i.command)
+  const statements = psLine(i.command, { discard: true })
   if (!statements) return { kind: 'ask', offer: [], why: 'form' }
   const several = statements.length > 1 || statements[0]!.length > 1
   const rules = i.rules.filter((r) => ruleHoldsIn(r, i.folder, i.home, 'win32'))
@@ -1415,10 +1447,10 @@ function psPart(words: PsWord[], at: { piped: boolean; cmdletBefore: boolean; se
   if (!winPathsInside(words, i.folder, i.folder, fs, { program: true })) return { kind: 'ask', why: 'outside' }
   // git reads, as on POSIX (PowerShell passes no glob to a program: a `*` goes to git as written; still asked)
   if (cmd.name === 'git' && roHere && !words.some((w) => w.glob) && gitReadOk(n.words, i.folder, fs.gitRunsPrograms)) return { kind: 'ro', git: n }
-  const starOk = !onlyExact(n, i.folder, at.changedBefore) && starRuleHolds(n, i.folder)
+  const starOk = !onlyExact(n, i.folder, at.changedBefore) && starRuleHolds(n, i.folder, false)
   const hit = rules.find((r) => (starOk || !r.pattern.includes('*')) && patternMatches(r.pattern, text))
   if (hit) return { kind: 'rule', rule: hit }
-  const offer = offerFor(n, i.folder, i.folder, at.changedBefore)
+  const offer = offerFor(n, i.folder, i.folder, at.changedBefore, false)
   return offer ? { kind: 'offer', text: offer } : { kind: 'ask', why: 'unshowable' }
 }
 

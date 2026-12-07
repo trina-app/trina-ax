@@ -9,6 +9,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { raceBudget } from '../lib/race-budget'
 import { makeCApp, type CApp } from '../lib/c-app'
 
 let A: CApp
@@ -31,8 +32,10 @@ test.skipIf(process.platform !== 'linux')('a folder above the searched one swapp
 
   const files = A.ctx.files
   let ok = 0, leaked = 0
-  const deadline = Date.now() + 6000
-  while (Date.now() < deadline) {
+  // keep racing until both outcomes were seen often enough (a slow runner needs longer than a quick one), at most 40 s
+  const MIN_OK = 6
+  const budget = raceBudget()
+  while (budget.keepGoing(ok >= MIN_OK)) {
     const ctx = A.toolCtx('alice')
     for (const mode of ['content', 'files_with_matches', 'count'] as const) {
       try {
@@ -47,6 +50,7 @@ test.skipIf(process.platform !== 'linux')('a folder above the searched one swapp
   flipper.kill('SIGKILL')
   await new Promise((r) => flipper!.once('exit', r))
   flipper = null
-  expect(ok).toBeGreaterThan(5)
+  // the race ran: some uses went through while it was the folder
+  expect(ok).toBeGreaterThanOrEqual(MIN_OK)
   expect(leaked).toBe(0)
 }, 60_000)

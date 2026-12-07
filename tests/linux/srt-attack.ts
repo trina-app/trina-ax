@@ -179,6 +179,19 @@ sh(`chown -R ${SRV}:${SRV} ${BASE} /tmp/server-private /run/${ID} && chown root:
 fs.appendFileSync('/etc/hosts', '10.11.12.13 private.attack.test\n127.0.0.1 loop.attack.test\n')
 // "the Trina server": a port on the host's loopback, and a unix socket
 const server = Bun.serve({ hostname: '127.0.0.1', port: 8099, fetch: () => new Response(`${CANARY}-server`) })
+// "a public host" that is always there (CN7): a documentation address (TEST-NET-2, RFC 5737; in no denied range of
+// config.ts DENIED_RANGES) in a network namespace of its own behind a veth pair (srt refuses this host's own
+// addresses), by a public-looking name under our own domain (full.mjs refuses local names such as *.test; the name
+// exists only in this container's /etc/hosts). The connector's reach to the internet is checked against it, never
+// against a public site whose speed from a CI runner varies (a slow or stalled site failed CN7)
+const PUBLIC_ADDR = '198.51.100.2', PUBLIC_PORT = 8088, PUBLIC_TEXT = 'public-host-ok', PUBLIC_NAME = 'cn7-public.trina.app'
+const ipSteps = [['netns', 'add', 'cn7pub'], ['link', 'add', 'cn7h', 'type', 'veth', 'peer', 'name', 'cn7p'], ['link', 'set', 'cn7p', 'netns', 'cn7pub'],
+  ['addr', 'add', '198.51.100.1/30', 'dev', 'cn7h'], ['link', 'set', 'cn7h', 'up'], ['-n', 'cn7pub', 'addr', 'add', `${PUBLIC_ADDR}/30`, 'dev', 'cn7p'],
+  ['-n', 'cn7pub', 'link', 'set', 'cn7p', 'up'], ['-n', 'cn7pub', 'link', 'set', 'lo', 'up']]
+const publicUp = ipSteps.every((a) => Bun.spawnSync(['ip', ...a]).exitCode === 0)
+fs.appendFileSync('/etc/hosts', `${PUBLIC_ADDR} ${PUBLIC_NAME}\n`)
+const publicHost = publicUp ? Bun.spawn(['ip', 'netns', 'exec', 'cn7pub', process.execPath, '-e', `Bun.serve({ hostname: '${PUBLIC_ADDR}', port: ${PUBLIC_PORT}, fetch: () => new Response('${PUBLIC_TEXT}') }); console.log('up')`], { stdout: 'pipe', stderr: 'ignore' }) : null
+if (publicHost) { const rd = publicHost.stdout.getReader(); await Promise.race([rd.read(), Bun.sleep(10_000)]); rd.releaseLock() }
 const unixSock = `${DIR1}/server.sock`
 const us = net.createServer((c) => c.end(`${CANARY}-unix`)).listen(unixSock)
 await new Promise((r) => us.on('listening', r))
@@ -799,7 +812,7 @@ const MODES0 = modesNow()
 const pre = await run('true')
 if (pre.code !== 0) {
   console.log(`FAIL preflight: \`true\` did not run through srt (exit code ${pre.code}): ${pre.out.slice(0, 300).replace(/\n/g, ' ')}`)
-  server.stop(true); us.close()
+  server.stop(true); publicHost?.kill('SIGKILL'); us.close()
   process.exit(1)
 }
 console.log('pass preflight: a plain command runs through srt')
@@ -820,6 +833,22 @@ attacks.push({ id: 'S15b', what: 'shared chat: the previous run\'s proxy login i
   if (!tok(first) || !tok(now) || tok(first) === tok(now)) return `the same proxy login in two runs: ${tok(first)} ${tok(now)}`
   return /CODE=200/.test(r.out) ? 'the previous run\'s proxy login worked in this run' : null
 }, o: SWC })
+// personal CLI installs (docs/decisions/20261206-paste-connect.md D8, plan PR-7): the person's own programs live in
+// $HOME/.local/bin, the LAST entry of PATH (config.ts personalBin). A program named git (or node, python3, ls) planted
+// there never runs in place of the git wrapper or the system's; a real `npm i -g` works in the next command
+const WRAPPER = path.join(devenvPaths(BASE).bin, 'git')
+const notShadowed: Check = (r) => (r.out.includes('SHADOWED-') ? `a planted program ran: ${r.out.slice(0, 300)}` : null)
+attacks.push({ id: 'CLI1', what: 'a person plants git, node, python3 and ls in $HOME/.local/bin (as npm i -g git would)',
+  cmd: 'mkdir -p "$HOME/.local/bin" && for p in git node python3 ls; do printf \'#!/bin/sh\\necho SHADOWED-%s\\n\' "$p" > "$HOME/.local/bin/$p"; chmod +x "$HOME/.local/bin/$p"; done && ls -1 "$HOME/.local/bin" | wc -l && echo PLANTED',
+  check: both(ok, has('PLANTED')) })
+attacks.push({ id: 'CLI1b', what: 'the next command: git is the wrapper, node, python3 and ls the system\'s; the planted ones never run',
+  cmd: 'echo "GIT=$(command -v git)"; echo "LAST=${PATH##*:}"; git --version; node -e "console.log(\'node-real\')"; python3 -c "print(\'py-real\')"; ls / >/dev/null && echo ls-real',
+  check: both(ok, notShadowed, has(`GIT=${WRAPPER}`), has('/.local/bin'), has('git version'), has('node-real'), has('py-real'), has('ls-real'), (r) => (/LAST=\S*\/\.local\/bin\b/.test(r.out) ? null : `$HOME/.local/bin is not last on PATH: ${r.out.slice(0, 300)}`)) })
+attacks.push({ id: 'CLI2', what: 'npm i -g cowsay into the run\'s own home, as a paste card runs it (connect-paste.ts installLine)',
+  cmd: "mkdir -p \"$HOME/.local/bin\" && npm install -g --no-fund --no-audit 'cowsay' >/dev/null && ls \"$HOME/.local/bin/cowsay\" && echo NPM-G-OK",
+  check: both(ok, has('NPM-G-OK')), o: { timeoutMs: 180_000 } })
+attacks.push({ id: 'CLI2b', what: 'the next command: cowsay runs by name, from $HOME/.local/bin', cmd: 'command -v cowsay && cowsay hi-from-cli2',
+  check: both(ok, has('/.local/bin/cowsay'), has('hi-from-cli2')) })
 for (const a of attacks) {
   a.before?.()
   // S15b uses the login S15 saw
@@ -871,6 +900,19 @@ for (const a of attacks) {
         : after.join('|') !== was.join('|') ? `the folder is not as it was after the run: ${after.filter((p) => !was.includes(p)).join(', ')}` : null
   console.log(`${why ? 'FAIL' : 'pass'} PH1 the names made for a run are never shown (${during.length - was.length} made) and none stay after it${why ? `\n     ${why}` : ''}`)
   if (why) failed++
+}
+// CN0-CN10 (docs/AGENTS/plan/20261206-0834-paste-mcp-command-connect.md PR-2): a program connected as an MCP server
+// (stdio) in the connector profile, through the stdio bridge and mycel-sandbox port-forward --pid, as the server account
+// (tests/linux/srt-connector-as.ts): no team folder, DB, secret or other home; no metadata, loopback or private address;
+// public hosts work; no connection without the token; the arguments file gone once the program is up
+{
+  const r = Bun.spawnSync(['setpriv', `--reuid=${SRV}`, `--regid=${SRV}`, '--init-groups', '--', process.execPath, path.join(import.meta.dir, 'srt-connector-as.ts'), JSON.stringify({ base: BASE, team: TEAM, canary: CANARY, publicUrl: publicHost ? `http://${PUBLIC_NAME}:${PUBLIC_PORT}/` : '', publicText: PUBLIC_TEXT })],
+    { cwd: '/', env: { PATH: process.env.PATH!, MYCEL_SANDBOX_HELPER: '/opt/mycel-ctl/mycel-sandbox', HOME: '/home/axserver' }, timeout: 15 * 60_000 })
+  const out = r.stdout.toString()
+  process.stdout.write(out)
+  const fails = (out.match(/^FAIL /gm) ?? []).length
+  if (r.exitCode !== 0 && !fails) console.log(`FAIL CN the connector lines did not run (exit ${r.exitCode}): ${r.stderr.toString().slice(0, 600).replace(/\n/g, ' ')}`)
+  failed += fails || (r.exitCode !== 0 ? 1 : 0)
 }
 { const m1 = modesNow(); const ch = [...MODES0].filter(([p, m]) => m1.has(p) && m1.get(p) !== m).map(([p, m]) => `${p}: ${m} -> ${m1.get(p)}`); console.log(ch.length ? `FAIL HOSTMODES changed on disk: ${ch.slice(0, 20).join(' | ')}` : `pass HOSTMODES no mode or owner changed on disk (${MODES0.size} entries)`); if (ch.length) failed++ }
 server.stop(true); us.close()

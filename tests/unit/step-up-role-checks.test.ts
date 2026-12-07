@@ -27,6 +27,8 @@ const ALLOWED: Record<string, number> = {
   'chat/access-requests.ts': 1,
   'chat/app-map.ts': 2,
   'chat/connect-service.ts': 16,
+  // a paste card's "Everyone" and team scope: the role read with mayManageNow, as connect-service.ts does
+  'chat/connect-paste.ts': 5,
   'chat/folder-access-tool.ts': 3,
   'chat/old-projects.ts': 2,
   'chat/people-share.ts': 6,
@@ -57,7 +59,7 @@ const ALLOWED: Record<string, number> = {
   'files/shares.ts': 5,
   'http/route.ts': 3,
   'integrations/connections/requests.ts': 2,
-  'integrations/connections/service.ts': 4,
+  'integrations/connections/service.ts': 5, // +1 2026-12-06 createProgram: the refusal's wording after mayManageNow (as manageable)
   'integrations/connections/store.ts': 4,
   'integrations/connections/templates.ts': 5,
   'integrations/connections/tools.ts': 1,

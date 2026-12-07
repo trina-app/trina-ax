@@ -54,3 +54,41 @@ test('without the desktop app (no `local`) the dialog is the address form only',
     expect(m.find('local-app-command')).toBeNull()
   } finally { await m.unmount() }
 })
+
+// where this team server runs programs (docs/decisions/20261206-paste-connect.md): "On the team server" is one more
+// choice, a box to paste a command or config; a member on the web gets only that, with where to ask for an address
+test('"On the team server" is a choice next to the address form, and shows the paste box', async () => {
+  const m = await mount(<MemoryRouter><IntegrationDialog scope="personal" programs="choice" onClose={() => {}} onSaved={() => {}} /></MemoryRouter>)
+  try {
+    await m.until(() => m.find('integration-source-server'), 'the choice')
+    expect(m.find('integration-url')).not.toBeNull()
+    expect(m.find('integration-source-local')).toBeNull()
+    const radio = m.get('integration-source-server')
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(radio), 'checked')!.set!.call(radio, true)
+    await m.click(radio)
+    await m.until(() => m.find('program-paste'), 'the paste box')
+    expect(m.find('integration-url')).toBeNull()
+    expect(m.find('local-app-address-ask-admin')).toBeNull()
+    expect(m.html()).toContain(translate('en', 'programs.paste.label'))
+  } finally { await m.unmount() }
+})
+
+test('a member where the server runs programs gets only the paste box, with where to ask for an address', async () => {
+  const m = await mount(<MemoryRouter><IntegrationDialog scope="personal" programs="only" onClose={() => {}} onSaved={() => {}} /></MemoryRouter>)
+  try {
+    await m.until(() => m.find('program-paste'), 'the paste box')
+    expect(m.find('integration-source-server')).toBeNull()
+    expect(m.find('integration-url')).toBeNull()
+    expect(m.get('local-app-address-ask-admin').textContent).toBe(translate('en', 'localApps.addressAskAdmin'))
+  } finally { await m.unmount() }
+})
+
+test('a member in the desktop app where the server runs programs: this computer or the team server, no address', async () => {
+  const m = await mount(<MemoryRouter><IntegrationDialog scope="personal" local="only" programs="choice" onClose={() => {}} onSaved={() => {}} /></MemoryRouter>)
+  try {
+    await m.until(() => m.find('integration-source-server'), 'the choice')
+    expect(m.find('integration-source-local')).not.toBeNull()
+    expect(m.find('integration-source-internet')).toBeNull()
+    expect(m.find('local-app-command')).not.toBeNull()
+  } finally { await m.unmount() }
+})

@@ -96,16 +96,24 @@ describe('where the server offers the tools', () => {
   test('the relay never sends them to a linked Chrome', () => {
     const relay = readFileSync(join(root, 'server/src/realtime/browser-relay.ts'), 'utf8')
     expect(relay).toContain("if (isChromeWindow(o.windowId) && TerminalToolName.safeParse(o.tool).success) return")
-    expect(relay).toContain("if (isChromeWindow(o.windowId) && o.tool === FOLDER_SYNC_CALL) return")
+    expect(relay).toContain("if (isChromeWindow(o.windowId) && APP_ONLY_CALLS.includes(o.tool)) return")
   })
   test('the MCP browser tools never include them', () => {
     const mcp = readFileSync(join(root, 'server/src/connectors/remote-mcp/browser.ts'), 'utf8')
     expect(mcp).toContain('BrowserToolName.options')
     expect(mcp).not.toContain('TerminalToolName')
   })
-  test('the desktop answers the run only from the terminal pane', () => {
+  test('the desktop answers the run only from its own run card', () => {
     const main = readFileSync(join(root, 'desktop/src/main/main.ts'), 'utf8')
     expect(main).toMatch(/ipcMain\.on\('ui:term-answer', \(e, id: unknown, yes: unknown, shown: unknown, always\?: unknown\) => fromTerm\(e\)/)
-    expect(main.match(/bridge:term[\w-]*/g)?.sort()).toEqual(['bridge:terminal-remove-rule', 'bridge:terminal-rules'])
+    for (const ch of ['ui:term-folder-choice', 'ui:term-folder-new', 'ui:term-pick-repo']) expect(main).toMatch(new RegExp(`ipcMain\\.on\\('${ch}', \\(e[^)]*\\) => fromTerm\\(e\\)`))
+    // the page's bridge: rules (list, remove), the chip, the composer's place, the panel and a run's output; none answers
+    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-auto-mode', 'bridge:terminal-chip', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
+    const bridge = main.slice(main.indexOf("ipcMain.handle('bridge:terminal-rules'"), main.indexOf("ipcMain.handle('bridge:chrome-profiles-list'"))
+    expect(bridge.length).toBeGreaterThan(0)
+    for (const call of ['terminal.answer', 'terminal.pickRepo', 'terminal.newForFolder', 'terminal.pickForFolder', 'terminal.answerLink', 'markShown', 'setAutoMode']) expect(bridge).not.toContain(call)
+    // Auto mode's sheet: the page only opens it (terminal.openAutoMode puts the question on the app's own card)
+    const sheet = main.slice(main.indexOf("ipcMain.handle('bridge:terminal-auto-mode'"), main.indexOf("ipcMain.handle('bridge:terminal-output'"))
+    expect(sheet).toContain('terminal.openAutoMode(')
   })
 })

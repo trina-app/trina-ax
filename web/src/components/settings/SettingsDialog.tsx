@@ -50,7 +50,7 @@ import { useLogout } from '../../lib/logout'
 import { PhonePushLine } from './PushNotifications'
 import { PhoneListGroup, PhoneListRow } from '../phone/PhoneList'
 import { PhonePageBar } from '../phone/PhonePageBar'
-import { SettingsBarSlot, SettingsHold } from './SettingsBar'
+import { SettingsBarSlot, SettingsHold, SettingsTeamPage } from './SettingsBar'
 import type { MessageKey } from '../../i18n'
 import { useFreeRoam } from '../../store/demo'
 import { mobileApp } from '../../lib/mobile'
@@ -97,6 +97,8 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   })
   // a Google sign-in under way in Connectors: a stray click beside the dialog or Esc does not close it (its ✕ does)
   const [held, setHeld] = useState(false)
+  // a team connection's page: the line over it says the team set it up, not "Just for you"
+  const [teamPage, setTeamPage] = useState(false)
   const softClose = () => { if (!held) onClose() }
   useFocusTrap(ref, true, softClose, returnTo)
   // the page under the dialog is inert until it has closed, so the keyboard goes back once it is reachable again
@@ -262,10 +264,12 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
                   {/* every section here is just for you (Admin says "Applies to everyone in <team>" the same way, admin/common.tsx) */}
                   {/* mb-3: a section's title row starts 12px higher (-mt-3) and would cover the line's descenders */}
                   {/* a phone: everything under 나 is just for you, so the line is not on every section */}
-                  <p className="mb-3 text-xs text-faint max-md:hidden" data-testid="page-scope">{t('scope.you')}</p>
+                  <p className="mb-3 text-xs text-faint max-md:hidden" data-testid="page-scope">{t(teamPage ? 'scope.teamSetUp' : 'scope.you')}</p>
                   <SettingsBarSlot.Provider value={phone && tab ? barSlot : null}>
                     <SettingsHold.Provider value={setHeld}>
-                      <SettingsPane tab={page ?? current} fold={fold} />
+                      <SettingsTeamPage.Provider value={setTeamPage}>
+                        <SettingsPane tab={page ?? current} fold={fold} />
+                      </SettingsTeamPage.Provider>
                     </SettingsHold.Provider>
                   </SettingsBarSlot.Provider>
                 </Suspense>
