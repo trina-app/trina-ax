@@ -133,18 +133,13 @@ export function dropAdminScope(db: Database, userId: string, reason: 'role' | 's
 }
 
 /**
- * mcp:admin (the group tools) holds only while the grant's own session row (the connector anchor, set at consent:
- * decide) carries a step-up (auth/mfa.ts: it is management): the approving sign-in had passed one, and nothing revoked it
- * since (a forgotten device, a role change, an authenticator reset, "End sign-ins": revokeStepUp) and it is not older
- * than TRUSTED_DEVICE_MS (expireCarriedStepUps). Checked when the tools are listed and called (tools.ts), not only at
- * consent. Where the step-up is off, an active owner or admin keeps it.
+ * mcp:admin (the group tools, skill proposals) holds for the grant's person while they are an active owner or admin. It
+ * reaches no Google data, so it needs no step-up (docs/decisions/20261207-step-up-google-data-only.md; before, the
+ * approving sign-in's step-up was needed). Checked when the tools are listed and called (tools.ts), not only at consent.
  */
 export function adminScopeVerified(ctx: AppContext, g: Pick<Grant, 'user_id' | 'session_id'>): boolean {
   const u = ctx.db.query('SELECT role FROM users WHERE id=?').get(g.user_id) as { role: Role } | null
-  if (!u) return false
-  if (!mfaEligible(ctx, u.role)) return mfaOff(ctx)
-  const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id=? AND user_id=?').get(g.session_id, g.user_id) as { mfa_at: string | null } | null
-  return !!s?.mfa_at
+  return !!u && (u.role === 'owner' || u.role === 'admin')
 }
 
 /**
@@ -345,9 +340,10 @@ export class RemoteOAuth {
   private offered(scopes: string[], auth: AuthInfo): string[] {
     return scopes.filter(s => s !== ADMIN_SCOPE || this.mayGrantAdmin(auth))
   }
-  /** mcp:admin: an active owner or admin, in a sign-in that passed its step-up (auth/mfa.ts, CASA 3.3.1) */
+  /** mcp:admin (the team's groups, never its Google data): an active owner or admin; no step-up
+   * (docs/decisions/20261207-step-up-google-data-only.md) */
   private mayGrantAdmin(auth: AuthInfo): boolean {
-    return isTeamAdmin(this.db, auth.user.id) && !auth.session.stepUpNeeded
+    return isTeamAdmin(this.db, auth.user.id)
   }
   /**
    * `scopes`: what the app asked for (its mcp:write is the write box's starting state). `optional`: the boxes

@@ -607,7 +607,7 @@ export class FileService {
   }
   rules() { return RuleSet.load(this.db) }
   /** Whether a principal built outside any request or turn of its person may manage (auth/manage-context.ts
-   * setManageDefault, read by loadPrincipal): the app sets it to "the step-up is off on this server" (auth/mfa.ts mfaOff) */
+   * setManageDefault, read by loadPrincipal): the app sets it to true (server/src/context.ts: management needs no step-up) */
   manageDefault: () => boolean = () => false
   /** The person as they are now (`manage` set by loadPrincipal from the work being done for them) */
   principal(userId: string) { const p = loadPrincipal(this.db, userId); if (!p) throw new Denied('unknown or disabled user'); return p }

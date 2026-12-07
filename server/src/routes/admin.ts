@@ -66,7 +66,7 @@ import { checkApiEngineUrl, checkApiEngineUrlForAdmin } from '../system/egress'
 import { feature } from '../system/deployment'
 import { readTeamIcon, removeTeamIcon, saveTeamIcon, TEAM_ICON_CHANGED, teamIconInfo } from '../admin/team-icon'
 import { siteRunOf, teamIconFromSite } from '../admin/team-icon-site'
-import { canManage } from '../auth/mfa'
+import { canManage, requireGoogleDataStepUp } from '../auth/mfa'
 import { welcomeSetupOpen, welcomeTeamGroupId } from '../onboarding/welcome-open'
 
 const hostOf = (u: string) => { try { return new URL(u).host } catch { return '' } }
@@ -135,7 +135,13 @@ export const adminRoutes: RouteModule = {
     })
     // Sign in with Google (admin/users.ts disconnectUserGoogle): the people rules of the other actions here
     kit.handle(API.disconnectUserGoogle, ({ c, params }) => disconnectUserGoogle(c, ctx, params.id))
-    kit.handle(API.transferOwnership, ({ c, body }) => transferOwnership(c, ctx, body))
+    // ending a Drive shared with the team (a team Google data connection) needs the step-up (auth/mfa.ts); the rest of a
+    // handover does not. (The new owner's retry of what was asked here, endPendingConnections, carries out a decision made
+    // with it, and the server retries it at its start too.)
+    kit.handle(API.transferOwnership, ({ c, auth, body }) => {
+      if (body.end.some((r) => r.kind === 'drive_share')) requireGoogleDataStepUp(auth)
+      return transferOwnership(c, ctx, body)
+    })
     // 팀장 넘기기 (admin/handover.ts): the owner's state and the card's ✕; a wrong password that locks the owner's
     // re-check (any of them: the transfer's, updates, restore, the current password) tells the owner
     kit.handle(API.handoverState, ({ auth }) => handoverState(ctx, auth.user.id))
