@@ -308,11 +308,18 @@ export class RemoteBrowser {
     const before = new Set(denied)
     const ps: ChromeProfile[] = linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: [], onlyListed: l.only_listed === 1, ...(online ? {} : rt.computers.closedState(userId, l.app_profile)) } })
     if (!ps.length) return text(`No browser profile is connected to ${APP} yet. Call ${CONNECT_PROFILE} first, then call this tool again.`, true)
+    // the time spent opening a closed profile comes out of the search's own wait: opening plus asking stays within
+    // MCP_HISTORY_WAIT.ask (under Codex's 60 s tool timeout)
+    let woke = 0
+    const left = (ms: number) => Math.max(1_000, Math.min(ms, MCP_HISTORY_WAIT.ask - woke))
     const r = await runHistorySearch({
       db, chrome: rt.chrome, userId, profiles: ps, tz: rt.timeZone, now: this.now(),
-      teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: MCP_HISTORY_WAIT, ...(o.signal ? { signal: o.signal } : {}), denied,
+      teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: { get ask() { return left(MCP_HISTORY_WAIT.ask) }, get quiet() { return left(MCP_HISTORY_WAIT.quiet) } }, ...(o.signal ? { signal: o.signal } : {}), denied,
       // a closed profile it needs opens by itself, as for a browser call (run above)
-      wake: (id) => rt.computers.wake(userId, id, () => rt.chrome.online(id), { via: { kind: 'mcp', grantId: o.grant.id, client: cleanClientName(o.clientName) }, ...(o.signal ? { signal: o.signal } : {}) }),
+      wake: async (id) => {
+        const t0 = Date.now()
+        try { return await rt.computers.wake(userId, id, () => rt.chrome.online(id), { via: { kind: 'mcp', grantId: o.grant.id, client: cleanClientName(o.clientName) }, ...(o.signal ? { signal: o.signal } : {}) }) } finally { woke += Date.now() - t0 }
+      },
     }, args)
     // a profile whose history was read: the person allowed it (here, in a chat or in Chrome), so no earlier no holds there
     for (const linkId of r.searched) this.historyDenied.delete(`${userId}\0${linkId}`)

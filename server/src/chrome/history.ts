@@ -221,9 +221,14 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     // none online: a connected one opens by itself as for a browser call (chrome/profiles.ts pickProfile): the only one on
     // this computer; several (or only on another computer): the AI names one; none: each one's reason
     if (!targets.length && run.wake) {
-      const near = linked.filter((p) => p.opens && p.here !== false)
-      const openable = linked.filter((p) => p.opens)
+      // a profile with history search off is never opened or offered for it (it would only say "off")
+      const historyOn = (p: ChromeProfile) => linkOf(run.db, run.userId, p.linkId)?.history_off !== 1
+      const near = linked.filter((p) => p.opens && p.here !== false && historyOn(p))
+      const openable = linked.filter((p) => p.opens && historyOn(p))
+      const off = linked.filter((p) => p.opens && !historyOn(p))
       if (near.length === 1) targets = near
+      // only ones with it off: each says so below (never opened)
+      else if (!openable.length && off.length) targets = off
       else if (openable.length) return fail(`The user's connected browser profiles (${openable.map((p) => `"${profileWhere(p)}"`).join(', ')}) are not in use yet: pass \`profile\` with the one to search (it opens by itself).`, 'which one')
       else {
         const why = linked.filter((p) => p.notConnected).slice(0, 3).map((p) => ` "${p.label}": ${notConnectedFix(p.notConnected!)}.`).join('')
@@ -241,6 +246,8 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
       // not connected (docs/decisions/20261207-browser-two-states.md): the one thing to tell the user, never "open it"
       if (p.notConnected) { notes.push(`The profile "${p.label}" is not connected now: ${notConnectedFix(p.notConnected)}.`); continue }
       if (!run.wake) { notes.push(`The profile "${p.label}" is not open now: tell the user to open that browser profile, or search another one.`); continue }
+      // the person just said no there: no window opens for a search that would not ask them
+      if (run.denied?.has(p.linkId)) { notes.push(`History search is not allowed in the profile "${p.label}": the user said no or did not answer its window a moment ago. Do not ask again now; they can allow it the next time they ask.`); continue }
       // connected but closed: the person's desktop app opens it, then it is searched
       const w = await run.wake(p.linkId)
       if (w === 'stopped' || run.signal?.aborted) return fail('Cancelled.', 'cancelled')

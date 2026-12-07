@@ -358,6 +358,48 @@ describe('browser follow-ups (docs/AGENTS/plan/*-browser-followups.md)', () => {
     expect(opens().map((o) => o.outcome)).toEqual(['failed'])
   })
 
+  test('history search, no profile named: one with history search off is never opened or offered', async () => {
+    const work = await kit.link('alice', 'Work'), home = await kit.link('alice', 'Home')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, work.linkId)
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ?, history_off = 1 WHERE id = ?').run(`${MAC_ID}:chrome/Profile 2`, home.linkId)
+    const c = kit.connect('alice', true, 'Claude Code')
+    let e: Awaited<ReturnType<typeof kit.ext>> | null = null
+    let t: ReturnType<typeof setInterval> | undefined
+    // two connected, one with history off: the other is the only one, opened and searched (not "pass profile")
+    const app = await desktop('win-hist-off', MAC_ID, 'opened', async () => { e = await kit.ext(work.token, ['history']); t = answerHistory(e, 'Alpha') })
+    try {
+      const said = textOf(await call(c.token, 'search_browser_history', { query: '' }))
+      expect(said).toContain('https://alpha.example.com/')
+      expect(said).not.toContain('pass `profile`')
+      expect(app.asks.map((a) => a.dir)).toEqual(['Default'])
+    } finally {
+      clearInterval(t); (e as { ws: WebSocket } | null)?.ws.close()
+      for (let i = 0; i < 50 && h.rt().chrome.online(work.linkId); i++) await Bun.sleep(20)
+    }
+    // only the one with history off opens by itself: it says off, it is not opened, and it is not listed to choose
+    h.ctx.db.query('DELETE FROM chrome_links WHERE id = ?').run(work.linkId)
+    try {
+      const said = textOf(await call(c.token, 'search_browser_history', { query: '' }))
+      expect(said).toContain('turned history search off for the profile "Home"')
+      expect(said).not.toContain('pass `profile`')
+      expect(app.asks.length).toBe(1)
+    } finally { app.stop() }
+  })
+
+  test('history search: a profile where the person just said no is not opened', async () => {
+    const l = await kit.link('alice', 'Work')
+    const woken: string[] = []
+    const profiles: ChromeProfile[] = [{ linkId: l.linkId, label: 'Work', email: null, online: false, sites: [], onlyListed: false, opens: true }]
+    const r = await runHistorySearch({
+      db: h.ctx.db, chrome: h.rt().chrome, userId: 'alice', profiles, tz: 'UTC', now: Date.now(), teamHosts: [], ask: true,
+      timeoutMs: { ask: 5000, quiet: 5000 }, denied: new Set([l.linkId]),
+      wake: async (id) => { woken.push(id); return 'online' },
+    }, { query: 'x', profile: 'Work' })
+    expect(woken).toEqual([])
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('History search is not allowed in the profile "Work"')
+  })
+
   test('history search: Stop while the app is opening the profile ends the search at once', async () => {
     const l = await kit.link('alice', 'Work')
     h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, l.linkId)
