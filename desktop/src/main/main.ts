@@ -632,6 +632,7 @@ function registerIpc() {
   ipcMain.on('ui:term-close', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.close(id))
   // the person's answer to the AI's run, on the run card only
   ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
+  ipcMain.on('ui:term-escape', (e, id: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.dismiss(id, shown))
   // the folder question: a folder it offered, the system's picker, or a new folder under ~/Trina
   ipcMain.on('ui:term-folder-choice', (e, id: unknown, shown: unknown, choice: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answerFolder(id, shown, choice))
   ipcMain.on('ui:term-folder-pick', (e, id: unknown, shown: unknown) => {

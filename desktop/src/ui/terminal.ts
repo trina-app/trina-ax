@@ -450,12 +450,13 @@ function render() {
   reportSize()
 }
 
-// Escape: Don't run on the card (the main process takes it as a no), or close the panel; Cmd/Ctrl+Shift+Enter is the
-// app-wide way to the card (main/app-window.ts gives it the keyboard; here it focuses Don't run)
+// Escape: Don't run on the card (the main process takes it as a no once the question has been on the screen a moment;
+// a move of the card, which turns the buttons off again, does not hold it back), or close the panel; Cmd/Ctrl+Shift+Enter
+// is the app-wide way to the card (main/app-window.ts gives it the keyboard; here it focuses Don't run)
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   e.preventDefault()
-  if (state?.ask) { const deny = root.querySelector<HTMLButtonElement>('[data-testid="term-ask-deny"]'); if (deny && can(deny)) ui.term.answer(askId, false, askShown) }
+  if (state?.ask) { if (askId && root.querySelector('[data-testid="term-ask-deny"]')) ui.term.escape(askId, askShown) }
   else if (state?.panel) ui.term.panelClose()
 })
 window.addEventListener('focus', () => {
