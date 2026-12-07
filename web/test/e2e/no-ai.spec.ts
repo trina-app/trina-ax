@@ -112,7 +112,8 @@ test.describe('a computer (1440×900)', () => {
     await expect(page.getByTestId('welcome-team-files-desc')).toHaveText('회사 문서가 있는 폴더를 고르고, 팀에 넣을 파일을 직접 골라 주세요. AI를 연결하면 넣어 둔 파일을 바로 써요. 누르기 전에는 아무것도 올라가지 않아요.')
     await page.getByTestId('welcome-later').click()
     await expect(page.getByTestId('welcome-tools')).toBeVisible()
-    await page.getByTestId('welcome-later').click()
+    // put off, or 다음 when the mock team's tools count as done already
+    await page.getByTestId('welcome-tools-next').or(page.getByTestId('welcome-later')).click()
     // the invite: no "본인 AI 계정이 필요해요" while nothing is connected
     await expect(page.getByTestId('team-link-message')).toBeVisible()
     await expect(page.getByTestId('team-link-message')).not.toHaveValue(/본인 AI 계정이 필요해요/)
