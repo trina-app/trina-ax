@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 10:17
 - Branch: `docs/plan-ci-gates-launch-misses` (this plan only); the work goes in the PRs listed under each item
-- Status: draft (plan only, waiting for the owner's answers in "Owner decisions")
+- Status: draft (plan only). Decisions settled by the coordinator for the owner on 2026-12-07; see "Decisions taken"
 - Where: trina-ax (`web/test/`, `desktop/e2e/`, `.github/workflows/`, `scripts/release/`, `shared/src/`) and
   trina-cloud (`src/fleet/`). Why: each miss reached users because nothing automatic looked at it (see
   docs/REPOSITORY-RULES.md)
@@ -25,7 +25,7 @@ This plan adds one automatic check for each miss (A, B, C) and a release gate (D
 
 ## Scope
 
-In: A, B, C, D below, each with its files, repo, PR split, CI cost and one owner decision.
+In: A, B, C, D below, each with its files, repo, PR split, CI cost and the decision taken for it.
 Out: fixing the product bugs themselves (the 2FA fix, the Korean-at-setup and Welcome-persistence bugs, the card
 placement). Those are separate fix PRs. The specs here start red where a bug is still open; see "Rollout of the gates".
 Out: the hosted sign-up path through the CP (account.trina.app → owner claim link). A runs on a self-made team server.
@@ -54,12 +54,20 @@ Playwright projects.
    test checks that card, not an AI reply.
 5. **Every Admin page.** The list comes from the app's own route table (`web/src/lib/screens.ts` +
    `web/src/pages/admin/adminScreens.ts`), not a copy in the test. On each page: no error boundary (LoadError), no
-   console error, no 5xx, and the page heading is visible.
+   console error, no 5xx, and the page heading is visible. The pages that read the team's Google data (Admin ›
+   Connectors › Google Drive's shares, the team Gmail/Calendar/Docs/Sheets account) are opened last, in step 8,
+   because they are the one place a step-up is expected.
 6. **Every Settings tab** (`web/src/pages/settingsTabs.ts`), with the same checks.
 7. Sign out, sign back in, and run steps 5 and 6 again (a new sign-in must not change the answer).
+8. **The one place that must ask:** open Admin › Connectors › Google Drive. Its shares list calls `listDriveShares`
+   (`GET /api/admin/google-drive/shares`, contract `stepUp: 'google-data'`). Check that the call answers `403` with
+   `params.reason === 'step_up_required'`, and that the step-up dialog (`[data-testid=step-up-dialog]`) opens with the
+   first-time setup (the owner has no method yet). Then cancel the dialog and check that the page is still usable.
+   This is the positive check: it proves the step-up is still live, so the "zero" checks above are not passing only
+   because the step-up was turned off.
 
 **`member.spec.ts`**: the owner makes a member through the same path a real owner uses (the Welcome's invite or team
-link step; if that needs Admin, through Admin › Members after the step-up described below). Then the member, in a
+link step, else Admin › Members; neither asks for a step-up since #1214). Then the member, in a
 fresh browser context:
 
 - signs in and sets a password;
@@ -77,15 +85,19 @@ It checks:
 - **Step-up watch** (a fixture shared by both specs): record every response whose JSON body has
   `params.reason === 'step_up_required'` (server/src/chat/step-up.ts `STEP_UP_REASON`), and every time
   `[data-testid=step-up]` or `[data-testid=step-up-dialog]` is attached. During setup → Welcome → AI connect → first
-  chat → Settings, the expected count is **zero**. On a failure the test prints the request path, the screen and a
-  screenshot.
-- **Admin and the step-up.** By the CASA decision (docs/decisions/20261205-admin-step-up-mfa.md), the Welcome window
-  skips the step-up only while the Welcome is open. Admin after the Welcome is management, so it asks once. The owner
-  must choose what the test asserts there (owner decision A1). Recommendation: **exactly one** step-up, shown when Admin
-  is first opened after the Welcome ends, on the first-method screen, with plain words. The test then enrolls an
-  authenticator: it reads the secret from the setup screen and computes the TOTP with the same helper the unit tests
-  use. After that, it checks **zero** further step-ups across every Admin page and after a new sign-in on the same
-  device (trusted device).
+  chat → **every Admin page** → every Settings tab, and again after a new sign-in, the expected count is **zero**
+  (steps 1–7). Only step 8 may see one. On a failure the test prints the request path, the screen and a screenshot.
+- **Admin and the step-up (decision A1, rule of #1214).** Since docs/decisions/20261207-step-up-google-data-only.md
+  (merged 2026-12-07 in #1214, superseding the "administrative interface" rule of 20261205-admin-step-up-mfa), only
+  contract endpoints tagged `stepUp: 'google-data'` (and `stepUp: 'method'`, the person's own step-up methods, which
+  the walk does not touch) ask. So the test requires **zero** `step_up_required` everywhere in setup, Welcome, AI
+  connect, first chat, Admin and Settings, and **exactly the one** expected refusal of step 8 (`listDriveShares`).
+  A response with `step_up_required` from any endpoint that is not tagged `google-data` fails the test, with the
+  endpoint's name. The allowed list is read from the contract (`shared/src/api/*`, `stepUp: 'google-data'`), not
+  copied into the test.
+- **Contract guard (unit, cheap):** `tests/unit/step-up-scope.test.ts` lists every contract endpoint with a `stepUp`
+  tag and fails when one outside the Google-data list of the #1214 decision (or `method`) gets one. A new
+  `stepUp` tag then needs a decision change, not only a code change. It runs in the normal unit shards.
 - **Language (from today's QA walk):** after choosing 한국어 at setup, check `document.documentElement.lang === 'ko'`
   and one Korean string on the first page after setup. The same must hold after a reload, in a fresh context after
   sign-in (the account's saved language, `GET /api/me`), and on the Welcome. Today this failed: the choice did not
@@ -104,9 +116,8 @@ It checks:
 - **Start:** a new global setup, `web/test/real/global-setup.ts`, starts the real team server: `bun server/src/main.ts`
   in `dev` mode on 127.0.0.1 with a fresh temporary data folder. It uses a free port (picked at start; never 19787)
   and the web build from `bun run build:web`. No relay is needed.
-- **MFA must be on.** The global setup **fails** if `MYCEL_DEV_NO_MFA` is set, and it checks once that a management
-  call from a new owner session outside the Welcome answers `step_up_required` (proof that the step-up is live). This
-  matters: `bun run demo` and `ai:scenarios` set `MYCEL_DEV_NO_MFA=1`, and a walk on those would pass while the bug is
+- **MFA must be on.** The global setup **fails** if `MYCEL_DEV_NO_MFA` or `MYCEL_ADMIN_STEP_UP=off` is set. Step 8
+  is the in-walk proof that the step-up is live. This matters: `bun run demo` and `ai:scenarios` set `MYCEL_DEV_NO_MFA=1`, and a walk on those would pass while the bug is
   live. `scripts/dev.ts` (which today's QA walk used) leaves MFA on.
 - **No outside services:**
   - no Claude or Codex login;
@@ -153,8 +164,9 @@ It checks:
 - **Pull requests:** not by default (keeps the PR's quick jobs quick). It runs on demand with
   `gh workflow run ci.yml --ref <branch>` (mode full). It also runs on a PR whose paths touch `server/src/auth/**`,
   `server/src/onboarding/**`, `web/src/pages/Welcome.tsx`, `web/src/lib/welcome.ts`, `web/src/pages/admin/**` or
-  `web/src/components/stepup/**` (one extra job only on those PRs).
-- **Required or advisory:** see owner decision A2.
+  `web/src/components/stepup/**`, `shared/src/api/**` (one extra job only on those PRs).
+- **Required or advisory (decision A2):** it **blocks releases from day one** (the release call). In the merge queue it
+  is **advisory** until 20 green entries in a row, then it joins `check` (A-4), as the guard set's rule says.
 
 ### Files (trina-ax)
 
@@ -167,15 +179,16 @@ It checks:
 | `web/package.json`, `package.json` | `e2e:real`, `e2e:fresh` |
 | `.github/workflows/ci.yml` | Job `fresh-owner` (merge_group, call, push to dev, path-filtered PR); `check` needs it once it is required |
 | `docs/RELEASE-CI.md` | New section "17. Fresh-owner walk (real server)" |
-| `tests/unit/ci-fresh-owner.test.ts` | Checks that the spec walks every Admin route and every Settings tab from the route table, and that the job keeps `MYCEL_DEV_NO_MFA` unset |
+| `tests/unit/ci-fresh-owner.test.ts` | Checks that the spec walks every Admin route and every Settings tab from the route table, and that the job keeps `MYCEL_DEV_NO_MFA` and `MYCEL_ADMIN_STEP_UP` unset |
+| `tests/unit/step-up-scope.test.ts` | New: only the #1214 Google-data endpoints (and `method`) carry a `stepUp` tag |
 
 ### PR split (A)
 
-- **A-1:** harness, `fresh-owner.spec.ts` at both viewports, and the `e2e:fresh` script. Run locally; the PR links the
-  run's screenshots.
+- **A-1:** harness, `fresh-owner.spec.ts` at both viewports (with step 8), `step-up-scope.test.ts`, and the
+  `e2e:fresh` script. Run locally; the PR links the run's screenshots.
 - **A-2:** `member.spec.ts`.
 - **A-3:** the `ci.yml` job (advisory), the RELEASE-CI section and the unit test.
-- **A-4 (after decision A2):** make it part of `check`.
+- **A-4:** after 20 green queue entries in a row, make it part of `check` (decision A2).
 
 ---
 
@@ -194,7 +207,7 @@ so even in auto the template trails.
 
 ### Options
 
-- **B1 (recommended): auto switch on image + hosts + check team, without waiting for the rollout.** Turn the setting
+- **B1 (decided): auto switch on image + hosts + check team, without waiting for the rollout.** Turn the setting
   back to `auto`, and change readiness so the new-team template follows:
   1. the release is stable, not halted, not yanked;
   2. its team image (AMI, Lightsail per region, qcow2 for free hosts) is signed and verified;
@@ -205,7 +218,7 @@ so even in auto the template trails.
   team is a real canary for exactly that path. The 11-28 template rule still holds: no switch until the template is on
   every active host (template-guard's pending switch). The `setCurrentTemplate` change from #210 (never drop
   `template_auto_current` before the new one is in place) stays as it is.
-- **B2 (minimum): blocking alert only.** Keep the switch by hand, and alert when the template lags.
+- **B2 (not chosen): blocking alert only.** Keep the switch by hand, and alert when the template lags.
 
 Either way, add the lag alert below. It is the safety net that would have caught 0.38.3 vs 0.43.0 even with B1 off.
 
@@ -219,7 +232,7 @@ Either way, add the lag alert below. It is the safety net that would have caught
 - The alert stays open until the template catches up, and is raised again every 6 h while it stays open.
 - Exempt: the newest release is halted or yanked, or an operator set an explicit hold (`template_hold_until` with a
   reason, shown in ops). The hold makes "deliberately behind" a visible choice, not a silent state.
-- N: recommendation **8 h**. The team image takes up to ~3 h, the Lightsail copies ~1–2 h, then install and the check
+- N: **8 h** (decision B1). The team image takes up to ~3 h, the Lightsail copies ~1–2 h, then install and the check
   team ~30 min, plus slack.
 - Ops "새 팀 템플릿" card: show "behind by X releases / Y hours" next to the version.
 
@@ -227,7 +240,7 @@ Either way, add the lag alert below. It is the safety net that would have caught
 
 - `GET /api/public/new-team-template` → `{ templateVersion, kitVersion, mode: 'auto'|'fixed', since }`. It is read
   only, has no team or host data, and is cached 60 s.
-- The kit version of new teams is already implied by the public releases, so this leaks nothing new (owner decision
+- The kit version of new teams is already implied by the public releases, so this leaks nothing new (decided: yes,
   B2-pub). Without it, the release-side check below needs the ops password, which CI must never hold.
 
 ### Release-side check (trina-ax)
@@ -268,7 +281,7 @@ Either way, add the lag alert below. It is the safety net that would have caught
 
 1. **trina-cloud B-1:** lag alert + hold + ops card + public endpoint. Small, and safe to deploy first: it only
    reads. Deploy following the trina-cloud deploy rules (Docker build, backup, a 0-active-jobs gap).
-2. **trina-cloud B-2:** the B1 readiness change. Deploy, then switch the setting to `auto` in ops (owner decision B1).
+2. **trina-cloud B-2:** the B1 readiness change. Deploy, then switch the setting to `auto` in ops (decision B1).
 3. **trina-ax B-3:** `post-publish.ts` + `template-freshness.yml` + docs.
 
 ### B3 (later, optional)
@@ -334,7 +347,7 @@ It fails when one is not in the registry. A new one-time card cannot ship withou
   4. **After phase:** answer the card, repeat the never phase, and assert it never comes back. That includes after a
      restart (the seen flag is stored where the registry says).
   5. **Screenshot:** save one shot of the card with its anchor for the artifact and item D's list. A pixel diff is
-     **not** the gate (owner decision C1): Linux and macOS fonts differ, and the bounding box is the stable check.
+     **not** the gate (decision C1): Linux and macOS fonts differ, and the bounding box is the stable check.
 - **Web:** `web/test/e2e/one-time-cards.spec.ts` does the same walk for the web entries on the mock server. Web cards
   also get item A's "no one-time card outside its anchor" check on the real server.
 - **Where it runs:**
@@ -376,7 +389,17 @@ It fails when one is not in the registry. A new one-time card cannot ship withou
   3. `publish.needs` gains `desktop-e2e`, and its `if:` requires `needs.desktop-e2e.result == 'success'` for the
      server and office feeds.
   4. Today the Mac app "rides along" when its build fails. The e2e gate does not ride along: a red e2e stops
-     publish. A missing macOS runner is a different case (owner decision D1).
+     publish.
+  5. **macOS (decision D1):** the **Linux** desktop e2e is always required. The **macOS** e2e gets one retry: the
+     release owner re-runs the failed job once ("Re-run failed jobs"). If it is still red or still gets no runner
+     (the GitHub macOS shortage of 2026-11-16), the release owner may publish on Linux alone. They do this with a tag
+     message line `Desktop-e2e: linux-only` plus one line of reason. `prepare` reads it as it reads `Windows: yes|no`
+     (`scripts/release/windows-cadence.ts` style) and sets the output `desktop_e2e_mac_required=false`.
+     - **Tag already pushed without the line:** the release owner moves the tag to the same commit with the line
+       (admin-only, as the v* ruleset allows), which starts a new run.
+     - **What publish requires:** `publish` then needs only the Linux e2e. The GitHub Release body says "macOS desktop
+       e2e was not run for this release: <reason>".
+     - **Unit test:** `tests/unit/ci-release-gates.test.ts` checks that the line cannot skip the Linux e2e.
 - **Cost:** two jobs per release, macOS ~25 min and Linux ~12 min. They run in parallel with the Mac app build, which
   is longer, so the release is not slower. At most 1–2 releases a day.
 
@@ -396,7 +419,7 @@ It fails when one is not in the registry. A new one-time card cannot ship withou
   - the release session's checklist (`docs/RELEASE-CI.md` §1) says to read it before tagging;
   - the coordinator posts it to the owner.
 
-  A PR with `⚠ no screenshot` does not block (owner decision D2). The list makes it visible.
+  A PR with `⚠ no screenshot` does not block (decision D2). The list makes it visible.
 - **Cost:** one step in `prepare`, about 10 s of API calls. The read-only `GITHUB_TOKEN` is enough (public repo PRs
   and artifacts).
 
@@ -425,30 +448,30 @@ other PRs.
 1. **A-1, D-1, B-1 (cloud)** in parallel.
 2. **A-2 + A-3, C-1** (with the card fix), **B-2 (cloud)** + switch to auto.
 3. **B-3, C-2, D-2.**
-4. **A-4** after 20 green queue entries, or at once if the owner says so.
+4. **A-4** after 20 green queue entries in a row (decision A2).
 
 A spec that is red because of a still-open product bug (Korean at setup, Welcome skip) is marked
 `test.fail()` with the bug's QA row. The fix PR removes that mark, so it is never silently skipped.
 
-## Owner decisions (one recommendation each)
+## Decisions taken (coordinator for the owner, 2026-12-07)
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
-| A1 | After the Welcome ends, opening Admin asks the new owner for the step-up once (CASA 3.3.1 decision). Should the test require **zero** step-ups (that would mean changing the CASA rule for new teams), or **exactly one**, at Admin entry, then zero? | **Exactly one, at Admin entry, then zero.** Zero during sign-up, Welcome, AI connect, first chat and Settings. Keeps CASA; still catches today's bug (2FA inside the setup path). |
-| A2 | `fresh-owner` in the merge queue: required at once, or advisory until ~20 green entries as the guard set was? | **Required in the release call from day one; advisory in the queue until 20 green, then required.** No flaky-start queue jams, and no release without it. |
-| B1 | The new-team template: back to `auto` with "image + every host + check team" readiness (no rollout wait), or keep it fixed and rely on the alert? | **Auto with the new readiness (B1), plus the 8 h lag alert.** It was fixed by hand twice and fell five releases behind. |
-| B2-pub | May the CP answer `GET /api/public/new-team-template` (version and mode only) without a sign-in, so CI can check it without ops secrets? | **Yes.** The version is already public in the release feed. |
-| C1 | Card placement: bounding-box gate only, or also pixel screenshot diffs? | **Bounding box as the gate; screenshots as artifacts only.** Pixel diffs flake on Linux and macOS fonts. |
-| D1 | No macOS runner for the release's desktop e2e (GitHub arm64/Intel shortage, as on 11-16): block the publish, or publish on the Linux desktop e2e alone? | **Block on Linux e2e always; for macOS, re-run once, then the release owner may override with a tag line `Desktop-e2e: linux-only`.** It shows in the GitHub Release. |
-| D2 | A UI PR with no screenshot: warn in the list, or refuse the release? | **Warn only**, and make "screenshot for UI PRs" a review checklist line in `.github/PULL_REQUEST_TEMPLATE.md`. |
+| A1 | How many step-ups may a new owner see on the walk? | **Zero** `step_up_required` everywhere in setup, Welcome, AI connect, first chat, Admin and Settings (the rule of #1214, docs/decisions/20261207-step-up-google-data-only.md: only team Google-data actions ask). **And** one team Google-data action, `listDriveShares`, must ask (step 8), so the zero is not passing because the step-up is off. |
+| A2 | Required or advisory? | **Blocks releases from day one** (the release's `ci.yml` call). **Advisory in the merge queue** until 20 green entries in a row, then part of `check`. |
+| B1 | Template: auto or fixed? | **Auto**, with readiness = image verified + on every active paid host + check team healthy (no rollout wait), **plus the 8 h lag alert**. |
+| B2-pub | Public read of the new-team template version? | **Yes**: `GET /api/public/new-team-template`, read only, version and mode only. |
+| C1 | Screenshot diffs or bounding boxes? | **Bounding-box checks only.** Screenshots are artifacts, never a pixel gate. |
+| D1 | No macOS runner for the release's desktop e2e? | **Linux e2e always required. macOS gets one retry, then the release owner may publish with the tag line `Desktop-e2e: linux-only`** (with a reason; shown in the GitHub Release). |
+| D2 | UI PR without a screenshot? | **Warn only** in the release's UI list. Also a review checklist line in `.github/PULL_REQUEST_TEMPLATE.md`. |
 
 ## Decisions
 
 New decision files when the work starts:
 
-- `docs/decisions/<date>-fresh-owner-walk.md` (A1 and A2 answers);
+- `docs/decisions/<date>-fresh-owner-walk.md` (A1 and A2 as decided above; A1 follows docs/decisions/20261207-step-up-google-data-only.md);
 - `docs/decisions/<date>-one-time-card-registry.md`;
-- `docs/decisions/<date>-release-e2e-gate.md` (D1 and D2);
+- `docs/decisions/<date>-release-e2e-gate.md` (D1, D2 and the `Desktop-e2e: linux-only` tag line);
 - trina-cloud `DECISIONS` entry for B1 (template readiness separated from the rollout) and the lag alert.
 
 This plan changes no older decision. B1 narrows trina-cloud F-U4's readiness rule (2026-11-22).
