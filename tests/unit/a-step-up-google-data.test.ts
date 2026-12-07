@@ -94,7 +94,7 @@ describe('the team\'s Google data asks, and the factor is set up right there', (
     } finally { await h.close() }
   })
 
-  test('the handover ending a Drive shared with the team asks; one ending nothing of Google does not get the step-up refusal', async () => {
+  test('the handover ending a Drive shared with the team or the team\'s shared Gmail asks; one ending nothing of Google does not', async () => {
     const h = await harness('step-up-google-handover', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
@@ -102,6 +102,16 @@ describe('the team\'s Google data asks, and the factor is set up right there', (
       const share = crypto.randomUUID()
       const r = await owner.try('POST', '/api/admin/transfer-ownership', { userId: mia.id, password: OWNER_PW, end: [{ kind: 'drive_share', id: share }] })
       expect(reason(r)).toBe('403 step_up_required')
+      // the team's shared Gmail (a team connection with google_app): asks too; another team connection does not
+      const at = new Date().toISOString()
+      const gmail = crypto.randomUUID(), other = crypto.randomUUID()
+      const row = h.ctx.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, secret_enc, key_version, status, google_app, created_at, updated_at)
+        VALUES (?, 'team', NULL, NULL, 'mcp', ?, ?, ?, 'oauth', 'x', 1, 'connected', ?, ?, ?)`)
+      row.run(gmail, 'Gmail', 'gmail', 'https://gmail.invalid/mcp', 'gmail', at, at)
+      row.run(other, 'Board', 'board', 'https://mcp.board.example/mcp', null, at, at)
+      expect(reason(await owner.try('POST', '/api/admin/transfer-ownership', { userId: mia.id, password: OWNER_PW, end: [{ kind: 'team_connection', id: gmail }] }))).toBe('403 step_up_required')
+      expect(h.ctx.db.query('SELECT secret_enc FROM integrations WHERE id = ?').get(gmail)).toEqual({ secret_enc: 'x' })
+      expect(asked(await owner.try('POST', '/api/admin/transfer-ownership', { userId: mia.id, password: 'wrong password 1', end: [{ kind: 'team_connection', id: other }] }))).toBe(false)
       expect(asked(await owner.try('POST', '/api/admin/transfer-ownership', { userId: mia.id, password: 'wrong password 1', end: [] }))).toBe(false)
     } finally { await h.close() }
   })

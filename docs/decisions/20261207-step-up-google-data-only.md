@@ -25,7 +25,7 @@
     - the Google app (OAuth client) of the team's Google connections: `setDriveClient`, `setGoogleAppClient`,
       `setGoogleOwnApp`, `removeGoogleOwnApp`.
   - One in-handler path asks the same: the ownership handover (`transferOwnership`) when it ends a Drive shared with
-    the team (`requireGoogleDataStepUp`).
+    the team or the team's shared Gmail, Calendar, Docs or Sheets account (`requireGoogleDataStepUp`).
   - The person's own step-up methods changed with one already (`stepUp: 'method'`: new recovery codes, removing the
     authenticator or the text-message number; adding or changing one) and an owner's or admin's password change once
     they have a method ask too, so a stolen sign-in cannot swap the factor that guards the Google data.

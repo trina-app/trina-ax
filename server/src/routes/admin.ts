@@ -135,11 +135,13 @@ export const adminRoutes: RouteModule = {
     })
     // Sign in with Google (admin/users.ts disconnectUserGoogle): the people rules of the other actions here
     kit.handle(API.disconnectUserGoogle, ({ c, params }) => disconnectUserGoogle(c, ctx, params.id))
-    // ending a Drive shared with the team (a team Google data connection) needs the step-up (auth/mfa.ts); the rest of a
+    // ending a Drive shared with the team or the team's shared Gmail, Calendar, Docs or Sheets (team Google data
+    // connections) needs the step-up (auth/mfa.ts); the rest of a
     // handover does not. (The new owner's retry of what was asked here, endPendingConnections, carries out a decision made
     // with it, and the server retries it at its start too.)
     kit.handle(API.transferOwnership, ({ c, auth, body }) => {
-      if (body.end.some((r) => r.kind === 'drive_share')) requireGoogleDataStepUp(auth)
+      const googleTeamApp = (id: string) => !!ctx.db.query("SELECT 1 FROM integrations WHERE id = ? AND scope = 'team' AND google_app IS NOT NULL").get(id)
+      if (body.end.some((r) => r.kind === 'drive_share' || (r.kind === 'team_connection' && googleTeamApp(r.id)))) requireGoogleDataStepUp(auth)
       return transferOwnership(c, ctx, body)
     })
     // 팀장 넘기기 (admin/handover.ts): the owner's state and the card's ✕; a wrong password that locks the owner's
