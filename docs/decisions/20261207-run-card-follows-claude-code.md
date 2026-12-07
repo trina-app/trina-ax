@@ -56,8 +56,15 @@ What stays true for the security review:
 
 - A misleading description can only sit on a card that is calm when every part of the line is on the allow-list
   above. For any other line the card says the app could not check it and shows the command.
-- The allow-list trusts the project's own scripts (`npm test` runs what `package.json` says) and the person's exact
-  rules; that is the same trust the person gives the project when they work in it.
+- The allow-list trusts the project's own scripts, hooks and config (`npm test` runs what `package.json` says, git runs
+  the repository's hooks, a package manager reads the project's `.npmrc`), the same as Claude Code does: a person who
+  works in a project trusts it. It does not trust options that change what a script or an install runs or where it
+  gets packages from: a script run may have only `--silent`, `--if-present` and a few like them before `--`, a
+  lockfile install only `--frozen-lockfile`, `--ignore-scripts` and a few like them (`--script-shell=`,
+  `--node-options=`, `--userconfig=`, `--registry=`, `--config.*=`, `--python=` make the line unchecked, as the rules
+  refuse them).
+- The person's exact Always-allow rules are trusted; when Always is offered, the card says on its face what it would
+  cover ("항상 허용하면: …"), as Claude Code's "Yes, and don't ask again for: …".
 - Programs are named by the word as typed. On macOS and Linux the AI's tab is the person's login shell, so an alias
   or function in their own profile could make `ls` do something else (the rules' existing limit; Windows starts the
   AI's tab with `-NoProfile`).

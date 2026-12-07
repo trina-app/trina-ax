@@ -17,7 +17,7 @@ const TEAM = 'a1b2c3d4e5f60719'
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
 
 /** the six example lines: what the AI says it does (ko, en) and the risk the app must show first */
-const CARDS: { name: string; command: string; ko: string; en: string; risk: string }[] = [
+const CARDS: { name: string; command: string; ko: string; en: string; risk: string; calm?: boolean }[] = [
   { name: '1-ssh', command: 'ssh -o BatchMode=yes busan "which chromium chromium-browser; curl -s https://www.ecredible.co.kr | head -c 200"', ko: '부산 서버에 크롬이 있는지, 사이트에 접속되는지 확인할게요', en: 'Check that the busan server has Chromium and can reach the site', risk: 'remote' },
   { name: '2-delete', command: 'rm -rf node_modules dist', ko: '설치된 패키지와 빌드 결과를 지울게요', en: 'Remove the installed packages and the build output', risk: 'deletes' },
   { name: '3-install', command: 'sudo apt-get install -y ffmpeg', ko: '영상 변환 프로그램 ffmpeg를 설치할게요', en: 'Install ffmpeg, the video converter', risk: 'sudo' },
@@ -26,6 +26,8 @@ const CARDS: { name: string; command: string; ko: string; en: string; risk: stri
   { name: '6-outside', command: 'cp report.pdf ~/Desktop/report.pdf', ko: '보고서를 바탕화면에 복사할게요', en: 'Copy the report to your Desktop', risk: 'outside' },
   // nothing the app names, but not a kind it knows: "the app couldn't check everything", Details open (review of #1210)
   { name: '7-unchecked', command: 'python3 -c "import shutil; shutil.rmtree(\'build\')"', ko: '빌드 폴더를 정리할게요', en: 'Clean up the build folder', risk: '' },
+  // everyday work: no risk line, no "couldn't check", Details closed; what Always allow covers is on the face
+  { name: '8-calm', command: 'npm test', ko: '테스트를 실행할게요', en: 'Run the tests', risk: '', calm: true },
 ]
 
 async function setSize(app: ElectronApplication, page: Page, w: number, h: number) {
@@ -63,8 +65,14 @@ for (const locale of ['ko', 'en'] as const) {
         if (c.risk) await expect(term.getByTestId('term-ask-risk').first()).toHaveAttribute('data-risk', c.risk)
         else await expect(term.getByTestId('term-ask-risk')).toHaveCount(0)
         await expect(term.getByTestId('term-ask-by-ai')).toBeVisible()
-        await expect(term.getByTestId('term-ask-unchecked')).toBeVisible()
-        await expect(term.getByTestId('term-ask-details')).toHaveAttribute('open', '')
+        if (c.calm) {
+          await expect(term.getByTestId('term-ask-unchecked')).toHaveCount(0)
+          await expect(term.getByTestId('term-ask-details')).not.toHaveAttribute('open', '')
+          await expect(term.getByTestId('term-ask-always-line')).toBeVisible()
+        } else {
+          await expect(term.getByTestId('term-ask-unchecked')).toBeVisible()
+          await expect(term.getByTestId('term-ask-details')).toHaveAttribute('open', '')
+        }
         // what Always allow saves stays behind its own toggle, and no temporary folder path shows
         if (await term.getByTestId('term-ask-rules').count()) await expect(term.getByTestId('term-ask-rules')).not.toHaveAttribute('open', '')
         await expect(term.getByTestId('term-ask')).not.toContainText(site)

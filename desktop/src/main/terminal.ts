@@ -2160,7 +2160,8 @@ export function cardDescription(v: unknown): string {
     .replace(/\[[^\]\n]{1,24}\]/g, ' ')
     .replace(/\s*·\s*/g, ' ').replace(/\s+/g, ' ').trim()
   s = s.replace(/^(?:[\p{So}\p{Sk}\p{Extended_Pictographic}‍️\s]|[\u{1F1E6}-\u{1F1FF}])+/u, '').trim()
-  if (!s.replace(/[\p{M}\p{Z}\p{C}\p{P}\p{S}]/gu, '')) return ''
+  // invisible only (the Hangul fillers are letters that show nothing)
+  if (!s.replace(/[\p{M}\p{Z}\p{C}\p{P}\p{S}\u3164\u115f\u1160\uffa0]/gu, '')) return ''
   const low = s.toLowerCase()
   if (CARD_OWN_WORDS.some((w) => low.includes(w))) return ''
   return s.length > 100 ? `${s.slice(0, 99)}…` : s

@@ -240,6 +240,8 @@ function runCard(q: RunQuestion): HTMLElement {
     folded && q.checked === false ? h('div', { class: 'rc-sub rc-unchecked', 'data-testid': 'term-ask-unchecked' }, tr('run.unchecked')) : null,
     q.longRunning ? h('div', { class: 'rc-sub', 'data-testid': 'term-ask-long' }, tr('run.long')) : null,
     folded ? details(q) : null,
+    // what Always allow covers, on the card's face, as Claude Code says "don't ask again for: …" (re-review of #1210)
+    askOffer.length && q.kind === 'run' ? h('div', { class: 'rc-sub', 'data-testid': 'term-ask-always-line' }, tr('run.alwaysLine', { rule: alwaysTitle(q) })) : null,
     h('div', { class: 'rc-foot' }, whyLine(q), auto, row),
   )
 }

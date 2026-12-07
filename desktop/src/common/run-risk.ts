@@ -394,14 +394,13 @@ function downloads(c: Cmd): string[] {
 function lockfileInstall(prog: string, args: string[]): boolean {
   const a0 = (args[0] ?? '').toLowerCase()
   const flags = args.slice(1)
-  const onlyFlags = (xs: string[]) => xs.every((x) => x.startsWith('-'))
-  if (prog === 'npm' && (a0 === 'ci' || a0 === 'clean-install')) return onlyFlags(flags)
-  if (prog === 'bun' && a0 === 'ci') return onlyFlags(flags)
-  if (['pnpm', 'yarn', 'bun'].includes(prog) && (a0 === 'install' || a0 === 'i' || (prog === 'yarn' && a0.startsWith('-')))) {
-    const all = a0.startsWith('-') ? args : flags
-    return onlyFlags(all) && all.some((x) => x === '--frozen-lockfile' || x === '--immutable')
-  }
-  if (prog === 'uv' && a0 === 'sync') return onlyFlags(flags) && flags.some((x) => x === '--locked' || x === '--frozen')
+  // only these options: anything else (`--registry=`, `--config.x=`, `--userconfig=`, `--python=`) can change where the
+  // packages come from or what runs (re-review of #1210)
+  const only = (xs: string[]) => xs.every((x) => LOCK_FLAGS.has(x))
+  if (prog === 'npm' && (a0 === 'ci' || a0 === 'clean-install')) return only(flags)
+  if (prog === 'bun' && a0 === 'ci') return only(flags)
+  if (['pnpm', 'yarn', 'bun'].includes(prog) && (a0 === 'install' || a0 === 'i')) return only(flags) && flags.some((x) => x === '--frozen-lockfile' || x === '--immutable')
+  if (prog === 'uv' && a0 === 'sync') return only(flags) && flags.some((x) => x === '--locked' || x === '--frozen')
   return false
 }
 
@@ -421,6 +420,12 @@ function installs(c: Cmd): boolean {
 
 // ------------------------------------------------------------------ checked: the allow-list
 
+/** the options a lockfile install may have (nothing that changes where packages come from or what runs) */
+const LOCK_FLAGS = new Set(['--frozen-lockfile', '--immutable', '--locked', '--frozen', '--silent', '-s', '--quiet', '-q', '--no-audit', '--no-fund', '--prefer-offline', '--ignore-scripts', '--no-progress'])
+/** the options a script run may have before `--` (`--script-shell=`, `--node-options=`, `--userconfig=`, … change what
+ * runs; the rules refuse them too) */
+const SCRIPT_FLAGS = new Set(['--silent', '-s', '--quiet', '-q', '--if-present', '--verbose'])
+
 /** the project's own scripts a person runs every day (`npm run build`, `bun test`, `pnpm lint:fix`) */
 const SCRIPT = /^(?:build|test|tests|lint|dev|start|serve|preview|typecheck|type-check|check|format|fmt|watch|e2e|storybook)(?::[\w:.-]+)?$/
 /** a word that stays inside the folder: a flag, or a relative path with no `..`, no `~`, no variable */
@@ -432,12 +437,15 @@ function knownHarmless(words: string[]): boolean {
   const a0 = args[0] ?? ''
   if (!args.every(insideWord)) return false
   if (['npm', 'pnpm', 'yarn', 'bun'].includes(prog)) {
-    if (a0 === 'run' || a0 === 'run-script') return SCRIPT.test(args[1] ?? '')
-    if (['test', 'start'].includes(a0)) return true
-    if (prog !== 'npm' && SCRIPT.test(a0)) return true
     if (lockfileInstall(prog, args)) return true
-    return false
+    // a script run: its name first (no option before it), only the few options above before `--`; the words after `--`
+    // go to the script
+    const dash = args.indexOf('--')
+    const before = dash < 0 ? args : args.slice(0, dash)
+    const named = a0 === 'run' || a0 === 'run-script' ? SCRIPT.test(args[1] ?? '') : ['test', 'start'].includes(a0) || (prog !== 'npm' && SCRIPT.test(a0))
+    return named && before.filter((x) => x.startsWith('-')).every((x) => SCRIPT_FLAGS.has(x))
   }
+  if (prog === 'uv') return lockfileInstall(prog, args)
   if (prog === 'git') {
     const { sub, rest, global } = gitSub(args)
     if (global) return false
