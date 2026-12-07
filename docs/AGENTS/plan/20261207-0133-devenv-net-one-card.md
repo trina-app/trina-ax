@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 01:33 (revised 2026-12-07 after the plan review: CHANGES 1-8)
 - Branch: `fix/devenv-net-one-card`
-- Status: draft (revision 2, waiting for the plan review; no code yet)
+- Status: in progress (revision 3: approved after the two re-review fixes)
 - Where: server (`server/src/devenv/`, `server/src/chat/tools.ts`, the admin team-settings row), shared (card schema),
   web (`AskCard.tsx`, `DevEnvSites.tsx`, team settings row label, i18n), `scripts/dev-env/srt/srt-full.mjs`. Why: the
   dev-environment (srt) network path owns this card (docs/REPOSITORY-RULES.md). `server/src/tools/url-gate.ts` and
@@ -79,9 +79,11 @@ in `docs/DECISIONS.md`):
    environment variable `TRINA_SRT_DENY_RECORD=<file>` is set, it reads it, **deletes it from its own environment
    before it imports `cli.js`** (so the command never sees it), and subscribes to srt's violation store from the start
    of the run. Each `deny network-outbound host:port` entry goes into a set of distinct host names as it arrives (at
-   most 200 names, 253 bytes each; then only a count). The store itself keeps only the last 100 entries, so reading it
-   at the end could lose the real hosts behind a flood; the subscription does not. When srt ends, `full.mjs` writes the
-   set and the total count to the record file, then exits with srt's code.
+   most 200 names, 253 bytes each; then only a count). The store keeps only the last 100 entries and each
+   `subscribe()` call hands over that whole tail, so the dedupe set is what keeps the real hosts behind a flood.
+   **Each new host is appended to the record file at once** (one line, synchronously), so a run killed by SIGKILL (the
+   time limit, OOM, the stop button) still leaves the hosts it was refused. Only the count line (`#count <n>`) is
+   written at exit, synchronously in `process.on('exit')`; without it the server counts the lines it has.
    - **Record file:** next to the exit file, in `personLogs` (`runner.ts:884`): `<runId>.hosts`. Not in `@BASE@/run`:
      the run unit cannot reach that (`devenv-run.service.in:56`, `InaccessiblePaths=… @BASE@/run`). The file is named
      in the run's `denyRead` and `denyWrite` (as the exit file is protected); a test proves the command can neither
@@ -156,8 +158,9 @@ again if it is still needed.` The AI decides. A job or dev server's notice says 
   AI commands)", with its hint saying commands can send files.
   - **Checked when read, not only when written.** `fullInternet()` (`sites.ts:44`) counts the row only while the team
     allows it and the row's epoch is the team's current policy epoch, the way `webAllowAll` does (epoch +
-    `teamAllowsWebAll`). `dev_env_user_net` gets an `epoch` column (one migration; number checked on `dev` before
-    writing it). A row written under an older policy never counts, so a policy turned off between a read and a write
+    `teamAllowsWebAll`). `dev_env_user_net` gets an `epoch` column (migration 709, number checked on `dev` before
+    writing it). **The migration backfills existing rows with the team's current `web.allowAllEpoch`**: a `DEFAULT 0`
+    alone would quietly turn Full off for people on a team whose epoch is above 0. A row written under an older policy never counts, so a policy turned off between a read and a write
     cannot leave Full on. Turning the policy off also turns the rows off and stops runs that started with Full
     (`netNarrowed`).
   - Admins and owners choose it for themselves like anyone else; the policy binds them too.
@@ -208,7 +211,8 @@ for the owner's answer and is its own small PR.
 
 1. `srt-full.mjs`: `TRINA_SRT_DENY_RECORD` (read, strip from env, subscribe to the violation store, dedupe, cap,
    write at exit); self-test case; `install-srt.sh` runs it. Runner: sets the env var for open-network runs, record
-   file `<runId>.hosts` in `personLogs`, in denyRead/denyWrite, removed with the run's other files.
+   file `<runId>.hosts` in `personLogs`, in denyRead/denyWrite, removed with the exit file. Foreground commands only:
+   jobs and dev servers get no env var (their card would come long after the turn).
 2. `tool.ts`: read the record after a foreground run; one card for the set; no re-run, a result that says what was
    allowed; `blockedHint` for the fallback asks the AI to list every blocked host in one call.
 3. `sites.ts`: `fullInternet()` checks the team policy and epoch at read time; migration for the `epoch` column;
@@ -230,6 +234,8 @@ for the owner's answer and is its own small PR.
   - a Full run's settings still deny private ranges, metadata names and the own host;
   - team policy off → card without the first button, a forged `all` refused, Settings switch refused, an existing Full
     row stops counting at read time (epoch);
+  - a killed run (no count line) still raises the card for the hosts it appended;
+  - migration 709: a team with epoch 2 whose member had Full on keeps it after the migration;
   - team Always off → only 이번만 허용 / 허용 안 함, a forged `always` / `all` refused;
   - record lines with an IP, a local name or junk never reach a card; a 1,000-entry flood keeps the real hosts;
   - an old `full.mjs` (no env support) → runs as today, fallback path;
