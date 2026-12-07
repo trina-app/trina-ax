@@ -12,7 +12,7 @@ Owner: "The demo top banner links are 16 px tall on phones. Hard to tap." The fr
 (Switch person, the practice note, Start free) were text-height (16 px) at 390 px.
 
 ## Change
-- Below `md`, each of the three gets `min-h-11` (44 px) and is centred in its row; the bar's own bottom padding goes
-  to 0 so the rows are as lean as they can be. Text size and the computer layout do not change.
-- The bar was 56 px at most on a phone; with two 44 px rows it is about 104 px. The e2e limit becomes 108 px and the
-  test asserts the 44 px targets. The guided demo bar's (`DemoBar`) Switch person button goes from 32 to 44 px below `sm`.
+- Below `md`, each of the three gets an invisible 44 px tap area (a `::before` reaching 14 px over and under its 16 px
+  line, no layout change), so the bar stays as it was: 56 px at most. Switch person sits next to Start free on the end
+  of the count's row, so the tap areas of the rows above and under it do not meet. The guided demo bar's Switch person
+  button (32 px) gets the same 44 px area. The e2e limit stays 56 px and asserts the 44 px tap areas.
