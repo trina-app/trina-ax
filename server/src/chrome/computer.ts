@@ -10,6 +10,7 @@ import crypto from 'node:crypto'
 import { CHROME_BROWSER_NAMES, ChromeComputerAnswer, ChromeProfileDir, linkOfProfile, type ChromeComputerAsk, type ChromeComputerOutcome, type ChromeComputerProfile, type ClientFrame, type ServerEventInput } from '@mycel/shared/api'
 import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
 import { PRODUCT } from '@mycel/shared'
+import { DESKTOP_ABILITIES } from '@mycel/shared/device'
 import type { Database } from 'bun:sqlite'
 import { audit } from '../admin/audit'
 import { linkOf, linksOf, type LinkRow } from './store'
@@ -29,8 +30,9 @@ export interface ComputerHub {
 }
 
 /** the desktop app version from which the app opens a closed profile (bridge chromeProfiles.open): an older app is never
- * listed as opening it (asked anyway when a call names the profile, it answers unsupported and the AI hears so) */
-export const DESKTOP_OPEN_VERSION = '0.43.0'
+ * listed as opening it (asked anyway when a call names the profile, it answers unsupported and the AI hears so); Settings ›
+ * AI browser reads the same number to say a closed profile opens by itself */
+export const DESKTOP_OPEN_VERSION: string = DESKTOP_ABILITIES.openProfile
 
 /** the extension version from which pair.html#wake steps aside by itself (an older one gets a plain window) */
 export const WAKE_PAGE_VERSION = '0.13.0'

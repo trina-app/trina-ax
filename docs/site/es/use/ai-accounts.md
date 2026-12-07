@@ -26,7 +26,7 @@ usan primero.
 :::warning
 Una suscripción (de Claude o ChatGPT) está pensada para su titular. Antes de conectar una para otras personas, compruebe
 que las condiciones del proveedor lo permiten: el cuadro le pide confirmar **He leído el aviso anterior**. Para un
-equipo, una clave de API es la opción más segura.
+equipo, también puede usar una clave de API.
 :::
 
 ## Añadir una clave de API de Claude
@@ -76,7 +76,7 @@ aviso y marque **He leído el aviso anterior**.
 
 Para el equipo (en Administración), solo se puede elegir una suscripción después de que el propietario o un administrador active **Permitir
 compartir suscripciones** en **Administración › Configuración del equipo**, en **Cuentas propias de los miembros**.
-Hasta entonces el diálogo dice "El uso compartido de suscripciones está desactivado." Un equipo nuevo empieza con esta opción desactivada: para un equipo se recomienda una clave de API, y compartir una suscripción es una opción que el propietario o un administrador activa tras un aviso sobre los términos del proveedor (si la activa un administrador, se avisa al propietario; el propietario también puede activarla desde el primer paso de IA, al elegir una suscripción). Actívela solo si los términos del plan permiten el uso en equipo.
+Hasta entonces el diálogo dice "El uso compartido de suscripciones está desactivado." Un equipo nuevo empieza con esta opción desactivada: para un equipo la clave de API aparece primero, y compartir una suscripción es una opción que el propietario o un administrador activa tras un aviso sobre los términos del proveedor (si la activa un administrador, se avisa al propietario; el propietario también puede activarla desde el primer paso de IA, al elegir una suscripción). Actívela solo si los términos del plan permiten el uso en equipo.
 
 #### Apruebe en Claude
 1. Elija **Conectar suscripción de Claude**. A los pocos segundos el diálogo muestra **Abrir Claude para aprobar**,
