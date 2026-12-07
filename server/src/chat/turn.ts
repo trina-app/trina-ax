@@ -6013,7 +6013,7 @@ export class TurnExec {
     } as TurnRequest & { options: { label: string; value: string }[] })
     if (answer === 'save' || (Array.isArray(answer) && answer.length === 1 && answer[0] === 'save')) {
       // auto mode's yes covers this answer only: never kept as the person's 12 h approval in the chat (it would hold
-      // after auto mode is off or the chat read something from outside)
+      // after auto mode is off or the chat read other people's words)
       if (!o.binding) this.allowWidening(need, { keep: this.autoApprovals === autoBefore })
       return null
     }

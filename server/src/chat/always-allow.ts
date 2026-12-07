@@ -82,8 +82,8 @@ export interface AutoCall { floorFree: boolean }
  * The rule that applies ('auto' or 'auto-if'), or null for the card. Never reads or writes an Always. Only in a turn the
  * person watches from their own app (never a scheduled run, Slack, a draft or a confidential chat), with the team's
  * "Always allow" on, auto mode on for this person, no guest in the turn and nothing of other people read in the chat.
- * An `auto-if` kind also needs
- * `call.floorFree` and a chat that read nothing from outside. `quiet`: a check only (kept for callers; nothing to show
+ * An `auto-if` kind also needs `call.floorFree`; content from outside no longer stops it
+ * (docs/decisions/20261207-loosen-outside-gates.md). `quiet`: a check only (kept for callers; nothing to show
  * since the daily pause went). Fails closed on any missing input or error.
  */
 export function autoHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind, call?: AutoCall, _o: { quiet?: boolean } = {}): AutoRule | null {
@@ -96,11 +96,14 @@ export function autoHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind
     if (!autoModeOn(p.db, p.userId)) return null
     if (!p.guestAmong || p.guestAmong()) return null
     // other people's words in the chat (other authors, a room read): no kind goes, since their words may steer the
-    // call (a tool's own card can stand in for the room card; auto mode's intro says so); content from outside stops
-    // the auto-if kinds only. No daily count since the parity audit (B14, docs/decisions/20261201-parity-batch1.md)
+    // call (a tool's own card can stand in for the room card; auto mode's intro says so). Content from outside (a site,
+    // a connection, the browser) no longer stops the auto-if kinds: their floor (floorFree: only the person's own
+    // sources, nobody outside the team sees the target, nobody loses access) is checked on every call, as Claude Code's
+    // auto mode keeps its own review after a web read (docs/decisions/20261207-loosen-outside-gates.md). No daily count
+    // since the parity audit (B14, docs/decisions/20261201-parity-batch1.md)
     const r = p.reads?.()
     if (!r || r.others) return null
-    if (rule === 'auto-if' && (call?.floorFree !== true || r.outside)) return null
+    if (rule === 'auto-if' && call?.floorFree !== true) return null
     return rule
   } catch { return null }
 }

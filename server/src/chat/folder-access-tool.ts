@@ -64,7 +64,7 @@ import { placeWords } from './place-words'
 import { groupSubject, matchName, shownName, type Subject } from './project-members'
 import { neutralizeTags } from './prompt'
 import { readRooms, withoutQuoteLines } from './read-rooms'
-import { RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
+import { LIVE_CLIENTS, RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { actionOff, askerText, attachedPaths, guestInShared, namedInFull, namesFolder, namesGroup, othersWordsIn } from './shared-actions'
 import { quietRun } from './explicit-send'
 import type { Tool } from './tools'
@@ -546,9 +546,10 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
     } catch { return false }
   }
 
-  /** The person or group a change names (one match, or the candidates), and after outside content the admin's own message
-   * naming the folder and them (M8, M9). Under the admin's own "Always allow" (Rule A, #1143) only where someone else could
-   * have asked: a shared chat with a guest, or a scheduled run with other people's words (security review of batch 5). */
+  /** The person or group a change names (one match, or the candidates), and the admin's own message naming the folder
+   * and them (M8, M9) only where no card stands in for it: a shared chat with a guest, or outside content where nobody
+   * sees a card (a scheduled run, also under Always: security review of batch 5; a turn outside the live apps with
+   * Always off). In the admin's own app the card is the safeguard (docs/decisions/20261207-loosen-outside-gates.md). */
   function whoOf(path: string, who: FolderChange['who'], L: Locale): { subject: Subject } | No {
     const m = matchName(who.name, everyone(), who.id ? { id: who.id } : {})
     if ('none' in m) return { reason: 'name_not_found', text: refusal({ done: NONE, why: { kind: 'failed', what: `nobody on the team and no group is called '${ai(who.name)}'` }, next: 'ask the user who they mean' }) }
@@ -558,11 +559,14 @@ export function folderAccessToolFor(exec: FolderExec): Tool {
     }
     const subject = m.one
     const alwaysOn = alwaysHere(exec.alwaysPlace?.(), 'folder_access') === 'on'
-    // under Always the person's own message still has to name them where someone else could have asked for it: a shared
-    // chat with a guest among its people (strict, as share_folder and share_with_person), and a scheduled run that
-    // took in other people's words (nobody is there to see it). A person they named needs no card (Rule A).
+    // the person's own message has to name them where someone else could have asked for it and no card shows it to
+    // them: a shared chat with a guest among its people (strict, as share_folder and share_with_person), and outside
+    // content (a page, a file someone else wrote, the screen, a room) in a scheduled run (nobody is there to see it,
+    // also under Always) or in a turn outside the live apps without Always. In the admin's own app after outside
+    // content the normal card asks, as Claude Code's prompt would (owner, 2026-12-07)
     const outside = othersWordsIn(exec) || !!exec.tainted
-    const mustName = guestInShared(exec) || (outside && (!alwaysOn || spec.clientKind === 'schedule'))
+    const unseen = spec.clientKind === 'schedule' || (!alwaysOn && !LIVE_CLIENTS.has(spec.clientKind ?? ''))
+    const mustName = guestInShared(exec) || (outside && unseen)
     if (mustName) {
       const said = withoutQuoteLines(askerText(db, askerMessageId(exec)))
       const username = subject.subjectType === 'user' ? (db.query('SELECT username FROM users WHERE id = ?').get(subject.subjectId) as { username: string | null } | null)?.username ?? null : null
