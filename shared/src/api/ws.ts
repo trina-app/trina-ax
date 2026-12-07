@@ -18,7 +18,7 @@ import { ApiErrorBody, ErrorCode, RelPath } from './common'
 import { AppBrowserCall, AppBrowserResult } from './browser-app'
 import { LocalCall, LocalResult } from './local-apps'
 import { ChromeComputerAnswer, ChromeComputerAsk } from './chrome-computer'
-import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
+import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatQueue, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, QueueHeld, Step, UserRef } from './entities'
 import { CredentialLogin } from './credentials'
 import { IntegrationAuth, IntegrationScope, RemoteIntegrationKind } from './integrations'
 import { GoogleAppId } from './google-apps'
@@ -432,6 +432,9 @@ export const ServerEvent = z.discriminatedUnion('type', [
      * my settings, quiet hours and mute already decided): the desktop app tells it and the room sound rings, unless the
      * chat is on screen. */
     notice: z.object({ messageId: Uuid7 }).optional() })),
+  /** my waiting messages in a chat changed (added, edited, removed, paused, sent): the queue as it is now. Only to me
+   * (every window and device of mine), never to anyone else. An older page ignores it (an unknown event). */
+  ev('chat.queue', z.object({ chatId: Uuid7, queue: ChatQueue })),
   /** the thread under an AI answer of a shared chat changed (docs/decisions/20261116-chat-answer-threads.md), to each
    * person who sees the chat and the answer now, as they see it: a reply came (`reply`), one was deleted (`replyId`), or
    * I read it on another device (`read`: only to me). `thread`: the summary under the answer for me (null: no replies

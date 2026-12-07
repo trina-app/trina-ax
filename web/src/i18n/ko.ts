@@ -854,6 +854,7 @@ export const ko = {
   "outbox.waitingMany": "답이 끝나면 {n}개를 한 메시지로 함께 보낼게요.",
   "outbox.pausedStopped": "답변을 멈춰서 아직 보내지 않았어요.",
   "outbox.pausedError": "답변이 끝나지 못해 아직 보내지 않았어요.",
+  "outbox.pausedErrorWhy": "아직 보내지 않았어요: {reason}",
   "outbox.pausedAway": "아직 보내지 않은 메시지예요.",
   "outbox.sendNow": "지금 보내기",
   "outbox.edit": "보낼 메시지 수정",

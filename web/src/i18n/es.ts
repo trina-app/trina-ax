@@ -839,6 +839,7 @@ export const es: Record<MessageKey, string> = {
   "outbox.waitingMany": "Cuando termine la respuesta, se {n, plural, one {enviará # mensaje} other {enviarán # mensajes}} juntos como uno solo.",
   "outbox.pausedStopped": "Detuvo la respuesta, así que aún no se ha enviado.",
   "outbox.pausedError": "La respuesta no terminó, así que aún no se ha enviado.",
+  "outbox.pausedErrorWhy": "Aún no se ha enviado: {reason}",
   "outbox.pausedAway": "Este mensaje aún no se ha enviado.",
   "outbox.sendNow": "Enviar ahora",
   "outbox.edit": "Editar mensaje en espera",

@@ -7,13 +7,14 @@ import { accessRequestsOf } from '../chat/access-requests'
 import { markTeamShares } from '../chat/team-shares'
 import { redactorFor } from '../integrations/connections/redact'
 import { searchForms, searchWords } from '@mycel/shared'
-import { ACCESS_TARGET_ID, API, CHAT_FILE_EDIT_MAX, DEFAULT_LOCALE, type Attachment, type Chat, type Effort, type EngineId, type Locale, type Message, type UserRef } from '@mycel/shared/api'
+import { ACCESS_TARGET_ID, API, CHAT_FILE_EDIT_MAX, DEFAULT_LOCALE, SendMessageBody, type AddQueuedBody as AddQueuedBodyT, type Attachment, type Chat, type Effort, type EngineId, type Locale, type Message, type UserRef } from '@mycel/shared/api'
 import type { Context } from 'hono'
+import type { z } from 'zod'
 import type { RouteModule } from './module'
 import type { AppContext } from '../context'
 import type { AppEnv } from '../http/env'
 import type { AuthInfo } from '../services'
-import { fail } from '../http/errors'
+import { fail, HttpError } from '../http/errors'
 import { newId } from '../db'
 import { getChatRuntime, installChatRuntime, type ChatRuntime } from '../chat/runtime'
 import { CHAT_COLS, PROJECT_COLS, decodeCursor, encodeCursor, iso, type ChatRow, type MessageRow } from '../chat/store'
@@ -80,7 +81,7 @@ import { adoptLeftoverFolders } from '../chat/members-only-once'
 import { dismissUpdateNotice, joinUpdateNoticeProjects, updateNoticeProjects } from '../chat/old-projects'
 import { askSkillsOn, recordSkillsOn, skillsUnder } from '../skills/switch-on'
 import { canonicalTimeZone } from '../system/time-zone'
-import { windowOf } from '../http/window-owner'
+import { ownWindow, windowOf } from '../http/window-owner'
 import { readdirPinned } from '../policy/pinned'
 import { dropDeadSyncRootsLocked, sweepSyncOrphans } from '../sync/cleanup'
 import { chatRootOf, writeChatFolderRules } from '../sync/chat-folder'
@@ -290,9 +291,11 @@ function busyCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string) {
 
 /** A send in a shared chat goes after the messages of whoever has waited longer (chat/shared-waiting.ts): 409
  * shared_chat_next (naming nobody); that browser keeps its messages waiting and tries again. */
-function nextCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string) {
+function nextCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string, fromQueue = false) {
   if (!a.shared) return
-  if (rt.sharedWaiting.ahead(a.row.id, me)) fail('conflict', tr('sharedChatNext', locale), { params: { reason: 'shared_chat_next' } })
+  // someone else's messages wait on the server (chat/send-queue.ts; its own sends are already in that order), or a page
+  // from before it says so (one release: docs/decisions/20261207-server-send-queue.md "Old pages, one release")
+  if ((!fromQueue && rt.sendQueue.othersAhead(a.row.id, me)) || rt.sharedWaiting.ahead(a.row.id, me)) fail('conflict', tr('sharedChatNext', locale), { params: { reason: 'shared_chat_next' } })
 }
 
 /** PUT /api/chats/:id/waiting: at most this many a minute per person and chat (the browser says it every 15 s and on
@@ -896,45 +899,48 @@ export const chatsRoutes: RouteModule = {
     })
     kit.handle(API.unhideChat, ({ c, params, auth }) => hidden(c, auth, chatOf(rt, c, auth, params.id, 'view'), false))
 
-    kit.handle(API.sendMessage, async ({ c, params, body, auth }) => {
-      const a = chatOf(rt, c, auth, params.id, 'continue')
+    /** One message sent as `auth`: POST /api/chats/:id/messages, and the server's own send of the messages that waited
+     * for an answer (chat/send-queue.ts, `fromQueue`), so both pass the same checks. */
+    const sendAs = async (who: { auth: AuthInfo; locale: Locale; window: () => string | null; fromQueue?: boolean }, chatId: string, body: z.output<typeof SendMessageBody>) => {
+      const { auth, locale } = who
+      const a = chatFor(rt, auth.user.id, chatId, 'continue', { locale })
       const chat = a.row
       const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
       if (again) return again
       // a new message while the asker's own answer waits on a card inside its call: typing is a no, like Claude Code
       // (ChatRuntime.askerTyped ends that wait; the app sends the message again once the answer ended). Only a message
       // the person types here: a press, a regenerate or an edit never counts as one
-      try { busy(a, c.get('locale'), auth.user.id) } catch (e) { rt.askerTyped(a.row.id, auth.user.id); throw e }
-      nextCheck(rt, a, c.get('locale'), auth.user.id)
+      try { busy(a, locale, auth.user.id) } catch (e) { if (!who.fromQueue) rt.askerTyped(a.row.id, auth.user.id); throw e }
+      nextCheck(rt, a, locale, auth.user.id, who.fromQueue)
       // a waiting message of a shared chat (`after`: the end its sender last saw): under the newest end of that branch,
       // so turns that came since are kept and a version someone switched to meanwhile is not where it lands
       const after = body.parentId === undefined && body.after ? messageInChat(rt, chat.id, body.after) : null
       const parentId = after ? rt.store.newestLeafUnder(chat.id, after.id) : body.parentId === undefined ? chat.active_leaf_id : body.parentId
       if (parentId) {
         const p = messageInChat(rt, chat.id, parentId)
-        if (p.role !== 'assistant') fail('validation', tr('badParent', c.get('locale')), { fields: { 'body.parentId': 'must be an answer' } })
+        if (p.role !== 'assistant') fail('validation', tr('badParent', locale), { fields: { 'body.parentId': 'must be an answer' } })
       }
-      const picked = await sharedUploads(ctx, a, auth.user.id, attachments(ctx, auth, chat.id, body.attachmentIds, c.get('locale')))
+      const picked = await sharedUploads(ctx, a, auth.user.id, attachments(ctx, auth, chat.id, body.attachmentIds, locale))
       // a shared chat takes team files only (D3), and a chat shared with people its own files too (chat/chat-files.ts):
       // a computer upload of this chat from before it was shared goes in as a team file of the sender (sharedUploads)
-      if (a.shared && picked.some((x) => !sharedAttachment(a, x))) fail('conflict', tr('sharedChatUpload', c.get('locale')), { params: { reason: 'shared_chat_upload' } })
-      checkBudget(ctx, auth.user.id, c.get('locale'))
+      if (a.shared && picked.some((x) => !sharedAttachment(a, x))) fail('conflict', tr('sharedChatUpload', locale), { params: { reason: 'shared_chat_upload' } })
+      checkBudget(ctx, auth.user.id, locale)
       // a chat shared with people: a team file some people here cannot open goes in as a copy kept with the chat (QA
       // TC-7286, chat/attach-copies.ts); the checks again after the copy (nothing may have started meanwhile)
-      const atts = a.kind === 'people' ? await attachCopies(ctx, chat, auth.user.id, picked, c.get('locale')) : picked
+      const atts = a.kind === 'people' ? await attachCopies(ctx, chat, auth.user.id, picked, locale) : picked
       if (atts !== picked) {
         // the chat and my place in it again after the copy (removed, unshared or busy meanwhile: no send, no copies left)
         try {
-          const now = chatOf(rt, c, auth, params.id, 'continue')
-          if (now.kind !== 'people' || now.row.people_shared_at !== chat.people_shared_at) fail('conflict', tr('chatShareBusy', c.get('locale')), { params: { reason: 'chat_busy' } })
+          const now = chatFor(rt, auth.user.id, chatId, 'continue', { locale })
+          if (now.kind !== 'people' || now.row.people_shared_at !== chat.people_shared_at) fail('conflict', tr('chatShareBusy', locale), { params: { reason: 'chat_busy' } })
           const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
           if (again) { discardCopies(ctx, auth.user.id, picked, atts); return again }
-          busy(now, c.get('locale'), auth.user.id)
+          busy(now, locale, auth.user.id)
         } catch (e) { discardCopies(ctx, auth.user.id, picked, atts); throw e }
       }
-      const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
+      const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, locale)
       try {
-        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
+        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: who.window(), clientKind: auth.session.client, sessionId: auth.session.id, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
           user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId },
           // the person's own message box: all of it typed; text the app wrote: nothing (`notTyped`), or only what the
           // person changed or added to what the app put in the box (`prefill`, chat/typed-text.ts typedAfterEdit)
@@ -947,6 +953,63 @@ export const chatsRoutes: RouteModule = {
         if (isClientIdClash(e)) { const r = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id); if (r) return r }
         throw e
       }
+    }
+    kit.handle(API.sendMessage, ({ c, params, body, auth }) => {
+      // (sendAs finds the chat again the same way: this keeps the route's own check where every chat route has it)
+      chatOf(rt, c, auth, params.id, 'continue')
+      return sendAs({ auth, locale: c.get('locale'), window: () => windowOf(c, rt.hub, auth) }, params.id, body)
+    })
+
+    // ---------------- my messages waiting for the running answer (chat/send-queue.ts) ----------------
+    // The server sends them as the person when the chat is free, through sendAs (the same checks as a send). Someone who
+    // is no longer an active account sends nothing: the queue then goes (send-queue.ts refused).
+    rt.sendQueue.setSender(async (q) => {
+      const u = ctx.db.query("SELECT id, username, name, role, locale, must_change_password FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL").get(q.userId) as { id: string; username: string; name: string; role: AuthInfo['user']['role']; locale: Locale | null; must_change_password: number } | null
+      if (!u || u.must_change_password) throw new HttpError('forbidden')
+      const auth: AuthInfo = { user: { id: u.id, username: u.username, name: u.name, role: u.role, locale: u.locale ?? DEFAULT_LOCALE, mustChangePassword: false },
+        session: { id: q.sessionId ?? '', client: (q.clientKind ?? 'web') as AuthInfo['session']['client'] }, via: 'bearer' }
+      // browser tools reach the window that queued them while that sign-in still owns it; else none
+      const window = () => { if (!q.windowId || !q.sessionId) return null; try { return ownWindow(rt.hub, auth, q.windowId) } catch { return null } }
+      return sendAs({ auth, locale: rt.userLocale(u.id), window, fromQueue: true }, q.chatId, SendMessageBody.parse(q.body))
+    })
+    /** where a queue change came from: the app that sends them later (as a send from it would) */
+    const queuedFrom = (c: Context<AppEnv>, auth: AuthInfo) => {
+      let windowId: string | null = null
+      try { windowId = windowOf(c, rt.hub, auth) } catch { /* a window of another sign-in: none */ }
+      return { sessionId: auth.session.id, clientKind: auth.session.client, windowId }
+    }
+    /** a waiting message's files: resolved now for its author (as a send resolves them), never the client's copy; in a
+     * shared chat a computer file goes in as a team file of theirs, or is refused as a send is */
+    const queuedFiles = async (a: ChatAccess, auth: AuthInfo, ids: string[], locale: Locale) => {
+      const picked = await sharedUploads(ctx, a, auth.user.id, attachments(ctx, auth, a.row.id, ids, locale))
+      if (a.shared && picked.some((x) => !sharedAttachment(a, x))) fail('conflict', tr('sharedChatUpload', locale), { params: { reason: 'shared_chat_upload' } })
+      return picked
+    }
+    const queuedInput = async (a: ChatAccess, auth: AuthInfo, b: AddQueuedBodyT, locale: Locale) => ({
+      id: b.id, content: b.content, attachments: await queuedFiles(a, auth, b.attachmentIds, locale),
+      ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: messageInChat(rt, a.row.id, b.after).id } : {}),
+      ...(turnZone(b.timeZone) ? { timeZone: turnZone(b.timeZone) } : {}), ...(b.upload ? { upload: true, ...(b.createdAt ? { createdAt: b.createdAt } : {}) } : {}),
+    })
+    kit.handle(API.listQueued, ({ c, params, auth }) => rt.sendQueue.view(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id))
+    kit.handle(API.addQueued, async ({ c, params, body, auth }) => {
+      const a = chatOf(rt, c, auth, params.id, 'continue')
+      const input = await queuedInput(a, auth, body, c.get('locale'))
+      // typed while my own answer runs and waits on a card of its call: typing instead is a no, as a send is (askerTyped)
+      if (!body.upload && rt.activeTurnUser(a.row.id) === auth.user.id) rt.askerTyped(a.row.id, auth.user.id)
+      return rt.sendQueue.add(a.row.id, auth.user.id, input, queuedFrom(c, auth))
+    })
+    kit.handle(API.editQueued, ({ c, params, body, auth }) => rt.sendQueue.edit(chatOf(rt, c, auth, params.id, 'continue').row.id, auth.user.id, params.itemId, body.content))
+    kit.handle(API.removeQueued, ({ c, params, auth }) => rt.sendQueue.remove(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id, params.itemId))
+    kit.handle(API.sendQueuedNow, async ({ c, params, body, auth }) => {
+      const a = chatOf(rt, c, auth, params.id, 'continue')
+      const extra = body.extra ? await queuedInput(a, auth, body.extra, c.get('locale')) : null
+      return rt.sendQueue.sendNow(a.row.id, auth.user.id, extra, queuedFrom(c, auth))
+    })
+    kit.handle(API.queueEditing, ({ c, params, body, auth }) => { rt.sendQueue.editing(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id, body.itemId) })
+    // only the person whose answer runs (only they may stop it)
+    kit.handle(API.queueStopSends, ({ c, params, auth }) => {
+      const a = chatOf(rt, c, auth, params.id, 'view')
+      if (rt.activeTurnUser(a.row.id) === auth.user.id) rt.sendQueue.stopSends(a.row.id, auth.user.id)
     })
 
     // how many of my messages wait in a shared chat (chat/shared-waiting.ts); the others hear how many wait in all

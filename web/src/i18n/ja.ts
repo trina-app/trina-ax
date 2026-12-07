@@ -839,6 +839,7 @@ export const ja: Record<MessageKey, string> = {
   "outbox.waitingMany": "回答が終わると{n, plural, one {#件} other {#件}}を1つのメッセージにまとめて送信します。",
   "outbox.pausedStopped": "回答を停止したため、まだ送信していません。",
   "outbox.pausedError": "回答が完了しなかったため、まだ送信していません。",
+  "outbox.pausedErrorWhy": "まだ送信していません: {reason}",
   "outbox.pausedAway": "まだ送信していないメッセージです。",
   "outbox.sendNow": "今すぐ送信",
   "outbox.edit": "送信待ちのメッセージを編集",

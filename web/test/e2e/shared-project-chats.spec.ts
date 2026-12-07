@@ -848,19 +848,24 @@ for (const vp of [{ name: '1440', phone: false, use: { viewport: { width: 1440, 
       await page.goto(`/c/${chatId}`)
 
       // a send refused in the moment (someone else's question began just before): it waits under the conversation like
-      // any message sent during an answer, nothing shows as failed, and it goes once the server takes it
+      // any message sent during an answer (kept by the server), nothing shows as failed, and the server sends it once
+      // that answer has ended
       await page.route(`**/api/chats/${chatId}/messages`, (r) => r.request().method() === 'POST'
         ? r.fulfill({ status: 409, json: { error: { code: 'conflict', message: 'Bob님의 질문에 답하는 중이에요. 끝나면 보낼 수 있어요.', params: { reason: 'shared_chat_busy' } } } })
         : r.fallback())
+      expect((await post(b, `/api/chats/${chatId}/messages`, { content: 'hold 일정표 다시 봐 줘', clientMessageId: uuidv7() })).status()).toBe(202)
       await page.getByTestId('composer-input').fill('하나 더')
-      await page.getByTestId('send').click()
+      // (once this window has heard of Bob's turn, the button is "send when the answer is done")
+      await page.getByTestId('send').or(page.getByTestId('send-later')).click()
       await expect(page.getByTestId('outbox').getByTestId('outbox-text')).toHaveText('하나 더')
       await expect(page.getByTestId('composer-input')).toHaveValue('')
-      await expect(page.getByTestId('user-message')).toHaveCount(1)
+      await expect(page.getByTestId('user-text').filter({ hasText: '하나 더' })).toHaveCount(0)
       await expect(page.getByTestId('send-failed')).toHaveCount(0)
       await audit(page, 'refused send')
       await page.unroute(`**/api/chats/${chatId}/messages`)
-      await expect(page.getByTestId('user-message')).toHaveCount(2)
+      expect((await post(page, '/__test/shared-release', { chatId })).ok()).toBeTruthy()
+      await expect(page.getByTestId('user-text').last()).toHaveText('하나 더')
+      await expect(page.getByTestId('user-message')).toHaveCount(3)
       await expect(page.getByTestId('outbox')).toHaveCount(0)
       await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done')
 

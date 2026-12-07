@@ -314,9 +314,9 @@ Out (later):
 - **docs/ASKS.md:** no new ask. Rows whose trigger says "a sub-agent: no card" (`dev.site`, the login card) add "or a
   background task". Stop on a task row has no confirm (it loses no saved file).
 - **docs/CONNECTIONS.md:** unchanged.
-- **Migrations:** the highest on dev today is `708_g_folder_sync_batch.sql`, so 709 and 710 are free now. Check again
-  before each merge.
-  - PR 2: `chat_queued_messages`.
+- **Migrations:** numbers follow the component ranges of `scripts/check-migrations.ts` (chat is `b`: 200–299,
+  400–499); the highest `b` on dev today is `479_b_schedule_summary.sql`. Check again before each merge.
+  - PR 2: `480_b_chat_send_queue.sql` (`chat_queued_messages`, `chat_queued_state`).
   - PR 6: `chat_tasks` (with `parent_chat_id`), `turns.kind`, `turns.chain`, `messages.origin`.
   - Columns are nullable with defaults. The rollback guard fails `kind <> 'answer'` turns that an older build would
     pick up, and the hidden task chats stay hidden through `chat_tasks`.

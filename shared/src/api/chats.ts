@@ -4,7 +4,7 @@ import { UserId, Uuid7 } from '../ids'
 import { Access, Effort, EngineId, IsoTime, PageQuery, QueryBool, RelPath, page } from './common'
 import { endpoint, empty, stream } from './endpoint'
 import { SealedSecret } from './credentials'
-import { AudienceSplit, Chat, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
+import { AudienceSplit, Chat, ChatQueue, QUEUE_UPLOAD_MAX, QueuedProvenance, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
 import { ANSWER_NOTE_MAX, AnswerShareConfirm, AnswerSharePlace, ROOM_FILES_MAX, ROOM_MENTIONS_MAX, ROOM_MESSAGE_MAX, RoomMessage } from './rooms'
 import { IntegrationStatus } from './integrations'
 import { ProgramPlace, TurnRequest } from './ws'
@@ -332,6 +332,32 @@ export const TurnTimeZone = z.string().max(64).optional()
  * first (docs/decisions/20261118-shared-chat-queued-sends.md). Never the text. */
 export const PutChatWaitingBody = z.object({ count: z.number().int().min(0).max(50) })
 export type PutChatWaitingBody = z.infer<typeof PutChatWaitingBody>
+
+/** POST /api/chats/:id/queued: one of my messages waits for the running answer and goes when it ends (the server sends
+ * it). `id` makes it idempotent: the same id again returns the queue as it is (two devices uploading one stored queue).
+ * `upload`: from a browser's old stored queue, kept paused ("Send now"), never sent by itself. */
+export const AddQueuedBody = z.object({
+  id: z.string().regex(/^[0-9A-Za-z-]{8,40}$/),
+  content: z.string().max(MESSAGE_TEXT_MAX),
+  attachmentIds: z.array(Uuid7).max(MESSAGE_ATTACHMENTS_MAX).default([]),
+  lead: z.string().max(MESSAGE_TEXT_MAX).optional(),
+  provenance: QueuedProvenance.optional(),
+  /** the end of the conversation its sender saw (a shared chat's message goes under the newest end of that branch) */
+  after: Uuid7.optional(),
+  timeZone: TurnTimeZone,
+  upload: z.literal(true).optional(),
+  /** an upload's own time of writing (kept for the order); otherwise the server's time */
+  createdAt: IsoTime.optional(),
+}).refine((b) => b.content.trim().length > 0 || b.attachmentIds.length > 0, { message: 'empty message', path: ['content'] })
+export type AddQueuedBody = z.infer<typeof AddQueuedBody>
+export const EditQueuedBody = z.object({ content: z.string().max(MESSAGE_TEXT_MAX) })
+/** POST /api/chats/:id/queued/send-now: a paused queue goes now (when nothing runs; else when the answer ends), with
+ * `extra` (a message just typed) after it */
+export const SendQueuedNowBody = z.object({ extra: z.lazy(() => AddQueuedBody).optional() })
+/** PUT /api/chats/:id/queued/editing: I am editing one of them (nothing of mine is sent meanwhile; said again every 30 s,
+ * forgotten after 90 s) or stopped editing (null) */
+export const QueueEditingBody = z.object({ itemId: z.string().max(40).nullable() })
+export { QUEUE_UPLOAD_MAX }
 
 export const SendMessageBody = z.object({
   content: z.string().max(MESSAGE_TEXT_MAX),
@@ -821,6 +847,13 @@ export const CHATS = {
   listMessages: endpoint({ method: 'GET', path: '/api/chats/:id/messages', auth: 'user', owner: 'B', query: ListMessagesQuery, response: MessagesPage, summary: 'Active branch of the conversation, paged backwards.' }),
   sendMessage: endpoint({ method: 'POST', path: '/api/chats/:id/messages', auth: 'user', owner: 'B', status: 202, body: SendMessageBody, response: TurnStarted, summary: 'Save the message, create the empty answer, queue the turn. Send the X-Mycel-Window header so browser tools reach this window.' }),
   putChatWaiting: endpoint({ method: 'PUT', path: '/api/chats/:id/waiting', auth: 'user', owner: 'B', body: PutChatWaitingBody, response: empty, status: 204, summary: 'A shared chat I may continue: how many of my messages wait there for the running answer to end (0: none). The server keeps it in memory for 45 s after the last call; a send there while someone else has waited longer is refused (409 shared_chat_next, naming nobody); a first place whose holder does not send within 12 s of holding someone back goes to the back of the line. The others see only how many other people wait (Chat.shared.waiting), told when someone starts or stops waiting. At most 30 a minute per person and chat (429). A chat of one person: nothing kept.' }),
+  listQueued: endpoint({ method: 'GET', path: '/api/chats/:id/queued', auth: 'user', owner: 'B', response: ChatQueue, summary: 'My messages waiting in this chat for the running answer to end, oldest first (only mine: never another person\'s). The server sends them as one message when the answer ends; a stopped or failed answer of mine pauses them until send-now.' }),
+  addQueued: endpoint({ method: 'POST', path: '/api/chats/:id/queued', auth: 'user', owner: 'B', status: 201, body: AddQueuedBody, response: ChatQueue, summary: 'Add one of my messages to wait for the running answer (sent by the server when it ends; at once when nothing runs and nobody waits ahead). Idempotent by id. upload: from a browser\'s old stored queue, kept paused. 409 queue_full past 10 waiting (50 for uploads). Typing while my own answer waits on a card ends that wait, as a send does.' }),
+  editQueued: endpoint({ method: 'PATCH', path: '/api/chats/:id/queued/:itemId', auth: 'user', owner: 'B', body: EditQueuedBody, response: ChatQueue, summary: 'Change the text of one of my waiting messages.' }),
+  removeQueued: endpoint({ method: 'DELETE', path: '/api/chats/:id/queued/:itemId', auth: 'user', owner: 'B', response: ChatQueue, summary: 'Take one of my waiting messages back (never sent).' }),
+  sendQueuedNow: endpoint({ method: 'POST', path: '/api/chats/:id/queued/send-now', auth: 'user', owner: 'B', body: SendQueuedNowBody, response: ChatQueue, summary: 'My paused waiting messages go now (with extra after them): at once when nothing runs and nobody waits ahead, else when the running answer ends.' }),
+  queueEditing: endpoint({ method: 'PUT', path: '/api/chats/:id/queued/editing', auth: 'user', owner: 'B', body: QueueEditingBody, response: empty, status: 204, summary: 'I am editing one of my waiting messages (none of mine is sent meanwhile; forgotten after 90 s) or stopped (null).' }),
+  queueStopSends: endpoint({ method: 'POST', path: '/api/chats/:id/queued/stop-sends', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Before my Stop: when the answer I stop has ended, my waiting messages go at once instead of pausing (like Claude Code\'s Esc).' }),
   stop: endpoint({ method: 'POST', path: '/api/chats/:id/stop', auth: 'user', owner: 'B', response: StopResponse, summary: 'Stop the running or queued turn of this chat (a shared chat: only the person whose turn it is).' }),
   shareAnswerToRoom: endpoint({ method: 'POST', path: '/api/chats/:id/messages/:messageId/share-to-room', auth: 'user', owner: 'B', body: ShareAnswerToRoomBody, response: ShareAnswerToRoomResult, summary: 'Post a finished answer of my own AI chat to a room I am in, as my message (my note, then the answer as a quote), or as a reply in a message\'s thread there (threadRootId: a room\'s side chat). When some member cannot open a file it links to, or it carries content from material some cannot see, it first answers "confirm": a row per linked file and one provenance line, as counts and places I may look myself (never who), with a confirmKey; sent again with that key it posts, attaching the linked files asked for (attach). Older clients: confirm = the number of people. Rate-limited and notified like any message; audited. The AI\'s post_to_room tool (the person\'s own chat, after their yes on one server card) goes through the same checks and is audited with via ai.' }),
   forkChat: endpoint({ method: 'POST', path: '/api/chats/:id/fork', auth: 'user', owner: 'B', status: 201, body: ForkChatBody, response: Chat, summary: 'Continue a chat in a new chat only I see, named "<title> (continued)": my own chat ("Continue in a new chat": everything on the branch, in its project while I see it) or a shared one ("Continue in a new chat only you see": in its project, a chat shared with people outside projects, as I see it now: other people\'s names kept, an answer hidden from me one line, a chat file by reference while I may still open it there). Its finished messages up to the end of the branch; the AI goes on from my own session of it (Claude Code) or from the copied history. The new chat sits under the chat in my history (Chat.forkParents). The original is not changed and nobody is told. Later edits there do not follow. Another person\'s chat that is not shared: 404. 409 with reason safe_ops, fork_not_here (a side chat or a scheduled run) or fork_nothing (no finished answer yet); 403 fork_guest (a guest outside their project or without AI). Audited (chat.fork).' }),

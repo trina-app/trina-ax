@@ -200,8 +200,9 @@ describe('each box holds a key until "Send anyway"', () => {
   })
 
   test('editing a waiting message', async () => {
-    const item = { id: 'w1', content: 'later', attachments: [], author: { id: 'u1', name: 'U' }, createdAt: new Date().toISOString() }
-    useSendQueue.setState({ userId: null, queues: { [CHAT]: { items: [item], paused: 'stopped', after: null } }, editing: {} })
+    const item = { id: 'w1-waiting', content: 'later', attachments: [], createdAt: new Date().toISOString() }
+    // (the server's queue as chat.queue brings it; the edit's PATCH goes nowhere here)
+    useSendQueue.getState().apply(CHAT, { chatId: CHAT, items: [item], paused: 'stopped', error: null })
     const content = () => useSendQueue.getState().queues[CHAT]!.items[0]!.content
     const m = await mount(<QueuedMessages chatId={CHAT} onFocusComposer={() => {}} />)
     await m.click('outbox-edit')

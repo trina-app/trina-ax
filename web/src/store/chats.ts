@@ -233,7 +233,7 @@ export function showThrough(chatId: string, answerId: string | null) {
 const throughOf = (chatId: string) => { const id = throughs.get(chatId); return id ? { through: id } : {} }
 /** This device's time zone, sent with every turn: the screen shows times in it, so the AI gives its times in it too
  * (QA TC-4549); the server uses the team's zone without it. */
-const turnTimeZone = (): string | undefined => browserTimeZone() ?? undefined
+export const turnTimeZone = (): string | undefined => browserTimeZone() ?? undefined
 
 /** chatId -> local changes of the visible branch (a send, regenerate or edit answered, a branch switch): a reload that
  * began before one is read again instead of used (it would take the new question and answer away) */
