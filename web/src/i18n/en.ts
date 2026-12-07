@@ -1119,6 +1119,7 @@ export const en: Record<MessageKey, string> = {
   "autoMode.pill.auto": "Auto",
   "autoMode.pill.offLabel": "Auto mode off: Trina shows its cards. Tap to turn it on",
   "autoMode.pill.onLabel": "Auto mode on: Trina approves safe steps by itself. Tap to turn it off",
+  "autoMode.pill.sharedOff": "Auto mode is off in shared and project chats",
   "autoMode.intro.title": "Turn on auto mode?",
   "autoMode.intro.what": "In auto mode, Trina does safe steps without asking. For example: move or copy your files, download a large file, save what was made from your files in a team folder.",
   "autoMode.intro.floor": "Trina always asks before it sends or shares with people, deletes, spends money, signs in or connects, changes team skills or rules, or changes things after it read rooms or other people's words.",

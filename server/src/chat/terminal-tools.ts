@@ -226,7 +226,9 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       const sync = r.terminal?.sync
       const combineFiles = (sync?.combine ?? []).map((p) => exec.redact(p.split('/').pop() ?? p).slice(0, 80)).slice(0, 3)
       const combine = combineFiles.length ? tr('terminalSyncCombine', spec.locale, { name: labelName(exec.rt.store, spec.userId), files: combineFiles.join(', ') + ((sync?.combine?.length ?? 0) > 3 ? ', …' : '') }) : null
-      const synced = sync ? (combine ?? (sync.offline ? tr('terminalNotSynced', spec.locale, { name: labelName(exec.rt.store, spec.userId) }) : tr('terminalSynced', spec.locale, { got: String(sync.got), sent: String(sync.sent) }))) : null
+      // nothing came or went: no counts on the step ("팀 변경 0개 받음 · 0개 올림" was sync jargon on a plain step, Mac QA 12-06)
+      const moved = !!sync && (sync.got > 0 || sync.sent > 0)
+      const synced = sync ? (combine ?? (sync.offline ? tr('terminalNotSynced', spec.locale, { name: labelName(exec.rt.store, spec.userId) }) : moved ? tr('terminalSynced', spec.locale, { got: String(sync.got), sent: String(sync.sent) }) : null)) : null
       // the call's own wait ran out while the person's app window is still connected: the card waited for an answer
       // that never came (re-check of #1184, item 10: the app's "no answer" is due before this, so it got lost on the
       // way). Said as no answer, never as the app closed; the app drops the call (call-relay.ts timeout cancel)

@@ -1119,6 +1119,7 @@ export const id: Record<MessageKey, string> = {
   "autoMode.pill.auto": "Otomatis",
   "autoMode.pill.offLabel": "Mode otomatis mati: Trina menampilkan kartunya. Ketuk untuk menyalakan",
   "autoMode.pill.onLabel": "Mode otomatis menyala: Trina menyetujui langkah aman sendiri. Ketuk untuk mematikan",
+  "autoMode.pill.sharedOff": "Mode otomatis mati di chat bersama dan chat proyek",
   "autoMode.intro.title": "Nyalakan mode otomatis?",
   "autoMode.intro.what": "Dalam mode otomatis, Trina melakukan langkah aman tanpa bertanya. Contoh: memindahkan atau menyalin file Anda, mengunduh file besar, menyimpan hasil dari file Anda di folder tim.",
   "autoMode.intro.floor": "Trina selalu bertanya sebelum mengirim atau berbagi dengan orang lain, menghapus, memakai biaya, masuk atau menghubungkan, mengubah skill atau aturan tim, atau mengubah sesuatu setelah membaca ruang obrolan atau tulisan orang lain.",
