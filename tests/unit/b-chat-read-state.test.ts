@@ -74,7 +74,7 @@ describe('a file read in an earlier message', () => {
     expect(versions.n).toBe(2)
   })
 
-  test('make_file saves over the document it read earlier (no "(2)" copy); a file it never read still gets a copy', async () => {
+  test('make_file saves over the document it read earlier (no "(2)" copy); a chat that never read it replaces it too (her own file: docs/decisions/20261207-ai-remake-replaces-unread-file.md)', async () => {
     const dir = dirOf()
     const src = `${dir}/report.md`, out = `${dir}/report.docx`
     put(src, '# Report\n\nv1\n')
@@ -89,11 +89,12 @@ describe('a file read in an earlier message', () => {
     expect(third.text).toContain(`Saved ${out}`)
     expect(third.text).not.toContain('already exists')
     expect(fs.readdirSync(at(dir)).filter((n) => n.endsWith('.docx'))).toEqual(['report.docx'])
-    // a chat that never read it: kept both, as before
+    // a chat that never read it: alice made it, so it is a new version of it too, not a copy (12-03 quote PDF)
     const fresh = await newChat('alice')
-    const copy = await ask('alice', fresh, `make it\n${fake({ tool: 'make_file', args: { format: 'docx', source: src, output: out }, sayResult: true })}`)
-    expect(copy.text).toContain('already exists and was not read in this chat')
-    expect(fs.readdirSync(at(dir)).filter((n) => n.endsWith('.docx')).length).toBe(2)
+    const again = await ask('alice', fresh, `make it\n${fake({ tool: 'make_file', args: { format: 'docx', source: src, output: out }, sayResult: true })}`)
+    expect(again.text).toContain(`Saved ${out}`)
+    expect(again.text).not.toContain('already exists')
+    expect(fs.readdirSync(at(dir)).filter((n) => n.endsWith('.docx'))).toEqual(['report.docx'])
   })
 
   test('changed by someone since: the AI is asked to read it again and nothing is saved (no overwrite, no copy)', async () => {

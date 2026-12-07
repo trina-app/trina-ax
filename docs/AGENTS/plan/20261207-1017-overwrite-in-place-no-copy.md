@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 10:17
 - Branch: `fix/overwrite-in-place-no-copy`
-- Status: in progress
+- Status: done
 - Where: server/src/tools/make-file.ts (placeProduced). Why: the one place every AI-made file goes into a team folder.
 - Version impact: patch: a bug fix in how the AI saves over an existing file; no API or data change.
 
@@ -64,4 +64,8 @@ tests/unit/ai-remake-replaces.test.ts; existing c-tools and security conflict-co
 
 ## Result
 
-(filled in at the end)
+placeProduced asks tools/replace-unread.ts after the content check: an unread existing file is replaced as a
+new version (own file: no card; someone else's: one card; nobody to ask: both kept, as before). Reproduced with the
+HTML->PDF path (tests/unit/c-make-file-html-pdf.test.ts) and every format (tests/unit/ai-remake-replaces.test.ts:
+failed on origin/dev, pass here). docs/ASKS.md `files.replace.others`. b-chat-read-state's "never read: a copy" line
+now expects a replace.
