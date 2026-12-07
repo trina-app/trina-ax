@@ -4795,8 +4795,6 @@ export const es: Record<MessageKey, string> = {
   "plugins.status.enabled": "Activado para toda la empresa",
   "plugins.status.disabled": "Desactivado",
   "plugins.status.unsupported": "No disponible aquí",
-  "plugins.recommended": "Recomendado",
-  "plugins.recommendedHint": "Sugerido para el idioma de su espacio de trabajo. No se instala nada hasta que un administrador lo decida.",
   "plugins.hwpWriting": "Mientras está activado, la IA también puede crear documentos Hangul nuevos (HWPX) y rellenar formularios HWP y HWPX existentes. Si se desactiva, eso también se detiene. Leer el texto de los documentos Hangul y descargar el original funciona sin el complemento.",
   "plugins.version": "Versión {version}",
   "plugins.licenses": "Licencias",

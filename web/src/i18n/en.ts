@@ -4841,8 +4841,6 @@ export const en: Record<MessageKey, string> = {
   "plugins.status.enabled": "On for the whole company",
   "plugins.status.disabled": "Off",
   "plugins.status.unsupported": "Not available here",
-  "plugins.recommended": "Recommended",
-  "plugins.recommendedHint": "Suggested for your workspace language. Nothing is installed until an admin chooses to.",
   "plugins.hwpWriting": "While it is on, the AI can also make new Hangul documents (HWPX) and fill in existing HWP and HWPX forms. Turned off, that stops too. Reading the text of Hangul documents and downloading the original work without the plugin.",
   "plugins.version": "Version {version}",
   "plugins.licenses": "Licenses",

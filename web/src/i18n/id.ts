@@ -4839,8 +4839,6 @@ export const id: Record<MessageKey, string> = {
   "plugins.status.enabled": "Aktif untuk seluruh perusahaan",
   "plugins.status.disabled": "Nonaktif",
   "plugins.status.unsupported": "Tidak tersedia di sini",
-  "plugins.recommended": "Disarankan",
-  "plugins.recommendedHint": "Disarankan untuk bahasa ruang kerja Anda. Tidak ada yang dipasang sampai admin memilihnya.",
   "plugins.hwpWriting": "Selama aktif, AI juga dapat membuat dokumen Hangul baru (HWPX) dan mengisi formulir HWP dan HWPX yang sudah ada. Jika dinonaktifkan, fitur itu juga berhenti. Membaca teks dokumen Hangul dan mengunduh berkas asli tetap bisa tanpa plugin.",
   "plugins.version": "Versi {version}",
   "plugins.licenses": "Lisensi",

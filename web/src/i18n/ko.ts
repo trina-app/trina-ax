@@ -4840,8 +4840,6 @@ export const ko = {
   "plugins.status.enabled": "회사 전체에 켜짐",
   "plugins.status.disabled": "꺼짐",
   "plugins.status.unsupported": "이 서버에서 쓸 수 없음",
-  "plugins.recommended": "추천",
-  "plugins.recommendedHint": "작업공간 기본 언어에 맞춰 추천해요. 관리자가 직접 설치하기 전에는 아무것도 설치되지 않아요.",
   "plugins.hwpWriting": "켜 두면 AI가 한글 문서(HWPX)를 새로 만들고, 이미 있는 HWP·HWPX 양식도 채울 수 있어요. 끄면 만들기와 채우기도 꺼져요. 한글 문서의 글자 읽기와 원본 다운로드는 플러그인 없이도 돼요.",
   "plugins.version": "버전 {version}",
   "plugins.licenses": "라이선스",
