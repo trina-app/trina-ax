@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 09:54
 - Branch: `feat/continue-claude-session`
-- Status: draft
+- Status: done
 - Where: `desktop/` (read and summarize sessions), `shared/` (bridge types, summary parser), `web/` (list, offer card, review dialog), `server/src/chat/prompt.ts` (one rule line). Why: the session files and the chat folder are on the person's computer, and the chat is in Team AX core (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, because this adds a visible desktop and web feature behind an optional bridge method, and older apps keep working
 
@@ -111,4 +111,14 @@ Out (later):
 
 ## Result
 
-To be filled in at the end.
+Built as planned in one PR, https://github.com/trina-app/trina-ax/pull/1223. It covers the shared parser and desktop
+reader, the bridge methods, the web button, offer card and review dialog, the prompt rule, `docs/ASKS.md`, all six
+locales and the decision (accepted).
+
+Differences from the plan:
+- The session list also reads the end of each file, because the title line is rewritten as a session goes on.
+- The redaction also hides `Token` values, passwords in URLs and `ASIA` keys.
+- `<task-notification>` and `<system-reminder>` lines count as engine-written.
+- `microcompact_boundary` counts as a compaction.
+
+Not done: Windows is covered by unit tests only.

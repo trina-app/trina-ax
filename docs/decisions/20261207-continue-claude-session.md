@@ -1,7 +1,7 @@
 # A private chat can start from a summary of the person's own Claude Code session in the chat's folder
 
 - Date: 2026-12-07
-- Status: proposed
+- Status: accepted
 - Supersedes: none
 - Branch: feat/continue-claude-session (plan: [docs/AGENTS/plan/20261207-0954-continue-claude-session.md](../AGENTS/plan/20261207-0954-continue-claude-session.md))
 
