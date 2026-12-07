@@ -230,20 +230,36 @@ Out (later):
 - **Mid-answer delivery on the API engine:** the server's own loop (`api-agent.ts`) adds pending messages as a user
   message after the round's tool results.
 - **Codex: mid-answer delivery through `codex app-server`, behind a hard gate** (PR 5). `codex exec` takes no input
-  once started. The pinned Codex has `turn/steer` (with `expectedTurnId`) in app-server; this was read from the 0.162
-  binary on this Mac, not run.
-  - **The spike checks**, on the pinned Codex:
-    - app-server runs headless under our launcher;
-    - the lockdown holds: the disabled features (`CODEX_DISABLED_FEATURES`), the locked catalog with no shell, the
-      sandbox flags, `--ignore-user-config`/`--ignore-rules` or their app-server equivalents;
-    - the tool set is the same as `codex exec`, so `tests/engine/lockdown-codex.ts` passes against app-server;
-    - session resume works across turns;
-    - `turn/steer` delivers at a tool boundary.
-  - **If all of these pass**, Codex chat turns (only those) switch to app-server, and the launcher filter allows only
-    the server-built `turn/start`, `turn/steer` and `turn/interrupt`.
-  - **If any check fails**, Codex stays queue-only: a message sent during a Codex answer waits until the answer ends.
-    The decision file says which check failed.
-  - Until the gate passes, Codex chat turns stay on `codex exec` with the queue.
+  once started. `turn/steer` (with `expectedTurnId`) was found in the Codex 0.162 binary on this Mac but not run. **The
+  gate runs on the pinned version, 0.163.0** (`versions.json` codex-cli). Any Codex version bump runs the spike again.
+- **The gate passes only if all of these hold** on 0.163.0:
+  - app-server runs headless under our launcher;
+  - `tests/engine/lockdown-codex.ts` passes unchanged against app-server, which covers the disabled features, the
+    locked catalog with no shell, the sandbox and the same tool set as `exec`;
+  - a config override injected in any allowed method's parameters is refused;
+  - the process tree and the network log of a turn show nothing more than the same turn on `exec`;
+  - `turn/steer` delivers mid-turn, at a tool boundary, twice in a row in one turn;
+  - each turn starts from the DB history with no session files (see "Sessions" below).
+
+  If any check fails, Codex stays queue-only: a message sent during a Codex answer waits until the answer ends. The
+  decision file names the check that failed. Until the gate passes, Codex chat turns stay on `codex exec`.
+- **Codex filter, in the Go launcher and in the server.** Only these methods are allowed, each with fixed parameters
+  built by the server:
+  - `initialize`;
+  - `thread/start` (`ephemeral: true`; the server's pinned sandbox `read-only`, approval policy `never`, working folder
+    the chat folder, model the turn's) — `thread/resume` is not used (see "Sessions");
+  - `turn/start` and `turn/steer` (input: user text and the server's own framed notes only);
+  - `turn/interrupt`.
+
+  Pinned and never overridable: sandbox, approval policy, working folder and model. Any config, `permissions`,
+  `sandboxPolicy`, `cwd`, `environments`, `dynamicTools`, `collaborationMode`, `multiAgentMode` or other override field
+  is refused. Every other method is refused, including `command/exec`, `process/*`, `config/*`, `account/*`, `fs/*`,
+  `thread/shellCommand`, `mcpServer/*`, `plugin/*`, `skills/*` and `review/start`. Every request app-server sends back
+  (command or patch approvals, `ToolRequestUserInput`, elicitations, permission requests) is answered "decline" by the
+  server, never passed to a client. Go tests refuse each risky method and each override field one by one.
+- **Sessions.** Codex chat turns run `--ephemeral` today (`engine/codex.ts:182,281`), with history from the DB. That
+  stays: each turn starts an ephemeral thread from the DB history and writes no session file. If 0.163.0 cannot run an
+  ephemeral thread with mid-turn steer, that counts as a gate failure. It does not move to session files.
 - **What a send does:** a send during an answer goes into the answer when all of these hold:
   - the running turn is the sender's;
   - its engine supports delivery;
@@ -338,17 +354,21 @@ Out (later):
      - `tests/unit/steer.test.ts` (fake engine: delivered at a tool boundary, result-first fallback, non-asker
        queues, attachments queue);
      - `tests/unit/api-agent-steer.test.ts`.
-5. **Codex steering through `codex app-server`.**
-   - **Hard gate first:** the Codex spike (D3) on the pinned Codex (`versions.json` codex-cli 0.163.0). Its result is
+5. **Codex steering through `codex app-server`** (needs PRs 2 and 3, not PR 4).
+   - **Hard gate first:** the Codex spike (D3) on the pinned 0.163.0, with the pass criteria listed there. Its result is
      written in the PR either way.
-   - If it passes: Codex chat turns move from `codex exec` to `codex app-server` (only chat turns; the file-list
-     reader and the other one-shot Codex launches stay on `exec`). The launcher runs app-server headless and the server
-     speaks its JSON-RPC over the same stdin filter, extended to accept only `turn/start`, `turn/steer` and
-     `turn/interrupt` built by the server.
-     - Files: `engine/codex.ts`, a new `engine/codex-app-server.ts`, `codex-parse.ts`, the launcher filter,
+   - If it passes:
+     - Codex chat turns move from `codex exec` to `codex app-server`, ephemeral, history from the DB. The file-list
+       reader and the other one-shot Codex launches stay on `exec`.
+     - The launcher runs app-server headless. The server speaks its JSON-RPC through the Codex filter (D3), which is
+       applied in both Go and TypeScript. App-server requests are declined by the server.
+     - Files: `engine/codex.ts`, a new `engine/codex-app-server.ts`, `codex-parse.ts`, the launcher's Codex filter,
        `turn.ts`.
-     - Tests: `tests/engine/lockdown-codex.ts` rerun against app-server, `tests/unit/codex-steer.test.ts` (delivered at
-       a tool boundary, result-first fallback to the queue, resume across turns).
+     - Tests:
+       - Go tests: each risky method and each override field is refused, and app-server requests are declined;
+       - `tests/engine/lockdown-codex.ts` unchanged against app-server;
+       - `tests/unit/codex-steer.test.ts`: two steers delivered in one turn, result-first fallback to the queue, no
+         session file written.
    - If it fails: no code change. Codex stays queue-only, and the decision file says why.
 6. **Background tasks** (off by default: `chat.backgroundTasks`).
    - Files: `chat/tasks.ts` (new: tools, limits, task chat, no cards), `chat/turn-scope.ts` (new: `scopeChatOf`),
@@ -405,8 +425,8 @@ Out (later):
      - a 2 GB box, where `start_task` is not offered and the work runs inside the answer;
      - the Windows desktop app walking steps 1–4.
 
-PRs 2 and 3 can run in parallel. 4 needs 2 and 3, 5 needs 4, and 6 needs 2. 7 needs 6, and also 4 for delivery into a
-running answer. 8 needs 2, 4, 6 and 7 (and 5 for the Codex states). 9 comes last.
+PRs 2 and 3 can run in parallel. 4 and 5 each need 2 and 3, and 6 needs 2. 7 needs 6, and also 4 for delivery into a
+running answer. 8 needs 2, 4, 6 and 7, not 5: the UI ships even if the Codex gate fails. 9 comes last.
 
 ## Risks
 
