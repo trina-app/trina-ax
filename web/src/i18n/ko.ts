@@ -2541,6 +2541,7 @@ export const ko = {
   "audit.act.chrome.link": "AI용 브라우저 프로필 연결",
   "audit.act.chrome.pair_code": "브라우저 연결 코드 만듦",
   "audit.act.chrome.connect_request": "데스크톱 앱에 브라우저 프로필 연결 요청",
+  "audit.act.chrome.profile_open": "AI가 쓰도록 데스크톱 앱이 닫힌 브라우저 프로필을 열었어요",
   "audit.act.chrome.unlink": "브라우저 프로필 연결 끊음",
   "audit.act.chrome.link_update": "연결된 브라우저 프로필 바꿈",
   "audit.act.chrome.panel_session": "브라우저 사이드 패널 열림",

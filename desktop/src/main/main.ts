@@ -467,8 +467,20 @@ const localEngines = (process.platform === 'darwin' || process.platform === 'win
 // app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
 // program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
-  ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
+  ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, keepFocus: () => keepAppFocus(), ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
+/** The app's window had focus before it opened a browser profile for the AI: the returned function gives it back (the
+ * browser takes focus when it opens a window; docs/decisions/20261207-browser-profile-opens-itself.md). Nothing when the
+ * person was elsewhere. */
+function keepAppFocus(): () => void {
+  const w = win?.win
+  const had = !!w && !w.isDestroyed() && w.isFocused()
+  return () => {
+    if (!had || !w || w.isDestroyed()) return
+    if (process.platform === 'darwin') app.focus({ steal: true })
+    w.focus()
+  }
+}
 // Windows and Linux: the app keeps running in the notification area after its window closes (./tray.ts)
 const appTray = primary && keepsRunningInTray(process.platform, process.env)
   ? new AppTray({ userData: app.getPath('userData'), iconDir: join(DIST, 'tray'), locale: () => locale(), open: () => openFromTray(), quit: () => app.quit() })
@@ -825,6 +837,7 @@ function registerIpc() {
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))
   ipcMain.handle('bridge:chrome-profiles-connect', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.connect(p as { browser: unknown; dir: unknown }) : 'failed'))
+  ipcMain.handle('bridge:chrome-profiles-open', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.open(p as { browser: unknown; dir: unknown; page?: unknown }) : 'failed'))
   ipcMain.on('bridge:chrome-pair-answer', (e, id: unknown, r: unknown) => { if (fromApp(e)) chromeProfiles?.answer(e.sender, id, r) })
   // a refused microphone is turned on again in the system's settings (a fixed address; the page names nothing): macOS
   // System Settings › Privacy & Security › Microphone, Windows Settings › Privacy & security › Microphone

@@ -2513,6 +2513,7 @@ export const ja: Record<MessageKey, string> = {
   "audit.act.chrome.link": "AI用のブラウザープロフィールを接続",
   "audit.act.chrome.pair_code": "ブラウザー接続用のコードを作成",
   "audit.act.chrome.connect_request": "デスクトップアプリにブラウザープロファイルの接続を依頼",
+  "audit.act.chrome.profile_open": "AI のためにデスクトップアプリが閉じていたブラウザープロファイルを開いた",
   "audit.act.chrome.unlink": "ブラウザープロフィールの接続を解除",
   "audit.act.chrome.link_update": "接続中のブラウザープロフィールを変更",
   "audit.act.chrome.panel_session": "ブラウザーのサイドパネルを開いた",

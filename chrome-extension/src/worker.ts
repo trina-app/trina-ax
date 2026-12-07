@@ -71,8 +71,18 @@ setUserStopHandler(stopAllRuns)
 setRunClosedHandler((runId) => stopRun(runId, WINDOW_CLOSED, true))
 setBusyRuns(() => new Set(runningCalls().map((c) => c.run.id)))
 
+/** Chrome downloaded a newer version of the extension. It applies it only when the worker stops, which the connection's
+ * 20 s ping never lets happen while Chrome runs (a profile kept 0.10.3 for a week): reloaded as soon as no browser call
+ * runs, checked again on each alarm. The reloaded worker connects again by itself. */
+let updateWaiting = false
+function updateWhenIdle(): void {
+  if (updateWaiting && runningCalls().length === 0) chrome.runtime.reload()
+}
+chrome.runtime.onUpdateAvailable?.addListener(() => { updateWaiting = true; updateWhenIdle() })
+
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== 'reconnect') return
+  updateWhenIdle()
   void connect()
   // standalone on here, or a profile added later that turns itself on (local.ts autoLocal)
   void autoLocal()

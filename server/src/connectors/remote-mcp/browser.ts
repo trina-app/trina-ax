@@ -22,7 +22,7 @@ import { BatchResume } from '../../realtime/browser-batch'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/private-net'
 import { chromeWindowOf } from '../../chrome/links'
 import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
-import { ownListRefusal, pickProfile, type ChromeProfile } from '../../chrome/profiles'
+import { ownListRefusal, pickProfile, wakeNote, type ChromeProfile } from '../../chrome/profiles'
 import { coveredByAll, linkAllowsAll, setAllProfiles, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { coversTeam, teamHosts } from '../../chrome/team-hosts'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../../chrome/history'
@@ -437,8 +437,16 @@ export class RemoteBrowser {
     const { oauth, grant, name } = o
     const db = this.ctx.db, userId = grant.user_id
     const fresh = oauth.authenticate(o.token)
-    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l) }))
-    const picked = pickProfile(ps, sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
+    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l), ...(!online && rt.computers.opens(userId, l.app_profile) ? { opens: true } : {}) } })
+    let picked = pickProfile(ps, sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
+    // a closed profile the call needs: the person's desktop app opens it and the call goes on (docs/decisions/
+    // 20261207-browser-profile-opens-itself.md)
+    if ('refused' in picked && picked.wake && !o.signal?.aborted) {
+      const id = picked.wake
+      const w = await rt.computers.wake(userId, id, () => rt.chrome.online(id), { via: { kind: 'mcp', grantId: grant.id, client: cleanClientName(o.clientName) }, ...(o.signal ? { signal: o.signal } : {}) })
+      if (w === 'online') picked = pickProfile(ps.map((p) => (p.linkId === id ? { ...p, online: true } : p)), sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
+      else if (w !== 'no_app') picked = { ...picked, refused: picked.refused + wakeNote(w) }
+    }
     const done = (out: BrowserOut, ok: boolean, detail: Record<string, unknown> = {}) => {
       audit(db, { actor: userId, action: 'remote_mcp.browser', target: fresh.id, detail: { tool: name, ok, ...detail } })
       return out

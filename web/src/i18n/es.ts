@@ -2513,6 +2513,7 @@ export const es: Record<MessageKey, string> = {
   "audit.act.chrome.link": "Conectó un perfil de navegador para la IA",
   "audit.act.chrome.pair_code": "Creó un código para conectar un navegador",
   "audit.act.chrome.connect_request": "Pidió a la app de escritorio conectar un perfil del navegador",
+  "audit.act.chrome.profile_open": "La app de escritorio abrió un perfil del navegador cerrado para la IA",
   "audit.act.chrome.unlink": "Desconectó un perfil de navegador",
   "audit.act.chrome.link_update": "Cambió un perfil de navegador conectado",
   "audit.act.chrome.panel_session": "Abrió el panel lateral del navegador",
