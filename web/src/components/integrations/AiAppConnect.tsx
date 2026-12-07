@@ -17,6 +17,7 @@ import { useT, type MessageKey, type Params } from '../../i18n'
 import { Button, IconButton, Modal } from '../ui'
 import { LogoTile } from './ConnectorsView'
 import { ConnectionRow, connectionLogo } from './ConnectionRow'
+import { useMe } from '../../store/session'
 
 export const CONNECTOR_GUIDE = `${SOURCE_CODE.repository}/blob/main/docs/site/agents/mcp-connector.md`
 /** The name the app shows for this server (Claude Code: `claude mcp add … <name> <url>`). */
@@ -271,10 +272,14 @@ export function AiAppDialog({ app, resource, known, onClose, onConnected }: {
   )
 }
 
-/** The connector is off. Members: one line. Owners and admins: the three ways to turn it on, each with Copy, and the guide. */
+/** The connector is off. Members: one line. Owners and admins of a hosted team: one line too (the hosting service runs
+ * the server; nobody there can use the setup lines). Owners and admins of a self-hosted server: the three ways to turn
+ * it on, each with Copy, and the guide. */
 export function ConnectorOff({ admin }: { admin: boolean }) {
   const t = useT()
+  const hosted = useMe()?.server.deployment === 'hosted'
   if (!admin) return <p className="text-xs text-muted" data-testid="ai-apps-off">{t('aiApps.off')}</p>
+  if (hosted) return <p className="text-xs text-muted" data-testid="ai-apps-off-hosted">{t('aiApps.offHosted')}</p>
   return (
     <div className="space-y-2" data-testid="ai-apps-setup">
       <p className="text-xs text-muted">{t('aiApps.offAdmin')}</p>
