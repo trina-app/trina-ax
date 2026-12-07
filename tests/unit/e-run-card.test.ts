@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { homeWalk, longRunning, runOutputText, runRisk, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
+import { homeWalk, longRunning, promptBefore, runOutputText, runRisk, runStepText, runWords, TailText, waitingForInput } from '../../desktop/src/common/terminal'
 import { CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, panelRect } from '../../desktop/src/common/run-card-place'
 import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
 import { newFolderName, newFolderSource, pickedFolder, safeFolderName } from '../../desktop/src/main/terminal'
@@ -70,6 +70,42 @@ describe('a run\'s output for its step (B8)', () => {
     const raw = '\u001b[1mbold\u001b[0m line\r\n\u001b]0;title\u0007second\u0007\r\nSEAL-123 marker\r\nlast'
     expect(runOutputText(raw, { max: 1000, drop: ['SEAL-123'] })).toBe('bold line\nsecond\nlast')
     expect(runOutputText('x'.repeat(50), { max: 10 })).toBe('x'.repeat(10))
+  })
+  // recorded from real shells (80 columns): zsh with its default prompt and mark, the AI tab's wrapped zsh and bash
+  // (OSC 133;A), bash 3.2's own prompt, PowerShell's (Mac QA of #1200: a `%` line and the next prompt in the step)
+  const SP = (cols = 80) => `\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m${' '.repeat(cols - 1)}\r \r`
+  const ZSH_PROMPT = '\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jpotenlab@192 qa-m13 % \u001b[K\u001b[?2004h'
+  test('the step\'s output ends at the run: zsh\'s own prompt and its "%" mark never show', () => {
+    const before = `${SP()}${ZSH_PROMPT}`
+    const p = promptBefore(before)
+    expect(p).toBe('potenlab@192 qa-m13 %')
+    const ls = 'l\bls -la\u001b[?2004l\r\r\ntotal 16\r\n-rw-r--r--  1 me  staff  4 a.txt\r\n-rw-r--r--  1 me  staff  4 b.txt\r\n'
+    for (const idle of [true, false]) {
+      const out = runStepText(ls + SP() + ZSH_PROMPT, { max: 16_000, cols: 80, prompt: p, idle })
+      expect(out).toBe('lls -la\ntotal 16\n-rw-r--r--  1 me  staff  4 a.txt\n-rw-r--r--  1 me  staff  4 b.txt')
+      expect(out).not.toMatch(/%|potenlab@192/)
+    }
+    // output with no last newline keeps its text; only the mark goes
+    expect(runStepText(`printf hi\r\nhi${SP()}${ZSH_PROMPT}`, { max: 1000, cols: 80, prompt: p, idle: true })).toBe('printf hi\nhi')
+    // the same with the mark off (PROMPT_EOL_MARK='', no line editor: `\r\r`), and a narrow tab
+    expect(runStepText(`printf 100%\r\n100%${' '.repeat(40)}\r\r/tmp/x % `, { max: 1000, cols: 40, idle: false })).toBe('printf 100%\n100%')
+    // still running: nothing after the output, nothing cut
+    expect(runStepText('npm run dev\r\nready on :3000\r\n', { max: 1000, cols: 80, prompt: p, idle: false })).toBe('npm run dev\nready on :3000')
+  })
+  test('the AI tab\'s wrapped shells: cut at the prompt-start mark (OSC 133;A), wherever the run went', () => {
+    expect(runStepText('cd /tmp; printf hi\r\nhi\u001b]133;A\u0007/tmp $ ', { max: 1000, cols: 80, prompt: '/Users/me/proj $', idle: false })).toBe('cd /tmp; printf hi\nhi')
+    expect(runStepText(`ls\r\na.txt\r\n${' '.repeat(80)}\r\r\u001b]133;A\u0007/Users/me/proj % `, { max: 1000, cols: 80, idle: true })).toBe('ls\na.txt')
+  })
+  test('bash and PowerShell: the prompt shown before the line, glued or on its own line; a changed folder once idle', () => {
+    expect(runStepText('echo a; printf hi\r\na\r\nhibash-3.2$ ', { max: 1000, cols: 80, prompt: 'bash-3.2$', idle: true })).toBe('echo a; printf hi\na\nhi')
+    expect(runStepText('ls\r\na.txt\r\nme@host:~/proj$ ', { max: 1000, cols: 80, prompt: 'me@host:~/proj$', idle: false })).toBe('ls\na.txt')
+    expect(runStepText('cd ..\r\nme@host:~$ ', { max: 1000, cols: 80, prompt: 'me@host:~/proj$', idle: true })).toBe('cd ..')
+    const ps = 'Get-ChildItem\r\n\r\n    Directory: C:\\Users\\me\\proj\r\n\r\nMode  Name\r\n-a--- a.txt\r\n\r\nPS C:\\Users\\me\\proj> '
+    expect(runStepText(ps, { max: 1000, cols: 120, prompt: 'PS C:\\Users\\me\\proj>', idle: false })).toBe('Get-ChildItem\n\n    Directory: C:\\Users\\me\\proj\n\nMode  Name\n-a--- a.txt')
+    expect(runStepText('cd ..\r\nPS C:\\Users\\me> ', { max: 1000, cols: 120, prompt: 'PS C:\\Users\\me\\proj>', idle: true })).toBe('cd ..')
+    // not idle and not the known prompt: a last line that only looks like one stays
+    expect(runStepText('cat x\r\n<div>\r\n', { max: 1000, cols: 80, prompt: 'PS C:\\x>', idle: false })).toBe('cat x\n<div>')
+    expect(runStepText('cat x\r\nusage: x <file>', { max: 1000, cols: 80, idle: false })).toBe('cat x\nusage: x <file>')
   })
   test('the tail keeps absolute marks across what it drops', () => {
     const t = new TailText(10)
