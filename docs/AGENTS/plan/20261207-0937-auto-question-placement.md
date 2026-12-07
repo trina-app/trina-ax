@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 09:37
 - Branch: `fix/auto-question-placement`
-- Status: in progress
+- Status: done
 - Where: desktop/ (main/terminal.ts, main/app-window.ts, main/main.ts, ui/terminal.ts, ui/ui.css) and web/ (the
   pill's one-time call). Why: the desktop app owns the question and its card (#1200, #1172).
 - Version impact: patch: a fix to a question the app already asks; no new feature.
@@ -56,4 +56,26 @@ page: the page's `first` call is refused, so the page gets null (no mode chosen)
 
 ## Result
 
-(at the end)
+Built as planned. Triggers found and what became of them:
+- The web pill's mount effect `sheet({ first: true })` (web AutoModePill): ran on every composer mount (app start,
+  Home, the empty page, opening or switching a chat, a re-render after `/api/me` refreshed). Removed.
+- The bridge `bridge:terminal-auto-mode` passing the page's `first` on (desktop main.ts): now any `first` from the
+  page gets null and no sheet, so old team servers that still send it do nothing.
+- app-window placeCard let every `auto-mode` question show off a chat (the composer-less fallback place, two thirds
+  down the empty page). The one-time question now follows the run card's rule (F4); only a sheet opened by a tap on
+  the pill shows wherever the pill is.
+- The one-time question's 30-second wait ran while it was hidden. It now starts when the card first shows it.
+- The only trigger left: aiRun, in 매번 묻기, when a run needs a card and the person has not chosen (once per app
+  start). The question carries the run's call id: a stopped call takes it away and the run returns `cancelled`.
+- Composer box updates, focus or restore, reconnects and autoFacts loading never opened it (checked; they only place
+  or re-place a question that is already there).
+
+The highlight was the card's `::selection` colour (--accent-soft): the two mode lines were plain selectable text that
+looked like choices, so a click selected them. The card's words are now `user-select: none` (the command line and paths
+stay selectable) and the modes are rows to press (button rows like the folder question's), the mode now with a check
+icon; the "그대로 두기 / 바꾸기" buttons went (the rows do it). The first focus is the mode now, without a ring until a key
+is pressed.
+
+Tests: desktop e2e `auto-question.spec.ts` (empty page, opening, scrolling and switching chats, the page asking, focus,
+the first command once before its card above the composer, a second command and a second chat, a command while no chat
+is on screen); unit tests for the hidden wait, the cancel and the bridge.

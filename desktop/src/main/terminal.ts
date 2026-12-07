@@ -102,6 +102,8 @@ interface Ask extends Omit<RunQuestion, 'otherChat' | 'otherChatTitle' | 'otherC
   /** when the card first showed this question since it came up, was hidden or the window was shown again: moves after
    * that do not change it. Escape (Don't run, dismiss) counts ASK_SETTLE_MS after this, not after the last move */
   seenAt?: number
+  /** called each time the card shows it (markShown): the one-time question starts its short wait the first time */
+  onSeen?: () => void
   always?: boolean
   answer: (a: Answer) => void
 }
@@ -408,8 +410,13 @@ export class TerminalHost {
    * already on screen, and for a short while only (AUTO_FIRST_WAIT_MS: a run card waiting behind it then comes); only an
    * answer marks it asked (closing it is 그대로 두기), a time-out or a stop leaves it to be asked again. `front`: the run
    * card's link opens the sheet in front of the card, which comes back when the sheet is answered.
+   * The one-time question is asked only here, from aiRun, just before the first run card (launch day 12-07: the page's
+   * pill asked it each time its composer mounted, on the empty page and in chats with no command). `run`: the run it
+   * comes before. It carries that run's call id, so it waits no longer than the run may (arrived) and a stopped call
+   * takes it away (`run.cancelled` then says so). Its own short wait starts when it is first on screen (markShown): it
+   * waits hidden, like the run card, while no chat is on screen (app-window placeCard).
    */
-  async openAutoMode(team: string, me: string, o: { first?: boolean; front?: boolean; team?: 'allowed' | 'default'; off?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
+  async openAutoMode(team: string, me: string, o: { first?: boolean; run?: { callId: string; chatId: string; cancelled?: boolean }; front?: boolean; team?: 'allowed' | 'default'; off?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection' } = {}): Promise<TermAutoMode | null> {
     if (!this.available) return null
     // one sheet at a time: a page that opens it again and again queues nothing (security review of #1179, item 8)
     if (this.asks.some((a) => a.kind === 'auto-mode')) return null
@@ -417,9 +424,11 @@ export class TerminalHost {
     if (o.first && (this.saved.autoAsked?.[k] || this.firstThisStart.has(k) || this.asks.length > 0)) return null
     if (o.first) this.firstThisStart.add(k)
     const now = this.autoMode(team, me)
-    const said = await this.ask({ id: `a${++this.seq}`, callId: `auto-${this.seq}`, key: this.key, person: me, kind: 'auto-mode', command: '', folder: '', name: '', home: false, offer: [], risk: null,
+    const said = await this.ask({ id: `a${++this.seq}`, callId: o.run?.callId ?? `auto-${this.seq}`, key: this.key, person: me, kind: 'auto-mode', command: '', folder: '', name: '', home: false, offer: [], risk: null,
+      ...(o.run ? { chatId: o.run.chatId } : {}),
       autoNow: now, ...(o.first ? { autoFirst: o.team ?? 'allowed' } : {}), ...(o.off ? { autoOff: o.off } : {}), answer: () => {} },
-    { ...(o.front ? { front: true } : {}), ...(o.first ? { waitMs: this.o.autoFirstWaitMs ?? AUTO_FIRST_WAIT_MS } : {}) })
+    { ...(o.front ? { front: true } : {}), ...(o.first ? { waitMs: this.o.autoFirstWaitMs ?? AUTO_FIRST_WAIT_MS, waitFromSeen: true } : {}) })
+    if (said === 'cancelled' && o.run) o.run.cancelled = true
     if (said === 'timeout' || said === 'cancelled') return null
     if (o.first) { this.saved.autoAsked ??= {}; this.saved.autoAsked[k] = true; this.write() }
     const mode: TermAutoMode = said === 'ran' && !o.off ? 'auto' : 'ask'
@@ -1153,7 +1162,7 @@ export class TerminalHost {
 
   /** what the card shows of a question (never the main process's own fields) */
   private questionView(a: Ask): RunQuestion {
-    const { callId: _c, key, person: _p, chatId, chatTitle, picked: _k, newNumbered: _n, shownAt: _s, always: _a, answer: _f, ...q } = a
+    const { callId: _c, key, person: _p, chatId, chatTitle, picked: _k, newNumbered: _n, shownAt: _s, onSeen: _o, always: _a, answer: _f, ...q } = a
     const other = key !== this.key
     return { ...q, otherChat: other, ...(other && chatTitle ? { otherChatTitle: chatTitle } : {}), ...(other && chatId ? { otherChatId: chatId } : {}) }
   }
@@ -1269,6 +1278,7 @@ export class TerminalHost {
     // a move of a card the person has been looking at keeps when they first saw it (Escape counts from then); hidden,
     // or the window was shown or restored, or the card's page loaded again (o.fresh): seen again from now
     a.seenAt = id === null ? undefined : o.fresh || a.seenAt === undefined ? now : a.seenAt
+    if (id !== null) a.onSeen?.()
     // the card locks its buttons again until a press would count, so a press on a button that looks ready is never
     // dropped without a sign
     if (id !== null) this.o.send('term:moment', id)
@@ -1560,12 +1570,18 @@ export class TerminalHost {
    * (arrived: from the request's first arrival, never from when the card shows or moves). `front`: before every other
    * question (the mode sheet over the run card that opened it); `waitMs`: a shorter wait of its own (the one-time
    * question). */
-  private ask(ask: Ask, o: { front?: boolean; waitMs?: number } = {}): Promise<Answer> {
-    const until = Math.min(this.arrived(ask), o.waitMs !== undefined ? Date.now() + o.waitMs : Infinity)
+  private ask(ask: Ask, o: { front?: boolean; waitMs?: number; waitFromSeen?: boolean } = {}): Promise<Answer> {
+    const fromSeen = o.waitFromSeen && o.waitMs !== undefined
+    const until = Math.min(this.arrived(ask), o.waitMs !== undefined && !fromSeen ? Date.now() + o.waitMs : Infinity)
     return new Promise<Answer>((resolve) => {
       const timer = setTimeout(() => ask.answer('timeout'), Math.max(0, until - Date.now()))
+      // `waitFromSeen`: the short wait starts when the question is first on screen (markShown), never while it waits
+      // hidden (the one-time question while no chat is on screen)
+      let short: ReturnType<typeof setTimeout> | undefined
+      if (fromSeen) ask.onSeen = () => { short ??= setTimeout(() => ask.answer('timeout'), o.waitMs!) }
       ask.answer = (y: Answer) => {
         clearTimeout(timer)
+        clearTimeout(short)
         const i = this.asks.indexOf(ask)
         if (i < 0) return
         this.asks.splice(i, 1)
@@ -1851,7 +1867,9 @@ export class TerminalHost {
           if (facts?.team && !facts.off) {
             autoLink = true
             if (!facts.set) {
-              const chosen = await this.openAutoMode(team, me, { first: true, team: facts.team })
+              const before = { callId: call.callId, chatId: call.chatId, cancelled: false }
+              const chosen = await this.openAutoMode(team, me, { first: true, run: before, team: facts.team })
+              if (before.cancelled) return result('The answer was stopped, so nothing was typed.', false, 'cancelled', { sync: synced })
               if (chosen !== null) await this.o.autoSave?.(team, chosen).catch(() => {})
               if (chosen === 'auto') { autoSwitched = true; autoLink = false }
             }
