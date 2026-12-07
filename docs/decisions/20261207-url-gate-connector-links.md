@@ -2,7 +2,8 @@
 
 - Date: 2026-12-07
 - Status: accepted
-- Supersedes: the "save_url only" scope of url-gate ①c, and, for a connection's own addresses only, the "only the
+- Supersedes: the "save_url only" scope of url-gate ①c (archive: [save_url](../DECISIONS.md), "web_fetch does not take
+  them"), and, for a connection's own addresses only, the "only the
   exact typed address opens while the exit address is unknown" rule of
   [20261123-do-then-undo.md](20261123-do-then-undo.md) and [20261116-always-allow-more-cards.md](20261116-always-allow-more-cards.md)
 - Branch: fix/url-gate-connector-links (the owner after 12-03 QA; plan
