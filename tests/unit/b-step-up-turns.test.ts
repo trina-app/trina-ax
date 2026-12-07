@@ -1,7 +1,6 @@
-// Management from Trina AI needs the step-up of the sign-in that asked (docs/decisions/20261205-admin-step-up-mfa.md,
-// review 2 finding 8; server/src/auth/manage-context.ts, chat/turn.ts runAsCall, turns.session_id): an admin's turn
-// whose sign-in has not passed its step-up cannot change another person's team project, and can once it has; a
-// scheduled run never manages, whatever its owner's sign-ins did.
+// Management from Trina AI follows the sign-in that asked (server/src/auth/manage-context.ts, chat/turn.ts runAsCall,
+// turns.session_id): an admin's turn manages by their role, with no step-up (docs/decisions/20261207-step-up-google-data-only.md:
+// only the team's Google data asks); a scheduled run never manages, whatever its owner's sign-ins did.
 import crypto from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API } from '@mycel/shared/api'
@@ -45,19 +44,15 @@ afterAll(async () => {
   await h?.close()
 })
 
-describe('an admin\'s AI turn manages only from a stepped-up sign-in', () => {
-  test('not stepped up: another person\'s team project is not changed; stepped up: it is', async () => {
+describe('an admin\'s AI turn manages from their sign-in, stepped up or not', () => {
+  test('not stepped up: another person\'s team project is changed (no step-up outside Google data)', async () => {
     const chat = (await h.api('carol').call(API.createChat, { body: {} })).id as string
     const ask = fake({ tool: 'change_project_members', args: { project: 'Wren', add: [{ name: 'Erin Yoo' }] }, sayResult: true })
     const t1 = await turn(chat, ask)
     // the turn remembers the sign-in that asked for it
     expect((db().query('SELECT session_id FROM turns WHERE id = ?').get(t1) as { session_id: string | null }).session_id).toBeTruthy()
-    expect(toolResult(t1, 'change_project_members')?.ok ?? 0).toBe(0)
-    expect(members()).not.toContain('erin')
-    // the same sign-in passes its step-up: the next turn's tool call reads it live
-    for (const s of carolSessions()) db().query('UPDATE sessions SET mfa_at = ? WHERE id = ?').run(new Date().toISOString(), s.id)
-    const t2 = await turn(chat, ask)
-    expect(toolResult(t2, 'change_project_members')?.ok).toBe(1)
+    expect(carolSessions().length).toBeGreaterThan(0)
+    expect(toolResult(t1, 'change_project_members')?.ok).toBe(1)
     expect(members()).toContain('erin')
   })
 

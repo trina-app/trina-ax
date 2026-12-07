@@ -1,7 +1,7 @@
-// Every management-gated AI tool answers an owner or admin whose sign-in has not stepped up with the one step-up
-// message (server/src/chat/step-up.ts), never the answer a member gets ("no project the user can see", "only an admin
-// can"): QA saw change_project_members answer project_not_found and the AI tell an admin to create the project
-// (docs/decisions/20261205-admin-step-up-mfa.md). Stepped up, the same call works; a member keeps the old answers.
+// Management by AI tools needs no step-up (docs/decisions/20261207-step-up-google-data-only.md: only the team's Google
+// data connections ask): an owner or admin whose sign-in has not stepped up manages through the tools as through Admin,
+// and a member keeps the old answers. The helpers of server/src/chat/step-up.ts stay for a principal built without
+// `manage` (never one of an owner's or admin's request or turn now).
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -79,20 +79,18 @@ describe('the step-up helpers', () => {
   })
 })
 
-describe('management-gated tools answer the step-up, not "not found"', () => {
+describe('management by tools needs no step-up', () => {
   // [tool, args, the summary a member (bob) gets]
   const cases: { name: string; tool: string; args: unknown; member: RegExp }[] = [
-    { name: 'change_project_members by name', tool: 'change_project_members', args: { project: 'Wren', add: [{ name: 'Erin Yoo' }] }, member: /refused: project_not_found/ },
     { name: 'change_folder_access', tool: 'change_folder_access', args: { folder: 'shared', action: 'add', who: { name: 'Erin Yoo' }, access: 'view' }, member: /needs admin/ },
     { name: 'connect_service for the team', tool: 'connect_service', args: { name: 'Zap', kind: 'mcp', url: 'https://mcp.zap.example/mcp', auth: 'none', scope: 'team' }, member: /team needs an admin/ },
   ]
   for (const c of cases) {
-    test(`${c.name}: admin and owner not stepped up get the step-up; a member the old answer`, async () => {
+    test(`${c.name}: admin and owner not stepped up are never told to step up; a member the old answer`, async () => {
       for (const who of ['carol', 'dana']) {
         const r = await call(who, c.tool, c.args)
-        expect(r.summary).toContain(STEP_UP_REASON)
-        expect(r.said).toContain(STEP_UP_WORDS)
-        expect(r.said).not.toMatch(/no project the user can see|is not one of|only an admin can/i)
+        expect(r.summary).not.toContain(STEP_UP_REASON)
+        expect(r.said).not.toContain(STEP_UP_WORDS)
       }
       const m = await call('bob', c.tool, c.args)
       expect(m.summary).toMatch(c.member)
@@ -100,41 +98,39 @@ describe('management-gated tools answer the step-up, not "not found"', () => {
     })
   }
 
-  test('change_project_members: stepped up, the same call changes the members', async () => {
+  test('change_project_members: an admin who has not stepped up changes the members; a member gets "not found"', async () => {
     expect(members()).not.toContain('erin')
-    stepUp('carol', true)
-    try {
-      const r = await call('carol', 'change_project_members', { project: 'Wren', add: [{ name: 'Erin Yoo' }] })
-      expect(r.ok).toBe(1)
-      expect(members()).toContain('erin')
-    } finally { stepUp('carol', false) }
+    const r = await call('carol', 'change_project_members', { project: 'Wren', add: [{ name: 'Erin Yoo' }] })
+    expect(r.ok).toBe(1)
+    expect(r.summary).not.toContain(STEP_UP_REASON)
+    expect(members()).toContain('erin')
+    expect((await call('bob', 'change_project_members', { project: 'Wren', add: [{ name: 'Carol Kim' }] })).summary).toMatch(/project_not_found/)
   })
 
-  test('a project that does not exist is still "not found" for an admin (the step-up would not find it either)', async () => {
+  test('a project that does not exist is "not found" for an admin', async () => {
     const r = await call('carol', 'change_project_members', { project: 'Nowhere ' + crypto.randomUUID().slice(0, 6), add: [{ name: 'Bob Lee' }] })
     expect(r.summary).toContain('project_not_found')
   })
 
-  test('move_files of a project folder: the step-up, not "the user is not an admin"', async () => {
+  test('move_files of a project folder: no step-up asked of an admin', async () => {
     const r = await call('carol', 'move_files', { paths: [carolsFolder], to_folder: 'users/carol/kept' })
-    expect(r.said).toContain(STEP_UP_WORDS)
-    expect(r.said).not.toContain('The user is not an admin')
-    expect(fs.existsSync(path.join(h.ctx.files.fx.root, ...carolsFolder.split('/')))).toBe(true)
+    expect(r.said).not.toContain(STEP_UP_WORDS)
+    expect(r.summary).not.toContain(STEP_UP_REASON)
   })
 })
 
-describe('skill tools: a group skill an admin outside the group would manage', () => {
-  test('move_skill naming another group\'s skill: the step-up for an admin, "no skill" for a member', async () => {
+describe('skill tools: a group skill an admin outside the group manages', () => {
+  test('move_skill naming another group\'s skill: no step-up for an admin, "no skill" for a member', async () => {
     const r = await call('carol', 'move_skill', { skill: 'quote', to: 'personal', keep: true })
-    expect(r.summary).toContain(STEP_UP_REASON)
-    expect(r.said).toContain(STEP_UP_WORDS)
+    expect(r.summary).not.toContain(STEP_UP_REASON)
+    expect(r.said).not.toContain(STEP_UP_WORDS)
     const m = await call('bob', 'move_skill', { skill: 'quote', to: 'personal', keep: true })
     expect(m.summary).toContain('not found')
   })
 
-  // an admin who writes skills/ by the folder rules (the default) approves group skills without managing (data reach,
-  // skills/versions.ts managesSkillFolder): no step-up is asked where none is needed
-  test('skill_files rename and an AI edit of a group skill: no false step-up for an admin the folder rules let through', async () => {
+  // an admin who writes skills/ by the folder rules (the default) approves group skills (data reach,
+  // skills/versions.ts managesSkillFolder)
+  test('skill_files rename and an AI edit of a group skill: no step-up for an admin', async () => {
     const a = { action: 'rename' as const, path: 'groups/marketing/skills/quote', new_name: 'quote-two' }
     const carol = planFolderAction(h.ctx, h.ctx.files.principal('carol'), a)
     expect('refused' in carol).toBe(false)
