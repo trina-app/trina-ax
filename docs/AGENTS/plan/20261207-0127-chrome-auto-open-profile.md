@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 01:27
 - Branch: `feat/chrome-auto-open-profile`
-- Status: in progress
+- Status: done
 - Where: server/src/chrome, server/src/chat, server/src/connectors/remote-mcp, desktop/src (main, preload, common),
   web/src/lib, chrome-extension/src, shared/src. Why: the browser profile path runs through all of them (the server
   picks the profile, the person's desktop app opens it, the extension connects).
@@ -70,4 +70,10 @@ chrome-profiles, web chromeAppLink.
 
 ## Result
 
-(at the end)
+Built as planned. Reproduced the flapping on the dev server with a temp Chromium profile and the unpacked extension:
+with 0.12.16 every cold start opened two sockets (open, closed 4409, open) and the surviving one sent 0 pings in 65 s;
+with 0.13.0 one socket per start and 3 pings in 65 s. Added after the plan: a relink closes the old socket as
+replaced (4409), not revoked, and the extension keeps a newer token it finds on any close; an app too old for `open`
+is named as such to the AI. The open path wait is 15 s for the app + 20 s for the extension (Codex's 60 s tool
+timeout). Not run for real on Windows or Linux (unit tests cover the argument lists per platform); the minimised
+window was not checked in headless Chromium (the close-itself path was).
