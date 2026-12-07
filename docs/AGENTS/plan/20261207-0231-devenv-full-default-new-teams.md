@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 02:31
 - Branch: `feat/devenv-full-default-new-teams` (off `fix/devenv-net-one-card`, PR #1197)
-- Status: in progress
+- Status: done
 - Where: server (`server/src/devenv/sites.ts`, one migration). Why: the dev-environment network default
 - Version impact: patch (a default for teams set up after the update; nothing changes for an existing team)
 
@@ -22,7 +22,7 @@ Out: any change for an existing team or person; the per-host card (#1197).
 1. Setting `devEnv.fullDefault` (team-wide). Absent = the new default (on). `fullInternet()`: a person's saved row wins
    (on or off); with no row, the team default, and only while the team's "allow all sites" policy allows it (read time,
    as #1197).
-2. Migration 710 (after #1197's 709; checked on dev before adding): where people exist and nothing is saved, save
+2. Migration 481 in B's range (beside #1197's 480; dev-env tables are B's; checked on dev before adding): where people exist and nothing is saved, save
    `false`. A fresh database runs it before anyone exists and saves nothing, so a team set up after the update starts
    on (the pattern of 142_a_shared_subscriptions_keep.sql). It flips nobody.
 3. The admin turns the policy off: the team default is saved off too, so turning the policy on again later does not
@@ -41,4 +41,6 @@ the admin policy can turn it off for everyone.
 
 ## Result
 
-(Filled in at the end.)
+Built as planned. Migration 481 keys on "people exist" (no migration inserts users, so a database with nobody yet is
+new). Existing dev-env unit tests save the default off at their start (a team from before this change). Decision:
+[20261207-devenv-full-default-new-teams.md](../../decisions/20261207-devenv-full-default-new-teams.md).

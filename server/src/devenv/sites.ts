@@ -10,6 +10,7 @@
 // (userSiteProblem); the private, link-local and metadata ranges stay denied with every list and with Full internet.
 import type { Database } from 'bun:sqlite'
 import { audit } from '../admin/audit'
+import { getSetting, setSetting } from '../admin/settings'
 import { policyEpoch, teamAllowsWebAll } from '../tools/web-allow-all'
 import { DEV_ENV_DEFAULT_DOMAINS, DEV_ENV_FULL_WARNING_VERSION, DEV_ENV_MAX_USER_SITES, mergeSites, siteCovers, userSiteProblem } from '@mycel/shared'
 
@@ -42,13 +43,22 @@ export function removeUserSite(db: Database, userId: string, host: string): bool
   return db.query('DELETE FROM dev_env_site_grants WHERE user_id = ? AND host = ?').run(userId, host).changes > 0
 }
 
-/** Is Full internet on for this person, with the current warning accepted, and does the team allow it now? Read each
- * time, not only when it was turned on (docs/decisions/20261207-devenv-net-one-card.md): the team's "allow all sites"
- * policy (browserAllowAll and webAllowAll, Admin › Team settings, tools/web-allow-all.ts) must be on, and the row's
- * epoch must be the policy's current one, so a row written under an older policy never counts. */
+/** settings key: the team's default for a person who never chose (docs/decisions/20261207-devenv-full-default-new-teams.md).
+ * Absent: on (a team set up after that change); migration 481 saved false for every team that existed before it; the
+ * admin turning the "allow all sites" policy off saves false too. */
+export const FULL_DEFAULT_SETTING = 'devEnv.fullDefault'
+const fullDefault = (db: Database) => getSetting<unknown>(db, FULL_DEFAULT_SETTING) !== false
+
+/** Is Full internet on for this person, and does the team allow it now? Read each time, not only when it was turned on
+ * (docs/decisions/20261207-devenv-net-one-card.md): the team's "allow all sites" policy (browserAllowAll and
+ * webAllowAll, Admin › Team settings, tools/web-allow-all.ts) must be on. A saved choice wins (on: with the current
+ * warning and the policy's current epoch, so a row written under an older policy never counts; off: off). No saved
+ * choice: the team's default (FULL_DEFAULT_SETTING). */
 export function fullInternet(db: Database, userId: string): boolean {
+  if (!teamAllowsWebAll(db)) return false
   const r = db.query('SELECT full_internet, full_warning, epoch FROM dev_env_user_net WHERE user_id = ?').get(userId) as { full_internet: number; full_warning: number; epoch: number } | null
-  return !!r && r.full_internet === 1 && r.full_warning === DEV_ENV_FULL_WARNING_VERSION && r.epoch === policyEpoch(db) && teamAllowsWebAll(db)
+  if (!r) return fullDefault(db)
+  return r.full_internet === 1 && r.full_warning === DEV_ENV_FULL_WARNING_VERSION && r.epoch === policyEpoch(db)
 }
 
 /** May this person turn Full internet on now? 'team_off': the team's policy is off. */
@@ -73,6 +83,9 @@ export function devEnvFullPolicyOff(db: Database, actor: string): string[] {
   const rows = db.query('SELECT user_id FROM dev_env_user_net WHERE full_internet = 1').all() as { user_id: string }[]
   const on = rows.map((r) => r.user_id).filter((u) => fullInternet(db, u))
   db.query('UPDATE dev_env_user_net SET full_internet = 0, updated_at = ? WHERE full_internet = 1').run(new Date().toISOString())
+  // the team's default goes off with it: turning the policy on again later switches on nobody who never chose
+  if (fullDefault(db)) audit(db, { actor, action: 'dev_env.full_off', target: null, detail: { via: 'policy', teamDefault: true } })
+  setSetting(db, FULL_DEFAULT_SETTING, false)
   for (const u of on) audit(db, { actor, action: 'dev_env.full_off', target: u, detail: { via: 'policy' } })
   return on
 }
