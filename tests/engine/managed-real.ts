@@ -184,7 +184,7 @@ try {
     launcher.launch = (req) => {
       const hd = orig(req)
       const src = hd.events
-      return { kill: hd.kill, events: { async *[Symbol.asyncIterator]() { for await (const e of src) { if (e.ev === 'stdout') lines.push(...Buffer.from(e.b64, 'base64').toString('utf8').split('\n').filter(Boolean)); yield e } } } }
+      return { kill: hd.kill, close: hd.close, input: hd.input, closeInput: hd.closeInput, events: { async *[Symbol.asyncIterator]() { for await (const e of src) { if (e.ev === 'stdout') lines.push(...Buffer.from(e.b64, 'base64').toString('utf8').split('\n').filter(Boolean)); yield e } } } }
     }
     const n0 = seen.length
     const r = await ask(h, sock, 'alice', chat.id, 'List the team folder.', { ms: 120_000 })

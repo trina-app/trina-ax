@@ -472,6 +472,8 @@ export class ChatStore {
       ...(() => { const n = r.role === 'assistant' && r.status !== 'streaming' && !live ? sourceCount(this.db, r.id) : 0; return n ? { sourceCount: n } : {} })(),
       // a finished answer that ran a team skill: "팀 스킬 '할 일 정리' · 팀 파일 2개" (docs/DECISIONS.md "M — One meeting note")
       ...(r.role === 'assistant' && r.status !== 'streaming' && !live && r.turn_id ? this.receiptFor(r, view) : {}),
+      // sent into the running answer after it (chat/steer.ts): a question under a question
+      ...(r.role === 'user' && r.parent_id && this.steeredRow(r.parent_id) ? { steered: true as const } : {}),
       // the person's answer on the AI's cards: one quiet line, not their words (chat/open-questions.ts cardAnswerOf)
       ...(() => { const c = r.role === 'user' ? cardAnswerOf(this.db, r.id, () => this.localeOf(r.author_id)) : null; return c ? { cardAnswer: c } : {} })(),
       // the person's own words when not all of it is (chat/typed-text.ts): what Copy takes
@@ -483,6 +485,11 @@ export class ChatStore {
         return own === (t.content ?? '') ? {} : { ownText: own }
       })(),
     }
+  }
+  /** A user message under this one was sent into the answer that follows it (chat/steer.ts): only a question has a
+   * question as its parent (every other one sits under an answer, or at the start). */
+  private steeredRow(parentId: string): boolean {
+    return (this.db.query('SELECT role FROM messages WHERE id = ?').get(parentId) as { role: string } | null)?.role === 'user'
   }
   /** a person's app language (an older card answer's words, chat/open-questions.ts cardAnswerOf) */
   private localeOf(userId: string | null): Locale {

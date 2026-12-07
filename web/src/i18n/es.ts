@@ -837,6 +837,7 @@ export const es: Record<MessageKey, string> = {
   "chat.cardSkipped": "Omitida",
   "chat.cardAnswerAll": "Eligió {choice} en las {count}",
   "chat.cardAnswered": "Respondida",
+  "chat.steered": "Enviado a la respuesta",
   'chat.inTrash': "Este chat está eliminado y se borrará definitivamente el {date}. Pulse Deshacer para seguir conversando.",
   "chat.footer": "La IA puede cometer errores. Verifique la información importante. Solo usted puede ver los chats nuevos.",
   "chat.toBottom": "Ir al mensaje más reciente",

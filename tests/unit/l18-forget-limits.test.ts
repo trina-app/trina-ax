@@ -126,6 +126,7 @@ describe('a turn stopped at the Linux launcher\'s limits', () => {
       const hd = orig(req)
       return {
         kill: () => hd.kill(),
+        close: hd.close, input: hd.input, closeInput: hd.closeInput,
         events: (async function* () { for await (const e of hd.events) yield (e.ev === 'exit' && signal ? { ...e, code: 137, signal } : e) as LaunchEvent })(),
       }
     }

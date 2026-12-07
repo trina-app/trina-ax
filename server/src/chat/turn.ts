@@ -217,6 +217,9 @@ import { dropKeyVault } from './captured-keys'
 import { carriedReads, compactionsIn, forgetSessionText, mayCarryReads, saveReads, sessionDroppedText } from './carried-reads'
 import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSummaryFailed, summaryAi, summaryLines, summaryMode, SUMMARY_WAIT_MS, uncovered, type HistoryItem } from './history-summary'
 import { ownerId } from '../file-list/engine-reader'
+import { ApiSteers, ClaudeInput, endInput, steerText, type SteerSink } from './steer'
+import { isInternalChat } from './internal-chats'
+import type { From } from './send-queue'
 import { sessionPictures, slimSession } from './session-slim'
 import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
 import { runManaging } from '../auth/manage-context'
@@ -742,6 +745,12 @@ export class TurnExec {
 
   private resolveDone!: () => void
   private handle: LaunchHandle | null = null
+  /** the running engine attempt's way in for the asker's next messages (chat/steer.ts), null while none takes them */
+  private steerSink: SteerSink | null = null
+  /** messages sent into this answer: their user rows and where they came from (a fallback puts them in the queue) */
+  private steers = new Map<string, { rowId: string; content: string; from: From }>()
+  /** the texts delivered so far (engine-framed), oldest first: a fresh session later in this answer gets them again */
+  private steeredTexts: string[] = []
   private error: ApiErrorBody | null = null
   /** unknown: a usage without a cost and without a list price (API engine); ids: the provider's request ids */
   private usage = { i: 0, o: 0, c: 0, seen: false, unknown: false, ids: [] as string[] }
@@ -1080,6 +1089,102 @@ export class TurnExec {
       // a seeded past chat of the demo (demo/replay.ts) says when it was
       if (this.replayDaysAgo) { try { backdateChat(this.rt.db, this.spec.chatId, this.replayDaysAgo) } catch (e) { this.rt.log.warn('demo backdate failed', { err: e, turn: this.id }) } }
     }
+  }
+
+  /** A turn the asker can steer: a person's own answer in an app they type in (not a scheduled run, a question from
+   * Slack or the server's own work), and an engine attempt that takes messages now (steerSink) */
+  private steerable(): boolean {
+    const k = this.spec.clientKind
+    if (k === 'schedule' || k === 'slack') return false
+    try { return !isInternalChat(this.rt.db, this.spec.chatId) } catch { return false }
+  }
+
+  /**
+   * The asker sent `content` while this answer runs (routes/chats.ts addQueued, chat/steer.ts): it goes into the answer
+   * when the engine attempt running now takes messages, and becomes a user message between the question and this
+   * answer (Message.steered). Returns that message's id, or null: not taken (the caller queues it as before).
+   */
+  async steer(userId: string, item: { id: string; content: string }, from: From): Promise<string | null> {
+    const sink = this.steerSink
+    const { rt, spec } = this
+    if (!sink || userId !== spec.userId || this.stopReason || this.finishing || this.budgetHit || !this.steerable()) return null
+    if (this.steers.has(item.id)) return this.steers.get(item.id)!.rowId
+    let rowId: string | null = null
+    try {
+      rt.db.transaction(() => {
+        const a = rt.store.messageRow(spec.assistantId)
+        // an answer with other versions of it (a regenerate) keeps its place: the message waits instead
+        if (!a || a.status !== 'streaming' || !a.parent_id || rt.store.siblingIds(a).length > 1) return
+        const id = rt.store.insertMessage({ chatId: spec.chatId, parentId: a.parent_id, role: 'user', authorId: userId, content: item.content, status: 'done', clientMessageId: item.id })
+        rt.db.query('UPDATE messages SET parent_id = ? WHERE id = ?').run(id, spec.assistantId)
+        rowId = id
+      })()
+    } catch (e) { rt.log.warn('a message into the running answer could not be kept', { err: e, turn: this.id }); return null }
+    if (!rowId) return null
+    this.steers.set(item.id, { rowId, content: item.content, from })
+    let taken = false
+    try { taken = await sink.write(item.id, steerText(item.content)) } catch (e) { rt.log.warn('a message into the running answer failed', { err: e, turn: this.id }) }
+    if (!taken) {
+      this.steers.delete(item.id)
+      this.dropSteerRow(rowId)
+      return null
+    }
+    rt.log.info('a message went into the running answer', { turn: this.id, engine: sink.kind })
+    this.tellSteered(rowId)
+    return rowId
+  }
+
+  /** the user row of a message that did not go in, taken out again: what was under it goes back under its parent */
+  private dropSteerRow(rowId: string) {
+    const { rt } = this
+    try {
+      rt.db.transaction(() => {
+        const u = rt.store.messageRow(rowId)
+        if (!u) return
+        rt.db.query('UPDATE messages SET parent_id = ? WHERE parent_id = ?').run(u.parent_id, rowId)
+        rt.db.query('DELETE FROM messages WHERE id = ?').run(rowId)
+      })()
+    } catch (e) { rt.log.error('taking back a message into the running answer failed', { err: e, turn: this.id }) }
+  }
+
+  /** the new user message to the asker's windows, and to the others with the chat open (a shared chat) */
+  private tellSteered(rowId: string) {
+    const { rt, spec } = this
+    try {
+      const chat = rt.store.chatRow(spec.chatId)
+      const row = rt.store.messageRow(rowId)
+      if (!chat || !row) return
+      rt.hub.publish(spec.userId, { type: 'message.created', data: { chatId: spec.chatId, message: messageFor(rt, chat, row, spec.userId, spec.locale) } })
+      if (isSharedRow(chat)) {
+        for (const uid of new Audiences(rt.db, rt.files).ofChat(chat)) {
+          if (uid === spec.userId) continue
+          rt.hub.publishOpen([uid], { type: 'message.created', data: { chatId: spec.chatId, message: messageFor(rt, chat, row, uid, rt.userLocale(uid)) } })
+        }
+      }
+      rt.store.touchChat(spec.chatId)
+    } catch (e) { rt.log.warn('telling a message into the running answer failed', { err: e, turn: this.id }) }
+  }
+
+  /** The engine attempt that took messages ended: what it took and never read goes to the queue (it waits for the
+   * answer's end like any message sent meanwhile; a stopped or failed answer pauses it, chat/send-queue.ts). */
+  private endSteerSink(sink: SteerSink | null) {
+    if (!sink) return
+    if (this.steerSink === sink) this.steerSink = null
+    const left = sink.end()
+    for (const id of sink.delivered) { const s = this.steers.get(id); if (s) this.steeredTexts.push(steerText(s.content)) }
+    for (const id of left) {
+      const s = this.steers.get(id)
+      if (!s) continue
+      this.steers.delete(id)
+      this.dropSteerRow(s.rowId)
+      try { this.rt.sendQueue?.add(this.spec.chatId, this.spec.userId, { id, content: s.content }, s.from) }
+      catch (e) { this.rt.log.warn('a message the answer did not read could not wait for the next one', { err: e, turn: this.id }) }
+    }
+    if (left.length) this.rt.log.info('messages the answer did not read wait for its end', { turn: this.id, count: left.length })
+  }
+  /** what a fresh engine session later in this answer gets after its message: the messages delivered before */
+  private steeredTail(): string {
+    return this.steeredTexts.length ? `\n\n${this.steeredTexts.join('\n\n')}` : ''
   }
 
   /** Stop button / chat deleted / shutdown. */
@@ -2049,6 +2154,9 @@ export class TurnExec {
       // A guest, and a run nobody watches (a scheduled run, one asked from Slack), keep the old default as a ceiling
       // (docs/decisions/20261118-limits-caps.md); a chat someone watches gets the team limit
       const maxTurns = rt.maxEngineTurns
+      // a launcher with the input op (asked of its status, native.ts launcherTakesInput): Claude Code takes the message as
+      // a stream-json line and keeps reading (chat/steer.ts); an older launcher: plain text, as before
+      const steerInput = await rt.launcherTakesInput(core.launcher)
       let turnsLeft = maxTurns
       // the same answer going on after a service was connected on its card (owner decision 2026-11-12): the server's
       // note is the resumed session's message, at most CONTINUE_MAX times per answer
@@ -2145,8 +2253,11 @@ export class TurnExec {
           const systemPrompt = continuePrompt(!resume, sid) + (this.autoAttempt ? `${sinceForInstructions(resume, sid)}\n\n${TERMINAL_AUTO_RULE}` : '')
           // a fresh session: which lines of the turn context its instructions hold, so its later turns leave them out
           if (!resume) this.keepContextBaseline(sid, () => contextBaseline(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null }, systemPrompt))
-          const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
-            turnId: spec.turnId, chatDir, token, systemPrompt, message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid, this.autoAttempt)}` : claudeMessage(resume, sid, this.autoAttempt)), sessionId: sid, resume,
+          // the asker's next messages can go into this attempt (chat/steer.ts): stream-json in, stdin kept open, when the
+          // launcher takes input lines; a fresh session later in this answer gets the ones it read before
+          const input = steerInput
+          const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(), input,
+            turnId: spec.turnId, chatDir, token, systemPrompt, message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid, this.autoAttempt)}${this.steeredTail()}` : `${claudeMessage(resume, sid, this.autoAttempt)}${resume ? '' : this.steeredTail()}`), sessionId: sid, resume,
             ...(this.autoAttempt && this.terminalAuto ? { auto: { environment: this.terminalAuto.environment } } : {}),
             stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
             // a pick of work files from names or a skill version's line (not the folder plan, which reads files): low effort, quick; else the depth
@@ -2154,7 +2265,25 @@ export class TurnExec {
             ...(this.fileRank && (!('kind' in this.fileRank.material) || this.fileRank.material.kind === 'skill-note' || this.teamIconAi) ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
             ...(tunnelPort !== null && proxyToken ? { tunnel: { port: tunnelPort, token: proxyToken, caPem: core.proxy?.refreshCaPem ?? null } } : {}),
           }, claude)
-          const { exit, stderr } = await this.launch(core, lr, (l) => { for (const e of parser.push(l)) this.onEvent(e, errors) })
+          const sink = input && this.steerable() ? new ClaudeInput(() => this.handle) : null
+          this.steerSink = sink
+          let launched: Awaited<ReturnType<TurnExec['launch']>>
+          try {
+            let results = 0
+            launched = await this.launch(core, lr, (l) => {
+              for (const e of parser.push(l)) this.onEvent(e, errors)
+              // a later turn of the process (a message sent into the answer, read after a result) ended well: the answer
+              // went on, so what an earlier result said (an error, the round limit) is not how it ends
+              if (parser.results > results) {
+                results = parser.results
+                if (results > 1 && !parser.resultFailed && !parser.refused) { errors.length = 0; this.limitReason = null }
+              }
+              sink?.update(parser.replays, parser.results, parser.resultFailed)
+              // a launch with input and nothing written into it: stdin closes at its result, as before (one turn)
+              if (input && !sink && parser.results) endInput(this.handle)
+            })
+          } finally { this.endSteerSink(sink) }
+          const { exit, stderr } = launched
           this.closeThinking()
           if (exit?.session?.b64) this.stashSession(sid, exit.session.b64)
           if (this.stopReason) break
@@ -2192,7 +2321,7 @@ export class TurnExec {
           // the conversation no longer fits (Claude Code could not compact it, or one result was too big): this answer
           // goes on in a fresh session, the text so far stays on screen (limits audit 2 #13)
           if (err?.code === 'context' && recoveries < CONTEXT_RECOVER_MAX && !this.budgetHit) {
-            const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
+            const used = parser.turnsUsed || 1
             // a call and an answer after it: at least two rounds left, else the answer pauses at the round limit as at
             // any other one ("continue" goes on, from a fresh session: this one does not fit)
             if (turnsLeft - used < 2) { this.dropSession(); this.limitReason = 'tool_limit'; break }
@@ -2233,7 +2362,7 @@ export class TurnExec {
           // (the AI was told so only while continueMode was 'step': continuations < CONTINUE_MAX)
           if (!err && !crashed && !parser.refused && !this.error && this.connectedSince.length && continuations < CONTINUE_MAX && !this.limitReason && !this.stopReason && !this.budgetHit) {
             const names = [...new Set(this.connectedSince)]
-            const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
+            const used = parser.turnsUsed || 1
             // a call and an answer after it: at least two rounds left, else the answer pauses at the limit as at any
             // other one (the person's "continue" goes on, continuationBlock)
             // built again even when no tool name is new: a connection reached through find_tools / call_tool or
@@ -2281,10 +2410,15 @@ export class TurnExec {
         // the answer's tool rounds, capped as Claude Code's --max-turns is (guests, unattended runs; limits audit 1 #31:
         // it was a fixed 30)
         this.launchModel = api.model
-        await runApiAgent({ conf: api, systemPrompt: prompt(true, true, null, true), message: `${apiTime}\n\n${message}`, rpc: handler, emit: (e) => this.onEvent(e, errors), signal: this.abort.signal, publicOrigins: rt.ctx.config.publicOrigins, locale: spec.locale,
-          maxSteps: rt.maxEngineTurns,
-          beforeRound: () => this.checkBudget(), toolsChanged: () => this.toolsChanged(), activity: () => this.sign(), toolBudget: apiToolBudget,
-          images, onImagesRefused: () => setApiVisionTurn(spec.turnId, false) })
+        // the asker's next messages go into this answer at its next round (chat/steer.ts)
+        const sink = this.steerable() ? new ApiSteers() : null
+        this.steerSink = sink
+        try {
+          await runApiAgent({ conf: api, systemPrompt: prompt(true, true, null, true), message: `${apiTime}\n\n${message}`, rpc: handler, emit: (e) => this.onEvent(e, errors), signal: this.abort.signal, publicOrigins: rt.ctx.config.publicOrigins, locale: spec.locale,
+            maxSteps: rt.maxEngineTurns,
+            beforeRound: () => this.checkBudget(), toolsChanged: () => this.toolsChanged(), activity: () => this.sign(), toolBudget: apiToolBudget,
+            images, onImagesRefused: () => setApiVisionTurn(spec.turnId, false), ...(sink ? { steers: () => (this.stopReason || this.budgetHit ? [] : sink.take()) } : {}) })
+        } finally { this.endSteerSink(sink) }
       } finally { this.continueMode = null; this.connectedSince = []; this.savedSince.clear(); setApiVisionTurn(spec.turnId, false) }
       this.closeThinking()
       const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
@@ -7142,6 +7276,8 @@ export class TurnExec {
   private async finish() {
     // the cards it closes below change nothing on their own: the end of the turn sends the chat once
     this.finishing = true
+    // messages sent into the answer that it never read go to the queue before the queue hears of the end (below)
+    this.endSteerSink(this.steerSink)
     if (this.saver) clearInterval(this.saver)
     if (this.clock) clearInterval(this.clock)
     if (this.stopGrace) clearTimeout(this.stopGrace)

@@ -288,6 +288,11 @@ export function buildClaudeLaunch(i: {
    * login until each passes the review end to end): --permission-mode auto, AUTO_REVIEWED_TOOLS out of --allowedTools,
    * our one hook and the review's environment in the inline settings */
   auto?: ClaudeAuto
+  /** the launcher takes input lines (native.ts launcherTakesInput): the message goes in as a stream-json user line and
+   * stdin stays open, so the person's next message can reach this answer at its next tool boundary (chat/steer.ts;
+   * docs/decisions/20261207-steer-running-answer.md). Claude Code replays every user line it reads
+   * (--replay-user-messages): the server closes stdin once each line it wrote came back and a result followed */
+  input?: boolean
 }, conf: ClaudeConf): LaunchRequest {
   const web = i.webSearch !== false
   const sub = !!i.subagents
@@ -301,7 +306,7 @@ export function buildClaudeLaunch(i: {
   const model = i.model ?? gw?.default
   const search = claudeToolSearch(conf)
   const args = [
-    '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--include-hook-events',
+    '-p', ...(i.input ? ['--input-format', 'stream-json', '--replay-user-messages'] : []), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--include-hook-events',
     '--tools', [...(web ? ENGINE_BUILTIN_ALLOWED : []), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
     '--allowedTools', [...CLAUDE_ALLOWED_TOOLS.filter(t => web || t !== 'WebSearch'), ...offered.map((t) => TEAM_TOOL_PREFIX + t), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
     '--disallowedTools', [...CLAUDE_BUILTIN_DENIED.filter((t) => !search || t !== CLAUDE_TOOL_SEARCH), ...(web ? [] : ['WebSearch']), ...(sub ? [] : [CLAUDE_AGENT_TOOL]), ...engineOnly.map((t) => TEAM_TOOL_PREFIX + t)].join(','),
@@ -370,13 +375,17 @@ export function buildClaudeLaunch(i: {
   const modelToken = conf.authMode !== 'local-login' && i.proxyToken ? { kind: i.tokenKind ?? 'oauth', value: i.proxyToken } : undefined
   return {
     op: 'run', turnId: i.turnId, chatDir: i.chatDir, cmd: conf.bin, args, env, token: i.token, systemPrompt: i.systemPrompt,
-    stdin: i.message, timeoutMs: i.timeoutMs, ...(modelToken ? { modelToken } : {}),
+    stdin: i.input ? `${firstInputLine(i.message)}\n` : i.message, ...(i.input ? { stdinOpen: true as const } : {}), timeoutMs: i.timeoutMs, ...(modelToken ? { modelToken } : {}),
     // written by the launcher into .turn (0600) before the engine starts, removed with it when the turn ends
     ...((i.subagents || i.tunnel?.caPem) ? { files: [...(i.subagents ? [{ rel: '.turn/agents.json', content: launcherLiteral(JSON.stringify(i.subagents.agents)) }, { rel: '.turn/subagent.md', content: launcherLiteral(i.subagents.prompt) }] : []), ...ownLoginFiles(i.tunnel)] } : {}),
     ...(i.resume && i.stash ? { sessionRestore: { dir: loc.restoreDir, name: `${i.sessionId}.jsonl`, b64: i.stash.toString('base64') } } : {}),
     sessionCollect: { dir: loc.collectDir, name: `${i.sessionId}.jsonl`, removeDir: true },
   }
 }
+
+/** The message of a launch with input (buildClaudeLaunch `input`): one stream-json user line of text, as Claude Code
+ * reads it. No priority: it is the turn's own message. JSON.stringify escapes every line break, so it is one line. */
+export const firstInputLine = (message: string) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: message }] } })
 
 /**
  * The file list's reader (server/src/file-list/engine-reader.ts): one model answer with NO tools at all, from the

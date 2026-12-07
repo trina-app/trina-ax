@@ -13,7 +13,8 @@ import { makeEnv } from './env'
 
 // Recheck even if engine-mode was previously imported before installed mode was requested.
 requireDeveloperEngineMode()
-export const CLAUDE_BIN = which('claude', [path.join(os.homedir(), '.local', 'bin')])!
+/** MYCEL_CLAUDE_BIN: a pinned binary to test (versions.json claude-code) when the one on this computer is newer */
+export const CLAUDE_BIN = process.env.MYCEL_CLAUDE_BIN ?? which('claude', [path.join(os.homedir(), '.local', 'bin')])!
 export const CODEX_BIN = process.env.MYCEL_CODEX_BIN ?? which('codex', [path.join(os.homedir(), '.local', 'bin')])
 
 export async function engineEnv(name: string) {

@@ -836,6 +836,7 @@ export const zh: Record<MessageKey, string> = {
   "chat.cardSkipped": "已跳过",
   "chat.cardAnswerAll": "{count}项均选择{choice}",
   "chat.cardAnswered": "已回答",
+  "chat.steered": "已传入回答",
   "chat.inTrash": "此对话已删除，将于{date}永久删除。点击“撤销”即可继续对话。",
   "chat.footer": "AI 可能会出错。请核实重要信息。新对话只有你能看到。",
   "chat.toBottom": "跳到最新消息",

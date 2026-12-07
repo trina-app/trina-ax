@@ -15,6 +15,7 @@ import { ask, freePort, startHarness, type Harness, type TestSocket } from '../l
 import { startFakeAnthropic, type FakeReply, type FakeRequest } from '../lib/fake-anthropic'
 import { waitFor } from '../lib/wait'
 import { CLAUDE_BUILTIN_DENIED, CLAUDE_TOOL_SEARCH, claudeToolSearch } from '../../server/src/engine/claude'
+import { SHARED_SUBSCRIPTIONS_KEY } from '../../server/src/credentials/policy'
 import { DEFERRED_PLACEHOLDER } from '../../server/src/proxy/model-proxy'
 import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
 
@@ -86,6 +87,8 @@ try {
   const oauth = argv.includes('--oauth')
   h = await startHarness({ name: 'lockdown-subagents', stallTimeoutMs: 180_000, realCore: { engine: { authMode: 'managed', claudeBin, codexBin: '/nonexistent/codex', proxyPort, modelUpstream: fake.url } },
     ...(oauth ? { credentials: [{ kind: 'anthropic-oauth' as const, secret: 'sk-ant-oat01-' + 'L'.repeat(80) }] } : {}) })
+  // a team's own Claude subscription is used only while the team allows sharing it (off for new teams since 2026-12-06)
+  if (oauth) h.ctx.db.query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(SHARED_SUBSCRIPTIONS_KEY, 'true')
   const sock: TestSocket = await h.ws('alice', { windowId: 'win-lockdown-sub' })
   await sock.next('hello')
   // the engine's own lines (init event, child messages), per turn
@@ -101,7 +104,8 @@ try {
     const mine: any[] = []
     lines.set(req.turnId, mine)
     let buf = ''
-    return { kill: hd.kill, events: { async *[Symbol.asyncIterator]() { for await (const e of src) { if (e.ev === 'stdout') { buf += Buffer.from(e.b64, 'base64').toString('utf8'); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { mine.push(JSON.parse(l)) } catch {} } } yield e } } } }
+    // (the input side as it is: a chat turn's stdin stays open for the asker's next messages, chat/steer.ts)
+    return { kill: hd.kill, close: hd.close, input: hd.input, closeInput: hd.closeInput, events: { async *[Symbol.asyncIterator]() { for await (const e of src) { if (e.ev === 'stdout') { buf += Buffer.from(e.b64, 'base64').toString('utf8'); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { mine.push(JSON.parse(l)) } catch {} } } yield e } } } }
   }
   const agentRoot = h.ctx.engineConfig.agentRoot
   // trap definitions on disk: the chat folder's .claude/agents (the engine's CLAUDE_CONFIG_DIR and its project folder),
@@ -135,6 +139,9 @@ try {
     const r = await run('basic')
     const init = r.lines.find((l) => l.type === 'system' && l.subtype === 'init') ?? {}
     check('basic: answer done', r.done.status === 'done' && r.done.content.includes('MAIN DONE basic'), r.done)
+    // the product's launch with a launcher that takes input lines: the message as a stream-json line, replayed once
+    // (docs/decisions/20261207-steer-running-answer.md)
+    check('stream-json input: the message replayed once (the launch the product makes)', r.lines.filter((l) => l.type === 'user' && l.isReplay === true).length === 1, r.lines.filter((l) => l.type === 'user').map((l) => ({ replay: l.isReplay, parent: l.parent_tool_use_id })))
     check(`init: main tools are Task, WebSearch and ours only${SEARCH ? ' (+ ToolSearch: tool search)' : ''}`, (init.tools ?? []).every((t: string) => t === 'Task' || t === 'WebSearch' || t.startsWith('mcp__team__') || (SEARCH && t === CLAUDE_TOOL_SEARCH)) && init.tools.includes('Task') && (init.tools.includes(CLAUDE_TOOL_SEARCH) === SEARCH), init.tools)
     // tool search's own names: only on a tool-search turn, and never anything else that ToolSearch could surface
     const searchNames = offeredAll(r.reqs).filter((t) => t === CLAUDE_TOOL_SEARCH || t === DEFERRED_PLACEHOLDER)

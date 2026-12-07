@@ -164,6 +164,10 @@ export class SendQueue {
       AND EXISTS (SELECT 1 FROM chat_queued_messages m WHERE m.chat_id = s.chat_id AND m.user_id = s.user_id AND m.held = 0) ORDER BY s.since, s.user_id`).all(chatId) as { user_id: string }[]
     return rows.map((r) => r.user_id)
   }
+  /** Messages of `userId` wait in the chat (not counting an old browser's held uploads): a new one goes after them. */
+  hasWaiting(chatId: string, userId: string): boolean {
+    return this.count(chatId, userId, { unheld: true }) > 0
+  }
   /** Someone else's messages wait in the chat and go by themselves (a direct send of `userId` goes after them). */
   othersAhead(chatId: string, userId: string): boolean {
     return this.waiting(chatId).some((u) => u !== userId)

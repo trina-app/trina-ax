@@ -19,7 +19,7 @@
 import { tileUpdated, updatedLine } from '../../lib/chatFileVersions'
 import { useTeamPlace } from '../../lib/teamPlace'
 import clsx from 'clsx'
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, CornerRightDown, History, Info, Loader2, MessagesSquare, Paperclip, Play, Shapes, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { DECK_ARTIFACT_KEY, PROMO_ARTIFACT_KEY, answerEndsInFailure, chatErrorReason, ERROR_MESSAGES, hideThreadRef, isDefaultErrorMessage, sideQuoteOf, skillLabel, type Attachment, type EngineId, type SideQuote, type UserRef } from '@mycel/shared/api'
@@ -439,7 +439,8 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
   const copied = m.ownText !== undefined ? m.ownText : shown
   const actions: MessageAction[] = !m.local && !editing ? [
     ...(copied ? [{ id: 'copy' as const, label: t('common.copy'), copy: { text: () => copied }, testId: 'user-message-copy', menuTestId: 'side-message-copy' }] : []),
-    ...(canEdit ? [{ id: 'edit' as const, label: t('chat.edit'), run: startEdit, testId: 'edit-message', menuTestId: 'side-message-edit' }] : []),
+    // (a message sent into the running answer is not edited: the answer after it already read it)
+    ...(canEdit && !m.steered ? [{ id: 'edit' as const, label: t('chat.edit'), run: startEdit, testId: 'edit-message', menuTestId: 'side-message-edit' }] : []),
   ] : []
   const branched = m.branch.count > 1
   // someone else's file from their computer that I may not open is left out (the server leaves it out too): never a
@@ -508,6 +509,12 @@ function WrittenMessage({ m, chatId, busy, onEdit, onSelectBranch, showAuthor = 
             )}
           </div>
         )
+      )}
+      {m.steered && !m.local && !editing && (
+        // sent while the answer below was running, and read by it (docs/decisions/20261207-steer-running-answer.md)
+        <span className="-mt-1 flex items-center gap-1 text-xs text-faint" data-testid="steered-line">
+          <CornerRightDown size={12} className="shrink-0" aria-hidden /> {t('chat.steered')}
+        </span>
       )}
       {m.local?.state === 'sending' && m.local.offline && !m.local.updating ? (
         // no connection (QA 12-03 #38; the rooms' bubble since #971): it goes by itself once the connection is back

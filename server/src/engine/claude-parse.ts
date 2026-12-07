@@ -135,6 +135,18 @@ export class ClaudeStreamParser {
   /** the model of each open call (message_start), by the same key */
   private callModel = new Map<string, string>()
   text = ''
+  /** a launch with input (stream-json in, --replay-user-messages; chat/steer.ts): the user lines Claude Code read and
+   * replayed (isReplay), the turn's own message first; the results so far (one per turn the process ran: a line read
+   * after a result runs as a second turn of the same process, the same answer going on), and whether the newest was an
+   * error */
+  replays = 0
+  results = 0
+  resultFailed = false
+  /** the rounds of every result so far (num_turns is per result) */
+  turnsUsed = 0
+  /** what the results so far counted: a later result's modelUsage and total_cost_usd are the whole process's, so only
+   * what it adds is counted again (2.1.333, docs/AGENTS/evidence/20261207-steer-spike) */
+  private counted = { cost: 0, models: new Map<string, { i: number; o: number; c: number }>() }
   push(line: string): EngineEvent[] {
     let ev: any
     try { ev = JSON.parse(line) } catch { return [] }
@@ -214,6 +226,9 @@ export class ClaudeStreamParser {
       if (msg.stop_reason === 'refusal' || ev.error === 'refusal') this.markRefused()
     } else if (ev.type === 'user') {
       const results = Array.isArray(ev.message?.content) ? ev.message.content.filter((b: any) => b?.type === 'tool_result') : []
+      // a user line of ours that Claude Code read (the message, or a line written into the running answer): replayed,
+      // the main session's, text only
+      if ((ev.isReplay === true || ev.is_replay === true) && !parent && !results.length) { this.replays++; return out }
       // the structured result belongs to the message's one tool result (Claude Code sends each result on its own); a
       // sub-agent's WebSearch gets the same handling as the main AI's (its hits are the search server's, or none)
       const hits = results.length === 1 ? webSearchHits(ev.tool_use_result) : undefined
@@ -232,20 +247,32 @@ export class ClaudeStreamParser {
       }
     } else if (ev.type === 'result') {
       this.result = ev
+      this.results++
+      this.resultFailed = !!ev.is_error
+      this.turnsUsed += typeof ev.num_turns === 'number' && ev.num_turns > 0 ? ev.num_turns : 1
       if (ev.session_id && !this.sessionId) this.sessionId = ev.session_id
       // tokens of the whole run: result.usage counts the main session only; modelUsage (per model) and total_cost_usd
       // include the sub-agents (review S7). Same sums as before: input = input + cache read + cache creation.
       const u = ev.usage ?? {}
       const entries = ev.modelUsage && typeof ev.modelUsage === 'object' ? Object.entries(ev.modelUsage as Record<string, any>) : []
-      const models = entries.map(([, m]) => m)
-      const usage = models.length
-        ? { inputTokens: models.reduce((a, m) => a + num(m?.inputTokens) + num(m?.cacheReadInputTokens) + num(m?.cacheCreationInputTokens), 0), outputTokens: models.reduce((a, m) => a + num(m?.outputTokens), 0) }
+      // per model, what this result adds to the earlier results of the process (their modelUsage is the process's
+      // total so far): the first result's numbers as they are
+      const per = entries.filter(([id]) => typeof id === 'string' && id).slice(0, 20).map(([id, m]) => {
+        const all = { i: num(m?.inputTokens) + num(m?.cacheReadInputTokens) + num(m?.cacheCreationInputTokens), o: num(m?.outputTokens), c: typeof m?.costUSD === 'number' && m.costUSD >= 0 ? m.costUSD : -1 }
+        const before = this.counted.models.get(id) ?? { i: 0, o: 0, c: 0 }
+        this.counted.models.set(id, { i: all.i, o: all.o, c: Math.max(0, all.c) })
+        return { id, i: Math.max(0, all.i - before.i), o: Math.max(0, all.o - before.o), c: all.c < 0 ? -1 : Math.max(0, all.c - before.c) }
+      })
+      const usage = per.length
+        ? { inputTokens: per.reduce((a, m) => a + m.i, 0), outputTokens: per.reduce((a, m) => a + m.o, 0) }
         : { inputTokens: num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens), outputTokens: num(u.output_tokens) }
       // the same split per model (its keys are the model ids that answered, Claude Code's own background calls on Haiku
       // included): usage by model when no model proxy counted the turn (chat/turn.ts recordModelUsage)
-      const byModel = entries.filter(([id]) => typeof id === 'string' && id).slice(0, 20).map(([id, m]) => ({ model: id.slice(0, 200),
-        inputTokens: num(m?.inputTokens) + num(m?.cacheReadInputTokens) + num(m?.cacheCreationInputTokens), outputTokens: num(m?.outputTokens), ...(typeof m?.costUSD === 'number' && m.costUSD >= 0 ? { costUsd: m.costUSD } : {}) }))
-      out.push({ type: 'usage', ...usage, costUsd: ev.total_cost_usd, ...(byModel.length ? { byModel } : {}) })
+      const byModel = per.map((m) => ({ model: m.id.slice(0, 200), inputTokens: m.i, outputTokens: m.o, ...(m.c >= 0 ? { costUsd: m.c } : {}) }))
+      const total = typeof ev.total_cost_usd === 'number' && Number.isFinite(ev.total_cost_usd) ? ev.total_cost_usd : undefined
+      const costUsd = total === undefined ? undefined : Math.max(0, total - this.counted.cost)
+      if (total !== undefined) this.counted.cost = Math.max(this.counted.cost, total)
+      out.push({ type: 'usage', ...usage, costUsd, ...(byModel.length ? { byModel } : {}) })
       if ((ev.stop_reason === 'refusal' || ev.terminal_reason === 'refusal') && !this.refused) this.markRefused()
       // Claude Code went on after the stop and the AI answered in words: an answer, not a refusal (Mac QA 12-06)
       if (this.refused && this.text.slice(this.refusedAt).trim()) this.refused = false

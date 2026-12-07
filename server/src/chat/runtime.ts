@@ -37,7 +37,7 @@ import { setTeamTimeZoneSource } from '../system/time-zone'
 import { HttpError } from '../http/errors'
 import { fairOrder, selectFairHead, type QueueTiming } from './fair-queue'
 import { QueueStore } from './queue-store'
-import { launcherStatus } from '../native'
+import { launcherStatus, launcherTakesInput, type Launcher } from '../native'
 import { MCP_TOOL_TIMEOUT_MS } from '../engine/claude'
 import { maskStoredTitles, placeholderTitle } from './title'
 import { hideKeysInStoredMemories, redactorFor, type Redactor } from '../integrations/connections/redact'
@@ -52,7 +52,7 @@ import { Audiences, chatView, chatWriters, liveChat, isSharedRow, labelName, lab
 import { publishDoneToOthers } from './live-answer'
 import { newAnswerRecord } from './shared-answers'
 import { SharedWaiting } from './shared-waiting'
-import { SendQueue } from './send-queue'
+import { SendQueue, type From } from './send-queue'
 import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, questionsSeen, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
 import { saveTypedOnly } from './typed-text'
 
@@ -524,6 +524,29 @@ export class ChatRuntime {
     for (const e of this.running.values()) if (e.spec.chatId === chatId && e.quarantineState()) return true
     return false
   }
+  /** The asker sent `item` while their own answer runs here (routes/chats.ts addQueued): it goes into that answer when
+   * its engine takes it now (chat/steer.ts). Returns the user message it became, or null: the caller queues it. */
+  async steer(chatId: string, userId: string, item: { id: string; content: string }, from: From): Promise<string | null> {
+    for (const e of this.running.values()) if (e.spec.chatId === chatId) return e.spec.userId === userId ? e.steer(userId, item, from) : null
+    return null
+  }
+  /** each launcher's answer to "do you take input lines" (native.ts launcherTakesInput), for a minute */
+  private inputOps = new WeakMap<object, { at: number; v: boolean }>()
+  /** tests: the answer for every launcher (null: ask it) */
+  launcherInputOverride: boolean | null = null
+  /** Does this launcher take input lines into a running engine (LaunchRequest.stdinOpen)? Asked of its status, kept a
+   * minute; a launcher that does not answer in time is taken as one without (the queue holds messages, as before). */
+  async launcherTakesInput(launcher: Launcher | null): Promise<boolean> {
+    if (this.launcherInputOverride !== null) return this.launcherInputOverride
+    if (!launcher) return false
+    const known = this.inputOps.get(launcher)
+    if (known && Date.now() - known.at < 60_000) return known.v
+    const sock = (launcher as { path?: unknown }).path
+    let v = false
+    if (typeof sock === 'string') { try { v = await launcherTakesInput(sock, 1000) } catch { v = false } }
+    this.inputOps.set(launcher, { at: Date.now(), v })
+    return v
+  }
   /** The AI of this chat waits for the person: an open card every window shows (a card for one desktop window only
    * is that window's, not the chat list's). */
   waitsForPerson(chatId: string, userId?: string): boolean {
@@ -771,6 +794,8 @@ export class ChatRuntime {
   /** The launcher said it stops (a turn's exit or a refused launch, chat/turn.ts): hold the queue until it is back. */
   launcherStopped(stop: LauncherStop) {
     if (this.closing) return
+    // the launcher that comes back may be another build: asked again whether it takes input lines
+    this.inputOps = new WeakMap()
     if (this.launcherHold) { if (stop === 'update') this.launcherHold.stop = 'update'; return }
     this.launcherHold = { stop, since: Date.now(), waiters: [] }
     this.log.info('engine launcher stopping: queued answers wait for it', { stop })

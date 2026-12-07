@@ -20,7 +20,7 @@
 // files asked for go as room files. "share files" answers with a quote in my folder, a shared file and one nobody opens.
 // The rooms answer their own reads (the room, its messages, members, AI, read) from what was sent.
 // Test-only controls: POST /__test/file {path, text | base64} (a team file and its folders), POST /__test/rmdir {path} (a folder gone from disk; its rule rows stay), POST /__test/download-only {path} (a generated, quarantined file: FileEntry.downloadOnly), POST /__test/reset {setup?: boolean, teamLocale?: 'ko'|'en'|'id' (default ko), usersFollowTeam?:
-// boolean (seeded people have no own language), mustChange?: username (signs in with a temporary password), withAdmin?: boolean (admins dana / 'dana password 1' and eve)}, POST /__test/drop-ws, POST /__test/chat-at {chatId, at} (a chat made and last used at that instant), POST /__test/presence {people: [{id, state}]} (who is online or away: a change to every socket; GET it for the frames the pages sent), POST /__test/server-version, POST /__test/upload-delay {ms} (an upload's answer comes that late, until the next reset), POST /__test/file-rank {ai, delayMs} (팀 파일's AI picks answer that way; GET lists what each pick was sent),
+// boolean (seeded people have no own language), mustChange?: username (signs in with a temporary password), withAdmin?: boolean (admins dana / 'dana password 1' and eve)}, POST /__test/drop-ws, POST /__test/steer {on} (plain text typed during my answer goes into it: Message.steered), POST /__test/chat-at {chatId, at} (a chat made and last used at that instant), POST /__test/presence {people: [{id, state}]} (who is online or away: a change to every socket; GET it for the frames the pages sent), POST /__test/server-version, POST /__test/upload-delay {ms} (an upload's answer comes that late, until the next reset), POST /__test/file-rank {ai, delayMs} (팀 파일's AI picks answer that way; GET lists what each pick was sent),
 // POST /__test/revoke {path} (a folder becomes invisible to everyone + access_changed notice), POST /__test/skills
 // {files: [{path, name, description}]} (skill files; skills/임원/ is for admins only),
 // POST /__test/schedule-review (the owner gets a scheduled task nobody confirmed, paused for review; "siteask" with
@@ -757,6 +757,7 @@ export class MockServer {
   reset(o: { setup?: boolean; teamLocale?: Locale; usersFollowTeam?: boolean; mustChange?: string; withAdmin?: boolean } = {}) {
     this.generation++
     this.widening = null
+    this.steerOn = false
     this.forkUnnamed = new Set()
     this.notReadyTold = new Set()
     this.chromeLinks = new Map()
@@ -7045,7 +7046,8 @@ export class MockServer {
           always: body.always !== false, site: kind === 'site' ? new URL(url).hostname : null, ...(body.allSites === true ? { allSites: true, allProfiles: true } : {}), expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
         } })
       }
-    } else if (p === '/__test/drop-ws') for (const ws of this.sockets) ws.close(WsClose.serviceRestart, 'restart')
+    } else if (p === '/__test/steer') this.steerOn = body.on !== false
+    else if (p === '/__test/drop-ws') for (const ws of this.sockets) ws.close(WsClose.serviceRestart, 'restart')
     else if (p === '/__test/file-list') this.fileList = { ...this.fileList, ...(body as Partial<FileListStatus>) }
     else if (p === '/__test/handover') {
       if (typeof body.flag === 'boolean') this.handover.flag = body.flag
@@ -7451,6 +7453,9 @@ export class MockServer {
   /** each person's waiting messages per chat (key `<chatId>:<userId>`), like server/src/chat/send-queue.ts: sent by the
    * mock as ONE message through its own sendMessage when the chat's answer ends */
   sendQueues = new Map<string, MockQueue>()
+  /** POST /__test/steer {on}: plain text I type while my answer runs goes into that answer (server chat/steer.ts:
+   * Message.steered, AddQueuedResult.steered) instead of waiting; off by default (an older launcher, Codex) */
+  steerOn = false
   /** the mock's own send of waiting messages is on its way (not refused for waiting behind itself) */
   queueSending = false
   readonly sendQueueInstalled = this.installSendQueue()
@@ -7554,6 +7559,19 @@ export class MockServer {
       chatOf(chatId)
       const q = mine(chatId, c.user.id)
       const b = c.body as AddQueuedBodyT
+      // like the server with an engine that takes it (chat/steer.ts): my plain text, nothing of mine waiting, goes into
+      // my running answer, as a question between the answer and what it followed
+      const running = this.messages.find((m) => m.chatId === chatId && m.role === 'assistant' && m.status === 'streaming')
+      const done = this.messages.find((m) => m.chatId === chatId && (m as Message & { cmid?: string }).cmid === b.id)
+      if (done) return { status: 201, body: { ...this.queueView(chatId, c.user.id), steered: { id: b.id, message: this.view(done) } } }
+      if (this.steerOn && running?.parentId && !b.upload && !b.lead && !(b.attachmentIds ?? []).length && b.content.trim() && (!b.provenance || b.provenance.kind === 'typed') && !q.items.length) {
+        const u = this.message({ chatId, role: 'user', parentId: running.parentId, content: b.content, author: { id: c.user.id, name: c.user.name }, steered: true })
+        ;(u as Message & { cmid?: string }).cmid = b.id
+        running.parentId = u.id
+        const message = this.view(u)
+        this.publish({ type: 'message.created', data: { chatId, message } })
+        return { status: 201, body: { ...this.queueView(chatId, c.user.id), steered: { id: b.id, message } } }
+      }
       const again = q.items.some((i) => i.id === b.id)
       add(q, b)
       // an upload of a browser's old stored queue never sends by itself; a message typed now means "send when done"
