@@ -2,13 +2,13 @@
 // ends the AI's navigate within the wait with a clear error, the browser says the page did not open in place of a
 // loading line that spins for ever, and a screenshot there says so instead of drawing a blank page. A page that sends
 // half of itself and never ends its body (www.ecredible.co.kr/athn/login.do on 2026-12-07) returns at the wait with
-// what arrived, readable. The wait is 30 s in the app; 3 s here (MYCEL_DESKTOP_TEST_OPEN_WAIT_MS).
+// what arrived, readable. The wait is 30 s in the app; 8 s here (longer than the 5 s after DOMContentLoaded) (MYCEL_DESKTOP_TEST_OPEN_WAIT_MS).
 import { expect, test } from '@playwright/test'
-import { ACME, addTeam, answer, call, chrome, close, launch, newTurn, newUserData, paneViews, result, run, SHOP, signIn, stopLeftoverApps, text } from './helpers'
+import { ACME, addTeam, answer, call, cancel, chrome, close, launch, newTurn, newUserData, paneViews, result, run, SHOP, signIn, stopLeftoverApps, text } from './helpers'
 
 stopLeftoverApps()
 
-const WAIT_MS = 3000
+const WAIT_MS = 8000
 
 test('a page that never answers or never finishes: the open ends at the wait, the browser says so, the AI gets words', async () => {
   test.setTimeout(120_000)
@@ -40,10 +40,26 @@ test('a page that never answers or never finishes: the open ends at the wait, th
     expect(text(shot)).toContain('Nothing is on screen')
     await expect(c.getByTestId('pane-failed')).toBeVisible()
 
-    // half a page whose body never ends: returned at the wait with what arrived, readable, the line gone
+    // Stop while it opens: the line says the open was stopped (not that the site did not answer in time)
+    const stopped = await call(ACME, 'navigate', { url: `${SHOP}/never?2` })
+    await expect(c.getByTestId('pane-failed')).toHaveCount(0)
+    await cancel(ACME, stopped.callId)
+    await expect(c.getByTestId('pane-failed')).toContainText('멈췄어요')
+    await expect(c.getByTestId('pane-failed')).not.toContainText('30초')
+    await expect(c.getByTestId('pane-loading')).toHaveCount(0)
+
+    // a page ready to read with a part that never comes: back 5 s after DOMContentLoaded, not stopped, said so
+    const part = await run(ACME, 'navigate', { url: `${SHOP}/slow-part` })
+    expect(part.result.ok).toBe(true)
+    expect(text(part)).toContain('ready to read')
+    expect(text(part)).not.toContain('loading was stopped')
+
+    // (the case of the owner's report) half a page whose body never ends: the page committed, nothing more came, so at
+    // the wait the load is stopped and what arrived is returned, readable, the line gone
     const stall = await run(ACME, 'navigate', { url: `${SHOP}/stall` })
     expect(stall.result.ok).toBe(true)
     expect(text(stall)).toContain('had not finished loading')
+    expect(text(stall)).toContain('loading was stopped')
     await expect(c.getByTestId('pane-failed')).toHaveCount(0)
     await expect(c.getByTestId('pane-loading')).toHaveCount(0)
     await expect.poll(async () => (await paneViews(app)).tab?.visible).toBe(true)

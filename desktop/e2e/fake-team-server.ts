@@ -557,6 +557,8 @@ z.addEventListener('drop', (e) => { e.preventDefault(); window.dropped = e.dataT
       server.timeout(req, 0)
       return new Promise<Response>(() => {})
     }
+    // a whole page with one picture that never comes: ready to read at DOMContentLoaded, its load event never fires
+    if (p === '/slow-part') return page('Slow part', `<h1 id="ready">Ready to read</h1><img alt="" src="/never">`)
     if (p === '/stall') {
       server.timeout(req, 0)
       const head = new TextEncoder().encode(`<!doctype html><html><head><meta charset="utf-8"><title>Half a page</title></head><body><h1 id="half">Half a page</h1><!-- ${'x'.repeat(2048)} -->`)

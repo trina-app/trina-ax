@@ -40,9 +40,10 @@ export interface DesktopPaneTab {
   loading: boolean
   /** page-opened popup (sign-in window): only the user may drive it */
   popup?: boolean
-  /** its page did not open in time and was stopped before anything of it came (the address, credentials taken out):
-   * the panel says so in place of the loading line. An older app leaves it out. */
-  failed?: { url: string }
+  /** its page was stopped before anything of it came (the address, credentials taken out): 'timeout' it did not answer
+   * in time, 'stopped' the open was stopped (Stop, the call's deadline). The panel says so in place of the loading line.
+   * An older app leaves it out. */
+  failed?: { url: string; why: 'timeout' | 'stopped' }
 }
 export interface DesktopPaneState {
   open: boolean

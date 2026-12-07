@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
-import { BrowserGiveUp, FAILS_IN_A_ROW_MAX, GIVE_UP_NOTE, GIVE_UP_REFUSAL, openHost } from '../../server/src/chat/browser-give-up'
+import { BrowserGiveUp, FAILS_IN_A_ROW_MAX, GIVE_UP_NOTE, GIVE_UP_REFUSAL, isLoadFailure, openHost } from '../../server/src/chat/browser-give-up'
 import { BROWSER_GIVE_UP_RULE } from '../../server/src/chat/prompt'
 
 setDefaultTimeout(30_000)
@@ -74,25 +74,58 @@ describe('a page that does not open', () => {
   })
 })
 
+const TIMEOUT = { ok: false, error: 'The page did not open: https://a.example/ sent nothing to show within 30 seconds, so opening it was stopped.' }
+const NET = { ok: false, error: 'Could not load https://a.example/x: ERR_CONNECTION_RESET' }
+
 describe('BrowserGiveUp', () => {
-  test('counts per host, only opens; a success in between resets the steps in a row, not the page', () => {
+  test('counts per host, only pages that did not load; a success in between resets the steps in a row, not the page', () => {
     const g = new BrowserGiveUp()
     expect(openHost('WWW.Ecredible.co.kr/athn/login.do')).toBe('ecredible.co.kr')
-    expect(g.after('navigate', { url: 'https://a.example/' }, false)).toBeNull()
-    expect(g.after('read_page', {}, true)).toBeNull()
-    expect(g.after('navigate', { url: 'https://a.example/x' }, false)).toBe(GIVE_UP_NOTE('a.example', 2))
+    expect(g.after('navigate', { url: 'https://a.example/' }, TIMEOUT)).toBeNull()
+    expect(g.after('read_page', {}, { ok: true })).toBeNull()
+    expect(g.after('navigate', { url: 'https://a.example/x' }, NET)).toBe(GIVE_UP_NOTE('a.example', 2))
     expect(g.refusal('navigate', { url: 'https://a.example/y' })).toBe(GIVE_UP_REFUSAL('a.example', 2))
     // inside a batch too
     expect(g.refusal('browser_batch', { actions: [{ name: 'navigate', input: { url: 'https://a.example/' } }] })).toBe(GIVE_UP_REFUSAL('a.example', 2))
     expect(g.refusal('navigate', { url: 'https://b.example/' })).toBeNull()
     // a call the person stopped is not a failure of the page
-    expect(g.after('navigate', { url: 'https://c.example/' }, false, true)).toBeNull()
-    expect(g.after('navigate', { url: 'https://c.example/' }, false)).toBeNull()
+    expect(g.after('navigate', { url: 'https://c.example/' }, { ...TIMEOUT, stopped: true })).toBeNull()
+    expect(g.after('navigate', { url: 'https://c.example/' }, TIMEOUT)).toBeNull()
+    // the server's own wait for the browser ran out: a page that did not load as well
+    expect(g.after('navigate', { url: 'https://c.example/' }, { ok: false, error: 'browser tool navigate timed out' })).toBe(GIVE_UP_NOTE('c.example', 2))
+  })
+
+  test('a declined card, a blocked address or a mistyped name never locks the site', () => {
+    const g = new BrowserGiveUp()
+    const no = [
+      { ok: false, error: 'The user did not allow d.example. Do not try that site again; tell the user what you could not do.' },
+      { ok: false, error: "Opening https://d.example/ was blocked: it led to an address the in-app browser may not open (the team's own address, this computer, or an office-network address the user did not allow)." },
+      { ok: false, error: 'Could not load https://d.example/: ERR_NAME_NOT_RESOLVED' },
+      { ok: false, error: 'Could not load https://d.example/: ERR_BLOCKED_BY_RESPONSE' },
+    ]
+    for (const r of no) g.after('navigate', { url: 'https://d.example/' }, r)
+    expect(g.refusal('navigate', { url: 'https://d.example/' })).toBeNull()
+    expect(isLoadFailure('Could not load https://d.example/: ERR_CONNECTION_TIMED_OUT')).toBe(true)
+    expect(isLoadFailure('Could not load https://d.example/: ERR_NAME_NOT_RESOLVED')).toBe(false)
+  })
+
+  test('a navigate that failed inside browser_batch counts for its own address', () => {
+    const g = new BrowserGiveUp()
+    const batch = { actions: [{ name: 'computer', input: { action: 'screenshot' } }, { name: 'navigate', input: { url: 'https://e.example/login' } }] }
+    const failed = { ok: false, text: '[1/2] computer:\nScreenshot\n[2/2] navigate failed:\nThe page did not open: https://e.example/login sent nothing to show within 30 seconds, so opening it was stopped.\nStopped at action 2; the remaining 0 were not run.' }
+    expect(g.after('browser_batch', batch, failed)).toBeNull()
+    expect(g.after('browser_batch', batch, failed)).toBe(GIVE_UP_NOTE('e.example', 2))
+    // a batch that failed at another action does not count against the page
+    const g2 = new BrowserGiveUp()
+    const other = { ok: false, text: '[1/2] computer failed:\nThe page did not open: (quoted)\n' }
+    g2.after('browser_batch', batch, other)
+    g2.after('browser_batch', batch, other)
+    expect(g2.refusal('navigate', { url: 'https://e.example/' })).toBeNull()
   })
 
   test('steps failing in a row: told to stop at the limit', () => {
     const g = new BrowserGiveUp()
-    const notes = Array.from({ length: FAILS_IN_A_ROW_MAX }, () => g.after('computer', { action: 'left_click' }, false))
+    const notes = Array.from({ length: FAILS_IN_A_ROW_MAX }, () => g.after('computer', { action: 'left_click' }, { ok: false, error: 'No element ref_3' }))
     expect(notes.slice(0, -1).every((n) => n === null)).toBe(true)
     expect(notes.at(-1)).toContain(`${FAILS_IN_A_ROW_MAX} browser steps in a row have failed`)
   })

@@ -168,7 +168,7 @@ function render() {
     'div',
     { class: 'stage', 'data-testid': 'pane-stage' },
     failed && !loading
-      ? h('p', { class: 'loading failed', role: 'alert', 'data-testid': 'pane-failed' }, tr('pane.failed', { host: hostOf(failed.url) }))
+      ? h('p', { class: 'loading failed', role: 'alert', 'data-testid': 'pane-failed' }, tr(failed.why === 'stopped' ? 'pane.openStopped' : 'pane.failed', { host: hostOf(failed.url) }))
       : loading
       ? h('p', { class: 'loading', role: 'status', 'data-testid': 'pane-loading' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), tr('pane.loading'))
       : !state.tabs.length && !state.driving

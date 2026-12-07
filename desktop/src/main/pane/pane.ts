@@ -106,9 +106,10 @@ interface Tab {
   scripted?: boolean
   /** a real page (not the empty about:blank a tab starts with) has committed: the tab is drawn from then on (layout) */
   drawn?: boolean
-  /** its last page did not open within OPEN_WAIT_MS and was stopped before anything of it came (load): the panel says
-   * so in place of the loading line, until the next page commits or loads */
-  failed?: { url: string }
+  /** its last page was stopped before anything of it came (load): 'timeout' it did not answer within the wait,
+   * 'stopped' the open was stopped (Stop, the call's deadline). The panel says so in place of the loading line, until
+   * the next page commits or loads */
+  failed?: { url: string; why: 'timeout' | 'stopped' }
   /** file choosers are intercepted (while the AI drives: none opens over the person's screen) */
   intercepting?: boolean
   /** file_upload waits for the chooser its click opens (`frame`: the frame it opened in; `child`: an out-of-process
@@ -161,6 +162,9 @@ function openWaitMs(): number {
 const DOM_GRACE_MS = 5_000
 /** one CDP command or page capture at most (a hung renderer never answers; javascript_tool's own limit is 30 s) */
 const CDP_WAIT_MS = 45_000
+/** how an open returned (load): its load event came, DOMContentLoaded came (the rest still loads), or it was stopped at
+ * the wait with what had arrived */
+type LoadOutcome = 'loaded' | 'ready' | 'stopped'
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
 const PRESETS: Record<string, { width: number; height: number; mobile: boolean } | null> = {
   mobile: { width: 375, height: 812, mobile: true },
@@ -392,7 +396,7 @@ export class BrowserPane {
       active: t.id === this.activeId,
       loading: !t.wc.isDestroyed() && t.wc.isLoading(),
       ...(t.popup ? { popup: true } : {}),
-      ...(t.failed && !t.drawn ? { failed: { url: t.failed.url } } : {}),
+      ...(t.failed && !t.drawn ? { failed: { url: t.failed.url, why: t.failed.why } } : {}),
     }))
     return { open: this.isOpen, activeTabId: this.activeId, driving: this.driving > 0, tabs }
   }
@@ -643,10 +647,11 @@ export class BrowserPane {
   /**
    * Open `url` in the tab, bounded (OPEN_WAIT_MS): returns when the page finished loading, DOM_GRACE_MS after its
    * DOMContentLoaded, or at the bound. At the bound the load is stopped (as the person's Esc: what arrived is parsed and
-   * readable); a page that committed returns 'partial', one of which nothing came fails with a clear error and the
-   * panel says it did not open. `signal` (the call's Stop or deadline) stops a load still under way, too.
+   * readable). 'loaded': the load event came; 'ready': DOMContentLoaded came and the rest still loads (not stopped);
+   * 'stopped': the page committed and was stopped at the wait. One of which nothing came fails with a clear error and
+   * the panel says it did not open. `signal` (the call's Stop or deadline) stops a load still under way, too.
    */
-  private async load(tab: Tab, url: string, signal?: AbortSignal, waitMs = openWaitMs()): Promise<'loaded' | 'partial'> {
+  private async load(tab: Tab, url: string, signal?: AbortSignal, waitMs = openWaitMs()): Promise<LoadOutcome> {
     const wc = tab.wc
     tab.failed = undefined
     let committed = false
@@ -676,7 +681,7 @@ export class BrowserPane {
       wc.off('did-navigate', onNav)
       wc.off('dom-ready', onDom)
     }
-    if (outcome === 'done' || outcome === 'dom') return outcome === 'done' ? 'loaded' : 'partial'
+    if (outcome === 'done' || outcome === 'dom') return outcome === 'done' ? 'loaded' : 'ready'
     if (outcome === 'timeout' || outcome === 'aborted') {
       if (wc.isDestroyed()) throw new ToolError('The tab was closed while the page was opening.')
       const shown = redactUrl(url)
@@ -684,11 +689,11 @@ export class BrowserPane {
       // ends and what arrived is parsed
       if (wc.isLoading()) wc.stop()
       if (outcome === 'aborted') {
-        if (!committed) this.failTab(tab, url)
+        if (!committed) this.failTab(tab, url, 'stopped')
         throw new ToolError(String((signal?.reason as Error)?.message ?? 'Stopped.'))
       }
-      if (committed) return 'partial'
-      this.failTab(tab, url)
+      if (committed) return 'stopped'
+      this.failTab(tab, url, 'timeout')
       throw new ToolError(
         `The page did not open: ${shown} sent nothing to show within ${Math.round(waitMs / 1000)} seconds, so opening it was stopped (the site may be down, very slow, or not answering this browser). Nothing is on screen. Try it at most once more; if it fails again, stop and tell the user what failed and that they can open the page themselves in their own browser.`,
       )
@@ -705,17 +710,17 @@ export class BrowserPane {
   }
 
   /** the tab's page did not open: the panel says so (a tab whose page is drawn keeps showing it) */
-  private failTab(tab: Tab, url: string) {
+  private failTab(tab: Tab, url: string, why: 'timeout' | 'stopped') {
     if (tab.drawn || tab.popup) return
-    tab.failed = { url: redactUrl(url) }
+    tab.failed = { url: redactUrl(url), why }
     this.emit()
   }
 
   /** what an open that returned before its page finished loading adds to the result */
-  private static partialNote(r: 'loaded' | 'partial'): string {
-    return r === 'partial'
-      ? `\nThe page had not finished loading after the wait (a part of it never arrived); loading was stopped and what arrived is on screen. Read it with read_page / get_page_text or take a screenshot; if what you need is missing, tell the user the page did not load completely.`
-      : ''
+  private static partialNote(r: LoadOutcome): string {
+    if (r === 'ready') return `\nThe page is ready to read; some of its parts (pictures, ads, background requests) are still loading.`
+    if (r === 'stopped') return `\nThe page had not finished loading after ${Math.round(openWaitMs() / 1000)} seconds (a part of it never arrived), so loading was stopped; what arrived is on screen. Read it with read_page / get_page_text or take a screenshot; if what you need is missing, tell the user the page did not load completely.`
+    return ''
   }
 
   /** Let navigations started by an action finish. */
@@ -1227,7 +1232,7 @@ export class BrowserPane {
         await this.permit(ctx, url, call.tool)
         const t = tab ?? (await this.createTab(undefined, true))
         t.forceLeave = Boolean(call.input.force)
-        let how: 'loaded' | 'partial'
+        let how: LoadOutcome
         try {
           how = await this.load(t, url, ctx.abort.signal)
         } finally {
@@ -1384,7 +1389,7 @@ export class BrowserPane {
     }
     // a tab whose page did not open: nothing to photograph (drawing it would cover the panel's "did not open" line)
     if (!tab.drawn && !tab.popup && tab.failed) {
-      throw new ToolError(`Nothing is on screen: the page ${tab.failed.url} did not open. Do not keep trying; tell the user what failed and that they can open it themselves in their own browser.`)
+      throw new ToolError(`Nothing is on screen: the page ${tab.failed.url} did not open${tab.failed.why === 'stopped' ? ' (opening it was stopped)' : ''}. Do not keep trying; tell the user what failed and that they can open it themselves in their own browser.`)
     }
     // a blank tab is not drawn yet (layout): draw it for the picture
     if (!tab.drawn && !tab.popup) {

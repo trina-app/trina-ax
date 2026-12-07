@@ -2296,7 +2296,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       if (!r.ok) content.push({ type: 'text', text: `Error: ${r.error ?? 'browser tool failed'}` })
       for (const n of g.notes) content.push({ type: 'text', text: n })
       // the same page failing again, or steps failing in a row: stop and tell the user (chat/browser-give-up.ts)
-      const giveUp = capture ? null : exec.browserGiveUp.after(name, args, r.ok, !!r.stopped)
+      const giveUp = capture ? null : exec.browserGiveUp.after(name, args, { ok: r.ok, stopped: !!r.stopped, error: r.error, text: r.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n') })
       if (giveUp) content.push({ type: 'text', text: giveUp })
       // the files are in the page: the step says how many and where ("파일 2개 첨부함: mail.daum.net · …")
       const attached = files ? attachedStepLabel(r, files, spec.locale) : null

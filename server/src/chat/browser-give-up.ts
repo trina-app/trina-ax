@@ -40,19 +40,45 @@ export class BrowserGiveUp {
     return null
   }
 
-  /** A call's end (`ok`: it worked; `stopped`: the person stopped it). Returns a note for the AI, or null. */
-  after(tool: string, args: Record<string, unknown>, ok: boolean, stopped = false): string | null {
-    if (ok) { this.inARow = 0; return null }
-    if (stopped) return null
+  /** A call's end: `ok` it worked; `stopped` the person stopped it; `error` and `text` what came back. Only a page
+   * that did not load counts against its host (no answer in time, a network or server error), never a refusal, a
+   * declined card, a blocked address or a mistyped name. A navigate inside browser_batch counts the same way. Returns a
+   * note for the AI, or null. */
+  after(tool: string, args: Record<string, unknown>, r: { ok: boolean; stopped?: boolean; error?: string; text?: string }): string | null {
+    if (r.ok) { this.inARow = 0; return null }
+    if (r.stopped) return null
     this.inARow++
-    if (OPENS.has(tool)) {
-      const host = urlsOf(tool, args).map(openHost).find(Boolean)
-      if (host) {
-        const n = (this.opens.get(host) ?? 0) + 1
-        this.opens.set(host, n)
-        if (n >= OPEN_FAILS_MAX) return GIVE_UP_NOTE(host, n)
-      }
+    const host = failedOpenHost(tool, args, `${r.error ?? ''}\n${r.text ?? ''}`)
+    if (host) {
+      const n = (this.opens.get(host) ?? 0) + 1
+      this.opens.set(host, n)
+      if (n >= OPEN_FAILS_MAX) return GIVE_UP_NOTE(host, n)
     }
     return this.inARow >= FAILS_IN_A_ROW_MAX ? IN_A_ROW_NOTE(this.inARow) : null
   }
+}
+
+/** Chromium errors that say nothing about the site answering: a mistyped or unknown name, a bad address, a block */
+const NOT_THE_SITE = /ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_INVALID_URL|ERR_UNKNOWN_URL_SCHEME|ERR_BLOCKED_BY_[A-Z_]+|ERR_DISALLOWED_URL_SCHEME/
+
+/** the words of a page that did not load: the app's own wait ran out (pane.ts load), the server's wait for the browser
+ * ran out (browser-relay.ts relayTimeoutError), or a load error from the network or the site (app and extension:
+ * "Could not load <url>: ERR_…") */
+export function isLoadFailure(words: string): boolean {
+  if (/The page did not open: /.test(words)) return true
+  if (/browser tool (navigate|preview_start|browser_batch) timed out/.test(words)) return true
+  const m = /Could not load \S+: (\S+)/.exec(words)
+  return !!m && !NOT_THE_SITE.test(m[1]!)
+}
+
+/** the host of the page a failed call could not load, or null (not an open, or not a load failure) */
+function failedOpenHost(tool: string, args: Record<string, unknown>, words: string): string | null {
+  if (!isLoadFailure(words)) return null
+  if (OPENS.has(tool)) return urlsOf(tool, args).map(openHost).find(Boolean) ?? null
+  if (tool !== 'browser_batch' || !Array.isArray(args.actions)) return null
+  // the batch stopped at its failed action ("[2/3] navigate failed:"): that action's address
+  const at = /\[(\d+)\/\d+\] (navigate|preview_start) failed:/.exec(words)
+  const a = at ? (args.actions as { name?: unknown; input?: Record<string, unknown> }[])[Number(at[1]) - 1] : undefined
+  if (!a || typeof a.name !== 'string' || !OPENS.has(a.name) || !a.input) return null
+  return urlsOf(a.name, a.input).map(openHost).find(Boolean) ?? null
 }
