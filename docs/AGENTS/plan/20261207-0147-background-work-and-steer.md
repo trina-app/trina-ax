@@ -314,9 +314,9 @@ Out (later):
 - **docs/ASKS.md:** no new ask. Rows whose trigger says "a sub-agent: no card" (`dev.site`, the login card) add "or a
   background task". Stop on a task row has no confirm (it loses no saved file).
 - **docs/CONNECTIONS.md:** unchanged.
-- **Migrations:** the highest on dev today is `708_g_folder_sync_batch.sql`, so 709 and 710 are free now. Check again
-  before each merge.
-  - PR 2: `chat_queued_messages`.
+- **Migrations:** numbers follow the component ranges of `scripts/check-migrations.ts` (chat is `b`: 200–299,
+  400–499); the highest `b` on dev today is `480_b_dev_env_full_epoch.sql` (481 is taken by an open PR). Check again before each merge.
+  - PR 2: `482_b_chat_send_queue.sql` (`chat_queued_messages`, `chat_queued_state`).
   - PR 6: `chat_tasks` (with `parent_chat_id`), `turns.kind`, `turns.chain`, `messages.origin`.
   - Columns are nullable with defaults. The rollback guard fails `kind <> 'answer'` turns that an older build would
     pick up, and the hidden task chats stay hidden through `chat_tasks`.
@@ -345,6 +345,21 @@ Out (later):
 4. **Steering (Claude and API).**
    - **Hard gate first:** the 2.1.333 spike (D3). Stream-json chat launches stay off until it passes, or until a pin
      bump with its lockdown reruns lands.
+   - **Spike result (2026-12-07, pinned 2.1.333): passed.** The launcher's exact line shape, written while a tool runs,
+     arrives as a replayed user line (`isReplay: true`) right after that tool's result and before the next model
+     request, in the same turn (one `result`), twice in a row; also with the locked flags (`--setting-sources ''
+     --restricted --disable-slash-commands --permission-mode dontAsk`). A message written when no tool call is left
+     is not dropped: Claude Code ends the turn (`result`), then runs it as a second turn in the same process (replay,
+     a second `result`).
+   - **Rules from the spike and the security review of #1207:**
+     - Only stream-json engines opt into `stdinOpen` (Claude chat turns with `--input-format stream-json`). Codex
+       (`codex exec`) and every text-mode launch read stdin to its end and never get `stdinOpen`.
+     - Keep stdin open until every message written to it has been replayed; only then close it after a `result`.
+     - A second `result` after a replayed steer is the same answer going on: its steps and text join the running
+       answer, and the turn ends at the last `result`.
+     - Steer text gets the same framing as the turn's first prompt (the server's wrapper around the person's words),
+       so a steer such as `/compact` or another slash command is the person's text, never a command
+       (`--disable-slash-commands` stays on too).
    - Files: `engine/claude.ts` (stream-json input, replay), `claude-parse.ts` (replayed line, result-first fallback),
      `turn.ts` (delivery, fallback to the queue), `engine/api-agent.ts` (round-boundary delivery).
    - Tests:
