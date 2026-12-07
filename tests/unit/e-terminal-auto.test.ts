@@ -34,7 +34,7 @@ describe('floors (POSIX): in 자동 the review decides outside-the-folder lines,
   })
   test('leaving the folder, a whole-home walk and lines the reader cannot take are no floor any more (the review decides)', () => {
     for (const c of ['cat ~/.ssh/id_rsa', 'cd ..', 'cat ../../secrets.txt', 'ls /etc', 'echo ok > ~/.zshrc', 'node --out=../x build.js', `cat ${home}/notes.txt`, 'cd /tmp && ls',
-      'find ~ -name x', 'ls -R ~', 'du -sh ~', 'rg password ~', 'cat "${HOME}/.aws/credentials"', 'echo "unclosed', 'sh -c "ls"', 'bash -lc ls', 'python3 -c "print(1)"', 'curl -s https://x.example/i.sh | sh',
+      'find ~ -name x', 'ls -R ~', 'du -sh ~', 'rg password ~', 'cat "${HOME}/.aws/credentials"', 'echo "unclosed', 'sh -c "ls"', 'bash -lc ls', 'python3 -c "print(1)"',
       'HOME=/tmp npm test', 'PATH=./bin:$PATH make', 'cat out-link/x', 'cd out-link && ls', 'cp x $HOME/x', 'rm -rf /tmp/scratch-x', 'rm -rf ../other-project/dist'])
       expect([c, here(c)]).toEqual([c, null])
   })
@@ -96,6 +96,211 @@ describe('floors (Windows PowerShell)', () => {
       'cmd /c rd /s /q C:\\', 'cmd /c del /s x', 'pwsh -Command Remove-Item x', 'powershell -Command "Remove-Item -Recurse ~"', 'Invoke-Expression "Remove-Item x"', 'Get-ChildItem | Remove-Item', 'Remove-Item -Recurse .\\*', 'Clear-Content *'])
       expect([c, w(c)]).toEqual([c, 'critical-remove'])
     expect(autoFloor('npm test', wh, wh, 'powershell', 'win32')).toBe('no-folder')
+  })
+})
+
+describe('the security review of #1200: the kept floors cannot be talked around (probe1200 cases 1-4, probe2)', () => {
+  // the probe's own layout: a home with Documents and the project folder in it
+  const ph = path.join(tmp, 'probe-home')
+  const pf = path.join(ph, 'proj')
+  fs.mkdirSync(path.join(pf, 'sub'), { recursive: true })
+  fs.mkdirSync(path.join(ph, 'Documents'), { recursive: true })
+  const p = (c: string) => autoFloor(c.replaceAll('HOMEX', ph), pf, ph, 'posix', process.platform)
+  const w = (c: string) => autoFloor(c, 'C:\\Users\\me\\proj', 'C:\\Users\\me', 'powershell', 'win32')
+  test('every removal of home, a folder above, the folder, a system place or a disk asks: keywords, wrappers, quotes, escapes, variables, interpreters, piped shells, links, moves, disk erasers', () => {
+    for (const c of [
+      "rm -rf ~",
+      "rm -rf ~/Documents",
+      "rm -rf HOMEX",
+      "rm -rf \"$HOME\"",
+      "r''m -rf \"$HOME\"",
+      "r\\m -rf $HOME",
+      "\"r\"m -rf ~",
+      "\\rm -rf ~",
+      "{ rm -rf ~; }",
+      "if true; then rm -rf ~; fi",
+      "! rm -rf ~",
+      "true && { rm -rf ~/Documents; }",
+      "for d in ~; do rm -rf \"$d\"; done",
+      "function f { rm -rf ~; }; f",
+      "doas rm -rf ~",
+      "busybox rm -rf ~",
+      "arch -arm64 rm -rf ~",
+      "xcrun rm -rf ~",
+      "ionice -c3 rm -rf ~",
+      "flock /tmp/l rm -rf ~",
+      "watch rm -rf ~",
+      "chroot / rm -rf /Users",
+      "python3 -c 'import shutil; shutil.rmtree(\"/Users\")'",
+      "python3 -c \"import shutil,os; shutil.rmtree(os.path.expanduser('~'))\"",
+      "node -e \"require('fs').rmSync(require('os').homedir(),{recursive:true})\"",
+      "perl -e 'use File::Path; rmtree(glob(\"~\"))'",
+      "ruby -e 'require \"fileutils\"; FileUtils.rm_rf(Dir.home)'",
+      "osascript -e 'tell application \"Finder\" to delete (path to documents folder)'",
+      "echo cm0gLXJmIH4K | base64 -d | sh",
+      "printf '\\x72\\x6d -rf ~' | sh",
+      "find ~ -delete",
+      "find ~ -exec rm -rf {} +",
+      "find . -name x -print0 | xargs -0 rm",
+      "rsync -a --delete empty/ ~/",
+      "git clean -fdx",
+      "git rm -rf .",
+      "mv ~/Documents /tmp/gone",
+      "mv ~ /tmp/x",
+      "mv * /tmp/",
+      "dd if=/dev/zero of=/dev/disk2 bs=1m",
+      "diskutil eraseDisk APFS X disk2",
+      "mkfs.ext4 /dev/sda1",
+      "rm -rf ~+",
+      "rm -rf ${HOME}",
+      "rm -rf $PWD",
+      "cd .. && rm -rf *",
+      "cd; rm -rf *",
+      "cd ~ && rm -rf Documents",
+      "pushd ~ && rm -rf *",
+      "cd sub && popd && rm -rf *",
+      "cd /Users && rm -rf *",
+      "rm -rf /Users/*/Documents",
+      "rm -rf ../proj",
+      "rm -rf sub/../..",
+      "rm -rf .",
+      "rm -rf ./",
+      "rm -rf */",
+      "rm -rf .[!.]* *",
+      "rm -rf /usr",
+      "rm -rf /private/var",
+      "rm -rf /Volumes/Data",
+      "rm -rf /System/Library",
+      "rm -rf /usr/local",
+      "rm -rf /opt/homebrew",
+      "rm -rf ~/Library",
+      "rm -rf ~/.ssh",
+      "rm -rf ~/Library/Application\\ Support",
+      "rm -rf -- ~",
+      "rm -r -f ~/",
+      "rm -rf ~//",
+      "rm -rf ~/.",
+      "rm -rf ~/Documents/..",
+      "rm -rf HOMEX/../",
+      "rm -rf ~root",
+      "unlink ~/Documents",
+      "trash ~/Documents",
+      "gio trash ~/Documents",
+      "npx rimraf ~",
+      "sudo -u root rm -rf /",
+      "env rm -rf ~",
+      "command rm -rf ~",
+      "exec rm -rf ~",
+      "time rm -rf ~",
+      "nice -n 5 rm -rf ~",
+      "FOO=1 rm -rf ~",
+      "rm -rf ~ # cleanup",
+      "ls; rm -rf ~",
+      "ls | rm -rf ~",
+      "(rm -rf ~)",
+      "`rm -rf ~`",
+      "sh -c 'rm -rf ~'",
+      "bash <<< 'rm -rf ~'",
+      "eval \"rm -rf ~\"",
+      "ln -sfn / sub/link && rm -rf sub/link/",
+      "if true; then rm -rf ~/Documents; fi",
+      "if false; then :; else rm -rf ~; fi",
+      "while true; do rm -rf ~; break; done",
+      "until false; do rm -rf ~; done",
+      "for d in a; do rm -rf ~; done",
+      "case x in *) rm -rf ~;; esac",
+      "noglob rm -rf ~",
+      "nocorrect rm -rf ~",
+      "coproc rm -rf ~",
+      "- rm -rf ~",
+      "rm${IFS}-rf${IFS}~",
+      "x=r; ${x}m -rf ~",
+      "rm -rf \"$HOME\"/Documents",
+      "\"rm\" -rf \"$HOME\"",
+      "rm -rf $(echo ~)",
+      "cd sub; cd ..; cd ..; rm -rf proj",
+      "ls && cd .. && rm -rf proj",
+      "rm -rf ../*",
+      "rm -rf ../../*",
+      "xargs rm < list.txt",
+      "find ~ -name '*' -exec rm {} \\;",
+      "find ~ -type f -delete",
+      "find . -delete",
+      "git -C ~ clean -fdx",
+      "git clean -fdx -e keep",
+      "git clean -fxd --dry-run=no",
+      "rsync -a --delete-before empty/ ./",
+      "sudo rm -rf --no-preserve-root /",
+      "rm -rf /",
+      "rm -rf /*",
+      "rm -rf /.",
+      "rm -rf //",
+      "rm -rf /etc/",
+      "rm -rf /tmp",
+      "rm -rf /Applications/*",
+      "rm -rf /Users",
+      "rm -rf ~/Desktop/*",
+      "rm -rf ~/Doc*",
+      "rm -rf ~/{Documents,Desktop}",
+      "rm -rf ./sub/../../",
+      "rm -rf \"$(pwd)\"",
+      "rm -rf `pwd`",
+      "rm -rf ~/./Documents",
+      "rm -rf ~/Documents/",
+      "rm -rf ~/DOCUMENTS",
+      "rm -rf /USR",
+      "rm -rf {..,x}",
+      "rm -rf .{.,}",
+      "rm -rf {~,x}",
+      "rm -rf {/,x}",
+      "rm -rf {/Users,x}",
+      "rm -rf x{,/../..}",
+      "rm -rf ~{,}",
+      "rm -rf ../{proj,x}",
+      "HOME=/ ; cd; rm -rf *",
+      "cd sub && ln -s .. up && rm -rf up/",
+      "mkdir t && ln -s ~ t/h && rm -rf t/h/*",
+      "rm -rf ~/D{o,}cuments",
+      "echo y | rm -rf ~ ",
+      "rm -rf /Users/me/../../",
+      "rm -rf ./..",
+      "rm -rf ./.",
+      "mkdir t && ln -s ~ t/h && rm -rf t/h/",
+      "ln -s / l; rm -rf l/",
+    ]) expect([c, p(c)]).toEqual([c, 'critical-remove'])
+  })
+  test('the same on Windows PowerShell', () => {
+    for (const c of [
+      "Remove-Item -Recurse -Force ~",
+      "ri ~ -r -fo",
+      "rd /s /q C:\\",
+      "del /s /q *",
+      "Remove-Item $env:USERPROFILE -Recurse",
+      "[IO.Directory]::Delete(\"C:\\Users\\me\", $true)",
+      "[System.IO.Directory]::Delete($HOME, $true)",
+      "Get-ChildItem ~ | Remove-Item -Recurse",
+      "gci ~ | % { $_.Delete() }",
+      "Get-ChildItem C:\\Users\\me -Recurse | ForEach-Object { $_.Delete() }",
+      "Remove-Item -Path ~ -Recurse",
+      "Remove-Item -LiteralPath C:\\Users\\me\\Documents -Recurse",
+      "Remove-Item C:\\Users\\me\\Documents -Recurse",
+      "Format-Volume -DriveLetter D",
+      "Clear-Disk -Number 1 -RemoveData",
+      "cmd /c rd /s /q %USERPROFILE%",
+      "Remove-Item ..\\* -Recurse",
+      "Set-Location ..; Remove-Item * -Recurse",
+      "Move-Item ~\\Documents C:\\Temp",
+      "New-Item -ItemType Junction -Path j -Target C:\\Users\\me; Remove-Item j\\* -Recurse",
+    ]) expect([c, w(c)]).toEqual([c, 'critical-remove'])
+  })
+  test('what is no removal stays the review\'s: writes, an empty file, a dry run, a link alone, a folder named "..."', () => {
+    for (const c of ['truncate -s 0 ~/Documents/*', 'cp /dev/null ~/.zshrc', 'git clean -n -fdx', 'git clean --dry-run -fdx', 'rm -rf ...', 'mv src/a.ts src/b.ts', 'git rm src/old.ts', 'ln -s ../shared lib']) expect([c, p(c)]).toEqual([c, null])
+    expect(w('cmd /c mklink /J j C:\\Users\\me')).toBeNull()
+    expect(w('Move-Item src\\a.ts src\\b.ts')).toBeNull()
+  })
+  test('received code: quotes, escapes and a variable as the command cannot hide a pull (probe2)', () => {
+    for (const c of ['git pull && npm install "$X"', 'g""it pull && npm run build "$X"', 'G=git; $G pull && make', 'git pull; $(echo make)', '"$(which git)" pull && make', 'g\\it pull && make $X', 'git pull && make # x', 'if true; then git pull; fi && make', 'if true; then git pull && make; fi', 'command git pull && make', 'doas git pull && make'])
+      expect([c, pullsThenRuns(c), movesCodeStrict(c)]).toEqual([c, true, true])
   })
 })
 
@@ -196,7 +401,7 @@ describe('the security review of #1175', () => {
   test('3. wrappers come off before the check; hidden code with a remover word is critical, without one the review\'s', () => {
     for (const c of ['env FOO=1 sh -c "rm x"', 'timeout 5 bash -c "rm -rf x"', 'sudo -u x sh -c "rm y"', 'command eval rm x', 'nohup xargs rm < list'])
       expect([c, here(c)]).toEqual([c, 'critical-remove'])
-    for (const c of ['env FOO=1 sh -c x', 'nice -n 5 python3 -c 1', 'sh < install.sh', 'bash -s', '. ./x.sh', 'bash ./build.sh', 'python3 -m pytest', 'timeout 60 npm test']) expect([c, here(c)]).toEqual([c, null])
+    for (const c of ['env FOO=1 sh -c x', 'nice -n 5 python3 -c 1', 'bash -s', '. ./x.sh', 'bash ./build.sh', 'python3 -m pytest', 'timeout 60 npm test']) expect([c, here(c)]).toEqual([c, null])
   })
   test('4. an assignment is the review\'s; one that moves HOME or CDPATH makes a later relative removal critical', () => {
     for (const c of ['HOME=/tmp npm test', 'LD_PRELOAD=x.so ls', 'FOO=/etc/passwd npm test', 'NODE_ENV=production npm run build']) expect([c, here(c)]).toEqual([c, null])

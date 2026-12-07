@@ -515,7 +515,7 @@ export class TerminalHost {
     // with no click only on a verdict the server confirms to this app (gate 1), in this computer's own 자동, and never for a
     // protected file or folder (Claude Code's Edit protected list: hooks, CI, editor and package-manager settings, …);
     // otherwise the run card asks, with the path and the start of the text
-    const onVerdict = this.autoMode(team, me) === 'auto' && call.auto?.verdict === 'allowed' && !writeProtected(rel) && await this.verdictConfirmed(call, 'terminal_write', input.data.path, io, input.data.content)
+    const onVerdict = this.autoMode(team, me) === 'auto' && !call.shared && call.auto?.verdict === 'allowed' && !writeProtected(rel) && await this.verdictConfirmed(call, 'terminal_write', input.data.path, io, input.data.content)
     let by: 'verdict' | undefined = onVerdict ? 'verdict' : undefined
     if (!onVerdict) {
       const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'write', command: rel, preview: input.data.content.slice(0, 2000), protectedPath: writeProtected(rel),
@@ -1686,7 +1686,8 @@ export class TerminalHost {
     const command = c.input.command
     // Auto mode, gate 1 of PR c: a verdict counts only when the team server confirms it to this app itself
     this.endOtherTurns(key, call.turnId)
-    if (call.auto && !(this.autoMode(team, me) === 'auto' && await this.verdictConfirmed(call, 'terminal_run', command, io))) call = { ...call, auto: undefined }
+    // (never in a shared or project chat: Auto never runs there, so a verdict on such a call is not believed; review of #1200)
+    if (call.auto && (call.shared || !(this.autoMode(team, me) === 'auto' && await this.verdictConfirmed(call, 'terminal_run', command, io)))) call = { ...call, auto: undefined }
     const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
     // the folder, resolved once: what the rules are matched against, what the card shows and where the run starts (the

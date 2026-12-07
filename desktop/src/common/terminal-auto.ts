@@ -37,7 +37,14 @@ export function exactOnly(rules: readonly TermRule[]): TermRule[] {
 }
 
 /** programs that remove (Clear-Content empties every file it matches) */
-const REMOVERS = new Set(['rm', 'rmdir', 'unlink', 'trash', 'srm', 'shred', 'remove-item', 'ri', 'del', 'erase', 'rd', 'clear-content', 'clc'])
+const REMOVERS = new Set(['rm', 'rmdir', 'unlink', 'trash', 'srm', 'shred', 'remove-item', 'ri', 'del', 'erase', 'rd', 'clear-content', 'clc', 'rimraf', 'trash-put', 'gio'])
+/** programs that move: moving the folder, a folder above it or home away removes it from where it was */
+const MOVERS = new Set(['mv', 'move-item', 'mi', 'move', 'robocopy'])
+/** programs that make a link: with a remover in the same line, the removal may go through it (BSD `rm -rf link/`
+ * removes what the link points at) */
+const LINKERS = new Set(['ln', 'link', 'mklink', 'new-item', 'ni'])
+/** words in front of a command that the floors step over to find it (shell keywords, zsh precommand modifiers) */
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', '!', '{', '}', '(', ')', 'noglob', 'nocorrect', 'coproc', '-'])
 /** variables whose value changes where a line's folder changes go or what `~` is: after an assignment to one the floors
  * no longer know where the line is */
 const DANGER_VAR = /^(CDPATH|HOME|USERPROFILE|PWD|OLDPWD)$/i
@@ -47,11 +54,37 @@ const base = (w: string) => w.split(/[\\/]/).pop()!.replace(/\.exe$/i, '').toLow
 
 /** a remover named anywhere in a line's raw text (fail closed when the line cannot be read word by word, or runs code it
  * does not show): the remover programs, `git … clean`, find's -delete, rsync's --delete and --remove-source-files */
-const REMOVER_TEXT = /(?:^|[\s;&|()`'"{}=/\\])(?:rm|rmdir|unlink|trash|srm|shred|remove-item|ri|del|erase|rd|clear-content|clc)(?:\.exe)?(?=$|[\s;&|()`'"{}])/i
+const REMOVER_TEXT = /(?:^|[\s;&|()`'"{}=/\\])(?:rm|rmdir|unlink|trash|trash-put|srm|shred|rimraf|remove-item|ri|del|erase|rd|clear-content|clc)(?:\.exe)?(?=$|[\s;&|()`'"{}])/i
 const DELETE_FLAG_TEXT = /(?:^|[\s;&|(`'"])(?:-delete|--delete[\w-]*|--del|--remove-source-files)(?=$|[\s;&|)`'"=])/i
 const GIT_CLEAN_TEXT = /(?:^|[\s;&|(`'"/\\])git(?:\.exe)?[\s'"][^;&|\n]*?\bclean(?=$|[\s;&|)`'"])/i
+/** an interpreter's or .NET's own delete calls, and the Finder's delete */
+const CALL_TEXT = /\b(?:rmtree|rm_rf|rm_r|rmSync|rmdirSync|unlinkSync|remove_tree|removedirs|os\.remove|os\.unlink|fs\.rm|fs\.rmdir|fs\.unlink|FileUtils\.rm\w*|File\.delete|Remove-ItemProperty)\b|\.Delete\s*\(|::Delete\s*\(|osascript[\s\S]*\bdelete\b/i
+/** a move of home, a folder above or the folder itself (fail closed on a line the reader cannot take) */
+const MOVE_TEXT = /(?:^|[\s;&|(`'"])(?:mv|move-item|mi|move)(?=\s)[^;&|\n]*(?:~|\$\{?HOME|\$env:(?:USERPROFILE|HOME)|%USERPROFILE%|\.\.|\$\(|\$PWD|`)/i
+/** disk erasers */
+const DISK_TEXT = /(?:^|[\s;&|(`'"/\\])(?:mkfs[\w.]*|newfs[\w.]*|wipefs|format-volume|clear-disk|initialize-disk|diskpart)(?=$|[\s;&|)`'"])|\bdiskutil\b[^;&|\n]*\b(?:erase\w*|zeroDisk|randomDisk|secureErase|partitionDisk|reformat)\b|\bdd\b[^;&|\n]*\bof=\/dev\//i
+/** a shell or an interpreter fed from a pipe or the input (`| sh`, `| base64 -d | sh`, `bash <<< …`, `sh < x`) */
+const FED_SHELL_TEXT = /(?:\||<<<?|<)\s*(?:(?:sudo|doas|env|command|exec|nohup|time)\s+(?:-\S+\s+)*)*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|mksh|fish|csh|tcsh|pwsh|powershell|python[0-9.]*|py|node|nodejs|deno|bun|perl|ruby|php|lua|osascript|iex|invoke-expression)(?:\.exe)?(?=$|[\s;&|)])/i
+/** a word in command position that is a variable, a command substitution or a backquote (`$x`, `${x}m`, `$(…)`,
+ * `` `…` ``, `"$(which git)"`): what runs cannot be read */
+const VAR_COMMAND_TEXT = /(?:^|[;&|({\n]|\b(?:then|do|else|elif|exec|command|sudo|doas|env|time|nohup|eval|xargs|noglob|nocorrect|coproc)\s)\s*["']?(?:\$|`)/
+
+/** a line as a shell may read it after quotes and escapes: quotes and backslashes out, and `${…}` and `$x` taken out
+ * where they sit next to letters (`r''m`, `r\m`, `"r"m`, `rm${IFS}-rf`: each is `rm`). Both readings: the variable as
+ * nothing and as a space. */
+export function lineReadings(line: string): string[] {
+  const plain = line.replace(/['"\\]/g, '')
+  const vars = /\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/g
+  return [line, plain, plain.replace(vars, ''), plain.replace(vars, ' ')]
+}
+/** a variable or a substitution is the command of some part of the line (fail closed: it may be anything) */
+export function variableCommand(line: string): boolean {
+  return VAR_COMMAND_TEXT.test(line)
+}
+
 export function removesByText(line: string): boolean {
-  return REMOVER_TEXT.test(line) || DELETE_FLAG_TEXT.test(line) || GIT_CLEAN_TEXT.test(line)
+  if (FED_SHELL_TEXT.test(line) || variableCommand(line)) return true
+  return lineReadings(line).some((l) => REMOVER_TEXT.test(l) || MOVE_TEXT.test(l) || DELETE_FLAG_TEXT.test(l) || GIT_CLEAN_TEXT.test(l) || CALL_TEXT.test(l) || DISK_TEXT.test(l))
 }
 
 /** wrappers that run the command after them, with the options that take a value */
@@ -142,6 +175,7 @@ function removesAllByProgram(words: readonly string[]): boolean {
   const prog = base(words[0] ?? '')
   const rest = words.slice(1)
   // (a dry run, -n or --dry-run, only lists)
+  if (prog === 'git' && gitSubOf(words) === 'rm') return words.slice(words.indexOf('rm') + 1).some((w) => w === '.' || w === './' || w === ':/' || matchesAll(w))
   if (prog === 'git') return gitSubOf(words) === 'clean' && !words.slice(words.indexOf('clean') + 1).some((w) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(w) || w === '--dry-run')
   if (prog === 'find') return rest.includes('-delete')
   if (prog === 'rsync') return rest.some((w) => /^--(delete|del|remove-source-files)/.test(w))
@@ -150,6 +184,8 @@ function removesAllByProgram(words: readonly string[]): boolean {
 
 /** top-level system folders (any letter case): removing one, or anything matched by a glob right in one, is critical */
 const SYSTEM_TOP = new Set(['bin', 'boot', 'dev', 'etc', 'lib', 'lib32', 'lib64', 'opt', 'private', 'proc', 'root', 'sbin', 'sys', 'usr', 'var', 'home', 'users', 'system', 'library', 'applications', 'volumes', 'mnt', 'media', 'run', 'snap', 'srv', 'cores', 'nix', 'tmp'])
+/** system folders one level down */
+const SYSTEM_TWO = new Set(['usr/local', 'usr/bin', 'usr/lib', 'usr/sbin', 'usr/share', 'opt/homebrew', 'system/library', 'system/applications', 'system/volumes', 'library/application support'])
 /** Windows: folders right in a drive's root */
 const WIN_TOP = new Set(['windows', 'program files', 'program files (x86)', 'programdata', 'users', 'system volume information', '$recycle.bin', 'recovery', 'boot'])
 
@@ -235,6 +271,13 @@ export function autoFloor(command: string, folder: string, home: string, shell: 
     if (segs.length === 1 && SYSTEM_TOP.has(segs[0]!)) return true
     // (macOS: /etc, /tmp and /var are links into /private)
     if (segs.length === 2 && segs[0] === 'private') return true
+    if (segs.length === 2 && SYSTEM_TWO.has(`${segs[0]}/${segs[1]}`)) return true
+    // the home folder's Library (macOS: application data, keychains, mail) one level down
+    for (const h of [P.resolve(home), realHome]) {
+      const rel = P.relative(h, a)
+      const parts = rel.split(/[\\/]/)
+      if (rel && !rel.startsWith('..') && !P.isAbsolute(rel) && parts.length === 2 && parts[0]!.toLowerCase() === 'library') return true
+    }
     // a mounted drive: /Volumes/X, /mnt/X, /media/X, /media/<user>/X, /run/media/<user>/X
     if (segs.length === 2 && ['volumes', 'mnt', 'media'].includes(segs[0]!)) return true
     if (segs.length === 3 && segs[0] === 'media') return true
@@ -269,6 +312,7 @@ export function autoFloor(command: string, folder: string, home: string, shell: 
     return false
   }
   const cmds: Cmd[] = []
+  command = command.replace(/\s+$/, '')
   if (ps) {
     const st = psLine(command)
     if (!st) return removesByText(command) ? 'critical-remove' : null
@@ -292,17 +336,29 @@ export function autoFloor(command: string, folder: string, home: string, shell: 
   // code the line does not show (a shell's -c, eval, xargs, find -exec, cmd /c, pwsh, a script fed on the input):
   // any remover word in the line's text counts
   const hidden = cmds.some((c) => {
-    const k = core(c.words)
+    const k = core(stepOver(c.words))
     if (k.form) return true
     if (!k.words.length) return false
     const prog = base(k.words[0]!)
     return runsInlineCode(k.words) || (!!c.stdinFile && (SHELLS.has(prog) || INTERPRETERS.test(prog)))
   })
   if (hidden && removesByText(command)) return 'critical-remove'
+  // a shell or an interpreter fed from a pipe or the input runs code the line does not show, whatever it is
+  if (cmds.some((c) => {
+    const k = core(stepOver(c.words))
+    const prog = k.words.length ? base(k.words[0]!) : ''
+    return (c.pipedIn || !!c.stdinFile) && (SHELLS.has(prog) || INTERPRETERS.test(prog) || prog === 'iex' || prog === 'invoke-expression')
+  })) return 'critical-remove'
+  // disk erasers, the interpreters' own delete calls, and a variable as a command, read in the line's text
+  if (lineReadings(command).some((l) => DISK_TEXT.test(l) || CALL_TEXT.test(l)) || variableCommand(command)) return 'critical-remove'
+  // a link made in the same line as a removal: the removal may go through it
+  const allWords = cmds.flatMap((c) => c.words)
+  const makesLink = cmds.some((c) => c.words.some((w, i) => LINKERS.has(base(w)) && (base(w) !== 'new-item' && base(w) !== 'ni' ? true : c.words.slice(i + 1).some((x) => /^(symboliclink|junction|hardlink)$/i.test(x)))))
+  if (makesLink && allWords.some((w) => REMOVERS.has(base(w)) || MOVERS.has(base(w)))) return 'critical-remove'
   /** where the line may be now (null: unknown) */
   let cwds: (string | null)[] = [realFolder]
   for (const c of cmds) {
-    const k = core(c.words)
+    const k = core(stepOver(c.words))
     if (k.assigns.some((a) => DANGER_VAR.test(a.name)) || (c.words.some((w, i) => i === 0 && /^(export|declare|typeset|readonly|local|set|setenv|unset|set-variable|set-item)$/i.test(base(w))) && c.words.slice(1).some((w) => DANGER_VAR.test((ASSIGN.exec(w)?.[1]) ?? w.replace(/^env:/i, ''))))) cwds = [...cwds, null]
     const words = k.words
     if (!words.length) continue
@@ -325,13 +381,51 @@ export function autoFloor(command: string, folder: string, home: string, shell: 
       cwds = cwds.filter((x, i) => cwds.findIndex((y) => y === x) === i)
       continue
     }
-    if (!REMOVERS.has(prog)) continue
-    // a PowerShell remover fed by a pipe (`gci | Remove-Item`): it removes whatever came in
-    const targets = words.slice(1).filter((w) => !/^-/.test(w) && !(prog === 'rd' || prog === 'del' || prog === 'erase' ? /^\/[a-z]$/i.test(w) : false))
-    if (c.pipedIn && !targets.length) return 'critical-remove'
-    for (const t of targets) if (removalCritical(t, cwds)) return 'critical-remove'
+    // `git rm` of everything (`git rm -rf .`, `git rm -r *`) is a delete-all too: read as a remover below
+    // every word that names a remover or a mover, wherever it stands (after a wrapper this app does not know: doas,
+    // busybox, arch, xcrun, ionice, flock, watch, chroot, …): the words after it are its targets
+    for (let i = 0; i < words.length; i++) {
+      const b = base(words[i]!)
+      const remover = REMOVERS.has(b)
+      const mover = MOVERS.has(b)
+      if (!remover && !mover) continue
+      const rd = b === 'rd' || b === 'del' || b === 'erase' || b === 'move' || b === 'robocopy'
+      let targets = words.slice(i + 1).filter((w) => !/^-/.test(w) && !(rd && /^\/[a-z]+$/i.test(w)))
+      // gio: only `gio trash` and `gio remove` remove
+      if (b === 'gio') { if (!/^(trash|remove|rm)$/.test(targets[0] ?? '')) continue; targets = targets.slice(1) }
+      // a mover: what it moves away (every target but the last, the place it goes to)
+      if (mover) targets = targets.slice(0, -1)
+      // a PowerShell remover fed by a pipe (`gci | Remove-Item`): it removes whatever came in
+      if (remover && i === 0 && c.pipedIn && !targets.length) return 'critical-remove'
+      for (const t of targets.flatMap(braces)) if (removalCritical(t, cwds)) return 'critical-remove'
+    }
+    if (DISK_ERASERS.test(prog) || (prog === 'dd' && words.some((w) => /^of=\/dev\//.test(w)))) return 'critical-remove'
   }
   return null
+}
+
+/** disk erasers by their program name */
+const DISK_ERASERS = /^(mkfs[\w.]*|newfs[\w.]*|wipefs|format-volume|clear-disk|initialize-disk|diskpart)$/
+
+/** The words of a command with the shell keywords and zsh's precommand modifiers in front taken off (`if`, `then`,
+ * `do`, `!`, `{`, `noglob`, `coproc`, `-`, …) */
+function stepOver(words: readonly string[]): string[] {
+  let i = 0
+  while (i < words.length && KEYWORDS.has(words[i]!)) i++
+  return words.slice(i)
+}
+
+/** A word's brace alternatives, as bash expands them (`{..,x}`, `~{,}`, `../{proj,x}`), at most 64; a word with none: itself */
+function braces(w: string): string[] {
+  const out: string[] = []
+  const walk = (x: string, depth: number) => {
+    if (out.length >= 64) return
+    const m = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s.exec(x)
+    if (!m || depth > 8) { out.push(x); return }
+    for (const alt of m[2]!.split(',')) walk(m[1]! + alt + m[3]!, depth + 1)
+  }
+  walk(w, 0)
+  return out
 }
 
 /** Step 4: does an "allowed" verdict run with no click? Only in this computer's own 자동, with no floor, no received

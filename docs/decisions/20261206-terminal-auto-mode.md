@@ -227,6 +227,20 @@
     remover word appears anywhere in it (rm, rmdir, unlink, shred, srm, trash, Remove-Item, ri, del, erase, rd,
     Clear-Content, clc, `git … clean`, `-delete`, `--delete…`, `--del`, `--remove-source-files`). `pullsThenRuns`
     fails closed the same way on such a line;
+  - **after the security review of #1200** the removal floor cannot be talked around: every word of a command that
+    names a remover (or a mover: `mv`, `Move-Item`) makes the words after it its targets, wherever it stands (after
+    `if`/`then`/`do`/`!`/`{`, zsh's `noglob`/`nocorrect`/`coproc`/`-`, or a wrapper the app does not know: doas,
+    busybox, arch, xcrun, ionice, flock, watch, chroot); brace alternatives are expanded (`{..,x}`); a line that makes a
+    link (`ln`, `mklink`, `New-Item -ItemType SymbolicLink|Junction`) and removes or moves is critical (BSD
+    `rm -rf link/` removes the target); the text check reads the line with quotes, backslashes and `${x}`/`$x` next to
+    letters taken out (`r''m`, `r\m`, `rm${IFS}-rf`), and also counts the interpreters' and .NET's delete calls
+    (rmtree, rm_rf, rmSync, rmdirSync, unlinkSync, remove_tree, os.remove, `.Delete(`, `::Delete(`, the Finder's
+    delete), disk erasers (`dd of=/dev/…`, `diskutil erase…`, `mkfs*`, Format-Volume, Clear-Disk), a move of home or a
+    folder above; a shell or an interpreter fed from a pipe or the input (`| sh`, `| base64 -d | sh`, `bash <<<`,
+    `| iex`) and a variable or a substitution as a command (`$x`, `${x}m`, `$(…)`, a backquote) are critical too.
+    `git rm` of everything is a delete-all. `/usr/local`, `/opt/homebrew`, `/System/Library` (and `/usr/bin`,
+    `/usr/lib`, …) and `~/Library/<x>` are critical places. Received code reads lines the same way (`g""it pull`, a
+    variable as the command: moves commits). A verdict on a shared or project chat's call is never believed;
   - **received code** asks once after teammate code; **protected-path writes** through `terminal_write` ask (Claude
     Code's auto mode leaves those to its classifier; Trina keeps the card, stricter on purpose); **the verdict check**
     (gate 1).

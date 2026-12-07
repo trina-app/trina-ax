@@ -2,6 +2,7 @@
 // network access, so they are tested on their own. main/sync/github.ts reads the folder; main/terminal.ts asks.
 import { isGitHubName } from '@mycel/shared/api/sync-github'
 import { lineParts, type Normal } from './terminal-rules'
+import { lineReadings, variableCommand } from './terminal-auto'
 
 /**
  * The line the person runs themselves to put the project's repository into an empty folder. The address carries no
@@ -94,13 +95,18 @@ function wordsMove(words: string[], strict = false): boolean {
 /** Text a shell may run (a `sh -c '...'` script, an `xargs git pull`, a line the rules cannot read): from each git, hub
  * or gh word on, the plain words are looked at as one command. Errs on the side of "moves". */
 function textMoves(text: string, strict = false): boolean {
-  const toks = text.split(/[\s'"`;&|()<>{}$]+/).filter(Boolean)
-  for (let i = 0; i < toks.length; i++) {
-    const p = base(toks[i]!)
-    if ((p === 'git' || p === 'hub' || p === 'gh' || (strict && p === 'jj')) && wordsMove(toks.slice(i), strict)) return true
-  }
-  return false
+  // read the way a shell may read it too: quotes and backslashes out, `${x}`/`$x` next to letters out (`g""it`, `g\it`)
+  return lineReadings(text).some((reading) => {
+    const toks = reading.split(/[\s'"`;&|()<>{}$]+/).filter(Boolean)
+    for (let i = 0; i < toks.length; i++) {
+      const p = base(toks[i]!)
+      if ((p === 'git' || p === 'hub' || p === 'gh' || (strict && p === 'jj')) && wordsMove(toks.slice(i), strict)) return true
+    }
+    return false
+  })
 }
+/** a line the rules cannot read: what may move commits in it (a variable or a substitution as a command may be git) */
+const unreadableMoves = (text: string, strict = false): boolean => textMoves(text, strict) || variableCommand(text)
 
 /** POSIX: a redirect of stdin, stdout or stderr (or both, `&>`) to /dev/null (`2>/dev/null`, `>/dev/null`, `&>/dev/null`,
  * `>> /dev/null`, `>|"/dev/null"`); a copy of one stream into another (`2>&1`, `>&2`: no file is opened) */
@@ -156,7 +162,7 @@ export function movesCodeStrict(line: string): boolean {
   const command = withoutDiscards(line)
   if (writesRefOut(command)) return true
   const parts = lineParts(command)
-  return parts ? parts.some((n) => partMoves(n, true) || textMoves([...n.wrapperArgs.map((x) => x.value)].join(' '), true)) : textMoves(command, true)
+  return parts ? parts.some((n) => partMoves(n, true) || textMoves([...n.wrapperArgs.map((x) => x.value)].join(' '), true)) : unreadableMoves(command, true)
 }
 
 /**
@@ -167,7 +173,7 @@ export function movesCodeStrict(line: string): boolean {
  */
 export function movesCode(command: string): boolean {
   const parts = lineParts(command)
-  return parts ? parts.some((n) => partMoves(n)) : textMoves(command)
+  return parts ? parts.some((n) => partMoves(n)) : unreadableMoves(command)
 }
 
 function partMoves(n: Normal, strict = false): boolean {
@@ -189,7 +195,7 @@ export function pullsThenRuns(command: string): boolean {
   const parts = lineParts(withoutDiscards(command))
   // a line the rules cannot read: fail closed, any part that may bring commits in counts (plan review of
   // 20261207-0238-auto-outside-to-classifier, blocker 1)
-  if (!parts) return textMoves(withoutDiscards(command))
+  if (!parts) return unreadableMoves(withoutDiscards(command))
   let moved = false
   for (const n of parts) {
     const sub = gitSub(n)

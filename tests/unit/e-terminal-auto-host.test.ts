@@ -139,6 +139,12 @@ describe('the order of a run', () => {
     t.setAutoMode('team', 'A', 'auto')
     for (const c of ['rm -rf ~', 'rm -rf ..', 'rm -rf .', 'rm -rf *', 'rm -rf "$HOME"', 'sh -c "rm -rf ~"']) expect([c, !!(await asks(t, run(c, VERDICT)))]).toEqual([c, true])
   })
+  test('a verdict on a shared or project chat\'s call is not believed (Auto never runs there; review of #1200)', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    const call = Object.assign(run('npm run build', VERDICT), { shared: { chat: 'Team room' } })
+    expect(!!(await asks(t, call))).toBe(true)
+  })
   test('a forged verdict (the server never gave it) still asks for an outside line', async () => {
     const { t } = setup()
     t.setAutoMode('team', 'A', 'auto')
