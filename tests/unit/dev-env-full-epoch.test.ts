@@ -1,5 +1,5 @@
 // The AI's command internet: all sites (dev-env Full internet) follows the team's "allow all sites" policy when it is
-// read (docs/decisions/20261207-devenv-net-one-card.md). Migration 709 gives existing rows the team's current policy
+// read (docs/decisions/20261207-devenv-net-one-card.md). Migration 480 gives existing rows the team's current policy
 // epoch, so nobody who had it on loses it by the update; the read-time check and the policy-off path are below.
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
@@ -14,11 +14,12 @@ import { parseDenyRecord } from '../../server/src/devenv/srt/config'
 type Db = ReturnType<typeof openDb>
 const addUser = (db: Db, id: string) => db.query("INSERT INTO users (id, username, name, role) VALUES (?, ?, ?, 'member')").run(id, id, id)
 
-/** a database as the build before migration 709 left it, `seed` run on it, then the update */
+/** a database as the build before migration 480 left it (every other migration applied), `seed` run on it, then the
+ * update */
 function updated(name: string, seed: (db: Db) => void) {
   const dir = path.join(WORK, `dev-env-full-epoch-${name}`), part = path.join(dir, 'before')
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(part, { recursive: true })
-  for (const m of readMigrations().filter((m) => m.version < 709)) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
+  for (const m of readMigrations().filter((m) => m.version !== 480)) fs.copyFileSync(path.join(MIGRATIONS_DIR, m.name), path.join(part, m.name))
   const db = openDb(path.join(dir, 'app.db'), { migrationsDir: part })
   seed(db)
   migrate(db, { backupDir: path.join(dir, 'backups') })
@@ -30,7 +31,7 @@ const fresh = (name: string) => {
   return openDb(path.join(dir, 'app.db'))
 }
 
-describe('migration 709', () => {
+describe('migration 480', () => {
   test('a team with epoch 2 that had Full on keeps it after the migration', () => {
     const db = updated('epoch2', (d) => {
       addUser(d, 'alice'); addUser(d, 'bob')

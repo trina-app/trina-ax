@@ -8,7 +8,7 @@
 ALTER TABLE dev_env_user_net ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0;
 UPDATE dev_env_user_net SET epoch = COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'web.allowAllEpoch'), 0);
 INSERT INTO audit_log (actor_id, action, target, detail, at)
-  SELECT NULL, 'dev_env.full_off', user_id, '{"via":"policy","migration":709}', strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM dev_env_user_net
+  SELECT NULL, 'dev_env.full_off', user_id, '{"via":"policy","migration":480}', strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM dev_env_user_net
   WHERE full_internet = 1 AND EXISTS (SELECT 1 FROM settings WHERE key IN ('browserAllowAll', 'webAllowAll') AND value = 'false');
 UPDATE dev_env_user_net SET full_internet = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
   WHERE full_internet = 1 AND EXISTS (SELECT 1 FROM settings WHERE key IN ('browserAllowAll', 'webAllowAll') AND value = 'false');

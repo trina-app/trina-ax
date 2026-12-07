@@ -41,7 +41,7 @@
   - **Team policy, read every time.** Full internet for commands follows the team's existing "allow all sites" policy
     (`browserAllowAll` and `webAllowAll`, Admin › Team settings; no new switch; the row now says it covers the AI's
     commands too). `fullInternet()` counts a row only while the policy is on and the row's epoch is the policy's current
-    epoch (as `webAllowAll`). Turning the policy off turns every row off, audited. Migration 709 adds the epoch and
+    epoch (as `webAllowAll`). Turning the policy off turns every row off, audited. Migration 480 (B's range, beside 247 that made the table) adds the epoch and
     fills it with the team's current `web.allowAllEpoch`, so nobody loses Full by the update; on a team whose policy is
     off at the update, a row that is on is turned off (audited), so turning the policy on later gives Full to nobody
     who did not turn it on again. While the policy is off
@@ -57,6 +57,6 @@
   separate PR if so).
 - **Tests:** `tests/unit/dev-env-srt.test.ts` ("sites a person allows": one card for several hosts, 8 listed and the
   rest never granted, a killed run, "Allow all sites" then no card and the deny lists in force, the team policy off,
-  the Always switch off, a scheduled run), `tests/unit/dev-env-full-epoch.test.ts` (migration 709 with epoch 2, the
+  the Always switch off, a scheduled run), `tests/unit/dev-env-full-epoch.test.ts` (migration 480 with epoch 2, the
   read-time policy check, the record format), `full.mjs --self-test`, `web/test/e2e/dev-env-sites.spec.ts`.
 - **Version impact:** minor (a new choice on a card and a changed card flow).
