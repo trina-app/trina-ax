@@ -107,7 +107,7 @@ CI runs a Linux attack suite (amd64 and arm64) that probes from inside a turn as
 - The engine account and the bubblewrap, Landlock and seccomp sandbox are Linux-only (Docker and a Windows PC's WSL2 included). An office Mac runs the engine as the logged-in user, in a macOS sandbox profile.
 - Whoever runs the server can read stored files and chats. On teams Trina hosts, that includes Trina's operators.
 - Self-hosting is not offline: what a request needs goes to the AI provider you connect. The server also asks `updates.trina.app` for its own public address every 30 minutes (`MYCEL_EXIT_ADDRESS_CHECK=off` turns that off).
-- New Trina teams start with a company API key (recommended): subscription sharing is off until the owner turns it on, or an admin does (owners are told). Turn it on (one Claude or ChatGPT plan answering for the whole team) only where that plan's terms allow team use; this software setting does not grant permission under Anthropic's or OpenAI's terms. [Connection details](docs/FAQ.md)
+- New Trina teams choose how to connect AI (an API key is listed first): subscription sharing is off until the owner turns it on, or an admin does (owners are told). Turn it on (one Claude or ChatGPT plan answering for the whole team) only where that plan's terms allow team use; this software setting does not grant permission under Anthropic's or OpenAI's terms. [Connection details](docs/FAQ.md)
 - The checks decide what may be read and saved where. They do not filter what the model writes in its answer.
 - Trina AX has no security certification and is in heavy development.
 

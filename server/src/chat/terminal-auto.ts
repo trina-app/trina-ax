@@ -211,7 +211,7 @@ export function permissionPromptTool(exec: TurnExec): Tool {
       const input = a.input && typeof a.input === 'object' ? a.input as Record<string, unknown> : {}
       if (a.tool_name !== 'mcp__team__terminal_run' || typeof input.command !== 'string' || !exec.terminalAuto || !exec.appWindow)
         return out(PROMPT_DENY('Not allowed here. Ask the user in your answer instead.'), `${PERMISSION_PROMPT_TOOL} -> deny (not a run)`)
-      const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_PROMPT_CALL, args: { command: input.command }, signal: exec.abort.signal, terminal: { user: exec.spec.userId } }).catch(() => null)
+      const r = await exec.rt.relay.call({ userId: exec.spec.userId, windowId: exec.appWindow, turnId: exec.spec.turnId, chatId: exec.spec.chatId, tool: TERMINAL_PROMPT_CALL, args: { command: input.command, ...(typeof input.description === 'string' ? { description: input.description.slice(0, 300) } : {}) }, signal: exec.abort.signal, terminal: { user: exec.spec.userId } }).catch(() => null)
       if (r?.ok && r.prompt?.allow) { exec.terminalAuto.prompted.add(input.command); return out(PROMPT_ALLOW(input), `${PERMISSION_PROMPT_TOOL} -> allow (the person)`) }
       return out(PROMPT_DENY('The user did not approve this run on their computer. Do not try it again in another form; ask the user what they want.'), `${PERMISSION_PROMPT_TOOL} -> deny`)
     },

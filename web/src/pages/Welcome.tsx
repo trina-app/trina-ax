@@ -41,9 +41,7 @@ import { slackView } from '../lib/slackState'
 import { countedSteps, inviteSkill, markStepsSeen, needsAi, nextStep, offeredHere, phoneSkips, prevStep, putOffSteps, resumeStep, setupReturnStep, skillNameOf, stepAfter, stepDone, stepPosition, wantsTeam } from '../lib/welcome'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { useAiAccess } from '../store/aiAccess'
-import { isOwner, useMe, useMeStrict, useSession } from '../store/session'
-import { stepUpPending } from '../lib/stepUp'
-import { openStepUp } from '../components/stepup/StepUpDialog'
+import { isOwner, useMeStrict, useSession } from '../store/session'
 import { useMemberWelcome } from '../store/memberWelcome'
 import { toast } from '../store/ui'
 import { useWelcome } from '../store/welcome'
@@ -380,6 +378,17 @@ function WelcomeSteps() {
     if (await go(await w.update({ step: { id: 'profile', state } }), 'profile')) setBrandNote(brandFailed)
   })
 
+  /** The AI step's "나중에 하기" (launch walk, P6): only what needs AI is put off (회사 소개, its website reading), and the
+   * steps go on to the next one that works without it (내 스킬, 팀 파일, 도구 연결, 팀원 초대); none left: Home. Before,
+   * it left the whole setup. */
+  const laterAi = () => run(async () => {
+    const w = useWelcome.getState()
+    let p = w.progress
+    if (p && (p.steps.profile ?? null) === null) p = await w.update({ step: { id: 'profile', state: 'skipped' } })
+    if (p) await go(p, 'profile')
+    else leave()
+  })
+
   // a phone's own bar over the steps (computers: none): ‹ · the step · 나중에
   const bar = (title: string, later: boolean) => (computer ? undefined : <WelcomeBar title={title} onLater={later ? leave : undefined} />)
   if (loadError)
@@ -405,7 +414,7 @@ function WelcomeSteps() {
   }
   const at = step === 'done' ? null : progressAt(progress, gate ? 'ai' : step, aiReady, computer)
   return (
-    <Page bar={bar(at ? t('welcome.progress.item', { n: at.n, total: at.total, label: t(STEP_LABEL[at.step]!) }) : t('welcome.eyebrow'), step !== 'done')} scroller={scroller}>
+    <Page bar={bar(at ? t('welcome.progress.bar', { n: at.n, total: at.total, label: t(STEP_LABEL[at.step]!) }) : t('welcome.eyebrow'), step !== 'done')} scroller={scroller}>
       {/* a phone's bar says where the steps are: the heading stays for screen readers */}
       <h1 className="text-xs font-medium tracking-wide text-accent-text max-md:sr-only">{t('welcome.eyebrow')}</h1>
       {step !== 'done' && <Progress progress={progress} step={gate ? 'ai' : step} aiReady={aiReady} computer={computer} />}
@@ -417,7 +426,7 @@ function WelcomeSteps() {
         </div>
       )}
       <div ref={region} tabIndex={-1} className={back ? 'mt-2 outline-none' : 'mt-8 outline-none max-md:mt-6'} data-step={gate ? 'ai' : step}>
-        {gate && <AiStep busy={busy} onLater={computer ? leave : undefined} />}
+        {gate && <AiStep busy={busy} onLater={computer ? laterAi : undefined} />}
         {!gate && step === 'profile' && <ProfileWizardStep progress={progress} busy={busy} onContinue={(brandFailed) => void leaveProfile('done', brandFailed)} onSkip={() => void leaveProfile('skipped')} />}
         {!gate && step === 'skills' && (
           <SkillsStep nextLabel={nextLabel('skills')} busy={busy}
@@ -682,10 +691,10 @@ function ProfileLine({ profile, onSaved }: { profile: CompanyProfile; onSaved: (
 /**
  * AI 연결, only while no AI answers the owner (GET /api/me/ai-access; a managed engine or any working connection
  * skips it). One reason line, then the shared way to connect (components/onboarding/ConnectAi.tsx:
- * "Claude 구독 연결" (추천), "ChatGPT 구독 연결" and "API 키로 연결" at once, and a quiet line to the AI engines page;
- * the same panel is Home's card and the same dialog opens from "AI 연결하기" anywhere). When AI answers, the steps move
+ * "API 키로 연결", "Claude 구독 연결" and "ChatGPT 구독 연결" at once, equal buttons, none recommended; the same panel
+ * opens from Home's "AI 연결하기" and from "AI 연결하기" anywhere). When AI answers, the steps move
  * on by themselves (WelcomeSteps). "나중에
- * 하기" leaves the steps: nothing after this works without AI.
+ * 하기" puts off this step and 회사 소개 (which needs AI) and goes on to the steps that work without it (laterAi).
  */
 function AiStep({ busy, onLater }: { busy: boolean; onLater?: () => void }) {
   const t = useT()
@@ -968,10 +977,8 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
     if (!progress.doneShownAt) void useWelcome.getState().update({ doneShown: true }).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settled])
-  // 지금 하기 after the setup is finished: its steps change team settings, so a sign-in that has not confirmed it's them
-  // does that first (in a dialog, Cancel to stay here), then the step opens (QA 2026-12-05: a refusal there was a dead end)
-  const me = useMe()
-  const openStep = (s: WelcomeStep) => (stepUpPending(me) ? openStepUp('welcome', () => onStep(s)) : onStep(s))
+  // 지금 하기 after the setup is finished: the step opens (no step-up: docs/decisions/20261207-step-up-google-data-only.md)
+  const openStep = (s: WelcomeStep) => onStep(s)
   // out of the steps (on a phone their entries go: Back from where this leads never walks them again)
   const home = () => onExit('/')
   return (

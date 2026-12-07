@@ -133,6 +133,9 @@ export const DESKTOP_ABILITIES = {
   passwords: '0.30.0',
   /** Settings › AI browser links Chrome, Edge or Brave profiles of this computer from the app (app-led linking) */
   chromeLink: '0.22.0',
+  /** it opens a closed linked browser profile of this computer by itself when the AI needs it (bridge
+   * chromeProfiles.open; docs/decisions/20261207-browser-profile-opens-itself.md) */
+  openProfile: '0.43.0',
 } as const
 export type DesktopAbility = keyof typeof DESKTOP_ABILITIES
 export const lacks = (f: DeviceFacts, a: DesktopAbility) => f.kind === 'desktop' && versionBelow(f.appVersion, DESKTOP_ABILITIES[a])

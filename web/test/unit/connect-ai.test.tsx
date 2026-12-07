@@ -1,12 +1,13 @@
 // "AI 연결" wherever no AI answers (components/onboarding/ConnectAi.tsx; docs/DECISIONS.md "W2 — AI connection first"):
 // - "AI 연결하기" (the chat error, the line above the composer) opens Admin › AI connections' own dialog in place, in
-//   its simple form: every way, the API key first (docs/decisions/20261206-api-key-first-default.md), the whole team
+//   its simple form: every way, the API key first, nothing picked (docs/decisions/20261207-no-ai-connection-default.md), the whole team
 //   (no target), named after the kind (no name field), the provider's terms in one line, no password;
 // - "내 AI 연결하기" opens one's own dialog (no password, as in Settings);
 // - Admin › AI connections keeps the full dialog (name, target, the whole notice);
 // - a failed answer without AI: the owner's words and "AI 연결하기", an admin told to tell the owner;
-// - Home's one line (QA TC-5447) and the welcome step: "API 키로 연결" first (the welcome step marks it 추천); the
-//   subscriptions after it, for the owner even while sharing is off (the terms warning, then sharing on); a member's
+// - Home's one line (QA TC-5447): one "AI 연결하기" opening the welcome step's ways; the welcome step: equal ways, "API 키로
+//   연결" first, none marked or the main button; the subscriptions after it, for the owner even while sharing is off
+//   (the terms warning, then sharing on); a member's
 //   "아직 쓸 수 있는 AI가 없어요" with the ask and, only where the team allows it, a quiet "내 AI 연결하기".
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
@@ -274,49 +275,49 @@ describe('Home\'s one line without AI (QA TC-5447)', () => {
     useAiAccess.setState({ loaded: true, usable: false, requested: false, ...s })
     return mount(<MemoryRouter><NoAiCard /></MemoryRouter>)
   }
-  test('the owner: one line, ONE button "API 키로 연결", the subscriptions under "다른 방법"; no heading, no stack of three', async () => {
+  /** Home's one button, then the dialog's ways (in the dialog, outside the card) */
+  const openWays = async (m: Awaited<ReturnType<typeof card>>) => {
+    await m.until(() => m.find('no-ai-connect'), 'the one button')
+    await m.click('no-ai-connect')
+    await m.until(() => q('welcome-ai-ways'), 'the ways in the dialog')
+  }
+  test('the owner: one line, ONE button "AI 연결하기" (no way picked for them); it opens the equal ways, the API key first', async () => {
     signIn('owner')
     const m = await card({ action: 'connect_team' })
     try {
-      await m.until(() => m.find('welcome-ai-keys'), 'the key button')
+      await m.until(() => m.find('no-ai-connect'), 'the button')
       expect(m.get('no-ai-line').textContent).toBe(ko('home.noAi.connect'))
-      expect(m.get('welcome-ai-keys').textContent).toBe(ko('welcome.ai.keys'))
-      expect(m.get('welcome-ai-keys').className).toContain('bg-accent')
-      expect(m.get('no-ai-card').querySelectorAll('button').filter((b) => b.className.includes('bg-accent'))).toHaveLength(1)
+      expect(m.get('no-ai-connect').textContent).toBe(ko('aiAccess.connectTeam'))
+      expect(m.get('no-ai-card').querySelectorAll('button')).toHaveLength(1)
       expect(m.get('no-ai-card').textContent).not.toContain(ko('welcome.ai.title'))
-      expect(m.get('no-ai-card').textContent).not.toContain(ko('welcome.ai.recommended'))
-      expect(m.find('welcome-ai-ways')).toBeNull()
-      // the subscriptions wait in the menu, not on the page
-      expect(m.get('no-ai-other').textContent).toBe(ko('welcome.ai.other'))
-      expect(m.find('welcome-ai-claude')).toBeNull()
-      expect(m.find('welcome-ai-chatgpt')).toBeNull()
+      expect(m.find('welcome-ai-keys')).toBeNull()
+      expect(m.find('no-ai-other')).toBeNull()
+      await openWays(m)
+      const rows = q('welcome-ai-ways')!.querySelectorAll('button')
+      expect(rows.map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
+      expect(rows.filter((b) => b.className.includes('bg-accent'))).toHaveLength(0)
       // the key: the simple dialog on the two API keys
-      await m.click('welcome-ai-keys')
+      await m.click(q('welcome-ai-keys')!)
       await m.until(() => q('kind-anthropic-api-key'), 'the key dialog')
       expect(q('kind-openai-api-key')).not.toBeNull()
       expect(q('kind-chatgpt')).toBeNull()
       expect(q('credential-password')).toBeNull()
     } finally { await m.unmount() }
   })
-  test('the owner\'s "다른 방법" while the team shares subscriptions: Claude\'s and ChatGPT\'s sign-in, each in the existing dialog, no warning again', async () => {
+  test('the owner while the team shares subscriptions: Claude\'s and ChatGPT\'s sign-in, each in the existing dialog, no warning again', async () => {
     signIn('owner')
     const m = await card({ action: 'connect_team' })
     try {
-      await m.until(() => m.find('no-ai-other'), 'the menu button')
-      await m.click('no-ai-other')
-      await m.until(() => m.find('welcome-ai-chatgpt'), 'the menu')
-      expect(m.get('welcome-ai-claude').textContent).toContain(ko('welcome.ai.claude'))
-      expect(m.get('welcome-ai-chatgpt').textContent).toContain(ko('welcome.ai.chatgpt'))
-      expect(m.find('welcome-ai-keys')).not.toBeNull() // the one button, outside the menu
-      await m.click('welcome-ai-chatgpt')
+      await openWays(m)
+      expect(q('welcome-ai-claude')!.textContent).toContain(ko('welcome.ai.claude'))
+      expect(q('welcome-ai-chatgpt')!.textContent).toContain(ko('welcome.ai.chatgpt'))
+      await m.click(q('welcome-ai-chatgpt')!)
       await m.until(() => q('credential-submit'), 'the ChatGPT dialog')
       expect(submit().textContent).toBe(ko('credentials.chatgpt.start'))
       expect(q('kind-anthropic-oauth')).toBeNull()
       await act(async () => { body().querySelectorAll('button').find((b) => b.textContent === ko('common.cancel'))?.click() })
       await m.until(() => !q('credential-submit'), 'closed')
-      await m.click('no-ai-other')
-      await m.until(() => m.find('welcome-ai-claude'), 'the menu again')
-      await m.click('welcome-ai-claude')
+      await m.click(q('welcome-ai-claude')!)
       await m.until(() => q('credential-submit'), 'the Claude dialog')
       expect(q('plan-notice')).not.toBeNull()
       expect(calls.some((c) => c.key === 'PATCH /api/admin/credential-settings')).toBe(false)
@@ -346,16 +347,14 @@ describe('Home\'s one line without AI (QA TC-5447)', () => {
       expect(q('plan-notice')).not.toBeNull()
     } finally { await m.unmount() }
   })
-  test('a new team (sharing off), an admin: the key way is the one button, no subscription (the switch is the owner\'s)', async () => {
+  test('a new team (sharing off), an admin: the key way only, no subscription (the switch is the owner\'s)', async () => {
     shared = false
     signIn('admin')
     const m = await card({ action: 'connect_team' })
     try {
-      await m.until(() => m.find('welcome-ai-keys'), 'the key way')
-      expect(m.find('welcome-ai-claude')).toBeNull()
-      expect(m.find('no-ai-other')).toBeNull()
-      expect(m.get('welcome-ai-keys').className).toContain('bg-accent')
-      await m.click('welcome-ai-keys')
+      await openWays(m)
+      expect(q('welcome-ai-ways')!.querySelectorAll('button').map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys'])
+      await m.click(q('welcome-ai-keys')!)
       await m.until(() => q('kind-anthropic-api-key'), 'the key dialog')
       expect(q('shared-subscriptions-off')).toBeNull()
     } finally { await m.unmount() }
@@ -383,18 +382,18 @@ describe('Home\'s one line without AI (QA TC-5447)', () => {
   })
 })
 
-describe('the welcome step\'s AI connection (docs/decisions/20261206-api-key-first-default.md)', () => {
-  test('"API 키로 연결" first, the main button, marked 추천; the subscriptions after it, bordered', async () => {
+describe('the welcome step\'s AI connection (docs/decisions/20261207-no-ai-connection-default.md)', () => {
+  test('equal ways, "API 키로 연결" first, then the subscriptions; none marked recommended or the main button', async () => {
     signIn('owner')
     const m = await mount(<MemoryRouter><ConnectAiPanel /></MemoryRouter>)
     try {
       await m.until(() => m.find('welcome-ai-ways'), 'the ways')
       const rows = m.get('welcome-ai-ways').querySelectorAll('button')
       expect(rows.map((b) => b.getAttribute('data-testid'))).toEqual(['welcome-ai-keys', 'welcome-ai-claude', 'welcome-ai-chatgpt'])
-      expect(rows[0]!.className).toContain('bg-accent')
-      expect(rows.filter((b) => b.className.includes('bg-accent'))).toHaveLength(1)
-      expect(m.get('welcome-ai-keys').textContent).toContain(ko('welcome.ai.recommended'))
-      expect(m.html().split('data-testid="welcome-ai-recommended"')).toHaveLength(2) // once
+      expect(rows.filter((b) => b.className.includes('bg-accent'))).toHaveLength(0)
+      expect(new Set(rows.map((b) => b.className)).size).toBe(1) // the same button each
+      expect(m.get('welcome-ai-keys').textContent).toBe(ko('welcome.ai.keys'))
+      expect(m.html()).not.toContain('추천')
     } finally { await m.unmount() }
   })
 })

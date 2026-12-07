@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref,
 import { create } from 'zustand'
 import { errorText, isConnectionError, isServerUpdating, isTeamWaking } from '../lib/api'
 import { useAutoRetry } from '../lib/autoRetry'
+import { useServerMoving } from '../lib/serverMove'
 import { useWakeWait } from '../lib/wakeWait'
 import { useLocale, useT } from '../i18n'
 import { useUi } from '../store/ui'
@@ -107,6 +108,7 @@ export function LoadError({ error, onRetry, text, soft, what, minor, className }
   const speaks = useSpeaks(connection, minor ? 0 : 1, root)
   const { tryNow, busy } = useAutoRetry(connection, onRetry)
   const waking = connection && isTeamWaking(error)
+  const moving = useServerMoving()
   // a start that failed: the relay keeps answering "starting"; after 3 minutes say so (QA wake gap 2)
   const wake = useWakeWait(waking ? 'waking' : connection ? 'connection' : 'other')
   if (connection && (banner || !speaks)) {
@@ -115,6 +117,20 @@ export function LoadError({ error, onRetry, text, soft, what, minor, className }
       <div ref={root} className={clsx('flex justify-center py-3', className)} data-testid="load-error" data-what={what} data-state="waiting">
         <Loader2 size={16} className="animate-spin text-faint" aria-label={t('conn.retrying')} />
       </div>
+    )
+  }
+  if (connection && moving) {
+    // the hosting service is moving the server to a bigger one (lib/serverMove.ts): it reads again by itself
+    return (
+      <CalmNotice
+        rootRef={root}
+        className={className}
+        testId="load-error"
+        what={what}
+        state="moving"
+        icon={<Loader2 size={16} className="animate-spin" />}
+        title={t('conn.moving')}
+      />
     )
   }
   if (connection && isServerUpdating(error)) {

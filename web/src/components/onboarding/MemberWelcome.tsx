@@ -365,7 +365,8 @@ function FilesRow({ done }: { done: boolean }) {
   const mark = useMemberWelcome((s) => s.mark)
   const f = useMyWorkFiles({ onChange: () => void useMemberWelcome.getState().load(), onLanded: () => mark('files') })
   if (!f.available) {
-    if (!openAppLineShown({ platform: platform(), client: clientKind(), origin: pageOrigin(), guest: isGuestMe(me) })) return null
+    // a phone-width window too (launch walk, P11): the desktop app is no step to take from there
+    if (f.narrow || !openAppLineShown({ platform: platform(), client: clientKind(), origin: pageOrigin(), guest: isGuestMe(me) })) return null
     return (
       <Row id="files" done={false} optional title={t('memberWelcome.openApp')} hint={t('memberWelcome.openAppHint', { app: PRODUCT.displayName })}>
         <Link to={OPEN_APP_PATH} state={{ openAppBack: true }} className={buttonClass({ size: 'sm', className: tap })} data-testid="member-welcome-open-app">{t('memberWelcome.openAppButton')}</Link>

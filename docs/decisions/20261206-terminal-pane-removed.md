@@ -7,6 +7,8 @@
   [20261201-terminal-always-allow](20261201-terminal-always-allow.md) (the bar is now the run card)
 - Branch: fix/terminal-pane-run-ui (plan `docs/AGENTS/plan/20261206-0939-terminal-pane-run-ui.md`, PR 3 of 4; the owner
   Dion, 2026-12-06)
+- Changed 2026-12-07: the run card's headline and line ("Rule, the card's words") are replaced by
+  [20261207-run-card-follows-claude-code](20261207-run-card-follows-claude-code.md)
 
 - **Ask:** the owner saw 0.40.0's terminal pane on a Mac and called it a broken UI ("망한 UI"), then: "야 우리 비개발자를
   위한 앱이야 터미널을 안보여줘도 됨" and "터미널 다 지우는거 어떄? 비개발자가 주 인데 이런거 보여주면 참도 좋아할듯!".
