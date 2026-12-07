@@ -1536,8 +1536,9 @@ describe('the later steps and the end', () => {
       team: { id: 'gt-1', status: 'connected', account: { name: 'Acme Ops', email: 'ops@acme.example' }, access: { everyone: true, groups: [], users: [] }, usedBy: 3, connectedBy: null, connectedAt: '2026-11-20T00:00:00.000Z' } }
     routes['GET /api/integrations/google-drive'] = () => json(200, { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, personalAllowed: true, teamShares: [] })
     routes['GET /api/integrations/google-apps'] = () => json(200, { apps: ['gmail', 'calendar'].map((id) => ({ id, available: true, reason: null, status: 'disconnected', account: null, writePolicy: 'ask', serviceDown: false, tools: [] })) })
-    routes['GET /api/admin/google-drive'] = () => json(200, { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0 })
-    routes['GET /api/admin/google-drive/shares'] = () => json(200, { items: [] })
+    routes['GET /api/admin/google-drive'] = () => json(200, { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0, teamShare: null })
+    // the share list is the team's Google data (stepUp 'google-data'): the step never reads it (a new owner has no step-up)
+    routes['GET /api/admin/google-drive/shares'] = () => json(403, { error: { code: 'forbidden', message: 'forbidden', params: { reason: 'step_up_required' } } })
     routes['GET /api/admin/google-apps'] = () => json(200, { apps: [GMAIL, { ...GMAIL, id: 'calendar', team: null }] })
     routes['GET /api/admin/settings'] = () => json(200, settingsWith([]))
     routes['GET /api/admin/integrations'] = () => json(200, { items: [] })
@@ -1573,6 +1574,7 @@ describe('the later steps and the end', () => {
       await m.until(() => m.find('drive-share-dialog'), 'the Drive share dialog')
       expect(m.get('drive-share-dialog').getAttribute('data-step')).toBe('connect')
       expect(called('POST /api/admin/google-drive/shares/authorize')).toEqual([])
+      expect(called('GET /api/admin/google-drive/shares')).toEqual([])
     } finally {
       await m.unmount()
       for (const k of keys) delete routes[k]

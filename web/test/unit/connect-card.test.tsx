@@ -880,8 +880,14 @@ describe('Connect for the team on a Google card (#253)', () => {
   })
   const CONNECT = `POST /api/turns/${TURN}/connect`
   const admin = (o: { shares?: unknown[]; gmailTeam?: unknown } = {}) => {
-    routes['GET /api/admin/google-drive'] = () => json({ configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0 })
-    routes['GET /api/admin/google-drive/shares'] = () => json({ items: o.shares ?? [] })
+    // the status read carries the team share's summary (no step-up); the share list is the team's Google data
+    // (stepUp 'google-data'): the card never reads it, so here it answers as the server does without a step-up
+    type S = { id: string; name: string; account: unknown; status: string; usedBy: number; access: { everyone: boolean; groups: unknown[]; users: unknown[] } }
+    const shares = (o.shares ?? []) as S[]
+    const pick = shares.find((x) => x.status === 'connected') ?? shares[0]
+    const teamShare = pick ? { id: pick.id, name: pick.name, account: pick.account, status: pick.status, usedBy: pick.usedBy, nobody: !pick.access.everyone && !pick.access.groups.length && !pick.access.users.length } : null
+    routes['GET /api/admin/google-drive'] = () => json({ configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: shares.filter((x) => x.status === 'connected').length, teamShare })
+    routes['GET /api/admin/google-drive/shares'] = () => json({ error: { code: 'forbidden', message: 'forbidden', params: { reason: 'step_up_required' } } }, 403)
     routes['GET /api/admin/google-apps'] = () => json({ apps: [{ id: 'gmail', configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0, team: o.gmailTeam ?? null }] })
   }
   const adminCalls = () => calls.filter((c) => c.path.startsWith('/api/admin/'))
