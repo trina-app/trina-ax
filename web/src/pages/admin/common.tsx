@@ -148,7 +148,9 @@ export function AdminScope() {
   )
 }
 
-export function AdminPageHeader({ title, desc, actions, children, controls, testId, className, still }: { title: ReactNode; desc?: ReactNode; actions?: ReactNode; children?: ReactNode; controls?: ReactNode; testId?: string; className?: string; still?: boolean }) {
+/** A page's title row. `wrapDesc`: the line under the title wraps in full (a line that says what the numbers mean, like
+ * Usage's time zone and as-of time), where the other pages keep it to one line with More. */
+export function AdminPageHeader({ title, desc, actions, children, controls, testId, className, still, wrapDesc }: { title: ReactNode; desc?: ReactNode; actions?: ReactNode; children?: ReactNode; controls?: ReactNode; testId?: string; className?: string; still?: boolean; wrapDesc?: boolean }) {
   const phone = useMediaQuery('(max-width: 767.98px)')
   if (phone) {
     // A phone (docs/DECISIONS.md "Admin and Settings on phones"): the bar above says the page's name (AdminLayout's
@@ -161,7 +163,9 @@ export function AdminPageHeader({ title, desc, actions, children, controls, test
           <h2 className="sr-only">{title}</h2>
           {children && <div className="mb-2 flex flex-wrap items-center gap-2">{children}</div>}
           {/* the line on its own (two lines, then More), the buttons under it: beside them it was cut to a few words */}
-          {desc && <OneLine className="text-xs text-muted" twoOnPhone testId={testId ? `${testId}-desc` : undefined}>{desc}</OneLine>}
+          {desc && (wrapDesc
+            ? <p className="text-xs break-keep text-muted" data-testid={testId ? `${testId}-desc` : undefined}>{desc}</p>
+            : <OneLine className="text-xs text-muted" twoOnPhone testId={testId ? `${testId}-desc` : undefined}>{desc}</OneLine>)}
           {actions && <div className={clsx('flex flex-wrap items-center gap-2', desc && 'mt-2.5')} data-testid={testId ? `${testId}-actions` : undefined}>{actions}</div>}
         </div>
         {controls && (
@@ -179,7 +183,7 @@ export function AdminPageHeader({ title, desc, actions, children, controls, test
         {children}
         {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      {desc && <OneLine className="mt-1 text-xs text-muted" twoOnPhone>{desc}</OneLine>}
+      {desc && (wrapDesc ? <p className="mt-1 text-xs break-keep text-muted">{desc}</p> : <OneLine className="mt-1 text-xs text-muted" twoOnPhone>{desc}</OneLine>)}
       {/* the People pages' search and filters, under the line (like the Claude Console's Members) */}
       {controls && <div className="mt-3 flex flex-wrap items-center gap-2">{controls}</div>}
     </>

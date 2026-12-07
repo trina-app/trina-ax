@@ -4793,8 +4793,6 @@ export const ja: Record<MessageKey, string> = {
   "plugins.status.enabled": "会社全体でオン",
   "plugins.status.disabled": "オフ",
   "plugins.status.unsupported": "このサーバーでは利用不可",
-  "plugins.recommended": "おすすめ",
-  "plugins.recommendedHint": "ワークスペースの言語に合わせたおすすめです。管理者が選ぶまで何もインストールされません。",
   "plugins.hwpWriting": "オンの間は、AI が新しいハングル文書（HWPX）を作成し、既存の HWP・HWPX の書式に記入することもできます。オフにすると作成と記入も止まります。ハングル文書のテキストの読み取りと原本のダウンロードは、プラグインがなくても使えます。",
   "plugins.version": "バージョン {version}",
   "plugins.licenses": "ライセンス",

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 15:15
 - Branch: `fix/launch-qa-ui-polish`
-- Status: in progress
+- Status: done
 - Where: web/src/pages/admin. Why: launch-QA findings w24, w28, w29 for 0.44.1 (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, visual fixes on three Admin pages; no API or data change
 
@@ -40,4 +40,7 @@ none
 
 ## Result
 
-(filled in at the end)
+Done as planned. Plugins: no badge on the card or the plugin's page (strings removed, e2e asserts none). Sign-in
+methods: "Learn more" on the status line, \`mt-5 space-y-5\` above and between the domains and Try it, the domains hint
+wraps by word. Usage: \`AdminPageHeader wrapDesc\`, the line wraps in full on a computer and a phone. Checked at 1440
+and 390, light and dark, against the mock server; plugins, sign-in-methods, my-usage and usage-console e2e pass.

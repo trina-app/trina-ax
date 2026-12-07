@@ -4787,8 +4787,6 @@ export const zh: Record<MessageKey, string> = {
   "plugins.status.enabled": "已对全公司开启",
   "plugins.status.disabled": "已关闭",
   "plugins.status.unsupported": "此处不可用",
-  "plugins.recommended": "推荐",
-  "plugins.recommendedHint": "根据你的工作区语言推荐。在管理员选择安装之前，不会安装任何内容。",
   "plugins.hwpWriting": "开启时，AI 还可以新建韩文（HWPX）文档，并填写已有的 HWP 和 HWPX 表单。关闭后，这些功能也会停止。读取韩文（HWP）文档的文字和下载原件不需要此插件。",
   "plugins.version": "版本{version}",
   "plugins.licenses": "许可证",
