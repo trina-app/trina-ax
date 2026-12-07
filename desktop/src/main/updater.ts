@@ -18,17 +18,22 @@
 // signed release (its `linux` entry for this processor); it replaces the AppImage when the app quits. Linux .deb: no
 // updater; the team's signed /downloads/<channel>.json is read and a newer `linux` version is said once, with a button
 // for the download page (docs/decisions/20261119-linux-desktop-app.md).
+// A newer release while one waits for a restart (2026-12-07: 0.42 waited, 0.43 was out, the menu said 0.42): the checks
+// go on, and a newer version is downloaded and verified the same way; only then does it replace the waiting one, so a
+// restart goes straight to the newest. Until then the waiting one stays installable: Windows and the AppImage keep its
+// verified file outside electron-updater's `pending` folder (which a new download empties), Squirrel.Mac keeps what it
+// staged until it stages the newer zip.
 // Store build (process.mas, process.windowsStore): off; the store updates it.
-import { closeSync, createReadStream, existsSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { app, autoUpdater as nativeUpdater, BaseWindow, dialog, powerMonitor, session, shell } from 'electron'
 import { DEV_SESSION_COOKIE, SESSION_COOKIE } from '@mycel/shared/api/common'
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
 import { PRODUCT } from '@mycel/shared/product'
 import { t, type UiLocale } from '../common/i18n'
 import { partitionFor } from '../common/teams'
-import { CHECK_EVERY_MS, FIRST_CHECK_MS, feedUrlFor, genericFeed, macNotice, selfUpdatingMac, storeBuild, updateMode, type UpdateMode } from '../common/update'
+import { CHECK_EVERY_MS, compareVersions, FIRST_CHECK_MS, feedUrlFor, genericFeed, macNotice, selfUpdatingMac, storeBuild, updateMode, type UpdateMode } from '../common/update'
 import { linuxNotice, manifestSources, verificationRequired, verifyInstaller } from '../common/update-verify'
 import { idleRestartAllowed, readOnlyRefusal, stagedPending, type Resume } from '../common/update-guard'
 import { debug } from './debug'
@@ -49,10 +54,12 @@ export interface UpdaterHost {
 
 /** how often a ready update looks whether the computer is idle enough to restart into it */
 const IDLE_CHECK_MS = 60_000
+/** next to electron-updater's `pending` folder (in its cache folder): the ready installer while a newer one downloads */
+const KEPT_DIR = 'kept'
 
 export class DesktopUpdater {
   readonly mode: UpdateMode
-  /** a downloaded update waiting for a restart (Windows) */
+  /** a verified update waiting for a restart (all platforms); only a newer verified one replaces it */
   ready: string | null = null
   private timer?: NodeJS.Timeout
   private busy = false
@@ -63,8 +70,10 @@ export class DesktopUpdater {
   /** versions whose download the signed release contradicted: not downloaded again in this run */
   private refused = new Set<string>()
   private noticed = new Set<string>()
-  /** the installer that passed verifyInstaller: restartNow and the quit handler install only that path with that SHA-256 */
-  private verified: { file: string; sha256: string } | null = null
+  /** the installer that passed verifyInstaller: restartNow and the quit handler install only that path with that SHA-256
+   * (`record`: electron-updater's download record for it, put back before an install: a newer download changes it) */
+  private verified: Verified | null = null
+  private keptCleaned = false
   private verifying = false
   private quitHandler = false
   private updater: typeof import('electron-updater').autoUpdater | null = null
@@ -111,17 +120,19 @@ export class DesktopUpdater {
    * in the background after that). */
   async check(told?: (r: CheckResult) => void): Promise<void> {
     const team = this.host.team()
-    if (!team || this.busy || this.ready || this.verifying) { told?.(this.ready ? { ready: this.ready } : team ? 'failed' : 'signed-out'); return }
+    // a ready update does not stop the check: a newer release replaces it (verifyDownload)
+    if (!team || this.busy || this.verifying) { told?.(this.ready ? { ready: this.ready } : team ? 'failed' : 'signed-out'); return }
     this.busy = true
     let said = false
-    const say = (r: CheckResult) => { if (!said) { said = true; told?.(r) } }
+    // nothing newer than the ready update, or nothing could be read: the ready one is what there is
+    const say = (r: CheckResult) => { if (!said) { said = true; told?.(this.ready && (r === 'latest' || r === 'failed') ? { ready: this.ready } : r) } }
     try {
       if (this.mode === 'auto-install' && this.mac) {
         // a team server that offers no Mac update feed yet (older than 0.5.5, or no Mac app in its release): the notice.
         // Only then: a download that broke off is simply tried again at the next check
         try { await this.checkWindows(team, say) } catch (e) {
           debug('mac update feed', (e as Error).message)
-          if ((e as { code?: string }).code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND') say(await this.checkMac(team, !!told) ? 'shown' : 'latest')
+          if ((e as { code?: string }).code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' && !this.ready) say(await this.checkMac(team, !!told) ? 'shown' : 'latest')
           else say('failed')
         }
       } else if (this.mode === 'auto-install') await this.checkWindows(team, say)
@@ -159,8 +170,7 @@ export class DesktopUpdater {
   }
 
   private async manualCheck(): Promise<CheckResult> {
-    if (this.ready) return { ready: this.ready }
-    if (!this.host.team()) return 'signed-out'
+    if (!this.host.team()) return this.ready ? { ready: this.ready } : 'signed-out'
     // the timer's check (or its download) is on: what it found, once it knows (a download that takes long: that it runs)
     for (let waited = 0; this.busy || this.verifying; waited += 250) {
       if (this.downloading) return { downloading: this.downloading }
@@ -168,7 +178,7 @@ export class DesktopUpdater {
       if (waited >= 60_000) return 'failed'
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
-    if (this.ready) return { ready: this.ready }
+    // also with an update ready: the feed may offer a newer one (check says which)
     return new Promise<CheckResult>((resolve) => { void this.check(resolve) })
   }
 
@@ -183,7 +193,14 @@ export class DesktopUpdater {
     if (!r?.isUpdateAvailable) return say('latest')
     // a version refused before in this run (its own line said why): this app stays as it is
     if (this.refused.has(r.updateInfo.version)) return say('failed')
-    if (this.verifying || this.ready) return
+    if (this.verifying) return
+    if (this.ready) {
+      // the ready update is this version (or newer): nothing to download
+      if (compareVersions(r.updateInfo.version, this.ready) <= 0) return say({ ready: this.ready })
+      // a newer one: its download empties electron-updater's folder, so the ready installer moves out first and stays
+      // installable until the newer one is verified. If it cannot be moved, the ready one stays and nothing downloads
+      if (!this.keepReady()) return say({ ready: this.ready })
+    }
     this.downloading = r.updateInfo.version
     say({ downloading: r.updateInfo.version })
     await u.downloadUpdate()
@@ -208,13 +225,45 @@ export class DesktopUpdater {
     autoUpdater.on('update-downloaded', (info) => void this.verifyDownload(info.version, info.downloadedFile))
     autoUpdater.on('error', (e) => debug('updater error', e?.message ?? String(e)))
     this.updater = autoUpdater
+    await this.dropKept()
     return autoUpdater
+  }
+
+  /** an installer an earlier run kept (it installed, or the app quit before the newer one was checked): deleted once */
+  private async dropKept() {
+    if (this.keptCleaned || this.ready || this.mac) return
+    this.keptCleaned = true
+    try {
+      const h = await (this.updater as unknown as { getOrCreateDownloadHelper?(): Promise<{ cacheDir: string }> } | null)?.getOrCreateDownloadHelper?.()
+      if (h?.cacheDir) rmSync(join(h.cacheDir, KEPT_DIR), { recursive: true, force: true })
+    } catch (e) { debug('update kept', (e as Error).message) }
+  }
+
+  /** Windows and the AppImage: move the ready, verified installer out of electron-updater's `pending` folder (a new
+   * download empties it) into `kept` beside it, same name; false when it cannot be moved. Mac: Squirrel.Mac holds it. */
+  private keepReady(): boolean {
+    if (this.mac) return true
+    const v = this.verified
+    const cacheDir = helperOf(this.updater)?.cacheDir
+    if (!v || !cacheDir) return false
+    const to = join(cacheDir, KEPT_DIR, basename(v.file))
+    if (v.file === to) return true
+    try {
+      mkdirSync(dirname(to), { recursive: true })
+      renameSync(v.file, to)
+    } catch (e) {
+      debug('update keep', (e as Error).message)
+      return false
+    }
+    this.verified = { ...v, file: to, record: v.record && { ...v.record, _file: to } }
+    return true
   }
 
   /** Install only what the signed release names (the header): ready + install on quit, or delete + tell. The event
    * comes from downloadUpdate (checkWindows), which is not called again while this runs. */
   private async verifyDownload(version: string, file: string) {
-    if (this.verifying || this.ready) return
+    // a ready update is replaced only by a newer one
+    if (this.verifying || (this.ready && compareVersions(version, this.ready) <= 0)) return
     this.verifying = true
     this.downloading = version
     try {
@@ -230,14 +279,18 @@ export class DesktopUpdater {
         return
       }
       debug('update verified', version, v.keyId)
-      this.verified = { file, sha256: v.sha256 }
+      // the ready one (if any) stays until this one is taken
+      const prev = this.verified
+      const rec = helperOf(this.updater)
+      this.verified = { file, sha256: v.sha256, record: rec ? { _file: file, _packageFile: rec._packageFile, versionInfo: rec.versionInfo, fileInfo: rec.fileInfo, _downloadedFileInfo: rec._downloadedFileInfo } : null }
       if (this.mac) {
         // Squirrel.Mac fetches the checked zip from electron-updater's local proxy and stages it; it installs on quit
         // by itself from then on (no quit handler here)
         try { await this.squirrelTakes() } catch (e) {
           const message = (e as Error).message
           console.warn(`[desktop] update ${version} not installed: ${message}`)
-          this.verified = null
+          // Squirrel.Mac still holds the ready one (it replaces what it staged only when it takes a newer zip)
+          this.verified = this.ready ? prev : null
           // the one case the person can fix: the app runs from the dmg or a translocated download. Any other refusal is
           // tried again at the next check, quietly, and said (download page) the second time
           if (readOnlyRefusal(message) || !app.isInApplicationsFolder()) {
@@ -255,6 +308,8 @@ export class DesktopUpdater {
       }
       this.installOnQuit()
       this.becameReady(version)
+      // the replaced installer (kept while this one downloaded)
+      if (prev && prev.file !== file) try { rmSync(prev.file, { force: true }) } catch {}
     } finally {
       this.verifying = false
       this.downloading = null
@@ -316,6 +371,9 @@ export class DesktopUpdater {
   /** the file electron-updater would run is the one that was verified, with the same bytes now (hashed again right
    * before the install: nothing may have replaced it since) */
   private installsVerified(): boolean {
+    // a newer download since (refused, failed, still being checked) changed electron-updater's record: back to this one
+    const h = helperOf(this.updater)
+    if (h && this.verified?.record) Object.assign(h, this.verified.record)
     const p = (this.updater as unknown as { installerPath?: string | null } | null)?.installerPath ?? null
     if (!this.verified || p !== this.verified.file) return false
     let now: string | null = null
@@ -360,7 +418,8 @@ export class DesktopUpdater {
 
   /** restart into the ready update when nobody uses the app and nothing would be lost; the open page comes back */
   async idleRestart(): Promise<boolean> {
-    if (!this.ready || this.idleChecking) return false
+    // a newer update on its way (downloading or being checked): wait for it rather than restart into the older one
+    if (!this.ready || this.idleChecking || this.downloading || this.verifying) return false
     this.idleChecking = true
     try {
       const quiet = () => {
@@ -516,6 +575,11 @@ export class DesktopUpdater {
 type CheckResult = 'latest' | 'shown' | 'signed-out' | 'failed' | { downloading: string } | { ready: string }
 
 type Verdict = { ok: true; keyId: string; sha256: string } | { ok: false; reason: string; unread?: boolean }
+
+/** electron-updater's record of the downloaded file (DownloadedUpdateHelper, 6.8.10): what install() runs */
+interface DownloadRecord { _file: string | null; _packageFile: string | null; versionInfo: unknown; fileInfo: unknown; _downloadedFileInfo: unknown }
+type Verified = { file: string; sha256: string; record: DownloadRecord | null }
+const helperOf = (u: unknown) => (u as { downloadedUpdateHelper?: (DownloadRecord & { cacheDir: string }) | null } | null)?.downloadedUpdateHelper ?? null
 const MANIFEST_MAX = 400_000
 
 /** SHA-256 (hex) of a file, read in 1 MiB pieces (the quit handler cannot wait for a promise) */

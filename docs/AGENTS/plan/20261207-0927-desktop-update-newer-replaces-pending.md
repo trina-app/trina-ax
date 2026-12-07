@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 09:27
 - Branch: `fix/desktop-update-newer-replaces-pending`
-- Status: in progress
+- Status: done
 - Where: desktop/src/main/updater.ts. Why: the desktop updater is a desktop main-process concern (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a bug fix in the desktop app's update check with no new setting or API
 
@@ -58,4 +58,12 @@ desktop update unit tests.
 
 ## Result
 
-(filled in at the end)
+Built as planned in desktop/src/main/updater.ts: the checks no longer stop at `ready`; a found version is compared with
+the ready one (same or older: nothing downloads, the menu says it is ready); before a newer download on Windows and the
+AppImage the verified installer moves to `<electron-updater cache>/kept/<same name>` (if it cannot move, nothing
+downloads); the verified file's electron-updater download record is remembered and put back before every install, so
+a refused, broken-off or still-unchecked newer download never changes what installs; the replaced installer is deleted
+once the newer one is ready, and a kept file from an earlier run once per run. Mac: Squirrel.Mac only gets the newer
+zip after it is verified; a refusal (ours or Squirrel's) leaves the staged one. An idle restart waits while a newer
+update downloads or is checked. 9 new unit tests (Windows, Mac, AppImage); 7 of them fail on the old code.
+Not run on a real Mac or Windows install.
