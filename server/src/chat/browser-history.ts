@@ -59,6 +59,12 @@ export function historyTool(exec: TurnExec): Tool {
         db: rt.db, chrome: rt.chrome, userId: spec.userId, profiles: exec.chromeProfiles, tz: exec.shownZone, now: Date.now(),
         teamHosts: teamHosts(rt.ctx), ask: true, timeoutMs: HISTORY_WAIT, signal: exec.abort.signal,
         denied: exec.historyDenied,
+        // a closed profile it needs opens by itself, as for a browser call (chat/tools.ts)
+        wake: async (id) => {
+          const w = await rt.computers.wake(spec.userId, id, () => rt.chrome.online(id), { via: { kind: 'chat', chatId: spec.chatId }, signal: exec.abort.signal })
+          if (w === 'online') for (const p of exec.chromeProfiles) if (p.linkId === id) { p.online = true; delete p.opens }
+          return w
+        },
         // the step says where to look while the window that asks is open
         asking: (profile) => exec.patchToolStep(HISTORY_TOOL, (st) => { before ??= st.label; return { label: `${before} · ${tr('historyAsking', spec.locale, { profile: exec.redact(profile) })}`.slice(0, 500) } }),
       }, args)

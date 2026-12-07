@@ -919,6 +919,14 @@ describe('/welcome', () => {
       await m.click('welcome-later')
       await m.until(() => stepOf(m) === 'skills', '내 스킬, not Home')
       expect(progress!.steps.profile).toBe('skipped')
+      // and says why, once, on the step it lands on (launch QA w12): 회사 소개 waits for AI
+      expect(m.get('welcome-ai-later-note').textContent).toBe('회사 소개는 AI가 있어야 해요. AI를 연결한 뒤에 할 수 있어요.')
+      await m.click('skills-later')
+      await m.until(() => stepOf(m) === 'files', '팀 파일')
+      expect(m.find('welcome-ai-later-note')).toBeNull()
+      // 팀 파일 without AI never says the AI picks the files (launch QA w13; this fake browser opens no folder, so its
+      // start is the hand-picked one; the folder start's own words: e2e no-ai.spec.ts)
+      expect(m.get('welcome-team-files-desc').textContent).not.toContain('AI가 파일 이름')
     } finally { await m.unmount() }
   })
 
@@ -1004,13 +1012,30 @@ describe('/welcome', () => {
       expect(label(m, 'ai')).toBe(translate('ko', 'welcome.progress.item', { n: 1, total: 6, label: translate('ko', 'welcome.progress.ai') }))
     } finally { await m.unmount() }
     useWelcome.getState().reset()
-    // 회사 소개 put off without AI: the steps go on with the AI step on the bar, still not "put off"
+    // 회사 소개 put off without AI: the steps go on with the AI step on the bar, still not "put off"; 회사 소개 waits for
+    // AI (launch QA w12): its bar is not filled as passed and it says so, never "나중에 하기로 했어요"
     progress = { ...atProfile(), steps: { ai: 'skipped', profile: 'skipped', result: null, skills: null, files: null, invite: null } }
     m = await app()
     try {
       await m.until(() => stepOf(m) === 'skills', '내 스킬')
       expect(label(m, 'ai')).not.toContain(putOff)
+      expect(label(m, 'profile')).not.toContain(putOff)
+      expect(label(m, 'profile')).toContain(translate('ko', 'welcome.progress.needsAi'))
+      const seg = m.get('welcome-progress').querySelector('[data-progress-step="profile"]')!
+      expect(seg.getAttribute('data-waits-ai')).toBe('true')
+      expect(seg.querySelector('span')!.getAttribute('class')).toContain('bg-hover')
+      expect(seg.querySelector('span')!.getAttribute('class')).not.toContain('bg-accent')
+    } finally { await m.unmount() }
+    useWelcome.getState().reset()
+    // with AI, a 회사 소개 put off is just put off again
+    ai = { usable: true, action: 'connect_team', requested: false }
+    useAiAccess.getState().reset()
+    progress = { ...atProfile(), steps: { ai: 'done', profile: 'skipped', result: null, skills: null, files: null, invite: null } }
+    m = await app()
+    try {
+      await m.until(() => stepOf(m) === 'skills', '내 스킬')
       expect(label(m, 'profile')).toContain(putOff)
+      expect(m.get('welcome-progress').querySelector('[data-progress-step="profile"]')!.getAttribute('data-waits-ai')).toBeNull()
     } finally { await m.unmount() }
   })
 })
@@ -1129,7 +1154,9 @@ describe('the later steps and the end', () => {
       expect(progress!.finishedAt).not.toBeNull()
       expect(m.find('welcome-progress')).toBeNull()
       expect(m.find('welcome-back')).toBeNull()
-      expect(m.get('welcome-done').querySelector('h2')?.textContent).toBe('준비 끝났어요')
+      // 도구 연결 was put off: not "준비 끝났어요" (launch QA w16), the rest is on Home
+      expect(m.get('welcome-done').querySelector('h2')?.textContent).toBe('거의 다 됐어요')
+      expect(m.get('welcome-done').textContent).toContain('나머지는 홈에서 언제든 할 수 있어요.')
       // the five steps, in their order; no first result, no 회사 소개서 line
       expect(m.container.querySelectorAll('[data-testid="welcome-done-row"]').map((r) => r.getAttribute('data-step'))).toEqual(['profile', 'skills', 'files', 'tools', 'invite'])
       expect(m.get('welcome-done').textContent).not.toContain('회사 소개서')
@@ -1176,6 +1203,32 @@ describe('the later steps and the end', () => {
     } finally { await m.unmount() }
   })
 
+  test('no AI at the end (launch QA w16): 회사 소개 put off with the AI step says "AI를 연결하면 할 수 있어요" with no 지금 하기; the title is "거의 다 됐어요"; the invite message does not ask for an own AI account (w15)', async () => {
+    signIn('owner')
+    ai = { usable: false, action: 'connect_team', requested: false }
+    progress = ran({ steps: { ai: 'skipped', profile: 'skipped', result: null, skills: 'skipped', files: 'skipped', tools: 'skipped', invite: null } })
+    withGroup()
+    openLink({ memberAi: 'connect_own' })
+    const m = await app()
+    const row = (s: string) => m.container.querySelector(`[data-testid="welcome-done-row"][data-step="${s}"]`)!
+    try {
+      await m.until(() => m.find('team-link-message'), 'the message')
+      expect((m.get('team-link-message') as unknown as { value: string }).value).not.toContain(translate('ko', 'teamLink.msg.ownAi'))
+      await m.click('invite-step-skip')
+      await m.until(() => m.find('welcome-done-summary'), 'the end screen')
+      expect(m.get('welcome-done').querySelector('h2')?.textContent).toBe('거의 다 됐어요')
+      expect(row('profile').getAttribute('data-state')).toBe('needs-ai')
+      expect(row('profile').textContent).toContain('AI를 연결하면 할 수 있어요')
+      expect(row('profile').querySelector('button')).toBeNull()
+      expect(row('skills').getAttribute('data-state')).toBe('later')
+      expect(row('skills').querySelector('button')).not.toBeNull()
+      expect(m.find('welcome-done-ai')).not.toBeNull()
+    } finally {
+      ai = { usable: true, action: 'connect_team', requested: false }
+      await m.unmount()
+    }
+  })
+
   test('the invite with a shared skill: the link made for it, the message names it; the end screen sums the steps up with their facts (where the intro went, the skills, the files in the team\'s home at every level, the team\'s tools, the team link and who came in); a fact that cannot be read leaves its row without it', async () => {
     signIn('owner')
     // a team whose start ran since "Team folder basics": its home is shared/
@@ -1211,6 +1264,10 @@ describe('the later steps and the end', () => {
       expect(read).not.toContain('shared/회의록')
       expect(fact('tools')).toBe(' · Google Drive 각자 연결하도록 권했어요')
       expect(fact('invite')).toBe(' · 팀 링크를 만들었어요 · 2명 들어왔어요')
+      // every step done, AI answers: the one time it says "준비 끝났어요", with no line about what is left
+      expect(m.get('welcome-done').querySelector('h2')?.textContent).toBe('준비 끝났어요')
+      expect(m.get('welcome-done').getAttribute('data-left')).toBeNull()
+      expect(m.get('welcome-done').textContent).not.toContain('나머지는 홈에서')
       // no "'견적서 쓰기' 먼저 써 보기" any more: 내 설정 시작 is the one primary
       expect(m.find('welcome-done-try')).toBeNull()
       expect(m.get('welcome-done-home').textContent).toBe('내 설정 시작')

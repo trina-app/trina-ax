@@ -5,6 +5,8 @@
 // A phone (below 768 px): each app is one row to tap (no outline Connect buttons), and the apps that are set up in a
 // terminal on a computer (Claude Code, Codex) say so instead of opening their steps. With the connector off, the server
 // setup lines to copy are a computer's: the phone says Off and "컴퓨터에서 설정해요" (QA TC-270, ADM-15).
+// A hosted team (me.server.deployment 'hosted') has no server setup to do: the header drops "turned on in the server
+// setup", and with the connector off phone and computer show one plain line instead of the setup lines (launch QA w27).
 import clsx from 'clsx'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -19,15 +21,17 @@ import { ConnectorAddress } from '../AiApps'
 import { ConnectionRow, connectionLogo } from '../../components/integrations/ConnectionRow'
 import { AdminPageHeader, Loadable, useLoad } from './common'
 import { settingDesc, settingName } from '../../components/settings/SettingRow'
+import { useMe } from '../../store/session'
 
 export default function AdminAiApps() {
   const t = useT()
   const [openApp, setOpenApp] = useState<AiApp | null>(null)
   const state = useLoad(() => api.call(REMOTE_MCP.listRemoteConnectors))
   const phone = useMediaQuery('(max-width: 767.98px)')
+  const hosted = useMe()?.server.deployment === 'hosted'
   return (
     <>
-      <AdminPageHeader title={t('aiApps.title')} desc={t('aiApps.adminDesc')} testId="admin-ai-apps-header" />
+      <AdminPageHeader title={t('aiApps.title')} desc={t(hosted ? 'aiApps.adminDescHosted' : 'aiApps.adminDesc')} testId="admin-ai-apps-header" />
       <Loadable state={state} lines={3}>
         {(remote) => {
           const on = remote.configured && !!remote.resource
@@ -39,7 +43,7 @@ export default function AdminAiApps() {
                   {t('appConnectors.guide')}<ExternalLink size={12} aria-hidden />
                 </a>
               </p>
-              {on && remote.resource ? <ConnectorAddress resource={remote.resource} /> : phone ? (
+              {on && remote.resource ? <ConnectorAddress resource={remote.resource} /> : phone && !hosted ? (
                 <div data-testid="ai-apps-on-computer">
                   <p className={settingName}>{t('admin.onComputer')}</p>
                   <p className={clsx('mt-0.5', settingDesc)}>{t('admin.onComputerAiApps')}</p>

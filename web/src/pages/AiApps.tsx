@@ -86,7 +86,7 @@ export default function AiApps() {
       <div><h2 className="text-title font-semibold max-md:sr-only">{t('aiApps.title')}</h2><p className="mt-1 text-sm text-muted max-md:mt-0">{t('aiApps.lead')}</p></div>
       {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
       {!items && !error && <Skeleton lines={2} />}
-      {items && !on && (phone ? <p className="text-sm text-muted" data-testid="ai-apps-off">{t(isAdmin ? 'aiApps.offOnComputer' : 'aiApps.off')}</p> : <ConnectorOff admin={isAdmin} />)}
+      {items && !on && (phone ? <p className="text-sm text-muted" data-testid="ai-apps-off">{t(!isAdmin ? 'aiApps.off' : me.server.deployment === 'hosted' ? 'aiApps.offHosted' : 'aiApps.offOnComputer')}</p> : <ConnectorOff admin={isAdmin} />)}
       {items && on && resource && !phone && <ConnectorAddress resource={resource} />}
       {items && !phone && <ul className="-mx-2 divide-y divide-line" data-testid="ai-app-list"><AiAppRows on={on} onConnect={setOpenApp} connected={items} /></ul>}
       {items && on && phone && <p className="text-sm text-muted" data-testid="ai-apps-on-computer">{t('aiApps.onComputer')}</p>}

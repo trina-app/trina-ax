@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import fs from 'node:fs'
 import path from 'node:path'
 import { Plan, backupRetentionDays, setPlanForTests } from '../../server/src/system/limits'
+import { hostMessages } from '../../server/src/system/messages-linux'
 import { DICTS, format, loadLocale } from '../../web/src/i18n'
 import { harness, withOwner, type Client, type Harness } from './a-lib'
 
@@ -39,8 +40,23 @@ describe('the Backups card says that number', () => {
       expect({ l, fixed: /14/.test(template) }).toEqual({ l, fixed: false })
       expect({ l, three: format(template, { days: 3 }, l).includes('3') }).toEqual({ l, three: true })
     }
-    expect(format(DICTS.en['system.backupsDesc'], { days: 3 }, 'en')).toBe('A backup is made every day and kept for 3 days.')
-    expect(format(DICTS.en['system.backupsDesc'], { days: 1 }, 'en')).toBe('A backup is made every day and kept for 1 day.')
+    expect(format(DICTS.en['system.backupsDesc'], { days: 3 }, 'en')).toBe('Saved on this server every night and kept for 3 days.')
+    expect(format(DICTS.en['system.backupsDesc'], { days: 1 }, 'en')).toBe('Saved on this server every night and kept for 1 day.')
+  })
+
+  // launch QA 0.44.1: the nightly backup is a copy on the team server's own disk (data/backups, team/.system/backups),
+  // hosted teams too (no VM snapshots); the card and the Linux/hosted "No backup yet" check say where it is and promise
+  // no copy anywhere else
+  test('the Backups text and the hosted "No backup yet" line say the copy is on this server, nothing off-site', async () => {
+    const onServer: Record<(typeof LOCALES)[number], string> = { en: 'this server', ko: '이 서버', id: 'server ini', ja: 'このサーバー', es: 'este servidor', zh: '这台服务器' }
+    const offsite = /off-?site|cloud|클라우드|외부|クラウド|nube|云/i
+    const none = hostMessages('hosted', { id: 'x', base: '/var/lib/mycel' }).backupNone as Record<string, string>
+    for (const l of LOCALES) {
+      await loadLocale(l)
+      const card = format(DICTS[l]['system.backupsDesc'], { days: 3 }, l)
+      expect({ l, card: card.includes(onServer[l]), none: none[l].includes(onServer[l]) }).toEqual({ l, card: true, none: true })
+      expect({ l, offsite: offsite.test(card) || offsite.test(none[l]) }).toEqual({ l, offsite: false })
+    }
   })
 
   test('System.tsx passes the server\'s retentionDays to the text', () => {

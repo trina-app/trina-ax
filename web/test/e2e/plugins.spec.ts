@@ -1,5 +1,5 @@
-// Admin > Plugins against the mock server (web/test/mock/plugins.ts): the Korean workspace sees HWP Preview recommended
-// and installable from the official list, nothing installed until an admin approves the permission prompt (the optional
+// Admin > Plugins against the mock server (web/test/mock/plugins.ts): the Korean workspace sees HWP Preview (no
+// "Recommended" badge: we do not recommend, launch QA 0.44.1) and installable from the official list, nothing installed until an admin approves the permission prompt (the optional
 // page-image permission starts ticked and the prompt says so); a skill pack installs only through the prompt, then turns
 // off, on and is removed; a file upload shows its trust and can be cancelled; a refused package says why. Core adds,
 // by the HWP plugin's id, that it also turns on writing and filling Hangul documents (its package text is pinned).
@@ -20,7 +20,7 @@ const openPage = async (card: ReturnType<typeof catalogRow>) => { await card.get
 const backToList = async (page: Page, card: ReturnType<typeof catalogRow>) => { await page.getByTestId('plugin-back').click(); await expect(card.getByTestId('plugin-open')).toBeFocused() }
 const nothingInstalled = (page: Page) => expect(page.getByTestId('plugins-installed')).toHaveCount(0)
 
-test('Korean workspace: HWP is recommended and installs through the permission prompt; so does a skill pack', async ({ page }) => {
+test('Korean workspace: HWP shows no Recommended badge and installs through the permission prompt; so does a skill pack', async ({ page }) => {
   await reset(page, { teamLocale: 'ko', usersFollowTeam: true })
   const errors = watchConsole(page)
   await signIn(page)
@@ -32,7 +32,7 @@ test('Korean workspace: HWP is recommended and installs through the permission p
   await expect(page.getByTestId('plugin-count')).toHaveText('2')
   const hwp = catalogRow(page, 'app.trina.hwp-preview')
   await expect(hwp).toContainText('한글 문서 미리보기')
-  await expect(hwp.getByTestId('plugin-recommended')).toHaveText('추천')
+  await expect(page.getByTestId('plugin-recommended')).toHaveCount(0)
   await shot(page, 'plugins-ko-catalog.png')
   // the search narrows the cards; nothing matching says so once
   await page.getByTestId('plugin-search').fill('회의록')
@@ -44,7 +44,7 @@ test('Korean workspace: HWP is recommended and installs through the permission p
   // the plugin's page: what it will do, where it runs
   const hwpPage = await openPage(hwp)
   await expect(hwpPage.getByRole('heading', { name: '한글 문서 미리보기' })).toBeVisible()
-  await expect(hwpPage.getByTestId('plugin-recommended')).toHaveText('추천')
+  await expect(hwpPage.getByTestId('plugin-recommended')).toHaveCount(0)
   await expect(hwpPage.getByTestId('plugin-not-yet')).toHaveCount(0)
   await expect(hwpPage).toContainText('이 서버의 격리된 프로세스에서 프로그램을 실행해요')
   await expect(hwpPage).toContainText('Linux x64 (glibc 2.39 이상)')
@@ -112,7 +112,7 @@ test('Korean workspace: HWP is recommended and installs through the permission p
   expect(realErrors(errors).filter((e) => !/status of 404/.test(e))).toEqual([])
 })
 
-test('English workspace: no recommendation; an uploaded test build shows its warning; a refused package says why', async ({ page }) => {
+test('English workspace: an uploaded test build shows its warning; a refused package says why', async ({ page }) => {
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   await signIn(page)
   await page.goto('/admin/plugins')
@@ -206,14 +206,12 @@ test('narrow screen', async ({ page }) => {
   await signIn(page)
   await page.goto('/admin/plugins')
   const hwp = catalogRow(page, 'app.trina.hwp-preview')
-  // a phone's row is one line (TC-269): "Recommended" is on the plugin's page
-  await expect(hwp.getByTestId('plugin-recommended')).toBeHidden()
+  // a phone's row is one line (TC-269)
   await expect(page.getByTestId('plugins-community').getByRole('link', { name: /플러그인 만들기/ })).toBeVisible()
   // nothing is wider than the phone
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await shot(page, 'plugins-ko-mobile.png')
   await openPage(hwp)
-  await expect(page.getByTestId('plugin-detail').getByTestId('plugin-recommended')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await shot(page, 'plugins-ko-mobile-page.png')
 })

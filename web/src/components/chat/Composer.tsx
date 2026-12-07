@@ -358,6 +358,11 @@ export default function Composer({
   const waiting = !!waitsFor && !answering && !ready.length && text.trim() === waitsFor.text.trim()
   // typed (or attached) while nothing can answer: held, with its line under the box
   const held = !!blocked && !answering && (text.trim().length > 0 || ready.length > 0)
+  // its line in view as it appears, and again on Enter (launch QA w18: at 1440×900 Home's no-AI notice sat under the
+  // fold and typing seemed to do nothing). Only the nearest scroll: a box already in view does not move
+  const heldLine = useRef<HTMLElement>(null)
+  const revealHeld = () => requestAnimationFrame(() => heldLine.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }))
+  useEffect(() => { if (held) revealHeld() }, [held])
   // also while an answer runs: the chat keeps the message waiting and sends it when the answer is done. An answer to
   // the AI's question is the text alone (an upload in progress does not hold it up).
   // a free-roam demo whose AI is used up (store/demo.ts): nothing goes to the AI any more; one line under the box says so
@@ -373,6 +378,7 @@ export default function Composer({
     setLimitText(isApiError(e, 'budget_exceeded') ? text : null)
   }
   const send = async (anyway: boolean) => {
+    if (held) revealHeld()
     if (!canSend) return
     if (!secret.pass(anyway)) return
     setSending(true)
@@ -603,12 +609,12 @@ export default function Composer({
       stop={running ? { onStop: stop, onError: (e) => setError(errorText(e, locale, t('error.network'))), testId: 'stop' } : null}
       footer={!status && (footer || who) ? <>{footer}{footer && who ? ' ' : null}{who}</> : null}
       below={held && blockedAction ? (
-        <div role="status" className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg border border-accent/40 bg-accent-soft px-3 py-2.5 text-center" data-testid="composer-blocked">
+        <div ref={heldLine as Ref<HTMLDivElement>} role="status" className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg border border-accent/40 bg-accent-soft px-3 py-2.5 text-center" data-testid="composer-blocked">
           <p className="text-sm font-medium break-keep text-ink">{status}</p>
           {blockedAction}
         </div>
       ) : status ? (
-        <p role="status" className="px-2 pt-1.5 text-center text-micro break-keep text-muted" data-testid={held ? 'composer-blocked' : 'composer-waits'}>{status}</p>
+        <p ref={held ? (heldLine as Ref<HTMLParagraphElement>) : undefined} role="status" className="px-2 pt-1.5 text-center text-micro break-keep text-muted" data-testid={held ? 'composer-blocked' : 'composer-waits'}>{status}</p>
       ) : phone && who ? (
         // with the keyboard up a chat only I see ("나만 봐요") gives the room to the box; a shared one keeps saying who
         // reads what I type (docs/DECISIONS.md "Who sees it, always")

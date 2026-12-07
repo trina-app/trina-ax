@@ -215,7 +215,7 @@ export function steepling(locale: SteeplingLocale): Steepling {
       { username: 'tom', name: pp.tom.name, group: x.groups.operations.name, note: 'Operations lead', title: pp.tom.title, email: email('tom') },
       { username: 'aiko', name: pp.aiko.name, group: x.groups.sales.name, title: pp.aiko.title, email: email('aiko') },
       { username: 'omar', name: pp.omar.name, group: x.groups.shop.name, title: pp.omar.title, email: email('omar') },
-      ...(Object.keys(NEW_PEOPLE) as NewPerson[]).filter((id) => id !== 'grace').map((id) => ({ username: id, name: w[`${id}.name`], group: groupName[NEW_PEOPLE[id].group], note: 'shown with initials (no photo)', title: w[`${id}.title`], email: email(id) })),
+      ...(Object.keys(NEW_PEOPLE) as NewPerson[]).filter((id) => id !== 'grace').map((id) => ({ username: id, name: w[`${id}.name`], group: groupName[NEW_PEOPLE[id].group], title: w[`${id}.title`], email: email(id) })),
     ],
     groups: [
       { name: MKT, description: x.groups.marketing },
@@ -393,8 +393,8 @@ export function steepling(locale: SteeplingLocale): Steepling {
       ...driveFiles.map((f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, text: f.text, modifiedTime: ago(f.minutesAgo), ...(f.folder ? { parent: `folder-${folders.indexOf(f.folder) + 1}` } : {}) })),
     ],
   }
-  // the story's seven have photos; the three new people show initials
-  const avatars = Object.fromEntries(['daniel', ...PEOPLE].map((id) => [id, `avatar-${id}.jpg`]))
+  // everyone has a photo: the story's seven and the three new people (demo QA 12-07: initials beside photos looked unfinished)
+  const avatars = Object.fromEntries(['daniel', ...PEOPLE, ...Object.keys(NEW_PEOPLE)].map((id) => [id, `avatar-${id}.jpg`]))
   // ---- the fake Higgsfield's picture (server/src/demo/fakes/higgsfield.ts picks one by the words of its name): the
   // story's photo
   const higgsfield = { [HIGGSFIELD_PICTURE]: 'higgsfield-photo.jpg' }

@@ -81,8 +81,8 @@ describe('search results', () => {
     }
     expect(asked).toHaveLength(echoes.length)
     for (const a of asked) {
-      expect(a.question).toContain('from a web page or a search result')
-      expect(a.question).toContain('contains something the AI sent earlier in this chat')
+      expect(a.question).toContain('This address from the web')
+      expect(a.question).toContain('contains something the AI sent earlier')
       // no "allow this site": this is the card an AI's try to send data out raises
       expect(a.options?.map((o) => o.value) ?? ['allow', 'deny']).toEqual(['allow', 'deny'])
     }
@@ -225,7 +225,7 @@ describe('web_fetch redirects (the same check as save_url)', () => {
     const asked: Asked[] = []
     const g = redirectGuard(h.ctx.db, chat, at('/short'), person(false, asked), { ask: GATE_TEXT.redirectEcho, unattended: 'nobody', declined: 'declined' })
     await expect(webFetch(at('/short'), { ...T, onRedirect: g.check })).rejects.toThrow('declined')
-    expect(asked[0]!.question).toContain('The address the AI is opening sends it on to another one')
+    expect(asked[0]!.question).toContain('This address leads to another one')
     expect(asked[0]!.question).toContain(SECRET)
     expect(seen.some((s) => s.startsWith('/collect'))).toBe(false)
     // nobody to ask: not followed either

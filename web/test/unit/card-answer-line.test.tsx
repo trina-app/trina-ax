@@ -18,7 +18,7 @@ const answer = (content: string, choices: (string | null)[] | null, hidden = fal
 test('two website cards answered 열기: one quiet line "2개 모두 열기 선택함", no bubble, no card text, no edit', async () => {
   const page = await mount(
     <MemoryRouter>
-      <div data-testid="solo"><UserMessage m={answer('AI가 이 대화에 없던 주소를 열려고 해요\n열기\n\nAI가 이 대화에 없던 주소를 열려고 해요\n열기', ['열기', '열기'])} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} /></div>
+      <div data-testid="solo"><UserMessage m={answer('AI가 새 주소를 열려고 해요\n열기\n\nAI가 새 주소를 열려고 해요\n열기', ['열기', '열기'])} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} /></div>
       <div data-testid="shared"><UserMessage m={answer('열기', ['열기', null])} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} showAuthor canEdit={false} /></div>
       <div data-testid="hidden"><UserMessage m={answer('(AI의 질문에 답함)', [], true)} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} showAuthor canEdit={false} /></div>
       <div data-testid="mixed"><UserMessage m={answer('x', ['열기', '열지 않기', '열기'])} chatId={CHAT} busy={false} onEdit={() => {}} onSelectBranch={() => {}} /></div>

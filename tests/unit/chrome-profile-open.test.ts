@@ -13,6 +13,7 @@ import { COMPUTER_LIMITS, parseAppProfile, versionAtLeast, WAKE_PAGE_VERSION } f
 import { notConnectedFix, pickProfile, wakeNote, type ChromeProfile } from '../../server/src/chrome/profiles'
 import { CHROME_ASKED_RULE, profilesOfflineRule, profilesRule } from '../../server/src/chat/prompt'
 import { mcpBrowserKit } from '../lib/mcp-browser-kit'
+import { runHistorySearch } from '../../server/src/chrome/history'
 
 setDefaultTimeout(40_000)
 const ORIGIN = 'https://team.example'
@@ -277,6 +278,149 @@ describe("the in-app AI (chat)", () => {
       expect(app.asks).toEqual([expect.objectContaining({ op: 'open', browser: 'chrome', dir: 'Profile 1' })])
       expect(e!.calls().filter((x) => x.turnId === r.turnId).length).toBe(1)
     } finally { stopServe(); (e as { ws: WebSocket } | null)?.ws.close(); app.stop(); web.close() }
+  })
+})
+
+describe('browser follow-ups (docs/AGENTS/plan/*-browser-followups.md)', () => {
+  const OLD_APP = MAC_APP.replace('TrinaAX/0.43.0', 'TrinaAX/0.42.0')
+  /** the profile's extension answers every history search with one page `title` */
+  const answerHistory = (e: Awaited<ReturnType<typeof kit.ext>>, title: string) => setInterval(() => {
+    for (const f of e.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+      (f as { answered?: boolean }).answered = true
+      e.send({ type: 'history.result', id: f.id, outcome: 'ok', items: [{ title, url: `https://${title.toLowerCase()}.example.com/`, lastVisitTime: Date.now() - 60_000, visitCount: 1 }] })
+    }
+  }, 20)
+
+  test('two windows of the computer, an older app listed first: the window that can open it is asked, not the first', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, l.linkId)
+    let stopServe = () => {}
+    let e: Awaited<ReturnType<typeof kit.ext>> | null = null
+    const old = await desktop('win-pick-01', MAC_ID, 'unsupported', async () => {}, OLD_APP)
+    const now = await desktop('win-pick-02', MAC_ID, 'opened', async () => { e = await kit.ext(l.token); stopServe = kit.serve(e) })
+    try {
+      expect(h.rt().computers.windowsOfComputer('alice', MAC_ID)).toEqual(['win-pick-01', 'win-pick-02'])
+      expect(h.rt().computers.reach('alice', `${MAC_ID}:chrome/Default`)).toBe('opens')
+      const c = kit.connect('alice', true, 'Claude Code')
+      const r = await call(c.token, 'navigate', { url: 'https://example.org/', profile: 'Work' })
+      expect(r.isError).toBeFalsy()
+      expect(old.asks.length).toBe(0)
+      expect(now.asks.length).toBe(1)
+      expect(opens()).toEqual([expect.objectContaining({ outcome: 'online' })])
+    } finally { stopServe(); (e as { ws: WebSocket } | null)?.ws.close(); old.stop(); now.stop() }
+  })
+
+  test('history search: a connected profile that is closed opens by itself and is searched (named, or the only one)', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Profile 1`, l.linkId)
+    const c = kit.connect('alice', true, 'Claude Code')
+    for (const args of [{ query: '', profile: 'Work' }, { query: '' }]) {
+      let e: Awaited<ReturnType<typeof kit.ext>> | null = null
+      let t: ReturnType<typeof setInterval> | undefined
+      const app = await desktop(`win-hist-${args.profile ? 'named' : 'only'}`, MAC_ID, 'opened', async () => { e = await kit.ext(l.token, ['history']); t = answerHistory(e, 'Alpha') })
+      try {
+        const said = textOf(await call(c.token, 'search_browser_history', args))
+        expect(said).toContain('https://alpha.example.com/')
+        expect(said).not.toContain('not open now')
+        expect(app.asks).toEqual([expect.objectContaining({ op: 'open', browser: 'chrome', dir: 'Profile 1' })])
+      } finally {
+        clearInterval(t); (e as { ws: WebSocket } | null)?.ws.close(); app.stop()
+        for (let i = 0; i < 50 && h.rt().chrome.online(l.linkId); i++) await Bun.sleep(20)
+      }
+    }
+    expect(opens().map((o) => o.outcome)).toEqual(['online', 'online'])
+  })
+
+  test('history search: a profile that cannot open gets its not-connected reason; an app that cannot open it is not asked', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, l.linkId)
+    const c = kit.connect('alice', true, 'Claude Code')
+    // no desktop app of that computer open: named, and not named
+    let said = textOf(await call(c.token, 'search_browser_history', { query: 'x', profile: 'Work' }))
+    expect(said).toContain(`The profile "Work" is not connected now: ${notConnectedFix('no_app')}`)
+    expect(said).not.toContain('not open now')
+    said = textOf(await call(c.token, 'search_browser_history', { query: 'x' }))
+    expect(said).toContain(`None of the user's browser profiles is connected now. "Work": ${notConnectedFix('no_app')}`)
+    // only an older app: too old, and it is not asked
+    const old = await desktop('win-hist-old', MAC_ID, 'unsupported', async () => {}, OLD_APP)
+    try {
+      said = textOf(await call(c.token, 'search_browser_history', { query: 'x', profile: 'Work' }))
+      expect(said).toContain(notConnectedFix('old_app'))
+      expect(old.asks.length).toBe(0)
+    } finally { old.stop() }
+    // the app tried and could not: the same words as a browser call
+    const failing = await desktop('win-hist-fail', MAC_ID, 'failed')
+    try {
+      said = textOf(await call(c.token, 'search_browser_history', { query: 'x', profile: 'Work' }))
+      expect(said).toContain(`The profile "Work" is not connected now.${wakeNote('failed')}`)
+      expect(failing.asks.length).toBe(1)
+    } finally { failing.stop() }
+    expect(opens().map((o) => o.outcome)).toEqual(['failed'])
+  })
+
+  test('history search, no profile named: one with history search off is never opened or offered', async () => {
+    const work = await kit.link('alice', 'Work'), home = await kit.link('alice', 'Home')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, work.linkId)
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ?, history_off = 1 WHERE id = ?').run(`${MAC_ID}:chrome/Profile 2`, home.linkId)
+    const c = kit.connect('alice', true, 'Claude Code')
+    let e: Awaited<ReturnType<typeof kit.ext>> | null = null
+    let t: ReturnType<typeof setInterval> | undefined
+    // two connected, one with history off: the other is the only one, opened and searched (not "pass profile")
+    const app = await desktop('win-hist-off', MAC_ID, 'opened', async () => { e = await kit.ext(work.token, ['history']); t = answerHistory(e, 'Alpha') })
+    try {
+      const said = textOf(await call(c.token, 'search_browser_history', { query: '' }))
+      expect(said).toContain('https://alpha.example.com/')
+      expect(said).not.toContain('pass `profile`')
+      expect(app.asks.map((a) => a.dir)).toEqual(['Default'])
+    } finally {
+      clearInterval(t); (e as { ws: WebSocket } | null)?.ws.close()
+      for (let i = 0; i < 50 && h.rt().chrome.online(work.linkId); i++) await Bun.sleep(20)
+    }
+    // only the one with history off opens by itself: it says off, it is not opened, and it is not listed to choose
+    h.ctx.db.query('DELETE FROM chrome_links WHERE id = ?').run(work.linkId)
+    try {
+      const said = textOf(await call(c.token, 'search_browser_history', { query: '' }))
+      expect(said).toContain('turned history search off for the profile "Home"')
+      expect(said).not.toContain('pass `profile`')
+      expect(app.asks.length).toBe(1)
+    } finally { app.stop() }
+  })
+
+  test('history search: a profile where the person just said no is not opened', async () => {
+    const l = await kit.link('alice', 'Work')
+    const woken: string[] = []
+    const profiles: ChromeProfile[] = [{ linkId: l.linkId, label: 'Work', email: null, online: false, sites: [], onlyListed: false, opens: true }]
+    const r = await runHistorySearch({
+      db: h.ctx.db, chrome: h.rt().chrome, userId: 'alice', profiles, tz: 'UTC', now: Date.now(), teamHosts: [], ask: true,
+      timeoutMs: { ask: 5000, quiet: 5000 }, denied: new Set([l.linkId]),
+      wake: async (id) => { woken.push(id); return 'online' },
+    }, { query: 'x', profile: 'Work' })
+    expect(woken).toEqual([])
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('History search is not allowed in the profile "Work"')
+  })
+
+  test('history search: Stop while the app is opening the profile ends the search at once', async () => {
+    const l = await kit.link('alice', 'Work')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE id = ?').run(`${MAC_ID}:chrome/Default`, l.linkId)
+    // the app opens it, but its extension never connects: the wait would run COMPUTER_LIMITS.wakeMs
+    const app = await desktop('win-hist-stop', MAC_ID, 'opened')
+    const stop = new AbortController()
+    try {
+      const profiles: ChromeProfile[] = [{ linkId: l.linkId, label: 'Work', email: null, online: false, sites: [], onlyListed: false, opens: true }]
+      const t0 = Date.now()
+      setTimeout(() => stop.abort(), 100)
+      const r = await runHistorySearch({
+        db: h.ctx.db, chrome: h.rt().chrome, userId: 'alice', profiles, tz: 'UTC', now: Date.now(), teamHosts: [], ask: true,
+        timeoutMs: { ask: 5000, quiet: 5000 }, signal: stop.signal,
+        wake: (id) => h.rt().computers.wake('alice', id, () => h.rt().chrome.online(id), { signal: stop.signal, waitMs: 1500 }),
+      }, { query: 'x', profile: 'Work' })
+      expect(r).toMatchObject({ isError: true, text: 'Cancelled.' })
+      expect(Date.now() - t0).toBeLessThan(1000)
+      // the opening itself goes on to its own end (another call may share it); it is over before the next test
+      for (let i = 0; i < 100 && (h.rt().computers as unknown as { waking: Map<string, unknown> }).waking.size; i++) await Bun.sleep(50)
+      expect(opens().map((o) => o.outcome)).toEqual(['timeout'])
+    } finally { app.stop() }
   })
 })
 

@@ -97,10 +97,12 @@ export function GoogleMethod() {
   }
   return (
     <SettingRow id="sign-in-google" testId="sign-in-google" title={t('signIn.google')} attrs={{ 'data-on': on ? 'true' : 'false', 'data-client': s.client ? 'yes' : 'none' }} inline
-      desc={<>{t('signIn.googleDesc')}<span className="mt-1 block">{line}</span></>} more={t('signIn.googleHint')}
+      // the status line on a line of its own, with "Learn more" after it (a block line put "Learn more" on a third line)
+      desc={<>{t('signIn.googleDesc')}<br /><span className="mt-1 inline-block">{line}</span></>} more={t('signIn.googleHint')}
       control={<Switch id="sign-in-google" external describedBy="sign-in-google-desc" checked={on} disabled={saving} onChange={(v) => void flip(v)} label={t('signIn.google')} testId="sign-in-google-switch" />}
       below={s.client ? (
-        <div className="space-y-4">
+        // the domains and Try it apart from the row's lines above them
+        <div className="mt-5 space-y-5">
           <GoogleDomains initial={settings.data.googleSignInDomains ?? []} />
           {s.tryable && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -148,7 +150,7 @@ function GoogleDomains({ initial }: { initial: string[] }) {
           onChange={(e) => { setText(e.target.value); setError(null) }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save() } }} data-testid="sign-in-google-domains-input" />
         <Button size="sm" className="max-md:min-h-11 md:h-9" busy={busy} disabled={text === saved} onClick={() => void save()} data-testid="sign-in-google-domains-save">{t('common.save')}</Button>
       </div>
-      <p id="sign-in-google-domains-hint" className={error ? 'mt-1.5 text-xs text-danger' : 'mt-1.5 text-xs text-muted'} role={error ? 'alert' : undefined} data-testid="sign-in-google-domains-hint">
+      <p id="sign-in-google-domains-hint" className={error ? 'mt-1.5 text-xs break-keep text-danger' : 'mt-1.5 text-xs break-keep text-muted'} role={error ? 'alert' : undefined} data-testid="sign-in-google-domains-hint">
         {error ?? t('signIn.domainsHint')}
       </p>
     </div>

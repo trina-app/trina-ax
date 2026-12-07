@@ -227,7 +227,7 @@ export function welcomeFlowCases() {
     await toInvite(page)
     await page.getByTestId('invite-step-done').click()
     await stepIs(page, 'done')
-    await expect(page.getByTestId('welcome-done')).toContainText('준비 끝났어요')
+    await expect(page.getByTestId('welcome-done')).toContainText('거의 다 됐어요')
     expect((await (await page.request.get('/api/onboarding/welcome')).json()).progress.finishedAt).toBeTruthy()
     await page.reload()
     await expect(page).toHaveURL(/\/$/)

@@ -97,6 +97,10 @@ export async function salaryBandsXlsx(b: Bands): Promise<Buffer> {
   for (const r of b.rows) ws.addRow(r)
   ws.addRow([])
   for (const n of b.notes) ws.addRow([n])
+  // the long lines (the made-up note, the title, the notes) span the five columns, so the app's preview, which sizes a
+  // column by its longest cell, keeps Level, Low and High in view (demo QA 12-07: the note made column A page-wide)
+  const wide = [1, 2, ...b.notes.map((_, i) => 4 + b.rows.length + 2 + i)]
+  for (const r of wide) ws.mergeCells(r, 1, r, 5)
   ws.getColumn(1).width = 30
   ws.getColumn(2).width = 12
   for (const c of [3, 4]) { ws.getColumn(c).width = 16; ws.getColumn(c).numFmt = '#,##0' }

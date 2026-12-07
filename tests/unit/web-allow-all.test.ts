@@ -110,7 +110,7 @@ describe('the card', () => {
     // re-QA 12-03 #18: a short card like the others: the question is one sentence, the address and the one risk line
     // (in the question, so every app that answers the card shows it, the Chrome side panel too), the four choices are
     // buttons, and what "always allow this site" covers is the one line under them
-    expect(asked[0]!.question).toBe(`The AI wants to open an address that wasn't in this chat. Check that it doesn't contain your information.\n\nhttps://first.example/page\n\nAllow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
+    expect(asked[0]!.question).toBe(`The AI wants to open a new address. Check that it holds none of your information.\n\nhttps://first.example/page\n\nAllow all websites: ${WEB_ALLOW_ALL_RISK.en}`)
     expect(asked[0]!.extra?.buttons).toBe(true)
     expect(asked[0]!.extra?.note).toBe('Always allow: other pages on first.example open without asking in all your chats. Remove it in Settings › Allowed for Trina.')
     expect(asked[0]!.question).not.toMatch(/token/i)
@@ -235,7 +235,7 @@ describe('with the switch on', () => {
     expect(typed).toEqual([])
     const asked: Asked[] = []
     expect(await gate(chat, 'https://found.example/', person(ALL_SITES_ANSWER, asked), { egressKnown: false })).toBe('confirmed')
-    expect(asked[0]!.question).toContain("doesn't lead to a device inside your network")
+    expect(asked[0]!.question).toContain("isn't a device on your network")
     // no "this site in this conversation" (①b stays off while the address is unknown), "Allow all websites" offered
     expect(values(asked[0])).toEqual(['allow', ALL_SITES_ANSWER, 'deny'])
     expect(webAllowAll(db(), 'alice')).toBe(true)
