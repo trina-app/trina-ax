@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 09:18
 - Branch: `fix/chrome-closed-profile-wording`
-- Status: in progress
+- Status: done
 - Where: web (Settings › AI browser), shared (desktop ability version). Why: wording of one row state (see
   docs/REPOSITORY-RULES.md)
 - Version impact: patch. Wording of an existing state; no new feature, API or setting.
@@ -54,4 +54,4 @@ server chrome computer tests.
 
 ## Result
 
-(at the end)
+Built as planned: "Closed · last used {when}" for an offline linked profile of this computer with the extension in it; the hint promises it opens by itself only in a desktop app 0.43.0 or later (`DESKTOP_ABILITIES.openProfile`, which the server constant now reads). Tests: chrome-link.test.tsx (38 pass), chrome-computer + device-facts, typecheck, check:prepush.

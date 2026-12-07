@@ -224,19 +224,36 @@ describe('Settings › AI browser › Your Chrome', () => {
     // online: none of it
     expect(view({ links: [link()] })).not.toContain('chrome-link-unreachable')
   })
-  test('inside the app, a linked profile that cannot be reached: its extension gone says so with Add again, a closed one says to open it; the profile stays out of "Not connected yet"', () => {
+  test('inside the app, a linked profile that cannot be reached: its extension gone says so with Add again, a closed one says "Closed" (and that it opens by itself in an app that does); the profile stays out of "Not connected yet"', () => {
     const key = 'c'.repeat(32) + ':chrome/Default'
     const l = link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z', label: 'Your Chrome', appProfile: key })
     const p = (installed: boolean): DesktopBrowserProfile => ({ browser: 'chrome', dir: 'Default', name: 'Your Chrome', installed, key })
-    const at = (installed: boolean) => renderToStaticMarkup(<ChromeLinkView data={{ links: [l] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(installed)]} onConnectProfile={noop} onConnectAll={noop} />)
+    const now = Date.parse('2026-11-28T12:00:00.000Z')
+    const at = (installed: boolean, opensItself = false) => renderToStaticMarkup(<ChromeLinkView data={{ links: [l] }} inApp host="acme.trina.app" now={now} onDisconnect={noop} onPatch={async () => true} profiles={[p(installed)]} onConnectProfile={noop} onConnectAll={noop} opensItself={opensItself} />)
     const gone = at(false)
     expect(gone).toContain('data-testid="chrome-link-reopen"')
     expect(gone).toContain(translate('en', 'settings.chrome.addAgain'))
     expect(gone).toContain('is no longer in this browser profile')
+    expect(gone).toContain('Not reachable · last used 3 hours ago')
     expect(gone).not.toContain('data-testid="chrome-profile-row"')
+    // extension in, window closed (Chrome runs an extension only while its profile has a window): "Closed", no failure
     const closed = at(true)
+    expect(closed).toContain('Closed · last used 3 hours ago')
+    expect(closed).not.toContain('Not reachable')
     expect(closed).toContain(translate('en', 'settings.chrome.openProfile'))
+    // an app older than 0.43.0 does not open it for the AI: no promise
     expect(closed).toContain(translate('en', 'settings.chrome.closedHint'))
+    expect(closed).not.toContain(translate('en', 'settings.chrome.opensItselfHint'))
+    // 0.43.0 or later: it opens by itself when the AI needs it (docs/decisions/20261207-browser-profile-opens-itself.md);
+    // the same Open button, nothing new
+    const opens = at(true, true)
+    expect(opens).toContain('Closed · last used 3 hours ago')
+    expect(opens).toContain(translate('en', 'settings.chrome.opensItselfHint'))
+    expect(opens).not.toContain(translate('en', 'settings.chrome.closedHint'))
+    expect(opens.match(/<button/g)?.length).toBe(closed.match(/<button/g)?.length)
+    // the extension gone stays a failure even in an app that opens profiles
+    expect(at(false, true)).toContain('Not reachable · last used 3 hours ago')
+    expect(at(false, true)).not.toContain(translate('en', 'settings.chrome.opensItselfHint'))
     // a link made from the icon, matched only by its name (maybe another computer's): the general line, no button
     const byName = renderToStaticMarkup(<ChromeLinkView data={{ links: [{ ...l, appProfile: null }] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(false)]} onConnectProfile={noop} onConnectAll={noop} />)
     expect(byName).not.toContain('data-testid="chrome-link-reopen"')
