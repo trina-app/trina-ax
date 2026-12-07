@@ -54,8 +54,9 @@ builtin unsetopt zle prompt_subst correct correct_all rcs
 # paths the shell expands or checks on its own (cd's search path, mail checks before a prompt)
 builtin unset CDPATH cdpath MAILPATH mailpath MAIL MAILCHECK TMOUT REPORTTIME REPORTMEMORY BASH_ENV ENV
 builtin hash -r
-# a prompt with no named directories (%~ calls zsh_directory_name)
-PROMPT='%/ %# ' PS1='%/ %# ' RPROMPT='' RPS1='' PROMPT2='> ' PS2='> ' PROMPT_EOL_MARK='%B%S%#%s%b' SPROMPT='zsh: correct %R to %r [nyae]? '
+# a prompt with no named directories (%~ calls zsh_directory_name); no mark after output with no last newline (its
+# "%" ended the step's output: Mac re-check 12-07)
+PROMPT='%/ %# ' PS1='%/ %# ' RPROMPT='' RPS1='' PROMPT2='> ' PS2='> ' PROMPT_EOL_MARK='' SPROMPT='zsh: correct %R to %r [nyae]? '
 [[ -n "$_mycel_seal" && -r "$_mycel_seal" ]] && builtin source "$_mycel_seal"
 builtin unset _mycel_seal _mycel_zd _mycel_wrap
 `
