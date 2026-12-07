@@ -1692,6 +1692,9 @@ body.term {
 .rc-details > :not(summary) {
   margin-top: 6px;
 }
+.rc-rules > summary {
+  font-size: 11.5px;
+}
 .rc-foot {
   display: flex;
   flex-wrap: wrap;

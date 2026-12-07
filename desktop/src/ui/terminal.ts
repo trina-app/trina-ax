@@ -141,6 +141,10 @@ function whyLine(q: RunQuestion): HTMLElement | null {
   return key ? h('div', { class: 'rc-why', 'data-testid': 'term-ask-why' }, tr(key)) : null
 }
 
+/** the run's folder for people: "홈 폴더", "홈 폴더/work/Site", or else the folder's own name; never `~`, a temporary
+ * or another absolute path (the owner, 2026-12-07) */
+const folderLabel = (q: RunQuestion) => q.home ? tr('run.homeFolder') : q.folder.startsWith('~/') || q.folder.startsWith('~\\') ? folderPath(q.folder) : tr('run.folderNamed', { folder: q.name })
+
 /** the folder as a path for people: the home folder by its name, never `~` */
 const folderPath = (folder: string) => folder === '~' ? tr('run.homeFolder') : folder.startsWith('~/') || folder.startsWith('~\\') ? `${tr('run.homeFolder')}${folder.slice(1)}` : folder
 
@@ -151,7 +155,14 @@ function details(q: RunQuestion): HTMLElement {
   const risks = risksOf(q)
   const autoOpen = risks.length >= 2 || q.checked === false
   const body: Node[] = [h('code', { class: 'rc-code rc-code-full', 'data-testid': 'term-ask-full' }, q.command)]
-  if (q.offer.length) body.push(h('div', { class: 'rc-sub' }, tr('run.alwaysCovers')), h('code', { class: 'rc-code', 'data-testid': 'term-ask-patterns' }, `${q.offer.join('\n')}\n${folderPath(q.folder)}`), h('div', { class: 'rc-sub' }, tr('term.alwaysNote')))
+  // what Always allow would keep: behind its own small toggle, closed even when Details opens by itself (the owner,
+  // 2026-12-07: an opened card is the command, not a wall of rules)
+  if (q.offer.length) {
+    const rules = h('details', { class: 'rc-details rc-rules', 'data-testid': 'term-ask-rules' }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.rulePreview')),
+      h('div', { class: 'rc-sub' }, tr('run.alwaysCovers')), h('code', { class: 'rc-code', 'data-testid': 'term-ask-patterns' }, `${q.offer.join('\n')}\n${folderLabel(q)}`), h('div', { class: 'rc-sub' }, tr('term.alwaysNote')))
+    rules.addEventListener('toggle', () => reportSize())
+    body.push(rules)
+  }
   const d = h('details', { class: 'rc-details', 'data-testid': 'term-ask-details', ...(detailsOpen || autoOpen ? { open: true } : {}), ...(autoOpen ? { 'data-auto-open': true } : {}) }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.details')), ...body)
   d.addEventListener('toggle', () => { detailsOpen = (d as HTMLDetailsElement).open; reportSize() })
   return d

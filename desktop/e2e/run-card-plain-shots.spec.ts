@@ -65,6 +65,9 @@ for (const locale of ['ko', 'en'] as const) {
         await expect(term.getByTestId('term-ask-by-ai')).toBeVisible()
         await expect(term.getByTestId('term-ask-unchecked')).toBeVisible()
         await expect(term.getByTestId('term-ask-details')).toHaveAttribute('open', '')
+        // what Always allow saves stays behind its own toggle, and no temporary folder path shows
+        if (await term.getByTestId('term-ask-rules').count()) await expect(term.getByTestId('term-ask-rules')).not.toHaveAttribute('open', '')
+        await expect(term.getByTestId('term-ask')).not.toContainText(site)
         await expect(term.getByTestId('term-ask-line')).toHaveCount(0)
         await expect(term.getByTestId('term-ask-full')).toHaveText(c.command)
         for (const theme of ['dark', 'light'] as const) {
