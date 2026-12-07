@@ -203,8 +203,18 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       await term.waitForTimeout(1100)
       await term.getByTestId('term-ask-run-confirm').click()
       await result(ACME, c.callId)
+      // the view's last height is a small panel's (another chat's, nothing in it): the big panel is first drawn in it
+      // (Mac re-check 12-07: measured squeezed there, it stayed short)
+      await goChat(page, uuid7())
+      await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 10, width: 140, height: 30 }))
+      await expect(term.getByTestId('term-panel')).toBeVisible()
+      await term.waitForTimeout(300)
+      await term.getByTestId('term-panel-close').click()
+      await expect(term.getByTestId('term-panel')).toHaveCount(0)
+      await goChat(page, chat)
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 10, width: 140, height: 30 }))
       await expect(term.getByTestId('term-link-ask')).toBeVisible()
+      await expect(term.getByTestId('term-folder-change')).toBeVisible()
       await expect(term.getByTestId('term-running')).toHaveCount(1)
       /** the Stop button against the panel and the view; whether the panel scrolls; the running row at its own height */
       const fit = () => term.evaluate(() => {

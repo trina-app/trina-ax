@@ -33,8 +33,14 @@ In:
    only a stopped command brings one), and terminal_run's description names Auto next to Always allow.
 6. Screen basics LOW: a run step said "— 팀 변경 0개 받음 · 0개 올림" when nothing synced: no counts when both are 0.
 
-Out (checked, not changed): the card wider than the composer at 900 wide (the card is placed again when the composer
-box moves since #1184, F5a); the AI's Korean note in an English card (the AI wrote the chat's language while another
+7. Mac re-check after #1184 (rc- shots): the step's output ended with zsh's `%` mark for output with no last newline:
+   the AI tab's zsh sets `PROMPT_EOL_MARK=''`. The panel check also runs with the Change / Unlink row present and with
+   the panel first drawn in a view a small panel left short.
+8. Run card at the 900 px window: the card already takes the composer box's left edge and width (pinned by a unit
+   test at 900 wide); the wide card in the shot came from a composer box left from a wider window, which #1184 (F5a)
+   places again when the box moves.
+
+Out (checked, not changed): the AI's Korean note in an English card (the AI wrote the chat's language while another
 session switched the account's language); the solo chat's sync question (the sync feature, not this change).
 
 ## Checks

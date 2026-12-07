@@ -5,3 +5,4 @@
 - Chat: when the AI declines in its own words, no extra "The AI declined this request" notice shows under its answer.
 - Auto mode: the AI no longer tells you to approve a request before a command that runs on its own.
 - Chat: a command's step no longer says "Got 0 changes from the team · sent 0" when nothing synced.
+- Desktop app: a command's output in its step no longer ends with a stray "%".
