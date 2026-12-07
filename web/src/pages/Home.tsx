@@ -61,7 +61,7 @@ import { NewChatComposer } from '../components/chat/NewChatComposer'
 import { OftenAsked } from '../components/OftenAsked'
 import { SkillsOnComputer, useResumeOnLanding, WelcomeResume } from '../components/onboarding/WelcomeResume'
 import { HomeGoal } from '../components/onboarding/GoalCard'
-import { NoAiCard } from '../components/onboarding/ConnectAi'
+import { ConnectAiButton, NoAiCard } from '../components/onboarding/ConnectAi'
 import { HandoverCard, useLeadCard } from '../components/handover/HandoverCard'
 import { DemoIntro, DemoQuestions, useDemoPersona } from '../components/demo/Demo'
 import { FreeRoamChips } from '../components/demo/FreeRoam'
@@ -186,6 +186,11 @@ function HomePage() {
         aiLine={!noAi}
         // typed anyway without AI: nothing is sent, and a line under the box says why (the text stays)
         blocked={noAi ? t(ai.action === 'connect_team' ? 'home.noAi.typed' : 'home.noAi.typedMember') : undefined}
+        // and the way to connect right there (launch walk s18: a grey line under the box was missed)
+        blockedAction={!noAi ? undefined
+          : ai.action === 'connect_team' ? <ConnectAiButton panel data-testid="composer-blocked-connect" />
+          : ai.action === 'connect_own' ? <ConnectAiButton personal data-testid="composer-blocked-connect" />
+          : undefined}
         waitsFor={preset?.waits ? { text: preset.text, hint: preset.waits } : undefined}
       />
     </div>
