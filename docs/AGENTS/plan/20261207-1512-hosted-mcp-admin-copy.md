@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 15:12
 - Branch: `fix/hosted-mcp-admin-copy`
-- Status: in progress
+- Status: done
 - Where: web (Admin › Trina AX MCP, Settings › Trina AX MCP). Why: launch QA found developer text on a hosted team
 - Version impact: patch, a wording fix on an existing page (no API or behaviour change)
 
@@ -50,4 +50,7 @@ self-hosted.
 
 ## Result
 
-Filled in at the end.
+Built as planned. On a hosted team with the connector off, Admin › Trina AX MCP and Settings › Trina AX MCP (computer
+and phone) show one line, "Not on for this team yet. To use it, contact Trina support."; the admin header drops "It is
+turned on in the server setup." Self-hosted servers are unchanged. Unit test web/test/unit/admin-ai-apps-hosted.test.tsx.
+Walked on the built web app with the mock server (hosted and self, 1440 and 390, ko and en).
