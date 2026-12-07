@@ -48,13 +48,14 @@ export interface Endpoint<
   response: R
   /** reachable while users.must_change_password is set */
   allowWhilePasswordChange?: boolean
-  /** An admin or owner endpoint and the step-up (server/src/auth/mfa.ts): by default it answers an owner's or admin's
-   * sign-in only after a step-up (403 params.reason step_up_required). 'setup': the owner's Welcome steps, which answer
-   * without one while the Welcome is not finished. 'member-view': a read ordinary screens make, which answers a sign-in
-   * without one with what a member would see (its handler decides, auth/mfa.ts canManage). 'own': the person's own
-   * Welcome state (its progress read, the end screen seen, the ✕), which never asks; its handler refuses anything more
-   * without a step-up. A 'setup' READ also answers on the end screen for an hour after the Welcome was finished. */
-  stepUp?: 'setup' | 'member-view' | 'own'
+  /** The admin step-up (server/src/auth/mfa.ts, docs/decisions/20261207-step-up-google-data-only.md): 'google-data' on an
+   * admin or owner endpoint that connects, reconnects, changes the access of, reads the data of or removes one of the
+   * team's Google data connections (a Drive shared with the team, the team's shared Gmail, Calendar, Docs or Sheets), or
+   * changes the Google app they run on. Such an endpoint answers an owner's or admin's sign-in only after a step-up (403
+   * params.reason step_up_required). 'method': the person's own step-up methods changed or weakened with one already
+   * (new recovery codes, removing the authenticator or the text-message number), which asks the same. Every other
+   * endpoint never asks. */
+  stepUp?: 'google-data' | 'method'
   summary: string
 }
 

@@ -180,11 +180,11 @@ export function profilePrefill(p: CompanyProfileInput | null | undefined, teamNa
 export const ONBOARDING = {
   getCompanyProfile: endpoint({ method: 'GET', path: '/api/onboarding/profile', auth: 'user', owner: 'B', response: CompanyProfileResponse,
     summary: 'The team\'s company profile (skills/company-profile.json) when the caller can read it, else null.' }),
-  saveCompanyProfile: endpoint({ method: 'PUT', path: '/api/onboarding/profile', auth: 'admin', owner: 'B', stepUp: 'setup', body: CompanyProfileInput, response: CompanyProfile,
+  saveCompanyProfile: endpoint({ method: 'PUT', path: '/api/onboarding/profile', auth: 'admin', owner: 'B', body: CompanyProfileInput, response: CompanyProfile,
     summary: 'Save the company profile a person checked (owner or admin, and the folder rules of skills/ must let them write).' }),
-  startProfileDraft: endpoint({ method: 'POST', path: '/api/onboarding/profile/draft', auth: 'admin', owner: 'B', stepUp: 'setup', body: StartProfileDraft, response: ProfileDraftStarted, status: 201,
+  startProfileDraft: endpoint({ method: 'POST', path: '/api/onboarding/profile/draft', auth: 'admin', owner: 'B', body: StartProfileDraft, response: ProfileDraftStarted, status: 201,
     summary: 'Draft the company profile in a new chat of the caller: the AI reads the website (that host or platform path, at most 4 pages) or the pasted text.' }),
-  getProfileDraft: endpoint({ method: 'GET', path: '/api/onboarding/profile/draft/:chatId', auth: 'admin', owner: 'B', stepUp: 'setup', response: ProfileDraftState,
+  getProfileDraft: endpoint({ method: 'GET', path: '/api/onboarding/profile/draft/:chatId', auth: 'admin', owner: 'B', response: ProfileDraftState,
     summary: 'The state of a profile draft chat of the caller: the draft read from its latest answer, and the pages the server opened or refused for it (addresses, titles and outcomes, no page text).' }),
   // the lead's way of working becomes a team skill (onboarding-skill.ts)
   ...SKILL_SHARE,

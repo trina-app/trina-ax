@@ -1,13 +1,12 @@
-// The admin step-up (docs/decisions/20261205-admin-step-up-mfa.md, plan docs/AGENTS/plan/20261205-0035-admin-step-up-mfa.md
-// "Tests (review 12)" and "Review 2"; server/src/auth/mfa.ts, auth/step-up.ts, auth/step-up-off.ts, auth/manage-context.ts,
-// http/route.ts enforceAuth). Signing in never asks; an owner's or admin's sign-in passes a step-up before the
-// administrative interface answers it (403 params.reason step_up_required); members are never asked.
-//   - the contract table: every admin and owner endpoint refuses without a step-up, except the member-view reads and
-//     the Welcome's setup endpoints while the Welcome is open (a pinned list);
+// The admin step-up (docs/decisions/20261207-step-up-google-data-only.md, which narrows 20261205-admin-step-up-mfa.md;
+// server/src/auth/mfa.ts, auth/step-up.ts, auth/step-up-off.ts, http/route.ts enforceAuth). Signing in never asks; an
+// owner's or admin's sign-in passes a step-up before the team's Google data answers it (403 params.reason
+// step_up_required); everything else in Admin never asks; members are never asked.
+//   - the contract table: every admin and owner endpoint, one by one: only stepUp 'google-data' and 'method' ask (pinned);
 //   - end to end: enrolment, recovery codes, trusted devices (sliding, 30 days unused), new devices asked, revokes;
 //   - wrong codes lock the step-up (one sign-in, one person), never the sign-in; the owners are told;
 //   - Google's own 2-Step Verification (amr "mfa" with auth_time) at sign-in;
-//   - the setup window, the member view, the self-hosted off switch, in-process management.
+//   - the self-hosted off switch, in-process management (by the role).
 // The mechanisms underneath (TOTP, recovery hashing, code limits per network, device binding, CLI reset) are in
 // a-admin-mfa*.test.ts, a-r2-auth*.test.ts and a-reaudit-1203-mfa.test.ts.
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -35,9 +34,10 @@ const wrongCode = (secret: string, ms: number, n = 0) => {
   for (let i = n; ; i++) { const c = String(i % 1_000_000).padStart(6, '0'); if (!ok.has(c)) return c }
 }
 const DAY = 24 * 3600_000
-/** admin endpoints that are neither setup nor member-view: they always need the step-up */
-const ADMIN = '/api/admin/audit'
-const ADMIN2 = '/api/admin/invites'
+/** a team Google data endpoint (stepUp 'google-data'): it needs the step-up; ADMIN_OTHER, any other admin read: never */
+const ADMIN = '/api/admin/google-drive/shares'
+const ADMIN2 = ADMIN
+const ADMIN_OTHER = '/api/admin/audit'
 const userIdOf = (h: Harness, username: string) => (h.ctx.db.query('SELECT id FROM users WHERE username = ?').get(username) as { id: string }).id
 const welcome = (h: Harness, v: Record<string, unknown> | null) => {
   if (v === null) h.ctx.db.query('DELETE FROM settings WHERE key = ?').run(WELCOME_KEY)
@@ -53,70 +53,62 @@ async function enrol(h: Harness, c: Client, password: string, o: { trustDevice?:
 // ---------------- the contract table ----------------
 type Role = 'owner' | 'admin' | 'member'
 const fakeAuth = (role: Role, stepUpNeeded: boolean) => ({ user: { id: 'x', username: 'x', name: 'X', role, locale: 'en', mustChangePassword: false }, session: { id: 's', client: 'web', expiresAt: '', ...(stepUpNeeded ? { stepUpNeeded: true } : {}) }, via: 'cookie' }) as any
-const verdict = (ep: Parameters<typeof enforceAuth>[0], role: Role, stepUpNeeded: boolean, setupOpen: boolean, doneOpen = false): string => {
-  try { enforceAuth(ep, fakeAuth(role, stepUpNeeded), { setupOpen: () => setupOpen, doneOpen: () => doneOpen }); return 'ok' } catch (e) {
+const verdict = (ep: Parameters<typeof enforceAuth>[0], role: Role, stepUpNeeded: boolean): string => {
+  try { enforceAuth(ep, fakeAuth(role, stepUpNeeded)); return 'ok' } catch (e) {
     return e instanceof HttpError ? `${e.code}${e.extra.params?.reason ? ` ${e.extra.params.reason}` : ''}` : String(e)
   }
 }
-/** The Welcome's setup endpoints: an unverified owner or admin reaches them only while the Welcome is open. A new one is
- * a reviewed choice (plan "Review 2" finding 1): add it here with the reason in its contract entry. */
-const SETUP_PINNED = ['applyOrganize', 'createSkillShare', 'createTeamIntegration', 'createTeamLink', 'deleteTeamIcon', 'driveAdminStatus', 'getProfileDraft', 'getSkillDraft', 'getTeamGoal', 'getTeamLink', 'googleAppsAdminStatus', 'listFolders', 'listTeamIntegrations', 'listUsers', 'organizeStatus', 'rankTeamFiles', 'saveCompanyProfile', 'saveSkillDraft', 'setSkillShareTarget', 'settings', 'setupWelcomeTeam', 'startFormSkillDraft', 'startOrganize', 'startProfileDraft', 'startSkillDraft', 'startSkillMerge', 'teamFilesLanded', 'teamIconSiteRun', 'updateSettings', 'welcomeBrand',
-  // the QA of phase 1 (2026-12-05), from a grep of every call the onboarding screens make:
-  // the tools step and the end screen read the Slack connector's state
-  'slackAdmin',
-  // the AI step (ConnectAi.tsx) opens Admin's AddCredential: the team's AI connection, a key or a subscription sign-in
-  'createCredential', 'checkCredential', 'startCredentialLogin', 'getCredentialLogin', 'submitCredentialLoginCode', 'cancelCredentialLogin',
-  // the invite step's team link (TeamLinkPanel.tsx): its groups and skill, turning it off
-  'updateTeamLink', 'revokeTeamLink',
-  // the team files step adds the people who should see the files to the team's group (TeamFilesStep.tsx)
-  'updateGroup']
-const MEMBER_VIEW_PINNED = ['listGroups', 'listSkillChanges', 'listSkillPacks', 'officeUpdateStatus']
-/** The owner's own Welcome state: never asks (its handler refuses only `landing` without a step-up outside the window) */
-const OWN_PINNED = ['getWelcome', 'updateWelcome']
+/** The team's Google data connections (docs/decisions/20261207-step-up-google-data-only.md): the only endpoints that ask
+ * an owner's or admin's sign-in for a step-up. A new one (or one taken off) is a reviewed choice: the CASA answer lists
+ * them. */
+export const GOOGLE_DATA_PINNED = [
+  // a Drive shared with the team: list (its folders), sign in, reconnect, browse its folders, change who uses it, stop it
+  'listDriveShares', 'authorizeDriveShare', 'completeDriveShareFlow', 'driveShareFolders', 'updateDriveShare', 'stopDriveShare',
+  // the team's shared Gmail, Calendar, Docs or Sheets account: sign in or again, its flow, who uses it, remove it
+  'authorizeGoogleAppTeam', 'googleAppTeamFlow', 'cancelGoogleAppTeamFlow', 'completeGoogleAppTeamFlow', 'setGoogleAppTeam', 'removeGoogleAppTeam',
+  // the Google app (OAuth client) every Google connection of the team runs on
+  'setDriveClient', 'setGoogleAppClient', 'setGoogleOwnApp', 'removeGoogleOwnApp',
+]
+/** the person's own step-up methods changed with one already: they ask too (a stolen sign-in must not swap the factor) */
+const METHOD_PINNED = ['renewMfaRecoveryCodes', 'removeMfaAuthenticator', 'removeSms']
 
 describe('the contract table (enforceAuth)', () => {
   const all = listEndpoints()
   const managing = all.filter(({ ep }) => ep.auth === 'admin' || ep.auth === 'admin-reauth' || ep.auth === 'owner' || ep.auth === 'owner-reauth')
 
-  test('every admin and owner endpoint refuses an owner\'s sign-in without a step-up (403 step_up_required), except member-view and, while the Welcome is open, setup', () => {
+  test.each(managing.map(({ name, ep }) => [name as string, ep] as const))('%s: asks only when it reaches the team\'s Google data', (name, ep) => {
+    const google = ep.stepUp === 'google-data' || ep.stepUp === 'method'
+    const shut = google ? 'forbidden step_up_required' : 'ok'
+    // an owner's sign-in without a step-up: only the team's Google data asks
+    expect(`${name} ${verdict(ep, 'owner', true)}`).toBe(`${name} ${shut}`)
+    // a stepped-up owner passes every one
+    expect(`${name} ${verdict(ep, 'owner', false)}`).toBe(`${name} ok`)
+    // an admin: the same for the admin ones; the owner ones are refused for the role first
+    const ownerOnly = ep.auth.startsWith('owner')
+    expect(`${name} ${verdict(ep, 'admin', true)}`).toBe(`${name} ${ownerOnly ? 'forbidden' : shut}`)
+    expect(`${name} ${verdict(ep, 'admin', false)}`).toBe(`${name} ${ownerOnly ? 'forbidden' : 'ok'}`)
+    // a member: refused for the role, as always (never a step-up reason)
+    expect(`${name} ${verdict(ep, 'member', false)}`).toBe(`${name} forbidden`)
+  })
+
+  test('the google-data list is pinned; everything else in Admin (members, groups, settings, backups, invites, AI) never asks', () => {
     expect(managing.length).toBeGreaterThan(100)
-    for (const { name, ep } of managing) {
-      const always = ep.stepUp === 'member-view' || ep.stepUp === 'own'
-      const shut = always ? 'ok' : 'forbidden step_up_required'
-      const open = always || ep.stepUp === 'setup' ? 'ok' : 'forbidden step_up_required'
-      // the end screen right after the Welcome: the setup READS only, never a write
-      const done = always || (ep.stepUp === 'setup' && ep.method === 'GET') ? 'ok' : 'forbidden step_up_required'
-      expect(`${name} ${verdict(ep, 'owner', true, false)}`).toBe(`${name} ${shut}`)
-      expect(`${name} ${verdict(ep, 'owner', true, true)}`).toBe(`${name} ${open}`)
-      expect(`${name} done ${verdict(ep, 'owner', true, false, true)}`).toBe(`${name} done ${done}`)
-      // a stepped-up owner passes every one, Welcome or not
-      expect(`${name} ${verdict(ep, 'owner', false, false)}`).toBe(`${name} ok`)
-      // an admin: the same for the admin ones; the owner ones are refused for the role first
-      const adminShut = ep.auth.startsWith('owner') ? 'forbidden' : shut
-      expect(`${name} ${verdict(ep, 'admin', true, false)}`).toBe(`${name} ${adminShut}`)
-      expect(`${name} ${verdict(ep, 'admin', false, false)}`).toBe(`${name} ${ep.auth.startsWith('owner') ? 'forbidden' : 'ok'}`)
-      // a member: refused for the role, as always (never a step-up reason)
-      expect(`${name} ${verdict(ep, 'member', false, false)}`).toBe(`${name} forbidden`)
+    expect(managing.filter(({ ep }) => ep.stepUp === 'google-data').map(({ name }) => name as string).sort()).toEqual([...GOOGLE_DATA_PINNED].sort())
+    expect(managing.filter(({ ep }) => ep.stepUp === 'method').map(({ name }) => name as string).sort()).toEqual([...METHOD_PINNED].sort())
+    for (const n of ['listUsers', 'updateUser', 'listGroups', 'updateGroup', 'settings', 'updateSettings', 'createInvite', 'installSkillPack', 'createCredential', 'driveAdminStatus', 'googleAppsAdminStatus', 'googleOwnApp', 'setDriveMembers', 'setGoogleAppMembers', 'disconnectUserGoogle', 'transferOwnership']) {
+      const e = all.find(({ name }) => name === n)
+      expect(`${n} ${!!e}`).toBe(`${n} true`)
+      expect(`${n} ${verdict(e!.ep, 'owner', true)}`).toBe(`${n} ok`)
     }
   })
 
-  test('user-level and public endpoints are untouched by the step-up', () => {
+  test('user-level and public endpoints are untouched by the step-up (a person\'s own Google, Google sign-in)', () => {
     for (const { name, ep } of all.filter(({ ep }) => ep.auth === 'user' || ep.auth === 'public')) {
-      expect(`${name} ${verdict(ep, 'owner', true, false)}`).toBe(`${name} ok`)
-      expect(`${name} ${verdict(ep, 'member', false, false)}`).toBe(`${name} ok`)
+      expect(`${name} ${verdict(ep, 'owner', true)}`).toBe(`${name} ok`)
+      expect(`${name} ${verdict(ep, 'member', false)}`).toBe(`${name} ok`)
       // the stepUp mark means nothing on them: none carries one
       expect(`${name} ${ep.stepUp ?? '-'}`).toBe(`${name} -`)
     }
-  })
-
-  test('the setup and member-view lists are pinned; team catalog installs are never setup', () => {
-    expect(managing.filter(({ ep }) => ep.stepUp === 'setup').map(({ name }) => name as string).sort()).toEqual([...SETUP_PINNED].sort())
-    expect(managing.filter(({ ep }) => ep.stepUp === 'member-view').map(({ name }) => name as string).sort()).toEqual([...MEMBER_VIEW_PINNED].sort())
-    expect(managing.filter(({ ep }) => ep.stepUp === 'own').map(({ name }) => name as string).sort()).toEqual([...OWN_PINNED].sort())
-    const install = all.find(({ name }) => name === 'installSkillPack')
-    expect(install).toBeTruthy()
-    expect(install!.ep.stepUp).toBeUndefined()
-    expect(verdict(install!.ep, 'owner', true, true)).toBe('forbidden step_up_required')
   })
 })
 
@@ -134,14 +126,14 @@ describe('end to end: sign-in, enrolment, trusted devices', () => {
   })
   afterAll(() => h.close())
 
-  test('the owner signs in with no code; the app works; the administrative interface asks', async () => {
+  test('the owner signs in with no code; the app and Admin work; only the team\'s Google data asks', async () => {
     const c = h.client({ ip: '10.0.0.7' })
     const login = await c.login('olga', OWNER_PW)
     // nothing about a code in the sign-in itself
     expect(login.me.session.stepUp).toMatchObject({ verified: false })
     expect((await c.call('GET', '/api/me')).session.stepUp).toEqual({ verified: false, methods: { totp: false, google: false, sms: false }, googleLinked: false, recoveryLeft: 0, sms: null, smsAvailable: false })
-    for (const p of ['/api/chats', '/api/projects', '/api/me/mfa/trusted-devices']) expect(`${p} ${(await c.try('GET', p)).status}`).toBe(`${p} 200`)
-    for (const p of [ADMIN, ADMIN2, '/api/admin/users']) {
+    for (const p of ['/api/chats', '/api/projects', '/api/me/mfa/trusted-devices', ADMIN_OTHER, '/api/admin/users', '/api/admin/invites', '/api/admin/settings']) expect(`${p} ${(await c.try('GET', p)).status}`).toBe(`${p} 200`)
+    for (const p of [ADMIN]) {
       const r = await c.try('GET', p)
       expect(`${p} ${r.status} ${r.body?.error?.params?.reason}`).toBe(`${p} 403 step_up_required`)
     }
@@ -639,118 +631,6 @@ describe('Google amr', () => {
 })
 
 // ---------------- the Welcome's setup window ----------------
-describe('the setup window', () => {
-  test('the end screen right after finishing: the setup reads answer for an hour until it is marked seen; never a write; the owner\'s own Welcome state always', async () => {
-    const h = await harness('step-up-done-window', {}, { mfa: 'default' })
-    try {
-      const owner = await withOwner(h)
-      const at = (ms: number) => new Date(h.auth.now() + ms).toISOString()
-      welcome(h, { startedAt: at(-3600_000), finishedAt: at(-60_000) })
-      const reads = ['/api/admin/users', '/api/admin/settings', '/api/admin/team-link', '/api/admin/integrations', '/api/admin/google-drive', '/api/admin/slack']
-      for (const p of reads) expect(`${p} ${(await owner.try('GET', p)).status}`).toBe(`${p} 200`)
-      // writes are not part of it
-      const write = await owner.try('PATCH', '/api/admin/settings', { recommendedTools: [] })
-      expect(`${write.status} ${write.body?.error?.params?.reason}`).toBe('403 step_up_required')
-      expect((await owner.try('POST', '/api/admin/team-link', {})).status).toBe(403)
-      // a non-setup admin read never
-      expect((await owner.try('GET', ADMIN)).status).toBe(403)
-      // the owner's own Welcome state: read and marked without a step-up
-      expect((await owner.try('GET', '/api/onboarding/welcome')).status).toBe(200)
-      expect((await owner.try('PATCH', '/api/onboarding/welcome', { doneShown: true })).status).toBe(200)
-      // marked seen: the window is closed
-      for (const p of reads) expect(`${p} ${(await owner.try('GET', p)).status}`).toBe(`${p} 403`)
-      // the own state still answers after it (a ✕, the progress), but `landing` (it reaches people who join) asks
-      expect((await owner.try('GET', '/api/onboarding/welcome')).status).toBe(200)
-      expect((await owner.try('PATCH', '/api/onboarding/welcome', { dismissed: true })).status).toBe(200)
-      const landing = await owner.try('PATCH', '/api/onboarding/welcome', { landing: 'skills/x' })
-      expect(`${landing.status} ${landing.body?.error?.params?.reason}`).toBe('403 step_up_required')
-      // an hour after finishing, unmarked: closed too
-      welcome(h, { startedAt: at(-3 * 3600_000), finishedAt: at(-3600_000 - 1000) })
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
-      // never for an admin
-      welcome(h, { startedAt: at(-3600_000), finishedAt: at(-60_000) })
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
-      h.ctx.db.query("UPDATE users SET role = 'admin' WHERE username = 'olga'").run()
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
-    } finally { await h.close() }
-  })
-
-  test('while the Welcome is open an unverified owner reaches the setup endpoints; after it is finished none of them', async () => {
-    const h = await harness('step-up-setup', {}, { mfa: 'default' })
-    try {
-      const owner = await withOwner(h)
-      welcome(h, { startedAt: new Date().toISOString() })
-      const setupGets = ['/api/admin/users', '/api/admin/settings', '/api/admin/team-link', '/api/admin/slack']
-      for (const p of setupGets) expect(`${p} ${(await owner.try('GET', p)).status}`).toBe(`${p} 200`)
-      // a non-setup admin endpoint asks even now
-      expect((await owner.try('GET', ADMIN)).status).toBe(403)
-      // updateSettings without a step-up: the tools step only
-      expect((await owner.try('PATCH', '/api/admin/settings', { recommendedTools: [] })).status).toBe(200)
-      const name = await owner.try('PATCH', '/api/admin/settings', { teamName: 'Other' })
-      expect(name.status).toBe(403)
-      expect(name.body.error.params).toEqual({ reason: 'step_up_required' })
-      const both = await owner.try('PATCH', '/api/admin/settings', { recommendedTools: [], webAllowAll: false })
-      expect(both.status).toBe(403)
-      // dismissed, finished more than an hour ago, or finished with its end screen seen: closed
-      const at = (ms: number) => new Date(h.auth.now() + ms).toISOString()
-      for (const done of [{ dismissedAt: at(0) }, { finishedAt: at(-2 * 3600_000) }, { finishedAt: at(-60_000), doneShownAt: at(-30_000) }, { finishedAt: at(-60_000), dismissedAt: at(-30_000) }]) {
-        welcome(h, done)
-        for (const p of setupGets) {
-          const r = await owner.try('GET', p)
-          expect(`${p} ${r.status} ${r.body?.error?.params?.reason}`).toBe(`${p} 403 step_up_required`)
-        }
-        expect((await owner.try('PATCH', '/api/admin/settings', { recommendedTools: [] })).status).toBe(403)
-      }
-      // no row (a team made before the Welcome) or one that does not read: closed
-      welcome(h, null)
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
-      h.ctx.db.query('INSERT INTO settings (key, value) VALUES (?, ?)').run(WELCOME_KEY, 'not json')
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
-      // open again: never for an admin; closed 7 days after the team was made; closed once the owner has a method
-      welcome(h, { startedAt: new Date().toISOString() })
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
-      h.ctx.db.query("UPDATE users SET role = 'admin' WHERE username = 'olga'").run()
-      expect((await owner.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'step_up_required' })
-      h.ctx.db.query("UPDATE users SET role = 'owner' WHERE username = 'olga'").run()
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
-      h.ctx.db.query("UPDATE users SET google_mfa_seen_at = ? WHERE username = 'olga'").run(new Date().toISOString())
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(403)
-      h.ctx.db.query("UPDATE users SET google_mfa_seen_at = NULL WHERE username = 'olga'").run()
-      expect((await owner.try('GET', '/api/admin/users')).status).toBe(200)
-      h.advance(7 * 24 * 3600_000 + 60_000)
-      expect((await owner.try('GET', '/api/admin/users')).body.error.params).toEqual({ reason: 'step_up_required' })
-    } finally { await h.close() }
-  })
-})
-
-// ---------------- member-view reads ----------------
-describe('member view', () => {
-  test('without a step-up: own groups only and limited, no skill changes, no office update status; with one: everything', async () => {
-    const h = await harness('step-up-member-view', {}, { mfa: 'default' })
-    try {
-      const owner = await withOwner(h)
-      const ownerId = userIdOf(h, 'olga')
-      await enrol(h, owner, OWNER_PW)
-      welcome(h, { finishedAt: new Date().toISOString(), doneShownAt: new Date().toISOString() })
-      const mine = await owner.call('POST', '/api/admin/groups', { name: 'Mine', memberIds: [ownerId] })
-      const theirs = await owner.call('POST', '/api/admin/groups', { name: 'Theirs', memberIds: [] })
-      const plain = h.client({ ip: '10.0.4.1' })
-      await plain.login('olga', OWNER_PW)
-      const limited = await plain.call('GET', '/api/admin/groups')
-      expect(limited.limited).toBe(true)
-      expect(limited.items.map((g: { id: string }) => g.id)).toEqual([mine.id])
-      expect(limited.items[0].folder).toBeNull()
-      expect(await plain.call('GET', '/api/admin/skill-changes')).toEqual({ items: [], nextCursor: null })
-      expect(await plain.call('GET', '/api/admin/office-update')).toBeNull()
-      expect((await plain.try('GET', '/api/onboarding/packs')).status).toBe(200)
-      const full = await owner.call('GET', '/api/admin/groups')
-      expect(full.limited).toBeUndefined()
-      expect(full.items.map((g: { id: string }) => g.id).sort()).toEqual([mine.id, theirs.id].sort())
-    } finally { await h.close() }
-  })
-})
-
-// ---------------- the self-hosted off switch ----------------
 describe('MYCEL_ADMIN_STEP_UP=off', () => {
   const OFF = { MYCEL_ADMIN_STEP_UP: 'off' }
   const self = { mode: 'prod' } as Record<string, unknown>
@@ -811,7 +691,7 @@ describe('management inside the server', () => {
   let h: Harness | null = null
   afterEach(async () => { await h?.close(); h = null })
 
-  test('a team connection changed through the user-level endpoint: refused without a step-up, done with one', async () => {
+  test('a team connection changed through the user-level endpoint: an owner does it without a step-up (it is not Google data)', async () => {
     h = await harness('step-up-manage', {}, { mfa: 'default' })
     const owner = await withOwner(h)
     await enrol(h, owner, OWNER_PW)
@@ -825,12 +705,7 @@ describe('management inside the server', () => {
     const a = team('Board')
     const plain = h.client({ ip: '10.0.5.1' })
     await plain.login('olga', OWNER_PW)
-    const r = await plain.try('DELETE', `/api/integrations/${a}`)
-    expect(r.status).toBe(403)
-    expect(r.body.error.params).toEqual({ reason: 'step_up_required' })
-    expect(h.ctx.db.query('SELECT 1 FROM integrations WHERE id = ?').get(a)).not.toBeNull()
-    // the stepped-up sign-in: done
-    expect((await owner.try('DELETE', `/api/integrations/${a}`)).status).toBe(204)
+    expect((await plain.try('DELETE', `/api/integrations/${a}`)).status).toBe(204)
     expect(h.ctx.db.query('SELECT 1 FROM integrations WHERE id = ?').get(a)).toBeNull()
     // a member: not found (as before)
     const mia = await addMember(h, owner, { username: 'mia', ip: '10.0.5.2' })
@@ -839,7 +714,7 @@ describe('management inside the server', () => {
     expect(h.ctx.db.query('SELECT 1 FROM integrations WHERE id = ?').get(b)).not.toBeNull()
   })
 
-  test('sessionCanManage: a live stepped-up sign-in of an active owner or admin; isManager reads the principal\'s manage', async () => {
+  test('sessionCanManage: a live sign-in of an active owner or admin, stepped up or not; isManager reads the principal\'s manage', async () => {
     h = await harness('step-up-session-manage', {}, { mfa: 'default' })
     const owner = await withOwner(h)
     await enrol(h, owner, OWNER_PW)
@@ -851,13 +726,12 @@ describe('management inside the server', () => {
     expect(sessionCanManage(h.ctx, uid, null)).toBe(false)
     expect(sessionCanManage(h.ctx, uid, undefined)).toBe(false)
     expect(sessionCanManage(h.ctx, uid, 'no-such-session')).toBe(false)
-    expect(sessionCanManage(h.ctx, uid, s)).toBe(false)
-    h.ctx.db.query('UPDATE sessions SET mfa_at = ? WHERE id = ?').run(new Date().toISOString(), s)
+    // no step-up needed (docs/decisions/20261207-step-up-google-data-only.md)
     expect(sessionCanManage(h.ctx, uid, s)).toBe(true)
     // someone else's sign-in id never counts
     expect(sessionCanManage(h.ctx, mia.id, s)).toBe(false)
     revokeStepUp(h.ctx.db, [uid])
-    expect(sessionCanManage(h.ctx, uid, s)).toBe(false)
+    expect(sessionCanManage(h.ctx, uid, s)).toBe(true)
     // a member's stepped-up row (made by hand) never manages
     const ms = h.auth.createSession(mia.id, 'web', null)
     void ms

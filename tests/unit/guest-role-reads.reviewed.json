@@ -26,7 +26,7 @@
  },
  {
   "file": "auth/mfa.ts",
-  "sql": "SELECT u.role, u.guest, u.status, u.deleted_at, s.mfa_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?",
+  "sql": "SELECT u.role, u.guest, u.status, u.deleted_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?",
   "reason": "sessionCanManage reads users.guest with the role and refuses a guest (and any role but owner or admin) first"
  },
  {
@@ -318,11 +318,6 @@
   "file": "rooms/reader.ts",
   "sql": "SELECT id, username, name, role FROM users WHERE status = 'active' AND deleted_at IS NULL AND id <> ? ORDER BY name, id",
   "reason": "reachablePeople: an owner title resolves to the owner, a generic lead word to the one owner or admin (resolvedByTitle); a guest is role 'member' and resolvedByTitle drops guests by users.guest first, so a title never names a guest (docs/decisions/20261123-do-then-undo.md)"
- },
- {
-  "file": "connectors/remote-mcp/oauth.ts",
-  "sql": "SELECT role FROM users WHERE id=?",
-  "reason": "adminScopeVerified passes the role to mfaEligible for mcp:admin; a guest has no connector grant (guests never sign in to consent) and read as 'member' is never asked as an admin"
  },
  {
   "file": "routes/chats.ts",
