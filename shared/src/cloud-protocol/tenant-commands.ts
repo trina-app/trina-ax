@@ -100,6 +100,9 @@ export const TenantStatus = z.strictObject({
   resources: z.strictObject({
     memCurrent: z.number().nonnegative(), memMax: z.number().nonnegative(), oomKills: z.number().int().nonnegative(),
     cpuPressureSome10: z.number().nonnegative(), ioPressureSome10: z.number().nonnegative(),
+    /** diskUsed: the bytes the plan counts, the team's data (admin.js cloud-status teamDataBytes, server/src/system/
+     * storage.ts), not the software on the disk; statfs used of the data disk when the server has no figure yet (no
+     * plan, no measurement, an older server). diskTotal: statfs of the data disk */
     diskUsed: z.number().nonnegative(), diskTotal: z.number().nonnegative(),
   }),
   update: z.strictObject({ running: z.boolean(), step: z.string().regex(/^[a-z0-9_-]{1,40}$/).nullable() }),
