@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 03:11
 - Branch: `fix/flaky-escape-queued-card`
-- Status: in progress
+- Status: done
 - Where: desktop (main/terminal.ts, main/app-window.ts, main/main.ts, preload/ui.ts, ui/terminal.ts). Why: the run card
   lives in the desktop app (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a bug fix in the run card with no new feature
@@ -52,3 +52,7 @@ second on the screen before Escape counts (a key meant for the question before c
 
 ## Result
 
+Built as planned: `TerminalHost.dismiss` with `seenAt` over `ui:term-escape`. A window focus does not reset `seenAt`,
+because a focus cannot come from a key. Shown, restored and a reloaded card page do reset it. With a 300 ms delay
+added to the card's re-layout, the old code failed the spec at the first Escape (408, as on CI) and the fix passed.
+The spec passed 30 times in a row with one worker. PR: https://github.com/trina-app/trina-ax/pull/1202
