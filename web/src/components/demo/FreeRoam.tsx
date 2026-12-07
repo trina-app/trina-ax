@@ -62,10 +62,10 @@ export function FreeRoamBar({ info }: { info: DemoInfo }) {
   const canSwitch = info.personas.filter((p) => p.name).length > 1
   return (
     // `relative`: the practice sentence opens under the bar on a phone, across its width. A computer: one line (who you
-    // are · the count · practice ……… Start free). A 390 px phone: three short rows, 56 px at most (who you are; the count
-    // ……… Start free; practice), measured in all six languages (test/e2e/demo-free-roam.spec.ts): two rows cannot hold
+    // are · the count · practice ……… Start free). A 390 px phone: three rows, 108 px at most (who you are; the count
+    // ……… Start free; practice; its links 44 px tall to tap), measured in all six languages (test/e2e/demo-free-roam.spec.ts): two rows cannot hold
     // the four in es and id, and ", a made-up company" is never cut
-    <div role="note" className="relative flex flex-wrap items-center gap-x-3 bg-accent-soft px-3 py-1 text-xs leading-4 text-accent-text max-md:py-0" data-testid="free-roam-bar">
+    <div role="note" className="relative flex flex-wrap items-center gap-x-3 bg-accent-soft px-3 py-1 text-xs leading-4 text-accent-text max-md:pb-0" data-testid="free-roam-bar">
       {/* never cut: ", a made-up company" is what keeps the demo from misleading anyone */}
       <span className="min-w-0 font-medium max-md:basis-full" data-testid="free-roam-who">
         {t('demo.free.bar', { name: person?.name ?? '', company: info.company })}
