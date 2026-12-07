@@ -144,6 +144,7 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
     after = editedText(before, a.old_string, a.new_string, a.replace_all === true)
     if (originAuto(after) !== originAuto(before) || withOrigin(after, originAuto(after)) !== after) return 'Nothing was changed: leave the skill\'s "origin" line to the server; do not add, move or remove it.'
   }
+  // (a stored connection key never reaches here: write and edit arguments have it hidden first, tools.ts hideKeys)
   const problem = personalSkillProblem(r.rel, Buffer.from(after, 'utf8'))
   if (problem) return problem
   // the caps for a save the AI makes on its own; one the person asked for is not capped

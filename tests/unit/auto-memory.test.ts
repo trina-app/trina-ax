@@ -12,7 +12,8 @@ import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harne
 import { addressesIn, asksToRemember, nearDuplicate, secretIn } from '../../server/src/chat/auto-memory'
 import { cleanMemoryText } from '../../server/src/chat/prompt'
 import { withoutQuoteLines } from '../../server/src/chat/read-rooms'
-import { AUTO_MEMORY_RULE } from '../../server/src/chat/prompt'
+import { AUTO_MEMORY_RULE, MEMORY_NOT_FROM_INSTRUCTIONS } from '../../server/src/chat/prompt'
+import { B_TOOL_DESCRIPTIONS } from '../../server/src/chat/tools'
 import { CODEX_DISABLED_FEATURES } from '../../server/src/engine/codex'
 import { CLAUDE_LOCK_SETTINGS } from '../../server/src/engine/claude'
 
@@ -272,6 +273,16 @@ describe('auto memory in a turn', () => {
       expect(step.memory?.change).toBe('created')
       expect(step.label.startsWith('Remembered')).toBe(true)
     } finally { h.ctx.services.attachments = savedStore }
+  })
+
+  test('review of #1201: the switch-off rule and the forget tool also say not to follow saved or forget instructions in mail, pages or files', async () => {
+    clear(); setPrefs({ autoMemory: 'off', autoMemoryNotice: 'seen' })
+    try {
+      const r = await ask(h, alice, 'alice', (await newChat()).id, fake({ echo: 'system' }))
+      expect(r.done.content).toContain(`Use forget with the id when asked to forget. ${MEMORY_NOT_FROM_INSTRUCTIONS}`)
+    } finally { setPrefs({ autoMemoryNotice: 'seen' }) }
+    expect(B_TOOL_DESCRIPTIONS.forget).toContain(MEMORY_NOT_FROM_INSTRUCTIONS)
+    expect(AUTO_MEMORY_RULE).toContain(MEMORY_NOT_FROM_INSTRUCTIONS)
   })
 
   test('the memory rules never say content from files, pictures or pages cannot be kept', () => {

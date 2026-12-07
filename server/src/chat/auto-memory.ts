@@ -6,8 +6,7 @@
 //   nearDuplicate      an existing memory that says nearly the same
 import type { Database } from 'bun:sqlite'
 import type { UserPrefs } from '@mycel/shared/api'
-import { isQuoteLine, withoutQuoteLines } from './read-rooms'
-import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
+import { withoutQuoteLines } from './read-rooms'
 
 /** word overlap at or above which a new memory is a near duplicate of an existing one */
 export const NEAR_DUPLICATE = 0.7
@@ -193,37 +192,6 @@ export function nearDuplicate(text: string, existing: readonly { id: string; tex
   return best ? { id: best.id, text: best.text, exact: false } : null
 }
 
-
-/** The person's own messages in this chat (the newest 200), for "the person wrote it". Quote lines ("> …") are someone
- * else's words, whoever pasted them (chat/read-rooms.ts isQuoteLine): left out. `shared`: a chat other people write in
- * (docs/decisions/20261125-auto-memory-shared-chats.md): only messages with the person as their author count. */
-export function ownWords(db: Database, chatId: string, userId: string, shared = false): string {
-  // (a shared chat: a message with no author is the chat owner's, from before authors were kept, as chat/tools.ts reads it)
-  // (only what the person typed: chat/typed-text.ts, never the AI's question or option labels on a card answer)
-  const rows = (shared
-    ? db.query(`SELECT ${TYPED_COLS('m')} FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.chat_id = ? AND m.role = 'user' AND ${WRITER} = ? ORDER BY m.created_at DESC LIMIT 200`).all(chatId, userId)
-    : db.query(`SELECT ${TYPED_COLS('m')} FROM messages m WHERE m.chat_id = ? AND m.role = 'user' AND (m.author_id IS NULL OR m.author_id = ?) ORDER BY m.created_at DESC LIMIT 200`).all(chatId, userId)) as TypedRow[]
-  return rows.map((r) => withoutQuoteLines(typedText(r))).join('\n')
-}
-/** who wrote a user message `m` of chat `c`: its author, or with none (before authors were kept) the chat's owner */
-const WRITER = 'COALESCE(m.author_id, c.user_id)'
-
-/**
- * What other people brought into a shared chat (docs/decisions/20261125-auto-memory-shared-chats.md): every message
- * another person wrote, the answers to their turns, and the quote lines in the person's own messages. Read from the
- * database on every call. The newest 200 of each. (No memory check reads it since
- * docs/decisions/20261207-memory-no-provenance-gate.md.)
- */
-export function othersWords(db: Database, chatId: string, userId: string): string {
-  const theirs = db.query(`SELECT m.content FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.chat_id = ? AND m.role = 'user' AND ${WRITER} != ? ORDER BY m.created_at DESC LIMIT 200`).all(chatId, userId) as { content: string | null }[]
-  const answers = db.query(`SELECT a.content FROM messages a JOIN messages m ON m.id = a.parent_id JOIN chats c ON c.id = m.chat_id
-    WHERE a.chat_id = ? AND a.role = 'assistant' AND m.role = 'user' AND ${WRITER} != ? ORDER BY a.created_at DESC LIMIT 200`).all(chatId, userId) as { content: string | null }[]
-  const quoted = db.query(`SELECT m.content FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.chat_id = ? AND m.role = 'user' AND ${WRITER} = ? ORDER BY m.created_at DESC LIMIT 200`).all(chatId, userId) as { content: string | null }[]
-  return [
-    ...theirs.map((r) => r.content ?? ''), ...answers.map((r) => r.content ?? ''),
-    ...quoted.map((r) => (r.content ?? '').split('\n').filter(isQuoteLine).join('\n')),
-  ].filter(Boolean).join('\n')
-}
 
 /** The person's memories a shared chat's turn may see and change: those the AI kept in this very chat (their words are
  * in its transcript), never the person's private ones (docs/decisions/20261125-auto-memory-shared-chats.md). */
