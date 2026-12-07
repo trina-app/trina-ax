@@ -116,12 +116,13 @@ export const authRoutes: RouteModule = {
     // request with the check's id; and a first password for an account made with Google, after such a check
     kit.handle(API.startGoogleReauth, ({ c }) => startGoogleReauth(c, ctx))
     kit.handle(API.googleReauthState, ({ c, params }) => googleReauthStatus(c, ctx, params.id))
-    /** An owner's or admin's password change (or first password) ends their other sign-ins: from a stepped-up sign-in
-     * only (a code, a trusted device, or Confirm with Google with its 2-Step Verification), so a leaked password alone
-     * cannot sign the real owner out. The forced change of a temporary password is the way in after an admin's reset
-     * and stays as it was. Members are unchanged. */
+    /** An owner's or admin's password change (or first password) ends their other sign-ins: once they have a step-up
+     * method, from a stepped-up sign-in only (a code, a trusted device, or Confirm with Google with its 2-Step
+     * Verification), so a leaked password alone cannot sign the real owner out and get round the factor that guards the
+     * team's Google data. With no method yet nothing asks (docs/decisions/20261207-step-up-google-data-only.md). The forced
+     * change of a temporary password is the way in after an admin's reset and stays as it was. Members are unchanged. */
     const passwordStepUp = (auth: AuthInfo) => {
-      if (auth.session.stepUpNeeded && !auth.session.tempLogin && !auth.user.mustChangePassword) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
+      if (auth.session.stepUpNeeded && !auth.session.tempLogin && !auth.user.mustChangePassword && hasStepUpMethod(ctx.db, auth.user.id)) fail('forbidden', undefined, { params: { reason: 'step_up_required' } })
     }
     kit.handle(API.setPassword, async ({ c, auth, body }) => {
       passwordStepUp(auth)

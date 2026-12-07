@@ -1,13 +1,12 @@
-// A second factor (CASA 3.3.1) before the ADMINISTRATIVE INTERFACE ("step-up", docs/decisions/20261205-admin-step-up-mfa.md,
-// which replaces the sign-in gate of docs/decisions/20261202-casa-admin-mfa-uploads.md, 20261202-admin-mfa-opt-in.md,
-// 20261203-admin-mfa-google.md and 20261204-admin-mfa-team-google-only.md).
-// - Signing in never asks for a second factor: owners and admins use the app as members do. Members are never asked.
-// - The administrative interface is MANAGEMENT: every contract endpoint with auth admin, admin-reauth, owner or
-//   owner-reauth (http/route.ts enforceAuth), and every in-process management action (canManage). It answers an owner's
-//   or admin's sign-in only once that sign-in passed a step-up (sessions.mfa_at); before, 403 with params.reason
-//   step_up_required. Data reach (an admin's team files, what the AI sees for them: policy/access.ts isStaff) is not
-//   management and needs no step. The Welcome's setup endpoints (contract area 'setup') skip the step only until the
-//   Welcome is finished.
+// A second factor (CASA 3.3.1) before the team's GOOGLE DATA connections ("step-up",
+// docs/decisions/20261207-step-up-google-data-only.md, which narrows docs/decisions/20261205-admin-step-up-mfa.md).
+// - Signing in never asks for a second factor. Members are never asked.
+// - Only the endpoints tagged stepUp 'google-data' (the team's Google data connections: a Drive shared with the team,
+//   the team's shared Gmail, Calendar, Docs or Sheets, the Google app they run on; http/route.ts enforceAuth) and the
+//   ownership handover ending a Drive share (requireGoogleDataStepUp) answer an owner's or admin's sign-in only once that
+//   sign-in passed a step-up (sessions.mfa_at); before, 403 with params.reason step_up_required. Everything else an
+//   owner or admin does (Admin, the Welcome, chat tools, in-process management: canManage) never asks. A person's own
+//   Google connections and members' use of the team's are not management and never ask.
 // - A step-up: an authenticator code (TOTP), a recovery code, a trusted device (below), or Google's own 2-Step
 //   Verification (an id_token whose `amr` has "mfa" with a recent `auth_time`, auth/google-login.ts).
 //   On hosted servers also a text-message (SMS) code (auth/sms.ts, migration 141_a): a restricted authenticator (NIST
@@ -107,26 +106,32 @@ export const mfaOff = (ctx: AppContext): boolean => !!ctx.config.demo || mfaOffF
 
 const isAdminRole = (role: Role) => role === 'owner' || role === 'admin'
 
-/** This sign-in (an owner's or admin's) must pass a step-up before the administrative interface answers it. */
+/** This sign-in (an owner's or admin's) has not passed a step-up: the team's Google data connections do not answer it. */
 export function stepUpNeeded(ctx: AppContext, role: Role, sessionMfaAt: string | null): boolean {
   return isAdminRole(role) && !mfaOff(ctx) && !sessionMfaAt
 }
 
-/** Management (the administrative interface) by this caller: an owner or admin whose sign-in passed its step-up (or a
- * server where it is off). Data reach is policy/access.ts isStaff, never this. */
-export function canManage(auth: { user: { role: Role }; session: { stepUpNeeded?: boolean } } | null | undefined): boolean {
-  return !!auth && isAdminRole(auth.user.role) && !auth.session.stepUpNeeded
+/** Management by this caller: an owner or admin (docs/decisions/20261207-step-up-google-data-only.md: management needs
+ * no step-up; only the team's Google data connections do, requireGoogleDataStepUp and the 'google-data' endpoints). Data
+ * reach is policy/access.ts isStaff, never this. */
+export function canManage(auth: { user: { role: Role } } | null | undefined): boolean {
+  return !!auth && isAdminRole(auth.user.role)
+}
+
+/** The team's Google data connections, reached inside a handler that is not tagged 'google-data' (the ownership handover
+ * ending a Drive share): 403 step_up_required for an owner's or admin's sign-in without a step-up. */
+export function requireGoogleDataStepUp(auth: { session: { stepUpNeeded?: boolean } }): void {
+  if (auth.session.stepUpNeeded) throw new HttpError('forbidden', undefined, { params: { reason: 'step_up_required' } })
 }
 
 /** canManage for work done on behalf of a person outside an HTTP request (an AI turn, a connector): the person is an
- * active owner or admin now, and `sessionId` (the sign-in that asked) still exists and passed its step-up. No sign-in
- * (a scheduled run, a turn nobody asked from a sign-in): never. */
+ * active owner or admin now, and `sessionId` (the sign-in that asked) still exists. No sign-in (a scheduled run, a turn
+ * nobody asked from a sign-in): never. */
 export function sessionCanManage(ctx: AppContext, userId: string, sessionId: string | null | undefined): boolean {
   if (!sessionId) return false
-  const r = ctx.db.query("SELECT u.role, u.guest, u.status, u.deleted_at, s.mfa_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?")
-    .get(sessionId, userId) as { role: Role; guest: number; status: string; deleted_at: string | null; mfa_at: string | null; expires_at: string } | null
-  if (!r || r.guest || r.status !== 'active' || r.deleted_at || !isAdminRole(r.role) || Date.parse(r.expires_at) <= Date.now()) return false
-  return mfaOff(ctx) || !!r.mfa_at
+  const r = ctx.db.query("SELECT u.role, u.guest, u.status, u.deleted_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ?")
+    .get(sessionId, userId) as { role: Role; guest: number; status: string; deleted_at: string | null; expires_at: string } | null
+  return !!r && !r.guest && r.status === 'active' && !r.deleted_at && isAdminRole(r.role) && Date.parse(r.expires_at) > Date.now()
 }
 
 /** This person may set up and use step-up methods (an owner or admin, where the step-up is not off). */

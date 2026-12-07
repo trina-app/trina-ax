@@ -48,7 +48,7 @@ import { AdminBarSlot } from './barActions'
 import { SetupReturn, useSetupReturnShown } from '../../components/onboarding/SetupReturn'
 import { StepUp } from '../../components/stepup/StepUp'
 import { useShownRecoveryCodes } from '../../components/RecoveryCodes'
-import { needsRecoveryCodes, stepUpPending } from '../../lib/stepUp'
+import { needsRecoveryCodes } from '../../lib/stepUp'
 
 const Home = lazy(() => import('./Home'))
 const PhoneRoot = lazy(() => import('./PhoneRoot'))
@@ -266,7 +266,9 @@ export default function AdminLayout() {
     void bar.beforeBack().then((ok) => ok && goBack())
   }
   if (!admin) return <AdminOnly />
-  if (stepUpPending(me) || shownCodes || needsRecoveryCodes(me.session.stepUp)) return <StepUp />
+  // Admin opens without a step-up (docs/decisions/20261207-step-up-google-data-only.md): only the team's Google data asks,
+  // in the step-up dialog (StepUpDialog.tsx); recovery codes a step-up just made stay on screen until saved
+  if (shownCodes || needsRecoveryCodes(me.session.stepUp)) return <StepUp />
   if (redirect) return <Navigate to={redirect} replace state={resized ? { [BELOW]: entryBelow(location.key) ?? null } : undefined} />
   const current = menu.flatMap((g) => g.items).find((s) => s.id === section)
 
