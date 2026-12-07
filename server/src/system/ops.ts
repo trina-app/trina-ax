@@ -859,9 +859,12 @@ export class OpsService {
         const realRefused = realFull || real.freeBytes < reserveBytes(real.totalBytes)
         add(id, 'disk', t(ML.storage), realRefused ? 'fail' : 'warn', t(realRefused ? ML.storageFull(s.freeBytes, pct) : ML.storageOverPlan(s.freeBytes, pct)))
       }
+      // a real disk at 95% fails before a grace period's warning: `fail` of disk.team is the one signal of a physically
+      // full disk the control plane gets (its "VM disk 95%" operator alert), since resources.diskUsed is the team's data
+      // with a plan (system/storage.ts) and TenantStatus has no field for the disk's own use
+      else if (realFull) add(id, 'disk', t(ML.storage), 'fail', t(ML.storageFull(s.freeBytes, pct)))
       // writes still work in the grace period, so the "refused" line of a full disk does not apply
       else if (state?.graceEndsAt) add(id, 'disk', t(ML.storage), 'warn', t(ML.storageGrace(s.freeBytes, pct, timeIn(state.graceEndsAt, teamTimeZone(this.ctx.db)))))
-      else if (realFull) add(id, 'disk', t(ML.storage), 'fail', t(ML.storageFull(s.freeBytes, pct)))
       else if (lvl === 'high' || lvl === 'full') add(id, 'disk', t(ML.storage), 'warn', t(ML.storageHigh(s.freeBytes, pct)))
       else add(id, 'disk', t(ML.storage), 'ok', t(ML.storageOk(s.freeBytes, pct)))
       return real

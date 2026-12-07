@@ -13,7 +13,7 @@ import { openDb } from '../../server/src/db'
 import { silentLogger } from '../../server/src/log'
 import { resolveLayout } from '../../server/src/system/layout'
 import { Plan, setPlanForTests } from '../../server/src/system/limits'
-import { configureStorageGuard } from '../../server/src/system/storage'
+import { configureStorageGuard, GRACE_KEY, setTeamDataMark, storageRoom, storageState, TEAM_DATA_KEY } from '../../server/src/system/storage'
 import { DiskSpaceUnknown } from '../../server/src/system/disk-stat'
 import { M } from '../../server/src/system/messages'
 import { engineStatusMessages, hostMessages, ML } from '../../server/src/system/messages-linux'
@@ -381,6 +381,17 @@ describe('diagnostics of an installed Linux server', () => {
       expect((await status()).team).toBe('warn')
       used = 79.8 * GiB // the real disk is near full
       expect((await status()).team).toBe('fail')
+      // the team's data over the plan (a grace period runs) and the real disk at 96%: still a failure, the one signal
+      // of a physically full disk the control plane's operator alert gets (resources.diskUsed is the team's data)
+      used = 77 * GiB
+      setTeamDataMark({ at: new Date().toISOString(), teamBytes: 6 * GiB, diskUsedBytes: 77 * GiB })
+      storageRoom(0)
+      expect(storageState().graceEndsAt).toBeString()
+      expect((await status()).team).toBe('fail')
+      used = 40 * GiB // under 95% of the real disk: the grace period's warning
+      setTeamDataMark({ at: new Date().toISOString(), teamBytes: 6 * GiB, diskUsedBytes: 40 * GiB })
+      expect((await status()).team).toBe('warn')
+      ctx.db.query("DELETE FROM settings WHERE key IN (?, ?)").run(TEAM_DATA_KEY, GRACE_KEY)
       setPlanForTests(plan(100)) // a disk grow failed
       used = 11 * GiB
       expect(await status()).toMatchObject({ team: 'ok', plan: 'warn' })

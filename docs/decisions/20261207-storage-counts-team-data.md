@@ -22,8 +22,9 @@
   unchanged.
 - **Why:** customers pay for room for their data; what we install is ours.
 - **Left out:** a hosted disk sized as the plan plus room for the software (a Free team's 5 GB disk holds 1.4 to 2.4
-  GB of it): a control-plane change with a capacity cost. The control plane's "VM disk 95%" operator warning now
-  reads team data over the disk; the team server's own disk check still fails on a full real disk.
+  GB of it): a control-plane change with a capacity cost. The control plane's "VM disk 95%" operator warning stays on
+  the real disk: disk.team now fails at 95% of the real disk even during a grace period, and the control plane alerts
+  on that check (trina-cloud), since TenantStatus has no field for the disk's own use and ax-hostd parses it strictly.
 - **Tests:** tests/unit/g-storage.test.ts "a plan counts the team's data", g-cloud-tenant.test.ts, mycel-ctl
   TestTenantStatus / TestDiskUsedOf.
 - **Version impact:** patch (a wrong figure fixed).
