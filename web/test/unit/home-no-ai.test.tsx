@@ -121,7 +121,7 @@ describe('Home without AI', () => {
     const m = await home()
     try {
       await m.until(() => m.find('member-welcome'), 'the card')
-      await m.until(() => m.find('welcome-ai-keys'), 'its AI row')
+      await m.until(() => m.find('no-ai-connect'), 'its AI row')
       expect([...m.get('member-welcome-rows').children][0]!.getAttribute('data-testid')).toBe('member-welcome-ask')
       expect(m.get('member-welcome-ask').textContent).toContain(ko('memberWelcome.noAiTeam', { ai: aiName(ko as Parameters<typeof aiName>[0]) }))
       expect(m.find('no-ai-card')).toBeNull()
@@ -139,7 +139,7 @@ describe('Home without AI', () => {
     markStepsSeen('olga')
     const m = await home()
     try {
-      await m.until(() => m.find('welcome-ai-keys'), 'the card')
+      await m.until(() => m.find('no-ai-connect'), 'the card')
       expect(m.get('no-ai-card').getAttribute('data-action')).toBe('connect_team')
       expect(m.get('no-ai-line').textContent).toBe(ko('home.noAi.connect'))
       expect(m.find('welcome-resume')).toBeNull()

@@ -116,5 +116,8 @@ describe('where the server offers the tools', () => {
     // Auto mode's sheet: the page only opens it (terminal.openAutoMode puts the question on the app's own card)
     const sheet = main.slice(main.indexOf("ipcMain.handle('bridge:terminal-auto-mode'"), main.indexOf("ipcMain.handle('bridge:terminal-output'"))
     expect(sheet).toContain('terminal.openAutoMode(')
+    // the one-time question is never the page's to ask (launch day 12-07: the pill asked it on every mount)
+    expect(sheet).toContain('if (o.first !== undefined) return null')
+    expect(sheet).not.toMatch(/first: true/)
   })
 })

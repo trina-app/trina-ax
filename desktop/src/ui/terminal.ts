@@ -28,6 +28,7 @@ const ICONS: Record<string, string> = {
   stop: 'M7 7h10v10H7z',
   plus: 'M12 5v14M5 12h14',
   pick: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 11v5M9.5 13.5h5',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
 }
 function icon(name: keyof typeof ICONS, cls = 'rc-icon'): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -82,7 +83,10 @@ function lockAsk(card: HTMLElement) {
     for (const b of buttons) b.disabled = false
     const now = root.querySelector<HTMLElement>('[data-testid="term-ask"]')
     if (now) delete now.dataset.locked
-    root.querySelector<HTMLButtonElement>('[data-first]')?.focus()
+    // a mode row takes the focus with no ring (a ring next to the check read as a second choice): the ring comes with
+    // the first key, as on the app's other rows
+    const first = root.querySelector<HTMLButtonElement>('[data-first]')
+    first?.focus(first.classList.contains('rc-mode') ? ({ focusVisible: false } as FocusOptions) : undefined)
     // until a press counts (settled, and the main process's own second): a button that looks ready takes the press
   }, Math.max(TERM_ASK_LOCK_MS, 1050))
 }
@@ -184,23 +188,29 @@ function blockedWhy(reason: string | undefined): UiKey {
 }
 
 /** Auto mode's sheet (the composer's pill on the desktop, or the one-time question): 매번 묻기 / 자동, the app's own card.
- * A connection that cannot use Auto: the reason and 닫기 only. */
+ * The two modes are the choices themselves, rows like the folder question's: a press on a row chooses it, and the mode
+ * now has a check. (Launch day 12-07: they were two lines of muted text that looked like choices but took no press, so
+ * a click selected their text and the selection's colour drew odd highlights.) The first focus is the mode now, so an
+ * Enter meant for something else changes nothing. A connection that cannot use Auto: the reason and 닫기 only. */
 function autoCard(q: RunQuestion): HTMLElement {
   buttons.length = 0
   const title = q.autoFirst === 'default' ? tr('auto.firstDefault') : q.autoFirst ? tr('auto.firstAllowed') : tr('auto.title')
-  const off = q.autoOff ? h('div', { class: 'rc-why', 'data-testid': 'auto-off' }, tr(q.autoOff === 'team' ? 'auto.offTeam' : q.autoOff === 'engine' ? 'auto.offEngine' : 'auto.offConnection')) : null
-  const choice = (key: UiKey, note: UiKey, on: boolean) => h('div', { class: 'rc-sub', 'data-testid': on ? 'auto-now' : undefined }, `${tr(key)}${on ? ' ✓' : ''} · ${tr(note)}`)
-  const row = q.autoOff
-    ? h('div', { class: 'rc-actions' }, btn(tr('auto.close'), 'auto-close', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true, primary: true }))
-    : h('div', { class: 'rc-actions' },
-      btn(q.autoFirst ? tr('auto.keep') : tr('auto.ask'), 'auto-ask', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true }),
-      btn(q.autoFirst ? tr('auto.switch') : tr('auto.auto'), 'auto-auto', (b) => can(b) && ui.term.answer(askId, true, askShown), { primary: true }))
-  return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-ask', 'data-kind': 'auto-mode' },
-    h('div', { class: 'rc-head' }, icon('run', 'rc-head-icon'), h('div', { class: 'rc-titles' }, h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, title), h('div', { class: 'rc-where' }, tr('auto.scope')))),
-    choice('auto.ask', 'auto.askNote', q.autoNow !== 'auto'),
-    choice('auto.auto', 'auto.autoNote', q.autoNow === 'auto'),
-    h('div', { class: 'rc-foot' }, off, row),
-  )
+  const now = q.autoNow === 'auto' ? 'auto' : 'ask'
+  const head = h('div', { class: 'rc-head' }, icon('run', 'rc-head-icon'), h('div', { class: 'rc-titles' }, h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, title), h('div', { class: 'rc-where' }, tr('auto.scope'))))
+  const choice = (mode: 'ask' | 'auto', key: UiKey, note: UiKey) => {
+    const on = mode === now
+    const b = h('button', { type: 'button', class: 'rc-choice rc-mode', 'data-testid': `auto-${mode}`, ...(on ? { 'data-now': true, 'aria-current': 'true', 'data-first': true } : {}) },
+      h('span', { class: 'rc-mode-text' }, h('span', { class: 'rc-choice-name' }, tr(key)), h('span', { class: 'rc-mode-note' }, tr(note))),
+      on ? icon('check', 'rc-mode-check') : h('span', { class: 'rc-mode-check', 'aria-hidden': 'true' })) as HTMLButtonElement
+    b.addEventListener('click', () => can(b) && ui.term.answer(askId, mode === 'auto', askShown))
+    buttons.push(b)
+    return b
+  }
+  const body = q.autoOff
+    ? h('div', { class: 'rc-foot' }, h('div', { class: 'rc-why', 'data-testid': 'auto-off' }, tr(q.autoOff === 'team' ? 'auto.offTeam' : q.autoOff === 'engine' ? 'auto.offEngine' : 'auto.offConnection')),
+      h('div', { class: 'rc-actions' }, btn(tr('auto.close'), 'auto-close', (b) => can(b) && ui.term.answer(askId, false, askShown), { first: true, primary: true })))
+    : h('div', { class: 'rc-choices', role: 'group', 'aria-label': title }, choice('ask', 'auto.ask', 'auto.askNote'), choice('auto', 'auto.auto', 'auto.autoNote'))
+  return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'data-testid': 'term-ask', 'data-kind': 'auto-mode', ...(q.autoFirst ? { 'data-one-time': true } : {}) }, head, body)
 }
 
 function runCard(q: RunQuestion): HTMLElement {

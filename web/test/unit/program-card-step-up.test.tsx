@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { MemoryRouter } from 'react-router-dom'
 import type { ConnectProgram, Me } from '@mycel/shared/api'
-import { translate, useLocaleStore } from '../../src/i18n'
+import { useLocaleStore } from '../../src/i18n'
 import { ProgramCard } from '../../src/components/chat/ProgramConnectCard'
 import { useStepUpDialog } from '../../src/components/stepup/StepUpDialog'
 import { useSession } from '../../src/store/session'
@@ -30,17 +30,14 @@ const pick = async (m: Awaited<ReturnType<typeof mount>>, id: string) => {
 beforeAll(() => { installDom(); useLocaleStore.setState({ locale: 'en' }) })
 afterAll(() => { removeDom(); useLocaleStore.setState({ locale }); useSession.setState({ status }); useStepUpDialog.getState().close() })
 
-test('an admin not confirmed yet: "Everyone" is there; choosing it says to confirm first, and the button opens the step', async () => {
+test('an admin not confirmed yet: "Everyone" is there with no line to confirm (a program is not Google data)', async () => {
   useSession.setState({ status: { kind: 'signed-in', me: me('admin', false) } })
   const m = await mount(card(true))
   try {
     expect(m.find('connect-access-everyone')).not.toBeNull()
-    expect(m.find('connect-access-step-up')).toBeNull()
     await pick(m, 'connect-access-everyone')
-    await m.until(() => m.find('connect-access-step-up'), 'the line to confirm first')
-    expect(m.get('connect-access-step-up').textContent).toContain(translate('en', 'programs.everyoneStepUp'))
-    await m.click(m.get('connect-access-step-up-open'))
-    expect(useStepUpDialog.getState().why).toBe('action')
+    expect(m.find('connect-access-step-up')).toBeNull()
+    expect(useStepUpDialog.getState().why).toBeNull()
   } finally { useStepUpDialog.getState().close(); await m.unmount() }
 })
 

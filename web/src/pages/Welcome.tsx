@@ -41,9 +41,7 @@ import { slackView } from '../lib/slackState'
 import { countedSteps, inviteSkill, markStepsSeen, needsAi, nextStep, offeredHere, phoneSkips, prevStep, putOffSteps, resumeStep, setupReturnStep, skillNameOf, stepAfter, stepDone, stepPosition, wantsTeam } from '../lib/welcome'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { useAiAccess } from '../store/aiAccess'
-import { isOwner, useMe, useMeStrict, useSession } from '../store/session'
-import { stepUpPending } from '../lib/stepUp'
-import { openStepUp } from '../components/stepup/StepUpDialog'
+import { isOwner, useMeStrict, useSession } from '../store/session'
 import { useMemberWelcome } from '../store/memberWelcome'
 import { toast } from '../store/ui'
 import { useWelcome } from '../store/welcome'
@@ -682,8 +680,8 @@ function ProfileLine({ profile, onSaved }: { profile: CompanyProfile; onSaved: (
 /**
  * AI 연결, only while no AI answers the owner (GET /api/me/ai-access; a managed engine or any working connection
  * skips it). One reason line, then the shared way to connect (components/onboarding/ConnectAi.tsx:
- * "Claude 구독 연결" (추천), "ChatGPT 구독 연결" and "API 키로 연결" at once, and a quiet line to the AI engines page;
- * the same panel is Home's card and the same dialog opens from "AI 연결하기" anywhere). When AI answers, the steps move
+ * "API 키로 연결", "Claude 구독 연결" and "ChatGPT 구독 연결" at once, equal buttons, none recommended; the same panel
+ * opens from Home's "AI 연결하기" and from "AI 연결하기" anywhere). When AI answers, the steps move
  * on by themselves (WelcomeSteps). "나중에
  * 하기" leaves the steps: nothing after this works without AI.
  */
@@ -968,10 +966,8 @@ function DoneStep({ progress, aiReady, computer, putOffHere, onStep, onExit }: {
     if (!progress.doneShownAt) void useWelcome.getState().update({ doneShown: true }).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settled])
-  // 지금 하기 after the setup is finished: its steps change team settings, so a sign-in that has not confirmed it's them
-  // does that first (in a dialog, Cancel to stay here), then the step opens (QA 2026-12-05: a refusal there was a dead end)
-  const me = useMe()
-  const openStep = (s: WelcomeStep) => (stepUpPending(me) ? openStepUp('welcome', () => onStep(s)) : onStep(s))
+  // 지금 하기 after the setup is finished: the step opens (no step-up: docs/decisions/20261207-step-up-google-data-only.md)
+  const openStep = (s: WelcomeStep) => onStep(s)
   // out of the steps (on a phone their entries go: Back from where this leads never walks them again)
   const home = () => onExit('/')
   return (

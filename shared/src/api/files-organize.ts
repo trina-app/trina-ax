@@ -198,10 +198,10 @@ export function formSkillPaths(plan: Pick<OrganizePlan, 'rows'>, applied: Organi
 }
 
 export const FILES_ORGANIZE = {
-  startOrganize: endpoint({ method: 'POST', path: '/api/onboarding/files/organize', auth: 'admin', owner: 'B', stepUp: 'setup', body: OrganizeStart, response: OrganizeStarted,
+  startOrganize: endpoint({ method: 'POST', path: '/api/onboarding/files/organize', auth: 'admin', owner: 'B', body: OrganizeStart, response: OrganizeStarted,
     summary: 'The setup\'s folder plan for files the caller just uploaded into shared/ (owners and admins; other paths are left out): the server reads the text of at most 20 of them as the caller and asks the caller\'s AI once (a turn with no tool); the rest, and everything without AI, by name. Answers at once with a job id; the plan comes from the status call.' }),
-  organizeStatus: endpoint({ method: 'GET', path: '/api/onboarding/files/organize/:id', auth: 'admin', owner: 'B', stepUp: 'setup', response: OrganizeStatus,
+  organizeStatus: endpoint({ method: 'GET', path: '/api/onboarding/files/organize/:id', auth: 'admin', owner: 'B', response: OrganizeStatus,
     summary: 'A folder plan\'s progress (files read of the total, then the AI) and, once done, the plan. Only the caller who started it.' }),
-  applyOrganize: endpoint({ method: 'POST', path: '/api/onboarding/files/organize/apply', auth: 'admin', owner: 'B', stepUp: 'setup', body: OrganizeApply, response: OrganizeApplied,
+  applyOrganize: endpoint({ method: 'POST', path: '/api/onboarding/files/organize/apply', auth: 'admin', owner: 'B', body: OrganizeApply, response: OrganizeApplied,
     summary: 'Apply an approved folder plan of the caller (owners and admins): each of its files moves into shared/<folder>/ (made when missing; a taken name gets " (2)"), folders the moves left empty go, and the team records that a plan was applied. The same plan again: the first result.' }),
 } as const

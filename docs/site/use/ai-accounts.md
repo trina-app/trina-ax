@@ -73,7 +73,7 @@ the notice above**.
 ![Add account with Claude subscription chosen: how it works, Name, Used by, the notice with its checkbox, Make it in a terminal instead, and Connect Claude subscription](../images/connect/ai-claude-subscription.webp "Claude subscription")
 
 For the team (in Admin), a subscription can be picked only after the owner or an admin turns on **Allow shared subscriptions** in
-**Admin › Team settings**, under **Members' own accounts**. Until then the dialog says "Shared subscriptions are off." A new team starts with it off: an API key is the recommended way for a team, and sharing one subscription is an option the owner or an admin turns on, after a warning about the provider's terms (owners are told when an admin does; the owner can also turn it on from the first AI step, by choosing a subscription there). Use it only where the plan's terms allow team use.
+**Admin › Team settings**, under **Members' own accounts**. Until then the dialog says "Shared subscriptions are off." A new team starts with it off: an API key is listed first for a team, and sharing one subscription is an option the owner or an admin turns on, after a warning about the provider's terms (owners are told when an admin does; the owner can also turn it on from the first AI step, by choosing a subscription there). Use it only where the plan's terms allow team use.
 
 #### Approve at Claude
 1. Choose **Connect Claude subscription**. After a few seconds the dialog shows **Open Claude to approve**, **Copy

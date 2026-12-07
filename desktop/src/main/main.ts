@@ -856,13 +856,16 @@ function registerIpc() {
     const team = win.team?.id
     const me = await win.terminalPerson()
     if (!team || !me || win.team?.id !== team) return null
-    // only "the one-time question or the pill" comes from the page; the team value and whether the AI's connection can
-    // use Auto come from the app's own request to the team server (security review of #1179, item 8)
+    // only a tap on the pill comes from the page. The one-time question is never the page's: the app asks it itself,
+    // just before the first run card (main/terminal.ts aiRun). A page that still asks for it (a team server before
+    // 0.43.1 did, each time its composer mounted: app start, Home, every chat opened) gets no sheet (launch day 12-07).
+    // The team value and whether the AI's connection can use Auto come from the app's own request to the team server
+    // (security review of #1179, item 8)
     const o = (raw && typeof raw === 'object' ? raw : {}) as { first?: unknown }
+    if (o.first !== undefined) return null
     const facts = await autoFactsOf(win.syncHttp())
     if (!facts) return null
     return terminal.openAutoMode(team, me, {
-      ...(o.first === true ? { first: true } : {}),
       ...(facts.team ? { team: facts.team } : {}),
       ...(facts.off ? { off: facts.off } : {}),
     })
