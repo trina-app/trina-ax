@@ -86,9 +86,16 @@ func noDuplicateKeys(raw json.RawMessage) error {
 	return nil
 }
 
+// isString: the raw value is a JSON string itself. json.Unmarshal of null into a string leaves it as it was and returns
+// no error, so null (or a missing value read as null) would pass as "" without this.
+func isString(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) > 0 && raw[0] == '"'
+}
+
 func exactString(raw json.RawMessage, want string) bool {
 	var s string
-	return json.Unmarshal(raw, &s) == nil && s == want
+	return isString(raw) && json.Unmarshal(raw, &s) == nil && s == want
 }
 
 // validInputLine: nil when the line is one plain-text user message for the running answer (see the file comment)
@@ -129,6 +136,9 @@ func validInputLine(line string) error {
 		return errors.New(`message.role must be "user"`)
 	}
 	var blocks []json.RawMessage
+	if c := bytes.TrimSpace(msg["content"]); len(c) == 0 || c[0] != '[' {
+		return errors.New("message.content must be a list of text blocks")
+	}
 	if err := json.Unmarshal(msg["content"], &blocks); err != nil || len(blocks) == 0 {
 		return errors.New("message.content must be a list of text blocks")
 	}
@@ -141,7 +151,7 @@ func validInputLine(line string) error {
 			return errors.New(`content blocks must be "text"`)
 		}
 		var t string
-		if json.Unmarshal(blk["text"], &t) != nil {
+		if !isString(blk["text"]) || json.Unmarshal(blk["text"], &t) != nil {
 			return errors.New("text must be a string")
 		}
 	}
