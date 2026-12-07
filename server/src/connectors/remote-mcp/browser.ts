@@ -21,8 +21,8 @@ import { PANE_TOOLS, scriptsOf, urlsOf } from '../../realtime/browser-tools'
 import { BatchResume } from '../../realtime/browser-batch'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/private-net'
 import { chromeWindowOf } from '../../chrome/links'
-import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
-import { ownListRefusal, pickProfile, type ChromeProfile } from '../../chrome/profiles'
+import { addLinkSite, allowAllInLink, linkSites, linksOf, siteCovers } from '../../chrome/store'
+import { ownListRefusal, pickProfile, wakeNote, type ChromeProfile } from '../../chrome/profiles'
 import { coveredByAll, linkAllowsAll, setAllProfiles, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { coversTeam, teamHosts } from '../../chrome/team-hosts'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../../chrome/history'
@@ -133,7 +133,7 @@ export const browserTools = [
 ]
 
 /** The connector's initialize lines for the browser (only with mcp:browser). */
-export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${NAMED_BROWSER_RULE} No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call again after they approved it.`
+export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${NAMED_BROWSER_RULE} No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query on such a site, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call again after they approved it.`
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface BrowserOut { content: Content[]; isError?: boolean }
@@ -437,8 +437,16 @@ export class RemoteBrowser {
     const { oauth, grant, name } = o
     const db = this.ctx.db, userId = grant.user_id
     const fresh = oauth.authenticate(o.token)
-    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l) }))
-    const picked = pickProfile(ps, sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
+    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => { const online = rt.chrome.online(l.id); return { linkId: l.id, label: l.label, email: l.email, online, sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l), ...(!online && rt.computers.opens(userId, l.app_profile) ? { opens: true } : {}) } })
+    let picked = pickProfile(ps, sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
+    // a closed profile the call needs: the person's desktop app opens it and the call goes on (docs/decisions/
+    // 20261207-browser-profile-opens-itself.md)
+    if ('refused' in picked && picked.wake && !o.signal?.aborted) {
+      const id = picked.wake
+      const w = await rt.computers.wake(userId, id, () => rt.chrome.online(id), { via: { kind: 'mcp', grantId: grant.id, client: cleanClientName(o.clientName) }, ...(o.signal ? { signal: o.signal } : {}) })
+      if (w === 'online') picked = pickProfile(ps.map((p) => (p.linkId === id ? { ...p, online: true } : p)), sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
+      else if (w !== 'no_app') picked = { ...picked, refused: picked.refused + wakeNote(w) }
+    }
     const done = (out: BrowserOut, ok: boolean, detail: Record<string, unknown> = {}) => {
       audit(db, { actor: userId, action: 'remote_mcp.browser', target: fresh.id, detail: { tool: name, ok, ...detail } })
       return out
@@ -515,7 +523,11 @@ export class RemoteBrowser {
       // asked, that is its one question, which shows it in full, not the address card's "long or random-looking part":
       // QA run 2, A-27. An office host already allowed asks no office question, so its address keeps the address card)
       const officeAsks = plainOfficeAddress(url) && !(keep && rt.siteGranted(userId, u.host)) && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', u.host, u.href))
-      if (!plainBrowserAddress(url) && !officeAsks && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
+      // a site the profile allows (its own list, or "Allow all sites" there for a site that covers) covers every address
+      // of it, a long or random-looking one too, like Claude Code once a domain is allowed
+      // (docs/decisions/20261207-loosen-web-gates.md); with nothing allowed the address ask stays
+      const siteAllowed = staticPrivateHost(u.host) !== true && (siteCovers(profile.sites, u.host) || (!!profile.allSites && coveredByAll(u.host)))
+      if (!siteAllowed && !plainBrowserAddress(url) && !officeAsks && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
         const no = await ask('address', u.host, u.href)
         if (no) return done(text(no, true), false, { reason: 'address', host: u.host })
       }

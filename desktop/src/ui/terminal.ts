@@ -185,6 +185,7 @@ function runCard(q: RunQuestion): HTMLElement {
     ...(askOffer.length ? [btn(tr('term.askAlways'), 'term-ask-always', (b) => can(b) && ui.term.answer(askId, true, askShown, askOffer), { title: alwaysTitle(q) })] : []),
     btn(yes, 'term-ask-run-confirm', (b) => can(b) && ui.term.answer(askId, true, askShown), { primary: true }),
   )
+  const auto = q.kind === 'run' ? autoLine(q) : null
   return h('section', { class: 'rc-card', role: 'alertdialog', 'aria-labelledby': 'rc-title', 'aria-describedby': 'rc-desc', 'data-testid': 'term-ask', 'data-kind': q.kind },
     h('div', { class: 'rc-head' },
       icon('run', 'rc-head-icon'),
@@ -202,8 +203,20 @@ function runCard(q: RunQuestion): HTMLElement {
     riskLine(q),
     q.longRunning ? h('div', { class: 'rc-sub', 'data-testid': 'term-ask-long' }, tr('run.long')) : null,
     q.kind === 'run' ? details(q) : null,
-    h('div', { class: 'rc-foot' }, whyLine(q), row),
+    h('div', { class: 'rc-foot' }, whyLine(q), auto, row),
   )
+}
+
+/** 매번 묻기 (plan 20261207-0238-auto-outside-to-classifier): the quiet "자동 모드로 바꾸기" that opens the mode sheet in
+ * front of the card (it is one of the card's buttons, so it is locked with them), or, after switching from here or the
+ * one-time question, that this run still asks and the next ones go in 자동 */
+function autoLine(q: RunQuestion): HTMLElement | null {
+  if (q.autoSwitched) return h('div', { class: 'rc-why', 'data-testid': 'term-ask-auto-switched' }, tr('auto.switchedNote'))
+  if (!q.autoLink) return null
+  const b = h('button', { type: 'button', class: 'rc-link', 'data-testid': 'term-ask-auto-link' }, tr('auto.link')) as HTMLButtonElement
+  b.addEventListener('click', () => can(b) && ui.term.autoMode(askId, askShown))
+  buttons.push(b)
+  return h('div', { class: 'rc-sub', 'data-testid': 'term-ask-auto' }, b)
 }
 
 /** a write's new text, under Details (the start of it) */
@@ -403,8 +416,23 @@ function reportSize() {
     const card = root.firstElementChild as HTMLElement | null
     // (nothing on the card: the last height stays, so the next question is placed once, at about its size)
     if (card) ui.term.size(Math.ceil(card.scrollHeight + 18))
+    if (card) watchSize(card)
   })
 }
+
+/** Content that grows or shrinks after a render with no new state (a font that loads late, text that wraps again when
+ * the view takes the panel's width) asks for its height again: the folder panel was cut off under its lower edge,
+ * hiding a running program's Stop (Mac QA 12-06). The card's rows are watched, since a capped card's own box stays. */
+const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => reportSize()) : null
+let watched: HTMLElement | null = null
+function watchSize(card: HTMLElement) {
+  if (!sizes || watched === card) return
+  sizes.disconnect()
+  watched = card
+  sizes.observe(card)
+  for (const c of card.children) sizes.observe(c)
+}
+window.addEventListener('resize', () => reportSize())
 
 function render() {
   const s = state
@@ -435,12 +463,13 @@ function render() {
   reportSize()
 }
 
-// Escape: Don't run on the card (the main process takes it as a no), or close the panel; Cmd/Ctrl+Shift+Enter is the
-// app-wide way to the card (main/app-window.ts gives it the keyboard; here it focuses Don't run)
+// Escape: Don't run on the card (the main process takes it as a no once the question has been on the screen a moment;
+// a move of the card, which turns the buttons off again, does not hold it back), or close the panel; Cmd/Ctrl+Shift+Enter
+// is the app-wide way to the card (main/app-window.ts gives it the keyboard; here it focuses Don't run)
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   e.preventDefault()
-  if (state?.ask) { const deny = root.querySelector<HTMLButtonElement>('[data-testid="term-ask-deny"]'); if (deny && can(deny)) ui.term.answer(askId, false, askShown) }
+  if (state?.ask) { if (askId && root.querySelector('[data-testid="term-ask-deny"]')) ui.term.escape(askId, askShown) }
   else if (state?.panel) ui.term.panelClose()
 })
 window.addEventListener('focus', () => {

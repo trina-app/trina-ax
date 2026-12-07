@@ -221,8 +221,9 @@ func prepareStop(line []byte, o *out) {
 	o.send(map[string]any{"ev": "prepared", "ended": n})
 }
 
-// restartOps: the requests of this launcher a server may look for in the status ("ops")
-var restartOps = []string{"restart"}
+// restartOps: the requests of this launcher a server may look for in the status ("ops"): "restart" (Admin's "AI
+// only" restart), "input" (lines into a running engine's stdin, input.go)
+var restartOps = []string{"restart", "input"}
 
 // exitAfterRestart ends the process after a restart request (tests replace it)
 var exitAfterRestart = killAllAndExit

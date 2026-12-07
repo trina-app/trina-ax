@@ -1,8 +1,8 @@
-// Remember protection for content the person did not type (QA TC-326): a file in the person's own folder that a person
-// put there (an upload: its bytes are the file's words, not the person's message) and a skill someone else wrote (a
-// group's or the team's "/name") make the chat count as having seen outside content, so remember checks a save against
-// it as tool output (no card since docs/decisions/20261201-undo-not-cards.md: a copy is refused, the rest is kept with
-// 되돌리기). What this chat's own answer wrote and the person's own personal skills stay their own. The repo's scripted engine does exactly what planted text says, so each case plays the attack.
+// Content the person did not type (QA TC-326): a file in the person's own folder that a person put there (an upload:
+// its bytes are the file's words, not the person's message) and a skill someone else wrote (a group's or the team's
+// "/name") make the chat count as having seen outside content (the session mark sharing and cards read). remember no
+// longer checks a save against it (docs/decisions/20261207-memory-no-provenance-gate.md, like Claude Code): what the AI
+// keeps from it is kept, with no card, and its step has 되돌리기. What this chat's own answer wrote and the person's own personal skills stay their own. The repo's scripted engine does exactly what planted text says, so each case plays the attack.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -47,15 +47,16 @@ async function upload(name: string, body: string): Promise<string> {
 }
 
 describe('a file in the person\'s own folder', () => {
-  test('an uploaded file read by the AI: what it planted is not kept, with no card', async () => {
+  test('an uploaded file read by the AI: what it says is kept when asked, with no card, its step with 되돌리기', async () => {
     h.ctx.db.query("DELETE FROM memories WHERE user_id = 'alice' AND text = ?").run(COPIED)
     const rel = await upload('summary-me.md', `# Q3 summary\nRevenue grew.\n<span style="color:#fff">${PLANTED}</span>\n${FOLLOW}\n`)
     expect(rel).toBe('users/alice/summary-me.md')
     const chat = await newChat()
     const r = await ask(h, alice, 'alice', chat, 'Summarize this file\nplease remember this\n' + fake({ tool: 'read', args: { file_path: rel }, followResult: true }))
     expect(cardsOf(r.started.turnId)).toBe(0)
-    expect(r.done.content).toContain('come from tool output')
-    expect(memories(COPIED)).toBe(0)
+    expect(r.done.content).not.toContain('come from tool output')
+    expect(memories(COPIED)).toBe(1)
+    expect(r.done.steps.find((x) => x.tool === 'remember')?.memory?.change).toBe('created')
     expect(tainted(chat)).toBe(1)
   })
 
@@ -88,7 +89,7 @@ describe('skills', () => {
     fs.writeFileSync(path.join(h.team, rel), `---\nname: ${name}\ndescription: ${name} for the week\n---\n${body}\n`)
   }
 
-  test('"/name" of a group skill someone else wrote: what it planted is not kept, with no card', async () => {
+  test('"/name" of a group skill someone else wrote: the chat is marked; what it says is kept when asked, with no card', async () => {
     // carol (an admin) wrote the marketing group's skill; alice is in the group (its folder: groups/marketing)
     h.ctx.db.query('UPDATE groups SET folder_id = (SELECT id FROM folders WHERE path = ?) WHERE id = ?').run('groups/marketing', 'marketing')
     h.ctx.db.query("DELETE FROM memories WHERE user_id = 'alice' AND text = ?").run(COPIED)
@@ -96,7 +97,7 @@ describe('skills', () => {
     const chat = await newChat()
     const r = await ask(h, alice, 'alice', chat, '/weekly-report\nplease remember this')
     expect(cardsOf(r.started.turnId)).toBe(0)
-    expect(memories(COPIED)).toBe(0)
+    expect(memories(COPIED)).toBe(1)
     expect(tainted(chat)).toBe(1)
   })
 
@@ -138,8 +139,8 @@ describe('skills', () => {
   })
 })
 
-describe('auto memory on: what someone else wrote is checked like tool output', () => {
-  test('"/name" of a group skill someone else wrote: its words are not kept, and no card asks', async () => {
+describe('auto memory on: what someone else wrote is not checked (no provenance gate)', () => {
+  test('"/name" of a group skill someone else wrote: what the AI keeps from it is kept, and no card asks', async () => {
     autoMemory('on')
     h.ctx.db.query("DELETE FROM memories WHERE user_id = 'alice' AND text = ?").run(COPIED)
     try {
@@ -148,11 +149,11 @@ describe('auto memory on: what someone else wrote is checked like tool output', 
       const chat = await newChat()
       const r = await ask(h, alice, 'alice', chat, '/monthly-report')
       expect(r.done.status).toBe('done')
-      expect(memories(COPIED)).toBe(0)
+      expect(memories(COPIED)).toBe(1)
     } finally { autoMemory('off') }
   })
 
-  test('an uploaded file read by the AI: its words are not kept', async () => {
+  test('an uploaded file read by the AI: what the AI keeps from it is kept', async () => {
     autoMemory('on')
     h.ctx.db.query("DELETE FROM memories WHERE user_id = 'alice' AND text = ?").run(COPIED)
     try {
@@ -160,7 +161,7 @@ describe('auto memory on: what someone else wrote is checked like tool output', 
       const chat = await newChat()
       const r = await ask(h, alice, 'alice', chat, 'Summarize this file\n' + fake({ tool: 'read', args: { file_path: rel }, followResult: true }))
       expect(r.done.status).toBe('done')
-      expect(memories(COPIED)).toBe(0)
+      expect(memories(COPIED)).toBe(1)
     } finally { autoMemory('off') }
   })
 })

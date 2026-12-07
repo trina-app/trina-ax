@@ -109,6 +109,13 @@ describe('the card\'s place (B2)', () => {
     expect(narrow.x).toBeGreaterThanOrEqual(0)
     expect(narrow.x + narrow.width).toBeLessThanOrEqual(390)
   })
+  test('the smallest window (900 wide, sidebar open): exactly the composer\'s left edge and width, never over the sidebar (Mac QA 12-06)', () => {
+    const small = { x: 0, y: 40, width: 900, height: 820 }
+    const box = { x: 328, y: 690, width: 555, height: 96 }
+    const r = cardRect(small, box, 260)
+    expect(r.x).toBe(328)
+    expect(r.width).toBe(555)
+  })
   test('the card\'s own height changes keep its left edge, width and bottom (review L1)', () => {
     const r = cardRect(col, { x: 300, y: 700, width: 700, height: 120 }, 200)
     const taller = cardResized(r, col, 320)

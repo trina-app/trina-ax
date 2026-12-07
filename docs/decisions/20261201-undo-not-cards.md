@@ -1,7 +1,7 @@
 # Undoable steps run at once and offer Undo; a card only where undo cannot help
 
 - Date: 2026-12-01
-- Status: accepted
+- Status: accepted (the memory and personal-skill copy checks are superseded by [20261207-memory-no-provenance-gate](20261207-memory-no-provenance-gate.md))
 - Supersedes: in part [20261123-do-then-undo.md](20261123-do-then-undo.md) (a schedule's own-words rule; a stop
   share asked unless the message named it), [20261123-ask-registry-findings.md](20261123-ask-registry-findings.md)
   (the kept exceptions for stopping a share and the big download card), [20261122-auto-memory.md](20261122-auto-memory.md)
@@ -28,9 +28,8 @@
     trash with no card. The step's Undo, or the file history, takes it back. The AI picks a new skill's name and says
     it; it no longer asks. Team and group skills keep their card, because they change the AI of people outside the
     chat.
-  - **Memory** (`remember`): no card and no count per answer or per day. The checks stay: no secret is kept, and nothing
-    is copied from tool output or another person's message. A save that the switch or the place did not make automatic,
-    in a chat that saw outside content, gets those same checks. The step has Undo.
+  - **Memory** (`remember`): no card and no count per answer or per day. No secret is kept. (The copy checks against tool output and
+    other people's messages were removed by [20261207-memory-no-provenance-gate](20261207-memory-no-provenance-gate.md).) The step has Undo.
   - **Big download** (`save_url`): no card. The disk guard stays as a plain error.
   - **Many new files** (box shell in a project folder): no card. Below 5,000 new files or 1 GB in one answer they stay
     where the command made them. Past that they move to `$TRINA_WORK` with a note. This is a plain size limit.

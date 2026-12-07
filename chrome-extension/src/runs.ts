@@ -380,6 +380,15 @@ export async function closeAllRuns(): Promise<void> {
   for (const r of [...runs.values()]) await endRun(r.id)
 }
 
+/** A task may still be going on: a call runs now, or a run had a call within RUN_IDLE_MS (an AI task between two steps
+ * runs no call, yet its window, tab group and the secret guard's state are still its own). The extension reloads for an
+ * update only when this is false (worker.ts): a reload clears the session storage they live in. */
+export async function tasksActive(busy: ReadonlySet<string>, now = Date.now()): Promise<boolean> {
+  if (busy.size) return true
+  await load()
+  return [...runs.values()].some((r) => now - r.lastCall < RUN_IDLE_MS)
+}
+
 /** Close the windows of runs without a call for RUN_IDLE_MS (alarm, every minute). `busy`: runs with a call running. */
 export async function sweepRuns(busy: ReadonlySet<string>): Promise<void> {
   await load()

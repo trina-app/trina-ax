@@ -85,6 +85,7 @@ import type { MemberWelcome, ScheduleRun } from '@mycel/shared/api'
 import { activityTabHas, FILE_SHARE_EVERYONE, FILE_SHARE_MAX, fileLinkUrl, SHARE_UNDO_MS, type FileShareRow, type FolderShareBlock, type TreeResponse } from '@mycel/shared/api'
 import { ORGANIZE_LIMITS, REASON_FOLDER, formKind, formSkillType, formStem, nameReason, organizePlan, type AiOrganize, type OrganizePlan } from '@mycel/shared/api'
 import { MySlack, SlackAdmin } from '@mycel/shared/api'
+import type { AddQueuedBody as AddQueuedBodyT, ChatQueue, QueuedMessage, QueuePause } from '@mycel/shared/api'
 import { MOCK_ANSWER_HEADER } from '../e2e/coverage-report'
 // Keep the server renderer outside the browser TypeScript program; this module runs only in Bun.
 const hwpEngine = import('../../../server/src/files/' + 'hwp-engine.ts').then(m => new m.NativeHwpEngine())
@@ -254,6 +255,9 @@ interface Ctx { user: User; params: Record<string, string>; query: Record<string
   /** a file share inside a press of several (shareFilesBatch): who would be told, collected instead of told */
   quiet?: Set<string> }
 type Handler = (c: Ctx) => unknown | Promise<unknown>
+/** one waiting message as the mock keeps it (the attachment ids it resolved, the end of the conversation its sender saw) */
+type MockQueued = QueuedMessage & { attachmentIds: string[]; after?: string }
+interface MockQueue { chatId: string; userId: string; items: MockQueued[]; paused: QueuePause | null; error: string | null; since: number; editingUntil: number | null; stopAnswer: string | null }
 /** Folders below the mock share account's top level, found by the folder picker's search */
 const DRIVE_SUBFOLDERS = [{ id: 'folder-finance-q3', name: 'Finance Q3', kind: 'folder' as const }, { id: 'folder-contracts', name: 'Contracts', kind: 'folder' as const }]
 
@@ -693,13 +697,15 @@ export class MockServer {
   }
   /** the sites a person allowed and her Full internet switch (GET /api/dev-env/sites); per person, like the server */
   devEnvSites = new Map<string, { sites: { host: string; createdAt: string }[]; full: boolean }>()
+  /** POST /__test/dev-env {fullTeamOff: true}: the team's "allow all sites" policy is off until the next reset */
+  devEnvFullTeamOff = false
   devEnvSitesOf(userId: string) {
     if (!this.devEnv?.srt) fail('not_found', 404)
     const mine = this.devEnvSites.get(userId) ?? { sites: [], full: false }
     this.devEnvSites.set(userId, mine)
     const base = { fullAvailable: true, fullWarningVersion: 1, maxSites: 100 }
     if (this.devEnvTeam.network === 'offline') return { state: 'no_network' as const, sites: [], fullInternet: false, teamSites: [], ...base }
-    return { state: 'on' as const, sites: mine.sites, fullInternet: mine.full, teamSites: ['registry.npmjs.org', 'pypi.org', 'github.com', ...this.devEnvTeam.extraDomains], ...base }
+    return { state: 'on' as const, sites: mine.sites, fullInternet: mine.full && !this.devEnvFullTeamOff, fullTeamOff: this.devEnvFullTeamOff, teamSites: ['registry.npmjs.org', 'pypi.org', 'github.com', ...this.devEnvTeam.extraDomains], ...base }
   }
   devEnvTeamView() {
     if (!this.devEnv) fail('not_found', 404)
@@ -795,6 +801,7 @@ export class MockServer {
     this.devEnvTeam = MockServer.devEnvTeamDefault()
     this.notifyPrefs = MockServer.notifyPrefsDefault()
     this.devEnvSites = new Map()
+    this.devEnvFullTeamOff = false
     this.epoch = uuidv7()
     this.seq = 0
     this.buffer = []
@@ -2258,7 +2265,16 @@ export class MockServer {
       const markUrl = 'https://docs.example.co.kr/r/c2fsyxj5ltk4nzy1ndmy'
       // "browsersite": like the in-app browser asking to open an office-network address (once / always / deny)
       const request: TurnRequest = /devenvsite/i.test(prompt)
-        ? { kind: 'dev_env_site', requestId, host: 'api.openweathermap.org', command: 'curl -s https://api.openweathermap.org/data/2.5/weather?q=Seoul' }
+        // (one card for every host the command was refused, docs/decisions/20261207-devenv-net-one-card.md):
+        // "devenvsite": three hosts, "Allow all sites" offered (off with /__test/dev-env fullTeamOff); "devenvsiteone":
+        // one host; "devenvsitenoalways": the team's Always switch is off (this answer only)
+        ? (() => {
+          const one = /devenvsiteone/i.test(prompt), noAlways = /devenvsitenoalways/i.test(prompt)
+          const hosts = one ? ['api.openweathermap.org'] : ['www.reddit.com', 'hn.algolia.com', 'api.github.com']
+          const command = one ? 'curl -s https://api.openweathermap.org/data/2.5/weather?q=Seoul' : 'python3 skills/last30days/scripts/last30days.py "AI agents" --days 30'
+          return { kind: 'dev_env_site' as const, requestId, host: hosts[0]!, hosts, command, ...(one ? {} : { more: 2 }),
+            ...(noAlways ? { noAlways: true as const } : { full: this.devEnvFullTeamOff ? 'team_off' as const : 'yes' as const }) }
+        })()
         : /browsersite/i.test(prompt)
         ? { kind: 'browser_site', requestId, url: 'http://10.0.0.5/intranet/', host: '10.0.0.5', reason: '사내 문서 페이지를 열려고 해요.' }
         // "chromesite": the Chrome site card of a call in the person's browser profile, with "all sites in this profile"
@@ -2310,9 +2326,10 @@ export class MockServer {
       pub({ type: 'turn.request.closed', data: { turnId, requestId, reason: 'answered' } })
       delete waits.waiting
       pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits } })
-      if (request.kind === 'dev_env_site' && answer === 'always') {
+      if (request.kind === 'dev_env_site' && (answer === 'always' || answer === 'all')) {
         const mine = this.devEnvSites.get(user.id) ?? { sites: [], full: false }
-        if (!mine.sites.some((x) => x.host === request.host)) mine.sites.push({ host: request.host, createdAt: now() })
+        if (answer === 'all') mine.full = true
+        else for (const host of request.hosts ?? [request.host]) if (!mine.sites.some((x) => x.host === host)) mine.sites.push({ host, createdAt: now() })
         this.devEnvSites.set(user.id, mine)
       }
       prompt += ` answered:${JSON.stringify(answer)}`
@@ -4076,6 +4093,7 @@ export class MockServer {
     setMyDevEnvFullInternet: (c) => {
       const now_ = this.devEnvSitesOf(c.user.id)
       if (c.body.on && (now_.state !== 'on' || c.body.acceptWarning !== 1)) fail('conflict', 409, 'Accept the Full internet warning first.')
+      if (c.body.on && this.devEnvFullTeamOff) fail('conflict', 409, "Your team doesn't allow all sites.")
       this.devEnvSites.get(c.user.id)!.full = c.body.on
       return this.devEnvSitesOf(c.user.id)
     },
@@ -7116,6 +7134,7 @@ export class MockServer {
     else if (p === '/__test/html-pdf') this.htmlPdf = body.on !== false
     else if (p === '/__test/dev-env') {
       if (body.network === 'offline') this.devEnvTeam.network = 'offline'
+      this.devEnvFullTeamOff = body.fullTeamOff === true
       if (Array.isArray(body.sites)) this.devEnvSites.set(this.users[0]!.id, { sites: (body.sites as string[]).map((host) => ({ host, createdAt: now() })), full: false })
       this.devEnv = { srt: { running: [], waiting: [] } }
     }
@@ -7427,6 +7446,205 @@ export class MockServer {
   }
   /** (the layer is in place; set while the mock is made, after the handlers above) */
   readonly sharedInstalled = this.installSharedChats()
+
+  // ---------------- messages waiting for the running answer (docs/decisions/20261207-server-send-queue.md) ----------------
+  /** each person's waiting messages per chat (key `<chatId>:<userId>`), like server/src/chat/send-queue.ts: sent by the
+   * mock as ONE message through its own sendMessage when the chat's answer ends */
+  sendQueues = new Map<string, MockQueue>()
+  /** the mock's own send of waiting messages is on its way (not refused for waiting behind itself) */
+  queueSending = false
+  readonly sendQueueInstalled = this.installSendQueue()
+
+  /** my queue in a chat as the contract says it (only ever to me) */
+  queueView(chatId: string, userId: string): ChatQueue {
+    const q = this.sendQueues.get(`${chatId}:${userId}`)
+    return { chatId, items: (q?.items ?? []).map(({ attachmentIds: _a, after: _f, ...it }) => it), paused: q?.items.length ? q.paused : null, error: q?.items.length ? q.error : null }
+  }
+  /** chat.queue to the author's own windows only (never anyone else's) */
+  queueChanged(chatId: string, userId: string) {
+    const queue = this.queueView(chatId, userId)
+    this.sharedSend((uid) => (uid === userId ? { type: 'chat.queue', data: { chatId, queue } } : null))
+    // a shared chat: the others' count of people waiting (Chat.shared.waiting) may have changed; never what or whose
+    const chat = this.sharedChats.has(chatId) ? this.chats.find((c) => c.id === chatId && !c.deletedAt) : undefined
+    if (chat) this.publish({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
+  }
+  /** nothing runs in the chat (no answer streaming, nobody's turn in a shared chat) */
+  queueChatFree(chatId: string) {
+    return !this.messages.some((m) => m.chatId === chatId && m.status === 'streaming') && !this.sharedChats.get(chatId)?.runner
+  }
+  /** The chat is free: the first in line whose messages may go sends them (one editing holds only their own). */
+  queuePump(chatId: string) {
+    if (!this.queueChatFree(chatId)) return
+    const now = Date.now()
+    const next = [...this.sendQueues.values()].filter((q) => q.chatId === chatId && q.items.length && !q.paused && !(q.editingUntil && q.editingUntil > now)).sort((a, b) => a.since - b.since)[0]
+    if (next) this.queueSend(next)
+  }
+  /** The waiting messages under one lead go as one message (texts joined by a blank line, attachments together), with
+   * the clientMessageId `<first id>.<count>`, through the mock's normal send as the person. */
+  queueSend(q: MockQueue) {
+    const user = this.users.find((u) => u.id === q.userId)
+    if (!user) return
+    const lead = q.items[0]!.lead
+    const take: MockQueued[] = []
+    for (const it of q.items) { if (it.lead !== lead) break; take.push(it) }
+    const text = take.map((i) => i.content).filter((c) => c.trim()).join('\n\n')
+    const content = lead ? `${lead}\n\n${text}` : text
+    const attachmentIds = [...new Set(take.flatMap((i) => i.attachmentIds))]
+    q.items = q.items.slice(take.length)
+    // a send moves the sender to the back of the line while more of theirs wait
+    q.since = Date.now()
+    this.queueSending = true
+    try {
+      const out = this.handlers.sendMessage!({ user, params: { id: q.chatId }, query: {}, req: new Request('http://mock.local/'), body: { content, attachmentIds, clientMessageId: `${take[0]!.id}.${take.length}`, ...(take[0]!.after ? { after: take[0]!.after } : {}) } }) as { body: { userMessage: Message | null; assistantMessage: Message } }
+      // like the server (runtime.ts): the question and its answer to my windows, which did not send it themselves
+      if (out.body.userMessage) this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.userMessage } })
+      this.publish({ type: 'message.created', data: { chatId: q.chatId, message: out.body.assistantMessage } })
+    } catch (e) {
+      // someone else's turn began a moment ago (409): they wait for its end again; any other refusal pauses them with why
+      if (e instanceof Fail && e.status === 409) q.items = [...take, ...q.items]
+      else {
+        q.items = [...take, ...q.items]
+        q.paused = 'error'
+        q.error = e instanceof Error ? e.message : 'not sent'
+      }
+    } finally {
+      this.queueSending = false
+    }
+    this.queueChanged(q.chatId, q.userId)
+  }
+  /** An answer ended: the asker's own stopped or failed answer pauses their messages, unless they called stop-sends for
+   * it; then whoever is next goes when the chat is free. */
+  queueAnswerEnded(chatId: string, answer: Message) {
+    const asker = this.messages.find((m) => m.id === answer.parentId)?.author?.id
+    for (const q of this.sendQueues.values()) {
+      if (q.chatId !== chatId) continue
+      const anyway = q.stopAnswer === answer.id
+      if (q.stopAnswer === answer.id) q.stopAnswer = null
+      if (q.userId !== asker || !q.items.length || q.paused || anyway) continue
+      // their own next answer already runs (an Edit, a Regenerate): the messages wait for that one instead
+      if (!this.queueChatFree(chatId)) continue
+      if (answer.status === 'stopped' || answer.status === 'error') {
+        q.paused = answer.status
+        q.error = null
+        this.queueChanged(chatId, q.userId)
+      }
+    }
+    this.queuePump(chatId)
+  }
+
+  private installSendQueue() {
+    const h = this.handlers
+    const chatOf = (id: string) => { const c = this.chats.find((x) => x.id === id && !x.deletedAt); if (!c) fail('not_found', 404); return c! }
+    const mine = (chatId: string, userId: string): MockQueue => {
+      const key = `${chatId}:${userId}`
+      let q = this.sendQueues.get(key)
+      if (!q) this.sendQueues.set(key, (q = { chatId, userId, items: [], paused: null, error: null, since: Date.now(), editingUntil: null, stopAnswer: null }))
+      return q
+    }
+    const add = (q: MockQueue, b: AddQueuedBodyT, at = now()) => {
+      if (q.items.some((i) => i.id === b.id)) return
+      if (q.items.length >= (b.upload ? 50 : 10)) fail('conflict', 409, 'too many waiting', undefined, { reason: 'queue_full' })
+      const attachments = (b.attachmentIds ?? []).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
+      if (!q.items.length) q.since = Date.now()
+      q.items.push({ id: b.id, content: b.content, attachments, attachmentIds: attachments.map((a) => a.id), createdAt: b.createdAt ?? at, ...(b.lead ? { lead: b.lead } : {}), ...(b.provenance ? { provenance: b.provenance } : {}), ...(b.after ? { after: b.after } : {}) })
+    }
+    h.listQueued = (c) => { chatOf(c.params.id!); return this.queueView(c.params.id!, c.user.id) }
+    h.addQueued = (c) => {
+      const chatId = c.params.id!
+      chatOf(chatId)
+      const q = mine(chatId, c.user.id)
+      const b = c.body as AddQueuedBodyT
+      const again = q.items.some((i) => i.id === b.id)
+      add(q, b)
+      // an upload of a browser's old stored queue never sends by itself; a message typed now means "send when done"
+      if (!again) {
+        if (b.upload) { if (!q.paused) q.paused = 'away' }
+        else { q.paused = null; q.error = null }
+      }
+      this.queueChanged(chatId, c.user.id)
+      this.queuePump(chatId)
+      return { status: 201, body: this.queueView(chatId, c.user.id) }
+    }
+    h.editQueued = (c) => {
+      const q = mine(c.params.id!, c.user.id)
+      const it = q.items.find((i) => i.id === c.params.itemId) ?? fail('not_found', 404)
+      it.content = (c.body as { content: string }).content
+      this.queueChanged(c.params.id!, c.user.id)
+      return this.queueView(c.params.id!, c.user.id)
+    }
+    h.removeQueued = (c) => {
+      const q = mine(c.params.id!, c.user.id)
+      q.items = q.items.filter((i) => i.id !== c.params.itemId)
+      this.queueChanged(c.params.id!, c.user.id)
+      return this.queueView(c.params.id!, c.user.id)
+    }
+    h.sendQueuedNow = (c) => {
+      const chatId = c.params.id!
+      chatOf(chatId)
+      const q = mine(chatId, c.user.id)
+      const extra = (c.body as { extra?: AddQueuedBodyT }).extra
+      if (extra) add(q, extra)
+      q.paused = null
+      q.error = null
+      this.queueChanged(chatId, c.user.id)
+      this.queuePump(chatId)
+      return this.queueView(chatId, c.user.id)
+    }
+    h.queueEditing = (c) => {
+      const q = mine(c.params.id!, c.user.id)
+      const itemId = (c.body as { itemId: string | null }).itemId
+      q.editingUntil = itemId ? Date.now() + 90_000 : null
+      // the edit ended: what it held may go now
+      if (!itemId) this.queuePump(c.params.id!)
+      return { status: 204, body: null }
+    }
+    h.queueStopSends = (c) => {
+      const running = this.messages.find((m) => m.chatId === c.params.id && m.status === 'streaming')
+      if (running) mine(c.params.id!, c.user.id).stopAnswer = running.id
+      return { status: 204, body: null }
+    }
+    // an answer's end, however it ended (each path publishes message.done): looked at once the turn's own clean-up ran
+    // a shared chat, first queued first sent: a send of mine while someone else's messages wait unpaused is refused
+    // (409 shared_chat_next, naming nobody; the page then queues it), and the others count them in Chat.shared.waiting
+    const others = (chatId: string, me: string) => [...this.sendQueues.values()].filter((q) => q.chatId === chatId && q.userId !== me && q.items.length && !q.paused)
+    const baseSend = h.sendMessage!
+    h.sendMessage = (c) => {
+      if (!this.queueSending && this.sharedChats.has(c.params.id!) && others(c.params.id!, c.user.id).length) fail('conflict', 409, '다른 사람의 메시지가 먼저 기다리고 있어요. 그다음에 보낼게요.', undefined, { reason: 'shared_chat_next' })
+      return baseSend(c)
+    }
+    const baseWaiting = this.othersWaiting.bind(this)
+    this.othersWaiting = (chatId, viewer) => {
+      const n = (baseWaiting(chatId, viewer).waiting ?? 0) + others(chatId, viewer).length
+      return n ? { waiting: n } : {}
+    }
+    const basePublish = this.publish.bind(this)
+    this.publish = (ev) => {
+      basePublish(ev)
+      if (ev.type !== 'message.done' || ev.data.message.role !== 'assistant') return
+      const gen = this.generation
+      const { chatId, message } = ev.data
+      setTimeout(() => { if (gen === this.generation) this.queueAnswerEnded(chatId, message) }, 0)
+    }
+    // the person's own new turn (an Edit, a Regenerate after a Stop) goes first, and what waits then waits for its answer
+    // (docs/decisions/20261129-cancel-sends-queued.md "Unchanged"), not for "Send now"
+    const ownTurn = (chatId: string, userId: string) => {
+      const q = this.sendQueues.get(`${chatId}:${userId}`)
+      if (!q?.items.length || (q.paused !== 'stopped' && q.paused !== 'error')) return
+      q.paused = null
+      q.error = null
+      this.queueChanged(chatId, userId)
+    }
+    const baseStart = this.startTurn.bind(this)
+    this.startTurn = (chatId, user, prompt, parentId) => { const a = baseStart(chatId, user, prompt, parentId); ownTurn(chatId, user.id); return a }
+    const baseShared = this.sharedTurn.bind(this)
+    this.sharedTurn = (chat, user, prompt, parentId) => { const a = baseShared(chat, user, prompt, parentId); ownTurn(chat.id, user.id); return a }
+    const baseReset = this.reset.bind(this)
+    this.reset = (o) => {
+      baseReset(o)
+      this.sendQueues.clear()
+    }
+    return true
+  }
 
   // ---------------- list folders (server/src/chat/nav-folders.ts) ----------------
   /** my list folders (each person's own; nobody else's is ever listed, counted or changed: 404) */

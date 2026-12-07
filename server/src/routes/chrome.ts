@@ -134,7 +134,8 @@ export const chromeRoutes: RouteModule = {
       const got = redeemCode(ctx.db, { ...body, found })
       if (got === 'full') return fail('conflict', undefined, { params: { reason: 'links_full' } })
       if (!got) { guard.fail(); return fail('gone') }
-      if (got.replaced) rt.chrome.drop(got.replaced)
+      // the old token's socket closes; the link itself goes on with the new token
+      if (got.replaced) rt.chrome.drop(got.replaced, true)
       const u = ctx.db.query('SELECT name, username FROM users WHERE id = ?').get(got.link.user_id) as { name: string; username: string }
       audit(ctx.db, { actor: got.link.user_id, action: 'chrome.link', target: got.link.id, detail: { ip: info.ip, label: got.link.label, version: got.link.version, ...(got.link.browser ? { browser: got.link.browser } : {}), ...(got.replaced ? { replaced: got.replaced } : {}), ...(found ? { found: true } : {}) } })
       return { token: got.token, linkId: got.link.id, label: got.link.label, user: { name: u.name, username: u.username }, team: { name: getTeamSettings(ctx.db).teamName }, teamHosts: teamHosts(ctx, [new URL(c.req.url).hostname]) }

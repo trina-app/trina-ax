@@ -28,13 +28,13 @@ function fakeHelper(): string {
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 /** a host for person A in team `team`, chat `chat1` of project p1, linked to a fresh folder; `rules`: A's rules there */
-function setup(rules: string[] = []) {
+function setup(rules: string[] = [], extra: Partial<ConstructorParameters<typeof TerminalHost>[0]> = {}) {
   const userData = temp()
   const folder = join(temp(), 'shop')
   mkdirSync(join(folder, '.git'), { recursive: true })
   writeFileSync(join(folder, '.git', 'config'), '[remote "origin"]\n\turl = https://ghp_x@github.com/acme/shop.git\n')
   writeFileSync(join(folder, 'package.json'), JSON.stringify({ scripts: { build: 'echo build' } }))
-  const t = new TerminalHost({ userData, helper: fakeHelper(), program: 'test', version: '0', send: () => {}, testShell: '/bin/sh' })
+  const t = new TerminalHost({ userData, helper: fakeHelper(), program: 'test', version: '0', send: () => {}, testShell: '/bin/sh', ...extra })
   hosts.push(t)
   const s = (t as unknown as { saved: { rules: Record<string, unknown[]>; projects: Record<string, string> } }).saved
   s.projects['team/p1'] = folder
@@ -49,6 +49,8 @@ function setup(rules: string[] = []) {
 }
 let seq = 0
 const VERDICT = { verdict: 'allowed' as const, by: 'classifier' as const }
+/** the owner's line (2026-12-07) */
+const OWNER_SSH = 'ssh -o BatchMode=yes busan "which chromium || which chromium-browser; ls ~/.cache/ms-playwright 2>/dev/null; curl -s -o /dev/null -w %{http_code} https://example.com"'
 /** the team server's own records of the verdicts it gave (gate 1 of PR c): read once through the app's own session */
 const issued = new Map<string, { by: string; tool: string; line: string; chatId: string; turnId: string; sha256?: string }>()
 const TURN = '01900000-0000-7000-8000-000000000000'
@@ -124,10 +126,37 @@ describe('the order of a run', () => {
     const { t } = setup()
     expect(await asks(t, run('npm run build', VERDICT))).not.toBeNull()
   })
-  test('the floors ask even with a verdict (a forged one too)', async () => {
+  test("since 2026-12-07: in 자동 the owner's ssh line and `cat ~/.zshrc` run on the review's verdict, no card (as in Claude Code)", async () => {
     const { t } = setup()
     t.setAutoMode('team', 'A', 'auto')
-    for (const c of ['cat ../secrets.txt', 'find ~ -name id_rsa', 'rm -rf .', 'cat ~/.ssh/id_rsa']) expect([c, !!(await asks(t, run(c, VERDICT)))]).toEqual([c, true])
+    for (const c of [OWNER_SSH, 'cat ~/.zshrc', 'cat ../secrets.txt', 'find ~ -name x']) {
+      const r = await t.aiCall('team', 'A', run(c, VERDICT), io)
+      expect([c, t.state().ask, r.terminal?.by]).toEqual([c, null, 'verdict'])
+    }
+  })
+  test('the hard floors still ask with a verdict: removing home, the folder above, the folder itself', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    for (const c of ['rm -rf ~', 'rm -rf ..', 'rm -rf .', 'rm -rf *', 'rm -rf "$HOME"', 'sh -c "rm -rf ~"']) expect([c, !!(await asks(t, run(c, VERDICT)))]).toEqual([c, true])
+  })
+  test('a verdict on a shared or project chat\'s call is not believed (Auto never runs there; review of #1200)', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    const call = Object.assign(run('npm run build', VERDICT), { shared: { chat: 'Team room' } })
+    expect(!!(await asks(t, call))).toBe(true)
+  })
+  test('a forged verdict (the server never gave it) still asks for an outside line', async () => {
+    const { t } = setup()
+    t.setAutoMode('team', 'A', 'auto')
+    for (const c of [OWNER_SSH, 'cat ~/.zshrc']) expect([c, !!(await asks(t, run(c, VERDICT, { forged: true })))]).toEqual([c, true])
+  })
+  test('in 매번 묻기 nothing changes: the same lines ask, with no Always for the outside ones', async () => {
+    const { t } = setup()
+    for (const c of [OWNER_SSH, 'cat ~/.zshrc', 'rm -rf ~', 'rm -rf ..']) {
+      const ask = await asks(t, run(c, VERDICT))
+      expect([c, !!ask, ask?.offer]).toEqual([c, true, []])
+    }
+    expect((await asks(t, run('cat ~/.zshrc')))?.why).toBe('outside')
   })
   test('received code asks even with a verdict', async () => {
     const { t, folder, flags } = setup()
@@ -410,11 +439,115 @@ describe('the re-review of #1179: the team value off', () => {
     expect(t.autoMode('team', 'A')).toBe('ask')
     // the app reads "off" from its own request to the server when the team value is off (Me.team.autoMode absent)
     const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
-    expect(main).toContain("if (t !== 'allowed' && t !== 'default') return { team: null, off: 'team' }")
+    expect(main).toContain("if (t !== 'allowed' && t !== 'default') return { team: null, off: 'team', set }")
   })
   test('the turn-start report names the folder only, never its remotes', () => {
     const { t } = setup()
     t.setAutoMode('team', 'A', 'auto')
     expect(t.autoTurn('team', 'A', { callId: 'x', chatId: 'chat1', user: 'A' }).turn?.folder?.remotes).toEqual([])
+  })
+})
+
+describe('plan 20261207-0238: the run card\'s "자동 모드로 바꾸기" and the one-time question', () => {
+  const ALLOWED = { team: 'allowed' as const, off: null, set: true }
+  /** a host whose app-side facts say Auto can be used; the saves it made */
+  const withFacts = (facts: { team: 'allowed' | 'default' | null; off: 'connection' | null; set: boolean } | null, o: { autoFirstWaitMs?: number } = {}) => {
+    const saves: string[] = []
+    const r = setup([], { autoFacts: async () => facts, autoSave: async (_team, mode) => { saves.push(mode) }, ...o })
+    return { ...r, saves }
+  }
+  const waitAsk = async (t: TerminalHost, kind?: string) => {
+    for (let i = 0; i < 80 && (!t.state().ask || (kind && t.state().ask!.kind !== kind)); i++) await sleep(25)
+    return t.state().ask
+  }
+  test('in 매번 묻기 every run card carries the link where Auto can be used; never on a critical removal or received code, nor where the connection cannot', async () => {
+    const a = withFacts(ALLOWED)
+    expect((await asks(a.t, run('npm run build')))?.autoLink).toBe(true)
+    expect((await asks(a.t, run('cat ~/.zshrc')))?.autoLink).toBe(true)
+    expect((await asks(a.t, run('rm -rf ..')))?.autoLink).toBeUndefined()
+    expect((await asks(a.t, run('rm -rf .')))?.autoLink).toBeUndefined()
+    a.flags.set(a.folder, ['src/app.ts'])
+    expect((await asks(a.t, run('npm run build')))?.autoLink).toBeUndefined()
+    expect((await asks(withFacts({ team: 'allowed', off: 'connection', set: true }).t, run('npm run build')))?.autoLink).toBeUndefined()
+    expect((await asks(withFacts({ team: null, off: null, set: true }).t, run('npm run build')))?.autoLink).toBeUndefined()
+    expect((await asks(setup().t, run('npm run build')))?.autoLink).toBeUndefined()
+    // in 자동 (a run with no verdict) there is no link
+    const b = withFacts(ALLOWED)
+    b.t.setAutoMode('team', 'A', 'auto')
+    expect((await asks(b.t, run('npm run build')))?.autoLink).toBeUndefined()
+  })
+  test('the link opens the sheet in front of the card; 자동 there: the card comes back saying this run still asks, the mode is saved', async () => {
+    const { t, saves } = withFacts(ALLOWED)
+    const call = run('npm run build')
+    const p = t.aiCall('team', 'A', call, io)
+    const card = (await waitAsk(t, 'run'))!
+    expect(card.autoLink).toBe(true)
+    // a wrong line or id is not taken
+    await t.autoFromCard(card.id, 'other line')
+    expect(t.state().ask!.kind).toBe('run')
+    const opened = t.autoFromCard(card.id, card.command)
+    const sheet = (await waitAsk(t, 'auto-mode'))!
+    expect(sheet.autoFirst).toBeUndefined()
+    expect(t.state().queued).toBe(1)
+    t.answer(sheet.id, true, sheet.command)
+    await opened
+    const back = t.state().ask!
+    expect([back.id, back.kind, back.autoSwitched, back.autoLink]).toEqual([card.id, 'run', true, undefined])
+    expect(t.autoMode('team', 'A')).toBe('auto')
+    expect(saves).toEqual(['auto'])
+    t.cancel(call.callId)
+    await p
+  })
+  test('the one-time question comes before the first run card; closing it is 그대로 두기 and it is not asked again', async () => {
+    const { t, saves } = withFacts({ ...ALLOWED, set: false })
+    const call = run('npm run build')
+    const p = t.aiCall('team', 'A', call, io)
+    const q = (await waitAsk(t))!
+    expect([q.kind, q.autoFirst]).toEqual(['auto-mode', 'allowed'])
+    t.answer(q.id, false, q.command)
+    const card = (await waitAsk(t, 'run'))!
+    expect([card.autoLink, card.autoSwitched]).toEqual([true, undefined])
+    expect(saves).toEqual(['ask'])
+    t.cancel(call.callId)
+    await p
+    const again = await asks(t, run('npm test --if-present'))
+    expect(again?.kind).toBe('run')
+  })
+  test('바꾸기 on the one-time question: this run still asks, the next go in 자동', async () => {
+    const { t, saves } = withFacts({ ...ALLOWED, set: false })
+    const call = run('npm run build')
+    const p = t.aiCall('team', 'A', call, io)
+    const q = (await waitAsk(t, 'auto-mode'))!
+    t.answer(q.id, true, q.command)
+    const card = (await waitAsk(t, 'run'))!
+    expect(card.autoSwitched).toBe(true)
+    expect(t.autoMode('team', 'A')).toBe('auto')
+    expect(saves).toEqual(['auto'])
+    t.cancel(call.callId)
+    await p
+  })
+  test('its own short wait: then the run card comes; a time-out leaves it unasked on this computer but it is not asked again in this app start', async () => {
+    const { t } = withFacts({ ...ALLOWED, set: false }, { autoFirstWaitMs: 150 })
+    const call = run('npm run build')
+    const p = t.aiCall('team', 'A', call, io)
+    expect((await waitAsk(t))!.kind).toBe('auto-mode')
+    const card = (await waitAsk(t, 'run'))!
+    expect(card.autoLink).toBe(true)
+    t.cancel(call.callId)
+    await p
+    const saved = (t as unknown as { saved: { autoAsked?: Record<string, true> } }).saved
+    expect(saved.autoAsked?.['team/A']).toBeUndefined()
+    expect((await asks(t, run('npm test --if-present')))?.kind).toBe('run')
+  })
+  test('never over a card already on screen', async () => {
+    const { t } = withFacts(ALLOWED)
+    const call = run('npm run build')
+    const p = t.aiCall('team', 'A', call, io)
+    await waitAsk(t, 'run')
+    expect(await t.openAutoMode('team', 'A', { first: true, team: 'allowed' })).toBeNull()
+    expect(t.state().ask!.kind).toBe('run')
+    expect(t.state().queued).toBe(0)
+    t.cancel(call.callId)
+    await p
   })
 })

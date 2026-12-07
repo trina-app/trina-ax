@@ -25,9 +25,9 @@ import { authorize } from '../policy/authorize'
 import { assertStorageRoomForAI } from '../system/storage'
 import { newJobName, pendingShared, pollSrt, runResultsForAI } from './jobs'
 import { commandMode, mayUseDevEnv, teamSetting, type ProjectRef } from './setting'
-import { networkNow, noteSharedReads, othersInProject, personNetNow, reachSupported, reachTargets, runCommand, runNameInUse, sharedLockedTops, sharedLogKey, sharedVisible, spaceOf, startServer, submitJob, teamHosts, type SharedRun, type Space } from './srt/runner'
-import { grantUserSite, siteAllowed, userSitesFull } from './sites'
-import { DEV_ENV_MAX_USER_SITES, siteFromInput, userSiteProblem } from '@mycel/shared'
+import { fullAvailable, networkNow, noteSharedReads, othersInProject, personNetNow, reachSupported, reachTargets, runCommand, runNameInUse, sharedLockedTops, sharedLogKey, sharedVisible, spaceOf, startServer, submitJob, teamHosts, type SharedRun, type Space } from './srt/runner'
+import { fullAllowedByTeam, grantUserSite, setFullInternet, siteAllowed, userSitesFull } from './sites'
+import { DEV_ENV_CARD_HOSTS, DEV_ENV_FULL_WARNING_VERSION, DEV_ENV_MAX_USER_SITES, siteFromInput, userSiteProblem } from '@mycel/shared'
 import { FILE_VIEW_PATH } from '@mycel/shared/api'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -43,7 +43,7 @@ import { newId } from '../db'
 import { inOthersSkills } from '../skills/script-copies'
 import { hideProxyLogin } from './srt/proxy-login'
 import { auditBulk, BULK_BYTES, BULK_FILES, moveToScratch, newBulkState, overBulk, sizeWords, type BulkState } from './bulk'
-import { RAN_UNDER_ALWAYS } from '../chat/always-allow'
+import { RAN_UNDER_ALWAYS, teamAllowsAlways } from '../chat/always-allow'
 
 export const BOX_SHELL_TOOL = 'box_shell'
 
@@ -243,9 +243,9 @@ export interface BoxShellHost {
   confirm(question: string, options: { label: string; value: string }[], details: string[], o?: { always?: 'dev_login' }): Promise<string | null>
   /** the person's "Always allow" for this kind is on here (no card will show): the result says so */
   alwaysOn?(kind: 'dev_login'): boolean
-  /** the site card (dev_env_site): may the AI reach this host? null: no answer (a scheduled run, timeout, turn ended) */
-  /** `o.listFull`: the person's own list is full, so the card offers no Always and says so */
-  askSite?(host: string, command: string, o?: { listFull?: boolean }): Promise<'once' | 'always' | 'deny' | null>
+  /** the site card (dev_env_site): one card for every host a command needs or was refused. null: no answer (a
+   * scheduled run, timeout, turn ended) */
+  askSites?(q: SiteQuestion): Promise<SiteDecision | null>
   /** nobody can answer a card in this turn (a scheduled run): no site card is raised */
   unattended?: boolean
   /** documents mode at the start of the turn (the tool's text); every call checks the mode again */
@@ -266,6 +266,21 @@ export interface BoxShellHost {
   bulk?: BulkState
   redact(s: string): string
 }
+
+/** One site card (docs/decisions/20261207-devenv-net-one-card.md): the hosts it lists (checked, at most
+ * DEV_ENV_CARD_HOSTS), how many more were refused, the command, and which choices it offers. */
+export interface SiteQuestion {
+  hosts: string[]
+  more: number
+  command: string
+  /** "Allow all sites": yes = offered; team_off = the team's policy is off (the card says so); null = not offered */
+  full: 'yes' | 'team_off' | null
+  /** the team's Always switch is off: "this answer only" instead of the Always choices */
+  noAlways: boolean
+  /** the person's own list is full: no "only these sites", and the card says so */
+  listFull: boolean
+}
+export type SiteDecision = 'all' | 'always' | 'once' | 'deny'
 
 /** What a shared chat's command cannot do in a folder given entry by entry (srt/mounts.ts). Names only folders everyone
  * in the chat may open, and never what is hidden or why. */
@@ -346,7 +361,7 @@ const NO_WINDOW: Window = { changes: [], background: [], conflicts: [] }
 
 /** A command waits for its end; a job starts or waits in the queue; a dev server starts or is refused. In the project
  * folder of a project chat they run in a change window. Elsewhere (the chat's work folder) nothing is recorded: that folder is not a team folder. */
-async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space; tracked: ProjectRef | null; cwd: string; what: string; jobName: string | null; notes: string[]; jobNotes: SrtNotes; once: Set<string> }) {
+async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space; tracked: ProjectRef | null; cwd: string; what: string; jobName: string | null; notes: string[]; jobNotes: SrtNotes; once: Set<string>; denied: Set<string> }) {
   const { ctx } = h
   const { space, cwd, what, jobName, notes } = o
   const background = !!input.background && !jobName
@@ -451,7 +466,11 @@ async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space
     : e.signal === 'stopped' ? 'Stopped.'
     : e.signal === 'setting' ? 'Stopped: the dev environment setting or your access to this folder changed. Check the access, then try again.'
     : `Exit code ${e.code}.`
-  if (e.code !== 0 && networkNow(ctx) === 'open' && (BLOCKED_SITE.test(e.stderr) || BLOCKED_SITE.test(e.stdout))) notes.push(blockedHint({ full: personNetNow(ctx, h.userId).full }))
+  // the hosts srt refused (its deny record): one card for all of them, after the command; whatever its exit code (a
+  // script that catches its errors exits 0). No run again by the server: the first run may have sent or written
+  // already; the AI decides. Without a record (an older full.mjs): the command's own words, as before
+  if (e.blocked?.hosts.length && networkNow(ctx) === 'open') notes.push(...await askBlocked(h, input, e.blocked, o.once, o.denied))
+  else if (e.code !== 0 && networkNow(ctx) === 'open' && (BLOCKED_SITE.test(e.stderr) || BLOCKED_SITE.test(e.stdout))) notes.push(blockedHint({ full: personNetNow(ctx, h.userId).full }))
   return answer(h, { notes, head, started, exit: e, w, background: false, what, space })
 }
 
@@ -625,7 +644,7 @@ async function srtCall(h: BoxShellHost, data: BoxShellInput, what: string, first
     if (asked.refusal) return { ...text(h.redact([...notes, ...asked.notes, asked.refusal].join('\n')), true), summary: `${what} -> ${asked.summary}` }
     notes.push(...asked.notes)
   }
-  return srtShell(h, data, { space, tracked, cwd, what, jobName, notes, jobNotes, once })
+  return srtShell(h, data, { space, tracked, cwd, what, jobName, notes, jobNotes, once, denied })
 }
 
 /**
@@ -645,14 +664,15 @@ export async function askLoginAfterOthers(h: Pick<BoxShellHost, 'confirm' | 'alw
   return ok !== 'run' ? 'no' : quiet ? 'always' : 'run'
 }
 
-/** The sites the AI asked for (request_sites): each host is checked; one that is allowed already needs no card; for the
- * others the person who owns the turn answers a server card. A refusal stops the command. Nothing is asked when the
- * team (or the plan) set No network. */
+/** The sites the AI asked for (request_sites): each host is checked; the ones allowed already need no card; the others
+ * go on ONE card for the person who owns the turn (docs/decisions/20261207-devenv-net-one-card.md). A refusal stops
+ * the command. Nothing is asked when the team (or the plan) set No network. */
 async function askSites(h: BoxShellHost, data: BoxShellInput, once: Set<string>, denied: Set<string>): Promise<{ notes: string[]; refusal?: string; summary?: string }> {
   const { ctx } = h
   if (networkNow(ctx) === 'offline') return { notes: [], refusal: 'The team set the dev environment to No network: no site can be allowed, and commands have no network. Do not ask for sites again; tell the person that the command needs the network.', summary: 'sites refused (No network)' }
   const hosts = teamHosts(ctx)
   const notes: string[] = []
+  const need: string[] = []
   for (const raw of data.request_sites ?? []) {
     const host = siteFromInput(raw)
     // the AI asks for one exact host name: a "*." pattern from a card would cover every name under a domain (every
@@ -662,44 +682,88 @@ async function askSites(h: BoxShellHost, data: BoxShellInput, once: Set<string>,
       audit(ctx.db, { actor: h.userId, action: 'dev_env.site_refused', target: null, detail: { host: (host ?? raw).slice(0, 253), why, turnId: h.turnId, chatId: h.chatId ?? null } })
       return { notes, refusal: `${(host ?? raw).slice(0, 253)} cannot be allowed: ${why}. The command did not run. Do not ask for it again.`, summary: `site ${(host ?? raw).slice(0, 100)} refused (${why})` }
     }
-    const person = personNetNow(ctx, h.userId)
-    if (siteAllowed(host, { teamSites: teamSetting(ctx.db).extraDomains, person, once })) { notes.push(`${host} is allowed already.`); continue }
+    if (siteAllowed(host, { teamSites: teamSetting(ctx.db).extraDomains, person: personNetNow(ctx, h.userId), once })) { notes.push(`${host} is allowed already.`); continue }
     // a host that the person did not allow in this turn is not asked again: no second card (the AI may try again
     // because a web page or a file tells it to; the person said no once)
     if (denied.has(host)) return { notes, refusal: `The person did not allow ${host} in this answer, so the command did not run. Do not ask for it again; tell the person what does not work without it.`, summary: `site ${host} not allowed (asked again)` }
-    // a sub-agent cannot ask the person: the main AI asks for the site (no card, nothing recorded as denied)
-    if (h.helper) return { notes, refusal: `${host} is not on the allowed list, and a sub-agent cannot ask the person to allow it, so the command did not run. Say in your report that the command needs ${host}: the main assistant can ask for it.`, summary: `site ${host} not asked (sub-agent)` }
-    if (h.unattended) {
-      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_denied', target: null, detail: { host, answer: 'none', turnId: h.turnId, chatId: h.chatId ?? null } })
-      denied.add(host)
-      return { notes, refusal: `Nobody can answer a site card in this run (a scheduled task, for example): ${host} is not on the allowed list, so the command did not run. Sites that the person allowed with "Always allow" work here; tell the person to allow ${host} in a chat first.`, summary: `site ${host} not allowed (no person to ask)` }
-    }
-    const full = userSitesFull(ctx.db, h.userId)
-    const decision = h.askSite ? await h.askSite(host, h.redact(data.command.slice(0, 300)), full ? { listFull: true } : undefined) : null
-    if (decision === 'always') {
-      if (grantUserSite(ctx.db, h.userId, host) === 'full') {
-        once.add(host)
-        notes.push(`The person allowed ${host}, for this chat only: their list of allowed sites is full (${DEV_ENV_MAX_USER_SITES}).`)
-      } else notes.push(`The person allowed ${host} (always).`)
-      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_allowed', target: null, detail: { host, scope: 'always', turnId: h.turnId, chatId: h.chatId ?? null } })
-    } else if (decision === 'once') {
-      once.add(host)
-      notes.push(`The person allowed ${host} for this answer.`)
-      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_allowed', target: null, detail: { host, scope: 'once', turnId: h.turnId, chatId: h.chatId ?? null } })
-    } else {
-      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_denied', target: null, detail: { host, answer: decision === null ? 'none' : 'deny', turnId: h.turnId, chatId: h.chatId ?? null } })
-      denied.add(host)
-      return { notes, refusal: `The person did not allow ${host}, so the command did not run. Do not ask for ${host} again in this answer; tell the person what does not work without it.`, summary: `site ${host} not allowed` }
-    }
+    if (!need.includes(host)) need.push(host)
   }
-  return { notes }
+  if (!need.length) return { notes }
+  const r = await askHostsOnce(h, need, 0, data.command, once, denied)
+  if (r.allowed) return { notes: [...notes, r.note] }
+  return { notes, refusal: `${r.note} The command did not run.`, summary: r.summary }
+}
+
+/** After a foreground command: the hosts srt refused (its deny record), checked, on one card. The command has run;
+ * the notes say what the person chose and leave running it again to the AI. */
+async function askBlocked(h: BoxShellHost, data: BoxShellInput, rec: { hosts: string[]; total: number }, once: Set<string>, denied: Set<string>): Promise<string[]> {
+  const { ctx } = h
+  const team = teamHosts(ctx)
+  // only host names a person may allow (no address, local name or team host), not allowed now, not refused already
+  const person = personNetNow(ctx, h.userId)
+  const ok = rec.hosts.filter((x) => { const host = siteFromInput(x); return host === x && !host.includes('*') && !userSiteProblem(host, team) })
+  const refusedBefore = ok.filter((x) => denied.has(x))
+  const need = ok.filter((x) => !denied.has(x) && !siteAllowed(x, { teamSites: teamSetting(ctx.db).extraDomains, person, once }))
+  // the record keeps 200 names; the rest are only counted
+  const others = Math.max(0, rec.total - rec.hosts.length)
+  const notes: string[] = []
+  if (refusedBefore.length) notes.push(`The command was blocked on ${refusedBefore.slice(0, 10).join(', ')}, which the person did not allow in this answer. Do not ask for ${refusedBefore.length === 1 ? 'it' : 'them'} again.`)
+  if (!need.length) {
+    if (!refusedBefore.length) notes.push(blockedHint({ full: person.full }))
+    return notes
+  }
+  const r = await askHostsOnce(h, need, others, data.command, once, denied)
+  notes.push(`The command was blocked on ${need.slice(0, 10).join(', ')}${need.length > 10 ? ` and ${need.length - 10} more` : ''}. ${r.note}${r.allowed ? ' Run the command again if it is still needed: nothing ran it again, and the first run may have done part of its work.' : ''}`)
+  return notes
+}
+
+/** The one card for a set of hosts (checked by the caller, none allowed yet). Only the hosts it lists are granted by
+ * "only these sites" or "this answer only"; "all sites" turns on the person's command internet: all sites. */
+async function askHostsOnce(h: BoxShellHost, need: string[], othersRefused: number, command: string, once: Set<string>, denied: Set<string>): Promise<{ allowed: boolean; note: string; summary: string }> {
+  const { ctx } = h
+  const shown = need.slice(0, DEV_ENV_CARD_HOSTS)
+  const more = need.length - shown.length + othersRefused
+  const names = shown.join(', ')
+  const notShown = more > 0 ? ` ${more} more ${more === 1 ? 'host was' : 'hosts were'} not on the card and stay blocked unless all sites are allowed; ask for the ones the command needs with request_sites in a later call.` : ''
+  const at = { turnId: h.turnId, chatId: h.chatId ?? null }
+  // a sub-agent cannot ask the person: the main AI asks for the sites (no card, nothing recorded as denied)
+  if (h.helper) return { allowed: false, note: `${names} ${shown.length === 1 ? 'is' : 'are'} not on the allowed list, and a sub-agent cannot ask the person to allow ${shown.length === 1 ? 'it' : 'them'}. Say in your report that the command needs ${names}: the main assistant can ask for ${shown.length === 1 ? 'it' : 'them'}.`, summary: `sites ${names.slice(0, 100)} not asked (sub-agent)` }
+  if (h.unattended || !h.askSites) {
+    for (const host of shown) { audit(ctx.db, { actor: h.userId, action: 'dev_env.site_denied', target: null, detail: { host, answer: 'none', ...at } }); denied.add(host) }
+    return { allowed: false, note: h.unattended
+      ? `Nobody can answer a site card in this run (a scheduled task, for example): ${names} ${shown.length === 1 ? 'is' : 'are'} not on the allowed list. Sites that the person allowed for good, and all sites if they allowed all, work here; tell the person to allow ${names} in a chat first.`
+      : `The person did not allow ${names}. Do not ask for ${shown.length === 1 ? 'it' : 'them'} again in this answer; tell the person what does not work without ${shown.length === 1 ? 'it' : 'them'}.`, summary: `sites ${names.slice(0, 100)} not allowed (no person to ask)` }
+  }
+  const noAlways = !teamAllowsAlways(ctx.db)
+  const full: SiteQuestion['full'] = noAlways || !fullAvailable() ? null : fullAllowedByTeam(ctx.db) ? 'yes' : 'team_off'
+  const listFull = userSitesFull(ctx.db, h.userId)
+  const decision = await h.askSites({ hosts: shown, more, command: h.redact(command.slice(0, 300)), full, noAlways, listFull })
+  // what the card did not offer counts as no answer (an older or forged client)
+  const d: SiteDecision | null = decision === 'all' ? (full === 'yes' ? 'all' : null)
+    : decision === 'always' ? (noAlways ? null : 'always')
+    : decision === 'once' ? 'once' : decision === 'deny' ? 'deny' : null
+  if (d === 'all' && setFullInternet(ctx.db, h.userId, true)) {
+    audit(ctx.db, { actor: h.userId, action: 'dev_env.full_on', target: null, detail: { warningVersion: DEV_ENV_FULL_WARNING_VERSION, via: 'card', hosts: shown, ...at } })
+    return { allowed: true, note: 'The person allowed all sites for the AI\'s commands (every public site; the team server and private addresses stay blocked).', summary: 'all sites allowed' }
+  }
+  if (d === 'always' || d === 'once') {
+    let kept = d === 'always'
+    for (const host of shown) {
+      if (d === 'always' && grantUserSite(ctx.db, h.userId, host) === 'full') { once.add(host); kept = false } else if (d === 'once') once.add(host)
+      audit(ctx.db, { actor: h.userId, action: 'dev_env.site_allowed', target: null, detail: { host, scope: d === 'always' && kept ? 'always' : 'once', ...at } })
+    }
+    const how = d === 'once' ? ' for this answer' : kept ? ' (always)' : `, for this chat only: their list of allowed sites is full (${DEV_ENV_MAX_USER_SITES})`
+    return { allowed: true, note: `The person allowed ${names}${how}.${notShown}`, summary: `sites ${names.slice(0, 100)} allowed` }
+  }
+  for (const host of shown) { audit(ctx.db, { actor: h.userId, action: 'dev_env.site_denied', target: null, detail: { host, answer: d === 'deny' ? 'deny' : 'none', ...at } }); denied.add(host) }
+  return { allowed: false, note: `The person did not allow ${names}. Do not ask for ${shown.length === 1 ? 'it' : 'them'} again in this answer; tell the person what does not work without ${shown.length === 1 ? 'it' : 'them'}.`, summary: `site${shown.length === 1 ? '' : 's'} ${names.slice(0, 100)} not allowed` }
 }
 
 /** srt's proxy refused a connection (HTTP 403 "blocked-by-allowlist"; curl prints "CONNECT tunnel failed, response 403") */
 export const BLOCKED_SITE = /blocked-by-allowlist|Connection blocked by network allowlist|CONNECT tunnel failed, response 403|tunneling socket could not be established, statusCode=403|ProxyError\('Unable to connect to proxy', OSError\('Tunnel connection failed: 403/i
 export const blockedHint = (o: { full: boolean }) => o.full
   ? 'A connection was blocked. With Full internet only the team server, IP addresses, local names and private addresses are blocked, and the person cannot allow them.'
-  : 'A connection was blocked: the site is not on the allowed list. If the command needs it, call box_shell again with the same command and request_sites set to the host name (not an IP address): the person is asked to allow it.'
+  : 'A connection was blocked: the site is not on the allowed list. If the command needs it, call box_shell again with the same command and request_sites set to every host name it needs (not IP addresses), all in one call: the person is asked once.'
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }] as McpContent[], ...(isError ? { isError: true } : {}) })
 

@@ -18,6 +18,10 @@ export const ChromeComputerAsk = z.discriminatedUnion('op', [
   z.object({ id: z.string().min(1).max(100), op: z.literal('connect'), browser: ChromeComputerBrowser, dir: ChromeProfileDir }),
   /** which profile of this computer holds the extension's one-time mark (docs/decisions/20261130-browser-relink-and-phone.md) */
   z.object({ id: z.string().min(1).max(100), op: z.literal('find'), mark: ChromeMark }),
+  /** open a linked profile that is closed, so its extension connects and the AI's browser call goes on (docs/decisions/
+   * 20261207-browser-profile-opens-itself.md). `page`: its extension knows the wake page (pair.html#wake, which steps
+   * aside by itself), else the app opens a plain window of the profile. */
+  z.object({ id: z.string().min(1).max(100), op: z.literal('open'), browser: ChromeComputerBrowser, dir: ChromeProfileDir, page: z.boolean() }),
 ])
 export type ChromeComputerAsk = z.infer<typeof ChromeComputerAsk>
 export const ChromeComputerProfile = z.object({
@@ -31,8 +35,9 @@ export const ChromeComputerProfile = z.object({
 })
 export type ChromeComputerProfile = z.infer<typeof ChromeComputerProfile>
 /** what the app did for `connect`: opened the store page (no extension yet), the pair page, nothing (`failed`; `unavailable`:
- * the app cannot pair in this run, e.g. no helper on this system), or this page cannot (`unsupported`: no app bridge) */
-export const ChromeComputerOutcome = z.enum(['store', 'pair', 'failed', 'unavailable', 'unsupported'])
+ * the app cannot pair in this run, e.g. no helper on this system), or this page cannot (`unsupported`: no app bridge, or
+ * an app too old for `open`); for `open`: `opened` (the profile, its extension there), else `failed` or `unsupported` */
+export const ChromeComputerOutcome = z.enum(['store', 'pair', 'failed', 'unavailable', 'unsupported', 'opened'])
 export type ChromeComputerOutcome = z.infer<typeof ChromeComputerOutcome>
 export const ChromeComputerAnswer = z.object({
   id: z.string().min(1).max(100),

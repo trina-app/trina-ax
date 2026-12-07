@@ -1,7 +1,7 @@
 # Trina keeps lasting facts and preferences on its own, never asking, with a quiet step and undo, only in the person's private chats
 
 - Date: 2026-11-22
-- Status: accepted
+- Status: accepted (its copy and address checks and the forget cap are superseded by [20261207-memory-no-provenance-gate](20261207-memory-no-provenance-gate.md))
 - Supersedes: for the person's own private chats with the switch on, the "only when the user wants it kept" rule of the
   remember tool and its card after outside content (server/src/chat/prompt.ts, chat/tools.ts). Shared chats, rooms,
   scheduled runs, confidential chats and admins' view of memories are unchanged.

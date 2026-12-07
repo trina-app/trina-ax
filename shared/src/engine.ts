@@ -84,8 +84,12 @@ export const LaunchRequest = z.object({
   /** collect the session file (dir/name or one level below dir) after the turn; removeDir deletes dir afterwards */
   sessionCollect: z.object({ dir: z.string(), name: z.string(), removeDir: z.boolean() }).optional(),
   timeoutMs: z.number().int().positive(),
-  /** written to the engine's stdin, then stdin is closed */
+  /** written to the engine's stdin, then stdin is closed (unless stdinOpen) */
   stdin: z.string(),
+  /** keep the engine's stdin open after `stdin`: the server may then write {"op":"input","line"} lines into it, each one
+   * plain-text user message checked by the launcher too (native/cmd/mycel-launcher/input.go). Only a launcher whose
+   * status lists "input" in `ops` knows it; an older one ignores the flag and closes stdin as before. */
+  stdinOpen: z.literal(true).optional(),
   /** extra files written under chatDir before the run (e.g. a per-turn engine config) */
   files: z.array(z.object({ rel: z.string(), content: z.string() })).optional(),
   /** per-turn model proxy token. The launcher hands it to the engine on an inherited pipe (fd 3, read once by Claude
@@ -112,6 +116,9 @@ export const LaunchEvent = z.discriminatedUnion('ev', [
    * grew past the turn disk limit; the launcher emptied it) — linux-runtime spec 3.3.7 */
   z.object({ ev: z.literal('exit'), code: z.number(), signal: z.string().optional(), session: z.object({ b64: z.string() }).optional() }),
   z.object({ ev: z.literal('error'), message: z.string() }),
+  /** the answer to an {"op":"input"} line: taken, or refused with why (input.go). SocketLauncher keeps it for its
+   * input() promise; it never reaches the turn's event stream */
+  z.object({ ev: z.literal('input'), id: z.string().optional(), ok: z.boolean(), error: z.string().optional() }),
   /** something the server should audit (e.g. a refreshed Codex login that was not written back) */
   z.object({ ev: z.literal('note'), message: z.string() }),
 ])
@@ -131,7 +138,8 @@ export const LauncherStatus = z.object({
   /** the launcher stops or is about to (an update's prepare-stop, SIGTERM, a restart): it refuses new turns; "update" | "update-root" | "shutdown" | "restart" */
   stopping: z.string().optional(),
   /** requests this launcher knows besides turns that a server looks for: "restart" (Admin's "AI only" restart,
-   * docs/decisions/20261127-restart.md). Absent from older launchers. */
+   * docs/decisions/20261127-restart.md), "input" (lines into a running engine's stdin: LaunchRequest.stdinOpen). Absent
+   * from older launchers. */
   ops: z.array(z.string()).optional(),
   dedicated: z.boolean().optional(),
   bwrapVersion: z.string().nullable().optional(),

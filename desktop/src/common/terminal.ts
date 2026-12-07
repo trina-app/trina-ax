@@ -95,6 +95,12 @@ export interface RunQuestion {
   autoNow?: 'ask' | 'auto'
   autoFirst?: 'allowed' | 'default'
   autoOff?: 'team' | 'engine' | 'gateway' | 'office-login' | 'connection'
+  /** run, in 매번 묻기: the quiet "자동 모드로 바꾸기" link that opens the mode sheet in front of the card (only where the AI's
+   * connection can use Auto, by the app's own facts; never on a received-code or critical-removal question) */
+  autoLink?: true
+  /** run: the person switched to 자동 from this card (or the one-time question just before it): "이번 명령은 확인이
+   * 필요해요. 다음 명령부터 자동이에요." */
+  autoSwitched?: true
   /** run: the app's own words for the line (SHELL_KIND_WORDS key, or a walk through the whole home folder) */
   words?: ShellKind | 'homeWalk'
   /** set by the app only; the card shows a seal-coloured line for anything but null */
