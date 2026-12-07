@@ -48,7 +48,7 @@ test('the owner\'s Home without AI: one line under the greeting, one button "AI 
   // "AI 연결하기": the ways as equal buttons, the API key first
   await card.getByTestId('no-ai-connect').click()
   const ways = page.getByTestId('connect-ai-dialog').getByTestId('welcome-ai-ways')
-  await expect(ways.getByRole('button')).toHaveText(['API 키로 연결', 'Claude 구독 연결'])
+  await expect(ways.getByRole('button')).toHaveText(['API 키로 연결', 'Claude 구독 연결', 'ChatGPT 구독 연결'])
   // "API 키로 연결": the same dialog with only the two keys to pick from
   await ways.getByTestId('welcome-ai-keys').click()
   await expect(page.getByTestId('kind-anthropic-api-key')).toBeVisible()
