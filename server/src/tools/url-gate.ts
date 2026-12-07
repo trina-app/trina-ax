@@ -814,7 +814,7 @@ export const TEXT = {
     zh: "AI 想打开这个地址。请确认它不是你网络中的设备。\n\n{url}",
   },
   longQuery: {
-    ko: "AI가 여는 주소 끝에 긴 글이 붙어 있어요. 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
+    ko: "AI가 여는 주소 끝에 긴 내용이 붙어 있어요. 내 정보가 들어 있지 않은지 확인해 주세요.\n\n{url}",
     en: "This address ends in a lot of text. Check that it holds none of your information.\n\n{url}",
     id: "Alamat ini diakhiri teks panjang. Pastikan alamat itu tidak memuat informasi Anda.\n\n{url}",
     ja: "このアドレスの末尾に長い文字列があります。あなたの情報が含まれていないか確認してください。\n\n{url}",
