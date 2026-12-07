@@ -10,7 +10,7 @@
 //     folder sync's line and its few buttons, the first link's question, GitHub mode's line, and the programs the AI
 //     left running, each with Stop.
 // Only this page answers a run (main.ts fromTerm); the team page cannot.
-import { fileListText, ruleStart, TERM_ASK_LOCK_MS, type FolderPanelView, type RunQuestion, type RunRisk, type TermState } from '../common/terminal'
+import { fileListText, RISK_LINES_MAX, RISK_WHAT_MAX, ruleStart, TERM_ASK_LOCK_MS, type FolderPanelView, type RiskLine, type RunQuestion, type RunRisk, type TermState } from '../common/terminal'
 import type { UiKey } from '../common/i18n'
 import { h, locale, onLocaleChange, tr, ui } from './dom'
 
@@ -96,8 +96,9 @@ function btn(label: string, testid: string, onclick: (b: HTMLButtonElement) => v
 }
 
 const RISK_KEY: Record<Exclude<RunRisk, null>, UiKey> = {
-  home: 'run.risk.home', sudo: 'run.risk.sudo', deletes: 'run.risk.deletes', network: 'run.risk.network', installs: 'run.risk.installs', outside: 'run.risk.outside', changes: 'run.risk.changes',
+  home: 'run.risk.home', downloaded: 'run.risk.downloaded', sudo: 'run.risk.sudo', deletes: 'run.risk.deletes', network: 'run.risk.network', remote: 'run.risk.remote', installs: 'run.risk.installs', outside: 'run.risk.outside', changes: 'run.risk.changes',
 }
+const risksOf = (q: RunQuestion): RiskLine[] => q.risks ?? (q.risk ? [{ kind: q.risk }] : [])
 const WORDS_KEY: Record<NonNullable<RunQuestion['words']>, UiKey> = {
   install: 'run.words.install', make: 'run.words.make', download: 'run.words.download', change: 'run.words.change', check: 'run.words.check', wait: 'run.words.wait', run: 'run.words.run', homeWalk: 'run.words.homeWalk',
 }
@@ -114,14 +115,24 @@ function whereLine(q: RunQuestion): HTMLElement {
   return h('div', { class: 'rc-where', 'data-testid': 'term-ask-where' }, ...parts)
 }
 
-function riskLine(q: RunQuestion): HTMLElement | null {
-  if (!q.risk) return null
-  return h('div', { class: 'rc-risk', 'data-testid': 'term-ask-risk', 'data-risk': q.risk }, icon('warn', 'rc-risk-icon'), h('span', {}, tr(RISK_KEY[q.risk], { folder: q.name })))
+/** the app's own risk lines, one per category, most serious first: the sentence, then what the app read (the files,
+ * the host) each in its own mono span */
+function riskLines(q: RunQuestion): HTMLElement | null {
+  const risks = risksOf(q).slice(0, RISK_LINES_MAX)
+  if (!risks.length) return null
+  return h('div', { class: 'rc-risks', 'data-testid': 'term-ask-risks' }, ...risks.map((r) => {
+    const what = (r.what ?? []).slice(0, RISK_WHAT_MAX)
+    const more = (r.what?.length ?? 0) - what.length
+    return h('div', { class: 'rc-risk', 'data-testid': 'term-ask-risk', 'data-risk': r.kind }, icon('warn', 'rc-risk-icon'),
+      h('div', { class: 'rc-risk-body' }, h('span', {}, tr(RISK_KEY[r.kind], { folder: q.name })),
+        what.length ? h('div', { class: 'rc-values' }, ...what.map((w) => h('code', { class: 'rc-value', 'data-testid': 'term-ask-risk-value' }, r.kind === 'outside' ? folderPath(w) : w)),
+          more > 0 ? h('span', { class: 'rc-more' }, tr('run.riskMore', { n: String(more) })) : null) : null))
+  }))
 }
 
 /** the line under the buttons only where it tells the person something they can act on */
 function whyLine(q: RunQuestion): HTMLElement | null {
-  const key: UiKey | null = q.pulled?.length ? null : q.why === 'off' ? 'term.whyOff' : q.why === 'github' ? 'github.whyLine' : null
+  const key: UiKey | null = q.pulled?.length ? null : q.why === 'off' ? 'term.whyOff' : q.why === 'github' ? 'github.whyLine' : q.why === 'outside' && q.kind === 'run' && !q.home ? 'run.whyOutside' : null
   if (q.pulled?.length) {
     const text = q.pulledGit ? tr('github.pulled') : q.pulled.includes('*') ? tr('sync.pulledAll') : tr('sync.pulled', { files: fileListText(q.pulled, locale, (name) => tr('sync.fileName', { name }), (n) => tr('sync.pulledMore', { n: String(n) })) })
     const once = q.pulledWas === 'allow' ? tr('term.whyPulledOnce') : q.pulledWas === 'offer' ? tr(q.pulledGit ? 'github.whyPulled' : 'term.whyPulled') : ''
@@ -130,10 +141,29 @@ function whyLine(q: RunQuestion): HTMLElement | null {
   return key ? h('div', { class: 'rc-why', 'data-testid': 'term-ask-why' }, tr(key)) : null
 }
 
+/** the run's folder for people: "홈 폴더", "홈 폴더/work/Site", or else the folder's own name; never `~`, a temporary
+ * or another absolute path (the owner, 2026-12-07) */
+const folderLabel = (q: RunQuestion) => q.home ? tr('run.homeFolder') : q.folder.startsWith('~/') || q.folder.startsWith('~\\') ? folderPath(q.folder) : tr('run.folderNamed', { folder: q.name })
+
+/** the folder as a path for people: the home folder by its name, never `~` */
+const folderPath = (folder: string) => folder === '~' ? tr('run.homeFolder') : folder.startsWith('~/') || folder.startsWith('~\\') ? `${tr('run.homeFolder')}${folder.slice(1)}` : folder
+
+/** Details: the exact line (folded for every kind: the card is for people who do not read commands; the owner,
+ * 2026-12-07) and what Always allow keeps. It opens by itself when the line has two or more risk categories or the app
+ * could not read all of it: then the line itself is worth a look. */
 function details(q: RunQuestion): HTMLElement {
+  const risks = risksOf(q)
+  const autoOpen = risks.length >= 2 || q.checked === false
   const body: Node[] = [h('code', { class: 'rc-code rc-code-full', 'data-testid': 'term-ask-full' }, q.command)]
-  if (q.offer.length) body.push(h('div', { class: 'rc-sub' }, tr('run.alwaysCovers')), h('code', { class: 'rc-code', 'data-testid': 'term-ask-patterns' }, `${q.offer.join('\n')}\n${q.folder}`), h('div', { class: 'rc-sub' }, tr('term.alwaysNote')))
-  const d = h('details', { class: 'rc-details', 'data-testid': 'term-ask-details', ...(detailsOpen ? { open: true } : {}) }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.details')), ...body)
+  // what Always allow would keep: behind its own small toggle, closed even when Details opens by itself (the owner,
+  // 2026-12-07: an opened card is the command, not a wall of rules)
+  if (q.offer.length) {
+    const rules = h('details', { class: 'rc-details rc-rules', 'data-testid': 'term-ask-rules' }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.rulePreview')),
+      h('div', { class: 'rc-sub' }, tr('run.alwaysCovers')), h('code', { class: 'rc-code', 'data-testid': 'term-ask-patterns' }, `${q.offer.join('\n')}\n${folderLabel(q)}`), h('div', { class: 'rc-sub' }, tr('term.alwaysNote')))
+    rules.addEventListener('toggle', () => reportSize())
+    body.push(rules)
+  }
+  const d = h('details', { class: 'rc-details', 'data-testid': 'term-ask-details', ...(detailsOpen || autoOpen ? { open: true } : {}), ...(autoOpen ? { 'data-auto-open': true } : {}) }, h('summary', {}, icon('chevron', 'rc-chev'), tr('run.details')), ...body)
   d.addEventListener('toggle', () => { detailsOpen = (d as HTMLDetailsElement).open; reportSize() })
   return d
 }
@@ -174,9 +204,12 @@ function autoCard(q: RunQuestion): HTMLElement {
 }
 
 function runCard(q: RunQuestion): HTMLElement {
-  const title = q.kind === 'run' ? tr(WORDS_KEY[q.words ?? 'run']) : q.kind === 'blocked' ? tr('blocked.title') : q.kind === 'write' ? tr('write.title') : q.kind === 'in' ? tr('term.filesIn') : q.kind === 'out' ? tr('term.filesOut') : tr('sync.deletesAsk', { count: String(q.sync?.count ?? 0), place: q.sync?.folder ?? '' })
-  // the line wraps (at most 4 lines; review L5), nothing is cut out of its middle; the whole line is under Details
-  const line = q.kind === 'sync-deletes' ? null : h('code', { class: 'rc-code rc-line', 'data-testid': 'term-ask-line', title: q.command }, q.command)
+  // the headline (plan 20261207-0239, as Claude Code and Codex): the AI's own description of the line; none, the app's
+  // kind words. What the line really does is the line itself, shown below, and the app's own risk lines
+  const title = q.kind === 'run' ? (q.note || tr(WORDS_KEY[q.words ?? 'run'])) : q.kind === 'blocked' ? tr('blocked.title') : q.kind === 'write' ? tr('write.title') : q.kind === 'in' ? tr('term.filesIn') : q.kind === 'out' ? tr('term.filesOut') : tr('sync.deletesAsk', { count: String(q.sync?.count ?? 0), place: q.sync?.folder ?? '' })
+  // a run's line is under Details (folded; plan 20261207-0239); the file names of a copy question stay on the face
+  const folded = q.kind === 'run' || q.kind === 'blocked'
+  const line = q.kind === 'sync-deletes' || folded ? null : h('code', { class: 'rc-code rc-line', 'data-testid': 'term-ask-line', title: q.command }, q.command)
   const yes = q.kind === 'in' ? tr('term.copy') : q.kind === 'out' ? tr('term.send') : q.kind === 'sync-deletes' ? tr('sync.delete') : q.kind === 'write' ? tr('write.save') : tr('term.askRun')
   const no = q.kind === 'run' ? tr('term.askDeny') : q.kind === 'blocked' ? tr('auto.close') : q.kind === 'write' ? tr('write.dont') : q.kind === 'sync-deletes' ? tr('sync.keepTeam') : tr('term.dontCopy')
   buttons.length = 0
@@ -191,7 +224,9 @@ function runCard(q: RunQuestion): HTMLElement {
       icon('run', 'rc-head-icon'),
       h('div', { class: 'rc-titles' },
         h('div', { class: 'rc-title', id: 'rc-title', 'data-testid': 'term-ask-title' }, title),
-        h('div', { id: 'rc-desc' }, whereLine(q), q.note ? h('div', { class: 'rc-note', 'data-testid': 'term-ask-note' }, tr('run.note', { note: q.note })) : null)),
+        // the headline is the AI's words: said so, in the app's own muted text outside the headline (review of #1210)
+        q.kind === 'run' && q.note ? h('div', { class: 'rc-by', 'data-testid': 'term-ask-by-ai' }, tr('run.byAi')) : null,
+        h('div', { id: 'rc-desc' }, whereLine(q), q.kind !== 'run' && q.note ? h('div', { class: 'rc-note', 'data-testid': 'term-ask-note' }, tr('run.note', { note: q.note })) : null)),
       queuedLabel()),
     line,
     q.kind === 'out' && q.shared ? h('div', { class: 'rc-sub' }, tr('term.filesOutShared')) : null,
@@ -200,9 +235,13 @@ function runCard(q: RunQuestion): HTMLElement {
     q.kind === 'blocked' ? h('div', { class: 'rc-sub' }, tr('blocked.runNote')) : null,
     q.kind === 'write' && q.protectedPath ? h('div', { class: 'rc-why', 'data-testid': 'term-write-protected' }, tr('write.protected')) : null,
     q.kind === 'write' && q.preview !== undefined ? previewDetails(q.preview) : null,
-    riskLine(q),
+    riskLines(q),
+    // fail closed: a line the app could not check part by part says so (Details opens by itself)
+    folded && q.checked === false ? h('div', { class: 'rc-sub rc-unchecked', 'data-testid': 'term-ask-unchecked' }, tr('run.unchecked')) : null,
     q.longRunning ? h('div', { class: 'rc-sub', 'data-testid': 'term-ask-long' }, tr('run.long')) : null,
-    q.kind === 'run' ? details(q) : null,
+    folded ? details(q) : null,
+    // what Always allow covers, on the card's face, as Claude Code says "don't ask again for: …" (re-review of #1210)
+    askOffer.length && q.kind === 'run' ? h('div', { class: 'rc-sub', 'data-testid': 'term-ask-always-line' }, tr('run.alwaysLine', { rule: alwaysTitle(q) })) : null,
     h('div', { class: 'rc-foot' }, whyLine(q), auto, row),
   )
 }

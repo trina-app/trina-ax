@@ -1580,6 +1580,10 @@ body.term {
 .rc-note {
   font-style: italic;
 }
+.rc-by {
+  color: var(--muted);
+  font-size: 11px;
+}
 .rc-queued {
   flex: none;
   padding: 1px 8px;
@@ -1616,6 +1620,35 @@ body.term {
   gap: 6px;
   color: var(--danger);
   font-size: 12px;
+}
+.rc-risks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rc-risk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.rc-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.rc-value {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--chrome);
+  color: var(--text);
+  font: 11.5px/1.45 ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.rc-more {
+  color: var(--muted);
 }
 .rc-risk-icon {
   width: 15px;
@@ -1658,6 +1691,9 @@ body.term {
 }
 .rc-details > :not(summary) {
   margin-top: 6px;
+}
+.rc-rules > summary {
+  font-size: 11.5px;
 }
 .rc-foot {
   display: flex;

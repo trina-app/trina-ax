@@ -101,7 +101,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     // the chat's folder is kept (this chat links a folder of its own)
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'run')
     expect(Object.values(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).projects)).toEqual([folder])
-    await expect(term.getByTestId('term-ask-line')).toHaveText('printf nope')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('printf nope')
     // the app's own words, the folder by name; Don't run first
     await expect(term.getByTestId('term-ask-title')).toHaveText('파일을 살펴봐요')
     await expect(term.getByTestId('term-ask-where')).toHaveText(`${basename(folder)} 폴더에서`)
@@ -113,13 +113,13 @@ test('read, folder question, run with approval; the guard; decline; Running list
     expect(outcome(no)?.outcome).toBe('declined')
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
 
-    // a run the person approves: no folder question now; the AI's description is only a muted note, never the title;
-    // `$` in the line: it cannot get a rule, so no Always button
+    // a run the person approves: no folder question now; the AI's description is the headline, as in Claude Code and
+    // Codex, and the line is under Details (plan 20261207-0239); `$` in the line: it cannot get a rule, so no Always
+    // button
     const line = 'echo "ai-$((40+2))"; sleep 600'
     const approved = await call(ACME, 'terminal_run', { command: line, description: 'Print the answer and wait' }, { chatId: chat })
-    await expect(term.getByTestId('term-ask-line')).toHaveText(line)
-    await expect(term.getByTestId('term-ask-title')).toHaveText('명령을 실행해요')
-    await expect(term.getByTestId('term-ask-note')).toContainText('Print the answer and wait')
+    await expect(term.getByTestId('term-ask-title')).toHaveText('Print the answer and wait')
+    await expect(term.getByTestId('term-ask-line')).toHaveCount(0)
     await expect(term.getByTestId('term-ask-run-confirm')).toHaveText('실행')
     await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
     await expect(term.getByTestId('term-ask-full')).toHaveText(line)
@@ -181,7 +181,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     expect(closed.result.ok).toBe(true)
     expect(outcome(closed)?.outcome).toBe('closed')
     const stubborn = await call(ACME, 'terminal_run', { command: STUBBORN }, { chatId: chat })
-    await expect(term.getByTestId('term-ask-line')).toHaveText(STUBBORN)
+    await expect(term.getByTestId('term-ask-full')).toHaveText(STUBBORN)
     await press(term, 'term-ask-run-confirm')
     const stubbornTab = /new tab (t\d+)/.exec(text(await result(ACME, stubborn.callId)))![1]!
     const stopped = await run(ACME, 'terminal_stop', { tab: stubbornTab, action: 'interrupt' }, { chatId: chat })
@@ -225,12 +225,15 @@ test('Always allow: the rule, the next run without a question, compound lines, r
     // the card offers the rule; its tooltip says what it covers; the exact pattern is behind Details
     const first = await call(ACME, 'terminal_run', { command: 'ffmpeg -version' }, { chatId: chat })
     expect(await term.evaluate(() => (window as any).earlyPress)).toEqual({ disabled: true, locked: true })
-    await expect(term.getByTestId('term-ask-line')).toHaveText('ffmpeg -version')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('ffmpeg -version')
     await expect(term.getByTestId('term-ask-title')).toHaveText('결과물을 만들어요')
     await expect(term.getByTestId('term-ask-always')).toBeVisible()
     await expect(term.getByTestId('term-ask-always')).toHaveAttribute('title', /ffmpeg/)
+    // the rule is behind its own toggle, the folder by its name (never a temporary path)
+    await expect(term.getByTestId('term-ask-rules')).not.toHaveAttribute('open', '')
     await expect(term.getByTestId('term-ask-patterns')).toContainText('ffmpeg *')
-    await expect(term.getByTestId('term-ask-patterns')).toContainText(folder)
+    await expect(term.getByTestId('term-ask-patterns')).toContainText(basename(folder))
+    await expect(term.getByTestId('term-ask-patterns')).not.toContainText(folder)
     await term.waitForTimeout(300)
     await expect(term.getByTestId('term-ask')).toBeVisible()
     await press(term, 'term-ask-always')
@@ -253,7 +256,7 @@ test('Always allow: the rule, the next run without a question, compound lines, r
 
     // another part the rule does not cover: asked; the offer is only that part
     const both = await call(ACME, 'terminal_run', { command: 'ffmpeg -version && printf x' }, { chatId: chat })
-    await expect(term.getByTestId('term-ask-line')).toHaveText('ffmpeg -version && printf x')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('ffmpeg -version && printf x')
     await expect(term.getByTestId('term-ask-patterns')).toContainText('printf x')
     await expect(term.getByTestId('term-ask-patterns')).not.toContainText('ffmpeg')
     await press(term, 'term-ask-deny')
@@ -265,7 +268,7 @@ test('Always allow: the rule, the next run without a question, compound lines, r
     // forms that are always asked: an unquoted # (zsh), a subshell, installs: no Always button
     for (const command of ['ffmpeg -version #x', '(ffmpeg -version)', 'brew install ffmpeg']) {
       const c = await call(ACME, 'terminal_run', { command }, { chatId: chat })
-      await expect(term.getByTestId('term-ask-line')).toHaveText(command)
+      await expect(term.getByTestId('term-ask-full')).toHaveText(command)
       await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
       if (command.startsWith('brew')) await expect(term.getByTestId('term-ask-risk')).toHaveAttribute('data-risk', 'installs')
       await press(term, 'term-ask-deny')
@@ -274,7 +277,7 @@ test('Always allow: the rule, the next run without a question, compound lines, r
 
     // the team's Always switch off: even a line the rule covers is asked, with no Always, and the card says why
     const off = await call(ACME, 'terminal_run', { command: 'ffmpeg -version' }, { chatId: chat, alwaysOff: true })
-    await expect(term.getByTestId('term-ask-line')).toHaveText('ffmpeg -version')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('ffmpeg -version')
     await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
     await expect(term.getByTestId('term-ask-why')).toHaveText('팀 설정에서 항상 허용이 꺼져 있어요.')
     await press(term, 'term-ask-deny')
@@ -282,7 +285,7 @@ test('Always allow: the rule, the next run without a question, compound lines, r
 
     // a call that names nobody (an older server): even a line the rule covers is asked, with no Always
     const nobody = await call(ACME, 'terminal_run', { command: 'ffmpeg -version' }, { chatId: chat, user: null })
-    await expect(term.getByTestId('term-ask-line')).toHaveText('ffmpeg -version')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('ffmpeg -version')
     await expect(term.getByTestId('term-ask-always')).toHaveCount(0)
     await press(term, 'term-ask-deny')
     expect(outcome(await result(ACME, nobody.callId))?.outcome).toBe('declined')
@@ -295,7 +298,7 @@ test('Always allow: the rule, the next run without a question, compound lines, r
     expect(await page.evaluate(() => (window as any).mycelDesktop.terminalRules.list())).toEqual([])
     // the line asks again, and the removal goes with the next result
     const again = await call(ACME, 'terminal_run', { command: 'ffmpeg -version' }, { chatId: chat })
-    await expect(term.getByTestId('term-ask-line')).toHaveText('ffmpeg -version')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('ffmpeg -version')
     await expect(term.getByTestId('term-ask-always')).toBeVisible()
     await press(term, 'term-ask-deny')
     const r3 = await result(ACME, again.callId)
@@ -470,9 +473,7 @@ test('a whole-home walk; a question for another chat; a long line; queued questi
     const first = await call(ACME, 'terminal_run', { command: long }, { chatId: elsewhere })
     await expect(term.getByTestId('term-ask-where')).toContainText(`다른 채팅 '${elsewhere}'에서 요청`)
     await expect(term.getByTestId('term-ask-open-chat')).toBeVisible()
-    // a long line wraps (at most 4 lines, review L5): nothing is cut out of it
-    await expect(term.getByTestId('term-ask-line')).toHaveText(long)
-    await expect(term.getByTestId('term-ask-line')).toHaveAttribute('title', long)
+    // a long line is whole under Details: nothing is cut out of it
     await expect(term.getByTestId('term-ask-full')).toHaveText(long)
     const second = await call(ACME, 'terminal_run', { command: 'printf second' }, { chatId: shown })
     await expect(term.getByTestId('term-ask-queued')).toHaveText('질문 1개 더 있어요')
@@ -483,7 +484,7 @@ test('a whole-home walk; a question for another chat; a long line; queued questi
     await term.keyboard.press('Escape')
     const r1 = await result(ACME, first.callId)
     expect(outcome(r1)?.outcome).toBe('declined')
-    await expect(term.getByTestId('term-ask-line')).toHaveText('printf second')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('printf second')
     await expect(term.getByTestId('term-ask-queued')).toHaveCount(0)
     await expect(term.getByTestId('term-ask-open-chat')).toHaveCount(0)
     await settled(term)
@@ -494,12 +495,12 @@ test('a whole-home walk; a question for another chat; a long line; queued questi
     // two questions of the same size at the same place (review M3): the one that waited is marked shown when it comes
     // up, so its press counts a moment later
     const qa = await call(ACME, 'terminal_run', { command: 'printf qa' }, { chatId: shown })
-    await expect(term.getByTestId('term-ask-line')).toHaveText('printf qa')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('printf qa')
     const qb = await call(ACME, 'terminal_run', { command: 'printf qb' }, { chatId: shown })
     await expect(term.getByTestId('term-ask-queued')).toBeVisible()
     await press(term, 'term-ask-deny')
     expect(outcome(await result(ACME, qa.callId))?.outcome).toBe('declined')
-    await expect(term.getByTestId('term-ask-line')).toHaveText('printf qb')
+    await expect(term.getByTestId('term-ask-full')).toHaveText('printf qb')
     await press(term, 'term-ask-run-confirm')
     expect(outcome(await result(ACME, qb.callId))?.outcome).toBe('ran')
 
