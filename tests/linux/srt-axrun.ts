@@ -342,7 +342,7 @@ check('P4 the server reads, replaces, moves and deletes it', p4.out.includes('se
   const stale = await servedAfterSave('hello-v2')
   check('P22 control: with a rename-replace the bound file still shows the old content in the run', stale === 'hello-v1', stale)
   const st = fs.statSync(F)
-  setBoundFiles((dev, ino) => dev === st.dev && ino === st.ino)
+  setBoundFiles((abs, dev, ino) => abs === F && dev === st.dev && ino === st.ino)
   try {
     const got = await servedAfterSave('hello-v3')
     check('P22 the server writes a bound file in place: the live run reads what was saved after it started', got === 'hello-v3', got)

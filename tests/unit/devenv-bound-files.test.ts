@@ -8,14 +8,14 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { registerTeamRoot, setBoundFiles, writeAt } from '../../server/src/policy/pinned'
+import { __setInPlaceFault, moveAt, registerTeamRoot, setBoundFiles, writeAt } from '../../server/src/policy/pinned'
 import { bindFiles, unbindFiles } from '../../server/src/devenv/srt/runner'
 
 const enc = (t: string) => new TextEncoder().encode(t)
 /** what an open descriptor of the file shows (the inode a bind holds) */
 const through = (fd: number) => { const b = Buffer.alloc(64); return b.subarray(0, fs.readSync(fd, b, 0, 64, 0)).toString() }
 
-afterEach(() => { setBoundFiles(null); unbindFiles('run-a'); unbindFiles('run-b') })
+afterEach(() => { setBoundFiles(null); __setInPlaceFault(null); unbindFiles('run-a'); unbindFiles('run-b') })
 
 describe('a file bound by its own path', () => {
   test('a save by rename leaves the old inode; a bound file is written in its own inode', () => {
@@ -47,6 +47,56 @@ describe('a file bound by its own path', () => {
       unbindFiles('run-a')
       writeAt(root, ['projects', 'q', 'index.html'], enc('v5'))
       expect(fs.statSync(F).ino).not.toBe(st.ino)
+    } finally { fs.rmSync(root, { recursive: true, force: true }) }
+  })
+  test('the bound inode moved to another place (a member\'s own folder; the trash and back elsewhere): a save there never reaches the run (security review of #1191)', () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bound-leak-')))
+    registerTeamRoot(root)
+    try {
+      writeAt(root, ['projects', 'q', 'index.html'], enc('public'), { createDirs: true })
+      fs.mkdirSync(path.join(root, 'users', 'alice'), { recursive: true }); fs.mkdirSync(path.join(root, '.system', 'trash'), { recursive: true })
+      const F = path.join(root, 'projects', 'q', 'index.html')
+      // the shared chat's run binds the file (srt: by its path): what it reads is this inode
+      const run = fs.openSync(F, 'r')
+      const st = fs.statSync(F)
+      bindFiles('run-a', { [F]: `${st.dev}:${st.ino}` })
+      // alice moves it into her own folder (a rename: the inode goes with it) and saves secret content there
+      moveAt(root, ['projects', 'q', 'index.html'], ['users', 'alice', 'secret.html'])
+      writeAt(root, ['users', 'alice', 'secret.html'], enc('ALICE-SECRET'))
+      expect(through(run)).toBe('public')
+      expect(fs.readFileSync(path.join(root, 'users', 'alice', 'secret.html'), 'utf8')).toBe('ALICE-SECRET')
+      fs.closeSync(run)
+      // the trash and back to another place: the same
+      writeAt(root, ['projects', 'q', 'index.html'], enc('public-2'), { createDirs: true })
+      const run2 = fs.openSync(F, 'r')
+      const st2 = fs.statSync(F)
+      unbindFiles('run-a'); bindFiles('run-a', { [F]: `${st2.dev}:${st2.ino}` })
+      moveAt(root, ['projects', 'q', 'index.html'], ['.system', 'trash', 'x1'])
+      moveAt(root, ['.system', 'trash', 'x1'], ['users', 'alice', 'restored.html'])
+      writeAt(root, ['users', 'alice', 'restored.html'], enc('ALICE-SECRET-2'))
+      expect(through(run2)).toBe('public-2')
+      fs.closeSync(run2)
+      // a new file at the bound path (another inode) is not written in place either: the run keeps what it bound
+      writeAt(root, ['projects', 'q', 'index.html'], enc('new-file'), { createDirs: true })
+      expect(fs.readFileSync(F, 'utf8')).toBe('new-file')
+    } finally { fs.rmSync(root, { recursive: true, force: true }) }
+  })
+  test('a write that fails after the file was cut (ENOSPC, EIO): the save ends whole by a rename, nothing lost', () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bound-fail-')))
+    registerTeamRoot(root)
+    try {
+      writeAt(root, ['p', 'index.html'], enc('old-version'), { createDirs: true })
+      const F = path.join(root, 'p', 'index.html')
+      const st = fs.statSync(F)
+      bindFiles('run-a', { [F]: `${st.dev}:${st.ino}` })
+      let faults = 0
+      __setInPlaceFault(() => { faults++; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }) })
+      writeAt(root, ['p', 'index.html'], enc('the-new-version-whole'))
+      expect(faults).toBe(1)
+      // the new bytes are there in full (a new inode: the rename), no temp file left
+      expect(fs.readFileSync(F, 'utf8')).toBe('the-new-version-whole')
+      expect(fs.statSync(F).ino).not.toBe(st.ino)
+      expect(fs.readdirSync(path.dirname(F))).toEqual(['index.html'])
     } finally { fs.rmSync(root, { recursive: true, force: true }) }
   })
   test("only files are bound (a pinned folder is not), and each run's pins go with that run", () => {

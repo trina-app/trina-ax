@@ -916,13 +916,19 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
  * binds; srt/mounts.ts entryPins). A bind keeps the inode it was made on, so the server writes these in place instead of
  * replacing them by a rename (policy/pinned.ts placeIn): a dev server serves what the AI saved after it started (QA
  * 2026-12-07: hello-v1 after hello-v2 was saved). */
-const boundFiles = new Map<string, Set<string>>()
+/** run id -> (bound path -> `dev:ino`): the in-place write needs both, the path the run bound and the inode (an inode
+ * moved to another place is not the run's file there: security review of #1191) */
+const boundFiles = new Map<string, Map<string, string>>()
 export function bindFiles(runId: string, pins: Record<string, string>): void {
-  const files = new Set<string>()
-  for (const [abs, id] of Object.entries(pins)) { try { if (fs.lstatSync(abs).isFile()) files.add(id) } catch { /* gone: nothing bound */ } }
+  const files = new Map<string, string>()
+  for (const [abs, id] of Object.entries(pins)) { try { if (fs.lstatSync(abs).isFile()) files.set(path.resolve(abs), id) } catch { /* gone: nothing bound */ } }
   if (!files.size) return
   boundFiles.set(runId, files)
-  setBoundFiles((dev, ino) => { const k = `${dev}:${ino}`; for (const f of boundFiles.values()) if (f.has(k)) return true; return false })
+  setBoundFiles((abs, dev, ino) => {
+    const at = path.resolve(abs), k = `${dev}:${ino}`
+    for (const f of boundFiles.values()) if (f.get(at) === k) return true
+    return false
+  })
 }
 export function unbindFiles(runId: string): void {
   boundFiles.delete(runId)

@@ -1096,33 +1096,45 @@ function removeIfSame(d: Dir, name: string, st: fs.Stats) {
 /** Files a live run of the dev environment has bound by their own path (a shared chat's run: srt binds each entry of a
  * folder given entry by entry, devenv/srt/mounts.ts hideDeniedNames). A bind holds the inode it was made on, so a file
  * replaced by a rename stays the old one in that run: a dev server served hello-v1 after the AI saved hello-v2 (QA
- * 2026-12-07). Such a file is written in place instead (placeIn). Set by devenv/srt/runner.ts; null: none. */
-let boundInPlace: ((dev: number, ino: number) => boolean) | null = null
-export function setBoundFiles(fn: ((dev: number, ino: number) => boolean) | null): void { boundInPlace = fn }
+ * 2026-12-07). Such a file is written in place instead (placeIn), only at the very path the run bound AND with the very
+ * inode: an inode moved elsewhere (a member moves the file into her own folder, or to the trash and back to another
+ * place) is replaced by a rename there, so nothing saved at its new place reaches the run (security review of #1191).
+ * Set by devenv/srt/runner.ts; null: none. */
+let boundInPlace: ((abs: string, dev: number, ino: number) => boolean) | null = null
+export function setBoundFiles(fn: ((abs: string, dev: number, ino: number) => boolean) | null): void { boundInPlace = fn }
+/** Tests: a failure after the file was cut to nothing (ENOSPC, EIO): the save must still end whole */
+let inPlaceFault: (() => void) | null = null
+export function __setInPlaceFault(fn: (() => void) | null): void { inPlaceFault = fn }
 
 /** Write the bytes of `tmp` over the file `name` in `d`, in its own inode (it is `cur`, checked again through the opened
- * file), then remove `tmp`. The file is short or partly written while this runs (a reader may see that, as with an
- * editor's save); the version before it was kept by the caller (saveVersion) as for a replace. */
-function writeOver(b: Backend, d: Dir, tmp: string, name: string, cur: fs.Stats): void {
-  const to = b.openat(d, name, C.O_WRONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
+ * file), then remove `tmp`. True when done. False when it could not (the inode changed, a write failed): `tmp` is still
+ * there, whole, and the caller replaces by a rename as for any file, so the new bytes are never lost (a failure after
+ * the truncate leaves the target short, which the rename then replaces). A reader may see a short file while this runs
+ * (as with an editor's save); the version before it was kept by the caller (saveVersion) as for a replace. */
+function writeOver(b: Backend, d: Dir, tmp: string, name: string, cur: fs.Stats): boolean {
+  let to = -1, from = -1
   try {
+    to = b.openat(d, name, C.O_WRONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
     const st = fs.fstatSync(to)
-    if (!st.isFile() || st.nlink > 1 || st.ino !== cur.ino || st.dev !== cur.dev || !d.here()) throw new Denied(CHANGED)
-    const from = b.openat(d, tmp, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
-    try {
-      const size = fs.fstatSync(from).size
-      fs.ftruncateSync(to, 0)
-      const buf = Buffer.allocUnsafe(Math.min(4 * 1024 * 1024, Math.max(1, size)))
-      for (let pos = 0; pos < size;) {
-        const n = fs.readSync(from, buf, 0, Math.min(buf.length, size - pos), pos)
-        if (n <= 0) break
-        for (let w = 0; w < n;) w += fs.writeSync(to, buf, w, n - w, pos + w)
-        pos += n
-      }
-      fs.fsyncSync(to)
-    } finally { fs.closeSync(from) }
-  } finally { fs.closeSync(to) }
+    if (!st.isFile() || st.nlink > 1 || st.ino !== cur.ino || st.dev !== cur.dev || !d.here()) return false
+    from = b.openat(d, tmp, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
+    const size = fs.fstatSync(from).size
+    fs.ftruncateSync(to, 0)
+    inPlaceFault?.()
+    const buf = Buffer.allocUnsafe(Math.min(4 * 1024 * 1024, Math.max(1, size)))
+    for (let pos = 0; pos < size;) {
+      const n = fs.readSync(from, buf, 0, Math.min(buf.length, size - pos), pos)
+      if (n <= 0) return false
+      for (let w = 0; w < n;) w += fs.writeSync(to, buf, w, n - w, pos + w)
+      pos += n
+    }
+    fs.fsyncSync(to)
+  } catch { return false } finally {
+    if (from >= 0) try { fs.closeSync(from) } catch { /* closed */ }
+    if (to >= 0) try { fs.closeSync(to) } catch { /* closed */ }
+  }
   unlinkQuiet(d, tmp)
+  return true
 }
 
 export function placeIn(d: Dir, tmp: string, tmpSt: fs.Stats, name: string, o: { noReplace?: boolean; keepTemp?: boolean } = {}): void {
@@ -1135,8 +1147,9 @@ export function placeIn(d: Dir, tmp: string, tmpSt: fs.Stats, name: string, o: {
     const cur = b.lstatAt(d, name)
     if (cur && (!cur.isFile() || cur.nlink > 1)) throw new Denied('target is not a regular file')
     if (cur && o.noReplace) throw new SysError('EEXIST', os.constants.errno.EEXIST, 'rename')
-    // a file a live run has bound by its own path: written in its own inode, or that run keeps the old content
-    if (cur && boundInPlace?.(cur.dev, cur.ino)) { writeOver(b, d, tmp, name, cur); return }
+    // a file a live run has bound by its own path (this path, this inode): written in its own inode, or that run keeps
+    // the old content; when that cannot be done the rename below replaces it as for any file
+    if (cur && boundInPlace?.(path.join(d.abs, name), cur.dev, cur.ino) && writeOver(b, d, tmp, name, cur)) return
     if (cur && b.renameat(d, tmp, d, name, 'exchange')) {
       tmpHoldsOld = true
       const was = b.lstatAt(d, tmp)
