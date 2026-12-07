@@ -3459,7 +3459,7 @@ export const en: Record<MessageKey, string> = {
   'audit.act.settings.update': 'Changed team settings',
   'audit.act.speech.key': 'Changed the OpenRouter key for voice input',
   'audit.act.speech.hosted_key': "Changed the hosted transcription key",
-  "audit.act.hosting.key_escrow": "Trina hosting copied the AI sign-in key for safekeeping",
+  "audit.act.hosting.key_escrow": "Trina hosting safely backed up your AI connection details, for moving or restoring the server",
   "audit.act.hosting.export": "Trina hosting made a full export",
   "audit.act.hosting.offsite_backup": "Trina hosting saved an offsite backup",
   // Z — the API engine stopped at its output limit (server/src/engine/api-agent.ts)
