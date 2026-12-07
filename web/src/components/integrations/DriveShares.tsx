@@ -182,7 +182,9 @@ export function DriveShareDialog({ share, reconnect, groups, users, onClose, onS
   const t = useT()
   const me = useMeStrict()
   const f = useShareFlow()
-  const [made, setMade] = useState<DriveShare | null>(reconnect ? null : share ?? null)
+  // a share to change (Admin) is the whole share; a reconnect may have only the status read's id and name
+  const full = share && 'account' in share && 'createdAt' in share ? share as DriveShare : null
+  const [made, setMade] = useState<DriveShare | null>(reconnect ? null : full)
   const [name, setName] = useState(share?.name ?? t('driveShare.defaultName'))
   const [chosen, setChosen] = useState<DriveShareFolder[]>(share?.folders ?? [])
   const [whole, setWhole] = useState(share?.wholeDrive ?? false)
