@@ -224,3 +224,8 @@ command; received code read the same way. Also: disk erasers, `mv` of home or a 
 `/usr/local`, `/opt/homebrew`, `/System/Library`, `~/Library/<x>`; a verdict on a shared chat's call is not believed.
 In 자동 `curl … | sh` now asks (a piped shell is critical). Left to the review: writes that empty a file (`truncate`,
 `: >`, `cp /dev/null`), a link made alone.
+
+Re-check of #1200 (passed at 5bdd2749; two consistency fixes added before the queue, probe3 and cases5 as tests): a
+shell, interpreter or `source` fed from `$(…)`, a backquote or `<(…)`; PowerShell's encoded command and `iex (…)` /
+`iex $x`; inline interpreter code that runs a shell or decodes; cmd's `^` escape read out. Accepted as the review's: a
+script written then run, git/make/vim/tar running code through their options, a computed delete name in inline code.

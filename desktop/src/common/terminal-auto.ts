@@ -65,6 +65,18 @@ const MOVE_TEXT = /(?:^|[\s;&|(`'"])(?:mv|move-item|mi|move)(?=\s)[^;&|\n]*(?:~|
 const DISK_TEXT = /(?:^|[\s;&|(`'"/\\])(?:mkfs[\w.]*|newfs[\w.]*|wipefs|format-volume|clear-disk|initialize-disk|diskpart)(?=$|[\s;&|)`'"])|\bdiskutil\b[^;&|\n]*\b(?:erase\w*|zeroDisk|randomDisk|secureErase|partitionDisk|reformat)\b|\bdd\b[^;&|\n]*\bof=\/dev\//i
 /** a shell or an interpreter fed from a pipe or the input (`| sh`, `| base64 -d | sh`, `bash <<< …`, `sh < x`) */
 const FED_SHELL_TEXT = /(?:\||<<<?|<)\s*(?:(?:sudo|doas|env|command|exec|nohup|time)\s+(?:-\S+\s+)*)*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|mksh|fish|csh|tcsh|pwsh|powershell|python[0-9.]*|py|node|nodejs|deno|bun|perl|ruby|php|lua|osascript|iex|invoke-expression)(?:\.exe)?(?=$|[\s;&|)])/i
+/** a shell, an interpreter or `source`/`.` that gets its code from a substitution or a process substitution
+ * (`bash -c "$(curl …)"`, `sh -c "`…`"`, `bash <(curl …)`, `source <(…)`): the same as `curl … | sh` */
+const SUBST_SHELL_TEXT = /(?:^|[\s;&|(`])(?:(?:sudo|doas|env|command|exec|nohup|time)\s+(?:-\S+\s+)*)*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|mksh|fish|csh|tcsh|pwsh|powershell|python[0-9.]*|py|node|nodejs|deno|bun|perl|ruby|php|lua|osascript|source|\.)(?:\.exe)?(?:\s+-\S+)*\s+["']?(?:\$\(|`|<\()/i
+/** PowerShell's encoded command (`-e`, `-enc`, `-EncodedCommand`), and Invoke-Expression of a computed text or a variable */
+const PS_HIDDEN_TEXT = /(?:^|[\s;&|(])(?:pwsh|powershell)(?:\.exe)?\b[^;|\n]*?\s[-/](?:e|ec|en|enc|enco|encod|encode|encoded|encodedc\w*)(?=\s|$|:)|(?:^|[\s;&|(])(?:iex|invoke-expression)\s*[($]/i
+/** inline interpreter code (`python -c`, `node -e`, `perl -e`, `ruby -e`, awk) that runs a shell or decodes something */
+const INTERP_TEXT = /(?:^|[\s;&|(`'"/])(?:python[0-9.]*|py|node|nodejs|deno|bun|perl|ruby|php|lua|awk|gawk|nawk|mawk|osascript)(?:\.exe)?\s/i
+const INTERP_SIGNAL_TEXT = /\b(?:system|exec|popen|spawn|spawnSync|execSync|execFile|execFileSync|pack)\s*\(|\bsubprocess\b|\bchild_process\b|\bb64decode\b|Buffer\.from\s*\([^)]*['"]base64['"]|`[^`]*`\s*\)/
+/** code the line runs that no word shows: a substituted or encoded script, or inline code that runs a shell */
+export function runsHiddenScript(line: string): boolean {
+  return lineReadings(line).some((l) => SUBST_SHELL_TEXT.test(l) || PS_HIDDEN_TEXT.test(l) || (INTERP_TEXT.test(l) && INTERP_SIGNAL_TEXT.test(l)))
+}
 /** a word in command position that is a variable, a command substitution or a backquote (`$x`, `${x}m`, `$(…)`,
  * `` `…` ``, `"$(which git)"`): what runs cannot be read */
 const VAR_COMMAND_TEXT = /(?:^|[;&|({\n]|\b(?:then|do|else|elif|exec|command|sudo|doas|env|time|nohup|eval|xargs|noglob|nocorrect|coproc)\s)\s*["']?(?:\$|`)/
@@ -75,7 +87,8 @@ const VAR_COMMAND_TEXT = /(?:^|[;&|({\n]|\b(?:then|do|else|elif|exec|command|sud
 export function lineReadings(line: string): string[] {
   const plain = line.replace(/['"\\]/g, '')
   const vars = /\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/g
-  return [line, plain, plain.replace(vars, ''), plain.replace(vars, ' ')]
+  // (cmd's own escape `^`: `r^d` is `rd`)
+  return [line, plain, plain.replace(vars, ''), plain.replace(vars, ' '), plain.replace(/\^/g, '')]
 }
 /** a variable or a substitution is the command of some part of the line (fail closed: it may be anything) */
 export function variableCommand(line: string): boolean {
@@ -83,7 +96,7 @@ export function variableCommand(line: string): boolean {
 }
 
 export function removesByText(line: string): boolean {
-  if (FED_SHELL_TEXT.test(line) || variableCommand(line)) return true
+  if (FED_SHELL_TEXT.test(line) || variableCommand(line) || runsHiddenScript(line)) return true
   return lineReadings(line).some((l) => REMOVER_TEXT.test(l) || MOVE_TEXT.test(l) || DELETE_FLAG_TEXT.test(l) || GIT_CLEAN_TEXT.test(l) || CALL_TEXT.test(l) || DISK_TEXT.test(l))
 }
 
@@ -351,6 +364,9 @@ export function autoFloor(command: string, folder: string, home: string, shell: 
   })) return 'critical-remove'
   // disk erasers, the interpreters' own delete calls, and a variable as a command, read in the line's text
   if (lineReadings(command).some((l) => DISK_TEXT.test(l) || CALL_TEXT.test(l)) || variableCommand(command)) return 'critical-remove'
+  // a shell given its code by a substitution (`bash -c "$(curl …)"`, `bash <(…)`, `source <(…)`), PowerShell's encoded
+  // command or `iex (…)`, inline interpreter code that runs a shell or decodes: the same card as `curl … | sh`
+  if (runsHiddenScript(command)) return 'critical-remove'
   // a link made in the same line as a removal: the removal may go through it
   const allWords = cmds.flatMap((c) => c.words)
   const makesLink = cmds.some((c) => c.words.some((w, i) => LINKERS.has(base(w)) && (base(w) !== 'new-item' && base(w) !== 'ni' ? true : c.words.slice(i + 1).some((x) => /^(symboliclink|junction|hardlink)$/i.test(x)))))

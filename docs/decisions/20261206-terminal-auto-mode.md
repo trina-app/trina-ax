@@ -240,7 +240,13 @@
     `| iex`) and a variable or a substitution as a command (`$x`, `${x}m`, `$(…)`, a backquote) are critical too.
     `git rm` of everything is a delete-all. `/usr/local`, `/opt/homebrew`, `/System/Library` (and `/usr/bin`,
     `/usr/lib`, …) and `~/Library/<x>` are critical places. Received code reads lines the same way (`g""it pull`, a
-    variable as the command: moves commits). A verdict on a shared or project chat's call is never believed;
+    variable as the command: moves commits). A verdict on a shared or project chat's call is never believed. The
+    re-check of #1200 made `curl … | sh` and its equivalents the same card: a shell, an interpreter or `source`/`.`
+    given its code by `$(…)`, a backquote or `<(…)` (`bash -c "$(curl …)"`, `bash <(curl …)`, `source <(…)`),
+    PowerShell's `-e`/`-enc`/`-EncodedCommand` and `iex (…)`/`iex $x`, and inline interpreter code (`python -c`,
+    `node -e`, `perl -e`, `ruby -e`, awk) that runs a shell or decodes (`system(`, `exec(`, `execSync`, `subprocess`,
+    `popen`, `spawn`, `b64decode`, `Buffer.from(…'base64')`, `pack(`); cmd's `^` escape is read out. Left to the review
+    (accepted): a script written then run, git/make/vim/tar running code through their options;
   - **received code** asks once after teammate code; **protected-path writes** through `terminal_write` ask (Claude
     Code's auto mode leaves those to its classifier; Trina keeps the card, stricter on purpose); **the verdict check**
     (gate 1).
