@@ -1809,6 +1809,10 @@ body.term {
   max-height: calc(100vh - 16px);
   overflow: auto;
 }
+/* a capped panel scrolls; its rows never squeeze (a row with overflow: hidden would shrink and cut its Stop in half) */
+.rc-panel > * {
+  flex-shrink: 0;
+}
 .rc-path {
   padding: 5px 9px;
   border-radius: 8px;

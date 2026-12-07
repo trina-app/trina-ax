@@ -762,6 +762,9 @@ export const TERMINAL_RUN_RULES = [
   '- Work in this chat\'s folder on the computer (terminal_run starts there). Never search or list the whole home folder (find ~, du ~, grep -r ~, ls -R ~) to look for something; go outside the chat\'s folder only when the user named that place. If the folder is not the one you need, ask the user which folder to use.',
   '- Nobody can type into a command after it starts: use non-interactive flags (--yes, -y, --no-input), never sudo without -n, and never a command that asks for a password. If a command needs one, tell the user to run it themselves.',
 ].join('\n')
+/** An attempt in Auto mode (chat/terminal-auto.ts; chat/turn.ts autoAttempt): the review checks each command and it runs
+ * with no card, so the AI never asks the person to approve one first ("승인 요청이 뜨면 허용해 주세요", Mac QA 12-06) */
+export const TERMINAL_AUTO_RULE = '- Auto mode is on for this answer: your terminal_run and terminal_write calls are checked by a review and run without asking the user. Do not tell the user to approve, allow or watch for a request before a run. Only if a result says the review stopped a command does the user get a card about it: then say so.'
 /** The turn-start folder sync did not finish (chat/folder-sync-turn.ts; docs/decisions/20261202-folder-sync.md) */
 export const TURN_NOT_SYNCED_RULE = '- The chat\'s folder on the user\'s computer was not synced with the team folder at the start of this turn (the app did not answer in time, or the team server could not be reached), so the two may differ until the next terminal_run, which syncs first.'
 /** The chat's synced folder, on every main-AI turn (not only where the terminal tools are): what the team folder is, what

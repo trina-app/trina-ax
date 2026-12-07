@@ -61,7 +61,8 @@ export const TERMINAL_TOOLS: Record<TerminalToolName, TerminalToolSpec> = {
     input: TerminalRunInput,
     description:
       "Run ONE command line on the user's own computer through their desktop app, in this chat's folder. The user sees it as a step " +
-      'in the chat and approves it there first, unless a rule they made with "Always allow" covers it, which runs it without asking. ' +
+      'in the chat and approves it there first, unless a rule they made with "Always allow" covers it or Auto mode is on, which run it ' +
+      'without asking. ' +
       'Give a short plain `description`. Nothing can be typed into it later: use non-interactive flags (--yes, -y), never sudo without -n, ' +
       'and never a command that asks for a password. The command keeps running after this call returns (dev servers, log tails): read ' +
       'it later with terminal_read, stop it with terminal_stop. Multi-line commands, here-documents and changes to the prompt or shell ' +

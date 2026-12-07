@@ -17,6 +17,7 @@ import {
   takeAsked, terminalAutoConnectionOff, terminalAutoServerOff, terminalCheckTool, terminalTurnReport, trustedRemote,
 } from '../../server/src/chat/terminal-auto'
 import { terminalTool } from '../../server/src/chat/terminal-tools'
+import { TERMINAL_AUTO_RULE } from '../../server/src/chat/prompt'
 import { getTeamSettings, updateTeamSettings } from '../../server/src/admin/settings'
 import { autoModeChosen } from '../../server/src/chat/auto-mode'
 import { BrowserRelay } from '../../server/src/realtime/browser-relay'
@@ -356,6 +357,11 @@ describe('PR c: the gates and the prompt', () => {
     expect(turn).toContain('tool: TERMINAL_BLOCKED_CALL, args: { command: cmd, reason: category }')
     const tools = readFileSync(join(import.meta.dir, '../../server/src/chat/terminal-tools.ts'), 'utf8')
     expect(tools).toContain('exec.terminalAuto.notes.splice(0)')
+  })
+  test('an Auto attempt tells the AI no card comes before a run (Mac QA 12-06: "승인 요청이 뜨면 허용해 주세요")', () => {
+    const turn = readFileSync(join(import.meta.dir, '../../server/src/chat/turn.ts'), 'utf8')
+    expect(turn).toContain('(this.autoAttempt ? `${sinceForInstructions(resume, sid)}\\n\\n${TERMINAL_AUTO_RULE}` : \'\')')
+    expect(TERMINAL_AUTO_RULE).toContain('Do not tell the user to approve')
   })
   test('the team default: unset reads allowed (new teams too), a value an admin set stays; who chose', () => {
     db.query("DELETE FROM settings WHERE key = 'autoMode'").run()

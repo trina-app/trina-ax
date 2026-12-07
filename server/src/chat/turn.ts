@@ -146,7 +146,7 @@ import { apiContextSize, blindGuess, noteContextRefusal } from '../engine/api-co
 import { fitApiTools, forToolBudget, SMALL_MODEL_OFF, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
 import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
-import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
+import { HISTORY_MAX_TOKENS, memoryTokensOf, TERMINAL_AUTO_RULE } from './prompt'
 import { listedTools } from '../mcp/protocol'
 import { replayedTools } from '../engine/session-tools'
 import { dropKept } from '../integrations/connections/kept'
@@ -2138,7 +2138,7 @@ export class TurnExec {
           const notOwnWords = !!ranAgain || !!earlierQ || !!refs || (!!recoveries && !resume && !continueNote) || (resume && !!unfinished && !continueNote)
           this.autoAttempt = !!this.terminalAuto && managed && autoConnectionKind(attemptKind) && !notOwnWords
           if (this.terminalAuto && !this.autoAttempt) this.terminalAutoOff = notOwnWords ? 'shared' : 'connection'
-          const systemPrompt = continuePrompt(!resume, sid) + (this.autoAttempt ? sinceForInstructions(resume, sid) : '')
+          const systemPrompt = continuePrompt(!resume, sid) + (this.autoAttempt ? `${sinceForInstructions(resume, sid)}\n\n${TERMINAL_AUTO_RULE}` : '')
           // a fresh session: which lines of the turn context its instructions hold, so its later turns leave them out
           if (!resume) this.keepContextBaseline(sid, () => contextBaseline(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null }, systemPrompt))
           const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),

@@ -122,7 +122,12 @@ export class ClaudeStreamParser {
   sessionId: string | null = null
   init: any = null
   result: any = null
+  /** the model's safeguards stopped a reply of the main AI and no answer came after it (Claude Code continues once
+   * after such a stop, on another model: an answer in words then is the answer, never "the AI did not answer") */
   refused = false
+  /** the length of `text` at the newest stop: text after it is the answer Claude Code's continuation gave */
+  private refusedAt = 0
+  private markRefused(): void { this.refused = true; this.refusedAt = this.text.length }
   /** the run ended at --max-turns (the per-answer limit of tool rounds): a 'limit' event, not an error */
   maxTurns = false
   /** the input tokens of the model call under way (its message_start), of the main AI ('') and of each sub-agent */
@@ -181,14 +186,13 @@ export class ClaudeStreamParser {
       else if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta') { this.sawDeltas = true; this.text += e.delta.text; out.push({ type: 'text', delta: e.delta.text }) }
       else if (e.type === 'content_block_delta' && e.delta?.type === 'thinking_delta') out.push({ type: 'thinking', delta: e.delta.thinking ?? '' })
       else if (e.type === 'content_block_stop') this.textOpen = false
-      else if (e.type === 'message_delta' && e.delta?.stop_reason === 'refusal') this.refused = true
+      else if (e.type === 'message_delta' && e.delta?.stop_reason === 'refusal') this.markRefused()
     } else if (ev.type === 'assistant') {
       const msg = ev.message ?? {}
       if (parent) {
         for (const b of msg.content ?? []) if (b?.type === 'tool_use') out.push({ type: 'tool_start', id: b.id, name: b.name, summary: JSON.stringify(b.input ?? {}).slice(0, 300), input: b.input ?? {}, parentId: parent })
         return out
       }
-      if (msg.stop_reason === 'refusal') this.refused = true
       // an API error (401, limit …) comes as a synthetic assistant message whose text is the raw error: it becomes the
       // turn's error below, never answer text
       const apiError = !!ev.error && ev.error !== 'refusal'
@@ -206,7 +210,8 @@ export class ClaudeStreamParser {
         }
       }
       if (apiError) out.push(this.limited({ type: 'error', code: classifyError(String(ev.error) + ' ' + JSON.stringify(msg.content ?? '')), message: String(msg.content?.[0]?.text ?? ev.error) }))
-      if (ev.error === 'refusal') this.refused = true
+      // after its text: what the stopped reply said is not an answer given after the stop
+      if (msg.stop_reason === 'refusal' || ev.error === 'refusal') this.markRefused()
     } else if (ev.type === 'user') {
       const results = Array.isArray(ev.message?.content) ? ev.message.content.filter((b: any) => b?.type === 'tool_result') : []
       // the structured result belongs to the message's one tool result (Claude Code sends each result on its own); a
@@ -241,7 +246,9 @@ export class ClaudeStreamParser {
       const byModel = entries.filter(([id]) => typeof id === 'string' && id).slice(0, 20).map(([id, m]) => ({ model: id.slice(0, 200),
         inputTokens: num(m?.inputTokens) + num(m?.cacheReadInputTokens) + num(m?.cacheCreationInputTokens), outputTokens: num(m?.outputTokens), ...(typeof m?.costUSD === 'number' && m.costUSD >= 0 ? { costUsd: m.costUSD } : {}) }))
       out.push({ type: 'usage', ...usage, costUsd: ev.total_cost_usd, ...(byModel.length ? { byModel } : {}) })
-      if (ev.stop_reason === 'refusal' || ev.terminal_reason === 'refusal') this.refused = true
+      if ((ev.stop_reason === 'refusal' || ev.terminal_reason === 'refusal') && !this.refused) this.markRefused()
+      // Claude Code went on after the stop and the AI answered in words: an answer, not a refusal (Mac QA 12-06)
+      if (this.refused && this.text.slice(this.refusedAt).trim()) this.refused = false
       // Claude Code ends a run that reached --max-turns with result subtype "error_max_turns" (is_error true; newer
       // versions also say terminal_reason "max_turns"): the answer so far stands and the person may continue
       if (this.refused) out.push({ type: 'error', code: 'refused', message: 'the model declined this request' })
