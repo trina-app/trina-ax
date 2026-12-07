@@ -215,49 +215,74 @@ describe('Settings › AI browser › Your Chrome', () => {
     expect(siteOf('not a site')).toBeNull()
     expect(siteOf('')).toBeNull()
   })
-  test('linked, not online: "Not reachable" with when it was last used, and what to do (QA run 3, A-75)', () => {
-    const html = view({ links: [link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z' })] })
-    expect(html).toContain('Not reachable · last used 3 hours ago')
-    expect(html).toContain(translate('en', 'settings.chrome.notReachableHint', { product: 'Trina AX' }).split('{')[0]!.slice(0, 30))
-    expect(html).not.toContain('data-testid="chrome-link-reopen"')
-    expect(view({ links: [link({ online: false })] })).toContain(translate('en', 'settings.chrome.notReachable'))
-    // online: none of it
-    expect(view({ links: [link()] })).not.toContain('chrome-link-unreachable')
+  // two states for people (docs/decisions/20261207-browser-two-states.md): Connected or Not connected; whether the
+  // profile's window is open is never shown
+  test('online: "Connected", no hint line', () => {
+    const html = view({ links: [link({ available: true })] })
+    expect(html).toContain('>Connected<')
+    expect(html).not.toContain('chrome-link-unreachable')
   })
-  test('inside the app, a linked profile that cannot be reached: its extension gone says so with Add again, a closed one says "Closed" (and that it opens by itself in an app that does); the profile stays out of "Not connected yet"', () => {
+  test('closed, but its computer\'s desktop app opens it by itself (the server\'s `available`): "Connected", no hint, no "Closed"', () => {
+    const html = view({ links: [link({ online: false, available: true, lastSeenAt: '2026-11-28T09:00:00.000Z' })] })
+    expect(html).toContain('>Connected<')
+    expect(html).not.toContain('chrome-link-unreachable')
+    expect(html).not.toContain('last used')
+    expect(html).not.toMatch(/Closed|closed/)
+    // the same in Korean: 연결됨
+    expect(translate('ko', 'settings.chrome.online')).toBe('연결됨')
+  })
+  test('not connected: "Not connected · last used", and the one thing to do by why (app not open, app too old, computer unknown); no button outside the app', () => {
+    const at = (why: ChromeLink['notConnected']) => view({ links: [link({ online: false, available: false, notConnected: why, lastSeenAt: '2026-11-28T09:00:00.000Z' })] })
+    const noApp = at('no_app')
+    expect(noApp).toContain('Not connected · last used 3 hours ago')
+    expect(noApp).toContain(inMarkup(translate('en', 'settings.chrome.appClosedHint', { product: 'Trina AX' })))
+    expect(noApp).not.toContain('data-testid="chrome-link-reopen"')
+    const old = at('old_app')
+    expect(old).toContain('Not connected · last used 3 hours ago')
+    expect(old).toContain(inMarkup(translate('en', 'settings.chrome.appOldHint', { product: 'Trina AX' })))
+    const unknown = at('unknown')
+    expect(unknown).toContain(inMarkup(translate('en', 'settings.chrome.notReachableHint', { product: 'Trina AX' })))
+    // never used: no time
+    expect(view({ links: [link({ online: false, available: false, notConnected: 'no_app' })] })).toContain('>Not connected<')
+    // Korean
+    expect(translate('ko', 'settings.chrome.notConnectedSince', { when: '3시간 전' })).toBe('연결 안 됨 · 마지막 사용 3시간 전')
+    // an older server (no `available`): online is what counts
+    expect(view({ links: [link({ online: false })] })).toContain('>Not connected<')
+  })
+  test('inside the app, this computer\'s profile: its extension gone is Not connected with Add again (whatever the server says); with the extension in it follows the server (Connected, or Not connected with Open)', () => {
     const key = 'c'.repeat(32) + ':chrome/Default'
     const l = link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z', label: 'Your Chrome', appProfile: key })
     const p = (installed: boolean): DesktopBrowserProfile => ({ browser: 'chrome', dir: 'Default', name: 'Your Chrome', installed, key })
     const now = Date.parse('2026-11-28T12:00:00.000Z')
-    const at = (installed: boolean, opensItself = false) => renderToStaticMarkup(<ChromeLinkView data={{ links: [l] }} inApp host="acme.trina.app" now={now} onDisconnect={noop} onPatch={async () => true} profiles={[p(installed)]} onConnectProfile={noop} onConnectAll={noop} opensItself={opensItself} />)
-    const gone = at(false)
+    const at = (installed: boolean, o: Partial<ChromeLink>) => renderToStaticMarkup(<ChromeLinkView data={{ links: [{ ...l, ...o }] }} inApp host="acme.trina.app" now={now} onDisconnect={noop} onPatch={async () => true} profiles={[p(installed)]} onConnectProfile={noop} onConnectAll={noop} />)
+    const gone = at(false, { available: true })
     expect(gone).toContain('data-testid="chrome-link-reopen"')
     expect(gone).toContain(translate('en', 'settings.chrome.addAgain'))
     expect(gone).toContain('is no longer in this browser profile')
-    expect(gone).toContain('Not reachable · last used 3 hours ago')
+    expect(gone).toContain('Not connected · last used 3 hours ago')
     expect(gone).not.toContain('data-testid="chrome-profile-row"')
-    // extension in, window closed (Chrome runs an extension only while its profile has a window): "Closed", no failure
-    const closed = at(true)
-    expect(closed).toContain('Closed · last used 3 hours ago')
-    expect(closed).not.toContain('Not reachable')
-    expect(closed).toContain(translate('en', 'settings.chrome.openProfile'))
-    // an app older than 0.43.0 does not open it for the AI: no promise
-    expect(closed).toContain(translate('en', 'settings.chrome.closedHint'))
-    expect(closed).not.toContain(translate('en', 'settings.chrome.opensItselfHint'))
-    // 0.43.0 or later: it opens by itself when the AI needs it (docs/decisions/20261207-browser-profile-opens-itself.md);
-    // the same Open button, nothing new
-    const opens = at(true, true)
-    expect(opens).toContain('Closed · last used 3 hours ago')
-    expect(opens).toContain(translate('en', 'settings.chrome.opensItselfHint'))
-    expect(opens).not.toContain(translate('en', 'settings.chrome.closedHint'))
-    expect(opens.match(/<button/g)?.length).toBe(closed.match(/<button/g)?.length)
-    // the extension gone stays a failure even in an app that opens profiles
-    expect(at(false, true)).toContain('Not reachable · last used 3 hours ago')
-    expect(at(false, true)).not.toContain(translate('en', 'settings.chrome.opensItselfHint'))
+    // extension in, window closed, this app opens it: Connected, no hint, no Open
+    const opens = at(true, { available: true })
+    expect(opens).toContain('>Connected<')
+    expect(opens).not.toContain('chrome-link-unreachable')
+    expect(opens).not.toContain('data-testid="chrome-link-reopen"')
+    // this app is too old to open it: Not connected, update the app, and the Open button as before
+    const old = at(true, { available: false, notConnected: 'old_app' })
+    expect(old).toContain('Not connected · last used 3 hours ago')
+    expect(old).toContain(inMarkup(translate('en', 'settings.chrome.appOldHint', { product: 'Trina AX' })))
+    expect(old).toContain(translate('en', 'settings.chrome.openProfile'))
     // a link made from the icon, matched only by its name (maybe another computer's): the general line, no button
-    const byName = renderToStaticMarkup(<ChromeLinkView data={{ links: [{ ...l, appProfile: null }] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(false)]} onConnectProfile={noop} onConnectAll={noop} />)
+    const byName = renderToStaticMarkup(<ChromeLinkView data={{ links: [{ ...l, appProfile: null, available: false, notConnected: 'unknown' }] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(false)]} onConnectProfile={noop} onConnectAll={noop} />)
     expect(byName).not.toContain('data-testid="chrome-link-reopen"')
     expect(byName).toContain('or add Trina AX in Chrome again')
+  })
+  test('the open/closed words are gone in every language', () => {
+    for (const lang of ['en', 'ko', 'ja', 'zh', 'es', 'id'] as const) {
+      expect(translate(lang, 'settings.chrome.notConnected')).not.toBe('settings.chrome.notConnected')
+      expect(translate(lang, 'settings.chrome.appClosedHint', { product: 'Trina AX' })).toContain('Trina AX')
+      expect(translate(lang, 'settings.chrome.appOldHint', { product: 'Trina AX' })).toContain('Trina AX')
+    }
+    expect(translate('ko', 'settings.chrome.notConnected')).toBe('연결 안 됨')
   })
   test('the desktop app with a linked Chrome: no switch, one line that the AI uses both; not in a browser, not without a link', () => {
     const app = view({ links: [link()] }, true)

@@ -34,7 +34,7 @@ import { teamDefaultLocale } from '../admin/settings'
 import { dismissAfterUpdate, pendingAfterUpdate } from '../system/after-update'
 import type { RouteModule } from './module'
 import { feature, isHosted } from '../system/deployment'
-import { noticesFor, planStatus } from '../system/managed'
+import { currentNotices, noticesFor, planStatus } from '../system/managed'
 import { backupRetentionDays } from '../system/limits'
 import { setApiEnginePublicOnly } from '../system/egress'
 import { askCleanup } from '../system/storage-cleanup'
@@ -168,7 +168,11 @@ export const systemRoutes: RouteModule = {
 
     // the plan (plan.json) and the operator's notices (notices.json): system/limits.ts, system/managed.ts
     kit.handle(API.plan, ({ c }) => planStatus(ctx.db, c.get('locale')))
-    kit.handle(API.managedNotices, ({ c, auth }) => ({ items: noticesFor(auth.user.role, c.get('locale')) }))
+    kit.handle(API.managedNotices, ({ c, auth }) => ({
+      items: noticesFor(auth.user.role, c.get('locale')),
+      // the hosting service moving this server (every role: the apps say so when the connection drops during the move)
+      serverMove: currentNotices()?.serverMove ?? null,
+    }))
 
     // one feed fetch at a time, however many times the page is opened
     let feedCheck: Promise<unknown> | null = null

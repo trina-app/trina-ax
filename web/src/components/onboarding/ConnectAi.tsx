@@ -13,7 +13,7 @@
 // logic here. When the dialog is done, GET /api/me/ai-access is asked again: every "no AI" place reads that store, so
 // they all move on together; a connection saved that cannot answer yet says so.
 import clsx from 'clsx'
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import type { CredentialKind } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { confirmSharedSubscriptions } from '../../lib/sharedSubscriptions'
@@ -146,9 +146,13 @@ export function ConnectAiPanel({ disabled, onConnected }: { disabled?: boolean; 
           {shown.length > 0 && (
             <div className="flex flex-col gap-2 sm:max-w-sm" data-testid="welcome-ai-ways">
               {shown.map((w) => (
-                <Button key={w.id} variant="secondary" className="w-full" busy={checking === w.id} disabled={disabled || checking !== null} onClick={() => choose(w)} data-testid={`welcome-ai-${w.id}`}>
-                  <span className="min-w-0 flex-1 truncate text-left">{t(w.label)}</span>
-                </Button>
+                <Fragment key={w.id}>
+                  <Button variant="secondary" className="w-full" busy={checking === w.id} disabled={disabled || checking !== null} onClick={() => choose(w)} data-testid={`welcome-ai-${w.id}`}>
+                    <span className="min-w-0 flex-1 truncate text-left">{t(w.label)}</span>
+                  </Button>
+                  {/* where a key comes from, for someone who never made one (launch walk s14/s15) */}
+                  {w.id === 'keys' && <p className="-mt-1 mb-1 px-1 text-xs leading-5 text-muted" data-testid="welcome-ai-keys-help">{t('welcome.ai.keysHelp')}</p>}
+                </Fragment>
               ))}
             </div>
           )}

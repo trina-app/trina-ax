@@ -37,6 +37,7 @@ import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProj
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { FolderChip } from '../components/chat/FolderChip'
+import { ClaudeSessionOffer, ClaudeSessionPicker } from '../components/chat/ClaudeSessionPicker'
 import { rememberChat } from '../lib/teamAttach'
 import { readDraft } from '../lib/localData'
 import { fromWire } from '../lib/roomRefs'
@@ -238,6 +239,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const othersTurn = shared?.answering ?? null
   const sharedLine = sharedNote(chat)
   const readOnly = !!shared && !!me.server.allChatsConfidential
+  // continue a local Claude Code session here (components/chat/ClaudeSessionPicker.tsx): the person's own private chat
+  // in the desktop app only; never a guest, a shared, side or confidential chat
+  const claudeSessions = !!chat && !chat.deletedAt && isDesktop() && !guestHere && !shared && !chat.sideRoomId && !chat.confidential && !me.server.allChatsConfidential
   // no title yet while the chat is read: nothing, not "Untitled" (that is a chat without one)
   const title = chat ? chat.title || t('chat.untitled') : loading ? '' : t('chat.untitled')
   useEffect(() => {
@@ -884,6 +888,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
         )}
         {/* the chat's folder on this computer (the desktop app's own folder panel opens under it) */}
         {chat && !chat.deletedAt && isDesktop() && <FolderChip compact={phone} />}
+        {claudeSessions && <ClaudeSessionPicker on chatId={chatId} onSend={onSend} />}
         {isDesktop() && <BrowserToggle />}
         {chat && phone && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
         {sendingLatest && <ShareToRoom chatId={chatId} messageId={sendingLatest.id} answer={sendingLatest.content} roomId={sideRoomId ?? undefined} onClose={() => setSendingLatest(null)} />}
@@ -902,6 +907,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
           <ImageGroup>
             {/* a chat made by "Continue in a chat only you see": where it came from, above its first message */}
             {chat?.forkedFrom && messages.length > 0 && !thread.nextCursor && !loading && <ForkedFromLine from={chat.forkedFrom} />}
+            {/* a chat with no messages yet: the folder's recent Claude Code session, to continue here */}
+            {claudeSessions && messages.length === 0 && !loading && !loadError && <ClaudeSessionOffer on chatId={chatId} onSend={onSend} />}
             {messages.map((m, i) => {
               // who changed its people since the message before (a chat shared with people; nothing before the oldest
               // message read while older ones are still to load)

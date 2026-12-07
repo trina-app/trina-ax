@@ -8,11 +8,14 @@ import type { ManagedNotice } from '@mycel/shared/api'
 import { api, API } from '../lib/api'
 import { dismissNotice, dismissedNotices, visibleNotices } from '../lib/managedNotices'
 import { safeHref } from '../lib/safeLinks'
+import { noteServerMove, SERVER_MOVE_POLL_MS } from '../lib/serverMove'
 import { useT } from '../i18n'
 import { useMe } from '../store/session'
 import { Tooltip } from './Tooltip'
 
-const RELOAD_MS = 5 * 60_000
+// every 2 minutes: the notices, and whether the hosting service is moving the server (lib/serverMove.ts), which must be
+// known before the move stops the server
+const RELOAD_MS = SERVER_MOVE_POLL_MS
 const TONE = {
   info: 'bg-accent-soft text-accent-text',
   warn: 'bg-warn-soft text-warn',
@@ -30,7 +33,7 @@ export default function ManagedNoticesBanner() {
     if (!signedIn) return
     let gone = false
     // an older server without the endpoint answers 404: no banner
-    const load = () => api.call(API.managedNotices).then((r) => !gone && setItems(r.items), () => {})
+    const load = () => api.call(API.managedNotices).then((r) => { if (gone) return; setItems(r.items); noteServerMove(r.serverMove) }, () => {})
     void load()
     const id = setInterval(load, RELOAD_MS)
     return () => { gone = true; clearInterval(id) }

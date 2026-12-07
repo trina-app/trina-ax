@@ -11,7 +11,7 @@
 // The ready-made message (lib/team-link.ts teamLinkMessage) introduces the team in the team's language, with the team's
 // line from the company profile, and is edited in place before "메시지 복사" copies it; nothing is ever sent by itself.
 import clsx from 'clsx'
-import { Check, ChevronDown, Copy, Plus, QrCode as QrIcon, RefreshCw, Share } from 'lucide-react'
+import { Check, ChevronDown, Copy, Loader2, Plus, QrCode as QrIcon, RefreshCw, Share } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { TEAM_LINK_DAYS, TEAM_LINK_DEFAULT_DAYS, TEAM_LINK_DEFAULT_USES, TEAM_LINK_MAX_USES, skillLabel, skillTitle, type CreateTeamLinkBody, type Locale, type Group, type SkillInfo, type TeamLink, type TeamLinkResponse, type TeamLinkState } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
@@ -173,7 +173,13 @@ export function TeamLinkPanel({ withGroups = true, skillPicker = true, skillPath
   // the message of the link as it was would be copied a moment too early; a link being made shows nothing to copy yet
   // also while the message's words load (the team's profile line, the team's language): an edit made before they came
   // would be thrown away when the message changes under it
-  if (wantPatch || patch === 'running' || wantEarly || early === 'running' || !words) return <Skeleton lines={3} />
+  if (wantPatch || patch === 'running' || wantEarly || early === 'running' || !words) return (
+    // the invite step's link and message take a few seconds: say so, not a blank (launch walk, P6)
+    <div className="space-y-3" data-testid="team-link-preparing">
+      <p role="status" className="flex items-center gap-2 text-sm text-muted"><Loader2 size={14} className="animate-spin" aria-hidden />{t('teamLink.preparing')}</p>
+      <Skeleton lines={3} />
+    </div>
+  )
   return (
     <Loadable state={state} lines={3}>
       {(data) => (

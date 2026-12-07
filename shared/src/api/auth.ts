@@ -245,6 +245,10 @@ export const InviteInfo = z.object({
    * is not a guest invite (guests join with a password), and Google can sign in at this address (the rule of
    * SetupStatus.googleSignIn). Absent: no button */
   googleSignUp: z.literal(true).optional(),
+  /** the invite's language: the inviter's (their own pick, else the team's), only while the link works. The page starts
+   * in it when the browser reads it too, else in the browser's own language (web i18n joinPageLocale). Absent from an
+   * older server */
+  locale: Locale.optional(),
 })
 export type InviteInfo = z.infer<typeof InviteInfo>
 export const AcceptInviteBody = z.object({
