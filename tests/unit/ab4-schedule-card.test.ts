@@ -35,15 +35,17 @@ describe('the schedule card while the exit address is unknown', () => {
       const ko = scheduleCard(input(`${url} 읽어서 알려줘`), [], 'ko', 'create', { urlsOpen: false, allSites: (u) => opensUnderAllSites(db, chat, 'alice', u) })
       expect(ko.question).toContain('“모든 사이트 허용”이 켜져 있는 동안, 실행할 때마다 아래 주소 1개는 묻지 않고 열어요.')
       expect(ko.question).not.toContain('공인 주소')
-      // never promised: a random-looking part, a user name, someone else's switch
-      expect(opensUnderAllSites(db, chat, 'alice', 'https://example.com/x/Zk3qP9vT2mW8yR4nB7cL1dF6')).toBe(false)
-      expect(opensUnderAllSites(db, chat, 'alice', 'https://u:p@example.com/new')).toBe(false)
+      // the switch covers a random-looking part and a user name too (docs/decisions/20261207-loosen-web-gates.md);
+      // never someone else's switch, never an address with no site name
+      expect(opensUnderAllSites(db, chat, 'alice', 'https://example.com/x/Zk3qP9vT2mW8yR4nB7cL1dF6')).toBe(true)
+      expect(opensUnderAllSites(db, chat, 'alice', 'https://u:p@example.com/new')).toBe(true)
+      expect(opensUnderAllSites(db, chat, 'alice', 'https://203.0.113.9/x')).toBe(false)
       expect(opensUnderAllSites(db, chat, 'bob', url)).toBe(false)
       // a long query: listed apart as never opened, as before
       const long = `https://example.com/q?${'a='.padEnd(400, 'b')}`
       expect(opensUnderAllSites(db, chat, 'alice', long)).toBe(false)
-      // two addresses, one not plain: not promised for the list
-      const mixed = scheduleCard(input(`${url} and https://example.com/x/Zk3qP9vT2mW8yR4nB7cL1dF6`), [], 'en', 'create', { urlsOpen: false, allSites: (u) => opensUnderAllSites(db, chat, 'alice', u) })
+      // two addresses, one with no site name: not promised for the list
+      const mixed = scheduleCard(input(`${url} and https://203.0.113.9/x`), [], 'en', 'create', { urlsOpen: false, allSites: (u) => opensUnderAllSites(db, chat, 'alice', u) })
       expect(mixed.question).toContain('Runs cannot open the 2 addresses below now')
       // the exit address known: as before
       expect(scheduleCard(input(`Read ${url}`), [], 'en', 'create', { urlsOpen: true }).question).toContain('On each run it opens the address below without asking.')

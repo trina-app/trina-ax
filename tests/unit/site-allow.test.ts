@@ -2,10 +2,11 @@
 // docs/decisions/20261122-always-allow-holds-everywhere.md B3, and only for good since 20261123-one-always-allow.md).
 // Like Claude Code's "don't ask again for this domain", for one person: later addresses on the same registrable domain
 // (eTLD+1 by the Public Suffix List with its private section) open without a card in every chat they ask in, outside
-// the link budget. It never widens to another person, and never covers what the
-// other rules guard: no name lookup before the decision, an office-network answer is still refused after the lookup,
-// an address with a long random-looking part still asks (highlighted), a long query or an unknown exit address still
-// asks, and a confidential chat never uses it. Sub-agents of the same answer share the chat's sites.
+// the link budget. It covers every address of the site, one with a long random-looking part, a long name or a user name
+// too (docs/decisions/20261207-loosen-web-gates.md; on a site nobody allowed those ask, highlighted). It never widens to
+// another person, and never covers what the other rules guard: no name lookup before the decision, an office-network
+// answer is still refused after the lookup, an unknown exit address still asks, a long query asks where nobody can be
+// asked, and a confidential chat never uses it. Sub-agents of the same answer share the chat's sites.
 // Every DNS lookup is a stub (node:dns/promises lookup replaced for this file): nothing resolves or opens a real name.
 import dnsP from 'node:dns/promises'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -176,19 +177,24 @@ describe('the card and the allowance', () => {
     expect(h.ctx.db.query('SELECT COUNT(*) n FROM chat_allowed_sites').get()).toEqual({ n: 0 })
   })
 
-  test('a long random-looking part still asks, highlighted; an unknown exit address still asks; a long plain query is covered in a watched turn', async () => {
+  test('a long random-looking part: covered on the allowed site, asks highlighted on another; an unknown exit address still asks; a long plain query is covered in a watched turn', async () => {
     const chat = await chatOf()
     await gate(chat, 'https://leaky.example/start', person('site'))
     const asked: Asked[] = []
-    const secret = 'https://leaky.example/r/c2fsyxj5ltk4nzy1ndmy'
+    // allowed: every address of the site, like Claude Code once a domain is allowed (20261207-loosen-web-gates.md)
+    expect(await gate(chat, 'https://leaky.example/r/c2fsyxj5ltk4nzy1ndmy', person(null, asked))).toBe('site')
+    expect(await gate(chat, 'https://c2fsyxj5ltk4nzy1ndmy.leaky.example/', person(null, asked))).toBe('site')
+    expect(asked).toHaveLength(0)
+    // not allowed: the card, the part highlighted
+    const secret = 'https://unallowed-leaky.example/r/c2fsyxj5ltk4nzy1ndmy'
     await expect(gate(chat, secret, person(null, asked))).rejects.toThrow(/did not allow/)
     expect(asked[0]!.question).toContain('long strings that are hard to read')
     expect(asked[0]!.extra!.details![0]).toMatchObject({ text: secret, marks: ['c2fsyxj5ltk4nzy1ndmy'] })
     // also in the host name
-    await expect(gate(chat, 'https://c2fsyxj5ltk4nzy1ndmy.leaky.example/', person(null, asked))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, 'https://c2fsyxj5ltk4nzy1ndmy.unallowed-leaky.example/', person(null, asked))).rejects.toThrow(/did not allow/)
     // the marked block shows the address decoded, but never a direction or control character it decodes to
-    await expect(gate(chat, 'https://leaky.example/%E2%80%AEfdp/c2fsyxj5ltk4nzy1ndmy', person(null, asked))).rejects.toThrow(/did not allow/)
-    expect(asked.at(-1)!.extra!.details![0]!.text).toBe('https://leaky.example/�fdp/c2fsyxj5ltk4nzy1ndmy')
+    await expect(gate(chat, 'https://unallowed-leaky.example/%E2%80%AEfdp/c2fsyxj5ltk4nzy1ndmy', person(null, asked))).rejects.toThrow(/did not allow/)
+    expect(asked.at(-1)!.extra!.details![0]!.text).toBe('https://unallowed-leaky.example/�fdp/c2fsyxj5ltk4nzy1ndmy')
     // a query over 200 characters with no random-looking part: the site allowance covers it in a turn the person
     // watches (docs/decisions/20261120-url-gate-camelcase-params.md), never where nobody can be asked
     const n = asked.length
@@ -201,32 +207,39 @@ describe('the card and the allowance', () => {
     expect(await gate(chat, 'https://leaky.example/plain', quiet())).toBe('site')
   })
 
-  test('a long name before the site still asks, highlighted, however it is cut (names have no case); a user name or password is never covered', async () => {
+  test('a long name before the site or a user name: covered on the allowed site; on another it asks, highlighted, however it is cut (names have no case)', async () => {
     const chat = await chatOf()
     await gate(chat, 'https://names.example/start', person('site'))
     // short names before the site, as real sites have them, are the site
     for (const u of ['https://www.names.example/a', 'https://m.blog.names.example/a', 'https://us-east-1.docs.names.example/', 'https://names.example./b'])
       expect(await gate(chat, u, quiet())).toBe('site')
     // data in the name: letters only (no digits, no case to tell it by), or cut into short labels / pieces
-    for (const name of ['qwhsjdkeuqpzmxnvbalskdjf', 'a1b2c3d4e5.f6a7b8c9d0', 'a1b2c3d4-e5f6a7b8-c9d0', 'c2fsyxj5ltk4nzy1ndmy']) {
+    const names = ['qwhsjdkeuqpzmxnvbalskdjf', 'a1b2c3d4e5.f6a7b8c9d0', 'a1b2c3d4-e5f6a7b8-c9d0', 'c2fsyxj5ltk4nzy1ndmy']
+    // allowed: covered, no card (20261207-loosen-web-gates.md)
+    for (const name of names) expect(await gate(chat, `https://${name}.names.example/`, quiet())).toBe('site')
+    // not allowed: the card
+    for (const name of names) {
       const asked: Asked[] = []
-      await expect(gate(chat, `https://${name}.names.example/`, person(null, asked))).rejects.toThrow(/did not allow/)
+      await expect(gate(chat, `https://${name}.other-names.example/`, person(null, asked))).rejects.toThrow(/did not allow/)
       expect(asked).toHaveLength(1)
       expect(asked[0]!.question).toContain('The part before the site name is long (highlighted)')
       expect(asked[0]!.question).not.toContain('long strings that are hard to read')
-      expect(asked[0]!.extra!.details![0]).toMatchObject({ text: `https://${name}.names.example/`, marks: [name] })
+      expect(asked[0]!.extra!.details![0]).toMatchObject({ text: `https://${name}.other-names.example/`, marks: [name] })
       // no site choice on such a card (an AI's first try to send data out raises it): open once or not
       expect(asked[0]!.options).toBeUndefined()
     }
     // a random-looking path part as well: both lines, the name first
     const both: Asked[] = []
-    await expect(gate(chat, 'https://qwhsjdkeuqpzmxnvbalskdjf.names.example/r/c2fsyxj5ltk4nzy1ndmy', person(null, both))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, 'https://qwhsjdkeuqpzmxnvbalskdjf.other-names.example/r/c2fsyxj5ltk4nzy1ndmy', person(null, both))).rejects.toThrow(/did not allow/)
     expect(both[0]!.extra!.details![0]!.marks).toEqual(['qwhsjdkeuqpzmxnvbalskdjf', 'c2fsyxj5ltk4nzy1ndmy'])
     expect(both[0]!.question).toContain('long strings that are hard to read')
-    // a user name or password (the in-app browser takes one; web_fetch refuses it before the gate)
+    // a user name or password (the in-app browser takes one; web_fetch refuses it before the gate): covered on the
+    // allowed site, a card without the site choice on another
+    expect(await gate(chat, 'https://hunter2@names.example/a', quiet())).toBe('site')
+    expect(await gate(chat, 'https://u:hunter2@www.names.example/a', quiet())).toBe('site')
     const asked: Asked[] = []
-    await expect(gate(chat, 'https://hunter2@names.example/a', person(null, asked))).rejects.toThrow(/did not allow/)
-    await expect(gate(chat, 'https://u:hunter2@www.names.example/a', person(null, asked))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, 'https://hunter2@other-names.example/a', person(null, asked))).rejects.toThrow(/did not allow/)
+    await expect(gate(chat, 'https://u:hunter2@www.other-names.example/a', person(null, asked))).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(2)
     expect(asked.map((a) => a.options)).toEqual([undefined, undefined])
   })

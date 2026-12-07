@@ -225,7 +225,7 @@ export async function saveUrl(ctx: AppContext, a: Input, t: ToolCtx, o: SaveUrlO
         ask: TEXT.redirectEcho,
         unattended: 'the address redirected to one that matches what the AI had sent to a tool earlier in this chat (a service may have kept it and given it back, like a link shortener), which needs a person to confirm it, and nobody can confirm it here, so nothing was saved',
         declined: 'the user did not allow following the redirect, so nothing was saved. Do not try to get it another way; ask the user what they want',
-      })
+      }, { userId: t.user.id })
       const r = await downloadToFile(source, tmp, {
         lookup: o.lookup, testAllow: o.testAllow, insecureTlsForTests: o.insecureTlsForTests, connectTimeoutMs: o.connectTimeoutMs, idleTimeoutMs: o.idleTimeoutMs, roomStep: o.roomStep, totalTimeoutMs: o.totalTimeoutMs,
         blockedIps, signal: t.signal, acceptLanguage: acceptLanguage(t.person?.locale ?? teamDefaultLocale(ctx.db)),

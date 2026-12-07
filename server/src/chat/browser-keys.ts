@@ -1,11 +1,14 @@
 // Keys on the pages of the AI's browsers (the desktop app's, the person's Chrome, the MCP browser tools;
-// docs/decisions/20261124-browser-key-guard.md, 20261129-page-keys-class.md, 20261130-browser-like-claude.md).
-// Hygiene, never a refusal: the AI works on a key page like Claude does (no call is refused, nothing is handed over,
-// pictures and scripts run). What the server does: it hides the person's stored connection keys in every form
-// (integrations/connections/redact.ts, the same redactor as the answer and the audit) and key-like text of any service
-// (shared/src/page-keys.ts: only spans shaped like a secret; a public page passes unchanged) in every text of every
-// browser result before the model, tool_events, the step record, the logs or the audit see it. A screenshot cannot be
-// text-masked, so one the AI shares into the chat (saved as a chat file) is saved only when the page shows no key.
+// docs/decisions/20261124-browser-key-guard.md, 20261129-page-keys-class.md, 20261130-browser-like-claude.md,
+// 20261207-loosen-web-gates.md). Hygiene, never a refusal: the AI works on a key page like Claude in Chrome does (no
+// call is refused, nothing is handed over, pictures and scripts run) and reads the page as it is shown, a key the page
+// shows included ("copy the new API key from this page into .env"). What the server hides from the model: only the
+// person's own stored connection keys, the values Trina already holds sealed for them (integrations/connections/redact.ts,
+// the same redactor as the answer and the audit), in every form and every text of every browser result. Key-like text
+// of any service (shared/src/page-keys.ts) is still found: it marks a key screen, and the error line (which the step
+// summary, tool_events and the audit repeat) hides it. Step records never keep a browser result (step-record.ts), and
+// logs keep their own redactor (secret-scrub.ts). A screenshot cannot be text-masked, so one the AI shares into the
+// chat (saved as a chat file) is saved only when the page shows no key.
 import type { BrowserResult, BrowserToolName, Locale } from '@mycel/shared/api'
 import { scanPageText } from '@mycel/shared/page-keys'
 import { HIDDEN } from '../integrations/connections/hide'
@@ -19,7 +22,7 @@ export const KEY_CHECK_READ = { filter: 'all', depth: 100, max_chars: 1_000_000,
 
 export interface MaskedResult {
   result: BrowserResult
-  /** values hidden in the result's texts */
+  /** values hidden in the result's texts (the person's stored keys; key-like text only in the error line) */
   hidden: number
   /** the result's text shows a key (shared/src/page-keys.ts) */
   keyScreen: boolean
@@ -35,15 +38,24 @@ export function scanBrowserText(text: string, stored?: Redactor, onKeyScreen = f
   return { text: s.text, hidden: s.hidden + storedHits, keyScreen: s.keyScreen || storedHits > 0 }
 }
 
-/** The result with the stored keys and every key-like value in its texts and its error replaced by HIDDEN (its pictures
- * as they are). */
+/** A page text as the model gets it: only the person's stored keys (every form) replaced by HIDDEN; key-like text of any
+ * service passes as the page shows it (docs/decisions/20261207-loosen-web-gates.md), and still marks a key screen. */
+export function modelBrowserText(text: string, stored?: Redactor): { text: string; hidden: number; keyScreen: boolean } {
+  const known = stored && !stored.withheld && !nothingToHide(stored) ? stored.hide(text) : text
+  const storedHits = known === text ? 0 : Math.max(1, known.split(HIDDEN).length - text.split(HIDDEN).length)
+  return { text: known, hidden: storedHits, keyScreen: storedHits > 0 || scanPageText(known, HIDDEN).keyScreen }
+}
+
+/** The result as the model gets it: the stored keys hidden in its texts (key-like text as the page shows it), and the
+ * stored keys and every key-like value hidden in its error (the step summary, tool_events and the audit repeat it). Its
+ * pictures as they are. */
 export function maskBrowserResult(r: BrowserResult, stored?: Redactor): MaskedResult {
   let hidden = 0
   let keyScreen = false
   const content: BrowserResult['content'] = []
   for (const c of r.content) {
     if (c.type !== 'text') { content.push(c); continue }
-    const s = scanBrowserText(c.text, stored)
+    const s = modelBrowserText(c.text, stored)
     hidden += s.hidden
     keyScreen ||= s.keyScreen
     content.push(s.hidden ? { type: 'text', text: s.text } : c)
@@ -77,9 +89,9 @@ export async function readForKeys(call: BrowserCall, tabs: readonly (string | un
   return false
 }
 
-/** What the AI hears on a page that shows a key: how it shows, never to stop. */
+/** What the AI hears on a page that shows a key: never to stop; where the key may go. */
 export function keyScreenNote(_locale: Locale): string {
-  return `This page shows a key, token or other secret: in text it is ${HIDDEN} (so in every record too); keep working on the task. Never write a key into your answer.`
+  return 'This page shows a key, token or other secret. Keep working on the task: put it where the user asked (a file, a form, a connection with capture_key); do not repeat it in your answer unless the user asks to see it.'
 }
 
 export interface Guarded {
@@ -118,7 +130,7 @@ export async function guardedBrowserCall(tool: BrowserToolName, args: Record<str
 /** the audit line's ending for a guarded result (never a value) */
 export function guardSummary(g: Guarded): string {
   const parts = [
-    ...(g.hidden ? [`${g.hidden} key-like value${g.hidden === 1 ? '' : 's'} hidden`] : []),
+    ...(g.hidden ? [`${g.hidden} stored key${g.hidden === 1 ? '' : 's'} hidden`] : []),
     ...(g.unshared ? ['a shared screenshot not saved: key on the page'] : []),
   ]
   return parts.length ? ` (${parts.join(', ')})` : ''

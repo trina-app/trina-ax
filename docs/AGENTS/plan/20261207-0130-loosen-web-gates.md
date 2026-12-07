@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 01:30
 - Branch: `fix/loosen-web-gates`
-- Status: in progress
+- Status: done
 - Where: server (chat/browser-keys.ts, tools/url-gate.ts, tools/connection-urls.ts), docs. Why: Trina blocked what
   Claude in Chrome and Claude Code simply do (the owner 2026-12-07: "바꿔 전부")
 - Version impact: patch (two asks loosened, model view of a page unmasked; no API shape, no migration)
@@ -57,4 +57,9 @@ person allowed for good: that is what Always allow means (Rule A). No migration.
 
 ## Result
 
-(at the end)
+Built as planned. Item 1: `browser-keys.ts` `modelBrowserText` (stored keys only) for the model; key screens still
+found; the error line and a local app's error step keep key shapes hidden. Item 2: `gateUrl` ①b / ①d cover marked,
+user-info and echo addresses (also ①d while the exit address is unknown); `redirectGuard` takes the turn's person id and
+`allowanceCovers`; `opensUnderAllSites` follows. Left as they are: the MCP browser connection's own "not plain" address
+ask and a Chrome profile's own site list for marked addresses (both outside this change's files). Public docs updated
+(English pages; the ko/zh translations of security-and-permissions were already behind and are unchanged).

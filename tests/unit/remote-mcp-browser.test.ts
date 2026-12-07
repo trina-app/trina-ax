@@ -794,7 +794,7 @@ describe('every tool reaches the profile; sites and guards', () => {
     } finally { sa(); sb(); ea.ws.close(); eb.ws.close(); h.ctx.db.query("DELETE FROM user_chrome_all_profiles WHERE user_id = 'alice'").run() }
   })
 
-  test('B-55: a page that shows a key: the screenshot is taken like Claude\'s (nothing refused); key-like text is hidden', async () => {
+  test('B-55: a page that shows a key: the screenshot is taken like Claude\'s (nothing refused); the page is read as shown, the audit holds no key', async () => {
     wipe('alice')
     const w = await link('alice', 'Keys')
     const e = await ext(w.token)
@@ -806,9 +806,11 @@ describe('every tool reaches the profile; sites and guards', () => {
       const shot = await call(c.token, 'computer', { action: 'screenshot' })
       expect(shot.content.some((x) => x.type === 'image')).toBe(true)
       expect(JSON.stringify(shot)).not.toMatch(/refused|hand over|Not run/i)
+      // like Claude in Chrome: the key as the page shows it (docs/decisions/20261207-loosen-web-gates.md)
       const read = await call(c.token, 'read_page', {})
-      expect(JSON.stringify(read)).not.toContain(key)
-      expect(JSON.stringify(read)).toContain('[hidden key]')
+      expect(JSON.stringify(read)).toContain(key)
+      expect(JSON.stringify(read)).not.toContain('[hidden key]')
+      expect(JSON.stringify(h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'remote_mcp.browser'").all())).not.toContain(key)
     } finally { stop(); e.ws.close() }
   })
 

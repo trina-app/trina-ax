@@ -385,10 +385,11 @@ credential (section 1).
 within the cards that ask the person first (wider-sharing saves, deletes, room posts, skill changes, payments in the
 browser). Web pages it opens go through the server's address checks: addresses the AI wrote itself ask the first time
 per site, private, local and metadata addresses never open, and a link that matches what the AI sent to a tool
-earlier always asks [`docs/security-and-permissions.md:23`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/docs/security-and-permissions.md#L23).
+earlier asks unless the person allowed its site or all websites ([`docs/decisions/20261207-loosen-web-gates.md`](decisions/20261207-loosen-web-gates.md)) [`docs/security-and-permissions.md:23`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/docs/security-and-permissions.md#L23).
 
 **Secrets.** Secrets the person types for a site are replaced with `[hidden key]` in the answer, steps, records and
-logs, and key-like text in what the browser reads is hidden before it reaches the model
+logs; the model reads a page as shown (only the person's stored connection keys hidden), and key-like text stays out
+of records and logs ([`docs/decisions/20261207-loosen-web-gates.md`](decisions/20261207-loosen-web-gates.md))
 [`docs/decisions/20261130-browser-like-claude.md:43-53`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/docs/decisions/20261130-browser-like-claude.md#L43-L53), [`docs/security-and-permissions.md:27`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/docs/security-and-permissions.md#L27). The person's stored
 connection keys are hidden in tool arguments before anything is saved or sent
 [`server/src/integrations/connections/hide-args.ts:1-11`](https://github.com/trina-app/trina-ax/blob/72df64f7629d545c3c8144175d413637ba873854/server/src/integrations/connections/hide-args.ts#L1-L11).
