@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 10:48
 - Branch: `fix/launch-walk-copy`
-- Status: in progress
+- Status: done
 - Where: web/ (onboarding, Home, auth, settings dialog). Why: a production walk before launch found new-customer
   screens that stop or confuse someone with no AI account yet (see docs/REPOSITORY-RULES.md)
 - Version impact: patch (wording and small display changes on existing screens; no new setting, API or data)
@@ -47,4 +47,4 @@ client check the same rule: too wide for launch day), plan/upgrade/move/step-up 
 
 ## Result
 
-(filled in at the end)
+All nine items shipped as planned. Korean letters in usernames stayed out (the hint now explains the rule). The CP's setup-page words ("about 5 minutes", step names, the admin chip, the plan hint) are a separate trina-cloud change.
