@@ -361,7 +361,7 @@ export class TerminalHost {
     this.endOtherTurns(key, call.turnId)
     const facts = this.cardFacts(team, me, command, folder, home)
     // the run's own description (Claude Code's prompt carries the tool input): the headline, as on any run card
-    const note = shellDescription((call.args as { description?: unknown } | null)?.description, 100)
+    const note = cardDescription((call.args as { description?: unknown } | null)?.description)
     const said = await this.ask({ id: `a${++this.seq}`, callId: call.callId, key, person: me, kind: 'run', command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), home: folder === home, offer: [],
       words: runWords(command, { home, folderIsHome: folder === home }), ...(note ? { note } : {}), risk: facts.risk, risks: facts.risks, ...(facts.pulled ? { pulled: facts.pulled, pulledWas: 'ask' as const } : {}), chatId: call.chatId, answer: () => {} })
     if (said !== 'ran') return answer(false)
@@ -1833,7 +1833,7 @@ export class TerminalHost {
         const why: NoAlways | 'off' | 'pulled' | 'github' | undefined = pulled ? 'pulled' : gitLine ? 'github' : call.alwaysOff && !unchecked ? 'off' : decision.kind === 'ask' ? decision.why : undefined
         // the words under a received-code question: an Always allow is said to be missing only where one is offered
         const pulledWas = !pulled ? undefined : gitLine ? 'ask' : decision.kind === 'allow' ? 'allow' : !call.alwaysOff && decision.offer.length ? 'offer' : 'ask'
-        const note = shellDescription(this.notes.get(call.callId), 100)
+        const note = cardDescription(this.notes.get(call.callId))
         const title = this.titles.get(call.callId)
         // Auto mode where this person can use it (plan 20261207-0238-auto-outside-to-classifier), in 매번 묻기 only: the
         // one-time question before the first run card (a short wait of its own; never over a card on screen), then the
@@ -2135,6 +2135,17 @@ export function pickedFolder(path: string | null | undefined): string | null {
 
 export function safeFolderName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+|[. ]+$/g, '').slice(0, 80)
+}
+
+/** The AI's description as the run card's headline (plan 20261207-0239): what shellDescription lets through (nothing
+ * that reads like a command), with the same cleaning, but up to 100 characters instead of a step line's 60 */
+export function cardDescription(v: unknown): string {
+  if (!shellDescription(v) || typeof v !== 'string') return ''
+  const s = maskSecrets(v.slice(0, 300))
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\$\{?TRINA_[A-Z_]+\}?(?:\/[^\s"'`]*)?/g, '')
+    .replace(/\s*·\s*/g, ' ').replace(/\s+/g, ' ').trim()
+  return s.length > 100 ? `${s.slice(0, 99)}…` : s
 }
 
 /** a folder's real path (symlinks resolved), or the path as it is when it cannot be resolved */

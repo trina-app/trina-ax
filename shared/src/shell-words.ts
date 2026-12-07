@@ -79,15 +79,15 @@ export function shellKind(command: string): ShellKind {
 export const commandLike = (s: string) => /[|;&`$<>{}\\]|(?:^|\s)--?[A-Za-z]|^\s*(?:cd|ls|npm|npx|pnpm|yarn|bun|node|python3?|pip3?|sh|bash|curl|wget|git|find|sleep|export|rm|mkdir|cp|mv|cat|echo|ffmpeg|sudo)\s/i.test(s) || /\b[A-Za-z_][A-Za-z0-9_]*=\S/.test(s)
 
 /** The AI's plain description of a command (box_shell `description`) as it may show in a step line: one line, at most
- * `max` characters (a step line 60, the run card's headline 100), without "$TRINA_WORK"-like paths or "NAME=value"
- * settings, and without " · " (the line's divider); '' when nothing is left or it reads like a command itself. */
-export function shellDescription(v: unknown, max = 60): string {
+ * 60 characters, without "$TRINA_WORK"-like paths or "NAME=value" settings, and without " · " (the line's divider);
+ * '' when nothing is left or it reads like a command itself. */
+export function shellDescription(v: unknown): string {
   if (typeof v !== 'string') return ''
   const s = maskSecrets(v.slice(0, 300))
     .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
     .replace(/\$\{?TRINA_[A-Z_]+\}?(?:\/[^\s"'`]*)?/g, '')
     .replace(/\s*·\s*/g, ' ').replace(/\s+/g, ' ').trim()
   if (!s || commandLike(s)) return ''
-  return clip(s, max)
+  return clip(s, 60)
 }
 

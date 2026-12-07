@@ -52,7 +52,7 @@ We follow Claude Code and Codex for the headline and the buttons. **One differen
 command is folded under 자세히 for every kind** (a run, a blocked run, Claude Code's own prompt). The app's risk lines
 carry the safety on the card's face instead.
 
-1. **Headline = the AI's description** (`terminal_run`'s `description`, through `shellDescription(…, 100)`: one line,
+1. **Headline = the AI's description** (`terminal_run`'s `description`, through `cardDescription()`, shellDescription's checks with a 100-character cut: one line,
    at most 100 characters, no `$TRINA_*` paths, nothing that reads like a command). No description, or one that reads
    like a command: the app's short kind words as today ("파일을 살펴봐요", `runWords`). The old muted "AI's note" line
    goes: the note is the headline now. Claude Code's own permission prompt in an Auto turn now passes the run's
