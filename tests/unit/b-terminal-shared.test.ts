@@ -64,6 +64,12 @@ function serve(sock: TestSocket, user: string, window: string) {
           sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Copied ${names.join(', ')}` }], terminal: { outcome: 'copied' } } })
           return
         }
+        // a card nobody answered: the app says so (noanswer-*), or its answer never reaches the server (silent-*)
+        if (String(call.args.command ?? '').startsWith('silent-')) return
+        if (String(call.args.command ?? '').startsWith('noanswer-')) {
+          sock.send({ type: 'browser.result', result: { callId: call.callId, ok: false, content: [{ type: 'text', text: 'The user did not answer within 3 minutes, so nothing was typed.' }], error: 'The user did not answer within 3 minutes, so nothing was typed.', terminal: { outcome: 'timeout' } } })
+          return
+        }
         sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Tab t1: $ ${String(call.args.command ?? '')}\n${CANARY}` }], terminal: { outcome: call.tool === 'terminal_read' ? 'read' : 'ran', tab: 't1', ...(String(call.args.command ?? '').startsWith('sync-') ? { sync: { got: 3, sent: 5 } } : {}) } } })
       })()
     }
@@ -165,6 +171,39 @@ describe('a run after a folder sync (final QA 12-07, FAIL-1)', () => {
     expect(step.label).toMatch(/ — Got 3 changes from the team, sent 5 · sync-check --all$/)
     expect(step.runCall).toBe(call.callId)
     expect(localizeStep(step, 'en').detail).toBe('sync-check --all')
+  })
+})
+
+describe('a run nobody answered (re-check of #1184, item 10)', () => {
+  test("the app's own no answer: the step says it did not run, marked 답 없음", async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const s = await fromDesk('alice', ALICE_DESK, chat.id, RUN('noanswer-touch a.txt'))
+    const done = await doneOn(aliceDesk, chat.id, s.assistantMessage.id)
+    const step = done.steps!.find((x) => x.tool === 'terminal_run')!
+    expect(step.label).toMatch(/ — No answer, so it did not run · noanswer-touch a.txt$/)
+    expect(step.label).not.toContain('desktop app closed')
+    expect(step.outcome?.end).toBe('unanswered')
+  })
+
+  test('the server gave up first while the app is still connected: no answer, never "app closed"; the app drops the call', async () => {
+    const relay = h.rt().relay as unknown as { o: { callTimeoutMs: number } }
+    const before = relay.o.callTimeoutMs
+    relay.o.callTimeoutMs = 1500
+    try {
+      const chat = await h.api('alice').call(API.createChat, { body: {} })
+      const s = await fromDesk('alice', ALICE_DESK, chat.id, RUN('silent-touch b.txt'))
+      const done = await doneOn(aliceDesk, chat.id, s.assistantMessage.id)
+      const call = got[ALICE_DESK]!.at(-1)!
+      expect(call.args.command).toBe('silent-touch b.txt')
+      const step = done.steps!.find((x) => x.tool === 'terminal_run')!
+      expect(step.label).toMatch(/ — No answer, so it did not run · silent-touch b.txt$/)
+      expect(step.label).not.toContain('desktop app closed')
+      expect(step.outcome?.end).toBe('unanswered')
+      // the app is told to drop it: a card still up goes, and a late press runs nothing
+      expect(aliceDesk.frames.some((f) => f.type === 'browser.cancel' && (f as { data: { callId: string } }).data.callId === call.callId)).toBe(true)
+    } finally {
+      relay.o.callTimeoutMs = before
+    }
   })
 })
 

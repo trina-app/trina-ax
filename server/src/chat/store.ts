@@ -320,7 +320,7 @@ export class ChatStore {
     const pinned = o.viewer ? this.pinnedAt(o.viewer, r.id) : null
     const folder = o.viewer ? this.folderOf(o.viewer, r) : null
     return {
-      id: r.id, projectId: r.project_id, title: r.title, engine: (r.engine === 'codex' || r.engine === 'api' ? r.engine : 'claude-code') as EngineId, model: r.model,
+      id: r.id, projectId: r.project_id, title: r.title, ...(r.title_source === 'user' ? { titleNamed: true as const } : {}), engine: (r.engine === 'codex' || r.engine === 'api' ? r.engine : 'claude-code') as EngineId, model: r.model,
       ...(r.effort === 'quick' || r.effort === 'normal' || r.effort === 'thorough' ? { effort: r.effort } : {}),
       createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), deletedAt: r.deleted_at ? iso(r.deleted_at) : null, runState,
       ...(isConfidentialChat(this.db, r.id) ? { confidential: true as const } : {}),

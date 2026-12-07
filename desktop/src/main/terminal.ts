@@ -120,7 +120,9 @@ interface Saved {
 
 /** the chat's project, as the team server says (null: none; undefined: not known yet). `chat`: a chat with no project,
  * which links a folder of its own (id `chat-<chat id>`, name its title; docs/decisions/20261205-folder-sync-solo.md) */
-export type TermProject = { id: string; name: string; chat?: true } | null | undefined
+/** `chat`: a chat with no project (its own folder; `name` is the chat's title); `named`: the person named that chat
+ * themselves (not the opening words of the prompt, nor the AI's), so "New folder" may use it */
+export type TermProject = { id: string; name: string; chat?: true; named?: true } | null | undefined
 
 export interface TerminalHostOptions {
   userData: string
@@ -134,7 +136,7 @@ export interface TerminalHostOptions {
   /** the page's folder chip changed (main.ts sends it to the team page) */
   chip?: (chip: FolderChip) => void
   /** the project and title of a chat that is not the one shown (the team server through the page's session) */
-  projectOf?: (chatId: string) => Promise<{ project: TermProject; title: string | null }>
+  projectOf?: (chatId: string) => Promise<{ project: TermProject; title: string | null; named?: boolean }>
   /** the system's folder picker (title, the folder it opens in); null: cancelled */
   pickFolder?: (title: string, at: string) => Promise<string | null>
   /** a test shell (unpackaged builds only) */
@@ -151,6 +153,10 @@ export interface TerminalHostOptions {
   openPage?: (path: string) => void
   /** open an https address in the person's browser (GitHub's page that lets the app see more repositories) */
   openExternal?: (url: string) => void
+  /** the team server's clock minus this computer's (a call's deadline is in server time); absent: 0 */
+  clockOffset?: () => number
+  /** test seam: how long a request's questions wait for an answer (default ASK_WAIT_MS) */
+  askWaitMs?: number
 }
 
 /** a tab's place: the team, the person signed in to it when the tab was opened, and the chat */
@@ -321,6 +327,7 @@ export class TerminalHost {
    * runs nothing; a yes is kept here for that line in that chat, so the run that follows goes with no second question.
    */
   async aiPrompt(team: string, me: string, call: AiCall): Promise<BrowserResult> {
+    this.arrived(call)
     const answer = (allow: boolean): BrowserResult => ({ callId: call.callId, ok: true, content: [], prompt: { allow } })
     const command = typeof (call.args as { command?: unknown } | null)?.command === 'string' ? (call.args as { command: string }).command : ''
     if (!this.available || call.user === undefined || call.user !== me || !command || command.length > 4000) return answer(false)
@@ -344,6 +351,7 @@ export class TerminalHost {
    * the floors and received code do not stop a click). The turn does not wait for it.
    */
   async aiBlocked(team: string, me: string, call: AiCall, io?: TeamIo, http?: SyncHttp): Promise<BrowserResult> {
+    this.arrived(call)
     const a = (call.args ?? {}) as { command?: unknown; reason?: unknown }
     const command = typeof a.command === 'string' ? a.command : ''
     const reason = typeof a.reason === 'string' ? a.reason.slice(0, 120) : ''
@@ -439,6 +447,7 @@ export class TerminalHost {
    * after the pane's removal). A write the app made itself goes to the team as a local edit: never received code.
    */
   async aiWrite(team: string, me: string, call: AiCall, io?: TeamIo): Promise<BrowserResult> {
+    this.arrived(call)
     const result = (text: string, ok: boolean, outcome: TerminalOutcome, by?: 'verdict'): BrowserResult => ({ callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }), terminal: { outcome, ...(by ? { by } : {}) } })
     if (call.user === undefined || call.user !== me) return result('Not written: this request does not say whom it is for, or this computer is signed in as another person.', false, 'refused')
     if (!this.available) return result('There is no terminal in this desktop app (a store build).', false, 'error')
@@ -606,10 +615,12 @@ export class TerminalHost {
     const shown = key === this.key
     let project: TermProject = shown ? this.project : undefined
     let title: string | null = null
+    let named = false
     if (!shown || project === undefined) {
       const r = await this.o.projectOf?.(call.chatId).catch(() => null)
       project = r?.project ?? null
       title = r?.title ?? null
+      named = r?.named === true
     }
     if (!shown && title) this.titles.set(call.callId, title)
     const link = this.linkOf(team, project)
@@ -623,8 +634,9 @@ export class TerminalHost {
     const all = (await this.folderChoices(names)).filter((c) => !project || !this.overlapOf(team, project.id, realOf(c.path)))
     // the real paths stay here; the card gets the shortened ones
     const reals = all.map((c) => realOf(c.path))
-    // "New folder": the project's or chat's title, cleaned and short; with none, a plain numbered name (final QA F2)
-    const titled = newFolderName(project?.name || title || '')
+    // "New folder": the project's name, or the chat's title the person gave it, cleaned and short; else a plain numbered
+    // name, never the prompt's opening words (re-check of #1184, item 8)
+    const titled = newFolderName(newFolderSource(project, title, named))
     const newName = titled || `${safeFolderName(this.o.syncWords?.().newFolder ?? '') || 'New folder'} 1`
     // a picked folder that overlaps another project's linked folder is not linked: the card says so and asks again
     for (let round = 0; ; round++) {
@@ -668,7 +680,7 @@ export class TerminalHost {
   async pickForFolder(id: string, shown: unknown, title: string) {
     const a = this.asks[0]
     if (!a || a.kind !== 'folder' || !this.settledHead(id, shown) || !this.o.pickFolder) return
-    const path = await this.o.pickFolder(title, homedir())
+    const path = pickedFolder(await this.o.pickFolder(title, homedir()))
     if (!path || this.asks[0] !== a) return
     a.picked = path
     a.answer('ran')
@@ -1396,6 +1408,7 @@ export class TerminalHost {
     const once = `${team}/${me}/${call.callId}`
     const had = this.done.get(once)
     if (had) return had
+    this.arrived(call)
     const p = this.aiRun(team, me, call, io, http).catch((e): BrowserResult => ({ callId: call.callId, ok: false, content: [], error: String((e as Error)?.message ?? e).slice(0, 500), terminal: { outcome: 'error' } }))
     this.done.set(once, p)
     if (this.done.size > 200) this.done.delete(this.done.keys().next().value!)
@@ -1441,10 +1454,34 @@ export class TerminalHost {
     a.answer('ran')
   }
 
-  /** Put a question on the run card and wait for the person's answer (or no answer in ASK_WAIT_MS). */
+  /**
+   * When the request (`callId`) first reached this app: its questions end at ASK_WAIT_MS after that, and before the
+   * call's own deadline on the team server (its `deadline`, in server time) by DEADLINE_MARGIN_MS, so the app's "no
+   * answer" always reaches the server before the server gives up (re-check of #1184, item 10). Kept on the first
+   * arrival: the call sent again after a reconnect, a second question of the same request (folder, sync, run) and the
+   * card placed again, hidden or moved never move it. Returns the local time the request's questions end.
+   */
+  private arrived(call: { callId: string; deadline?: number }): number {
+    const had = this.deadlines.get(call.callId)
+    if (had !== undefined) return had
+    const now = Date.now()
+    let until = now + (this.o.askWaitMs ?? ASK_WAIT_MS)
+    const server = typeof call.deadline === 'number' && Number.isFinite(call.deadline) ? call.deadline - (this.o.clockOffset?.() ?? 0) - DEADLINE_MARGIN_MS : NaN
+    // a deadline that is already past or absurdly far (a clock far off) is not trusted; the app's own limit holds
+    if (Number.isFinite(server) && server > now && server < until) until = server
+    this.deadlines.set(call.callId, until)
+    if (this.deadlines.size > 500) this.deadlines.delete(this.deadlines.keys().next().value!)
+    return until
+  }
+  /** the local time each request's questions stop waiting (arrived) */
+  private deadlines = new Map<string, number>()
+
+  /** Put a question on the run card and wait for the person's answer, or "no answer" at the end of its request's wait
+   * (arrived: from the request's first arrival, never from when the card shows or moves). */
   private ask(ask: Ask): Promise<Answer> {
+    const until = this.arrived(ask)
     return new Promise<Answer>((resolve) => {
-      const timer = setTimeout(() => ask.answer('timeout'), ASK_WAIT_MS)
+      const timer = setTimeout(() => ask.answer('timeout'), Math.max(0, until - Date.now()))
       ask.answer = (y: Answer) => {
         clearTimeout(timer)
         const i = this.asks.indexOf(ask)
@@ -1844,7 +1881,7 @@ type Answer = 'ran' | 'declined' | 'alt' | 'timeout' | 'cancelled'
 
 /** a terminal tool call as the app gets it (BrowserCall): the person it is for, the team's Always switch, a shared
  * chat's name */
-type AiCall = { callId: string; chatId: string; turnId?: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean; shared?: { chat: string }; window?: string; auto?: TerminalAutoVerdict }
+type AiCall = { callId: string; chatId: string; turnId?: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean; shared?: { chat: string }; window?: string; auto?: TerminalAutoVerdict; /** the team server's deadline for the call (server time) */ deadline?: number }
 
 /** the team server through the team page's own session (main.ts): terminal_files' tickets */
 export interface TeamIo {
@@ -1960,6 +1997,39 @@ export function newFolderName(title: string): string {
   return s.replace(/[\s.,;:!?'"()\-–—]+$/u, '').trim()
 }
 
+/** What "New folder" names the folder after: a project's name; in a chat with no project (or none known) the chat's
+ * title only when the person named it (`named`: an auto title is the prompt's opening words); else '' (the plain
+ * numbered name). */
+export function newFolderSource(project: TermProject, title: string | null, named: boolean): string {
+  if (project && !project.chat) return project.name
+  if (project?.chat) return project.named ? project.name : ''
+  return named ? (title ?? '') : ''
+}
+
+/** The folder the system picker gave, as it is linked. Linux's GTK chooser gives back what was typed in its location
+ * bar with Open (re-check of #1184, item 7, tried in a Linux container): a file, or a folder that is not there yet. The
+ * separators at its end are dropped, a file gives its own folder, a new name in a folder that is there is made (the
+ * dialog offers to make folders), anything else is refused (null). */
+export function pickedFolder(path: string | null | undefined): string | null {
+  if (typeof path !== 'string' || !path.trim()) return null
+  let p = path.trim()
+  if (!isAbsolute(p)) return null
+  const root = parsePath(p).root
+  while (p.length > root.length && (p.endsWith('/') || p.endsWith(sep))) p = p.slice(0, -1)
+  try {
+    const st = statSync(p)
+    if (st.isDirectory()) return p
+    return st.isFile() ? parsePath(p).dir || null : null
+  } catch {}
+  try {
+    if (!statSync(parsePath(p).dir).isDirectory()) return null
+    mkdirSync(p)
+    return p
+  } catch {
+    return null
+  }
+}
+
 export function safeFolderName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[. ]+|[. ]+$/g, '').slice(0, 80)
 }
@@ -2016,6 +2086,8 @@ export const ECHO_WAIT_MS = 20_000
 
 /** how long a run waits for the person's answer (the server waits 4 minutes for the call) */
 const ASK_WAIT_MS = 3 * 60_000
+/** a request's questions end this long before the call's deadline on the team server (the "no answer" must get there) */
+const DEADLINE_MARGIN_MS = 20_000
 /** the version of the checks that guard 자동 in terminal.json (the verdict check of PR c): another value reads 매번 묻기 */
 const AUTO_MODES_VERSION = 1
 
@@ -2055,7 +2127,7 @@ export function findTermHelper(o: { packaged: boolean; distDir: string; store: b
 }
 
 function sameProject(a: TermProject, b: TermProject): boolean {
-  return a === b || (!!a && !!b && a.id === b.id && a.name === b.name && !!a.chat === !!b.chat)
+  return a === b || (!!a && !!b && a.id === b.id && a.name === b.name && !!a.chat === !!b.chat && !!a.named === !!b.named)
 }
 
 /** `a` is `b` or inside it (real paths; case folded on macOS and Windows, whose disks fold names by default) */

@@ -319,6 +319,9 @@ export const Chat = z.object({
   id: Uuid7,
   projectId: Uuid7.nullable(),
   title: z.string(),
+  /** the person named the chat themselves (not the opening words of the first message, nor the AI's name for it): the
+   * desktop app's "New folder" may use the title. Absent: not named by a person, or an older server. */
+  titleNamed: z.literal(true).optional(),
   engine: EngineId,
   model: z.string().nullable(),
   /** the chat's depth (Effort); null = not chosen (the team default). Absent from older servers. */

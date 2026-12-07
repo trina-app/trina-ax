@@ -1243,6 +1243,8 @@ export class AppWindow {
     return this.directOrigin ? [this.team.origin, this.directOrigin] : [this.team.origin]
   }
 
+  /** the team server's clock minus this computer's, as measureClock last saw it (the run card's request deadlines) */
+  clockOffset = 0
   /** Call deadlines are server time: learn how far this computer's clock is off (from /api/health time). */
   private async measureClock() {
     const app = this.app
@@ -1256,7 +1258,8 @@ export class AppWindow {
       if (!Number.isFinite(server) || this.app !== app) return
       const offset = server - (t0 + t1) / 2
       // a second or two is network noise; past that the clocks really differ
-      this.pane?.setClockOffset(Math.abs(offset) < 2000 ? 0 : offset)
+      this.clockOffset = Math.abs(offset) < 2000 ? 0 : offset
+      this.pane?.setClockOffset(this.clockOffset)
       debug('clock offset', Math.round(offset))
     } catch {
       // keep the previous offset
@@ -1975,12 +1978,14 @@ export class AppWindow {
   }
 
   /** A chat's project and title (the run card's "Asked in the chat '…'" and the folder that chat's run starts in). */
-  async chatInfo(chat: string): Promise<{ project: TermProject; title: string | null }> {
-    if (!/^[A-Za-z0-9_-]{1,100}$/.test(chat)) return { project: null, title: null }
+  async chatInfo(chat: string): Promise<{ project: TermProject; title: string | null; named: boolean }> {
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(chat)) return { project: null, title: null, named: false }
     const project = await this.chatProject(chat)
-    return { project, title: this.chatTitles.get(chat) ?? null }
+    return { project, title: this.chatTitles.get(chat) ?? null, named: this.chatNamed.has(chat) }
   }
   private chatTitles = new Map<string, string>()
+  /** chats whose title the person set themselves (Chat.titleNamed): "New folder" may be named after it */
+  private chatNamed = new Set<string>()
 
   /** The team page's folder chip changed (bridge terminalChat.onChip). */
   sendChip(chip: unknown) {
@@ -2002,12 +2007,14 @@ export class AppWindow {
     }
     const c = await get(`/api/chats/${encodeURIComponent(chat)}`)
     if (typeof c?.title === 'string') this.chatTitles.set(chat, c.title.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120))
+    if (c?.titleNamed === true) this.chatNamed.add(chat)
+    else if (c) this.chatNamed.delete(chat)
     const id = typeof c?.projectId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(c.projectId) ? c.projectId : null
     // a chat with no project links a folder of its own (docs/decisions/20261205-folder-sync-solo.md); never a
     // room's side chat (the server refuses it too)
     if (!id) {
       if (!c || c.projectId !== null || typeof c.sideRoomId === 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(chat)) return null
-      return { id: `chat-${chat}`, name: typeof c.title === 'string' ? c.title.slice(0, 200) : '', chat: true }
+      return { id: `chat-${chat}`, name: typeof c.title === 'string' ? c.title.slice(0, 200) : '', chat: true, ...(c.titleNamed === true ? { named: true as const } : {}) }
     }
     const p = await get(`/api/projects/${encodeURIComponent(id)}`)
     return { id, name: typeof p?.name === 'string' ? p.name.slice(0, 200) : '' }

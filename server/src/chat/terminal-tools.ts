@@ -20,6 +20,7 @@ import { uploadSummary } from './browser-upload'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
 import { countAutoPass, takeAsked } from './terminal-auto'
+import { relayTimeoutError } from '../realtime/browser-relay'
 
 export const TERMINAL_TOOL_NAMES: readonly TerminalToolName[] = ['terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files']
 
@@ -226,19 +227,29 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       const combineFiles = (sync?.combine ?? []).map((p) => exec.redact(p.split('/').pop() ?? p).slice(0, 80)).slice(0, 3)
       const combine = combineFiles.length ? tr('terminalSyncCombine', spec.locale, { name: labelName(exec.rt.store, spec.userId), files: combineFiles.join(', ') + ((sync?.combine?.length ?? 0) > 3 ? ', …' : '') }) : null
       const synced = sync ? (combine ?? (sync.offline ? tr('terminalNotSynced', spec.locale, { name: labelName(exec.rt.store, spec.userId) }) : tr('terminalSynced', spec.locale, { got: String(sync.got), sent: String(sync.sent) }))) : null
+      // the call's own wait ran out while the person's app window is still connected: the card waited for an answer
+      // that never came (re-check of #1184, item 10: the app's "no answer" is due before this, so it got lost on the
+      // way). Said as no answer, never as the app closed; the app drops the call (call-relay.ts timeout cancel)
+      const waitedOut = !r.ok && !r.terminal && (name === 'terminal_run' || name === 'terminal_files') && r.error === relayTimeoutError(name) && rt.relay.windowAlive(spec.userId, win)
+      const unanswered = r.terminal?.outcome === 'timeout' || waitedOut
       // the app stopped answering before it said how the run went (closed, asleep, offline): the step says so plainly
-      const gone = !r.ok && !r.terminal && name === 'terminal_run'
+      const gone = !r.ok && !r.terminal && name === 'terminal_run' && !waitedOut
       // ONE patch per call (patchToolStep patches a step once; a second one would land on the next run's step): the
       // words, and for a run the relay's id of the call, so the step finds its output in the app (Step.runCall)
       const label = gone ? stepLabel(args, spec.locale, false, tr('terminalAppClosed', spec.locale))
+        // a run nobody answered: "답이 없어서 실행하지 않았어요" (after the sync's counts, when there are some)
+        : name === 'terminal_run' && unanswered ? stepLabel(args, spec.locale, false, synced ? `${synced}, ${tr('terminalUnanswered', spec.locale)}` : tr('terminalUnanswered', spec.locale))
         // Auto mode: a run on the verdict says so on its step ("자동으로 실행")
         : name === 'terminal_run' && r.terminal?.by === 'verdict' ? `${tr('terminalRanAuto', spec.locale)} · ${exec.redact(String(args.command ?? '').replace(/\s+/g, ' ').trim().slice(0, 120))}`
           : exec.shared || synced ? stepLabel(args, spec.locale, !!exec.shared, synced) : undefined
       const runCall = name === 'terminal_run' && r.callId ? r.callId : undefined
       // a card nobody answered in time, or the person's no: said beside the step ("답 없음", "거절됨"), never a spinner
       // (final QA 12-07 F5b)
-      const said = r.terminal?.outcome === 'timeout' ? 'unanswered' as const : r.terminal?.outcome === 'declined' ? 'declined' as const : null
+      const said = unanswered ? 'unanswered' as const : r.terminal?.outcome === 'declined' ? 'declined' as const : null
       if (label !== undefined || runCall || said) exec.patchToolStep(name, () => ({ ...(label !== undefined ? { label } : {}), ...(runCall ? { runCall } : {}), ...(said ? { outcome: { end: said } } : {}) }))
+      if (waitedOut) {
+        return { content: [{ type: 'text' as const, text: name === 'terminal_run' ? 'The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.' : 'The user did not answer within 3 minutes, so nothing was copied.' }], isError: true, summary: `${name} -> unanswered` }
+      }
       if (gone) {
         return { content: [{ type: 'text' as const, text: `The desktop app stopped answering before the run finished (it was closed, asleep or offline), so it may not have run. Tell the user in plain words and ask them to open the app and try again. (${(r.error ?? '').slice(0, 200)})` }], isError: true, summary: `${name} -> error: app gone` }
       }
