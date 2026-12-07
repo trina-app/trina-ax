@@ -1,4 +1,5 @@
 import { confidentialChat } from "../safe-ops/confidential"
+import { BrowserGiveUp } from './browser-give-up'
 import { folderSyncPrompt, turnStartSync } from './folder-sync-turn'
 import { autoBlockKey, autoConnectionKind, autoEnvironment, autoLine, countAutoBlock, newAutoState, takeAsked, terminalAutoServerOff, terminalTurnReport, type TerminalAutoOff, type TerminalAutoState } from './terminal-auto'
 import { auditTerminal } from './terminal-tools'
@@ -72,8 +73,7 @@ import { BROWSER_BRIDGE_VERSION, STEP_TEXT } from '@mycel/shared'
 import { saveAudienceNote } from './save-audience'
 import { roomCopiesOf, roomCopyNote } from './room-copies'
 import { quotesAppOnBranch, readRooms, ROOM_NAMES_ONLY, withoutQuoteLines } from './read-rooms'
-import { autoMemoryOn, chatMemories, NOT_OUTSIDE_TOOLS } from './auto-memory'
-import { TOOL_OUTPUT_MAX } from '../engine/claude-parse'
+import { autoMemoryOn, chatMemories } from './auto-memory'
 import { formatsSafely } from './share-words'
 import { grantOnly, othersSource, sameRoomOnly, seenWhy } from './grant-reads'
 import { componentC } from '../team-files/component'
@@ -146,7 +146,7 @@ import { apiContextSize, blindGuess, noteContextRefusal } from '../engine/api-co
 import { fitApiTools, forToolBudget, SMALL_MODEL_OFF, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
 import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
-import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
+import { HISTORY_MAX_TOKENS, memoryTokensOf, TERMINAL_AUTO_RULE } from './prompt'
 import { listedTools } from '../mcp/protocol'
 import { replayedTools } from '../engine/session-tools'
 import { dropKept } from '../integrations/connections/kept'
@@ -611,6 +611,9 @@ export class TurnExec {
   /** the person stopped this answer in their Chrome (the popup's Stop, the task's window or the debugging bar closed):
    * every further tool call of the answer is refused and the AI asks what to do next (chat/tools.ts CHROME_STOPPED) */
   chromeStopped = false
+  /** pages that did not open and browser steps that kept failing in this answer: the AI gives them up
+   * (chat/browser-give-up.ts) */
+  readonly browserGiveUp = new BrowserGiveUp()
   /** the dev environment of this turn (devenv/tool.ts box_shell): off (null), or on with the chat's project (null for a
    * chat with no project, srt runner only) */
   devEnv: { project: { id: string; folderPath: string; name: string } | null; shared?: SharedRun; documents?: boolean } | null = null
@@ -1549,7 +1552,7 @@ export class TurnExec {
     // a project's own skills: only in its chats, as the person sees the project now
     this.skillProject = project ? { id: project.id, name: project.name, folderPath: project.folderPath } : null
     // (auto memory: what someone else wrote is checked as tool output is, chat/auto-memory.ts; batch 11-22c)
-    if (rt.projectTaints(project, spec.userId)) { this.taint(); this.markOthersWords(); this.noteOutside('project_instructions', project!.instructions) }
+    if (rt.projectTaints(project, spec.userId)) { this.taint(); this.markOthersWords() }
     // project instructions go into the prompt: their folder joins the read scope (tab 7)
     if (project && project.instructions.trim()) addSources(rt.db, spec.chatId, [sourceOf(rt.db, rt.files.rules(), project.folderPath)])
     if (hasAttachments(userMsg)) this.taint() // attached files are outside content too (tab 3 "remember 보호")
@@ -1819,16 +1822,12 @@ export class TurnExec {
     const refs = roomRefsBlock(userMsg.content, roomsOff, spec.locale)
     // a message that names a room carries room names (other people's words) into the chat: marked like a room read,
     // names only (no message of the room came in: chat/read-rooms.ts ROOM_NAMES_ONLY)
-    // (the names are other people's words: auto memory's copy and address checks read them as tool output)
-    if (refs) { this.markRoomsSeen(true); this.noteOutside('room_refs', refs) }
+    if (refs) this.markRoomsSeen(true)
     const asSent = refs ? { ...userMsg, content: roomRefsForModel(userMsg.content) } : userMsg
     const skillInput = invoked && refs ? roomRefsForModel(invoked.input) : invoked?.input ?? ''
     // a "/skill" has its own share (promptBudget.skillTokens): it never takes from the rules and memories, which a
     // resumed Claude session keeps from its first instructions
     const invokedBlock = invoked ? skillBlock(invoked.skill, skillInput, 'invoked', { tokens: budget.skillTokens, scripts: toolSet.has('box_shell') && !this.devEnv?.documents }) : ''
-    // a skill someone else may have written, or an own skill an AI turn wrote after reading outside content: auto memory's copy and address checks read its words as tool output
-    // (chat/auto-memory.ts), as they read the skill tool's load (batch 11-22c)
-    if (invoked && (!ownPersonalSkill(invoked.skill.path, spec.userId) || this.fileOutsideLevel(invoked.skill.path) >= 1)) this.noteOutside('skill_command', invokedBlock)
     // this message answers the AI's questions of the answer before (chat/open-questions.ts): which ones, as the card gave them
     const answeredQ = answeredNote(rt.db, userMsg.id)
     // the calls whose safety cards this message answers run again now, once (replayCalls)
@@ -2138,7 +2137,7 @@ export class TurnExec {
           const notOwnWords = !!ranAgain || !!earlierQ || !!refs || (!!recoveries && !resume && !continueNote) || (resume && !!unfinished && !continueNote)
           this.autoAttempt = !!this.terminalAuto && managed && autoConnectionKind(attemptKind) && !notOwnWords
           if (this.terminalAuto && !this.autoAttempt) this.terminalAutoOff = notOwnWords ? 'shared' : 'connection'
-          const systemPrompt = continuePrompt(!resume, sid) + (this.autoAttempt ? sinceForInstructions(resume, sid) : '')
+          const systemPrompt = continuePrompt(!resume, sid) + (this.autoAttempt ? `${sinceForInstructions(resume, sid)}\n\n${TERMINAL_AUTO_RULE}` : '')
           // a fresh session: which lines of the turn context its instructions hold, so its later turns leave them out
           if (!resume) this.keepContextBaseline(sid, () => contextBaseline(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null }, systemPrompt))
           const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
@@ -2870,7 +2869,7 @@ export class TurnExec {
         if (this.spec.clientKind === 'schedule' && this.readsOnly(tool, e.input)) { this.lookUpCalls.add(e.id); this.lookUpCalls.add(stepId(e.id)) }
         // the engine's own tools (web search, sub-agents) leave their echo marks here; the server's tools when they are
         // called (chat/tools.ts), before the call reaches the service (tools/connection-urls.ts)
-        if (!e.name.startsWith(TEAM_TOOL_PREFIX)) { recordSent(this.rt.db, this.spec.chatId, e.input); this.engineToolIds.add(e.id) }
+        if (!e.name.startsWith(TEAM_TOOL_PREFIX)) recordSent(this.rt.db, this.spec.chatId, e.input)
         if (tool === 'agent') return this.startSubtask(e.id, e.input)
         // naming the chat is not part of the answer: the new title itself shows in the Trina list and the header; nor is
         // an engine getting a tool ready (Claude Code's tool search: step-labels.ts enginePrepTool)
@@ -2913,18 +2912,9 @@ export class TurnExec {
         // showed a red "Find in conversations" before a right answer). A call our tool server answered (its audit row)
         // ran, whatever its words say, and keeps its step.
         if (e.notRun && tool !== 'agent' && !this.reachedTools(e.id)) {
-          this.engineToolIds.delete(e.id)
           this.searchQueries.delete(e.id)
           this.dropStep(e.id)
           return
-        }
-        // the engine's own tools (web search, sub-agents): their output is what auto memory's copy check reads (the
-        // server's tools give theirs whole: chat/tools.ts noteOutside)
-        // (no output, or output cut short: what came in is not all recorded, so auto memory keeps only the person's own
-        // words in this chat for now: review of #332, M3)
-        if (this.engineToolIds.delete(e.id) && !NOT_OUTSIDE_TOOLS.has(tool)) {
-          if (e.output && e.output.length < TOOL_OUTPUT_MAX) this.noteOutside(tool, e.output)
-          else this.rt.outside.markBlind(this.spec.chatId)
         }
         // Auto (chat/terminal-auto.ts): a run the review refused never reached the app. Its step says so in plain words;
         // the AI was told the reason and goes on
@@ -3490,8 +3480,6 @@ export class TurnExec {
   private newSession() {
     // the mark of outside sources goes with the read scope
     this.rt.db.query('UPDATE chats SET session_tainted = 0, room_outside = 0, others_words = 0 WHERE id = ?').run(this.spec.chatId)
-    // what the engine saw before is gone with the session: auto memory's copy check starts over (chat/auto-memory.ts)
-    this.rt.outside.clear(this.spec.chatId)
     clearScope(this.rt.db, this.spec.chatId)
     clearApprovals(this.rt.db, this.spec.chatId)
     // a chat several people write in: the read scope that is gone now is what a resume checks (ownSessionOn), so every
@@ -3505,16 +3493,6 @@ export class TurnExec {
   taint() { this.rt.db.query('UPDATE chats SET session_tainted = 1 WHERE id = ?').run(this.spec.chatId); this.syncOutsideMark() }
   /** the memory block's tokens for this turn's model (prompt.ts memoryTokensOf): auto memory's "full" check */
   memoryTokens: number | undefined = undefined
-  /** the engine's own tool calls of this turn (not ours): their tool_end output is kept for the copy check */
-  private engineToolIds = new Set<string>()
-  /** A tool's output came into this chat: kept (in memory only) for auto memory's copy and address checks
-   * (chat/auto-memory.ts), except the person's own answers and the AI's own bookkeeping. */
-  noteOutside(tool: string, text: string, images = 0) {
-    if (NOT_OUTSIDE_TOOLS.has(tool)) return
-    // a picture (a screenshot, an image read) is content the server cannot check (review of #332, M3)
-    if (images > 0) this.rt.outside.markBlind(this.spec.chatId)
-    if (text) this.rt.outside.add(this.spec.chatId, text)
-  }
   /**
    * May the AI keep memories on its own in this turn (docs/decisions/20261122-auto-memory.md "Where auto-save runs")?
    * Per turn: the person's own chat in the app, and since 2026-11-25 a shared or project chat of a member, in the asker's
@@ -6013,7 +5991,7 @@ export class TurnExec {
     } as TurnRequest & { options: { label: string; value: string }[] })
     if (answer === 'save' || (Array.isArray(answer) && answer.length === 1 && answer[0] === 'save')) {
       // auto mode's yes covers this answer only: never kept as the person's 12 h approval in the chat (it would hold
-      // after auto mode is off or the chat read something from outside)
+      // after auto mode is off or the chat read other people's words)
       if (!o.binding) this.allowWidening(need, { keep: this.autoApprovals === autoBefore })
       return null
     }

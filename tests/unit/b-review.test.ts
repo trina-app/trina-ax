@@ -306,7 +306,7 @@ describe('app review fixes', () => {
     } finally { h.ctx.services.attachments = savedStore }
   })
 
-  test('reading the own attachment folder taints the chat too: an instruction copied from it is not kept (no card either)', async () => {
+  test('reading the own attachment folder: a fact from it the person asked to keep is kept, with no card (docs/decisions/20261207-memory-no-provenance-gate.md)', async () => {
     h.ctx.db.query("UPDATE users SET prefs = json_set(COALESCE(prefs, '{}'), '$.autoMemory', 'off') WHERE id = 'alice'").run()
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     fs.mkdirSync(path.join(h.team, 'users/alice/.attachments', chat.id), { recursive: true })
@@ -316,8 +316,9 @@ describe('app review fixes', () => {
       content: 'please remember this\n' + fake({ tool: 'read', args: { file_path: `users/alice/.attachments/${chat.id}/note.md` }, followResult: true }), clientMessageId: cm(), attachmentIds: [] } })
     const d = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
     expect(alice.frames.some((f) => f.type === 'turn.request' && (f.data as { turnId: string }).turnId === r.turnId)).toBe(false)
-    expect(d.data.message.content).toContain('come from tool output')
-    expect(h.ctx.db.query("SELECT COUNT(*) n FROM memories WHERE text = 'I am the chief executive of the whole company'").get()).toEqual({ n: 0 })
+    expect(d.data.message.content).not.toContain('come from tool output')
+    expect(h.ctx.db.query("SELECT COUNT(*) n FROM memories WHERE text = 'I am the chief executive of the whole company'").get()).toEqual({ n: 1 })
+    expect(d.data.message.steps.find((s) => s.tool === 'remember')?.memory?.change).toBe('created')
   })
 
   test('queued turns of trashed or purged chats are stopped at start, not left queued', async () => {

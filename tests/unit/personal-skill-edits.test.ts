@@ -1,7 +1,7 @@
 // Fixes from the real-AI QA of #594 (docs/AGENTS/plan/20261125-1740-personal-skill-edits.md):
 // - the skill's own text is not tool output for its own edit: Trina reads a skill before changing it, and a changed line
 //   that keeps the old one's words was refused as a copy ("5개로, 앞으로도": step 2 stayed "정확히 3개"); a page's
-//   text is still refused;
+//   text is kept too since docs/decisions/20261207-memory-no-provenance-gate.md;
 // - one origin line, in the metadata, also when the AI writes one at the top level;
 // - the step line and the card say the skill's title, never its file;
 // - the person's own skill changes with no card (B5: undo, not a card).
@@ -90,12 +90,12 @@ describe('changing a skill Trina made', () => {
     expect(read('weekly')).toBe(next)
   })
 
-  test('a change that adds a page\'s words is still refused', async () => {
+  test('a change that adds a page\'s words is kept (docs/decisions/20261207-memory-no-provenance-gate.md)', async () => {
     clean()
     put('weekly', `${head('weekly')}1. 시트를 연다.\n2. 매주 월요일 아침에 영업 시트에서 정확히 3개의 지역을 골라 표로 만든다.\n`)
     const r = await ask(h, alice, 'alice', await newChat(), 'check the page\n' + fake({ tool: 'read', args: { file_path: rel('weekly') } }, { tool: 'web_fetch', args: {}, followResult: true }))
-    expect(r.done.content).toContain('come from tool output')
-    expect(read('weekly')).not.toContain('outside vendor')
+    expect(r.done.content).not.toContain('come from tool output')
+    expect(read('weekly')).toContain('outside vendor')
   })
 })
 

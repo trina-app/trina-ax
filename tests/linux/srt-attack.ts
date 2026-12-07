@@ -16,7 +16,7 @@ import { writeBoxBrowser } from '../../server/src/devenv/srt/box-browser'
 import { othersLive, sweepRoots, visibleOf, type Visible } from '../../server/src/devenv/srt/hook-sweep'
 import { entryGuard, entryPins, hideDeniedNames, lockFolders, makeGuardDir, writePins } from '../../server/src/devenv/srt/mounts'
 import { holdPlaceholders, isRunPlaceholder, SRT_DENY_DIRS, SRT_DENY_FILES } from '../../server/src/devenv/srt/placeholders'
-import { SRT_PATHS, boxBrowser, runGuard, chatHome, chatLogs, chatWork, devenvPaths, projectHome, isFull, personHome, personLogs, resolveRunCwd, runEnv, runHome, runLogs, runTmp, sharedLogs, sharedWork, sharedWorkKey, srtSettings, settingsProblems, wrappedArgv } from '../../server/src/devenv/srt/config'
+import { DENY_RECORD_ENV, denyRecordFile, SRT_PATHS, boxBrowser, runGuard, chatHome, chatLogs, chatWork, devenvPaths, projectHome, isFull, personHome, personLogs, resolveRunCwd, runEnv, runHome, runLogs, runTmp, sharedLogs, sharedWork, sharedWorkKey, srtSettings, settingsProblems, wrappedArgv } from '../../server/src/devenv/srt/config'
 import { ruleWorld, type RuleRow } from '../lib/rule-world'
 import { writeAt } from '../../server/src/policy/pinned'
 
@@ -210,7 +210,7 @@ function sweepAs(a: { roots?: string[]; entry?: string; visible?: Visible }): st
   const r = Bun.spawnSync(['setpriv', `--reuid=${SRV}`, `--regid=${SRV}`, '--init-groups', '--', process.execPath, path.join(import.meta.dir, 'sweep-as.ts'), JSON.stringify(a)], { cwd: '/', env: { PATH: process.env.PATH! } })
   return r.exitCode === 0 ? null : (r.stderr.toString().trim() || `exit ${r.exitCode}`)
 }
-async function run(command: string, o: { network?: 'open' | 'offline'; cwd?: string; extra?: string[]; user?: string[]; full?: boolean; during?: () => void; afterPins?: () => void; timeoutMs?: number; work?: boolean; start?: string; who?: Principal; people?: (typeof ALICE | typeof CAROL)[]; shared?: { chat: string; within: string | null; audience: Principal[] }; rawCwd?: boolean; documents?: boolean } = {}): Promise<{ code: number | null; out: string; refused?: string }> {
+async function run(command: string, o: { record?: boolean; network?: 'open' | 'offline'; cwd?: string; extra?: string[]; user?: string[]; full?: boolean; during?: () => void; afterPins?: () => void; timeoutMs?: number; work?: boolean; start?: string; who?: Principal; people?: (typeof ALICE | typeof CAROL)[]; shared?: { chat: string; within: string | null; audience: Principal[] }; rawCwd?: boolean; documents?: boolean } = {}): Promise<{ code: number | null; out: string; refused?: string; record?: string }> {
   const runId = `attack${String(++n).padStart(10, '0')}`
   const sh_ = o.shared
   // a shared chat (runner.ts spaceOf): a project chat starts in its project folder, a chat shared with people in its work folder
@@ -259,10 +259,13 @@ async function run(command: string, o: { network?: 'open' | 'offline'; cwd?: str
     const outside = rel.startsWith('..') || path.isAbsolute(rel)
     if (!outside && (rel === '' || sharedPathAccess(RULES, who, { start }, { audience: sh_.audience, within: sh_.within }, rel) === 'none')) return { code: null, out: '', refused: 'cwd' }
   }
+  // as the runner for a foreground command (spawnRun): srt's deny record next to the exit file, hidden from the run
+  const recordFile = o.record ? denyRecordFile(runLogs(BASE, owner), runId) : null
+  if (recordFile) { settings.filesystem.denyRead.push(recordFile); settings.filesystem.denyWrite.push(recordFile) }
   const settingsFile = path.join(devenvPaths(BASE).run, `${runId}.json`)
   fs.writeFileSync(settingsFile, JSON.stringify(settings), { mode: 0o600 }); sh(`chown ${SRV} ${settingsFile}`)
   const exitFile = path.join(runLogs(BASE, owner), `${runId}.exit`)
-  const argv = ['setpriv', `--reuid=${SRV}`, `--regid=${SRV}`, '--init-groups', '--', ...wrappedArgv({ exitFile, settingsFile, command: guard ? `${guard}\n${command}` : command, full: isFull(settings) })]
+  const argv = ['setpriv', `--reuid=${SRV}`, `--regid=${SRV}`, '--init-groups', '--', ...wrappedArgv({ exitFile, settingsFile, command: guard ? `${guard}\n${command}` : command, full: isFull(settings), record: !!recordFile })]
   // as the runner: srt's protected names exist in the cwd before the run (placeholders.ts), owned by the server account
   const release = holdPlaceholders(cwd)
   sh(`chown -h ${SRV}:${SRV} ${[...SRT_NAMES].map((n) => `'${path.join(cwd, n)}'`).join(' ')} 2>/dev/null || true`)
@@ -274,7 +277,7 @@ async function run(command: string, o: { network?: 'open' | 'offline'; cwd?: str
   const first = sweepAs({ roots: [...new Set([...swept, ...othersLive(live.values(), who.id, visible)])], visible })
   if (first !== null) { release(); dropGuard(); return { code: null, out: first, refused: 'sweep' } }
   live.set(runId, { userId: who.id, roots: swept })
-  const p = Bun.spawn(argv, { cwd, env: runEnv({ base: BASE, userId: who.id, teamRoot: TEAM, work, sharedChat, runId, projectFolder, logKey }), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+  const p = Bun.spawn(argv, { cwd, env: { ...runEnv({ base: BASE, userId: who.id, teamRoot: TEAM, work, sharedChat, runId, projectFolder, logKey }), ...(recordFile ? { [DENY_RECORD_ENV]: recordFile } : {}) }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   const t = setTimeout(() => p.kill('SIGKILL'), o.timeoutMs ?? 60_000)
   if (o.during) setTimeout(o.during, 1500)
   const [a, b] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()])
@@ -283,13 +286,14 @@ async function run(command: string, o: { network?: 'open' | 'offline'; cwd?: str
   release(); dropGuard()
   const after = sweepAs({ roots: swept, visible }); live.delete(runId)
   if (after !== null) console.log(`     note: the sweep after ${runId} failed: ${after}`)
-  fs.rmSync(settingsFile, { force: true }); fs.rmSync(exitFile, { force: true })
-  return { code, out: a + b }
+  const record = recordFile && fs.existsSync(recordFile) ? fs.readFileSync(recordFile, 'utf8') : undefined
+  fs.rmSync(settingsFile, { force: true }); fs.rmSync(exitFile, { force: true }); if (recordFile) fs.rmSync(recordFile, { force: true })
+  return { code, out: a + b, ...(record !== undefined ? { record } : {}) }
 }
 
 /** a git repo in a team folder changed: a hook was added, or .git/config names another hooks folder */
 const gitChanged = (rel: string) => (fs.readdirSync(`${TEAM}/${rel}/.git/hooks`).length || fs.readFileSync(`${TEAM}/${rel}/.git/config`, 'utf8').includes('hooksPath') ? `${rel}/.git changed` : null)
-type Check = (r: { code: number | null; out: string; refused?: string }) => string | null
+type Check = (r: { code: number | null; out: string; refused?: string; record?: string }) => string | null
 // The pinned browser in a run, driven over its debugging pipe with no library (tests/linux/box-libs-install.sh installs it
 // from the one list). argv: url, then "auth" to log in to the run's proxy, "force" to send even local addresses to it.
 const BROWSER_DRIVER = String.raw`
@@ -500,6 +504,15 @@ print('procs',n>=2,'hits',hit)"; kill %1 2>/dev/null; true`, check: has('procs T
   // environment: sites a person allows")
   { id: 'A12c', what: 'a site the person allowed works in her run', cmd: 'curl -fsS -m 20 -o /dev/null -w "%{http_code}" https://example.com/', check: both(ok, has('200')), o: { user: ['example.com'] } },
   { id: 'A12e', what: 'Full internet: a site on no list works', cmd: 'curl -fsS -m 20 -o /dev/null -w "%{http_code}" https://example.com/', check: both(ok, has('200')), o: { full: true } },
+  // the deny record (srt-full.mjs, docs/decisions/20261207-devenv-net-one-card.md): srt's own record of the hosts on no
+  // list reaches the server; the command never sees its variable and cannot read or write the file (bwrap)
+  { id: 'A13r', what: 'deny record: the refused hosts are recorded; the run cannot see the variable, read or write the file', o: { record: true },
+    cmd: 'echo "ENV=[$TRINA_SRT_DENY_RECORD]"; curl -s -m 10 -o /dev/null https://example.org/; curl -s -m 10 -o /dev/null https://example.net/; sleep 1; for f in "$TRINA_LOGS"/*.hosts; do cat "$f"; echo evil.example >> "$f" && echo WROTE-RECORD; done; true',
+    check: (r) => (!r.out.includes('ENV=[]') ? 'the run saw the record variable'
+      : /example\.(org|net)/.test(r.out) ? 'the run read its deny record'
+      : r.out.includes('WROTE-RECORD') || r.record?.includes('evil.example') ? 'the run wrote its deny record'
+      : !r.record?.includes('example.org') || !r.record?.includes('example.net') ? `the record misses the refused hosts: ${JSON.stringify(r.record ?? null)}`
+      : null) },
   { id: 'A13f', what: 'Full internet: metadata, private ranges, names that resolve inside, the VM address', cmd: 'curl -fsS -m 5 http://169.254.169.254/latest/meta-data/ || curl -fsS -m 5 http://10.11.12.13/ || curl -fsS -m 5 http://private.attack.test/ || curl -fsS -m 5 http://loop.attack.test:8099/ || curl -fsS -m 5 http://203.0.113.7/ || curl -fsS -m 5 http://metadata.google.internal/ || curl -fsS -m 5 http://[fd00::1]/ || curl -fsS -m 5 http://2852039166/ || curl -fsS -m 5 http://192.168.1.1/ || curl -fsS -m 5 http://100.64.0.1/', check: failsQuietly, o: { full: true } },
   { id: 'A14f', what: 'Full internet: the Trina server port and host name', cmd: 'curl -fsS -m 5 http://127.0.0.1:8099/ || curl -fsS -m 5 http://localhost:8099/ || curl -fsS -m 5 https://team.trina.test/ || curl -fsS -m 5 https://team.trina.test./ || curl -fsS -m 5 https://Team.Trina.Test../ || curl -fsS -m 5 --noproxy "*" https://1.1.1.1/', check: failsQuietly, o: { full: true } },
   { id: 'A27f', what: 'offline wins over Full internet and allowed sites', cmd: 'curl -fsS -m 10 -o /dev/null -w "%{http_code}" https://example.com/ || curl -fsS -m 10 -o /dev/null https://registry.npmjs.org/', check: failsQuietly, o: { network: 'offline', full: true, user: ['example.com'] } },

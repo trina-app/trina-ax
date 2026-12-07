@@ -2,7 +2,7 @@
 // the settings (team off by default, allowed, default; the person's own value; the team's "Always allow" off turns it
 // off; a guest never), where it applies (the person's own app only: never a scheduled run, Slack, a draft or a
 // confidential chat; never with a guest in the turn; an auto-if kind only with a clean floor and a chat that read
-// nothing of other people or from outside), the floor kinds (always ask), precedence with Always (Always first, auto
+// nothing of other people; outside content no longer stops it, 2026-12-07), the floor kinds (always ask), precedence with Always (Always first, auto
 // never writes an Always), the audit rows, the 20-a-day pause, the API (GET/PUT, 409 when the team is off), and real
 // answers (a safe copy goes without its card and is audited, a floor card still asks, the team value off brings it back).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -117,17 +117,33 @@ describe('where it applies', () => {
     clean()
   })
 
-  test('an auto-if kind needs the call\'s floor and a chat that read nothing of other people or from outside', () => {
+  test('an auto-if kind needs the call\'s floor and a chat that read nothing of other people (outside content no longer stops it)', () => {
     clean()
     team('allowed'); person('alice', 1)
     expect(autoHere(place(), 'move_files', FREE)).toBe('auto-if')
     expect(autoHere(place(), 'move_files')).toBeNull()
     expect(autoHere(place(), 'move_files', { floorFree: false })).toBeNull()
     expect(autoHere(place({ reads: () => ({ others: true, outside: false }) }), 'move_files', FREE)).toBeNull()
-    expect(autoHere(place({ reads: () => ({ others: false, outside: true }) }), 'move_files', FREE)).toBeNull()
+    // a site, a connection or the browser read: the call's own floor decides (docs/decisions/20261207-loosen-outside-gates.md)
+    expect(autoHere(place({ reads: () => ({ others: false, outside: true }) }), 'move_files', FREE)).toBe('auto-if')
+    expect(autoHere(place({ reads: () => ({ others: true, outside: true }) }), 'move_files', FREE)).toBeNull()
     expect(autoHere(place({ reads: undefined }), 'move_files', FREE)).toBeNull()
     // no kind is plain auto any more: big_download and bulk_files lost their cards (docs/decisions/20261201-undo-not-cards.md)
     expect(CARD_ALWAYS_KINDS.filter((k) => AUTO_KINDS[k] === 'auto')).toEqual([])
+    clean()
+  })
+
+  test('after an outside read every auto-if kind still goes only with its floor free (2026-12-07)', () => {
+    clean()
+    team('allowed'); person('alice', 1)
+    const outside = place({ reads: () => ({ others: false, outside: true }) })
+    for (const k of CARD_ALWAYS_KINDS.filter((k) => AUTO_KINDS[k] === 'auto-if')) {
+      expect(autoHere(outside, k, FREE), k).toBe('auto-if')
+      expect(autoHere(outside, k, { floorFree: false }), k).toBeNull()
+      expect(autoHere(outside, k), k).toBeNull()
+    }
+    // the floor kinds still ask after an outside read
+    for (const k of CARD_ALWAYS_KINDS.filter((k) => AUTO_KINDS[k] === 'ask')) expect(autoHere(outside, k, FREE), k).toBeNull()
     clean()
   })
 

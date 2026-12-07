@@ -106,6 +106,10 @@ interface Tab {
   scripted?: boolean
   /** a real page (not the empty about:blank a tab starts with) has committed: the tab is drawn from then on (layout) */
   drawn?: boolean
+  /** its last page was stopped before anything of it came (load): 'timeout' it did not answer within the wait,
+   * 'stopped' the open was stopped (Stop, the call's deadline). The panel says so in place of the loading line, until
+   * the next page commits or loads */
+  failed?: { url: string; why: 'timeout' | 'stopped' }
   /** file choosers are intercepted (while the AI drives: none opens over the person's screen) */
   intercepting?: boolean
   /** file_upload waits for the chooser its click opens (`frame`: the frame it opened in; `child`: an out-of-process
@@ -144,6 +148,23 @@ const KEEP_RESULT_MS = 15 * 60_000
 /** longest a single call may run whatever deadline it carries (setTimeout overflows past 2^31 ms) */
 const MAX_CALL_MS = 30 * 60_000
 const PROMPT_TIMEOUT_MS = 180_000
+/** Opening a page (navigate, preview_start, the person's own address) waits at most this long. A site that never
+ * answers, or sends a page whose body never ends (a long poll, a stalled stream), settles neither did-finish-load nor
+ * did-fail-load: without a bound the call waited for the server's deadline (4 min) and the panel showed its loading
+ * line for ever (owner's report 2026-12-07, docs/decisions/20261207-app-browser-open-timeout.md). */
+export const OPEN_WAIT_MS = 30_000
+/** OPEN_WAIT_MS, or a shorter wait the desktop e2e sets (never in a packaged app) */
+function openWaitMs(): number {
+  const t = Number(process.env.MYCEL_DESKTOP_TEST_OPEN_WAIT_MS)
+  return !electronApp.isPackaged && t > 0 ? t : OPEN_WAIT_MS
+}
+/** after DOMContentLoaded, the page's load event gets this long more; then the open returns (the page is readable) */
+const DOM_GRACE_MS = 5_000
+/** one CDP command or page capture at most (a hung renderer never answers; javascript_tool's own limit is 30 s) */
+const CDP_WAIT_MS = 45_000
+/** how an open returned (load): its load event came, DOMContentLoaded came (the rest still loads), or it was stopped at
+ * the wait with what had arrived */
+type LoadOutcome = 'loaded' | 'ready' | 'stopped'
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
 const PRESETS: Record<string, { width: number; height: number; mobile: boolean } | null> = {
   mobile: { width: 375, height: 812, mobile: true },
@@ -178,6 +199,14 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     const t = setTimeout(resolve, ms)
     signal?.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true })
   })
+/** `p`, or a ToolError with `what` after `ms` (the call ends with words instead of waiting for its deadline) */
+function bounded<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    t = setTimeout(() => reject(new ToolError(what)), ms)
+  })
+  return Promise.race([p, late]).finally(() => clearTimeout(t))
+}
 /** file_upload's chooser step: the click's file picker comes this soon or not at all */
 const CHOOSER_WAIT_MS = 3000
 const FRAME_CHOOSER_SUPPRESSED = 'A file picker opened inside a frame of another site on this page and was closed without choosing anything: files are only attached to the page itself, never to an embedded frame of another site.'
@@ -367,6 +396,7 @@ export class BrowserPane {
       active: t.id === this.activeId,
       loading: !t.wc.isDestroyed() && t.wc.isLoading(),
       ...(t.popup ? { popup: true } : {}),
+      ...(t.failed && !t.drawn ? { failed: { url: t.failed.url, why: t.failed.why } } : {}),
     }))
     return { open: this.isOpen, activeTabId: this.activeId, driving: this.driving > 0, tabs }
   }
@@ -457,6 +487,8 @@ export class BrowserPane {
         if (tab.host) this.uploads.dropTab(id)
       }
       tab.host = host
+      // a page came: no "did not open" line for the tab any more
+      if (!isBlankPage(url)) tab.failed = undefined
       if (!isBlankPage(url)) this.drawTab(tab)
       refresh()
     })
@@ -609,22 +641,86 @@ export class BrowserPane {
   }
 
   private cdp<T = any>(tab: Tab, method: string, params?: Record<string, unknown>): Promise<T> {
-    return tab.wc.debugger.sendCommand(method, params) as Promise<T>
+    return bounded(tab.wc.debugger.sendCommand(method, params) as Promise<T>, CDP_WAIT_MS, `The page did not respond within ${CDP_WAIT_MS / 1000} seconds (${method}); it may be busy or frozen. Try once more, or tell the user what you could not do.`)
   }
 
-  private async load(tab: Tab, url: string) {
-    try {
-      await tab.wc.loadURL(url)
-    } catch (e) {
-      // ERR_ABORTED: a redirect or the page navigating again; anything else is a real failure
-      const msg = String((e as Error).message ?? e)
-      if (/ERR_BLOCKED_BY_CLIENT/.test(msg)) {
-        throw new ToolError(
-          `Opening ${redactUrl(url)} was blocked: it led to an address the in-app browser may not open (the team's own address, this computer, or an office-network address the user did not allow).`,
-        )
-      }
-      if (!/ERR_ABORTED/.test(msg)) throw new ToolError(`Could not load ${url}: ${msg.split('\n')[0]}`)
+  /**
+   * Open `url` in the tab, bounded (OPEN_WAIT_MS): returns when the page finished loading, DOM_GRACE_MS after its
+   * DOMContentLoaded, or at the bound. At the bound the load is stopped (as the person's Esc: what arrived is parsed and
+   * readable). 'loaded': the load event came; 'ready': DOMContentLoaded came and the rest still loads (not stopped);
+   * 'stopped': the page committed and was stopped at the wait. One of which nothing came fails with a clear error and
+   * the panel says it did not open. `signal` (the call's Stop or deadline) stops a load still under way, too.
+   */
+  private async load(tab: Tab, url: string, signal?: AbortSignal, waitMs = openWaitMs()): Promise<LoadOutcome> {
+    const wc = tab.wc
+    tab.failed = undefined
+    let committed = false
+    let domTimer: ReturnType<typeof setTimeout> | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onDom = () => {}
+    let onAbort = () => {}
+    const onNav = (_e: unknown, u: string) => {
+      if (!isBlankPage(u)) committed = true
     }
+    wc.on('did-navigate', onNav)
+    const outcome = await new Promise<'done' | 'dom' | 'timeout' | 'aborted' | Error>((resolve) => {
+      wc.loadURL(url).then(() => resolve('done'), (e) => resolve(e instanceof Error ? e : new Error(String(e))))
+      timer = setTimeout(() => resolve('timeout'), waitMs)
+      onDom = () => {
+        if (!domTimer) domTimer = setTimeout(() => resolve('dom'), DOM_GRACE_MS)
+      }
+      wc.on('dom-ready', onDom)
+      onAbort = () => resolve('aborted')
+      if (signal?.aborted) resolve('aborted')
+      else signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    clearTimeout(timer)
+    clearTimeout(domTimer)
+    signal?.removeEventListener('abort', onAbort)
+    if (!wc.isDestroyed()) {
+      wc.off('did-navigate', onNav)
+      wc.off('dom-ready', onDom)
+    }
+    if (outcome === 'done' || outcome === 'dom') return outcome === 'done' ? 'loaded' : 'ready'
+    if (outcome === 'timeout' || outcome === 'aborted') {
+      if (wc.isDestroyed()) throw new ToolError('The tab was closed while the page was opening.')
+      const shown = redactUrl(url)
+      // a page that keeps loading (a body that never ends, a request that hangs): stopped, so the panel's loading line
+      // ends and what arrived is parsed
+      if (wc.isLoading()) wc.stop()
+      if (outcome === 'aborted') {
+        if (!committed) this.failTab(tab, url, 'stopped')
+        throw new ToolError(String((signal?.reason as Error)?.message ?? 'Stopped.'))
+      }
+      if (committed) return 'stopped'
+      this.failTab(tab, url, 'timeout')
+      throw new ToolError(
+        `The page did not open: ${shown} sent nothing to show within ${Math.round(waitMs / 1000)} seconds, so opening it was stopped (the site may be down, very slow, or not answering this browser). Nothing is on screen. Try it at most once more; if it fails again, stop and tell the user what failed and that they can open the page themselves in their own browser.`,
+      )
+    }
+    // ERR_ABORTED: a redirect or the page navigating again; anything else is a real failure
+    const msg = String(outcome.message ?? outcome)
+    if (/ERR_BLOCKED_BY_CLIENT/.test(msg)) {
+      throw new ToolError(
+        `Opening ${redactUrl(url)} was blocked: it led to an address the in-app browser may not open (the team's own address, this computer, or an office-network address the user did not allow).`,
+      )
+    }
+    if (!/ERR_ABORTED/.test(msg)) throw new ToolError(`Could not load ${url}: ${msg.split('\n')[0]}`)
+    return 'loaded'
+  }
+
+  /** the tab's page did not open: the panel says so (a tab whose page is drawn keeps showing it) */
+  private failTab(tab: Tab, url: string, why: 'timeout' | 'stopped') {
+    if (tab.drawn || tab.popup) return
+    tab.failed = { url: redactUrl(url), why }
+    this.emit()
+  }
+
+  /** what an open that returned before its page finished loading adds to the result */
+  private static partialNote(r: LoadOutcome): string {
+    if (r === 'ready') return `\nThe page is ready to read; some of its parts (pictures, ads, background requests) are still loading.`
+    if (r === 'stopped') return `\nThe page had not finished loading after ${Math.round(openWaitMs() / 1000)} seconds (a part of it never arrived), so loading was stopped; what arrived is on screen. Read it with read_page / get_page_text or take a screenshot; if what you need is missing, tell the user the page did not load completely.`
+    return ''
   }
 
   /** Let navigations started by an action finish. */
@@ -1120,8 +1216,8 @@ export class BrowserPane {
         const url = normalize(call.input.url)
         await this.permit(ctx, url, call.tool)
         const t = await this.createTab(undefined, true)
-        await this.load(t, url)
-        return ok(`Opened ${t.wc.getURL()} in the browser pane — tabId ${t.id}. Title: ${t.wc.getTitle()}`)
+        const how = await this.load(t, url, ctx.abort.signal)
+        return ok(`Opened ${t.wc.getURL()} in the browser pane — tabId ${t.id}. Title: ${t.wc.getTitle()}${BrowserPane.partialNote(how)}`)
       }
       case 'navigate': {
         const raw = call.input.url
@@ -1136,12 +1232,13 @@ export class BrowserPane {
         await this.permit(ctx, url, call.tool)
         const t = tab ?? (await this.createTab(undefined, true))
         t.forceLeave = Boolean(call.input.force)
+        let how: LoadOutcome
         try {
-          await this.load(t, url)
+          how = await this.load(t, url, ctx.abort.signal)
         } finally {
           t.forceLeave = false
         }
-        return ok(`Navigated tab ${t.id} to ${t.wc.getURL()} — ${t.wc.getTitle()}`)
+        return ok(`Navigated tab ${t.id} to ${t.wc.getURL()} — ${t.wc.getTitle()}${BrowserPane.partialNote(how)}`)
       }
       case 'tabs_context': {
         const tabs = [...this.tabs.values()].map((t) => ({ tabId: t.id, origin: originOf(t.wc.getURL()), isActive: t.id === this.activeId }))
@@ -1290,12 +1387,16 @@ export class BrowserPane {
       const y1 = fit(Math.max(region[1], region[3]), vp.height)
       rect = { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) }
     }
+    // a tab whose page did not open: nothing to photograph (drawing it would cover the panel's "did not open" line)
+    if (!tab.drawn && !tab.popup && tab.failed) {
+      throw new ToolError(`Nothing is on screen: the page ${tab.failed.url} did not open${tab.failed.why === 'stopped' ? ' (opening it was stopped)' : ''}. Do not keep trying; tell the user what failed and that they can open it themselves in their own browser.`)
+    }
     // a blank tab is not drawn yet (layout): draw it for the picture
     if (!tab.drawn && !tab.popup) {
       this.drawTab(tab)
       await sleep(150)
     }
-    let img = await tab.wc.capturePage(rect)
+    let img = await bounded(tab.wc.capturePage(rect), CDP_WAIT_MS, `The screenshot did not come within ${CDP_WAIT_MS / 1000} seconds (the page may be frozen). Try read_page, or tell the user what you could not do.`)
     if (img.isEmpty()) throw new ToolError('The tab is not being drawn (it is in the background or the pane is hidden). Front it with tabs_select, or read it with read_page / get_page_text.')
     // screenshots in CSS pixels so coordinates match; zoom keeps device pixels for small text
     if (!rect) img = img.resize({ width: vp.width, height: vp.height })

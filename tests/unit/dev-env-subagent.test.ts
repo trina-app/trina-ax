@@ -127,7 +127,7 @@ describe('a sub-agent runs commands (box_shell)', () => {
     const asked: string[] = []
     const queued: unknown[] = []
     const tool = boxShellTool({ ctx: h.ctx, project: null, userId: 'alice', turnId: 't-' + crypto.randomUUID(), chatId: (await h.api('alice').call(API.createChat, { body: {} })).id, signal: new AbortController().signal, redact: (s) => s,
-      confirm: async () => 'run', askSite: async (host) => { asked.push(host); return 'once' }, queueStep: (r) => queued.push(r),
+      confirm: async () => 'run', askSites: async (q) => { asked.push(...q.hosts); return 'once' }, queueStep: (r) => queued.push(r),
       caller: (f) => (f === CHILD ? { helper: true, key: 'toolu_child1' } : { helper: false, key: '' }) })
     for (const extra of [{ job: true }, { background: true }]) {
       const r = await tool.call({ command: 'echo long', ...extra }, CHILD)

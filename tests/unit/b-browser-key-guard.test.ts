@@ -1,9 +1,10 @@
 // The key guard of the desktop app's browser, end to end (docs/decisions/20261124-browser-key-guard.md): a fake desktop
-// window shows a fake API key page with canary keys of many shapes; the AI reads it every way it can. No canary (nor
-// the middle of one) reaches the model input (the fake engine says each tool result back as it got it), tool_events,
-// the audit log, the server log, any table of the database or any file under the data and team folders. Like Claude
-// (docs/decisions/20261130-browser-like-claude.md) nothing is refused or handed over: screenshots and scripts run, and
-// a screenshot shared into the chat is not saved while the page shows a key. Ordinary pages come through unchanged. A
+// window shows a fake API key page with canary keys of many shapes; the AI reads it every way it can. Like Claude in
+// Chrome the model reads the page as shown, the canaries included (docs/decisions/20261207-loosen-web-gates.md: only
+// the person's stored connection keys are hidden from it); no canary (nor the middle of one) reaches tool_events, the
+// audit log or the server log. Like Claude (docs/decisions/20261130-browser-like-claude.md) nothing is refused or
+// handed over: screenshots and scripts run, and a screenshot shared into the chat is not saved while the page shows a
+// key. Ordinary pages come through unchanged. A
 // password the person gave in the chat and the AI typed is hidden in the answer and every record.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
@@ -82,11 +83,12 @@ const ask = async (...ds: unknown[]) => {
   return { turnId: r.turnId, chatId: chat.id, content: d.data.message.content as string }
 }
 
-/** every value of every row of every table, as text */
-function databaseText(): string {
+/** every value of every row of every table (but `skip`), as text */
+function databaseText(skip: ReadonlySet<string> = new Set()): string {
   const out: string[] = []
   const tables = h.ctx.db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]
   for (const { name } of tables) {
+    if (skip.has(name)) continue
     for (const row of h.ctx.db.query(`SELECT * FROM "${name}"`).all() as Record<string, unknown>[]) {
       for (const v of Object.values(row)) out.push(v instanceof Uint8Array ? Buffer.from(v).toString('utf8') : String(v))
     }
@@ -119,7 +121,7 @@ function filesHolding(root: string, values: readonly string[]): { hits: string[]
 const leaks = (text: string) => VALUES.filter((v) => text.includes(v) || text.includes(middleOf(v)))
 
 describe('browser key guard (canary)', () => {
-  test('a key page read every way: no canary reaches the model, the records, the log or the disk; nothing is refused', async () => {
+  test('a key page read every way: the model reads it as shown; no canary reaches the records or the log; nothing is refused', async () => {
     page = 'key'
     const w = serve(desk)
     try {
@@ -136,32 +138,38 @@ describe('browser key guard (canary)', () => {
       ]
       const said = await ask(...steps.flatMap((s) => [s, { say: '\n=====\n' }]))
       const parts = said.content.split('\n=====\n')
-      // what the model got, step by step (the fake engine says each tool result back exactly as it got it)
-      expect(leaks(said.content)).toEqual([])
-      expect(parts[0]).toContain('[hidden key]')
-      expect(parts[0]).toContain('keep working on the task')
+      // what the model got, step by step (the fake engine says each tool result back exactly as it got it): the page as
+      // shown, like Claude in Chrome ("copy the new API key from this page into .env" works)
+      expect(leaks(parts[0]!).length).toBeGreaterThan(0)
+      expect(parts[0]).not.toContain('[hidden key]')
+      expect(parts[0]).toContain('Keep working on the task')
       expect(said.content).not.toMatch(/Not run|take it from here|Stop using this page|refused/)
-      for (const i of [1, 2, 3, 4]) expect(parts[i]).toContain('[hidden key]')
+      for (const i of [1, 2, 3, 4]) { expect(parts[i]).not.toContain('[hidden key]'); expect(leaks(parts[i]!).length).toBeGreaterThan(0) }
       // the screenshot, the zoom and the batch: taken, the picture reaches the model (like Claude)
       for (const i of [5, 6, 8]) expect(JSON.parse(parts[i]!).images).toEqual([{ mimeType: 'image/png', magic: '89504e470d0a1a0a' }])
       expect(JSON.parse(parts[5]!).text).toContain('The screenshot was not shown in the chat')
-      // the script ran; what it returned is masked
-      expect(parts[7]).toContain('[hidden key]')
+      // the script ran; what it returned reaches the model as it is
+      expect(leaks(parts[7]!).length).toBeGreaterThan(0)
       expect(w.seen.map((s) => s.tool).filter((t) => t === 'computer' || t === 'javascript_tool' || t === 'browser_batch')).toEqual(['computer', 'computer', 'javascript_tool', 'browser_batch'])
       // the shared screenshot is not saved into the chat (the page shows a key)
       expect(fs.existsSync(path.join(h.team, 'users/alice/.attachments', said.chatId))).toBe(false)
 
-      // the records: tool_events (the audit line), audit_log, every table, the server log, every file
+      // the records: tool_events (the audit line), audit_log, the steps kept with the answer, the server log
       const events = h.ctx.db.query('SELECT tool, summary FROM tool_events WHERE turn_id = ? ORDER BY id').all(said.turnId) as { tool: string; summary: string }[]
       expect(leaks(JSON.stringify(events))).toEqual([])
-      expect(events.find((e) => e.tool === 'read_page')!.summary).toMatch(/^read_page -> ok \(\d+ key-like values hidden\)$/)
+      expect(events.find((e) => e.tool === 'read_page')!.summary).toBe('read_page -> ok')
       expect(events.find((e) => e.tool === 'computer')!.summary).toBe('computer -> ok (a shared screenshot not saved: key on the page)')
       expect(leaks(JSON.stringify(h.ctx.db.query('SELECT * FROM audit_log').all()))).toEqual([])
-      expect(leaks(databaseText())).toEqual([])
+      const kept = h.ctx.db.query("SELECT steps, step_notes FROM messages WHERE chat_id = ? AND role = 'assistant'").all(said.chatId)
+      expect(leaks(JSON.stringify(kept))).toEqual([])
       expect(leaks(lines.join('\n'))).toEqual([])
+      // every other table: only the answer holds them (the fake engine says each result back in it; messages and its
+      // search index), as a chat with Claude would
+      expect(leaks(databaseText(new Set(['messages', 'messages_fts', 'messages_fts_content'])))).toEqual([])
+      // on disk: only the database and the engine's own session file (Claude Code's transcript, as in Claude Code)
       for (const root of [h.dataDir, h.team]) {
         const scan = filesHolding(root, VALUES)
-        expect(scan.hits).toEqual([])
+        expect(scan.hits.filter((f) => !/^app\.db(-wal)?$/.test(f) && !/^sessions\/[^/]+\/[^/]+\.jsonl$/.test(f))).toEqual([])
         // the person's own folders are read (a closed folder is one the server keeps from everyone)
         expect(scan.closed.filter((p) => p === '' || p.startsWith('users/alice'))).toEqual([])
       }
@@ -246,7 +254,8 @@ describe('browser key guard (canary)', () => {
   test('the desktop rules: work like Claude, sign in with what the person gives, no refusal of our own', async () => {
     const said = await ask({ echo: 'system' })
     expect(said.content).toContain('Work on the web like Claude does: do what the user asks, signing in included.')
-    expect(said.content).toContain('A key, token or secret that a page shows reaches you as [hidden key]')
+    expect(said.content).toContain('You read a page as it is shown, a key or token on it included')
+    expect(said.content).not.toContain('A key, token or secret that a page shows reaches you as [hidden key]')
     expect(said.content).not.toContain('Never type passwords')
     expect(said.content).not.toContain('stop at the screen that shows the key')
   })

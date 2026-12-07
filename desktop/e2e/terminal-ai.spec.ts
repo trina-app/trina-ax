@@ -477,7 +477,8 @@ test('a whole-home walk; a question for another chat; a long line; queued questi
     const second = await call(ACME, 'terminal_run', { command: 'printf second' }, { chatId: shown })
     await expect(term.getByTestId('term-ask-queued')).toHaveText('질문 1개 더 있어요')
 
-    // Escape: Don't run (only once the card has been on screen for a moment)
+    // Escape: Don't run, once the question has been on the screen for a moment (the card grew for the queued line and
+    // was placed again just now: that turns its buttons off for a second, but a key does not wait for it)
     await settled(term)
     await term.keyboard.press('Escape')
     const r1 = await result(ACME, first.callId)
