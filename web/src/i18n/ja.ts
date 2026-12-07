@@ -3421,7 +3421,7 @@ export const ja: Record<MessageKey, string> = {
   'audit.act.settings.update': "チーム設定を変更",
   'audit.act.speech.key': "音声入力用OpenRouterキーを変更",
   'audit.act.speech.hosted_key': "ホスティング文字起こしキーを変更",
-  "audit.act.hosting.key_escrow": "Trina ホスティングが AI サインインキーを保管用にコピー",
+  "audit.act.hosting.key_escrow": "Trina ホスティングが、サーバーの移行や復元に備えて AI 接続情報を安全にバックアップ",
   "audit.act.hosting.export": "Trina ホスティングが全体をエクスポート",
   "audit.act.hosting.offsite_backup": "Trina ホスティングが外部バックアップを保存",
   // Z — the API engine stopped at its output limit (server/src/engine/api-agent.ts)

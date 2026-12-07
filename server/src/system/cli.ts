@@ -421,8 +421,10 @@ export async function main(argv: string[]): Promise<number> {
       const r = arg(args, '--recipient')
       if (!r) throw new Error('credentials-escrow-out needs --recipient age1…')
       const res = await credentialsEscrowOut(layout.secretsDir, r)
-      // no key yet: nothing was copied
-      if (!('absent' in res)) await hostingCopied(cfg, dbFile, 'hosting.key_escrow', { keyVersion: res.keyVersion }, { event: 'hosting.key_copied', source: `credentials-key-v${res.keyVersion}` })
+      // no key yet: nothing was copied. The control plane takes this copy of every hosted team on day one (and after a
+      // rekey), so it is routine setup: an activity-log line only, no Inbox notice (launch QA 2026-12-07,
+      // docs/decisions/20261207-key-escrow-no-bell.md)
+      if (!('absent' in res)) await hostingCopied(cfg, dbFile, 'hosting.key_escrow', { keyVersion: res.keyVersion }, null)
       out(res)
       return 0
     }
@@ -483,10 +485,10 @@ export async function main(argv: string[]): Promise<number> {
 
 /**
  * The hosting service took a copy of something that is the team's (QA TC-348): the AI connections' key, a full export
- * or an offsite backup. One activity-log line (actor none = the hosting service, like reset-link) and, for the key and
- * the export, a notice to the owners (Inbox, shown always). The notice's source is the audit row, or for the key its
- * version: the same key copied again (a retried job) is one notice, a new key after a rekey is told again. Called after
- * the copy was made, and never fails the command: the export's passphrase is printed only once, after this.
+ * or an offsite backup. One activity-log line (actor none = the hosting service, like reset-link) and, for the export
+ * only, a notice to the owners (Inbox, shown always; its source is the audit row). The key copy and the daily backup
+ * are routine hosting work and give no notice. Called after the copy was made, and never fails the command: the
+ * export's passphrase is printed only once, after this.
  */
 async function hostingCopied(cfg: AppConfig, dbFile: string, action: 'hosting.key_escrow' | 'hosting.export' | 'hosting.offsite_backup', detail: Record<string, unknown>, notice: { event: HostingNoticeEvent; source?: string } | null): Promise<void> {
   try {

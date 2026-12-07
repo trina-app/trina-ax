@@ -3460,7 +3460,7 @@ export const ko = {
   'audit.act.settings.update': '팀 설정 변경',
   'audit.act.speech.key': '음성 입력 OpenRouter 키 변경',
   'audit.act.speech.hosted_key': "호스팅 받아쓰기 키 변경",
-  "audit.act.hosting.key_escrow": "트리나 호스팅이 AI 로그인 키를 보관용으로 복사",
+  "audit.act.hosting.key_escrow": "트리나 호스팅이 서버를 옮기거나 복구할 때 쓰려고 AI 연결 정보를 안전하게 백업",
   "audit.act.hosting.export": "트리나 호스팅이 전체 내보내기",
   "audit.act.hosting.offsite_backup": "트리나 호스팅이 외부 백업 저장",
   // Z — the API engine stopped at its output limit (server/src/engine/api-agent.ts)

@@ -3417,7 +3417,7 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.settings.update": "更改了团队设置",
   "audit.act.speech.key": "更改了语音输入的OpenRouter密钥",
   "audit.act.speech.hosted_key": "更改了托管转写密钥",
-  "audit.act.hosting.key_escrow": "Trina托管复制了AI登录密钥以便妥善保管",
+  "audit.act.hosting.key_escrow": "Trina 托管已安全备份 AI 连接信息，用于迁移或恢复服务器",
   "audit.act.hosting.export": "Trina托管进行了完整导出",
   "audit.act.hosting.offsite_backup": "Trina托管保存了异地备份",
   "chat.error.output_limit": CHAT_ERROR_MESSAGES.output_limit.zh,

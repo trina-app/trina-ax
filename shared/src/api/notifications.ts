@@ -111,8 +111,9 @@ export type PushEventType = z.infer<typeof PushEventType>
  * migration 354; server/src/integrations/connections/file-scan.ts), and account.reset_link to a person when a password reset link
  * was made for their account, on the server or by an admin (reset_link_notices), and account.google_connected to a person when a
  * Google account was connected to their account to sign in with (google_connect_notices, migration 132; Sign in with Google), and things done to the team from
- * outside it (hosting_notices): hosting.key_copied and hosting.exported to the owners when the hosting service copied
- * the AI connections' key or took a full export, relay.address_moved to the owners and admins when the relay stopped
+ * outside it (hosting_notices): hosting.exported to the owners when the hosting service took a full export
+ * (hosting.key_copied, the AI connections' key copy, is no longer made since 2026-12-07: routine setup, activity log
+ * only; docs/decisions/20261207-key-escrow-no-bell.md), relay.address_moved to the owners and admins when the relay stopped
  * taking this server's key because the team address was moved to another key, engine.start_failed to the owners and
  * admins once when the AI could not start on this server (engine_start_notices, migration 127; QA TC-3521), storage.filling
  * to the owners and admins when the team's disk is 80 % and again 95 % full (storage_notices, migration 702;
