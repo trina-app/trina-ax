@@ -275,13 +275,13 @@ export type StartedSkillMerge = z.infer<typeof StartedSkillMerge>
 export const ListSkillSharesQuery = z.object({ status: SkillShareStatus.optional(), source: SkillShareSource.optional(), scope: z.enum(['mine', 'review']).optional() })
 
 export const SKILL_SHARES = {
-  createSkillShare: endpoint({ method: 'POST', path: '/api/skill-shares', auth: 'admin', owner: 'B', stepUp: 'setup', body: CreateSkillShare, response: SkillShare, status: 201,
+  createSkillShare: endpoint({ method: 'POST', path: '/api/skill-shares', auth: 'admin', owner: 'B', body: CreateSkillShare, response: SkillShare, status: 201,
     summary: 'Bring my skills to the team or to one of my groups (owners and admins): the candidates from a picked .claude folder are staged outside the team files, checked (shape, secrets, scripts, plugin, size, personal paths, same name in the target) and judged by one AI turn without tools. Nothing reaches the team before apply.' }),
   listSkillShares: endpoint({ method: 'GET', path: '/api/skill-shares', auth: 'user', owner: 'B', query: ListSkillSharesQuery, response: z.object({ items: z.array(SkillShare) }),
     summary: 'The caller\'s own share proposals, newest first (a Claude Code proposal shows up here as soon as it arrives); scope=review: the open proposals to the caller\'s groups that they may apply.' }),
   getSkillShare: endpoint({ method: 'GET', path: '/api/skill-shares/:id', auth: 'user', owner: 'B', response: SkillShare,
     summary: 'One share proposal of the caller\'s own, or one to a group whose skills folder the caller may write: its candidates with their group and one-line reason, the CLAUDE.md team rule and the tools.' }),
-  setSkillShareTarget: endpoint({ method: 'PATCH', path: '/api/skill-shares/:id', auth: 'admin', owner: 'B', stepUp: 'setup', body: SetSkillShareTarget, response: SkillShare,
+  setSkillShareTarget: endpoint({ method: 'PATCH', path: '/api/skill-shares/:id', auth: 'admin', owner: 'B', body: SetSkillShareTarget, response: SkillShare,
     summary: 'Move one\'s own open share to the team or to one of one\'s groups before anything of it went in; the same-name checks run again against that target. The group\'s members who may write its skills folder are told.' }),
   applySkillShare: endpoint({ method: 'POST', path: '/api/skill-shares/:id/apply', auth: 'user', owner: 'B', body: ApplySkillShare, response: SkillShare,
     summary: 'Share the ticked skills with the team or the target group as the caller (their own save: folder rules, versions, the skill change log); a skill of the same name is merged through a chat with the confirmation card, the CLAUDE.md lines become a team rule and the tools connection templates (no key; the team only). Idempotent per skill.' }),
@@ -289,6 +289,6 @@ export const SKILL_SHARES = {
     summary: 'End the AI check of the caller\'s own share proposal now (Bring my skills stops waiting after 30 seconds): its turn is stopped and the share is ready with nothing recommended (ai failed), so it can be applied and no late answer ticks rows. A share no longer checking is returned as it is.' }),
   dismissSkillShare: endpoint({ method: 'POST', path: '/api/skill-shares/:id/dismiss', auth: 'user', owner: 'B', response: empty, status: 204,
     summary: 'Drop a share proposal of the caller\'s own, or one to a group whose skills folder the caller may write (나중에 하기): its staged files are deleted.' }),
-  startSkillMerge: endpoint({ method: 'POST', path: '/api/skill-shares/merge-chats/:id/start', auth: 'admin', owner: 'B', stepUp: 'setup', response: StartedSkillMerge,
+  startSkillMerge: endpoint({ method: 'POST', path: '/api/skill-shares/merge-chats/:id/start', auth: 'admin', owner: 'B', response: StartedSkillMerge,
     summary: 'Start the merge in a merge chat of the caller\'s own that waits for them (`Chat.mergeWaiting`, made at the end of the welcome steps): its one restricted turn is queued now, while they look at it. Once per chat: a second call starts nothing.' }),
 } as const

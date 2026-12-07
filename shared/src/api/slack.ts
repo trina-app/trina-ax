@@ -125,7 +125,7 @@ export const SlackLinkPreview = z.object({
 export type SlackLinkPreview = z.infer<typeof SlackLinkPreview>
 
 export const SLACK = {
-  slackAdmin: endpoint({ method: 'GET', path: '/api/admin/slack', auth: 'admin', owner: 'C', stepUp: 'setup', query: z.object({ origin: z.string().max(200).optional() }), response: SlackAdmin, summary: 'The Slack connector: state, workspace, the manifest to create the app with. Never a token.' }),
+  slackAdmin: endpoint({ method: 'GET', path: '/api/admin/slack', auth: 'admin', owner: 'C', query: z.object({ origin: z.string().max(200).optional() }), response: SlackAdmin, summary: 'The Slack connector: state, workspace, the manifest to create the app with. Never a token.' }),
   saveSlackTokens: endpoint({ method: 'PUT', path: '/api/admin/slack/tokens', auth: 'owner', owner: 'C', body: SlackTokensBody, response: SlackAdmin, summary: 'Check and save the bot and app-level tokens (sealed in the browser). The owner only. Another workspace than before removes every link.' }),
   setSlackEnabled: endpoint({ method: 'POST', path: '/api/admin/slack/enabled', auth: 'admin', owner: 'C', body: z.object({ enabled: z.boolean() }), response: SlackAdmin, summary: 'Turn the connector on (needs saved tokens) or off.' }),
   removeSlack: endpoint({ method: 'DELETE', path: '/api/admin/slack', auth: 'admin', owner: 'C', response: SlackAdmin, summary: 'Remove the tokens and every link; the connector is off. The team\'s own Slack app (mode own, tokens saved): the owner only (an admin: 403 owner_only).' }),

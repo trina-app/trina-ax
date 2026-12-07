@@ -25,20 +25,16 @@ const sessionOf = async (c: Client) => (await c.call('GET', '/api/me')).session.
 const othersProject = { folder_path: 'projects/heron', trashed_with: null, created_by: 'someone-else' }
 
 describe('principals carry manage from one place', () => {
-  test('an owner who stepped up manages every team project; one who has not does not; outside any request neither', async () => {
+  test('an owner manages every team project, stepped up or not, in a request and outside one (only Google data asks)', async () => {
     const h = await harness('step-up-review-principal', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
       const id = idOf(h, 'olga')
       const sid = await sessionOf(owner)
       const asSession = () => runManaging({ userId: id, manage: sessionCanManage(h.ctx, id, sid) }, () => mayManageProject(h.ctx.files, loadPrincipal(h.ctx.db, id)!, othersProject))
-      expect(await asSession()).toBe(false)
-      // outside any request or turn (a scheduled run): never, where the step-up is on
-      expect(loadPrincipal(h.ctx.db, id)!.manage).toBe(false)
-      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
-      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
       expect(await asSession()).toBe(true)
-      expect(loadPrincipal(h.ctx.db, id)!.manage).toBe(false)
+      // outside any request or turn (a scheduled run): by the role
+      expect(loadPrincipal(h.ctx.db, id)!.manage).toBe(true)
       // members carry no manage at all
       const m = await addMember(h, owner, { username: 'mia' })
       expect(loadPrincipal(h.ctx.db, m.id)!.manage).toBeUndefined()
@@ -56,20 +52,28 @@ describe('principals carry manage from one place', () => {
   })
 })
 
-describe('an owner\'s or admin\'s password change needs a stepped-up sign-in', () => {
-  test('refused from a sign-in without a step-up; done after one; members unchanged', async () => {
+describe('an owner\'s or admin\'s password change needs a stepped-up sign-in once they have a method', () => {
+  test('no method: no step-up; with one: refused from a sign-in without a step-up, done after one; members unchanged', async () => {
     const h = await harness('step-up-review-password', {}, { mfa: 'default' })
     try {
       const owner = await withOwner(h)
-      const r = await owner.try('POST', '/api/auth/password', { currentPassword: OWNER_PW, newPassword: 'new owner horse 43' })
+      // no method yet: nothing to get round, nothing asked
+      expect((await owner.try('POST', '/api/auth/password', { currentPassword: OWNER_PW, newPassword: 'new owner horse 42' })).status).toBe(200)
+      const pw = 'new owner horse 42'
+      const c = h.client({ ip: '10.0.9.1' })
+      await c.login('olga', pw)
+      const e = await c.call('POST', '/api/me/mfa/enrol', { password: pw })
+      await c.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()), trustDevice: false })
+      // a method now: a sign-in without a step-up is refused
+      const plain = h.client({ ip: '10.0.9.3' })
+      await plain.login('olga', pw)
+      const r = await plain.try('POST', '/api/auth/password', { currentPassword: pw, newPassword: 'new owner horse 43' })
       expect(r.status).toBe(403)
       expect(r.body.error.params).toEqual({ reason: 'step_up_required' })
       // the password is unchanged: it still signs in
-      await h.client({ ip: '10.0.9.2' }).login('olga', OWNER_PW)
-      const e = await owner.call('POST', '/api/me/mfa/enrol', { password: OWNER_PW })
-      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
-      const m = await addMember(h, owner, { username: 'mia', password: 'mia river stone 7' })
-      expect((await owner.try('POST', '/api/auth/password', { currentPassword: OWNER_PW, newPassword: 'new owner horse 43' })).status).toBe(200)
+      await h.client({ ip: '10.0.9.2' }).login('olga', pw)
+      const m = await addMember(h, c, { username: 'mia', password: 'mia river stone 7' })
+      expect((await c.try('POST', '/api/auth/password', { currentPassword: pw, newPassword: 'new owner horse 43' })).status).toBe(200)
       expect((await m.client.try('POST', '/api/auth/password', { currentPassword: 'mia river stone 7', newPassword: 'mia river stone 8' })).status).toBe(200)
     } finally { await h.close() }
   })
@@ -107,7 +111,7 @@ describe('locks cannot keep the real person out', () => {
       expect(locked.body.error.params.reason).toBe('step_up_locked')
       // another factor: a recovery code still works
       expect((await late.try('POST', '/api/me/mfa/verify', { code: recovery[0] })).status).toBe(200)
-      expect((await late.try('GET', '/api/admin/audit')).status).toBe(200)
+      expect((await late.try('GET', '/api/admin/google-drive/shares')).status).toBe(200)
     } finally { await h.close() }
   })
 })
@@ -133,7 +137,7 @@ describe('the QA of phase 1: wrong authenticator codes never refuse a recovery c
       expect(wait.body.error.message).not.toContain('잠시')
       // another factor: the recovery code is not refused by the authenticator's limit
       expect((await c.try('POST', '/api/me/mfa/verify', { code: recovery[0] })).status).toBe(200)
-      expect((await c.try('GET', '/api/admin/audit')).status).toBe(200)
+      expect((await c.try('GET', '/api/admin/google-drive/shares')).status).toBe(200)
     } finally { await h.close() }
   })
 
@@ -241,13 +245,13 @@ describe('linking, replacing or removing an owner\'s Google login', () => {
       const other = h.client({ ip: '10.0.7.2' })
       other.device = owner.device
       await other.login('olga', OWNER_PW)
-      expect((await other.try('GET', '/api/admin/audit')).status).toBe(200)
+      expect((await other.try('GET', '/api/admin/google-drive/shares')).status).toBe(200)
       who.sub = '101'; who.email = 'olga.work@acme.test'
       expect((await connect(owner)).location).toBe('/settings/security?google=connected')
       expect(linked()).toBe('101')
       expect((h.ctx.db.query("SELECT google_mfa_seen_at FROM users WHERE username = 'olga'").get() as { google_mfa_seen_at: string | null }).google_mfa_seen_at).toBeNull()
       expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM mfa_trusted_devices WHERE user_id = 'olga'").get() as { n: number }).n).toBe(0)
-      expect((await other.try('GET', '/api/admin/audit')).body.error.params).toEqual({ reason: 'step_up_required' })
+      expect((await other.try('GET', '/api/admin/google-drive/shares')).body.error.params).toEqual({ reason: 'step_up_required' })
       expect((await owner.call('GET', '/api/me')).session.stepUp.verified).toBe(false)
       // disconnecting from a stepped-up sign-in works and ends the step-up again
       h.advance(31_000)
@@ -282,13 +286,13 @@ describe('linking, replacing or removing an owner\'s Google login', () => {
       const same = h.client({ ip: '10.0.7.3' })
       same.device = owner.device
       await same.login('olga', OWNER_PW)
-      expect((await same.try('GET', '/api/admin/audit')).status).toBe(200)
+      expect((await same.try('GET', '/api/admin/google-drive/shares')).status).toBe(200)
       // a link written by a build that did not end the devices: the device no longer steps a sign-in up
       h.ctx.db.query("INSERT INTO login_identities (user_id, provider, subject, email, linked_at) VALUES ('olga', 'google', 'g-other', 'x@acme.test', ?)").run(new Date(h.auth.now()).toISOString())
       const later = h.client({ ip: '10.0.7.3' })
       later.device = owner.device
       await later.login('olga', OWNER_PW)
-      expect((await later.try('GET', '/api/admin/audit')).body.error.params).toEqual({ reason: 'step_up_required' })
+      expect((await later.try('GET', '/api/admin/google-drive/shares')).body.error.params).toEqual({ reason: 'step_up_required' })
     } finally { await h.close() }
   })
 

@@ -72,8 +72,13 @@ interface Team {
   meHits: number
   meUnavailable?: boolean
   anonymousMeGate?: { wait: Promise<void>; release: () => void; hits: number }
+  /** Me.team.autoMode (Auto mode's team value; absent: off) and Me.user.autoModeSet (auto-question.spec.ts) */
+  autoMode?: 'allowed' | 'default'
+  autoModeSet?: boolean
+  /** PUT /api/ai-allowances/auto-mode bodies the app sent */
+  autoPuts: { on: boolean }[]
 }
-const team = (name: string, port: number, direct?: Team['direct']): Team => ({ name, port, direct, sockets: new Map(), results: new Map(), acks: new Map(), waiters: new Map(), seq: 0, skewMs: 0, bridged: new Set(), lanFailures: [], downloadHits: [], meHits: 0 })
+const team = (name: string, port: number, direct?: Team['direct']): Team => ({ name, port, direct, sockets: new Map(), results: new Map(), acks: new Map(), waiters: new Map(), seq: 0, skewMs: 0, bridged: new Set(), lanFailures: [], downloadHits: [], meHits: 0, autoPuts: [] })
 const TEAMS = [team('Acme', 19151), team('Beta', 19152), team('Lan', 19156, { port: 19154, announce: good.fingerprint }), team('Bad', 19157, { port: 19155, announce: good.fingerprint })]
 
 let lanControl: (t: Team, up: boolean) => Promise<void> = async () => {}
@@ -187,9 +192,9 @@ const sessionUser = (req: Request): string => /^u-([a-z0-9-]{1,40})\./.exec(sess
 
 function me(t: Team, user = 'owner'): Me {
   return {
-    user: { id: user, username: user, name: user === 'owner' ? 'Owner' : user, email: null, role: 'owner', locale: 'ko', localeChoice: null, mustChangePassword: false, prefs: {} as Me['user']['prefs'] },
+    user: { id: user, username: user, name: user === 'owner' ? 'Owner' : user, email: null, role: 'owner', locale: 'ko', localeChoice: null, mustChangePassword: false, prefs: {} as Me['user']['prefs'], ...(t.autoModeSet ? { autoModeSet: true as const } : {}) },
     groups: [],
-    team: { name: `${t.name} Team`, defaultLocale: 'ko', ...(t.browserAllowAll === undefined ? {} : { browserAllowAll: t.browserAllowAll }) },
+    team: { name: `${t.name} Team`, defaultLocale: 'ko', ...(t.browserAllowAll === undefined ? {} : { browserAllowAll: t.browserAllowAll }), ...(t.autoMode ? { autoMode: t.autoMode } : {}) },
     session: { id: uuidv7(), client: 'desktop', expiresAt: new Date(Date.now() + 86400_000).toISOString() },
     server: { version: '0.0.0-test', dev: true },
   }
@@ -257,6 +262,22 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
     return json({ ok: true, meHits: t.meHits })
   }
   if (p === '/test/me-hits') return json({ meHits: t.meHits })
+  // Auto mode's team value and whether the person chose (auto-question.spec.ts); the app saves a choice with the PUT
+  if (p === '/test/auto' && req.method === 'POST') {
+    const b = (await req.json()) as { team?: 'allowed' | 'default' | null; set?: boolean }
+    t.autoMode = b.team ?? undefined
+    t.autoModeSet = !!b.set
+    t.autoPuts = []
+    return json({ ok: true })
+  }
+  if (p === '/test/auto-puts') return json({ puts: t.autoPuts })
+  if (p === '/api/ai-allowances/auto-mode' && req.method === 'PUT') {
+    if (!sessionCookie(req)) return json({ error: { code: 'unauthorized', message: 'sign in' } }, 401)
+    const b = (await req.json()) as { on?: boolean }
+    t.autoPuts.push({ on: b.on === true })
+    t.autoModeSet = true
+    return json({ ok: true })
+  }
   if (p === '/api/connect-info') {
     if (!t.direct) return json({ error: { code: 'not_found', message: 'no direct connection' } }, 404)
     return json({ teamId: `team-${t.name.toLowerCase()}`, lanCertSha256: t.direct.announce, lanPort: t.direct.port, lanHosts: ['127.0.0.1'] })
