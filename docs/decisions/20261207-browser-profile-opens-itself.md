@@ -54,3 +54,5 @@
 - **Not:** no new button or setting. The Settings "Open" button keeps its relink path.
 - **Later:** [20261207-browser-two-states](20261207-browser-two-states.md): a profile this rule opens reads Connected
   for people and the AI (no "Closed", no "opens by itself" line); else Not connected with one reason.
+  [20261207-windows-cold-start-wake](20261207-windows-cold-start-wake.md): a browser that is not running also gets
+  the wake page once it is up, and the app takes its focus back on Windows too.

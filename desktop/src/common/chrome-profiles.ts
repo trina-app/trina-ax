@@ -379,22 +379,23 @@ export function browserSpawnEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pr
  * Open a profile on a URL. A browser that is not running starts on the profile first, and the URL follows once it is up:
  * on a cold start Chrome opens command-line tabs before it has loaded the profile's extensions and shows
  * ERR_BLOCKED_BY_CLIENT for an extension page (seen with Chromium 1255 on this Mac). A running browser takes the URL at
- * once (its second process hands it over and exits). `coldUrl: false`: a browser that had to start gets no URL after
- * its own first window (waking a profile: that window is enough). No URL: a running browser opens a window of the
- * profile.
+ * once (its second process hands it over and exits; one that is still starting queues it until it is up). `coldUrl:
+ * false`: a browser that had to start gets no URL after its own first window. No URL: a running browser opens a window
+ * of the profile. `isRunning`: the check for the browser's lock (tests).
  */
-export async function openProfile(o: { binary: string; dataDir: string; passDataDir: boolean; dir: string; url?: string; coldUrl?: boolean; exec?: Exec; running?: boolean; settleMs?: number; platform?: Platform }): Promise<boolean> {
+export async function openProfile(o: { binary: string; dataDir: string; passDataDir: boolean; dir: string; url?: string; coldUrl?: boolean; exec?: Exec; running?: boolean; settleMs?: number; platform?: Platform; isRunning?: () => boolean }): Promise<boolean> {
   const exec = o.exec ?? execBrowser
   if (!isProfileDir(o.dir)) return false
   // the folder only when it is not the browser's default (tests): an explicit default changes nothing but is not needed
   const base = [...(o.passDataDir ? [`--user-data-dir=${o.dataDir}`] : []), `--profile-directory=${o.dir}`]
   // a browser that is not running starts on the profile first (Windows: its lockfile; elsewhere SingletonLock)
   const platform = o.platform ?? process.platform
-  const running = o.running ?? browserRunning(o.dataDir, platform)
+  const isRunning = o.isRunning ?? (() => browserRunning(o.dataDir, platform))
+  const running = o.running ?? isRunning()
   if (!running) {
     if (!(await exec(o.binary, [...base, '--no-first-run', '--no-default-browser-check']))) return false
     const end = Date.now() + 10_000
-    while (!browserRunning(o.dataDir, platform) && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
+    while (!isRunning() && Date.now() < end) await new Promise((r) => setTimeout(r, 200))
     await new Promise((r) => setTimeout(r, o.settleMs ?? 2500))
     if (!o.url || o.coldUrl === false) return true
   }

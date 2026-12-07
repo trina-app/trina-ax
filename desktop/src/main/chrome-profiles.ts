@@ -50,13 +50,23 @@ export interface ChromeProfilesDeps {
   /** how many times a `hello`'s mark is looked for (400 ms apart) */
   findTries?: number
   /** called before the app opens a profile for the AI (open): the returned function gives the app's window its focus
-   * back when it had it (the browser takes focus when it opens a window) */
-  keepFocus?: () => () => void
-  /** how long after opening the focus goes back (tests) */
+   * back when it had it (the browser takes focus when it opens a window); `done`: nothing more is wanted (the window
+   * had no focus, has it again, or lost it to the person after a focus-back) */
+  keepFocus?: (done: () => void) => () => void
+  /** how long after opening a running browser the focus goes back (tests) */
   focusBackMs?: number
+  /** how long after starting a browser the focus goes back at the latest when the profile has not said hello (tests) */
+  coldFocusBackMs?: number
+  /** a browser that had to start (tests: its lock file, and how long it is given after it) */
+  isRunning?: (dataDir: string) => boolean
+  settleMs?: number
 }
 
 const ASK_MS = 20_000
+/** a profile the app opened for the AI gives the app's window its focus back once more when its extension says hello
+ * (the profile is up: a browser that had to start shows its window late, on Windows seconds after its lock file) for
+ * this long after the open (the server waits 25 s for it) */
+export const WAKE_FOCUS_MS = 30_000
 /** a profile whose store page the app opened links itself by its extension's install for this long after */
 export const STORE_WAIT_MS = 30 * 60_000
 
@@ -86,6 +96,8 @@ export class ChromeProfilesHost {
   private held = new Map<string, string>()
   /** "<browser>/<dir>" → when the app opened that profile on the store page (Add to Chrome, Connect all, an AI's connect) */
   private storeOpened = new Map<string, number>()
+  /** "<browser>/<dir>" → the focus-back of an open for the AI, until its profile says hello (WAKE_FOCUS_MS) */
+  private waking = new Map<string, { back: () => void; until: number }>()
 
   constructor(private d: ChromeProfilesDeps) {
     this.env = d.env ?? { platform: process.platform, home: os.homedir(), env: process.env, overrides: d.dev }
@@ -246,6 +258,9 @@ export class ChromeProfilesHost {
     if (!p) return { type: 'error', reason: 'refused' }
     const key = appProfileKey(computer, p.browser, p.dir)
     const team = this.d.team()
+    // a profile the app opened for the AI is up: the app's window takes its focus back (once)
+    const w = this.waking.get(`${p.browser}/${p.dir}`)
+    if (w) { this.waking.delete(`${p.browser}/${p.dir}`); if (Date.now() <= w.until) w.back() }
     if (h.linkId) {
       this.held.set(key, h.linkId)
       if (this.held.size > 200) this.held.delete(this.held.keys().next().value!)
@@ -324,10 +339,13 @@ export class ChromeProfilesHost {
 
   /**
    * Open a linked profile that is closed, so its extension connects and the AI's browser call goes on (docs/decisions/
-   * 20261207-browser-profile-opens-itself.md). Only a profile of this computer with the extension in it. A running
-   * browser opens the extension's wake page in it (`page`: the extension knows it; it minimises its window or closes
-   * itself), else a plain window of the profile; a browser that is not running starts on the profile (its own first
-   * window, no page after it). The app's window takes its focus back. No pair code, no nonce: the link is not renewed.
+   * 20261207-browser-profile-opens-itself.md, 20261207-windows-cold-start-wake.md). Only a profile of this computer
+   * with the extension in it. The browser opens the extension's wake page in the profile (`page`: the extension knows
+   * it; it minimises its window or closes itself, and its message wakes the extension's worker at once), else a plain
+   * window of the profile; a browser that is not running starts on the profile first and gets the wake page once it is
+   * up. The app's window takes its focus back after the open (a started browser: at its hello) and when the profile
+   * says hello, not after the person went elsewhere. No pair code,
+   * no nonce: the link is not renewed.
    */
   async open(p: { browser: unknown; dir: unknown; page?: unknown }): Promise<'opened' | 'failed'> {
     if (typeof p?.browser !== 'string' || typeof p.dir !== 'string' || !BROWSERS.includes(p.browser as never)) return 'failed'
@@ -337,10 +355,22 @@ export class ChromeProfilesHost {
     const binary = browserBinary(browser, this.env)
     const dataDir = dirs[browser]
     if (!found?.id || !binary || !dataDir) return 'failed'
-    const back = this.d.keepFocus?.()
-    const running = browserRunning(dataDir, this.env.platform)
-    const ok = await openProfile({ binary, dataDir, passDataDir: overridden, dir: found.dir, running, platform: this.env.platform, coldUrl: false, ...(p.page === true ? { url: wakePageUrl(found.id) } : {}), ...(this.d.exec ? { exec: this.d.exec } : {}) })
-    if (ok && back) setTimeout(back, this.d.focusBackMs ?? 1500).unref?.()
+    const wakeKey = `${browser}/${found.dir}`
+    let entry: { back: () => void; until: number } | undefined
+    // nothing more wanted (the person went elsewhere after a focus-back, or the window has its focus): no focus at hello
+    const back = this.d.keepFocus?.(() => { if (entry && this.waking.get(wakeKey) === entry) this.waking.delete(wakeKey) })
+    const isRunning = this.d.isRunning ? () => this.d.isRunning!(dataDir) : () => browserRunning(dataDir, this.env.platform)
+    const running = isRunning()
+    // a browser that had to start: the wake page follows its own first window (no plain window: nothing to follow)
+    const ok = await openProfile({ binary, dataDir, passDataDir: overridden, dir: found.dir, running, isRunning, platform: this.env.platform, ...(this.d.settleMs !== undefined ? { settleMs: this.d.settleMs } : {}), ...(p.page === true ? { url: wakePageUrl(found.id) } : { coldUrl: false }), ...(this.d.exec ? { exec: this.d.exec } : {}) })
+    if (ok && back) {
+      entry = { back, until: Date.now() + WAKE_FOCUS_MS }
+      this.waking.set(wakeKey, entry)
+      if (this.waking.size > 20) this.waking.delete(this.waking.keys().next().value!)
+      // a browser that had to start shows its window late (Windows: seconds after its lock file), and a focus lost after
+      // a focus-back counts as the person's: its first focus-back waits for the profile's hello, at the latest this long
+      setTimeout(back, running ? this.d.focusBackMs ?? 1500 : this.d.coldFocusBackMs ?? 10_000).unref?.()
+    }
     return ok ? 'opened' : 'failed'
   }
 
