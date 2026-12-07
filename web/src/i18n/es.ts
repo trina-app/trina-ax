@@ -850,6 +850,7 @@ export const es: Record<MessageKey, string> = {
   "outbox.pausedStopped": "Detuvo la respuesta, así que aún no se ha enviado.",
   "outbox.pausedError": "La respuesta no terminó, así que aún no se ha enviado.",
   "outbox.pausedErrorWhy": "Aún no se ha enviado: {reason}",
+  "outbox.notRestored": "No se pudieron recuperar algunos mensajes que esperaban para enviarse ({n}): el archivo ya no estaba o el chat no podía recibirlos.",
   "outbox.pausedAway": "Este mensaje aún no se ha enviado.",
   "outbox.sendNow": "Enviar ahora",
   "outbox.edit": "Editar mensaje en espera",

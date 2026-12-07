@@ -998,8 +998,8 @@ export const chatsRoutes: RouteModule = {
       if (!body.upload && rt.activeTurnUser(a.row.id) === auth.user.id) rt.askerTyped(a.row.id, auth.user.id)
       return rt.sendQueue.add(a.row.id, auth.user.id, input, queuedFrom(c, auth))
     })
-    kit.handle(API.editQueued, ({ c, params, body, auth }) => rt.sendQueue.edit(chatOf(rt, c, auth, params.id, 'continue').row.id, auth.user.id, params.itemId, body.content))
-    kit.handle(API.removeQueued, ({ c, params, auth }) => rt.sendQueue.remove(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id, params.itemId))
+    kit.handle(API.editQueued, ({ c, params, body, auth }) => rt.sendQueue.edit(chatOf(rt, c, auth, params.id, 'continue').row.id, auth.user.id, params.itemId, body.content, c.get('locale')))
+    kit.handle(API.removeQueued, ({ c, params, auth }) => rt.sendQueue.remove(chatOf(rt, c, auth, params.id, 'view').row.id, auth.user.id, params.itemId, c.get('locale')))
     kit.handle(API.sendQueuedNow, async ({ c, params, body, auth }) => {
       const a = chatOf(rt, c, auth, params.id, 'continue')
       const extra = body.extra ? await queuedInput(a, auth, body.extra, c.get('locale')) : null

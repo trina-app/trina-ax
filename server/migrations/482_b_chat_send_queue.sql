@@ -16,6 +16,8 @@ CREATE TABLE chat_queued_messages (
   after_id TEXT,
   time_zone TEXT,
   seq INTEGER NOT NULL,
+  -- 1: from a browser's old stored queue (an upload), never sent by itself, only by "Send now"
+  held INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (chat_id, user_id, id)
@@ -39,5 +41,10 @@ CREATE TABLE chat_queued_state (
   window_id TEXT,
   -- ms since the epoch: an edit in progress holds their messages until then
   editing_until INTEGER,
+  -- the send on its way: its clientMessageId and the ids of the messages it takes (JSON), kept until it is done, so a
+  -- send tried again after a restart is the same message (the server answers a repeated id with the first result), and
+  -- those messages cannot be edited or taken back meanwhile
+  sending_id TEXT,
+  sending_ids TEXT,
   PRIMARY KEY (chat_id, user_id)
 );

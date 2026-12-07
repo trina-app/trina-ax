@@ -850,6 +850,7 @@ export const ja: Record<MessageKey, string> = {
   "outbox.pausedStopped": "回答を停止したため、まだ送信していません。",
   "outbox.pausedError": "回答が完了しなかったため、まだ送信していません。",
   "outbox.pausedErrorWhy": "まだ送信していません: {reason}",
+  "outbox.notRestored": "送信待ちだったメッセージの一部（{n}件）を復元できませんでした。ファイルがなくなったか、このチャットに送れないメッセージでした。",
   "outbox.pausedAway": "まだ送信していないメッセージです。",
   "outbox.sendNow": "今すぐ送信",
   "outbox.edit": "送信待ちのメッセージを編集",

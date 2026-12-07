@@ -156,10 +156,15 @@ describe('server send queue', () => {
     expect(ev?.data.queue.items).toEqual([])
   })
 
-  test('at most 10 wait: the 11th is refused 409 queue_full', async () => {
+  test('at most 10 wait: the 11th is refused 409 queue_full; uploads of an old stored queue do not use them up', async () => {
     const chat = await h.api('carol').call(API.createChat, { body: {} })
-    for (let i = 0; i < 10; i++) await add('carol', chat.id, `m${i}`, { upload: true })
+    for (let i = 0; i < 12; i++) await add('carol', chat.id, `old ${i}`, { upload: true })
+    await send('carol', chat.id, 'slow\n' + fake({ sleep: 20_000 }, { say: 'never' }))
+    await waitFor(() => h.rt().runState(chat.id) === 'running', { timeoutMs: 5000 })
+    for (let i = 0; i < 10; i++) await add('carol', chat.id, `m${i}`)
     const full = await errOf(add('carol', chat.id, 'one more'))
     expect([full.status, full.body.params?.reason]).toEqual([409, 'queue_full'])
+    await h.api('carol').call(API.stop, { params: { id: chat.id } })
+    await idle(chat.id)
   })
 })

@@ -35,6 +35,15 @@
   - **Shared chats, first queued first sent:** people are ordered by when they started waiting; a send moves the
     sender to the back while more of theirs wait. A send that reaches `POST /messages` while someone else waits
     unpaused is refused 409 `shared_chat_next`, naming nobody (the web then queues it).
+- **One send, one message:** before a send goes, the server writes down its clientMessageId and the messages it takes
+  (`sending_id`, `sending_ids`). A send tried again (a restart between the turn and the rows' removal, a busy chat) is the
+  same message under the same id, so the server's repeated-id answer makes no second one, and a message added since goes
+  after it. Meanwhile those messages cannot be edited or taken back: 409 `queue_sending` with plain words ("This message
+  is being sent right now …"); the others can.
+- **Refusals that will not pass by themselves** (the chat turned confidential, a file a shared chat cannot take, a
+  budget, a file no longer there) pause the queue with the reason instead of being tried every few seconds; it stays
+  paused when the cause is gone (a chat no longer confidential) until the person presses Send now. Only an answer still
+  running or ending, or someone else first, is tried again.
 - **Privacy:** what waits is only ever sent to its author: the `chat.queue` event goes to the author's sessions only,
   and `GET` returns only mine. The others in a shared chat see `Chat.shared.waiting`, how many other people wait, as
   before: never names, text or files. The server stores the attachments it resolved itself, never the client's copy.
@@ -43,8 +52,12 @@
   its creator's. A send that fails for a reason that will not pass (access, budget, a file no longer there) pauses the
   queue with `error` and its reason; a lost chat removes it.
 - **Moving from the browser:** on first load the web uploads each stored queue (`upload: true`), then clears it. The
-  server dedupes by id (two devices uploading the same queue make one copy) and keeps uploads paused (`away`), so an
-  old stored queue never sends by itself. Up to 50 per chat for an upload.
+  server dedupes by id (two devices uploading the same queue make one copy) and holds every upload (`held`), also next to
+  messages that go by themselves: an old stored message never sends by itself, only with Send now (the queue shows
+  `away` while only held ones are left). Uploads may bring up to 50 in all; the person's own messages keep their 10. A
+  stored message whose files are refused goes again without them; one the server will never take (any other 400, a
+  computer file in a shared chat, a full queue) is dropped, and the person is told once that some could not be
+  restored, so a stored queue never loops on every load.
 - **Old pages, one release:** `PUT /api/chats/:id/waiting` and the 409 `shared_chat_next` stay for pages loaded before
   this release (open tabs, the phone's web view): their places still order sends, and they count in
   `Chat.shared.waiting`. The next minor release removes them (the route then answers 409 `reload`).

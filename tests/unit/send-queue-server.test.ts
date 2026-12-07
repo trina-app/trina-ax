@@ -52,6 +52,13 @@ function setup(o: { busy?: boolean; legacyAhead?: (chatId: string, userId: strin
   return { db, q, events, changed, sent, state, settle, end }
 }
 
+/** a second queue over the same database (a restart), with its own sender */
+function restart(db: Database, sender: (s: QueueSend) => Promise<unknown>, busy = () => false) {
+  const q = new SendQueue({ db, activeTurn: () => (busy() ? 't' : null), endingUnconfirmed: () => false, publishTo() {}, chatChanged() {}, legacyAhead: () => false, log: { warn() {}, info() {} } })
+  q.setSender(sender)
+  return q
+}
+
 describe('server send queue', () => {
   test('a message added while an answer runs waits; it goes as the person when the answer ends, one message for all', async () => {
     const { q, sent, end, settle } = setup({ busy: true })
@@ -264,5 +271,83 @@ describe('server send queue', () => {
     q.remove(CHAT, 'alice', a)
     expect(db.query('SELECT COUNT(*) n FROM chat_queued_state').get()).toEqual({ n: 0 })
     expect(() => q.edit(CHAT, 'alice', a, 'gone')).toThrow(HttpError)
+  })
+
+  test('a restart between the turn and the rows\' removal: the retry is the same message (same id), a message added since goes after', async () => {
+    const sentIds: string[] = []
+    // the first send reaches the turn but the server stops before the rows go (it never answers)
+    const { q, db, settle } = setup({ send: (x) => { sentIds.push(x.body.clientMessageId); return new Promise(() => {}) } })
+    const a = id()
+    q.add(CHAT, 'alice', { id: a, content: 'one' }, from)
+    await settle()
+    expect(sentIds).toEqual([`${a}.1`])
+    q.stop()
+    const after: QueueSend[] = []
+    let busy = false
+    const q2 = restart(db, async (x) => { after.push(x); busy = true; return null }, () => busy)
+    // the person queues another one after the restart, while nothing runs
+    q2.add(CHAT, 'alice', { id: id(), content: 'two' }, from)
+    await settle()
+    expect(after.map((x) => [x.body.clientMessageId, x.body.content])).toEqual([[`${a}.1`, 'one']])
+    busy = false
+    q2.answerEnded(CHAT, 't', 'alice', 'done')
+    await settle()
+    expect(after.map((x) => x.body.content)).toEqual(['one', 'two'])
+  })
+
+  test('while a send is on its way its messages cannot be edited or taken back (409 queue_sending); others can', async () => {
+    let finish!: () => void
+    const { q, sent, settle, state } = setup({ send: (x) => { sent.push(x); return new Promise<void>((r) => { finish = () => { state.busy = true; r() } }) } })
+    const a = id()
+    q.add(CHAT, 'alice', { id: a, content: 'going' }, from)
+    await settle()
+    expect(sent).toHaveLength(1)
+    for (const f of [() => q.edit(CHAT, 'alice', a, 'changed', 'en'), () => q.remove(CHAT, 'alice', a, 'en')]) {
+      try { f(); throw new Error('not refused') } catch (e) { expect([(e as HttpError).code, (e as HttpError).extra.params?.reason]).toEqual(['conflict', 'queue_sending']); expect((e as HttpError).userMessage).toContain('being sent') }
+    }
+    const b = id()
+    q.add(CHAT, 'alice', { id: b, content: 'later' }, from)
+    q.edit(CHAT, 'alice', b, 'later, edited', 'en')
+    finish()
+    await settle()
+    expect(sent[0]!.body.content).toBe('going')
+    expect(q.view(CHAT, 'alice').items.map((i) => i.content)).toEqual(['later, edited'])
+  })
+
+  test('a chat that turned confidential pauses the queue with its reason (no retry every sweep); off again, it waits for Send now', async () => {
+    let confidential = true
+    let tries = 0
+    const { q, sent, settle } = setup({ send: async (x) => { tries++; if (confidential) throw new HttpError('conflict', 'This chat is confidential now.', { params: { reason: 'safe_ops' } }); sent.push(x); return null } })
+    q.add(CHAT, 'alice', { id: id(), content: 'hold' }, from)
+    await settle()
+    expect(q.view(CHAT, 'alice')).toMatchObject({ paused: 'error', error: 'This chat is confidential now.' })
+    q.sweep(); q.sweep()
+    await settle()
+    expect(tries).toBe(1)
+    confidential = false
+    q.sweep()
+    await settle()
+    expect(sent).toHaveLength(0)
+    q.sendNow(CHAT, 'alice', null, from)
+    await settle()
+    expect(sent.map((x) => x.body.content)).toEqual(['hold'])
+  })
+
+  test('an upload is always held, also next to messages that go by themselves; 50 in all for uploads, 10 for the rest', async () => {
+    const { q, sent, end } = setup({ busy: true })
+    q.add(CHAT, 'alice', { id: id(), content: 'live' }, from)
+    q.add(CHAT, 'alice', { id: id(), content: 'old', upload: true }, from)
+    expect(q.view(CHAT, 'alice').paused).toBeNull()
+    await end('bob')
+    expect(sent.map((x) => x.body.content)).toEqual(['live'])
+    expect(q.view(CHAT, 'alice')).toMatchObject({ items: [expect.objectContaining({ content: 'old' })], paused: 'away' })
+    expect(q.waiting(CHAT)).toEqual([])
+    const fresh = setup({ busy: true })
+    for (let i = 0; i < 45; i++) fresh.q.add(CHAT, 'alice', { id: id(), content: `u${i}`, upload: true }, from)
+    // the person's own messages still have their 10
+    for (let i = 0; i < QUEUE_ITEMS_MAX; i++) fresh.q.add(CHAT, 'alice', { id: id(), content: `m${i}` }, from)
+    expect(() => fresh.q.add(CHAT, 'alice', { id: id(), content: 'eleventh' }, from)).toThrow(HttpError)
+    // uploads stop at 50 in all
+    expect(() => fresh.q.add(CHAT, 'alice', { id: id(), content: 'u-more', upload: true }, from)).toThrow(HttpError)
   })
 })

@@ -232,6 +232,22 @@ describe('editing, taking back, Stop', () => {
     expect(queue.items.map((i) => i.content)).toEqual(['first'])
   })
 
+  test('an edit or take-back while the server sends that message: refused, the person is told why, the queue shows it as it is', async () => {
+    running()
+    useSendQueue.getState().enqueue(me.id, CHAT, { provenance: TYPED, content: 'on its way', attachments: [], author: me })
+    await tick()
+    const [a] = shown()!.items
+    override = (m) => (m === 'PATCH' || m === 'DELETE' ? json({ error: { code: 'conflict', message: 'This message is being sent right now, so it can no longer be changed or taken back.', params: { reason: 'queue_sending' } } }, 409) : null)
+    const before = useUi.getState().toasts.length
+    useSendQueue.getState().update(CHAT, a!.id, 'changed')
+    await tick(5)
+    expect(useUi.getState().toasts.slice(before).map((x) => x.text)).toEqual(['This message is being sent right now, so it can no longer be changed or taken back.'])
+    expect(shown()!.items[0]!.content).toBe('on its way')
+    useSendQueue.getState().remove(CHAT, a!.id)
+    await tick(5)
+    expect(shown()!.items.map((i) => i.content)).toEqual(['on its way'])
+  })
+
   test('an open edit is said to the server and said again while it lasts; its end says null once', async () => {
     queueTimings.editingRefreshMs = 15
     try {
@@ -328,6 +344,41 @@ describe('the queue an older page kept in this browser', () => {
     expect(posts()).toHaveLength(4)
     expect(queue.items.map((i) => i.content)).toEqual(['first', 'second'])
     expect(stored.has(queueKey(me.id, CHAT))).toBe(false)
+  })
+
+  test('a message whose file is gone goes again without it; the stored copy goes and the person is told once', async () => {
+    const items = [old('with a lost file', { attachments: [att('gone.txt')] }), old('next one')]
+    stored.set(queueKey(me.id, CHAT), serializeQueue({ items, paused: null, after: null }))
+    override = (m, p, b) => (m === 'POST' && p === base && b.attachmentIds?.length ? err(400, 'validation', { reason: 'team_files_unavailable' }) : null)
+    const toasts = () => useUi.getState().toasts.filter((x) => x.level === 'warn')
+    const before = toasts().length
+    await uploadStoredQueues(me.id)
+    expect(posts().map((c) => [c.body.content, c.body.attachmentIds])).toEqual([['with a lost file', [items[0]!.attachments[0]!.id]], ['with a lost file', []], ['next one', []]])
+    expect(queue.items.map((i) => i.content)).toEqual(['with a lost file', 'next one'])
+    expect(stored.has(queueKey(me.id, CHAT))).toBe(false)
+    expect(toasts().length).toBe(before + 1)
+    // the next load has nothing left to try
+    forgetUploadsForTest()
+    await uploadStoredQueues(me.id)
+    expect(posts()).toHaveLength(3)
+  })
+
+  test('one the server will never take (another 400, a computer file in a shared chat, a full queue) is dropped, the rest go, no loop', async () => {
+    const items = [old('bad'), old('shared upload'), old('full'), old('fine')]
+    stored.set(queueKey(me.id, CHAT), serializeQueue({ items, paused: null, after: null }))
+    override = (m, p, b) => {
+      if (m !== 'POST' || p !== base) return null
+      if (b.content === 'bad') return err(400, 'validation')
+      if (b.content === 'shared upload') return err(409, 'conflict', { reason: 'shared_chat_upload' })
+      if (b.content === 'full') return err(409, 'conflict', { reason: 'queue_full' })
+      return null
+    }
+    const toasts = () => useUi.getState().toasts.filter((x) => x.level === 'warn')
+    const before = toasts().length
+    await uploadStoredQueues(me.id)
+    expect(queue.items.map((i) => i.content)).toEqual(['fine'])
+    expect(stored.has(queueKey(me.id, CHAT))).toBe(false)
+    expect(toasts().length).toBe(before + 1)
   })
 
   test('a chat that is gone or no longer mine (404, 403): the stored copy goes', async () => {

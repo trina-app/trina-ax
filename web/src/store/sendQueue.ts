@@ -221,7 +221,7 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
       if (s) applyServer(chatId, { ...s, items: s.items.filter((i) => i.id !== id) })
       const gen = generation
       const since = heard.get(chatId) ?? 0
-      void api.call(API.removeQueued, { params: { id: chatId, itemId: id } }).then((q) => { if (gen === generation) answered(chatId, since, q) }, () => { if (gen === generation) refresh(chatId) })
+      void api.call(API.removeQueued, { params: { id: chatId, itemId: id } }).then((q) => { if (gen === generation) answered(chatId, since, q) }, (e: unknown) => { if (gen === generation) { sendingNow(e); refresh(chatId) } })
     },
 
     update(chatId, id, content) {
@@ -237,7 +237,7 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
       if (s) applyServer(chatId, { ...s, items: s.items.map((i) => (i.id === id ? { ...i, content } : i)) })
       const gen = generation
       const since = heard.get(chatId) ?? 0
-      void api.call(API.editQueued, { params: { id: chatId, itemId: id }, body: { content } }).then((q) => { if (gen === generation) answered(chatId, since, q) }, () => { if (gen === generation) refresh(chatId) })
+      void api.call(API.editQueued, { params: { id: chatId, itemId: id }, body: { content } }).then((q) => { if (gen === generation) answered(chatId, since, q) }, (e: unknown) => { if (gen === generation) { sendingNow(e); refresh(chatId) } })
     },
 
     setEditing(chatId, id) {
@@ -372,11 +372,25 @@ function uploadBody(it: StoredQueued): AddQueuedBody | null {
   }
 }
 
+/** The server is sending that message right now (409 queue_sending): the change did not happen; say why, in its words
+ * (the queue is read again, so the message shows as it is). */
+function sendingNow(e: unknown) {
+  if (e instanceof ApiError && e.status === 409 && e.body.params?.reason === 'queue_sending') toast({ level: 'info', text: e.body.message })
+}
+
+/** A refusal of an uploaded message that will never pass (QA review of #1205): a file that is no longer there or that a
+ * shared chat cannot take, a message the server will not keep, a full queue. */
+const attachmentRefused = (e: ApiError) => e.status === 400 && (e.body.params?.reason === 'team_files_unavailable' || !!e.body.fields?.['body.attachmentIds'])
+const willNotPass = (e: ApiError) => e.status === 400 || (e.status === 409 && (e.body.params?.reason === 'shared_chat_upload' || e.body.params?.reason === 'queue_full'))
+
 /**
  * The queues an older page kept in this browser for `userId` (mycel.queue:<user>:<chat>), each message posted in order
  * with `upload`: the server keeps them paused ("Send now"), and a second upload of the same queue (another tab, a
- * second try) changes nothing, as the ids are the same. A queue goes from storage once all of it went in, or when the
- * chat is gone or no longer mine (404, 403); on any other failure it stays and is tried again on the next load.
+ * second try) changes nothing, as the ids are the same. A message whose files are refused goes again without them; one
+ * the server will never take (any other 400, a computer file in a shared chat, a full queue) is dropped, and the person
+ * is told once that some could not be restored, so a stored queue never loops on every load. A queue goes from storage
+ * once all of it went in or was dropped, or when the chat is gone or no longer mine (404, 403); on any other failure
+ * (offline, a 5xx) it stays and is tried again on the next load.
  */
 export async function uploadStoredQueues(userId: string): Promise<void> {
   if (uploaded.has(userId)) return
@@ -398,6 +412,7 @@ export async function uploadStoredQueues(userId: string): Promise<void> {
   } catch {
     return
   }
+  let lost = 0
   for (const key of keys) {
     const chatId = key.slice(prefix.length)
     let raw: string | null = null
@@ -413,8 +428,18 @@ export async function uploadStoredQueues(userId: string): Promise<void> {
       } catch (e) {
         // the chat is gone or no longer mine: nothing to keep them for
         if (e instanceof ApiError && (e.status === 404 || e.status === 403)) break
-        done = false
-        break
+        if (!(e instanceof ApiError) || !willNotPass(e)) { done = false; break }
+        // its files cannot come along: the text goes on its own, when there is any
+        if (attachmentRefused(e) && body.attachmentIds.length && body.content.trim()) {
+          try {
+            last = await api.call(API.addQueued, { params: { id: chatId }, body: { ...body, attachmentIds: [] } })
+            lost++
+            continue
+          } catch (e2) {
+            if (!(e2 instanceof ApiError) || !willNotPass(e2)) { done = false; break }
+          }
+        }
+        lost++
       }
     }
     if (done) try { store.removeItem(key) } catch { /* blocked: tried again next time, the server dedupes */ }
@@ -422,6 +447,7 @@ export async function uploadStoredQueues(userId: string): Promise<void> {
     const s = useSendQueue.getState()
     if (last && s.userId === userId) s.apply(chatId, last)
   }
+  if (lost) toast({ level: 'warn', text: t('outbox.notRestored', { n: lost }) })
 }
 /** tests: forget which people were uploaded in this page load */
 export const forgetUploadsForTest = () => uploaded.clear()

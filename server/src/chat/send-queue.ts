@@ -11,8 +11,9 @@
 // - An answer of theirs that stopped or failed pauses their messages ("Send now"), unless they pressed Stop with
 //   queued/stop-sends first (Claude Code's Esc: what waits goes at once). Someone else's answer never pauses them.
 import type { Database } from 'bun:sqlite'
-import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, QUEUE_ITEMS_MAX, QUEUE_UPLOAD_MAX, type Attachment, type ChatQueue, type MessageStatus, type QueuedMessage, type QueuedProvenance, type QueuePause } from '@mycel/shared/api'
+import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, QUEUE_ITEMS_MAX, QUEUE_UPLOAD_MAX, type Attachment, type Locale, type ChatQueue, type MessageStatus, type QueuedMessage, type QueuedProvenance, type QueuePause } from '@mycel/shared/api'
 import { HttpError } from '../http/errors'
+import { tr } from './i18n'
 
 /** how often chats with messages that may go are looked at (an end not confirmed yet, a page of the old kind ahead) */
 export const SWEEP_MS = 3_000
@@ -47,8 +48,8 @@ export interface QueueHost {
   log: { warn(msg: string, o?: Record<string, unknown>): void; info(msg: string, o?: Record<string, unknown>): void }
 }
 
-interface ItemRow { id: string; user_id: string; content: string; attachments: string; lead: string | null; provenance: string | null; after_id: string | null; time_zone: string | null; seq: number; created_at: string }
-interface StateRow { chat_id: string; user_id: string; since: string; paused: string | null; error: string | null; stop_turn: string | null; session_id: string | null; client_kind: string | null; window_id: string | null; editing_until: number | null }
+interface ItemRow { id: string; user_id: string; content: string; attachments: string; lead: string | null; provenance: string | null; after_id: string | null; time_zone: string | null; seq: number; held: number; created_at: string }
+interface StateRow { chat_id: string; user_id: string; since: string; paused: string | null; error: string | null; stop_turn: string | null; session_id: string | null; client_kind: string | null; window_id: string | null; editing_until: number | null; sending_id: string | null; sending_ids: string | null }
 
 const parseJson = <T>(s: string | null, fallback: T): T => { if (!s) return fallback; try { return JSON.parse(s) as T } catch { return fallback } }
 const pauseOf = (v: string | null): QueuePause | null => (v === 'stopped' || v === 'error' || v === 'away' ? v : null)
@@ -88,6 +89,10 @@ export function combine(items: readonly QueuedMessage[]): { take: QueuedMessage[
 /** The clientMessageId of a combined send: the same messages give the same id, so a send tried twice (a restart in
  * between) makes one message (the server answers a repeated id with the first result). */
 export const combinedClientId = (take: readonly { id: string }[]) => `${take[0]!.id}.${take.length}`
+
+/** A conflict that passes by itself (an answer still running or ending, someone else first): the same send is tried
+ * again. Any other conflict (the chat turned confidential, a file a shared chat cannot take …) pauses with its reason. */
+const PASSING_CONFLICTS = new Set([undefined, 'earlier_answer_ending', 'shared_chat_busy', 'shared_chat_next', 'chat_busy'])
 
 export interface AddInput {
   id: string
@@ -134,19 +139,29 @@ export class SendQueue {
   view(chatId: string, userId: string): ChatQueue {
     const rows = this.db.query('SELECT * FROM chat_queued_messages WHERE chat_id = ? AND user_id = ? ORDER BY seq, created_at, id').all(chatId, userId) as ItemRow[]
     const st = this.state(chatId, userId)
-    return { chatId, items: rows.map(toItem), paused: rows.length ? pauseOf(st?.paused ?? null) : null, ...(rows.length && st?.error ? { error: st.error } : {}) }
+    // only uploads of an old stored queue left: they wait for "Send now" ('away')
+    const paused = !rows.length ? null : pauseOf(st?.paused ?? null) ?? (rows.every((r) => r.held) ? 'away' : null)
+    return { chatId, items: rows.map(toItem), paused, ...(rows.length && st?.error ? { error: st.error } : {}) }
+  }
+  /** the messages a send is taking now (they cannot be edited or taken back meanwhile) */
+  private inFlight(chatId: string, userId: string): Set<string> {
+    const st = this.state(chatId, userId)
+    return new Set(st?.sending_id ? parseJson<string[]>(st.sending_ids, []) : [])
+  }
+  private refuseInFlight(chatId: string, userId: string, itemId: string, locale: Locale) {
+    if (this.inFlight(chatId, userId).has(itemId)) throw new HttpError('conflict', tr('queueSending', locale), { params: { reason: 'queue_sending' } })
   }
   private state(chatId: string, userId: string): StateRow | null {
     return this.db.query('SELECT * FROM chat_queued_state WHERE chat_id = ? AND user_id = ?').get(chatId, userId) as StateRow | null
   }
-  private count(chatId: string, userId: string): number {
-    return (this.db.query('SELECT COUNT(*) n FROM chat_queued_messages WHERE chat_id = ? AND user_id = ?').get(chatId, userId) as { n: number }).n
+  private count(chatId: string, userId: string, o: { unheld?: boolean } = {}): number {
+    return (this.db.query(`SELECT COUNT(*) n FROM chat_queued_messages WHERE chat_id = ? AND user_id = ?${o.unheld ? ' AND held = 0' : ''}`).get(chatId, userId) as { n: number }).n
   }
 
   /** People whose messages wait in the chat and will go by themselves (not paused), oldest place first. */
   waiting(chatId: string): string[] {
     const rows = this.db.query(`SELECT s.user_id FROM chat_queued_state s WHERE s.chat_id = ? AND s.paused IS NULL
-      AND EXISTS (SELECT 1 FROM chat_queued_messages m WHERE m.chat_id = s.chat_id AND m.user_id = s.user_id) ORDER BY s.since, s.user_id`).all(chatId) as { user_id: string }[]
+      AND EXISTS (SELECT 1 FROM chat_queued_messages m WHERE m.chat_id = s.chat_id AND m.user_id = s.user_id AND m.held = 0) ORDER BY s.since, s.user_id`).all(chatId) as { user_id: string }[]
     return rows.map((r) => r.user_id)
   }
   /** Someone else's messages wait in the chat and go by themselves (a direct send of `userId` goes after them). */
@@ -156,28 +171,27 @@ export class SendQueue {
 
   // ---------------- changes by the person ----------------
 
-  /** One more waiting message (idempotent by id). Returns the queue as it is now. */
+  /** One more waiting message (idempotent by id). Returns the queue as it is now. An upload of a browser's old stored
+   * queue is held: it never goes by itself, only with "Send now", whatever else waits (up to QUEUE_UPLOAD_MAX in all);
+   * the messages the person sends now count against QUEUE_ITEMS_MAX among themselves. */
   add(chatId: string, userId: string, m: AddInput, from: From): ChatQueue {
     const t = new Date(this.now()).toISOString()
     let changed = false
     this.db.transaction(() => {
       if (this.db.query('SELECT 1 FROM chat_queued_messages WHERE chat_id = ? AND user_id = ? AND id = ?').get(chatId, userId, m.id)) return
-      const n = this.count(chatId, userId)
-      if (n >= (m.upload ? QUEUE_UPLOAD_MAX : QUEUE_ITEMS_MAX)) throw new HttpError('conflict', undefined, { params: { reason: 'queue_full' } })
+      const full = m.upload ? this.count(chatId, userId) >= QUEUE_UPLOAD_MAX : this.count(chatId, userId, { unheld: true }) >= QUEUE_ITEMS_MAX
+      if (full) throw new HttpError('conflict', undefined, { params: { reason: 'queue_full' } })
+      const n = this.count(chatId, userId, { unheld: true })
       const seq = ((this.db.query('SELECT MAX(seq) s FROM chat_queued_messages WHERE chat_id = ? AND user_id = ?').get(chatId, userId) as { s: number | null }).s ?? 0) + 1
-      this.db.query(`INSERT INTO chat_queued_messages (chat_id, user_id, id, content, attachments, lead, provenance, after_id, time_zone, seq, created_at, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(chatId, userId, m.id, m.content, JSON.stringify(m.attachments ?? []), m.lead ?? null,
-        m.provenance && m.provenance.kind !== 'typed' ? JSON.stringify(m.provenance) : null, m.after ?? null, m.timeZone ?? null, seq, m.upload && m.createdAt ? m.createdAt : t, t)
+      this.db.query(`INSERT INTO chat_queued_messages (chat_id, user_id, id, content, attachments, lead, provenance, after_id, time_zone, seq, held, created_at, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(chatId, userId, m.id, m.content, JSON.stringify(m.attachments ?? []), m.lead ?? null,
+        m.provenance && m.provenance.kind !== 'typed' ? JSON.stringify(m.provenance) : null, m.after ?? null, m.timeZone ?? null, seq, m.upload ? 1 : 0, m.upload && m.createdAt ? m.createdAt : t, t)
       const st = this.state(chatId, userId)
       if (!st) {
-        // an upload of a browser's old stored queue waits for "Send now": it never sends by itself
-        this.db.query('INSERT INTO chat_queued_state (chat_id, user_id, since, paused, session_id, client_kind, window_id) VALUES (?,?,?,?,?,?,?)')
-          .run(chatId, userId, t, m.upload ? 'away' : null, from.sessionId, from.clientKind, from.windowId)
-      } else if (m.upload) {
-        // (an upload joins what waits; it does not pause messages that would go by themselves)
-        if (!n) this.db.query("UPDATE chat_queued_state SET paused = 'away', error = NULL WHERE chat_id = ? AND user_id = ?").run(chatId, userId)
-      } else {
-        // a message added while an answer runs means "send when it is done" for everything waiting: a pause ends
+        this.db.query('INSERT INTO chat_queued_state (chat_id, user_id, since, session_id, client_kind, window_id) VALUES (?,?,?,?,?,?)')
+          .run(chatId, userId, t, from.sessionId, from.clientKind, from.windowId)
+      } else if (!m.upload) {
+        // a message added while an answer runs means "send when it is done" for everything not held: a pause ends
         this.db.query('UPDATE chat_queued_state SET paused = NULL, error = NULL, session_id = ?, client_kind = ?, window_id = ?, since = CASE WHEN ? = 0 THEN ? ELSE since END WHERE chat_id = ? AND user_id = ?')
           .run(from.sessionId, from.clientKind, from.windowId, n, t, chatId, userId)
       }
@@ -188,7 +202,8 @@ export class SendQueue {
     return this.view(chatId, userId)
   }
 
-  edit(chatId: string, userId: string, itemId: string, content: string): ChatQueue {
+  edit(chatId: string, userId: string, itemId: string, content: string, locale: Locale = 'en'): ChatQueue {
+    this.refuseInFlight(chatId, userId, itemId, locale)
     // a message with nothing left in it could never be sent (SendMessageBody): take it back instead
     const row = this.db.query('SELECT attachments FROM chat_queued_messages WHERE chat_id = ? AND user_id = ? AND id = ?').get(chatId, userId, itemId) as { attachments: string } | null
     if (!row) throw new HttpError('not_found')
@@ -199,7 +214,8 @@ export class SendQueue {
     return this.view(chatId, userId)
   }
 
-  remove(chatId: string, userId: string, itemId: string): ChatQueue {
+  remove(chatId: string, userId: string, itemId: string, locale: Locale = 'en'): ChatQueue {
+    this.refuseInFlight(chatId, userId, itemId, locale)
     this.db.query('DELETE FROM chat_queued_messages WHERE chat_id = ? AND user_id = ? AND id = ?').run(chatId, userId, itemId)
     this.tidy(chatId, userId)
     this.changed(chatId, userId)
@@ -211,6 +227,8 @@ export class SendQueue {
   sendNow(chatId: string, userId: string, extra: AddInput | null, from: From): ChatQueue {
     if (extra) this.add(chatId, userId, { ...extra, upload: false }, from)
     this.db.query('UPDATE chat_queued_state SET paused = NULL, error = NULL, editing_until = NULL WHERE chat_id = ? AND user_id = ?').run(chatId, userId)
+    // the uploads held for this press go with them
+    this.db.query('UPDATE chat_queued_messages SET held = 0 WHERE chat_id = ? AND user_id = ?').run(chatId, userId)
     this.changed(chatId, userId)
     this.pump(chatId)
     return this.view(chatId, userId)
@@ -286,27 +304,41 @@ export class SendQueue {
     for (const c of chats) this.pump(c.chat_id)
   }
 
-  /** The chat is free: the next person's waiting messages go. */
+  /** The chat is free: the next person's waiting messages go. The messages a send takes and its clientMessageId are
+   * written down before it goes (sending_id, sending_ids), so a send tried again (a restart between the turn and the
+   * rows' removal, a busy chat) is the same message, and those messages cannot be edited or taken back meanwhile. */
   pump(chatId: string) {
     if (this.closed || !this.sender || this.sending.has(chatId)) return
     if (this.host.activeTurn(chatId) || this.host.endingUnconfirmed(chatId)) return
     const now = this.now()
     const states = this.db.query(`SELECT * FROM chat_queued_state s WHERE s.chat_id = ? AND s.paused IS NULL
-      AND EXISTS (SELECT 1 FROM chat_queued_messages m WHERE m.chat_id = s.chat_id AND m.user_id = s.user_id) ORDER BY s.since, s.user_id`).all(chatId) as StateRow[]
-    // the first in line goes; one editing holds only their own (the next one goes meanwhile)
-    const next = states.find((s) => !s.editing_until || s.editing_until <= now)
+      AND EXISTS (SELECT 1 FROM chat_queued_messages m WHERE m.chat_id = s.chat_id AND m.user_id = s.user_id AND m.held = 0) ORDER BY s.since, s.user_id`).all(chatId) as StateRow[]
+    // the first in line goes; one editing holds only their own (the next one goes meanwhile), never a send on its way
+    const next = states.find((s) => s.sending_id || !s.editing_until || s.editing_until <= now)
     if (!next) return
     // a page from before this queue says it waits ahead (chat/shared-waiting.ts gives it its grace period): tried again
     if (this.host.legacyAhead(chatId, next.user_id)) return
-    const items = this.view(chatId, next.user_id).items
-    if (!items.length) return
-    const { take, content, attachments } = combine(items)
-    const rows = new Map((this.db.query('SELECT id, after_id, time_zone FROM chat_queued_messages WHERE chat_id = ? AND user_id = ?').all(chatId, next.user_id) as { id: string; after_id: string | null; time_zone: string | null }[]).map((r) => [r.id, r]))
-    const first = rows.get(take[0]!.id)
-    const last = rows.get(take.at(-1)!.id)
+    const rows = this.db.query('SELECT * FROM chat_queued_messages WHERE chat_id = ? AND user_id = ? AND held = 0 ORDER BY seq, created_at, id').all(chatId, next.user_id) as ItemRow[]
+    const byId = new Map(rows.map((r) => [r.id, r]))
+    // a send already on its way: the same messages under the same id
+    let take: QueuedMessage[] = []
+    let clientMessageId = ''
+    if (next.sending_id) {
+      take = parseJson<string[]>(next.sending_ids, []).map((id) => byId.get(id)).filter((r): r is ItemRow => !!r).map(toItem)
+      clientMessageId = next.sending_id
+    }
+    if (!take.length) {
+      take = combine(rows.map(toItem)).take
+      if (!take.length) return
+      clientMessageId = combinedClientId(take)
+      this.db.query('UPDATE chat_queued_state SET sending_id = ?, sending_ids = ? WHERE chat_id = ? AND user_id = ?').run(clientMessageId, JSON.stringify(take.map((i) => i.id)), chatId, next.user_id)
+    }
+    const { content, attachments } = combine(take)
+    const first = byId.get(take[0]!.id)
+    const last = byId.get(take.at(-1)!.id)
     const send: QueueSend = {
       userId: next.user_id, chatId, sessionId: next.session_id, clientKind: next.client_kind, windowId: next.window_id,
-      body: { content, attachmentIds: attachments.map((a) => a.id), clientMessageId: combinedClientId(take), ...(first?.after_id ? { after: first.after_id } : {}), ...(last?.time_zone ? { timeZone: last.time_zone } : {}), ...combinedTyped(take) },
+      body: { content, attachmentIds: attachments.map((a) => a.id), clientMessageId, ...(first?.after_id ? { after: first.after_id } : {}), ...(last?.time_zone ? { timeZone: last.time_zone } : {}), ...combinedTyped(take) },
     }
     this.sending.add(chatId)
     let p: Promise<unknown>
@@ -316,7 +348,7 @@ export class SendQueue {
       const ids = take.map((i) => i.id)
       this.db.transaction(() => {
         for (const id of ids) this.db.query('DELETE FROM chat_queued_messages WHERE chat_id = ? AND user_id = ? AND id = ?').run(chatId, next.user_id, id)
-        this.db.query('UPDATE chat_queued_state SET since = ?, stop_turn = NULL, error = NULL WHERE chat_id = ? AND user_id = ?').run(new Date(this.now()).toISOString(), chatId, next.user_id)
+        this.db.query('UPDATE chat_queued_state SET since = ?, stop_turn = NULL, error = NULL, sending_id = NULL, sending_ids = NULL WHERE chat_id = ? AND user_id = ?').run(new Date(this.now()).toISOString(), chatId, next.user_id)
         this.tidy(chatId, next.user_id)
       })()
       this.changed(chatId, next.user_id)
@@ -329,15 +361,18 @@ export class SendQueue {
    * pauses with the reason (anything else: budget, a file no longer there …). */
   private refused(chatId: string, userId: string, e: unknown) {
     const err = e instanceof HttpError ? e : null
-    if (err && (err.code === 'conflict' || err.code === 'rate_limited' || err.code === 'unavailable')) return
+    // passes by itself: the same send (same id, same messages) is tried again
+    if (err && ((err.code === 'conflict' && PASSING_CONFLICTS.has(err.extra.params?.reason as string | undefined)) || err.code === 'rate_limited' || err.code === 'unavailable')) return
     if (err && (err.code === 'not_found' || err.code === 'forbidden' || err.code === 'unauthorized')) {
       this.host.log.info('waiting messages dropped: the chat is no longer theirs', { chat: chatId, code: err.code })
       this.dropUser(userId, [chatId])
       return
     }
     if (!err) this.host.log.warn('sending waiting messages failed', { err: e, chat: chatId })
+    // nothing was sent: the messages are free again, and they wait for "Send now" (also once the cause is gone, such as a
+    // chat no longer confidential: the person decides they still go)
     const why = err?.userMessage ?? null
-    this.db.query("UPDATE chat_queued_state SET paused = 'error', error = ? WHERE chat_id = ? AND user_id = ?").run(why, chatId, userId)
+    this.db.query("UPDATE chat_queued_state SET paused = 'error', error = ?, sending_id = NULL, sending_ids = NULL WHERE chat_id = ? AND user_id = ?").run(why, chatId, userId)
     this.changed(chatId, userId)
   }
 
