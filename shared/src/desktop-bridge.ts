@@ -14,6 +14,7 @@
 import { AppBrowserCall as BrowserCall, AppBrowserResult as BrowserResult } from './api/browser-app'
 import type { LocalCall, LocalResult } from './api/local-apps'
 import type { ClientFrame, ServerFrame } from './api/ws'
+import type { ClaudeSessionInfo, ClaudeSessionSummary } from './claude-session'
 
 /** window[DESKTOP_BRIDGE_GLOBAL] inside the desktop app. */
 export const DESKTOP_BRIDGE_GLOBAL = 'mycelDesktop'
@@ -594,6 +595,10 @@ export interface DesktopBridge {
      * on this computer already); `team`: the team value; `off`: why the AI's connection cannot use Auto. Resolves to the
      * mode chosen (null: no answer); the page then saves it as the person's own value. Absent: an older app. */
     autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection' }): Promise<'ask' | 'auto' | null>
+    /** the local Claude Code sessions of the shown chat's linked folder (docs/decisions/20261207-continue-claude-session.md); folder null = the chat has no linked folder */
+    claudeSessions?(): Promise<{ folder: string | null; sessions: ClaudeSessionInfo[] }>
+    /** a deterministic summary of one of those sessions, or null */
+    claudeSummary?(id: string): Promise<ClaudeSessionSummary | null>
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>
