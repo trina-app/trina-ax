@@ -762,6 +762,9 @@ export const TERMINAL_RUN_RULES = [
   '- Work in this chat\'s folder on the computer (terminal_run starts there). Never search or list the whole home folder (find ~, du ~, grep -r ~, ls -R ~) to look for something; go outside the chat\'s folder only when the user named that place. If the folder is not the one you need, ask the user which folder to use.',
   '- Nobody can type into a command after it starts: use non-interactive flags (--yes, -y, --no-input), never sudo without -n, and never a command that asks for a password. If a command needs one, tell the user to run it themselves.',
 ].join('\n')
+/** An attempt in Auto mode (chat/terminal-auto.ts; chat/turn.ts autoAttempt): the review checks each command and it runs
+ * with no card, so the AI never asks the person to approve one first ("승인 요청이 뜨면 허용해 주세요", Mac QA 12-06) */
+export const TERMINAL_AUTO_RULE = '- Auto mode is on for this answer: your terminal_run and terminal_write calls are checked by a review and run without asking the user. Do not tell the user to approve, allow or watch for a request before a run. Only if a result says the review stopped a command does the user get a card about it: then say so.'
 /** The turn-start folder sync did not finish (chat/folder-sync-turn.ts; docs/decisions/20261202-folder-sync.md) */
 export const TURN_NOT_SYNCED_RULE = '- The chat\'s folder on the user\'s computer was not synced with the team folder at the start of this turn (the app did not answer in time, or the team server could not be reached), so the two may differ until the next terminal_run, which syncs first.'
 /** The chat's synced folder, on every main-AI turn (not only where the terminal tools are): what the team folder is, what
@@ -816,8 +819,9 @@ export const GUEST_ENVIRONMENT = [
 /** answers from a web page name only what the page showed (the held-out benchmark of 2026-11-29: answers that skipped a
  * condition the task named) */
 export const BROWSER_VERIFY_RULE = 'Before you answer from a website, check on the page itself that every condition the user named holds (each filter, date, range, sort and count): set what the page offers for it, read the result, and say which ones you could not apply.'
-/** a key a page shows is hidden in text (chat/browser-keys.ts): what the AI does with that, without refusing anything */
-const PAGE_KEY_RULE = `A key, token or secret that a page shows reaches you as [hidden key] in text (it stays hidden in every record); keep working. To put a key a page shows into a connection, capture_key keeps it without you seeing it and connect_service takes its handle (capturedKey).`
+/** a key a page shows reaches the AI as shown (chat/browser-keys.ts; only the person's stored connection keys are hidden):
+ * what the AI does with that, without refusing anything */
+const PAGE_KEY_RULE = `You read a page as it is shown, a key or token on it included (only the user's stored connection keys show as [hidden key]); put a key where the user asked (a file, a form). To put a key a page shows into a connection, capture_key keeps it and connect_service takes its handle (capturedKey).`
 const BROWSER_RULES = [
   '## Browser (desktop app)',
   `The user is in the ${PRODUCT.displayName} desktop app, which has a real browser next to the chat (tools ${TEAM_TOOL_PREFIX}preview_start, navigate, read_page, find, computer, form_input, ...). Use it when the user asks to look at or do something on a website.`,
