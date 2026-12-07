@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-07 20:09
 - Branch: `fix/terminal-panel-stop-detach`
-- Status: in progress
+- Status: done
 - Where: desktop/src/ui/terminal.ts. Why: the run card's page draws the card and the folder panel (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a fix in the folder panel (Stop and the scroll place survive a repeated state)
 
@@ -19,6 +19,11 @@ state arrives and the panel is rebuilt: the Stop button the test is scrolling to
 same bug: a press that lands while the panel is rebuilt is lost, keyboard focus drops, and a panel scrolled down in a
 short window jumps back to the top.
 
+A second cause showed once the needless rebuild was gone: the spec grows a row by its padding and expects the view to
+follow. The rows were watched with ResizeObserver's default content box, which padding does not change, so the view
+followed only when something else happened to resize (about 9 in 20 runs in Indonesian failed). Before, the needless
+rebuild threw the padded row away and hid this. The rows are now watched by their border box.
+
 The panel is a live surface (the chat's folder chip opens it; the terminal pane is gone, the panel is not), so the
 spec stays.
 
@@ -33,7 +38,8 @@ knows what it draws).
 
 1. `ui/terminal.ts`: remember the drawn state's key; `onState` with the same key does nothing.
 2. A rebuilt panel takes the old panel's scrollTop.
-3. Spec: the panel is not rebuilt by a repeated state (the Stop element stays the same node); the short-window test
+3. The size watcher observes the card and its rows by border box.
+4. Spec: the panel is not rebuilt by a repeated state (the Stop element stays the same node); the short-window test
    unchanged.
 
 ## Decisions
@@ -51,3 +57,7 @@ Locale change still redraws (onLocaleChange calls render directly).
 retries.
 
 ## Result
+
+Built as planned, plus step 3 (found while running the spec 20 times). Before: 20 runs of the spec gave 9 failures in
+Indonesian at the padding step once the rebuild was gone; the new "same Stop node" check failed 6/6 on the old page.
+After: see the PR for the 20-run count.
