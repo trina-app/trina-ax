@@ -307,3 +307,86 @@ func TestRulesTextRunAccount(t *testing.T) {
 		t.Fatal("no run account, still a line")
 	}
 }
+
+// A program that runs as a connector (server/src/devenv/srt/stdio.ts): its home is its own, its run folder takes the
+// output and exit files, and nothing else under devenv/connectors is ever handed to a run.
+func TestConnectorKind(t *testing.T) {
+	b := "/var/lib/mycel"
+	const id = "0193f1a2-7c4d-7e00-8000-00000000c0de"
+	if g, ok := pathGrant(b, b+"/devenv/connectors/"+id+"/home", true); !ok || !g.r.run.w || !g.r.recurse || !g.r.dflt {
+		t.Fatalf("a connector's home: %+v %v", g, ok)
+	}
+	if g, ok := pathGrant(b, b+"/devenv/connectors/"+id+"/home/.npm", false); !ok || !g.r.run.w {
+		t.Fatalf("inside a connector's home: %+v %v", g, ok)
+	}
+	if g, ok := pathGrant(b, b+"/devenv/connectors/"+id+"/run", true); !ok || !g.r.run.w {
+		t.Fatalf("a connector's run folder: %+v %v", g, ok)
+	}
+	for _, p := range []string{b + "/devenv/connectors", b + "/devenv/connectors/" + id, b + "/devenv/connectors/" + id + "/other",
+		b + "/devenv/connectors/a.b/home", b + "/devenv/connectors/" + strings.Repeat("x", 65) + "/home"} {
+		if g, ok := pathGrant(b, p, true); ok {
+			t.Fatalf("%s: granted %+v", p, g)
+		}
+	}
+	// the run folder is never given to read: the sandbox does not see it
+	if g, ok := pathGrant(b, b+"/devenv/connectors/"+id+"/run", false); ok {
+		t.Fatalf("a connector's run folder to read: %+v", g)
+	}
+	// the server's files of a connector run: settings name the home and the run's short TMPDIR, the arguments file the
+	// output files and the exit file in the connector's run folder
+	run := "cccccccccccccccc"
+	s, err := parseRunSettings([]byte(`{"filesystem":{"allowRead":["/usr","` + b + `/devenv/connectors/` + id + `/home","` + b + `/devenv/rt/` + run + `"],"allowWrite":["` + b + `/devenv/connectors/` + id + `/home","` + b + `/devenv/rt/` + run + `"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := b + "/devenv/connectors/" + id + "/run/"
+	a, err := parseRunArgs([]byte(strings.Join([]string{"trina-run-1", "/", dir + run + ".out", dir + run + ".err", dir + run + ".exit", "0", "/bin/true"}, "\x00") + "\x00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, g := range runGrants(b, run, s, a) {
+		got = append(got, joinSegs(g.segs))
+	}
+	want := "devenv/connectors/" + id + "/home devenv/rt/" + run + " devenv/connectors/" + id + "/home devenv/rt/" + run + " devenv/connectors/" + id + "/run devenv/connectors/" + id + "/run/" + run + ".out devenv/connectors/" + id + "/run/" + run + ".err"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
+	}
+	var roots []string
+	for _, r := range writableRoots(b, s, a) {
+		roots = append(roots, joinSegs(r))
+	}
+	if strings.Join(roots, " ") != "devenv/connectors/"+id+"/home devenv/rt/"+run+" devenv/connectors/"+id+"/run" {
+		t.Fatalf("writable (given back after the run): %v", roots)
+	}
+	// what closes after the run: the connector's own home and run folder, not every connector's folder
+	if top := joinSegs(devenvTop([]string{"devenv", "connectors", id, "home", ".npm"})); top != "devenv/connectors/"+id+"/home" {
+		t.Fatalf("top: %s", top)
+	}
+	if top := joinSegs(devenvTop([]string{"devenv", "home", "alice", "x"})); top != "devenv/home/alice" {
+		t.Fatalf("top: %s", top)
+	}
+}
+
+// A file with more than one name that the run made stays the run account's only in the run's own devenv folders, never
+// under team/ (a name there can be moved into a private folder or skills/ later: security review of #1187).
+func TestRunOwnDevenv(t *testing.T) {
+	for p, want := range map[string]bool{
+		"devenv/home/alice/.local/share/uv/tools/h/m.py": true,
+		"devenv/work/chat1/out.txt":                      true,
+		"devenv/hp/x/f":                                  true,
+		"devenv/connectors/conn-1/home/.cache/f":         true,
+		"devenv/connectors/conn-1/run/out":               false,
+		"devenv/logs/alice/x.log":                        false,
+		"devenv/bin/git":                                 false,
+		"devenv/run/x.json":                              false,
+		"devenv/home":                                    false,
+		"team/projects/p/report.xlsx":                    false,
+		"team/users/alice/skills/s/SKILL.md":             false,
+		"team/shared/x":                                  false,
+	} {
+		if got := runOwnDevenv(strings.Split(p, "/")); got != want {
+			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+}

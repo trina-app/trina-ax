@@ -11,7 +11,9 @@
 #     root-owned;
 #   - the libraries a run has without pip or npm install: the docrun group's Python programs in /opt/trina/python
 #     (python-pptx, matplotlib) and node-libs.package-lock.json in /opt/trina/node-libs (pptxgenjs, docx);
-#   - /opt/trina/devenv/run-wrap, the run template /etc/systemd/system/trina-dev@.service (each run is one instance;
+#   - /opt/trina/devenv/run-wrap, stdio-bridge.mjs (a connector program's pipes) and mycel-sandbox (root/'s helper, for
+#     the run units: a run cannot reach root/), the run template
+#     /etc/systemd/system/trina-dev@.service (each run is one instance;
 #     docs/DECISIONS.md "Dev environment on srt: runs as template units"), the polkit rule for the run units, the
 #     <ID>-devenv.slice with the plan caps;
 #   - a drop-in of the server unit: MYCEL_DEV_ENV=1, MYCEL_DEV_ENV_RUNNER=srt (the server does not read it: it marks the
@@ -110,7 +112,7 @@ DISTRO=$(pk_distro) || die "$OS is not in the list of packages"
 PLATFORM=$(pk_platform) || die "unknown machine $(uname -m)"
 NODE_VERSION=$(pk_art node "$PLATFORM" version) || die "the list has no node for $PLATFORM"
 [[ "$NODE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the list's node version $NODE_VERSION is not a version"
-for f in "$HERE/package.json" "$HERE/package-lock.json" "$HERE/run-wrap" "$HERE/srt-full.mjs" "$HERE/devenv.rules.in" "$HERE/devenv.slice.in" "$HERE/devenv-run.service.in"; do
+for f in "$HERE/package.json" "$HERE/package-lock.json" "$HERE/run-wrap" "$HERE/stdio-bridge.mjs" "$HERE/put-unit-helper.sh" "$HERE/srt-full.mjs" "$HERE/devenv.rules.in" "$HERE/devenv.slice.in" "$HERE/devenv-run.service.in"; do
   [ -f "$f" ] || die "$f is missing"
 done
 grep -q "\"@anthropic-ai/sandbox-runtime\": \"$SRT_VERSION\"" "$HERE/package.json" || die "package.json does not pin srt $SRT_VERSION"
@@ -256,9 +258,29 @@ if [ -f "$HERE/node-libs.package-lock.json" ] && [ -f "$HERE/node-libs.package.j
   fi
 fi
 
+# the run account may give a second name only to its own files when this is 1 (the default): the ACL passes never open a
+# file with more than one name, the kernel's limit is the first wall (security review of #1187)
+[ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 1 ] || say "warning: fs.protected_hardlinks is not 1: set it (sysctl -w fs.protected_hardlinks=1 and in /etc/sysctl.d), the dev environment's run account should link only its own files"
+
 # ---- run-wrap, then (not in image mode) the polkit rule, the slice and the run template ----
 install -d -o root -g root -m 755 "$OPT/devenv"
 T=$(mktemp); cp "$HERE/run-wrap" "$T"; put_changed "$T" 755 "$OPT/devenv/run-wrap" || true
+# the stdio bridge of a program that runs as a connector (server/src/devenv/srt/stdio.ts): read by the run's node
+T=$(mktemp); cp "$HERE/stdio-bridge.mjs" "$T"; put_changed "$T" 644 "$OPT/devenv/stdio-bridge.mjs" || true
+# the mycel-sandbox helper that a run unit runs (a preview's port-forward and port-bridge, a connector's forwarder;
+# server/src/devenv/srt/config.ts SRT_PATHS.unitHelper). Never root/'s own copy: the run template hides $BASE/root from a
+# run (InaccessiblePaths), and a unit that runs it ends with exit 126 (QA 2026-12-06). mycel-ctl update runs this script
+# again when an update brings a new root/mycel-sandbox, so the copy follows it
+# (put-unit-helper.sh: a fresh install places it, an update with a new helper replaces it by rename; tests/unit run it)
+# Exit 3 is only "no root/mycel-sandbox"; any other failure (mktemp, install, mv: a full or read-only disk) stops here
+HELPER_RC=0
+HELPER_DID=$(bash "$HERE/put-unit-helper.sh" "$BASE/root/mycel-sandbox" "$OPT/devenv/mycel-sandbox" 2>&1) || HELPER_RC=$?
+case "$HELPER_RC:$HELPER_DID" in
+  0:placed|0:updated|0:fixed) say "the run units' helper: $HELPER_DID $OPT/devenv/mycel-sandbox" ;;
+  0:same) ;;
+  3:missing) [ "$IMAGE_MODE" = 1 ] || say "warning: no $BASE/root/mycel-sandbox: previews and programs on the team server cannot start until an update brings it" ;;
+  *) die "could not put the run units' helper in $OPT/devenv/mycel-sandbox (exit $HELPER_RC): ${HELPER_DID//$'\n'/ }" ;;
+esac
 if [ "$IMAGE_MODE" = 1 ]; then
   say "image mode done: srt $SRT_VERSION, node $NODE_VERSION, run-wrap. The dev environment is not turned on"
   exit 0

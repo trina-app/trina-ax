@@ -39,8 +39,11 @@ export const DEFAULT_SETTINGS: TeamSettingsT = {
   aiSubagents: true,
   /** the AI's cards may offer "Always allow" (chat/always-allow.ts; rooms/ai-grants.ts) */
   roomAlwaysAllow: true,
-  /** auto mode (chat/auto-mode.ts): off for every team until an admin allows it (docs/decisions/20261125-auto-mode.md D4) */
-  autoMode: 'off',
+  /** auto mode (chat/auto-mode.ts), for the AI's cards and its commands: a team whose admin never set it is 'allowed'
+   * (each person chooses, and the apps ask each person once; docs/decisions/20261206-terminal-auto-mode.md, replacing
+   * 20261125-auto-mode D4's 'off'), new teams too: nobody gets auto-approval without saying yes; a value an admin set
+   * stays */
+  autoMode: 'allowed',
   /** rooms may add an Email app (rooms/apps/mail): off until an owner or admin turns it on (owner, 2026-11-23) */
   roomEmail: false,
   /** problem reports to the <app> team (system/problem-reports.ts): on unless an owner or admin turns it off */

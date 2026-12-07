@@ -1,12 +1,12 @@
-// The desktop terminal dock's pure parts (desktop/src/common/terminal.ts, docs/decisions/20261130-desktop-terminal.md):
-// the chat of a page address, the shell and its environment, the helper's frames, the kept output, the dock's height;
-// and how the dock is wired (its own page, its own sender check, its own CSP). The dock itself is checked in
-// desktop/e2e/terminal.spec.ts, the helper in desktop/native/term (go test).
+// The desktop terminal's pure parts (desktop/src/common/terminal.ts, docs/decisions/20261130-desktop-terminal.md; the
+// pane is gone since docs/decisions/20261206-terminal-pane-removed.md): the chat of a page address, the shell and its
+// environment, the helper's frames, the kept output; and how the run card is wired (its own page, its own sender check,
+// the app's own CSP). The card itself is checked in desktop/e2e, the helper in desktop/native/term (go test).
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { askAnswerable, asTermPlace, chatOfUrl, echoedLine, historyOffLine, TERM_ASK_LOCK_MS, TERM_ASK_MIN_SHOWN_MS, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
-import { STRINGS } from '../../desktop/src/common/i18n'
+import { askAnswerable, chatOfUrl, echoedLine, fileListText, historyOffLine, TERM_ASK_LOCK_MS, TERM_ASK_MIN_SHOWN_MS, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText } from '../../desktop/src/common/terminal'
+import { STRINGS, t, type UiLocale } from '../../desktop/src/common/i18n'
 
 const desktop = join(import.meta.dir, '../../desktop')
 
@@ -65,7 +65,7 @@ describe('helper frames', () => {
   })
 })
 
-describe('kept output and the dock', () => {
+describe('kept output', () => {
   test('keeps the end, at most max characters', () => {
     const t = new TailText(10)
     t.push('abcdef')
@@ -73,23 +73,6 @@ describe('kept output and the dock', () => {
     expect(t.text()).toBe('cdefghijkl')
     t.push('0123456789XYZ')
     expect(t.text()).toBe('3456789XYZ')
-  })
-  test('height within limits', () => {
-    expect(termHeight(null, 900)).toBe(TERM_HEIGHT.default)
-    expect(termHeight(10, 900)).toBe(TERM_HEIGHT.min)
-    expect(termHeight(5000, 900)).toBe(900 - TERM_HEIGHT.keep)
-    expect(termHeight(300, 200)).toBe(TERM_HEIGHT.min)
-  })
-  test('width on the right within limits; the page keeps its part', () => {
-    expect(termWidth(null, 1400)).toBe(TERM_WIDTH.default)
-    expect(termWidth(5000, 1400)).toBe(1400 - TERM_WIDTH.keep)
-    expect(termWidth(10, 1400)).toBe(TERM_WIDTH.min)
-  })
-  test('the place is one of three', () => {
-    expect(asTermPlace('right')).toBe('right')
-    expect(asTermPlace('window')).toBe('window')
-    expect(asTermPlace('left')).toBeNull()
-    expect(asTermPlace(undefined)).toBeNull()
   })
   test('home folder as ~', () => {
     expect(shortFolder('/Users/a/dev', '/Users/a')).toBe('~/dev')
@@ -100,7 +83,7 @@ describe('kept output and the dock', () => {
 
 describe("the AI's run question (D1, D2)", () => {
   const head = { id: 'a2', command: 'rm -rf build', shownAt: 1000 }
-  test('an answer is taken only for the question on the bar, with the line it showed, once shown for a moment', () => {
+  test('an answer is taken only for the question on the run card, with the line it showed, once shown for a moment', () => {
     expect(askAnswerable(head, 'a2', 'rm -rf build', 1000 + TERM_ASK_MIN_SHOWN_MS)).toBe(true)
     // a double-click: the second click lands right after the next line took the first one's place
     expect(askAnswerable(head, 'a2', 'rm -rf build', 1000 + 50)).toBe(false)
@@ -111,14 +94,18 @@ describe("the AI's run question (D1, D2)", () => {
     // not shown yet, or no question
     expect(askAnswerable({ id: 'a2', command: 'x' }, 'a2', 'x', 2000)).toBe(false)
     expect(askAnswerable(undefined, 'a2', 'x', 2000)).toBe(false)
-    // the dock's own lock is longer than main's, so a real click is never refused
+    // the card's own lock is longer than main's, so a real click is never refused
     expect(TERM_ASK_LOCK_MS).toBeGreaterThan(TERM_ASK_MIN_SHOWN_MS)
   })
-  test('the dock locks Run and sends the line it showed', () => {
+  test('the run card locks its buttons on a new question and sends the line it showed', () => {
     const ui = readFileSync(join(desktop, 'src/ui/terminal.ts'), 'utf8')
-    expect(ui).toMatch(/const changed = askId !== s\.ask\.id \|\| askShown !== s\.ask\.command/)
-    expect(ui).toMatch(/if \(changed\) \{\n\s+askChanged = Date\.now\(\)\n\s+lockAsk\(\)/)
-    expect(ui).toContain('ui.term.answer(askId, yes, askShown, always)')
+    expect(ui).toMatch(/const changed = askId !== q\.id \|\| askShown !== q\.command/)
+    expect(ui).toContain('if (changed) lockAsk(card)')
+    // the lock restarts the moment, and again whenever the main process placed or moved the card (term:moment)
+    expect(ui).toMatch(/function lockAsk\(card: HTMLElement\) \{\n  clearTimeout\(lock\)\n  askChanged = Date\.now\(\)/)
+    expect(ui).toContain('ui.term.onMoment((id) => {')
+    expect(ui).toContain('ui.term.answer(askId, true, askShown)')
+    expect(ui).toContain('ui.term.answer(askId, true, askShown, askOffer)')
     const main = readFileSync(join(desktop, 'src/main/main.ts'), 'utf8')
     expect(main).toContain('terminal.answer(id, yes === true, shown, always)')
   })
@@ -129,6 +116,23 @@ describe("the AI's run question (D1, D2)", () => {
     expect(historyOffLine('/usr/bin/fish')).toBeNull()
     expect(historyOffLine('/bin/sh')).toBeNull()
   })
+  // Linux app QA of 0.40.0, LOW 2: "The team changed Chat attachments/clip.mov, hero.mov since your last run." read
+  // as two files in one folder. Each path whole, in the language's quotes, listed as the language lists things
+  test('the received-code line names each file whole and quoted, in every language', () => {
+    const list = (locale: UiLocale, paths: string[]) => fileListText(paths, locale, (name) => t(locale, 'sync.fileName', { name }), (n) => t(locale, 'sync.pulledMore', { n: String(n) }))
+    expect(list('en', ['Chat attachments/clip.mov', 'hero.mov'])).toBe('"Chat attachments/clip.mov" and "hero.mov"')
+    expect(t('en', 'sync.pulled', { files: list('en', ['a.js', 'b/c.js', 'd.js']) })).toBe('The team changed "a.js", "b/c.js", and "d.js" since your last run.')
+    expect(list('en', ['1', '2', '3', '4', '5', '6', '7'])).toBe('"1", "2", "3", "4", "5", and 2 more files')
+    expect(list('en', ['1', '2', '3', '4', '5', '6'])).toEndWith('and 1 more file')
+    for (const locale of Object.keys(STRINGS) as UiLocale[]) {
+      const text = t(locale, 'sync.pulled', { files: list(locale, ['Chat attachments/clip.mov', 'hero.mov', '1', '2', '3', '4', '5']) })
+      expect(text).toContain(t(locale, 'sync.fileName', { name: 'Chat attachments/clip.mov' }))
+      expect(text).toContain(t(locale, 'sync.fileName', { name: 'hero.mov' }))
+      expect(text).not.toContain('clip.mov, hero.mov')
+      expect(text).toContain('2')
+      expect(text).not.toMatch(/\{(name|n|files)\b/)
+    }
+  })
   test('"started" only when the shell showed the line back', () => {
     expect(echoedLine('\u001b[1m%\u001b[0m npm \u001b[32mrun\u001b[0m dev\r\n> dev\r\n', 'npm run dev')).toBe(true)
     expect(echoedLine('% ', 'npm run dev')).toBe(false)
@@ -138,18 +142,19 @@ describe("the AI's run question (D1, D2)", () => {
 
 describe('wiring', () => {
   const main = readFileSync(join(desktop, 'src/main/main.ts'), 'utf8')
-  test('only the dock page reaches the pty: every ui:term-* handler checks fromTerm', () => {
+  test('only the run card page reaches the runs: every ui:term-* handler checks fromTerm', () => {
     const parts = main.split(/(?=ipcMain\.(?:on|handle)\()/).filter((p) => p.startsWith("ipcMain.on('ui:term-") || p.startsWith("ipcMain.handle('ui:term-"))
     expect(parts.length).toBeGreaterThan(8)
     for (const p of parts) expect(p.split('\n').slice(0, 4).join('\n')).toContain('fromTerm(e)')
-    // the team page reaches only the person's rules, to list and remove them (never the pty, never an add)
-    expect(main.match(/bridge:term[\w-]*/g)?.sort()).toEqual(['bridge:terminal-remove-rule', 'bridge:terminal-rules'])
+    // the team page reaches the person's rules (list, remove; never an add), the chip, the composer's place, the folder
+    // panel and a run's output; never a run's input (e-terminal-guard.test.ts: none of them answers)
+    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-auto-mode', 'bridge:terminal-chip', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
   })
-  test("the dock's CSP adds inline styles only; scripts stay 'self'", () => {
-    expect(main).toContain(`const TERM_CSP = UI_CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")`)
-    expect(main).toMatch(/script-src 'self';/)
+  test("the card's page has the app's own CSP: no inline styles, scripts 'self'", () => {
+    expect(main).not.toContain('TERM_CSP')
+    expect(main).toMatch(/const UI_CSP = "default-src 'none'; script-src 'self'; style-src 'self';/)
   })
   test('the strings are in every language', () => {
-    for (const s of Object.values(STRINGS)) for (const k of ['menu.terminal', 'term.newTab', 'term.closeTab', 'term.projectFolder', 'term.noProject', 'term.placeWindow', 'term.empty', 'term.unavailable'] as const) expect(s[k]).toBeTruthy()
+    for (const s of Object.values(STRINGS) as Record<string, string>[]) for (const k of ['term.askRun', 'term.askDeny', 'term.askAlways', 'folder.ask', 'folder.pick', 'folder.new', 'run.details', 'run.otherChat']) expect(s[k]).toBeTruthy()
   })
 })

@@ -319,6 +319,9 @@ export const Chat = z.object({
   id: Uuid7,
   projectId: Uuid7.nullable(),
   title: z.string(),
+  /** the person named the chat themselves (not the opening words of the first message, nor the AI's name for it): the
+   * desktop app's "New folder" may use the title. Absent: not named by a person, or an older server. */
+  titleNamed: z.literal(true).optional(),
   engine: EngineId,
   model: z.string().nullable(),
   /** the chat's depth (Effort); null = not chosen (the team default). Absent from older servers. */
@@ -684,6 +687,10 @@ export const Step = z.object({
    * docs/decisions/20261125-interim-text-inline.md): the chat shows it as text at the step's place, not folded. Absent
    * on every other step (a thinking block, a working note in another script) */
   interim: z.literal(true).optional(),
+  /** terminal_run (docs/decisions/20261206-terminal-pane-removed.md): the relay's id of the call, written once the run
+   * is over, so the desktop app that ran it can show its output in the opened step (DesktopBridge.terminalChat.output)
+   * without reading the command back out of the label. An id only, never output. Absent on every other step */
+  runCall: z.string().max(100).optional(),
   /** box_shell on the srt runner (docs/DECISIONS.md "Dev environment: one queue"): the command or job waits in the team
    * queue. id: the queued run (POST /api/dev-env/runs/:id/stop cancels it); position: its place in line when the step
    * was written (the app reads the live place from GET /api/dev-env/runs); state: waiting, started, expired (the

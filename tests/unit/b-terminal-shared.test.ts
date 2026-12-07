@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import fs from 'node:fs'
 import path from 'node:path'
 import { API, BROWSER_UPLOAD_PATH, TERMINAL_FILES_PATH, type BrowserCall, type EngineId, type Message } from '@mycel/shared/api'
-import { TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED } from '@mycel/shared'
+import { localizeStep, TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
@@ -64,7 +64,13 @@ function serve(sock: TestSocket, user: string, window: string) {
           sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Copied ${names.join(', ')}` }], terminal: { outcome: 'copied' } } })
           return
         }
-        sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Tab t1: $ ${String(call.args.command ?? '')}\n${CANARY}` }], terminal: { outcome: call.tool === 'terminal_read' ? 'read' : 'ran', tab: 't1' } } })
+        // a card nobody answered: the app says so (noanswer-*), or its answer never reaches the server (silent-*)
+        if (String(call.args.command ?? '').startsWith('silent-')) return
+        if (String(call.args.command ?? '').startsWith('noanswer-')) {
+          sock.send({ type: 'browser.result', result: { callId: call.callId, ok: false, content: [{ type: 'text', text: 'The user did not answer within 3 minutes, so nothing was typed.' }], error: 'The user did not answer within 3 minutes, so nothing was typed.', terminal: { outcome: 'timeout' } } })
+          return
+        }
+        sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Tab t1: $ ${String(call.args.command ?? '')}\n${CANARY}` }], terminal: { outcome: call.tool === 'terminal_read' ? 'read' : 'ran', tab: 't1', ...(String(call.args.command ?? '').startsWith('sync-') ? { sync: { got: 3, sent: 5 } } : {}) } } })
       })()
     }
   }, 20)
@@ -155,6 +161,52 @@ describe('where the terminal tools are offered', () => {
   })
 })
 
+describe('a run after a folder sync (final QA 12-07, FAIL-1)', () => {
+  test('the counts stay with the words, the command is the command alone, and the step knows its call', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const s = await fromDesk('alice', ALICE_DESK, chat.id, RUN('sync-check  --all'))
+    const done = await doneOn(aliceDesk, chat.id, s.assistantMessage.id)
+    const call = got[ALICE_DESK]!.at(-1)!
+    const step = done.steps!.find((x) => x.tool === 'terminal_run')!
+    expect(step.label).toMatch(/ — Got 3 changes from the team, sent 5 · sync-check --all$/)
+    expect(step.runCall).toBe(call.callId)
+    expect(localizeStep(step, 'en').detail).toBe('sync-check --all')
+  })
+})
+
+describe('a run nobody answered (re-check of #1184, item 10)', () => {
+  test("the app's own no answer: the step says it did not run, marked 답 없음", async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const s = await fromDesk('alice', ALICE_DESK, chat.id, RUN('noanswer-touch a.txt'))
+    const done = await doneOn(aliceDesk, chat.id, s.assistantMessage.id)
+    const step = done.steps!.find((x) => x.tool === 'terminal_run')!
+    expect(step.label).toMatch(/ — No answer, so it did not run · noanswer-touch a.txt$/)
+    expect(step.label).not.toContain('desktop app closed')
+    expect(step.outcome?.end).toBe('unanswered')
+  })
+
+  test('the server gave up first while the app is still connected: no answer, never "app closed"; the app drops the call', async () => {
+    const relay = h.rt().relay as unknown as { o: { callTimeoutMs: number } }
+    const before = relay.o.callTimeoutMs
+    relay.o.callTimeoutMs = 1500
+    try {
+      const chat = await h.api('alice').call(API.createChat, { body: {} })
+      const s = await fromDesk('alice', ALICE_DESK, chat.id, RUN('silent-touch b.txt'))
+      const done = await doneOn(aliceDesk, chat.id, s.assistantMessage.id)
+      const call = got[ALICE_DESK]!.at(-1)!
+      expect(call.args.command).toBe('silent-touch b.txt')
+      const step = done.steps!.find((x) => x.tool === 'terminal_run')!
+      expect(step.label).toMatch(/ — No answer, so it did not run · silent-touch b.txt$/)
+      expect(step.label).not.toContain('desktop app closed')
+      expect(step.outcome?.end).toBe('unanswered')
+      // the app is told to drop it: a card still up goes, and a late press runs nothing
+      expect(aliceDesk.frames.some((f) => f.type === 'browser.cancel' && (f as { data: { callId: string } }).data.callId === call.callId)).toBe(true)
+    } finally {
+      relay.o.callTimeoutMs = before
+    }
+  })
+})
+
 describe('a shared chat: the notice, the step, the read record', () => {
   test('the first use shows the notice once; nothing reaches the computer before the press; the call names the chat; the step says whose computer, never the output', async () => {
     const p = await newProject('Petrel')
@@ -169,9 +221,11 @@ describe('a shared chat: the notice, the step, the read record', () => {
     const call = got[ALICE_DESK]!.at(-1)!
     expect(call.tool).toBe('terminal_run')
     expect(call.shared).toEqual({ chat: 'Launch video' })
-    // the step everyone sees: "Ran on Alice Kim's computer · npm run build", no output on it
+    // the step everyone sees: whose computer and the plain words, then the command (the web app opens it), no output on it
     const step = r.done.steps!.find((s) => s.tool === 'terminal_run')!
-    expect(step.label).toBe("Ran on Alice Kim's computer · npm run build")
+    expect(step.label).toBe("Ran on Alice Kim's computer: Make the result · npm run build")
+    // the relay's id of the call: the desktop app that ran it shows its output in the opened step (final QA FAIL-1)
+    expect(step.runCall).toBe(call.callId)
     expect(step.detail ?? '').not.toContain('TAB-CANARY')
     const stored = (db().query('SELECT steps, step_notes FROM messages WHERE id = ?').get(r.done.id) as { steps: string; step_notes: string | null })
     expect(stored.steps).not.toContain('TAB-CANARY')

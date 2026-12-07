@@ -8,16 +8,18 @@ export const BUNDLE_ENTRIES: readonly (readonly [entry: string, out: string, tar
   ['src/preload/app.ts', 'preload-app.cjs', 'node'],
   ['src/preload/ui.ts', 'preload-ui.cjs', 'node'],
   ['src/preload/consent.ts', 'preload-consent.cjs', 'node'],
+  ['src/preload/local-confirm.ts', 'preload-local-confirm.cjs', 'node'],
   ['src/ui/welcome.ts', 'ui/welcome.js', 'browser'],
   ['src/ui/pane.ts', 'ui/pane.js', 'browser'],
   ['src/ui/hostbar.ts', 'ui/hostbar.js', 'browser'],
   ['src/ui/findbar.ts', 'ui/findbar.js', 'browser'],
   ['src/ui/consent.ts', 'ui/consent.js', 'browser'],
+  ['src/ui/local-confirm.ts', 'ui/local-confirm.js', 'browser'],
   ['src/ui/terminal.ts', 'ui/terminal.js', 'browser'],
 ]
 
 /** the screens' pages under src/ui/ (the product name goes into their <title>) */
-export const UI_PAGES = ['welcome.html', 'pane.html', 'hostbar.html', 'findbar.html', 'consent.html', 'terminal.html'] as const
+export const UI_PAGES = ['welcome.html', 'pane.html', 'hostbar.html', 'findbar.html', 'consent.html', 'local-confirm.html', 'terminal.html'] as const
 
 /** copied as they are: [from under desktop/, to under dist/] */
 export const COPIED: readonly (readonly [from: string, to: string])[] = [

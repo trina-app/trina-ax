@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { makeCApp, type CApp } from '../lib/c-app'
+import { raceBudget } from '../lib/race-budget'
 import { TeamFiles } from '../../server/src/team-files/service'
 
 let A: CApp
@@ -54,8 +55,10 @@ test('a folder swapped for a link to another group is never read, listed, writte
     try { const r = await fn(); seen.ok++; leak(what, JSON.stringify(r) ?? '') } catch { seen.refused++ }
   }
   const files = A.ctx.files
-  const deadline = Date.now() + 6000
-  for (let i = 0; Date.now() < deadline; i++) {
+  // keep racing until both outcomes were seen often enough (a slow runner needs longer than a quick one), at most 40 s
+  const MIN_OK = 20, MIN_REFUSED = 3
+  const budget = raceBudget()
+  for (let i = 0; budget.keepGoing(seen.ok >= MIN_OK && seen.refused >= MIN_REFUSED); i++) {
     const ctx = A.toolCtx('alice')
     await tryOp('ai read', () => files.read(ctx, { file_path: 'users/alice/d/budget.md' } as any))
     await tryOp('ai list', () => files.list(ctx, { path: 'users/alice/d' }))
@@ -74,8 +77,8 @@ test('a folder swapped for a link to another group is never read, listed, writte
   flipper = null
 
   // the race ran: some uses went through while users/alice/d was the folder, some were refused while it was the link
-  expect(seen.ok).toBeGreaterThan(20)
-  expect(seen.refused).toBeGreaterThan(0)
+  expect(seen.ok).toBeGreaterThanOrEqual(MIN_OK)
+  expect(seen.refused).toBeGreaterThanOrEqual(MIN_REFUSED)
   // nothing of finance came back to alice
   expect(seen.leaked).toEqual([])
   // groups/finance is exactly as it was: no file written, moved in, moved out, deleted or changed

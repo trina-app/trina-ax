@@ -3,9 +3,14 @@
 // undo; after a yes there, later taps change it at once. Shown only while the team lets this person use it
 // (Me.team.autoMode: never for a guest, never with the team value off), and not in a confidential chat. The server
 // keeps the value (PUT /api/ai-allowances/auto-mode) and decides every card; this pill only shows and changes it.
+// In the desktop app (docs/decisions/20261206-terminal-auto-mode.md) the pill opens the app's own sheet instead: 매번 묻기 /
+// 자동 for the AI's commands too, chosen on the app's card (the page can never turn the computer's 자동 on); the mode chosen
+// there is saved as the person's value. The app also asks each person once (the one-time question) while they have not
+// chosen (Me.user.autoModeSet).
 import clsx from 'clsx'
 import { Zap } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { desktop } from '../../lib/desktop'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
 import { useMe, useSession } from '../../store/session'
@@ -17,15 +22,64 @@ const SEEN_KEY = 'autoMode.introSeen'
 const seen = (): boolean => { try { return localStorage.getItem(SEEN_KEY) === '1' } catch { return false } }
 const markSeen = () => { try { localStorage.setItem(SEEN_KEY, '1') } catch { /* private window: asked again next time */ } }
 
+/** the person's value being saved after the app's sheet answered: a message sent meanwhile waits for it, so its turn
+ * starts with the mode just chosen (final QA 12-07: the first command right after switching to 자동 still asked) */
+let saving: Promise<unknown> | null = null
+export const autoModeSaved = (): Promise<unknown> => saving ?? Promise.resolve()
+
 export function AutoModePill({ hidden }: { hidden?: boolean }) {
   const t = useT()
   const locale = useLocale()
   const me = useMe()
   const [busy, setBusy] = useState(false)
+  const sheet = desktop()?.terminalChat?.autoMode
+  const teamValue = me?.team?.autoMode
+  const off = me?.user?.terminalAutoOff
+  const chosen = me?.user?.autoModeSet === true
+  /** save what the app's sheet chose as the person's value (only when it differs) */
+  const save = (mode: 'ask' | 'auto' | null, now: boolean) => {
+    const run = async () => {
+      if (mode === null || (mode === 'auto') === now) { if (mode !== null && !chosen) await api.call(API.setAutoMode, { body: { on: mode === 'auto', via: 'pill' } }).catch(() => {}); return }
+      await api.call(API.setAutoMode, { body: { on: mode === 'auto', via: 'pill' } })
+      await useSession.getState().refreshMe()
+    }
+    const p = run()
+    saving = p.catch(() => {})
+    void saving.then(() => { if (saving === p) saving = null })
+    return p
+  }
+  // in the desktop app the pill says this computer's own mode (the app's chip), never only the person's value: the two
+  // can differ (another computer set the value, or the one-time question was left as it was; final QA 12-07 N1)
+  const chat = desktop()?.terminalChat
+  const [appAuto, setAppAuto] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!chat || !sheet) return
+    let live = true
+    const take = (c: { auto?: boolean } | null) => { if (live && c && typeof c.auto === 'boolean') setAppAuto(c.auto) }
+    void chat.chip().then(take, () => {})
+    const off = chat.onChip(take)
+    return () => { live = false; off() }
+  }, [chat, sheet])
+  // the one-time question, on the app's own card (the app shows it once per person on that computer)
+  useEffect(() => {
+    if (hidden || !sheet || !teamValue || chosen || off) return
+    let live = true
+    void sheet({ first: true }).then(async (mode) => { if (live) await save(mode, me?.user?.autoMode === true) }).catch(() => {})
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidden, !!sheet, teamValue, chosen, off])
   if (hidden || !me?.team?.autoMode) return null
-  const on = me.user?.autoMode === true
+  const saved = me.user?.autoMode === true
+  const on = sheet && appAuto !== null ? appAuto : saved
   const change = async () => {
     if (busy) return
+    if (sheet) {
+      setBusy(true)
+      try { await save(await sheet(), saved) }
+      catch (e) { toast({ level: 'error', text: errorText(e, locale, t('error.network')) }) }
+      finally { setBusy(false) }
+      return
+    }
     if (!on && !seen()) {
       const yes = await confirmDialog({
         title: t('autoMode.intro.title'),

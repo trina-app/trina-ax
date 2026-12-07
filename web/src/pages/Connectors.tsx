@@ -34,7 +34,7 @@ import { isRecommendable, isRecommended, isRequestableService, recommendedFirst,
 import { api, API, errorText } from '../lib/api'
 import { connectionHref, connectorAuth, connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, CONNECTORS_HOME, customConnectorAction, isConnected, servesAt, serverAppMissing, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, type Connector } from '../lib/connectors'
 import { aboutKey, builtInLogo, builtInName, BUILT_IN_ORDER, driveCardState, DRIVE_TOOL_LIST, fits, GOOGLE, GOOGLE_PRIVACY, GOOGLE_TERMS, googleAppCardState, isGoogleApp, lineKey, unavailableKeys, type BuiltInId } from '../lib/googleApps'
-import { connectionRowStatus, emptyForm, splitByScope, toInput } from '../lib/integrations'
+import { connectionRowStatus, emptyForm, onTeamServer, splitByScope, toInput } from '../lib/integrations'
 import { useLocale, useT } from '../i18n'
 import { putCached, readIntegrations, SHARED, useCachedRead } from '../store/listCache'
 import { integrationsChanged, notificationsChanged, reloadAsked } from '../store/live'
@@ -48,13 +48,14 @@ import { AppDetail } from '../components/integrations/AppDetail'
 import { GoogleAppDetail, Note, useGoogleApps } from '../components/integrations/GoogleAppConnector'
 import { useDriveConnection } from '../components/settings/DriveConnection'
 import { SlackAccount } from '../components/settings/SlackAccount'
-import { SettingsHold } from '../components/settings/SettingsBar'
+import { SettingsHold, useSettingsTeamPage } from '../components/settings/SettingsBar'
 import { MyRequests } from '../components/integrations/AnswerDialog'
 import { IntegrationDialog } from '../components/integrations/IntegrationDialog'
 import { reserveSignInWindow, useIntegrationActions } from '../components/integrations/IntegrationRow'
 import { ConnectionPage, ListedServicePage } from '../components/integrations/ConnectionPage'
 import { createLocalApp, localAppsBridge } from '../components/integrations/LocalApp'
 import { LocalProgramsHere } from '../components/integrations/LocalProgramsHere'
+import { useProgramsReady } from '../components/integrations/PasteProgram'
 import { desktop } from '../lib/desktop'
 import { connectionIconUrl } from '../lib/connectionLogo'
 import { localAppById, localAppCliHelp, localAppDownload, localAppLogo, localAppOf, localAppSpec, localAppsFor, type LocalAppEntry } from '../lib/localApps'
@@ -103,7 +104,7 @@ function useConnectorsState() {
     replace: (i) => list.setData((d) => (d ? { ...d, items: d.items.map((x) => (x.id === i.id ? i : x)) } : d)),
     reload,
   })
-  const [dialog, setDialog] = useState<{ existing?: Integration; connector?: Connector; local?: 'choice' | 'only' } | null>(null)
+  const [dialog, setDialog] = useState<{ existing?: Integration; connector?: Connector; local?: 'choice' | 'only'; programs?: 'choice' | 'only' } | null>(null)
   // Aside or ego lite connecting from its card or its page (the desktop app asks in its own window meanwhile), and why
   // the last try did not work, for that app's page
   const navigate = useNavigate()
@@ -191,6 +192,7 @@ function ConnectorsProvider({ children }: { children: ReactNode }) {
           existing={dialog.existing}
           connector={dialog.connector}
           local={dialog.local}
+          programs={dialog.programs}
           onClose={() => setDialog(null)}
           onSaved={(i, next) => {
             setDialog(null)
@@ -247,6 +249,7 @@ function ConnectorsHome() {
   // the phone app: Google's sign-in is not started from here (connecting is done on a computer, QA TC-262)
   const inApp = !!mobileApp()
   const personalAllowed = list.data?.personalAllowed
+  const programsReady = useProgramsReady(!!list.data?.localAllowed && !freeRoam)
   // ?add=1 (Search's "Connect an app") opens the add dialog once the list says members may add their own, for owners
   // and admins (a member's Search comes here without it); ?drive=1 (old Drive links, a notice) opens Google Drive's page
   useEffect(() => {
@@ -356,7 +359,7 @@ function ConnectorsHome() {
       // never "Connected" or "Reconnect"
       const c = connectorFor(i.url)
       // Aside or ego lite: its own logo (any other program on the computer: its first letter)
-      const app = localAppOf(i)
+      const app = onTeamServer(i) ? undefined : localAppOf(i)
       return { name: i.name, row: (
         <ConnectorRow key={i.id} id={i.id} catalogId={c?.id} logo={c ? connectorLogo(c) : app ? localAppLogo(app) : connectionIconUrl(i)} name={i.name}
           status={connectionRowStatus(i)} onOpen={() => navigate(connectionHref(i.id))} />
@@ -377,8 +380,11 @@ function ConnectorsHome() {
   // in the desktop app Add custom connector also adds a program on this computer; a member, who adds no server by its
   // address, gets it for that alone (the dialog says to ask an admin for an address)
   const localHere = desk && !!list.data?.localAllowed && !!personalAllowed
-  const addCustom = custom === 'add' ? () => setDialog(localHere ? { local: 'choice' } : {})
-    : custom === 'ask' && localHere ? () => setDialog({ local: 'only' }) : null
+  // and where this team server runs programs, a program on the team server too, from a pasted command or config (a
+  // member, on the web or the phone, gets only that; docs/decisions/20261206-paste-connect.md)
+  const serverHere = !!list.data?.localAllowed && !!personalAllowed && programsReady
+  const addCustom = custom === 'add' ? () => setDialog({ ...(localHere ? { local: 'choice' as const } : {}), ...(serverHere ? { programs: 'choice' as const } : {}) })
+    : custom === 'ask' && (localHere || serverHere) ? () => setDialog({ ...(localHere ? { local: 'only' as const } : {}), ...(serverHere ? { programs: localHere ? 'choice' as const : 'only' as const } : {}) }) : null
   const headActions = (
     <>
       <div className="relative w-[calc(100vw-2rem)] min-w-0 sm:w-60">
@@ -681,12 +687,15 @@ function CustomConnectorPage() {
   if (!list.data) return <PageSkeleton />
   const i = list.data.items.find((x) => x.id === integrationId)
   if (!i) return <Navigate to={CONNECTORS_HOME} replace />
-  const app = localAppOf(i)
+  const server = onTeamServer(i)
+  const app = server ? undefined : localAppOf(i)
   if (app) return <LocalMinePage i={i} a={app} />
   return (
-    // an app on the computer keeps no key or sign-in on the server (its settings stay on that computer): no privacy note
-    <McpShell privacy={i.kind !== 'local'}>
-      <MinePage i={i} about={t(i.scope === 'team' ? 'connectors.mcp.aboutTeam' : 'connectors.mcp.about', { name: i.name })} />
+    // an app on the computer keeps no key or sign-in on the server (its settings stay on that computer): no privacy note;
+    // a program on the team server keeps its values there, sealed, as a key is
+    <McpShell privacy={i.kind !== 'local' || server} team={i.scope === 'team'}>
+      {/* a program on the team server: program words, not an account's (QA 2026-12-07) */}
+      <MinePage i={i} about={t(server ? (i.scope === 'team' ? 'programs.aboutTeam' : 'programs.about') : i.scope === 'team' ? 'connectors.mcp.aboutTeam' : 'connectors.mcp.about', { name: i.name })} />
     </McpShell>
   )
 }
@@ -696,16 +705,19 @@ function CustomConnectorPage() {
  * (the listed service's page, or the list). */
 function MinePage({ i, about, children }: { i: Integration; about: string; children?: ReactNode }) {
   const { actions, setDialog } = useConnectors()
+  // the team's connection: the line over the page says the team set it up
+  useSettingsTeamPage(i.scope === 'team')
   return <ConnectionPage inSettings i={i} actions={actions} readOnly={i.scope === 'team'} onEdit={() => setDialog({ existing: i })} about={about}>{children}</ConnectionPage>
 }
 
-/** A connection's page (inside Settings' column, which scrolls it); the privacy note (moved off the list) at its end. */
-function McpShell({ children, privacy = true }: { children: ReactNode; privacy?: boolean }) {
+/** A connection's page (inside Settings' column, which scrolls it); the privacy note (moved off the list) at its end: a
+ * team connection's keys are the team's, not "yours", so its note says nobody sees them again. */
+function McpShell({ children, privacy = true, team = false }: { children: ReactNode; privacy?: boolean; team?: boolean }) {
   const t = useT()
   return (
     <div className="pb-6">
       {children}
-      {privacy && <p className="max-w-3xl text-xs text-faint" data-testid="connector-privacy">{t('integrations.privacy')}</p>}
+      {privacy && <p className="max-w-3xl text-xs text-faint" data-testid="connector-privacy">{t(team ? 'integrations.privacyTeam' : 'integrations.privacy')}</p>}
     </div>
   )
 }

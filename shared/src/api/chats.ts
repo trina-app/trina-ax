@@ -7,7 +7,7 @@ import { SealedSecret } from './credentials'
 import { AudienceSplit, Chat, type Step, ChatFileVersion, ChatThreadReply, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, Message, MessageSources, Project, QueueHeld, SubjectType, UserRef } from './entities'
 import { ANSWER_NOTE_MAX, AnswerShareConfirm, AnswerSharePlace, ROOM_FILES_MAX, ROOM_MENTIONS_MAX, ROOM_MESSAGE_MAX, RoomMessage } from './rooms'
 import { IntegrationStatus } from './integrations'
-import { TurnRequest } from './ws'
+import { ProgramPlace, TurnRequest } from './ws'
 
 /** GET /api/chats/:id/files/:fileId: thumb=1 an image's preview, download=1 as an attachment */
 export const ChatFileQuery = z.object({
@@ -458,12 +458,21 @@ export type TurnAnswerBody = z.infer<typeof TurnAnswerBody>
 /** POST /api/turns/:id/connect: finishing a connect_service card (ConnectServiceRequest). A key never goes through
  * /answer: answers reach the AI and its session file. The AI learns only the outcome (connected, skipped, the tools). */
 const ConnectRequestId = z.string().min(1).max(100)
+const ConnectProgramBody = z.object({
+  items: z.array(z.number().int().min(0).max(19)).min(1).max(20),
+  place: ProgramPlace,
+  who: z.enum(['me', 'everyone']),
+  values: z.array(z.object({ item: z.number().int().min(0).max(19), name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), sealed: SealedSecret })).max(40).optional(),
+}).strict()
 export const TurnConnectBody = z.discriminatedUnion('action', [
   /** add the connection. A key (bearer / header) comes sealed for 'integration.secret'; a sign-in service is added and
    * then signed in to (state 'sign_in'). A team connection: who may use it, the admin alone or everyone. Again after a
    * failed check: the same connection gets the new key, no second one is made. */
   /** saveAnyway: a key change whose new key could not be checked (`unchecked`), saved on the person's own click */
-  z.object({ action: z.literal('connect'), requestId: ConnectRequestId, sealed: SealedSecret.optional(), access: z.enum(['me', 'everyone']).optional(), saveAnyway: z.literal(true).optional() }),
+  /** program: a paste card's Connect (ConnectProgram): the ticked items by index, where they run, who uses them
+   * ('everyone' only for an owner or admin, read again here) and the values the person typed, each sealed for
+   * 'integration.secret' on its own (a value found in their message is the server's already; one typed here replaces it) */
+  z.object({ action: z.literal('connect'), requestId: ConnectRequestId, sealed: SealedSecret.optional(), access: z.enum(['me', 'everyone']).optional(), saveAnyway: z.literal(true).optional(), program: ConnectProgramBody.optional() }),
   /** after signing in at the service, or after Google Drive: the server checks it is connected and tells the AI */
   z.object({ action: z.literal('done'), requestId: ConnectRequestId }),
   /** not now: the AI continues without it */

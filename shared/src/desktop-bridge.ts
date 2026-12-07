@@ -144,6 +144,13 @@ export const TERMINAL_BRIDGE_VERSION_SHARED = 3
  * docs/decisions/20261202-folder-sync.md): it takes the turn-start call (BrowserCall tool FOLDER_SYNC_CALL) and syncs
  * around each terminal_run. The server sends the turn-start call only to such a window. */
 export const TERMINAL_BRIDGE_VERSION_SYNC = 4
+/** The pane version of a desktop app that has Auto mode for the AI's commands (docs/decisions/20261206-terminal-auto-mode.md):
+ * it answers the turn-start report (TERMINAL_TURN_CALL: its own mode, the folder's facts) and the rule check
+ * (TERMINAL_CHECK_CALL), and honours BrowserCall.auto only while its own mode is Auto. The server runs a turn in Auto
+ * only for such a window. */
+// (5 is TERMINAL_BRIDGE_VERSION_INLINE of the pane's removal, plan 20261206-0939-terminal-pane-run-ui.md: an app of 6 has
+// both, so Auto's sheet and block card sit in that app's trusted run card)
+export const TERMINAL_BRIDGE_VERSION_AUTO = 6
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */
@@ -251,6 +258,23 @@ export type DesktopDictationEvent =
   | { id: number; event: 'text'; final: boolean; text: string }
   | { id: number; event: 'done' }
   | { id: number; event: 'error'; code: string }
+
+/** DesktopBridge.terminalChat's version (the chat's folder chip, the run card over the composer, a run's output) */
+export const TERMINAL_CHAT_BRIDGE_VERSION = 1
+export interface DesktopBox { x: number; y: number; width: number; height: number }
+/** The chat's folder chip (desktop common/terminal.ts FolderChip): the folder's name only, never its path */
+export interface DesktopFolderChip {
+  /** null: nothing linked (the chip says "Choose a folder" when canLink, or shows only running programs) */
+  name: string | null
+  /** something needs the person (the folder is gone, sync is off for a reason, a first-link question waits, a run waits
+   * for input) */
+  dot: boolean
+  running: number
+  canLink: boolean
+  /** this computer's own Auto mode for the person signed in is 자동: the composer's pill shows it, not only the person's
+   * saved value (they can differ). Absent: an older app */
+  auto?: boolean
+}
 
 /** One "Always allow" rule of the terminal (DesktopBridge.terminalRules): a command pattern in Claude Code's form
  * (`npm run *`, `ffmpeg *`, an exact line) for the runs that start in `folder` or a folder under it. */
@@ -536,12 +560,36 @@ export interface DesktopBridge {
   /**
    * The terminal's "Always allow" rules of the person signed in to this team on this computer
    * (docs/decisions/20261201-terminal-always-allow.md): Settings › Allowed for <app> lists them and can remove one. There
-   * is no way to add one from a page: only the terminal pane's own bar does. Optional: store builds, browsers and
-   * desktop apps before this addition do not have it.
+   * is no way to add one from a page: only the app's own run card does. Optional: store builds, browsers and desktop
+   * apps before this addition do not have it.
    */
   terminalRules?: {
     list(): Promise<DesktopTerminalRule[]>
     remove(id: string): Promise<boolean>
+  }
+  /**
+   * The AI's runs in the chat, with no terminal pane (docs/decisions/20261206-terminal-pane-removed.md): the chat's
+   * folder chip, where the page's composer is (the app's own run card goes just above it), the app's folder panel, and a
+   * run's output for its step. The page never answers a run; the card is the app's. Optional: browsers, store builds and
+   * desktop apps before this addition (version TERMINAL_CHAT_BRIDGE_VERSION) do not have it.
+   */
+  terminalChat?: {
+    version: number
+    /** the composer's box in the page's CSS pixels (null: none on screen); sent when it moves or changes size */
+    composerBox(box: DesktopBox | null): void
+    /** open (or close) the app's folder panel under the chip (its box) */
+    openFolder(box: DesktopBox): void
+    /** the chat's folder chip: now and on every change */
+    chip(): Promise<DesktopFolderChip | null>
+    onChip(cb: (chip: DesktopFolderChip) => void): () => void
+    /** a run's output for its step's Details (the call id the page relayed): plain text, secrets masked; null when this
+     * app does not have it (another computer's run, an older one, after a restart) */
+    output(callId: string): Promise<{ text: string; running: boolean; waiting: boolean } | null>
+    /** Auto mode's sheet (docs/decisions/20261206-terminal-auto-mode.md): 매번 묻기 / 자동 on the app's own card; the page
+     * only opens it (the composer's pill, the one-time question). `first`: the one-time question (null when it was shown
+     * on this computer already); `team`: the team value; `off`: why the AI's connection cannot use Auto. Resolves to the
+     * mode chosen (null: no answer); the page then saves it as the person's own value. Absent: an older app. */
+    autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection' }): Promise<'ask' | 'auto' | null>
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>
