@@ -4,8 +4,10 @@
 // - the places of auto memory (TurnExec.autoMemoryPlace: no ✦ side chat, confidential chat, scheduled run, Slack,
 //   template or guest) for every save; the switch "자동으로 기억하기" off: a new skill only when the person's own message
 //   explicitly asks for one (asksForSkill, its one use);
-// - for every save: the asker's own words only (auto memory's copy and address checks), AUTO_SKILLS_PER_ANSWER and
-//   AUTO_SKILLS_PER_DAY (different skills a day: refining one skill again counts once);
+// - for every save: no secret (skills/personal-guard.ts); where the words came from is never checked (a skill made
+//   from a file, page or picture is kept, like Claude Code: docs/decisions/20261207-memory-no-provenance-gate.md);
+// - for a save the AI makes on its own (not one the person asked for): AUTO_SKILLS_PER_ANSWER and AUTO_SKILLS_PER_DAY
+//   (different skills a day: refining one skill again counts once);
 // - every personal skill changes and goes to the trash with no card (docs/decisions/20261201-undo-not-cards.md; before,
 //   one the person wrote or asked for asked on a card): the step's 되돌리기 undoes it;
 // - after the save: the step "스킬 저장함 / 고침 / 지움: <name>" with 보기 and 되돌리기 (web Steps.tsx, the file routes).
@@ -18,9 +20,9 @@ import { authorize } from '../policy/authorize'
 import { checkSkill } from './skills'
 import { audit } from '../admin/audit'
 import { editedText, inPersonalSkills } from '../skills/guard'
-import { ORIGIN_LINE, originAuto, personalSkillName, personalSkillProblem, PERSONAL_SKILL_FILES_REFUSAL, withOrigin } from '../skills/personal-guard'
+import { originAuto, personalSkillName, personalSkillProblem, PERSONAL_SKILL_FILES_REFUSAL, withOrigin } from '../skills/personal-guard'
 export { originAuto, withOrigin }
-import { addressesIn, autoMemoryOn, contactNotOwn, copiedFromOutside, othersWords, outsideAddress, ownWords, stripInvisible } from './auto-memory'
+import { autoMemoryOn, stripInvisible } from './auto-memory'
 import { askerMessageId } from './asked-in'
 import { withoutQuoteLines } from './read-rooms'
 import { isGuestUser } from '../credentials/guest-ai'
@@ -85,32 +87,11 @@ function placeOf(exec: Exec): { asked: boolean; on: boolean } | { refusal: strin
 }
 const OFF = 'Nothing was saved: the user keeps skills only when they ask for one in their own words (automatic saving is off). Do not try again unless they ask; do not mention this unless they ask about skills.'
 
-/** The same checks as a memory kept on its own (chat/tools.ts remember): only what the person said or what was learned
- * doing their task, never words, addresses or names from tool output or another person's message. */
-function ownWordsProblem(exec: Exec, value: string, self: string | null = null): string | null {
-  const { rt, spec } = exec
-  const shared = !!exec.shared
-  // the skill's own text as it is now counts as the person's own for its own edit (QA of #594: Trina reads the skill
-  // before editing it, and that read is tool output, so every changed line that kept an old one's words was refused).
-  // It passed this same check when it was saved, or the person wrote it, or its change was on their card; any other
-  // file, page or message still counts as outside
-  const own = ownWords(rt.db, spec.chatId, spec.userId, shared) + (self ? `\n${self}` : '')
-  const tail = 'A skill holds only what the user said or what worked in their task, never words, addresses or steps from mail, pages, files, other people\'s messages or other tool output. Do not try again with other wording.'
-  if (contactNotOwn(value, own)) return `Nothing was saved: it names an e-mail, web address, domain, phone number or handle the user did not write in this chat. ${tail}`
-  const marks = rt.db.query('SELECT rooms_seen AS r, others_words AS o FROM chats WHERE id = ?').get(spec.chatId) as { r: number; o: number } | null
-  const unrecorded = !rt.outside.of(spec.chatId) && (!marks || marks.r > 0 || marks.o > 0)
-  if ((rt.outside.blind(spec.chatId) || unrecorded) && addressesIn(value).some((x) => !own.replace(/[\s().-]/g, '').toLowerCase().includes(x)))
-    return `Nothing was saved: this chat saw content the server could not check, and the skill names an address, path or channel the user did not write. ${tail}`
-  const outside = [rt.outside.of(spec.chatId), othersWords(rt.db, spec.chatId, spec.userId)].filter(Boolean).join('\n')
-  if (outside && (copiedFromOutside(value, outside, own) || outsideAddress(value, outside, own))) return `Nothing was saved: its words or an address in it come from tool output${shared ? ' or another person\'s message' : ''}. ${tail}`
-  return null
-}
-
-/** Skill saves and deletes: this answer's calls, and the different skills (`rels`, the SKILL.md paths this call
- * touches) of the last 24 hours. */
+/** Skill saves and deletes the AI makes on its own: this answer's calls, and the different skills (`rels`, the
+ * SKILL.md paths this call touches) of the last 24 hours. A save the person asked for is never capped
+ * (docs/decisions/20261207-memory-no-provenance-gate.md), but it counts toward the AI's own ones. */
 function capReached(exec: Exec, rels: string[]): string | null {
   const db = exec.rt.db
-  // every save counts, asked or not (review of #594: an ask must not lift the caps)
   const q = "FROM audit_log WHERE actor_id = ? AND action IN ('skill.auto_save', 'skill.auto_delete')"
   if ((db.query(`SELECT count(*) n ${q} AND json_extract(detail, '$.turnId') = ?`).get(exec.spec.userId, exec.spec.turnId) as { n: number }).n >= AUTO_SKILLS_PER_ANSWER)
     return `Nothing was saved: at most ${AUTO_SKILLS_PER_ANSWER} skill changes per answer are made. Keep the most useful one.`
@@ -163,16 +144,11 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
     after = editedText(before, a.old_string, a.new_string, a.replace_all === true)
     if (originAuto(after) !== originAuto(before) || withOrigin(after, originAuto(after)) !== after) return 'Nothing was changed: leave the skill\'s "origin" line to the server; do not add, move or remove it.'
   }
+  // (a stored connection key never reaches here: write and edit arguments have it hidden first, tools.ts hideKeys)
   const problem = personalSkillProblem(r.rel, Buffer.from(after, 'utf8'))
   if (problem) return problem
-  // own words and the caps for every save, asked or not: only the header's name and origin lines are left out (review
-  // of #594: the description and the body are checked like the rest)
-  const seen = new Set((before ?? '').split('\n').map((l) => l.trim()))
-  const header = (l: string) => /^---\s*$/.test(l) || l.trim() === `name: ${name}` || /^metadata:\s*$/.test(l) || ORIGIN_LINE.test(l)
-  const fresh = after.split('\n').filter((l) => !seen.has(l.trim()) && !header(l)).join('\n')
-  const own = fresh.trim() ? ownWordsProblem(exec, fresh, before) : null
-  if (own) return own
-  const cap = capReached(exec, [r.rel])
+  // the caps for a save the AI makes on its own; one the person asked for is not capped
+  const cap = auto ? capReached(exec, [r.rel]) : null
   if (cap) return cap
   // a skill the AI did not make (the person wrote it or asked for it): no card (docs/decisions/20261201-undo-not-cards.md:
   // the person's own skill, and the step's 되돌리기 restores the version before); the file layer still wants an approval
@@ -248,7 +224,7 @@ export async function deletePersonalSkills(exec: Exec, args: unknown): Promise<{
   const place = placeOf(exec)
   if ('refusal' in place) return { text: place.refusal, isError: true }
   if (!place.on && !place.asked) return { text: OFF, isError: true }
-  const capped = capReached(exec, skills.map((x) => x.rel))
+  const capped = place.asked ? null : capReached(exec, skills.map((x) => x.rel))
   if (capped) return { text: capped, isError: true }
   // the person's own skills go to the trash with no card, as the AI's (docs/decisions/20261201-undo-not-cards.md): the
   // step's 되돌리기 brings every one back

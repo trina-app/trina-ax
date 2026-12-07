@@ -1,7 +1,7 @@
 # Trina keeps "how to do this task for this person" as a personal skill on its own; memory keeps standing facts
 
 - Date: 2026-11-25
-- Status: accepted
+- Status: accepted (the own-words check, and the caps on a save the person asked for, are superseded by [20261207-memory-no-provenance-gate](20261207-memory-no-provenance-gate.md))
 - Supersedes: "Skills are saved only when the user asks" for personal skills (chat/prompt.ts skillsSection before this
   change). [20261122-auto-memory.md](20261122-auto-memory.md) stays as it is for memory.
 - Branch: feat/auto-personal-skills (the owner, 2026-11-25)
@@ -25,8 +25,8 @@
   other tool that saves files, is refused there: a personal skill's scripts run in box_shell, so an AI-written script
   never lands there. The turn's gate applies the auto-memory rules: the switch "자동으로 기억하기", no saving on its own
   in side, scheduled, Slack, template or confidential chats or for guests (there only when the person's own message
-  asks for a skill), the asker's own words only, 2 per answer and 6 different skills a day (refining one skill again the same day counts once: real-AI QA of #606 hit the limit refining one skill; the cap is about how many skills change, not how many saves). The own-words check and the caps hold for a
-  save the person asked for too: "save this page as a skill" is refused when the steps come straight from tool output.
+  asks for a skill), the asker's own words only, 2 per answer and 6 different skills a day (refining one skill again the same day counts once: real-AI QA of #606 hit the limit refining one skill; the cap is about how many skills change, not how many saves). (Superseded by [20261207-memory-no-provenance-gate](20261207-memory-no-provenance-gate.md): the own-words check is gone, and the caps hold only
+  for saves the AI makes on its own; "turn this SOP into a skill" is saved, and an ask is never capped.)
   The person's explicit ask only gets past the switch when it is off.
 - **Rule (delete):** delete_files moves a personal SKILL.md (its folder holds nothing else) to the trash: one with
   `origin: auto` with no card, any other after the person's yes on a card that names it. Every other skill path stays

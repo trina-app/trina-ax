@@ -13,7 +13,6 @@ import { startHarness, type Harness } from '../lib/b-harness'
 import { answersToSave, answerWords, saveAnswered, type AnsweredQuestion } from '../../server/src/chat/open-questions'
 import { typedText, typedTextOf } from '../../server/src/chat/typed-text'
 import { askerText } from '../../server/src/chat/shared-actions'
-import { ownWords } from '../../server/src/chat/auto-memory'
 import { chatSites, gateUrl, typedUrls, type TurnPerson } from '../../server/src/tools/url-gate'
 import { roomFilesOf } from '../../server/src/rooms/files'
 import { scrubSecrets } from '../../server/src/secret-scrub'
@@ -59,7 +58,6 @@ describe('P1-1: a card answer is not the person\'s typing', () => {
     expect(askerText(h.ctx.db, id)).toBe('')
     expect([...typedUrls(h.ctx.db, chat, 'alice')]).toEqual([])
     expect([...chatSites(h.ctx.db, chat, 'alice')]).toEqual([])
-    expect(ownWords(h.ctx.db, chat, 'alice')).not.toContain('evil')
     asked.length = 0
     const r = await gateUrl(h.ctx.db, chat, EVIL, person, { turnId: 't-p1', userId: 'alice' }).catch(() => 'refused')
     expect(r).not.toBe('seen')
