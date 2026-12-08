@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 07:06
 - Branch: `fix/share-hidden-message`
-- Status: in progress
+- Status: done
 - Where: trina-ax `server/src/chat` (answer-share.ts, i18n.ts, post-to-room.ts), `server/src/integrations/slack/text.ts`,
   `web/src/components/chat/ShareToRoom.tsx`. Why: the refusal text of 대화방에 보내기 is server-side, the web only shows it.
 - Version impact: patch (clearer refusal text and structured params on an existing 409; no rule, API shape or migration change)
@@ -52,4 +52,6 @@ params. typecheck, check:prepush, the touched unit and security tests.
 
 ## Result
 
-(filled in at the end)
+Built as planned. The "rooms read, which not recorded" case stays a hard stop (decisions forbid a confirm); its
+refusal now names the rooms where recipients have hidden answers. roomTitleFor moved to chat/room-title.ts so
+answer-share.ts can use it without an import cycle. Tests: b-rooms-history (both cases), c-slack (new text).
