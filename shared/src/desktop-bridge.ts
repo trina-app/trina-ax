@@ -284,7 +284,9 @@ export interface DesktopFolderChip {
   canLink: boolean
   /** this computer's own Auto mode for the person signed in is 자동: the composer's pill shows it, not only the person's
    * saved value (they can differ). Absent: an older app */
-  auto?: boolean
+  auto?: boolean  /** the app's folder panel is open (docked on the right of the page: docs/decisions/20261208-folder-side-panel.md); the
+   * chip shows it pressed. Absent: closed, or an older app */
+  open?: boolean
 }
 
 /** One "Always allow" rule of the terminal (DesktopBridge.terminalRules): a command pattern in Claude Code's form
@@ -588,7 +590,7 @@ export interface DesktopBridge {
     version: number
     /** the composer's box in the page's CSS pixels (null: none on screen); sent when it moves or changes size */
     composerBox(box: DesktopBox | null): void
-    /** open (or close) the app's folder panel under the chip (its box) */
+    /** open (or close) the app's folder panel (docked on the right of the page; the box is the chip's) */
     openFolder(box: DesktopBox): void
     /** the chat's folder chip: now and on every change */
     chip(): Promise<DesktopFolderChip | null>

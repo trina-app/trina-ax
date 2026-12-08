@@ -76,3 +76,20 @@ export function anchoredRect(column: Box, pill: Box, want: number): Box {
   const y = up ? top - gap - height : bottom + gap
   return whole({ x: column.x + x, y: column.y + y, width, height })
 }
+
+/** The folder panel docked on the right (docs/decisions/20261208-folder-side-panel.md), as T3 Code's thread details
+ * card: a 280 px card with 12 px around it */
+export const SIDE_PANEL_WIDTH = 304
+/** a column narrower than this gets the panel as a sheet over a scrim instead (T3 Code's inline breakpoint, 980 px) */
+export const SIDE_PANEL_MIN_COLUMN = 980
+
+/** Where the team page and the folder panel go in a column (the window less the browser pane): docked, the page is
+ * narrower by the panel's width and the panel is the column's right edge; narrow, the page keeps the whole column and
+ * the panel's view covers it (its page draws the scrim and the sheet). */
+export function sidePanelLayout(column: Box): { docked: boolean; page: Box; panel: Box } {
+  if (column.width >= SIDE_PANEL_MIN_COLUMN) {
+    const pageWidth = column.width - SIDE_PANEL_WIDTH
+    return { docked: true, page: whole({ ...column, width: pageWidth }), panel: whole({ x: column.x + pageWidth, y: column.y, width: SIDE_PANEL_WIDTH, height: column.height }) }
+  }
+  return { docked: false, page: whole(column), panel: whole(column) }
+}

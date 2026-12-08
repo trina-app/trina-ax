@@ -174,6 +174,8 @@ export interface MycelUi {
     stop(id: string): void
     linkAnswer(choice: string): void
     unlink(): void
+    /** Open in Finder / Explorer / Files: the linked folder (docs/decisions/20261208-folder-side-panel.md) */
+    reveal(): void
     /** the folder panel's Claude Code session: the team page opens its review */
     claudeOpen(id: string): void
     /** the folder sync's Get: fetch the videos, pictures and large files that are only on the team */
