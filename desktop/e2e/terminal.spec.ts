@@ -239,6 +239,11 @@ for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 24, y: 330, width: 140, height: 30 }))
       await expect.poll(async () => (await fit()).scrolls).toBe(true)
       expect((await fit()).rowWhole).toBe(true)
+      // the main process sends the same state again after the panel opened (CI 12-07: it was rebuilt then, and Stop was
+      // detached under the press): the panel the person scrolls in stays the same one
+      await term.evaluate(() => { (window as any).__stop = document.querySelector('[data-testid="term-running-stop"]') })
+      await term.waitForTimeout(1500)
+      expect(await term.evaluate(() => (window as any).__stop === document.querySelector('[data-testid="term-running-stop"]'))).toBe(true)
       await term.getByTestId('term-running-stop').scrollIntoViewIfNeeded()
       expect((await fit()).inside).toBe(true)
       await term.getByTestId('term-running-stop').click()

@@ -37,6 +37,8 @@
 // The owner who ended the welcome steps without files gets one line (docs/DECISIONS.md "M — One meeting note,
 // everyone's own tasks"): "회의록이 생기면 {팀} 폴더에 놓아 주세요". (The member's start from a link's files, "M", went
 // with 할 일 정리: docs/DECISIONS.md "DS3".)
+// In the desktop app, on a computer, the person's recent Claude Code sessions sit under the box, above the suggestions
+// (components/home/ClaudeSessionsHome.tsx; docs/AGENTS/plan/20261208-0220-claude-session-home.md).
 import clsx from 'clsx'
 import { useRealPath } from '../lib/realPath'
 import { isGuestMe } from '../lib/guests'
@@ -70,6 +72,7 @@ import { MemberWelcomeCard } from '../components/onboarding/MemberWelcome'
 import { useMemberWelcome } from '../store/memberWelcome'
 import { TrinaStar } from '../components/TrinaStar'
 import { FileDropZone } from '../components/FileDropZone'
+import { ClaudeSessionsHome } from '../components/home/ClaudeSessionsHome'
 
 // Files from this computer dropped anywhere on Home (a new chat, also a project's: ?project=) go into the box, as on a
 // chat's page (pages/Chat.tsx): the same overlay, the box's own checks (QA TC-071).
@@ -235,6 +238,9 @@ function HomePage() {
             {/* a free-roam demo's suggestions: here, under the box, and nowhere else (components/demo/FreeRoam.tsx; owner,
                 QA 2026-11-22 F9: the first action sat in the top bar, away from the box) */}
             {demo && !projectId && (demo.info.kind === 'freeRoam' ? <FreeRoamChips info={demo.info} /> : <DemoQuestions info={demo.info} persona={demo.persona} />)}
+            {/* the desktop app: recent Claude Code sessions on this computer, to continue in a new chat
+                (components/home/ClaudeSessionsHome.tsx); on a computer, never for a guest or in a project's new chat */}
+            {!phone && extras && !projectId && !noAi && <ClaudeSessionsHome />}
             {/* "팀에 준비된 것" (W6.3), once the chats are known (the files row and the ready question are for no chats);
                 read-only under a member's no-AI card */}
             {(suggest || (noAi && !admin && !projectId)) && chatsLoaded && welcomeKnown && !welcomeCard && preparedHere && <TeamPrepared key={`prepared-${me.user.id}`} firstTime={firstTime} chats={chats.length} readOnly={noAi} onCompose={choose} onShown={setPrepared} />}

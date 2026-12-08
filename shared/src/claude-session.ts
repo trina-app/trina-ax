@@ -7,6 +7,9 @@
 // skipped. Never kept: tool results, file text a tool wrote or replaced, thinking, pictures.
 
 export interface ClaudeSessionInfo { id: string; title: string | null; firstPrompt: string | null; startedAt: string | null; updatedAt: string; branch: string | null; source: 'cli' | 'other'; sizeBytes: number }
+/** a recent session from any folder (the Home list; docs/decisions/20261208-claude-session-home.md): its folder's last
+ * name and its real path with the home folder shown as `~` */
+export interface RecentClaudeSession extends ClaudeSessionInfo { folderName: string; folderPath: string }
 export interface ClaudeSessionSummary { id: string; title: string | null; goal: string | null; files: string[]; commands: string[]; lastState: string | null; branch: string | null; startedAt: string | null; updatedAt: string | null; compactions: number; truncated: boolean }
 
 /** a line longer than this is skipped (very long base64 pictures and tool results) */

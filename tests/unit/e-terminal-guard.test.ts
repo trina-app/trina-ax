@@ -109,7 +109,7 @@ describe('where the server offers the tools', () => {
     for (const ch of ['ui:term-folder-choice', 'ui:term-folder-new', 'ui:term-pick-repo']) expect(main).toMatch(new RegExp(`ipcMain\\.on\\('${ch}', \\(e[^)]*\\) => fromTerm\\(e\\)`))
     // the page's bridge: rules (list, remove), the chip, the composer's place, the panel, a run's output and the linked
     // folder's Claude Code sessions (read-only); none answers
-    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-auto-mode', 'bridge:terminal-chip', 'bridge:terminal-claude-sessions', 'bridge:terminal-claude-summary', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
+    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-auto-mode', 'bridge:terminal-chip', 'bridge:terminal-claude-link', 'bridge:terminal-claude-open', 'bridge:terminal-claude-recent', 'bridge:terminal-claude-sessions', 'bridge:terminal-claude-summary', 'bridge:terminal-claude-summary-by-id', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
     const bridge = main.slice(main.indexOf("ipcMain.handle('bridge:terminal-rules'"), main.indexOf("ipcMain.handle('bridge:chrome-profiles-list'"))
     expect(bridge.length).toBeGreaterThan(0)
     for (const call of ['terminal.answer', 'terminal.pickRepo', 'terminal.newForFolder', 'terminal.pickForFolder', 'terminal.answerLink', 'markShown', 'setAutoMode']) expect(bridge).not.toContain(call)

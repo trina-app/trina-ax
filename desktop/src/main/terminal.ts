@@ -35,6 +35,7 @@ import { TerminalWriteInput, TERMINAL_WRITE_MAX_BYTES } from '@mycel/shared/term
 import type { TerminalAutoVerdict, TerminalFolderFacts } from '@mycel/shared/api/browser-app'
 import { TERMINAL_VERDICT_PATH, TerminalVerdictRecord } from '@mycel/shared/api/terminal-auto'
 import { SyncGitHubRepos, SyncMode } from '@mycel/shared/api/sync-github'
+import { claudeDataDir, listClaudeSessions } from '../common/claude-sessions'
 
 export { readOneLink } from './sync/read'
 
@@ -1196,8 +1197,56 @@ export class TerminalHost {
       ...(g ? { github: g } : {}),
       ...(v ? { sync: v } : {}),
       running: this.running(all),
+      ...(root && this.available ? this.claudeView(root) : {}),
       all,
     }
+  }
+
+  /** the folder panel's Claude Code sessions of the linked folder (read once each time the panel opens or the folder
+   * changes; the panel shows them when read) */
+  private claudeList: { folder: string; sessions: { id: string; title: string | null; updatedAt: string }[] } | undefined
+  private claudeReading: string | null = null
+  private claudeView(root: string): { claude?: NonNullable<FolderPanelView['claude']> } {
+    if (this.claudeList?.folder === root) return { claude: this.claudeList.sessions }
+    if (this.claudeReading !== root) {
+      this.claudeReading = root
+      void listClaudeSessions(root, { dataDir: claudeDataDir({ env: process.env, home: homedir() }), limit: 5 }).catch(() => []).then((list) => {
+        if (this.claudeReading !== root) return
+        this.claudeReading = null
+        this.claudeList = { folder: root, sessions: list.map((x) => ({ id: x.id, title: x.title ?? x.firstPrompt, updatedAt: x.updatedAt })) }
+        if (this.panelOpen) this.tell()
+      })
+    }
+    return {}
+  }
+
+  /** a session the folder panel shows now (its click asks the page to open that session's review) */
+  claudeShown(id: string): boolean {
+    return !!this.panelOpen && this.panelSettled() && !!this.claudeList?.sessions.some((x) => x.id === id)
+  }
+
+  /**
+   * Link a folder the app found itself (a Claude Code session's own folder; docs/decisions/20261208-claude-session-home.md)
+   * to a chat's project on this computer (a chat with no project: its own folder), by the folder question's rules
+   * (runFolder): never the home folder or above, nor the app data, nor a folder that overlaps another project's linked
+   * folder; a project that already has another folder linked keeps it. The chat's project comes from the team server.
+   */
+  async linkChatFolder(team: string, chatId: string, folder: string): Promise<boolean> {
+    if (!this.available || !team || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId)) return false
+    const r = await this.o.projectOf?.(chatId).catch(() => null)
+    const project = r?.project
+    if (!project) return false
+    const picked = realFolder(folder)
+    const home = realFolder(homedir())
+    try { if (!statSync(picked).isDirectory()) return false } catch { return false }
+    if (homeOrAboveOf(picked, home) || underAppData(picked) || this.overlapOf(team, project.id, picked)) return false
+    const link = this.linkOf(team, project)
+    if (link.chosen && link.path) return realFolder(link.path) === picked
+    this.saved.projects[projectKey(team, project.id)] = picked
+    if (team === this.team && chatId === this.chat) { if (this.project === undefined) this.project = project; this.pickRefused = null }
+    this.write()
+    this.tell()
+    return true
   }
 
   /** The AI's programs that still run: the shown chat's (or every chat's of this person, from the app menu). */
@@ -1245,6 +1294,9 @@ export class TerminalHost {
   openPanel(mode: 'chat' | 'all' | false) {
     if (this.panelOpen === mode) return
     this.panelOpen = mode
+    // the folder's Claude Code sessions are read again each time it opens
+    this.claudeList = undefined
+    this.claudeReading = null
     // not shown until the app window placed it (markPanelShown)
     this.panelShownAt = undefined
     this.tell()

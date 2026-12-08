@@ -5,6 +5,16 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.46.0 — 2026-12-08
+
+- Admin notes: 0.46.0 is an app update: no root file changed since 0.45.1, so it needs no root update (rootSince stays 0.45.1) and servers on 0.45.1 install it by themselves in their update window. No migrations; the reader level stays 9, so going back to 0.45.1 needs no restore (`sudo mycel-ctl update --version 0.45.1`). Backups on small disks work again: hosted backups had failed since 0.44.0 because a backup asked for 2 GB free. This release has a new Windows installer (a closed browser profile connects in seconds on Windows, the folder panel, continue a Claude Code session from Home). The Chrome extension changes (0.13.x) ship with the next Chrome extension release, not with this one.
+- Backups work again on small disks. A backup asked for 2 GB free whatever its size, so on a hosted server's 5 GB disk every backup failed after an update. It now asks for the room this backup needs: the database, the team's data and a 512 MB reserve (still at most 2 GB). A problem with the folder-history copies no longer fails the whole backup, and an error report now says why a backup failed (for example "not enough disk space").
+- In the desktop app, Home lists your recent Claude Code sessions on this computer under "Continue from Claude Code on this computer". Pick one, check its summary, and Continue starts a new chat with the session's folder linked.
+- In a chat, the folder panel now lists the folder's Claude Code sessions. The small icon in the chat's header and the card in an empty chat are gone.
+- Desktop: the folder panel no longer redraws itself when nothing in it changed. In a short window it kept jumping back to the top, and a press on **Stop** for a running program could be lost.
+- Desktop: the folder panel grows with its content in more cases, so the last row and its **Stop** are not cut off.
+- When the AI needs a browser profile and the browser is closed, the desktop app now starts it and opens the extension's wake page right after, on every computer, so the profile connects in seconds (it took about 30 s on Windows). The app's window also comes back to the front on Windows once the profile is up, if it was in front before.
+
 ## 0.45.1 — 2026-12-07
 
 - Admin notes: 0.45.1 is a root update: `mycel-ctl` changed (the storage figure counts only the team's data), so on Linux servers the root update timer installs it in its update window (rootSince 0.45.1). One migration, 143_a: data only (a routine hosting notice is hidden, no row deleted); the reader level stays 9, so `sudo mycel-ctl update --version 0.45.0` goes back without a restore (the hidden notices stay hidden). No new Windows installer: the Windows app did not change. The Chrome extension changes (0.13.x) ship with the next Chrome extension release, not with this one.

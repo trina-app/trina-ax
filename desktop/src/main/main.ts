@@ -80,10 +80,11 @@ const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks
 import { LocalAppsHost } from './local-apps'
 import { DictationHost } from './dictation'
 import { WHISPER_HOST_LIMITS, whisperModelDir, whisperSpawn, whisperWorkerPath } from './whisper-dictation'
+import { keepFocus } from './focus-back'
 import { ChromeProfilesHost } from './chrome-profiles'
 import { LocalEngines } from './local-engines'
 import { findTermHelper, pickedFolder, TerminalHost, type AutoFacts } from './terminal'
-import { claudeDataDir, listClaudeSessions, summarizeClaudeSession } from '../common/claude-sessions'
+import { claudeDataDir, findClaudeSession, listClaudeSessions, listRecentClaudeSessions, summarizeClaudeSession } from '../common/claude-sessions'
 
 // the folder of the bundled main.cjs (Bun inlines __dirname at build time, so look for it at run time):
 // packaged = <app.asar>/dist, `electron .` = desktop/dist, `electron dist/main.cjs` = that file's folder
@@ -471,19 +472,13 @@ const localEngines = (process.platform === 'darwin' || process.platform === 'win
 // app-led linking of the <app> in Chrome extension (main/chrome-profiles.ts): not a store build (the helper is the Swift
 // program on a Mac and mycel-term's pairing mode on Windows and Linux; docs/decisions/20261203-desktop-chrome-pair-winlinux.md)
 const chromeProfiles = (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') && !storeBuild(process)
-  ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, keepFocus: () => keepAppFocus(), ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
+  ? new ChromeProfilesHost({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, dev, execPath: process.execPath, appPath: app.getAppPath(), log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''), team: () => win?.chromePairTeam() ?? null, keepFocus: (done) => keepAppFocus(done), ...(localEngines ? { engine: (c: Parameters<LocalEngines['handle']>[0]) => localEngines.handle(c) } : {}) })
   : null
 /** The app's window had focus before it opened a browser profile for the AI: the returned function gives it back (the
- * browser takes focus when it opens a window; docs/decisions/20261207-browser-profile-opens-itself.md). Nothing when the
- * person was elsewhere. */
-function keepAppFocus(): () => void {
-  const w = win?.win
-  const had = !!w && !w.isDestroyed() && w.isFocused()
-  return () => {
-    if (!had || !w || w.isDestroyed()) return
-    if (process.platform === 'darwin') app.focus({ steal: true })
-    w.focus()
-  }
+ * browser takes focus when it opens a window; docs/decisions/20261207-browser-profile-opens-itself.md, Windows too:
+ * ./focus-back.ts). Nothing when the person was elsewhere. */
+function keepAppFocus(done?: () => void): () => void {
+  return keepFocus(win?.win, app, process.platform, done)
 }
 // Windows and Linux: the app keeps running in the notification area after its window closes (./tray.ts)
 const appTray = primary && keepsRunningInTray(process.platform, process.env)
@@ -630,6 +625,18 @@ async function claudeFolderFor(e: IpcMainInvokeEvent): Promise<string | null | u
   return terminal.linkedFolder()
 }
 
+/** A Claude Code call from the team page that needs no shown chat (the Home list, a summary by id, linking a chat to a
+ * session's folder): the team it counts for, or undefined when it does not count (the same checks as claudeFolderFor). */
+async function claudeTeamFor(e: IpcMainInvokeEvent): Promise<string | undefined> {
+  if (!fromApp(e) || !terminal.available || !win) return undefined
+  const w = win
+  const team = w.team?.id
+  const me = await w.terminalPerson()
+  if (!team || !me || win !== w || w.team?.id !== team || e.sender !== w.app?.webContents) return undefined
+  return team
+}
+const claudeData = () => claudeDataDir({ env: process.env, home: homedir() })
+
 function registerIpc() {
   ipcMain.on('ui:strings', (e) => {
     const L = locale()
@@ -708,6 +715,12 @@ function registerIpc() {
   })
   // the folder panel: unlink the chat's folder (the next run asks for one again; nothing on the computer changes)
   ipcMain.on('ui:term-unlink', (e) => fromTerm(e) && terminal.unlinkFromPanel())
+  // the folder panel's Claude Code session (one it shows): the team page opens its review; the panel closes
+  ipcMain.on('ui:term-claude-open', (e, id: unknown) => {
+    if (!fromTerm(e) || typeof id !== 'string' || id.length > 100 || !terminal.claudeShown(id) || !win?.app) return
+    if (!win.app.webContents.isDestroyed()) win.app.webContents.send('bridge:terminal-claude-open', id)
+    terminal.openPanel(false)
+  })
   // GitHub mode: the repository the person picked on the pane's own bar (one of the list it showed)
   ipcMain.on('ui:term-pick-repo', (e, id: unknown, shown: unknown, full: unknown) => fromTerm(e) && typeof id === 'string' && terminal.pickRepo(id, shown, full))
   // GitHub mode: the synced line's quiet "use a GitHub repository instead" opens the repository step on the bar
@@ -897,6 +910,42 @@ function registerIpc() {
     } catch (err) {
       debug('claude session not summarized', String(err))
       return null
+    }
+  })
+  // the Home list (docs/decisions/20261208-claude-session-home.md): recent sessions of any folder, metadata only
+  ipcMain.handle('bridge:terminal-claude-recent', async (e) => {
+    if (!(await claudeTeamFor(e))) return []
+    try {
+      return await listRecentClaudeSessions({ dataDir: claudeData(), home: homedir() })
+    } catch (err) {
+      debug('recent claude sessions not listed', String(err))
+      return []
+    }
+  })
+  ipcMain.handle('bridge:terminal-claude-summary-by-id', async (e, id: unknown) => {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 100) return null
+    if (!(await claudeTeamFor(e))) return null
+    try {
+      const found = await findClaudeSession(id, { dataDir: claudeData() })
+      return found ? await summarizeClaudeSession(found.folder, id, { dataDir: claudeData() }) : null
+    } catch (err) {
+      debug('claude session not summarized', String(err))
+      return null
+    }
+  })
+  // link a chat to the folder of a session: the folder comes from the session's own cwd, never from the page; the folder
+  // question's rules decide (terminal.linkChatFolder)
+  ipcMain.handle('bridge:terminal-claude-link', async (e, chatId: unknown, id: unknown) => {
+    if (typeof chatId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId) || typeof id !== 'string' || id.length === 0 || id.length > 100) return false
+    try {
+      const team = await claudeTeamFor(e)
+      if (!team) return false
+      const found = await findClaudeSession(id, { dataDir: claudeData() })
+      if (!found || !win || win.team?.id !== team || e.sender !== win.app?.webContents) return false
+      return await terminal.linkChatFolder(team, chatId, found.folder)
+    } catch (err) {
+      debug('claude session folder not linked', String(err))
+      return false
     }
   })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))

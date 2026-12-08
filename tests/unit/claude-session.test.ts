@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { infoFromHead, newSummaryBuilder, projectSlug, redactCommand } from '@mycel/shared/claude-session'
-import { claudeDataDir, listClaudeSessions, summarizeClaudeSession } from '../../desktop/src/common/claude-sessions'
+import { claudeDataDir, findClaudeSession, listClaudeSessions, listRecentClaudeSessions, summarizeClaudeSession } from '../../desktop/src/common/claude-sessions'
 
 const FOLDER = '/work/sample-app'
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
@@ -189,5 +189,70 @@ describe('session files', () => {
     const f = path.join(dir, `${id}.jsonl`)
     fs.writeFileSync(f, [user('goal here', { cwd: folder }), assistant([{ type: 'text', text: 'q'.repeat(400 * 1024) }]), assistant([{ type: 'text', text: 'end state' }])].join('\n') + '\n')
     expect(await summarizeClaudeSession(folder, id, { dataDir })).toMatchObject({ goal: 'goal here', lastState: 'end state' })
+  })
+})
+
+// the Home list and linking by id (docs/decisions/20261208-claude-session-home.md)
+describe('recent sessions of any folder', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'claude-recent-')))
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+  const home = path.join(root, 'home')
+  const dataDir = path.join(root, 'data')
+  const now = Date.UTC(2026, 11, 8, 12, 0, 0)
+  const H = 3600_000
+  const id = (n: number) => `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`
+  const folderA = path.join(home, 'work', 'alpha')
+  const folderB = path.join(home, 'work', 'beta')
+  const gone = path.join(home, 'work', 'gone')
+  for (const f of [folderA, folderB, gone]) fs.mkdirSync(f, { recursive: true })
+  /** a session file in the project dir named after `dirFolder`, whose first cwd is `cwd` */
+  const write = (n: number, dirFolder: string, cwd: string, agoH: number, extra: Record<string, unknown> = {}) => {
+    const dir = path.join(dataDir, 'projects', projectSlug(dirFolder))
+    fs.mkdirSync(dir, { recursive: true })
+    const f = path.join(dir, `${id(n)}.jsonl`)
+    fs.writeFileSync(f, [j({ type: 'file-history-snapshot' }), user(`prompt ${n}`, { cwd, ...extra })].join('\n') + '\n')
+    const at = (now - agoH * H) / 1000
+    fs.utimesSync(f, at, at)
+    return f
+  }
+  write(1, folderA, folderA, 1)
+  write(2, folderB, folderB, 2)
+  write(3, folderA, folderA, 3)
+  write(4, folderA, folderA, 60) // older than 48 h
+  write(5, folderA, folderB, 0.5) // cwd is another folder than the dir's
+  write(6, gone, gone, 0.2) // the folder is gone
+  write(7, folderA, 'relative/path', 0.3) // not absolute
+  write(8, folderB, folderB, 0.4, { isSidechain: true }) // a sub-agent's file
+  // a symlinked session file and a symlinked project dir are never read
+  const linked = path.join(dataDir, 'projects', projectSlug(folderA), `${id(9)}.jsonl`)
+  fs.symlinkSync(path.join(dataDir, 'projects', projectSlug(folderA), `${id(1)}.jsonl`), linked)
+  fs.symlinkSync(path.join(dataDir, 'projects', projectSlug(folderB)), path.join(dataDir, 'projects', '-elsewhere'))
+  fs.rmSync(gone, { recursive: true })
+
+  test('window, checks, newest first, home as ~', async () => {
+    const list = await listRecentClaudeSessions({ dataDir, home, now })
+    expect(list.map((s) => s.id)).toEqual([id(1), id(2), id(3)])
+    expect(list[0]).toMatchObject({ folderName: 'alpha', folderPath: path.join('~', 'work', 'alpha'), firstPrompt: 'prompt 1' })
+    expect(list[1]).toMatchObject({ folderName: 'beta', folderPath: path.join('~', 'work', 'beta') })
+    expect((await listRecentClaudeSessions({ dataDir, home, now, sinceMs: 2.5 * H })).map((s) => s.id)).toEqual([id(1), id(2)])
+    expect((await listRecentClaudeSessions({ dataDir, home, now, sinceMs: 100 * H })).map((s) => s.id)).toEqual([id(1), id(2), id(3), id(4)])
+  })
+
+  test('limit and a missing data folder', async () => {
+    expect((await listRecentClaudeSessions({ dataDir, home, now, limit: 2 })).map((s) => s.id)).toEqual([id(1), id(2)])
+    expect(await listRecentClaudeSessions({ dataDir: path.join(root, 'none'), home, now })).toEqual([])
+  })
+
+  test('a path outside home is shown whole', async () => {
+    const list = await listRecentClaudeSessions({ dataDir, home: path.join(root, 'other-home'), now })
+    expect(list[0]!.folderPath).toBe(folderA)
+  })
+
+  test('find by id: its own folder; not found; traversal and bad ids', async () => {
+    expect(await findClaudeSession(id(1), { dataDir })).toMatchObject({ folder: folderA, info: { id: id(1), firstPrompt: 'prompt 1' } })
+    expect(await findClaudeSession(id(2), { dataDir })).toMatchObject({ folder: folderB })
+    for (const n of [5, 6, 7, 8, 9]) expect(await findClaudeSession(id(n), { dataDir })).toBeNull()
+    expect(await findClaudeSession('99999999-9999-4999-8999-999999999999', { dataDir })).toBeNull()
+    for (const bad of [`../${id(1)}`, `${id(1)}/../${id(2)}`, '..', '', 'not-a-uuid', `${id(1)}.jsonl`]) expect(await findClaudeSession(bad, { dataDir })).toBeNull()
   })
 })

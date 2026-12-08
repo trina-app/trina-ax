@@ -103,6 +103,12 @@ const bridge: DesktopBridge = {
           // the chat's linked folder's Claude Code sessions and one's summary (read-only; nothing leaves the computer here)
           claudeSessions: () => ipcRenderer.invoke('bridge:terminal-claude-sessions'),
           claudeSummary: (id: string) => ipcRenderer.invoke('bridge:terminal-claude-summary', String(id)),
+          // recent sessions from any folder (Home), one's summary by its id, linking a chat to that session's own folder
+          // (the app takes the folder from the session; the page never names a path), and the folder panel's "open this one"
+          recentClaudeSessions: () => ipcRenderer.invoke('bridge:terminal-claude-recent'),
+          claudeSummaryById: (id: string) => ipcRenderer.invoke('bridge:terminal-claude-summary-by-id', String(id)),
+          linkClaudeSessionFolder: (chatId: string, id: string) => ipcRenderer.invoke('bridge:terminal-claude-link', String(chatId), String(id)),
+          onClaudeSessionOpen: (cb: (id: string) => void) => on('bridge:terminal-claude-open')((id) => typeof id === 'string' && cb(id)),
         },
       }
     : {}),

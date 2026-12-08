@@ -6,11 +6,11 @@ import type { DesktopBridge } from '@mycel/shared'
 type TerminalChat = NonNullable<DesktopBridge['terminalChat']>
 export type ClaudeSessionInfo = Awaited<ReturnType<NonNullable<TerminalChat['claudeSessions']>>>['sessions'][number]
 export type ClaudeSessionSummary = NonNullable<Awaited<ReturnType<NonNullable<TerminalChat['claudeSummary']>>>>
+/** a session of any project folder, for Home's list (TerminalChat.recentClaudeSessions) */
+export type RecentClaudeSession = Awaited<ReturnType<NonNullable<TerminalChat['recentClaudeSessions']>>>[number]
 
 /** The file's name without `.txt` (lib/longPaste.ts pastedTextFile adds it); server chat/prompt.ts names it */
 export const CLAUDE_SESSION_FILE = 'claude-code-session'
-/** "recent": the offer card shows for a session updated this long ago or less */
-export const RECENT_MS = 24 * 60 * 60 * 1000
 
 export interface ClaudeSessionLabels {
   title: string
@@ -33,17 +33,6 @@ export function claudeSessionText(s: ClaudeSessionSummary, l: ClaudeSessionLabel
   if (s.lastState?.trim()) parts.push(`${l.stopped}:\n${s.lastState.trim()}`)
   if (s.truncated) parts.push(`(${l.truncated})`)
   return parts.join('\n\n')
-}
-
-/** The newest session updated within RECENT_MS of `now`, or null */
-export function recentSession(sessions: readonly ClaudeSessionInfo[], now = Date.now()): ClaudeSessionInfo | null {
-  let best: ClaudeSessionInfo | null = null
-  for (const s of sessions) {
-    const at = Date.parse(s.updatedAt)
-    if (!Number.isFinite(at) || now - at > RECENT_MS || now - at < -RECENT_MS) continue
-    if (!best || at > Date.parse(best.updatedAt)) best = s
-  }
-  return best
 }
 
 /** The line a session shows in the list: its title, else its first prompt (one line, cut) */
