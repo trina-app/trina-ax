@@ -165,6 +165,34 @@ export function askPreview(tool: string, input: unknown): string {
   return `${tool}${s ? ` · ${s}` : ''}`.replace(/\s+/g, ' ').slice(0, 2000)
 }
 
+/** Lines of a text, at most `n`, each cut at 300 characters; "…" when there were more. */
+function headLines(text: string, n: number, prefix = ''): string[] {
+  const lines = text.split('\n')
+  const out = lines.slice(0, n).map((l) => prefix + (l.length > 300 ? `${l.slice(0, 299)}…` : l))
+  if (lines.length > n) out.push(`${prefix}…`)
+  return out
+}
+
+/** The card's longer look at the call (Step.approval.detail), lines kept: a command whole; an edit as "- old" and
+ * "+ new" lines; a new file's first lines; any other tool's input as indented JSON. Cut to 4000 characters (the turn
+ * hides secrets in it). Empty when there is nothing more to show than the one line. */
+export function askDetail(tool: string, input: unknown): string {
+  const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const str = (v: unknown) => (typeof v === 'string' ? v : '')
+  let lines: string[]
+  if (tool === 'Bash') lines = str(o.command).includes('\n') ? headLines(str(o.command), 40) : []
+  else if (tool === 'Edit') lines = [...headLines(str(o.old_string), 20, '- '), ...headLines(str(o.new_string), 20, '+ ')]
+  else if (tool === 'MultiEdit') lines = (Array.isArray(o.edits) ? o.edits : []).slice(0, 5).flatMap((e: unknown, i: number) => {
+    const x = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>
+    return [...(i ? ['@@'] : []), ...headLines(str(x.old_string), 8, '- '), ...headLines(str(x.new_string), 8, '+ ')]
+  })
+  else if (tool === 'Write') lines = headLines(str(o.content), 30)
+  else if (tool === 'NotebookEdit') lines = headLines(str(o.new_source), 20, '+ ')
+  else { try { lines = (JSON.stringify(input, null, 2) ?? '').split('\n') } catch { lines = [] } ; if (lines.length <= 1 || lines.join('').length < 2) lines = [] }
+  const text = lines.join('\n')
+  return text.length > 4000 ? `${text.slice(0, 3999)}…` : text
+}
+
 /** JSON with object keys sorted (the same call's input asked again may list its keys in another order) */
 export function stableJson(v: unknown): string {
   const seen = new WeakSet<object>()
@@ -282,7 +310,7 @@ export class DevAgentRun {
     if (ask && (ask.tool !== a.tool || stableJson(ask.input) !== stableJson(a.input))) return { behavior: 'deny', message: 'This permission request does not match the earlier one with its id.' }
     if (!ask) {
       const auto = autoAllowed({ ...settings, mode: this.mode }, a.tool, a.input)
-      const approval = { askId: a.askId, tool: a.tool.slice(0, 100), input: this.h.redact(askPreview(a.tool, a.input)) }
+      const approval = this.approvalOf(a.askId, a.tool, a.input)
       if (auto) {
         ask = { askId: a.askId, tool: a.tool, input: a.input, stepId: null, state: 'allowed', always: false, by: auto, deadline: 0, waiters: new Set(), timer: null }
         this.asks.set(a.askId, ask)
@@ -305,6 +333,12 @@ export class DevAgentRun {
       })
     }
     return this.resultOf(ask)
+  }
+
+  /** what the card shows of a call: its one line and its longer look, secrets hidden */
+  private approvalOf(askId: string, tool: string, input: unknown) {
+    const detail = this.h.redact(askDetail(tool, input))
+    return { askId, tool: tool.slice(0, 100), input: this.h.redact(askPreview(tool, input)), ...(detail ? { detail } : {}) }
   }
 
   private resultOf(a: Ask): DevAgentAskResult {
@@ -335,7 +369,7 @@ export class DevAgentRun {
     if (state === 'allowed') this.answered.allowed++
     else if (state === 'expired') this.answered.expired++
     else this.answered.denied++
-    if (a.stepId) this.h.updateAsk(a.stepId, { askId: a.askId, tool: a.tool.slice(0, 100), input: this.h.redact(askPreview(a.tool, a.input)), state, ...(always ? { always: true as const } : {}) })
+    if (a.stepId) this.h.updateAsk(a.stepId, { ...this.approvalOf(a.askId, a.tool, a.input), state, ...(always ? { always: true as const } : {}) })
     for (const w of [...a.waiters]) w()
     if (was === 'pending' && this.openAsks === 0) this.h.waiting(false)
   }

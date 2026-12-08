@@ -355,6 +355,19 @@ export function phoneTurn(clientKind: string | null | undefined, mobileWindow: (
 
 /** Tools whose calls get no step under the answer (their tool_end then finds no step and changes nothing). */
 const HIDDEN_STEP_TOOLS = new Set(['set_title', 'todo_write'])
+/** Claude Code's TodoWrite list (Local Claude Code) as the answer's checklist: its items' words and states (other keys,
+ * an item's id, left out; setTodos cuts the words); null when it is not such a list */
+export function cliTodos(input: unknown): NonNullable<Step['todos']> | null {
+  const list = (input as { todos?: unknown } | null)?.todos
+  if (!Array.isArray(list) || !list.length) return null
+  const out: NonNullable<Step['todos']> = []
+  for (const x of list.slice(0, 50)) {
+    const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
+    if (typeof o.content !== 'string' || !o.content.trim() || (o.status !== 'pending' && o.status !== 'in_progress' && o.status !== 'completed')) return null
+    out.push({ content: o.content, status: o.status, ...(typeof o.activeForm === 'string' && o.activeForm ? { activeForm: o.activeForm } : {}) })
+  }
+  return out
+}
 /** calls after which the text before them stays the answer (chat/turn.ts endPiece): bookkeeping that ends an answer */
 const INTERIM_KEEPS = new Set(['remember', 'forget', 'TodoWrite'])
 /** the longest text piece that leaves the answer as an interim step: a step's detail holds 4000 characters (Step.detail) */
@@ -2385,7 +2398,11 @@ export class TurnExec {
       if (this.stopReason) { result = 'stopped'; return }
       if (!r.ok || !r.devagent?.started) {
         result = 'not started'
-        this.error = { code: 'conflict', message: tr('localClaudeNotStarted', L, { why: (r.error ?? '').replace(/\s+/g, ' ').slice(0, 200) || '-' }), params: { reason: 'local_engine_not_started' } }
+        // the app's reason starts with its code ("no_folder: …", desktop/src/main/dev-agent.ts NO): the page says what to
+        // do in the person's language from it
+        const why = (r.error ?? '').replace(/\s+/g, ' ')
+        const code = /^([a-z_]{2,30}):/.exec(why)?.[1]
+        this.error = { code: 'conflict', message: tr('localClaudeNotStarted', L, { why: why.slice(0, 200) || '-' }), params: { reason: 'local_engine_not_started', ...(code ? { code } : {}) } }
         return
       }
       this.engineStarted = true
@@ -2992,6 +3009,12 @@ export class TurnExec {
         // called (chat/tools.ts), before the call reaches the service (tools/connection-urls.ts)
         if (!e.name.startsWith(TEAM_TOOL_PREFIX)) recordSent(this.rt.db, this.spec.chatId, e.input)
         if (tool === 'agent') return this.startSubtask(e.id, e.input)
+        // Local Claude Code's own to-do list (its TodoWrite): the answer's one checklist, as our todo_write makes it,
+        // never a step line (the main AI's only; a list the checklist cannot take stays a step)
+        if (tool === 'TodoWrite' && this.engineRunning === 'local-claude' && !e.parentId) {
+          const todos = cliTodos(e.input)
+          if (todos) { this.setTodos(todos); return }
+        }
         // naming the chat is not part of the answer: the new title itself shows in the Trina list and the header; nor is
         // an engine getting a tool ready (Claude Code's tool search: step-labels.ts enginePrepTool)
         if (HIDDEN_STEP_TOOLS.has(tool) || enginePrepTool(tool)) return

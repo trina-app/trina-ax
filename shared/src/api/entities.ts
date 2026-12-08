@@ -752,6 +752,9 @@ export const Step = z.object({
     askId: z.string().max(100),
     tool: z.string().max(100),
     input: z.string().max(2000).optional(),
+    /** a longer look at the call, lines kept (server chat/dev-agent.ts askDetail): an edit as "- old" / "+ new" lines,
+     * a new file's first lines, a command of several lines, another tool's input as JSON; secrets hidden */
+    detail: z.string().max(4000).optional(),
     state: z.enum(['pending', 'allowed', 'denied', 'expired']),
     always: z.literal(true).optional(),
   }).optional(),
