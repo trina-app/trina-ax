@@ -950,7 +950,7 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `POST` | `/api/dev-agent/turns/:turnId/ask` | Signed in | Local Claude Code: the CLI asks to run a tool; the card shows in the chat and this waits (up to 50 s per request, 10 min in all) for the person. |
 | `POST` | `/api/dev-agent/turns/:turnId/token` | Signed in | Local Claude Code: the desktop app gets a fresh dev token for a running turn of this person (the previous one stops working 30 s later). |
 | `POST` | `/api/dev-agent/turns/:turnId/asks/:askId/answer` | Signed in | Local Claude Code: the person answers an ask card of their own running turn. |
-| `GET` | `/api/chats/:id/dev-agent` | Signed in | Local Claude Code: the chat's permission mode and its always-allowed tools (the chat's owner only). |
+| `GET` | `/api/chats/:id/dev-agent` | Signed in | Local Claude Code: the chat's permission mode and the person's always-allowed tools (the chat's owner only). |
 | `PUT` | `/api/chats/:id/dev-agent` | Signed in | Local Claude Code: set the chat's permission mode (full access needs confirmFull). |
 | `POST` | `/api/dev-proxy/v1/messages` | Signed in | Local Claude Code: the CLI's model request with the turn's dev token, answered with the team's AI account (streamed). |
 | `POST` | `/api/dev-proxy/v1/messages/count-tokens` | Signed in | Local Claude Code: the CLI's token count with the turn's dev token. |
