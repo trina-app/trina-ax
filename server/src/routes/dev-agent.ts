@@ -3,6 +3,8 @@
 //   POST /api/dev-agent/turns/:turnId/events            the desktop app: the CLI's stream-json lines, or its end
 //   POST /api/dev-agent/turns/:turnId/ask               the desktop app: a permission prompt (long-polls, `pending`)
 //   POST /api/dev-agent/turns/:turnId/token             the desktop app: a fresh dev token (the previous one ends soon)
+//   POST /api/dev-agent/turns/:turnId/mcp               the desktop app: the CLI's MCP message to the team's tools
+//                                                        (the session AND the turn's dev token; chat/dev-agent-team.ts)
 //   POST /api/dev-agent/turns/:turnId/asks/:askId/answer the page: the person's answer on the card
 //   GET/PUT /api/chats/:id/dev-agent                    the chat's permission mode
 //   POST /api/dev-proxy/v1/messages(/count_tokens)      the CLI's model calls (through the app's forwarder)
@@ -18,6 +20,10 @@ import { apiError, DEV_TOKEN_FAMILY, tokenRow, type AdmittedRow } from '../proxy
 import { audit } from '../admin/audit'
 import { engineOn } from '../admin/engine-choice'
 import type { TurnExec } from '../chat/turn'
+import { DevTeamMcp } from '../chat/dev-agent-team'
+
+/** while a team tool call waits (a card), a comment goes out this often */
+export const DEV_TEAM_MCP_PING_MS = 15_000
 
 /** the person's own running Local Claude Code turn, or null (also while Admin › Engines has the engine off: switching it
  * off stops its turns, chat/runtime.ts stopLocalClaudeTurns, and refuses here at once) */
@@ -84,6 +90,41 @@ export const devAgentRoutes: RouteModule = {
       const r = exec.devAgent!.renewToken()
       if (!r) fail('not_found')
       return r!
+    })
+
+    // the team's tools (docs/decisions/20261208-local-claude-team-tools.md): one JSON-RPC message of the CLI, through the
+    // app's forwarder. The session (the kit: the person, CSRF) and the turn's dev token, for exactly this turn. A tool
+    // call answers as an event stream: a comment at once (the relay wants the head within 100 s) and every 15 s while a
+    // card waits (the app server's idle limit), then the result
+    kit.handle(API.devAgentTeamMcp, async ({ c, params, body, auth }) => {
+      const admitted = admitDev(ctx.db, rt, c.req.header(DEV_TOKEN_HEADER), auth.user.id)
+      if (admitted instanceof Response) return admitted
+      const exec = ownDevTurn(rt, params.turnId, auth.user.id)
+      if (!exec || admitted.turn_id !== params.turnId || !exec.devTeam) return apiError(404, 'not_found_error', 'no team tools for this turn')
+      const team = exec.devTeam
+      let msg: unknown = null
+      try { msg = JSON.parse(new TextDecoder().decode(await readAll(body))) } catch {}
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }, { status: 400 })
+      if (!DevTeamMcp.isCall(msg)) {
+        const out = await team.run(msg)
+        return out ? Response.json(out) : new Response(null, { status: 202 })
+      }
+      const enc = new TextEncoder()
+      let ping: ReturnType<typeof setInterval> | null = null
+      const stream = new ReadableStream<Uint8Array>({
+        start(ctl) {
+          const put = (s: string) => { try { ctl.enqueue(enc.encode(s)) } catch {} }
+          put(': calling\n\n')
+          ping = setInterval(() => put(': waiting\n\n'), DEV_TEAM_MCP_PING_MS)
+          void team.run(msg).then((out) => {
+            if (ping) clearInterval(ping)
+            if (out) put(`event: message\ndata: ${JSON.stringify(out)}\n\n`)
+            try { ctl.close() } catch {}
+          })
+        },
+        cancel() { if (ping) clearInterval(ping) },
+      })
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
     })
 
     kit.handle(API.devAgentAnswer, ({ params, body, auth }) => {

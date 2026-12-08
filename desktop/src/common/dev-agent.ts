@@ -8,7 +8,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 import { insideFolder } from './terminal-rules'
 import type { DevAgentAskResult, DevAgentEffort, DevAgentEvents, DevAgentMode } from '@mycel/shared/api/dev-agent'
-import { DEV_TOKEN_HEADER } from '@mycel/shared/api/dev-agent'
+import { DEV_TEAM_MCP_SERVER, DEV_TOKEN_HEADER } from '@mycel/shared/api/dev-agent'
 
 /** the app's MCP server for the run (one tool, `approve`): the CLI's --permission-prompt-tool */
 export const DEV_MCP_SERVER = 'mycel_dev'
@@ -26,19 +26,33 @@ const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/
 /** The CLI's argument list. Only fixed flags, a model and session id that match a plain pattern (never a dash first),
  * the effort when this CLI has --effort, and the MCP config's file path. `--mcp-config` takes several values, so a flag
  * always follows it. */
-export function devAgentArgs(o: { mode: DevAgentMode; model: string | null; effort: DevAgentEffort | null; resume: string | null; mcpConfig: string; effortFlag: boolean }): string[] {
+export function devAgentArgs(o: { mode: DevAgentMode; model: string | null; effort: DevAgentEffort | null; resume: string | null; mcpConfig: string; effortFlag: boolean; teamTools?: boolean; contextFile?: string | null }): string[] {
   const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--mcp-config', o.mcpConfig, '--permission-prompt-tool', DEV_APPROVE_TOOL, '--permission-mode', PERMISSION_MODE[o.mode]]
+  // the team's tools run without the CLI's own prompt: each one's card on the team server decides (as for the server
+  // engine), so the approve tool never asks a second time (docs/decisions/20261208-local-claude-team-tools.md)
+  if (o.teamTools) a.push('--allowedTools', DEV_TEAM_MCP_SERVER_RULE)
+  if (o.contextFile) a.push('--append-system-prompt-file', o.contextFile)
   if (o.model && SAFE_MODEL.test(o.model)) a.push('--model', o.model)
   if (o.effort && o.effortFlag) a.push('--effort', o.effort)
   if (o.resume && SAFE_SESSION.test(o.resume)) a.push('--resume', o.resume)
   return a
 }
 
-/** The MCP config file's content: the app's approve server at the run's loopback address and secret path. */
-export function devMcpConfig(port: number, secret: string): string {
-  return JSON.stringify({ mcpServers: { [DEV_MCP_SERVER]: { type: 'http', url: `http://127.0.0.1:${port}/${secret}/mcp` } } })
+/** The MCP config file's content: the app's approve server at the run's loopback address and secret path, and with
+ * `team` the team's tools (forwarded to the team server's MCP route of the turn). */
+export function devMcpConfig(port: number, secret: string, team = false): string {
+  return JSON.stringify({ mcpServers: {
+    [DEV_MCP_SERVER]: { type: 'http', url: `http://127.0.0.1:${port}/${secret}/mcp` },
+    ...(team ? { [DEV_TEAM_MCP_SERVER]: { type: 'http', url: `http://127.0.0.1:${port}/${secret}/team-mcp` } } : {}),
+  } })
 }
+
+/** Claude Code's allow rule for every tool of the team's MCP server */
+export const DEV_TEAM_MCP_SERVER_RULE = `mcp__${DEV_TEAM_MCP_SERVER}`
+
+/** this CLI's --help names --append-system-prompt-file (the team context goes in a file, never in argv) */
+export const hasAppendFileFlag = (help: string) => /--append-system-prompt(-file\b|\[-file\])/.test(help)
 
 /** The one stream-json user message on stdin: the person's typed words. */
 export const stdinMessage = (text: string) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n'
@@ -74,7 +88,7 @@ export function versionAtLeast(a: string, b: string): boolean {
 /** this CLI's --help lists --effort */
 export const hasEffortFlag = (help: string) => /(^|\s)--effort\b/m.test(help)
 
-export type ForwardRoute = 'messages' | 'count_tokens' | 'mcp'
+export type ForwardRoute = 'messages' | 'count_tokens' | 'mcp' | 'team-mcp'
 
 /** What the loopback server does with a request: only POST under the run's secret path, the CLI's two model paths and
  * the MCP path; anything else (another method, path or secret, an odd query) is null (404). */
@@ -88,8 +102,8 @@ export function forwarderRoute(method: string | undefined, rawUrl: string | unde
   if (!m) return null
   const a = Buffer.from(m[1]!), b = Buffer.from(secret)
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null
-  const route: ForwardRoute | null = m[2] === '/v1/messages' ? 'messages' : m[2] === '/v1/messages/count_tokens' ? 'count_tokens' : m[2] === '/mcp' ? 'mcp' : null
-  if (!route || (route === 'mcp' && search)) return null
+  const route: ForwardRoute | null = m[2] === '/v1/messages' ? 'messages' : m[2] === '/v1/messages/count_tokens' ? 'count_tokens' : m[2] === '/mcp' ? 'mcp' : m[2] === '/team-mcp' ? 'team-mcp' : null
+  if (!route || ((route === 'mcp' || route === 'team-mcp') && search)) return null
   return { route, search }
 }
 
@@ -107,6 +121,22 @@ export function forwardHeaders(incoming: Record<string, string | string[] | unde
     const s = Array.isArray(v) ? v.join(', ') : v
     if (s && s.length <= 2000 && !/[\r\n]/.test(s)) out[k] = s
   }
+  out[DEV_TOKEN_HEADER] = token
+  return out
+}
+
+/** the headers of an MCP message to the team's tools: its JSON, what it accepts, the MCP version; the turn's dev token
+ * added (never anything else of the CLI's) */
+const MCP_PASS_HEADERS = ['content-type', 'accept', 'mcp-protocol-version']
+export function teamMcpHeaders(incoming: Record<string, string | string[] | undefined>, token: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const k of MCP_PASS_HEADERS) {
+    const v = incoming[k]
+    const s = Array.isArray(v) ? v.join(', ') : v
+    if (s && s.length <= 500 && !/[\r\n]/.test(s)) out[k] = s
+  }
+  out['content-type'] ??= 'application/json'
+  out.accept ??= 'application/json, text/event-stream'
   out[DEV_TOKEN_HEADER] = token
   return out
 }
@@ -296,7 +326,7 @@ export function sessionIdOf(line: string): string | null {
 }
 
 /** the path the server named for this turn's events or asks: exactly its own, never another */
-export function turnPathOk(path: string, turnId: string, what: 'events' | 'ask' | 'token'): boolean {
+export function turnPathOk(path: string, turnId: string, what: 'events' | 'ask' | 'token' | 'mcp'): boolean {
   return path === `/api/dev-agent/turns/${turnId}/${what}`
 }
 

@@ -137,6 +137,7 @@ import { roomRefsForModel, roomRefsOf, type SkillWritePreview } from '@mycel/sha
 import { issueDevToken, issueProxyToken, renewDevToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
 import { auditDevAgent, devAgentOff, devAgentSettings, DevAgentRun, type DevAgentDone } from './dev-agent'
 import { localClaudeEffort } from './dev-agent-questions'
+import { DevTeamMcp, localClaudeTools, renameTeamTools, teamContextText } from './dev-agent-team'
 import { DEV_AGENT_MIN_CLI, DEV_PROXY_PATH, DEV_TOKEN_GRACE_MS, DEV_TOKEN_TTL_MS, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL, type DevAgentRunArgs } from '@mycel/shared/api'
 import { budgetBlock, runningBudgetBlock } from '../admin/budgets'
 import { ENGINE_LABELS } from '../admin/engines'
@@ -149,7 +150,7 @@ import { apiContextSize, blindGuess, noteContextRefusal } from '../engine/api-co
 import { fitApiTools, forToolBudget, SMALL_MODEL_OFF, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
 import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
-import { HISTORY_MAX_TOKENS, memoryTokensOf, TERMINAL_AUTO_RULE } from './prompt'
+import { companyProfileBlock, HISTORY_MAX_TOKENS, memoryTokensOf, skillsSection, TERMINAL_AUTO_RULE } from './prompt'
 import { listedTools } from '../mcp/protocol'
 import { replayedTools } from '../engine/session-tools'
 import { dropKept } from '../integrations/connections/kept'
@@ -2358,8 +2359,9 @@ export class TurnExec {
     if (!c) return
     const settings = devAgentSettings(rt.db, spec.chatId, spec.userId)
     this.engineRunning = 'local-claude'
-    core.turns.create(spec.userId, spec.chatId, 'local-claude', spec.model, spec.turnId)
+    const { turn } = core.turns.create(spec.userId, spec.chatId, 'local-claude', spec.model, spec.turnId)
     this.registered = true
+    turn.files = this.files
     this.proxyUnsubscribe = core.proxy.subscribe(spec.turnId, (ev) => this.onProxyEvent(ev))
     // short-lived: the app renews it while the CLI runs (DEV_TOKEN_RENEW_MS, POST tokenPath); the turn's end revokes it
     const token = issueDevToken(rt.db, spec.turnId, spec.userId, { ttlMs: DEV_TOKEN_TTL_MS, credentialId: c.credentialId })
@@ -2370,7 +2372,8 @@ export class TurnExec {
     const appVersion = rt.relay.paneVersion(spec.userId, spec.windowId!)
     const run = new DevAgentRun({
       db: rt.db, chatId: spec.chatId, userId: spec.userId, turnId: spec.turnId,
-      onLines: (lines) => { for (const l of lines) for (const e of parser.push(l)) this.onEvent(e, errors) },
+      // (the CLI names the team tools mcp__mycel_team__*: read as the turn's own mcp__team__*)
+      onLines: (lines) => { for (const l of lines) for (const e of parser.push(renameTeamTools(l))) this.onEvent(e, errors) },
       showAsk: ({ toolUseId, tool, approval }) => {
         const id = toolUseId ? stepId(toolUseId) : null
         if (id && this.steps.some((x) => x.id === id)) { this.updateStep(id, { approval }); return id }
@@ -2385,6 +2388,10 @@ export class TurnExec {
       appVersion,
     }, settings.mode)
     this.devAgent = run
+    // the team's tools and context (docs/decisions/20261208-local-claude-team-tools.md): the server engine's own set for
+    // this chat and person, without what makes no sense on that computer, served over MCP (routes/dev-agent.ts). A set
+    // that cannot be built leaves the CLI without team tools (its own tools still work)
+    const team = this.localClaudeTeam(chat, run, turn)
     // the chat's CLI session goes on only from where it ended (the same branch); else a fresh one
     // (and only a session of this engine: the leaf answer was Local Claude Code's, never a server session's id)
     const leafEngine = chat.engine_session_id && chat.engine_session_leaf_id && chat.engine_session_leaf_id === userMsg.parent_id
@@ -2394,6 +2401,7 @@ export class TurnExec {
       turnId: spec.turnId, chatId: spec.chatId, token, mode: settings.mode, message: this.typedText(userMsg), resume,
       model: safeModel(spec.model) ? spec.model : null, effort: localClaudeEffort(spec.effort ?? null, spec.model ?? null, appVersion),
       proxyPath: DEV_PROXY_PATH, eventsPath: `/api/dev-agent/turns/${spec.turnId}/events`, askPath: `/api/dev-agent/turns/${spec.turnId}/ask`, tokenPath: `/api/dev-agent/turns/${spec.turnId}/token`, minCliVersion: DEV_AGENT_MIN_CLI,
+      ...(team ? { mcpPath: `/api/dev-agent/turns/${spec.turnId}/mcp`, teamContext: team.context } : {}),
     }
     let done: DevAgentDone = { exitCode: null }
     let result = 'done'
@@ -2425,6 +2433,47 @@ export class TurnExec {
     } finally {
       run.finish(done)
       auditDevAgent(rt.db, { userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, mode: settings.mode, run, result, exitCode: done.exitCode, ...(done.cliVersion ? { cliVersion: done.cliVersion } : {}) })
+    }
+  }
+
+  /** Local Claude Code's team tools (chat/dev-agent-team.ts), served on the dev route while the run goes on */
+  devTeam: DevTeamMcp | null = null
+
+  /** The team's tools and context for a Local Claude Code run: the server engine's tool set for this chat and person
+   * (chat/tools.ts buildToolSet, the same objects), without LOCAL_CLAUDE_LEFT_OUT, on the core's turn; and the context for
+   * the CLI's instructions (company profile, team skills, connected services). null: not built (logged; no team tools). */
+  private localClaudeTeam(chat: NonNullable<ReturnType<ChatRuntime['store']['chatRow']>>, run: DevAgentRun, turn: { files: TurnFiles; tools?: TurnToolSet; revoked: boolean; abort: AbortController }): { context: string } | null {
+    const { rt, spec } = this
+    try {
+      // the CLI reads the folder, runs commands and fetches pages on that computer (its own tools, whose output never
+      // passes our checks): what it brings in may carry instructions, so the chat holds outside content from the start
+      // (session_tainted), as after the server engine's web_fetch. So a connected service's change asks on its card
+      // (integrations/connections/tools.ts outsideSeen: no create tier, no send without asking unless the person's own
+      // Always while the team's switch is on), as the server engine would after such a read
+      this.taint()
+      // (the gate, devAgentOff, admits only the person's own private chat nobody else wrote in: no other author, no
+      // fork of a shared chat's words, no shared or room chat; the server engine's othersWrote / forkCopy / folder sync
+      // set-up does not apply, so the tool set is built with their defaults: tests/unit/b-dev-agent-team.test.ts)
+      const project = rt.projectForChat(chat.project_id, this.principal!)
+      this.projectFolder = project?.folderPath ?? null
+      this.skillProject = project ? { id: project.id, name: project.name, folderPath: project.folderPath } : null
+      const toolSet = buildToolSet(this)
+      this.toolSet = toolSet
+      const tools = localClaudeTools(toolSet)
+      turn.tools = tools
+      // what the connected services' sections carry is outside content, as for the server engine (they go to the CLI)
+      if (toolSet.seen.length) { addSources(rt.db, spec.chatId, toolSet.seen); this.taint(); this.markOthersWords() }
+      this.devTeam = new DevTeamMcp({ files: rt.files, db: rt.db, ctx: { user: this.principal!, turnId: spec.turnId, files: this.files, signal: turn.abort.signal }, tools, ended: () => turn.revoked || !!this.stopReason || !!run.done })
+      const context = teamContextText({ person: this.principal!.name, sections: [
+        companyProfileBlock(rt.files, this.principal!),
+        skillsSection(rt.files, this.principal!, undefined, null, { project: this.skillProject, scripts: false }),
+        toolSet.prompt.join('\n\n'),
+      ] })
+      return { context }
+    } catch (e) {
+      rt.log.warn('local claude team tools not built', { err: e, turn: this.id })
+      this.devTeam = null
+      return null
     }
   }
 
@@ -6731,7 +6780,9 @@ export class TurnExec {
   private cardLater(request: TurnRequest, o: { window?: string | null }): false | 'twin' | (() => void) {
     const call = this.callNow
     // (callNow is set only for a call of a tool whose cards may wait: chat/tools.ts cardLaterTool)
-    if (!call || call.deferred || questionsWaitInCall(this.spec.clientKind) || !this.rt.safetyCardsWait) return false
+    // (Local Claude Code: the next turn runs the person's CLI, which never runs a waiting call again: its card waits
+    // inside the call, the MCP call streaming meanwhile, docs/decisions/20261208-local-claude-team-tools.md)
+    if (!call || call.deferred || this.devAgent || questionsWaitInCall(this.spec.clientKind) || !this.rt.safetyCardsWait) return false
     if (request.kind !== 'browser_site' && !(request.kind === 'ask_user' && request.origin === 'server')) return false
     // a new skill's card that also shows files held for it: what it approves lives in this answer (skillHeld), so its
     // card waits inside the call and the AI's second write of those files follows the press
