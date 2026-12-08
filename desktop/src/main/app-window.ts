@@ -50,6 +50,7 @@ import { FindBar } from './find-bar'
 import type { TeamIo, TerminalHost, TermProject } from './terminal'
 import type { SyncHttp } from './sync/engine'
 import { chatOfUrl } from '../common/terminal'
+import type { DevAgentHttp } from '../common/dev-agent'
 import { cardRect, cardResized, panelRect, type Box } from '../common/run-card-place'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
@@ -1389,6 +1390,22 @@ export class AppWindow {
         const t = at()
         if (!t || !path.startsWith('/api/')) return Promise.reject(new Error('no team page'))
         return t.session.fetch(t.origin + path, { method: 'PUT', body: Buffer.from(body.buffer, body.byteOffset, body.byteLength) as unknown as BodyInit, redirect: 'error', cache: 'no-store', headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1', accept: 'application/json', ...(window && /^[A-Za-z0-9_-]{8,64}$/.test(window) ? { [WINDOW_HEADER]: window } : {}) }, signal: AbortSignal.timeout(300_000) })
+      },
+    }
+  }
+
+  /** Local Claude Code (main/dev-agent.ts): the team server through the team page's own session, fixed to the team and
+   * address shown now; once the window shows another team or address every request is refused (a run never talks to
+   * another team). Only `/api/` paths, POST with the CSRF header, never a redirect. */
+  devAgentHttp(): DevAgentHttp | null {
+    const app = this.app, origin = this.currentOrigin, team = this.team?.id
+    if (!app || !origin || !team) return null
+    const session = app.webContents.session
+    return {
+      post: (path, body, headers, signal) => {
+        if (!path.startsWith('/api/') || path.includes('..') || this.team?.id !== team || this.currentOrigin !== origin || this.app !== app) return Promise.reject(new Error('the team window changed'))
+        const b = typeof body === 'string' ? body : Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+        return session.fetch(origin + path, { method: 'POST', body: b as unknown as BodyInit, redirect: 'error', cache: 'no-store', headers: { ...headers, [CSRF_HEADER]: '1' }, ...(signal ? { signal } : {}) })
       },
     }
   }

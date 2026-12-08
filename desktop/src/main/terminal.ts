@@ -615,6 +615,22 @@ export class TerminalHost {
     return f.chosen && f.path ? realFolder(f.path) : null
   }
 
+  /** Local Claude Code (main/dev-agent.ts): the real path of the folder linked to a chat on this computer (the shown
+   * chat's project, else the chat's project as the team server says), or why there is none. Never asks and never the
+   * home folder in its place; refused like terminal_files' folder: the home folder or above, a drive root, the apps'
+   * data or this app's own data. */
+  async chatFolder(team: string, chatId: string): Promise<{ folder: string } | { no: 'no_folder' | 'refused_folder' }> {
+    if (!this.available || !team || !/^[A-Za-z0-9_-]{1,100}$/.test(chatId)) return { no: 'no_folder' }
+    let project: TermProject = team === this.team && chatId === this.chat ? this.project : undefined
+    if (project === undefined) project = (await this.o.projectOf?.(chatId).catch(() => null))?.project ?? null
+    const link = this.linkOf(team, project)
+    if (!link.chosen || !link.path) return { no: 'no_folder' }
+    const real = realFolder(link.path)
+    const home = realFolder(homedir())
+    if (homeOrAboveOf(real, home) || underAppData(real) || syncRefusedFolder(real, { home, userData: this.o.userData })) return { no: 'refused_folder' }
+    return { folder: real }
+  }
+
   private linkOf(team: string, p: TermProject): { path: string | null; chosen: boolean; missing: boolean } {
     const f = p ? this.saved.projects[projectKey(team, p.id)] : undefined
     if (!f) return { path: null, chosen: false, missing: false }

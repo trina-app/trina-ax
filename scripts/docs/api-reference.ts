@@ -64,6 +64,7 @@ const GROUP_TITLES: Record<keyof typeof API_GROUPS, string> = {
   SYNC_HISTORY: 'A synced folder\'s whole-folder history and restore (Files › Version history)',
   SYNC_GITHUB: 'A project folder kept in step by a GitHub repository instead of folder sync (the desktop app\'s link choice)',
   TERMINAL_AUTO: 'Auto mode for the AI\'s commands: the desktop app checks a verdict the server gave a terminal call',
+  DEV_AGENT: 'Local Claude Code: the desktop app runs the person\'s own Claude Code CLI; its events, permission asks and model requests',
 }
 
 const WHO: Record<Endpoint['auth'], string> = {

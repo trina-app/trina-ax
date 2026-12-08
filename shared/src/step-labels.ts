@@ -515,6 +515,18 @@ function uploadNames(files: unknown): string {
   return ` · ${clip(names.slice(0, 3).join(', '), 90)}${names.length > 3 ? ` +${names.length - 3}` : ''}`
 }
 
+/** Claude Code's own tools, as a person's local Claude Code calls them (Local Claude Code,
+ * docs/decisions/20261208-dev-mode-local-claude.md): each takes the verb of our tool that does the same, so its line reads
+ * "Read · src/app.ts", never the tool's bare name. Bash and the to-do list have words of their own (CLI_BASH_VERB; the
+ * server shows TodoWrite as the answer's checklist). */
+export const CLI_TOOL_VERB: Readonly<Record<string, string>> = { Read: 'read', Write: 'write', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Grep: 'grep', Glob: 'glob', LS: 'list', WebFetch: 'web_fetch' }
+export const CLI_BASH_VERB: T = t('명령 실행', 'Run', 'Jalankan', "実行", "Ejecutar", "运行")
+/** a path for a line: its end kept (the file's name is what matters), the start cut ("…/src/app.ts") */
+const clipPath = (s: unknown, n = 90) => {
+  const v = String(s ?? '').replace(/\s+/g, ' ').trim()
+  return v.length > n ? '…' + v.slice(v.length - n + 1) : v
+}
+
 /** Short human label of a tool step ('Search "invoice" · finance/'). Never the raw input. */
 export function stepLabel(tool: string, input: unknown, locale: Locale, browserTools: ReadonlySet<string>): string {
   const a = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
@@ -523,6 +535,20 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     const url = typeof a.url === 'string' ? ` · ${clip(a.url, 60)}` : ''
     if (tool === 'file_upload') return verb + uploadNames(a.files)
     return verb + url
+  }
+  // Claude Code's own tools (Local Claude Code): our verbs, the path's end kept
+  const cli = CLI_TOOL_VERB[tool]
+  if (cli || tool === 'Bash') {
+    const v = tool === 'Bash' ? CLI_BASH_VERB[locale] : FILE_STEP_VERB[cli!]![locale]
+    switch (tool) {
+      case 'Bash': { const c = String(a.command ?? '').split('\n')[0]!.trim(); return c ? `${v} · ${clip(c, 120)}` : v }
+      case 'Grep': return `${v}${a.pattern ? ` "${clip(a.pattern, 60)}"` : ''}${a.path ? ` · ${clipPath(a.path, 50)}` : a.glob ? ` · ${clip(a.glob, 50)}` : ''}`
+      case 'Glob': return `${v}${a.pattern ? ` · ${clip(a.pattern, 60)}` : ''}${a.path ? ` · ${clipPath(a.path, 50)}` : ''}`
+      case 'LS': return `${v} · ${clipPath(a.path || '/', 80)}`
+      case 'WebFetch': return `${v}${a.url ? ` · ${clip(a.url, 80)}` : ''}`
+      case 'NotebookEdit': return `${v}${a.notebook_path ? ` · ${clipPath(a.notebook_path)}` : ''}`
+      default: return `${v}${a.file_path ? ` · ${clipPath(a.file_path)}` : ''}`
+    }
   }
   const verb = FILE_STEP_VERB[tool]?.[locale]
   switch (tool) {
@@ -994,6 +1020,8 @@ export function localizeStep(step: { kind: string; tool?: string; label: string;
   else if (tool === 'read') label = reverb(READ_MEDIA_VERB.video, step.label, locale) ?? reverb(READ_MEDIA_VERB.audio, step.label, locale) ?? reverb(READ_SLIDES_VERB, step.label, locale) ?? reverb(FILE_STEP_VERB.read!, step.label, locale)
   else if (tool === 'artifact') label = reverb(ARTIFACT_ACTION_VERB.edit, step.label, locale) ?? reverb(ARTIFACT_ACTION_VERB.read, step.label, locale) ?? reverb(ARTIFACT_ACTION_VERB.restore, step.label, locale) ?? reverb(FILE_STEP_VERB.artifact!, step.label, locale, LEGACY_VERBS[tool])
   else if (tool !== 'box_shell' && FILE_STEP_VERB[tool]) label = reverb(FILE_STEP_VERB[tool]!, step.label, locale, LEGACY_VERBS[tool])
+  else if (tool === 'Bash') label = reverb(CLI_BASH_VERB, step.label, locale)
+  else if (CLI_TOOL_VERB[tool]) label = reverb(FILE_STEP_VERB[CLI_TOOL_VERB[tool]!]!, step.label, locale)
   // a personal skill saved, fixed or deleted (a write, edit or delete_files step the server relabelled)
   if ((label === null || label === step.label) && (tool === 'write' || tool === 'edit' || tool === 'delete_files')) label = retemplate(['skillSaved', 'skillFixed', 'skillDeleted'], step.label, locale)
   const details: StepTextKey[] = tool === 'connect_service' ? ['connectConnected', 'connectNotConnected'] : tool === 'capture_key' ? ['keyCaptured'] : ['notAnswered', 'webSearchRefused']

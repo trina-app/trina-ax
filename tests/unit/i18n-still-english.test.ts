@@ -22,6 +22,8 @@ const SAME: Record<string, string> = {
   // the stores' own names (the step-up's authenticator setup)
   'web:stepUp.setup.appStore': 'ko id ja es zh',
   'web:stepUp.setup.googlePlay': 'ko id ja es zh',
+  // the engine's name, as its picker and Admin › AI providers write it
+  'web:allowances.devAgent': 'ko id ja es zh',
   'desktop:localApp.program': 'id',
   'desktop:menu.edit': 'id',
   'desktop:menu.zoom': 'id es',

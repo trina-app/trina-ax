@@ -244,8 +244,9 @@ export class ClaudeStreamParser {
       // the same split per model (its keys are the model ids that answered, Claude Code's own background calls on Haiku
       // included): usage by model when no model proxy counted the turn (chat/turn.ts recordModelUsage)
       const byModel = entries.filter(([id]) => typeof id === 'string' && id).slice(0, 20).map(([id, m]) => ({ model: id.slice(0, 200),
-        inputTokens: num(m?.inputTokens) + num(m?.cacheReadInputTokens) + num(m?.cacheCreationInputTokens), outputTokens: num(m?.outputTokens), ...(typeof m?.costUSD === 'number' && m.costUSD >= 0 ? { costUsd: m.costUSD } : {}) }))
-      out.push({ type: 'usage', ...usage, costUsd: ev.total_cost_usd, ...(byModel.length ? { byModel } : {}) })
+        inputTokens: num(m?.inputTokens) + num(m?.cacheReadInputTokens) + num(m?.cacheCreationInputTokens), outputTokens: num(m?.outputTokens), ...(cost(m?.costUSD) !== undefined ? { costUsd: cost(m?.costUSD) } : {}) }))
+      // a cost is a finite amount of 0 or more; anything else is no cost at all (never a negative that lowers a budget)
+      out.push({ type: 'usage', ...usage, costUsd: cost(ev.total_cost_usd), ...(byModel.length ? { byModel } : {}) })
       if ((ev.stop_reason === 'refusal' || ev.terminal_reason === 'refusal') && !this.refused) this.markRefused()
       // Claude Code went on after the stop and the AI answered in words: an answer, not a refusal (Mac QA 12-06)
       if (this.refused && this.text.slice(this.refusedAt).trim()) this.refused = false
@@ -269,6 +270,8 @@ export class ClaudeStreamParser {
   }
 }
 
+/** a cost in USD as the CLI printed it, or undefined: not a finite amount of 0 or more */
+const cost = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : undefined)
 const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0)
 /** input tokens of one model call, the same sum as the run's total: input + cache read + cache creation */
 const inputOf = (u: any) => (u && typeof u === 'object' ? num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens) : 0)

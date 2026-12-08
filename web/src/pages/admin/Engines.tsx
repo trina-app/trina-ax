@@ -141,7 +141,7 @@ export default function Engines() {
 }
 
 /** The mark an engine's row shows (Credentials.tsx ProviderLogo). */
-const ENGINE_MARK: Record<EngineId, ProviderMark> = { 'claude-code': 'claude', codex: 'openai', api: 'api' }
+const ENGINE_MARK: Record<EngineId, ProviderMark> = { 'claude-code': 'claude', codex: 'openai', api: 'api', 'local-claude': 'claude' }
 
 /** The state word of an engine's row and page: an API engine without its settings is "Not set up". */
 function engineState(t: ReturnType<typeof useT>, e: EngineStatus): { ok: boolean; text: string } {
@@ -244,6 +244,7 @@ function EngineRow({ e, accounts, addBelow = false, accountsShown, phone, page, 
       {(accountsShown || open) && accounts && <div id={accountsId}>{accounts}</div>}
       {open && (
         <div id={details} className="mt-3 space-y-3 pl-12 max-md:pl-0" data-testid="engine-details">
+          {e.id === 'local-claude' && <p className="text-xs leading-relaxed text-muted" data-testid="engine-local-claude">{t('engines.localClaudeHint')}</p>}
           {e.id === 'api' && <p className="text-xs leading-relaxed text-muted" data-testid="engine-experimental"><span className="font-medium text-warn">{t('engines.experimental')}</span> · {t('engines.experimentalHint')}</p>}
           {e.beta && <p className="text-xs leading-relaxed text-muted" data-testid="engine-beta"><span className="font-medium text-warn">{t('engines.beta')}</span> · {hint}</p>}
           {!e.beta && hint && <p className="text-xs leading-relaxed text-muted">{hint}</p>}

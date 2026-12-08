@@ -156,6 +156,12 @@ export const TERMINAL_BRIDGE_VERSION_SYNC = 4
 // (5 is TERMINAL_BRIDGE_VERSION_INLINE of the pane's removal, plan 20261206-0939-terminal-pane-run-ui.md: an app of 6 has
 // both, so Auto's sheet and block card sit in that app's trusted run card)
 export const TERMINAL_BRIDGE_VERSION_AUTO = 6
+/** The pane version of a desktop app that runs Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): it
+ * takes DEVAGENT_RUN_CALL / DEVAGENT_STOP_CALL, starts the person's own `claude` in the chat's linked folder, sends its
+ * stream-json lines to the server and serves its permission prompts. The server offers the engine only to such a window
+ * (older apps never get it). A pane (terminal) version step like TERMINAL_BRIDGE_VERSION_AUTO, not a bridge of its own:
+ * an app of 7 has everything of 6. */
+export const TERMINAL_BRIDGE_VERSION_DEV_AGENT = 7
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */

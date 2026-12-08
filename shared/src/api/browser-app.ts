@@ -4,6 +4,7 @@
 // team page (desktop-bridge.ts, ws.ts) and the desktop app use these schemas; a linked Chrome keeps browser.ts's.
 import { z } from 'zod'
 import { BrowserCall, BrowserCallTool, BrowserResult } from './browser'
+import { DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL } from './dev-agent'
 
 /** The folder sync at the start of a turn: the server asks the desktop app that sent the turn to keep the chat's folder
  * in step before the AI starts. Never a tool the AI sees or calls; sent only to an app of TERMINAL_BRIDGE_VERSION_SYNC or
@@ -30,10 +31,11 @@ export const TERMINAL_BLOCKED_CALL = 'terminal_blocked'
  * line, so the run that follows goes with no second question. Result: PromptAnswer. */
 export const TERMINAL_PROMPT_CALL = 'terminal_prompt'
 /** the calls only the desktop app's own window takes over the WebSocket (never a linked Chrome, never the long-poll) */
-export const APP_ONLY_CALLS: readonly string[] = [FOLDER_SYNC_CALL, TERMINAL_TURN_CALL, TERMINAL_CHECK_CALL, TERMINAL_WRITE_CALL, TERMINAL_BLOCKED_CALL, TERMINAL_PROMPT_CALL]
+// (and Local Claude Code's run and stop, ./dev-agent.ts)
+export const APP_ONLY_CALLS: readonly string[] = [FOLDER_SYNC_CALL, TERMINAL_TURN_CALL, TERMINAL_CHECK_CALL, TERMINAL_WRITE_CALL, TERMINAL_BLOCKED_CALL, TERMINAL_PROMPT_CALL, DEVAGENT_RUN_CALL, DEVAGENT_STOP_CALL]
 /** what a browser.call to the desktop app may name: a browser tool, a terminal tool, the turn's folder sync, or Auto
  * mode's turn-start report and rule check */
-export const AppCallTool = z.union([BrowserCallTool, z.literal(FOLDER_SYNC_CALL), z.literal(TERMINAL_TURN_CALL), z.literal(TERMINAL_CHECK_CALL), z.literal(TERMINAL_WRITE_CALL), z.literal(TERMINAL_BLOCKED_CALL), z.literal(TERMINAL_PROMPT_CALL)])
+export const AppCallTool = z.union([BrowserCallTool, z.literal(FOLDER_SYNC_CALL), z.literal(TERMINAL_TURN_CALL), z.literal(TERMINAL_CHECK_CALL), z.literal(TERMINAL_WRITE_CALL), z.literal(TERMINAL_BLOCKED_CALL), z.literal(TERMINAL_PROMPT_CALL), z.literal(DEVAGENT_RUN_CALL), z.literal(DEVAGENT_STOP_CALL)])
 export type AppCallTool = z.infer<typeof AppCallTool>
 /** a terminal_run that reached the server in an Auto turn: Claude Code let it through, by Trina's hook (an exact rule or
  * the read-only set) or by its classifier. The desktop app runs it with no click only while its own mode on that
@@ -75,5 +77,7 @@ export const AppBrowserResult = BrowserResult.extend({
   check: TerminalCheckAnswer.optional(),
   /** TERMINAL_PROMPT_CALL's answer: the person's yes or no on the app's own card */
   prompt: z.object({ allow: z.boolean() }).optional(),
+  /** DEVAGENT_RUN_CALL's answer (with ok): the CLI started (`started`), with its version; ok false + error: why not */
+  devagent: z.object({ started: z.boolean(), cliVersion: z.string().max(40).optional() }).optional(),
 })
 export type AppBrowserResult = z.infer<typeof AppBrowserResult>

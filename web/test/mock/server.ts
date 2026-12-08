@@ -542,6 +542,11 @@ export class MockServer {
    * the cards it approved (POST /__test/auto-mode sets them) */
   autoModes = new Map<string, boolean>()
   autoRecent: MyAutoMode['recent'] = []
+  /** Local Claude Code (docs/decisions/20261208-dev-mode-local-claude.md): switched on (POST /__test/local-claude), each
+   * chat's mode, and the answers its open asks wait for (by turn and ask id) */
+  localClaude = false
+  devModes = new Map<string, 'ask' | 'auto-edit' | 'full'>()
+  devAsks = new Map<string, (a: { allow: boolean; always: boolean }) => void>()
   autoAvailable = (u: User) => u.role !== 'guest' && this.settings.roomAlwaysAllow !== false && (this.settings.autoMode ?? 'off') !== 'off'
   autoOn = (u: User) => this.autoAvailable(u) && (this.autoModes.get(u.id) ?? this.settings.autoMode === 'default')
   autoState = (u: User): MyAutoMode => ({ available: this.autoAvailable(u), on: this.autoOn(u), team: this.settings.roomAlwaysAllow === false ? 'off' : this.settings.autoMode ?? 'off', recent: this.autoRecent })
@@ -858,6 +863,9 @@ export class MockServer {
     this.aiAllowances = []
     this.autoModes = new Map()
     this.autoRecent = []
+    this.localClaude = false
+    this.devModes = new Map()
+    this.devAsks = new Map()
     this.schedules = []
     this.scheduleRuns = new Map()
     this.scheduleRunMs = 200
@@ -2127,6 +2135,7 @@ export class MockServer {
     }
     this.queuePositions.delete(chatId)
     pub({ type: 'queue.position', data: { chatId, messageId: assistant.id, turnId, position: 0, epoch: this.epoch, revision: ++this.queueRevision } })
+    if (assistant.engine === 'local-claude') return this.runLocalClaude(chatId, prompt, assistant, pub)
     const s1 = step({ id: 's1', kind: 'tool', tool: 'grep', label: 'grep "plan" in marketing/' })
     assistant.steps = [s1]
     pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: s1 } })
@@ -3015,6 +3024,65 @@ export class MockServer {
     void user
   }
 
+  /**
+   * A Local Claude Code turn as server chat/turn.ts runLocalClaude shows it, with no desktop app: "local-no-folder" fails
+   * as the app's no_folder; otherwise it reads a file, then asks to run a command (Ask mode: the card on the call's step,
+   * Step.approval) and waits for the person's answer; allowed, it runs and answers. Full access runs it without a card.
+   */
+  async runLocalClaude(chatId: string, prompt: string, assistant: Message, pub: (ev: ServerEventInput) => void) {
+    const turnId = assistant.turnId!
+    const put = (x: Step) => { assistant.steps = [...assistant.steps.filter((y) => y.id !== x.id), x]; pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: x } }) }
+    const end = (status: 'done' | 'error' | 'stopped') => {
+      assistant.status = status
+      const chat = this.chats.find((c) => c.id === chatId)!
+      chat.runState = 'idle'
+      chat.updatedAt = now()
+      if (!chat.title) chat.title = mockTitle(prompt, chat)
+      this.queueRevision++
+      pub({ type: 'message.done', data: { chatId, messageId: assistant.id, status, message: this.view(assistant) } })
+      pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat } })
+    }
+    assistant.model = 'claude-sonnet'
+    if (/local-no-folder/.test(prompt)) {
+      assistant.error = { code: 'conflict', message: "Claude Code couldn't run on your computer: no_folder: This chat has no folder linked on this computer. Link a folder to the chat first.", params: { reason: 'local_engine_not_started', code: 'no_folder' } }
+      return end('error')
+    }
+    const at = now()
+    put({ id: 'tu-read', kind: 'tool', tool: 'Read', label: stepLabel('Read', { file_path: '/Users/test/shop/package.json' }, 'ko', new Set()), status: 'ok', startedAt: at, endedAt: at })
+    const command = 'bun test tests/checkout.test.ts'
+    const bash: Step = { id: 'tu-bash', kind: 'tool', tool: 'Bash', label: stepLabel('Bash', { command }, 'ko', new Set()), status: 'running', startedAt: now(), endedAt: null }
+    const mode = this.devModes.get(chatId) ?? 'ask'
+    let allowed = true
+    if (mode !== 'full') {
+      const askId = 'ask-1'
+      const approval = { askId, tool: 'Bash', input: `Bash · ${command}` }
+      put({ ...bash, approval: { ...approval, state: 'pending' } })
+      // (Stop ends the wait: the card's answer is a no)
+      const answer = await new Promise<{ allow: boolean; always: boolean } | null>((resolve) => {
+        const tick = setInterval(() => { if (this.stopped.has(turnId)) { clearInterval(tick); this.devAsks.delete(`${turnId}:${askId}`); resolve(null) } }, 50)
+        this.devAsks.set(`${turnId}:${askId}`, (a) => { clearInterval(tick); resolve(a) })
+      })
+      if (!answer) { put({ ...bash, status: 'error', endedAt: now(), approval: { ...approval, state: 'denied' } }); return end('stopped') }
+      allowed = answer.allow
+      // the person's own Always, in all their Local Claude Code chats (server chat/dev-agent.ts addDevAgentRule)
+      if (allowed && answer.always && !this.aiAllowances.some((x) => x.kind === 'devagent' && x.rule === `Bash(${command})`)) this.aiAllowances = [{ kind: 'devagent', id: 'devagent:bun-test', rule: `Bash(${command})`, createdAt: now() }, ...this.aiAllowances]
+      put({ ...bash, status: allowed ? 'running' : 'error', ...(allowed ? {} : { endedAt: now(), outcome: { end: 'declined' as const } }), approval: { ...approval, state: allowed ? 'allowed' : 'denied', ...(answer.always ? { always: true as const } : {}) } })
+    } else put(bash)
+    await sleep(40)
+    if (allowed) {
+      const last = assistant.steps.find((x) => x.id === 'tu-bash')!
+      put({ ...last, status: 'ok', endedAt: now() })
+    }
+    const text = allowed ? 'The checkout tests pass (12 passed).' : "I didn't run the tests, as you asked."
+    for (const piece of text.match(/[\s\S]{1,12}/g) ?? []) {
+      const offset = assistant.content.length
+      assistant.content += piece
+      pub({ type: 'message.delta', data: { chatId, messageId: assistant.id, offset, text: piece } })
+      await sleep(10)
+    }
+    end('done')
+  }
+
   startTurn(chatId: string, user: User, prompt: string, parentId: string): Message {
     const chat = this.chats.find((c) => c.id === chatId)!
     const turnId = uuidv7()
@@ -3404,7 +3472,9 @@ export class MockServer {
       return {
         canChoose, defaultEngine: this.settings.defaultEngine, defaultModel: this.settings.defaultModel, defaultEffort: this.settings.defaultEffort ?? null,
         // like the server: Claude Code and Codex take a depth (빠르게 · 보통 · 꼼꼼하게), the API engine none
-        engines: canChoose ? e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models, effort: x.id !== 'api' })) : [],
+        // Local Claude Code: listed with `local` (server admin/engine-choice.ts chatEnginesFor), never for a guest
+        engines: canChoose ? [...e.engines.filter((x) => x.enabled).map((x) => ({ id: x.id, label: x.label, models: x.models, effort: x.id !== 'api' })),
+          ...(this.localClaude && c.user.role !== 'guest' ? [{ id: 'local-claude' as const, label: 'Local Claude Code', models: e.engines[0]!.models, effort: true, local: true as const }] : [])] : [],
       }
     },
     createChat: (c) => {
@@ -3851,6 +3921,24 @@ export class MockServer {
       if (c.body.action === 'skip') { r!({ outcome: 'skipped' }); return { state: 'skipped' as const } }
       r!({ outcome: 'connected' })
       return { state: 'connected' as const, integrationId: 'int-notion', status: 'connected' as const }
+    },
+    // Local Claude Code (server routes/dev-agent.ts): the chat's mode (Full access only with confirmFull), and the
+    // person's answer on a card of their running turn
+    getDevAgentChat: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && !x.shared) ?? fail('not_found', 404)
+      return { mode: this.devModes.get(chat!.id) ?? 'ask', always: [] }
+    },
+    setDevAgentMode: (c) => {
+      const chat = this.chats.find((x) => x.id === c.params.id && !x.deletedAt && !x.shared) ?? fail('not_found', 404)
+      if (c.body.mode === 'full' && c.body.confirmFull !== true) fail('validation', 400, 'full access needs confirmFull')
+      this.devModes.set(chat!.id, c.body.mode)
+      return { mode: c.body.mode, always: [] }
+    },
+    devAgentAnswer: (c) => {
+      const r = this.devAsks.get(`${c.params.turnId}:${c.params.askId}`) ?? fail('not_found', 404)
+      this.devAsks.delete(`${c.params.turnId}:${c.params.askId}`)
+      r!({ allow: c.body.allow, always: c.body.always === true })
+      return { status: 204, body: undefined }
     },
     answerTurn: (c) => {
       const r = this.pendingAsk.get(c.params.id!)
@@ -7166,6 +7254,7 @@ export class MockServer {
     else if (p === '/__test/speech-host') this.speechHost = { ...this.speechHost, ...(body as unknown as Partial<typeof this.speechHost>) }
     else if (p === '/__test/memory') this.memories.push({ id: uuidv7(), text: String(body.text), sourceChatId: null, createdAt: now() })
     else if (p === '/__test/ai-allowances') this.aiAllowances = ((body.items as unknown[]) ?? []).map((a) => AiAllowance.parse(a))
+    else if (p === '/__test/local-claude') this.localClaude = body.on !== false
     else if (p === '/__test/auto-mode') { if (body.team) this.settings.autoMode = body.team as 'off' | 'allowed' | 'default'; this.autoRecent = ((body.recent as unknown[]) ?? []) as MyAutoMode['recent'] }
     // a server event as the server would send it (a room's change card for a turn the spec's page.route answers; a
     // room's room.message.updated after a refused post)

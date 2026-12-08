@@ -30,7 +30,7 @@ test('first send asked in the folder panel; team changes received; pulled code a
   try {
     const page = await signIn(await bindWindow(await teamPage(app, ACME), ACME))
     // the app keeps folders in step (pane version 4)
-    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(6)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(7)
     const chat = uuid7()
     await fake('/test/project-chat', { id: chat })
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)

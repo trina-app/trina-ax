@@ -50,6 +50,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'chat.decks': { reach: 'acts', tools: ['intro_deck', 'make_file'] },
   'chat.promo-video': { reach: 'acts', tools: ['promo_video', 'generate_video'] },
   'chat.voice': { reach: 'acts', tools: ['read'], why: 'an audio file in the team folder is read as a transcript' },
+  'chat.local-claude': { reach: 'none', why: 'off by default and not offered in the composer until its picker ships (plan 20261208-0603-dev-mode-local-claude.md step 4); the person\'s own CLI answers there, not the team AI' },
   'chat.browser': { reach: 'acts', tools: ['browser_*'], why: 'desktop app only; on a web chat the AI explains' },
   'chat.chrome-browser': { reach: 'acts', tools: ['browser_*'], why: 'the person\'s own linked browser profiles, from the web, the desktop app (when chosen) and their scheduled runs' },
   'chat.web-access': { reach: 'acts', tools: ['web_fetch', 'save_url'] },
