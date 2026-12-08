@@ -1070,14 +1070,11 @@ export const ko = {
   "chat.folder.tipNone": "이 채팅에는 아직 폴더가 없어요",
   "chat.folder.runningCount": "실행 중인 프로그램 {n}개",
   "chat.folder.attention": "확인할 것이 있어요",
-  // continue a local Claude Code session in a chat (components/chat/ClaudeSessionPicker.tsx, ClaudeSessionReview.tsx)
-  "claudeSession.picker": "Claude Code 세션 이어 하기",
-  "claudeSession.listTitle": "이 폴더의 Claude Code 세션",
+  // continue a local Claude Code session in a chat (components/chat/ClaudeSessionReview.tsx, components/home/ClaudeSessionsHome.tsx)
+  "claudeSession.homeTitle": "이 컴퓨터의 Claude Code에서 이어 하기",
   "claudeSession.other": "터미널에서 시작하지 않음",
   "claudeSession.untitled": "제목 없는 세션",
-  "claudeSession.offer": "이 폴더에 최근 Claude Code 세션이 있어요: {title} · {time}",
   "claudeSession.continue": "이어 하기",
-  "claudeSession.fresh": "새로 시작",
   "claudeSession.reviewTitle": "Claude Code 세션 이어 하기",
   "claudeSession.loading": "세션을 읽고 있어요…",
   "claudeSession.failed": "이 세션을 읽을 수 없어요.",

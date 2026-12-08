@@ -1,24 +1,32 @@
 // The review of a Claude Code session's summary before it is sent (docs/AGENTS/plan/
-// 20261207-0954-continue-claude-session.md; docs/ASKS.md `ui.chat.claudeSession`): the desktop app makes the summary
-// (terminalChat.claudeSummary, no AI), the person reads and edits it as plain text, and only on Continue does it go,
-// as the first message's `claude-code-session.txt` with a short line the app wrote (provenance APP). Cancel sends
-// nothing.
+// 20261207-0954-continue-claude-session.md, 20261208-0220-claude-session-home.md; docs/ASKS.md `ui.chat.claudeSession`):
+// the desktop app makes the summary (`load`: terminalChat.claudeSummary in a chat, claudeSummaryById from Home; no AI),
+// the person reads and edits it as plain text, and only on Continue does it go, as the first message's
+// `claude-code-session.txt` with a short line the app wrote (provenance APP; `onSend`, then sendClaudeSession). Cancel
+// sends nothing.
 import { useEffect, useState } from 'react'
 import type { Attachment } from '@mycel/shared/api'
 import { api, errorText } from '../../lib/api'
-import { desktop } from '../../lib/desktop'
 import { pastedTextFile } from '../../lib/longPaste'
 import { APP, type Provenance } from '../../lib/provenance'
 import { uploadFile } from '../../lib/upload'
-import { CLAUDE_SESSION_FILE, claudeSessionText } from '../../lib/claudeSessionText'
+import { CLAUDE_SESSION_FILE, claudeSessionText, type ClaudeSessionSummary } from '../../lib/claudeSessionText'
 import { useLocale, useT } from '../../i18n'
 import { toast } from '../../store/ui'
 import { Button, inputCls, Modal, WaitLine } from '../ui'
 
-export function ClaudeSessionReview({ id, chatId, onSend, onClose }: {
-  id: string
-  chatId: string
-  onSend: (text: string, attachments: Attachment[], provenance: Provenance) => Promise<unknown>
+/** The reviewed file into `chatId`, then the app's line with it as one message (provenance APP) */
+export async function sendClaudeSession(chatId: string, text: string, file: File, send: (text: string, attachments: Attachment[], provenance: Provenance) => Promise<unknown>): Promise<void> {
+  const r = await uploadFile(file, { kind: 'attachment', chatId, name: file.name }, { client: api })
+  if (r.kind !== 'attachment') throw new Error('unexpected upload result')
+  await send(text, [r.attachment], APP)
+}
+
+export function ClaudeSessionReview({ load, onSend, onClose }: {
+  /** the session's summary (null: it could not be read); read once, when the review opens */
+  load: () => Promise<ClaudeSessionSummary | null>
+  /** Continue: the app's line and the reviewed text as `claude-code-session.txt` (sendClaudeSession sends them) */
+  onSend: (text: string, file: File) => Promise<unknown>
   onClose: () => void
 }) {
   const t = useT()
@@ -27,10 +35,8 @@ export function ClaudeSessionReview({ id, chatId, onSend, onClose }: {
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    const read = desktop()?.terminalChat?.claudeSummary
-    if (!read) { setFailed(true); return }
     let live = true
-    void read(id).then((s) => {
+    void load().then((s) => {
       if (!live) return
       if (!s) { setFailed(true); return }
       setText(claudeSessionText(s, {
@@ -41,15 +47,12 @@ export function ClaudeSessionReview({ id, chatId, onSend, onClose }: {
     }, () => { if (live) setFailed(true) })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id])
+  }, [])
   const send = async () => {
     if (busy || !text?.trim()) return
     setBusy(true)
     try {
-      const file = pastedTextFile(text, CLAUDE_SESSION_FILE)
-      const r = await uploadFile(file, { kind: 'attachment', chatId, name: file.name }, { client: api })
-      if (r.kind !== 'attachment') throw new Error('unexpected upload result')
-      await onSend(t('claudeSession.message'), [r.attachment], APP)
+      await onSend(t('claudeSession.message'), pastedTextFile(text, CLAUDE_SESSION_FILE))
       onClose()
     } catch (e) {
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })

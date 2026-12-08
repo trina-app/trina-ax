@@ -5,7 +5,7 @@
 // question first in a chat with no folder, then the run's question in the app's own words. terminal_read needs no
 // approval and marks the text as data; the injection guard refuses before anything is asked or typed; the folder panel
 // lists the programs still running, each with Stop; the page's bridge (terminalChat) gives the chip and a run's output.
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -639,7 +639,7 @@ test('a folder linked to another project is said on the card and asked again; th
 
 // docs/decisions/20261207-continue-claude-session.md: the page lists the Claude Code sessions of the chat's linked
 // folder ($CLAUDE_CONFIG_DIR/projects/<slug>/<uuid>.jsonl) and gets one's summary; a chat with no folder gets none
-test('the linked folder\'s Claude Code sessions and a summary through the bridge', async () => {
+test('the linked folder\'s Claude Code sessions and a summary through the bridge; Home and the folder panel', async () => {
   const folder = tempFolder('claude')
   const config = tempFolder('claude-config')
   const id = '0193c0de-1111-7000-8000-00000000c1a0'
@@ -650,8 +650,18 @@ test('the linked folder\'s Claude Code sessions and a summary through the bridge
     { type: 'user', cwd: folder, sessionId: id, gitBranch: 'main', entrypoint: 'cli', timestamp: at, message: { role: 'user', content: 'Fix the login page' } },
     { type: 'assistant', cwd: folder, sessionId: id, timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'The login page is fixed.' }] } },
   ].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  // a session of another folder, newer (the Home list), and a linked folder with none
+  const other = tempFolder('claude-other')
+  const otherId = '0193c0de-2222-7000-8000-00000000c1a1'
+  const otherDir = join(config, 'projects', other.replace(/[^a-zA-Z0-9]/g, '-'))
+  mkdirSync(otherDir, { recursive: true })
+  writeFileSync(join(otherDir, `${otherId}.jsonl`), JSON.stringify({ type: 'user', cwd: other, sessionId: otherId, entrypoint: 'cli', timestamp: at, message: { role: 'user', content: 'Add a footer' } }) + '\n')
+  const older = new Date(Date.now() - 60_000)
+  utimesSync(join(dir, `${id}.jsonl`), older, older)
+  const emptyFolder = tempFolder('claude-empty')
   const chat = uuid7()
-  const app = await launch(savedApp({ [chatLink(chat)]: folder }), { ...SHELL, CLAUDE_CONFIG_DIR: config })
+  const empty = uuid7()
+  const app = await launch(savedApp({ [chatLink(chat)]: folder, [chatLink(empty)]: emptyFolder }), { ...SHELL, CLAUDE_CONFIG_DIR: config })
   try {
     const page = await openTeam(app)
     const bridge = () => page.evaluate(() => (window as any).mycelDesktop.terminalChat.claudeSessions())
@@ -664,8 +674,42 @@ test('the linked folder\'s Claude Code sessions and a summary through the bridge
     const sum = await page.evaluate((i) => (window as any).mycelDesktop.terminalChat.claudeSummary(i), id)
     expect(sum).toMatchObject({ id, goal: 'Fix the login page', branch: 'main' })
     expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.claudeSummary('../x'))).toBe(null)
+
+    // Home (docs/decisions/20261208-claude-session-home.md): recent sessions of any folder, a summary by id alone, and
+    // a new chat linked to the session's own folder (the page names only the id)
+    const tc = (fn: string, ...args: unknown[]) => page.evaluate(([f, a]) => (window as any).mycelDesktop.terminalChat[f as string](...(a as unknown[])), [fn, args] as const)
+    const recent = (await tc('recentClaudeSessions')) as { id: string; folderName: string; folderPath: string; firstPrompt: string | null }[]
+    expect(recent.map((s) => [s.id, s.folderName, s.firstPrompt])).toEqual([[otherId, basename(other), 'Add a footer'], [id, basename(folder), 'Fix the login page']])
+    expect(await tc('claudeSummaryById', otherId)).toMatchObject({ id: otherId, goal: 'Add a footer' })
+    expect(await tc('claudeSummaryById', '../x')).toBe(null)
+    const fresh = uuid7()
+    expect(await tc('linkClaudeSessionFolder', 'bad/chat', otherId)).toBe(false)
+    expect(await tc('linkClaudeSessionFolder', fresh, '../x')).toBe(false)
+    expect(await tc('linkClaudeSessionFolder', fresh, '0193c0de-9999-7000-8000-00000000c1a9')).toBe(false)
+    expect(await tc('linkClaudeSessionFolder', fresh, otherId)).toBe(true)
+    await goChat(page, fresh)
+    await expect.poll(() => bridge().then((r: { folder: string | null }) => r.folder)).toBe(other)
+
+    // the folder panel: the linked folder's sessions; a click asks the page to open that one's review and closes the panel
+    await page.evaluate(() => { (window as any).opened = []; (window as any).mycelDesktop.terminalChat.onClaudeSessionOpen((i: string) => (window as any).opened.push(i)) })
+    await goChat(page, chat)
+    await expect.poll(() => bridge().then((r: { folder: string | null }) => r.folder)).toBe(folder)
+    const term = await card(app)
+    await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
+    await expect(term.getByTestId('term-claude-sessions')).toBeVisible()
+    await expect(term.getByTestId('term-claude-session')).toHaveCount(1)
+    await expect(term.getByTestId('term-claude-session')).toContainText('Fix the login page')
+    await press(term, 'term-claude-session')
+    await expect.poll(() => page.evaluate(() => (window as any).opened)).toEqual([id])
+    await expect(term.getByTestId('term-panel')).toHaveCount(0)
+    // a linked folder with none: the hint
+    await goChat(page, empty)
+    await expect.poll(() => bridge().then((r: { folder: string | null }) => r.folder)).toBe(emptyFolder)
+    await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
+    await expect(term.getByTestId('term-claude-none')).toBeVisible()
+    await expect(term.getByTestId('term-claude-session')).toHaveCount(0)
   } finally {
     await close(app)
-    cleanup(folder, config)
+    cleanup(folder, config, other, emptyFolder)
   }
 })

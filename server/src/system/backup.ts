@@ -36,14 +36,14 @@ import { SCHEMA_READER_LEVEL, checkReadable, migrate, requiredReaderLevelOfFile 
 import { FOLDER_ACCESS_MODEL, FOLDER_ACCESS_MODEL_KEY } from '../policy/access'
 import type { Logger } from '../log'
 import { diskSpaceOrUnknown, primeDiskSpace, type InstallLayout } from './layout'
-import { unknownChanged } from './disk-stat'
+import { diskStat, unknownChanged } from './disk-stat'
 import { diffManifest, toManifest, walkTree, type Manifest } from './manifest'
 import { backupWalk } from './regenerable'
 import { fsyncPath, fsyncTree, readFileChunks, writeAtomic, zstdCompress, zstdDecompress } from './streams'
 import { extractTar, tarStream, type TarEntryInput } from './tar'
 import { backupRetentionDays } from './limits'
-import { HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING } from '../admin/settings'
-import { GRACE_KEY, GRACE_TOLD_KEY, planFreeBytes, TEAM_DATA_KEY } from './storage'
+import { getSetting, HOSTED_SPEECH_KEY_SETTING, HOSTED_SPEECH_USAGE_SETTING } from '../admin/settings'
+import { GRACE_KEY, GRACE_TOLD_KEY, parseTeamDataMark, planFreeBytes, snapshotOf, TEAM_DATA_KEY, teamDataFrom } from './storage'
 import { bundleAll, readRefs, unbundleChain, type Bundled } from '../sync/bundle'
 
 export const BACKUP_RETENTION_DAYS = 14
@@ -54,8 +54,10 @@ export const FULL_EVERY_DAYS = 7
 /** the migration runner's copies (data/backups/pre-migrate-*.db): the newest 5 stay, and all of the last 14 days */
 export const PRE_MIGRATE_KEEP_NEWEST = 5
 export const PRE_MIGRATE_KEEP_DAYS = 14
-/** below this much free space backups stop (tab 7 "디스크 단계") */
+/** the most free space a backup asks for (tab 7 "디스크 단계"); a smaller backup asks for less (neededBytes) */
 export const BACKUP_MIN_FREE_BYTES = 2 * 1024 ** 3
+/** left free after a backup: the server, its logs and a turn keep working while the copy is written */
+export const BACKUP_RESERVE_BYTES = 512 * 1024 ** 2
 
 export const BackupKind = z.enum(['daily', 'manual', 'pre-update', 'pre-migrate'])
 export const BackupMeta = z.object({
@@ -87,6 +89,9 @@ export class BackupError extends Error {
   /** disk_space: not enough room for a backup (the owner can fix it by freeing space). plan_space: the same under a plan
    * smaller than the disk: a normal state of the team, not a fault of the server (diagnostics warn). */
   constructor(message: string, readonly reason: 'disk_space' | 'plan_space' | 'other' = 'other') { super(message) }
+  /** a fixed word for the error reports (system/error-reports.ts keeps an error's code, never its message): without it
+   * a report said only "daily backup failed" */
+  get code(): string { return this.reason === 'disk_space' ? 'DISK_SPACE' : this.reason === 'plan_space' ? 'PLAN_SPACE' : 'BACKUP_FAILED' }
 }
 
 export interface BackupProgress { (fraction: number | null, message: string): void }
@@ -299,8 +304,9 @@ export class BackupManager {
     }
     const spaces = [read(L.dataDir), read(L.teamRoot)].filter((d) => d !== null)
     const free = spaces.length ? Math.min(...spaces.map((d) => d.free)) : Infinity
-    if (free < BACKUP_MIN_FREE_BYTES) throw new BackupError(`not enough free disk space for a backup (${Math.round(free / 1024 ** 2)} MB free, 2 GB needed)`, 'disk_space')
-    const newChain = o.scope === 'full' && this.planGate()
+    const need = this.neededBytes(o.scope)
+    if (free < need) throw new BackupError(`not enough free disk space for a backup (${Math.round(free / 1024 ** 2)} MB free, ${Math.round(need / 1024 ** 2)} MB needed)`, 'disk_space')
+    const newChain = o.scope === 'full' && this.planGate(need)
     await fsp.mkdir(L.dbBackupsDir, { recursive: true, mode: 0o700 })
     const now = this.now()
     let id = `${stamp(now)}-${o.kind}`
@@ -359,14 +365,35 @@ export class BackupManager {
    * cannot delete them, so an archive from a larger plan could hold the space for ever and stop all backups. Returns
    * true: start a new chain, so that nothing builds on them.
    */
-  private planGate(): boolean {
+  private planGate(need: number): boolean {
     const free = planFreeBytes()
-    if (free === null || free >= BACKUP_MIN_FREE_BYTES) return false
+    if (free === null || free >= need) return false
     const metas = this.metas()
     const keep = this.retained(metas, false)
     const aged = metas.filter((m) => !keep.has(m.id)).reduce((a, m) => a + m.db.size + (m.team?.archiveSize ?? 0), 0)
-    if (free + aged >= BACKUP_MIN_FREE_BYTES) return true
-    throw new BackupError(`not enough room under the plan's storage limit for a backup (${Math.round(free / 1024 ** 2)} MB free, 2 GB needed)`, 'plan_space')
+    if (free + aged >= need) return true
+    throw new BackupError(`not enough room under the plan's storage limit for a backup (${Math.round(free / 1024 ** 2)} MB free, ${Math.round(need / 1024 ** 2)} MB needed)`, 'plan_space')
+  }
+
+  /**
+   * The free space this backup needs: the database copy, for a full scope the team archive (at most the team's data as
+   * last measured, storage.ts TEAM_DATA_KEY, plus what the disk's use changed since), and BACKUP_RESERVE_BYTES; at most
+   * BACKUP_MIN_FREE_BYTES, and that without a measurement. A fixed 2 GB stopped every backup on the hosting service's
+   * 5 GB disks after an update (two app versions on disk until the prune), with a few MB of team data to copy.
+   */
+  private neededBytes(scope: 'db' | 'full'): number {
+    let db = 0
+    for (const f of [this.o.dbFile, `${this.o.dbFile}-wal`]) { try { db += fs.statSync(f).size } catch { /* none */ } }
+    let team = 0
+    if (scope === 'full') {
+      let mark: ReturnType<typeof parseTeamDataMark> = null
+      try { const v = getSetting<unknown>(this.o.db, TEAM_DATA_KEY); mark = parseTeamDataMark(typeof v === 'string' ? v : null) } catch { /* no settings */ }
+      if (!mark) return BACKUP_MIN_FREE_BYTES
+      let used: number | null = null
+      try { used = snapshotOf(diskStat(this.o.layout.teamRoot)).usedBytes } catch { /* unreadable: the measurement alone */ }
+      team = used === null ? mark.teamBytes : teamDataFrom(mark, used)
+    }
+    return Math.min(BACKUP_MIN_FREE_BYTES, db + team + BACKUP_RESERVE_BYTES)
   }
 
   /** A full archive when there is none from the last 7 days (or the chain is long, or `newChain`); otherwise an incremental. */
@@ -395,7 +422,15 @@ export class BackupManager {
     const gitDir = path.join(dir, 'git')
     // an incremental: only the repos whose refs changed since the backup it builds on
     const previous = base ? readRefs(path.join(this.teamDir(base), 'git')) ?? undefined : undefined
-    const bundled = await (this.o.syncBundles ?? ((d: string, prev: Record<string, string> | undefined) => bundleAll(L.teamRoot, d, { log: this.o.log, previous: prev })))(gitDir, previous)
+    // the bundles are a better copy of the histories, not a part a backup can fail on: anything the step throws outside
+    // one repo (its temp folder, a lock, refs.json) walks .system/git file by file instead, as before bundles
+    let bundled: Bundled | null = null
+    try {
+      bundled = await (this.o.syncBundles ?? ((d: string, prev: Record<string, string> | undefined) => bundleAll(L.teamRoot, d, { log: this.o.log, previous: prev })))(gitDir, previous)
+    } catch (err) {
+      this.o.log.warn('backup: the folder histories could not be bundled; their files are walked instead', { err })
+      await fsp.rm(gitDir, { recursive: true, force: true })
+    }
     // the bundled repos (and what a swap may leave next to them) leave the walk; one that could not be bundled is walked
     const out = bundled ? Object.keys(bundled.refs).flatMap((id) => [`${PRODUCT.systemDir}/git/${id}.git`, `${PRODUCT.systemDir}/git/${id}.git.new`, `${PRODUCT.systemDir}/git/${id}.git.old`]) : []
     const tree = await walkTree(L.teamRoot, out.length ? { ...backupWalk, exclude: [...backupWalk.exclude, ...out] } : backupWalk)
