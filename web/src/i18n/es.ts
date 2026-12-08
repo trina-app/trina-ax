@@ -3166,6 +3166,8 @@ export const es: Record<MessageKey, string> = {
   'engines.localClaude.off': "Permanece desactivado hasta que lo active.",
   'engines.localClaude.onNoAccount': "Está activado, pero nadie puede usarlo hasta que Claude Code tenga una cuenta que funcione.",
   'engines.localClaude.onNotReady': "Está activado, pero nadie puede usarlo hasta que se resuelva el problema de arriba.",
+  'engines.localClaude.onUnavailable': "Está activado, pero no puede funcionar en este servidor. Desactívelo.",
+  'engines.localClaude.onLimited': "Está activado y volverá a funcionar cuando termine el límite.",
   'devAgent.mode.title': "Permisos de Local Claude Code",
   'devAgent.mode.name': "Permisos: {mode}",
   'devAgent.mode.ask': "Preguntar",

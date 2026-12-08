@@ -88,7 +88,7 @@ describe('engines', () => {
   })
   test('Local Claude Code: its own lines, never Claude Code\'s; no account points at Claude Code\'s Add account', async () => {
     const env = engineEnv(h.ctx)
-    for (const locale of ['ko', 'en'] as const) {
+    for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       expect(await checkEngine('local-claude', env, false, locale)).toMatchObject({ status: 'not_installed', detail: T.localClaudeManaged![locale] })
       const managed = (total: number) => ({ ...env, authMode: 'managed' as const, credentials: () => ({ usable: false, total, reasons: [] }) as never })
       expect(await checkEngine('local-claude', managed(0), true, locale)).toMatchObject({ status: 'not_logged_in', detail: T.localClaudeNone![locale] })

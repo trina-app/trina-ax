@@ -55,3 +55,5 @@ i18n tests.
 Done as planned. The badge of a server that can't run it is "Not available here" (KO "사용할 수 없음"); no Claude account
 keeps the shared "Sign-in needed" badge, like the Claude Code row. Shots of the fixed row (KO/EN, light/dark, 390 px) were
 taken against a private QA-Acme copy, in local-login and managed mode.
+Review: on but unavailable says "can't run on this server, switch it off"; on at a limit says it runs again when the limit
+ends; the unavailable badge and line name the server ("이 서버에서는 사용할 수 없음"; "which this server doesn't use").

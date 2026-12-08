@@ -3200,6 +3200,8 @@ export const id: Record<MessageKey, string> = {
   'engines.localClaude.off': "Tetap mati sampai Anda menyalakannya.",
   'engines.localClaude.onNoAccount': "Sudah menyala, tetapi belum bisa dipakai siapa pun sampai Claude Code punya akun yang berfungsi.",
   'engines.localClaude.onNotReady': "Sudah menyala, tetapi belum bisa dipakai siapa pun sampai masalah di atas diatasi.",
+  'engines.localClaude.onUnavailable': "Sudah menyala, tetapi tidak bisa berjalan di server ini. Matikan saja.",
+  'engines.localClaude.onLimited': "Sudah menyala, dan akan berjalan lagi saat batasnya berakhir.",
   'devAgent.mode.title': "Izin Local Claude Code",
   'devAgent.mode.name': "Izin: {mode}",
   'devAgent.mode.ask': "Tanya dulu",

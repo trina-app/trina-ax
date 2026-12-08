@@ -3162,6 +3162,8 @@ export const zh: Record<MessageKey, string> = {
   "engines.localClaude.off": "在你开启之前一直保持关闭。",
   "engines.localClaude.onNoAccount": "已开启，但在Claude Code有可用账号之前，没有人能使用它。",
   "engines.localClaude.onNotReady": "已开启，但在上面的问题解决之前，没有人能使用它。",
+  "engines.localClaude.onUnavailable": "已开启，但无法在这个服务器上运行。请关闭它。",
+  "engines.localClaude.onLimited": "已开启，用量上限结束后会再次运行。",
   "devAgent.mode.title": "Local Claude Code权限",
   "devAgent.mode.name": "权限：{mode}",
   "devAgent.mode.ask": "每次询问",

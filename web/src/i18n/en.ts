@@ -3202,6 +3202,8 @@ export const en: Record<MessageKey, string> = {
   'engines.localClaude.off': "It stays off until you switch it on.",
   'engines.localClaude.onNoAccount': "It's on, but no one can use it until Claude Code has an account that works.",
   'engines.localClaude.onNotReady': "It's on, but no one can use it until the problem above is fixed.",
+  'engines.localClaude.onUnavailable': "It's on, but it can't run on this server. Switch it off.",
+  'engines.localClaude.onLimited': "It's on, and it runs again when the limit ends.",
   'devAgent.mode.title': "Local Claude Code permissions",
   'devAgent.mode.name': "Permissions: {mode}",
   'devAgent.mode.ask': "Ask",

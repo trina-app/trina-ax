@@ -74,7 +74,7 @@ test('the same server with the switch left on: it can still be switched off, and
   const { m, hint, sw } = await open({ enabled: true, authMode: 'local-login', installed: false, status: 'not_installed', detail: "Can't run on this server." })
   try {
     expect(sw.disabled).toBe(false)
-    expect(hint).toContain(tr('engines.localClaude.onNotReady'))
+    expect(hint).toBe(`${tr('engines.localClaudeHint')} ${tr('engines.localClaude.onUnavailable')}`)
   } finally { await m.unmount() }
 })
 
@@ -89,6 +89,25 @@ test('no Claude account: off says how the switch works; on says it waits for a C
     expect(on.hint).toBe(`${tr('engines.localClaudeHint')} ${tr('engines.localClaude.onNoAccount')}`)
     expect(on.hint).not.toContain(tr('engines.localClaude.off'))
   } finally { await on.m.unmount() }
+})
+
+test('on and at its limit: it runs again when the limit ends; another problem: until it is fixed', async () => {
+  const limited = await open({ enabled: true, status: 'limited', detail: 'x' })
+  try { expect(limited.hint).toBe(`${tr('engines.localClaudeHint')} ${tr('engines.localClaude.onLimited')}`) } finally { await limited.m.unmount() }
+  const error = await open({ enabled: true, status: 'error', detail: 'x' })
+  try { expect(error.hint).toBe(`${tr('engines.localClaudeHint')} ${tr('engines.localClaude.onNotReady')}`) } finally { await error.m.unmount() }
+})
+
+test('a phone: the list row of one left on says "Not available here" too', async () => {
+  // (switched off, a phone's list row says Off, as for every engine)
+  row = { enabled: true, authMode: 'local-login', installed: false, status: 'not_installed', detail: "Can't run on this server." }
+  const mm = (globalThis as { matchMedia?: unknown }).matchMedia
+  ;(globalThis as Record<string, unknown>).matchMedia = (q: string) => ({ matches: /max-width/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+  const m = await mount(<MemoryRouter initialEntries={['/admin/providers']}><Engines /></MemoryRouter>)
+  try {
+    await m.until(() => m.find('engine-row'), 'the phone row')
+    expect(m.get('engine-row').textContent).toContain(tr('engines.localClaude.unavailable'))
+  } finally { await m.unmount(); (globalThis as Record<string, unknown>).matchMedia = mm }
 })
 
 test('on and working: only what it is', async () => {

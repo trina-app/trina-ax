@@ -254,7 +254,8 @@ function EngineRow({ e, accounts, addBelow = false, accountsShown, phone, page, 
           {lcc && <p className="text-xs leading-relaxed text-muted" data-testid="engine-local-claude">
             {/* what it is, then what its switch means now: off, or on and what it still waits for */}
             {[t('engines.localClaudeHint'), !e.enabled ? !lccUnavailable && t('engines.localClaude.off')
-              : !ok && t(e.status === 'not_logged_in' ? 'engines.localClaude.onNoAccount' : 'engines.localClaude.onNotReady')].filter(Boolean).join(' ')}
+              : !ok && t(lccUnavailable ? 'engines.localClaude.onUnavailable' : e.status === 'not_logged_in' ? 'engines.localClaude.onNoAccount'
+                : e.status === 'limited' ? 'engines.localClaude.onLimited' : 'engines.localClaude.onNotReady')].filter(Boolean).join(' ')}
           </p>}
           {e.id === 'api' && <p className="text-xs leading-relaxed text-muted" data-testid="engine-experimental"><span className="font-medium text-warn">{t('engines.experimental')}</span> · {t('engines.experimentalHint')}</p>}
           {e.beta && <p className="text-xs leading-relaxed text-muted" data-testid="engine-beta"><span className="font-medium text-warn">{t('engines.beta')}</span> · {hint}</p>}
