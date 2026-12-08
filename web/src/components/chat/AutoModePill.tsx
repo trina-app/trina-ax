@@ -9,7 +9,7 @@
 // run card) while they have not chosen (Me.user.autoModeSet); the page never asks for it.
 import clsx from 'clsx'
 import { Zap } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { desktop } from '../../lib/desktop'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
@@ -27,6 +27,13 @@ const markSeen = () => { try { localStorage.setItem(SEEN_KEY, '1') } catch { /* 
 let saving: Promise<unknown> | null = null
 export const autoModeSaved = (): Promise<unknown> => saving ?? Promise.resolve()
 
+/** what the app's sheet is opened with: the pill's box in the page's CSS pixels (none when it has no size) */
+export function pillBox(el: Element | null): { at: { x: number; y: number; width: number; height: number } } | undefined {
+  const r = el?.getBoundingClientRect()
+  if (!r || !(r.width > 0) || ![r.left, r.top, r.width, r.height].every(Number.isFinite)) return undefined
+  return { at: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } }
+}
+
 /** `shared`: a shared or project chat, where the AI's commands never run in Auto (server chat/terminal-auto.ts
  * AUTO_IN_SHARED_CHATS): in the desktop app the pill says 묻기 there, with why (Mac QA 12-06) */
 export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: boolean }) {
@@ -34,6 +41,7 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
   const locale = useLocale()
   const me = useMe()
   const [busy, setBusy] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
   const sheet = desktop()?.terminalChat?.autoMode
   const chosen = me?.user?.autoModeSet === true
   /** save what the app's sheet chose as the person's value (only when it differs) */
@@ -74,7 +82,9 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
     if (sheet) {
       setBusy(true)
       // the pill says the mode chosen at once; the app's chip confirms it (it came seconds later: Mac QA 12-06)
-      try { const mode = await sheet(); if (mode !== null) setAppAuto(mode === 'auto'); await save(mode, saved) }
+      // the pill's box: the app opens its sheet beside it (Local Claude Code QA 12-08: placed like a run card, it floated
+      // far below the pill on Home)
+      try { const mode = await sheet(pillBox(button.current)); if (mode !== null) setAppAuto(mode === 'auto'); await save(mode, saved) }
       catch (e) { toast({ level: 'error', text: errorText(e, locale, t('error.network')) }) }
       finally { setBusy(false) }
       return
@@ -104,6 +114,7 @@ export function AutoModePill({ hidden, shared }: { hidden?: boolean; shared?: bo
   }
   return (
     <button
+      ref={button}
       type="button"
       onClick={() => void change()}
       aria-pressed={on}

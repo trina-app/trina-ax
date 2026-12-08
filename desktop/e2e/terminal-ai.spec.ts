@@ -53,9 +53,9 @@ test('read, folder question, run with approval; the guard; decline; Running list
   const app = await launch(userData, SHELL)
   try {
     const page = await signIn(await addTeam(app, 'acme.localhost:19151', ACME))
-    // the app tells the page it has the terminal, shared chats, terminal_files, the folder sync and Auto mode (pane version 6), and
+    // the app tells the page it has the terminal, shared chats, terminal_files, the folder sync, Auto mode and Local Claude Code (pane version 7), and
     // the chat bridge (version 1)
-    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(6)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(7)
     expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.version)).toBe(1)
     const chat = uuid7()
     await goChat(page, chat)

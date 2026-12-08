@@ -309,6 +309,31 @@ describe('turning it on: the risk sentence first, then the server value with its
     clearSites: async () => settings(),
   })
 
+  test('a narrow desktop window (the section folded into 트리나에게 허용한 것): the row for Claude Code, Codex and Claude is there, and Try again turns it on again', async () => {
+    signedIn()
+    const sets: boolean[] = []
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { ...fakeBridge(true), chromeLocal: { get: async () => ({ on: true, busy: false, apps: null, checkFailed: true }), set: async (on: boolean) => { sets.push(on); return { on, busy: false, apps: [{ app: 'claude', state: 'added' }] } } } }
+    const m = await mount(<MemoryRouter><BrowserSettings bridge={browserSettingsBridge()} part /></MemoryRouter>)
+    await m.until(() => m.find('chrome-local-retry'), 'the row with Try again')
+    expect(m.get('chrome-local-apps').textContent).toBe(translate('en', 'settings.chrome.localCheckFailed'))
+    await m.click('chrome-local-retry')
+    await m.until(() => sets.length > 0, 'the set')
+    expect(sets).toEqual([true])
+    await m.until(() => m.get('chrome-local-apps').textContent === translate('en', 'settings.chrome.localAdded', { apps: 'Claude Code' }), 'added')
+    await m.unmount()
+  })
+  test('a narrow desktop window with no Chrome, Edge or Brave: the row says it works once one is installed, as the wide page does', async () => {
+    signedIn()
+    const bridge = (ps: unknown[]) => ({ ...fakeBridge(true), chromeProfiles: { list: async () => ps }, chromeLocal: { get: async () => ({ on: true, busy: false, apps: [{ app: 'claude', state: 'added' }] }), set: async () => null } })
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = bridge([])
+    const none = await mount(<MemoryRouter><BrowserSettings bridge={browserSettingsBridge()} part /></MemoryRouter>)
+    await none.until(() => none.find('chrome-local-apps')?.textContent === translate('en', 'settings.chrome.localAddedNoBrowser', { apps: 'Claude Code' }), 'the no-browser line')
+    await none.unmount()
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = bridge([{ browser: 'chrome', dir: 'Default', name: 'Work', installed: true }])
+    const one = await mount(<MemoryRouter><BrowserSettings bridge={browserSettingsBridge()} part /></MemoryRouter>)
+    await one.until(() => one.find('chrome-local-apps')?.textContent === translate('en', 'settings.chrome.localAdded', { apps: 'Claude Code' }), 'the plain line')
+    await one.unmount()
+  })
   test('outside the desktop app: the page\'s confirm shows the risk sentence; cancel sends nothing, confirm sends the version', async () => {
     signedIn()
     routes = { 'PUT /api/me/web-access': () => json(200, { allowAll: true }) }

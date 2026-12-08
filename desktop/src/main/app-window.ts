@@ -50,7 +50,8 @@ import { FindBar } from './find-bar'
 import type { TeamIo, TerminalHost, TermProject } from './terminal'
 import type { SyncHttp } from './sync/engine'
 import { chatOfUrl } from '../common/terminal'
-import { cardRect, cardResized, panelRect, type Box } from '../common/run-card-place'
+import type { DevAgentHttp } from '../common/dev-agent'
+import { anchoredRect, cardRect, cardResized, panelRect, type Box } from '../common/run-card-place'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
 export type Mode = 'welcome' | 'team' | 'offline'
@@ -1393,6 +1394,22 @@ export class AppWindow {
     }
   }
 
+  /** Local Claude Code (main/dev-agent.ts): the team server through the team page's own session, fixed to the team and
+   * address shown now; once the window shows another team or address every request is refused (a run never talks to
+   * another team). Only `/api/` paths, POST with the CSRF header, never a redirect. */
+  devAgentHttp(): DevAgentHttp | null {
+    const app = this.app, origin = this.currentOrigin, team = this.team?.id
+    if (!app || !origin || !team) return null
+    const session = app.webContents.session
+    return {
+      post: (path, body, headers, signal) => {
+        if (!path.startsWith('/api/') || path.includes('..') || this.team?.id !== team || this.currentOrigin !== origin || this.app !== app) return Promise.reject(new Error('the team window changed'))
+        const b = typeof body === 'string' ? body : Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+        return session.fetch(origin + path, { method: 'POST', body: b as unknown as BodyInit, redirect: 'error', cache: 'no-store', headers: { ...headers, [CSRF_HEADER]: '1' }, ...(signal ? { signal } : {}) })
+      },
+    }
+  }
+
   /** The team server for the folder sync (main/sync/engine.ts), through the team page's own session at the address the
    * page is on now: the sync routes, the upload sessions and the file download. Only `/api/` paths; a change carries
    * the CSRF header; never a redirect. The address is the team window's own, never one a call or a page names. */
@@ -1869,6 +1886,15 @@ export class AppWindow {
    * taken for the card, and the chip's box only places the panel (review B2) */
   private composer: Box | null = null
   private chipBox: Box | null = null
+  /** the composer's Auto pill, in the page's CSS pixels, while the mode sheet it opened shows: the sheet goes beside it
+   * (anchoredRect). null: the sheet came from elsewhere (a run card's link) and is placed like a run card. */
+  private autoPill: Box | null = null
+  /** The pill's box for the mode sheet it is opening (null once that sheet is answered). */
+  autoSheetAt(box: Box | null) {
+    this.autoPill = box
+    this.cardAt = null
+    this.layout()
+  }
   /** the height the card's page asked for (its content) */
   private cardWant = 0
   /** the card's place while a question shows: frozen until the window is resized (review B2) */
@@ -1959,10 +1985,12 @@ export class AppWindow {
     let rect: Electron.Rectangle
     if (s.ask) {
       const winKey = `${column.width}x${column.height}`
+      // the mode sheet a tap on the pill opened: beside the pill (its height follows its content there too)
+      const pill = s.ask.kind === 'auto-mode' && !s.ask.autoFirst ? scale(this.autoPill) : null
       if (!this.cardAt || this.cardAt.id !== s.ask.id || this.cardAt.win !== winKey) {
-        this.cardAt = { id: s.ask.id, rect: cardRect(column, scale(this.composer), this.cardWant), win: winKey, want: this.cardWant }
+        this.cardAt = { id: s.ask.id, rect: pill ? anchoredRect(column, pill, this.cardWant) : cardRect(column, scale(this.composer), this.cardWant), win: winKey, want: this.cardWant }
       } else if (this.cardAt.want !== this.cardWant) {
-        this.cardAt = { ...this.cardAt, rect: cardResized(this.cardAt.rect, column, this.cardWant), want: this.cardWant }
+        this.cardAt = { ...this.cardAt, rect: pill ? anchoredRect(column, pill, this.cardWant) : cardResized(this.cardAt.rect, column, this.cardWant), want: this.cardWant }
       }
       rect = this.cardAt.rect
     } else {

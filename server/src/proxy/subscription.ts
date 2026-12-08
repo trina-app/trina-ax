@@ -10,6 +10,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { Database } from 'bun:sqlite'
 import { startModelProxy, type ModelProxy, type ProxyOpts, type ProxyTurnEvent } from './model-proxy'
+import { anthropicForwarder, type AnthropicForwarder } from './anthropic-forward'
 import type { CredentialBroker } from '../credentials/broker'
 
 /** File in <install>/secrets that holds the owner's long-lived Claude subscription token (`claude setup-token`). The
@@ -182,6 +183,17 @@ export class ModelProxyService {
       ;(this.timer as { unref?: () => void }).unref?.()
     })
     return this
+  }
+
+  private dev: AnthropicForwarder | null = null
+  /** The Claude path's forwarding for the dev route on the app's own server (routes/dev-agent.ts: Local Claude Code):
+   * the same AI connections, budget, usage and turn events as this proxy's, without its listener (no peer check: the
+   * request comes with the person's session). Null without AI connections (the dev route answers 503). */
+  devForwarder(): AnthropicForwarder | null {
+    if (!this.o.broker) return null
+    this.dev ??= anthropicForwarder({ db: this.o.db, broker: this.o.broker, ...(this.o.log ? { log: this.o.log } : {}), ...(this.o.fitImages ? { fitImages: this.o.fitImages } : {}),
+      onTurnEvent: (turnId, ev) => this.listeners.get(turnId)?.(ev) })
+    return this.dev
   }
 
   /** events for one turn's requests; returns the unsubscribe function */

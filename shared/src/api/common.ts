@@ -155,7 +155,7 @@ export type ClientKind = z.infer<typeof ClientKind>
 export const Access = z.enum(['none', 'read', 'write'])
 export type Access = z.infer<typeof Access>
 /** Engine ids as stored in chats.engine / turns.engine. */
-export const EngineId = z.enum(['claude-code', 'codex', 'api'])
+export const EngineId = z.enum(['claude-code', 'codex', 'api', 'local-claude'])
 export type EngineId = z.infer<typeof EngineId>
 /** How hard the AI thinks (docs/decisions/20261126-model-effort-choice.md): 빠르게 · 보통 · 꼼꼼하게. Claude Code takes
  * `--effort low` / no flag / `--effort high`; Codex `model_reasoning_effort` low / medium / high. null or absent = not

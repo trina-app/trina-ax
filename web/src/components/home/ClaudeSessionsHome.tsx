@@ -16,6 +16,9 @@ import { useChats } from '../../store/chats'
 import { canChooseEngine, useMeStrict } from '../../store/session'
 import { ClaudeSessionReview, sendClaudeSession } from '../chat/ClaudeSessionReview'
 
+/** the sessions Home lists: those started in the CLI in a terminal, not an SDK program's or another app's runs */
+export const terminalOnly = <S extends { source: 'cli' | 'other' }>(list: readonly S[]): S[] => list.filter((s) => s.source === 'cli')
+
 export function ClaudeSessionsHome() {
   const t = useT()
   const locale = useLocale()
@@ -31,7 +34,9 @@ export function ClaudeSessionsHome() {
     const list = bridge?.recentClaudeSessions
     if (!list) return
     let live = true
-    void list().then((r) => { if (live) setSessions(r) }, () => {})
+    // only sessions started in the CLI in a terminal (an app before this lists the others too, marked `other`:
+    // docs/decisions/20261208-claude-sessions-terminal-only.md)
+    void list().then((r) => { if (live) setSessions(terminalOnly(r)) }, () => {})
     return () => { live = false }
   }, [bridge])
   const byId = bridge?.claudeSummaryById

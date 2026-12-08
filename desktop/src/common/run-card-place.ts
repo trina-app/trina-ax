@@ -56,3 +56,23 @@ export function panelRect(column: Box, chip: Box | null, want: number): Box {
   const height = clamp(want || 240, Math.min(120, column.height - y - 8), column.height - y - 8)
   return whole({ x: column.x + x, y: column.y + y, width, height })
 }
+
+/** Auto mode's sheet opened by the composer's pill (docs/decisions/20261206-terminal-auto-mode.md): beside the pill
+ * (its box in window pixels), above it when the sheet fits there, else below it, else on the side with more room,
+ * capped to it; its left edge in line with the pill's. Whole inside the column. (Local Claude Code QA 12-08: placed
+ * like a run card, in the band above the column's bottom, the sheet floated far from the pill on Home, whose box is
+ * high on a tall window.) */
+export function anchoredRect(column: Box, pill: Box, want: number): Box {
+  const width = Math.min(PANEL_WIDTH, Math.max(0, column.width - 16))
+  const ok = [pill.x, pill.y, pill.width, pill.height].every(Number.isFinite)
+  if (!ok) return panelRect(column, null, want)
+  const x = clamp(pill.x, 8, column.width - 8 - width)
+  const gap = 6
+  const top = clamp(pill.y, 0, column.height), bottom = clamp(pill.y + pill.height, 0, column.height)
+  const above = Math.max(0, top - gap - 8), below = Math.max(0, column.height - 8 - bottom - gap)
+  const need = Math.min(560, want || 200)
+  const up = need <= above || (need > below && above >= below)
+  const height = Math.max(0, Math.min(need, up ? above : below))
+  const y = up ? top - gap - height : bottom + gap
+  return whole({ x: column.x + x, y: column.y + y, width, height })
+}

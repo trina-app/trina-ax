@@ -1,5 +1,7 @@
 // Settings › AI browser › "Your browsers" (docs/decisions/20261128-trina-in-chrome.md): the AI's browser in the person's own
 // Chrome, Edge or Brave through the <app> extension. On computers only (never a phone: settingsTabs.ts chromeLinkHere).
+// Below the browsers, in the desktop app only, the row for the person's own AI apps (ChromeLocalRow; at any width:
+// ChromeLocalSettings is the row alone where "Your browsers" is not shown).
 // Each browser profile the person linked is one row (a person may link several, one per identity: work mail, personal):
 // its name (the pencil renames it in place), Connected or Not connected (docs/decisions/20261207-browser-two-states.md; not connected: when it was last used and what to do), and Disconnect (no question: Connect again
 // is one click in that profile). Each row has one site choice, "Sites": ask for each site (the default), allow all sites
@@ -22,7 +24,7 @@ import { ChromeLinkLabel, ChromeSite, type ChromeAllProfiles, type ChromeLink } 
 import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
 import { computerNameOf, computerOfAppProfile, osOfBrowserLabel } from '@mycel/shared/device'
 import { linkOfProfile as sharedLinkOfProfile } from '@mycel/shared/api'
-import type { DesktopBrowserProfile } from '@mycel/shared'
+import type { DesktopBrowserProfile, DesktopChromeLocal } from '@mycel/shared'
 import { useLocale, useT } from '../../i18n'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { desktop, isDesktop } from '../../lib/desktop'
@@ -78,6 +80,8 @@ export interface ChromeLinkViewProps {
   onConnectAll?(ps: DesktopBrowserProfile[]): void
   /** "Don't ask for sites in any profile" switched */
   onAllProfiles?(on: boolean): void
+  /** the desktop app sets up <app> in Chrome for the person's own AI apps (bridge chromeLocal): its one row */
+  local?: { state: DesktopChromeLocal | null; saving: boolean; onToggle(on: boolean): void }
 }
 
 /** how often this computer's profiles are read while a store page is open (an added extension connects within it) */
@@ -99,7 +103,7 @@ export function linkOfProfile(p: DesktopBrowserProfile, links: ChromeLink[]): Ch
 
 const NONE: ReadonlySet<string> = new Set()
 
-export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, waiting = NONE, linking = NONE, onConnectProfile, onConnectAll, onAllProfiles }: ChromeLinkViewProps) {
+export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, waiting = NONE, linking = NONE, onConnectProfile, onConnectAll, onAllProfiles, local }: ChromeLinkViewProps) {
   const t = useT()
   const product = PRODUCT.displayName
   const appLinks = profiles !== undefined
@@ -155,8 +159,89 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
           {inApp && <p className="mt-3 text-sm text-muted" data-testid="chrome-uses-both">{t('settings.chrome.usesBoth')}</p>}
         </>
       )}
+      {/* the person's own AI apps: a row of its own under the browsers, apart from them (walk of PR #1266) */}
+      {local && <div className="mt-6 border-t border-line" data-testid="chrome-local-place"><ChromeLocalRow {...local} noBrowser={appLinks && profiles?.length === 0} /></div>}
     </section>
   )
+}
+
+const LOCAL_APP_NAMES = { claude: 'Claude Code', codex: 'Codex' } as const
+
+/** "Also use in Claude Code, Codex and Claude" (docs/decisions/20261208-app-sets-up-chrome-local.md): the desktop app
+ * sets up <app> in Chrome for the person's own AI apps by itself; one switch, on by default, and always one line under
+ * it (the row never changes height): the apps it was added to (with no Chrome, Edge or Brave here: that it works once
+ * one is installed), that none was found, that it sets itself up once online, that the downloaded file did not match,
+ * "Off", or what runs now. Every failed line ends with one small "Try again" (the switch's on again: no download when
+ * the program is there or kept). Nothing else (the extension's popup keeps the details). */
+export function ChromeLocalRow({ state, saving, onToggle, noBrowser = false }: { state: DesktopChromeLocal | null; saving: boolean; onToggle(on: boolean): void; noBrowser?: boolean }) {
+  const t = useT()
+  const locale = useLocale()
+  const on = state?.on ?? true
+  const name = (app: 'claude' | 'codex' | 'claude-desktop') => (app === 'claude-desktop' ? t('settings.chrome.localClaudeApp') : LOCAL_APP_NAMES[app])
+  // "Claude Code and Codex" in each language's own way (Korean: a comma, as the rest of Settings)
+  const list = (apps: string[]) => (locale === 'ko' || typeof Intl.ListFormat !== 'function' ? apps.join(', ') : new Intl.ListFormat(locale, { type: 'conjunction' }).format(apps))
+  const added = (state?.apps ?? []).filter((a) => a.state === 'added').map((a) => name(a.app))
+  const failed = (state?.apps ?? []).filter((a) => a.state === 'failed').map((a) => name(a.app))
+  const running = saving || !state || state.busy
+  const retry = on && !running && (!!state?.checkFailed || !!state?.offline || failed.length > 0)
+  const line = !on ? t(running && state ? 'settings.chrome.localTurningOff' : 'settings.chrome.localOff')
+    : running ? t('settings.chrome.localWorking')
+    : state.checkFailed ? t('settings.chrome.localCheckFailed')
+    : state.offline ? t('settings.chrome.localOffline')
+    : [added.length ? t(noBrowser ? 'settings.chrome.localAddedNoBrowser' : 'settings.chrome.localAdded', { apps: list(added) }) : null, failed.length ? t('settings.chrome.localFailed', { apps: list(failed) }) : null].filter(Boolean).join(' · ') || t('settings.chrome.localNone')
+  return (
+    <div data-testid="chrome-local">
+      <SettingRow inline id="chrome-local" title={t('settings.chrome.localTitle')}
+        desc={<><span data-testid="chrome-local-apps">{line}</span>{retry && <>{' · '}<button type="button" className="touch-hit font-medium whitespace-nowrap text-accent-text underline-offset-2 hover:underline" onClick={() => onToggle(true)} data-testid="chrome-local-retry">{t('settings.chrome.localRetry')}</button></>}</>}
+        control={<Switch id="chrome-local" external describedBy="chrome-local-desc" checked={on} disabled={saving || !!state?.busy} label={t('settings.chrome.localTitle')} onChange={onToggle} testId="chrome-local-switch" />} />
+    </div>
+  )
+}
+
+/** the desktop app's setup for the person's AI apps (bridge chromeLocal): read now, and every 2 s while it runs; null
+ * outside the desktop app */
+function useChromeLocal(): { state: DesktopChromeLocal | null; saving: boolean; onToggle(on: boolean): void } | undefined {
+  const t = useT()
+  const cl = desktop()?.chromeLocal
+  const [localState, setLocalState] = useState<DesktopChromeLocal | null>(null)
+  const [localSaving, setLocalSaving] = useState(false)
+  useEffect(() => {
+    if (!cl) return
+    let stop = false
+    let timer: number | undefined
+    const tick = () => void cl.get().then((s) => {
+      if (stop) return
+      setLocalState(s)
+      if (s?.busy) timer = window.setTimeout(tick, 2000)
+    }, () => {})
+    tick()
+    return () => { stop = true; window.clearTimeout(timer) }
+  }, [cl])
+  if (!cl) return undefined
+  const onToggle = (on: boolean) => {
+    setLocalSaving(true)
+    // on (or Try again): "Setting up…" at once; off: "Turning off…" until the uninstall ends
+    setLocalState((s) => (s ? { ...s, on, busy: true, apps: on ? s.apps : null, offline: false, checkFailed: false } : { on, busy: true, apps: null }))
+    void cl.set(on).then((s) => setLocalState(s), () => toast({ level: 'error', text: t('error.network') })).finally(() => setLocalSaving(false))
+  }
+  return { state: localState, saving: localSaving, onToggle }
+}
+
+/** Only the row for the person's own AI apps, where "Your browsers" is not shown: a narrow desktop window (Settings ›
+ * AI browser folded into 트리나에게 허용한 것, pages/BrowserSettings.tsx) or a server without browser links */
+export function ChromeLocalSettings() {
+  const local = useChromeLocal()
+  // this computer's browsers, as the wide page reads them: none found, the line says it works once one is installed
+  // (a narrow window shows no "no browser" note of its own; walk of PR #1270)
+  const cp = desktop()?.chromeProfiles
+  const [profiles, setProfiles] = useState<DesktopBrowserProfile[] | null>(null)
+  useEffect(() => {
+    if (!cp) return
+    let live = true
+    void cp.list().then((ps) => { if (live) setProfiles(ps) }, () => {})
+    return () => { live = false }
+  }, [cp])
+  return local ? <section className="mb-8 border-t border-line" data-testid="chrome-link-local-only"><ChromeLocalRow {...local} noBrowser={profiles?.length === 0} /></section> : null
 }
 
 /** The desktop app's list of this computer's browser profiles: Connect on each one not linked yet, Connect all. */
@@ -406,6 +491,8 @@ export function ChromeLinkSettings() {
   /** the links the rows show now (holdOnline compares a new read with them) */
   const shownLinks = useRef<ChromeLink[] | undefined>(undefined)
   const cp = desktop()?.chromeProfiles
+  // the app's own setup for the person's AI apps (bridge chromeLocal)
+  const localRow = useChromeLocal()
   const [profiles, setProfiles] = useState<DesktopBrowserProfile[] | null>(null)
   const [connecting, setConnecting] = useState<string | null>(null)
   /** profiles whose store page this page opened: connected by themselves as soon as the extension is in */
@@ -497,7 +584,8 @@ export function ChromeLinkSettings() {
       window.setTimeout(() => void read(), 3000)
     })
   }, [cp, waiting, profiles, data, read, connecting, t])
-  if (absent) return null
+  // an older server without browser links: only the row for the person's own AI apps (the app's, no server)
+  if (absent) return localRow ? <section className="mb-8" data-testid="chrome-link-local-only"><ChromeLocalRow {...localRow} noBrowser={!!cp && profiles?.length === 0} /></section> : null
   const fail = (e: unknown) => toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
   const onDisconnect = async (l: ChromeLink) => {
     setBusy(`unlink:${l.id}`)
@@ -575,6 +663,6 @@ export function ChromeLinkSettings() {
       window.setTimeout(() => void read(), 3000)
     }
   }
-  return <ChromeLinkView data={data} inApp={isDesktop()} host={window.location.host} busy={busy} now={now} onDisconnect={(l) => void onDisconnect(l)} onPatch={onPatch} onAllProfiles={(on) => void onAllProfiles(on)}
+  return <ChromeLinkView data={data} inApp={isDesktop()} host={window.location.host} busy={busy} now={now} onDisconnect={(l) => void onDisconnect(l)} onPatch={onPatch} onAllProfiles={(on) => void onAllProfiles(on)} {...(localRow ? { local: localRow } : {})}
     {...(cp ? { profiles, connecting, waiting, linking: new Set(linking.keys()), onConnectProfile: (p: DesktopBrowserProfile) => void onConnectProfile(p), onConnectAll: (ps: DesktopBrowserProfile[]) => void onConnectAll(ps) } : {})} />
 }

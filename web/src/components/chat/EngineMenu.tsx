@@ -7,7 +7,7 @@ import { useT, type MessageKey } from '../../i18n'
 
 // the AI's own name, the one people know (Claude, ChatGPT), not the engine's (Claude Code, Codex): Settings › AI
 // accounts groups one's own accounts the same way (docs/DECISIONS.md "Plain words for members")
-export const ENGINE_LABEL: Record<EngineId, string> = { 'claude-code': 'Claude', codex: 'ChatGPT', api: 'API' }
+export const ENGINE_LABEL: Record<EngineId, string> = { 'claude-code': 'Claude', codex: 'ChatGPT', api: 'API', 'local-claude': 'Local Claude Code' }
 
 /** The picker button's name of an engine and its model: "Claude Sonnet", not "Claude · Claude Sonnet" (QA 12-03
  * gap-picker), when the model's name already starts with the engine's; "ChatGPT · GPT-5.5" when it does not. */

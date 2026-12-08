@@ -78,6 +78,7 @@ import { historyRoom } from '../rooms/history'
 import { keyRoomOf, keyRoomOfPair, preparePendingDm, prepareShare, sendShare, SHARE_ARTIFACTS_MAX, shareChoice, waitForRenders, type PendingShare, type PreparedShare } from './answer-share'
 import { scopeWithListing, sourceKey, sourceOf } from './read-scope'
 import { tr } from './i18n'
+import { roomTitleFor } from './room-title'
 import { neutralizeTags } from './prompt'
 import { sideRoomOf } from './side-room'
 import type { Tool } from './tools'
@@ -115,18 +116,7 @@ export function postToRoomOff(exec: Pick<TurnExec, 'restricted' | 'templateRun' 
   return null
 }
 
-/** The room as the person sees it, in their language: "#영업팀", "#전체", "김민지님과의 1:1 대화", a group chat's name or
- * its first members. */
-export function roomTitleFor(db: import('bun:sqlite').Database, room: RoomRow, me: Pick<MemberRow, 'user_id'>, L: Locale): string {
-  if (room.kind === 'team') return `#${oneLine(room.name || groupName(db, room) || tr('postRoomTeam', L), 60)}`
-  if (room.kind === 'all') return `#${oneLine(room.name || tr('postRoomEveryone', L), 60)}`
-  const peers = (db.query('SELECT u.name FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id <> ? ORDER BY m.joined_at, u.name LIMIT 4').all(room.id, me.user_id) as { name: string }[]).map((r) => r.name)
-  if (room.kind === 'dm') return tr('postRoomDm', L, { name: oneLine(peers[0] ?? '?', 40) })
-  if (room.name) return oneLine(room.name, 60)
-  // an unnamed group chat: its first members, as the app lists it
-  const more = Math.max(0, memberCount(db, room.id) - 1 - Math.min(3, peers.length))
-  return peers.length ? `${oneLine(peers.slice(0, 3).join(', '), 60)}${more ? ` +${more}` : ''}` : tr('postRoomGroup', L)
-}
+export { roomTitleFor }
 /** The other person of a 1:1 chat, by name (null when they are gone). */
 const dmPeerName = (db: import('bun:sqlite').Database, roomId: string, me: string) => (db.query('SELECT u.name FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id <> ? LIMIT 1').get(roomId, me) as { name: string } | null)?.name ?? null
 const memberCount = (db: import('bun:sqlite').Database, roomId: string) => (db.query('SELECT COUNT(*) n FROM room_members WHERE room_id = ?').get(roomId) as { n: number }).n
@@ -927,7 +917,15 @@ export function postRefusal(e: unknown, title: string, roomId: string, shared: b
   if (e.code === 'rate_limited') return no(`Nothing was posted: the user has sent many messages in a short time (the sending limit). Try again in ${e.retryAfter ?? 1} seconds, or tell the user to post it a little later.`, 'refused: sending budget')
   if (reason === 'confidential') return no('Nothing was posted: this is a confidential conversation (safe operations), and nothing of it goes to a room. Tell the user its content stays here.', 'refused: confidential chat')
   // a next step that works (docs/decisions/20261118-dm-own-paste.md): the person's own words from their message here go
-  if (reason === 'answer_share_hidden') return no(`Nothing was posted: this chat read rooms, and some people in ${title} have earlier room answers hidden from them, so what you wrote here never goes there, confirmed or not (the user cannot see what is at stake for them). ${OWN_PASTE_NEXT} Otherwise tell the user it was not sent and why; they can post it to a room whose people can see those answers, or ask in a new chat that reads no rooms.`, 'refused: hidden answers')
+  if (reason === 'answer_share_hidden') {
+    // which rooms and how many people (chat/answer-share.ts hiddenRefusal): the user is told, so the AI can say it too
+    const p = e.extra.params ?? {}
+    const rooms = typeof p.rooms === 'string' && p.rooms ? p.rooms.split('\n').map((r) => `"${neutralizeTags(r)}"`).join(', ') : ''
+    const where = p.why === 'unseen'
+      ? `this chat read rooms earlier without a record of which, and ${p.people ?? 'some'} of the people in ${title} have earlier answers hidden from them${rooms ? ` in ${rooms}` : ''}${p.moreRooms ? ` and ${p.moreRooms} more room(s)` : ''}`
+      : `this chat read ${rooms || 'a room'}${p.moreRooms ? ` and ${p.moreRooms} more room(s)` : ''}, and ${p.people ?? 'some'} of the people in ${title} cannot see some earlier answers there`
+    return no(`Nothing was posted: ${where}, so what you wrote here never goes there, confirmed or not (the user cannot see what is at stake for them). ${OWN_PASTE_NEXT} Otherwise tell the user plainly it was not sent, name the room(s) above and how many people, and what they can do: ask again in a new chat that does not read that room, or write the message themselves.`, 'refused: hidden answers')
+  }
   // what the answer made (a video, a page) could not go with it: nothing went, and the AI must not say it did
   if (reason === 'artifact_attach') {
     const why = e.extra.params?.why === 'storage_full' ? ' The server\'s storage is full.' : e.extra.params?.why === 'too_large' ? ' The file is larger than the user may send in a room.' : ''
