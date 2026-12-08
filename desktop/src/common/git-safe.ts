@@ -1,6 +1,5 @@
-// Running git in a folder the app does not trust (a linked folder, the repository around it): the logic of the folder
-// panel's Git summary (#1269, main/git-summary.ts), kept here so Local Claude Code's checkpoints (common/checkpoints.ts)
-// use the same rules without waiting for that PR.
+// Running git in a folder the app does not trust (a linked folder, the repository around it): one module for the folder
+// panel's Git summary (main/git-summary.ts) and Local Claude Code's checkpoints (common/checkpoints.ts).
 // - git by its absolute path from PATH's absolute entries outside the folder and its repository (Windows would run a
 //   git.exe from the working folder first);
 // - none of the app's GIT_* variables (GIT_DIR, GIT_INDEX_FILE, GIT_CONFIG_*: they would point it elsewhere or add
@@ -74,6 +73,12 @@ export function filterOverrides(configNames: string): string[] | null {
     names.add(m[1]!)
   }
   return [...names].flatMap((n) => ['-c', `filter.${n}.clean=`, '-c', `filter.${n}.smudge=`, '-c', `filter.${n}.process=`, '-c', `filter.${n}.required=false`])
+}
+
+/** a config key from the repository's own config that would run a program while status or diff read files */
+export function runsProgram(key: string): boolean {
+  const k = key.toLowerCase()
+  return /^filter\..+\.(clean|smudge|process)$/.test(k) || /^diff\..+\.(command|textconv)$/.test(k) || /^include(if\..+)?\.path$/.test(k)
 }
 
 /** A Mac's /usr/bin/git without the command line tools asks to install them: `xcode-select -p` only prints a path. */

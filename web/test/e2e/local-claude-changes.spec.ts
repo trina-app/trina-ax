@@ -49,8 +49,11 @@ async function answeredChat(page: Page): Promise<string> {
   const id = ((await r.json()) as { id: string }).id
   // Full access: the command runs without a card (the approval card has its own spec, local-claude.spec.ts)
   await page.goto(`/c/${id}`)
+  // the picker's rail: Local Claude Code, then its first model (docs/decisions/20261208-engine-picker-t3-style.md)
   await page.getByTestId('engine-picker').click()
-  await page.getByRole('option', { name: /Local Claude Code/ }).first().click()
+  await page.getByTestId('rail-local-claude').click()
+  await page.getByTestId('model-list').getByTestId('model-option').first().click()
+  await expect(page.getByTestId('engine-picker')).toHaveAttribute('data-engine', 'local-claude')
   await page.request.put(`/api/chats/${id}/dev-agent`, { headers: { [CSRF_HEADER]: '1' }, data: { mode: 'full', confirmFull: true } })
   await page.getByTestId('composer-input').fill('fix the checkout total')
   await page.getByTestId('send').click()

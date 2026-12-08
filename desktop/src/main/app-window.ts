@@ -51,7 +51,7 @@ import type { TeamIo, TerminalHost, TermProject } from './terminal'
 import type { SyncHttp } from './sync/engine'
 import { chatOfUrl } from '../common/terminal'
 import type { DevAgentHttp } from '../common/dev-agent'
-import { anchoredRect, cardRect, cardResized, panelRect, type Box } from '../common/run-card-place'
+import { anchoredRect, cardRect, cardResized, sidePanelLayout, type Box } from '../common/run-card-place'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
 export type Mode = 'welcome' | 'team' | 'offline'
@@ -144,8 +144,11 @@ export class AppWindow {
   readonly chrome: WebContentsView
   /** the team address above the team's sign-in pages, drawn by the app (hostbar.html): a page cannot fake it */
   readonly hostbar: WebContentsView
-  /** the run card and the folder panel over the team page (ui/terminal.ts; docs/decisions/20261206-terminal-pane-removed.md) */
+  /** the run card over the team page (ui/terminal.ts; docs/decisions/20261206-terminal-pane-removed.md) */
   readonly term: WebContentsView
+  /** the folder panel, docked on the right of the team page or a sheet over it (folder-panel.html, the same script;
+   * docs/decisions/20261208-folder-side-panel.md) */
+  readonly side: WebContentsView
   /** Cmd/Ctrl+F: the find bar over the view it searches (main/find-bar.ts) */
   readonly findBar: FindBar
   app?: WebContentsView
@@ -324,7 +327,8 @@ export class AppWindow {
     this.chrome = new WebContentsView({ webPreferences: uiPrefs })
     this.hostbar = new WebContentsView({ webPreferences: uiPrefs })
     this.term = new WebContentsView({ webPreferences: uiPrefs })
-    for (const v of [this.shell, this.chrome, this.hostbar, this.term]) {
+    this.side = new WebContentsView({ webPreferences: uiPrefs })
+    for (const v of [this.shell, this.chrome, this.hostbar, this.term, this.side]) {
       guardUiView(v.webContents)
       // a right-click in the app's own text fields (the invite link box, the browser's address): the edit items
       attachContextMenu(v.webContents, { window: this.win, locale: o.locale, allowedOrigins: () => [] })
@@ -425,8 +429,16 @@ export class AppWindow {
     })
     // loaded again: the question's moment starts again (review L3)
     this.term.webContents.on('did-finish-load', () => this.cardMoved(true))
-    // the folder panel closes when the person clicks elsewhere (Escape and the chip again close it too)
-    this.term.webContents.on('blur', () => { if (this.o.terminal?.panelOpen && !this.o.terminal.state().ask) this.o.terminal.openPanel(false) })
+    // the folder panel: transparent where its sheet's scrim is (a narrow window), its page paints the rest
+    this.side.setBackgroundColor('#00000000')
+    void this.side.webContents.loadURL(`${UI_ORIGIN}/folder-panel.html`)
+    this.side.webContents.on('render-process-gone', () => {
+      setTimeout(() => { if (!this.side.webContents.isDestroyed()) void this.side.webContents.loadURL(`${UI_ORIGIN}/folder-panel.html`) }, 500)
+    })
+    this.side.webContents.on('did-finish-load', () => { if (this.sideShown) this.o.terminal?.markPanelShown() })
+    // the sheet (a narrow window) closes when the person clicks elsewhere; the docked panel stays, as T3 Code's (Escape,
+    // its ✕ and the chip close both)
+    this.side.webContents.on('blur', () => { if (this.o.terminal?.panelOpen && this.sideShown && !this.sideDocked) this.o.terminal.openPanel(false) })
     this.win.on('resize', () => this.layout())
     this.win.on('focus', () => {
       void this.recheck(false)
@@ -441,7 +453,7 @@ export class AppWindow {
       this.saveWindow()
       // close the views while the window still exists (WebContentsView contents are not closed with it)
       this.disposeTeam()
-      for (const v of [this.shell, this.chrome, this.hostbar, this.term]) if (!v.webContents.isDestroyed()) v.webContents.close()
+      for (const v of [this.shell, this.chrome, this.hostbar, this.term, this.side]) if (!v.webContents.isDestroyed()) v.webContents.close()
       this.findBar.dispose()
       debug('window closed, team disposed')
     })
@@ -1855,6 +1867,8 @@ export class AppWindow {
       hide(this.app)
       hide(this.hostbar)
       hide(this.term)
+      hide(this.side)
+      this.sideShown = false
       this.pane?.setBounds(null)
       show(this.shell, { x: 0, y: 0, width: w, height: h })
       this.placeFind()
@@ -1872,8 +1886,12 @@ export class AppWindow {
     const top = this.hostLine() || this.reading ? HOSTBAR_HEIGHT : 0
     if (top) show(this.hostbar, { x: 0, y: 0, width: col, height: top })
     else hide(this.hostbar)
-    show(this.app, { x: 0, y: top, width: col, height: Math.max(0, h - top) })
-    this.placeCard({ x: 0, y: top, width: col, height: Math.max(0, h - top) }, show, hide)
+    // the folder panel docked on its right takes its width from the page (a narrow column: a sheet over it); the page is
+    // a child first, so the panel goes above it
+    if (!views.children.includes(this.app)) views.addChildView(this.app)
+    const page = this.placeSide({ x: 0, y: top, width: col, height: Math.max(0, h - top) }, show, hide)
+    show(this.app, page)
+    this.placeCard(page, show, hide)
     this.pane?.setBounds(pw ? { x: w - pw, y: 0, width: pw, height: h } : null)
     this.placeFind()
     this.sendPaneWidth()
@@ -1882,10 +1900,8 @@ export class AppWindow {
 
   // --------------------------------------------------------------- the run card and the folder panel
 
-  /** the page's composer and folder chip, as the page said (its own CSS pixels): only x and width of the composer are
-   * taken for the card, and the chip's box only places the panel (review B2) */
+  /** the page's composer, as the page said (its own CSS pixels): only its x and width are taken for the card (review B2) */
   private composer: Box | null = null
-  private chipBox: Box | null = null
   /** the composer's Auto pill, in the page's CSS pixels, while the mode sheet it opened shows: the sheet goes beside it
    * (anchoredRect). null: the sheet came from elsewhere (a run card's link) and is placed like a run card. */
   private autoPill: Box | null = null
@@ -1923,17 +1939,48 @@ export class AppWindow {
   /** what showsChat said at the last navigation: a change places or hides the card (F4) */
   private wasChat = false
 
-  /** Open the folder panel under the page's chip (its box) or, from the app menu, for every chat (null). */
+  /** Open (or, from the chip again, close) the folder panel for the shown chat (the chip: `box`) or, from the app menu,
+   * for every chat (null). It is docked on the right of the page (docs/decisions/20261208-folder-side-panel.md). */
   openFolderPanel(box: Box | null) {
     const term = this.o.terminal
     if (!term || this.mode !== 'team' || !this.app) return
-    // while a question shows, the page cannot put anything over the card nor move the keyboard into it (review M2)
-    if (term.state().ask) return
     if (term.panelOpen && box) { term.openPanel(false); return }
-    this.chipBox = box
+    // while a question shows, the page cannot move the keyboard away from the card (review M2)
+    if (term.state().ask) return
     term.openPanel(box ? 'chat' : 'all')
     this.layout()
-    this.focusCard('folder panel')
+    if (this.sideShown) this.keysTo(this.side, 'folder panel')
+  }
+
+  /** the folder panel's view is on screen, and docked (else a sheet over a narrow column) */
+  private sideShown = false
+  private sideDocked = false
+
+  /** The folder panel's place in the column (the window less the browser pane): docked on its right, the page's own
+   * column is narrower by its width; below SIDE_PANEL_MIN_COLUMN its view covers the column (its page draws a scrim
+   * and the sheet). It shows while a chat is shown (the app menu's panel for every chat: on any page). Returns the
+   * team page's box. */
+  private placeSide(column: Electron.Rectangle, show: (v: WebContentsView, r: Electron.Rectangle) => void, hide: (v?: WebContentsView) => void): Electron.Rectangle {
+    const term = this.o.terminal
+    const open = !!term?.panelOpen && (term.panelOpen === 'all' || this.showsChat())
+    if (!term || !open) {
+      if (this.sideShown && this.side.webContents.isFocused() && this.app) this.keysTo(this.app, 'folder panel closed')
+      this.sideShown = false
+      hide(this.side)
+      return column
+    }
+    const l = sidePanelLayout(column)
+    const views = this.win.contentView
+    const moved = !this.sideShown || JSON.stringify(this.side.getBounds()) !== JSON.stringify(l.panel) || !views.children.includes(this.side)
+    // above the team page (a sheet covers it); the run card is added above it in placeCard
+    const at = views.children.indexOf(this.side)
+    if (at >= 0 && this.app && at < views.children.indexOf(this.app)) views.removeChildView(this.side)
+    show(this.side, l.panel)
+    this.sideShown = true
+    this.sideDocked = l.docked
+    // its buttons count a moment after it was placed or moved (review M1)
+    if (moved) term.markPanelShown()
+    return l.page
   }
 
   /** The keyboard to the card's view; a question's moment starts again with it (review M2: a key cannot land on a
@@ -1973,7 +2020,7 @@ export class AppWindow {
     // the empty page, two thirds down and attached to nothing); only the mode sheet a tap on the pill opened shows
     // wherever that pill is
     const away = !!s?.ask && (s.ask.kind !== 'auto-mode' || !!s.ask.autoFirst) && !this.showsChat()
-    if (!term || !s || (!s.ask && !s.panel) || away) {
+    if (!term || !s || !s.ask || away) {
       this.cardAt = null
       // a hidden question takes no press until it is placed again (its moment starts then)
       if (away) { this.cardMarked = ''; term?.markShown(null) }
@@ -1983,7 +2030,7 @@ export class AppWindow {
     const zoom = this.app?.webContents.isDestroyed() ? 1 : (this.app?.webContents.getZoomFactor() ?? 1)
     const scale = (b: Box | null): Box | null => (b ? { x: b.x * zoom, y: b.y * zoom, width: b.width * zoom, height: b.height * zoom } : null)
     let rect: Electron.Rectangle
-    if (s.ask) {
+    {
       const winKey = `${column.width}x${column.height}`
       // the mode sheet a tap on the pill opened: beside the pill (its height follows its content there too)
       const pill = s.ask.kind === 'auto-mode' && !s.ask.autoFirst ? scale(this.autoPill) : null
@@ -1993,10 +2040,6 @@ export class AppWindow {
         this.cardAt = { ...this.cardAt, rect: pill ? anchoredRect(column, pill, this.cardWant) : cardResized(this.cardAt.rect, column, this.cardWant), want: this.cardWant }
       }
       rect = this.cardAt.rect
-    } else {
-      this.cardAt = null
-      this.cardMarked = ''
-      rect = panelRect(column, scale(this.chipBox), this.cardWant)
     }
     const views = this.win.contentView
     const moved = JSON.stringify(this.term.getBounds()) !== JSON.stringify(rect) || !views.children.includes(this.term)
@@ -2004,9 +2047,7 @@ export class AppWindow {
     if (views.children.includes(this.term) && views.children.at(-1) !== this.term) views.removeChildView(this.term)
     show(this.term, rect)
     // a new head question (one that waited behind another, at the same place) or a move: its moment starts now (M3)
-    if (s.ask && (moved || this.cardMarked !== s.ask.id)) { this.cardMarked = s.ask.id; term.markShown(s.ask.id) }
-    // the folder panel: its own moment (M1)
-    if (!s.ask && s.panel && moved) term.markPanelShown()
+    if (moved || this.cardMarked !== s.ask.id) { this.cardMarked = s.ask.id; term.markShown(s.ask.id) }
   }
 
   /** A chat's project and title (the run card's "Asked in the chat '…'" and the folder that chat's run starts in). */
@@ -2064,6 +2105,7 @@ export class AppWindow {
    * it back to the page when it goes. */
   sendTerm(channel: string, payload: unknown) {
     this.send(this.term, channel, payload)
+    this.send(this.side, channel, payload)
     if (channel !== 'term:state' || !this.o.terminal) return
     const s = payload as { ask: { id: string } | null; panel: unknown }
     const now = `${s.ask?.id ?? ''}/${s.panel ? 1 : 0}`
@@ -2073,7 +2115,7 @@ export class AppWindow {
     this.layout()
     if (this.mode !== 'team' || !this.app || this.win.isDestroyed()) return
     if (s.ask && !had.startsWith(`${s.ask.id}/`) && this.win.isFocused()) this.focusCard('run card')
-    else if (!s.ask && !s.panel && this.term.webContents.isFocused()) this.keysTo(this.app, 'run card closed')
+    else if (!s.ask && this.term.webContents.isFocused()) this.keysTo(this.app, 'run card closed')
   }
   private termLaid = '/0'
 
@@ -2213,7 +2255,7 @@ export class AppWindow {
   /** the window's views on screen that could have the keyboard */
   private shownViews(): WebContentsView[] {
     const children = this.win.contentView.children
-    return [this.shell, this.chrome, this.hostbar, this.app, this.term, this.pane?.shownTab(), this.findBar.view].filter((v): v is WebContentsView => !!v && !v.webContents.isDestroyed() && children.includes(v))
+    return [this.shell, this.chrome, this.hostbar, this.app, this.term, this.side, this.pane?.shownTab(), this.findBar.view].filter((v): v is WebContentsView => !!v && !v.webContents.isDestroyed() && children.includes(v))
   }
 
   /** the window has the focus and no dialog or right-click menu of the app is open over it */
@@ -2222,7 +2264,7 @@ export class AppWindow {
   }
 
   private keysTo(view: WebContentsView, why: string) {
-    const name = view === this.app ? 'team page' : view === this.chrome ? 'browser toolbar' : view === this.shell ? 'app screen' : view === this.hostbar ? 'host strip' : view === this.findBar.view ? 'find bar' : view === this.term ? 'terminal' : 'browser tab'
+    const name = view === this.app ? 'team page' : view === this.chrome ? 'browser toolbar' : view === this.shell ? 'app screen' : view === this.hostbar ? 'host strip' : view === this.findBar.view ? 'find bar' : view === this.term ? 'terminal' : view === this.side ? 'folder panel' : 'browser tab'
     debug('keyboard to', name, why)
     this.giving = view
     try {
@@ -2293,6 +2335,7 @@ export class AppWindow {
     this.send(this.chrome, 'ui:locale', payload)
     this.send(this.hostbar, 'ui:locale', payload)
     this.send(this.term, 'ui:locale', payload)
+    this.send(this.side, 'ui:locale', payload)
     this.findBar.localeChanged(payload)
     this.updateTitle()
   }

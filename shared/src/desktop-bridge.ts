@@ -163,6 +163,11 @@ export const TERMINAL_BRIDGE_VERSION_AUTO = 6
  * (older apps never get it). A pane (terminal) version step like TERMINAL_BRIDGE_VERSION_AUTO, not a bridge of its own:
  * an app of 7 has everything of 6. */
 export const TERMINAL_BRIDGE_VERSION_DEV_AGENT = 7
+/** The pane version of a desktop app whose Local Claude Code takes every effort level (DevAgentRunArgs.effort: low,
+ * medium, high, xhigh, max) and the answers of the CLI's AskUserQuestion (DevAgentAskResult.answers;
+ * docs/decisions/20261208-engine-picker-t3-style.md). An older app gets low / high / none, and the answers as a "no"
+ * whose message carries them. An app of 8 has everything of 7. */
+export const TERMINAL_BRIDGE_VERSION_DEV_ASK = 8
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */
@@ -288,6 +293,9 @@ export interface DesktopFolderChip {
   /** this computer's own Auto mode for the person signed in is 자동: the composer's pill shows it, not only the person's
    * saved value (they can differ). Absent: an older app */
   auto?: boolean
+  /** the app's folder panel is open (docked on the right of the page: docs/decisions/20261208-folder-side-panel.md); the
+   * chip shows it pressed. Absent: closed, or an older app */
+  open?: boolean
 }
 
 /** One "Always allow" rule of the terminal (DesktopBridge.terminalRules): a command pattern in Claude Code's form
@@ -591,7 +599,7 @@ export interface DesktopBridge {
     version: number
     /** the composer's box in the page's CSS pixels (null: none on screen); sent when it moves or changes size */
     composerBox(box: DesktopBox | null): void
-    /** open (or close) the app's folder panel under the chip (its box) */
+    /** open (or close) the app's folder panel (docked on the right of the page; the box is the chip's) */
     openFolder(box: DesktopBox): void
     /** the chat's folder chip: now and on every change */
     chip(): Promise<DesktopFolderChip | null>
@@ -690,9 +698,11 @@ export interface DesktopChromeLocal {
   busy: boolean
   /** what the last setup found per app (null: none yet, or off) */
   apps: { app: 'claude' | 'codex' | 'claude-desktop'; state: 'added' | 'absent' | 'failed' }[] | null
-  /** the program could not be downloaded yet (no internet, or a file that did not match): it sets itself up once
-   * online. Older apps never say it. */
+  /** the program could not be downloaded yet (no internet or a server error): it sets itself up once online. Older
+   * apps also said it for a file that did not match. */
   offline?: boolean
+  /** the downloaded file did not match the pin (size or sha256): being online does not fix it. Older apps never say it. */
+  checkFailed?: boolean
 }
 
 /** One browser profile of this computer (Local State `profile.info_cache`). */

@@ -36,9 +36,9 @@
 // alone: send waits and a quiet line under the box says what to add.
 import { draftBaseKey, prefilled, type Provenance } from '../../lib/provenance'
 import clsx from 'clsx'
-import { Hourglass, ChevronDown } from 'lucide-react'
+import { Hourglass, Zap } from 'lucide-react'
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
-import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, type Attachment, type Effort, type EngineId } from '@mycel/shared/api'
+import { isUuid7, MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, nearestEffort, type Attachment, type Effort, type EngineId } from '@mycel/shared/api'
 import { errorText, isApiError, isConnectionError } from '../../lib/api'
 import { textOverLimit } from '../../lib/longPaste'
 import { waitForUpdate, waitsForUpdate } from '../../lib/serverUpdating'
@@ -54,12 +54,13 @@ import { useLocale, useT } from '../../i18n'
 import { useMe } from '../../store/session'
 import { ComposerFileList, SharedUploadLine, useComposerFiles, useFileDrop } from './ComposerFiles'
 import { useDropTarget } from '../FileDropZone'
-import { EFFORT_KEY, EffortRow, engineModelLabel, EngineOptions, onlyModels, showsEnginePicker, type EnginePick } from './EngineMenu'
+import { LEVEL_KEY, onlyModels, showsEnginePicker } from './EngineMenu'
+import { levelsFor, ModelPicker, pickerButtonText } from './ModelPicker'
+import { DevModeMark, DevModeMenu, type DevMode } from './DevModePicker'
 import { useEngines } from '../../store/engines'
 import { useMediaQuery } from '../ui'
 import { useSaysConnection } from '../LoadError'
 import { useSkillMenu } from './SkillMenu'
-import { EngineSheet } from './EngineSheet'
 import { useSecretHold } from './SecretWarning'
 import { SkillChip } from './SkillChip'
 import { TokenLayer, useRoomRefMenu } from './RoomRefMenu'
@@ -70,7 +71,6 @@ import { ComposerShell, fieldPad } from '../composer/ComposerShell'
 import { composerHint } from '../composer/hint'
 import type { Unsent } from '../composer/ComposerNotices'
 import { AutoModePill, autoModeSaved } from './AutoModePill'
-import { usePopoverFit } from '../../lib/popoverFit'
 import { useDemoOut } from '../../store/demo'
 import { desktop } from '../../lib/desktop'
 
@@ -114,6 +114,7 @@ export default function Composer({
   aiBand = false,
   reportBox = false,
   autoPill: autoPillOn = true,
+  devMode,
 }: {
   ref?: Ref<ComposerHandle>
   /** chat id, or "new" / "project:<id>" for a chat not created yet */
@@ -185,6 +186,9 @@ export default function Composer({
   reportBox?: boolean
   /** false: no auto mode pill (a Local Claude Code chat has its own mode control in `tools`) */
   autoPill?: boolean
+  /** Local Claude Code's permission mode of this chat (DevModePicker useDevMode): in the picker's footer while the chat's
+   * engine is Local Claude Code, with a mark on the picker's button (docs/decisions/20261208-engine-picker-t3-style.md) */
+  devMode?: DevMode
 }) {
   const t = useT()
   const locale = useLocale()
@@ -245,7 +249,6 @@ export default function Composer({
   const inZone = useDropTarget({ files: (all, folders) => void addFiles(all, folders), refusal: () => noComputer ?? (live.length >= MESSAGE_ATTACHMENTS_MAX ? t('composer.tooMany', { n: MESSAGE_ATTACHMENTS_MAX }) : null) })
   const { drag: dragOver, refusal: dropRefused, dropProps } = useFileDrop({ files: inZone ? undefined : (all, folders) => void addFiles(all, folders), teamPath: (path) => void addTeamFiles([{ path }]), refusal: (kind) => (kind === 'files' ? noComputer : null) })
   const drag = dragOver && !dropRefused
-  const [engineMenu, setEngineMenu] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   // the desktop app's run card goes just above the box (docs/decisions/20261206-terminal-pane-removed.md): where the
   // box is, whenever it moves or changes size; none once the box is gone. The app takes only part of it
@@ -268,11 +271,6 @@ export default function Composer({
     window.addEventListener('resize', send)
     return () => { ro.disconnect(); window.removeEventListener('resize', send); bridge.composerBox(null) }
   }, [reportBox])
-  // a computer's engine list: a click outside it or Escape closes it (a phone's is a sheet: EngineSheet)
-  const engineButtonRef = useRef<HTMLButtonElement>(null)
-  const engineListRef = useRef<HTMLUListElement>(null)
-  // above the button when it fits, else below, capped to the room (lib/popoverFit: the box high on Home cut its top off)
-  const engineFit = usePopoverFit(engineMenu, engineButtonRef, engineListRef, 384)
   const voice = useVoiceInput({
     input: taRef,
     root: rootRef,
@@ -340,25 +338,6 @@ export default function Composer({
     if (said) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n${said}` : said))
   }), [draftId])
 
-  useEffect(() => {
-    if (!engineMenu) return
-    const close = (e: PointerEvent) => {
-      const at = e.target as Node
-      if (!engineListRef.current?.contains(at) && !engineButtonRef.current?.contains(at)) setEngineMenu(false)
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      setEngineMenu(false)
-      engineButtonRef.current?.focus()
-    }
-    document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', key)
-    return () => {
-      document.removeEventListener('pointerdown', close)
-      document.removeEventListener('keydown', key)
-    }
-  }, [engineMenu])
   // the request alone, nothing of the person's own after it yet (a file attached is their text: it can go, but not one
   // whose upload failed, which is not sent)
   const waiting = !!waitsFor && !answering && !ready.length && text.trim() === waitsFor.text.trim()
@@ -458,21 +437,30 @@ export default function Composer({
   // the depth (빠르게 · 보통 · 꼼꼼하게): a row under the models when the engine takes one; the button names it only when it
   // is not 보통 ("Claude · Opus · 꼼꼼하게")
   const takesEffort = useEngines((s) => s.effort)
+  const effortLevels = useEngines((s) => s.efforts)
   const billing = useEngines((s) => s.billing)
   const teamEffort = useEngines((s) => s.defaultEffort)
   const teamEngine = useEngines((s) => s.defaultEngine)
   const effortOn = !!takesEffort[engine.engine ?? teamEngine]
-  const effortNow: Effort = engine.effort ?? teamEffort ?? 'normal'
-  const pickModel = pick && ((p: EnginePick) => pick({ ...p, ...(engine.effort !== undefined ? { effort: engine.effort } : {}) }))
-  const pickEffort = pick && ((e: Effort) => pick({ engine: engine.engine, model: engine.model, effort: e }))
-  const effortWord = effortOn && effortNow !== 'normal' ? t(EFFORT_KEY[effortNow]) : null
-  const engineLabel = (engine.engine ? engineModelLabel(engine.engine, shownModel) : t('composer.defaultEngine')) + (effortWord ? ` · ${effortWord}` : '')
+  // the level the model really takes (Local Claude Code's older models take fewer): the picker's tick and the button
+  const levels = levelsFor(engine.engine ?? teamEngine, engine.model, models, effortLevels)
+  const effortNow: Effort | null = effortOn ? nearestEffort(engine.effort ?? teamEffort ?? 'normal', levels) : null
+  // the button: the engine's mark, "<model> · <level>" as in T3 Code ("Opus 5.5 · High")
+  const engineLabel = pickerButtonText({ engine: engine.engine, model: engine.model, models, level: effortNow && (engine.engine || engine.effort) ? t(LEVEL_KEY[effortNow]) : null, fallback: t('composer.defaultEngine') })
+  void shownModel
   // the text on top and one row under it inside the box (ComposerToolbar: + and the box's choices on the left, the
   // engine, the mic and send on the right), as in the AI apps' boxes (QA TC-1400): every computer, and a phone whenever the box has more
   // than + and send (Home's card, the engine picker, a team project's who-sees chip). A phone's plain chat box keeps
   // one line (+ · text · mic · send), with nothing under or beside it either
   // the auto mode pill (AutoModePill): while the team lets this person use it, never in a confidential chat
-  const autoPill = autoPillOn && me?.team?.autoMode && confidential !== true ? <AutoModePill shared={!!sharedUploads} /> : null
+  const autoPillNode = autoPillOn && me?.team?.autoMode && confidential !== true ? <AutoModePill shared={!!sharedUploads} /> : null
+  // with the picker, the permission mode is in its footer (Local Claude Code's, or the server engine's Auto) and the
+  // button carries a small read-only mark of it, as in T3 Code; without one it stays a pill in the row
+  const localNow = (engine.engine ?? teamEngine) === 'local-claude'
+  const pickerFooter = !pick ? undefined : localNow ? (devMode ? <DevModeMenu dev={devMode} /> : undefined) : autoPillNode ?? undefined
+  const mark = !pick ? null : localNow ? (devMode ? <DevModeMark mode={devMode.mode} /> : null)
+    : autoPillNode && me?.user?.autoMode === true ? <Zap size={12} aria-hidden className="shrink-0 text-accent" data-testid="auto-mode-mark" /> : null
+  const autoPill = pick ? null : autoPillNode
   const stacked = !phone || !!card || !!pick || !!tools || !!autoPill
 
   // attach: the + every message box has (composer/AttachMenu.tsx: its small menu on a computer, the attach sheet on a
@@ -498,32 +486,11 @@ export default function Composer({
 
   // the engine picker in the box's row: on a phone the choices as a sheet (a tap outside, Escape or Back closes it),
   // named for what it does and what is chosen ("AI 고르기, 지금: 기본 AI"); on a computer the small list
-  const enginePicker = pick && (phone ? (
-    <EngineSheet engines={engines ?? []} models={models} current={engine} onPick={pickModel!} label={engineLabel} name={t('composer.engineNow', { engine: engineLabel })} title={t('composer.engine')} testId="engine-picker" look="pill" modelsOnly={modelsOnly}
-      billing={billing} effort={effortOn && pickEffort ? { value: effortNow, onPick: pickEffort } : undefined} />
-  ) : (
-    <div className="relative">
-      <button ref={engineButtonRef} type="button" aria-haspopup="listbox" aria-expanded={engineMenu} onClick={() => setEngineMenu((v) => !v)} className="touch-hit flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-ink" data-testid="engine-picker">
-        {engineLabel} <ChevronDown size={13} aria-hidden />
-      </button>
-      {engineMenu && (
-        <ul ref={engineListRef} role="listbox" aria-label={t('composer.engine')} style={engineFit.style} data-side={engineFit.side} className="absolute right-0 z-30 w-64 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-lg" onMouseLeave={() => setEngineMenu(false)} data-testid="engine-list">
-          <EngineOptions
-            engines={engines ?? []}
-            models={models}
-            current={engine}
-            modelsOnly={modelsOnly}
-            billing={billing}
-            onPick={(p) => {
-              setEngineMenu(false)
-              pickModel!(p)
-            }}
-          />
-          {effortOn && pickEffort && <li role="presentation"><EffortRow value={effortNow} onPick={pickEffort} /></li>}
-        </ul>
-      )}
-    </div>
-  ))
+  const enginePicker = pick && (
+    <ModelPicker engines={engines ?? []} models={models} current={engine} onPick={pick} modelsOnly={modelsOnly} billing={billing} efforts={effortLevels}
+      teamEffort={teamEffort} defaultEngine={teamEngine} footer={pickerFooter} mark={mark} phone={phone} pill={phone}
+      label={engineLabel} name={t('composer.engineNow', { engine: engineLabel })} />
+  )
 
   // under the box: what a request still waits for, or why nothing is sent, as a status line (every width); else the
   // computer's note (the chat's "AI can make mistakes" and who sees it), and on a phone who sees the chat

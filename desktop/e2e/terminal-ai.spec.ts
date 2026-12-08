@@ -19,6 +19,8 @@ const TEAM = 'a1b2c3d4e5f60719'
 const PROJECT = '0193c0de-0000-7000-8000-00000000d3e0'
 /** the run card and the folder panel (the app's own view over the team page) */
 const card = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
+/** the folder panel's own view, docked on the right of the team page (docs/decisions/20261208-folder-side-panel.md) */
+const panelView = (app: ElectronApplication) => view(app, (u) => u.endsWith('/folder-panel.html'))
 /** a press within a second of the card being placed is not taken (a click meant for the one before) */
 const settled = (p: Page) => p.waitForTimeout(1100)
 async function press(term: Page, testid: string) {
@@ -53,13 +55,14 @@ test('read, folder question, run with approval; the guard; decline; Running list
   const app = await launch(userData, SHELL)
   try {
     const page = await signIn(await addTeam(app, 'acme.localhost:19151', ACME))
-    // the app tells the page it has the terminal, shared chats, terminal_files, the folder sync, Auto mode and Local Claude Code (pane version 7), and
+    // the app tells the page it has the terminal, shared chats, terminal_files, the folder sync, Auto mode, Local Claude Code and its question card (pane version 8), and
     // the chat bridge (version 1)
-    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(7)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(8)
     expect(await page.evaluate(() => (window as any).mycelDesktop.terminalChat.version)).toBe(1)
     const chat = uuid7()
     await goChat(page, chat)
     const term = await card(app)
+    const side = await panelView(app)
     // nothing waits: no card on the page
     await expect(term.getByTestId('term-ask')).toHaveCount(0)
     expect(await cardShown(app)).toBe(false)
@@ -95,7 +98,7 @@ test('read, folder question, run with approval; the guard; decline; Running list
     // while a question shows, the page cannot open the folder panel over it (review M2)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
     await term.waitForTimeout(300)
-    await expect(term.getByTestId('term-panel')).toHaveCount(0)
+    await expect(side.getByTestId('term-panel')).toHaveCount(0)
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
     await press(term, 'term-folder-pick')
     // the chat's folder is kept (this chat links a folder of its own)
@@ -158,16 +161,16 @@ test('read, folder question, run with approval; the guard; decline; Running list
 
     // the folder panel (the app menu): the program still running, with Stop
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('run-panel')?.click())
-    await expect(term.getByTestId('term-panel')).toBeVisible()
-    await expect(term.getByTestId('term-running')).toHaveCount(1)
-    await expect(term.getByTestId('term-running')).toHaveAttribute('data-run', aiTab)
-    await term.getByTestId('term-running-stop').click()
-    await expect(term.getByTestId('term-running-none')).toBeVisible({ timeout: 20_000 })
+    await expect(side.getByTestId('term-panel')).toBeVisible()
+    await expect(side.getByTestId('term-running')).toHaveCount(1)
+    await expect(side.getByTestId('term-running')).toHaveAttribute('data-run', aiTab)
+    await side.getByTestId('term-running-stop').click()
+    await expect(side.getByTestId('term-running-none')).toBeVisible({ timeout: 20_000 })
     await expect.poll(() => page.evaluate(() => (window as any).mycelDesktop.terminalChat.chip().then((c: { running: number }) => c.running))).toBe(0)
     const after = await run(ACME, 'terminal_read', { tab: aiTab }, { chatId: chat })
     expect(text(after)).toContain('ai-42')
     expect(text(after)).not.toContain('still running')
-    await term.getByTestId('term-panel-close').click()
+    await side.getByTestId('term-panel-close').click()
     await expect.poll(() => cardShown(app)).toBe(false)
 
     // terminal_stop: 'close' ends a run; 'interrupt' on a run that ignores Ctrl-C ends it 2 s later (a trap is refused by
@@ -205,6 +208,7 @@ test('Always allow: the rule, the next run without a question, compound lines, r
     const page = await openTeam(app)
     await goChat(page, chat)
     const term = await card(app)
+    const side = await panelView(app)
 
     // a press right away is not taken: the card's buttons are off while the question is new (#967). The press goes in
     // the moment the card shows; a Playwright click would wait for the button to come on.
@@ -319,6 +323,7 @@ test('a call for another person is refused; another person signing in ends the r
     const page = await openTeam(app)
     await goChat(page, chat)
     const term = await card(app)
+    const side = await panelView(app)
     const r = await run(ACME, 'terminal_run', { command: 'ffmpeg -version' }, { chatId: chat, user: 'someone-else' })
     expect(r.result.ok).toBe(false)
     expect(text(r)).toContain('another person')
@@ -364,6 +369,7 @@ test('shared chat label; terminal_files in and out only in a linked folder; the 
     const loose = uuid7()
     await goChat(page, loose)
     const term = await card(app)
+    const side = await panelView(app)
     await stubPicker(app, home)
     const once = await call(ACME, 'terminal_run', { command: 'pwd' }, { chatId: loose })
     await expect(term.getByTestId('term-ask')).toHaveAttribute('data-kind', 'folder')
@@ -460,6 +466,7 @@ test('a whole-home walk; a question for another chat; a long line; queued questi
     const page = await openTeam(app)
     await goChat(page, shown)
     const term = await card(app)
+    const side = await panelView(app)
 
     const walk = await call(ACME, 'terminal_run', { command: 'find ~ -name x' }, { chatId: shown })
     await expect(term.getByTestId('term-ask-title')).toHaveText('홈 폴더 전체를 살펴봐요')
@@ -533,6 +540,7 @@ test('the AI reads a run as a person would see it (zsh, a redraw, a progress bar
     const page = await openTeam(app)
     await goChat(page, chat)
     const term = await card(app)
+    const side = await panelView(app)
     const line = "printf 'abc\\033[2Dxy\\n'; for i in 1 2 3; do printf '\\r%d%%' $((i*33)); sleep 0.1; done; echo; printf 'z%.0s' $(seq 1 120); echo"
     const c = await call(ACME, 'terminal_run', { command: line }, { chatId: chat })
     await expect(term.getByTestId('term-ask-full')).toHaveText(line)
@@ -571,6 +579,7 @@ test('a run step\'s output ends at the run: no next prompt, no "%" mark (zsh)', 
     const page = await openTeam(app)
     await goChat(page, chat)
     const term = await card(app)
+    const side = await panelView(app)
     const line = 'ls -la; printf hi'
     const c = await call(ACME, 'terminal_run', { command: line }, { chatId: chat })
     await expect(term.getByTestId('term-ask-full')).toHaveText(line)
@@ -603,6 +612,7 @@ test('a folder linked to another project is said on the card and asked again; th
     const chat = uuid7()
     await goChat(page, chat)
     const term = await card(app)
+    const side = await panelView(app)
     // the other project's folder is never offered as a choice
     await stubPicker(app, taken)
     const first = await call(ACME, 'terminal_run', { command: 'printf one' }, { chatId: chat })
@@ -695,19 +705,20 @@ test('the linked folder\'s Claude Code sessions and a summary through the bridge
     await goChat(page, chat)
     await expect.poll(() => bridge().then((r: { folder: string | null }) => r.folder)).toBe(folder)
     const term = await card(app)
+    const side = await panelView(app)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
-    await expect(term.getByTestId('term-claude-sessions')).toBeVisible()
-    await expect(term.getByTestId('term-claude-session')).toHaveCount(1)
-    await expect(term.getByTestId('term-claude-session')).toContainText('Fix the login page')
-    await press(term, 'term-claude-session')
+    await expect(side.getByTestId('term-claude-sessions')).toBeVisible()
+    await expect(side.getByTestId('term-claude-session')).toHaveCount(1)
+    await expect(side.getByTestId('term-claude-session')).toContainText('Fix the login page')
+    await press(side, 'term-claude-session')
     await expect.poll(() => page.evaluate(() => (window as any).opened)).toEqual([id])
-    await expect(term.getByTestId('term-panel')).toHaveCount(0)
+    await expect(side.getByTestId('term-panel')).toHaveCount(0)
     // a linked folder with none: the hint
     await goChat(page, empty)
     await expect.poll(() => bridge().then((r: { folder: string | null }) => r.folder)).toBe(emptyFolder)
     await page.evaluate(() => (window as any).mycelDesktop.terminalChat.openFolder({ x: 10, y: 10, width: 80, height: 24 }))
-    await expect(term.getByTestId('term-claude-none')).toBeVisible()
-    await expect(term.getByTestId('term-claude-session')).toHaveCount(0)
+    await expect(side.getByTestId('term-claude-none')).toBeVisible()
+    await expect(side.getByTestId('term-claude-session')).toHaveCount(0)
   } finally {
     await close(app)
     cleanup(folder, config, other, emptyFolder)

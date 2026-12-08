@@ -48,3 +48,38 @@ export function isUnversionedClaude(id: string): boolean {
   const name = modelDisplayName(id)
   return Object.values(CLAUDE_FAMILY).includes(name) && modelVersionName(id) === name
 }
+
+/**
+ * The Claude models Local Claude Code offers (docs/decisions/20261208-engine-picker-t3-style.md): the current Opus,
+ * Sonnet, Fable and Haiku first, then their earlier versions (the picker's "Show more"). Ids the dev proxy forwards to
+ * the team's account (`claude-…`); a team on a gateway gets the gateway's own ids instead.
+ */
+export const LOCAL_CLAUDE_MODELS: readonly { id: string; label: string; older?: true }[] = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
+  { id: 'claude-opus-5', label: 'Claude Opus 5', older: true },
+  { id: 'claude-sonnet-5', label: 'Claude Sonnet 5', older: true },
+  { id: 'claude-fable-5-1', label: 'Claude Fable 5.1', older: true },
+  { id: 'claude-opus-4-8', label: 'Claude Opus 4.8', older: true },
+  { id: 'claude-opus-4-7', label: 'Claude Opus 4.7', older: true },
+  { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', older: true },
+  { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', older: true },
+  { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', older: true },
+]
+
+/**
+ * The effort levels (`--effort`, the API's output_config.effort) a Claude model takes, lowest first, as the stored
+ * words (Effort: quick = low, normal = medium, thorough = high): every current model all five; Opus and Sonnet 4.6 no
+ * Extra high; Opus 4.5 Low to High; Haiku 4.5 and older none. An id this does not know (a gateway's, an alias) all five:
+ * the CLI ignores a level a model does not take.
+ */
+export function claudeModelEfforts(id: string): ('quick' | 'normal' | 'thorough' | 'xhigh' | 'max')[] {
+  const base = id.trim().toLowerCase().replace(/\[1m\]$/, '').split('/').pop()!.replace(/^(?:[a-z]{2}\.)?anthropic\./, '')
+  const all: ('quick' | 'normal' | 'thorough' | 'xhigh' | 'max')[] = ['quick', 'normal', 'thorough', 'xhigh', 'max']
+  if (/^claude-(?:opus|sonnet)-4-6\b/.test(base)) return ['quick', 'normal', 'thorough', 'max']
+  if (/^claude-opus-4-5\b/.test(base)) return ['quick', 'normal', 'thorough']
+  if (/^claude-(?:3|haiku-[34]|sonnet-4-5|(?:opus|sonnet)-4(?:-[01])?(?:-\d{8})?$)/.test(base)) return []
+  return all
+}

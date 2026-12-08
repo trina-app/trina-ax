@@ -47,6 +47,13 @@ Component-specific scope:
   including the copyright notice and this permission notice in all copies or
   substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
   WITHOUT WARRANTY OF ANY KIND.
+- The composer's AI picker (web/src/components/chat/ModelPicker.tsx) follows
+  the layout of T3 Code's model picker (github.com/pingdotgg/t3code,
+  apps/web/src/components/chat/ModelPickerContent.tsx and its sidebar), MIT
+  License, Copyright (c) 2026 T3 Tools Inc.: a rail of providers, a searchable
+  model list and a reasoning column. The code, words and marks are this
+  repository's own; no T3 name, logo or icon is used. The same MIT permission
+  notice as above applies to the parts of the layout taken from it.
 
 This is not a complete third-party notice bundle or a certification that
 all distribution requirements have been met. See docs/THIRD-PARTY-NOTICES.md.
@@ -122,3 +129,24 @@ adapted from the open-source "humanizer" skill, MIT License, Copyright (c) 2025 
 Chen, with its examples rewritten; its MIT notice is kept at the end of that SKILL.md
 (the text a team gets) and as resources/skill-packs/work/en/humanizer/LICENSE. The
 Korean version was written by the company.
+
+The desktop folder panel's layout (desktop/src/ui/ui.css, the .fp-* rules) adapts
+sizes and spacing from the thread details card of T3 Code (commit 29426f3f), MIT
+License, Copyright (c) 2026 T3 Tools Inc. No T3 Code names, logos or icons are used.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of
+  this software and associated documentation files (the "Software"), to deal in
+  the Software without restriction, including without limitation the rights to
+  use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+  the Software, and to permit persons to whom the Software is furnished to do so,
+  subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+  FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+  COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+  IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

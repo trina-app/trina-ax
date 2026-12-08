@@ -254,7 +254,7 @@ export function readSetting<T>(db: AppContext['db'], key: string, ok: (v: unknow
 const isInt = (min: number, max: number) => (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
 
 /** A stored depth (chats.effort, turns.effort) as Effort; anything else (NULL, a value of a later version) = not chosen. */
-export const effortOf = (v: string | null | undefined): Effort | null => (v === 'quick' || v === 'normal' || v === 'thorough' ? v : null)
+export const effortOf = (v: string | null | undefined): Effort | null => (v === 'quick' || v === 'normal' || v === 'thorough' || v === 'xhigh' || v === 'max' ? v : null)
 
 export class ChatRuntime {
   readonly store: ChatStore

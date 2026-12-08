@@ -46,48 +46,79 @@ describe('where "Your Chrome" shows', () => {
   })
 })
 
-describe('Settings › AI browser › Also use in Claude Code · Codex · the Claude app (docs/decisions/20261208-app-sets-up-chrome-local.md)', () => {
-  const row = (state: Parameters<typeof ChromeLocalRow>[0]['state'], saving = false) => renderToStaticMarkup(<ChromeLocalRow state={state} saving={saving} onToggle={noop} />)
-  test('one switch, on by default, and the apps it was added to under it', () => {
+describe('Settings › AI browser › Also use in Claude Code, Codex and Claude (docs/decisions/20261208-app-sets-up-chrome-local.md)', () => {
+  const row = (state: Parameters<typeof ChromeLocalRow>[0]['state'], saving = false, noBrowser = false) => renderToStaticMarkup(<ChromeLocalRow state={state} saving={saving} onToggle={noop} noBrowser={noBrowser} />)
+  const line = (html: string) => /data-testid="chrome-local-apps">([^<]*)</.exec(html)?.[1]
+  const retry = 'data-testid="chrome-local-retry"'
+  test('one switch, on by default, and the apps it was added to under it, joined with "and"', () => {
     const html = row({ on: true, busy: false, apps: [{ app: 'claude', state: 'added' }, { app: 'codex', state: 'added' }, { app: 'claude-desktop', state: 'absent' }] })
     expect(html).toContain(inMarkup(translate('en', 'settings.chrome.localTitle')))
-    expect(html).toContain('data-testid="chrome-local-switch"')
     expect(html).toMatch(/data-testid="chrome-local-switch"[^>]* checked=""/)
-    expect(html).toContain(translate('en', 'settings.chrome.localAdded', { apps: 'Claude Code, Codex' }))
-    // lean: the one switch, no button
+    expect(line(html)).toBe(translate('en', 'settings.chrome.localAdded', { apps: 'Claude Code and Codex' }))
+    // lean: the one switch, no button while nothing failed
     expect(html.match(/type="checkbox"/g)?.length).toBe(1)
     expect(html).not.toContain('<button')
   })
+  test('English names the apps the same way (no article on one of them)', () => {
+    expect(translate('en', 'settings.chrome.localTitle')).toBe('Also use in Claude Code, Codex and Claude')
+    expect(line(row({ on: true, busy: false, apps: [{ app: 'claude', state: 'added' }, { app: 'codex', state: 'added' }, { app: 'claude-desktop', state: 'added' }] }))).toMatch(/^Added to Claude Code, Codex,? and Claude$/)
+  })
   test('the Claude app by its name; none found says only that; while it runs, "Setting up…"', () => {
-    expect(row({ on: true, busy: false, apps: [{ app: 'claude-desktop', state: 'added' }] })).toContain(translate('en', 'settings.chrome.localAdded', { apps: translate('en', 'settings.chrome.localClaudeApp') }))
+    expect(line(row({ on: true, busy: false, apps: [{ app: 'claude-desktop', state: 'added' }] }))).toBe(translate('en', 'settings.chrome.localAdded', { apps: translate('en', 'settings.chrome.localClaudeApp') }))
     const none = row({ on: true, busy: false, apps: [{ app: 'claude', state: 'absent' }, { app: 'codex', state: 'absent' }, { app: 'claude-desktop', state: 'absent' }] })
-    expect(none).toContain(translate('en', 'settings.chrome.localNone'))
-    expect(none).not.toContain(translate('en', 'settings.chrome.localAdded', { apps: '' }).trim())
-    expect(row({ on: true, busy: true, apps: null })).toContain(translate('en', 'settings.chrome.localWorking'))
-    expect(row(null)).toContain(translate('en', 'settings.chrome.localWorking'))
-    expect(row({ on: true, busy: false, apps: [{ app: 'codex', state: 'failed' }] })).toContain(inMarkup(translate('en', 'settings.chrome.localFailed', { apps: 'Codex' })))
+    expect(line(none)).toBe(translate('en', 'settings.chrome.localNone'))
+    expect(line(row({ on: true, busy: true, apps: null }))).toBe(translate('en', 'settings.chrome.localWorking'))
+    expect(line(row(null))).toBe(translate('en', 'settings.chrome.localWorking'))
   })
-  test('the download failed (offline): one plain line that it sets itself up once online', () => {
-    const html = row({ on: true, busy: false, apps: null, offline: true })
-    expect(html).toContain(inMarkup(translate('en', 'settings.chrome.localOffline')))
-    expect(html).not.toContain(translate('en', 'settings.chrome.localNone'))
+  test('every failed line ends with one "Try again" (the switch on again); never while it runs', () => {
+    const failed = row({ on: true, busy: false, apps: [{ app: 'codex', state: 'failed' }] })
+    expect(failed).toContain(inMarkup(translate('en', 'settings.chrome.localFailed', { apps: 'Codex' })))
+    for (const html of [failed, row({ on: true, busy: false, apps: null, offline: true }), row({ on: true, busy: false, apps: null, checkFailed: true })]) {
+      expect(html.match(new RegExp(retry, 'g'))?.length).toBe(1)
+      expect(html).toContain(`>${translate('en', 'settings.chrome.localRetry')}</button>`)
+    }
+    expect(row({ on: true, busy: true, apps: null, offline: true })).not.toContain(retry)
+  })
+  test('offline says it sets itself up once online; a file that did not match says that instead', () => {
+    expect(line(row({ on: true, busy: false, apps: null, offline: true }))).toBe(inMarkup(translate('en', 'settings.chrome.localOffline')))
+    const check = row({ on: true, busy: false, apps: null, checkFailed: true })
+    expect(line(check)).toBe(inMarkup(translate('en', 'settings.chrome.localCheckFailed')))
+    expect(check).not.toContain(inMarkup(translate('en', 'settings.chrome.localOffline')))
     expect(translate('ko', 'settings.chrome.localOffline')).toBe('인터넷 연결 후 자동으로 설정돼요')
+    expect(translate('ko', 'settings.chrome.localCheckFailed')).toBe('받은 파일이 맞지 않아 설정하지 못했어요')
   })
-  test('off: the switch off and no line under it', () => {
+  test('off: the switch off and a quiet "Off" (the row keeps its height); "Turning off…" while the off step runs', () => {
     const html = row({ on: false, busy: false, apps: null })
     expect(html).not.toMatch(/data-testid="chrome-local-switch"[^>]* checked=""/)
-    expect(html).not.toContain('data-testid="chrome-local-apps"')
+    expect(line(html)).toBe(translate('en', 'settings.chrome.localOff'))
+    expect(line(row({ on: false, busy: true, apps: null }))).toBe(translate('en', 'settings.chrome.localTurningOff'))
+    expect(line(row({ on: false, busy: false, apps: null }, true))).toBe(translate('en', 'settings.chrome.localTurningOff'))
+    expect(html).not.toContain(retry)
   })
-  test('Korean: the owner\'s words', () => {
+  test('no Chrome, Edge or Brave here: the added line says it works once one is installed (agrees with the note above)', () => {
+    const apps = [{ app: 'claude', state: 'added' }, { app: 'codex', state: 'added' }] as const
+    expect(line(row({ on: true, busy: false, apps: [...apps] }, false, true))).toBe(translate('en', 'settings.chrome.localAddedNoBrowser', { apps: 'Claude Code and Codex' }))
+    const html = renderToStaticMarkup(<ChromeLinkView data={{ links: [] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[]} local={{ state: { on: true, busy: false, apps: [...apps] }, saving: false, onToggle: noop }} />)
+    expect(html).toContain('data-testid="chrome-profiles-none"')
+    expect(html).toContain(inMarkup(translate('en', 'settings.chrome.localAddedNoBrowser', { apps: 'Claude Code and Codex' })))
+  })
+  test('Korean: 해요체 throughout, the owner\'s words', () => {
     expect(translate('ko', 'settings.chrome.localTitle')).toBe('Claude Code · Codex · Claude 앱에서도 쓰기')
     expect(translate('ko', 'settings.chrome.localNone')).toBe('AI 앱을 찾지 못했어요')
-    expect(translate('ko', 'settings.chrome.localAdded', { apps: 'Claude Code, Codex' })).toBe('Claude Code, Codex에 추가됨')
+    expect(translate('ko', 'settings.chrome.localAdded', { apps: 'Claude Code, Codex' })).toBe('Claude Code, Codex에 추가했어요')
+    expect(translate('ko', 'settings.chrome.localAddedNoBrowser', { apps: 'Claude Code, Codex' })).toBe('Claude Code, Codex에 추가했어요. Chrome, Edge, Brave를 설치하면 바로 쓸 수 있어요')
+    expect(translate('ko', 'settings.chrome.localOff')).toBe('꺼져 있어요')
+    expect(translate('ko', 'settings.chrome.localTurningOff')).toBe('끄는 중…')
+    expect(translate('ko', 'settings.chrome.localRetry')).toBe('다시 시도')
   })
-  test('in the section only when the desktop app offers it', () => {
+  test('in the section only when the desktop app offers it, after the browsers, apart from them', () => {
     const data = { links: [] }
     expect(view(data, true)).not.toContain('data-testid="chrome-local"')
-    const html = renderToStaticMarkup(<ChromeLinkView data={data} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} local={{ state: { on: true, busy: false, apps: [] }, saving: false, onToggle: noop }} />)
+    const html = renderToStaticMarkup(<ChromeLinkView data={data} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[{ browser: 'chrome', dir: 'Default', name: 'Work', installed: true }]} local={{ state: { on: true, busy: false, apps: [] }, saving: false, onToggle: noop }} />)
     expect(html).toContain('data-testid="chrome-local"')
+    expect(html.indexOf('data-testid="chrome-profiles"')).toBeGreaterThan(-1)
+    expect(html.indexOf('data-testid="chrome-local-place"')).toBeGreaterThan(html.indexOf('data-testid="chrome-profiles"'))
+    expect(html).toMatch(/class="[^"]*border-t border-line[^"]*" data-testid="chrome-local-place"/)
   })
 })
 

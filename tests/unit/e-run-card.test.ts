@@ -11,7 +11,7 @@ import { homeWalk, longRunning, promptBefore, runOutputText, runStepText, runWor
 import { runRisks } from '../../desktop/src/common/run-risk'
 
 const runRisk = (c: string, o: { home: string; folderIsHome: boolean; outside?: boolean }) => runRisks(c, o)[0]?.kind ?? null
-import { anchoredRect, CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, PANEL_WIDTH, panelRect } from '../../desktop/src/common/run-card-place'
+import { anchoredRect, CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, PANEL_WIDTH, panelRect, SIDE_PANEL_MIN_COLUMN, SIDE_PANEL_WIDTH, sidePanelLayout } from '../../desktop/src/common/run-card-place'
 import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
 import { newFolderName, newFolderSource, pickedFolder, safeFolderName } from '../../desktop/src/main/terminal'
 
@@ -166,6 +166,20 @@ describe('the card\'s place (B2)', () => {
     expect(p.x + p.width).toBeLessThanOrEqual(col.x + col.width)
     expect(p.y).toBe(40 + 10 + 28 + 6)
     expect(panelRect(col, null, 300).y).toBe(40 + 56)
+  })
+  // docs/decisions/20261208-folder-side-panel.md: docked on the right, the page narrower by its width; a narrow column
+  // keeps the page whole and the panel's view covers it (the sheet over a scrim)
+  test('the folder panel docked on the right; a sheet in a narrow column', () => {
+    const wide = { x: 0, y: 0, width: 1400, height: 900 }
+    const d = sidePanelLayout(wide)
+    expect(d.docked).toBe(true)
+    expect(d.page).toEqual({ x: 0, y: 0, width: 1400 - SIDE_PANEL_WIDTH, height: 900 })
+    expect(d.panel).toEqual({ x: 1400 - SIDE_PANEL_WIDTH, y: 0, width: SIDE_PANEL_WIDTH, height: 900 })
+    expect(d.page.x + d.page.width).toBe(d.panel.x)
+    const n = sidePanelLayout({ x: 0, y: 28, width: SIDE_PANEL_MIN_COLUMN - 1, height: 700 })
+    expect(n.docked).toBe(false)
+    expect(n.page).toEqual(n.panel)
+    expect(sidePanelLayout({ x: 0, y: 0, width: SIDE_PANEL_MIN_COLUMN, height: 700 }).docked).toBe(true)
   })
   // Local Claude Code QA 12-08: the mode sheet the Auto pill opened floated near the column's bottom, far from the pill
   // on Home (the box high on a tall window)
