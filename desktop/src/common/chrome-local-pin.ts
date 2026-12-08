@@ -4,6 +4,7 @@
 // (native/chrome-local/helper.json, bundled into the app's code, so the signed app holds it). main/chrome-local.ts
 // downloads only the one file this computer needs and runs nothing that does not match. Release files are never
 // replaced once published. Pure: no Electron.
+import { SOURCE_CODE } from '@mycel/shared/source'
 import PIN_JSON from '../../native/chrome-local/helper.json'
 
 export const HELPER_PLATFORMS = ['darwin-arm64', 'darwin-x64', 'windows-x64', 'linux-x64', 'linux-arm64'] as const
@@ -15,7 +16,8 @@ export interface HelperPin { version: string; release: string; files: Record<Hel
 export function readPin(raw: unknown = PIN_JSON): HelperPin {
   const p = raw as HelperPin
   if (!p || typeof p.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(p.version)) throw new Error('helper.json: bad version')
-  if (p.release !== `https://github.com/trina-app/trina-ax/releases/download/chrome-v${p.version}/`) throw new Error('helper.json: release must be the chrome-v<version> release of trina-app/trina-ax')
+  // this repository's (SOURCE_CODE: an edition names its own), never another's
+  if (p.release !== `${SOURCE_CODE.repository}/releases/download/chrome-v${p.version}/`) throw new Error('helper.json: release must be the chrome-v<version> release of this repository')
   for (const pl of HELPER_PLATFORMS) {
     const f = p.files?.[pl]
     if (!f || !/^[0-9a-f]{64}$/.test(f.sha256) || !(Number.isInteger(f.size) && f.size > 0) || !/^[A-Za-z0-9._-]+$/.test(f.asset)) throw new Error(`helper.json: ${pl} needs an asset, a sha256 and a size`)
