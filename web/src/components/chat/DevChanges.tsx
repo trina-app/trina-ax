@@ -54,7 +54,9 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** Undo stopped: files changed outside the answers (Undo anyway offered), or a folder in the way (nothing offered) */
-  const [held, setHeld] = useState<{ code: 'changed' | 'blocked'; files: string[] } | null>(null)
+  const [held, setHeld] = useState<{ code: 'changed' | 'blocked' | 'partial'; files: string[]; removes?: string[] } | null>(null)
+  /** files left out for their size that the answer changed: not undone */
+  const [tooLarge, setTooLarge] = useState<string[] | null>(null)
   if (!step?.changes) return null
   const c: Changes = step.changes
   const bridge = desktop()?.checkpoints
@@ -75,12 +77,14 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
     try {
       const r = await bridge.undo({ chatId, before: c.before, ...(force ? { force: true } : {}) })
       if (!r.ok) {
-        if (r.code === 'changed' || r.code === 'blocked') setHeld({ code: r.code, files: r.files })
+        if (r.code === 'changed') setHeld({ code: r.code, files: r.files, ...(r.removes ? { removes: r.removes } : {}) })
+        else if (r.code === 'blocked' || r.code === 'partial') setHeld({ code: r.code, files: r.files })
         else if (r.code !== 'cancelled') setError(t(ERROR[r.code]))
         setBusy(false)
         return
       }
       setHeld(null)
+      setTooLarge(r.tooLarge?.length ? r.tooLarge : null)
       await api.call(API.devChangesUndone, { params: { id: chatId, messageId } })
       toast({ level: 'success', text: t('devChanges.undoneToast') })
     } catch (e) {
@@ -107,11 +111,17 @@ export function DevChangesCard({ chatId, messageId, steps, own }: { chatId: stri
       {(c.files.length > LIST_FIRST && !all) && <button type="button" className="touch-hit mx-3 mb-1.5 text-xs text-accent hover:underline" onClick={() => setAll(true)} data-testid="dev-changes-all">{t('devChanges.showAll', { count: c.files.length })}</button>}
       {c.count > c.files.length && all && <p className="px-3 pb-1.5 text-xs text-faint">{t('devChanges.more', { count: c.count - c.files.length })}</p>}
       {error && <p role="alert" className="px-3 pb-2 text-xs text-danger">{error}</p>}
-      {held && !undone && (
+      {tooLarge && (
+        <div role="status" className="mx-3 mb-2 space-y-1 rounded-lg border-l-2 border-warn bg-subtle px-2.5 py-2 text-xs text-ink" data-testid="dev-changes-too-large">
+          <p>{t('devChanges.tooLarge')}</p>
+          <ul className="max-h-24 overflow-auto font-mono">{tooLarge.map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}</ul>
+        </div>
+      )}
+      {held && (held.code === 'partial' || !undone) && (
         <div role="alert" className="mx-3 mb-2 space-y-1.5 rounded-lg border-l-2 border-danger bg-danger-soft px-2.5 py-2 text-xs text-ink" data-testid="dev-changes-held" data-code={held.code}>
-          <p className="font-medium">{t(held.code === 'changed' ? 'devChanges.changedTitle' : 'devChanges.blockedTitle')}</p>
-          <p className="text-muted">{t(held.code === 'changed' ? 'devChanges.changedBody' : 'devChanges.blockedBody')}</p>
-          <ul className="max-h-32 overflow-auto font-mono" data-testid="dev-changes-changed">{held.files.map((f) => <li key={f} className="truncate" title={f}>{f}</li>)}</ul>
+          <p className="font-medium">{t(held.code === 'changed' ? 'devChanges.changedTitle' : held.code === 'partial' ? 'devChanges.partialTitle' : 'devChanges.blockedTitle')}</p>
+          <p className="text-muted">{t(held.code === 'changed' ? 'devChanges.changedBody' : held.code === 'partial' ? 'devChanges.partialBody' : 'devChanges.blockedBody')}</p>
+          <ul className="max-h-32 overflow-auto font-mono" data-testid="dev-changes-changed">{held.files.map((f) => <li key={f} className="truncate" title={f}>{f}{held.removes?.includes(f) ? <span className="text-danger"> · {t('devChanges.willDelete')}</span> : null}</li>)}</ul>
           {held.code === 'changed' && <div className="flex justify-end"><Button size="sm" variant="danger" busy={busy} disabled={busy} onClick={() => void undo(true)} data-testid="dev-changes-anyway">{t('devChanges.undoAnyway')}</Button></div>}
         </div>
       )}

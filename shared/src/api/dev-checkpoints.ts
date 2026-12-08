@@ -43,7 +43,14 @@ export type DevDiffResult = { ok: true; files: DevDiffFile[]; truncated: boolean
  * then offers "Undo anyway" (force). */
 /** `blocked`: a folder is where a file goes back (or a file where a folder must be): never removed, so nothing was
  * done. `cancelled`: the person said no on the app's own "Undo anyway" dialog. */
-export type DevUndoResult = { ok: true } | { ok: false; code: 'changed' | 'blocked'; files: string[] } | { ok: false; code: DevCheckpointError | 'cancelled' }
+/** `tooLarge`: files left out of the checkpoints for their size that a turn changed: not undone. `changed`: `removes`
+ * names the listed files "Undo anyway" would delete (the rest it restores). `partial`: it stopped halfway; `files` were
+ * already changed, and the turns are not marked undone. */
+export type DevUndoResult =
+  | { ok: true; tooLarge?: string[] }
+  | { ok: false; code: 'changed'; files: string[]; removes?: string[] }
+  | { ok: false; code: 'blocked' | 'partial'; files: string[] }
+  | { ok: false; code: DevCheckpointError | 'cancelled' }
 /** no_folder: the chat has no linked folder here; gone: the checkpoint was pruned, already undone, or the folder is
  * another one; busy: Local Claude Code runs in this folder now, or another Undo; failed: git failed */
 export type DevCheckpointError = 'no_folder' | 'gone' | 'busy' | 'failed'

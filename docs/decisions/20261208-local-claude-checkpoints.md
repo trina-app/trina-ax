@@ -10,7 +10,8 @@
 - **Ask:** after a Local Claude Code turn, show what it changed in the folder, the diff, and take it back.
 - **Rule:**
   - The desktop app writes the linked folder's working tree (tracked and untracked files, by `.gitignore`) to a commit
-    before the CLI starts and after it ends, with a temporary (empty) index file, under
+    before the CLI starts and after it ends, with a temporary index file started from HEAD's tree (no stat data, so every file is read; tracked files an
+    ignore rule names are captured too), under
     `refs/mycel/checkpoints/<folder hash>/<chatId>/<n>`; it never changes the person's index, HEAD, branch or stash.
     Each capture has 10 seconds; more than 20,000 untracked files or 200 MB of them, a file git cannot read, a time-out
     or a folder that is not a git repository runs without checkpoints and the step says why. Untracked files over 20 MB,
@@ -30,7 +31,14 @@
     A file is removed only when one of the turns added it, it was not on disk before that turn (not in its kept list)
     and it is not ignored once the rest is back; a folder is never removed (one in the way: refused). Commits,
     branches and the staging area a turn changed with its own `git` commands are not restored.
-  - One run or Undo per folder at a time (any chat), and one capture at a time per folder.
+  - Files the person changes in the folder while a turn runs count as that turn's: its "after" checkpoint holds them,
+    so its Undo puts them back too (the confirm says so).
+  - Undo plans everything (conflicts, what to remove, ignore checks) before it changes a file, then removes first and
+    writes back second (a case-only rename on a case-insensitive disk comes back under its old name); names are
+    compared exactly and paths are given to git literally. Stopped halfway, it says which files it changed and the turns
+    stay not undone. Untracked files over the size cap that a turn changed are listed as not undone.
+  - One run or Undo at a time per repository (any chat; a folder linked inside another counts), and one capture at a
+    time per repository.
   - The CLI's conversation is cut back to the last message before the undone turn: the next turn runs with
     `--resume <session> --resume-session-at <message> --fork-session` (a flag of CLI 2.1.339 that `--help` does not
     list; the app checks that the CLI knows it first). The cut is used up when that turn goes through; when it fails,

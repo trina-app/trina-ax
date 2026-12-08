@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { devChangesPath, type DevChangesSkip, type DevDiffResult, type DevTurnChanges, type DevUndoResult } from '@mycel/shared/api/dev-checkpoints'
-import { Checkpoints, rewindFlagKnown, type CaptureResult, type CheckpointOptions } from '../common/checkpoints'
+import { Checkpoints, repoKeyOf, rewindFlagKnown, type CaptureResult, type CheckpointOptions } from '../common/checkpoints'
 import type { DevAgentHttp } from '../common/dev-agent'
 
 /** what the runner calls (main/dev-agent.ts DevAgentDeps.checkpoints) */
@@ -24,8 +24,9 @@ export interface DevCheckpointsDeps {
   env?: () => NodeJS.ProcessEnv
   log?: (msg: string, detail?: unknown) => void
   /** the app's own dialog before "Undo anyway" overwrites files changed outside the answers (main.ts: a native
-   * dialog); false: not done. Absent (tests): no dialog */
-  confirmForce?: (files: string[]) => Promise<boolean>
+   * dialog), with the listed files it would delete apart from those it restores; false: not done. Absent (tests): no
+   * dialog */
+  confirmForce?: (o: { restores: string[]; removes: string[] }) => Promise<boolean>
   /** tests: the git recipe's options (time box, git program) */
   options?: CheckpointOptions
   /** tests: how often and how long a refused-for-now changes post is tried again */
@@ -33,7 +34,7 @@ export interface DevCheckpointsDeps {
   retries?: number
 }
 
-interface Turn { chatId: string; folder: string; before: CaptureResult | null }
+interface Turn { chatId: string; folder: string; repo: string; before: CaptureResult | null }
 const realOf = (p: string) => { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
 
 export class DevCheckpoints implements DevAgentCheckpointHooks {
@@ -45,14 +46,15 @@ export class DevCheckpoints implements DevAgentCheckpointHooks {
   private cp() { return new Checkpoints({ ...this.d.options, ...(this.d.env ? { env: this.d.env() } : {}) }) }
   private log(msg: string, detail?: unknown) { this.d.log?.(msg, detail) }
 
+  /** a run or an Undo in the same repository (a folder inside another linked one counts) */
   busyFolder(folder: string): boolean {
-    const f = realOf(folder)
-    return this.undoing.has(f) || [...this.turns.values()].some((t) => t.folder === f)
+    const k = repoKeyOf(folder)
+    return this.undoing.has(k) || [...this.turns.values()].some((t) => t.repo === k)
   }
 
   /** (the turn counts as running in its folder from here, before any wait: busyFolder) */
   async before(turnId: string, chatId: string, folder: string) {
-    const t: Turn = { chatId, folder: realOf(folder), before: null }
+    const t: Turn = { chatId, folder: realOf(folder), repo: repoKeyOf(folder), before: null }
     this.turns.set(turnId, t)
     t.before = await this.cp().capture(folder, chatId)
     if ('skip' in t.before) this.log('local claude: no checkpoint before the turn', t.before.skip)
@@ -109,14 +111,17 @@ export class DevCheckpoints implements DevAgentCheckpointHooks {
   async undo(folder: string, chatId: string, before: number, force: boolean): Promise<DevUndoResult> {
     if (!validN(before)) return { ok: false, code: 'gone' }
     if (this.busyFolder(folder)) return { ok: false, code: 'busy' }
-    const f = realOf(folder)
+    const f = repoKeyOf(folder)
     this.undoing.add(f)
     try {
       const cp = this.cp()
       if (!force) return await cp.undo(folder, chatId, before, false)
       const check = await cp.undo(folder, chatId, before, false)
       if (check.ok || check.code !== 'changed') return check
-      if (this.d.confirmForce && !(await this.d.confirmForce(check.files))) return { ok: false, code: 'cancelled' }
+      if (this.d.confirmForce) {
+        const removes = new Set(check.removes ?? [])
+        if (!(await this.d.confirmForce({ restores: check.files.filter((f) => !removes.has(f)), removes: [...removes] }))) return { ok: false, code: 'cancelled' }
+      }
       return await cp.undo(folder, chatId, before, true)
     } finally { this.undoing.delete(f) }
   }

@@ -38,6 +38,8 @@ export const DIFF_TOTAL_MAX = 4 * 1024 * 1024
 /** the list of paths not captured, kept per checkpoint; longer: cut, and Undo then removes no file of that turn */
 const KEPT_MAX = 2 * 1024 * 1024
 const CUT = '\0#cut'
+/** a kept entry of a file left out for its size: BIG size:mtime BIG path */
+const BIG = '\u0001'
 
 const SAFE_CHAT = /^[A-Za-z0-9_-]{1,100}$/
 const IDENTITY = { GIT_AUTHOR_NAME: 'Local Claude Code checkpoint', GIT_AUTHOR_EMAIL: 'checkpoint@localhost', GIT_COMMITTER_NAME: 'Local Claude Code checkpoint', GIT_COMMITTER_EMAIL: 'checkpoint@localhost' }
@@ -70,10 +72,23 @@ export const folderKey = (folder: string) => createHash('sha256').update(realOr(
 export const chatRefPrefix = (folder: string, chatId: string) => `${CHECKPOINT_REF_ROOT}/${folderKey(folder)}/${chatId}/`
 function realOr(p: string) { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
 
-/** One capture, diff or undo at a time per folder (ref numbers, the folder's files). */
+/** The repository a folder is in, as a lock key: the nearest folder at or above it holding a `.git` (a folder, or a
+ * worktree's file), by real path; the folder itself when none. Two linked folders, one inside the other, share it. */
+export function repoKeyOf(folder: string): string {
+  const start = realOr(folder)
+  for (let at = start, i = 0; i < 128; i++) {
+    if (exists(path.join(at, '.git'))) return at
+    const up = path.dirname(at)
+    if (up === at) break
+    at = up
+  }
+  return start
+}
+
+/** One capture, diff or undo at a time per repository (ref numbers, the files of folders inside one another). */
 const locks = new Map<string, Promise<unknown>>()
 function serial<T>(folder: string, fn: () => Promise<T>): Promise<T> {
-  const key = realOr(folder)
+  const key = repoKeyOf(folder)
   const prev = locks.get(key) ?? Promise.resolve()
   const next = prev.catch(() => {}).then(fn)
   const tail = next.catch(() => {})
@@ -101,7 +116,7 @@ export class Checkpoints {
       const left = o.deadline - Date.now()
       if (left <= 0) return reject(new GitTimeout())
       if (!this.program) return reject(new GitFailed(null, 'no git'))
-      const child = spawn(this.program, [...safeGitConfig(this.platform), ...this.filters, ...args], { cwd: o.cwd, env: { ...this.env, ...o.env }, stdio: 'pipe', windowsHide: true, shell: false })
+      const child = spawn(this.program, [...safeGitConfig(this.platform), ...this.filters, ...args], { cwd: o.cwd, env: { ...this.env, GIT_LITERAL_PATHSPECS: '1', ...o.env }, stdio: 'pipe', windowsHide: true, shell: false })
       const parts: Buffer[] = []
       let n = 0, cut = false, err = '', timedOut = false
       const max = o.max ?? 64 * 1024 * 1024
@@ -193,26 +208,37 @@ export class Checkpoints {
     const files = entries.filter((e) => !e.endsWith('/'))
     if (res.cut || files.length > maxN) throw new Skip('too_big')
     const big: string[] = []
+    const bigSig: string[] = []
     let total = 0
     for (const f of files) {
-      let size = 0
-      try { size = fs.lstatSync(path.join(r.cwd, f)).size } catch { continue }
-      if (size > (this.o.maxFileBytes ?? CHECKPOINT_MAX_FILE)) big.push(f)
-      else total += size
+      let st: fs.Stats
+      try { st = fs.lstatSync(path.join(r.cwd, f)) } catch { continue }
+      if (st.size > (this.o.maxFileBytes ?? CHECKPOINT_MAX_FILE)) { big.push(f); bigSig.push(`${BIG}${st.size}:${Math.floor(st.mtimeMs)}${BIG}${f}`) }
+      else total += st.size
     }
     if (total > (this.o.maxNewBytes ?? CHECKPOINT_MAX_NEW)) throw new Skip('too_big')
     const ign = await this.git(['ls-files', '-o', '-i', '--exclude-standard', '--directory', '-z', '--', '.'], { cwd: r.cwd, deadline, max: KEPT_MAX })
-    let kept = [...ign.out.toString('utf8').split('\0').filter(Boolean), ...nested, ...big].join('\0')
+    let kept = [...ign.out.toString('utf8').split('\0').filter(Boolean), ...nested, ...bigSig].join('\0')
     if (ign.cut || kept.length > KEPT_MAX) kept = kept.slice(0, KEPT_MAX) + CUT
     const index = path.join(r.gitDir, `mycel-checkpoint-index-${randomBytes(6).toString('hex')}`)
-    // (an empty index, not a copy of the person's: its stat cache would take a file changed in the same second at the
-    // same size as unchanged, so every file of the folder is read)
+    // the temporary index starts from HEAD's tree without any stat data (never a copy of the person's index: its stat
+    // cache would take a same-size edit in the same second as unchanged), so every file is read, and tracked files stay
+    // tracked even when a .gitignore names them
     const env = { GIT_INDEX_FILE: index }
     try {
+      if (r.head) await this.git(['read-tree', r.head], { cwd: r.cwd, deadline, env })
       const pathspec = ['.', ...[...nested.map((p) => p.slice(0, -1)), ...big].map((p) => `:(exclude,literal)${p}`)]
-      // (exit 1: a file could not be read: no checkpoint rather than one that misses it)
-      const add = await this.git(['add', '-A', '--ignore-errors', '--', ...pathspec], { cwd: r.cwd, deadline, env, ok: [1] })
+      // (exit 1: a file could not be read: no checkpoint rather than one that misses it; magic on for this call only,
+      // each path in it is literal)
+      const add = await this.git(['add', '-A', '--ignore-errors', '--', ...pathspec], { cwd: r.cwd, deadline, env: { ...env, GIT_LITERAL_PATHSPECS: '0' }, ok: [1] })
       if (add.code !== 0) throw new Skip('failed')
+      // files the person's index tracks though an ignore rule names them (added with -f): captured, so their edits are
+      // undone and Undo never takes them for new files
+      const tracked = (await this.text(['ls-files', '-z', '-c', '-i', '--exclude-standard', '--', '.'], { cwd: r.cwd, deadline })).split('\0').filter((p) => p && exists(path.join(r.cwd, p)))
+      if (tracked.length) {
+        const f = await this.git(['add', '-f', '--ignore-errors', '--pathspec-from-file=-', '--pathspec-file-nul'], { cwd: r.cwd, deadline, env, input: tracked.map((p) => `${p}\0`).join(''), ok: [1] })
+        if (f.code !== 0) throw new Skip('failed')
+      }
       const tree = (await this.text(['write-tree'], { cwd: r.cwd, deadline, env })).trim()
       if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new GitFailed(0, 'no tree')
       return { tree, index, kept }
@@ -377,15 +403,20 @@ export class Checkpoints {
     } catch { return { ok: false, code: 'failed' } }
   }
 
-  /** the paths that were on disk but not captured at checkpoint n (null: the list was cut or is missing) */
-  private async keptAt(folder: string, chatId: string, n: number, deadline: number): Promise<{ has(p: string): boolean } | null> {
+  /** the paths that were on disk but not captured at checkpoint n, and the files left out for their size with their
+   * size and time (null: the list was cut or is missing) */
+  private async keptAt(folder: string, chatId: string, n: number, deadline: number): Promise<{ has(p: string): boolean; big: Map<string, string> } | null> {
     const r = await this.git(['cat-file', 'blob', `${chatRefPrefix(folder, chatId)}kept/${n}`], { cwd: folder, deadline, ok: [128], max: KEPT_MAX + 64 })
     if (r.code !== 0) return null
     const s = r.out.toString('utf8')
     if (s.endsWith(CUT)) return null
-    const files = new Set<string>(), dirs: string[] = []
-    for (const e of s.split('\0').filter(Boolean)) (e.endsWith('/') ? dirs.push(e) : files.add(e))
-    return { has: (p) => files.has(p) || dirs.some((d) => p.startsWith(d)) }
+    const files = new Set<string>(), dirs: string[] = [], big = new Map<string, string>()
+    for (const e of s.split('\0').filter(Boolean)) {
+      if (e.startsWith(BIG)) { const end = e.indexOf(BIG, 1); const p = e.slice(end + 1); big.set(p, e.slice(1, end)); files.add(p) }
+      else if (e.endsWith('/')) dirs.push(e)
+      else files.add(e)
+    }
+    return { has: (p) => files.has(p) || dirs.some((d) => p.startsWith(d)), big }
   }
 
   /** the chat's turns (a "before" and its "after"), oldest first, and which were undone */
@@ -423,10 +454,12 @@ export class Checkpoints {
       const first = turns.findIndex((t) => t.before.n === before)
       if (first < 0 || undone.has(before)) return { ok: false, code: 'gone' }
       const todo = turns.slice(first).filter((t) => !undone.has(t.before.n))
+
+      // ---- the plan: nothing on disk changes until it is whole ----
       // each turn's own changes (no renames: a rename is its old path removed and its new path added)
       const own = await Promise.all(todo.map((t) => this.raw(folder, t.before.commit, t.after.commit, deadline, false)))
       const touched = new Set(own.flat().map((x) => x.path))
-      const added = todo.map((t, i) => ({ turn: t, paths: new Set(own[i]!.filter((x) => x.status === 'A').map((x) => x.path)) }))
+      const kepts = await Promise.all(todo.map(async (t) => ({ before: await this.keptAt(folder, chatId, t.before.n, deadline), after: await this.keptAt(folder, chatId, t.after.n, deadline) })))
       const conflicts = new Set<string>()
       // between two of the turns: a touched path changed (the person, another chat, another program)
       for (let i = 0; i + 1 < todo.length; i++) for (const x of await this.raw(folder, todo[i]!.after.commit, todo[i + 1]!.before.commit, deadline, false)) if (touched.has(x.path)) conflicts.add(x.path)
@@ -437,53 +470,76 @@ export class Checkpoints {
       for (const x of await this.raw(folder, last.after.commit, now.tree, deadline, false)) if (touched.has(x.path)) conflicts.add(x.path)
       // what to do: the touched paths that differ now from before the first of the turns
       const target = todo[0]!.before.commit
-      const back: string[] = [], remove: string[] = []
+      const back: string[] = [], removeAll: string[] = []
       for (const x of await this.raw(folder, now.tree, target, deadline, false)) {
         if (!touched.has(x.path)) continue
-        if (x.status === 'D') remove.push(x.path)
+        if (x.status === 'D') removeAll.push(x.path)
         else back.push(x.path)
       }
       const real = fs.realpathSync(folder)
-      // a touched path written back that is on disk but was not captured now (ignored, too big): changed outside the turns
+      // a file is removed only when a turn added it and it was not on disk before that turn (its kept list)
+      const remove: string[] = []
+      for (const p of removeAll) {
+        const i = own.findIndex((o) => o.some((x) => x.path === p && x.status === 'A'))
+        const kept = i >= 0 ? kepts[i]!.before : null
+        if (i < 0 || !kept || kept.has(p)) continue
+        remove.push(p)
+      }
+      // ... and is not ignored now (check-ignore takes pathspecs: "./" keeps a name like ":(glob)*" a plain path)
+      if (remove.length) {
+        const ci = await this.git(['check-ignore', '--no-index', '-z', '--stdin'], { cwd: folder, deadline, env: { GIT_LITERAL_PATHSPECS: '0' }, input: remove.map((p) => `./${p}\0`).join(''), ok: [1] })
+        const ignored = new Set(ci.out.toString('utf8').split('\0').filter(Boolean).map((p) => p.replace(/^\.\//, '')))
+        for (let i = remove.length - 1; i >= 0; i--) if (ignored.has(remove[i]!)) remove.splice(i, 1)
+      }
+      // a path written back that is on disk under exactly its name but was not captured now (ignored, too big): changed
+      // outside the turns
       const nowHas = new Set((await this.text(['ls-tree', '-r', '-z', '--name-only', '--full-tree', now.tree], { cwd: folder, deadline })).split('\0').filter(Boolean).map((p) => (r!.prefix && p.startsWith(r!.prefix) ? p.slice(r!.prefix.length) : p)))
-      for (const p of back) if (!nowHas.has(p) && exists(path.join(real, p))) conflicts.add(p)
-      if (conflicts.size && !force) return { ok: false, code: 'changed', files: [...conflicts].sort().slice(0, 50) }
-      // a folder (or a file where a folder must be) in the way: never removed, refused
-      const blocked = back.filter((p) => inTheWay(real, p))
+      for (const p of back) if (!nowHas.has(p) && existsExact(real, p)) conflicts.add(p)
+      if (conflicts.size && !force) {
+        const files = [...conflicts].sort().slice(0, 50)
+        const removing = new Set(remove)
+        return { ok: false, code: 'changed', files, removes: files.filter((f) => removing.has(f)) }
+      }
+      // in the way, never removed: a folder where a file goes, a file where a folder must be, or another file whose name
+      // differs only in case (a case-insensitive disk) that is not removed first
+      const removing = new Set(remove.map(fold))
+      const blocked = back.filter((p) => inTheWay(real, p) || (!existsExact(real, p) && exists(path.join(real, p)) && !removing.has(fold(p))))
       if (blocked.length) return { ok: false, code: 'blocked', files: blocked.slice(0, 50) }
-      // write back from the target through a temporary index (the person's stays as it was)
-      if (back.length) {
-        const idx = path.join(r.gitDir, `mycel-checkpoint-index-${randomBytes(6).toString('hex')}`)
-        try {
-          await this.git(['read-tree', target], { cwd: folder, deadline, env: { GIT_INDEX_FILE: idx } })
-          await this.git(['checkout-index', '-f', '-z', '--stdin'], { cwd: folder, deadline, env: { GIT_INDEX_FILE: idx }, input: back.map((p) => `${p}\0`).join('') })
-        } finally { rmQuiet(idx); rmQuiet(`${idx}.lock`) }
+      // files left out for their size that a turn changed: not undone, said so
+      const tooLarge = new Set<string>()
+      for (const k of kepts) {
+        if (!k.before || !k.after) continue
+        for (const [p, sig] of k.after.big) if (k.before.big.get(p) !== sig) tooLarge.add(p)
+        for (const p of k.before.big.keys()) if (!k.after.big.has(p)) tooLarge.add(p)
       }
-      // remove only what a turn added and was not on disk before that turn; then not what is ignored now
-      const candidates: string[] = []
-      for (const p of remove) {
-        const by = added.find((a) => a.paths.has(p))
-        if (!by) continue
-        const kept = await this.keptAt(folder, chatId, by.turn.before.n, deadline)
-        if (!kept || kept.has(p)) continue
-        candidates.push(p)
-      }
-      const ignored = new Set<string>()
-      if (candidates.length) {
-        const ci = await this.git(['check-ignore', '--no-index', '-z', '--stdin'], { cwd: folder, deadline, input: candidates.map((p) => `${p}\0`).join(''), ok: [1] })
-        for (const p of ci.out.toString('utf8').split('\0').filter(Boolean)) ignored.add(p)
-      }
-      for (const p of candidates) {
-        if (ignored.has(p)) continue
-        const abs = path.resolve(real, p)
-        if (!inside(real, abs) || !realParentInside(real, abs)) continue
-        try { if (fs.lstatSync(abs).isDirectory()) continue; fs.unlinkSync(abs) } catch { continue }
-        pruneEmptyDirs(real, path.dirname(abs))
+
+      // ---- apply: removals first (a case-only rename: the turn's name goes, then the original comes back) ----
+      const done: string[] = []
+      try {
+        for (const p of remove) {
+          const abs = path.resolve(real, p)
+          if (!inside(real, abs) || !realParentInside(real, abs) || !existsExact(real, p)) continue
+          if (fs.lstatSync(abs).isDirectory()) continue
+          fs.unlinkSync(abs)
+          done.push(p)
+          pruneEmptyDirs(real, path.dirname(abs))
+        }
+        if (back.length) {
+          const idx = path.join(r.gitDir, `mycel-checkpoint-index-${randomBytes(6).toString('hex')}`)
+          try {
+            await this.git(['read-tree', target], { cwd: folder, deadline, env: { GIT_INDEX_FILE: idx } })
+            await this.git(['checkout-index', '-f', '-z', '--stdin'], { cwd: folder, deadline, env: { GIT_INDEX_FILE: idx }, input: back.map((p) => `${p}\0`).join('') })
+            done.push(...back)
+          } finally { rmQuiet(idx); rmQuiet(`${idx}.lock`) }
+        }
+      } catch {
+        // stopped halfway: what was changed is said (the turns are not marked undone)
+        return { ok: false, code: 'partial', files: done.slice(0, 50) }
       }
       // those turns are undone (a later Undo of an earlier turn leaves them out)
       const prefix = chatRefPrefix(folder, chatId)
       await this.git(['update-ref', '--stdin'], { cwd: folder, deadline, input: todo.map((t) => `update ${prefix}undone/${t.before.n} ${t.after.commit}\n`).join('') })
-      return { ok: true }
+      return tooLarge.size ? { ok: true, tooLarge: [...tooLarge].sort().slice(0, 50) } : { ok: true }
     } catch {
       return { ok: false, code: 'failed' }
     } finally {
@@ -495,6 +551,19 @@ export class Checkpoints {
 
 function rmQuiet(f: string) { try { fs.rmSync(f, { force: true }) } catch {} }
 function exists(p: string) { try { fs.lstatSync(p); return true } catch { return false } }
+/** a name folded as a case-insensitive disk compares it */
+const fold = (p: string) => p.normalize('NFC').toLowerCase()
+/** `rel` is on disk under exactly this name, every part of it (a case-insensitive disk finds "A.txt" for "a.txt") */
+function existsExact(root: string, rel: string): boolean {
+  let dir = root
+  for (const part of rel.split('/')) {
+    let names: string[]
+    try { names = fs.readdirSync(dir) } catch { return false }
+    if (!names.some((n) => n.normalize('NFC') === part.normalize('NFC'))) return false
+    dir = path.join(dir, part)
+  }
+  return true
+}
 function insideOrSame(root: string, p: string) { return p === root || inside(root, p) }
 
 /** `abs` is inside `root` (not root itself) */

@@ -164,6 +164,18 @@ describe('checkpoints around a run (fake claude)', () => {
     await until(() => team.order.includes('done'))
   })
 
+  test.skipIf(process.platform === 'win32')('a run in a folder inside the linked one (another chat) makes the repository busy: no run or Undo there', async () => {
+    const { agent, folder, checkpoints } = setup({ repo: true })
+    const sub = path.join(folder, 'src')
+    await checkpoints.before('01900000-0000-7000-8000-0000000000ee', '01900000-0000-7000-8000-0000000000ef', sub)
+    expect(checkpoints.busyFolder(folder)).toBe(true)
+    expect(await checkpoints.undo(folder, CHAT, 0, false)).toEqual({ ok: false, code: 'busy' })
+    const team = fakeTeam()
+    expect((await agent.run('c1', runArgs(), { http: team.http, folder: { folder } })).error).toStartWith('busy')
+    checkpoints.drop('01900000-0000-7000-8000-0000000000ee')
+    expect(checkpoints.busyFolder(folder)).toBe(false)
+  })
+
   test('the cut-back: with the flag; else a fresh session with the note', () => {
     const a: { resume: string | null; message: string; rewind: { at: string | null; note: string } } = { resume: 'sess', message: 'go on', rewind: { at: null, note: 'The person undid the earlier changes.' } }
     expect(withRewind(a, true)).toEqual({ a: { ...a, resume: null, message: 'The person undid the earlier changes.\n\ngo on' }, extra: [] })

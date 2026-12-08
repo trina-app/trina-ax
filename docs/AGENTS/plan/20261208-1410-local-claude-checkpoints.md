@@ -105,3 +105,6 @@ Review fixes (2026-12-08):
   captures serialized per folder, one run or Undo per folder, refs namespaced by folder.
 - The cut-back flag is checked with the CLI first; the mark is used up only by a turn that went through (a failed one
   turns it into a fresh session with the note); a stopped turn records its last message.
+- Re-review: Undo plans first then applies (removals before write-backs: case-only renames), exact-case names, literal
+  pathspecs; busy and the lock per repository (folders inside one another); tracked ignored files captured (the
+  temporary index starts from HEAD); big files a turn changed listed as not undone; "Undo anyway" names what it deletes.

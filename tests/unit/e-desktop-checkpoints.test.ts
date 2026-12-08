@@ -90,7 +90,8 @@ describe('capture', () => {
     expect(files.some((f) => f.startsWith('node_modules') || f.startsWith('vendor'))).toBe(false)
     expect(git(d, 'ls-tree', '-r', c.commit).includes('160000')).toBe(false)
     const kept = execFileSync('git', ['cat-file', 'blob', `${chatRefPrefix(d, CHAT)}kept/0`], { cwd: d, env }).toString().split('\0')
-    expect(kept).toEqual(expect.arrayContaining(['debug.log', 'node_modules/', 'vendor/lib/', 'video.mov']))
+    expect(kept).toEqual(expect.arrayContaining(['debug.log', 'node_modules/', 'vendor/lib/']))
+    expect(kept.some((e) => /^\u0001\d+:\d+\u0001video\.mov$/.test(e))).toBe(true)
   })
 
   test('a folder that is not a git repository, a refused chat id', async () => {
@@ -276,7 +277,7 @@ describe('undo', () => {
     const t1 = await turn(d, cp, () => w(d, 'src/a.ts', 'turn 1\n'))
     w(d, 'src/a.ts', 'my fix after turn 1\n')
     await turn(d, cp, () => w(d, 'src/a.ts', 'turn 2\n'))
-    expect(await cp.undo(d, CHAT, t1.before)).toEqual({ ok: false, code: 'changed', files: ['src/a.ts'] })
+    expect(await cp.undo(d, CHAT, t1.before)).toEqual({ ok: false, code: 'changed', files: ['src/a.ts'], removes: [] })
     expect(r(d, 'src/a.ts')).toBe('turn 2\n')
   })
 
@@ -287,7 +288,7 @@ describe('undo', () => {
     w(d, 'src/a.ts', 'by the AI, then me\n')
     w(d, 'notes.md', 'mine, after the turn\n')
     w(d, 'README.md', 'edited by me\n')
-    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: false, code: 'changed', files: ['src/a.ts'] })
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: false, code: 'changed', files: ['src/a.ts'], removes: [] })
     expect(r(d, 'src/a.ts')).toBe('by the AI, then me\n')
     expect(await cp.undo(d, CHAT, t.before, true)).toEqual({ ok: true })
     expect(r(d, 'src/a.ts')).toBe('export const a = 1\n')
@@ -307,7 +308,7 @@ describe('undo', () => {
     expect(r(d, 'README.md')).toBe('chat B\n')
     const t2 = await turn(d, cp, () => w(d, 'src/a.ts', 'chat A again\n'))
     await turn(d, cp, () => w(d, 'src/a.ts', 'chat B on A\'s file\n'), OTHER)
-    expect(await cp.undo(d, CHAT, t2.before)).toEqual({ ok: false, code: 'changed', files: ['src/a.ts'] })
+    expect(await cp.undo(d, CHAT, t2.before)).toEqual({ ok: false, code: 'changed', files: ['src/a.ts'], removes: [] })
   })
 
   test('an ignored file a turn exposed (it emptied .gitignore) is never removed (review repro: .env deleted)', async () => {
@@ -322,14 +323,99 @@ describe('undo', () => {
     expect(r(d, '.env')).toBe('SECRET=1\n')
   })
 
-  test('a big file that was left out before the turn is never removed', async () => {
+  test('a big file that was left out before the turn is never removed; one a turn changed is said not undone', async () => {
     const d = repo()
     w(d, 'data.bin', Buffer.alloc(4096, 7))
+    w(d, 'film.mov', Buffer.alloc(4096, 1))
     const cp = new Checkpoints({ maxFileBytes: 1024 })
-    // the turn shrinks it under the cap: it shows as added
-    const t = await turn(d, cp, () => w(d, 'data.bin', 'small'))
-    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: true })
+    // the turn shrinks one under the cap (it shows as added) and changes the other (still too big)
+    const t = await turn(d, cp, () => { w(d, 'data.bin', 'small'); w(d, 'film.mov', Buffer.alloc(8192, 2)) })
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: true, tooLarge: ['data.bin', 'film.mov'] })
     expect(r(d, 'data.bin')).toBe('small')
+    expect(fs.statSync(path.join(d, 'film.mov')).size).toBe(8192)
+  })
+
+  test('a case-only rename (a case-insensitive disk too): never lost; an untracked file comes back under its old name', async () => {
+    const d = repo()
+    w(d, 'tracked.txt', 'tracked\n')
+    git(d, 'add', '-A'); git(d, 'commit', '-q', '-m', 'tracked')
+    w(d, 'notes.txt', 'keep me\n')
+    const cp = new Checkpoints()
+    const t = await turn(d, cp, () => {
+      fs.renameSync(path.join(d, 'notes.txt'), path.join(d, 'Notes.txt'))
+      fs.renameSync(path.join(d, 'tracked.txt'), path.join(d, 'Tracked.txt'))
+    })
+    const u = await cp.undo(d, CHAT, t.before)
+    expect(u.ok).toBe(true)
+    const names = fs.readdirSync(d)
+    expect(names).toContain('notes.txt')
+    expect(names).not.toContain('Notes.txt')
+    expect(r(d, 'notes.txt')).toBe('keep me\n')
+    // the tracked one: its content is there under one of the names, whatever git took the rename for
+    const tracked = names.find((n) => n.toLowerCase() === 'tracked.txt')!
+    expect(r(d, tracked)).toBe('tracked\n')
+  })
+
+  test('names git would read as pathspec magic or globs: planned and done like any other', async () => {
+    const d = repo()
+    w(d, 'a*b.txt', 'star\n')
+    git(d, 'add', '-A'); git(d, 'commit', '-q', '-m', 'star')
+    const cp = new Checkpoints()
+    const t = await turn(d, cp, () => { w(d, ':(glob)*', 'magic\n'); w(d, 'a*b.txt', 'changed\n'); w(d, 'aXb.txt', 'other\n') })
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: true })
+    expect(has(d, ':(glob)*')).toBe(false)
+    expect(has(d, 'aXb.txt')).toBe(false)
+    expect(r(d, 'a*b.txt')).toBe('star\n')
+    expect(r(d, 'src/a.ts')).toBe('export const a = 1\n')
+  })
+
+  test('a tracked file an ignore rule names: its edit is captured and undone, never deleted', async () => {
+    const d = repo()
+    w(d, 'app.log', 'tracked log\n')
+    git(d, 'add', '-f', 'app.log'); git(d, 'commit', '-q', '-m', 'log')
+    w(d, 'staged.log', 'staged\n')
+    git(d, 'add', '-f', 'staged.log')
+    const cp = new Checkpoints()
+    const t = await turn(d, cp, () => { w(d, 'app.log', 'edited\n'); w(d, 'staged.log', 'edited too\n') })
+    expect((await cp.stat(d, CHAT, t.before, t.after)).files.map((f) => f.path).sort()).toEqual(['app.log', 'staged.log'])
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: true })
+    expect(r(d, 'app.log')).toBe('tracked log\n')
+    expect(r(d, 'staged.log')).toBe('staged\n')
+  })
+
+  test.skipIf(process.getuid?.() === 0)('stopped halfway: the files already changed are said, the turn is not marked undone', async () => {
+    const d = repo()
+    w(d, 'ro/x.txt', 'one\n')
+    git(d, 'add', '-A'); git(d, 'commit', '-q', '-m', 'ro')
+    const cp = new Checkpoints()
+    const t = await turn(d, cp, () => { w(d, 'ro/x.txt', 'two\n'); w(d, 'new.txt', 'new\n') })
+    fs.chmodSync(path.join(d, 'ro'), 0o555)
+    fs.chmodSync(path.join(d, 'ro/x.txt'), 0o444)
+    try {
+      expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: false, code: 'partial', files: ['new.txt'] })
+    } finally { fs.chmodSync(path.join(d, 'ro'), 0o755); fs.chmodSync(path.join(d, 'ro/x.txt'), 0o644) }
+    expect(has(d, 'new.txt')).toBe(false)
+    // not marked undone: it can be done again (the half done is a change since the turn now: Undo anyway)
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: false, code: 'changed', files: ['new.txt'], removes: [] })
+    expect(await cp.undo(d, CHAT, t.before, true)).toEqual({ ok: true })
+    expect(r(d, 'ro/x.txt')).toBe('one\n')
+  })
+
+  test('two chats, one linked to the repository and one to a folder in it: one lock, the other chat\'s edits stay', async () => {
+    const d = repo()
+    const sub = path.join(d, 'sub')
+    w(sub, 's.txt', 'base\n')
+    git(d, 'add', '-A'); git(d, 'commit', '-q', '-m', 'sub')
+    const cp = new Checkpoints()
+    const t = await turn(d, cp, () => w(d, 'src/a.ts', 'chat A\n'))
+    await turn(sub, cp, () => w(sub, 's.txt', 'chat B\n'), OTHER)
+    expect(await cp.undo(d, CHAT, t.before)).toEqual({ ok: true })
+    expect(r(sub, 's.txt')).toBe('chat B\n')
+    // A's turn touched the file B changed later: a conflict, not A's change
+    const t2 = await turn(d, cp, () => w(sub, 's.txt', 'chat A in sub\n'))
+    await turn(sub, cp, () => w(sub, 's.txt', 'chat B again\n'), OTHER)
+    expect(await cp.undo(d, CHAT, t2.before)).toEqual({ ok: false, code: 'changed', files: ['sub/s.txt'], removes: [] })
+    expect(r(sub, 's.txt')).toBe('chat B again\n')
   })
 
   test('a folder in the way of a file is never removed: refused', async () => {

@@ -38,7 +38,7 @@ function fakeDesktop() {
       // the first Undo finds a file the person changed after the answer; "Undo anyway" goes on
       undo: async (o: { chatId: string; before: number; force?: boolean }) => {
         w.undoCalls.push(o)
-        return o.force ? { ok: true } : { ok: false, code: 'changed', files: ['README.md'] }
+        return o.force ? { ok: true, tooLarge: ['assets/demo.mov'] } : { ok: false, code: 'changed', files: ['README.md', 'tests/checkout.test.ts'], removes: ['tests/checkout.test.ts'] }
       },
     },
   }
@@ -103,9 +103,11 @@ test('desktop app: the Changes card, View diff and Undo (with Undo anyway); dark
   await expect(page.getByRole('dialog')).toContainText('이후 답변이 바꾼 것도 함께 되돌리고')
   await page.getByRole('button', { name: '변경 되돌리기' }).click()
   await expect(card.getByTestId('dev-changes-held')).toContainText('README.md')
+  await expect(card.getByTestId('dev-changes-held')).toContainText('tests/checkout.test.ts · 지움')
   await card.screenshot({ path: `${SHOTS}/changes-undo-anyway-dark.png` })
   await card.getByTestId('dev-changes-anyway').click()
   await expect(card.getByTestId('dev-changes-undone')).toHaveText('되돌림')
+  await expect(card.getByTestId('dev-changes-too-large')).toContainText('assets/demo.mov')
   await expect(card.getByTestId('dev-changes-undo')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { undoCalls: unknown[] }).undoCalls)).toEqual([
     { chatId: id, before: 0 },

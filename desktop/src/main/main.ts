@@ -480,11 +480,12 @@ const devCheckpoints = localEngines && terminal.available ? new DevCheckpoints({
   env: () => localEngines.env(),
   log: (msg, detail) => console.warn(`[desktop] ${msg}`, detail ?? ''),
   // "Undo anyway" overwrites files changed outside the answers: asked on the app's own dialog, never only on the page
-  confirmForce: async (files) => {
+  confirmForce: async ({ restores, removes }) => {
     if (!win) return false
     const L = locale()
-    const shown = files.slice(0, 20).join('\n') + (files.length > 20 ? '\n…' : '')
-    const r = await dialog.showMessageBox(win.win, { type: 'warning', message: t(L, 'checkpoints.forceTitle'), detail: `${t(L, 'checkpoints.forceDetail')}\n\n${shown}`, buttons: [t(L, 'checkpoints.forceOk'), t(L, 'checkpoints.forceCancel')], defaultId: 1, cancelId: 1, noLink: true })
+    const list = (files: string[]) => files.slice(0, 15).map((f) => `  ${f}`).join('\n') + (files.length > 15 ? '\n  …' : '')
+    const parts = [t(L, 'checkpoints.forceDetail'), ...(restores.length ? [`${t(L, 'checkpoints.forceRestores')}\n${list(restores)}`] : []), ...(removes.length ? [`${t(L, 'checkpoints.forceRemoves')}\n${list(removes)}`] : [])]
+    const r = await dialog.showMessageBox(win.win, { type: 'warning', message: t(L, 'checkpoints.forceTitle'), detail: parts.join('\n\n'), buttons: [t(L, 'checkpoints.forceOk'), t(L, 'checkpoints.forceCancel')], defaultId: 1, cancelId: 1, noLink: true })
     return r.response === 0
   },
 }) : null
