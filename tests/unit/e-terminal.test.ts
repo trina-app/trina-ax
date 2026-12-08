@@ -149,7 +149,7 @@ describe('wiring', () => {
     // the team page reaches the person's rules (list, remove; never an add), the chip, the composer's place, the folder
     // panel, a run's output and the linked folder's Claude Code sessions (read-only); never a run's input
     // (e-terminal-guard.test.ts: none of them answers)
-    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-auto-mode', 'bridge:terminal-chip', 'bridge:terminal-claude-sessions', 'bridge:terminal-claude-summary', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
+    expect([...new Set(main.match(/bridge:term[\w-]*/g))].sort()).toEqual(['bridge:terminal-auto-mode', 'bridge:terminal-chip', 'bridge:terminal-claude-link', 'bridge:terminal-claude-open', 'bridge:terminal-claude-recent', 'bridge:terminal-claude-sessions', 'bridge:terminal-claude-summary', 'bridge:terminal-claude-summary-by-id', 'bridge:terminal-composer', 'bridge:terminal-output', 'bridge:terminal-panel', 'bridge:terminal-remove-rule', 'bridge:terminal-rules'])
   })
   test("the card's page has the app's own CSP: no inline styles, scripts 'self'", () => {
     expect(main).not.toContain('TERM_CSP')

@@ -1,7 +1,7 @@
 // The text a Claude Code session's summary becomes before the person reviews it (lib/claudeSessionText.ts;
 // docs/AGENTS/plan/20261207-0954-continue-claude-session.md).
 import { expect, test } from 'bun:test'
-import { claudeSessionText, recentSession, sessionLabel, type ClaudeSessionInfo, type ClaudeSessionSummary } from '../../src/lib/claudeSessionText'
+import { claudeSessionText, sessionLabel, type ClaudeSessionSummary } from '../../src/lib/claudeSessionText'
 
 const L = { title: 'Session', goal: 'Goal', files: 'Files changed', commands: 'Last commands', stopped: 'Where it stopped', branch: 'Branch', truncated: 'Parts were left out.' }
 const summary = (o: Partial<ClaudeSessionSummary> = {}): ClaudeSessionSummary => ({
@@ -24,15 +24,6 @@ test('every part, labelled, in order', () => {
 test('empty parts are left out; truncated says so', () => {
   const s = claudeSessionText(summary({ title: null, goal: '  ', files: [], commands: [], lastState: null, branch: null, truncated: true }), L)
   expect(s).toBe('(Parts were left out.)')
-})
-
-const info = (id: string, updatedAt: string, o: Partial<ClaudeSessionInfo> = {}): ClaudeSessionInfo =>
-  ({ id, title: null, firstPrompt: null, startedAt: null, updatedAt, branch: null, source: 'cli', sizeBytes: 1, ...o })
-
-test('recent: the newest within 24 h, else none', () => {
-  const now = Date.parse('2026-12-07T12:00:00Z')
-  expect(recentSession([info('a', '2026-12-07T10:00:00Z'), info('b', '2026-12-07T11:00:00Z'), info('c', '2026-12-05T11:00:00Z')], now)?.id).toBe('b')
-  expect(recentSession([info('c', '2026-12-05T11:00:00Z'), info('d', 'not a date')], now)).toBeNull()
 })
 
 test('label: title, else first prompt on one line, else the fallback', () => {

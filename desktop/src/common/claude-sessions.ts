@@ -5,7 +5,7 @@
 // from the server (docs/decisions/20261202-local-app-known-paths.md). Nothing here sends anything anywhere.
 import fs from 'node:fs'
 import path from 'node:path'
-import { infoFromHead, newSummaryBuilder, projectSlug, CLAUDE_SESSION_LINE_MAX, type ClaudeSessionInfo, type ClaudeSessionSummary } from '@mycel/shared/claude-session'
+import { infoFromHead, newSummaryBuilder, projectSlug, CLAUDE_SESSION_LINE_MAX, type ClaudeSessionInfo, type ClaudeSessionSummary, type RecentClaudeSession } from '@mycel/shared/claude-session'
 import { SessionId } from '@mycel/shared/local-engine'
 
 /** the start of a file read for its list entry and to confirm its folder */
@@ -82,6 +82,111 @@ async function inFolder(lines: string[], real: string): Promise<boolean> {
   return false
 }
 
+async function headOf(fh: fs.promises.FileHandle, size: number): Promise<string[]> {
+  const head: string[] = []
+  await readLines(fh, 0, Math.min(LIST_HEAD, size), size, false, (l) => head.push(l))
+  return head
+}
+
+/** the list entry of a file whose head was read (and its end, for the newest title) */
+async function infoOf(fh: fs.promises.FileHandle, f: { id: string; size: number; mtimeMs: number }, head: string[]): Promise<ClaudeSessionInfo> {
+  const tail: string[] = []
+  if (f.size > LIST_HEAD) await readLines(fh, Math.max(LIST_HEAD, f.size - LIST_TAIL), f.size, f.size, true, (l) => tail.push(l))
+  return infoFromHead({ id: f.id, lines: [...head, ...tail], sizeBytes: f.size, mtime: new Date(f.mtimeMs).toISOString() })
+}
+
+/** The real folder a session file belongs to, from its own first `cwd` (docs/decisions/20261208-claude-session-home.md):
+ * an absolute path that is a folder now, whose slug is the name of the project dir the file is in (so the file really
+ * is that folder's); null for anything else, and for a sub-agent's (sidechain) file. */
+async function folderOfHead(head: string[], dirName: string): Promise<string | null> {
+  for (const l of head) {
+    if (!l.includes('"cwd"')) continue
+    let o: { cwd?: unknown; isSidechain?: unknown }
+    try { o = JSON.parse(l) as typeof o } catch { continue }
+    if (!o || typeof o.cwd !== 'string' || !o.cwd) continue
+    if (o.isSidechain === true || !path.isAbsolute(o.cwd)) return null
+    const real = await realpathOr(o.cwd)
+    if (!real || projectSlug(real) !== dirName) return null
+    try { return (await fs.promises.stat(real)).isDirectory() ? real : null } catch { return null }
+  }
+  return null
+}
+
+/** a real path with the home folder shown as `~` */
+async function homeShort(real: string, home: string): Promise<string> {
+  for (const h of new Set([home, (await realpathOr(home)) ?? home])) {
+    const base = h.replace(/[\\/]+$/, '')
+    if (!base) continue
+    if (real === base) return '~'
+    if (real.startsWith(base + path.sep)) return `~${real.slice(base.length)}`
+  }
+  return real
+}
+
+/** the project dirs under `<dataDir>/projects` (real folders only, never a symlink) */
+async function projectDirs(dataDir: string): Promise<{ name: string; dir: string }[]> {
+  const root = path.join(dataDir, 'projects')
+  try {
+    return (await fs.promises.readdir(root, { withFileTypes: true })).filter((d) => d.isDirectory() && !d.isSymbolicLink()).map((d) => ({ name: d.name, dir: path.join(root, d.name) }))
+  } catch { return [] }
+}
+
+/**
+ * The person's recent Claude Code sessions from any folder, newest first (the Home list;
+ * docs/decisions/20261208-claude-session-home.md): only `<uuid>.jsonl` files changed in the last `sinceMs` (48 h), whose
+ * own first `cwd` is a folder there now that the project dir is named after. Metadata (stat) first; only the heads of
+ * recent files are read. Stops at `limit` (8) or after `budgetMs` (1.5 s). Read-only; never throws.
+ */
+export async function listRecentClaudeSessions(o: { dataDir: string; home: string; sinceMs?: number; limit?: number; now?: number; budgetMs?: number }): Promise<RecentClaudeSession[]> {
+  const limit = o.limit ?? 8
+  const since = (o.now ?? Date.now()) - (o.sinceMs ?? 48 * 3600_000)
+  const started = Date.now()
+  const over = () => Date.now() - started > (o.budgetMs ?? 1500)
+  const out: RecentClaudeSession[] = []
+  try {
+    const found: { id: string; file: string; size: number; mtimeMs: number; name: string }[] = []
+    for (const d of await projectDirs(o.dataDir)) {
+      if (over()) break
+      let names: string[]
+      try { names = await fs.promises.readdir(d.dir) } catch { continue }
+      for (const f of await Promise.all(names.map((n) => sessionFile(d.dir, n)))) if (f && f.mtimeMs >= since) found.push({ ...f, name: d.name })
+    }
+    found.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    for (const f of found) {
+      if (out.length >= limit || over()) break
+      try {
+        const fh = await fs.promises.open(f.file, 'r')
+        try {
+          const head = await headOf(fh, f.size)
+          const real = await folderOfHead(head, f.name)
+          if (!real) continue
+          out.push({ ...(await infoOf(fh, f, head)), folderName: path.basename(real) || real, folderPath: await homeShort(real, o.home) })
+        } finally { await fh.close() }
+      } catch {}
+    }
+  } catch {}
+  return out
+}
+
+/** A session found by its id alone, and its real folder taken from the session's own first `cwd` (the same checks as
+ * the Home list); null when there is none. The caller never names a path. Never throws. */
+export async function findClaudeSession(id: string, o: { dataDir: string }): Promise<{ folder: string; info: ClaudeSessionInfo } | null> {
+  if (!SessionId.safeParse(id).success) return null
+  try {
+    for (const d of await projectDirs(o.dataDir)) {
+      const f = await sessionFile(d.dir, `${id}.jsonl`)
+      if (!f) continue
+      const fh = await fs.promises.open(f.file, 'r')
+      try {
+        const head = await headOf(fh, f.size)
+        const folder = await folderOfHead(head, d.name)
+        if (folder) return { folder, info: await infoOf(fh, f, head) }
+      } finally { await fh.close() }
+    }
+  } catch {}
+  return null
+}
+
 async function projectDir(folder: string, dataDir: string): Promise<{ real: string; dir: string } | null> {
   const real = await realpathOr(folder)
   return real ? { real, dir: path.join(dataDir, 'projects', projectSlug(real)) } : null
@@ -103,12 +208,9 @@ export async function listClaudeSessions(folder: string, o: { dataDir: string; l
       try {
         const fh = await fs.promises.open(f.file, 'r')
         try {
-          const head: string[] = []
-          await readLines(fh, 0, Math.min(LIST_HEAD, f.size), f.size, false, (l) => head.push(l))
+          const head = await headOf(fh, f.size)
           if (!(await inFolder(head, p.real))) continue
-          const tail: string[] = []
-          if (f.size > LIST_HEAD) await readLines(fh, Math.max(LIST_HEAD, f.size - LIST_TAIL), f.size, f.size, true, (l) => tail.push(l))
-          out.push(infoFromHead({ id: f.id, lines: [...head, ...tail], sizeBytes: f.size, mtime: new Date(f.mtimeMs).toISOString() }))
+          out.push(await infoOf(fh, f, head))
         } finally { await fh.close() }
       } catch {}
     }
@@ -126,8 +228,7 @@ export async function summarizeClaudeSession(folder: string, id: string, o: { da
     if (!f) return null
     const fh = await fs.promises.open(f.file, 'r')
     try {
-      const head: string[] = []
-      await readLines(fh, 0, Math.min(LIST_HEAD, f.size), f.size, false, (l) => head.push(l))
+      const head = await headOf(fh, f.size)
       if (!(await inFolder(head, p.real))) return null
       const b = newSummaryBuilder({ id, folder: p.real })
       const big = f.size > SUMMARY_HEAD + SUMMARY_TAIL
