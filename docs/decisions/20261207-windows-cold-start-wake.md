@@ -34,4 +34,6 @@
 - **Tests:** `tests/unit/e-desktop-chrome-profiles.test.ts` (the cold-start commands on win32, darwin and linux, the
   focus-back on hello), `tests/unit/e-desktop-focus-back.test.ts`. A real Windows run checks the timing and the
   foreground.
+- **Later:** [20261208-windows-chrome-cold-start-focus](20261208-windows-chrome-cold-start-focus.md): on Windows the
+  started browser opens minimised and the wake page gets its own window, so the app keeps the foreground.
 - **Version impact:** patch (a fix in the desktop app).

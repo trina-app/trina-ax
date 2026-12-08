@@ -1,6 +1,6 @@
 # Windows: a browser the app starts for the AI does not take the foreground
 
-- Date (UTC): 2026-12-08 08:55
+- Date (UTC): 2026-12-08 08:48
 - Branch: `fix/windows-chrome-cold-start-focus`
 - Status: in progress
 - Where: desktop/src/common/chrome-profiles.ts (how the app starts the browser). Why: the foreground is lost when
