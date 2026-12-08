@@ -6,13 +6,15 @@
 // itself to its folder, registers itself with every Chrome-family browser, adds its MCP server to Claude Code, Codex and
 // the Claude app (each only when found, through the app's own command) and adds its skill, exactly as the separate
 // installer does. A download that fails or does not match runs nothing; the next start or the hourly check tries again,
-// and Settings says it sets itself up once online.
+// and Settings says why (offline: it sets itself up once online; a file that did not match: it could not) with "Try
+// again" (set(true)).
 //
 // One copy: the program lives where the separate installer puts it (~/.trina-chrome/bin/trina-chrome,
 // %LOCALAPPDATA%\trina-chrome\bin\trina-chrome.exe). The installed one runs when it is as new as the pin or newer (no
 // download). Runs when the switch is on and: never run yet, the app or the program changed version, the program is
 // gone, the last setup found nothing, the last download failed, or a day passed (an AI app installed since). Off: the
-// installed program's `uninstall` (only what install added). A mark file in the helper's folder says the app made the
+// installed program's `uninstall` (only what install added); before it, the app copies the program into its own data
+// folder (chrome-local-kept), so on again runs that copy instead of downloading the same file (the copy goes once used). A mark file in the helper's folder says the app made the
 // setup (no program was there before): the Windows uninstaller then removes it too (build-resources/installer.nsh).
 //
 // No Electron import (tests/unit/e-desktop-chrome-local.test.ts drives it with a fake download and fake programs, and a
@@ -31,8 +33,9 @@ import { engineSearchDirs } from '../common/local-engine'
 export type ChromeLocalApp = 'claude' | 'codex' | 'claude-desktop'
 export interface ChromeLocalAppResult { app: ChromeLocalApp; state: 'added' | 'absent' | 'failed' }
 /** what Settings › AI browser shows: the switch, whether a setup runs now, what the last setup found (null: none yet,
- * or the helper's folder is gone), and whether the last download failed (offline: it sets itself up once online) */
-export interface ChromeLocalState { on: boolean; busy: boolean; apps: ChromeLocalAppResult[] | null; offline?: boolean }
+ * or the helper's folder is gone), and why the last download failed (offline: no network, it sets itself up once
+ * online; checkFailed: a file that did not match the pin, which being online does not fix) */
+export interface ChromeLocalState { on: boolean; busy: boolean; apps: ChromeLocalAppResult[] | null; offline?: boolean; checkFailed?: boolean }
 
 export interface ChromeLocalDeps {
   userData: string
@@ -90,7 +93,7 @@ export function compareVersions(a: string, b: string): number | null {
   return 0
 }
 
-interface Record_ { on?: boolean; appVersion?: string; helperVersion?: string; at?: number; failedAt?: number }
+interface Record_ { on?: boolean; appVersion?: string; helperVersion?: string; at?: number; failedAt?: number; failedKind?: 'network' | 'check' }
 
 const defaultRun: NonNullable<ChromeLocalDeps['run']> = (file, args, o) => new Promise((resolve) => {
   execFile(file, args, { env: o.env, cwd: o.cwd, timeout: o.timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (err, stdout, stderr) => {
@@ -100,8 +103,11 @@ const defaultRun: NonNullable<ChromeLocalDeps['run']> = (file, args, o) => new P
 })
 
 
-/** why a download was not used (the log says which; nothing runs either way) */
-export class DownloadError extends Error {}
+/** why a download was not used (the log says which; nothing runs either way): `network`, no answer or a server error
+ * (online later fixes it); `check`, a file that is not the pinned one (wrong size or sha256, or not there: a 4xx) */
+export class DownloadError extends Error {
+  constructor(message: string, readonly kind: 'network' | 'check' = 'check') { super(message) }
+}
 
 export class ChromeLocalSetup {
   private readonly platform: string
@@ -172,9 +178,15 @@ export class ChromeLocalSetup {
   state(): ChromeLocalState {
     const on = this.on()
     const apps = on ? this.apps() : null
-    const offline = on && !apps && !!this.record().failedAt
-    return { on, busy: this.busy || (on && this.first && this.available()), apps, ...(offline ? { offline: true } : {}) }
+    const rec = this.record()
+    const failed = on && !apps && !!rec.failedAt
+    return { on, busy: this.busy || (on && this.first && this.available()), apps, ...(failed ? (rec.failedKind === 'check' ? { checkFailed: true } : { offline: true }) : {}) }
   }
+
+  /** the copy of the program the app keeps in its own data folder when the switch goes off (the helper's uninstall
+   * removes its whole folder): on again runs it instead of downloading the same file again */
+  kept(): string { return path.join(this.d.userData, 'chrome-local-kept', this.platform === 'win32' ? 'trina-chrome.exe' : 'trina-chrome') }
+  private dropKept() { fs.rmSync(path.dirname(this.kept()), { recursive: true, force: true }) }
 
   /** the person asked for no skill (`install --no-skill`): the app keeps that choice */
   private skillRefused(): boolean {
@@ -234,7 +246,7 @@ export class ChromeLocalSetup {
           const timer = setTimeout(() => ctl.abort(), DOWNLOAD_MS)
           try {
             const res = await (this.d.fetch ?? fetch)(w.url, { signal: ctl.signal, redirect: 'follow' })
-            if (!res.ok || !res.body) throw new DownloadError(`${w.asset}: HTTP ${res.status}`)
+            if (!res.ok || !res.body) throw new DownloadError(`${w.asset}: HTTP ${res.status}`, res.status >= 500 || res.status === 429 || res.status === 408 ? 'network' : 'check')
             const reader = res.body.getReader()
             for (;;) {
               const { done, value } = await reader.read()
@@ -242,7 +254,7 @@ export class ChromeLocalSetup {
               if (value) write(value)
             }
           } catch (e) {
-            throw e instanceof DownloadError ? e : new DownloadError(`${w.asset}: ${String((e as Error)?.message ?? e)}`)
+            throw e instanceof DownloadError ? e : new DownloadError(`${w.asset}: ${String((e as Error)?.message ?? e)}`, 'network')
           } finally { clearTimeout(timer) }
         }
       } finally { fs.closeSync(out) }
@@ -281,7 +293,13 @@ export class ChromeLocalSetup {
     let program = inst
     let version = iv
     let temp: string | null = null
-    if (!useInstalled) {
+    // the copy kept when the switch went off: as new as the pin or newer, it runs as the installed one would (no download)
+    if (!useInstalled && fs.existsSync(this.kept())) {
+      const kv = await this.version(this.kept())
+      if (kv && (compareVersions(kv, w.version) ?? -1) >= 0) { program = this.kept(); version = kv }
+      else this.dropKept()
+    }
+    if (!useInstalled && program === inst) {
       try {
         const got = await this.download()
         program = got.file
@@ -290,7 +308,7 @@ export class ChromeLocalSetup {
       } catch (e) {
         // nothing runs: the next start or the hourly check tries again; Settings says it sets itself up once online
         this.d.log?.('chrome-local: download failed, nothing was run', String((e as Error)?.message ?? e))
-        this.save({ ...this.record(), failedAt: now })
+        this.save({ ...this.record(), failedAt: now, failedKind: e instanceof DownloadError ? e.kind : 'network' })
         return
       }
     }
@@ -304,11 +322,13 @@ export class ChromeLocalSetup {
     }
     // (turned off while this ran: set() waits for it, then removes what it added)
     if (this.record().on === false) return
+    // the kept copy is in place again: the app's own one goes
+    if (program === this.kept() && fs.existsSync(inst)) this.dropKept()
     if (!had && fs.existsSync(inst)) {
       try { fs.writeFileSync(this.p().join(this.base(), APP_MARK), 'set up by the desktop app; its uninstaller removes this setup\n', { mode: 0o600 }) } catch { /* the uninstaller leaves it */ }
     }
     const after = fs.existsSync(inst) ? await this.version(inst) : version
-    const { failedAt: _f, ...rest } = this.record()
+    const { failedAt: _f, failedKind: _k, ...rest } = this.record()
     this.save({ ...rest, appVersion: this.d.appVersion, helperVersion: after ?? version ?? undefined, at: now })
   }
 
@@ -316,13 +336,19 @@ export class ChromeLocalSetup {
   private async removeNow(): Promise<void> {
     const inst = this.installed()
     if (!fs.existsSync(inst)) return
+    // a copy for on again (no new download); the helper's folder still goes as a whole
+    try {
+      fs.mkdirSync(path.dirname(this.kept()), { recursive: true })
+      fs.copyFileSync(inst, this.kept())
+      if (this.platform !== 'win32') fs.chmodSync(this.kept(), 0o700)
+    } catch (e) { this.d.log?.('chrome-local: could not keep a copy', String((e as Error)?.message ?? e)); this.dropKept() }
     const r = await this.run(inst, ['uninstall'], INSTALL_MS)
     this.d.log?.('chrome-local: removed', { program: inst, code: r.code, out: r.out.slice(-4000) })
   }
 
-  /** the switch: on sets up now, off removes exactly what the setup added */
+  /** the switch: on sets up now (also Settings' "Try again" after a failure), off removes exactly what the setup added */
   async set(on: boolean): Promise<ChromeLocalState> {
-    const { at: _a, helperVersion: _h, failedAt: _f, ...rest } = this.record()
+    const { at: _a, helperVersion: _h, failedAt: _f, failedKind: _k, ...rest } = this.record()
     this.save({ ...rest, on })
     if (this.running) await this.running.catch(() => {})
     if (on) await this.ensure(true)

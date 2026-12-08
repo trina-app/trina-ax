@@ -19,8 +19,11 @@
 - **Rule, the download:** when the installed program is missing or older than the pin, the app downloads only this
   computer's file from the release, into a new folder in the system's temporary folder, counting its size and sha256
   while it writes. A wrong size, a wrong sha256, an HTTP error or no network: the file goes and nothing runs. The
-  download is tried again at the next start or the hourly check, and Settings says "Sets itself up once you're online"
-  ("인터넷 연결 후 자동으로 설정돼요"). A matching file runs the helper's own `install --profiles=check` (the
+  download is tried again at the next start or the hourly check. The app keeps which kind of failure it was: no
+  network, a timeout or a server error (5xx, 408, 429) and Settings says "Sets itself up once you're online"
+  ("인터넷 연결 후 자동으로 설정돼요"); a file that is not the pinned one (wrong size or sha256, or a 4xx) and it says
+  "The downloaded file didn't match, so it isn't set up" ("받은 파일이 맞지 않아 설정하지 못했어요"), since being online does
+  not fix that. A matching file runs the helper's own `install --profiles=check` (the
   double-click installer's: no browser window opens; every profile with the extension turns itself on), which copies
   itself to its folder; the temporary folder goes after.
 - **Rule, what runs and when:** the app writes nothing of the setup itself; the helper's own `install` and `uninstall`
@@ -40,17 +43,28 @@
   copied, from `~/.trina-chrome/bin`, started by the app, by Chrome or by Claude Code, as the setup command's download
   with curl does. Checked on a Mac with a packaged build (PR #1266).
 - **Rule, undo:** the switch off runs the installed program's `uninstall`: the host manifests (Windows: the HKCU keys
-  that point at our manifest), our MCP entries (only an entry that is ours), our unchanged skill, the folder. It stays
+  that point at our manifest), our MCP entries (only an entry that is ours), our unchanged skill, the folder. Just
+  before it, the app copies the program into its own data folder (`chrome-local-kept`); on again runs that copy (when
+  it is as new as the pin) instead of downloading the same 90 to 120 MB again, and removes it once the program is back
+  in place. The helper's folder and the AI apps' entries still go exactly as before: only the app's own data folder
+  keeps the file while the switch is off (walk of PR #1266: off then on downloaded the whole file again). It stays
   off over restarts and updates (`chrome-local.json` in the app's data folder); turning it on sets it up at once. When
   the app made the setup (no program was there before) it leaves the mark file `by-desktop-app` in the helper's
   folder; the Windows uninstaller (not an update) then runs the helper's own uninstall. A setup the separate installer
   made first is left to that installer's Remove. Mac and Linux have no uninstall step for an app: the setup stays and
   keeps working.
-- **Rule, Settings › AI browser:** one row at the top, **Also use in Claude Code · Codex · the Claude app** (ko "Claude
-  Code · Codex · Claude 앱에서도 쓰기"), a switch, on by default; one line under it: "Added to Claude Code, Codex", "No AI
-  apps found", "Sets itself up once you're online", or "Setting up…" while it runs (and "Couldn't add to …" for an app
-  that has another server of our name). Desktop app only (bridge `chromeLocal`); shown also when the team server has no
-  browser links.
+- **Rule, Settings › AI browser:** one row of its own below the browsers and the linked profiles, after a hairline,
+  **Also use in Claude Code, Codex and Claude** (ko "Claude Code · Codex · Claude 앱에서도 쓰기"), a switch, on by
+  default; always one line under it, so the row never changes height: "Added to Claude Code and Codex" (the list in
+  each language's own way; with no Chrome, Edge or Brave on the computer: "… Works once you install Chrome, Edge or
+  Brave", so it agrees with the note above), "No AI apps found", "Sets itself up once you're online" (no network or a
+  server error), "The downloaded file didn't match, so it isn't set up" (a wrong size or sha256, or no such file),
+  "Couldn't add to …" (an app that has another server of our name), "Setting up…" or "Turning off…" while a step runs,
+  and "Off". Every failed line ends with one small text button, **Try again**, which is the switch's on again: it runs
+  the installed (or kept) program when it is as new as the pin, else downloads. Desktop app only (bridge
+  `chromeLocal`), at any window width: below 768 px, where Settings › AI browser folds into 트리나에게 허용한 것 and "Your
+  browsers" is not shown, the row is there alone; shown also when the team server has no browser links (walk of PR
+  #1266, 2026-12-08).
 - **Rule, team and local in one profile:** nothing changes in the extension. A team-linked profile keeps its team
   connection (WebSocket and the app's `com.mycel.chrome_host`) and also turns standalone on by itself once the helper is
   there (`local.ts` `autoLocal` does not look at the team link); the transport decides which settings a call uses, and
@@ -70,7 +84,8 @@
 - **Left out:** removing the setup when the app is deleted on a Mac or Linux; the store builds (Mac App Store,
   Microsoft Store); a proxy setting for the download (it uses the system's network as the app does).
 - **Tests:** `tests/unit/e-desktop-chrome-local.test.ts` (the pin, only this computer's file, size and sha256 checked
-  before anything runs, offline and retry, which program runs and when, one copy, the switch, the mark, no helper in
-  the packages, the NSIS step), `web/test/unit/chrome-link.test.tsx` (the row). By hand: a packaged Mac build and a
+  before anything runs, offline and retry, the failure kind, the kept copy on again, which program runs and when, one copy, the switch, the mark, no helper in
+  the packages, the NSIS step), `web/test/unit/chrome-link.test.tsx` (the row: every line, Try again, the place, no browser),
+  `web/test/unit/browser-settings.test.tsx` (the row in a narrow window). By hand: a packaged Mac build and a
   Windows build, each with `MYCEL_DESKTOP_USER_DATA` and a made-up HOME, downloading from the real release (PR #1266).
 - **Version impact:** minor (the desktop app sets up a new connection by itself and Settings gets a new row).

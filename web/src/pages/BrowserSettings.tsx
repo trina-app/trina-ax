@@ -29,7 +29,8 @@ import { useMeStrict, useSession } from '../store/session'
 import { toast } from '../store/ui'
 import { Badge, Button, Skeleton, Switch, confirmDialog } from '../components/ui'
 import { Tooltip } from '../components/Tooltip'
-import { ChromeLinkSettings } from '../components/settings/ChromeLink'
+import { ChromeLinkSettings, ChromeLocalSettings } from '../components/settings/ChromeLink'
+import { useFreeRoam } from '../store/demo'
 
 export interface BrowserSettingsViewProps {
   /** the desktop app's in-app browser setting; null while the app answers; undefined outside the desktop app */
@@ -309,6 +310,7 @@ export function BrowserSettings({ bridge, part = false, chrome = false }: { brid
     bridge.clearSites().then((x) => x && setS(x), fail)
   }
   const chromeHere = chrome && !part
+  const freeRoam = useFreeRoam()
   // on the web "Allow all websites" is here only while it is on (turned on by an address card), and stays after it is
   // turned off here until the page closes, as the dialog keeps the section (SettingsDialog.tsx): else "Your Chrome" is
   // the whole page
@@ -327,5 +329,7 @@ export function BrowserSettings({ bridge, part = false, chrome = false }: { brid
       chromeBelow={chromeHere}
     />
   )
-  return chromeHere ? <>{view}<ChromeLinkSettings /></> : view
+  // the desktop app's row for the person's own AI apps is there at any width: below 768 px "Your browsers" is not, and
+  // this section folds into 트리나에게 허용한 것 (walk of PR #1266); never in a free-roam demo
+  return chromeHere ? <>{view}<ChromeLinkSettings /></> : <>{view}{!freeRoam && <ChromeLocalSettings />}</>
 }

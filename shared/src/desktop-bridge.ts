@@ -674,9 +674,11 @@ export interface DesktopChromeLocal {
   busy: boolean
   /** what the last setup found per app (null: none yet, or off) */
   apps: { app: 'claude' | 'codex' | 'claude-desktop'; state: 'added' | 'absent' | 'failed' }[] | null
-  /** the program could not be downloaded yet (no internet, or a file that did not match): it sets itself up once
-   * online. Older apps never say it. */
+  /** the program could not be downloaded yet (no internet or a server error): it sets itself up once online. Older
+   * apps also said it for a file that did not match. */
   offline?: boolean
+  /** the downloaded file did not match the pin (size or sha256): being online does not fix it. Older apps never say it. */
+  checkFailed?: boolean
 }
 
 /** One browser profile of this computer (Local State `profile.info_cache`). */
