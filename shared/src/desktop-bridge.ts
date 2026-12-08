@@ -599,8 +599,9 @@ export interface DesktopBridge {
     /** Auto mode's sheet (docs/decisions/20261206-terminal-auto-mode.md): 매번 묻기 / 자동 on the app's own card; the page
      * only opens it (the composer's pill, the one-time question). `first`: the one-time question (null when it was shown
      * on this computer already); `team`: the team value; `off`: why the AI's connection cannot use Auto. Resolves to the
-     * mode chosen (null: no answer); the page then saves it as the person's own value. Absent: an older app. */
-    autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection' }): Promise<'ask' | 'auto' | null>
+     * mode chosen (null: no answer); the page then saves it as the person's own value. `at`: the pill's box in the page's
+     * CSS pixels, so the sheet opens beside it (an older app ignores it and places the sheet like a run card). */
+    autoMode?(o?: { first?: boolean; team?: 'allowed' | 'default'; off?: 'engine' | 'gateway' | 'office-login' | 'connection'; at?: DesktopBox }): Promise<'ask' | 'auto' | null>
     /** the local Claude Code sessions of the shown chat's linked folder (docs/decisions/20261207-continue-claude-session.md); folder null = the chat has no linked folder */
     claudeSessions?(): Promise<{ folder: string | null; sessions: ClaudeSessionInfo[] }>
     /** a deterministic summary of one of those sessions, or null */

@@ -51,7 +51,7 @@ import type { TeamIo, TerminalHost, TermProject } from './terminal'
 import type { SyncHttp } from './sync/engine'
 import { chatOfUrl } from '../common/terminal'
 import type { DevAgentHttp } from '../common/dev-agent'
-import { cardRect, cardResized, panelRect, type Box } from '../common/run-card-place'
+import { anchoredRect, cardRect, cardResized, panelRect, type Box } from '../common/run-card-place'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
 export type Mode = 'welcome' | 'team' | 'offline'
@@ -1886,6 +1886,15 @@ export class AppWindow {
    * taken for the card, and the chip's box only places the panel (review B2) */
   private composer: Box | null = null
   private chipBox: Box | null = null
+  /** the composer's Auto pill, in the page's CSS pixels, while the mode sheet it opened shows: the sheet goes beside it
+   * (anchoredRect). null: the sheet came from elsewhere (a run card's link) and is placed like a run card. */
+  private autoPill: Box | null = null
+  /** The pill's box for the mode sheet it is opening (null once that sheet is answered). */
+  autoSheetAt(box: Box | null) {
+    this.autoPill = box
+    this.cardAt = null
+    this.layout()
+  }
   /** the height the card's page asked for (its content) */
   private cardWant = 0
   /** the card's place while a question shows: frozen until the window is resized (review B2) */
@@ -1976,10 +1985,12 @@ export class AppWindow {
     let rect: Electron.Rectangle
     if (s.ask) {
       const winKey = `${column.width}x${column.height}`
+      // the mode sheet a tap on the pill opened: beside the pill (its height follows its content there too)
+      const pill = s.ask.kind === 'auto-mode' && !s.ask.autoFirst ? scale(this.autoPill) : null
       if (!this.cardAt || this.cardAt.id !== s.ask.id || this.cardAt.win !== winKey) {
-        this.cardAt = { id: s.ask.id, rect: cardRect(column, scale(this.composer), this.cardWant), win: winKey, want: this.cardWant }
+        this.cardAt = { id: s.ask.id, rect: pill ? anchoredRect(column, pill, this.cardWant) : cardRect(column, scale(this.composer), this.cardWant), win: winKey, want: this.cardWant }
       } else if (this.cardAt.want !== this.cardWant) {
-        this.cardAt = { ...this.cardAt, rect: cardResized(this.cardAt.rect, column, this.cardWant), want: this.cardWant }
+        this.cardAt = { ...this.cardAt, rect: pill ? anchoredRect(column, pill, this.cardWant) : cardResized(this.cardAt.rect, column, this.cardWant), want: this.cardWant }
       }
       rect = this.cardAt.rect
     } else {

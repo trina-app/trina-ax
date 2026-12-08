@@ -15,6 +15,17 @@ export function localEngineHere(o: { chat: Pick<Chat, 'deletedAt' | 'shared' | '
   return !!c && !c.deletedAt && !c.shared && !c.sideRoomId && !c.confidential && !o.guest && !o.allConfidential && o.paneVersion >= TERMINAL_BRIDGE_VERSION_DEV_AGENT
 }
 
+/**
+ * Whether a new chat's box (Home, a project's page) may offer Local Claude Code (Local Claude Code QA 12-08: it was
+ * offered only once the chat existed, so nobody could start one with it): the chat being started is the person's own
+ * private chat (not shared in a team project; not a guest; not while every chat is confidential), in a desktop app that
+ * runs it. The chat is made private on send; with no folder linked yet, the app asks for one on its card before the run
+ * (desktop main/terminal.ts chatFolderAsk).
+ */
+export function localEngineNew(o: { shared: boolean; guest: boolean; allConfidential: boolean; paneVersion: number }): boolean {
+  return !o.shared && !o.guest && !o.allConfidential && o.paneVersion >= TERMINAL_BRIDGE_VERSION_DEV_AGENT
+}
+
 /** the desktop app's reasons a run did not start (desktop/src/main/dev-agent.ts NO and run()), each with what to do */
 const LOCAL_ERROR: Record<string, MessageKey> = {
   no_folder: 'devAgent.error.no_folder',

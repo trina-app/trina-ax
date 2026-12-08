@@ -11,7 +11,7 @@ import { homeWalk, longRunning, promptBefore, runOutputText, runStepText, runWor
 import { runRisks } from '../../desktop/src/common/run-risk'
 
 const runRisk = (c: string, o: { home: string; folderIsHome: boolean; outside?: boolean }) => runRisks(c, o)[0]?.kind ?? null
-import { CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, panelRect } from '../../desktop/src/common/run-card-place'
+import { anchoredRect, CARD_LIFT, CARD_MIN_WIDTH, cardRect, cardResized, PANEL_WIDTH, panelRect } from '../../desktop/src/common/run-card-place'
 import { clearFolderSuggestions, linuxUserDirs, nameScore, suggestFolders } from '../../desktop/src/main/folder-suggest'
 import { newFolderName, newFolderSource, pickedFolder, safeFolderName } from '../../desktop/src/main/terminal'
 
@@ -166,6 +166,29 @@ describe('the card\'s place (B2)', () => {
     expect(p.x + p.width).toBeLessThanOrEqual(col.x + col.width)
     expect(p.y).toBe(40 + 10 + 28 + 6)
     expect(panelRect(col, null, 300).y).toBe(40 + 56)
+  })
+  // Local Claude Code QA 12-08: the mode sheet the Auto pill opened floated near the column's bottom, far from the pill
+  // on Home (the box high on a tall window)
+  test('the Auto pill\'s sheet: beside the pill, above it when it fits, its left edge in line', () => {
+    const tall = { x: 0, y: 28, width: 1900, height: 1920 }
+    const pill = { x: 640, y: 520, width: 64, height: 32 }
+    const r = anchoredRect(tall, pill, 240)
+    expect(r).toEqual({ x: 640, y: 28 + 520 - 6 - 240, width: PANEL_WIDTH, height: 240 })
+  })
+  test('the pill near the top: below it; no room either way: the larger side, capped; always inside the column', () => {
+    const r = anchoredRect(col, { x: 300, y: 60, width: 64, height: 32 }, 240)
+    expect(r.y).toBe(40 + 60 + 32 + 6)
+    const short = { x: 0, y: 0, width: 1200, height: 300 }
+    const s = anchoredRect(short, { x: 300, y: 200, width: 64, height: 32 }, 400)
+    expect(s.y).toBeGreaterThanOrEqual(0)
+    expect(s.y + s.height).toBeLessThanOrEqual(200)
+    for (const box of [{ x: -5000, y: -9000, width: 99999, height: 5 }, { x: 5000, y: 99999, width: 10, height: 10 }, { x: NaN, y: 1, width: 1, height: 1 }]) {
+      const a = anchoredRect(col, box, 300)
+      expect(a.x).toBeGreaterThanOrEqual(col.x)
+      expect(a.x + a.width).toBeLessThanOrEqual(col.x + col.width)
+      expect(a.y).toBeGreaterThanOrEqual(col.y)
+      expect(a.y + a.height).toBeLessThanOrEqual(col.y + col.height)
+    }
   })
 })
 

@@ -132,7 +132,7 @@ async function projectDirs(dataDir: string): Promise<{ name: string; dir: string
 }
 
 /**
- * The person's recent Claude Code sessions from any folder, newest first (the Home list;
+ * The person's recent Claude Code sessions from any folder, started in the CLI in a terminal, newest first (the Home list;
  * docs/decisions/20261208-claude-session-home.md): only `<uuid>.jsonl` files changed in the last `sinceMs` (48 h), whose
  * own first `cwd` is a folder there now that the project dir is named after. Metadata (stat) first; only the heads of
  * recent files are read. Stops at `limit` (8) or after `budgetMs` (1.5 s). Read-only; never throws.
@@ -160,7 +160,10 @@ export async function listRecentClaudeSessions(o: { dataDir: string; home: strin
           const head = await headOf(fh, f.size)
           const real = await folderOfHead(head, f.name)
           if (!real) continue
-          out.push({ ...(await infoOf(fh, f, head)), folderName: path.basename(real) || real, folderPath: await homeShort(real, o.home) })
+          const info = await infoOf(fh, f, head)
+          // only sessions started in the CLI in a terminal (docs/decisions/20261208-claude-sessions-terminal-only.md)
+          if (info.source !== 'cli') continue
+          out.push({ ...info, folderName: path.basename(real) || real, folderPath: await homeShort(real, o.home) })
         } finally { await fh.close() }
       } catch {}
     }
@@ -192,7 +195,8 @@ async function projectDir(folder: string, dataDir: string): Promise<{ real: stri
   return real ? { real, dir: path.join(dataDir, 'projects', projectSlug(real)) } : null
 }
 
-/** The folder's Claude Code sessions, newest first (at most `limit`, default 20). Never throws. */
+/** The folder's Claude Code sessions started in the CLI in a terminal, newest first (at most `limit`, default 20).
+ * Never throws. */
 export async function listClaudeSessions(folder: string, o: { dataDir: string; limit?: number }): Promise<ClaudeSessionInfo[]> {
   const limit = o.limit ?? 20
   try {
@@ -210,7 +214,11 @@ export async function listClaudeSessions(folder: string, o: { dataDir: string; l
         try {
           const head = await headOf(fh, f.size)
           if (!(await inFolder(head, p.real))) continue
-          out.push(await infoOf(fh, f, head))
+          const info = await infoOf(fh, f, head)
+          // only sessions started in the CLI in a terminal: an SDK program's or another app's runs flood the list
+          // (docs/decisions/20261208-claude-sessions-terminal-only.md)
+          if (info.source !== 'cli') continue
+          out.push(info)
         } finally { await fh.close() }
       } catch {}
     }

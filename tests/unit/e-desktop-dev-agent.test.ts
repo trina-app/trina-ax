@@ -429,3 +429,63 @@ describe('the chat\'s folder (TerminalHost.chatFolder)', () => {
     expect(await t.chatFolder('team', 'chat1')).toEqual({ no: 'no_folder' })
   })
 })
+
+describe('the chat\'s folder, asked first (TerminalHost.chatFolderAsk; Local Claude Code QA 12-08)', () => {
+  const host = async () => {
+    const { TerminalHost } = await import('../../desktop/src/main/terminal')
+    const userData = tmp()
+    const helper = path.join(tmp(), 'helper.sh')
+    fs.writeFileSync(helper, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    // a new chat from Home: no project, its own folder (chat-<id>)
+    const t = new TerminalHost({ userData, helper, program: 'test', version: '0', send: () => {}, projectOf: async (id) => ({ project: { id: `chat-${id}`, name: 'Checkout', chat: true }, title: 'Checkout' }) })
+    cleanup.push(() => t.closeAll())
+    t.setContext('team', 'new1', { id: 'chat-new1', name: 'Checkout', chat: true })
+    return t
+  }
+  type Asks = { asks: { kind: string; callId: string; picked?: string; answer: (a: string) => void }[] }
+  const waitAsk = async (t: unknown) => {
+    for (let i = 0; i < 100 && !(t as Asks).asks.length; i++) await new Promise((r) => setTimeout(r, 10))
+    return (t as Asks).asks[0]
+  }
+
+  test('a linked folder: no question', async () => {
+    const t = await host()
+    const folder = path.join(tmp(), 'shop')
+    fs.mkdirSync(folder)
+    ;(t as unknown as { saved: { projects: Record<string, string> } }).saved.projects['team/chat-new1'] = folder
+    expect(await t.chatFolderAsk('team', 'alice', { callId: 'c1', chatId: 'new1' })).toEqual({ folder: fs.realpathSync(folder) })
+    expect((t as unknown as Asks).asks.length).toBe(0)
+  })
+
+  test('none: the folder question on the card; the folder picked is linked to the chat and run in', async () => {
+    const t = await host()
+    const folder = fs.realpathSync(tmp())
+    const p = t.chatFolderAsk('team', 'alice', { callId: 'c2', chatId: 'new1' })
+    const a = await waitAsk(t)
+    expect(a?.kind).toBe('folder')
+    expect(t.state().ask?.kind).toBe('folder')
+    a!.picked = folder
+    a!.answer('ran')
+    expect(await p).toEqual({ folder })
+    // kept: the next run asks nothing
+    expect(await t.chatFolder('team', 'new1')).toEqual({ folder })
+  })
+
+  test('no answer (Stop cancels the call\'s question): no_folder, nothing linked', async () => {
+    const t = await host()
+    const p = t.chatFolderAsk('team', 'alice', { callId: 'c3', chatId: 'new1' })
+    await waitAsk(t)
+    t.cancel('c3')
+    expect(await p).toEqual({ no: 'no_folder' })
+    expect(await t.chatFolder('team', 'new1')).toEqual({ no: 'no_folder' })
+  })
+
+  test('the home folder picked (this run only): refused, never run in', async () => {
+    const t = await host()
+    const p = t.chatFolderAsk('team', 'alice', { callId: 'c4', chatId: 'new1' })
+    const a = await waitAsk(t)
+    a!.picked = os.homedir()
+    a!.answer('ran')
+    expect(await p).toEqual({ no: 'no_folder' })
+  })
+})
