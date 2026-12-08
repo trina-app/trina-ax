@@ -16,15 +16,17 @@ import { ENGINE_ONLY_TOOLS } from '../engine/claude'
 import { BROWSER_TOOL_NAMES } from '../realtime/browser-tools'
 import { PARENT_ONLY_TOOLS } from './subagents'
 import { CAPTURE_KEY_TOOL } from './captured-keys'
+import { BOX_SHELL_TOOL } from '../devenv/tool'
 
 /**
  * The server engine's tools Local Claude Code does not get: the desktop terminal's (the CLI has its own Bash, Read and
  * Edit on that computer), the engine-only hook tools, the browser tools and capture_key (the turn has no browser of
- * ours: the CLI can drive one of its own), and todo_write (the CLI's own TodoWrite is the answer's checklist). Nothing
+ * ours: the CLI can drive one of its own), todo_write (the CLI's own TodoWrite is the answer's checklist) and box_shell (a
+ * guard: the turn never sets up the dev environment, and the CLI runs commands on its own computer). Nothing
  * here starts another Local Claude Code turn: sub-agents are the CLI's own, and a schedule never runs this engine.
  */
 export const LOCAL_CLAUDE_LEFT_OUT: ReadonlySet<string> = new Set([
-  ...TerminalToolName.options, 'terminal_write', ...ENGINE_ONLY_TOOLS, ...BROWSER_TOOL_NAMES, CAPTURE_KEY_TOOL, 'todo_write',
+  ...TerminalToolName.options, 'terminal_write', ...ENGINE_ONLY_TOOLS, ...BROWSER_TOOL_NAMES, CAPTURE_KEY_TOOL, 'todo_write', BOX_SHELL_TOOL,
 ])
 
 /** The turn's tool set as Local Claude Code gets it: the same set, without LOCAL_CLAUDE_LEFT_OUT (listed nor called). */
@@ -81,34 +83,40 @@ export class DevTeamMcp {
   /** a tools/call (answered as an event stream), not a quick message */
   static isCall(msg: unknown): boolean { return (msg as { method?: unknown } | null)?.method === 'tools/call' }
 
-  /** One JSON-RPC message: its answer (null: a notification, nothing to say). A tool the turn does not offer to Local
-   * Claude Code, or one a sub-agent of the CLI may not use, is refused before the handler. */
+  /** One JSON-RPC message: its answer (null: a notification, nothing to say). Only a tools/call waits in the socket's
+   * order (reads side by side, anything else alone); initialize, ping, tools/list and notifications answer at once, never
+   * behind a call whose card waits (the relay gives a request 100 s to its head). A tool the turn does not offer to Local
+   * Claude Code, or one only the main AI has called by a sub-agent of the CLI (or by a caller not known), is refused
+   * before the handler. */
   run(msg: unknown): Promise<Reply | null> {
-    const m = msg as { id?: unknown; method?: unknown; params?: { name?: unknown } } | null
+    const m = msg as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: { name?: unknown } } | null
     const id = m && (typeof m.id === 'string' || typeof m.id === 'number') ? m.id : null
     const refuse = (text: string): Reply => ({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], isError: true } })
+    const failed = (e: unknown): Reply | null => (id === null ? null : { jsonrpc: '2.0', id, error: { code: -32603, message: String((e as Error)?.message ?? e).slice(0, 200) } })
+    // not JSON-RPC 2.0: an invalid request (a notification of it: nothing to say)
+    if (!m || m.jsonrpc !== '2.0') return Promise.resolve(id === null ? null : { jsonrpc: '2.0', id, error: { code: -32600, message: 'invalid request' } })
+    if (this.o.ended()) return Promise.resolve(id === null ? null : refuse('The answer has ended.'))
+    if (!DevTeamMcp.isCall(msg)) return this.handle(msg).catch(failed)
     return new Promise((resolve) => {
       this.queue.push(parallelCall(msg), async () => {
-        if (this.o.ended()) return resolve(id === null ? null : refuse('The answer has ended.'))
+        if (this.o.ended()) return resolve(refuse('The answer has ended.'))
         try {
-          if (DevTeamMcp.isCall(msg)) {
-            const name = String(m?.params?.name ?? '')
-            if (!(name in FILE_TOOLS) && !this.o.tools.has(name)) return resolve(refuse(`Unknown tool: ${name.slice(0, 64)}`))
-            // the tools only the main AI has (chat/subagents.ts PARENT_ONLY_TOOLS): the server engine's sub-agents never
-            // get them; the CLI's sub-agent asks through the same server, so its call is refused here
-            if (PARENT_ONLY_TOOLS.has(name)) {
-              const owner = await this.o.ctx.files.forCall(toolUseIdOf(m?.params), { signal: this.o.ctx.signal })
-              if (owner.agent) return resolve(refuse(`${name} is not available to a sub-agent; report back to the main agent instead.`))
-            }
+          const name = String(m.params?.name ?? '')
+          if (!Object.hasOwn(FILE_TOOLS, name) && !this.o.tools.has(name)) return resolve(refuse(`Unknown tool: ${name.slice(0, 64)}`))
+          // the tools only the main AI has (chat/subagents.ts PARENT_ONLY_TOOLS): the server engine's sub-agents never
+          // get them; the CLI's sub-agent asks through the same server, so its call is refused here. Fails closed: once a
+          // sub-agent started, a call whose agent the stream never named counts as a sub-agent's (the main AI's own calls
+          // are named by its stream line, which forCall waits for)
+          if (PARENT_ONLY_TOOLS.has(name)) {
+            const owner = await this.o.ctx.files.forCall(toolUseIdOf(m.params), { signal: this.o.ctx.signal })
+            if (owner.agent || (!owner.known && this.o.ctx.files.subagents)) return resolve(refuse(`${name} is not available to a sub-agent; report back to the main agent instead.`))
           }
           const out = await this.handle(msg)
-          if (this.o.ended()) return resolve(id === null ? null : refuse('The answer has ended.'))
+          if (this.o.ended()) return resolve(refuse('The answer has ended.'))
           // content checked again before it goes (a read whose source access changed meanwhile), as the socket does
           try { out?.beforeDelivery?.() } catch { return resolve(refuse('The source access changed, so this result is not shown.')) }
           resolve(out)
-        } catch (e) {
-          resolve(id === null ? null : { jsonrpc: '2.0', id, error: { code: -32603, message: String((e as Error)?.message ?? e).slice(0, 200) } })
-        }
+        } catch (e) { resolve(failed(e)) }
       })
     })
   }

@@ -2441,6 +2441,15 @@ export class TurnExec {
   private localClaudeTeam(chat: NonNullable<ReturnType<ChatRuntime['store']['chatRow']>>, run: DevAgentRun, turn: { files: TurnFiles; tools?: TurnToolSet; revoked: boolean; abort: AbortController }): { context: string } | null {
     const { rt, spec } = this
     try {
+      // the CLI reads the folder, runs commands and fetches pages on that computer (its own tools, whose output never
+      // passes our checks): what it brings in may carry instructions, so the chat holds outside content from the start
+      // (session_tainted), as after the server engine's web_fetch. So a connected service's change asks on its card
+      // (integrations/connections/tools.ts outsideSeen: no create tier, no send without asking unless the person's own
+      // Always while the team's switch is on), as the server engine would after such a read
+      this.taint()
+      // (the gate, devAgentOff, admits only the person's own private chat nobody else wrote in: no other author, no
+      // fork of a shared chat's words, no shared or room chat; the server engine's othersWrote / forkCopy / folder sync
+      // set-up does not apply, so the tool set is built with their defaults: tests/unit/b-dev-agent-team.test.ts)
       const project = rt.projectForChat(chat.project_id, this.principal!)
       this.projectFolder = project?.folderPath ?? null
       this.skillProject = project ? { id: project.id, name: project.name, folderPath: project.folderPath } : null

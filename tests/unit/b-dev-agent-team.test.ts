@@ -16,11 +16,19 @@ import { getChatRuntime } from '../../server/src/chat/runtime'
 import { buildToolSet } from '../../server/src/chat/tools'
 import { LOCAL_CLAUDE_LEFT_OUT, renameTeamTools, teamContextText } from '../../server/src/chat/dev-agent-team'
 import type { TurnToolProvider } from '../../server/src/services'
+import { DevTeamMcp } from '../../server/src/chat/dev-agent-team'
+import { TurnFiles } from '../../server/src/files/service'
+import type { TurnToolSet } from '../../server/src/turns'
+import { FakeServices } from '../lib/fake-services'
+import { integrationsOf } from '../../server/src/integrations/connections/service'
+import { outsideSeen } from '../../server/src/integrations/connections/tools'
+import { updateTeamSettings } from '../../server/src/admin/settings'
 
 setDefaultTimeout(60_000)
 const WINDOW = 'win-alice-team'
 let h: Harness
 let desk: TestSocket
+let svc: FakeServices
 /** who the fake connected service was built for (a provider builds per person) */
 const builtFor: string[] = []
 
@@ -43,9 +51,16 @@ beforeAll(async () => {
     },
   }
   ;(h.ctx.services.turnToolProviders ??= []).push(provider)
+  // a team connection everyone may use, whose run_scraper is a create the service marks non-destructive (the create tier:
+  // no card in a chat that holds nothing from outside)
+  svc = new FakeServices()
+  svc.tools = [...svc.tools, { name: 'run_scraper', title: 'Run Scraper', description: 'Starts a collection for the given inputs', inputSchema: { type: 'object', properties: { dataset_id: { type: 'string' } }, required: ['dataset_id'] }, annotations: { title: 'Run Scraper', readOnlyHint: false, destructiveHint: false, openWorldHint: true } }]
+  integrationsOf(h.ctx, { net: svc.net() })
+  const team = await h.api('carol').call(API.createTeamIntegration, { body: { kind: 'mcp', name: 'Bright Data', url: `${svc.base}/mcp-open`, auth: 'none', writePolicy: 'allow', access: { everyone: true, groups: [], users: [] } } as never })
+  expect(team.status).toBe('connected')
   desk = await h.ws('alice', { windowId: WINDOW, client: 'desktop', pane: TERMINAL_BRIDGE_VERSION_DEV_AGENT }); await desk.next('hello')
 })
-afterAll(async () => { desk?.close(); await h?.close() })
+afterAll(async () => { desk?.close(); svc?.stop(); await h?.close() })
 
 const post = (p: string, body: unknown) => h.req('alice', p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const rpc = (args: DevAgentRunArgs, msg: unknown, o: { as?: string; token?: string | null; path?: string } = {}) => h.req(o.as ?? 'alice', o.path ?? args.mcpPath!, {
@@ -163,4 +178,80 @@ describe('the MCP route', () => {
     expect(row.ok).toBe(1)
     await end(x)
   })
+
+  test('outside content from the start: a change at a team connection that sends without asking asks on its card while the team\'s Always switch is off', async () => {
+    // (the admin's "send without asking" holds only in a chat with nothing from outside while the switch is off:
+    // integrations/connections/tools.ts outsideSeen; the CLI's own reads are outside content)
+    updateTeamSettings(h.ctx.db, { roomAlwaysAllow: false })
+    try {
+      const x = await start()
+      expect(outsideSeen(h.ctx.db, x.args.chatId)).toBe(true)
+      const before = svc.calls.filter((c) => c.name === 'run_scraper').length
+      const res = rpc(x.args, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'team_brightdata__run_scraper', arguments: { dataset_id: 'd1' } } })
+      const card = await desk.next('turn.request', (f) => f.data.turnId === x.args.turnId, 20_000)
+      expect(svc.calls.filter((c) => c.name === 'run_scraper').length).toBe(before)
+      const req = card.data.request as { requestId: string; options?: { value: string }[] }
+      await h.api('alice').call(API.answerTurn, { params: { id: x.args.turnId }, body: { kind: 'ask_user', requestId: req.requestId, answer: req.options!.at(-1)!.value } })
+      expect(sseResult(await (await res).text()).result.isError).toBe(true)
+      expect(svc.calls.filter((c) => c.name === 'run_scraper').length).toBe(before)
+      await end(x)
+    } finally { updateTeamSettings(h.ctx.db, { roomAlwaysAllow: true }) }
+  })
+
+  test('initialize, ping, tools/list and notifications answer at once while a call waits on its card; not JSON-RPC 2.0: -32600', async () => {
+    const x = await start()
+    fs.writeFileSync(path.join(h.team, 'users/alice/ledger-wait.txt'), 'ledger\n')
+    const waiting = rpc(x.args, { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'share_with_person', arguments: { paths: ['users/alice/ledger-wait.txt'], people: ['Erin Yoo'] } } })
+    const card = await desk.next('turn.request', (f) => f.data.turnId === x.args.turnId, 20_000)
+    const t0 = Date.now()
+    expect(((await (await rpc(x.args, { jsonrpc: '2.0', id: 9, method: 'tools/list' })).json()) as { result: { tools: unknown[] } }).result.tools.length).toBeGreaterThan(5)
+    expect(await (await rpc(x.args, { jsonrpc: '2.0', id: 10, method: 'ping' })).json()).toEqual({ jsonrpc: '2.0', id: 10, result: {} })
+    expect((await rpc(x.args, { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 8 } })).status).toBe(202)
+    expect(Date.now() - t0).toBeLessThan(5000)
+    expect(await (await rpc(x.args, { jsonrpc: '1.0', id: 11, method: 'ping' })).json()).toMatchObject({ id: 11, error: { code: -32600 } })
+    expect((await rpc(x.args, { jsonrpc: '1.0', method: 'ping' })).status).toBe(202)
+    const req = card.data.request as { requestId: string; options?: { value: string }[] }
+    await h.api('alice').call(API.answerTurn, { params: { id: x.args.turnId }, body: { kind: 'ask_user', requestId: req.requestId, answer: 'no' } })
+    await (await waiting).text()
+    await end(x)
+  })
+
+  test('the local tool set is built for the person\'s own private chat only: no other author, fork copy or missed folder sync', async () => {
+    const x = await start()
+    const exec = getChatRuntime(h.ctx).execFor(x.args.turnId)!
+    expect({ others: exec.otherAuthors, fork: (exec as unknown as { forkCopy: boolean }).forkCopy, sync: (exec as unknown as { folderSyncMissed: boolean }).folderSyncMissed }).toEqual({ others: false, fork: false, sync: false })
+    await end(x)
+    // a chat another person wrote in (a fork of a shared chat keeps its authors too): never a Local Claude Code turn
+    const chat = await h.api('alice').call(API.createChat, { body: { engine: 'local-claude' as EngineId } })
+    h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status, created_at, updated_at) VALUES (?, ?, 'user', 'bob', 'hi', 'done', ?, ?)").run(crypto.randomUUID(), chat.id, new Date().toISOString(), new Date().toISOString())
+    const before = desk.frames.filter((f) => f.type === 'browser.call').length
+    const r = await h.api('alice', { window: WINDOW, client: 'desktop' }).call(API.sendMessage, { params: { id: chat.id }, body: { content: 'go', clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } }).catch(() => null)
+    if (r) await waitFor(() => status(r.assistantMessage.id).status !== 'streaming', { timeoutMs: 20_000 })
+    expect(desk.frames.filter((f) => f.type === 'browser.call').length).toBe(before)
+  })
 })
+
+describe('only the main AI\'s tools (DevTeamMcp)', () => {
+  const team = (files: TurnFiles) => {
+    const ran: string[] = []
+    const tools: TurnToolSet = { list: () => [{ name: 'remember', description: 'r', inputSchema: { type: 'object' } }], has: (n) => n === 'remember',
+      call: async (name) => { ran.push(name); return { content: [{ type: 'text', text: 'ok' }], summary: 'remember -> ok' } } }
+    return { ran, mcp: new DevTeamMcp({ files: h.ctx.files, db: h.ctx.db, ctx: { user: h.ctx.files.principal('alice'), turnId: null, files }, tools, ended: () => false }) }
+  }
+  const callIt = (id: string) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'remember', arguments: {}, _meta: { 'claudecode/toolUseId': id } } })
+  test('the main AI\'s call (named by its stream line) runs; a sub-agent\'s and, once a sub-agent started, an unknown caller\'s are refused', async () => {
+    const files = new TurnFiles()
+    const t = team(files)
+    // before any sub-agent: every call is the main AI's
+    expect((await t.mcp.run(callIt('tu-a')))!.result).toMatchObject({ content: [{ text: 'ok' }] })
+    files.subagents = true
+    files.noteToolUse('tu-main', null)
+    files.noteToolUse('tu-sub', 'agent-1')
+    expect((await t.mcp.run(callIt('tu-main')))!.result).toMatchObject({ content: [{ text: 'ok' }] })
+    expect((await t.mcp.run(callIt('tu-sub')))!.result).toMatchObject({ isError: true })
+    const unknown = t.mcp.run(callIt('tu-never'))
+    expect((await unknown)!.result).toMatchObject({ isError: true })
+    expect(t.ran).toEqual(['remember', 'remember'])
+  })
+})
+

@@ -77,6 +77,8 @@ interface Run {
 }
 
 const STDERR_KEEP = 4000
+/** the per-run files under <userData>/dev-agent (written below with these names) */
+export const STALE_RUN_FILE = /^(mcp-[0-9a-f]{16}\.json|context-[0-9a-f]{16}\.md)$/
 const NO = {
   no_claude: 'no_claude: Claude Code (`claude`) is not installed on this computer, or the app cannot find it. Install it, then send again.',
   no_folder: 'no_folder: This chat has no folder linked on this computer. Link a folder to the chat first.',
@@ -88,7 +90,16 @@ export class DevAgent {
   private runs = new Map<string, Run>()
   /** Windows: no process groups; the program's PID tree is ended (local-engines endTree) */
   private helpCache = new Map<string, { effort: boolean; appendFile: boolean }>()
-  constructor(private d: DevAgentDeps) {}
+  constructor(private d: DevAgentDeps) { this.sweep() }
+
+  /** At start (no run yet): the run files a crash left behind (an MCP config naming a dead loopback's secret path, the
+   * team context), only names this runner writes */
+  private sweep() {
+    const dir = path.join(this.d.userData, 'dev-agent')
+    let names: string[] = []
+    try { names = fs.readdirSync(dir) } catch { return }
+    for (const n of names) if (STALE_RUN_FILE.test(n)) { try { fs.rmSync(path.join(dir, n), { force: true }) } catch {} }
+  }
 
   private win() { return (this.d.platform ?? process.platform) === 'win32' }
   private log(msg: string, detail?: unknown) { this.d.log?.(msg, detail) }

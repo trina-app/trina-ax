@@ -345,6 +345,17 @@ describe('the runner (fake claude, fake team)', () => {
     expect(fs.readdirSync(path.join(userData, 'dev-agent'))).toEqual([])
   })
 
+  test('at start: the run files a crash left behind are deleted, nothing else', () => {
+    const userData = tmp()
+    const dir = path.join(userData, 'dev-agent')
+    fs.mkdirSync(dir)
+    for (const n of ['context-0123456789abcdef.md', 'mcp-0123456789abcdef.json', 'notes.md', 'context-x.md']) fs.writeFileSync(path.join(dir, n), 'x')
+    new DevAgent({ userData, engines: {} as never })
+    expect(fs.readdirSync(dir).sort()).toEqual(['context-x.md', 'notes.md'])
+    // no folder yet: nothing to do
+    expect(() => new DevAgent({ userData: tmp(), engines: {} as never })).not.toThrow()
+  })
+
   test.skipIf(process.platform === 'win32')('no team route named (an older server): no team server, no allowed rule, no context; a team route of another turn is refused', async () => {
     const { agent, folder, record } = setup()
     const team = fakeTeam()

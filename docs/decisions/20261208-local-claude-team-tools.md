@@ -23,6 +23,16 @@
     browser of ours), `todo_write` (the CLI's TodoWrite is the checklist). A tool only the main AI has
     (`PARENT_ONLY_TOOLS`) is refused for a call the stream names as a sub-agent's. Nothing starts another Local Claude Code
     turn (sub-agents are the CLI's own; schedules never run this engine).
+  - The chat holds outside content from the start of every Local Claude Code turn (`session_tainted`): the CLI's own
+    Read, Grep, Bash and WebFetch bring in what a folder or a page says, which never passes our checks. So a connected
+    service's change asks on its card where the server engine would after an outside read (no create tier, no "send
+    without asking" or own Always while the team's Always switch is off). (Security review of #1268.)
+  - Only a `tools/call` waits in the call order; `initialize`, `ping`, `tools/list` and notifications answer at once, so
+    nothing small waits behind a card. A message that is not JSON-RPC 2.0 gets -32600. A main-AI-only tool is refused
+    for a CLI sub-agent's call and, once a sub-agent started, for a call whose agent the stream never named (fails
+    closed). `box_shell` is left out too, as a guard.
+  - The gate admits only the person's own private chat nobody else wrote in (a fork keeps its copies' authors), so the
+    server engine's other-author, fork and folder-sync set-up never applies to this tool set.
   - The CLI lists them as `mcp__mycel_team__*` and runs them without its own permission prompt (`--allowedTools
     mcp__mycel_team`): each one's card on the server decides, as for the server engine, so nothing is asked twice. The
     turn reads the names as its own `mcp__team__*`, so steps, labels and cards are the server engine's.
