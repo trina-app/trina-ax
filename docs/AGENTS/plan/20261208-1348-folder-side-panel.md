@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-08 13:48
 - Branch: `feat/folder-side-panel`
-- Status: in progress
+- Status: done
 - Where: desktop (the app's own folder panel view, its place in the window, a git summary), web (the folder chip shows
   the panel is open), shared (one optional chip field). Why: the panel floated over the chat's text and hid it; the
   owner asked for a docked side panel like T3 Code's (see docs/REPOSITORY-RULES.md)
@@ -77,4 +77,8 @@ New: [docs/decisions/20261208-folder-side-panel.md](../../decisions/20261208-fol
 
 ## Result
 
-(filled in at the end)
+Built as planned. Differences: the look follows T3 Code's thread details card (MIT, read from its source; notice in
+NOTICE): 304 px (a 280 px card with 12 px around it), the sheet below a 980 px column (its breakpoint); a Changes row
+(+N −N from `git diff HEAD --shortstat`) was added to Git. The chip only toggles the panel now (its box no longer places
+it). Pictures before and after: `desktop/e2e/folder-side-panel.spec.ts` writes them to `.work/shots/folder-side-panel`.
+PR: feat/folder-side-panel into dev.
